@@ -5,6 +5,7 @@ type t =
   { login : Login_routes.t
   ; may_change :
       Authz_state.t -> Authz_browser_session.signed_in -> Authz_types.Engine_name.t -> bool
+  ; installation : Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option
   ; codes : Slack_guest_codes.store
   }
 

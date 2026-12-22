@@ -82,44 +82,57 @@ bot_token = "xoxb-..."
 Keeper 하나는 자기 앱 하나로만 Slack 에 닿는다. 앱이 없는 Keeper 는 Slack 에 닿지 않는다.
 채널에서 쓰려면 그 채널에 앱을 초대한다(`/invite @앱이름`).
 
-## 4. Slack 로그인 설정
+## 4. 주인 인증에 사용할 Slack 앱 설정
 
-서버에 한 번만 한다. 이 설정이 없으면 아무도 Slack 계정을 이을 수 없다. 그래서 Keeper 는 Admin 에게도 답하지 않는다.
+**Keeper 하나에 Slack 앱 하나**를 연결한다. 같은 워크스페이스에 여러 Keeper를 설치해도 앱마다
+[Sign in with Slack](https://docs.slack.dev/authentication/sign-in-with-slack/#app-setup)을 설정한다.
+계정 서버의 `slack_apps`에 각 앱의 App ID와 해당 앱에서 발급한 Client ID를 등록한다.
+서로 다른 두 앱에 같은 Client ID를 설정하면 서버가 시작되지 않는다.
 
-1번에서 만든 앱을 써도 되고, 로그인 전용 앱을 따로 만들어도 된다.
-
-1. 그 앱의 OAuth & Permissions → Redirect URLs 에 `https://<host>/auth/slack/link/callback` 을 넣고 저장한다.
-   Slack 은 이 주소를 글자 그대로 비교한다.
-2. Basic Information → App Credentials 에서 Client ID 와 Client Secret 을 확인한다.
-3. Client Secret 을 파일로 저장한다. 붙여 넣은 뒤 Ctrl-D 를 누른다.
+1. 1번에서 만든 Keeper 앱의 **OAuth & Permissions → Redirect URLs**에
+   `https://<host>/auth/slack/link/callback`을 넣고 저장한다. 모든 앱에 같은 주소를 등록한다.
+2. **Basic Information**에서 **App ID**를 확인한다. 같은 앱의 **App Credentials**에서 **Client ID**와 **Client Secret**을 확인한다.
+   App ID는 서버가 앱을 찾는 키이고 Client ID는 Slack에 인증을 요청할 때 보낼 값이다.
+3. 서버를 실행하는 사용자로 앱마다 별도 파일에 Client Secret을 저장한다. 아래의 `A0123456789`는 예시 App ID다.
+   실제 App ID와 `<base>` 바깥의 절대경로로 바꾼다. 비밀값을 붙여 넣은 뒤 Ctrl-D를 누른다.
 
    ```sh
-   (umask 077 && cat > /<절대경로>/slack-client-secret)
-   chmod 600 /<절대경로>/slack-client-secret
+   (umask 077 && cat > '/<절대경로>/slack-A0123456789')
+   chmod 600 '/<절대경로>/slack-A0123456789'
    ```
 
-4. `<base>/.masc/auth/config.json` 에 `slack` 칸을 넣는다. 파일이 없으면 이대로 만든다.
+4. `<base>/.masc/auth/config.json`의 최상위에 `slack_apps`를 추가한다. 기존 `github`, `google`, `slack` 항목은 유지한다.
+   앱이 여러 개면 `slack_apps` 안에 실제 App ID를 키로 하나씩 추가한다.
 
    ```json
    {
-     "slack": {
-       "client_id": "<Client ID>",
-       "redirect_uri": "https://<host>/auth/slack/link/callback",
-       "client_secret_file": "/<절대경로>/slack-client-secret"
+     "slack_apps": {
+       "A0123456789": {
+         "client_id": "<Client ID>",
+         "redirect_uri": "https://<host>/auth/slack/link/callback",
+         "client_secret_file": "/<절대경로>/slack-A0123456789"
+       }
      }
    }
    ```
 
-   `github` 같은 칸이 이미 있으면 그 칸은 그대로 두고, 칸 사이에 쉼표를 찍어 `"slack": { … }` 을 더한다.
+   환경 변수를 쓰려면 `client_secret_file`을 `"client_secret_env": "SLACK_A0123456789_SECRET"`으로 교체하고
+   서버 프로세스에 해당 변수를 설정한다. 두 항목 중 하나만 쓴다. JSON에는 비밀값을 직접 쓰지 않는다.
 
 5. 서버를 다시 시작한다.
 
-권한(scope)을 더하거나 앱을 다시 설치할 필요는 없다. masc 가 로그인 주소에 `openid profile` 을 붙여 요청한다.
+**서버가 인증에 사용할 앱을 고르는 기준**
 
-주의할 것:
+| 인증 상황 | 사용하는 설정 |
+|---|---|
+| 주인 인증 시 App ID가 `slack_apps`에 있음 | 서버가 확인한 App ID와 일치하는 항목을 사용한다. 이 앱에서 인증이 실패해도 공용 앱으로 재시도하지 않는다. |
+| 주인 인증 시 App ID가 `slack_apps`에 없음 | 인증을 시작하지 않고 `slack_keeper_login_unavailable`을 반환한다. 해당 앱 설정을 등록하고 서버를 다시 시작한다. |
+| 계정 → Slack에서 개인 계정 OAuth 연결 | 공용 `slack` 설정만 사용한다. 이 설정을 생략해도 `slack_apps`에 등록한 앱으로 주인을 인증할 수 있다. |
 
-- `slack` 칸은 새 버전을 깐 뒤에 넣는다. 옛 버전은 모르는 칸이 있으면 서버가 뜨지 않는다.
-- 비밀 파일의 규칙과 서버가 뜨지 않는 경우는 GitHub 로그인과 같다([account-server-setup.md](account-server-setup.md) 1절).
+개인 계정 연결에도 앱 하나를 사용하려면 같은 클라이언트를 `slack_apps`와 같은 수준의 `slack` 항목에 따로 등록한다. 값은 위 예시에서 App ID 아래에 있는 세 항목과 같은 형식이다.
+MASC는 봇 설치와 별도로 사용자에게 `openid profile` 두 권한만 요청한다. 매니페스트의 봇 권한에 추가하지 않는다.
+이전 버전은 모르는 설정이 있으면 시작하지 못하므로 서버를 업그레이드한 뒤 설정을 추가한다.
+비밀 파일의 조건은 [계정 서버 설정 1절](account-server-setup.md)에 있다.
 
 ## 5. Keeper의 Slack 주인 등록
 
@@ -139,6 +152,8 @@ Keeper 한 명에 Slack 앱 하나를 연결한다. 같은 앱의 토큰을 다�
 
 계정 → Slack에서 주인 연결을 끊으면 이 연결을 쓰는 앱은 응대를 멈춘다.
 같은 주인이 같은 Slack 계정으로 다시 인증할 수 있다. 새 연결에서는 손님 코드도 다시 발급한다.
+같은 워크스페이스에서 앱을 바꿔도 원래 주인이 다시 인증해야 한다. 이전 앱에서 초대받은 손님은 새로 초대한다.
+처음 등록한 관리자 계정을 복구할 수 없다면 그 Keeper의 Slack 응대는 중단된 상태로 둔다.
 Slack 계정의 로그인 설정과 Keeper별 소켓 앱의 설정은 각각 4번과 3번을 따른다.
 
 ## 6. 말 걸어 보기

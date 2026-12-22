@@ -268,7 +268,7 @@ let open_label = function
 ;;
 
 let link_client : T.Slack_link.client =
-  { source = T.Slack_link.Shared
+  { source = Connector_laws.Shared_login
   ; client_id = "login-client"
   ; redirect_uri = "https://masc.example/auth/slack/link/callback"
   }

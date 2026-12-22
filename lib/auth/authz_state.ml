@@ -141,9 +141,9 @@ let slack_manager state user engine =
 
 let slack_owner state engine =
   match Authz_slack_link_state.registration state.slack_links engine with
-  | Some (id, account) as registered
-    when Option.is_some (Authz_slack_link_state.find state.slack_links id)
-         && not (is_pending state (Authz_records.Subject.Slack_link id))
+  | Some (binding, account) as registered
+    when Option.is_some (Authz_slack_link_state.find state.slack_links binding.link_id)
+         && not (is_pending state (Authz_records.Subject.Slack_link binding.link_id))
          && slack_manager state account.owner engine -> registered
   | Some _ | None -> None
 ;;
@@ -896,7 +896,7 @@ let slack_link state (record : R.t) =
     Error (Revocation_pending (Authz_records.Subject.Slack_link link_id))
   | Ok ((Authz_slack_link_event.Linked _ | Registered _ | Unlinked _) as event) ->
     (match
-       Authz_slack_link_state.apply ~manager:(slack_manager state)
+       Authz_slack_link_state.apply ~manager:(slack_manager state) ~record_hash:record.R.hash
          state.slack_links
          ~author:record.R.author
          ~is_active:(Authz_principal_state.is_active state.principals)
@@ -944,8 +944,8 @@ let slack_guest state (record : R.t) =
        grants, but may not redeem a code from the previous link. *)
     let by_owner engine_name required_link =
       match record.R.author, slack_owner state engine_name with
-      | Authz_records.Author.Authenticated (Human author), Some (id, account)
-        when Option.fold ~none:true ~some:(Authz_types.Slack_link_id.equal id) required_link
+      | Authz_records.Author.Authenticated (Human author), Some (binding, account)
+        when Option.fold ~none:true ~some:(Authz_record.Hash.equal binding.owner_link) required_link
              && Authz_types.User_id.equal author account.owner -> Ok ()
       | Authz_records.Author.Authenticated (Human author), (Some _ | None) ->
         Error (Slack_guest (Not_keeper_owner { author; engine_name }))

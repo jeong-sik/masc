@@ -9,11 +9,16 @@ module Http = Masc.Http_server_eio
 let operator_keeper = "luna"
 let person_keeper = "worker-keeper"
 
+let app id team =
+  let team_id = Result.get_ok (Authz_types.Slack_team_id.of_string team) in
+  Some { Oidc_login_transaction.Slack_link.app_id = id; team_id }
+;;
+
 let with_routes f =
   F.with_fixture_eio ~operator_keepers:[ operator_keeper ] (fun t ->
     Masc_test_deps.with_workspace t.F.base_path (fun () ->
       F.create_person_keeper t ~owner:t.F.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
-      f t (Server_login_http.slack_guest_routes t.F.login_routes)))
+      f t (Server_login_http.slack_guest_routes t.F.login_routes ~installation:(fun _ -> app "A1" "T0TEAM1"))))
 ;;
 
 let request ?(method_ = Q.Unsafe) ?(csrf = true) cookie =
@@ -38,7 +43,7 @@ let person_body ?(keeper = person_keeper) ?(user = "U0GUEST1") () =
 
 let operator_body = Printf.sprintf {|{"keeper":%S}|} operator_keeper
 let registered (t : F.t) =
-  F.register_slack_owner t ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN"
+  F.register_slack_owner ~app_id:"A1" t ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN"
 ;;
 
 let only_the_registered_owner_issues_codes () =
@@ -59,7 +64,8 @@ let list_and_revoke () =
   with_routes (fun t routes ->
     let open Authz_types in
     let engine_name = Result.get_ok (Engine_name.of_string operator_keeper) in
-    let owner_link = registered t in
+    ignore (registered t);
+    let owner_link = F.slack_owner_link t ~keeper:operator_keeper in
     let team_id = Result.get_ok (Slack_team_id.of_string "T0TEAM1") in
     let slack_user_id = Result.get_ok (Slack_user_id.of_string "U0GUEST") in
     let grant subject id =

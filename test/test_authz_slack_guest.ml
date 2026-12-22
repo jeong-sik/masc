@@ -280,8 +280,8 @@ let only_a_live_registration_can_invite () =
     in
     let check = Alcotest.(check (option string)) in
     check "unregistered" None (inviter luna);
-    ignore (F.register_slack_owner t ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN");
-    ignore (F.register_slack_owner t ~keeper:person_keeper ~owner:t.worker_user_id ~team:"T0TEAM1" ~user:"UWORKER");
+    ignore (F.register_slack_owner t ~app_id:"A1" ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN");
+    ignore (F.register_slack_owner t ~app_id:"A2" ~keeper:person_keeper ~owner:t.worker_user_id ~team:"T0TEAM1" ~user:"UWORKER");
     check "the owner" (Some (User_id.to_string t.worker_user_id)) (inviter workers);
     check "the Admin" (Some (User_id.to_string t.admin_user_id)) (inviter luna);
     check "a Keeper nobody made" None (inviter nowhere);

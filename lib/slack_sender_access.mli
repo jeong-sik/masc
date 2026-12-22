@@ -72,6 +72,8 @@ type decision =
           Slack sends it again. *)
   | No_access_environment
       (** The process published no access to judge with. *)
+  | Wrong_installation
+      (** No verified app matches the Keeper’s owner registration. *)
 
 (** Project the trusted decision to the role accepted by the extracted
     connector policy. All refusal and unknown states have no authority. *)
@@ -153,3 +155,6 @@ val decide_presser
   -> sender_team_id:string option
   -> sender_user_id:string
   -> presser
+
+(** No access on a disconnected app or a changed installation. *)
+val installed_workspace : Authz_zone.trusted -> keeper:string -> string option

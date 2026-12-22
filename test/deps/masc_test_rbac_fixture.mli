@@ -92,7 +92,11 @@ val register_slack_owner
   -> owner:Authz_types.User_id.t
   -> team:string
   -> user:string
+  -> app_id:string
   -> Authz_types.Slack_link_id.t
+
+(** The scope of a guest invitation on the current installation. *)
+val slack_owner_link : t -> keeper:string -> Authz_record.Hash.t
 
 (** Registers a [Person] Keeper owned by [owner] with [keeper_id] and
     [engine_name] in [t.zone]. *)

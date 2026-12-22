@@ -202,7 +202,7 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
     check string "guest thread reply" reason
       (Slack_guest_gateway_cases.reply rig ~root ~user_id:guest ~ts:reply_ts ~text ())
   in
-  let invitation = Guest_code.take_code rig.fixture.admin_user_id in
+  let invitation = Guest_code.take_code rig rig.fixture.admin_user_id in
   let link = Link_code.take_code rig.fixture.player_user_id in
   send invitation "guest_code_sent" ~ambient_ts:"1710000000.000602" ~reply_ts:"1710000000.000603"
     ~mention_ts:"1710000000.000606";
@@ -314,7 +314,7 @@ let a_presser_is_judged_by_their_link () =
    asks Slack to send the event again, and nothing is told or kept. *)
 let an_uncertain_zone_turns_every_entry_into_a_retry () =
   Rig.with_rig @@ fun rig ->
-  let invitation = Guest_code.take_code rig.fixture.admin_user_id in
+  let invitation = Guest_code.take_code rig rig.fixture.admin_user_id in
   let link = Link_code.take_code rig.fixture.player_user_id in
   Rig.stop_the_log rig;
   let send text ts =

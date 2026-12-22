@@ -82,7 +82,7 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
 
   const guests = read.kind === 'loaded' ? read.guests : null
   const owner = guests?.owner
-  const grants = owner?.state === 'active' && guests ? guests.grants : null
+  const grants = guests && 'teamId' in guests.owner ? guests.grants : null
 
   const register = async () => {
     if (busy !== null) return
@@ -167,11 +167,19 @@ export function SlackGuestsCard({ keeperName }: SlackGuestsCardProps): ReactElem
       <p className="kp-roster-sub kp-wrap-text">${words.lead}</p>
 
       ${owner?.state === 'another' && html`<p>이 앱은 이미 다른 관리자가 등록했습니다.</p>`}
-      ${(owner?.state === 'unregistered' || owner?.state === 'suspended') && html`
+      ${owner?.state === 'disconnected' && html`
+        <p role="status">Slack 앱 연결을 확인할 수 없습니다. 앱을 다시 연결하고 새로 읽기를 눌러 주세요. 기존 손님의 접근 권한은 취소할 수 있습니다.</p>
+      `}
+      ${owner?.state === 'workspace_changed' && html`
+        <p role="status">주인을 등록한 워크스페이스(${owner.teamId})에 설치한 앱을 연결해 주세요. 기존 손님의 접근 권한은 취소할 수 있습니다.</p>
+      `}
+      ${(owner?.state === 'unregistered' || owner?.state === 'suspended' || owner?.state === 'app_changed') && html`
         <div className="ap-inline-panel">
           <span>${owner.state === 'unregistered'
             ? '이 Keeper의 앱을 설치한 워크스페이스로 로그인하세요. 처음 인증을 마친 관리자의 Slack 계정이 주인으로 고정됩니다.'
-            : '연결이 중단되었습니다. 처음 등록한 Slack 계정으로 다시 인증해 주세요.'}</span>
+            : owner.state === 'app_changed'
+              ? '연결한 앱이 바뀌었습니다. 처음 등록한 Slack 계정으로 새 앱을 인증한 뒤 손님을 다시 초대해 주세요.'
+              : '연결이 중단되었습니다. 처음 등록한 Slack 계정으로 다시 인증해 주세요.'}</span>
           <button type="button" className="btn-primary" data-action="register-owner"
             disabled=${busy !== null} onClick=${() => { void register() }}>
             ${busy?.kind === 'registering' ? 'Slack으로 이동 중…' : 'Slack으로 주인 인증'}

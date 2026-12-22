@@ -111,7 +111,7 @@ let admits (trusted : Authz_zone.trusted) ~engine_name ~team_id ~slack_user_id =
       | By_code code when Slack_team_id.equal team_id code.team_id
                           && Slack_user_id.equal slack_user_id code.slack_user_id ->
         (match owner with
-         | Some (link, _) when Slack_link_id.equal link code.owner_link ->
+         | Some (binding, _) when Authz_record.Hash.equal binding.owner_link code.owner_link ->
            if held state id then Held else Current
          | Some _ | None -> Another_owner_link)
       | By_code _ | Person _ | Channel _ -> No_code

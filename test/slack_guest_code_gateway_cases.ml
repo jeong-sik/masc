@@ -20,8 +20,8 @@ let engine_name name =
   | Error (_ : Authz_id.error) -> fail ("not an engine name: " ^ name)
 ;;
 
-let take_code ?(keeper = Rig.keeper) ?(now = Ptime_clock.now ()) author =
-  let owner_link = Result.get_ok (Authz_types.Slack_link_id.of_string "link-u0admin1") in
+let take_code (rig : Rig.t) ?(keeper = Rig.keeper) ?(now = Ptime_clock.now ()) author =
+  let owner_link = Masc_test_rbac_fixture.slack_owner_link rig.fixture ~keeper:Rig.keeper in
   Codes.issue Server_slack_guest_codes.store ~now ~owner_link ~author ~engine_name:(engine_name keeper)
 ;;
 
@@ -44,7 +44,7 @@ let sent (rig : Rig.t) ~user_id ~text ~ts = Rig.receipt_label (rig.own_app (dire
 
 let a_stranger_becomes_a_guest_by_sending_a_code () =
   Rig.with_rig @@ fun rig ->
-  let code = take_code rig.fixture.admin_user_id in
+  let code = take_code rig rig.fixture.admin_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801");
   rig.drain ();
@@ -60,7 +60,7 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
 
 let a_code_of_another_keeper_is_not_read () =
   Rig.with_rig @@ fun rig ->
-  let code = take_code ~keeper:Rig.other_keeper rig.fixture.admin_user_id in
+  let code = take_code rig ~keeper:Rig.other_keeper rig.fixture.admin_user_id in
   check string "reserved invitation" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000803");
   check bool "the code is live for its Keeper" true (still_live ~keeper:Rig.other_keeper code)
@@ -69,7 +69,7 @@ let a_code_of_another_keeper_is_not_read () =
 let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
   Rig.with_rig @@ fun rig ->
   (* Only an Admin changes the guests of the Operator Keeper. *)
-  let code = take_code rig.fixture.player_user_id in
+  let code = take_code rig rig.fixture.player_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000804");
   rig.drain ();
@@ -81,7 +81,7 @@ let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
 
 let a_code_in_a_channel_is_not_read () =
   Rig.with_rig @@ fun rig ->
-  let code = take_code rig.fixture.admin_user_id in
+  let code = take_code rig rig.fixture.admin_user_id in
   check string "reserved invitation" "guest_code_sent"
     (Rig.receipt_label (rig.submit (Rig.message ~user_id:stranger ~text:code ~ts:"1710000000.000806" ())));
   check bool "the code is live" true (still_live code)
@@ -94,14 +94,14 @@ let a_code_past_its_day_is_not_read () =
     | Some instant -> instant
     | None -> fail "the clock is before the epoch"
   in
-  let code = take_code ~now:a_day_and_a_second_ago rig.fixture.admin_user_id in
+  let code = take_code rig ~now:a_day_and_a_second_ago rig.fixture.admin_user_id in
   check string "reserved invitation" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000807")
 ;;
 
 let a_linked_writer_s_code_stays_private () =
   Rig.with_rig @@ fun rig ->
-  let code = take_code rig.fixture.admin_user_id in
+  let code = take_code rig rig.fixture.admin_user_id in
   check string "never published" "guest_code_sent" (sent rig ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000808");
   check bool "the code is live" true (still_live code)
 ;;
@@ -138,20 +138,9 @@ let a_turned_away_writer_is_told_whom_to_ask () =
   check string "in a direct message to the Keeper's own app"
     (ask Rig.keeper_givers ~by_direct_message:true)
     (told rig.own_app (direct ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000904"));
-  Slack_apps.set_keeper_apps ~folder_problems:[]
-    [ Rig.keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" } ];
-  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
-  @@ fun () ->
-  let bot : Slack_app.bot_identity =
-    { bot_user_id = Rig.own_bot; team_id = Rig.host_team; bot_app_id = "AOWN"
-    ; bot_name = None; team_name = None }
-  in
-  (match Slack_apps.claim_keeper_hello ~keeper_name:Rig.keeper ~bot ~app_id:(Some "AOWN") with
-   | Ok () -> ()
-   | Error (_ : Slack_app.identity_rejection) -> fail "the Keeper's app did not open");
-  check string "in a channel, once the Keeper's own app is open"
-    (ask Rig.keeper_givers ~by_direct_message:true)
-    (told rig.submit (mention ~ts:"1710000000.000905" ()))
+  Rig.install_apps ~workspace:Rig.host_team;
+  check string "another installation cannot use this owner"
+    "sender_not_allowed" (Rig.receipt_label (rig.submit (mention ~ts:"1710000000.000905" ())))
 ;;
 
 let cases =

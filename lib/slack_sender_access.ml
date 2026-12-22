@@ -25,12 +25,13 @@ type decision =
   | Test_operator
   | Zone_uncertain of Authz_zone.uncertain
   | No_access_environment
+  | Wrong_installation
 
 let role = function
   | Linked_and_allowed _ | Test_operator -> Connector_laws.Owner
   | Guest _ -> Connector_laws.Code_guest
   | Not_linked | Linked_not_allowed _ | Guest_refused _
-  | Zone_uncertain _ | No_access_environment -> Connector_laws.Outside
+  | Zone_uncertain _ | No_access_environment | Wrong_installation -> Connector_laws.Outside
 ;;
 
 let guest_refusal_code = function
@@ -58,6 +59,7 @@ let decision_code = function
   | Test_operator -> "test_operator"
   | Zone_uncertain (_ : Authz_zone.uncertain) -> "zone_uncertain"
   | No_access_environment -> "no_access_environment"
+  | Wrong_installation -> "wrong_installation"
 ;;
 
 (* The account a link would hold. An event that names no workspace, or ids
@@ -135,6 +137,22 @@ type place =
       ; channel_id : string
       }
 
+(* A token rotation leaves the App ID and workspace unchanged. Do not
+   substitute a fresh installation for the one the owner authorized. Keep
+   checking the reservation during an unlink, before inspecting any code. *)
+let installed_workspace (trusted : Authz_zone.trusted) ~keeper =
+  let ( let* ) = Option.bind in
+  let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
+  let* bot, _ = Slack_apps.open_keeper_bot ~keeper_name:keeper in
+  let state = (trusted :> Authz_zone.snapshot).state in
+  match Authz_slack_link_state.registration state.slack_links engine with
+  | None -> Some bot.team_id
+  | Some registered ->
+    if Authz_slack_link_state.matches_installation registered
+         ~app_id:bot.bot_app_id ~team_id:bot.team_id
+    then Some bot.team_id else None
+;;
+
 (* Guest admission always uses the same trusted snapshot as owner admission. *)
 let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id =
   match Authz_types.Engine_name.of_string keeper, account ~sender_team_id ~sender_user_id with
@@ -168,7 +186,7 @@ let judge trusted ~keeper ~sender_team_id ~sender_user_id ~place:_ =
     | Guest_refused { linked = _; refusal = _ }
     | Test_operator
     | Zone_uncertain (_ : Authz_zone.uncertain)
-    | No_access_environment ) as decided -> decided
+    | No_access_environment | Wrong_installation ) as decided -> decided
 ;;
 
 let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
@@ -178,6 +196,7 @@ let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error uncertain -> Zone_uncertain uncertain
+     | Ok trusted when Option.is_none (installed_workspace trusted ~keeper) -> Wrong_installation
      | Ok trusted -> judge trusted ~keeper ~sender_team_id ~sender_user_id ~place)
 ;;
 
@@ -196,6 +215,7 @@ let guest_code_givers environment ~keeper ~team_id =
     in
     let* trusted = Result.to_option (Authz_zone.read zone) in
     let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
+    let* _ = installed_workspace trusted ~keeper in
     Authz_state.slack_owner (trusted :> Authz_zone.snapshot).state engine
   in
   match owner with
@@ -224,6 +244,8 @@ let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error uncertain -> { decision = Zone_uncertain uncertain; operator_keeper = false }
+     | Ok trusted when Option.is_none (installed_workspace trusted ~keeper) ->
+       { decision = Wrong_installation; operator_keeper = false }
      | Ok trusted ->
        { decision = judge_link trusted ~keeper ~sender_team_id ~sender_user_id
        ; operator_keeper =

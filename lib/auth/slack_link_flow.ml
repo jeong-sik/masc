@@ -28,14 +28,13 @@ module Link = Transaction.Slack_link
 (* A personal link always uses the shared client. The Keeper's verified
    app ID is the only key into the operator's app registrations. *)
 let select clients return_to =
-  let app =
+  let target =
     match return_to with
-    | Link.Keeper (_, app) -> List.assoc_opt app.app_id clients.apps
-    | Link.Page | Link.Dashboard -> None
+    | Link.Keeper (_, app) ->
+      Connector_laws.Owner_registration (List.assoc_opt app.app_id clients.apps)
+    | Link.Page | Link.Dashboard -> Connector_laws.Personal_link
   in
-  match app with
-  | Some client -> Some (Link.App_specific, client)
-  | None -> Option.map (fun client -> Link.Shared, client) clients.shared
+  Connector_laws.select_login clients.shared target
 ;;
 
 let parameters source client : Link.client =
@@ -181,7 +180,6 @@ let link
   let* source, client =
     Option.to_result ~none:Installation_changed (select clients taken.return_to)
   in
-  let* () = check (parameters source client = taken.client) Installation_changed in
   let installation_matches () =
     match taken.return_to with
     | Link.Page | Link.Dashboard -> true
@@ -192,7 +190,14 @@ let link
          && Authz_types.Slack_team_id.equal current.team_id expected.team_id
        | None -> false)
   in
-  let* () = check (installation_matches ()) Installation_changed in
+  let* () =
+    check
+      (Connector_laws.may_exchange taken.client.source source
+         (String.equal taken.client.client_id (Login_client.client_id client))
+         (String.equal taken.client.redirect_uri (Login_client.redirect_uri client))
+         (installation_matches ()))
+      Installation_changed
+  in
   let* identity =
     Exchange.identity ~get ~post cache ~now:instant ~now_ms client ~code ~nonce:taken.nonce
     |> Result.map_error (fun error -> Exchange_failed error)
@@ -220,7 +225,11 @@ let link
         let* () = guard state ~at_ms in
         check (installation_matches ()) Installation_changed
       in
-      record (Authz_slack_link.register_owner zone ~person:taken.person ~engine_name
+      let* app_id =
+        Authz_types.Slack_app_id.of_string expected.app_id
+        |> Result.map_error (fun _ -> Installation_changed)
+      in
+      record (Authz_slack_link.register_owner zone ~person:taken.person ~engine_name ~app_id
                 ~guard:guard_owner ~draw identity)
     | Transaction.Slack_link.Page | Transaction.Slack_link.Dashboard ->
       record (Authz_slack_link.link_if zone ~person:taken.person ~guard ~draw

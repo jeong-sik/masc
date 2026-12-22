@@ -13,6 +13,7 @@ type t =
       }
   | Registered of
       { engine_name : Engine_name.t
+      ; app_id : Slack_app_id.t
       ; link_id : Slack_link_id.t
       ; user_id : User_id.t
       ; team_id : Slack_team_id.t
@@ -34,6 +35,7 @@ let equal a b =
   | Unlinked a, Unlinked b -> Slack_link_id.equal a.link_id b.link_id
   | Registered a, Registered b ->
     Engine_name.equal a.engine_name b.engine_name
+    && Slack_app_id.equal a.app_id b.app_id
     && Slack_link_id.equal a.link_id b.link_id
     && User_id.equal a.user_id b.user_id
     && Slack_team_id.equal a.team_id b.team_id
@@ -61,9 +63,11 @@ let account_body ~label ~scope ~link_id ~user_id ~team_id ~slack_user_id =
 let to_body = function
   | Linked { link_id; user_id; team_id; slack_user_id } ->
     account_body ~label:linked_label ~scope:[] ~link_id ~user_id ~team_id ~slack_user_id
-  | Registered { engine_name; link_id; user_id; team_id; slack_user_id } ->
+  | Registered { engine_name; app_id; link_id; user_id; team_id; slack_user_id } ->
     let* name = Authz_body.string (Engine_name.to_string engine_name) in
-    account_body ~label:registered_label ~scope:[ "keeper", name ] ~link_id ~user_id ~team_id ~slack_user_id
+    let* app = Authz_body.string (Slack_app_id.to_string app_id) in
+    account_body ~label:registered_label ~scope:[ "keeper", name; "app_id", app ]
+      ~link_id ~user_id ~team_id ~slack_user_id
   | Unlinked { link_id } ->
     let* event = Authz_body.string unlinked_label in
     let* link_id = Authz_body.string (Slack_link_id.to_string link_id) in
@@ -75,6 +79,7 @@ type error =
   | Unknown_event of string
   | Wrong_members
   | Invalid_keeper of Authz_id.error
+  | Invalid_app_id of Authz_id.error
   | Invalid_link_id of Authz_id.error
   | Invalid_user_id of Authz_id.error
   | Invalid_team_id of Authz_id.error
@@ -84,6 +89,7 @@ let error_to_string = function
   | Not_an_object -> "the body of a Slack link record is an object"
   | Unknown_event label -> Printf.sprintf "%S is not an event of a Slack link" label
   | Wrong_members -> "unexpected Slack account or Keeper owner record fields"
+  | Invalid_app_id error -> "invalid Slack app ID: " ^ Authz_id.error_to_string error
   | Invalid_keeper error -> "invalid Keeper: " ^ Authz_id.error_to_string error
   | Invalid_link_id error -> "the link id is not valid: " ^ Authz_id.error_to_string error
   | Invalid_user_id error -> "the user id is not valid: " ^ Authz_id.error_to_string error
@@ -111,9 +117,10 @@ let linked_of ~scope ~link_id ~user_id ~team_id ~slack_user_id =
   in
   match scope with
   | None -> Ok (Linked { link_id; user_id; team_id; slack_user_id })
-  | Some name ->
+  | Some (name, app) ->
+    let* app_id = Result.map_error (fun e -> Invalid_app_id e) (Slack_app_id.of_string app) in
     let* engine_name = Result.map_error (fun e -> Invalid_keeper e) (Engine_name.of_string name) in
-    Ok (Registered { engine_name; link_id; user_id; team_id; slack_user_id })
+    Ok (Registered { engine_name; app_id; link_id; user_id; team_id; slack_user_id })
 ;;
 
 let of_body (body : Authz_body.t) =
@@ -130,8 +137,8 @@ let of_body (body : Authz_body.t) =
         let* scope =
           match rest with
           | [] when String.equal event linked_label -> Ok None
-          | [ "keeper", Some name ] when String.equal event registered_label ->
-            Ok (Some name)
+          | [ "keeper", Some name; "app_id", Some app ] when String.equal event registered_label ->
+            Ok (Some (name, app))
           | _ -> Error Wrong_members
         in
         linked_of ~scope ~link_id ~user_id ~team_id ~slack_user_id

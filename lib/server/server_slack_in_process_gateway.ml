@@ -2216,7 +2216,7 @@ let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory
       | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
       | Slack_sender_access.Test_operator
       | Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
-      | Slack_sender_access.No_access_environment -> ambient ()
+      | Slack_sender_access.No_access_environment | Slack_sender_access.Wrong_installation -> ambient ()
     in
     if addressed_elsewhere then ambient ()
     else if opened_by_this_bot then turn ()

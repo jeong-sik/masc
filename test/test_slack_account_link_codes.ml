@@ -126,7 +126,7 @@ let an_unknown_text_is_no_code () =
 
 let control_codes_are_distinct () =
   let links = Codes.create () and guests = Slack_guest_codes.create () in
-  let owner_link = id Authz_types.Slack_link_id.of_string "owner link" "owner-link" in
+  let owner_link = Authz_record.Hash.genesis in
   let engine_name = id Authz_types.Engine_name.of_string "keeper" "luna" in
   let link = issue links alice in
   let guest = Slack_guest_codes.issue guests ~now:(at 0.) ~author:alice ~owner_link ~engine_name in

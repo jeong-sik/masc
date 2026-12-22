@@ -108,7 +108,7 @@ let of_turn ~keeper_name ~walk_owner ~turn_speaker ~dashboard_sender ~continuati
         | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
         | Slack_sender_access.Test_operator
         | Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
-        | Slack_sender_access.No_access_environment )
+        | Slack_sender_access.No_access_environment | Slack_sender_access.Wrong_installation )
     | None -> None
   in
   let dashboard_sender = dashboard_sender_now dashboard_sender in

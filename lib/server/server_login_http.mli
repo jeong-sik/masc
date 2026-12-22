@@ -78,7 +78,10 @@ val add_slack_link_routes
     [Keeper_access.check] admits that session at [Private_mutate], with the
     role and the narrowing read in the same state and no PAT. Its guest codes
     are {!Server_slack_guest_codes.store}, which the Slack gateway redeems. *)
-val slack_guest_routes : Login_routes.t -> Slack_guest_routes.t
+val slack_guest_routes
+  :  Login_routes.t
+  -> installation:(Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option)
+  -> Slack_guest_routes.t
 
 (** Registers [GET] of {!Slack_guest_routes.path}, [DELETE]
     under {!Slack_guest_routes.entry_prefix} and [POST] of

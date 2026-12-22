@@ -12,8 +12,8 @@
     The transport, the clock and the draws are arguments. This module does no
     I/O of its own; the zone writes the link. *)
 
-(** One shared client for personal links and installations without an
-    override. Each key in [apps] is the verified Slack app ID. *)
+(** [shared] serves personal links only. Owner registration requires a
+    client in [apps] keyed by the Keeper's verified Slack app ID. *)
 type clients =
   { shared : Login_client.t option
   ; apps : (string * Login_client.t) list

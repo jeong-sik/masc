@@ -62,7 +62,9 @@ export function slackGuestFailureWords(act: SlackGuestAct, error: ApiError): str
       return `${lead}: ${error.message}`
     case 'server':
       if (error.code === SERVER_BOOTING_CODE
-        || (act === 'register' && error.code === 'slack_keeper_app_unavailable')) return error.message
+        || (act === 'register' && (error.code === 'slack_keeper_app_unavailable'
+          || error.code === 'slack_keeper_login_unavailable'))) return error.message
+      if (act === 'code' && error.code === 'slack_owner_installation_changed') return error.message
       if (error.status === 503) return UNAVAILABLE
       return `${lead}: ${error.message}`
     case 'network':

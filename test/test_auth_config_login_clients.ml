@@ -232,6 +232,23 @@ let app_clients () =
     ((read [ "slack", client; apps ]).D.slack = (read [ "slack", client ]).D.slack)
 ;;
 
+let distinct_apps_require_distinct_clients () =
+  let read apps = decode (`Assoc [ "slack", client; "slack_apps", `Assoc apps ]) in
+  let second = client_with "client_id" (`String "second") in
+  let apps = [ "A1", client; "A2", second ] in
+  (match read apps with
+   | Error detail -> Alcotest.fail detail
+   | Ok cfg ->
+     Alcotest.(check bool) "the personal login can use one app's client" true
+       (Option.is_some cfg.D.slack && cfg.D.slack = List.assoc_opt "A1" cfg.D.slack_apps));
+  let duplicate = `Assoc [ "slack_apps", `Assoc [ "A1", client; "A2", client ] ] in
+  Alcotest.(check bool) "an app client is exclusive without a personal login too" true
+    (Result.is_error (decode duplicate));
+  let reused = client_with "client_secret_env" (`String "OTHER_SECRET") in
+  Alcotest.(check bool) "a different secret reference cannot give a second app the same client ID"
+    true (Result.is_error (read (apps @ [ "A3", reused ])))
+;;
+
 let invalid_app_clients () =
   let reject fields =
     match decode (`Assoc (("slack", client) :: fields)) with
@@ -246,8 +263,9 @@ let invalid_app_clients () =
   List.iter
     (fun id -> reject [ app (`Assoc [ id, client ]) ])
     [ ""; " "; " A1"; "A1 "; "A\000B"; "A/B" ];
+  let first = client_with "client_id" (`String "first") in
   List.iter
-    (fun invalid -> reject [ app (`Assoc [ "A1", client; "A2", invalid ]) ])
+    (fun invalid -> reject [ app (`Assoc [ "A1", first; "A2", invalid ]) ])
     [ `Null; client_without "client_id"; client_with "redirect_uri" (`String "")
     ; client_and "client_id" (`String "other"); client_and "client_secret" (`String "inline")
     ; client_and "client_secret_file" (`String "/etc/masc/secret")
@@ -273,6 +291,7 @@ let () =
     ; cases slack
     ; ( "slack_apps"
       , [ Alcotest.test_case "independent app and personal clients" `Quick app_clients
+        ; Alcotest.test_case "each Keeper app has its own client ID" `Quick distinct_apps_require_distinct_clients
         ; Alcotest.test_case "invalid or duplicate entries reject the file" `Quick invalid_app_clients
         ] )
     ; "all", [ Alcotest.test_case "all members" `Quick both_members ]

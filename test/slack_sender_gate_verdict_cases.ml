@@ -48,6 +48,7 @@ let decisions =
   ; Access.Linked_not_allowed (Access.Keeper_refuses alice)
   ; Access.Zone_uncertain Authz_zone.Store_answers_nothing
   ; Access.No_access_environment
+  ; Access.Wrong_installation
   ]
   @ List.concat_map
       (fun refusal ->
@@ -83,6 +84,7 @@ let each_decision_gives_its_verdict_on_each_path () =
     | Access.Linked_not_allowed (_ : Access.refusal) | Access.Guest_refused { linked = true; refusal = _ }
       -> "sender_not_allowed told", "sender_not_allowed silent"
     | Access.Zone_uncertain (_ : Authz_zone.uncertain) -> "retryable silent", "retryable silent"
+    | Access.Wrong_installation -> "sender_not_allowed silent", "sender_not_allowed silent"
     | Access.No_access_environment -> "sender_unjudged silent", "sender_unjudged silent"
   in
   List.iter
@@ -203,7 +205,7 @@ let each_decision_makes_its_presser () =
       | Access.Linked_not_allowed (_ : Access.refusal)
       | Access.Guest_refused { linked = _; refusal = _ }
       | Access.Zone_uncertain (_ : Authz_zone.uncertain)
-      | Access.No_access_environment ) as refused -> "not_allowed " ^ Access.decision_code refused
+      | Access.No_access_environment | Access.Wrong_installation ) as refused -> "not_allowed " ^ Access.decision_code refused
   in
   List.iter
     (fun decision ->

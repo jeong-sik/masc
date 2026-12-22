@@ -490,8 +490,9 @@ let session_caller state { Authz_browser_session.user_id; session_id; expires_at
     }
 ;;
 
-let slack_guest_routes login =
+let slack_guest_routes login ~installation =
   { Slack_guest_routes.login
+  ; installation
   ; may_change =
       (fun state signed_in engine_name ->
         Keeper_access.check

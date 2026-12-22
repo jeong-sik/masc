@@ -28,6 +28,10 @@ let recheck (received : Line.received) : Message.recheck =
   in
   match decision with
   | Access.Zone_uncertain uncertain -> Message.Undecided (Authz_zone.uncertain_to_string uncertain)
+  | Access.Wrong_installation ->
+    (match Slack_apps.open_keeper_bot ~keeper_name:engine_name with
+     | None -> Message.Undecided "the Keeper app is unavailable"
+     | Some _ -> Message.Refused { notice = None; detail = Access.decision_code decision })
   | Access.No_access_environment -> Message.Undecided "the process published no access to judge with"
   | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
   | Access.Test_operator

@@ -4,7 +4,7 @@ import type { Result } from '../../lib/result'
 
 export type SlackOwner =
   | { readonly state: 'unregistered' | 'another' | 'suspended' }
-  | { readonly state: 'active'; readonly teamId: string; readonly slackUserId: string }
+  | { readonly state: 'active' | 'disconnected' | 'app_changed' | 'workspace_changed'; readonly teamId: string; readonly slackUserId: string }
 
 export interface SlackGuestGrant {
   readonly grantId: string
@@ -53,6 +53,9 @@ function decodeOwner(raw: unknown): SlackOwner {
     case 'suspended':
     case 'another':
       return { state: raw.state }
+    case 'disconnected':
+    case 'app_changed':
+    case 'workspace_changed':
     case 'active':
       return { state: raw.state, ...account(raw) }
     default:
@@ -63,7 +66,7 @@ function decodeOwner(raw: unknown): SlackOwner {
 export function decodeSlackGuests(raw: unknown): SlackGuests {
   if (!isRecord(raw) || !Array.isArray(raw.grants)) throw new Error('Invalid Slack guests payload')
   const owner = decodeOwner(raw.owner)
-  if (owner.state !== 'active' && raw.grants.length) throw new Error('Missing active owner')
+  if (!('teamId' in owner) && raw.grants.length) throw new Error('Missing owner link')
   const seen = new Set<string>()
   const grants = raw.grants.map((row: unknown) => {
     if (!isRecord(row)) throw new Error('Invalid Slack invitation')

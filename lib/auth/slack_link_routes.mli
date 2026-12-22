@@ -84,7 +84,7 @@ val list : t -> Authz_browser_request.request -> Login_routes.answer
     installation and returns to its connection settings. It answers
     503 with code [slack_keeper_app_unavailable] without a verified app
     or [slack_keeper_login_unavailable] without a usable login client.
-    An app-specific client takes precedence over the shared client.
+    Owner registration never uses the personal login configuration.
     A personal link takes an object with an optional ["return": "dashboard"]. The return names the screen the browser
     goes back to after the callback: the Slack tab of the dashboard
     ([/dashboard#/account/slack]) for ["dashboard"], and {!page_path} when it

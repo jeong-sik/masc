@@ -121,7 +121,30 @@ let with_temp_base f =
     Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote base))) f)
 ;;
 
+let install_apps ~workspace =
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" }
+    ; other_keeper, Slack_apps.Starting { bot_token = "xoxb-fixture-other" } ];
+  let claim keeper_name team_id bot_user_id bot_app_id =
+    let bot : Slack_app.bot_identity =
+      { bot_user_id; team_id; bot_app_id; bot_name = None; team_name = None }
+    in
+    match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot_app_id) with
+    | Ok () -> ()
+    | Error _ -> fail "the Keeper's app did not open"
+  in
+  claim keeper workspace own_bot "AOWN";
+  claim other_keeper host_team "UOTHERBOT" "AOTHER"
+;;
+
 let with_rig f =
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  install_apps ~workspace:team;
   with_temp_base @@ fun () ->
   List.iter
     (fun id ->
@@ -137,7 +160,7 @@ let with_rig f =
       | Ok (_ : Authz_types.Slack_link_id.t) -> ()
       | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error))
     [ fixture.admin_user_id, "U0ADMIN1"; fixture.worker_user_id, "U0MEMBER1" ];
-  ignore (F.register_slack_owner fixture ~keeper ~owner:fixture.admin_user_id ~team ~user:"U0ADMIN1");
+  ignore (F.register_slack_owner fixture ~app_id:"AOWN" ~keeper ~owner:fixture.admin_user_id ~team ~user:"U0ADMIN1");
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
   let base_dir = Env_config_core.base_path () in
@@ -310,7 +333,7 @@ let grant_guest ?(draw = "guest-grant-1") (rig : t) subject =
   let subject =
     match (subject : Authz_slack_guest_event.subject) with
     | Person { team_id; slack_user_id } ->
-      let owner_link = Result.get_ok (Authz_types.Slack_link_id.of_string "link-u0admin1") in
+      let owner_link = F.slack_owner_link rig.fixture ~keeper in
       Authz_slack_guest_event.By_code { team_id; slack_user_id; owner_link }
     | (Channel _ | By_code _) as subject -> subject
   in

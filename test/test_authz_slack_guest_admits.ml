@@ -34,8 +34,8 @@ let grant_of text = get (Slack_guest_grant_id.of_string text)
 let with_installation f =
   F.with_fixture_eio ~operator_keepers:[ operator_keeper ] (fun t ->
     F.create_person_keeper t ~owner:t.F.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
-    ignore (F.register_slack_owner t ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN");
-    ignore (F.register_slack_owner t ~keeper:person_keeper ~owner:t.worker_user_id ~team:"T0TEAM1" ~user:"UWORKER");
+    ignore (F.register_slack_owner t ~app_id:"A1" ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN");
+    ignore (F.register_slack_owner t ~app_id:"A2" ~keeper:person_keeper ~owner:t.worker_user_id ~team:"T0TEAM1" ~user:"UWORKER");
     f t)
 ;;
 
@@ -44,8 +44,8 @@ let grant ?(keeper = workers) ?subject (t : F.t) ~author id =
     match subject with
     | Some subject -> subject
     | None ->
-      let owner_link, _ = Option.get (Authz_state.slack_owner (Z.snapshot t.zone).state keeper) in
-      E.By_code { owner_link; team_id = team; slack_user_id = guest_user }
+      let binding, _ = Option.get (Authz_state.slack_owner (Z.snapshot t.zone).state keeper) in
+      E.By_code { owner_link = binding.owner_link; team_id = team; slack_user_id = guest_user }
   in
   match G.grant t.zone ~author ~engine_name:keeper ~subject ~draw:(fun () -> id) with
   | Ok grant_id -> grant_id
@@ -146,12 +146,12 @@ let a_held_grant_alone_lets_nobody_in () =
 let owner_unlink_withdraws_invitations () =
   with_installation (fun t ->
     ignore (grant t ~author:t.worker_user_id "guest-1");
-    let owner_link, _ = Option.get (Authz_state.slack_owner (Z.snapshot t.zone).state workers) in
-    ignore (get (Authz_slack_link.unlink t.zone ~person:t.worker_user_id owner_link));
+    let binding, _ = Option.get (Authz_state.slack_owner (Z.snapshot t.zone).state workers) in
+    ignore (get (Authz_slack_link.unlink t.zone ~person:t.worker_user_id binding.link_id));
     Alcotest.(check string) "inactive link" (refused G.Not_a_guest) (admitted t);
     Alcotest.(check bool) "cannot manage guests on a suspended link" true
       (Result.is_error (G.revoke t.zone ~author:t.worker_user_id (grant_of "guest-1")));
-    let subject = E.By_code { owner_link; team_id = other_team; slack_user_id = other_user } in
+    let subject = E.By_code { owner_link = binding.owner_link; team_id = other_team; slack_user_id = other_user } in
     Alcotest.(check bool) "a code cannot outlive its issuer's link" true
       (Result.is_error (G.grant t.zone ~author:t.worker_user_id ~engine_name:workers ~subject
         ~draw:(fun () -> "guest-2"))))

@@ -238,16 +238,14 @@ let return_of_json (json : Yojson.Safe.t) =
 
 (* Pin only the public OAuth parameters. The secret is loaded by the
    account server and never goes to the browser. *)
-type slack_source = Shared | App_specific
-
 type slack_client =
-  { source : slack_source
+  { source : Connector_laws.login_source
   ; client_id : string
   ; redirect_uri : string
   }
 
 let slack_client_json { source; client_id; redirect_uri } =
-  let source = match source with Shared -> "shared" | App_specific -> "app" in
+  let source = match source with Connector_laws.Shared_login -> "shared" | Installed_login -> "app" in
   `Assoc [ "source", `String source; "id", `String client_id; "redirect", `String redirect_uri ]
 ;;
 
@@ -255,7 +253,10 @@ let slack_client_of_json (json : Yojson.Safe.t) =
   match json with
   | `Assoc [ "source", `String kind; "id", `String client_id; "redirect", `String redirect_uri ] ->
     let source =
-      match kind with "shared" -> Some Shared | "app" -> Some App_specific | _ -> None
+      match kind with
+      | "shared" -> Some Connector_laws.Shared_login
+      | "app" -> Some Connector_laws.Installed_login
+      | _ -> None
     in
     Option.map (fun source -> { source; client_id; redirect_uri }) source
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
@@ -495,9 +496,8 @@ module Slack_link = struct
     | Dashboard
     | Keeper of Authz_types.Engine_name.t * slack_installation
 
-  type source = slack_source = Shared | App_specific
   type client = slack_client =
-    { source : source
+    { source : Connector_laws.login_source
     ; client_id : string
     ; redirect_uri : string
     }

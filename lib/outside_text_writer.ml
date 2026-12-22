@@ -36,11 +36,12 @@ let read_facts environment ~keeper =
         | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off (_ : Authz_types.Workspace_id.t) ->
           Unread
         | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) ->
-          (* A Keeper name no grant can hold has no guests. *)
-          Snapshot
-            { trusted
-            ; keeper = Result.to_option (Authz_types.Engine_name.of_string keeper)
-            }))
+          if Option.is_none (Slack_sender_access.installed_workspace trusted ~keeper) then Unread
+          else
+            Snapshot
+              { trusted
+              ; keeper = Result.to_option (Authz_types.Engine_name.of_string keeper)
+              }))
 ;;
 
 let guest_or trusted ~keeper ~team_id ~slack_user_id fallback : person Laws.account_fact =

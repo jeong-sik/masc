@@ -12,6 +12,7 @@ let ( let* ) = Result.bind
 type t =
   { login : Login_routes.t
   ; may_change : Authz_state.t -> Authz_browser_session.signed_in -> Engine_name.t -> bool
+  ; installation : Engine_name.t -> Oidc_login_transaction.Slack_link.installation option
   ; codes : Slack_guest_codes.store
   }
 
@@ -183,7 +184,7 @@ type ownership =
   | Unregistered
   | Another
   | Suspended
-  | Active of Slack_link_id.t * Authz_slack_link_state.link
+  | Owner of Authz_slack_link_state.binding * Authz_slack_link_state.link
 
 let ownership state user engine =
   match Authz_slack_link_state.registration state.S.slack_links engine with
@@ -192,12 +193,32 @@ let ownership state user engine =
   | Some _ ->
     (match S.slack_owner state engine with
      | None -> Suspended
-     | Some (id, link) -> Active (id, link))
+     | Some (binding, link) -> Owner (binding, link))
+;;
+
+type connection = Connected | Disconnected | App_changed | Workspace_changed
+
+let connection t engine binding (link : Authz_slack_link_state.link) =
+  match t.installation engine with
+  | None -> Disconnected
+  | Some app when not (Slack_team_id.equal app.team_id link.team_id) -> Workspace_changed
+  | Some app ->
+    if Authz_slack_link_state.matches_installation (binding, link)
+         ~app_id:app.app_id ~team_id:(Slack_team_id.to_string app.team_id)
+    then Connected
+    else App_changed
+;;
+
+let connection_name = function
+  | Connected -> "active"
+  | Disconnected -> "disconnected"
+  | App_changed -> "app_changed"
+  | Workspace_changed -> "workspace_changed"
 ;;
 
 let listed state id (grant_id, { Gs.engine_name = _; subject }) =
   match subject with
-  | E.By_code { team_id; slack_user_id; owner_link } when Slack_link_id.equal owner_link id ->
+  | E.By_code { team_id; slack_user_id; owner_link } when Authz_record.Hash.equal owner_link id ->
     let pending =
       match S.revocation state (Authz_records.Subject.Slack_guest_grant grant_id) with
       | Authz_records.Revocation_state.Pending -> true
@@ -224,8 +245,10 @@ let list t request ~query =
       | Unregistered -> inactive "unregistered"
       | Another -> inactive "another"
       | Suspended -> inactive "suspended"
-      | Active (id, link) ->
-        ( `Assoc [ state_member, `String "active"
+      | Owner (binding, link) ->
+        let id = binding.owner_link in
+        let status = connection t engine binding link in
+        ( `Assoc [ state_member, `String (connection_name status)
                  ; team_member, `String (Slack_team_id.to_string link.team_id)
                  ; slack_user_member, `String (Slack_user_id.to_string link.slack_user_id) ]
         , List.filter_map (listed state id) (S.slack_guests_of state engine) )
@@ -236,7 +259,7 @@ let list t request ~query =
 let as_owner t request ~parse =
   let* session, state, engine, named = acting_on t request ~parse in
   match ownership state session.Bs.user_id engine with
-  | Active (owner_link, _) -> Ok (session.Bs.user_id, owner_link, state, engine, named)
+  | Owner (binding, _) -> Ok (session.Bs.user_id, binding.owner_link, state, engine, named)
   | Unregistered | Suspended | Another -> Error (refused R.Forbidden_403 (not_allowed engine))
 ;;
 
@@ -246,9 +269,22 @@ let as_owner t request ~parse =
    the session may change it: no request takes a code in another person's
    name, or for a Keeper its person may not change. *)
 let code t request ~body =
-  match as_owner t request ~parse:(fun () -> code_request body) with
+  let authorize () =
+    let* session, state, engine, () = acting_on t request ~parse:(fun () -> code_request body) in
+    match ownership state session.Bs.user_id engine with
+    | Owner (binding, link) ->
+      (match connection t engine binding link with
+       | Connected -> Ok (session.Bs.user_id, binding.owner_link, engine)
+       | Disconnected | App_changed | Workspace_changed ->
+         Error
+           (R.json R.Service_unavailable_503
+              [ "code", `String "slack_owner_installation_changed"
+              ; "error", `String "이 Keeper의 Slack 앱 연결과 주인 인증을 확인한 뒤 코드를 다시 발급해 주세요." ]))
+    | Unregistered | Suspended | Another -> Error (refused R.Forbidden_403 (not_allowed engine))
+  in
+  match authorize () with
   | Error answer -> answer
-  | Ok (user_id, owner_link, _, engine_name, ()) ->
+  | Ok (user_id, owner_link, engine_name) ->
     let now = t.login.R.now () in
     let guest_code = Slack_guest_codes.issue t.codes ~now ~owner_link ~author:user_id ~engine_name in
     let expires_at_ms =
@@ -273,7 +309,7 @@ let revoke t request ~grant_id ~query =
   | Ok (user_id, id, state, engine_name, grant_id) ->
     (match Gs.find state.S.slack_guests grant_id with
      | Some { Gs.engine_name = granted_to; subject = E.By_code { owner_link; _ } }
-       when Engine_name.equal granted_to engine_name && Slack_link_id.equal owner_link id ->
+       when Engine_name.equal granted_to engine_name && Authz_record.Hash.equal owner_link id ->
        (match Authz_slack_guest.revoke t.login.R.zone ~author:user_id grant_id with
         | Ok () -> { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
         | Error error -> failed error)

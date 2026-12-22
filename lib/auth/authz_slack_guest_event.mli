@@ -1,10 +1,10 @@
 (** The immutable authorization log records a redeemed invitation with
-    [event=invited], its exact [owner_link], Keeper and Slack account.
+    [event=invited], its [owner_link] (the registration record hash), Keeper and Slack account.
     [Person] and [Channel] records remain readable for log integrity and
     revocation. Neither is evidence that the account redeemed a code. *)
 type subject =
   | By_code of
-      { owner_link : Authz_types.Slack_link_id.t
+      { owner_link : Authz_record.Hash.t
       ; team_id : Authz_types.Slack_team_id.t
       ; slack_user_id : Authz_types.Slack_user_id.t
       }
@@ -43,7 +43,7 @@ type error =
   | Wrong_members
       (** An object, but not exactly the members of one event, in their order,
           each a string. *)
-  | Invalid_owner_link of Authz_id.error
+  | Invalid_owner_link
   | Invalid_grant_id of Authz_id.error
   | Invalid_engine_name of Authz_id.error
   | Invalid_team_id of Authz_id.error

@@ -26,11 +26,23 @@ type entry =
    instead of keeping an index beside them. *)
 module Keepers = Map.Make (Engine_name)
 
-type t = { links : entry Link_map.t; owners : Slack_link_id.t Keepers.t }
+type binding =
+  { link_id : Slack_link_id.t
+  ; app_id : Slack_app_id.t
+  ; owner_link : Authz_record.Hash.t
+  }
+
+type t = { links : entry Link_map.t; owners : binding Keepers.t }
 
 let registration t keeper =
-  Option.bind (Keepers.find_opt keeper t.owners) (fun id ->
-    Option.map (fun entry -> id, entry.link) (Link_map.find_opt id t.links))
+  Option.bind (Keepers.find_opt keeper t.owners) (fun binding ->
+    Option.map (fun entry -> binding, entry.link) (Link_map.find_opt binding.link_id t.links))
+;;
+
+let matches_installation (binding, account) ~app_id ~team_id =
+  Connector_laws.same_installation
+    (String.equal (Slack_app_id.to_string binding.app_id) app_id)
+    (String.equal (Slack_team_id.to_string account.team_id) team_id)
 ;;
 
 let empty = { links = Link_map.empty; owners = Keepers.empty }
@@ -142,7 +154,7 @@ let unlink t ~author ~link_id =
 
 (* The author is matched before the event, so a branch says what each author
    may write. *)
-let register t ~manager ~author ~is_active ~engine_name ~link_id ~user_id ~team_id ~slack_user_id =
+let register t ~record_hash ~app_id ~manager ~author ~is_active ~engine_name ~link_id ~user_id ~team_id ~slack_user_id =
   let open Connector_laws in
   let previous =
     match registration t engine_name with
@@ -162,17 +174,28 @@ let register t ~manager ~author ~is_active ~engine_name ~link_id ~user_id ~team_
       | Some (id, _) -> Error (Account_already_linked id)
       | None -> link t ~author ~is_active ~link_id ~user_id ~team_id ~slack_user_id
     in
-    Result.map (fun t -> { t with owners = Keepers.add engine_name link_id t.owners }) bound
+    Result.map
+      (fun t ->
+        let prior = Keepers.find_opt engine_name t.owners in
+        let owner_link =
+          Connector_laws.invitation_scope record_hash
+            (Option.map (fun old -> old.owner_link) prior)
+            (Option.exists (fun old -> Slack_link_id.equal link_id old.link_id) prior)
+            (Option.exists (fun old -> Slack_app_id.equal app_id old.app_id) prior)
+        in
+        let binding = { link_id; app_id; owner_link } in
+        { t with owners = Keepers.add engine_name binding t.owners })
+      bound
 ;;
 
-let apply ?(manager = fun _ _ -> false) t ~(author : Author.t) ~is_active (event : E.t) =
+let apply ?(manager = fun _ _ -> false) t ~record_hash ~(author : Author.t) ~is_active (event : E.t) =
   match author, event with
   | ( Author.Authenticated (Principal.Human id)
     , E.Linked { link_id; user_id; team_id; slack_user_id } ) ->
     link t ~author:id ~is_active ~link_id ~user_id ~team_id ~slack_user_id
   | Author.Authenticated (Principal.Human id),
-    E.Registered { engine_name; link_id; user_id; team_id; slack_user_id } ->
-    register t ~manager ~author:id ~is_active ~engine_name ~link_id ~user_id ~team_id ~slack_user_id
+    E.Registered { engine_name; app_id; link_id; user_id; team_id; slack_user_id } ->
+    register t ~record_hash ~app_id ~manager ~author:id ~is_active ~engine_name ~link_id ~user_id ~team_id ~slack_user_id
   | Author.Authenticated (Principal.Human id), E.Unlinked { link_id } ->
     unlink t ~author:id ~link_id
   | Author.Authenticated (Principal.Service _ as principal), (E.Linked _ | E.Registered _ | E.Unlinked _) ->

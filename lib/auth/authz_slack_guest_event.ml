@@ -6,7 +6,7 @@ let ( let* ) = Result.bind
 
 type subject =
   | By_code of
-      { owner_link : Slack_link_id.t
+      { owner_link : Authz_record.Hash.t
       ; team_id : Slack_team_id.t
       ; slack_user_id : Slack_user_id.t
       }
@@ -30,7 +30,7 @@ type t =
 let equal_subject a b =
   match a, b with
   | By_code a, By_code b ->
-    Slack_link_id.equal a.owner_link b.owner_link && Slack_team_id.equal a.team_id b.team_id
+    Authz_record.Hash.equal a.owner_link b.owner_link && Slack_team_id.equal a.team_id b.team_id
     && Slack_user_id.equal a.slack_user_id b.slack_user_id
   | By_code _, (Person _ | Channel _) | (Person _ | Channel _), By_code _ -> false
   | Person a, Person b ->
@@ -64,7 +64,7 @@ let granted_body ?(scope = []) ~label ~grant_id ~engine_name ~team_id (subject_m
 
 let to_body = function
   | Granted { grant_id; engine_name; subject = By_code { team_id; slack_user_id; owner_link } } ->
-    let* owner = Authz_body.string (Slack_link_id.to_string owner_link) in
+    let* owner = Authz_body.string (Authz_record.Hash.to_hex owner_link) in
     granted_body ~scope:[ "owner_link", owner ] ~label:invited_label ~grant_id ~engine_name ~team_id
       ("slack_user_id", Slack_user_id.to_string slack_user_id)
   | Granted { grant_id; engine_name; subject = Person { team_id; slack_user_id } } ->
@@ -91,7 +91,7 @@ type error =
   | Not_an_object
   | Unknown_event of string
   | Wrong_members
-  | Invalid_owner_link of Authz_id.error
+  | Invalid_owner_link
   | Invalid_grant_id of Authz_id.error
   | Invalid_engine_name of Authz_id.error
   | Invalid_team_id of Authz_id.error
@@ -102,7 +102,7 @@ let error_to_string = function
   | Not_an_object -> "the body of a Slack guest record is an object"
   | Unknown_event label -> Printf.sprintf "%S is not an event of a Slack guest grant" label
   | Wrong_members -> "unexpected Slack invitation record fields"
-  | Invalid_owner_link error -> "invalid Slack owner link: " ^ Authz_id.error_to_string error
+  | Invalid_owner_link -> "invalid Slack owner registration reference"
   | Invalid_grant_id error -> "the grant id is not valid: " ^ Authz_id.error_to_string error
   | Invalid_engine_name error -> "the engine name is not valid: " ^ Authz_id.error_to_string error
   | Invalid_team_id error -> "the Slack team id is not valid: " ^ Authz_id.error_to_string error
@@ -170,7 +170,7 @@ let of_body (body : Authz_body.t) =
         ; "team_id", Some team_id; "slack_user_id", Some user
         ; "owner_link", Some link ] ->
         let* owner_link =
-          Result.map_error (fun e -> Invalid_owner_link e) (Slack_link_id.of_string link)
+          Option.to_result ~none:Invalid_owner_link (Authz_record.Hash.of_hex link)
         in
         granted_of ~grant_id ~engine_name ~team_id ~subject_of:(fun team_id ->
           let* slack_user_id =

@@ -113,10 +113,36 @@ let turn_accounts_off (t : F.t) =
           { Authz_mode_event.event = Authz_mode_event.Off; workspace_id = t.workspace_id }))
 ;;
 
+let open_app keeper_name ~workspace =
+  let bot_user_id, bot_app_id =
+    if String.equal keeper_name operator_keeper then "U0ADMINBOT", "A0OPERATOR"
+    else "U0MEMBERBOT", "A0PERSON"
+  in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id; bot_app_id; team_id = workspace; bot_name = None; team_name = None }
+  in
+  Slack_apps.upsert_keeper_app ~keeper_name
+    (Slack_apps.Starting { bot_token = "xoxb-fixture-" ^ bot_app_id });
+  get (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot_app_id))
+;;
+
+let with_apps f =
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  List.iter (fun keeper -> open_app keeper ~workspace:team) [ operator_keeper; person_keeper ];
+  f ()
+;;
+
 (* An Admin with a linked account, a member with one, an Operator Keeper and
    the member's Person Keeper. *)
 let with_installation f =
   F.with_fixture_eio ~operator_keepers:[ operator_keeper ] (fun t ->
+    with_apps @@ fun () ->
     F.create_person_keeper t ~owner:t.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
     link t ~person:t.admin_user_id ~account:"U0ADMIN1";
     link t ~person:t.worker_user_id ~account:"U0MEMBER1";
@@ -124,6 +150,8 @@ let with_installation f =
     let register keeper person account =
       let registration =
         get (Authz_slack_link.register_owner t.zone ~person
+          ~app_id:(get (Authz_types.Slack_app_id.of_string
+            (if String.equal keeper operator_keeper then "A0OPERATOR" else "A0PERSON")))
           ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
           ~guard:(fun _ ~at_ms:_ -> Ok ())
           ~draw:(fun () -> "owner-link") (proof account))
@@ -220,10 +248,10 @@ let grant (t : F.t) ~author ~keeper subject =
   let subject =
     match (subject : Authz_slack_guest_event.subject) with
     | Person { team_id; slack_user_id } ->
-      let owner_link, _ =
+      let binding, _ =
         Option.get (Authz_state.slack_owner (Authz_zone.snapshot t.zone).state engine_name)
       in
-      Authz_slack_guest_event.By_code { owner_link; team_id; slack_user_id }
+      Authz_slack_guest_event.By_code { owner_link = binding.owner_link; team_id; slack_user_id }
     | (Channel _ | By_code _) as value -> value
   in
   match
@@ -240,6 +268,32 @@ let person_subject account =
     { team_id = get (Authz_types.Slack_team_id.of_string team)
     ; slack_user_id = get (Authz_types.Slack_user_id.of_string account)
     }
+;;
+
+let access_follows_the_verified_app_and_not_its_token () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and guest = "U0STRANGER" in
+    grant t ~author:t.admin_user_id ~keeper (person_subject guest);
+    let exchange ~app ~token ~user =
+      let bot : Slack_app.bot_identity =
+        { bot_user_id = user; bot_app_id = app; team_id = team
+        ; bot_name = None; team_name = None }
+      in
+      Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token = token });
+      get (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some app))
+    in
+    let standing () = List.map (fun user -> code (decide t ~keeper user)) [ "U0ADMIN1"; guest ] in
+    exchange ~app:"A0OPERATOR" ~token:"xoxb-rotated" ~user:"U0ADMINBOT";
+    check (list string) "same app, new token" [ "linked_and_allowed"; "guest" ] (standing ());
+    exchange ~app:"A0NEWAPP" ~token:"xoxb-replacement" ~user:"U0NEWBOT";
+    check (list string) "new app in the same team"
+      [ "wrong_installation"; "wrong_installation" ] (standing ());
+    let pressed =
+      A.decide_presser (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper ~sender_team_id:(Some team) ~sender_user_id:"U0ADMIN1"
+    in
+    check string "the previous owner cannot approve on the new app"
+      "wrong_installation" (code pressed.decision))
 ;;
 
 let general_subject =
@@ -502,6 +556,7 @@ let operator_slack_turn_rechecks_owner () =
     check string "owner disconnected while queued" "refused" (run ());
     check bool "the first registration stays reserved" true
       (Result.is_error (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
+        ~app_id:(get (Authz_types.Slack_app_id.of_string "A0OPERATOR"))
         ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
         ~guard:(fun _ ~at_ms:_ -> Ok ())
         ~draw:(fun () -> "another-link") (proof "U0ALSOADMIN"))))
@@ -665,7 +720,7 @@ let guest_rules_read_the_recorded_writers_standing () =
         (match decide t ~keeper:operator_keeper user with
          | A.Linked_and_allowed _ | Guest _ | Test_operator -> true
          | Not_linked | Linked_not_allowed _ | Guest_refused _
-         | No_access_environment | Zone_uncertain _ -> false))
+         | No_access_environment | Wrong_installation | Zone_uncertain _ -> false))
   in
   exercise "U0STRANGER" ~linked:false ~after_revocation:L.Stranger;
   exercise "U0MEMBER1" ~linked:true ~after_revocation:L.Linked_person
@@ -1098,6 +1153,7 @@ let () =
     "slack_sender_access"
     [ ( "decision"
       , [ test_case "an Admin, an Operator Keeper" `Quick an_admin_talks_to_an_operator_keeper
+        ; test_case "app replacement and token rotation" `Quick access_follows_the_verified_app_and_not_its_token
         ; test_case "a member, an Operator Keeper" `Quick a_member_does_not_talk_to_an_operator_keeper
         ; test_case "not linked" `Quick an_unlinked_account_is_asked_to_link
         ; test_case "no turn permission" `Quick a_person_without_the_turn_permission_does_not_talk

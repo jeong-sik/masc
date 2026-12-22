@@ -190,14 +190,24 @@ chmod 600 /<absolute path>/github-client-secret
   separate consent for `openid profile` when linking a Slack account.
 - `slack_apps` maps each exact Slack **App ID** to a client with the three
   fields shown above. Use that app's OAuth **Client ID** in `client_id`.
-  For owner registration, the server uses the client for the Keeper's
-  verified app. If the entry exists, a failed login stays with that client.
-  This works even when the shared login app cannot reach that workspace.
-- The optional `slack` member holds one shared client. Personal OAuth
-  links use this client. Keeper owner registration uses it only when the
-  app has no entry in `slack_apps`. A manager must start owner registration
-  in the Keeper's settings. DM codes can link a personal account or grant
-  guest access. Only Keeper OAuth can register the owner.
+  Each Keeper uses one app, including when several Keepers share a
+  workspace. Two app entries with the same Client ID prevent startup.
+  Owner registration requires an entry for the verified app. If it is
+  missing, the server returns `slack_keeper_login_unavailable` before
+  starting OAuth. Add the entry and restart the account server.
+- The optional `slack` member serves personal OAuth links only. An app
+  can also provide personal sign-in if you explicitly configure it here.
+  A manager starts owner registration in the Keeper's settings. DM codes
+  can link a personal account or grant guest access. Only Keeper OAuth can
+  register the owner.
+  Existing personal Slack links and person or channel grants remain readable.
+  They give no ownership or invitation rights. Register each Keeper from its
+  settings and invite its guests again. Only development builds wrote
+  `keeper_owner` records without an App ID. Such a record cannot be replayed
+  as authority for any app and prevents the authorization log from loading.
+  Before testing an unreleased build, back up the complete authorization
+  store and log together. Keep test data separate from the live account
+  server. Never edit an authorization log to supply a missing App ID.
   Upgrade the server before adding `slack_apps`. See the
   [Slack app setup guide](slack-keeper-app.ko.md) for a configuration example.
 - The server does not start when `client_id` is empty, when the variable

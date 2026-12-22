@@ -110,7 +110,7 @@ let takes_guest_code = function
   | Access.Guest { grant = _; linked = _ }
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Zone_uncertain (_ : Authz_zone.uncertain)
-  | Access.No_access_environment -> false
+  | Access.No_access_environment | Access.Wrong_installation -> false
 ;;
 
 let verdict
@@ -145,6 +145,8 @@ let verdict
       { notice = None
       ; receipt = Error (Gw.Retryable_refusal (Authz_zone.uncertain_to_string uncertain))
       }
+  | (Owner_turn | Isolated_reply | Decline), Access.Wrong_installation ->
+    Turned_away { notice = None; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) }
   | (Owner_turn | Isolated_reply | Decline), Access.No_access_environment ->
     Turned_away { notice = None; receipt = Ok (Gw.Intentionally_ignored Gw.Sender_unjudged) }
 ;;
@@ -178,7 +180,7 @@ let has_no_live_link = function
   | Access.Guest_refused { linked = true; refusal = _ }
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Zone_uncertain (_ : Authz_zone.uncertain)
-  | Access.No_access_environment -> false
+  | Access.No_access_environment | Access.Wrong_installation -> false
 ;;
 
 (* A link id and a guest grant id, drawn as the server draws them: 64
@@ -313,7 +315,7 @@ let judged
      (match path with
       | Turn -> ()
       | Ambient | Home -> turned_away "a guest is answered on the turn path only")
-   | Access.Not_linked -> turned_away "-"
+   | Access.Not_linked | Access.Wrong_installation -> turned_away "-"
    | Access.Linked_not_allowed refusal -> turned_away (refusal_detail refusal)
    | Access.Guest_refused { linked = _; refusal } ->
      turned_away (Authz_slack_guest.refusal_to_string refusal)
@@ -416,7 +418,7 @@ let gate ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id
     Access.decide environment ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
   in
   match decision with
-  | Access.Zone_uncertain _ ->
+  | Access.Zone_uncertain _ | Access.Wrong_installation ->
     judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision
   | Access.Linked_and_allowed _ | Access.Guest _ | Access.Not_linked
   | Access.Linked_not_allowed _ | Access.Guest_refused _ | Access.Test_operator
@@ -456,7 +458,7 @@ let judge_presser ~keeper_name ~user_team_id ~user_id =
   | Access.Linked_not_allowed (_ : Access.refusal)
   | Access.Guest_refused { linked = _; refusal = _ }
   | Access.Test_operator
-  | Access.No_access_environment -> Ok { presser = presser_of_decision decision; operator_keeper }
+  | Access.No_access_environment | Access.Wrong_installation -> Ok { presser = presser_of_decision decision; operator_keeper }
 ;;
 
 let approval_refusal_notice = function

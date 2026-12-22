@@ -151,7 +151,7 @@ let error_name : E.error -> string = function
   | E.Invalid_grant_id error -> "invalid grant id: " ^ id_error_name error
   | E.Invalid_engine_name error -> "invalid engine name: " ^ id_error_name error
   | E.Invalid_team_id error -> "invalid team id: " ^ id_error_name error
-  | E.Invalid_owner_link error -> "invalid owner link: " ^ id_error_name error
+  | E.Invalid_owner_link -> "invalid owner link"
   | E.Invalid_slack_user_id error -> "invalid slack user id: " ^ id_error_name error
   | E.Invalid_channel_id error -> "invalid channel id: " ^ id_error_name error
 ;;

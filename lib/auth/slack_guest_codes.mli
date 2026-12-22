@@ -34,7 +34,7 @@ val lifetime : Ptime.Span.t
 val issue
   :  store
   -> now:Ptime.t
-  -> owner_link:Authz_types.Slack_link_id.t
+  -> owner_link:Authz_record.Hash.t
   -> author:Authz_types.User_id.t
   -> engine_name:Authz_types.Engine_name.t
   -> string
@@ -58,4 +58,4 @@ val redeem
   -> now:Ptime.t
   -> engine_name:Authz_types.Engine_name.t
   -> string
-  -> (Authz_types.User_id.t * Authz_types.Slack_link_id.t) option
+  -> (Authz_types.User_id.t * Authz_record.Hash.t) option

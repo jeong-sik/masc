@@ -64,9 +64,17 @@ function options(field: Field, policy: Policy, rule: Rule, change: (rule: Rule) 
   `
 }
 
+export function approvalProblems(policy: Policy | undefined): readonly string[] {
+  if (!policy) return []
+  if (!policy.readable) {
+    return ['승인 규칙을 모두 읽지 못했습니다. 다른 사람이 쓴 글이 있는 세션은 외부 작업 전에 승인을 요청합니다.']
+  }
+  return policy.problems
+}
+
 export function ApprovalRules({ policy, keepers, rules, enabled, editable, onChange }: Props) {
   const [adding, setAdding] = useState<Rule | null>(null)
-  if (!editable && rules.length === 0 && policy.readable) return null
+  if (!editable && rules.length === 0) return null
 
   const form = (rule: Rule, index: number | null) => {
     const change = (next: Rule) => {
@@ -114,7 +122,6 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, onCha
 
   return html`
     <div className="pb-approval">
-      ${!policy.readable && html`<p role="alert">승인 규칙을 모두 읽지 못했습니다. 다른 사람이 쓴 글이 있는 세션은 외부 작업 전에 승인을 요청합니다.</p>`}
       <details>
         <summary>도구 실행 승인 · ${rules.length}개 ${!enabled && ' · 패치 꺼짐'}</summary>
         <div className="pb-approval-body">

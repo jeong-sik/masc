@@ -5008,6 +5008,30 @@ writers = ["guest", "linked_person", "web"]
 ask = ["hands_off", "sends_to_network"]
 |}
 
+let test_outside_text_posture_changes () =
+  let module T = Patchbay_toml in
+  let open Outside_text_laws in
+  let row name = { rule_keeper = name; rule_writers = [Guest]; rule_ask = [Runs_code] } in
+  let rows = [row "desk"; row "desk"; row "lobby"] in
+  let state = ref (T.Registered Native_read) and lookups = ref [] in
+  let keeper name =
+    lookups := name :: !lookups;
+    if String.equal name "desk" then !state else T.Registered Native_none
+  in
+  let problems () = T.outside_text_problems ~keeper rows in
+  Alcotest.(check (list string)) "read and none can honor requests" [] (problems ());
+  Alcotest.(check (list string)) "one read per Keeper" ["desk"; "lobby"] (List.rev !lookups);
+  List.iter (fun posture ->
+    state := posture;
+    match problems () with
+    | [detail] ->
+        Alcotest.(check bool) "the operator sees the affected Keeper" true
+          (String.includes ~affix:"desk" detail)
+    | [] | _ :: _ -> Alcotest.fail "expected one problem for both desk rules")
+    [T.Registered Native_full; T.Not_registered; T.Posture_unavailable];
+  state := T.Registered Native_read;
+  Alcotest.(check (list string)) "fixed at next read" [] (problems ())
+
 let test_writer_rules () =
   let module T = Patchbay_toml in
   let open Outside_text_laws in
@@ -5491,6 +5515,8 @@ let () =
             test_a_guest_answer_cable_names_its_reviewer;
           Alcotest.test_case "a patch with walks is an Operator's" `Quick
             test_a_patch_with_walks_is_an_operators;
+          Alcotest.test_case "approval diagnostics follow the current posture" `Quick
+            test_outside_text_posture_changes;
           Alcotest.test_case "approval rules read back and require authority" `Quick
             test_writer_rules;
           Alcotest.test_case "a cable failure keeps its own approval policy" `Quick

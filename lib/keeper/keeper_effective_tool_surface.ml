@@ -358,7 +358,7 @@ let resolve_runtime_and_posture ~keeper_name ~declared =
             List.exists (fun next_id -> Option.is_some (Runtime.get_runtime_by_id next_id)) rest
           in
           match Native.surface ~allow_fallback ~keeper_name ~runtime_id:id ~declared runtime.execution with
-          | Ok posture -> Ok (id, runtime, posture)
+          | Ok posture -> Ok (id, runtime, posture, rest)
           | Error error when Native.can_try_another error ->
             let first = match first_error with None -> Some error | Some _ -> first_error in
             select first rest
@@ -367,19 +367,42 @@ let resolve_runtime_and_posture ~keeper_name ~declared =
     select None (candidate_ids ~keeper_name route)
 ;;
 
-(* A save should depend on the runnable client, not the state of the skill
-   catalogue or whether a tool is currently attached to the rack. *)
+(* A quota change or a model choice can put a spare at the front of a
+   later turn. The first client alone describes the current surface, but
+   the approval rule must hold for every client able to take that turn. *)
+let lane_approval_posture ~first ~project remaining =
+  let open Runtime_native_tools in
+  let rec check effective ids =
+    match effective, ids with
+    | Native_full, _ | (Native_none | Native_read), [] -> effective
+    | (Native_none | Native_read), id :: rest ->
+        (match project id with
+         | Some Native_full -> Native_full
+         | Some Native_read -> check Native_read rest
+         | None | Some Native_none -> check effective rest)
+  in
+  check (Option.value first ~default:Native_none) remaining
+;;
+
 let approval_posture ~base_path ~keeper_name =
   let ( let* ) = Result.bind in
   let* profile =
     Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name
     |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
   in
-  let* _, _, posture =
-    resolve_runtime_and_posture ~keeper_name ~declared:profile.native_tool_posture
-    |> Result.map_error snd
+  let declared = profile.native_tool_posture in
+  let* _, _, first, remaining =
+    resolve_runtime_and_posture ~keeper_name ~declared |> Result.map_error snd
   in
-  Ok (Option.value posture ~default:Runtime_native_tools.Native_none)
+  let project runtime_id =
+    Option.bind (Runtime.get_runtime_by_id runtime_id) (fun runtime ->
+      (* A spare rejected by the account or client checks cannot run now.
+         Inspecting another candidate never authorizes a turn. *)
+      match Keeper_native_posture.surface ~keeper_name ~runtime_id ~declared runtime.execution with
+      | Ok posture -> posture
+      | Error _ -> None)
+  in
+  Ok (lane_approval_posture ~first ~project remaining)
 ;;
 
 let runtime_tool_delivery (runtime : Runtime_instance.t) =
@@ -439,7 +462,7 @@ let resolve ~config ~keeper_name =
              resolve_runtime_and_posture ~keeper_name ~declared:profile_defaults.native_tool_posture
            with
            | Error error -> unavailable keeper_name error
-           | Ok (runtime_id, runtime, native_posture) ->
+           | Ok (runtime_id, runtime, native_posture, _) ->
                 (let snapshot = Keeper_lane_addon_runtime.snapshot ~config ~keeper_name in
                 let authority = Keeper_turn_tool_authority.capture_with_exports
                     ~config ~keeper_name ~snapshot:skill_snapshot ~exports:snapshot.exports in
@@ -596,6 +619,7 @@ let to_yojson = function
 
 module For_testing = struct
   let candidate_ids = candidate_ids
+  let lane_approval_posture = lane_approval_posture
 
   let project_with_masc_tools ~masc_tools =
     project ~masc_tools ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]

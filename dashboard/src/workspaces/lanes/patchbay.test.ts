@@ -3886,6 +3886,26 @@ describe('PatchbayRack DOM integration', () => {
     expect(selectedPatch()).toBe('blank-rack')
   })
 
+  it('shows an unreadable approval policy before the file error even with no editable patch', async () => {
+    await mountRack({
+      ...blankRackSnapshot(), patches: [],
+      outsideTextPolicy: { readable: false, problems: [], writers: [], effects: [] },
+      refusedPatches: [{ idOrFile: 'bad.toml', reason: 'invalid_toml', detail: 'line 2' }],
+    }, { canWrite: false })
+    const faults = container.querySelector('[data-testid="pb-mod-faults"]')!
+    expect(faults.textContent).toContain('2건')
+    expect(faults.querySelector('.pb-fault-list')?.firstElementChild?.textContent).toContain('승인 규칙을 모두 읽지 못했습니다')
+  })
+
+  it('keeps runtime problems visible after the original patch was saved', async () => {
+    const problem = 'desk의 내장 도구는 승인 없이 외부에서 작업할 수 있습니다.'
+    await mountRack({
+      ...blankRackSnapshot(),
+      outsideTextPolicy: { readable: true, problems: [problem], writers: [], effects: [] },
+    })
+    expect(container.querySelector('[data-testid="pb-fault-approval"]')?.textContent).toContain(problem)
+  })
+
   it('has no template section when the server ships none, and names a template file it could not read', async () => {
     await mountRack({
       ...blankRackSnapshot(),
@@ -7955,6 +7975,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               outsideTextWriters: ['guest', 'web'],
               outsideTextEffects: ['runs_code'],
               outsideTextReadable: true,
+              outsideTextProblems: ['b-1의 내장 도구를 확인해 주세요.'],
               walkToolNames: ['masc_web_search'],
               walkMemoryNames: ['none', 'digest'],
               walkHostKeeperNames: ['b-1'],
@@ -7979,6 +8000,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     // The editor does not edit walks either; it reads them to write them back.
     expect(res.value.outsideTextPolicy).toEqual({
       writers: ['guest', 'web'], effects: ['runs_code'], readable: true,
+      problems: ['b-1의 내장 도구를 확인해 주세요.'],
     })
     const [protectedPatch] = res.value.patches
     expect(protectedPatch!.outsideText).toEqual([{ keeper: 'b-1', writers: ['guest', 'web'], ask: ['runs_code'] }])

@@ -3,12 +3,12 @@ module FC = Patchbay_first_class
 let unwrap = function Ok value -> value | Error detail -> Alcotest.fail detail
 let addr raw = unwrap (FC.parse_module_addr raw)
 
-let patch_of body =
+let patch_of ?(operator = false) body =
   let toml =
     Printf.sprintf
       "[patch]\nname = \"Seats\"\ndescription = \"\"\nenabled = false\n\
-       operator_authority = false\n%s"
-      body
+       operator_authority = %b\n%s"
+      operator body
   in
   match Patchbay_toml.parse_toml ~id:"seats" toml with
   | Ok doc -> doc
@@ -141,6 +141,24 @@ let places_left ~seat ~occupant doc =
       Alcotest.fail (Patchbay_toml.parse_error_to_string error)
   | Ok next ->
       Alcotest.failf "the seat's name was left behind:\n%s" (text next)
+
+let test_reseat_approval_rules () =
+  let rule keeper =
+    Printf.sprintf
+      {|[[outside_text]]
+keeper = %S
+writers = ["guest"]
+ask = ["runs_code"]
+|} keeper
+  in
+  let seat = "keeper:reviewer" in
+  let doc = patch_of ~operator:true (rule "reviewer" ^ rule "other") in
+  let next = reseated ~seat ~occupant:"keeper:alice" doc in
+  check_has "policy follows the keeper seat" {|keeper = "alice"|} next;
+  check_lacks "no rule on the placeholder" "reviewer" next;
+  check_has "another keeper's rule stays" {|keeper = "other"|} next;
+  Alcotest.(check (list string)) "only a Keeper can take this seat"
+    [ "outside_text rule 1" ] (places_left ~seat ~occupant:"group:workers" doc)
 
 let test_seat_name_is_not_left_in_a_gate_or_a_filter () =
   (* Every port fits a Keeper, and the patch would parse. The gates would go
@@ -306,6 +324,7 @@ let () =
         ; Alcotest.test_case
             "a seat's name is not left behind in a gate or a filter" `Quick
             test_seat_name_is_not_left_in_a_gate_or_a_filter
+        ; Alcotest.test_case "approval rules follow a Keeper seat" `Quick test_reseat_approval_rules
         ; Alcotest.test_case "a seat's name is not left behind in a switch" `Quick
             test_seat_name_is_not_left_in_a_switch
         ; Alcotest.test_case "a seat is refused when a port does not fit" `Quick

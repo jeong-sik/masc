@@ -481,6 +481,7 @@ type snapshot_view = {
   goal_producer : Patchbay_goal_producer.stopped option;
   configured_keeper_names : string list;
   outside_text_readable : bool;
+  outside_text_problems : string list;
   walk_tool_names : string list;
   walk_memory_names : string list;
   walk_host_keeper_names : string list;
@@ -1764,6 +1765,11 @@ let load_snapshot ~(config : Workspace_utils.config)
       (match rules with
        | Outside_text_laws.Rules_read _ -> true
        | Outside_text_laws.Rules_unread -> false);
+    outside_text_problems =
+      (match rules with
+       | Outside_text_laws.Rules_read rows when is_operator_access access ->
+           Patch_store.outside_text_problems ~base_path rows
+       | Outside_text_laws.Rules_read _ | Outside_text_laws.Rules_unread -> []);
     walk_tool_names = Patchbay_walks.all_tool_names;
     walk_memory_names = Patchbay_walks.all_memory_names;
     walk_host_keeper_names =
@@ -4037,6 +4043,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.outside_text_readable)
+        ; Schema.field "outsideTextProblems"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.outside_text_problems)
         ; Schema.field "walkToolNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]

@@ -9,6 +9,7 @@ afterEach(cleanup)
 
 const policy = {
   readable: true,
+  problems: [],
   writers: ['guest', 'linked_person', 'addon_outside'],
   effects: ['hands_off', 'runs_code', 'persists'],
 }
@@ -58,9 +59,8 @@ describe('Patchbay tool approval', () => {
     expect(onChange).toHaveBeenLastCalledWith([other])
   })
 
-  it('keeps the policy and the unreadable-state warning visible without edit authority', () => {
+  it('keeps the policy visible without edit authority', () => {
     const { view, onChange } = mount([rule], false, false)
-    expect(view.getByRole('alert').textContent).toContain('읽지 못했습니다')
     expect(view.getByText(/초대받은 손님/).textContent).toContain('다른 주체에게 위임')
     expect(view.queryByRole('button')).toBeNull()
     expect(onChange).not.toHaveBeenCalled()

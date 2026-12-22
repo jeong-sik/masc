@@ -536,6 +536,7 @@ const patchbayRelayQuery = graphql`
       outsideTextWriters
       outsideTextEffects
       outsideTextReadable
+      outsideTextProblems
       walkToolNames
       walkMemoryNames
       walkHostKeeperNames
@@ -1187,6 +1188,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     configuredKeeperNames: [...data.configuredKeeperNames],
     outsideTextPolicy: {
       readable: data.outsideTextReadable,
+      problems: [...data.outsideTextProblems],
       writers: [...data.outsideTextWriters],
       effects: [...data.outsideTextEffects],
     },

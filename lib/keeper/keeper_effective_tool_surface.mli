@@ -83,14 +83,20 @@ val projection_error_to_string : projection_error -> string
 
 val approval_posture :
   base_path:string -> keeper_name:string -> (Runtime_native_tools.posture, string) result
-(** Resolve only the profile and the current route. Agent Core has no
-    independent built-in tools. A missing route is distinct from that case. *)
+(** Strongest native posture among eligible clients on the current route.
+    Agent Core has no built-in tools. A missing route is a separate error. *)
 
 val resolve : config:Workspace.config -> keeper_name:string -> outcome
 val to_yojson : outcome -> Yojson.Safe.t
 
 module For_testing : sig
   val candidate_ids : keeper_name:string -> string -> string list
+
+  val lane_approval_posture :
+    first:Runtime_native_tools.posture option ->
+    project:(string -> Runtime_native_tools.posture option) ->
+    string list ->
+    Runtime_native_tools.posture
 
   val project :
     keeper_name:string ->

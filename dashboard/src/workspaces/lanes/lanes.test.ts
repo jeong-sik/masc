@@ -810,6 +810,7 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         outsideTextWriters: [],
         outsideTextEffects: [],
         outsideTextReadable: true,
+        outsideTextProblems: [],
         walkToolNames: [],
         walkMemoryNames: [],
         walkHostKeeperNames: [],

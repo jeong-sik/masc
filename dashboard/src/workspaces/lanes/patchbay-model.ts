@@ -470,6 +470,7 @@ export interface PatchbaySnapshot {
   readonly configuredKeeperNames?: readonly string[]
   readonly outsideTextPolicy?: {
     readonly readable: boolean
+    readonly problems: readonly string[]
     readonly writers: readonly string[]
     readonly effects: readonly string[]
   }

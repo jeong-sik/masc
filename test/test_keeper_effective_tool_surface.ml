@@ -751,6 +751,26 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
     (List.length board_surface.instruction_skills)
 ;;
 
+let test_lane_approval_posture () =
+  let open Runtime_native_tools in
+  let project = function
+    | "reader" -> Some Native_read
+    | "writer" -> Some Native_full
+    | "disabled" -> Some Native_none
+    | "api" -> None
+    | id -> failf "unexpected projection of %s" id
+  in
+  let expect label first rest expected =
+    let posture = Keeper_effective_tool_surface.For_testing.lane_approval_posture ~first ~project rest in
+    check string label (to_string expected) (to_string posture)
+  in
+  expect "API first, official spare" None ["reader"; "writer"; "unused"] Native_full;
+  expect "read first, official spare" (Some Native_read) ["api"; "writer"] Native_full;
+  expect "full first" (Some Native_full) ["unused"] Native_full;
+  expect "read survives disabled spare" (Some Native_read) ["disabled"; "api"] Native_read;
+  expect "only API" None ["api"] Native_none
+;;
+
 let () =
   Alcotest.run
     "keeper effective tool surface"
@@ -777,6 +797,7 @@ let () =
         ; test_case "listing needs the setting" `Quick test_listing_needs_the_setting
         ; test_case "global instruction is present in receipt" `Quick
             test_global_instruction_is_present_in_receipt
+        ; test_case "approval covers every runnable spare" `Quick test_lane_approval_posture
         ; test_case "runtime capability suppression is explicit and empty" `Quick
             test_runtime_capability_suppression_is_explicit_and_empty
         ; test_case "fresh projection reports one retained surface" `Quick

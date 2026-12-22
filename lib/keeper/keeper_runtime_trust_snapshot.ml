@@ -438,9 +438,6 @@ let latest_turn_id ~(registry_entry : Keeper_registry.registry_entry option)
                 | Some { last_completed_turn = Some turn; _ } -> Some turn.ct_turn_id
                 | _ -> None)))
 
-let latest_receipt_json ~(config : Workspace.config) ~(keeper_name : string) =
-  Keeper_execution_receipt.latest_json config keeper_name
-
 let selected_model_of_latest_decision latest_decision =
   Option.bind latest_decision (fun decision ->
       match
@@ -707,7 +704,8 @@ let approval_audit_rows_or_fail = function
 ;;
 
 type 'entries raw_observations =
-  { latest_decision : Yojson.Safe.t option
+  { registry_entry : Keeper_registry.registry_entry option
+  ; latest_decision : Yojson.Safe.t option
   ; latest_tool_call : Yojson.Safe.t option
   ; latest_receipt : Yojson.Safe.t option
   ; latest_approval_audit : Yojson.Safe.t option
@@ -719,7 +717,6 @@ type 'entries raw_observations =
 
 type raw_snapshot =
   { observations : Yojson.Safe.t list option raw_observations
-  ; registry_entry : Keeper_registry.registry_entry option
   ; runtime_contract : Yojson.Safe.t
   ; recent_tool_call_rows :
       (Yojson.Safe.t list, Keeper_tool_call_log.index_error) result
@@ -731,7 +728,6 @@ let collect_raw_observations ~read_pending ~read_approval_audit
     ~(config : Workspace.config) ~(meta : keeper_meta) =
   let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
   let latest_tool_call = latest_tool_call_json ~keeper_name:meta.name in
-  let latest_receipt = latest_receipt_json ~config ~keeper_name:meta.name in
   let recent_approval_audit_rows =
     read_approval_audit meta.name
     |> approval_audit_rows_or_fail
@@ -742,22 +738,24 @@ let collect_raw_observations ~read_pending ~read_approval_audit
     | [] -> None
   in
   let pending_approval_projection = read_pending ~keeper_name:meta.name in
-  let runtime_blocker = Keeper_status_bridge.runtime_blocker_observation_opt config meta in
+  let registry_entry = Keeper_registry.get ~base_path:config.base_path meta.name in
+  let { Keeper_status_bridge.blocker = runtime_blocker; fault; keepalive_running; receipt } =
+    Keeper_status_bridge.read_runtime config meta ~registry_entry
+  in
+  let latest_receipt =
+    Option.map (fun row -> row.Keeper_execution_receipt.json) receipt.row
+  in
   let attention =
     Keeper_status_bridge.attention_of_surface_reading
       ~disposition:(Option.bind latest_receipt receipt_operator_disposition)
-      ~keepalive_running:(Keeper_status_bridge.runtime_keepalive_running config meta)
-      ~meta
-      (Keeper_status_bridge.effective_fault_surface
-         config
-         meta
-         (blocker_surface runtime_blocker))
+      ~keepalive_running ~meta fault
       (approval_queue_attention_of_projection
          ~base_path:config.base_path
          pending_approval_projection)
   in
   let observed_at_unix = Time_compat.now () in
-  ( { latest_decision
+  ( { registry_entry
+    ; latest_decision
     ; latest_tool_call
     ; latest_receipt
     ; latest_approval_audit
@@ -971,9 +969,6 @@ let collect_raw_snapshot_with_pending_reader
        base_path:string ->
        (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result)
     ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let registry_entry =
-    Keeper_registry.get ~base_path:config.base_path meta.name
-  in
   let runtime_contract =
     Keeper_runtime_contract.runtime_observability_contract_json meta
   in
@@ -994,7 +989,6 @@ let collect_raw_snapshot_with_pending_reader
       ~read_approval_audit:(read_approval_audit config ~n:8) ~config ~meta
   in
   { observations
-  ; registry_entry
   ; runtime_contract
   ; recent_tool_call_rows
   ; recent_approval_audit_rows
@@ -1028,7 +1022,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
       observations.latest_receipt
   in
   let runtime_phase =
-    match raw.registry_entry with
+    match observations.registry_entry with
     | Some entry -> `String (Keeper_state_machine.phase_to_string entry.phase)
     | None -> `Null
   in
@@ -1083,7 +1077,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
     ([ ("trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id))
      ; ( "turn_id"
        , match
-           latest_turn_id ~registry_entry:raw.registry_entry
+           latest_turn_id ~registry_entry:observations.registry_entry
              ~latest_decision:observations.latest_decision
              ~latest_tool_call:observations.latest_tool_call
              ~latest_receipt:observations.latest_receipt
@@ -1125,7 +1119,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
        ; ("latest_causal_event", latest_causal_event)
        ; ("causal_timeline", causal_timeline)
        ; ( "last_event_bus_correlation"
-         , match raw.registry_entry with
+         , match observations.registry_entry with
            | Some entry ->
                Json_util.string_opt_to_json entry.last_event_bus_correlation
            | None -> `Null )

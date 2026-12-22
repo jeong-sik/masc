@@ -128,6 +128,21 @@ val effective_fault_surface :
     when [runtime_blocker] is [None] or owned by nobody ([Owner_nobody]).
     Shared by {!attention_of_surface} and the roster row projection. *)
 
+type runtime_reading =
+  { blocker : runtime_blocker_observation option
+  ; fault : runtime_blocker_surface option
+  ; keepalive_running : bool
+  ; receipt : Keeper_execution_receipt.latest_observation
+  }
+
+(** The registry entry supplies phase, blocker and streak. The reading
+    captures the newest receipt once, even if a cause is forced later. *)
+val read_runtime :
+  Workspace_utils.config ->
+  keeper_meta ->
+  registry_entry:Keeper_registry.registry_entry option ->
+  runtime_reading
+
 val attention_of_surface_reading :
   disposition:
     (Keeper_execution_receipt.operator_disposition_kind

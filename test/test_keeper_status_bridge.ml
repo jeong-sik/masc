@@ -801,6 +801,17 @@ let test_turn_failures_summary_names_the_newest_failed_receipt () =
               ~terminal_reason:rate_limited
               ~error_message:(Some "Rate limited: Rate limit reached for requests")
               ~ended_at:"2026-09-23T00:38:12Z"));
+      let meta = { (make_meta ()) with name = keeper_name } in
+      let entry =
+        ignore (Keeper_registry.For_testing.register ~base_path keeper_name meta);
+        Fun.protect
+          ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper_name)
+          (fun () ->
+            Keeper_registry.set_failure_reason ~base_path keeper_name
+              (Some (Keeper_registry.Turn_consecutive_failures 2));
+            Keeper_registry.get ~base_path keeper_name)
+      in
+      let held = Keeper_status_bridge.read_runtime config meta ~registry_entry:entry in
       let failed = summary () in
       List.iter
         (fun (label, needle) ->
@@ -819,6 +830,13 @@ let test_turn_failures_summary_names_the_newest_failed_receipt () =
               ~terminal_reason:Keeper_terminal_reason.Completed
               ~error_message:None
               ~ended_at:"2026-09-23T01:00:00Z"));
+      let captured =
+        match held.fault with
+        | Some surface -> Lazy.force surface.Keeper_status_bridge.summary
+        | None -> Alcotest.fail "lost the observed turn failure"
+      in
+      Alcotest.(check string)
+        "a later receipt cannot change a captured blocker's cause" failed captured;
       let after_ok = summary () in
       Alcotest.(check bool)
         "a newer non-failed receipt is not presented as the cause"

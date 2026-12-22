@@ -142,19 +142,20 @@ let sandbox_lane_blocker_observation
      | Some (Keeper_sandbox_remote.Lane_answering _) | None -> None)
 ;;
 
-let runtime_blocker_observation_opt (config : Workspace_utils.config) (meta : keeper_meta) =
+let blocker_of_entry config meta ~registry_entry ~latest_receipt =
   (* The registry is the only writer of a runtime blocker; the meta field that
      used to shadow it was written on one failure path and cleared on the next
      success, so it reported a past instant as a present state. A registry
      cause leads: it is the one the Keeper's own turns raised. *)
-  match
-    Option.bind (runtime_registry_entry config meta.name)
-      (runtime_blocker_observation_of_entry
-         ~latest_receipt:(fun () ->
-           Keeper_execution_receipt.read_latest_receipt config meta.name))
-  with
+  match Option.bind registry_entry (runtime_blocker_observation_of_entry ~latest_receipt) with
   | Some _ as registry -> registry
   | None -> sandbox_lane_blocker_observation config meta
+;;
+
+let runtime_blocker_observation_opt (config : Workspace_utils.config) (meta : keeper_meta) =
+  blocker_of_entry config meta
+    ~registry_entry:(runtime_registry_entry config meta.name)
+    ~latest_receipt:(fun () -> Keeper_execution_receipt.read_latest_receipt config meta.name)
 ;;
 
 let runtime_lifecycle_reading (config : Workspace_utils.config) (meta : keeper_meta) =
@@ -201,17 +202,7 @@ type approval_queue_attention =
   | Approval_queue_ready of int
   | Approval_queue_unavailable of Keeper_approval_queue_result.storage_error
 
-let effective_fault_surface
-      (config : Workspace_utils.config)
-      (meta : keeper_meta)
-      ?registry_entry
-      (runtime_blocker : runtime_blocker_surface option)
-  =
-  let entry =
-    match registry_entry with
-    | Some entry -> entry
-    | None -> runtime_registry_entry config meta.name
-  in
+let effective_fault_of_entry ~entry ~latest_receipt runtime_blocker =
   let streak_fault =
     match entry with
     | Some
@@ -220,8 +211,7 @@ let effective_fault_surface
         ; _
         } ->
       runtime_blocker_surface_of_failure_reason
-        ~latest_receipt:(fun () ->
-          Keeper_execution_receipt.read_latest_receipt config meta.name)
+        ~latest_receipt
         (Keeper_registry.Turn_consecutive_failures count)
     | Some
         { Keeper_registry.phase =
@@ -241,6 +231,36 @@ let effective_fault_surface
         | Some _ -> streak_fault
         | None -> runtime_blocker))
   | None -> streak_fault
+;;
+
+let effective_fault_surface (config : Workspace_utils.config) (meta : keeper_meta)
+    ?registry_entry runtime_blocker =
+  let entry =
+    match registry_entry with
+    | Some entry -> entry
+    | None -> runtime_registry_entry config meta.name
+  in
+  effective_fault_of_entry ~entry
+    ~latest_receipt:(fun () -> Keeper_execution_receipt.read_latest_receipt config meta.name)
+    runtime_blocker
+;;
+
+type runtime_reading =
+  { blocker : runtime_blocker_observation option
+  ; fault : runtime_blocker_surface option
+  ; keepalive_running : bool
+  ; receipt : Keeper_execution_receipt.latest_observation
+  }
+
+let read_runtime (config : Workspace_utils.config) (meta : keeper_meta) ~registry_entry =
+  let receipt = Keeper_execution_receipt.observe_latest config meta.name in
+  let latest_receipt () = Lazy.force receipt.diagnosis in
+  let blocker = blocker_of_entry config meta ~registry_entry ~latest_receipt in
+  let surface = Option.map (fun observation -> observation.surface) blocker in
+  let fault = effective_fault_of_entry ~entry:registry_entry ~latest_receipt surface in
+  let phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
+  let keepalive_running = Keeper_status_runtime.keepalive_running_of_phase phase in
+  { blocker; fault; keepalive_running; receipt }
 ;;
 
 let attention_of_surface_reading

@@ -638,20 +638,23 @@ let append config receipt = append_notifying_commit config receipt ~on_committed
    from one row. *)
 let newest_receipt_row (config : Workspace.config) keeper_name =
   let store = Keeper_types_support.keeper_execution_receipt_store config keeper_name in
-  store, Dated_jsonl.read_fact store Dated_jsonl.newest_parsed_row
+  match Dated_jsonl.read_fact store Dated_jsonl.newest_parsed_row with
+  | Fact_cell.Held row | Fact_cell.Read_and_kept row | Fact_cell.Read_not_kept row ->
+    Ok row
+  | Fact_cell.Read_failed err -> Error (store, err)
 ;;
 
-let latest_json (config : Workspace.config) keeper_name =
-  match newest_receipt_row config keeper_name with
-  | _, (Fact_cell.Held row | Fact_cell.Read_and_kept row | Fact_cell.Read_not_kept row) -> row
-  | store, Fact_cell.Read_failed _ ->
-    (* The strict read refuses this store (a foreign name beside the months,
-       a day file that is not a regular file). This function has always read
-       such a store leniently, and its answer for one stays what it was. *)
+let json_of_latest = function
+  | Ok row -> row
+  | Error (store, _) ->
+    (* [latest_json] has always read stores the strict reader refuses
+       leniently. Never use this fallback to diagnose a turn failure. *)
     (match Dated_jsonl.read_recent store 1 with
      | [ json ] -> Some json
      | _ -> None)
 ;;
+
+let latest_json config keeper_name = json_of_latest (newest_receipt_row config keeper_name)
 
 type receipt_turn =
   { receipt_trace_id : string
@@ -806,7 +809,21 @@ type latest_receipt_reading =
   | Latest_receipt_undecodable of { field : string }
   | Receipt_store_unreadable of Dated_jsonl.read_error
 
-let latest_receipt_reading_of_json json =
+type observed_row =
+  { json : Yojson.Safe.t
+  ; lane : runtime_lane_observation Lazy.t
+  }
+
+type latest_observation =
+  { row : observed_row option
+  ; diagnosis : latest_receipt_reading Lazy.t
+  }
+
+let observe_row json =
+  { json; lane = lazy (runtime_lane_observation_of_receipt_json json) }
+;;
+
+let latest_receipt_reading_of_row { json; lane } =
   match
     Option.bind
       (Json_util.assoc_string_opt "outcome" json)
@@ -829,19 +846,26 @@ let latest_receipt_reading_of_json json =
                (Json_util.assoc_member_opt "error" json)
                (Json_util.assoc_string_opt "message")
          ; latest_ended_at
-         ; latest_runtime_lane = runtime_lane_observation_of_receipt_json json
+         ; latest_runtime_lane = Lazy.force lane
          })
 ;;
 
-let read_latest_receipt (config : Workspace.config) keeper_name =
-  match newest_receipt_row config keeper_name with
-  | _, Fact_cell.Read_failed err -> Receipt_store_unreadable err
-  | _, (Fact_cell.Held None | Fact_cell.Read_and_kept None | Fact_cell.Read_not_kept None) ->
-    No_receipt
-  | ( _
-    , ( Fact_cell.Held (Some json)
-      | Fact_cell.Read_and_kept (Some json)
-      | Fact_cell.Read_not_kept (Some json) ) ) -> latest_receipt_reading_of_json json
+let strict_reading = function
+  | Error (_, err) -> Receipt_store_unreadable err
+  | Ok None -> No_receipt
+  | Ok (Some row) -> latest_receipt_reading_of_row row
+;;
+
+let read_latest_receipt config keeper_name =
+  newest_receipt_row config keeper_name
+  |> Result.map (Option.map observe_row)
+  |> strict_reading
+;;
+
+let observe_latest config keeper_name =
+  let source = newest_receipt_row config keeper_name in
+  let row = Option.map observe_row (json_of_latest source) in
+  { row; diagnosis = lazy (strict_reading (Result.map (fun _ -> row) source)) }
 ;;
 
 let latest_json_by_keeper (config : Workspace.config) keeper_names =

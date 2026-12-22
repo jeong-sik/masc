@@ -32,7 +32,7 @@ const NOTHING_ELSE: Shape = [
 ]
 
 /** Cards: set off by their own fill. */
-const CARDS: readonly string[] = ['kp-msg', 'kp-activity-group', 'kp-live-turn-card', 'kp-waiting-group']
+const CARDS: readonly string[] = ['kp-msg', 'kp-activity-group', 'kp-live-turn-card', 'kp-waiting-group', 'mdl-card']
 const CARD_SHAPE: Shape = [
   [BORDER_RADIUS, [tokenVar('card-radius')]],
   [BORDER_COLOR, []],

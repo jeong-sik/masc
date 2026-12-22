@@ -26,8 +26,9 @@ val settle_hello : socket_identity -> 'a1 other_claim -> 'a1 hello_action
 
 type binding =
 | Vacant
-| Same_account
-| Different_account
+| Same_person
+| Former_manager
+| Present_manager
 
 type registration =
 | Bind

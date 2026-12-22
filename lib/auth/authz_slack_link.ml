@@ -62,7 +62,7 @@ let register_owner zone ~person ~engine_name ~installation_matches ~draw account
   let team_id = Slack_account.team_id account in
   let slack_user_id = Slack_account.slack_user_id account in
   (* A prior account link can be reused only by the same verified author.
-     The writer compares the current account and the first registration
+     The writer compares the current account and the registration before it
      under its lock, including if this snapshot was superseded. *)
   let links = (Authz_zone.snapshot zone).state.slack_links in
   let* link_id =

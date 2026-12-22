@@ -56,6 +56,37 @@ let only_the_registered_owner_issues_codes () =
     Alcotest.(check int) "suspended" 403 (issue (Some t.admin_session)))
 ;;
 
+(* Another manager reads the app as taken while its owner manages the Keeper,
+   and as free to register after the owner lost Admin. *)
+let the_card_says_when_another_may_register () =
+  with_routes (fun t routes ->
+    let write ~by event =
+      let author = Authz_records.Author.Authenticated (Authz_types.Principal.Human by) in
+      match
+        Authz_zone.commit t.F.zone
+          { author; kind = Authz_record.Kind.Admin_assignment
+          ; body = Result.get_ok (Authz_admin_event.to_body event) }
+      with
+      | Ok (_ : Authz_zone.committed) -> ()
+      | Error error -> Alcotest.fail (Authz_zone.error_detail error)
+    in
+    let state () =
+      let answer =
+        G.list routes (read (Some t.F.worker_session)) ~query:[ "keeper", operator_keeper ]
+      in
+      Alcotest.(check int) "read" 200 (code answer);
+      Yojson.Safe.Util.(
+        Yojson.Safe.from_string answer.R.body |> member "owner" |> member "state" |> to_string)
+    in
+    write ~by:t.admin_user_id (Authz_admin_event.Granted { user_id = t.worker_user_id });
+    Alcotest.(check string) "nobody registered" "unregistered" (state ());
+    ignore (registered t);
+    Alcotest.(check string) "taken" "another" (state ());
+    write ~by:t.worker_user_id
+      (Authz_admin_event.Revoked { user_id = t.admin_user_id; cause = Operational });
+    Alcotest.(check string) "free again" "unregistered" (state ()))
+;;
+
 let list_and_revoke () =
   with_routes (fun t routes ->
     let open Authz_types in
@@ -217,6 +248,7 @@ let () =
   Alcotest.run "slack_guest_routes"
     [ "guest invitations",
       [ Alcotest.test_case "owner and session" `Quick only_the_registered_owner_issues_codes
+      ; Alcotest.test_case "who may register" `Quick the_card_says_when_another_may_register
       ; Alcotest.test_case "list and revoke" `Quick list_and_revoke
       ; Alcotest.test_case "list and withdraw unused codes" `Quick pending_withdrawal
       ; Alcotest.test_case "code scope" `Quick a_person_who_may_change_the_keeper_takes_a_code

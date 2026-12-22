@@ -281,8 +281,8 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       ${(owner?.state === 'unregistered' || owner?.state === 'suspended') && html`
         <div className="ap-inline-panel">
           <span>${owner.state === 'unregistered'
-            ? '이 Keeper의 앱을 설치한 워크스페이스로 로그인하세요. 처음 인증을 마친 관리자의 Slack 계정이 주인으로 고정됩니다.'
-            : '연결이 중단되었습니다. 처음 등록한 Slack 계정으로 다시 인증해 주세요.'}</span>
+            ? '이 Keeper의 앱을 설치한 워크스페이스로 로그인하세요. 먼저 등록한 관리자의 Slack 계정이 주인이 됩니다.'
+            : '연결이 중단되었습니다. 이 앱에서 쓸 Slack 계정으로 다시 등록해 주세요.'}</span>
           <span className="kp-wrap-text">${words.ownerCodeLead}</span>
           <div className="ap-acct-actions">
             <button type="button" className="btn-primary" data-action="register-owner"

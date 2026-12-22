@@ -434,14 +434,16 @@ let scoped_oauth_owns_only_the_requested_keeper () =
     let _, first = Option.get (owner ()) in
     Alcotest.(check string) "verified account" user (Slack_user_id.to_string first.slack_user_id);
     t.slack.slack_user <- "U0FIXTURE2";
-    Alcotest.(check int) "cannot replace it" 403 (code (came_back t (started ~body t t.admin)));
-    Alcotest.(check (list string)) "no second link" [ team ^ "/" ^ user ] (accounts t t.admin);
+    Alcotest.(check int) "the owner's other account" 200 (code (came_back t (started ~body t t.admin)));
+    Alcotest.(check (list string)) "both accounts are linked"
+      [ team ^ "/" ^ user; team ^ "/U0FIXTURE2" ]
+      (List.sort String.compare (accounts t t.admin));
     let reopened =
       get_ok (Z.open_at_start ~changes:None ~now_ms:(fun () -> !(t.clock))
         ~log_path:t.log_path ~store_path:t.store_path)
     in
     let _, after = Option.get (Authz_state.slack_owner (Z.snapshot reopened).state engine_name) in
-    Alcotest.(check string) "same after replay" user (Slack_user_id.to_string after.slack_user_id))
+    Alcotest.(check string) "same after replay" "U0FIXTURE2" (Slack_user_id.to_string after.slack_user_id))
 ;;
 
 let a_person_links_their_slack_account () =

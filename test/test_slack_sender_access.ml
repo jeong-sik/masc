@@ -533,11 +533,14 @@ let operator_slack_turn_rechecks_owner () =
     ignore (get (Authz_slack_link.unlink t.zone ~person:t.admin_user_id
       (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))));
     check string "owner disconnected while queued" "refused" (run ());
-    check bool "the first registration stays reserved" true
-      (Result.is_error (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
-        ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
-        ~installation_matches:(Fun.const true)
-        ~draw:(fun () -> "another-link") (Slack_account.of_id_token (proof "U0ALSOADMIN")))))
+    (* Their other account manages nothing until they register it. *)
+    ignore (get (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
+      ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
+      ~installation_matches:(Fun.const true)
+      ~draw:(fun () -> "another-link") (Slack_account.of_id_token (proof "U0ALSOADMIN"))));
+    check string "the account they registered next" "fleet"
+      (turn_owner ~route:(dm_route "U0ALSOADMIN") operator_keeper);
+    check string "the account they left" "refused" (run ()))
 ;;
 
 let unlink_admin (t : F.t) =

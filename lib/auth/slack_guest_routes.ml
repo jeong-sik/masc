@@ -192,7 +192,10 @@ type ownership =
 let ownership state user engine =
   match Authz_slack_link_state.registration state.S.slack_links engine with
   | None -> Unregistered
-  | Some (_, link) when not (User_id.equal link.owner user) -> Another
+  | Some (_, link) when not (User_id.equal link.owner user) ->
+    (match S.slack_management state link.owner engine with
+     | Authz_slack_link_state.Not_managing -> Unregistered
+     | Held | Managing -> Another)
   | Some _ ->
     (match S.slack_owner state engine with
      | None -> Suspended

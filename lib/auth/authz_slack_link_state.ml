@@ -111,6 +111,11 @@ let refusal_to_string = function
     Printf.sprintf "the Slack link %s is another person's" (Slack_link_id.to_string id)
 ;;
 
+type management =
+  | Not_managing
+  | Held
+  | Managing
+
 let link t ~author ~is_active ~link_id ~user_id ~team_id ~slack_user_id =
   if Link_map.mem link_id t.links
   then Error (Link_id_used link_id)
@@ -142,17 +147,25 @@ let unlink t ~author ~link_id =
 
 (* The author is matched before the event, so a branch says what each author
    may write. *)
-let register t ~manager ~author ~is_active ~engine_name ~link_id ~user_id ~team_id ~slack_user_id =
-  let open Connector_laws in
+let register t ~management ~author ~is_active ~engine_name ~link_id ~user_id ~team_id ~slack_user_id =
   let previous =
     match registration t engine_name with
-    | None -> Vacant
+    | None -> Connector_laws.Vacant
+    | Some (_, account) when User_id.equal account.owner user_id -> Same_person
     | Some (_, account) ->
-      if User_id.equal account.owner user_id && Slack_team_id.equal account.team_id team_id
-         && Slack_user_id.equal account.slack_user_id slack_user_id
-      then Same_account else Different_account
+      (* A held revocation is not in the log. Reading [Held] as gone would
+         admit a record here that a restart, which replays the log alone,
+         refuses. *)
+      (match management account.owner engine_name with
+       | Not_managing -> Former_manager
+       | Held | Managing -> Present_manager)
   in
-  let allowed = User_id.equal user_id author && is_active author && manager author engine_name in
+  let allowed =
+    User_id.equal user_id author && is_active author
+    && match management author engine_name with
+       | Managing -> true
+       | Not_managing | Held -> false
+  in
   match Connector_laws.register allowed previous with
   | Refuse -> Error Owner_registration_refused
   | Bind ->
@@ -165,14 +178,14 @@ let register t ~manager ~author ~is_active ~engine_name ~link_id ~user_id ~team_
     Result.map (fun t -> { t with owners = Keepers.add engine_name link_id t.owners }) bound
 ;;
 
-let apply ?(manager = fun _ _ -> false) t ~(author : Author.t) ~is_active (event : E.t) =
+let apply ?(management = fun _ _ -> Not_managing) t ~(author : Author.t) ~is_active (event : E.t) =
   match author, event with
   | ( Author.Authenticated (Principal.Human id)
     , E.Linked { link_id; user_id; team_id; slack_user_id } ) ->
     link t ~author:id ~is_active ~link_id ~user_id ~team_id ~slack_user_id
   | Author.Authenticated (Principal.Human id),
     E.Registered { engine_name; link_id; user_id; team_id; slack_user_id } ->
-    register t ~manager ~author:id ~is_active ~engine_name ~link_id ~user_id ~team_id ~slack_user_id
+    register t ~management ~author:id ~is_active ~engine_name ~link_id ~user_id ~team_id ~slack_user_id
   | Author.Authenticated (Principal.Human id), E.Unlinked { link_id } ->
     unlink t ~author:id ~link_id
   | Author.Authenticated (Principal.Service _ as principal), (E.Linked _ | E.Registered _ | E.Unlinked _) ->

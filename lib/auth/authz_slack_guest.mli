@@ -1,5 +1,5 @@
 (** Slack invitations. [grant] records a redeemed code in the writer zone.
-    Only a [By_code] record for the current OAuth owner can admit a writer. *)
+    Only a [By_code] record for the current registered owner can admit a writer. *)
 
 type error =
   | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not an id. *)

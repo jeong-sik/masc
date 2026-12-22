@@ -1,5 +1,5 @@
 (** Browser sessions with Keeper management rights can read their ownership
-    state. Only the active OAuth owner lists guests, issues and withdraws invitations and
+    state. Only the active registered owner lists guests, issues and withdraws invitations and
     revokes grants. The gateway accepts invitations exclusively in DMs. *)
 type t =
   { login : Login_routes.t

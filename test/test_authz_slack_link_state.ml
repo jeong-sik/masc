@@ -217,26 +217,41 @@ let an_unlink_is_refused () =
 
 let first_manager_owns_this_keeper () =
   let luna = get (Engine_name.of_string "luna") and sol = get (Engine_name.of_string "sol") in
-  let register ?(allowed = true) t author user_id link_id slack_user_id engine_name =
-    S.apply t ~author ~is_active ~manager:(fun _ _ -> allowed)
+  let everyone what (_ : User_id.t) (_ : Engine_name.t) = what in
+  let register ?(management = everyone S.Managing) t author user_id link_id slack_user_id engine_name =
+    S.apply t ~author ~is_active ~management
       (E.Registered { engine_name; user_id; link_id; team_id = team; slack_user_id })
   in
   let refused label result =
     Alcotest.(check bool) label true (result = Error S.Owner_registration_refused)
   in
-  refused "not a manager" (register ~allowed:false S.empty alice alice_id first slack_alice luna);
+  let owner state engine =
+    Option.map (fun (id, _) -> Slack_link_id.to_string id) (S.registration state engine)
+  in
+  let after_alice what user engine =
+    if User_id.equal user alice_id then what else everyone S.Managing user engine
+  in
+  refused "not a manager"
+    (register ~management:(everyone S.Not_managing) S.empty alice alice_id first slack_alice luna);
+  refused "a held manager"
+    (register ~management:(everyone S.Held) S.empty alice alice_id first slack_alice luna);
   let state = get (register S.empty alice alice_id first slack_alice luna) in
   refused "second manager" (register state bob bob_id second slack_bob luna);
-  refused "another Slack identity" (register state alice alice_id second slack_bob luna);
+  Alcotest.(check (option string)) "the owner's other Slack account" (Some "link-2")
+    (owner (get (register state alice alice_id second slack_bob luna)) luna);
   let state = get (register state bob bob_id second slack_bob sol) in
   let state = apply_ok state (unlinked ()) in
   refused "unlink never transfers ownership" (register state bob bob_id second slack_bob luna);
+  (* A restart replays the log without the held revocations. A record that
+     only a held one let in would be refused there, and the zone stay shut. *)
+  refused "a held owner keeps the app"
+    (register ~management:(after_alice S.Held) state bob bob_id second slack_bob luna);
+  Alcotest.(check (option string)) "the next manager" (Some "link-2")
+    (owner (get (register ~management:(after_alice S.Not_managing) state bob bob_id second slack_bob luna))
+       luna);
   let state = get (register state alice alice_id third slack_alice luna) in
-  let owner engine =
-    Option.map (fun (id, _) -> Slack_link_id.to_string id) (S.registration state engine)
-  in
-  Alcotest.(check (option string)) "reauthenticated" (Some "link-3") (owner luna);
-  Alcotest.(check (option string)) "independent" (Some "link-2") (owner sol)
+  Alcotest.(check (option string)) "reauthenticated" (Some "link-3") (owner state luna);
+  Alcotest.(check (option string)) "independent" (Some "link-2") (owner state sol)
 ;;
 
 let () =

@@ -39,14 +39,16 @@ Theorem conflict_survives : forall K seen (peer : K),
   forall k, settle_hello seen (Conflicting_peer peer) <> Close_both k.
 Proof. intros K [] peer; simpl; split; discriminate. Qed.
 
-(** Slack account links identify people. Only a Keeper-scoped OAuth
-    registration can establish its owner. A later link never replaces it. *)
-Inductive binding := Vacant | Same_account | Different_account.
+(** Slack account links identify people. Only a Keeper-scoped registration
+    establishes the owner of its app, and a later link never does. The person
+    who registered keeps the app, with another Slack account too, for as long
+    as the records say that they manage the Keeper. *)
+Inductive binding := Vacant | Same_person | Former_manager | Present_manager.
 Inductive registration := Bind | Refuse.
 Definition register (manager : bool) (previous : binding) : registration :=
   match manager, previous with
-  | true, Vacant | true, Same_account => Bind
-  | true, Different_account | false, _ => Refuse
+  | true, Vacant | true, Same_person | true, Former_manager => Bind
+  | true, Present_manager | false, _ => Refuse
   end.
 
 (** The owner link and grant have independent revocation histories. *)
@@ -139,10 +141,10 @@ Definition resume_guest (who : role) (same_grant : bool) : bool :=
   end.
 
 Theorem first_owner m b :
-  register m b = Bind <-> m = true /\ b <> Different_account.
+  register m b = Bind <-> m = true /\ b <> Present_manager.
 Proof. destruct m, b; simpl; intuition discriminate. Qed.
 
-Theorem no_takeover m : register m Different_account = Refuse.
+Theorem no_takeover m : register m Present_manager = Refuse.
 Proof. destruct m; reflexivity. Qed.
 
 Theorem invitation_exact a g :

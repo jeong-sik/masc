@@ -2,8 +2,9 @@
    make that Keeper answer. A wrong answer runs a turn with the authority of
    a Keeper for someone masc does not know. *)
 
-(** Owner turns require the first Keeper-specific OAuth registration and a
-    Slack account a live link names ({!Authz_slack_link.owner}), whose masc
+(** Owner turns require the Slack account registered as this Keeper's owner
+    ({!Authz_slack_link.register_owner}), while a live link names it
+    ({!Authz_slack_link.owner}), whose masc
     person may send the Keeper a turn as on the dashboard: the person holds
     the permission the dashboard's turn route needs
     ({!Keeper_access.turn_tool_name}) under their role and permission set,

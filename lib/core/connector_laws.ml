@@ -58,8 +58,9 @@ let settle_hello seen other =
 
 type binding =
 | Vacant
-| Same_account
-| Different_account
+| Same_person
+| Former_manager
+| Present_manager
 
 type registration =
 | Bind
@@ -71,8 +72,9 @@ let register manager previous =
   if manager
   then (match previous with
         | Vacant -> Bind
-        | Same_account -> Bind
-        | Different_account -> Refuse)
+        | Same_person -> Bind
+        | Former_manager -> Bind
+        | Present_manager -> Refuse)
   else Refuse
 
 type invitation =

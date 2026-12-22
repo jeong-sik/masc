@@ -116,7 +116,7 @@ let with_installation f =
 ;;
 
 (* A member that the Admin invites, who joins. *)
-let member t =
+let member ?(role = E.Member) t =
   let token = String.make 64 'b' in
   (match
      Z.commit
@@ -130,7 +130,7 @@ let member t =
                    { invite_id = get (Invite_id.of_string "invite-2")
                    ; token_digest = E.Token_digest.of_token token
                    ; expires_at_ms = start_ms + 3_600_000
-                   ; role = E.Member
+                   ; role
                    }))
        }
    with
@@ -379,6 +379,45 @@ let registration_cannot_disappear_on_restore () =
       (Result.is_error (Z.read restored.zone)))
 ;;
 
+(* The Admin who registered an Operator Keeper's app keeps it while they are
+   there. After they are disabled another Admin registers, and a restart
+   reads the same owner. *)
+let a_keeper_app_passes_to_the_next_manager () =
+  with_installation (fun t ->
+    let engine_name = get (Engine_name.of_string "luna") in
+    get (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
+    let next = member ~role:E.Admin t in
+    let register ~person ~link_id account =
+      Sl.register_owner t.zone ~person ~engine_name ~installation_matches:(Fun.const true)
+        ~draw:(drawing [ link_id ]) (proof account)
+    in
+    let owner t =
+      Option.map
+        (fun (_, link) -> User_id.to_string link.Authz_slack_link_state.owner)
+        (Authz_state.slack_owner (Z.snapshot t.zone).state engine_name)
+    in
+    let owned_by person = Some (User_id.to_string person) in
+    ignore (get (register ~person:t.admin ~link_id:"owner-1" alice_account));
+    (match register ~person:next ~link_id:"owner-2" bob_account with
+     | Error
+         (Sl.Commit_failed
+           (Z.Refused (Authz_state.Slack_link Authz_slack_link_state.Owner_registration_refused))) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "another Admin took over the app of an active one");
+    (match
+       Z.commit t.zone
+         { Z.author = Author.Authenticated (Principal.Human next)
+         ; kind = Authz_record.Kind.Principal
+         ; body = get (Pe.to_body (Pe.Disabled { user_id = t.admin }))
+         }
+     with
+     | Ok (_ : Z.committed) -> ()
+     | Error error -> Alcotest.failf "disable refused: %s" (Z.error_detail error));
+    Alcotest.(check (option string)) "a disabled owner owns nothing" None (owner t);
+    ignore (get (register ~person:next ~link_id:"owner-2" bob_account));
+    Alcotest.(check (option string)) "the next Admin" (owned_by next) (owner t);
+    Alcotest.(check (option string)) "after a restart" (owned_by next) (owner (reopen t)))
+;;
+
 (* An unlink whose record cannot be appended: the log is read-only while the
    zone writes it. The next start reads the given-up intent and holds the
    block of the link (design 8.3), which then acts as nobody though it is live
@@ -492,6 +531,7 @@ let () =
         ; Alcotest.test_case "an active owner" `Quick the_owner_must_be_active
         ; Alcotest.test_case "a taken id" `Quick a_taken_id_is_drawn_again
         ; Alcotest.test_case "restore before registration" `Quick registration_cannot_disappear_on_restore
+        ; Alcotest.test_case "the next manager" `Quick a_keeper_app_passes_to_the_next_manager
         ; Alcotest.test_case "a blocked link" `Quick a_blocked_link_acts_as_nobody
         ; Alcotest.test_case "a blocked owner" `Quick the_account_of_a_blocked_owner_acts_as_nobody
         ; Alcotest.test_case "a stopped zone" `Quick a_stopped_zone_lets_no_account_act

@@ -49,10 +49,12 @@ val link
   -> Slack_account.t
   -> (Authz_types.Slack_link_id.t, error) result
 
-(** Atomic first ownership of this Keeper by the account Slack vouched for:
-    the one that signed in for this Keeper, or the one that sent this
-    Keeper's app an owner code ({!Slack_account.Owner_codes}). Neither a
-    generic account link nor a link code claims it.
+(** Makes the account Slack vouched for the owner of this Keeper: the one
+    that signed in for this Keeper, or the one that sent this Keeper's app an
+    owner code ({!Slack_account.Owner_codes}). Neither a generic account link
+    nor a link code claims it. An owner who still manages the Keeper can only
+    be replaced by another account of the same person
+    ({!Authz_slack_link_state.register}).
     [installation_matches] is a nonblocking check of the Keeper's app and
     workspace under the writer locks ({!Authz_zone.commit_if}). [Ok None]
     means that the installation changed and no registration or link was

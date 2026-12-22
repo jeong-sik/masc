@@ -129,14 +129,25 @@ let key_to_replace state ~user_id provider_account_id =
     provider_account_id
 ;;
 
-let slack_manager state user engine =
+let slack_management state user engine =
   let open Authz_types in
-  Authz_principal_state.is_active state.principals user
-  && not (is_pending state (Authz_records.Subject.Principal (Principal.Human user)))
-  && match Authz_keeper_state.engine_owner state.keepers (Engine_name.to_string engine) with
-     | None -> false
-     | Some Authz_keeper_state.Operator -> Authz_principal_state.is_admin state.principals user
-     | Some (Authz_keeper_state.Person (owner, _)) -> User_id.equal owner user
+  let by_the_records =
+    Authz_principal_state.is_active state.principals user
+    && match Authz_keeper_state.engine_owner state.keepers (Engine_name.to_string engine) with
+       | None -> false
+       | Some Authz_keeper_state.Operator -> Authz_principal_state.is_admin state.principals user
+       | Some (Authz_keeper_state.Person (owner, _)) -> User_id.equal owner user
+  in
+  if not by_the_records then Authz_slack_link_state.Not_managing
+  else if is_pending state (Authz_records.Subject.Principal (Principal.Human user))
+  then Authz_slack_link_state.Held
+  else Authz_slack_link_state.Managing
+;;
+
+let slack_manager state user engine =
+  match slack_management state user engine with
+  | Authz_slack_link_state.Managing -> true
+  | Not_managing | Held -> false
 ;;
 
 let slack_owner state engine =
@@ -896,7 +907,7 @@ let slack_link state (record : R.t) =
     Error (Revocation_pending (Authz_records.Subject.Slack_link link_id))
   | Ok ((Authz_slack_link_event.Linked _ | Registered _ | Unlinked _) as event) ->
     (match
-       Authz_slack_link_state.apply ~manager:(slack_manager state)
+       Authz_slack_link_state.apply ~management:(slack_management state)
          state.slack_links
          ~author:record.R.author
          ~is_active:(Authz_principal_state.is_active state.principals)
@@ -909,7 +920,7 @@ let slack_link state (record : R.t) =
          | Authz_slack_link_event.Linked _ -> None
          | Authz_slack_link_event.Registered { link_id; _ } ->
            (* Restoring the pre-registration log must not reopen a Keeper
-              to a different first owner. *)
+              to a different owner. *)
            Some (C.Authz { event = C.Grant; subject = Authz_records.Subject.Slack_link link_id })
          | Authz_slack_link_event.Unlinked { link_id } ->
            Some (C.Authz { event = C.Revoke; subject = Authz_records.Subject.Slack_link link_id })

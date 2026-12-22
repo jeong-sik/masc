@@ -30,8 +30,11 @@ type link =
 
 type t
 
-(** The first verified registration remains reserved even after unlink.
-    Check the live link and the principal before granting any access. *)
+(** The registration of this Keeper's app. An unlink leaves it with the
+    person who registered, who can register again with any Slack account of
+    theirs. Another manager can take it over once the records say that this
+    person no longer manages the Keeper. Check the live link and the principal
+    before granting any access. *)
 val registration : t -> Authz_types.Engine_name.t -> (Authz_types.Slack_link_id.t * link) option
 
 val empty : t
@@ -88,10 +91,19 @@ type refusal =
 
 val refusal_to_string : refusal -> string
 
+(** What a person is to a Keeper. *)
+type management =
+  | Not_managing  (** By the records. *)
+  | Held
+      (** By the records they manage it, and a revocation of the person was
+          given up before it reached the log. *)
+  | Managing
+
 (** What one Slack link record does to the links. [is_active] says whether a
-    human principal is there and active. *)
+    human principal is there and active. [management] decides a registration
+    alone. Without it nobody can register. *)
 val apply
-  :  ?manager:(Authz_types.User_id.t -> Authz_types.Engine_name.t -> bool)
+  :  ?management:(Authz_types.User_id.t -> Authz_types.Engine_name.t -> management)
   -> t
   -> author:Authz_records.Author.t
   -> is_active:(Authz_types.User_id.t -> bool)

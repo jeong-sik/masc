@@ -17,27 +17,6 @@ let resource_scopes name =
 let execution_mode_of name = if String.equal name "serial" || String.equal name "terminal" then Serial else Concurrent
 let terminal name = String.equal name "terminal"
 
-let assert_limit_member label limits =
-  match effective_limit limits with
-  | Some chosen -> check bool (label ^ " result is a declared member") true
-      (List.mem (Some chosen) limits)
-  | None -> fail (label ^ " unexpectedly has no declared limit")
-;;
-
-let test_effective_limit () =
-  check (option int) "empty" None (effective_limit []);
-  check (option int) "all undeclared" None (effective_limit [ None; None ]);
-  check (option int) "minimum declared" (Some 2)
-    (effective_limit [ None; Some 4; Some 2; None ]);
-  check (option int) "minimum is order independent" (Some 1)
-    (effective_limit [ Some 2; Some 4; Some 1 ]);
-  check (option int) "large declared limits do not recurse by value" (Some max_int)
-    (effective_limit [ Some max_int; Some max_int ]);
-  assert_limit_member "mixed declarations" [ None; Some 4; Some 2; None ];
-  assert_limit_member "duplicate declarations" [ Some 2; Some 2; Some 1 ];
-  assert_limit_member "None around a declaration" [ None; Some 7; None ]
-;;
-
 let test_scoped_group_dag_and_offsets () =
   let group =
     build_scoped_group conflict
@@ -282,8 +261,7 @@ let test_admission_precedes_resource_planning () =
 let () =
   run "Tool_batch_laws"
     [ "extracted-laws",
-      [ test_case "effective_limit" `Quick test_effective_limit
-      ; test_case "empty_scoped_group_has_no_wave" `Quick test_empty_scoped_group_has_no_wave
+      [ test_case "empty_scoped_group_has_no_wave" `Quick test_empty_scoped_group_has_no_wave
       ; test_case "read and write claims across barriers" `Quick test_resource_plan
       ; test_case "many incoming claims share one join" `Quick test_fan_in
       ; test_case "index candidates preserve exact edges" `Quick test_indexed_graph

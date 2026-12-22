@@ -82,7 +82,9 @@ val run :
     through retirement, including image builds. If it cannot acquire the
     writer, no packages are published or removed. Resolve the physical
     package root for the writer. A linked package root is installable, but
-    the referring workspace cannot authorize pruning through that link. *)
+    the referring workspace cannot authorize pruning through that link.
+    A changed root interrupts setup, including after an image build.
+    Releases already published at the original location may remain. *)
 
 val error_message : error -> string
 

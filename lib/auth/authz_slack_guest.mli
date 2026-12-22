@@ -52,9 +52,3 @@ val admits
   -> team_id:Authz_types.Slack_team_id.t
   -> slack_user_id:Authz_types.Slack_user_id.t
   -> (Authz_types.Slack_guest_grant_id.t, refusal) result
-
-(** Only the active, registered owner of this Keeper can issue codes. *)
-val granters
-  :  Authz_zone.trusted
-  -> engine_name:Authz_types.Engine_name.t
-  -> Authz_types.User_id.t list

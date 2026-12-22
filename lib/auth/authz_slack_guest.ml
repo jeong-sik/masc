@@ -128,9 +128,3 @@ let admits (trusted : Authz_zone.trusted) ~engine_name ~team_id ~slack_user_id =
     in
     decide (Authz_state.slack_guests_of state engine_name)
 ;;
-
-let granters (trusted : Authz_zone.trusted) ~engine_name =
-  match Authz_state.slack_owner (trusted :> Authz_zone.snapshot).state engine_name with
-  | Some (_, link) -> [ link.owner ]
-  | None -> []
-;;

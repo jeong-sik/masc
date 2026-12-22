@@ -269,21 +269,24 @@ let a_deleted_owner_ends_the_grants () =
          (G.grant t.zone ~author:t.admin_user_id ~engine_name:workers ~subject:person ~draw:(drawing [ "guest-3" ]))))
 ;;
 
-let the_granters_are_those_the_zone_lets_grant () =
+let only_a_live_registration_can_invite () =
   with_installation (fun t ->
-    let granters keeper =
+    let inviter keeper =
       match Z.read t.zone with
       | Error uncertain -> Alcotest.failf "the zone is uncertain: %s" (uncertain_name uncertain)
-      | Ok trusted -> List.map User_id.to_string (G.granters trusted ~engine_name:keeper)
+      | Ok trusted ->
+        Authz_state.slack_owner (trusted :> Z.snapshot).state keeper
+        |> Option.map (fun (_, link) -> User_id.to_string link.Authz_slack_link_state.owner)
     in
-    Alcotest.(check (list string)) "unregistered" [] (granters luna);
+    let check = Alcotest.(check (option string)) in
+    check "unregistered" None (inviter luna);
     ignore (F.register_slack_owner t ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN");
     ignore (F.register_slack_owner t ~keeper:person_keeper ~owner:t.worker_user_id ~team:"T0TEAM1" ~user:"UWORKER");
-    Alcotest.(check (list string)) "the owner" [ User_id.to_string t.worker_user_id ] (granters workers);
-    Alcotest.(check (list string)) "the Admin" [ User_id.to_string t.admin_user_id ] (granters luna);
-    Alcotest.(check (list string)) "a Keeper nobody made" [] (granters nowhere);
+    check "the owner" (Some (User_id.to_string t.worker_user_id)) (inviter workers);
+    check "the Admin" (Some (User_id.to_string t.admin_user_id)) (inviter luna);
+    check "a Keeper nobody made" None (inviter nowhere);
     admin_writes t (Pe.Disabled { user_id = t.worker_user_id });
-    Alcotest.(check (list string)) "a disabled owner" [] (granters workers))
+    check "a disabled owner" None (inviter workers))
 ;;
 
 let a_taken_id_is_drawn_again () =
@@ -370,7 +373,7 @@ let () =
             `Quick
             a_revocation_is_an_intent_and_the_guest_comes_back_with_a_new_id
         ; Alcotest.test_case "a deleted owner" `Quick a_deleted_owner_ends_the_grants
-        ; Alcotest.test_case "who may grant" `Quick the_granters_are_those_the_zone_lets_grant
+        ; Alcotest.test_case "who may grant" `Quick only_a_live_registration_can_invite
         ; Alcotest.test_case "a taken id" `Quick a_taken_id_is_drawn_again
         ; Alcotest.test_case "a blocked revocation" `Quick a_blocked_revocation_holds_the_grant
         ; Alcotest.test_case

@@ -742,10 +742,10 @@ name a lane instead of a single runtime.
 | Key | Meaning |
 | --- | --- |
 | `enabled` | bool, default `true` (a required lane cannot be disabled) |
-| `steps` | services and models, asked in the order written, with the keys of an order's step (§5). The walk calls every account of a step before the next step |
+| `steps` | services and models, asked in the order written, with the keys of an order's step (§5). The walk calls every account of a step before the next step. A step without `accounts` goes to the accounts of its service that take jobs |
 | `slots` | runtime ids, walked in the order written. HTTP and official-client ids share this one list. Refused beside `steps` |
 | `max_output_tokens` | positive int output budget |
-| `thinking` | bool thinking control. Refused beside `steps`: a step says itself how its model thinks |
+| `thinking` | bool thinking control. Refused beside `steps`, and in a lane that follows the default order: a step says itself how its model thinks |
 
 ```toml
 [runtime.exact_output_lanes.librarian_exact]
@@ -755,6 +755,19 @@ steps = [
 ]
 max_output_tokens = 8000
 ```
+
+A lane that names no model follows the order `[runtime].default` names, and so
+does a built-in lane the file has no table for. `librarian_memory` is the
+exception: it runs only once its table states `max_output_tokens`. Turn a lane
+off with `enabled = false`. In a file whose default is not an order a built-in
+lane without a table does not run, and an enabled table that names no model is
+refused at load.
+
+An account takes jobs when a client states `max-concurrent`, or an HTTP account
+`exact-body-timeout-s`. A lane that follows the order calls only the accounts of
+it that do, and is unavailable by itself when none does. A step of a lane's own
+that names no `accounts` leaves out the others too. When no account of its
+service takes jobs, or the step names one that does not, the rules below apply.
 
 `[runtime].max-context` caps the window of these runtimes as it does for an
 order. A save refuses to leave an enabled lane without an account that is on for
@@ -774,10 +787,9 @@ slots = [
 ]
 ```
 
-An empty `slots` is refused at load on an enabled lane (a disabled lane may
-keep an empty list). `cli_slots` is not a key of this table: a lane table that
-has it is refused at load, and the error names the table and the key. Move its
-entries to the end of `slots` to keep the order the lane walked before.
+An empty `slots` names no model. `cli_slots` is not a key of this table: a lane
+table that has it is refused at load, and the error names the table and the key.
+Move its entries to the end of `slots` to keep the order the lane walked before.
 
 **Slot kind.** Load looks each id up in the runtime table, not in the target
 list:
@@ -883,7 +895,7 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `reasoning-effort` + `reasoning-uncontrolled` together | two contradictory requests |
 | `max-concurrent` ≤ 0, `max-tokens` ≤ 0, non-positive `max-context` | meaningless values are rejected, not downgraded |
 | `admission-priority-run-limit` on an official-client provider, or with no `max-concurrent` binding | nothing waits in the permit queue it would order |
-| exact-output lane with an empty `slots` and no `steps`, while enabled | nothing to run |
+| exact-output lane with an empty `slots` and no `steps`, while enabled, in a file whose `[runtime].default` is not an order | nothing to run, and no order to follow (§7) |
 | `cli_slots` key in an exact-output lane table | every slot goes in the one `slots` list; move the entries to the end of `slots` (§7) |
 | `[runtime].spare` naming no declared `[runtime.lanes]` table | `Spare_lane_refused` (`Spare_names_exact_lane`, `Spare_names_runtime`, `Spare_not_declared`): the spare is a conversation lane |
 | `[runtime].spare` that is not a string, a `[runtime.spare]` table included | the key holds one lane id |

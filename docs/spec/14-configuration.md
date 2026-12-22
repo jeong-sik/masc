@@ -71,8 +71,9 @@ lane without a value. Its asks keep no per-ask run record.
 
 `workspace_memory_curator` is the lane the in-process World Memory curator
 asks through, for classification and for the briefing. First-run setup does
-not fill it; the operator declares its slots. Without this table the curator
-asks no model, and declaring `librarian_memory` does not start it. Its asks
+not fill it. Without this table the curator asks the models of the default
+order, or none when `[runtime].default` names no order; declaring
+`librarian_memory` does not start it. Its asks
 keep no run record: what the curator committed is in the World Memory log and
 ledger. The curator does not read the Addon tables.
 

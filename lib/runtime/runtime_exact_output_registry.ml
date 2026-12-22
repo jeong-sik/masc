@@ -342,12 +342,19 @@ let admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids
                 (Invalid_lane_slot
                    { lane_id; position; slot_id; cause })
             | Error (Exact_output.Target_not_in_catalog _) ->
+              (* Nobody asked for this account in a job that follows the
+                 default order, so going without it is no fault of the file. *)
+              let rejected_slots =
+                if Runtime_schema.follows_default lane
+                then rejected_slots
+                else { lane_id; position; slot_id } :: rejected_slots
+              in
               loop
                 (position + 1)
                 (String_set.add slot_id seen)
                 admitted_by_id
                 admitted_slots
-                ({ lane_id; position; slot_id } :: rejected_slots)
+                rejected_slots
                 rest
             | Ok admitted_target ->
               loop
@@ -490,10 +497,17 @@ let admit_publication ~required_lane_ids ~addon_served_lane_ids ~excused_lane_id
   let* exact_output_lanes, rejected_slots =
     admit_lanes ~admitted_by_id:String_map.empty ~cli_runtime_ids resolver_snapshot lanes
   in
+  (* Whether the default order can do a job is for that order to say. One that
+     cannot leaves the jobs that follow it without a model, and the rest run. *)
+  let following =
+    List.filter Runtime_schema.follows_default lanes
+    |> List.map (fun (lane : Runtime_schema.exact_output_lane_decl) ->
+      Runtime_schema.exact_lane_key lane.owner)
+  in
   let* () =
     validate_required_lanes
       ~addon_served_lane_ids
-      (required_less_excused required_lane_ids ~excused_lane_ids)
+      (required_less_excused required_lane_ids ~excused_lane_ids:(excused_lane_ids @ following))
       exact_output_lanes
   in
   Ok (exact_output_lanes, rejected_slots)
@@ -893,7 +907,8 @@ let publication_error_to_string = function
     Printf.sprintf "required exact-output lane %S cannot be disabled" lane_id
   | Required_lane_unavailable { lane_id } ->
     Printf.sprintf
-      "required exact-output lane %S has no admitted target in the frozen catalog"
+      "required exact-output lane %S has no admitted target in the frozen catalog; a lane \
+       without a table runs only while [runtime].default names an order"
       lane_id
   | Resolver_snapshot_rejected error ->
     "exact-output resolver snapshot: " ^ resolver_snapshot_error_to_string error

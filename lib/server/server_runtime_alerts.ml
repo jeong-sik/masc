@@ -207,15 +207,18 @@ let verifier_lane_alerts ~accounts ~now =
   let lane_id = Standalone_lane.to_id Standalone_lane.Verifier in
   match Runtime.verifier_exact_lane_resolution () with
   | Error (_ : string) -> []
-  | Ok { admitted_slots = []; slot_rejections = [] } -> []
-  | Ok { admitted_slots = []; slot_rejections = (_ :: _ as rejections) } ->
+  | Ok { admitted_slots = []; slot_rejections = []; follows_default = _ } -> []
+  (* No account is at fault, and no login or limit brings a judge: the Models
+     screen says that nobody of the default order can do the job. *)
+  | Ok { admitted_slots = []; slot_rejections = _ :: _; follows_default = true } -> []
+  | Ok { admitted_slots = []; slot_rejections = (_ :: _ as rejections); follows_default = false } ->
     let slot_ids =
       rejections
       |> List.map (fun (r : Runtime.verifier_slot_rejection) -> r.slot_id)
       |> List.sort_uniq String.compare
     in
     [ Verifier_lane_blocked { lane_id; slot_ids; release_at = None; release_runtime_id = None } ]
-  | Ok { admitted_slots = (_ :: _ as admitted); slot_rejections = _ } ->
+  | Ok { admitted_slots = (_ :: _ as admitted); slot_rejections = _; follows_default = _ } ->
     let slot_ids =
       admitted |> List.map fst |> List.sort_uniq String.compare
     in

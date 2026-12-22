@@ -870,10 +870,15 @@ type step_place =
   | Seat of media_seat
 [@@deriving show, eq]
 
+type job_steps =
+  | Own of answered_step list
+  | Follows_default of order
+[@@deriving show, eq]
+
 type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool
-  ; steps : answered_step list
+  ; steps : job_steps
   ; slot_ids : string list
   ; max_output_tokens : int option
   ; thinking : bool option
@@ -882,6 +887,16 @@ type exact_output_lane_decl =
   }
 [@@deriving show, eq]
 
+let unstated_job lane =
+  { owner = Builtin lane
+  ; enabled = true
+  ; steps = Own []
+  ; slot_ids = []
+  ; max_output_tokens = None
+  ; thinking = None
+  }
+;;
+
 type named_models =
   | Steps of answered_step list
   | Runtime_ids of string list
@@ -889,9 +904,15 @@ type named_models =
 
 let models_of_job (job : exact_output_lane_decl) =
   match job.steps, job.slot_ids with
-  | (_ :: _ as steps), _ -> Steps steps
-  | [], (_ :: _ as ids) -> Runtime_ids ids
-  | [], [] -> No_model
+  | (Own (_ :: _ as steps) | Follows_default { steps; _ }), _ -> Steps steps
+  | Own [], (_ :: _ as ids) -> Runtime_ids ids
+  | Own [], [] -> No_model
+;;
+
+let follows_default (job : exact_output_lane_decl) =
+  match job.steps with
+  | Follows_default (_ : order) -> true
+  | Own (_ : answered_step list) -> false
 ;;
 
 (** {1 Top-level config}
@@ -1054,8 +1075,11 @@ type config =
 
 let steps_by_place (cfg : config) =
   List.map (fun (order : order) -> Order order.id, order.steps) cfg.orders.declared
-  @ List.map
-      (fun (job : exact_output_lane_decl) -> Job job.owner, job.steps)
+  @ List.filter_map
+      (fun (job : exact_output_lane_decl) ->
+         match job.steps with
+         | Own steps -> Some (Job job.owner, steps)
+         | Follows_default (_ : order) -> None)
       cfg.exact_output_lane_decls
   @ List.map (fun (seat, step) -> Seat seat, [ step ]) cfg.media.steps
 ;;

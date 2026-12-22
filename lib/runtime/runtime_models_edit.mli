@@ -71,7 +71,7 @@ type change =
       ; steps : Runtime_schema.order_step list option option
         (** Steps take the place of the runtime ids the job lists, and of its
             own word on how those think. [Some None] takes the steps out of
-            the file. *)
+            the file, and the job follows the default order. *)
       ; enabled : bool option
       ; max_output_tokens : int option option
       }

@@ -300,7 +300,7 @@ let require_replacement_base_changed label = function
 let transaction_lanes lane_id : Runtime_schema.exact_output_lane_decl list =
   [ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (lane_id))
     ; enabled = true
-    ; steps = []
+    ; steps = Own []
     ; slot_ids = [ replacement_target ]
     ; max_output_tokens = Some 4_096; thinking = None
     }

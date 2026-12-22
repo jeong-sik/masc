@@ -765,6 +765,9 @@ type verifier_exact_lane_slots =
   { admitted_slots : (string * Types_core.verifier_slot_kind) list
         (** The slots that can judge, with their kind, in declared order. *)
   ; slot_rejections : verifier_slot_rejection list
+  ; follows_default : bool
+        (** The slots are of the default order, and nobody chose them to judge:
+            a rejected one is no fault of the file. *)
   }
 
 val verifier_slot_rejection_to_string : verifier_slot_rejection -> string

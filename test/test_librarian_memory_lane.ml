@@ -237,7 +237,7 @@ let lane_decl ?(max_output_tokens = Some 8192) slot_ids
   : Runtime_schema.exact_output_lane_decl =
   { owner = Runtime_schema.Builtin Standalone_lane.Librarian_memory
   ; enabled = true
-  ; steps = []
+  ; steps = Own []
   ; slot_ids
   ; max_output_tokens
   ; thinking = None

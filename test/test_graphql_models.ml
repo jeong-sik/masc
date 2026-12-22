@@ -185,7 +185,7 @@ let query =
         next { order step account runtimeId }
         skipped { order step account standing { state cause } }
         lastAnswered { runtimeId service model effort account at } }
-      jobs { name required enabled maxOutputTokens resumesAt
+      jobs { name required enabled maxOutputTokens followsDefault lacks resumesAt
         steps { refusal calls { account runtimeId } }
         answersNow { step account runtimeId } }
       media { seat step { calls { account runtimeId } } }
@@ -595,7 +595,8 @@ let test_a_step_the_server_goes_past_says_why () =
   in
   with_settings ~text:(with_part (steps "high") (steps "minimal" ^ "\n  " ^ steps "high"))
   @@ fun ~config ~config_path:_ ->
-  let main = settings config |> member "orders" |> named "main" in
+  let settings = settings config in
+  let main = order_of settings "main" in
   match main |> member "steps" |> to_list with
   | [ refused; good ] ->
     (match member "refusal" refused with
@@ -603,6 +604,8 @@ let test_a_step_the_server_goes_past_says_why () =
        check bool ("the reason says what the model takes: " ^ reason) true
          (Astring.String.is_infix ~affix:"takes one of" reason)
      | other -> failf "no reason: %s" (Yojson.Safe.to_string other));
+    check json "a job that follows the order is told the same" (member "refusal" refused)
+      (job_of settings "candle_appraiser" |> member "steps" |> index 0 |> member "refusal");
     check json "nobody runs it, so it has no window" `Null (member "window" refused);
     check
       (list json)
@@ -671,7 +674,40 @@ steps = [{ service = "codex", model = "gpt-6.2-sol" }]
     (job_of settings "candle_appraiser" |> member "answersNow");
   let review = job_of settings "verifier_exact" in
   check json "nobody judges" `Null (member "answersNow" review);
-  check json "and waiting brings nobody" `Null (member "resumesAt" review)
+  check json "and waiting brings nobody" `Null (member "resumesAt" review);
+  check json "since none of its accounts can" (`String "ABLE_ACCOUNT") (member "lacks" review)
+;;
+
+(* The same in a file that says nothing of jobs: a new operator with this one
+   subscription. *)
+let test_a_job_nobody_of_the_default_order_can_do () =
+  with_jobs
+    ~text:
+      {|
+[runtime]
+default = "main"
+
+[providers.coder]
+display-name = "Coder"
+protocol = "codex-app-server"
+command = "/usr/bin/true"
+account-home = "/nowhere/coder"
+max-concurrent = 1
+
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-6.2-sol" }]
+|}
+  @@ fun config ->
+  let job = job_of (settings config) in
+  check json "the order does a job" (position "coder" "coder.gpt-6.2-sol")
+    (job "librarian_exact" |> member "answersNow");
+  check json "and has nobody for a review" (`String "ABLE_ACCOUNT")
+    (job "verifier_exact" |> member "lacks");
+  check json "a job that needs a limit asks for it" (`String "OUTPUT_LIMIT")
+    (job "librarian_memory" |> member "lacks");
+  match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
+  | Ok alerts -> check int "and no account is said to need a person" 0 (List.length alerts)
+  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
 ;;
 
 let test_the_jobs_of_masc_and_of_its_add_ons () =
@@ -679,28 +715,33 @@ let test_the_jobs_of_masc_and_of_its_add_ons () =
   @@ fun config ->
   let settings = settings config in
   check
-    (list (pair string (triple bool bool int)))
-    "whether MASC needs it, whether it is on, how many steps it has; not the one of runtime ids"
-    [ "librarian_exact", (false, false, 1)
-    ; "hitl_auto_judge", (true, true, 2)
-    ; "board_attention_exact", (true, true, 1)
-    ; "verifier_exact", (false, true, 0)
-    ; "candle_appraiser", (false, true, 0)
-    ; "workspace_memory_curator", (false, true, 0)
-    ; "quiz/grade", (false, true, 2)
+    (list (pair string (pair (triple bool bool bool) int)))
+    "whether MASC needs it, whether it is on, whether it follows the default order, how many steps \
+     it has; not the one of runtime ids"
+    [ "librarian_exact", ((false, false, false), 1)
+    ; "hitl_auto_judge", ((true, true, false), 2)
+    ; "board_attention_exact", ((true, true, false), 1)
+    ; "verifier_exact", ((false, true, true), 1)
+    ; "candle_appraiser", ((false, true, true), 1)
+    ; "workspace_memory_curator", ((false, true, true), 1)
+    ; "quiz/grade", ((false, true, false), 2)
     ]
     (settings
      |> member "jobs"
      |> to_list
      |> List.map (fun job ->
        ( job |> member "name" |> to_string
-       , ( job |> member "required" |> to_bool
-         , job |> member "enabled" |> to_bool
+       , ( ( job |> member "required" |> to_bool
+           , job |> member "enabled" |> to_bool
+           , job |> member "followsDefault" |> to_bool )
          , job |> member "steps" |> to_list |> List.length ) )));
+  check json "one that follows is answered where the default order is" (position "first" first)
+    (job_of settings "candle_appraiser" |> member "answersNow");
   check int "the longest answer a job takes" 4000
     (job_of settings "board_attention_exact" |> member "maxOutputTokens" |> to_int);
   check json "nobody answers one that is off" `Null
     (job_of settings "librarian_exact" |> member "answersNow");
+  check json "which lacks nothing" `Null (job_of settings "librarian_exact" |> member "lacks");
   let grade = job_of settings "quiz/grade" in
   check bool "a step the catalog refuses says why" true
     (grade |> member "steps" |> index 0 |> member "refusal" <> `Null);
@@ -832,6 +873,8 @@ let () =
             "a model that cannot judge answers no review"
             `Quick
             test_a_model_that_cannot_judge_answers_no_review
+        ; test_case "a job nobody of the default order can do" `Quick
+            test_a_job_nobody_of_the_default_order_can_do
         ; test_case
             "the jobs of MASC and of its add-ons"
             `Quick

@@ -32,8 +32,13 @@ describe('Relay template binding', () => {
     expect(transform(body)).toContain('./__generated__/ExampleQuery.graphql.ts')
   })
 
-  it('uses the module binding even when the import is escaped', () => {
-    expect(transform('tag`query ExampleQuery { id }`', String.raw`import { "gr\x61phql" as tag } from 'rel\x61y-runtime'`))
+  it.each([
+    String.raw`import { "gr\x61phql" as tag } from 'rel\x61y-runtime'`,
+    String.raw`import { gr\u0061phql as tag } from 'relay-runtime'`,
+    String.raw`import { "grap\hql" as tag } from 'react-relay'`,
+    "import { 'grap\\\nhql' as tag } from 'relay-runtime'",
+  ])('parses escaped imports even after a regex containing a backtick in %s', declaration => {
+    expect(transform('tag`query ExampleQuery { id }`', 'const tick = /`/\n' + declaration))
       .toContain('./__generated__/ExampleQuery.graphql.ts')
   })
 

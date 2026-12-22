@@ -7,6 +7,10 @@ import type { Plugin } from 'vite'
 import project from '../package.json' with { type: 'json' }
 
 const RELAY_PACKAGES = new Set(['react-relay', 'relay-runtime'])
+const RELAY_TAG = 'graphql'
+// A letter in an ES module can be escaped as itself, as a Unicode or
+// hex escape, or separated from its neighbours by a line continuation.
+const TAG_ESCAPE = new RegExp(String.raw`\\[${RELAY_TAG}ux\r\n\u2028\u2029]`)
 
 function normalizePosix(filePath: string): string {
   return filePath.split(sep).join('/').replace(/\\/g, '/')
@@ -25,7 +29,7 @@ function relayImports(source: ts.SourceFile) {
     const named = node.importClause?.namedBindings
     if (!named || !ts.isNamedImports(named)) continue
     for (const spec of named.elements) {
-      if (!spec.isTypeOnly && (spec.propertyName ?? spec.name).text === 'graphql') {
+      if (!spec.isTypeOnly && (spec.propertyName ?? spec.name).text === RELAY_TAG) {
         imports.set(spec.name.text, spec)
       }
     }
@@ -65,14 +69,18 @@ export function transformRelayGraphql(
   id: string,
   artifactDir: string,
 ): { code: string; map: null } | undefined {
-  if (!code.includes('`') || !code.includes('import')) return undefined
-  // An escaped import name can omit the literal spelling of graphql.
-  // Let TypeScript decode the module names in that case.
-  if (!code.includes('graphql') &&
-    (!code.includes('\\') || !ts.preProcessFile(code).importedFiles.some(file => RELAY_PACKAGES.has(file.fileName)))) {
-    return undefined
-  }
-  const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest)
+  if (!code.includes('`')) return undefined
+  // Every named import lies between an import and a from. Search the
+  // widest possible interval, including escaped names. Only the AST
+  // can narrow it down (a regex can contain e.g. a backtick).
+  const start = code.indexOf('import')
+  const end = code.lastIndexOf('from')
+  if (start === -1 || end <= start) return undefined
+  const names = code.slice(start, end)
+  if (!names.includes(RELAY_TAG) && !TAG_ESCAPE.test(names)) return undefined
+  const source = ts.createSourceFile(id, code, {
+    languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone,
+  })
   const tags = relayImports(source)
   if (!tags.size) return undefined
 

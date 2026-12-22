@@ -74,15 +74,18 @@ protocol = "openai-compatible-http"
 endpoint = "https://api.openai.example/v1"
 exact-body-timeout-s = 120.0
 
-[models.qwen]
-api-name = "qwen"
+[runtime.orders.main]
+steps = [{ service = "runpod_mtp", model = "qwen" }]
+
+[runtime.orders.other]
+steps = [{ service = "openai", model = "gpt" }]
+
+[runtime.services.runpod_mtp.models.qwen]
 max-context = 128000
-temperature = 0.65
 tools-support = true
 streaming = true
 
-[models.gpt]
-api-name = "gpt"
+[runtime.services.openai.models.gpt]
 max-context = 64000
 tools-support = true
 streaming = true
@@ -101,12 +104,12 @@ slots = [
 let runtime_fixture =
   {|# operator note that must survive a restore
 [runtime]
-default = "runpod_mtp.qwen"
+default = "main"
 
 [runtime.assignments]
-routingtest = "openai.gpt"
+routingtest = "other"
 # a second keeper the preset will drop
-budgettest = "openai.gpt"
+budgettest = "other"
 
 |}
   ^ runtime_provider_fixture
@@ -185,7 +188,7 @@ let test_capture_save_load_round_trip () =
       [ "alpha", "Do the alpha work." ]
       snapshot.Preset.instructions;
     check (list (pair string string)) "the assignments are captured"
-      [ "routingtest", "openai.gpt"; "budgettest", "openai.gpt" ]
+      [ "routingtest", "other"; "budgettest", "other" ]
       snapshot.Preset.assignments;
     check (list string) "the exact-output lanes are captured"
       [ "librarian_exact"; "hitl_auto_judge" ]
@@ -815,12 +818,12 @@ let test_runtime_text_transform () =
   let open Alcotest in
   let text =
     Edited.runtime_text_with
-      ~current_assignments:[ "routingtest", "openai.gpt"; "budgettest", "openai.gpt" ]
+      ~current_assignments:[ "routingtest", "other"; "budgettest", "other" ]
       ~current_lanes:
         [ { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian); enabled = true; slots = [ "openai.gpt"; "runpod_mtp.qwen" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
         ; { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Hitl_auto_judge); enabled = true; slots = [ "openai.gpt" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
         ]
-      ~assignments:[ "routingtest", "runpod_mtp.qwen" ]
+      ~assignments:[ "routingtest", "main" ]
       ~lanes:
         [ { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian); enabled = true; slots = [ "runpod_mtp.qwen" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
         ; { Preset.owner = Preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Hitl_auto_judge); enabled = true; slots = [ "openai.gpt" ]; max_output_tokens = Preset.Recorded None; thinking = Preset.Recorded None }
@@ -838,7 +841,7 @@ let test_runtime_text_transform () =
   (match Preset.runtime_of_text text with
    | Ok (assignments, lanes) ->
      check (list (pair string string)) "the result parses to the preset's assignments"
-       [ "routingtest", "runpod_mtp.qwen" ] assignments;
+       [ "routingtest", "main" ] assignments;
      check (list string) "the result parses to the preset's lane slots"
        [ "runpod_mtp.qwen"; "openai.gpt" ]
        (List.concat_map (fun (l : Preset.lane) -> l.Preset.slots) lanes)
@@ -982,10 +985,9 @@ let test_restore_edits_assignments_in_their_original_toml_layout () =
     with_base (fun ~base_path ~keepers:_ ~config ->
       let path = Filename.concat config "runtime.toml" in
       write_file path
-        ("[runtime]\ndefault = \"runpod_mtp.qwen\"\n" ^ rows ^ "\n" ^ runtime_provider_fixture
-         ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n");
+        ("[runtime]\ndefault = \"main\"\n" ^ rows ^ "\n" ^ runtime_provider_fixture);
       let before = or_fail (Preset.capture ~base_path ~name:"target" ~description:"") in
-      let assignments = [ "routingtest", "runpod_mtp.qwen"; "newkeeper", "openai.gpt" ] in
+      let assignments = [ "routingtest", "main"; "newkeeper", "other" ] in
       or_fail (Preset.save ~base_path { before with assignments });
       let restored = or_fail (Preset.restore ~base_path "target") in
       (match restored.runtime_result with
@@ -998,8 +1000,8 @@ let test_restore_edits_assignments_in_their_original_toml_layout () =
       let autosave = or_fail (Preset.load ~base_path restored.autosave) in
       Alcotest.(check (list (pair string string))) "autosave keeps the preceding routing"
         (List.sort compare before.assignments) (List.sort compare autosave.assignments)))
-    [ "assignments.routingtest = \"openai.gpt\"\nassignments.budgettest = \"openai.gpt\"\n"
-    ; "assignments = { routingtest = \"openai.gpt\", budgettest = \"openai.gpt\" }\n"
+    [ "assignments.routingtest = \"other\"\nassignments.budgettest = \"other\"\n"
+    ; "assignments = { routingtest = \"other\", budgettest = \"other\" }\n"
     ]
 ;;
 
@@ -1007,14 +1009,13 @@ let test_restore_keeps_refused_runtime_declarations ~accepted_siblings () =
   with_runtime_catalog @@ fun () ->
   with_base (fun ~base_path ~keepers:_ ~config ->
     let path = Filename.concat config "runtime.toml" in
-    let baseline = runtime_fixture ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n" in
+    let baseline = runtime_fixture in
     write_file path baseline;
     let current = or_fail (Preset.capture ~base_path ~name:"old-routing" ~description:"") in
     let assignments =
       if accepted_siblings then
-        ["routingtest", "removed.runtime"; "newkeeper", "removed.runtime";
-         "acceptedkeeper", "runpod_mtp.qwen"]
-      else ["routingtest", "removed.runtime"; "budgettest", "openai.gpt"] in
+        ["routingtest", "removed"; "newkeeper", "removed"; "acceptedkeeper", "main"]
+      else ["routingtest", "removed"; "budgettest", "other"] in
     let lanes = List.map (fun (lane : Preset.lane) ->
       match Preset.lane_key lane.owner with
       | "librarian_exact" -> {lane with slots = lane.slots @ ["removed.cli"]}
@@ -1036,7 +1037,7 @@ let test_restore_keeps_refused_runtime_declarations ~accepted_siblings () =
       (List.mem_assoc "librarian_exact" report.skipped_lanes);
     let after = or_fail (Preset.capture ~base_path ~name:"after" ~description:"") in
     Alcotest.(check (option string)) "refused route keeps the current assignment"
-      (Some "openai.gpt") (List.assoc_opt "routingtest" after.assignments);
+      (Some "other") (List.assoc_opt "routingtest" after.assignments);
     Alcotest.(check (option string)) "refused absent route remains absent"
       None (List.assoc_opt "newkeeper" after.assignments);
     let lane snapshot id = List.find (fun (lane : Preset.lane) ->
@@ -1045,7 +1046,7 @@ let test_restore_keeps_refused_runtime_declarations ~accepted_siblings () =
       (lane current "librarian_exact" = lane after "librarian_exact");
     if accepted_siblings then begin
       Alcotest.(check (option string)) "valid assignment still restores"
-        (Some "runpod_mtp.qwen") (List.assoc_opt "acceptedkeeper" after.assignments);
+        (Some "main") (List.assoc_opt "acceptedkeeper" after.assignments);
       Alcotest.(check (option string)) "assignment absent from saved snapshot is removed"
         None (List.assoc_opt "budgettest" after.assignments);
       Alcotest.(check (list string)) "valid lane still restores"
@@ -1061,12 +1062,13 @@ let test_restore_preserves_a_healthy_assignment_when_saved_catalog_row_is_missin
   with_runtime_catalog @@ fun () ->
   with_base (fun ~base_path ~keepers:_ ~config ->
     let path = Filename.concat config "runtime.toml" in
+    (* Only a runtime a table of its own declares loads without a catalog row. *)
     let baseline = runtime_fixture ^
-      "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n\n[models.removed]\napi-name = \"removed\"\nmax-context = 64000\n[openai.removed]\n" in
+      "\n[models.removed]\napi-name = \"removed\"\nmax-context = 64000\n[openai.removed]\n" in
     write_file path baseline;
     let current = or_fail (Preset.capture ~base_path ~name:"missing-catalog" ~description:"") in
     let target = { current with assignments =
-      ["routingtest", "openai.removed"; "budgettest", "openai.gpt"] } in
+      ["routingtest", "openai.removed"; "budgettest", "other"] } in
     let candidate = Edited.runtime_text_with ~current_assignments:current.assignments
       ~current_lanes:current.lanes ~assignments:target.assignments ~lanes:target.lanes baseline in
     or_fail (Runtime.validate_config_text ~runtime_config_path:path candidate);
@@ -1087,10 +1089,9 @@ let test_saved_lane_request_settings_shape () =
   with_base (fun ~base_path ~keepers:_ ~config ->
     let path = Filename.concat config "runtime.toml" in
     let librarian = "runtime.exact_output_lanes.librarian_exact" in
-    let fixture = runtime_fixture ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n" in
     write_file path
       (Edited.edit_table_bool
-         (Edited.edit_table_int fixture ~path:librarian
+         (Edited.edit_table_int runtime_fixture ~path:librarian
             ~key:"max_output_tokens" ~value:4096)
          ~path:librarian ~key:"thinking" ~value:false);
     let saved = or_fail (Preset.capture ~base_path ~name:"settings" ~description:"") in
@@ -1155,7 +1156,7 @@ let test_saved_lane_request_settings_shape () =
       let original_bytes = Fs_compat.load_file runtime_json in
       write_file path
         (Edited.edit_table_bool
-          (Edited.edit_table_int fixture ~path:librarian
+          (Edited.edit_table_int runtime_fixture ~path:librarian
              ~key:"max_output_tokens" ~value:8192)
           ~path:librarian ~key:"thinking" ~value:true);
       let report = or_fail (Preset.restore ~base_path "settings") in
@@ -1288,7 +1289,7 @@ let test_restore_preserves_lane_activity_and_autosave () =
     with_base (fun ~base_path ~keepers:_ ~config ->
       let path = Filename.concat config "runtime.toml" in
       let fixture = Edited.edit_table_multiline_array
-        (runtime_fixture ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n")
+        runtime_fixture
         ~path:"runtime.exact_output_lanes.librarian_exact" ~key:"slots"
         ~values:["openai.gpt"; "runpod_mtp.qwen"] in
       let rec add_note = function
@@ -1511,7 +1512,7 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
   with_base (fun ~base_path ~keepers:_ ~config ->
     let runtime_config_path = Filename.concat config "runtime.toml" in
     write_file runtime_config_path
-      (runtime_fixture ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n");
+      runtime_fixture;
     set_override ~base_path "Initial prompt.";
     let initial = or_fail (Preset.capture ~base_path ~name:"initial" ~description:"") in
     let snapshot ~name ~prompt ~instructions ~runtime =
@@ -1520,9 +1521,9 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
         instructions = ["alpha", instructions]; assignments = ["routingtest", runtime] }
     in
     let first_target = snapshot ~name:"first" ~prompt:"First prompt."
-      ~instructions:"First keeper." ~runtime:"runpod_mtp.qwen" in
+      ~instructions:"First keeper." ~runtime:"main" in
     let second_target = snapshot ~name:"second" ~prompt:"Second prompt."
-      ~instructions:"Second keeper." ~runtime:"openai.gpt" in
+      ~instructions:"Second keeper." ~runtime:"other" in
     or_fail (Preset.save ~base_path first_target);
     or_fail (Preset.save ~base_path second_target);
     let mutex = Mutex.create () and changed = Condition.create () in
@@ -1583,11 +1584,11 @@ let test_restore_preserves_concurrent_runtime_edit () =
   with_runtime_catalog @@ fun () ->
   with_base (fun ~base_path ~keepers:_ ~config ->
     let path = Filename.concat config "runtime.toml" in
-    let initial = runtime_fixture ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n" in
+    let initial = runtime_fixture in
     write_file path initial;
     let target = or_fail (Preset.capture ~base_path ~name:"race" ~description:"") in
     or_fail (Preset.save ~base_path
-      { target with Preset.assignments = ["routingtest", "runpod_mtp.qwen"] });
+      { target with Preset.assignments = ["routingtest", "main"] });
     let concurrent = initial ^ "\n# an edit made while restore was preparing\n" in
     let commit ~observation text =
       ignore (or_fail (Runtime.edit_config_text ~runtime_config_path:path (fun _ -> concurrent)));
@@ -1609,13 +1610,13 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
   with_runtime_catalog @@ fun () ->
   with_base (fun ~base_path ~keepers:_ ~config ->
     let path = Filename.concat config "runtime.toml" in
-    let baseline = runtime_fixture ^ "\n[runpod_mtp.qwen]\n\n[openai.gpt]\n" in
+    let baseline = runtime_fixture in
     write_file path baseline;
     let target = or_fail (Preset.capture ~base_path ~name:"commit-proof" ~description:"") in
     or_fail (Preset.save ~base_path target);
     let drifted = Edited.runtime_text_with
       ~current_assignments:target.assignments ~current_lanes:target.lanes
-      ~assignments:["routingtest", "runpod_mtp.qwen"] ~lanes:target.lanes baseline in
+      ~assignments:["routingtest", "main"] ~lanes:target.lanes baseline in
     ignore (or_fail (Runtime.save_config_text ~runtime_config_path:path drifted));
     let before = or_fail (Preset.capture ~base_path ~name:"before" ~description:"") in
     let calls = ref 0 and syncs = ref 0 and observed = ref None in
@@ -1648,7 +1649,7 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
       | Runtime.Durable, true | Runtime.Durability_unconfirmed _, false ->
         fail "durability must match actual sync outcome"
     in
-    check (option string) "visible replacement publishes saved routing" (Some "openai.gpt")
+    check (option string) "visible replacement publishes saved routing" (Some "other")
       (Runtime.runtime_id_for_keeper "routingtest");
     check (list (pair string string)) "new file has saved assignments" target.assignments
       (or_fail (Preset.runtime_of_text (Fs_compat.load_file path)) |> fst);

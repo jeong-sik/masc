@@ -4,10 +4,21 @@
 
 open Alcotest
 
+(* [fusion-judge] is a lane and not an order: the lane writers below edit
+   [runtime.lanes]. *)
 let fixture =
   {|# operator note above everything
 [runtime]
-default = "stub-http.stub-model"
+default = "stub"
+
+[runtime.orders.stub]
+steps = [{ service = "stub-http", model = "stub-model" }]
+
+[runtime.orders.alt]
+steps = [{ service = "stub-http", model = "stub-alt" }]
+
+[runtime.orders.both]
+steps = [{ service = "stub-http", model = "stub-model" }, { service = "stub-http", model = "stub-alt" }]
 
 [runtime.lanes.fusion-judge]
 candidates = ["stub-http.stub-model", "stub-http.stub-alt"]
@@ -17,21 +28,15 @@ display-name = "Stub HTTP"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9/v1"
 
-[models.stub-model]
-api-name = "gpt-5.4"
+[runtime.services.stub-http.models.stub-model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[models.stub-alt]
-api-name = "gpt-5.4"
+[runtime.services.stub-http.models.stub-alt]
 max-context = 200000
 tools-support = true
 streaming = true
-
-[stub-http.stub-model]
-
-[stub-http.stub-alt]
 
 [fusion]
 enabled = true
@@ -39,15 +44,15 @@ default_preset = "trio"
 
 # the trio note
 [fusion.presets.trio]
-panel = ["stub-http.stub-model", "stub-http.stub-alt"]
+panel = ["stub", "alt"]
 # judge note
-judge = "stub-http.stub-model"
+judge = "stub"
 panel_system_prompt = "Answer."
 judge_system_prompt = "Judge."
 
 [fusion.presets.spare]
-panel = ["stub-http.stub-model"]
-judge = "stub-http.stub-model"
+panel = ["stub"]
+judge = "stub"
 panel_system_prompt = "Answer."
 judge_system_prompt = "Judge."
 |}
@@ -67,7 +72,14 @@ let read path =
 let model_catalog =
   {|
 [[models]]
-model_id = "gpt-5.4"
+model_id = "stub-model"
+provider_name = "stub-http"
+base = "openai_chat"
+max_context_tokens = 200000
+supports_tools = true
+
+[[models]]
+model_id = "stub-alt"
 provider_name = "stub-http"
 base = "openai_chat"
 max_context_tokens = 200000
@@ -146,10 +158,10 @@ let expect_refusal ~label ~code path operation =
   check string (label ^ ": file untouched") before (read path)
 ;;
 
-let test_upsert_writes_a_lane_judge () =
+let test_upsert_writes_an_order_judge () =
   with_config (fun path ->
     let trio = preset_named path "trio" in
-    let edited = { trio with Fusion_policy.judge = "fusion-judge"; min_answered = 2 } in
+    let edited = { trio with Fusion_policy.judge = "both"; min_answered = 2 } in
     let before_revision = revision path in
     (match apply path (Masc.Fusion_config_edit.Upsert_preset edited) with
      | Ok receipt ->
@@ -188,7 +200,7 @@ let test_stale_revision_is_refused () =
     let before = read path in
     (match
        apply path ~expected_revision:"not-the-revision-on-disk"
-         (Masc.Fusion_config_edit.Upsert_preset { trio with Fusion_policy.judge = "fusion-judge" })
+         (Masc.Fusion_config_edit.Upsert_preset { trio with Fusion_policy.judge = "both" })
      with
      | Error Masc.Fusion_config_edit.Configuration_changed -> ()
      | Error error -> failf "unexpected error: %s" (Masc.Fusion_config_edit.error_message error)
@@ -230,7 +242,7 @@ let test_rename_follows_the_default () =
      | Ok _ -> ()
      | Error error -> failf "rename refused: %s" (Masc.Fusion_config_edit.error_message error));
     let duo = preset_named path "duo" in
-    check string "renamed preset keeps its judge" "stub-http.stub-model" duo.judge;
+    check string "renamed preset keeps its judge" "stub" duo.judge;
     match Fusion_config.of_toml (Otoml.Parser.from_string (read path)) with
     | Ok policy -> check string "default follows" "duo" policy.Fusion_policy.default_preset
     | Error _ -> fail "renamed config must load")
@@ -256,11 +268,11 @@ let seats_on ~route ~panel ~judge ~judges (trio : Fusion_policy.preset) =
       List.map
         (fun (group : Fusion_policy.panel_group) ->
            { group with
-             models = [ pick panel "stub-http.stub-model"; "stub-http.stub-alt" ]
+             models = [ pick panel "stub"; "alt" ]
            })
         trio.panels
-  ; judge = pick judge "stub-http.stub-model"
-  ; judges = [ first_judge (pick judges "stub-http.stub-model"); first_judge "stub-http.stub-alt" ]
+  ; judge = pick judge "stub"
+  ; judges = [ first_judge (pick judges "stub"); first_judge "alt" ]
   }
 ;;
 
@@ -472,7 +484,7 @@ let test_a_raw_save_is_refused_while_a_seat_names_the_removed_lane () =
     (match
        apply path
          (Masc.Fusion_config_edit.Upsert_preset
-            (seats_on ~route:"stub-http.stub-model" ~panel:true ~judge:true ~judges:true
+            (seats_on ~route:"stub" ~panel:true ~judge:true ~judges:true
                trio))
      with
      | Ok _ -> ()
@@ -489,7 +501,7 @@ let test_a_raw_save_is_refused_while_a_seat_names_the_removed_lane () =
 let test_a_seat_already_broken_on_disk_does_not_block_other_saves () =
   with_config (fun path ->
     let ghost =
-      replace_once (read path) "# judge note\njudge = \"stub-http.stub-model\"\n"
+      replace_once (read path) "# judge note\njudge = \"stub\"\n"
         "# judge note\njudge = \"ghost\"\n"
     in
     write_file path ghost;
@@ -510,7 +522,7 @@ let test_a_seat_already_broken_on_disk_does_not_block_other_saves () =
     check string "the re-spaced ghost is on disk" " ghost " (preset_named path "trio").judge;
     let before = read path in
     let phantom =
-      replace_once before "[fusion.presets.spare]\npanel = [\"stub-http.stub-model\"]\n"
+      replace_once before "[fusion.presets.spare]\npanel = [\"stub\"]\n"
         "[fusion.presets.spare]\npanel = [\"phantom\"]\n"
     in
     (match Runtime.save_config_text ~runtime_config_path:path phantom with
@@ -552,7 +564,7 @@ let test_a_padded_seat_names_the_lane () =
    refuses the rename, and the refusal says a lane rename reached it. *)
 let test_an_unaddressable_seat_refuses_the_rename () =
   with_config (fun path ->
-    let marker = "judge = \"stub-http.stub-model\"\n" in
+    let marker = "judge = \"stub\"\n" in
     let text = read path in
     (* The first such line is trio's: the fixture writes trio before spare. *)
     let at =
@@ -667,7 +679,7 @@ let () =
   run
     "fusion config edit"
     [ ( "apply"
-      , [ test_case "upsert writes a lane judge" `Quick test_upsert_writes_a_lane_judge
+      , [ test_case "upsert writes an order judge" `Quick test_upsert_writes_an_order_judge
         ; test_case "unchanged upsert leaves the file" `Quick
             test_unchanged_upsert_leaves_the_file
         ; test_case "stale revision is refused" `Quick test_stale_revision_is_refused

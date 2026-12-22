@@ -186,6 +186,19 @@ val edit_table_value :
     and [value] is [Some _]. Same placement, trailing-comment, and
     [Key_held_as_table] rules as {!edit_table_scalar}. *)
 
+val edit_table_rows :
+  string -> path:string -> key:string -> rows:(string * value) list list ->
+  (string, refusal) result
+(** Set [key] inside [[path]] to an array of inline tables, one on each line:
+    {v
+steps = [
+  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
+]
+    v}
+    An array already there is replaced whole, the comments between its elements
+    included. Same placement, trailing-comment and [Key_held_as_table] rules as
+    {!edit_table_multiline_array}. *)
+
 type nested_edit_error =
   | Invalid_document
   | Unclosed_nested_value of unclosed_value

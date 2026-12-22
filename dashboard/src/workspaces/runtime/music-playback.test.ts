@@ -476,6 +476,30 @@ it('keeps an unsaved note where a save put another on its key, and says so', asy
   expect(field('message').textContent).not.toContain('뺐습니다')
 })
 
+it('says so of each save that a redo leaves out, also once the song is saved without one of them', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 }))
+  const { field, heard, announce } = await studio(kept.open(), 'Bass', kept.reply)
+  field('play').click()
+  for (const beat of ['2', '4']) {
+    field('tick').value = beat
+    field('insert').click()
+  }
+  field('undo').click()
+  field('undo').click()
+  // Each save puts a note where one of the two was.
+  for (const [count, tick] of [960, 1920].entries()) {
+    kept.save([{ kind: 'insert', id: 'new:keeper' + tick, track: 0, channel: 0, tick, duration: 240, pitch: 60, velocity: 90 }])
+    announce()
+    await vi.waitFor(() => expect(heard.at(-1)).toHaveLength(count + 2))
+  }
+  field('redo').click()
+  expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
+  field('redo').click()
+  expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
+})
+
 it('takes in a recording that was changed elsewhere once the edit here is undone, and brings that back', async () => {
   const recording = (revision: string, gainDb: number) => ({ id: 'take', title: 'Take', kind: 'audio', revision, source: { name: 'take.wav' },
     audio: { sampleRate: 8000, channels: 1, frames: 2, peaks: [[0, 0]], edit: { startFrame: 0, endFrame: 2, gainDb, fadeInFrames: 0, fadeOutFrames: 0 } } })

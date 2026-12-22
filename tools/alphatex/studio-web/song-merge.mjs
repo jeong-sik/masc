@@ -89,16 +89,18 @@ export function mergedSong(song, base, mine, theirs) {
   if (parts.some((part, index) => lacksChannel(song, parts.slice(0, index), part))) return undefined
   try { validatePartRoutes(parts, tracks) } catch { return undefined }
   const areSame = (items, saved) => items.length === saved.length && items.every((item, index) => isSame(item, saved[index]))
-  return areSame(tracks, theirs.tracks) && areSame(parts, theirs.parts) ? theirs : { tracks, parts, ...(mine.lacking && { lacking: true }) }
+  return areSame(tracks, theirs.tracks) && areSame(parts, theirs.parts) ? theirs : { tracks, parts, ...(mine.lacking && { lacking: mine.lacking }) }
 }
 
 // Makes an earlier or undone state of the song one to go to after a save turned `base`
 // into `saved`. A note that the file no longer holds is one to put in, with a new ID.
-// `lacked`: the state that was saved lacks a save from elsewhere. That one is gone from
-// the file now, so no state lacks it any more.
-export function restoring(song, base, saved, lacked) {
-  const mark = lacking => lacking && !lacked && { lacking }
-  if (song.kind === 'audio') return ({ audioEdit, lacking }) => ({ audioEdit, ...mark(lacking) })
+// `gone`: the saves from elsewhere that the file lost with this one. No state lacks them any more.
+export function restoring(song, base, saved, gone = []) {
+  const stillLacking = ({ lacking = [] }) => {
+    const left = lacking.filter(revision => !gone.includes(revision))
+    return left.length ? { lacking: left } : {}
+  }
+  if (song.kind === 'audio') return state => ({ audioEdit: state.audioEdit, ...stillLacking(state) })
   const renamed = new Map()
   for (const [index, { notes }] of base.tracks.entries()) {
     const kept = byId(saved.tracks[index].notes)
@@ -111,14 +113,14 @@ export function restoring(song, base, saved, lacked) {
       : { ...track, notes: track.notes.map(note => renamed.has(note.id) ? { ...note, id: renamed.get(note.id) } : note) })
     return done.get(track)
   }
-  return ({ tracks, parts, lacking }) => ({ tracks: tracks.map(restored), parts, ...mark(lacking) })
+  return state => ({ tracks: state.tracks.map(restored), parts: state.parts, ...stillLacking(state) })
 }
 
 // Puts a state that was undone on top of a save from elsewhere. Where the two do not go
-// together it stays in place of the save, and is marked as lacking it. A step outlives
-// the save, so it must not hold the song with its whole file.
-export const redoing = ({ id, kind }, base, saved, restore) => state =>
-  mergedSong({ id, kind }, base, state, saved) ?? { ...restore(state), lacking: true }
+// together it stays in place of the save, and `lacking` names the saves that it lacks.
+// A step outlives the save, so it must not hold the song with its whole file.
+export const redoing = ({ id, kind, revision }, base, saved, restore) => state =>
+  mergedSong({ id, kind }, base, state, saved) ?? { ...restore(state), lacking: [...state.lacking ?? [], revision] }
 
 // Undo and redo go by steps, functions that give the state they lead to. A save changes
 // where every step leads, and each is worked out only when it is taken, so that a long

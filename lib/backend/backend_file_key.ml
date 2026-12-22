@@ -16,3 +16,11 @@ let classify key =
   else Payload
 
 let relative_path = String.map (function ':' -> '/' | c -> c)
+
+let reserved_prefix = ".."
+let reserved_component = String.starts_with ~prefix:reserved_prefix
+
+let staging_leaf leaf ~slot =
+  (* A hash collision only shares a slot. Exclusive creation and the
+     descriptor lock decide ownership. *)
+  Printf.sprintf "%s%x-%x%s" reserved_prefix (Hashtbl.hash leaf) slot staging_suffix

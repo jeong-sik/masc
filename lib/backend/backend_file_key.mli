@@ -11,6 +11,10 @@ val lease_prefix : string
 val lease : string -> string
 val fence_suffix : string
 val staging_suffix : string
+val reserved_component : string -> bool
+val staging_leaf : string -> slot:int -> string
+(** Stages lie outside the accepted payload grammar even when a volume
+    makes [TMP-ATOMIC] and [tmp-atomic] aliases. *)
 
 val relative_path : string -> string
 (** Convert a validated logical key into its relative storage path. *)

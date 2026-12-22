@@ -72,6 +72,17 @@ let test_payload_spelling_is_not_a_stage () =
     "retained" (Store.get db "entry.TMP-ATOMIC" |> require);
   Alcotest.(check string) "write published" "new value" (Store.get db "entry" |> require)
 
+let test_payload_cannot_replace_another_publication () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config other ->
+  let publishing _ = Store.set other "entry.TMP-ATOMIC" "second" |> require in
+  let first = Store.create ~fs:(observe_fs ~publishing fs) config.backend_config in
+  Store.set first "entry" "first" |> require;
+  Alcotest.(check string) "the first writer publishes its own bytes" "first"
+    (Store.get first "entry" |> require);
+  Alcotest.(check string) "the second writer keeps its entry" "second"
+    (Store.get other "entry.TMP-ATOMIC" |> require)
+
 let test_shared_inode_is_not_an_orphan () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
@@ -307,6 +318,7 @@ let cases =
     Alcotest.test_case "empty is not absent" `Quick test_empty_transform_input;
     Alcotest.test_case "open readers keep the previous value" `Quick test_update_preserves_open_reader;
     Alcotest.test_case "recover only released stages" `Quick test_staging_is_owned;
+    Alcotest.test_case "another payload cannot replace the stage" `Quick test_payload_cannot_replace_another_publication;
     Alcotest.test_case "an aliased payload is not an orphan" `Quick test_payload_spelling_is_not_a_stage;
     Alcotest.test_case "hard links are not abandoned stages" `Quick test_shared_inode_is_not_an_orphan;
     Alcotest.test_case "recover versioned stage" `Quick test_versioned_stage_recovery;

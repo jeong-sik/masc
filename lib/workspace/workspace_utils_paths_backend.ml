@@ -60,8 +60,7 @@ let state_path config = Filename.concat (masc_dir config) state_filename
    it and the bootstrap that resumes it read the name the same way. Only a
    name that ends with [committed_message_suffix] and opens with a positive
    decimal sequence is a committed message. The backend's atomic write stages
-   the row as a sibling "<name>.tmp-atomic" file in the same directory, and
-   that file is not a message.
+   the row under a reserved sibling name outside the message grammar.
 
    Leading digits are read whatever their width, because a number is what the
    field means: a parser that demanded exactly nine digits would skip every

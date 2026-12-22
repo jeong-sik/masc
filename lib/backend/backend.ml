@@ -143,9 +143,7 @@ module FileSystem = struct
         | seg :: rest ->
             if seg = "" then
               Error (InvalidKey "Consecutive colons not allowed")
-            else if seg = "." || seg = ".." then
-              Error (InvalidKey "Path traversal detected")
-            else if String.starts_with seg ~prefix:".." then
+            else if seg = "." || Key.reserved_component seg then
               Error (InvalidKey "Path traversal detected")
             else
               (* Blocklist: reject only dangerous characters, allow UTF-8 *)
@@ -264,16 +262,6 @@ module FileSystem = struct
 
   type publication = Replace | Create
 
-  (* Compact slots are stable across restarts. The hash only distributes
-     unrelated leaves. Exclusive creation and the stage lock own each slot. *)
-  type stage_slot = Sibling | Compact of int
-
-  let stage_name leaf = function
-    | Sibling -> leaf ^ Key.staging_suffix
-    | Compact n -> Printf.sprintf ".%x-%x%s" (Hashtbl.hash leaf) n Key.staging_suffix
-
-  let next_slot = function Sibling -> Compact 0 | Compact n -> Compact (n + 1)
-
   let checked_leaf name =
     match Fs_compat_internal.Capability_leaf.of_string name with
     | Some leaf -> leaf
@@ -314,6 +302,18 @@ module FileSystem = struct
           Eio_unix.Fd.use_exn "backend-reclaim-stage" descriptor (fun directory ->
             Stage_lock.reclaim_sibling ~directory ~leaf:(checked_leaf stage))))
 
+  let recover_legacy_sibling parent leaf =
+    let stage = leaf ^ Key.staging_suffix in
+    match Eio.Path.kind ~follow:false Eio.Path.(parent / stage) with
+    | `Not_found -> Ok ()
+    | `Regular_file ->
+      ignore (recover_stage parent stage);
+      Ok ()
+    | _ -> Error (IOError "reserved staging path is not a regular file")
+    | exception exn
+      when System_error_class.errno_of_exn exn =
+        Some (System_error_class.errno_of_unix_error Unix.ENAMETOOLONG) -> Ok ()
+
   (* Writers own their stage from the first byte through publication. A
      contender can acquire the lock between exclusive open and claim. Never
      start a payload on that unlinked inode. A retry reuses the value, never
@@ -333,7 +333,7 @@ module FileSystem = struct
           | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Error (AlreadyExists key)
     in
     let rec attempt slot =
-      let stage = stage_name leaf slot in
+      let stage = Key.staging_leaf leaf ~slot in
       let tmp = Eio.Path.(parent / stage) in
       let opened = ref false in
       let write_claimed flow =
@@ -362,21 +362,20 @@ module FileSystem = struct
       in
       match Eio.Path.with_open_out ~create:(`Exclusive 0o600) tmp write with
       | `Done result -> result
-      | `Busy -> attempt (next_slot slot)
+      | `Busy -> attempt (slot + 1)
       | `Retry -> attempt slot
       | exception Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _) when not !opened ->
           (match Eio.Path.kind ~follow:false tmp with
            | `Not_found -> attempt slot
            | `Regular_file ->
-               if recover_stage parent stage then attempt slot else attempt (next_slot slot)
+               if recover_stage parent stage then attempt slot else attempt (slot + 1)
            | _ -> Error (IOError "reserved staging path is not a regular file"))
-      | exception exn
-        when not !opened && slot = Sibling &&
-          System_error_class.errno_of_exn exn =
-            Some (System_error_class.errno_of_unix_error Unix.ENAMETOOLONG) ->
-          attempt (Compact 0)
     in
-    attempt (if capture_version then Compact 0 else Sibling)
+    (* Only non-versioned writers used the legacy <key>.tmp-atomic sibling.
+       Never write there again. On case-insensitive stores a valid payload
+       alias could replace that sibling between identity check and rename. *)
+    let* () = if capture_version then Ok () else recover_legacy_sibling parent leaf in
+    attempt 0
 
   let open_parent ~sw parent =
     match Eio.Path.open_dir ~sw parent with

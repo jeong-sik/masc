@@ -11,17 +11,22 @@ from typing import Any
 
 import browser
 import tui_tasks
-from hands import SECONDS, Hand
+from hands import Hand, seconds_of
 from rig import Running, Tools, fresh, print_calls, print_log_problems, say, settings
 from tasks import TASKS, Task, Verdict, Want, ask_everybody
 
 type Perform = Callable[[Running, Task, Want], Hand]
 
-# Presses and boxes of the old dashboard, the smaller number where section 4 of the design gives two. How many
-# letters went into the boxes was not counted, so the seconds below are the least it can have taken.
-OLD_DASHBOARD: Mapping[int, tuple[int, int]] = {3: (11, 2), 4: (11, 5), 5: (4, 0), 6: (9, 2), 7: (7, 0)}
-CLICK_S = SECONDS["M"] + SECONDS["P"] + SECONDS["BB"]
-EMPTY_FIELD_S = SECONDS["H"] + SECONDS["M"] + SECONDS["H"]
+# Presses on the old dashboard and the letters that went into each box, from section 4 of the design; the shorter way
+# where there are two. The task itself says what goes into the boxes of 3: a window of six figures and `high`. The way
+# of 5 with four presses needs the names of the Keeper and of the order typed, so the one with six is shorter. Nobody
+# counted the letters of the other boxes, which are taken as empty: the seconds are the least it can have taken.
+OLD_DASHBOARD: Mapping[int, tuple[int, tuple[int, ...]]] = {
+    3: (11, (6, 4)), 4: (11, (0, 0, 0, 0, 0)), 5: (6, ()), 6: (9, (0, 0)), 7: (7, ())}
+
+
+def old_seconds(clicks: int, boxes: Sequence[int]) -> float:
+    return seconds_of(["M P BB"] * clicks + [f"H M K*{letters} H" for letters in boxes])
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +113,7 @@ def print_table(screen: str, rows: list[Row]) -> None:
     say("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for row in rows:
         hand, old = row.hand, OLD_DASHBOARD.get(row.task.rfc or 0) if screen == "dashboard" else None
-        old_s = old and old[0] * CLICK_S + old[1] * EMPTY_FIELD_S
+        old_s = old and old_seconds(*old)
         restart = "-" if row.restart is None else "same" if row.restart.ok else "DIFFERS"
         say(f"| {row.task.rfc or ''} | {row.task.title} | {hand.clicks} | {hand.fields} ({hand.letters}) | {hand.drags} | {hand.scrolls} "
             f"| {hand.screens} | {hand.practised_s:.1f} | {hand.first_time_s:.1f} | {f'{old_s:.1f}' if old_s else '-'} "

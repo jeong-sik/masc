@@ -277,7 +277,6 @@ const tasks = {
 let said = null
 let error = null
 let seconds = 0
-let seen = ''
 try {
   const act = tasks[task]
   if (!act) throw new Error(`no task is called ${task}`)
@@ -290,8 +289,8 @@ try {
   seconds = (performance.now() - began) / 1000
 } catch (caught) {
   error = String(caught.message).split('\n').slice(0, 6).join(' ').slice(0, 900)
-  seen = await page.evaluate(() => (document.querySelector('.mdl') ?? document.body).innerText).catch(() => '')
 }
+const seen = await page.evaluate(() => (document.querySelector('.mdl') ?? document.body).innerText).catch(() => '')
 if (shot) await page.screenshot({ path: shot }).catch(() => {})
 await browser.close()
 console.log(JSON.stringify({ ...hand, screens: routes.size, seconds, said, error, saves, problems, seen: seen.slice(0, 4000) }))

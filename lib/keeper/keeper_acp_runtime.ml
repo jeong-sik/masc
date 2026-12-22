@@ -2955,9 +2955,8 @@ let run_without_lifecycle
             ~sends_from:(Keeper_request_start.From_message sends_from))
         messages
     | Start_list.From_handoff handoff ->
-      (* The recorded fronts and the size ledger hold places in the history,
-         and the compaction before this start already sized the list, so
-         neither is read here or written. *)
+      (* The recorded fronts and the size ledger hold places in the history.
+         This list has none, so neither is read or written for it. *)
       project
         ~first_message:0
         ~carried_front_seed:None
@@ -2969,6 +2968,8 @@ let run_without_lifecycle
              (fun observe window -> observe (Start_list.window_observation window))
              on_model_input_window_observation)
         ~on_front:(fun front ~transmitted_bytes ~sends_from:_ ->
+          (* A fit before this one may have composed the turn's list. *)
+          sent_start := None;
           observe_front
             front
             ~transmitted_bytes

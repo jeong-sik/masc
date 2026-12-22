@@ -50,6 +50,17 @@ type conversation_kind =
   | Group_direct_message
   | App_home_messages
 
+let channel_type_of_conversation_kind = function
+  | Public_channel -> "channel"
+  | Private_channel -> "group"
+  | Direct_message -> "im"
+  | Group_direct_message -> "mpim"
+  | App_home_messages -> "app_home"
+
+let conversation_kind_of_channel_type value =
+  List.find_opt (fun kind -> String.equal value (channel_type_of_conversation_kind kind))
+    [ Public_channel; Private_channel; Direct_message; Group_direct_message; App_home_messages ]
+
 type app_context_entity =
   | Channel_context of { channel_id : string; team_id : string option }
   | Message_context of { channel_id : string; message_ts : string; team_id : string option }
@@ -549,18 +560,6 @@ let text_with_files ~text ~files =
     String.concat "\n" (if String.trim text = "" then lines else text :: lines)
 ;;
 
-(* Slack's documented [channel_type] values for message events. A value this
-   list does not name is [None], the same as an absent field: neither says the
-   message is a direct one. *)
-let conversation_kind_of_channel_type = function
-  | "channel" -> Some Public_channel
-  | "group" -> Some Private_channel
-  | "im" -> Some Direct_message
-  | "mpim" -> Some Group_direct_message
-  | "app_home" -> Some App_home_messages
-  | _ -> None
-;;
-
 type message_authorship =
   | Written_by_person
   | Room_change of string
@@ -627,11 +626,11 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
       let user_id = string_field "user" payload in
       let text = string_field "text" payload in
       let ts = string_field "ts" payload in
-      let thread_ts = string_field_opt "thread_ts" payload in
+      let thread_ts = non_empty_opt (string_field_opt "thread_ts" payload) in
       let bot_id = string_field_opt "bot_id" payload in
-      let user_name = string_field_opt "username" payload in
+      let user_name = non_empty_opt (string_field_opt "username" payload) in
       let files = decode_inbound_files payload in
-      let parent_user_id = string_field_opt "parent_user_id" payload in
+      let parent_user_id = non_empty_opt (string_field_opt "parent_user_id" payload) in
       let mentioned_user_ids = Slack_wire_text.user_ids text in
       let mentions_bot =
         match bot_user_id with
@@ -670,7 +669,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     let user_id = string_field "user" payload in
     let text = string_field "text" payload in
     let ts = string_field "ts" payload in
-    let thread_ts = string_field_opt "thread_ts" payload in
+    let thread_ts = non_empty_opt (string_field_opt "thread_ts" payload) in
     if String.equal channel_id "" || String.equal ts "" then
       Error "app_mention event missing channel/ts"
     else

@@ -907,8 +907,8 @@ let with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~b
     let written = Option.value activity_text ~default:item.content_preview in
     let text = Keeper_secret_redaction.redact_text redaction written in
     if String.equal text item.content_preview then [] else [activity_masked_key, text] in
-  (* A file name can hold a secret as the text can; the Keeper reads the
-     files from the text, so these names are only for display. *)
+  (* A file name can hold a secret. The original service ID is the lookup
+     key, so only redacted names and media types travel with that ID. *)
   let mask = Option.map (Keeper_secret_redaction.redact_text redaction) in
   let attachments =
     Option.map (List.map (fun (file : attachment) ->

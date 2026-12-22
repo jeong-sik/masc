@@ -31,12 +31,13 @@ val collect :
   attention_item list
 
 val collect_work :
-  now:float ->
+  roster:Dashboard_labels.roster ->
+  incomplete_roster:bool ->
+  pending_count:int ->
   operator_tasks:Operator_task_attention.item list ->
-  agents:Masc_domain.agent list ->
-  tasks:Masc_domain.task list ->
   attention_item list
-(** The same rules with only their inputs. No messages or lease reads required. *)
+(** Apply attention rules to the same roster and pending-work count that
+    is being displayed. Only recorded agents can be stuck or available. *)
 
 val detect_operator_tasks :
   Operator_task_attention.item list -> attention_item list

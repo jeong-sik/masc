@@ -465,6 +465,11 @@ type agent_source =
   | Workspace_state
   | Keeper_registry
 
+let recorded_agent (agent, source) =
+  match source with
+  | Agent_record -> Some agent
+  | Workspace_state | Keeper_registry -> None
+
 (* The first source to name an agent keeps the row, as the merge always did. *)
 let merge_sourced primary secondary =
   let module Agent_name_set = Set.Make (String) in

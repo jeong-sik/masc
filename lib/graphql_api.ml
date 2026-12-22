@@ -6974,9 +6974,6 @@ let mcp_client_source_typ =
            Schema.enum_value (graphql_mcp_client_source_name v) ~value:v)
          all_of_graphql_mcp_client_source)
 
-(* Only an Agent_record carries session and observation timestamps of its own;
-   Workspace_state holds workspace start time and Keeper_registry holds the read
-   time, so both project null for sessionBoundAt and lastSeen. *)
 let mcp_client_typ =
   Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Mcp_client_node)
     ~fields:
@@ -7020,17 +7017,13 @@ let mcp_client_typ =
       ; Schema.field "sessionBoundAt"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
-            match source with
-            | Workspace.Agent_record -> Some a.session_bound_at
-            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+          ~resolve:(fun _ row ->
+            Option.map (fun (agent : Masc_domain.agent) -> agent.session_bound_at) (Workspace.recorded_agent row))
       ; Schema.field "lastSeen"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
-            match source with
-            | Workspace.Agent_record -> Some a.last_seen
-            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+          ~resolve:(fun _ row ->
+            Option.map (fun (agent : Masc_domain.agent) -> agent.last_seen) (Workspace.recorded_agent row))
       ; Schema.field "capabilities"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]

@@ -23,62 +23,19 @@ let severity_order = function Critical -> 0 | Warning -> 1 | Info -> 2
 
 (* ===== Detection Rules ===== *)
 
-(** Detect stuck agents: Active/Busy but last_seen > threshold *)
-let detect_stuck_agents ~now all_agents =
-  all_agents
-  |> List.filter_map (fun (agent : Masc_domain.agent) ->
-         (* Enumerate every [Dashboard_labels.agent_group] variant so
-            the compiler flags any new group added. Only [Stuck] yields
-            an attention item; [Working], [Idle], [Offline] do not. A
-            future group (e.g. [Recovering]) would silently inherit
-            "no attention" under the previous [_ -> None] catch-all.
-            Same FSM Sparse Match anti-pattern as PRs #14716, #14790,
-            #14806, #14810, #14816. *)
-         match Dashboard_labels.classify_agent ~now agent with
-         | Dashboard_labels.Stuck ->
-             let task_info =
-               match agent.current_task with
-               | Some t -> Printf.sprintf ", task: %s" t
-               | None -> ""
-             in
-             let elapsed =
-               match Dashboard_labels.parse_iso_timestamp agent.last_seen with
-               | Some ts -> Printf.sprintf "%.0fm" ((now -. ts) /. 60.0)
-               | None -> "?m"
-             in
-             Some
-               {
-                 severity = Critical;
-                 summary =
-                   Printf.sprintf "Agent stuck: %s (%s%s)" agent.name elapsed
-                     task_info;
-                 suggested_tool = "masc_agent_timeline";
-               }
-         | Dashboard_labels.Working
-         | Dashboard_labels.Idle
-         | Dashboard_labels.Offline -> None)
+let stuck_item ({ agent; elapsed_s } : Dashboard_labels.observation) =
+  let task = match agent.current_task with Some id -> ", task: " ^ id | None -> "" in
+  let age =
+    match elapsed_s with
+    | Some seconds -> Printf.sprintf "%.0fm" (seconds /. 60.)
+    | None -> "no liveness evidence"
+  in
+  { severity = Critical
+  ; summary = Printf.sprintf "Agent stuck: %s (%s%s)" agent.name age task
+  ; suggested_tool = "masc_agent_timeline"
+  }
 
-(** Detect idle agents when pending tasks exist *)
-let detect_idle_with_pending ~now all_agents all_tasks =
-  let idle_count =
-    List.length
-      (List.filter
-         (fun a ->
-           (* Same exhaustive-enumeration reasoning as
-              [detect_stuck_agents] above. *)
-           match Dashboard_labels.classify_agent ~now a with
-           | Dashboard_labels.Idle -> true
-           | Dashboard_labels.Working
-           | Dashboard_labels.Stuck
-           | Dashboard_labels.Offline -> false)
-         all_agents)
-  in
-  let pending_count =
-    List.length
-      (List.filter
-         (fun (t : Masc_domain.task) -> t.task_status = Masc_domain.Todo)
-         all_tasks)
-  in
+let idle_with_pending ~idle_count ~pending_count =
   if idle_count > 0 && pending_count > 0 then
     [
       {
@@ -116,21 +73,37 @@ let detect_operator_tasks (items : Operator_task_attention.item list)
 
 (* ===== Main Collection ===== *)
 
-let collect_work ~now ~operator_tasks ~agents ~tasks =
+let collect_work ~(roster : Dashboard_labels.roster) ~incomplete_roster ~pending_count ~operator_tasks =
+  let coverage =
+    if incomplete_roster then
+      [ { severity = Warning
+        ; summary = "Agent roster incomplete. Some sources could not be read."
+        ; suggested_tool = "masc_status"
+        } ]
+    else []
+  in
   let items =
-    detect_stuck_agents ~now agents
-    @ detect_idle_with_pending ~now agents tasks
+    List.map stuck_item roster.stuck
+    @ coverage
+    @ idle_with_pending ~idle_count:(List.length roster.idle) ~pending_count
     @ detect_operator_tasks operator_tasks
   in
-  List.sort
-    (fun a b -> compare (severity_order a.severity) (severity_order b.severity))
+  List.stable_sort
+    (fun a b -> Int.compare (severity_order a.severity) (severity_order b.severity))
     items
 
 let collect ~now ~operator_tasks snapshots =
   let open Dashboard_labels in
-  let agents = List.concat_map (fun s -> s.agents) snapshots in
-  let tasks = List.concat_map (fun s -> s.tasks) snapshots in
-  collect_work ~now ~operator_tasks ~agents ~tasks
+  let agents =
+    List.concat_map (fun snapshot ->
+      List.map (fun agent -> agent, Workspace.Agent_record) snapshot.agents) snapshots
+  in
+  let pending_count =
+    List.fold_left (fun count snapshot ->
+      count + List_util.count_if (fun (task : Masc_domain.task) ->
+        task.task_status = Masc_domain.Todo) snapshot.tasks) 0 snapshots
+  in
+  collect_work ~roster:(roster ~now agents) ~pending_count ~operator_tasks ~incomplete_roster:false
 
 (** Format attention items as content lines for a dashboard section. Items
     are sorted by severity, so neighbours often share one suggested action. A

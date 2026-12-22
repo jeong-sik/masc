@@ -8,6 +8,8 @@ const RULER = 25
 const VELOCITY = 58
 const BAR_FOOT = 5
 const BAR_HEAD = 9
+const HANDLE_WIDTH = 6
+const HANDLE_HEIGHT = 4
 // How near its end a note is taken to change its length, and how near its bar
 // in the velocity lane to change its velocity, in pixels.
 const NOTE_END = 6
@@ -478,13 +480,15 @@ export function pianoRoll(container, palette, actions) {
       }
     }
     ctx.restore()
-    for (const n of notes) {
-      if (n.tick < first || n.tick >= first + state.beats * ppq) continue
-      const x = gutter + ((n.tick - first) / ppq) * beat + 2,
-        y = barTop(n.velocity, height, bottom)
-      ctx.fillStyle = picked.has(n.id) ? colors.ink : color
-      ctx.fillRect(x, y, 2, height - BAR_FOOT - y)
-      ctx.fillRect(x - 2, y - 2, 6, 4)
+    // The bars of picked notes lie on top, where the pointer finds them first.
+    for (const onTop of [false, true]) {
+      ctx.fillStyle = onTop ? colors.ink : color
+      for (const n of notes) {
+        if (picked.has(n.id) !== onTop || n.tick < first || n.tick >= first + state.beats * ppq) continue
+        const x = barMiddle(n.tick, { gutter, beat }), y = barTop(n.velocity, height, bottom)
+        ctx.fillRect(x - 1, y, 2, height - BAR_FOOT - y)
+        ctx.fillRect(x - HANDLE_WIDTH / 2, y - HANDLE_HEIGHT / 2, HANDLE_WIDTH, HANDLE_HEIGHT)
+      }
     }
     position(tick)
   }
@@ -502,6 +506,8 @@ export function pianoRoll(container, palette, actions) {
       velocity: limit(Math.round(((rect.height - BAR_FOOT - y) / (rect.height - bottom - BAR_FOOT - BAR_HEAD)) * 127), 1, 127),
     }
   }
+  // A bar stands a little to the right of the line its note starts on.
+  const barMiddle = (at, { gutter, beat }) => gutter + ((at - state.first) / state.ppq) * beat + HANDLE_WIDTH / 2
   const barTop = (velocity, height, bottom) => height - BAR_FOOT - (velocity / 127) * (height - bottom - BAR_FOOT - BAR_HEAD)
   const noteAt = p => state.notes.findLast(n => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration)
   // A short note is all middle: it is moved, not stretched.
@@ -509,14 +515,15 @@ export function pianoRoll(container, palette, actions) {
     const pixels = ticks => (ticks / state.ppq) * metrics().beat
     return pixels(note.duration) >= 3 * NOTE_END && pixels(note.tick + note.duration - p.time) <= NOTE_END
   }
-  // Notes struck together have their bars in one place. The pointer takes the handle
-  // it is on, and beside the handles a picked note first.
+  // Notes struck together have their bars in one place. The pointer takes a handle
+  // it is on, or else any bar near it, and in both cases a picked note first.
   function velocityAt(p) {
-    const { rect, bottom, beat } = metrics(), isPicked = ({ note }) => state.picked.has(note.id)
-    const near = state.notes.map(note => ({ note, x: ((note.tick - p.time) / state.ppq) * beat, y: barTop(note.velocity, rect.height, bottom) - p.y }))
+    const { rect, bottom, ...grid } = metrics(), isPicked = ({ note }) => state.picked.has(note.id)
+    const near = state.notes.map(note => ({ note, x: barMiddle(note.tick, grid) - p.x, y: barTop(note.velocity, rect.height, bottom) - p.y }))
       .filter(({ x }) => Math.abs(x) <= BAR_REACH)
-      .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y) || isPicked(b) - isPicked(a))
-    return (near.find(({ y }) => Math.abs(y) <= BAR_REACH) ?? near.find(isPicked) ?? near[0])?.note
+      .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+    const under = near.filter(({ x, y }) => Math.abs(x) <= HANDLE_WIDTH / 2 + 1 && Math.abs(y) <= HANDLE_HEIGHT / 2 + 1)
+    return (under.find(isPicked) ?? under[0] ?? near.find(isPicked) ?? near[0])?.note
   }
   // What a drag does to every picked note, in grid steps, keys and velocity.
   function effect({ kind, time, y, note }, p) {

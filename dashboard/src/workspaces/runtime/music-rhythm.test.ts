@@ -356,10 +356,24 @@ it('takes the velocity handle of a chord that is pointed at, and beside the hand
   expect(velocities(command)).toEqual({ 'chord-0': 60, 'chord-2': 20 })
 })
 
+it('takes a picked note where the handles of a played chord lie over each other', async () => {
+  // Four fingers a few ticks apart, each about as strong as the next.
+  const played = [64, 70, 67, 73].map((velocity, index) => ({ ...chord[0]!, id: 'chord-' + index, tick: index * 3, pitch: 60 + index * 4, velocity }))
+  const { roll, clickNote, field, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: played }] })
+  clickNote(90)
+  pointer(roll, 'pointerup', 90, 150)
+  // The second note with Shift. Its key is four rows of 10px higher.
+  roll.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: 90, clientY: 110, shiftKey: true }))
+  expect(field('noteName').textContent).toBe('2개 음')
+  drag(roll, [65, barAt(64)], [65, barAt(84)])
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'chord-0': 84, 'chord-1': 90 })
+})
+
 it('keeps the kit of a drum part whose notes would fall on those of the file', async () => {
   const kick = { ...source.tracks[0]!.notes[0]!, channel: 9, port: 0, pitch: 36 }
-  const { field, select } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, channel: 9, ports: [], notes: [kick] }],
-    parts: [{ id: 'kit', name: 'Kit', channel: 9, program: 8, notes: [{ ...kick, id: 'own' }] }] } as Song)
+  const kit = { id: 'kit', name: 'Kit', channel: 9, program: 8, notes: [{ ...kick, id: 'own' }] }
+  const { field, select } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, channel: 9, ports: [], notes: [kick] }], parts: [kit] })
   const rows = [...document.querySelectorAll<HTMLButtonElement>('.ms-track-info button')]
   rows.find(({ textContent }) => textContent === 'Kit')!.click()
   select('program', '')

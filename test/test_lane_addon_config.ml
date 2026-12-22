@@ -2200,7 +2200,7 @@ let cached_installation_before_linked_source () = with_directory (fun root physi
   check_again ();
   check_again ())
 
-let cached_manifest_before_link () = with_directory (fun root packages directory ->
+let cached_before_alias ~inventory () = with_directory (fun root packages directory ->
   let declare id folder =
     let path = Filename.concat directory (id ^ ".toml") in
     write path (Printf.sprintf "id=%S\nrun_id=%S\nmanifest_path=%S\n%s" id id
@@ -2211,14 +2211,22 @@ let cached_manifest_before_link () = with_directory (fun root packages directory
     Unix.mkdir folder 0o700;
     write (Filename.concat folder "lane.toml") (package ~title:name ()) in
   make "one";
+  make "two";
   let read path = unwrap (Config.load_file ~packages ~workspace:root ~path) in
   let first = declare "first" "one" in
   let held = read first in
-  Unix.symlink "one" (Filename.concat packages "current");
+  let folder = if inventory then "two" else "one" in
+  Unix.symlink folder (Filename.concat packages "current");
   add_sibling packages;
   let second = declare "second" "current" in
   let confirm () =
-    check string "new alias can use the same manifest" "one" (read second).package.title in
+    if inventory then (
+      let snapshot = Config.load ~packages ~workspace:root ~directory in
+      check bool "both declarations can be reconciled" true snapshot.complete;
+      check int "no transient refusal" 0 (List.length snapshot.issues);
+      check (list string) "old physical name and new alias" ["one"; "two"]
+        (List.map (fun (d : Config.declaration) -> d.package.title) snapshot.declarations))
+    else check string "new alias can use the same manifest" folder (read second).package.title in
   confirm ();
   confirm ();
   check string "previous value" "one" (Sys.opaque_identity held).package.title;
@@ -2269,7 +2277,8 @@ let () = run "Lane Add-on declarative composition"
      test_case "a shared name cannot be a folder and a link" `Quick
        (check_schema_group ~linked:true ~mixed:true ~indirect:false);
      test_case "two incomplete workers cannot form one installation" `Quick two_incomplete_workers_never_make_one_package;
-     test_case "cached manifest before a new alias" `Quick cached_manifest_before_link;
+     test_case "cached manifest before a new alias" `Quick (cached_before_alias ~inventory:false);
+     test_case "cached declaration before a new alias" `Quick (cached_before_alias ~inventory:true);
      test_case "cached installation before a linked source" `Quick cached_installation_before_linked_source;
      test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
      test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;

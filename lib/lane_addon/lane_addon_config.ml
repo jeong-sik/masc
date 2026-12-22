@@ -317,14 +317,14 @@ let toml_table bytes =
        | Otoml.TomlTableArray _ ) -> Error "declaration requires a TOML table"
   | exception Otoml.Duplicate_key message -> Error message
 
-let current entry =
+let valid_with check_inputs entry =
   let admitted = match entry.reference with
     | Operator_path _ | Installed _ -> true
     | Confined {workspace; path} ->
         match within ~workspace path with
         | Ok resolved -> String.equal resolved entry.declaration.manifest_path
         | Error _ -> false in
-  admitted && Files.current entry.files
+  admitted && check_inputs entry.files
 
 let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
   let failure ?id kind message = Error {source_path; id; kind; message} in
@@ -341,7 +341,7 @@ let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
         let entry = match source with
           | None -> entry
           | Some file -> {entry with files = file :: entry.files} in
-        if current entry then Ok entry
+        if valid_with Files.current entry then Ok entry
         else failure ~id Unreadable "declaration or package changed while reading"
   with (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
     failure ~id Unreadable (io_message exn)
@@ -377,7 +377,7 @@ let read_declaration ~packages ~workspace source_path =
       Hashtbl.find_opt declaration_cache key)
   in
   match cached with
-  | Some entry when current entry -> {inputs = entry.files; result = Ok entry.declaration}
+  | Some entry when valid_with Files.composable entry -> {inputs = entry.files; result = Ok entry.declaration}
   | Some _ | None ->
       read_input source_path (fun source bytes ->
         let+ entry =

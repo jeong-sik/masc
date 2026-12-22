@@ -1583,19 +1583,25 @@ export function mountStudio(host, bridge) {
       } catch (error) {
         if (!isConflict(error)) throw error
         const saved = await bridge.command({ op: 'open', id: song.id }).catch(() => { throw error })
-        // After a save whose answer was lost, the song holds what is here already.
-        if (active() && takeIn(saved)) message(dirty()
-          ? '다른 곳에서 먼저 저장했습니다. 그 위에 여기서 고친 것을 얹었으니 확인하고 다시 저장하세요.' : '저장했습니다.')
+        const here = draft
+        if (!active() || !takeIn(saved)) return
+        if (dirty()) return message('다른 곳에서 먼저 저장했습니다. 그 위에 여기서 고친 것을 얹었으니 확인하고 다시 저장하세요.')
+        // After a save whose answer was lost, the song holds what was here, and perhaps more.
+        const more = song.kind === 'audio' ? [] : changedTracks(here, draft)
+        if (more.length) tellTaken(more)
+        else message('저장했습니다.')
         return
       }
       if (active()) {
         // Saving commits this document without unloading the score or transport,
-        // and leaves the way back.
-        const before = baseline
+        // and leaves the way back and forth.
+        const before = baseline, { lacking } = draft
         song = result
         baseline = initialDraft(result)
         draft = baseline
-        past = changedSteps(past, restoring(song, before, baseline))
+        const restore = restoring(song, before, baseline, lacking)
+        past = changedSteps(past, restore)
+        future = changedSteps(future, restore)
         render()
         remember()
         message('저장했습니다.')

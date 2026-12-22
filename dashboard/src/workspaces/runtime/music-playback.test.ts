@@ -255,6 +255,28 @@ it('brings back a note that was taken away before a save', async () => {
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 60]]]))
 })
 
+it('brings back a tie and a louder note that were undone before a save', async () => {
+  const notes = [0, 240, 960].flatMap(tick => [{ tick, kind: 'channel', bytes: [0x90, 60, 90] }, { tick: tick + 240, kind: 'channel', bytes: [0x80, 60, 0] }])
+  const [name, , , end] = track(0, 'Bass', 60)
+  const kept = savedSong(midiSourceFromTracks([[name, ...notes, end]], { ppq: 480 }))
+  const { field } = await studio(kept.open(), 'Bass', kept.reply)
+  const { pointer } = notesOf(field)
+  const press = async (...buttons: string[]) => {
+    for (const button of buttons) field(button).click()
+    if (buttons.at(-1) === 'save') await vi.waitFor(() => expect(field('saved').textContent).toBe('저장됨'))
+  }
+  pointer('pointerdown', 468, 150)
+  pointer('pointerup', 468, 150)
+  field('velocity').value = '120'
+  await press('apply', 'save')
+  pointer('pointerdown', 68, 150)
+  pointer('pointerup', 68, 150)
+  await press('tie', 'undo', 'undo', 'save')
+  await press('redo', 'redo', 'save')
+  expect(kept.open().tracks[0]!.notes).toEqual([
+    expect.objectContaining({ tick: 0, duration: 480, velocity: 90 }), expect.objectContaining({ tick: 960, duration: 240, velocity: 120 })])
+})
+
 it('leaves a drag and a typed value alone when a save comes in', async () => {
   const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 }))
   const { field, announce, command } = await studio(kept.open(), 'Bass', kept.reply)
@@ -390,10 +412,36 @@ it('puts an unsaved edit on a save that came first, and saves both at the next t
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 61], [480, 60], [960, 67]]]))
 })
 
+it('says that a save whose answer was lost is there, or what came in after it', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 }))
+  const { field } = await studio(kept.open(), 'Bass', (request) => {
+    const answer = kept.reply(request)
+    if (request.op === 'save') throw new Error('Network connection was lost')
+    return answer
+  })
+  const { roll, pointer } = notesOf(field)
+  pointer('pointerdown', 68, 150)
+  pointer('pointerup', 68, 150)
+  const raise = async () => {
+    roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    field('save').click()
+    await vi.waitFor(() => expect(field('message').textContent).toContain('Network connection was lost'))
+  }
+  await raise()
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
+  await raise()
+  kept.save([{ kind: 'change', id: kept.open().tracks[1]!.notes[0]!.id, pitch: 76 }])
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('불러왔습니다: Keys.'))
+  expect(field('saved').textContent).toBe('저장됨')
+  expect(kept.notes()).toEqual([[[0, 62]], [[0, 76]]])
+})
+
 it('keeps an unsaved note where a save put another on its key, and says so', async () => {
   const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 }))
   const { field, heard, announce, command } = await studio(kept.open(), 'Bass', kept.reply)
-  for (const beat of ['2', '4']) {
+  for (const beat of ['4', '2', '6']) {
     field('tick').value = beat
     field('insert').click()
   }
@@ -403,22 +451,29 @@ it('keeps an unsaved note where a save put another on its key, and says so', asy
   await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
   field('save').click()
   await vi.waitFor(() => expect(command.mock.calls.filter(([{ op }]) => op === 'save')).toEqual([[expect.objectContaining({
-    revision: 'r1', edits: [960, 1920].map(tick => expect.objectContaining({ kind: 'insert', tick, pitch: 60 })) })]]))
+    revision: 'r1', edits: [1920, 960, 2880].map(tick => expect.objectContaining({ kind: 'insert', tick, pitch: 60 })) })]]))
   await vi.waitFor(() => expect(field('undo').disabled).toBe(false))
   field('play').click()
-  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 60, 60]))
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 60, 60, 60]))
 
-  // Without them the save comes in. Done again they are all back, in place of it.
-  field('undo').click()
-  field('undo').click()
+  // Without them the save comes in. Done again, the first goes on top of it.
+  for (let steps = 0; steps < 3; steps++) field('undo').click()
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 67, 60]))
-  field('message').textContent = ''
+  field('redo').click()
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
+  expect(kept.notes()).toEqual([[[0, 60], [0, 67], [960, 60], [1920, 60]]])
+  // The others go in its place.
   field('redo').click()
   field('redo').click()
-  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 60, 60]))
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 60, 60, 60]))
   expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
   field('save').click()
-  await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 60], [960, 60], [1920, 60]]]))
+  await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
+  expect(kept.notes()).toEqual([[[0, 60], [960, 60], [1920, 60], [2880, 60]]])
+  // Now that they are saved, they lack nothing.
+  field('undo').click()
+  expect(field('message').textContent).not.toContain('뺐습니다')
 })
 
 it('takes in a recording that was changed elsewhere once the edit here is undone, and brings that back', async () => {

@@ -2435,15 +2435,12 @@ let internal_descriptors : t list =
      admittable to Concurrent batches and Async admission on that hint. *)
   ; masc_run_descriptor "masc_run_plan"
        ~readonly:false
-  (* ── masc_agent_* cluster (3 entries) ────────────────────────── *)
+  (* ── masc_agent_* cluster (2 entries) ────────────────────────── *)
   ; (masc_agent_descriptor ~keeper_model_projection:Operator_only
         ~ordinary_execution_mode:Concurrent
         "card" "masc_agent_card"
         ~readonly:true
      |> with_eval_tags [ "agent_profile_lookup" ])
-  ; (masc_agent_descriptor ~ordinary_execution_mode:Concurrent
-       "fitness" "masc_agent_fitness"
-       ~readonly:true)
   ; (masc_agent_descriptor ~ordinary_execution_mode:Concurrent
        "get_metrics" "masc_get_metrics"
        ~readonly:true)

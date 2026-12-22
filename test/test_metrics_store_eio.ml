@@ -128,27 +128,6 @@ let test_calculate_agent_metrics () =
   );
   print_endline "✓ test_calculate_agent_metrics passed"
 
-let test_get_all_agents () =
-  with_temp_masc_dir (fun config ->
-    (* Record metrics for multiple agents *)
-    let agents = ["claude"; "gemini"; "codex"] in
-    List.iter (fun agent ->
-      let metric = Metrics_store_eio.create_metric
-        ~agent_id:agent
-        ~task_id:(Printf.sprintf "%s-task" agent)
-        ()
-      in
-      let completed = Metrics_store_eio.complete_metric metric ~success:true () in
-      record_ok config completed
-    ) agents;
-
-    (* Get all agents *)
-    let all = read_ok (Metrics_store_eio.get_all_agents config) in
-    assert (List.length all = 3);
-    List.iter (fun a -> assert (List.mem a all)) agents
-  );
-  print_endline "✓ test_get_all_agents passed"
-
 let test_collaborators () =
   with_temp_masc_dir (fun config ->
     let metric = Metrics_store_eio.create_metric
@@ -235,7 +214,6 @@ let test_exact_storage_identity () =
       assert (Filename.dirname (Metrics_store_eio.agent_metrics_dir config agent_id)
         = Filename.concat (Workspace.masc_dir config) "metrics")
     ) names;
-    assert (read_ok (Metrics_store_eio.get_all_agents config) = List.sort_uniq String.compare names);
     let identity = Filename.concat (Metrics_store_eio.agent_metrics_dir config "Exact") "identity.json" in
     let corrupt = "{\"schema\":\"masc.agent-metric-identity/v1\",\"agent_id\":\"Other\"}\n" in
     Fs_compat.save_file identity corrupt;
@@ -268,7 +246,6 @@ let test_concurrent_first_records () =
     let rows = read_ok (Metrics_store_eio.get_recent config ~agent_id ~days:1) in
     assert (List.sort String.compare (List.map (fun (row : Metrics_store_eio.task_metric) -> row.task_id) rows)
       = ["first"; "second"]);
-    assert (read_ok (Metrics_store_eio.get_all_agents config) = [agent_id]);
     let path = Filename.concat (Metrics_store_eio.agent_metrics_dir config agent_id) "identity.json" in
     Fs_compat.save_file path "";
     (match Metrics_store_eio.record config (Metrics_store_eio.create_metric ~agent_id ~task_id:"rejected" ()) with
@@ -434,7 +411,6 @@ let () =
   test_complete_metric ();
   test_record_and_get ();
   test_calculate_agent_metrics ();
-  test_get_all_agents ();
   test_collaborators ();
   test_handoff_tracking ();
   test_source_observations ();

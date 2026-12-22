@@ -7779,12 +7779,6 @@ let test_metric_observation_through_dispatch () =
          | None -> fail "metric producer returned no data"
          | Some data -> data in
        let open Yojson.Safe.Util in
-       let missing = success_data "masc_agent_fitness" in
-       let row = missing |> member "agents" |> to_list |> function
-         | [ row ] -> row | _ -> fail "missing named observation lost its exact row" in
-       check string "unobserved exact identity" name (row |> member "agent_id" |> to_string);
-       check bool "missing observation keeps both nested values null" true
-         (member "metrics" row = `Null && member "components" row = `Null);
        let missing_metrics = invoke "masc_get_metrics" in
        check bool "missing metrics is a tool failure, not a success-schema value" true
          (outcome_label missing_metrics.KTE.disposition <> "success");
@@ -7797,13 +7791,7 @@ let test_metric_observation_through_dispatch () =
        check int "actual pending observation emitted" 1 (observed |> member "record_count" |> to_int);
        List.iter (fun field -> check bool (field ^ " remains null without an outcome") true
          (member field observed = `Null))
-         [ "avg_completion_time_s"; "task_success_rate"; "error_rate"; "handoff_task_success_rate" ];
-       let fitness = success_data "masc_agent_fitness" in
-       let row = fitness |> member "agents" |> to_list |> function
-         | [ row ] -> row | _ -> fail "observed named pool changed cardinality" in
-       check bool "recorded fitness uses an object rather than missing observation" true
-         (match member "metrics" row, member "components" row with
-          | `Assoc _, `Assoc _ -> true | _ -> false))
+         [ "avg_completion_time_s"; "task_success_rate"; "error_rate"; "handoff_task_success_rate" ])
 ;;
 
 let test_native_filesystem_approval_preserves_producer_boundary () =

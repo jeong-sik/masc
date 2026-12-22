@@ -131,8 +131,7 @@ let run =
 
 let agent =
   of_name Tool_schemas_agent.operation_of_tool_name (function
-    | Tool_schemas_agent.Agent_card | Tool_schemas_agent.Agent_fitness
-    | Tool_schemas_agent.Get_metrics ->
+    | Tool_schemas_agent.Agent_card | Tool_schemas_agent.Get_metrics ->
       known L.Within nothing)
 ;;
 

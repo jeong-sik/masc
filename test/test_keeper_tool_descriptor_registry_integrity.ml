@@ -1602,7 +1602,6 @@ let test_concurrent_execution_opt_ins_are_exact () =
     ; "keeper_wiki_search"
     ; "keeper_workspace_memory_read"
     ; "masc_agent_card"
-    ; "masc_agent_fitness"
     ; "masc_agent_timeline"
     (* Ask-store reads behind a mutex-guarded version cache. *)
     ; "masc_ask_status"

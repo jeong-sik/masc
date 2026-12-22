@@ -293,7 +293,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_plan_clear_task", No_keeper, broadcast_tool);
     ("masc_config", No_keeper, read_state_tool);
     ("masc_check", No_keeper, read_state_tool);
-    ("masc_agent_fitness", No_keeper, read_state_tool);
     ("masc_agent_timeline", Names_keeper { argument = "agent_name"; scope = Private_read }, read_state_tool);
     ("masc_get_metrics", No_keeper, read_state_tool);
     ("masc_operator_snapshot", No_keeper, read_state_tool);

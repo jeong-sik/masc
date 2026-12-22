@@ -1716,7 +1716,7 @@ pulse 가 잠깐 만드는 `Asking` 은 답을 바꾸지 않는다. 함수가 �
 - 이 칸을 싣는 응답의 schema 이름은 `keeper.memory_os.current_health.v18` 이다.
 - 행의 `request` 는 가장 최근 요청의 시작을 읽은 곳의 끝과 견준 결과다. 생성자마다 `kind` 가 하나다. `unknown_until_next_request`, `view_unavailable`, `no_read_end`, `not_behind`, `behind`, `not_comparable` 이다.
   - `not_behind` 와 `behind` 는 `sends_from` 과 `read_end` 를 싣는다.
-  - `not_comparable` 은 `cause` 를 싣는다. 그 `kind` 는 `other_trace`, `reset_between`(`offset`), `log_end_unread`, `lines_unread` 가운데 하나다.
+  - `not_comparable` 은 `cause` 를 싣는다. 그 `kind` 는 `other_trace`, `handoff_list`, `reset_between`(`offset`), `log_end_unread`, `lines_unread` 가운데 하나다. `handoff_list` 는 ACP 새 세션이 이력이 아니라 인계 목록에서 시작한 것이다.
   - W2 는 `behind` 일 때만 켜진다.
 - 행은 이 값을 자기가 보이는 view 로 계산한다. 그래서 행을 읽어도 쓰는 쪽이 생기지 않고, W2 가 행의 읽은 자리와 어긋나지 않는다.
 - 계산할 때 턴 기록을 읽는다. 읽은 단위와 요청의 log end 가운데 앞선 자리부터 끝까지다. 첫 `Reset` 이나 해석 안 되는 줄에서 멈춘다. 요청이 시작할 때마다 화면이 그 Keeper 의 행을 다시 읽는다.

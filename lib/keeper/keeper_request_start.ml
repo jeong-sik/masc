@@ -6,9 +6,13 @@ type log_end =
   | Ended_at of { turn_log : Keeper_turn_log.Log_id.t; offset : int }
   | Unread
 
+type start =
+  | From_message of int
+  | From_handoff_list
+
 type t =
   { trace_id : string
-  ; sends_from : int
+  ; sends_from : start
   ; log_end : log_end
   }
 
@@ -61,6 +65,7 @@ let forget ~config ~keeper_name =
 
 type unresolved =
   | Other_trace
+  | Handoff_list
   | Reset_between of { offset : int }
   | Log_end_unread
   | Lines_unread
@@ -97,10 +102,11 @@ let of_view ~lines_since start (view : Librarian_writer.view) =
     if not (String.equal view.covered.trace start.trace_id)
     then Not_comparable Other_trace
     else (
-      match start.log_end with
-      | Unread -> Not_comparable Log_end_unread
-      | Before_start -> Not_comparable Lines_unread
-      | Ended_at { turn_log; offset } ->
+      match start.sends_from, start.log_end with
+      | From_handoff_list, (Unread | Before_start | Ended_at _) -> Not_comparable Handoff_list
+      | From_message _, Unread -> Not_comparable Log_end_unread
+      | From_message _, Before_start -> Not_comparable Lines_unread
+      | From_message sends_from, Ended_at { turn_log; offset } ->
         if not (Front.anchor Keeper_turn_log.Log_id.equal view.turn_log (Some turn_log))
         then Not_comparable Lines_unread
         else
@@ -112,9 +118,9 @@ let of_view ~lines_since start (view : Librarian_writer.view) =
            | Not_scanned { detail = (_ : string) } -> Not_comparable Lines_unread
            | No_reset ->
              let read_end = view.covered.closed_messages in
-             if Front.behind start.sends_from read_end
-             then Behind { sends_from = start.sends_from; read_end }
-             else Not_behind { sends_from = start.sends_from; read_end }))
+             if Front.behind sends_from read_end
+             then Behind { sends_from; read_end }
+             else Not_behind { sends_from; read_end }))
 ;;
 
 let standing_with_check ~check ~config ~keeper_name view =

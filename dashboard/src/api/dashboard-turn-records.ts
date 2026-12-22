@@ -110,6 +110,7 @@ export type TurnModelInputFront =
   | { kind: 'after_history'; message: number; digest: string }
   | { kind: 'empty_history' }
   | { kind: 'floor' }
+  | { kind: 'handoff_list' }
 
 export type TurnModelInputWindow = {
   transmitted_atoms: number
@@ -515,7 +516,10 @@ function decodeTurnModelInputMeasurement(raw: unknown): TurnModelInputMeasuremen
 
 function decodeTurnModelInputFront(raw: unknown): TurnModelInputFront | null {
   if (!isRecord(raw)) return null
-  if ((raw.kind === 'empty_history' || raw.kind === 'floor') && hasNoUnknownKeys(raw, ['kind'])) {
+  if (
+    (raw.kind === 'empty_history' || raw.kind === 'floor' || raw.kind === 'handoff_list')
+    && hasNoUnknownKeys(raw, ['kind'])
+  ) {
     return { kind: raw.kind }
   }
   if (raw.kind !== 'at_atom' && raw.kind !== 'from_first_atom' && raw.kind !== 'after_history') {
@@ -539,9 +543,10 @@ function decodeTurnModelInputWindow(raw: Record<string, unknown>): TurnModelInpu
     return null
   }
   // A range that carried atoms opens on one; one that carried none names the
-  // end it stopped after, an empty history, or the floor.
+  // end it stopped after, an empty history, or the floor. The atoms of a
+  // handoff list are not the history's, so any count of them goes with it.
   const carried = model_input_front.kind === 'at_atom' || model_input_front.kind === 'from_first_atom'
-  if (carried !== transmitted_atoms > 0) return null
+  if (model_input_front.kind !== 'handoff_list' && carried !== transmitted_atoms > 0) return null
   return { transmitted_atoms, model_input_measurement, model_input_front }
 }
 

@@ -84,7 +84,8 @@ let view ?(offset = 0) ?trace ?(within = Librarian_log.Whole) ~line closed_messa
   }
 ;;
 
-let start ?(log_end = Start.Ended_at { turn_log = log_id; offset = 100 }) sends_from : Start.t = { trace_id; sends_from; log_end }
+let start ?(log_end = Start.Ended_at { turn_log = log_id; offset = 100 }) message : Start.t =
+  { trace_id; sends_from = Start.From_message message; log_end }
 
 let standing_label = function
   | Start.Unknown_until_next_request -> "unknown until the next request"
@@ -95,6 +96,7 @@ let standing_label = function
   | Start.Behind { sends_from; read_end } ->
     Printf.sprintf "behind: sends from %d, read to %d" sends_from read_end
   | Start.Not_comparable Start.Other_trace -> "not comparable: another trace"
+  | Start.Not_comparable Start.Handoff_list -> "not comparable: a handoff list"
   | Start.Not_comparable (Start.Reset_between { offset }) ->
     Printf.sprintf "not comparable: a reset at byte %d" offset
   | Start.Not_comparable Start.Log_end_unread -> "not comparable: the log end was not read"
@@ -115,6 +117,17 @@ let not_asked (lines : Start.lines) : Point.unread_lines =
 
 let compared ?(lines_since = no_reset) start view =
   standing_label (Start.of_view ~lines_since start view)
+;;
+
+let test_a_handoff_list_start_is_no_place_in_the_history () =
+  let handoff log_end : Start.t = { trace_id; sends_from = Start.From_handoff_list; log_end } in
+  List.iter
+    (fun (what, log_end) ->
+       check string what "not comparable: a handoff list"
+         (compared ~lines_since:not_asked (handoff log_end) (view ~line:10 6)))
+    [ "its messages have no number to compare", Start.Ended_at { turn_log = log_id; offset = 100 }
+    ; "nor has one before the log was read", Start.Unread
+    ]
 ;;
 
 let test_a_start_at_the_read_end_is_not_behind () =
@@ -273,8 +286,8 @@ let with_workspace body =
 let test_the_log_end_is_where_the_turn_log_ends () =
   with_workspace
   @@ fun config ->
-  (match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:3 with
-   | { log_end = Start.Before_start; sends_from = 3; trace_id = start_trace } ->
+  (match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 3) with
+   | { log_end = Start.Before_start; sends_from = Start.From_message 3; trace_id = start_trace } ->
      check string "the start names its trace" trace_id start_trace
    | { log_end = Start.Ended_at _ | Start.Before_start | Start.Unread; _ } ->
      fail "a Keeper without a turn log cannot supply an identity");
@@ -291,7 +304,7 @@ let test_the_log_end_is_where_the_turn_log_ends () =
     | Ok (Store.Written { rows_end; _ }) -> rows_end
     | Ok Store.Nothing_written | Error (_ : Store.read_error) -> fail "the fixture log has no line"
   in
-  match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:3 with
+  match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 3) with
   | { log_end = Start.Ended_at { offset; _ }; _ } -> check int "past its last line" rows_end offset
   | { log_end = Start.Before_start | Start.Unread; _ } -> fail "a readable turn log was not read"
 ;;
@@ -302,7 +315,7 @@ let test_started_request_and_writer_use_the_same_turn_log () =
   let path = Store.path_for_keepers_dir
       ~keepers_dir:(Workspace.keepers_runtime_dir config) ~keeper_id:keeper_name in
   let initial = Result.get_ok (Store.append ~path ~at_end:0 (started, [])) in
-  let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4 in
+  let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4) in
   Start.record ~config ~keeper_name request;
   let standing line = Start.standing ~config ~keeper_name
       (Some (view ~line ~offset:(Unix.stat path).st_size 2)) in
@@ -321,7 +334,7 @@ let test_started_request_and_writer_use_the_same_turn_log () =
   Unix.truncate path appended.last_at;
   let _ = Result.get_ok (Store.append ~path ~at_end:appended.last_at
       (reset ~before:2 ~after:0, [])) in
-  let later = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4 in
+  let later = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4) in
   Start.record ~config ~keeper_name later;
   (match Start.standing ~config ~keeper_name
            (Some (view ~line:appended.last_at ~offset:appended.new_end 2)) with
@@ -334,18 +347,18 @@ let test_started_request_and_writer_use_the_same_turn_log () =
       (replacement, [opened 0; closed ~turn:0 2])) in
   check int "same length" appended.new_end replaced.new_end;
   rejected appended.last_at;
-  let now = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4 in
+  let now = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4) in
   (match Start.of_view ~lines_since:not_asked now (view ~line:appended.last_at 2) with
    | Start.Not_comparable Lines_unread -> ()
    | outcome -> fail (standing_label outcome));
   let append row = Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ]
       0o600 path (fun oc -> output_string oc row) in
   append "bad";
-  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4).log_end with
+  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4)).log_end with
    | Ended_at { offset; _ } -> check int "fragment excluded" replaced.new_end offset
    | _ -> fail "the preceding tail is still valid");
   append "\n";
-  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4).log_end with
+  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4)).log_end with
    | Unread -> () | _ -> fail "an undecodable final row cannot establish a request boundary");
   Start.forget ~config ~keeper_name
 ;;
@@ -374,7 +387,7 @@ let test_standing_rechecks_the_same_log () =
   @@ fun () ->
   let behind = Start.Behind { sends_from = 4; read_end = 2 } in
   let new_request () =
-    let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4 in
+    let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4) in
     let lines_since (lines : Start.lines) =
       check bool "the decode index follows the writer across requests" true
         (lines.turn_log == read_end.turn_log);
@@ -424,7 +437,9 @@ let test_the_latest_start_is_kept_until_the_next () =
   Start.record ~config ~keeper_name (start 4);
   Start.record ~config ~keeper_name (start 6);
   (match Start.latest ~config ~keeper_name with
-   | Some { sends_from; _ } -> check int "the next request overwrites the start" 6 sends_from
+   | Some { sends_from = Start.From_message message; _ } ->
+     check int "the next request overwrites the start" 6 message
+   | Some { sends_from = Start.From_handoff_list; _ } -> fail "the start is a place in the history"
    | None -> fail "the recorded start is gone");
   check string "a start without the writer's view has no view" "no view"
     (standing_label (Start.standing ~config ~keeper_name None));
@@ -446,6 +461,8 @@ let () =
             test_a_start_at_the_read_end_is_not_behind
         ; test_case "a start past the read end is behind" `Quick
             test_a_start_past_the_read_end_is_behind
+        ; test_case "a handoff list start is no place in the history" `Quick
+            test_a_handoff_list_start_is_no_place_in_the_history
         ; test_case "a writer that read nothing has no read end" `Quick
             test_a_writer_that_read_nothing_has_no_read_end
         ; test_case "another trace is not comparable" `Quick test_another_trace_is_not_comparable

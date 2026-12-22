@@ -92,7 +92,11 @@ val run :
     (Runtime_model_input_tail_window.window_observation -> unit) ->
   ?carried_front_seed:Keeper_carried_front.seed_reader ->
   ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
-  ?on_carried_front:Keeper_official_client_host.carried_front_observer ->
+  ?on_carried_front:
+    (Keeper_official_client_host.carried_start_front ->
+     transmitted_bytes:int ->
+     sends_from:Keeper_request_start.start ->
+     unit) ->
   turn_start:Keeper_carried_front.turn_start ->
   history_front:Keeper_turn_history.front ->
   ?on_official_client_tool_boundary:
@@ -327,14 +331,6 @@ module For_testing : sig
     :  stop:unit Eio.Promise.t
     -> (unit -> (Runtime_acp_client.t, Runtime_acp_client.error) result)
     -> (Runtime_acp_client.t, Runtime_acp_client.error) result
-
-  val hydrate_start_messages
-    :  ?appended_nudges:Agent_core.Types.message list
-    -> keepers_dir:string
-    -> keeper_id:string
-    -> prefer_handoff:bool
-    -> Agent_core.Types.message list
-    -> Agent_core.Types.message list
 
   val compact_once_for_overflow
     :  already_compacted:bool ref

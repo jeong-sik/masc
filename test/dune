@@ -3433,6 +3433,7 @@
 (include stanzas/test_keeper_agent_core_result_outbox.inc)
 (include stanzas/test_keeper_agent_core_retained_carrier.inc)
 (include stanzas/test_keeper_acp_prompt.inc)
+(include stanzas/test_keeper_acp_start_list.inc)
 (include stanzas/test_keeper_in_run_narrowing.inc)
 (include stanzas/test_keeper_execute_background.inc)
 (include stanzas/test_keeper_host_result_retention.inc)

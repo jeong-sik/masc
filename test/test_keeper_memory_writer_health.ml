@@ -369,7 +369,8 @@ let test_worker_reads_the_current_writer_and_request () =
       let (_ : Writer.view) = Deps.booted_memory_writer_view ~sw ~config keeper in
       Eio.Switch.on_release sw (fun () -> Start.forget ~config ~keeper_name:keeper);
       let record sends_from =
-        Start.of_request ~config ~keeper_name:keeper ~trace_id ~sends_from
+        Start.of_request ~config ~keeper_name:keeper ~trace_id
+          ~sends_from:(Start.From_message sends_from)
         |> Start.record ~config ~keeper_name:keeper
       in
       let refresh () = Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () -> row_of config) in

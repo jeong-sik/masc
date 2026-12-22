@@ -462,6 +462,13 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   Printf.sprintf "0 atoms, after msg %d" message
               | Model_input_front.Stored.Empty_history -> "0 atoms, empty history"
               | Model_input_front.Stored.Floor -> "0 atoms, floor"
+              | Model_input_front.Stored.Handoff_list ->
+                  Ops_common.say model
+                    ~ko:
+                      (Printf.sprintf "인계 목록의 원자 %d개" win.transmitted_atoms)
+                    ~en:
+                      (Printf.sprintf "%d atoms of the handoff list"
+                         win.transmitted_atoms)
             in
             let shape_s =
               match win.measurement with

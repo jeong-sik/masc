@@ -150,43 +150,34 @@ let io_detail = function
   | exn -> raise exn
 
 let inspect folder id =
-  match Unix.lstat folder with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Not_installed {folder})
-  | exception (Unix.Unix_error _ as exn) -> Error (Unverified {folder; detail = io_detail exn})
-  | stat when stat.st_kind <> Unix.S_DIR ->
-      Error (Differs {folder; detail = folder ^ " is not a directory"})
-  | _ ->
-      let expected = List.map (fun file -> file.path, file.contents) (package_files id) in
-      let* inputs = Files.verify_tree ~path:folder expected
-        |> Result.map_error (function
-          | Files.Differs detail -> Differs {folder; detail}
-          | Files.Unreadable detail -> Unverified {folder; detail}) in
-      if Files.current inputs then
-        Ok {manifest_path = Filename.concat folder (manifest_name id); inputs}
-      else Error (Unverified {folder; detail = "package changed while reading"})
+  let expected = List.map (fun file -> file.path, file.contents) (package_files id) in
+  match Files.verify_tree ~path:folder expected with
+  | Error (reason, inputs) ->
+      let error = match reason with
+        | Files.Missing -> Not_installed {folder}
+        | Files.Differs detail -> Differs {folder; detail}
+        | Files.Unreadable detail -> Unverified {folder; detail} in
+      Error (error, inputs)
+  | Ok inputs when Files.current inputs ->
+      Ok {manifest_path = Filename.concat folder (manifest_name id); inputs}
+  | Ok inputs -> Error (Unverified {folder; detail = "package changed while reading"}, inputs)
 
-let installed_cache_max_entries = 16
-let installed_cache_mu = Stdlib.Mutex.create ()
-let installed_cache : (string * id, installation) Hashtbl.t = Hashtbl.create 4
+let installations =
+  List.map (fun id -> id, Files.Cache.create ()) all
 
 let observe_installed ~packages id =
-  let* folder = folder ~packages id |> Result.map_error (fun detail -> Carried_package_invalid detail) in
-  let key = folder, id in
-  let cached = Stdlib.Mutex.protect installed_cache_mu (fun () ->
-    Hashtbl.find_opt installed_cache key) in
-  match cached with
-  | Some entry when Files.composable entry.inputs -> Ok entry
-  | Some _ | None ->
+  let cache = List.assoc id installations in
+  match Files.Cache.find cache packages () with
+  | Some (inputs, manifest_path) -> Ok {inputs; manifest_path}
+  | None ->
+      let* folder = folder ~packages id
+        |> Result.map_error (fun detail -> Carried_package_invalid detail, []) in
       let+ verified = inspect folder id in
-      Stdlib.Mutex.protect installed_cache_mu (fun () ->
-        if not (Hashtbl.mem installed_cache key)
-           && Hashtbl.length installed_cache >= installed_cache_max_entries
-        then Hashtbl.clear installed_cache;
-        Hashtbl.replace installed_cache key verified);
+      Files.Cache.remember cache packages ~inputs:verified.inputs verified.manifest_path;
       verified
 
 let installed_manifest ~packages id =
-  let+ verified = observe_installed ~packages id in
+  let+ verified = observe_installed ~packages id |> Result.map_error fst in
   verified.manifest_path
 
 (* A package that runs on the host is written only by an install that put its
@@ -209,12 +200,13 @@ let installation_error_to_string id = function
 
 let observe_manifest ~packages id =
   let* installed = observe_installed ~packages id
-    |> Result.map_error (fun error ->
+    |> Result.map_error (fun (error, inputs) ->
         let detail = installation_error_to_string id error in
-        match error with
-        | Unverified _ -> Lane_addon_manifest.Io_failure detail
-        | Not_installed _ | Differs _ | Carried_package_invalid _ ->
-            Lane_addon_manifest.Invalid_manifest detail) in
+        let error = match error with
+          | Unverified _ -> Lane_addon_manifest.Io_failure detail
+          | Not_installed _ | Differs _ | Carried_package_invalid _ ->
+              Lane_addon_manifest.Invalid_manifest detail in
+        {Lane_addon_manifest.error; inputs}) in
   Lane_addon_manifest.observe_with ~inputs:installed.inputs ~path:installed.manifest_path
 
 type folder_outcome = Written | Already_installed
@@ -275,7 +267,7 @@ let install ~packages id =
   | Error detail -> Error (No_usable_revision detail)
   | Ok folder ->
     let confirm outcome =
-      match inspect folder id with
+      match inspect folder id |> Result.map_error fst with
       | Error (Not_installed _) ->
           Error (Folder_unwritable {folder; reason = "it does not exist after it was written"})
       | Error (Differs {detail; _}) -> Error (Folder_differs {folder; detail})

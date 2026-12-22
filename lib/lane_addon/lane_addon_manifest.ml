@@ -94,17 +94,17 @@ let exact_outputs ~tracked_files ~directory world =
     let raw_path = Skill_resource_path.append_to ~root:directory relative in
     (* A path that does not exist is the package's mistake and names this field;
        any other failure to resolve it stays an I/O failure of the load. *)
-    let* resolved = match Unix.realpath raw_path with
-      | resolved -> Ok resolved
-      | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR) as error, _, _) ->
-          Error (label ^ ": " ^ Unix.error_message error) in
+    let target, input = Files.resolve raw_path in
+    tracked_files := input :: !tracked_files;
+    let* resolved = target |> Option.to_result ~none:(label ^ ": schema does not exist") in
     let* () = if String.starts_with ~prefix:(directory ^ Filename.dir_sep) resolved then Ok ()
       else Error (label ^ " resolves outside the package directory") in
     let* bytes =
       match Files.read ~resolved raw_path with
       | input, bytes -> tracked_files := input :: !tracked_files; Ok bytes
-      | exception Unix.Unix_error (Unix.EINVAL, _, _) -> Error (label ^ " must name a regular file")
-      | exception Sys_error detail -> Error (label ^ ": " ^ detail) in
+      | exception Unix.Unix_error (Unix.EINVAL, _, _) ->
+          tracked_files := Files.non_regular resolved :: !tracked_files;
+          Error (label ^ " must name a regular file") in
     let* schema = try Ok (Yojson.Safe.from_string bytes)
       with Yojson.Json_error detail -> Error (label ^ ": " ^ detail) in
     let* () = Lane_addon_action.validate_value_schema schema
@@ -168,24 +168,23 @@ type observation = {
   package : Lane_addon_types.package;
 }
 
-let manifest_cache_max_entries = 64
-let manifest_cache_mu = Stdlib.Mutex.create ()
-let manifest_cache : (string, observation) Hashtbl.t = Hashtbl.create 16
+let manifests = Files.Cache.create ()
 
 let current entry = Files.current entry.files
 
-let observe ~path =
-  let cached =
-    Stdlib.Mutex.protect manifest_cache_mu (fun () ->
-      Hashtbl.find_opt manifest_cache path)
-  in
-  match cached with
-  | Some entry when Files.composable entry.files -> Ok entry
-  | Some _ | None ->
+type refusal = {error : error; inputs : Files.t list}
+
+let inspect ~path =
+  match Files.Cache.find manifests path () with
+  | Some (files, (manifest_path, package)) -> Ok {manifest_path; package; files}
+  | None ->
     let tracked_files = ref [] in
     let parse () =
-      let resolved = Unix.realpath path in
+      let target, input = Files.resolve path in
+      tracked_files := [input];
+      let* resolved = target |> Option.to_result ~none:"manifest does not exist" in
       let directory = Files.directory (Filename.dirname resolved) in
+      tracked_files := directory :: !tracked_files;
       let manifest, bytes = Files.read ~resolved path in
       tracked_files := [manifest; directory];
       let path = resolved in
@@ -521,8 +520,8 @@ let observe ~path =
     try Result.map_error (fun detail -> Invalid_manifest detail) (parse ()) with
     | End_of_file -> Error (Io_failure "package changed while reading")
     | Sys_error message -> Error (Io_failure message)
-    | Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR) as error, call, arg) ->
-        Error (Invalid_manifest (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
+    (* A name absent at resolution is a tracked package error. A name
+       disappearing between resolution and open is an incomplete read. *)
     | Unix.Unix_error (error, call, arg) ->
         Error (Io_failure (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
     | Otoml.Parse_error (_, message) -> Error (Invalid_manifest message)
@@ -531,36 +530,45 @@ let observe ~path =
   (* An inconsistent candidate must not escape to the worker, even on
      the first load, when there is nothing to invalidate in the cache. *)
   match result with
-  | Error _ as error -> error
+  | Error error -> Error {error; inputs = !tracked_files}
   | Ok entry ->
       if not (current entry) then
-        Error (Io_failure "package changed while reading")
+        Error {error = Io_failure "package changed while reading"; inputs = entry.files}
       else (
-        Stdlib.Mutex.protect manifest_cache_mu (fun () ->
-          if not (Hashtbl.mem manifest_cache path)
-             && Hashtbl.length manifest_cache >= manifest_cache_max_entries
-          then Hashtbl.clear manifest_cache;
-          Hashtbl.replace manifest_cache path entry);
+        let owner = if String.equal path entry.manifest_path then entry.manifest_path else path in
+        Files.Cache.remember manifests owner ~inputs:entry.files (entry.manifest_path, entry.package);
         Ok entry)
 
 let observe_with ~inputs ~path =
-  let* entry = observe ~path in
-  match inputs with
-  | [] -> Ok entry
-  | _ :: _ ->
-      let combined = {entry with files = List.rev_append inputs entry.files} in
-      if current combined then Ok combined
-      else Error (Io_failure "package changed while reading")
+  let observed = inspect ~path in
+  let files = match observed with
+    | Ok entry -> entry.files
+    | Error failure -> failure.inputs in
+  let files = List.rev_append inputs files in
+  match observed, inputs with
+  | Ok _, [] -> observed (* Already checked by [inspect]. *)
+  | _ when not (Files.current files) ->
+      Error {error = Io_failure "package changed while reading"; inputs = files}
+  | Error failure, _ -> Error {failure with inputs = files}
+  | Ok entry, _ -> Ok {entry with files}
+
+let observe ~path = observe_with ~inputs:[] ~path |> Result.map_error (fun failure -> failure.error)
 
 let load ~path = Result.map (fun entry -> entry.package) (observe ~path)
 
-let resolve_in_workspace ~workspace path =
+let observe_in_workspace ~workspace path =
   let absolute =
-    if Filename.is_relative path then Filename.concat workspace path else path
-  in
-  match Unix.realpath workspace, Unix.realpath absolute with
-  | root, resolved when Exec_policy_paths.is_within_dir ~dir:root resolved -> Some resolved
-  | _ -> None
-  | exception Unix.Unix_error _ -> None
+    if Filename.is_relative path then Filename.concat workspace path else path in
+  let root, base = Files.resolve workspace in
+  let target, input = Files.resolve absolute in
+  let approved =
+    match root, target with
+    | Some root, Some target when Exec_policy_paths.is_within_dir ~dir:root target -> Some target
+    | Some _, _ | None, _ -> None in
+  approved, [base; input]
+
+let resolve_in_workspace ~workspace path =
+  try fst (observe_in_workspace ~workspace path)
+  with Unix.Unix_error _ -> None
 
 let outside_workspace = "manifest_path must name a file inside the workspace"

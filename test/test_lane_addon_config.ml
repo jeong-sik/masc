@@ -255,6 +255,19 @@ let broken_directory_link_is_not_empty () = with_directory (fun _root _packages 
   let _, errors = Config.declared_carried ~directory in
   check int "installation observes the same problem" 1 (List.length errors))
 
+let missing_below_a_link () = with_directory (fun root _packages declared ->
+  let parent = Filename.concat root "config" in
+  Unix.symlink declared parent;
+  let directory = Filename.concat (Filename.concat parent "operator") "lane-addons" in
+  let read () = (load_declarations ~directory).complete in
+  check bool "healthy link, never configured" true (read ());
+  Unix.rename declared (declared ^ ".old");
+  check bool "lost the configuration root" false (read ());
+  let _, errors = Config.declared_carried ~directory in
+  check int "setup reports the unavailable root" 1 (List.length errors);
+  Unix.unlink parent;
+  check bool "several absent components" true (read ()))
+
 let directory_and_read_failures () = with_directory (fun root _packages directory ->
   let absent = load_declarations ~directory:(Filename.concat root "absent") in
   check bool "missing declaration directory is a complete empty configuration" true absent.complete;
@@ -1909,11 +1922,11 @@ replacement_check = {read="status", scope="channel", revision="version", tools=%
 (* Both versions are valid at every instant. During replacement a reader
    may detect a change or read either whole version. Check stable reads at
    both ends independently, without making an assertion about scheduling. *)
-let check_exchange left right read =
+let check_exchange ?(before="one") ?(after="two") left right read =
   let exchange () = Fs_compat.exchange_paths left right in
-  check string "original package" "one" (unwrap (read ()));
+  check string "original package" before (unwrap (read ()));
   exchange ();
-  check string "replacement package" "two" (unwrap (read ()));
+  check string "replacement package" after (unwrap (read ()));
   let running = Atomic.make true in
   let worker = Domain.spawn (fun () -> while Atomic.get running do exchange () done) in
   Fun.protect ~finally:(fun () -> Atomic.set running false; Domain.join worker)
@@ -1922,6 +1935,46 @@ let check_exchange left right read =
 
 let output_file path tag =
   write path (Printf.sprintf {|{"type":"object","properties":{"%s":{"type":"string"}},"additionalProperties":false}|} tag)
+
+let shared_package_refusal change () =
+  with_directory (fun workspace packages directory ->
+    let other = Filename.concat workspace "next" in
+    let absent name = Unix.mkdir other 0o700; name, other in
+    let replacing path contents = write other contents; path, other in
+    let declare bytes = List.iter (fun id ->
+      write (Filename.concat directory (id ^ ".toml")) (bytes id)) ["left"; "right"] in
+    let original, replacement = match change with
+      | (`Worker | `Installation) as carried ->
+          let id = Lane_addon_carried.Webhook in
+          let folder = place_carried packages id in
+          declare (fun id -> Printf.sprintf
+            "id=%S\nrun_id=\"run\"\npackage=\"webhook\"\n[binding]\nsources=[]\n" id);
+          (match carried with
+           | `Installation -> absent packages
+           | `Worker -> replacing (Filename.concat folder (Lane_addon_carried.manifest_name id)) "wrong")
+      | (`Selection | `Manifest | `Schema | `No_schema | `No_manifest | `Directory) as external_package ->
+          let manifest = Filename.concat packages "lane.toml" in
+          let nested = Filename.concat packages "schemas/current" in
+          Fs_compat.mkdir_p nested;
+          let schema = Filename.concat nested "plan.json" in
+          write manifest (package () ^
+            "\n[world]\nexact_protocol=1\n[world.exact_outputs.plan]\nschema=\"schemas/current/plan.json\"\n");
+          output_file schema "result";
+          declare (fun id -> declaration ~id ~extra:{|exact_outputs = ["plan"]|} msx_binding);
+          (match external_package with
+           | `Selection -> replacing manifest (package ())
+           | `Manifest -> replacing manifest "unclosed = ["
+           | `Schema -> replacing schema "{"
+           | `Directory -> absent schema
+           | `No_schema -> absent nested
+           | `No_manifest -> absent packages) in
+    check_exchange ~before:"accepted" ~after:"rejected" original replacement (fun () ->
+      let s = Config.load ~packages ~workspace ~directory in
+      if not s.complete then Error "changed inputs" else
+      match s.declarations, s.issues with
+      | [_; _], [] -> Ok "accepted"
+      | [], [{kind = Invalid_declaration; _}; {kind = Invalid_declaration; _}] -> Ok "rejected"
+      | _ -> fail "the same shared package produced incompatible deployment decisions"))
 
 let output_tag (output : Lane_addon_types.exact_output) =
   match Yojson.Safe.Util.member "properties" output.schema with
@@ -2217,9 +2270,11 @@ let cached_before_alias ~inventory () = with_directory (fun root packages direct
   let held = read first in
   let folder = if inventory then "two" else "one" in
   Unix.symlink folder (Filename.concat packages "current");
-  add_sibling packages;
+  let previous = (Unix.stat packages).st_mtime in
+  Unix.utimes packages previous (previous -. 1.);
   let second = declare "second" "current" in
-  let confirm () =
+  check bool "a standalone read can reuse the original declaration" true (read first == held);
+  let check_again () =
     if inventory then (
       let snapshot = Config.load ~packages ~workspace:root ~directory in
       check bool "both declarations can be reconciled" true snapshot.complete;
@@ -2227,8 +2282,9 @@ let cached_before_alias ~inventory () = with_directory (fun root packages direct
       check (list string) "old physical name and new alias" ["one"; "two"]
         (List.map (fun (d : Config.declaration) -> d.package.title) snapshot.declarations))
     else check string "new alias can use the same manifest" folder (read second).package.title in
-  confirm ();
-  confirm ();
+  check_again ();
+  check_again ();
+  (* Keep both ephemeron keys alive to test actual cache reuse. *)
   check string "previous value" "one" (Sys.opaque_identity held).package.title;
   ignore (Sys.opaque_identity first))
 
@@ -2255,6 +2311,35 @@ let cached_package_under_new_parent () = with_directory (fun root packages _ ->
   check string "reused package under a new parent" "current" (read ());
   check string "stable after reloading" "current" (read ()))
 
+let cached_deployment_rechecks_workspace () =
+  with_directory (fun root packages directory ->
+    let workspace = Filename.concat root "workspace" in
+    let path = Filename.concat directory "lane.toml" in
+    let manifest = install_package packages in
+    write path (declaration msx_binding);
+    Unix.symlink root workspace;
+    let read () = Config.load ~packages ~workspace ~directory in
+    let one () = Config.load_file ~packages ~workspace ~path in
+    let first = only_declaration (read ()) in
+    check string "same revision through the editor" first.revision (unwrap (one ())).revision;
+    Unix.unlink workspace;
+    Unix.symlink directory workspace;
+    check bool "the editor observes narrower scope" true (Result.is_error (one ()));
+    let limited = read () in
+    check bool "the directory cannot keep the previous approval" true
+      (limited.complete && limited.declarations = [] && List.length limited.issues = 1);
+    Unix.unlink workspace;
+    Unix.symlink root workspace;
+    check string "restored owner" first.revision (only_declaration (read ())).revision;
+    write manifest (package ~title:"Updated" ());
+    check string "changed manifest" "Updated" (only_declaration (read ())).package.title;
+    let other = Filename.concat directory "new.toml" in
+    write other (declaration ~id:"other" msx_binding);
+    check int "an added deployment invalidates an otherwise identical snapshot" 2
+      (List.length (read ()).declarations);
+    Unix.unlink path;
+    check string "a removed declaration cannot be retained" "other" (only_declaration (read ())).id)
+
 let search_only_parent () = with_directory (fun root packages _ ->
   let path = Filename.concat packages "lane.toml" in
   write path (package ());
@@ -2266,6 +2351,16 @@ let search_only_parent () = with_directory (fun root packages _ ->
 let () = run "Lane Add-on declarative composition"
   ["configuration",
     [test_case "a replacement cannot lose a shared installation" `Quick replaced_configuration_directory;
+     test_case "cached approval follows the deployment root" `Quick cached_deployment_rechecks_workspace;
+     test_case "shared installation appears" `Quick (shared_package_refusal `Installation);
+     test_case "shared worker is repaired" `Quick (shared_package_refusal `Worker);
+     test_case "nested schema replaces a directory" `Quick (shared_package_refusal `Directory);
+     test_case "shared nested schema appears" `Quick (shared_package_refusal `No_schema);
+     test_case "shared manifest appears" `Quick (shared_package_refusal `No_manifest);
+     test_case "shared selection changes" `Quick (shared_package_refusal `Selection);
+     test_case "shared manifest becomes invalid" `Quick (shared_package_refusal `Manifest);
+     test_case "shared schema becomes invalid" `Quick (shared_package_refusal `Schema);
+     test_case "missing child of an unavailable root" `Quick missing_below_a_link;
      test_case "broken directory link is not empty" `Quick broken_directory_link_is_not_empty;
      test_case "indirect link and folder cannot share a name" `Quick
        (check_schema_group ~linked:true ~mixed:true ~indirect:true);

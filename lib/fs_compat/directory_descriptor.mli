@@ -22,6 +22,11 @@ val read_alias : resolved:string -> string -> (string * Unix.stats) list * alias
     from [Unix.realpath]. A link replacing a directory, or a non-link
     different from [resolved], fails the walk. *)
 
+val absent : string -> Unix.stats option
+(** For an absolute canonical name, return the stat of its held parent if
+    and only if the last component is absent. Links and special files are
+    present. A missing ancestor or other failed check raises. *)
+
 val with_regular_file :
   string -> (parents:(string * Unix.stats) list -> Unix.file_descr -> Unix.stats -> 'a) -> 'a
 (** Walk an absolute, canonical file name from the filesystem root. Each

@@ -5,6 +5,11 @@ val directory : string -> t
 (** Record the containing directory before reading a set of related files.
     A whole-directory replacement need not alter any member file. *)
 
+val resolve : string -> string option * t
+(** Observe a path's target without reading the target file. Failed
+    resolution due to a missing or non-directory component is an input
+    too. Other filesystem errors propagate. *)
+
 val list_directory : string -> ((t * string list) option, string) result
 (** List names through the observed directory handle. [Ok None] means
     the entry is absent. A broken link is an unavailable directory. *)
@@ -15,23 +20,40 @@ val read : ?resolved:string -> string -> t * string
     A missing file raises [Unix.Unix_error]. An interrupted read raises
     [End_of_file]. Non-regular inputs raise [Unix.Unix_error]. *)
 
+val non_regular : string -> t
+(** Confirm a non-regular entry at a resolved path after a refused file
+    read. If it is now a regular file, raise [End_of_file] for a new read. *)
+
 val alias : path:string -> resolved:string -> t
 (** Bind a workspace-checked path spelling to its approved physical file.
     Do not reopen the original name for contents. *)
 
-type tree_error = Differs of string | Unreadable of string
+type tree_error = Missing | Differs of string | Unreadable of string
 
-val verify_tree : path:string -> (string * string) list -> (t list, tree_error) result
-(** Compare an installed tree with the expected relative paths and contents
-    under one open directory. No child may be a link or a special file.
-    Returns the evidence for the caller to revalidate with {!current}. *)
+val verify_tree :
+  path:string -> (string * string) list -> (t list, tree_error * t list) result
+(** Read a carried tree through one open directory. A rejected tree also
+    carries the observations establishing what was missing or different. *)
 
 val current : t list -> bool
 (** Confirm all names and versions, including the parent identities and
     links shared by the opened files. Check both before returning the
     result of a complete read and before reusing it. *)
 
-val composable : t list -> bool
-(** Recheck cached inputs before combining them with a later observation.
-    A new input may traverse a link in any of their parent directories,
-    so each parent must still have the observed version. *)
+(** Decoded values are retained while their owner (a source, workspace or
+    package root) lives. A hit still requires the exact deployment scope and
+    a fresh check of all the inputs, outside the table's mutex. *)
+module Cache : sig
+  type 'a cache
+  val create : unit -> 'a cache
+  val find : 'a cache -> string -> ?scope:string list -> unit -> (t list * 'a) option
+  (** [find] returns evidence that can be combined with more inputs.
+      A parent whose version has changed forces a fresh read, since a
+      new input could use a link in that directory. *)
+
+  val find_value : 'a cache -> string -> ?scope:string list -> unit -> 'a option
+  (** A completed snapshot needs only the checks for its own inputs.
+      Its directory observations cannot be reused for another read. *)
+
+  val remember : 'a cache -> string -> ?scope:string list -> inputs:t list -> 'a -> unit
+end

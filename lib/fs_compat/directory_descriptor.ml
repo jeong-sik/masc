@@ -60,6 +60,14 @@ let read_alias ~resolved path =
       parents, Same_entry)
 ;;
 
+let absent path =
+  with_parent path (fun ~parents:_ parent name ->
+    match open_entry parent name with
+    | fd -> Unix.close fd; None
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Some (Unix.fstat parent)
+    | exception Unix.Unix_error ((Unix.ELOOP | Unix.EINVAL), _, _) -> None)
+;;
+
 let with_regular_file path f =
   with_parent path (fun ~parents parent name ->
     let fd = open_entry parent name in

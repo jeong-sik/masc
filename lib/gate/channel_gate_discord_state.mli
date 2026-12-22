@@ -321,7 +321,7 @@ val send_question :
   (string, send_error) result
 
 val send_document :
-  authorize:(unit -> bool) ->
+  authorize:Discord_rest_client.authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   Discord_rest_client.document -> (string, send_error) result
 (** Send an approved presentation using the current bot. *)

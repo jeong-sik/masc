@@ -69,9 +69,9 @@ let action_object = function
 let accepts ~tool_name branch (action : P.row_action) =
   let member_schema name =
     Option.to_result ~none:(Member_not_in_branch name) (List.assoc_opt name branch.properties) in
-  let* _ = Lane_addon_json.traverse (fun (name, _) -> member_schema name) action.P.fixed in
-  let* _ = Lane_addon_json.traverse (fun (name, _) -> member_schema name) action.P.from_row in
-  let* _ = Lane_addon_json.traverse (fun (name, value) ->
+  let* () = Masc_result_list.iter (fun (name, _) -> member_schema name) action.P.fixed in
+  let* () = Masc_result_list.iter (fun (name, _) -> member_schema name) action.P.from_row in
+  let* () = Masc_result_list.iter (fun (name, value) ->
       let* schema = member_schema name in
       Lane_addon_action.validate_input ~schema ~name:tool_name value
       |> Result.map_error (fun _ -> Fixed_value_rejected name)) action.P.fixed in

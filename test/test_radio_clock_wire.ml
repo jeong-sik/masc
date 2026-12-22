@@ -157,6 +157,10 @@ let verify_shadow () =
   compare "no question" weather A_report A_song plain Unexplained;
   compare "question asked in advance" weather A_report A_song { plain with asked_ahead = true }
     (Explained (Report_waits, []));
+  compare "a song while the turn is kept for a request" weather A_report A_song { plain with turn_held = true }
+    (Explained (Station_audio_for_listener, []));
+  compare "a kept turn cannot explain a song the clock did not have" (set [ ("left", `Int 10) ])
+    A_ambience A_song { plain with turn_held = true } Unexplained;
   compare "a timed deadline alone cannot explain a song that fits"
     weather A_report A_song { plain with timed_deadline = true } Unexplained;
   let minute = { plain with timed_deadline = true } in

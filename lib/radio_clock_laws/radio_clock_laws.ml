@@ -633,9 +633,23 @@ let describes minute0 w obs aired candidate row =
       | A_read -> false)
    | Station_audio_for_listener ->
      (&&)
-       ((&&) w.w_listener
-         ((||) notice
-           (match aired with
+       ((||) notice
+         (match aired with
+          | A_continue -> false
+          | A_stop -> false
+          | A_silence -> false
+          | A_ambience -> false
+          | A_opening -> false
+          | A_timed -> false
+          | A_queue -> false
+          | A_panel -> false
+          | A_report -> false
+          | A_song -> true
+          | A_news -> false
+          | A_read -> false))
+       ((||) ((&&) w.w_listener (holds candidate))
+         ((&&) obs.turn_held
+           (match candidate with
             | A_continue -> false
             | A_stop -> false
             | A_silence -> false
@@ -644,11 +658,10 @@ let describes minute0 w obs aired candidate row =
             | A_timed -> false
             | A_queue -> false
             | A_panel -> false
-            | A_report -> false
-            | A_song -> true
+            | A_report -> true
+            | A_song -> false
             | A_news -> false
             | A_read -> false)))
-       (holds candidate)
    | Timed_waits_for_news ->
      (match candidate with
       | A_continue -> false

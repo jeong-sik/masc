@@ -607,8 +607,9 @@ Definition describes (minute : minute_due) (w : world) (obs : observation)
       | _, _ => false
       end
   | Station_audio_for_listener =>
-      w_listener w && (notice || match aired with A_song => true | _ => false end)
-        && holds candidate
+      (notice || match aired with A_song => true | _ => false end) &&
+      (w_listener w && holds candidate ||
+       turn_held obs && match candidate with A_report => true | _ => false end)
   | Timed_waits_for_news =>
       match candidate, aired, w_head w, started obs with
       | A_timed, A_queue, HD_ready, M_news => true
@@ -690,6 +691,18 @@ Proof.
   rewrite explanations_iff. unfold describes.
   destruct candidate; try discriminate.
   destruct (w_panel w), (w_listener w), (turn_held obs); intuition discriminate.
+Qed.
+
+(** A turn held too long explains a station song in place of a report.
+    It never explains one that the model had no material for. *)
+Theorem station_audio_requires_a_held_turn served w obs aired candidate :
+  In Station_audio_for_listener (explanations served w obs aired candidate) ->
+  (w_listener w = true /\ holds candidate = true) \/
+  (turn_held obs = true /\ candidate = A_report).
+Proof.
+  rewrite explanations_iff. unfold describes. intro H.
+  apply andb_true_iff in H. destruct H as [_ H].
+  destruct (w_listener w), (turn_held obs), candidate; cbn in *; intuition discriminate.
 Qed.
 
 Theorem paid_due_is_not_free served w obs aired :

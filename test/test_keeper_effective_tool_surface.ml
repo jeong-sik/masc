@@ -761,14 +761,30 @@ let test_lane_approval_posture () =
     | id -> failf "unexpected projection of %s" id
   in
   let expect label first rest expected =
-    let posture = Keeper_effective_tool_surface.For_testing.lane_approval_posture ~first ~project rest in
-    check string label (to_string expected) (to_string posture)
+    let surface = Keeper_effective_tool_surface.For_testing.lane_approval_surface
+        ~declared_servers:false ~first:(first, false) ~project:(fun id -> project id, false) rest in
+    check string label (to_string expected) (to_string surface.strongest_posture)
   in
   expect "API first, official spare" None ["reader"; "writer"; "unused"] Native_full;
   expect "read first, official spare" (Some Native_read) ["api"; "writer"] Native_full;
   expect "full first" (Some Native_full) ["unused"] Native_full;
   expect "read survives disabled spare" (Some Native_read) ["disabled"; "api"] Native_read;
-  expect "only API" None ["api"] Native_none
+  expect "only API" None ["api"] Native_none;
+  let direct ~declared_servers first rest =
+    let surface = Keeper_effective_tool_surface.For_testing.lane_approval_surface
+        ~declared_servers ~first ~project:(fun id -> project id, id = "reader") rest in
+    surface.direct_mcp
+  in
+  check bool "direct servers on the current client" true
+    (direct ~declared_servers:true (Some Native_none, true) []);
+  check bool "direct servers on a runnable spare" true
+    (direct ~declared_servers:true (None, false) ["disabled"; "reader"]);
+  check bool "a full head still checks a spare for direct servers" true
+    (direct ~declared_servers:true (Some Native_full, false) ["reader"; "unused"]);
+  check bool "no eligible client takes the servers" false
+    (direct ~declared_servers:true (None, false) ["api"; "disabled"]);
+  check bool "a declared client alone does not invent a server" false
+    (direct ~declared_servers:false (Some Native_none, true) ["reader"])
 ;;
 
 let () =

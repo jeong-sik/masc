@@ -248,25 +248,39 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
                    Fusion_seat_graph.error_to_string error) in
     List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
 
-let outside_text_problems ~base_path rows =
+let inspect_outside_text ~base_path rows =
+  let notices = ref [] in
   let keeper keeper_name : Patchbay_toml.outside_text_keeper =
     if not (Keeper_registry.is_registered ~base_path keeper_name) then Not_registered
     else
-      match Keeper_effective_tool_surface.approval_posture ~base_path ~keeper_name with
+      match Keeper_effective_tool_surface.approval_surface ~base_path ~keeper_name with
       | Error _ -> Posture_unavailable
-      | Ok Runtime_native_tools.Native_none -> Registered Outside_text_laws.Native_none
-      | Ok Runtime_native_tools.Native_read -> Registered Outside_text_laws.Native_read
-      | Ok Runtime_native_tools.Native_full -> Registered Outside_text_laws.Native_full
+      | Ok { strongest_posture; direct_mcp } ->
+        if direct_mcp then
+          notices :=
+            Printf.sprintf
+              "%s의 Claude Code가 외부 MCP 서버에 직접 보내는 요청은 MASC에서 승인할 수 없습니다. \
+               승인 규칙이 켜져 있는 동안 직접 연결을 끕니다. MASC를 거치는 도구는 계속 사용할 수 있습니다."
+              keeper_name :: !notices;
+        Registered (match strongest_posture with
+          | Runtime_native_tools.Native_none -> Outside_text_laws.Native_none
+          | Native_read -> Outside_text_laws.Native_read
+          | Native_full -> Outside_text_laws.Native_full)
   in
-  Patchbay_toml.outside_text_problems ~keeper rows
+  let errors = Patchbay_toml.outside_text_problems ~keeper rows in
+  errors, List.rev !notices
+
+let outside_text_problems ~base_path rows =
+  let errors, notices = inspect_outside_text ~base_path rows in
+  errors @ notices
 
 let check_outside_text ~base_path (doc : Patchbay_toml.patch_doc) =
   (* Turning a patch off must still work after a Keeper changes or leaves. *)
   if not doc.enabled then Ok ()
   else
-    match outside_text_problems ~base_path doc.outside_text with
-    | [] -> Ok ()
-    | first :: _ -> Error first
+    match inspect_outside_text ~base_path doc.outside_text with
+    | [], _ -> Ok ()
+    | first :: _, _ -> Error first
 
 let revision doc =
   Agent_core_sha256.(to_hex (digest_string (Patchbay_toml.to_toml_string doc)))

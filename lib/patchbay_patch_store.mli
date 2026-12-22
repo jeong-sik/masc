@@ -54,8 +54,9 @@ val is_operator_keeper : string -> bool
     or an unreadable zone is [false]. *)
 
 val outside_text_problems : base_path:string -> string Outside_text_laws.rule list -> string list
-(** Current reasons the enabled approval rules cannot be honored. The
-    operator sees the same reasons when saving and when checking the rack. *)
+(** Operator settings diagnostics for enabled approval rules. Includes
+    launch restrictions on direct MCP servers. They do not prevent saving
+    a rule the host can enforce by withholding those connections. *)
 
 val revision : Patchbay_toml.patch_doc -> string
 (** The SHA-256, in lowercase hex, of the document as the server writes it

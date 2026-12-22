@@ -210,12 +210,12 @@ module Review = Keeper_chat_discord_review
    Only descriptions cross the review boundary. *)
 let review_parts writes =
   let file (file : Rich.file) =
-    Review.file ~media_type:(Discord_rest_client.upload_media_type file.upload)
-      ~bytes:(Discord_rest_client.upload_byte_size file.upload) ~description:file.description
+    Review.file ~media_type:(Rest.upload_media_type file.upload)
+      ~bytes:(Rest.upload_byte_size file.upload) ~description:file.description
   in
   List.concat_map (function
     | Rich.Embed embed -> [ Review.embed embed ]
-    | Upload (first, rest) -> List.map file (first :: rest)
+    | Upload (_, first, rest) -> List.map file (first :: rest)
     | Refused _ -> [ Review.unavailable ]) writes
 
 let uploads (first : Rich.file) rest =
@@ -319,28 +319,30 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     let write = function
       | Rich.Embed embed -> finally_write (fun () -> send_embed ~reply_to_message_id embed)
       | Refused error -> Error error
-      | Upload (first, rest) ->
+      | Upload (_, first, rest) ->
         (match send_files with
          | Some post ->
            finally_write (fun () -> post ~reply_to_message_id ~files:(uploads first rest))
          | None -> Error (Discord_rest_client.Other
              { request_id = "discord-reply-media"; reason = "upload transport unavailable"; body_bytes = 0 }))
     in
-    let result, missing = List.fold_left (fun (result, missing) item ->
+    let result, missing, tables = List.fold_left (fun (result, missing, tables) item ->
       match write item with
-      | Ok () -> result, missing
-      | Error error ->
+      | Ok () -> result, missing, tables
+      | Error error as outcome ->
         match item with
-        | Rich.Embed _ -> combine_delivery_results result (Error error), missing
-        | Refused _ -> result, Reply_media.missing missing Not_sent error
-        | Upload _ ->
+        | Rich.Embed _ -> combine_delivery_results result outcome, missing, tables
+        | Upload (Table_in_upload, _, _) ->
+          combine_delivery_results result outcome, missing, combine_delivery_results tables outcome
+        | Refused _ -> result, Reply_media.missing missing Not_sent error, tables
+        | Upload (Complete_text, _, _) ->
           let evidence =
             if Option.is_none send_files || Discord_rest_client.rejected_before_effect error
             then Reply_media.Not_sent else Unconfirmed in
-          result, Reply_media.missing missing evidence error)
-      (Ok (), None) writes
+          result, Reply_media.missing missing evidence error, tables)
+      (Ok (), None, Ok ()) writes
     in
-    writes <> [], Reply_media.settle_files ~body ~tell:send_reply missing result
+    writes <> [], Reply_media.settle_files ~body ~tell:send_reply missing result, tables
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
@@ -600,22 +602,23 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         in
         let send_released () =
           let text_result = terminal_step () in
-          let sent_rich, rich_delivery =
+          let sent_rich, rich_delivery, table_delivery =
             match !media_disposition with
-            | Reply_media.Omit_media -> false, Ok ()
-            | Include_media when visible && Result.is_error text_result -> false, Ok ()
+            | Reply_media.Omit_media -> false, Ok (), Ok ()
+            | Include_media when visible && Result.is_error text_result -> false, Ok (), Ok ()
             | Include_media ->
               if not reviewing then add_embeds ();
               flush_payload ~writes:(Lazy.force writes) ~body:visible
           in
           let final_result = combine_delivery_results text_result rich_delivery in
           on_send_result final_result;
+          let answer_result = combine_delivery_results text_result table_delivery in
           let answer =
-            match text_result with
+            match answer_result with
             | Ok () -> Keeper_chat_reply_draft.answer_turn draft
             | Error _ -> None
           in
-          if visible then on_visible_reply ~answer text_result
+          if visible then on_visible_reply ~answer answer_result
           else if sent_rich then on_visible_reply ~answer:None rich_delivery
         in
         (match released with

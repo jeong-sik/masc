@@ -19,7 +19,6 @@ val origin : keeper_name:string -> Keeper_continuation_channel.t -> origin
 
 (** The [[Reply delivery]] block for a turn woken with [origin_channel], or
     [None] when the wake carries no routable channel. The block says how to
-    post back to the channel only where that posts. A Slack origin that takes
-    posts adds the [context.wake_slack_drawing] section after it, which leaves
-    out where final text goes. *)
+    post back only when the origin accepts posts. A Slack or Discord origin
+    that takes posts also gets the rendering instructions for that channel. *)
 val render : origin_channel:origin option -> string

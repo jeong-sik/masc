@@ -11,7 +11,7 @@ type file =
 
 type write =
   | Embed of Discord.embed
-  | Upload of file * file list
+  | Upload of Keeper_chat_discord_visuals.coverage * file * file list
   | Refused of Discord.error
 
 module Seen = Set.Make (String)
@@ -19,12 +19,14 @@ module Seen = Set.Make (String)
 type t =
   { destination : destination option
   ; base_url : string option
+  ; mutable figures : Keeper_chat_discord_visuals.coverage * Discord.upload list
   ; mutable files : Media.batch
   ; mutable seen : Seen.t
   ; mutable writes_rev : write list }
 
 let create ?destination ?base_url () =
-  { destination; base_url; files = Media.empty; seen = Seen.empty; writes_rev = [] }
+  { destination; base_url; files = Media.empty
+  ; figures = (Keeper_chat_discord_visuals.Complete_text, []); seen = Seen.empty; writes_rev = [] }
 
 let refuse reason = Refused (Discord.Other { request_id = "discord-reply-media"; reason; body_bytes = 0 })
 let queue t write = t.writes_rev <- write :: t.writes_rev
@@ -122,9 +124,9 @@ let pending t =
   let count (embeds, uploads) = function
     | Embed _ -> embeds + 1, uploads
     | Refused _ -> embeds, uploads + 1
-    | Upload (_, rest) -> embeds, uploads + 1 + List.length rest
+    | Upload (_, _, rest) -> embeds, uploads + 1 + List.length rest
   in
-  let files = Media.count t.files in
+  let files = Media.count t.files + List.length (snd t.figures) in
   match List.fold_left count (0, files) t.writes_rev with
   | 0, 0 -> None
   | embeds, uploads -> Some { embeds; uploads }
@@ -136,6 +138,18 @@ let has_files t =
   | None -> false
 ;;
 
+let project t text =
+  let items = Media.items t.files in
+  let filenames = List.map (fun (file : Media.item) -> file.filename) items in
+  let available_bytes =
+    List.fold_left (fun n (file : Media.item) -> n - String.length file.bytes)
+      (Attachment_store.max_video_bytes ()) items
+  in
+  let answer = Keeper_chat_discord_visuals.project ~filenames ~available_bytes
+    (Observability_redact.redact_text text) in
+  t.figures <- (answer.coverage, answer.files);
+  answer.content
+
 let finish t =
   let uploads, errors =
     List.partition_map (fun item ->
@@ -144,5 +158,10 @@ let finish t =
       | Error detail -> Either.Right (refuse detail))
       (Media.items t.files)
   in
-  let files = match uploads with [] -> [] | first :: rest -> [ Upload (first, rest) ] in
+  let coverage, figures = t.figures in
+  let figures = List.map (fun upload -> { upload; description = None }) figures in
+  let files = match uploads @ figures with
+    | [] -> []
+    | first :: rest -> [ Upload (coverage, first, rest) ]
+  in
   List.rev_append t.writes_rev (files @ errors)

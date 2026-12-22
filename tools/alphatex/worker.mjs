@@ -1,7 +1,8 @@
 import { scoreColors } from './terminal-style.mjs'
 import { parentPort } from 'node:worker_threads'
-import { importMidiSource } from './midi-source.mjs'
-import { renderScore, midiForScore } from './engine.mjs'
+import { exportMidiSource } from './midi-source.mjs'
+import { renderScore } from './engine.mjs'
+import { scoreMidi } from './score-midi.mjs'
 import { writeFileSync } from 'node:fs'
 import { exportWave } from './audio.mjs'
 import { errorDetail } from './diagnostics.mjs'
@@ -15,14 +16,12 @@ parentPort.on('message', job => {
         ...job.options, cancelled: () => Atomics.load(new Int32Array(job.cancel), 0) !== 0,
       }); break
       case 'source': {
-        const { score, midi } = midiForScore(job.source, { ...job.options, smf1Mode: true })
-        result = importMidiSource(midi.toBinary(), { name: score.title || 'Score',
-          notation: { kind: 'alphatex', source: job.source, ...(job.options?.tracks === undefined ? {} : { tracks: job.options.tracks }) } })
+        const tracks = job.options?.tracks
+        result = scoreMidi(job.source, { tracks, notation: { kind: 'alphatex', source: job.source, ...(tracks === undefined ? {} : { tracks }) } })
         break
       }
       case 'midi': {
-        const { midi } = midiForScore(job.source, { ...job.options, smf1Mode: true })
-        writeFileSync(job.path, Buffer.from(midi.toBinary()), { flag: 'wx', mode: 0o600 })
+        writeFileSync(job.path, exportMidiSource(scoreMidi(job.source, { tracks: job.options?.tracks })), { flag: 'wx', mode: 0o600 })
         result = { kind: 'midi', path: job.path }
         break
       }

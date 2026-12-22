@@ -101,8 +101,9 @@ try {
     }
     const { engineVersion } = await import('./engine.mjs')
     const { exportMidiWave } = await import('./audio.mjs')
+    const { importMidiSource } = await import('./midi-source.mjs')
     const pattern = values['midi-pattern'] === undefined ? undefined : Number(values['midi-pattern']) - 1
-    const rendered = exportMidiWave(readFileSync(values['midi-file']), values.audio,
+    const rendered = exportMidiWave(importMidiSource(readFileSync(values['midi-file'])), values.audio,
       { soundfontPath: values.soundfont, pattern, maxBytes: audioMaxBytes })
     console.log(JSON.stringify({ engine: 'alphaTab', version: engineVersion, durationMs: rendered.durationMs }))
   } else if (values.sequence || values.project || values['midi-file']) {
@@ -136,7 +137,7 @@ try {
     if (audioMaxBytes !== undefined && !(Number.isSafeInteger(audioMaxBytes) && audioMaxBytes > 0)) {
       throw new Error(`--audio-max-bytes must be a positive integer, not ${limit}`)
     }
-    const { readScore, renderScore, midiForScore, engineVersion } = await import('./engine.mjs')
+    const { readScore, renderScore, engineVersion } = await import('./engine.mjs')
     let score
     try {
       ({ score } = readScore(sources[index]))
@@ -146,10 +147,11 @@ try {
       throw Object.assign(error, { exitCode: 65 })
     }
     if (values.render) writeFileSync(values.render, renderScore(sources[index]).pages[0].png, { flag: 'wx', mode: 0o600 })
-    // smf1Mode makes the events ones a Standard MIDI File can hold: without it
-    // alphaTab emits MIDI 2.0 per-note bends and toBinary refuses the score.
-    // The file is SMF format 0, one track with a channel per instrument.
-    if (values['export-midi']) writeFileSync(values['export-midi'], midiForScore(sources[index], { smf1Mode: true }).midi.toBinary(), { flag: 'wx', mode: 0o600 })
+    if (values['export-midi']) {
+      const { scoreMidi } = await import('./score-midi.mjs')
+      const { exportMidiSource } = await import('./midi-source.mjs')
+      writeFileSync(values['export-midi'], exportMidiSource(scoreMidi(sources[index])), { flag: 'wx', mode: 0o600 })
+    }
     if (values.audio) {
       const { exportWave } = await import('./audio.mjs')
       exportWave(sources[index], values.audio, { soundfontPath: values.soundfont, maxBytes: audioMaxBytes })

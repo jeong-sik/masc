@@ -1,7 +1,8 @@
 import * as alphaTab from '@coderline/alphatab'
 import { openSync, writeSync, closeSync, readFileSync, unlinkSync } from 'node:fs'
-import { createAudioExporter, createMidiAudioExporter } from './engine.mjs'
-import { importMidiSource, midiSourcePattern, tempoEvent } from './midi-source.mjs'
+import { createMidiAudioExporter } from './engine.mjs'
+import { midiSourcePattern, tempoEvent } from './midi-source.mjs'
+import { scoreMidi } from './score-midi.mjs'
 
 export function waveHeader(dataBytes, sampleRate) {
   if (dataBytes > 0xffffffff - 36) throw new Error('audio exceeds the RIFF WAVE size limit')
@@ -21,16 +22,13 @@ export function waveHeader(dataBytes, sampleRate) {
   return header
 }
 
-export function exportWave(source, path, { soundfontPath, tracks, cancelled = () => false, maxBytes } = {}) {
-  const sampleRate = 44100
-  const soundfont = soundfontPath ? readFileSync(soundfontPath) : undefined
-  const exporter = createAudioExporter(source, { soundfont, tracks, sampleRate })
-  return writeExporterWave(exporter, path, { sampleRate, cancelled, maxBytes })
+export function exportWave(source, path, { tracks, ...options } = {}) {
+  return exportMidiWave(scoreMidi(source, { tracks }), path, options)
 }
 
-export function exportMidiWave(midiBytes, path, { soundfontPath, pattern, cancelled = () => false, maxBytes } = {}) {
+// `source` is a MIDI source document.
+export function exportMidiWave(source, path, { soundfontPath, pattern, cancelled = () => false, maxBytes } = {}) {
   const sampleRate = 44100
-  const source = importMidiSource(midiBytes)
   const performance = midiSourcePattern(source, { pattern })
   if (performance.timing.kind !== 'ppq') {
     throw new Error('MIDI audio export requires PPQ timing')
@@ -38,9 +36,13 @@ export function exportMidiWave(midiBytes, path, { soundfontPath, pattern, cancel
   const midi = new alphaTab.midi.MidiFile()
   midi.division = performance.timing.ppq
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midi)
+  // Each MIDI port has sixteen channels of its own. AlphaSynth takes them all in
+  // one row, but plays its drum kit on channel 9 only and keeps the seventeenth
+  // for a metronome, silent here.
+  const synthChannel = ({ port, bytes: [status] }) => (status & 15) === 9 ? 9 : port * 17 + (status & 15)
   // General MIDI starts every channel on program 0 so AlphaSynth does not render
   // NaN samples when a file plays before emitting a Program Change.
-  for (let channel = 0; channel < 16; channel++) {
+  for (const channel of new Set(performance.events.filter(event => event.kind === 'channel').map(synthChannel))) {
     handler.addProgramChange(0, 0, channel, 0)
   }
   let sawTempo = false
@@ -58,7 +60,7 @@ export function exportMidiWave(midiBytes, path, { soundfontPath, pattern, cancel
     if (event.kind !== 'channel') continue
     const [status, d1 = 0, d2 = 0] = event.bytes
     const kind = status & 0xf0
-    const channel = status & 0x0f
+    const channel = synthChannel(event)
     if (kind === 0x90 || kind === 0x80) {
       const Event = kind === 0x90 && (d2 & 0x7f) > 0 ? alphaTab.midi.NoteOnEvent : alphaTab.midi.NoteOffEvent
       midi.addEvent(new Event(event.track, event.tick, channel, d1 & 0x7f, d2 & 0x7f))

@@ -427,6 +427,30 @@ let gc_uses_the_selected_store () =
       ["different document at the same path"; "disk-only"]
       (contents (Workspace.get_all_messages_raw filesystem ~since_seq:0)))
 
+let archive_requires_a_recorded_instant () =
+  with_workspace (fun _env config ->
+    let recent = create_task config "recent at minus nine" in
+    let old = create_task config "old at plus nine" in
+    let now = Time_compat.now () in
+    let instant hours zone =
+      let local = Masc_domain.iso8601_of_unix_seconds (now -. float_of_int hours *. 3600.) in
+      String.sub local 0 (String.length local - 1) ^ zone
+    in
+    let finish (t : Masc_domain.task) =
+      let completed_at =
+        if t.id = recent then instant 29 "-09:00" (* 20 hours ago *)
+        else if t.id = old then instant 19 "+09:00" (* 28 hours ago *)
+        else fail "unexpected task"
+      in
+      { t with task_status = Done {assignee = "keeper"; completed_at; notes = None} }
+    in
+    let backlog = read_backlog config in
+    Workspace.write_backlog config { backlog with tasks = List.map finish backlog.tasks };
+    ignore (Workspace_gc.archive_terminal_tasks config ~days:1 ());
+    let live = read_backlog config in
+    check (list bool) "recent stays, old leaves"
+      [true; false] (List.map (has_task live) [recent; old]))
+
 let gc_requires_a_message_and_recorded_time () =
   with_workspace (fun _env config ->
     write_message config 1 "eligible";
@@ -626,6 +650,7 @@ let () =
       ; test_case "refused mirror directory" `Quick gc_rejects_ambiguous_message_locations
       ; test_case "disputed filename and prior capture" `Quick gc_skips_disputed_names_and_interrupted_removals
       ; test_case "linked workspace" `Quick gc_in_linked_workspace
+      ; test_case "task retention uses recorded instants" `Quick archive_requires_a_recorded_instant
       ; test_case "expiry requires a committed time" `Quick gc_requires_a_message_and_recorded_time
       ]
     ; "initialization",

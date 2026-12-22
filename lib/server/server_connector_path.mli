@@ -1,6 +1,6 @@
 (** Patchbay selects channel requests after admission. Writers who need a
     patch must have a matching path. Everyone else keeps their ordinary route
-    unless a cable selects their standing. *)
+    when a readable scan establishes that no cable selects their standing. *)
 
 type refusal =
   | Writer_refused of Slack_turn_admission_laws.reason

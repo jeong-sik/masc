@@ -54,6 +54,38 @@ let choose ~required ~writer path =
   in
   choose_connector required selection writer
 
+let read ~config_root ~keeper_name ~writer side =
+  let open Patchbay_first_class in
+  let out_port, in_port, path =
+    match side with
+    | `Message -> Out_connector_message, In_connector_turn, message_path
+    | `Answer -> Out_connector_answer { review = None }, In_connector_reply, answer_path
+  in
+  let here = equal_module_addr (Mod_keeper keeper_name) in
+  let source (jack : out_jack) =
+    here jack.owner && equal_out_port out_port (port_as_written jack.port)
+  in
+  let target (jack : in_jack) =
+    here jack.target && equal_in_port in_port jack.port
+  in
+  let concerns ~from_jack ~to_jack ~filter =
+    let module Laws = Outside_text_laws in
+    let selected =
+      match filter with
+      | Some (Patchbay_signal.Filter_writers writers) ->
+          Laws.choose_connector false (Selected_writers writers) writer = Laws.Test_gate
+      | Some (Filter_any | Filter_verdict _ | Filter_tool_name _
+             | Filter_goal_id _ | Filter_has_ref _) | None -> true
+    in
+    selected &&
+    match from_jack, to_jack with
+    | Some first, Some last -> source first || target last
+    | Some first, None -> source first || not (is_connector_source first.port)
+    | None, Some last -> target last || not (is_connector_target last.port)
+    | None, None -> true
+  in
+  Result.map (path ~keeper_name) (Patchbay_toml.scan_for_cable ~config_root ~concerns)
+
 let answer_reviewer (patch : Patchbay_toml.patch_doc) (cable : Patchbay_signal.cable) =
   Patchbay_walks.reviewer_named patch.walks
     (Patchbay_first_class.connector_review cable.from_jack)

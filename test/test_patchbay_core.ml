@@ -5075,6 +5075,62 @@ let test_writer_rules () =
       (Outside_text_vocabulary.effect_named (Outside_text_vocabulary.effect_name kind) = Some kind))
     Outside_text_vocabulary.outward_effects
 
+let test_refused_cables_only_hold_possible_matches () =
+  let module T = Patchbay_toml in
+  with_temp_dir (fun config_root ->
+    let file = T.patch_file_path ~config_root ~id:"p" in
+    let write text = Out_channel.with_open_bin file (fun ch -> output_string ch text) in
+    let read ?(keeper_name = "imp") ?(writer = Outside_text_laws.Stranger) side =
+      Patchbay_connector_path.read ~config_root ~keeper_name ~writer side
+    in
+    let absent label path =
+      Alcotest.(check bool) label true (path = Ok Patchbay_connector_path.Not_wired)
+    in
+    let unread label path = Alcotest.(check bool) label true (Result.is_error path) in
+    let dir = T.patches_dir ~config_root in
+    absent "no folder" (read `Message);
+    Out_channel.with_open_bin dir ignore;
+    unread "directory scan failed" (read `Message);
+    Unix.unlink dir;
+    Unix.mkdir dir 0o700;
+    let asks =
+      {|
+[[cables]]
+id = "asks"
+from = "keeper:imp.out.connector_message"
+to = "keeper:imp.in.connector_turn"
+when = "writer:stranger"
+|}
+    and answers =
+      {|
+[[cables]]
+id = "answers"
+from = "keeper:imp.out.connector_answer"
+to = "keeper:imp.in.connector_reply"
+when = "writer:linked_person"
+|}
+    in
+    let broken = asks ^ answers in
+    write (guard_header ^ broken);
+    unread "a missing review refuses the whole patch" (read `Message);
+    unread "a selected answer needs its review" (read ~writer:Linked_person `Answer);
+    absent "another writer's answer" (read `Answer);
+    absent "another writer's request" (read ~writer:Linked_person `Message);
+    absent "another Keeper" (read ~keeper_name:"nova" `Message);
+    write (guard_header ^ "enabled = false\n" ^ broken);
+    absent "disabled even though malformed" (read `Message);
+    write (guard_header ^ asks);
+    unread "walk law rejected the unpaired cable" (read `Message);
+    absent "unpaired request does not name an answer" (read `Answer);
+    write (guard_header ^ asks ^ answers ^ "review = \"\"\n");
+    Alcotest.(check bool) "a repair takes effect" true
+      (match read `Message with Ok (Carried _) -> true | Ok (Not_wired | Turned_off _) | Error () -> false);
+    write "[patch";
+    unread "damaged after a good read" (read `Answer);
+    Unix.unlink file;
+    Unix.mkdir file 0o700;
+    unread "not a regular file" (read `Message))
+
 let test_approval_is_independent_of_a_bad_route () =
   let module T = Patchbay_toml in
   let open Outside_text_laws in
@@ -5522,6 +5578,8 @@ let () =
             test_outside_text_posture_changes;
           Alcotest.test_case "approval rules read back and require authority" `Quick
             test_writer_rules;
+          Alcotest.test_case "refused cables only hold possible matches" `Quick
+            test_refused_cables_only_hold_possible_matches;
           Alcotest.test_case "a cable failure keeps its own approval policy" `Quick
             test_approval_is_independent_of_a_bad_route;
           Alcotest.test_case "a cable as the walk law reads it" `Quick

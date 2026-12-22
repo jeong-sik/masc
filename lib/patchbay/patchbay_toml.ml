@@ -1945,20 +1945,32 @@ let as_table = function
 
 (* The normal path reuses the file cache. Only a document rejected as a
    graph needs a second look at its header and policy in isolation. *)
+let rejected_header content =
+  let ( let* ) = Option.bind in
+  let* parsed = Result.to_option (Otoml_strings.parse content) in
+  let* pairs = as_table parsed in
+  let* entries = Option.bind (List.assoc_opt "patch" pairs) as_table in
+  let* _, _, enabled, authority, _, _, _ = Result.to_option (parse_header entries) in
+  Some (enabled, authority, pairs)
+
 let rejected_table content =
   let open Outside_text_laws in
   let ( let* ) = Option.bind in
   let read () =
-    let* parsed = Result.to_option (Otoml_strings.parse content) in
-    let* pairs = as_table parsed in
-    let* entries = Option.bind (List.assoc_opt "patch" pairs) as_table in
-    let* _, _, enabled, authority, _, _, _ = Result.to_option (parse_header entries) in
+    let* enabled, authority, pairs = rejected_header content in
     if not enabled then Some Table_disabled
     else
       let* rows, _ = Result.to_option (take_outside_text pairs) in
       Some (table_of_rules ~enabled ~authority rows)
   in
   Option.value (read ()) ~default:Table_unreadable
+
+let not_read (file : refused_patch) =
+  match file.reason with
+  | Refused_not_regular_file | Refused_io_error | Refused_dir_error
+  | Refused_invalid_filename -> true
+  | Refused_invalid_schema | Refused_invalid_toml | Refused_invalid_graph
+  | Refused_walk_law | Refused_duplicate_id -> false
 
 let read_with_rules ~config_root =
   let open Outside_text_laws in
@@ -1970,13 +1982,6 @@ let read_with_rules ~config_root =
     | Error _ -> Folder_unreadable
     | Ok { invalid_files = _ :: _; _ } -> Folder_unreadable
     | Ok { invalid_files = []; parsed; unreadable_ids } ->
-        let not_read (file : refused_patch) =
-          match file.reason with
-          | Refused_not_regular_file | Refused_io_error | Refused_dir_error
-          | Refused_invalid_filename -> true
-          | Refused_invalid_schema | Refused_invalid_toml | Refused_invalid_graph
-          | Refused_walk_law | Refused_duplicate_id -> false
-        in
         if List.exists not_read unreadable_ids then Folder_unreadable
         else
           let table (doc : patch_doc) =
@@ -2066,6 +2071,55 @@ let scan_read = function
           sort_refused invalid_files
           @ sort_refused (cycle_refused @ walk_refused @ unreadable_ids);
       }
+
+(* A rejected document is evidence of a possible restriction only. Its
+   gate, reviewer and authority are never used to open a path. *)
+let rejected_cables_concern ~concerns content =
+  let field entries key parse =
+    let ( let* ) = Option.bind in
+    let* raw = List.assoc_opt key entries in
+    let* text = Result.to_option (expect_string ~ctx:key raw) in
+    Result.to_option (parse text)
+  in
+  let cable entries =
+    concerns
+      ~from_jack:(field entries "from" Patchbay_first_class.parse_out_jack)
+      ~to_jack:(field entries "to" Patchbay_first_class.parse_in_jack)
+      ~filter:(field entries "when" parse_filter)
+  in
+  match rejected_header content with
+  | None -> true
+  | Some (false, _, _) -> false
+  | Some (true, _, pairs) -> (
+      match List.assoc_opt "cables" pairs with
+      | None -> false
+      | Some value -> (
+          match expect_table_array ~ctx:"[[cables]]" value with
+          | Error _ -> true
+          | Ok tables -> List.exists cable tables))
+
+let scan_for_cable ~config_root ~concerns =
+  let uncertain = ref false in
+  let rejected content =
+    uncertain := !uncertain || rejected_cables_concern ~concerns content
+  in
+  match read_patch_dir_with ~config_root ~rejected with
+  | Error _ -> Error ()
+  | Ok { invalid_files = _ :: _; _ } -> Error ()
+  | Ok ({ parsed; unreadable_ids; invalid_files = [] } as directory) ->
+      if !uncertain || List.exists not_read unreadable_ids then Error ()
+      else
+        let scan = scan_read (Ok directory) in
+        (* Cross-patch cycle and walk checks can reject readable files. *)
+        let affected (doc : patch_doc) =
+          doc.enabled
+          && List.exists (fun refusal -> String.equal refusal.id_or_file doc.id)
+               scan.refused_patches
+          && List.exists (fun (c : Patchbay_signal.cable) ->
+               concerns ~from_jack:(Some c.from_jack) ~to_jack:(Some c.to_jack)
+                 ~filter:(Some c.filter)) doc.cables
+        in
+        if List.exists affected parsed then Error () else Ok scan.active_patches
 
 let scan_dir ~config_root = scan_read (read_patch_dir ~config_root)
 

@@ -32,6 +32,12 @@ val answer_path : keeper_name:string -> Patchbay_toml.patch_doc list -> path
     scan hold at most one, and it ends in the same Keeper's [in.connector_reply]
     ([checked_connector_answers_reach_their_reply_once]). The caller tells {!choose} when a cable is required. *)
 
+val read :
+  config_root:string -> keeper_name:string -> writer:Outside_text_laws.standing ->
+  [ `Message | `Answer ] -> (path, unit) result
+(** [Error ()] if the scan cannot rule out a refused cable for this
+    Keeper, direction and writer. [Ok Not_wired] is a known absence. *)
+
 val choose :
   required:bool -> writer:Outside_text_laws.standing -> path ->
   Outside_text_laws.connector_choice

@@ -268,6 +268,18 @@ val scan_with_rules :
   config_root:string -> scan_result * string Outside_text_laws.rules_state
 (** Use the same file reads for the rack and its policy status. *)
 
+val scan_for_cable :
+  config_root:string ->
+  concerns:(from_jack:Patchbay_first_class.out_jack option ->
+            to_jack:Patchbay_first_class.in_jack option ->
+            filter:Patchbay_signal.cable_filter option -> bool) ->
+  (patch_doc list, unit) result
+(** Read the directory once. A rejected cable may prevent an ordinary
+    route from bypassing a gate. [concerns] sees only typed evidence
+    from refused documents, with [None] for fields that could not be
+    read. [Error ()] means a file or directory was unreadable or a
+    rejected cable may apply. Rejected cables never grant passage. *)
+
 val scan_dir : config_root:string -> scan_result
 (** Scan [<config_root>/patches] deterministically for [.toml] files, enforcing
     regular-file reads, strict slug filenames, {!parse_stored}, and cross-patch

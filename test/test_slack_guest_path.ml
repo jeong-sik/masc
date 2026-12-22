@@ -376,6 +376,7 @@ let arrives ?(at = keeper_name) keeper =
   with
   | Ok () -> "into the turn"
   | Error Patchbay_runtime.Connector_path_not_wired -> "no path"
+  | Error Connector_path_unread -> "unreadable"
   | Error (Connector_path_off { patch_id }) -> patch_id ^ " is off"
   | Error (Connector_path_not_vouched { patch_id; reason }) ->
     Printf.sprintf "%s is closed: %s" patch_id (Patchbay_passage.not_delivered_to_string reason)
@@ -678,6 +679,37 @@ let revocation_before_review_keeps_the_draft_private () =
     | Some release -> check bool "the reviewer is never asked" true (Result.is_error (release answer)))
 ;;
 
+let unreadable_wiring_never_selects_the_ordinary_route () =
+  with_keeper (fun keeper ->
+    let config = keeper.config in
+    let folder = patches_dir keeper in
+    Fs_compat.mkdir_p folder;
+    let file = Filename.concat folder "channel.toml" in
+    Fs_compat.save_file_atomic file "[patch" |> require Fun.id;
+    let closed route chat_writer =
+      match Path.open_turn ~config ~keeper_name ~route ~chat_writer
+              ~pending_continuation:(fun () -> fail "a rejected scan needs no checkpoint") [] with
+      | Error (Path.No_connector_path _) -> ()
+      | Ok () | Error (Path.Writer_refused _ | Path.Continuation_unread _) ->
+        fail "an unreadable cable was treated as absent"
+    in
+    let linked = Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id in
+    closed (conversation ()) linked;
+    closed (discord ()) Not_slack;
+    let draft route chat_writer =
+      Path.release_draft ~ground:nobody_judges ~config ~keeper_name ~route ~chat_writer
+        ~operation_id:"held" ~message:"question" ~tell:ignore
+    in
+    let drafts = [ draft (conversation ()) linked; draft (discord ()) Not_slack ] in
+    save_patch keeper ~name:"channel" ();
+    List.iter (function
+      | None -> fail "unreadable wiring allowed a preview"
+      | Some release -> check bool "no retroactive release after repair" true
+          (Result.is_error (release ~draft:answer.text))) drafts;
+    check bool "the next unguarded reply streams" true
+      (Option.is_none (draft (discord ()) Not_slack)))
+;;
+
 let discord_review_rechecks_the_selected_writer_gate_and_walk () =
   with_keeper (fun keeper ->
     let wire = save_patch keeper ~name:"channel" ~reviewed:true in
@@ -700,6 +732,7 @@ let discord_review_rechecks_the_selected_writer_gate_and_walk () =
           [ "When do we meet?", answer.text ] !read
     in
     change "a closed gate" (wire ~answer_gate:"false") false;
+    change "an unreadable gate" (wire ~answer_gate:"not(") false;
     change "a new writer selection" (wire ~answer_when:"writer:guest") false;
     change "a different walk under the same ID"
       (wire ~review_instruction:"Check the new policy.") false;
@@ -974,6 +1007,8 @@ let () =
             a_turn_that_goes_on_is_asked_again_and_leaves_no_line
         ; test_case "another writer's turn is asked nothing" `Quick
             another_writer_s_turn_is_asked_nothing
+        ; test_case "unreadable wiring never selects the ordinary route" `Quick
+            unreadable_wiring_never_selects_the_ordinary_route
         ; test_case "only selected writers meet the gate on resume" `Quick
             only_selected_writers_meet_the_gate_when_a_turn_resumes
         ] )

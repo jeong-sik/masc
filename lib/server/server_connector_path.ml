@@ -4,13 +4,15 @@ type refusal =
   | Continuation_unread of string
 
 let no_connector_path_notice = "지금은 이 Keeper가 이 요청을 받을 수 없어요."
-let answer_not_sent_notice = "답을 보내지 못했어요."
+let answer_not_sent_notice = Keeper_chat_run_signal.answer_not_sent_notice
 
 let shut_detail ~what ~jack = function
   | Patchbay_runtime.Connector_path_not_wired ->
     Printf.sprintf
       "%s, and no patch wires this Keeper's %s; the connector-path template does"
       what jack
+  | Connector_path_unread ->
+    Printf.sprintf "%s because this Keeper's %s wiring could not be read" what jack
   | Connector_path_off { patch_id } ->
     Printf.sprintf "%s, and patch '%s', which wires this Keeper's %s, is off" what
       patch_id jack
@@ -43,16 +45,22 @@ let open_selected ~config ~keeper_name ~chat_writer ~route ~pending_continuation
   | Some (writer, required) ->
     (* Reading a checkpoint can suspend. Once selected the writer still
        needs a matching cable when that read finishes. *)
-    let follow ~arrived =
-      Patchbay_runtime.follow_connector_message ~config ~keeper_name
-        ~writer ~arrived
-      |> Result.map_error (fun shut ->
-        No_connector_path
-          (shut_detail ~what:"a channel request was held" ~jack:"out.connector_message" shut))
+    let refused shut =
+      No_connector_path
+        (shut_detail ~what:"a channel request was held" ~jack:"out.connector_message" shut)
     in
-    if not required && not (Patchbay_runtime.follows_connector_message
-          ~config ~keeper_name ~writer) then Ok ()
-    else
+    let follow ~arrived =
+      Patchbay_runtime.follow_connector_message ~config ~keeper_name ~writer ~arrived
+      |> Result.map_error refused
+    in
+    let selected =
+      if required then Ok true
+      else Patchbay_runtime.follows_connector_message ~config ~keeper_name ~writer
+    in
+    match selected with
+    | Error shut -> Error (refused shut)
+    | Ok false -> Ok ()
+    | Ok true ->
       match pending_continuation () with
       | Error detail -> Error (Continuation_unread detail)
       | Ok (Some (_ : Keeper_direct_gate_continuation.pending)) -> follow ~arrived:[]
@@ -139,11 +147,21 @@ let release_draft ~ground ~config ~keeper_name ~chat_writer ~operation_id
   match selection ~chat_writer ~route with
   | None -> None
   | Some (writer, required) ->
-    if not required &&
-       not (Patchbay_runtime.guards_connector_answer ~config ~keeper_name ~writer)
-    then None
-    else
-      let standing () = standing ~keeper_name ~chat_writer route in
+    let guarded =
+      if required then Ok true
+      else Patchbay_runtime.guards_connector_answer ~config ~keeper_name ~writer
+    in
+    let standing () = standing ~keeper_name ~chat_writer route in
+    let refuse held =
+      (match standing () with
+       | Patchbay_runtime.Connector_let_in -> tell answer_not_sent_notice
+       | Connector_unread | Connector_let_out -> ());
+      Error (held_detail held)
+    in
+    match guarded with
+    | Ok false -> None
+    | Error shut -> Some (fun ~draft:_ -> refuse (Connector_answer_path_shut shut))
+    | Ok true ->
       Some
         (fun ~draft ->
            match
@@ -151,11 +169,7 @@ let release_draft ~ground ~config ~keeper_name ~chat_writer ~operation_id
                ~writer ~operation_id ~event:message ~draft ~standing
            with
            | Ok () -> Ok ()
-           | Error held ->
-             (match standing () with
-              | Patchbay_runtime.Connector_let_in -> tell answer_not_sent_notice
-              | Connector_unread | Connector_let_out -> ());
-             Error (held_detail held))
+           | Error held -> refuse held)
 ;;
 
 let release_answer ~ground ~config ~keeper_name ~chat_writer ~operation_id

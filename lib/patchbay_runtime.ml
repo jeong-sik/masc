@@ -2160,6 +2160,7 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
 
 type connector_path_shut =
   | Connector_path_not_wired
+  | Connector_path_unread
   | Connector_path_off of { patch_id : string }
   | Connector_path_not_vouched of {
       patch_id : string;
@@ -2276,19 +2277,22 @@ let subscribe_connector_paths_changed changed =
   Authz_zone.subscribe (fun publication ->
       if changes_connector_paths publication then changed ())
 
-let active_patches config =
-  (Patchbay_toml.scan_dir ~config_root:(config_root_of config)).active_patches
+let read_connector_path ~config ~keeper_name ~writer side =
+  Patchbay_connector_path.read ~config_root:(config_root_of config) ~keeper_name ~writer side
+  |> Result.map_error (fun () -> Connector_path_unread)
+
+let selected_connector_path ~config ~keeper_name ~writer side =
+  Result.bind (read_connector_path ~config ~keeper_name ~writer side)
+    (connector_path ~keeper_name ~required:true ~writer ~gate:(connector_gate ~config))
 
 let follows_connector_message ~config ~keeper_name ~writer =
-  let path = Patchbay_connector_path.message_path ~keeper_name (active_patches config) in
-  Patchbay_connector_path.choose ~required:false ~writer path = Outside_text_laws.Test_gate
+  read_connector_path ~config ~keeper_name ~writer `Message
+  |> Result.map (fun path ->
+         Patchbay_connector_path.choose ~required:false ~writer path = Outside_text_laws.Test_gate)
 
 let follow_connector_message ~writer ~(config : Workspace.config)
     ~keeper_name ~arrived =
-  match
-    connector_path ~keeper_name ~required:true ~writer ~gate:(connector_gate ~config)
-      (Patchbay_connector_path.message_path ~keeper_name (active_patches config))
-  with
+  match selected_connector_path ~config ~keeper_name ~writer `Message with
   | Error shut -> Error shut
   | Ok None -> Error Connector_path_not_wired
   | Ok (Some (patch, cable, withheld)) ->
@@ -2335,23 +2339,21 @@ let connector_answer_refusal_ko = function
   | Connector_standing_unread -> "받는 사람의 권한을 읽지 못함"
 
 let guards_connector_answer ~config ~keeper_name ~writer =
-  let path = Patchbay_connector_path.answer_path ~keeper_name (active_patches config) in
-  match Patchbay_connector_path.choose ~required:false ~writer path, path with
-  | Test_gate, Carried { patch; cable } ->
-      Option.is_some cable.gate
-      || Option.is_some (Patchbay_first_class.connector_review cable.from_jack)
-      || Option.is_some (withheld_from_connector patch ~keeper_name)
-  | (Ordinary_route | Path_required), _
-  | Test_gate, (Not_wired | Turned_off _) -> false
+  read_connector_path ~config ~keeper_name ~writer `Answer
+  |> Result.map (fun path ->
+         match Patchbay_connector_path.choose ~required:false ~writer path, path with
+         | Test_gate, Carried { patch; cable } ->
+             Option.is_some cable.gate
+             || Option.is_some (Patchbay_first_class.connector_review cable.from_jack)
+             || Option.is_some (withheld_from_connector patch ~keeper_name)
+         | (Ordinary_route | Path_required), _
+         | Test_gate, (Not_wired | Turned_off _) -> false)
 
 let follow_connector_answer ~writer ~ground ~(config : Workspace.config) ~keeper_name
     ~operation_id ~event ~draft ~standing =
   (* Once held, the draft needs a matching cable on release, including when
      this writer would ordinarily have streamed without one. *)
-  let current () =
-    connector_path ~keeper_name ~required:true ~writer ~gate:(connector_gate ~config)
-      (Patchbay_connector_path.answer_path ~keeper_name (active_patches config))
-  in
+  let current () = selected_connector_path ~config ~keeper_name ~writer `Answer in
   match current () with
   | Error shut -> Error (Connector_answer_path_shut shut)
   | Ok None -> Error (Connector_answer_path_shut Connector_path_not_wired)

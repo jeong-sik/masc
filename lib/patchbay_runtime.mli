@@ -345,8 +345,9 @@ val on_keeper_idle :
 (** Why no turn of the Keeper opens on a connector message. *)
 type connector_path_shut =
   | Connector_path_not_wired
-      (** No patch wires a connector jack of the Keeper. A patch file that was not
-          read or was refused wires nothing. *)
+      (** No patch wires a connector jack of the Keeper. *)
+  | Connector_path_unread
+      (** The scan could not establish which cables apply. *)
   | Connector_path_off of { patch_id : string }
       (** Only patches that are off wire one, this one first. *)
   | Connector_path_not_vouched of {
@@ -372,8 +373,8 @@ val subscribe_connector_paths_changed : (unit -> unit) -> unit -> unit
 
 val follows_connector_message :
   config:Workspace.config -> keeper_name:string ->
-  writer:Outside_text_laws.standing -> bool
-(** Whether a channel with its own ordinary routing is selected. *)
+  writer:Outside_text_laws.standing -> (bool, connector_path_shut) result
+(** [Ok false] alone allows the ordinary route without a checkpoint. *)
 
 val follow_connector_message :
   writer:Outside_text_laws.standing ->
@@ -419,8 +420,9 @@ type connector_standing =
 
 val guards_connector_answer :
   config:Workspace.config -> keeper_name:string ->
-  writer:Outside_text_laws.standing -> bool
-(** A selected answer with a gate or review holds previews from the start. *)
+  writer:Outside_text_laws.standing -> (bool, connector_path_shut) result
+(** A selected answer with a gate or review holds previews from the start.
+    [Error _] holds the answer and denies release. *)
 
 val follow_connector_answer :
   writer:Outside_text_laws.standing ->

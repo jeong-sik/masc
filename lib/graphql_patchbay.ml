@@ -1525,6 +1525,7 @@ let shut_guest_path_of ~patches keeper_name =
   Patchbay_runtime.connector_path_shut ~keeper_name patches
   |> Option.map (function
        | Patchbay_runtime.Connector_path_not_wired -> view Shut_not_wired None
+       | Connector_path_unread -> view Shut_not_vouched None
        | Connector_path_off { patch_id } -> view Shut_turned_off (Some patch_id)
        | Connector_path_not_vouched { patch_id; reason } ->
            let reason =

@@ -27,6 +27,7 @@
       which [models] it has. *)
 
 val accounts_path : string
+val listed_path : string
 val check_path : string
 
 val add_routes :

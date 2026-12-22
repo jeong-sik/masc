@@ -375,6 +375,13 @@ let answering_address ~credential address =
   first_listing connection (Option.to_list (versioned address) @ [ address ])
 ;;
 
+let account_of_body body =
+  let* body = Server_json_object_body.fields body in
+  let request = `Assoc body in
+  let* () = Fields.require_exact_object_fields "the request" [ "account" ] request in
+  nonempty request "account"
+;;
+
 let listed ~base_path account =
   let* config = settings ~base_path in
   let* provider =

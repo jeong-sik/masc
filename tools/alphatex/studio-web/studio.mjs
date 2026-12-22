@@ -3,7 +3,7 @@ import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, performanceMidi, validatePartRoutes } from '../studio-performance.mjs'
-import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
+import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -272,7 +272,7 @@ export function mountStudio(host, bridge) {
     }
   }
   const message = (text) => {
-    if (active()) ui.message.textContent = text
+    if (active()) write(ui.message, text)
   }
   function fail(error) {
     message(error?.message ?? String(error))
@@ -325,9 +325,8 @@ export function mountStudio(host, bridge) {
     const gp = song.bars?.findLast((b) => b.tick <= tick)
     const tempo = song.tempos.findLast((t) => t.tick <= tick)
     const meter = song.meters.findLast((m) => m.tick <= tick)
-    ui.time.textContent =
-      String(gp ? gp.index + 1 : beat.bar).padStart(3, '0') + '.' + String(beat.beat).padStart(2, '0')
-    ui.meter.textContent = Math.round(tempo.bpm) + ' BPM · ' + meter.numerator + '/' + meter.denominator
+    write(ui.time, String(gp ? gp.index + 1 : beat.bar).padStart(3, '0') + '.' + String(beat.beat).padStart(2, '0'))
+    write(ui.meter, Math.round(tempo.bpm) + ' BPM · ' + meter.numerator + '/' + meter.denominator)
     if (view === 'score' && gp && lastBar !== gp.index && scoreCursor) {
       lastBar = gp.index
       const box = barBoxes.get(gp.index)
@@ -405,7 +404,7 @@ export function mountStudio(host, bridge) {
         synth.destroy()
       }
     }
-    ui.play.textContent = '재생'
+    write(ui.play, '재생')
     ui.play.dataset.mode = 'idle'
     if (song && reset) updateTime(0, true)
   }
@@ -456,7 +455,7 @@ export function mountStudio(host, bridge) {
     const token = ++audioOwner
     const version = editVersion
     mode = 'loading'
-    ui.play.textContent = '준비 취소'
+    write(ui.play, '준비 취소')
     try {
       const synth = bridge.createSynth()
       transport = synth
@@ -473,7 +472,7 @@ export function mountStudio(host, bridge) {
         if (token !== audioOwner || switching) return
         mode = event.state === bridge.playingState ? 'playing' : 'paused'
         ui.play.dataset.mode = mode
-        ui.play.textContent = mode === 'playing' ? '일시정지' : '재생'
+        write(ui.play, mode === 'playing' ? '일시정지' : '재생')
       })
       synth.finished.on(() => {
         if (token === audioOwner && !loop) stop()
@@ -794,7 +793,7 @@ export function mountStudio(host, bridge) {
       meter: (v) => meterAt(song, v),
     })
     const at = n ?? insertionPoint()
-    ui.noteName.textContent = n || entry ? pitchName(at.pitch) : 'Note'
+    write(ui.noteName, n || entry ? pitchName(at.pitch) : 'Note')
     ui.pitch.value = at.pitch
     ui.tick.value = at.tick / song.ppq
     ui.velocity.value = at.velocity
@@ -914,11 +913,11 @@ export function mountStudio(host, bridge) {
     ui.warnings.hidden = inspecting || !song?.warnings?.length
     if (!song || inspecting || audio) updateProposalPanel()
     if (!song || inspecting) return
-    ui.name.textContent = song.title
-    ui.saved.textContent = dirty() ? '편집 중' : '저장됨'
+    write(ui.name, song.title)
+    write(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
-    ui.export.textContent = audio ? 'WAV 내보내기' : 'MIDI 내보내기'
+    write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
     if (audio) {
       waveEditor.render(draft.audioEdit, busy, past.length > 0, future.length > 0)
       return
@@ -927,9 +926,9 @@ export function mountStudio(host, bridge) {
       selectedTrack = all()[0]?.id
       selected = -1
     }
-    ui.trackName.textContent = track()?.name ?? ''
+    write(ui.trackName, track()?.name ?? '')
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
-    ui.count.textContent = String(all().length)
+    write(ui.count, String(all().length))
     ui.rollTools.hidden = view !== 'roll'
     ui.undo.disabled = busy || !past.length
     ui.redo.disabled = busy || !future.length

@@ -27,6 +27,7 @@ afterEach(() => { close?.(); close = undefined; document.body.replaceChildren();
 /** The page with one opened song, and the pitches it played each time. */
 async function studio(song: { id: string }, firstTrack: string) {
   const heard: number[][] = []
+  let moved: (event: { currentTick: number }) => void = () => {}
   const host = document.createElement('main')
   document.body.append(host)
   const command = vi.fn(async (request: { op: string }) => {
@@ -46,7 +47,7 @@ async function studio(song: { id: string }, firstTrack: string) {
     createSynth() {
       let changed: (event: { state: number }) => void = () => {}
       return {
-        positionChanged: { on() {} }, finished: { on() {} },
+        positionChanged: { on(listener: typeof moved) { moved = listener } }, finished: { on() {} },
         stateChanged: { on(listener: typeof changed) { changed = listener } },
         loadSoundFont() {}, stop() {}, destroy() {}, pause() {},
         loadMidiFile(file: { notes: { pitch: number }[] }) {
@@ -58,7 +59,7 @@ async function studio(song: { id: string }, firstTrack: string) {
   })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe(firstTrack))
-  return { host, field, heard, command }
+  return { host, field, heard, command, moveTo: (currentTick: number) => moved({ currentTick }) }
 }
 
 it('plays, mutes and edits an opened song without asking the host again', async () => {
@@ -102,4 +103,19 @@ it('plays a new part before it is saved, and gives a phrase no second drum part'
   field('insert').click()
   field('play').click()
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([38, 40]))
+})
+
+// Beside a band's score each of these has Chrome lay the page out again for 30 ms,
+// and the song that plays runs out of sound.
+it('moves the playhead without a new text node or a question for sizes', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, heard, moveTo } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[60]]))
+  const text = field('time').firstChild, asked = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+  moveTo(480)
+  expect(field('time').textContent).toBe('001.02')
+  expect(field('time').firstChild).toBe(text)
+  expect(asked).not.toHaveBeenCalled()
 })

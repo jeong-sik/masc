@@ -41,19 +41,25 @@ module Make (Key : Map.OrderedType) = struct
       Fun.protect ~finally:(fun () -> finish key)
         (fun () -> attempt retry_initial_s)
     in
+    (* A key waits in [pending] until its publication starts, and the ready
+       fibers run between two starts: a change to a waiting key joins it, and
+       a publisher that never suspends does not hold the domain for every key. *)
+    let start_publication key =
+      Stdlib.Mutex.protect mu (fun () ->
+        pending := Keys.remove key !pending;
+        active := Keys.add key !active);
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+        publish_one key;
+        `Stop_daemon);
+      Eio.Fiber.yield ()
+    in
     Eio.Fiber.fork_daemon ~sw (fun () ->
       let rec loop () =
         Eio.Stream.take wake;
-        let keys = Stdlib.Mutex.protect mu (fun () ->
-          let keys = Keys.diff !pending !active in
-          pending := Keys.diff !pending keys;
-          active := Keys.union !active keys;
-          keys) in
-        Keys.iter (fun key ->
-          Eio.Fiber.fork_daemon ~sw (fun () ->
-            publish_one key;
-            `Stop_daemon)) keys;
-        loop () in
+        Keys.iter start_publication
+          (Stdlib.Mutex.protect mu (fun () -> Keys.diff !pending !active));
+        loop ()
+      in
       loop ());
     enqueue
   ;;

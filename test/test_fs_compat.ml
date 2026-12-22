@@ -225,6 +225,20 @@ let rec mkdir_p_unix path =
     if not (Sys.file_exists path) then Unix.mkdir path 0o755)
 ;;
 
+(* A store under one workspace is checked against another spelling of it. *)
+let test_same_path_sees_through_spelling_only () =
+  with_tmp_dir @@ fun base ->
+  let real = Filename.concat base "real" and link = Filename.concat base "link" in
+  let other = Filename.concat base "other" in
+  List.iter Fs_compat.mkdir_p [ real; other ];
+  Unix.symlink real link;
+  check bool "a link names the folder it leads to" true (Fs_compat.same_path real link);
+  check bool "a folder inside is reached by either name" true
+    (Fs_compat.same_path (Filename.concat real "missing") (Filename.concat link "missing"));
+  check bool "another folder is another path" false (Fs_compat.same_path real other);
+  check bool "a prefix is another path" false (Fs_compat.same_path real base)
+;;
+
 let test_mkdir_p_creates_nested_dirs () =
   Fs_compat.clear_fs ();
   with_tmp_dir
@@ -1667,6 +1681,8 @@ let () =
     ; ( "optional read cancellation"
       , [ test_case "caller cancellation joins the owned reader" `Quick
             (test_optional_read_cancellation_joins_reader ~fs:(Eio.Stdenv.fs env)) ] )
+    ; ( "same_path"
+      , [ test_case "sees through spelling only" `Quick test_same_path_sees_through_spelling_only ] )
     ; ( "mkdir_p"
       , [ test_case "creates nested dirs" `Quick test_mkdir_p_creates_nested_dirs
         ; test_case "no shell injection" `Quick test_mkdir_p_does_not_shell_inject

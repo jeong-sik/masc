@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +13,7 @@ from typing import Any
 
 import world as worlds
 from provider import Provider
-from server import Server
+from server import Refused, Server
 
 REPO = Path(__file__).resolve().parents[2]
 SCREEN_QUERY = REPO / "dashboard/src/__generated__/modelsScreenQuery.graphql.ts"
@@ -93,6 +93,18 @@ def settings(server: Server) -> dict[str, Any]:
     found = server.graphql(screen_query())["modelSettings"]
     assert isinstance(found, dict)
     return found
+
+
+def refusals_of(running: Running, changes: Sequence[Mapping[str, object]]) -> list[dict[str, Any]]:
+    """Sends a save past the screen. What it was refused for, or nothing when the server took it."""
+    body = {"expected_revision": settings(running.server)["revision"], "changes": [dict(change) for change in changes]}
+    try:
+        answer = running.server.post("/api/v1/runtime/models", body)
+    except Refused as refused:
+        say(f"       the save was answered {refused.status}: {refused.body[:500]}")
+        return json.loads(refused.body).get("refusals", []) if refused.status == 400 else []
+    say(f"       the save was TAKEN: {json.dumps(answer)[:300]}")
+    return []
 
 
 def standing(value: Mapping[str, object] | None) -> str:

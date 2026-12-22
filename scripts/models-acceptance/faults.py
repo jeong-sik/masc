@@ -7,19 +7,16 @@ is sent as a save of its own.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import browser
 from hands import Hand
-from rig import Running, Tools, fresh, say, settings, step_of
-from server import Refused
+from rig import Running, Tools, fresh, refusals_of, say, settings, step_of
 from tasks import Verdict
 
 ORDER = "review"
-SAVE = "/api/v1/runtime/models"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,15 +77,8 @@ def refusal_of(running: Running, step: Mapping[str, object]) -> list[dict[str, A
     view = settings(running.server)
     order = next(row for row in view["orders"] if row["name"] == ORDER)
     steps = [step_of(view, ORDER, at) for at in range(len(order["steps"]))]
-    body = {"expected_revision": view["revision"], "changes": [
-        {"change": "set_order", "order": ORDER, "max_context": order["contextLimit"], "steps": [*steps, dict(step)]}]}
-    try:
-        answer = running.server.post(SAVE, body)
-    except Refused as refused:
-        say(f"       the save was answered {refused.status}: {refused.body[:500]}")
-        return json.loads(refused.body).get("refusals", []) if refused.status == 400 else []
-    say(f"       the save was TAKEN: {json.dumps(answer)[:300]}")
-    return []
+    return refusals_of(running, [
+        {"change": "set_order", "order": ORDER, "max_context": order["contextLimit"], "steps": [*steps, dict(step)]}])
 
 
 def caught(tools: Tools, at: int, fault: Fault) -> bool:

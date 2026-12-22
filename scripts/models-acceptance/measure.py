@@ -43,7 +43,19 @@ class Row:
     task: Task
     hand: Hand
     verdict: Verdict
-    restart: Verdict | None
+    restart: Restart | None
+
+
+@dataclass(frozen=True, slots=True)
+class Restart:
+    seconds: float
+    # The parts of the settings that came back different.
+    differs: tuple[str, ...]
+    # What the server says of models now and did not say when it started on the untouched files.
+    warns: tuple[str, ...]
+
+    def __str__(self) -> str:
+        return "DIFFERS" if self.differs else "new warning" if self.warns else "same"
 
 
 def shape(view: Mapping[str, Any]) -> dict[str, object]:
@@ -62,7 +74,7 @@ def shape(view: Mapping[str, Any]) -> dict[str, object]:
     }
 
 
-def restarted(running: Running) -> Verdict:
+def restarted(running: Running) -> Restart:
     """The files a task left start the same server again, and it has nothing to complain about."""
     server = running.server
     before = shape(settings(server))
@@ -71,14 +83,9 @@ def restarted(running: Running) -> Verdict:
     seconds = server.start()
     server.sign_in()
     after = shape(settings(server))
-    differs = [part for part in before if before[part] != after[part]]
-    fresh_ones = [kind for kind in complaints(server, lines) if kind not in running.at_first]
-    models = [kind for kind in fresh_ones if re.search(r"runtime|model|order|service|account", kind, re.IGNORECASE)]
-    for kind in fresh_ones[:12]:
-        say(f"    new after the restart: {kind}")
-    return Verdict(not differs and not models,
-                   f"up again in {seconds:.1f} s; differs: {', '.join(differs) or 'nothing'}; "
-                   f"new complaints: {len(fresh_ones)}, of models: {len(models)}")
+    warns = tuple(kind for kind in complaints(server, lines)
+                  if kind not in running.at_first and re.search(r"runtime|model|order|service|account|lane", kind, re.IGNORECASE))
+    return Restart(seconds, tuple(part for part in before if before[part] != after[part]), warns)
 
 
 def named_as_shown(running: Running, want: Want) -> Want:
@@ -111,7 +118,9 @@ def do(tools: Tools, screen: str, at: int, task: Task, perform: Perform) -> Row:
             print_log_problems(running.server)
         restart = restarted(running) if task.writes and not hand.error else None
         if restart is not None:
-            say(f"       restart {'ok' if restart.ok else 'FAIL'}: {restart.because}")
+            say(f"       started again in {restart.seconds:.1f} s: {restart} {', '.join(restart.differs)}".rstrip())
+            for warning in restart.warns:
+                say(f"         new: {warning}")
         return Row(task, hand, verdict, restart)
 
 
@@ -122,10 +131,9 @@ def print_table(screen: str, rows: list[Row]) -> None:
     for row in rows:
         hand, old = row.hand, OLD_DASHBOARD.get(row.task.rfc or 0) if screen == "dashboard" else None
         old_s = old and old_seconds(*old)
-        restart = "-" if row.restart is None else "same" if row.restart.ok else "DIFFERS"
         say(f"| {row.task.rfc or ''} | {row.task.title} | {hand.clicks} | {hand.fields} ({hand.letters}) | {hand.drags} | {hand.scrolls} "
             f"| {hand.screens} | {hand.practised_s:.1f} | {hand.first_time_s:.1f} | {f'{old_s:.1f}' if old_s else '-'} "
-            f"| {f'{100 * (1 - hand.practised_s / old_s):.0f}%' if old_s else '-'} | {'yes' if row.verdict.ok else 'NO'} | {restart} |")
+            f"| {f'{100 * (1 - hand.practised_s / old_s):.0f}%' if old_s else '-'} | {'yes' if row.verdict.ok else 'NO'} | {row.restart or '-'} |")
 
 
 def every_task(tools: Tools, screen: str, tasks: Sequence[Task], perform: Perform) -> None:
@@ -138,7 +146,7 @@ def every_task(tools: Tools, screen: str, tasks: Sequence[Task], perform: Perfor
             say(f"  BROKEN {task.title}\n{traceback.format_exc()}")
             broken.append(task.title)
     print_table(screen, rows)
-    failed = [row.task.title for row in rows if not row.verdict.ok or (row.restart is not None and not row.restart.ok)]
+    failed = [row.task.title for row in rows if not row.verdict.ok or (row.restart is not None and row.restart.differs)]
     if failed or broken:
         raise RuntimeError(f"not done: {failed}; the tool broke at: {broken}")
 

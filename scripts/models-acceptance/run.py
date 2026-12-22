@@ -33,6 +33,7 @@ from rig import (
     print_calls,
     print_log_problems,
     print_settings,
+    refusals_of,
     say,
     settings,
     step_of,
@@ -97,6 +98,10 @@ def efforts(tools: Tools) -> None:
                 f"and {sum(index in refused for index in silent)} of those refuse \"high\"")
         for index, refusals in list(refused.items())[:3]:
             say(f"    {unsaid[index]['model']}: {json.dumps(refusals, ensure_ascii=False)[:420]}")
+        say("  claude-opus-5-5 becomes glm-5.4 in every step, and each step keeps its effort")
+        places = refusals_of(running, [{"change": "replace_model", "service": "claude-code", "model": "claude-opus-5-5",
+                                        "with": {"service": "glm-coding", "model": "glm-5.4"}}])
+        say(f"    refused at {[(place.get('order') or place.get('job'), place.get('step'), place['code']) for place in places]}")
 
 
 def turn(tools: Tools) -> None:

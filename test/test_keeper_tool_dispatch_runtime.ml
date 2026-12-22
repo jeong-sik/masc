@@ -8023,7 +8023,8 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
          continuation_channel=None} in
       let request_review () =
         let authorize ~reviewer ~approved_input =
-          String.equal reviewer "reviewer" && Yojson.Safe.equal approved_input one_shot_request.input in
+          if String.equal reviewer "reviewer" && Yojson.Safe.equal approved_input one_shot_request.input
+          then Masc.Keeper_gate.Eligible else Masc.Keeper_gate.Ineligible in
         Masc.Keeper_gate.decide_human ~authorize one_shot_request |> require "request human review" in
       let deferred = if one_shot then (
         let decision = if human_review then request_review ()

@@ -14,7 +14,7 @@ let input = `Assoc ["argv", `List [`String "ls"]; "cwd", `String "."]
 let identity_tool_index = Keeper_identity_tool_index.empty
 let ok = function Ok x -> x | Error detail -> fail detail
 
-let with_session ?(source = fun _ -> None) run =
+let with_session ?(source = fun _ -> None) ?(persist = false) run =
   Eio_main.run @@ fun env ->
   let restore = Fs_compat.get_fs_opt () in
   Fun.protect ~finally:(fun () ->
@@ -26,6 +26,7 @@ let with_session ?(source = fun _ -> None) run =
   let config = Workspace.default_config base_path in
   let meta = ok (Masc_test_deps.meta_of_json_fixture
     (`Assoc ["name", `String keeper_name; "trace_id", `String "review-trace"])) in
+  if persist then ok (Keeper_meta_store.replace_snapshot config meta);
   let session_dir = Keeper_tool_entry.session_dir ~config ~meta in
   ok (Record.append ~session_dir Started);
   let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
@@ -361,6 +362,65 @@ let test_changed_review timing () =
   check bool "next attempt asks about the new writers" true (call () = Agent_core.Hooks.Approved)
 ;;
 
+let test_approved_review_waits_for_accounts ~resuming () =
+  with_session ~persist:true @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let module Result_row = Keeper_approval_queue_result in
+  let base_path = installation.base_path in
+  let install () =
+    Queue.For_testing.reset_runtime_state ();
+    ignore (Queue.install_persistence ~base_path
+            |> Result.map_error Result_row.install_error_to_string |> ok)
+  in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  install ();
+  ok (Record.enter ~session_dir [L.Web_domain "news.example.org"]);
+  let ids = ref [] in
+  let run ?cycle_grant () =
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask review ->
+      Outside.gate review ?cycle_grant ~causal_context:None
+        ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
+    | Reject detail -> fail detail
+    | Run -> fail "a web source requires human approval"
+  in
+  let id =
+    let outcome = run () in
+    match outcome, !ids with
+    | Block _, [Some id] -> id
+    | _ -> fail "expected one initial question"
+  in
+  ignore (Queue.resolve_as_reviewer ~base_path ~id ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+      ~reviewer:(fun ~keeper ->
+        check string "the manager reviews the right Keeper" keeper_name keeper;
+        Some installation.admin_user_id) ()
+    |> Result.map_error Queue.resolve_error_to_string |> ok);
+  let channel = ok (Keeper_continuation_channel.keeper ~keeper_name) in
+  let cycle_grant =
+    Keeper_gate.cycle_grant_of_resolution { approval_id = id; channel; decision = Hitl_approved }
+    |> Option.get
+  in
+  let state () = Queue.approved_resolution_state ~base_path ~id
+    |> Result.map_error Result_row.grant_error_to_string |> ok in
+  check bool "the approved call is ready" true (state () = Result_row.Resolution_unconsumed);
+  with_unreadable_accounts installation (fun () ->
+    let cycle_grant = if resuming then Some cycle_grant else None in
+    match run ?cycle_grant () with
+    | Block _ -> ()
+    | _ -> fail "the tool must wait for the reviewer check");
+  install ();
+  check bool "the same durable grant remains" true (state () = Result_row.Resolution_unconsumed);
+  check int "the caller received no replacement question" 1 (List.length !ids);
+  check int "there is no new question after restart" 0
+    (Queue.list_pending_entries_for_workspace ~base_path
+       |> Result.map_error Result_row.storage_error_to_string |> ok |> List.length);
+  (match run ~cycle_grant () with
+   | Continue -> ()
+   | _ -> fail "the original wake should release the reviewed call after recovery");
+  install ();
+  check bool "the original grant is spent once" true (state () = Result_row.Resolution_consumed)
+;;
+
 let test_no_chat () =
   with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
   let base_path = installation.base_path in
@@ -401,5 +461,9 @@ let () =
               ; test_case "writer joins a pending review" `Quick (test_changed_review `Pending)
               ; test_case "writer joins a remembered review" `Quick (test_changed_review `Remembered)
               ; test_case "writer joins during settlement" `Quick (test_changed_review `Settlement)
+              ; test_case "a folded decision survives an account outage" `Quick
+                  (test_approved_review_waits_for_accounts ~resuming:false)
+              ; test_case "a wake survives an account outage" `Quick
+                  (test_approved_review_waits_for_accounts ~resuming:true)
               ; test_case "no chat parks the call" `Quick test_no_chat ]
     ]

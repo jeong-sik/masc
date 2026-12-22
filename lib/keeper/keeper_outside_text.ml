@@ -241,7 +241,7 @@ let scope review =
   `String (Keeper_approval_request_fingerprint.request_fingerprint private_scope)
 ;;
 
-let check_reviewer review reviewer =
+let verify_reviewer review reviewer =
   let turn = review.turn in
   let grant = { Law.granted_record = review.writers; granted_principal = turn.principal } in
   let current = record turn in
@@ -253,14 +253,21 @@ let check_reviewer review reviewer =
   let snapshot = lazy (facts turn) in
   match check_sender turn snapshot with
   (* Neither answer may claim the question while the account store is unreadable. *)
-  | Error Accounts_unreadable -> Registry.Unauthorized
-  | Error Sender_refused -> Registry.Obsolete
-  | Ok () when not applies -> Registry.Obsolete
+  | Error Accounts_unreadable -> Error `Accounts_unreadable
+  | Error Sender_refused -> Ok Registry.Obsolete
+  | Ok () when not applies -> Ok Registry.Obsolete
   | Ok () ->
-    if Writer.may_review (Lazy.force snapshot) ~keeper:turn.meta.name ~principal:turn.principal
-         ~record:current reviewer
-    then Registry.Authorized
-    else Registry.Unauthorized
+    match Writer.may_review (Lazy.force snapshot) ~keeper:turn.meta.name ~principal:turn.principal
+            ~record:current reviewer with
+    | Error _ -> Error `Accounts_unreadable
+    | Ok true -> Ok Registry.Authorized
+    | Ok false -> Ok Registry.Unauthorized
+;;
+
+(* A live answer that cannot be checked leaves the original waiter open.
+   A durable decision must retain the distinction until the queue checks it. *)
+let check_reviewer review reviewer =
+  Result.value (verify_reviewer review reviewer) ~default:Registry.Unauthorized
 ;;
 
 let accepts review reviewer = check_reviewer review reviewer = Registry.Authorized
@@ -290,10 +297,15 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
     }
   in
   let authorize ~reviewer ~approved_input =
-    String.equal (fingerprint input) (fingerprint approved_input)
-    && match Person.of_string reviewer with
-       | Error _ -> false
-       | Ok person -> accepts review (Law.Masc_person person)
+    if not (String.equal (fingerprint input) (fingerprint approved_input)) then Gate.Ineligible
+    else
+      match Person.of_string reviewer with
+      | Error _ -> Gate.Ineligible
+      | Ok person ->
+        match verify_reviewer review (Law.Masc_person person) with
+        | Ok Registry.Authorized -> Gate.Eligible
+        | Ok (Unauthorized | Obsolete) -> Gate.Ineligible
+        | Error `Accounts_unreadable -> Gate.Unverified
   in
   let rec decide cycle_grant =
     match check_sender turn (lazy (facts turn)) with
@@ -301,6 +313,8 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
     | Ok () ->
       match cycle_grant, Gate.decide_human ?cycle_grant ~authorize request with
       | Some _, Error (Gate.Approval_not_applicable | Authority_changed) -> decide None
+      | _, Error Gate.Authority_unverified ->
+        Agent_core.Hooks.Block "Reviewer records could not be verified. The tool did not run."
       | _, Ok (Gate.Allow _) -> Agent_core.Hooks.Continue
       | _, Ok (Gate.Deferred { approval_id; _ }) ->
         on_deferred ~approval_id:(Some approval_id);

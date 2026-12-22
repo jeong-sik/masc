@@ -13,11 +13,10 @@ type saved_history =
   | Saved_history_absent
   | Saved_history_superseded
 
-(** Resolved inference and session context needed before prompt construction. *)
+(** Session context needed before prompt construction. *)
 type run_context =
   { meta : keeper_meta
   ; task_evidence : Keeper_turn_log.task_evidence
-  ; temperature : float
   ; context_injector : Agent_core.Hooks.context_injector
   ; shared_context : Agent_core.Context.t
   ; session_dir : string
@@ -170,7 +169,6 @@ let prepare_run_context
       ~(base_dir : string)
       ~(runtime_id : string)
       ?model_choice
-      ?temperature
       ?shared_context
       ?checkpoint
       ?recorded_system
@@ -180,18 +178,7 @@ let prepare_run_context
   let receipt_started_at = Masc_domain.now_iso () in
   let meta, observed_task = Keeper_current_task_reconcile.sync_current_task_id_with_observation ~config meta in
   let task_evidence = Keeper_turn_log_turn.task_evidence ~config observed_task in
-  (* 0. Resolve inference parameters via Runtime_inference *)
-  let fallback_temperature () =
-    match temperature with
-    | Some value -> value
-    | None -> Keeper_config.keeper_unified_temperature ()
-  in
-  let temperature =
-    Runtime_inference.resolve_temperature
-      ~runtime_id
-      ~fallback:fallback_temperature
-  in
-  (* 0b. Create context injector for temporal awareness *)
+  (* 0. Create context injector for temporal awareness *)
   let injector_config = Masc_context_injector.default_config () in
   let context_injector = Masc_context_injector.make ~config:injector_config () in
   let shared_context =
@@ -351,7 +338,6 @@ let prepare_run_context
   in
   Ok { meta
   ; task_evidence
-  ; temperature
   ; context_injector
   ; shared_context
   ; session_dir

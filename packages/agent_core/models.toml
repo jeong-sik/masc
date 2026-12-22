@@ -45,6 +45,9 @@
 # API answers 400 to a non-default value of any of them on that model
 # ("`temperature` is deprecated for this model."; sent to the API 2026-10-08).
 # None of the three is sent and top_k is not offered.
+# recommended_temperature is what the model card says to sample the model
+# with. A Keeper turn sends it when its step states no temperature, in place
+# of the Keeper's own default, which is one number for every model.
 
 [[models]]
 model_id = "claude-fable-5"
@@ -1087,6 +1090,7 @@ supports_native_streaming = true
 supports_response_format_json = false
 # OpenAI-compatible /v1 transport does not guarantee schema-shaped output.
 supports_structured_output = false
+recommended_temperature = 1.0
 
 [[models]]
 model_id = "gemma4:31b-cloud"
@@ -1123,6 +1127,7 @@ supports_multimodal_inputs = true
 supports_image_input = true
 modality_priority = "visual_first"
 supports_native_streaming = true
+recommended_temperature = 1.0
 
 [[models]]
 model_id = "glm-5.2"
@@ -1153,6 +1158,7 @@ supports_reasoning = true
 supports_multimodal_inputs = false
 supports_image_input = false
 supports_native_streaming = true
+recommended_temperature = 1.0
 
 [[models]]
 model_id = "gpt-oss:120b"
@@ -1165,6 +1171,7 @@ supports_reasoning = true
 supports_multimodal_inputs = false
 supports_image_input = false
 supports_native_streaming = true
+recommended_temperature = 1.0
 
 [[models]]
 model_id = "minimax-m2.7"
@@ -1207,6 +1214,7 @@ supports_response_format_json = true
 # schema-shaped output; use the native /api/chat lane for strict schemas.
 supports_structured_output = false
 supports_native_streaming = true
+recommended_temperature = 1.0
 
 [[models]]
 model_id = "mistral-large-3:675b"
@@ -1264,6 +1272,7 @@ supports_reasoning = true
 supports_multimodal_inputs = false
 supports_image_input = false
 supports_native_streaming = true
+recommended_temperature = 1.0
 
 [[models]]
 model_id = "deepseek-v3.1:671b"
@@ -3916,6 +3925,7 @@ accepted_reasoning_efforts = ["none", "low", "high", "max"]
 thinking_control_format = "reasoning_effort_default_on"
 supports_seed = true
 supports_parallel_tool_calls = false
+recommended_temperature = 1.0
 
 # DeepSeek v4.1 Flash 1017, probed 2026-10-28
 # (evidence/2026-10-28-openrouter-bindings/). Window 1048576, output ceiling
@@ -3968,6 +3978,7 @@ supports_parallel_tool_calls = false
 # Gateway input modalities are text only for this id.
 supports_multimodal_inputs = false
 supports_image_input = false
+recommended_temperature = 1.0
 
 # OpenCode Go serves DeepSeek-V4.1-Flash-1214 under "deepseek-v4.1-flash"
 # (canonical_id = "deepseek/deepseek-v4.1-flash-1214", checked live against
@@ -4002,6 +4013,7 @@ supports_prompt_caching = false
 input_per_million = 0.15
 output_per_million = 0.60
 cache_read_multiplier = 0.02
+recommended_temperature = 1.0
 
 [[models]]
 model_id = "deepseek/deepseek-v4-pro"
@@ -4024,6 +4036,7 @@ supports_parallel_tool_calls = false
 # Gateway input modalities are text only for this id.
 supports_multimodal_inputs = false
 supports_image_input = false
+recommended_temperature = 1.0
 
 [[models]]
 model_id = "qwen/qwen3.8-max-0902"
@@ -4359,6 +4372,7 @@ reasoning_replay = "latest_user_turn_tool_calls"
 model_id = "glm-5.3-flash"
 provider_name = "ollama_cloud"
 max_context_tokens = 1048576
+recommended_temperature = 1.0
 
 # Ollama GET /v1/models listed deepseek-v4.1-flash on 2026-09-26.
 # ollama.com serves this model under both the bare name and a ":cloud" suffix.
@@ -4435,6 +4449,7 @@ supports_multimodal_inputs = true
 supports_image_input = true
 supports_response_format_json = true
 supports_structured_output = false
+recommended_temperature = 1.0
 
 # Thinking control and the effort ladder come from the ollama_cloud base
 # (ollama_cloud_v1).
@@ -4453,6 +4468,7 @@ reasoning_replay = "latest_user_turn_tool_calls"
 supports_response_format_json = false
 supports_structured_output = false
 supports_native_streaming = true
+recommended_temperature = 1.0
 
 # api.kimi.com takes temperature 0.6 only at effort=none and 1.0 otherwise,
 # so AGENT_CORE leaves temperature out and the endpoint picks it.
@@ -4882,6 +4898,7 @@ supports_image_input = false
 supports_response_format_json = false
 supports_structured_output = false
 supports_native_streaming = true
+recommended_temperature = 1.0
 
 # Z.AI Chat endpoint thinking contracts, verified 2026-10-17 against
 # https://docs.z.ai/guides/capabilities/thinking-mode and the Chat API reference.

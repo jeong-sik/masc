@@ -367,22 +367,21 @@ let test_connector_bind_unbind_requires_admin_session () =
    the endpoint is a closed local port, so no request leaves the test. *)
 let runtime_toml = {|
 [runtime]
-default = "deepseek.test_model"
+default = "main"
 
 [providers.deepseek]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 
-[models.test_model]
-api-name = "deepseek-v4-pro"
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
+
+[runtime.services.deepseek.models.deepseek-v4-pro]
 max-context = 8192
 tools-support = true
 streaming = true
-
-[deepseek.test_model]
-is-default = true
-max-concurrent = 1
 |}
 
 let init_runtime_default_for_tests () =

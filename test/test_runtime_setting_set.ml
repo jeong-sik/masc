@@ -18,11 +18,10 @@ endpoint = "https://fixture.invalid/v1"
 [providers."deepseek".credentials]
 type = "inline"
 value = "previous-fixture-key"
-[models.chat]
-api-name = "deepseek-v4-pro"
-["deepseek".chat]
 [runtime]
-default = "deepseek.chat"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
 |}
 
 (* A file with an operator's note above a measured setting, and a table that is

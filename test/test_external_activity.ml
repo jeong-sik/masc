@@ -26,6 +26,104 @@ let read ~base_path ~readers before =
   | Error Invalid_cursor -> fail "cursor refused"
   | Error Unavailable -> fail "store unavailable"
 
+let upload_evidence () =
+  in_workspace @@ fun base_path directory ->
+  let module U = Connector_upload in
+  let module J = Yojson.Safe.Util in
+  let row ~at ~key ?(uploads = []) event =
+    A.observe ~base_path ~owner:keeper ~at ~key ~uploads event in
+  let page () = read ~base_path ~readers:[keeper] None in
+  let slack = chat ~team_id:"T1" (Reply Unconfirmed) in
+  row ~key:"before" ~at:1. slack;
+  let unreadable row = J.member "uploads_unreadable" row in
+  let old = List.hd (entries (page ())) in
+  check bool "old rows lack upload data" true
+    (J.member "uploads" old = `Null && unreadable old = `Null);
+  let files = (), [()] in
+  let shared = U.slack ~required:true ~files (Ok ["F1"; "F2"]) in
+  let partial = U.interrupted Slack ~required:true ~files ~in_flight:true in
+  let stopped = U.refused Slack ~required:true in
+  let discord = U.discord ~required:false ~files (Ok "18446744073709551615") in
+  let foreign = U.discord ~required:true ~files (Ok "222") in
+  row ~key:"multiple" ~at:2. ~uploads:[shared; partial; stopped] slack;
+  row ~key:"multiple" ~at:3. ~uploads:[stopped] slack;
+  row ~key:"wrong" ~at:4. ~uploads:[foreign] slack;
+  row ~key:"incoming" ~at:5. ~uploads:[shared] (chat Message);
+  row ~key:"discord" ~at:6. ~uploads:[discord]
+    (A.Chat { channel = Discord { guild_id = Some "88" }; room = None; interaction = Reply Confirmed });
+  let hidden_id = U.slack ~required:true ~files (Ok ["F2"; "https://example.invalid/private"]) in
+  row ~key:"hidden" ~at:7. ~uploads:[hidden_id] (chat (Post Confirmed));
+  let stored = page () in
+  let rows = entries (External_activity_message.enrich_page ~base_path stored) in
+  check int "one row per operation" 6 (List.length rows);
+  check int "reassigned keeper has no receipts" 0
+    (List.length (entries (read ~base_path ~readers:[other] None)));
+  let uploads index = J.member "uploads" (List.nth rows index) in
+  let references batch = J.member "remote_ids" batch in
+  check bool "typed references only" true (references (List.hd (J.to_list (uploads 0))) = `Null);
+  let media = List.hd (J.to_list (uploads 1)) in
+  check bool "one Discord message for both attachments" true
+    (references media = `List [`String "18446744073709551615"]
+     && J.member "required" media = `Bool false && J.member "count" media = `Int 2);
+  check bool "not attached to inbound or cross-service rows" true
+    (uploads 2 = `Null && uploads 3 = `Null && uploads 5 = `Null);
+  let groups = J.to_list (uploads 4) in
+  check (list string) "preserve first receipt with no answer source"
+    ["confirmed";"unconfirmed";"not_sent"] (List.map (field "state") groups);
+  check bool "only the acknowledged group has file ids" true
+    (List.map references groups = [`List [`String "F1";`String "F2"]; `Null; `Null]);
+  let latest = A.latest ~base_path ~readers:[keeper] |> Result.get_ok in
+  check bool "latest provider result uses the same index" true
+    (List.exists (fun row -> J.member "uploads" row = uploads 1) (entries latest));
+  let path = Filename.concat directory "external-activity.sqlite3" in
+  let sql statement =
+    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) @@ fun () ->
+    let values = ref [] in
+    let rc = Sqlite3.exec db ~cb:(fun row _ -> values := row.(0) :: !values) statement in
+    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
+    !values
+  in
+  let stored_reports = sql "SELECT batches FROM upload_receipts" in
+  check int "only valid outbound rows have batches" 3 (List.length stored_reports);
+  check bool "raw provider text is not retained" false
+    (List.exists (Option.exists (String_util.string_contains_substring ~needle:"private")) stored_reports);
+  check bool "no warning on readable groups" true
+    (List.for_all (fun row -> unreadable row = `Null) rows);
+  let invalid = {|[{"state":"confirmed","required":true,"count":1},
+                   {"state":"confirmed","required":true,"count":1,"remote_ids":["https://invalid/private.pdf"]}]|} in
+  List.iter (fun stored ->
+    ignore (sql ("UPDATE upload_receipts SET batches='" ^ stored ^ "'") : string option list);
+    let visible = entries (page ()) in
+    check int "a broken receipt never hides the activity" 6 (List.length visible);
+    check bool "unchecked identifiers stay private" true
+      (List.for_all (fun row -> J.member "uploads" row = `Null) visible);
+    check bool "only the three damaged reports carry a warning" true
+      (List.map unreadable visible = [`Bool true; `Bool true; `Null; `Null; `Bool true; `Null]);
+    let latest = A.latest ~base_path ~readers:[keeper] |> Result.get_ok in
+    check bool "the latest report carries the same warning" true
+      (List.exists (fun row -> unreadable row = `Bool true) (entries latest));
+    check bool "the unreadable report never leaves storage" false
+      (String_util.string_contains_substring ~needle:"private.pdf"
+         (Yojson.Safe.to_string (`List [`List visible; latest]))))
+    [ invalid; "private.pdf"; "[]"; {|[{"state":"unknown","required":true,"count":1}]|} ];
+  List.iter (fun (service, limit) ->
+      let set count =
+        let json = Printf.sprintf {|[{"state":"confirmed","required":true,"count":%d}]|} count in
+        ignore (sql ("UPDATE upload_receipts SET batches='" ^ json
+                     ^ "' WHERE activity_id IN (SELECT id FROM activity WHERE service='"
+                     ^ service ^ "')") : string option list);
+        entries (page ()) |> List.exists (fun row ->
+          field "service" row = service && J.member "uploads" row <> `Null)
+      in
+      check bool "provider limit is valid" true (set limit);
+      check bool "an oversized group never reaches the reader" false (set (limit + 1)))
+    [ "slack", Slack_rest_client.max_files_per_upload
+    ; "discord", Discord_rest_client.max_files_per_message ];
+  check bool "prune original receipts" true (A.prune ~base_path ~retention_days:1 = Ok 6);
+  check (list (option string)) "cascade to batches" [Some "0"]
+    (sql "SELECT count(*) FROM upload_receipts")
+
 let webhook_run_scope () =
   in_workspace @@ fun base_path directory ->
   let read ?(readers = [A.Installation]) installation_id run_id =
@@ -1176,7 +1274,8 @@ let prune_and_auto_vacuum () =
 
 let () =
   run "external activity" [
-    "timeline", [test_case "latest visible outcomes" `Quick latest_channels;
+    "timeline", [test_case "upload outcomes have the same owner, lifetime and order" `Quick upload_evidence;
+                 test_case "latest visible outcomes" `Quick latest_channels;
                  test_case "private Gate identity" `Quick identity_history;
                  test_case "tool decision history" `Quick decision_history;
                  test_case "scoped receipts" `Quick reception_and_dispatch;

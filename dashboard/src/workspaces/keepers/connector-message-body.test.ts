@@ -209,6 +209,25 @@ describe('Connector message documents', () => {
     expect(column()).toEqual(['0'])
   })
 
+  it('sorts only typed numbers by value and preserves textual codes and mixed columns', () => {
+    const value = (v: string) => ({ v, num: true })
+    const page = body(shown({ blocks: [{ t: 'table', head: ['금액', '비율', '코드', '메모'], rows: [
+      [value('1,200'), value('15%'), '010', value('15%')],
+      [value('950'), value('0.5'), '002', { v: '0.5', num: false }],
+      ['', value('-3%'), '001', value('-3%')],
+    ] }] }))
+    const grid = within(page.getByRole('table'))
+    const sorted = (header: string, index: number) => {
+      const button = grid.getByRole('button', { name: header })
+      const order = () => button.closest('th')?.getAttribute('aria-sort')
+      for (let i = 0; i < 3 && order() !== 'ascending'; i++) fireEvent.click(button)
+      return grid.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[index]?.textContent)
+    }
+    expect(sorted('금액', 0)).toEqual(['950', '1,200', ''])
+    expect(sorted('비율', 1)).toEqual(['-3%', '15%', '0.5'])
+    expect(sorted('코드', 2)).toEqual(['001', '002', '010'])
+  })
+
   it('rerenders independent bar series with identical labels without leaving stale bars', () => {
     const errors = vi.spyOn(console, 'error')
     const bars = (labels: string[]) => {
@@ -249,6 +268,60 @@ describe('Connector message documents', () => {
     expect(view.queryByText('요약 3')).toBeNull()
     fireEvent.click(view.getByRole('button', { name: /이 스레드의 다른 메시지 1건/ }))
     expect(view.getByText('요약 3')).toBeTruthy()
+  })
+
+  it('flags an unreadable receipt in the thread without inventing a file or dropping the reply', () => {
+    const feed = rows(item(1, 'a'), { ...item(2, 'a'), uploads_unreadable: true, raw: 'private.pdf' },
+      { ...item(3, 'b'), message: undefined, service: 'discord', tenant_id: '123', uploads_unreadable: true,
+        state: 'unconfirmed' })
+    expect(feed.map(row => row.outcome)).toEqual(['succeeded', 'unsettled', 'unsettled'])
+    expect(feed[1]?.search).toContain(normalizeActivity('첨부 기록'))
+    expect(JSON.stringify(feed)).not.toContain('private.pdf')
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    expect(page.getByText('전송 미확인 · 첨부 기록을 읽지 못했습니다')).toBeTruthy()
+    const toggle = page.getByRole('button', { name: /다른 메시지 1건.*첨부 확인 필요 1건/ })
+    fireEvent.click(toggle)
+    expect(page.getByText('요약 2')).toBeTruthy()
+    expect(page.getByText('답변 확인 · 첨부 기록을 읽지 못했습니다')).toBeTruthy()
+    expect(page.container.querySelector('.ct-uploads')).toBeNull()
+  })
+
+  it('keeps a partial file delivery attached to the answer, even inside a folded thread', () => {
+    const first = { state: 'confirmed', count: 2, required: true, remote_ids: ['FILE1', 'FILE2'] }
+    const missing = { state: 'not_sent', count: 1, required: false }
+    const unknown = { state: 'unconfirmed', count: 10, required: true }
+    const feed = rows(item(1, 'a'), { ...item(2, 'a'), state: 'unconfirmed', uploads: [first, unknown, missing] },
+      { ...item(3, 'b'), uploads: [missing] })
+    expect(feed.map(row => row.outcome)).toEqual(['succeeded', 'unsettled', 'failed'])
+    expect(feed[1]?.search).toContain(normalizeActivity('FILE1'))
+    expect(feed[2]?.receipt.state).toBe('confirmed')
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    expect(page.getByText('답변 확인 · 첨부 누락')).toBeTruthy()
+    const toggle = page.getByRole('button', { name: /다른 메시지 1건.*첨부 확인 필요 1건/ })
+    expect(page.queryByText('FILE1')).toBeNull()
+    fireEvent.click(toggle)
+    const counts = page.getByText('첨부 13개 중 2개 확인', { selector: 'summary' })
+    expect(counts.textContent).toContain('미확인 10개')
+    expect(counts.textContent).toContain('미발신 1개')
+    fireEvent.click(counts)
+    const groups = within(counts.parentElement!).getAllByRole('listitem')
+    expect(groups).toHaveLength(3)
+    expect(groups[0]?.textContent).toContain('파일 ID')
+    expect(groups[0]?.textContent).toContain('FILE1')
+    expect(groups[1]?.textContent).toContain('필수 파일 10개')
+    expect(groups[2]?.textContent).toContain('보충 파일 1개')
+    expect(groups[2]?.querySelector('code')).toBeNull()
+  })
+
+  it('shows confirmed Discord file batches without requiring a readable answer source', () => {
+    const id = '18446744073709551615'
+    const feed = rows({ ...item(1, 'c'), message: undefined, service: 'discord', tenant_id: '123',
+      uploads: [{ state: 'confirmed', required: false, count: 9, remote_ids: [id] }] })
+    expect(feed[0]?.outcome).toBe('succeeded')
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    fireEvent.click(page.getByText('첨부 9개 중 9개 확인'))
+    expect(page.getByText('메시지 ID')).toBeTruthy()
+    expect(page.getByText(id).closest('a')).toBeNull()
   })
 
   it('exposes hidden send problems and follows the selected sort order in both directions', () => {

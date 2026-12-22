@@ -3344,6 +3344,37 @@ let test_local_media_delivery () =
        in
        check_wait meta.id true;
        check_wait tool_capture_meta.id false;
+       let cancel_after_refusal ?upload_files file ~required expected =
+         let reports = ref [] in
+         interrupt (fun ~notify ~on_visible_reply ->
+           let pause () =
+             check bool "one unshared file before interruption" true
+               (!reports = [Masc.Connector_upload.refused Slack ~required]);
+             notify ();
+             Eio.Fiber.await_cancel ()
+           in
+           let stream_transport, body =
+             if required then
+               Some (transport ~delete:pause ()), tool_call 0 "Read" @ [file; media_only]
+             else None, [file; reply_details "Here."]
+           in
+           let events = E.create () in
+           List.iter (E.publish events) (started :: body @ [run_finished]);
+           E.close events;
+           S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path
+             ?stream_transport ?upload_files
+             ~on_upload:(fun report -> reports := report :: !reports)
+             ~send_plain:(fun ~content:_ -> fail "unexpected plain send")
+             ~send_blocks:(fun ~content:_ ~blocks:_ ->
+               if required then fail "unexpected post during cleanup" else pause ())
+             ~on_visible_reply ())
+           (Error expected)
+       in
+       cancel_after_refusal ~upload_files:no_upload (made meta.id) ~required:false
+         Connector_laws.Possibly_visible;
+       cancel_after_refusal ~upload_files:no_upload (made meta.id) ~required:true
+         Connector_laws.Nothing_visible;
+       cancel_after_refusal (made named) ~required:true Connector_laws.Nothing_visible;
        let missing_voice = E.Audio_block
            { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
            ; message_text = "not stored"; duration_sec = None } in

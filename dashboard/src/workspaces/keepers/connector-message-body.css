@@ -125,3 +125,24 @@
   .ct-data-tools, .ct-plot-tools { padding: var(--sp-1); }
   .ct-plot { padding-inline: var(--sp-1); }
 }
+
+.ct-uploads {
+  grid-column: 2;
+  min-width: 0;
+  max-width: 56rem;
+  margin-block-end: var(--sp-3);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+.ct-uploads summary { width: fit-content; cursor: pointer; }
+.ct-uploads summary .ct-outcome { margin-inline-start: var(--sp-2); white-space: normal; }
+.ct-uploads ol {
+  list-style: decimal;
+  margin: var(--sp-1) 0 0;
+  padding-inline-start: 2em;
+  color: var(--ct-muted);
+}
+.ct-uploads li { padding-block: var(--sp-1); }
+.ct-uploads li > div { display: flex; gap: var(--sp-1) var(--sp-2); flex-wrap: wrap; align-items: baseline; }
+.ct-upload-ids { font-size: var(--fs-12); }
+.ct-upload-ids code { min-width: 0; white-space: normal; user-select: all; }

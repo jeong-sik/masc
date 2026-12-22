@@ -3414,6 +3414,10 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
             in
             let closed = ref false in
             let delivery, resolve_delivery = Eio.Promise.create () in
+            (* One adapter owns the turn. Buffer only its typed upload
+               receipts and publish them with the frozen owner and segment. *)
+            let uploads = ref [] in
+            let on_upload group = uploads := group :: !uploads in
             let observe_reply ?(failed = fun _ -> External_activity.Unconfirmed) channel =
               let observe =
                 External_activity_capture.chat ~base_path ~keeper:keeper_name
@@ -3430,7 +3434,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       { operation_id; turn_ref = Ids.Turn_ref.to_string turn })
                     answer
                 in
-                observe ?source
+                observe ?source ~uploads:(List.rev !uploads)
                   (External_activity.Reply
                     (match result with Ok () -> Confirmed | Error error -> failed error))
             in
@@ -3505,7 +3509,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                     in
                     Keeper_chat_discord.adapter_loop ~base_path ~keeper_name ~parent_channel_id ~guild_id
                       ?release_reply
-                      ~on_visible_reply:(observe_connector_reply (Discord { guild_id }))
+                      ~on_upload ~on_visible_reply:(observe_connector_reply (Discord { guild_id }))
                       ~clock
                       ~token
                       ~channel_id
@@ -3567,7 +3571,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                     Keeper_chat_slack.adapter_loop
                       ~release_reply
                       ~authorize
-                      ~on_visible_reply:(observe_connector_reply
+                      ~on_upload ~on_visible_reply:(observe_connector_reply
                         (External_activity_capture.post_channel `Slack ~channel_id
                            (Some operation_payload.source.continuation_channel)))
                       ~clock

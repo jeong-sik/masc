@@ -1653,6 +1653,11 @@ let test_corrupt_explicit_outbox_is_not_empty () =
 
 let test_daemon_delivery ?(approve=false) ~start_before_commit () =
   with_workspace_runtime (fun ~sw ~domain_mgr:_ ~clock ~process_mgr:_ config ->
+    (* The server installs this clock before it starts the daemon. Without it, a
+       Task lock another fiber holds for a moment fails instead of being waited
+       for. *)
+    Time_compat.set_clock clock;
+    Eio.Switch.on_release sw Time_compat.clear_clock;
     persist_producer config;
     let verification_id = "vrf-native-daemon-repair" in
     let verdict = if approve then D.Verdict_approved else D.Verdict_rejected { reason; flaws = None } in

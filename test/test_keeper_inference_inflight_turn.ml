@@ -65,14 +65,15 @@ let run_turn_against ?on_runtime_observation ~label behavior =
     config_path
     (Printf.sprintf
        {|[runtime]
-default = "listener.sample"
+default = "main"
 [providers.listener]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.sample]
-api-name = "listener-model"
+[runtime.orders.main]
+steps = [{ service = "listener", model = "sample" }]
+[runtime.services.listener.models.sample]
 max-context = 200000
-[listener.sample]
+tools-support = false
 |}
        server.Exact_output_fixture.base_url);
   (match Runtime.init_default ~config_path with

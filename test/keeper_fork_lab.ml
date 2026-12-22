@@ -5,7 +5,11 @@ open Masc
 
 let keeper = "presenter"
 let trace = "conversation"
-let route = "lab.qwen"
+
+(* The order the Keeper is assigned, and the runtime that answers for it. *)
+let route = "main"
+let runtime_id = "lab.local-fork"
+
 let require = function Ok x -> x | Error why -> failwith why
 
 let runtime ~base_path ~port =
@@ -17,20 +21,19 @@ let runtime ~base_path ~port =
       (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None));
   let path = Filename.concat base_path "runtime.toml" in
   Out_channel.with_open_bin path (fun output -> Printf.fprintf output {|[runtime]
-default = "lab.qwen"
+default = "main"
 [runtime.assignments]
-presenter = "lab.qwen"
+presenter = "main"
 [providers.lab]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
-[models.qwen]
-api-name = "local-fork"
+max-concurrent = 4
+[runtime.orders.main]
+steps = [{ service = "lab", model = "local-fork" }]
+[runtime.services.lab.models.local-fork]
 max-context = 4096
 tools-support = true
 streaming = false
-[lab.qwen]
-max-concurrent = 4
-is-default = true
 |} port);
   (match Runtime.init_default ~config_path:path with Ok () -> () | Error why -> failwith why)
 ;;

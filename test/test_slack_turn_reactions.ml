@@ -127,6 +127,27 @@ let test_notice_recipient () =
   check bool "a shared thread addresses only the requester" true
     (notice false = Reactions.Ephemeral "U1")
 
+let test_root_notice () =
+  let root = "1712345678.000001" in
+  let notice ~direct =
+    match slack_source ~direct ~external_message_id:(Some root) with
+    | Error detail -> fail detail
+    | Ok source ->
+      match Reactions.conversation_of_source source, Reactions.target_of_source source with
+      | Some conversation, Some target ->
+        check bool "delivery still checks the original route" true
+          (Keeper_continuation_channel.same_route conversation.route target.route);
+        check string "marks still identify the message" root target.message_ts;
+        conversation
+      | _ -> fail "missing Slack root"
+  in
+  let shared = notice ~direct:false in
+  check bool "the channel notice is private" true (shared.audience = Reactions.Ephemeral "U1");
+  check (option string) "an initial post does not require a thread" None shared.thread_ts;
+  let dm = notice ~direct:true in
+  check bool "a one-to-one DM can open a thread" true (dm.audience = Reactions.Direct_message);
+  check (option string) "reply to the original DM" (Some root) dm.thread_ts
+
 let test_a_slack_source_names_its_message () =
   (match slack_source ~direct:true ~external_message_id:(Some "1712345678.000100") with
    | Error detail -> fail detail
@@ -164,5 +185,6 @@ let () =
       , [ test_case "a Slack source names its message" `Quick
             test_a_slack_source_names_its_message
         ; test_case "a notice goes only to the original writer" `Quick test_notice_recipient
+        ; test_case "a root notice does not require an active thread" `Quick test_root_notice
         ] )
     ]

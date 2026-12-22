@@ -378,8 +378,15 @@ let with_a_path_the_messages_reach_the_turn () =
     send keeper first "hello";
     send keeper second "are you there?";
     start_turns keeper;
-    let (_ : string) = ending keeper first in
-    check (list string) "the guest is told nothing of a path" [] (told keeper);
+    let ended = ending keeper first in
+    check string "the admitted turn fails without a runtime"
+      (Op.failure_kind_to_string Op.Turn_exception) ended;
+    let failed_answer = String.concat " | "
+      [ keeper_name; direct_message; thread; Path.answer_not_sent_notice ]
+    in
+    check (list string) "one fixed notice for the failed turn" [ failed_answer ] (told keeper);
+    check bool "the queue recognises the repeated message" true (write keeper first "hello");
+    check (list string) "no second notice on redelivery" [ failed_answer ] (told keeper);
     check (list string) "the conversation has both messages" [ "hello"; "are you there?" ]
       (written keeper);
     check (list string) "each message left one line on the cable"
@@ -925,7 +932,7 @@ let a_late_notice_belongs_to_the_original_invitation () =
       | Some operation -> operation
       | None -> fail "no queued message"
     in
-    let denied, failed = notice_failures () in
+    let denied, failed_posts = notice_failures () in
     let old = queued keeper "1710000000.000981" in
     let started, start = Eio.Promise.create () and resume, release = Eio.Promise.create () in
     let drained, finish = Eio.Promise.create () and posted = ref [] in
@@ -943,6 +950,16 @@ let a_late_notice_belongs_to_the_original_invitation () =
     Eio.Switch.run @@ fun sw ->
     let reactions = Reactions.start_with ~post ~sw ~clock:keeper.real_clock in
     let tell = Reactions.tell reactions ~keeper_name in
+    let failed (operation : Op.t) issue =
+      let failure : Op.failure =
+        { kind = Turn_exception; issue; detail = "internal"; outcome_ref = None }
+      in
+      let state = Op.Failed { completed_at = 1.; failure } in
+      { operation with state }
+    in
+    let project ?settled operation issue =
+      Reactions.project ?settled reactions ~keeper_name [ failed operation issue ]
+    in
     let await barrier =
       match Eio.Time.with_timeout keeper.real_clock 20. (fun () -> Ok (Eio.Promise.await barrier)) with
       | Ok () -> ()
@@ -951,18 +968,29 @@ let a_late_notice_belongs_to_the_original_invitation () =
     tell old "first";
     await started;
     tell old "old";
+    project ~settled:old.operation_id old (Some (Explain Timeout));
     revoke keeper;
     let let_in = grant_guest ~id:"replacement" keeper.fx in
     let fresh = { keeper with let_in; route = conversation keeper.fx let_in } in
     let current = queued fresh "1710000000.000982" in
+    project current (Some (Explain Timeout));
+    project ~settled:old.operation_id current (Some (Explain Timeout));
+    List.iter (project ~settled:current.operation_id current)
+      [ None; Some (Explain Interrupted); Some Check_effect; Some Already_done ];
+    let claimed = failed current (Some (Explain Timeout)) in
+    let settle = Reactions.project ~settled:current.operation_id reactions ~keeper_name in
+    (* Only a matching head may report the shared outcome. *)
+    settle [ failed old (Some (Explain Timeout)); claimed ];
+    tell current "boundary";
+    settle [ claimed; claimed ];
     tell current "failed";
     tell current "current";
     Eio.Promise.resolve release ();
     await drained;
-    check (list string) "the notice queued before withdrawal was never posted"
-      [ "first"; "current" ] (List.rev !posted);
-    check (pair (float 0.) (float 0.)) "one withdrawal and one failed send"
-      (denied +. 1., failed +. 1.) (notice_failures ()))
+    check (list string) "only the current settled turn without effects is explained"
+      [ "first"; "boundary"; Path.answer_not_sent_notice; "current" ] (List.rev !posted);
+    check (pair (float 0.) (float 0.)) "the two withdrawn notices and one failed send"
+      (denied +. 2., failed_posts +. 1.) (notice_failures ()))
 ;;
 
 let a_guest_let_out_meanwhile_gets_nothing () =

@@ -123,3 +123,6 @@ Print Assumptions held_location_exact.
 Print Assumptions ranked_wake_order.
 Print Assumptions independent_wake_progress.
 Print Assumptions bound_location_waits.
+Print Assumptions unanswered_exact.
+Print Assumptions unanswered_after_settlement.
+Print Assumptions unresolved_never_reports_failure.

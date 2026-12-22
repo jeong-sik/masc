@@ -503,6 +503,34 @@ Theorem settlement_tracks_unresolved : forall current a b,
   settlement_issue current (orb a b).
 Proof. intros [ [] | ] [] []; reflexivity. Qed.
 
+(** A private notice that no answer was sent is safe only after the store
+    settles the turn. Silence is also required for an intentional stop. *)
+Definition may_report_unanswered (settled : option issue) : bool :=
+  match settled with
+  | Some (Explain (Timeout | Conversation_full | Input_limit | Busy
+                   | Unavailable | No_answer | Unspecified)) => true
+  | Some (Explain Interrupted | Check_effect | Already_done) | None => false
+  end.
+
+Theorem unanswered_exact outcome :
+  may_report_unanswered outcome = true <->
+  exists why, outcome = Some (Explain why) /\ why <> Interrupted.
+Proof.
+  split.
+  - destruct outcome as [[why| |]|]; try discriminate.
+    intro H. exists why. split; [reflexivity|]. intro stop. now subst.
+  - intros [why [-> running]]. destruct why; simpl; congruence.
+Qed.
+
+Theorem unanswered_after_settlement why evidence unresolved :
+  may_report_unanswered (settlement_issue (Some (notice why evidence)) unresolved) = true <->
+  why <> Interrupted /\ evidence = No_evidence /\ unresolved = false.
+Proof. destruct why, evidence, unresolved; simpl; intuition discriminate. Qed.
+
+Theorem unresolved_never_reports_failure current :
+  may_report_unanswered (settlement_issue current true) = false.
+Proof. destruct current as [[]|]; reflexivity. Qed.
+
 (** A wake retains its admission and rank. While the connector verifies,
     withhold all rows at a location with a bound request. An older row
     without a binding cannot overtake that request. The host supplies an

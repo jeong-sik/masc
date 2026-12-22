@@ -3993,7 +3993,8 @@ let operation_runner ~state ~clock ~turn_reactions : Keeper_owner.operation_runn
       (fun ~keeper_name ~claimed_operation_id ~operations ~execution ->
          on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
            ~operations ~execution;
-         Server_slack_turn_reactions.project turn_reactions ~keeper_name operations)
+         Server_slack_turn_reactions.project ?settled:claimed_operation_id
+           turn_reactions ~keeper_name operations)
   ; on_queued_operation_cancelled =
       (fun ~keeper_name ~operations ->
          on_queued_operation_cancelled ~base_path ~keeper_name ~operations;

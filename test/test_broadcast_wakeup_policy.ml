@@ -1532,6 +1532,27 @@ let test_hyphenated_names_do_not_collide_on_the_author () =
     (count_delivery_rows ~base_path:config.base_path ~keeper_name:author ~request_id)
 ;;
 
+let test_rejected_primary_stays_rejected_after_registration () =
+  with_workspace @@ fun config ->
+  with_broadcast_handler config [ "beta" ] @@ fun () ->
+  let base_path = config.Workspace.base_path in
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () =
+    Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@alpha @beta please review" |> committed in
+  let receipt = send () in
+  check bool "primary was unregistered" true
+    (receipt.mention_delivery = Workspace_broadcast.Rejected Target_not_configured);
+  persist_meta config "alpha";
+  let replay = send () in
+  check bool "the stored rejection is final" true
+    (replay.mention_delivery = Workspace_broadcast.Rejected Invalid_request);
+  check int "no late admission to alpha" 0
+    (count_delivery_rows ~base_path ~keeper_name:"alpha" ~request_id);
+  check int "one copy for the context recipient" 1
+    (count_delivery_rows ~base_path ~keeper_name:"beta" ~request_id)
+;;
+
 let test_unknown_mention_does_not_widen () =
   with_workspace @@ fun config ->
   let listeners = [ "alpha"; "beta" ] in
@@ -1880,6 +1901,8 @@ let () =
             test_hyphenated_names_do_not_collide_on_the_author
         ; test_case "unknown mention never widens the audience" `Quick
             test_unknown_mention_does_not_widen
+        ; test_case "rejection is final across registration" `Quick
+            test_rejected_primary_stays_rejected_after_registration
         ; test_case "a public external notice stays out of transcripts on retry" `Quick
             test_external_public_notice_and_replay
         ; test_case "explicit fleet, Keeper and operator announcements stay ambient" `Quick

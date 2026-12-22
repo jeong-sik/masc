@@ -24,6 +24,20 @@ val committed_names :
     one of its rows. Read the selected document again before using it. *)
 
 val outbox_dirname : string
+val with_delivery_lock : config -> unavailable:(string -> 'a) -> (unit -> 'a) -> 'a
+(** Serialize addressed submissions and recovery per workspace. On disk,
+    the same file lock spans processes. Memory uses only the local mutex.
+    Lock acquisition errors take [unavailable] without running the body. *)
+
+val with_delivery_mutex : config -> (unit -> 'a) -> 'a
+(** Local admission for retention, which independently checks the marker
+    and the identity and bytes of the old document before removal. *)
+
+val create_receipt :
+  config -> string -> Yojson.Safe.t -> (Workspace_utils_ops.write_json_commit, string) result
+(** Restore a missing receipt while holding the delivery lock. A competing
+    receipt is never a replacement target. *)
+
 val filename : string -> string
 val file : config -> string -> string
 

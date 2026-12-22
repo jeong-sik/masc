@@ -218,6 +218,17 @@ module Http_negotiation : sig
       advertised, else [Rejected]. *)
 end
 
+type http_reply =
+  | No_reply of string
+  | Conflicting_reply of string
+  | Selected of Yojson.Safe.t
+
+val select_http_reply :
+  id:Yojson.Safe.t -> headers:(string * string) list -> string -> http_reply
+(** Distinguish a peer that did not answer the request from contradictory
+    replies for the requested id. Discovery can use absence as a reason to
+    try initialization. A conflicting reply cannot select a protocol. *)
+
 val decode_http_response :
   id:Yojson.Safe.t -> headers:(string * string) list -> string ->
   (Yojson.Safe.t, string) result
@@ -328,10 +339,13 @@ module Method : sig
   (** Whether a method may carry a resumable continuation at all. *)
 
   val continuation_kind : t -> continuation_kind
+
   val is_async_request : t -> bool
   (** Methods the stdio loop serves through its async request path. *)
+
   val is_seat_allowed : t -> bool
   (** Methods reachable through the seat door. *)
+
   val is_modern_only : t -> bool
   (** Methods that require stateless protocol metadata of themselves. *)
 end

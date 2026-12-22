@@ -578,6 +578,7 @@ let test_conflicting_discovery_fields () =
     [ [versions; "supportedVersions", `List []; complete; caps];
       [versions; complete; "resultType", `String "other"; caps];
       [versions; complete; caps; caps];
+      ["supportedVersions", `String wire; complete; caps];
       ["supportedVersions", `List [`String wire; `Null]; complete; caps] ]
 
 let test_conflicting_initialize_version () =
@@ -610,6 +611,40 @@ let test_conflicting_version_refusal () =
    | _ -> Alcotest.fail "a repeated offer selected an older session");
   check (Alcotest.list str) "the original refusal survives"
     ["server/discover"] (List.map method_of (sent_bodies sent))
+
+let test_discovery_reply_conflicts () =
+  let refusal =
+    Printf.sprintf
+      {|{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"unsupported","data":{"supported":[%S]},"data":{"supported":[]}}}|}
+      supported_version in
+  let reply version =
+    Printf.sprintf {|{"resultType":"complete","supportedVersions":[%S],"capabilities":{}}|}
+      version in
+  let success result = {|{"jsonrpc":"2.0","id":1,"result":|} ^ result ^ "}" in
+  let stream left right =
+    response ~headers:["content-type", "text/event-stream"]
+      ("data: " ^ left ^ "\n\ndata: " ^ right ^ "\n\n") in
+  let modern = reply Mcp_transport_protocol.protocol_version_2026_07_28 in
+  let legacy = reply supported_version in
+  let duplicate = success (modern ^ {|,"result":|} ^ legacy) in
+  let incorrect_request =
+    Printf.sprintf
+      {|{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"unsupported","data":{"supported":[%S],"requested":"other"}}}|}
+      supported_version in
+  List.iter (fun reply ->
+    let post, sent, answer = recording () in
+    answer := (fun body ->
+      match method_of body with
+      | "server/discover" -> reply
+      | "initialize" -> response (initialize_answer supported_version)
+      | _ -> response "{}");
+    let client = Mcp_client.connect_authorized_by_transport ~post ~url:"https://mcp.example.com" () in
+    check (Alcotest.list str) "no fallback after conflicting replies"
+      ["server/discover"] (List.map method_of (sent_bodies sent));
+    check Alcotest.bool "ambiguous negotiation refused" true (Result.is_error client))
+    [ response ~status:400 refusal; response refusal; response duplicate;
+      stream (success modern) (success legacy); stream duplicate (success modern);
+      response ~status:400 incorrect_request ]
 
 let test_modern_header_error_does_not_fall_back () =
   let post, sent, answer = recording () in
@@ -1429,6 +1464,7 @@ let () =
           Alcotest.test_case "conflicting discovery fields" `Quick test_conflicting_discovery_fields;
           Alcotest.test_case "conflicting initialization version" `Quick test_conflicting_initialize_version;
           Alcotest.test_case "conflicting version refusal" `Quick test_conflicting_version_refusal;
+          Alcotest.test_case "discovery replies must agree" `Quick test_discovery_reply_conflicts;
           Alcotest.test_case "modern header error does not fall back" `Quick
             test_modern_header_error_does_not_fall_back;
           Alcotest.test_case "unsupported modern version selects legacy" `Quick

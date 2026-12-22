@@ -131,234 +131,65 @@ let not_requested ~host_packages id =
    same build (add-on OCaml RFC #60623 §3), so writing them never pairs a new
    package with an older worker, which RFC
    server-carries-its-machine-addon-packages 3.4 guards against. *)
-let written_by_every_install = function
-  | Lane_addon_carried.Webhook -> true (* masc-addon-worker webhook *)
-  | Lane_addon_carried.Camera -> true (* masc-addon-worker camera *)
-  | Lane_addon_carried.Operator_quiz -> true (* masc-addon-worker operator-quiz *)
-  | Lane_addon_carried.Signal_triggers -> true (* masc-addon-worker signal-triggers *)
-  (* A container package costs a Docker image build. *)
-  | Lane_addon_carried.Candle_appraiser -> false
-  (* Their workers are installed only on request (--host-packages). *)
-  | Lane_addon_carried.Dos_machine_host -> false
-  | Lane_addon_carried.Msx_machine_host -> false
+let written_by_every_install id =
+  not (Lane_addon_carried.needs_host_packages id)
+  && match Lane_addon_carried.runs_on_host id with
+     | Ok false -> false
+     | Ok true | Error _ -> true (* let installation report an invalid manifest *)
 
-(* The declarations are read where the server reads them. [Declared] adds
-   the packages every install writes, in Lane_addon_carried.all order. *)
-let selected ~base_path = function
-  | Every_carried -> (Lane_addon_carried.all, [])
+let selected (references : Lane_addon_config.package_references) = function
+  | Every_carried -> Lane_addon_carried.all, []
   | Declared ->
-    let resolution = Config_dir_resolver.resolve_for_base_path ~base_path in
-    let declared, unread =
-      match resolution.Config_dir_resolver.status with
-      | Config_dir_resolver.Missing_status -> ([], [])
-      | Config_dir_resolver.Ready | Config_dir_resolver.Warn ->
-        Lane_addon_config.declared_carried
-          ~directory:(Lane_addon_config.directory ~config_root:resolution.config_root.path) in
-    (List.filter (fun id -> written_by_every_install id || List.mem id declared) Lane_addon_carried.all,
-     unread)
+      List.filter (fun id -> written_by_every_install id || List.mem id references.carried)
+        Lane_addon_carried.all, references.unread
 
-let normalize_dir path =
-  if String.length path > 1 && Filename.check_suffix path Filename.dir_sep
-  then String.sub path 0 (String.length path - 1)
-  else path
+let binding_directory = function
+  | `Assoc fields ->
+      let* () = Lane_addon_json.unique fields in
+      let* phase = List.assoc_opt "phase" fields |> Option.to_result ~none:"missing binding phase" in
+      let* phase = Lane_addon_types.phase_of_json phase in
+      (match phase with
+       | Detached -> Ok None
+       | Attached | Observing | Failed _ | Detaching ->
+           match List.assoc_opt "package" fields with
+           | Some (`Assoc package) ->
+               let* () = Lane_addon_json.unique package in
+               (match List.assoc_opt "directory" package with
+                | Some (`String path) when not (Filename.is_relative path) -> Ok (Some path)
+                | _ -> Error "missing absolute package directory")
+           | _ -> Error "missing binding package")
+  | _ -> Error "expected binding object"
 
-let collapse_lexical path =
-  let is_abs = String.length path > 0 && path.[0] = '/' in
-  let parts = String.split_on_char '/' path in
-  let stack =
-    List.fold_left
-      (fun acc seg ->
-         match seg with
-         | "" | "." -> acc
-         | ".." ->
-           (match acc with
-            | top :: rest when not (String.equal top "..") -> rest
-            | [] | _ :: _ -> if is_abs then acc else ".." :: acc)
-         | seg -> seg :: acc)
-      []
-      parts
-    |> List.rev
-  in
-  if is_abs then "/" ^ String.concat "/" stack
-  else if stack = [] then "."
-  else String.concat "/" stack
-
-let realpath_opt path =
-  match Unix.realpath path with
-  | resolved -> Some (normalize_dir resolved)
-  | exception Unix.Unix_error _ -> None
-
-let with_realpath path =
-  let p = normalize_dir path in
-  match realpath_opt p with
-  | None -> [ p ]
-  | Some r -> if String.equal r p then [ p ] else [ p; r ]
-
-let path_is_equal_or_prefix ~dir path =
-  String.equal path dir || String.starts_with ~prefix:(dir ^ Filename.dir_sep) path
-
-let is_hex12 s =
-  String.length s = 12
-  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) s
-
-let is_carried_package_folder_name entry =
-  entry <> "" && entry.[0] <> '.'
-  && not (String.contains entry '/')
-  && List.exists
-       (fun id ->
-          let prefix = Lane_addon_carried.name id ^ "-" in
-          if not (String.starts_with ~prefix entry) then false
-          else
-            let plen = String.length prefix in
-            let rest = String.sub entry plen (String.length entry - plen) in
-            match String.rindex_opt rest '-' with
-            | None -> false
-            | Some idx ->
-              let rev = String.sub rest 0 idx in
-              let hex = String.sub rest (idx + 1) (String.length rest - idx - 1) in
-              rev <> "" && is_hex12 hex)
-       Lane_addon_carried.all
-
-let read_toml_file_nofollow path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error _ -> None
-  | stat ->
-    (match stat.Unix.st_kind with
-     | Unix.S_REG ->
-       (try
-          let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0 in
-          let channel = Unix.in_channel_of_descr fd in
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr channel)
-            (fun () ->
-               let fstat = Unix.fstat fd in
-               if fstat.Unix.st_kind <> Unix.S_REG
-                  || fstat.Unix.st_dev <> stat.Unix.st_dev
-                  || fstat.Unix.st_ino <> stat.Unix.st_ino
-               then None
-               else Some (In_channel.input_all channel))
-        with
-        | Unix.Unix_error _ | Sys_error _ | End_of_file -> None)
-     | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> None)
-
-let parse_toml_table bytes =
-  match Otoml.Parser.from_string_result bytes with
-  | Ok (Otoml.TomlTable fields) -> Some fields
-  | Ok
-      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
-      | Otoml.TomlTableArray _ ) -> None
-  | Error _ -> None
-  | exception Otoml.Duplicate_key _ -> None
-
-let collect_current_folders ~packages =
-  let rec loop acc = function
-    | [] -> Some acc
-    | id :: rest ->
-      (match Lane_addon_carried.folder ~packages id with
-       | Error _ -> None
-       | Ok folder -> loop (with_realpath folder @ acc) rest)
-  in
-  loop [] Lane_addon_carried.all
-
-let collect_manifest_protected ~base_path =
-  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-  let decl_dir = Lane_addon_config.directory ~config_root in
-  match Unix.lstat decl_dir with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Some ([], [])
-  | exception Unix.Unix_error _ -> None
-  | stat ->
-    (match stat.Unix.st_kind with
-     | Unix.S_DIR ->
-       (match Sys.readdir decl_dir with
-        | exception (Sys_error _ | Unix.Unix_error _) -> None
-        | entries ->
-          let rec loop dirs prefixes = function
-            | [] -> Some (dirs, prefixes)
-            | name :: rest ->
-              if not (Filename.check_suffix name ".toml") then loop dirs prefixes rest
-              else
-                let path = Filename.concat decl_dir name in
-                (match read_toml_file_nofollow path with
-                 | None -> None
-                 | Some bytes ->
-                   (match parse_toml_table bytes with
-                    | None -> None
-                    | Some fields ->
-                      (match List.assoc_opt "manifest_path" fields with
-                       | None -> loop dirs prefixes rest
-                       | Some (Otoml.TomlString raw_path) ->
-                         if String.trim raw_path = "" then None
-                         else (
-                           let resolved =
-                             if Filename.is_relative raw_path
-                             then Filename.concat decl_dir raw_path
-                             else raw_path
-                           in
-                           let collapsed = collapse_lexical resolved in
-                           let real_dir =
-                             match realpath_opt resolved with
-                             | Some r -> [ Filename.dirname r ]
-                             | None -> []
-                           in
-                           let dirs =
-                             with_realpath (Filename.dirname resolved)
-                             @ with_realpath (Filename.dirname collapsed)
-                             @ real_dir @ dirs
-                           in
-                           let prefixes =
-                             with_realpath resolved @ with_realpath collapsed @ prefixes
-                           in
-                           loop dirs prefixes rest)
-                       | Some
-                           ( Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-                           | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
-                           | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-                           | Otoml.TomlTable _ | Otoml.TomlInlineTable _
-                           | Otoml.TomlTableArray _ ) -> None)))
-          in
-          loop [] [] (Array.to_list entries))
-     | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> None)
-
-let collect_binding_protected ~base_path =
+let bound_directories ~base_path =
   let masc_dir = Common.masc_dir_from_base_path ~base_path in
   let store = Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir) in
-  match Lane_addon_store.bindings store with
-  | Error _ -> None
-  | Ok records ->
-    let rec loop acc = function
-      | [] -> Some acc
-      | record :: rest ->
-        (match record with
-         | `Assoc fields ->
-           (match List.assoc_opt "phase" fields with
-            | None -> None
-            | Some phase_json ->
-              (match Lane_addon_types.phase_of_json phase_json with
-               | Error _ -> None
-               | Ok Lane_addon_types.Detached -> loop acc rest
-               | Ok
-                   ( Lane_addon_types.Attached
-                   | Lane_addon_types.Observing
-                   | Lane_addon_types.Failed _
-                   | Lane_addon_types.Detaching ) ->
-                 (match List.assoc_opt "package" fields with
-                  | Some (`Assoc pkg_fields) ->
-                    (match List.assoc_opt "directory" pkg_fields with
-                     | Some (`String dir) when String.trim dir <> "" ->
-                       loop (with_realpath dir @ with_realpath (collapse_lexical dir) @ acc) rest
-                     | None
-                     | Some
-                         ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
-                         | `String _ | `Assoc _ | `List _ ) -> None)
-                  | None
-                  | Some
-                      ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
-                      | `String _ | `List _ ) -> None)))
-         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None)
-    in
-    loop [] records
+  let* records = Lane_addon_store.bindings store in
+  let+ paths = Lane_addon_json.traverse binding_directory records in
+  List.filter_map Fun.id paths
+
+(* A reference uses every directory on the way to its target. For example,
+   [link/../lane.toml] needs the link target even though its final parent
+   is elsewhere. Follow the filesystem's interpretation of each component.
+   A missing or unreadable target cannot authorize pruning. *)
+let referenced_directories ~manifests ~bindings =
+  let paths = Hashtbl.create 16 and protected = Hashtbl.create 16 in
+  let rec visit path =
+    if not (Hashtbl.mem paths path) then (
+      Hashtbl.add paths path ();
+      let stat = Unix.stat path in
+      if stat.st_kind = Unix.S_DIR then Hashtbl.replace protected (stat.st_dev,stat.st_ino) ();
+      let parent = Filename.dirname path in
+      if not (String.equal parent path) then visit parent;
+      if (Unix.lstat path).st_kind = Unix.S_LNK then (
+        let target = Unix.readlink path in
+        visit (if Filename.is_relative target then Filename.concat parent target else target)))
+  in
+  let add kind path =
+    if (Unix.stat path).st_kind <> kind then raise End_of_file;
+    visit path in
+  List.iter (add Unix.S_REG) manifests;
+  List.iter (add Unix.S_DIR) bindings;
+  fun (stat : Unix.stats) -> Hashtbl.mem protected (stat.st_dev,stat.st_ino)
 
 let rec validate_removable_subtree ~expected_uid path =
   match Unix.lstat path with
@@ -414,68 +245,51 @@ let rec remove_validated_tree ~expected_uid path =
                | exception Unix.Unix_error _ -> false))
      | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> false)
 
-let prune_superseded_carried_packages ~base_path ~packages =
-  let packages = normalize_dir packages in
-  match Unix.lstat packages with
-  | exception Unix.Unix_error _ -> []
-  | stat ->
-    (match stat.Unix.st_kind with
-     | Unix.S_DIR ->
-       (match
-          collect_current_folders ~packages,
-          collect_manifest_protected ~base_path,
-          collect_binding_protected ~base_path
-        with
-        | Some current_dirs, Some (manifest_dirs, manifest_paths), Some binding_dirs ->
-          let protected_dirs = current_dirs @ manifest_dirs in
-          let protected_prefixes = manifest_paths @ binding_dirs in
-          (match Sys.readdir packages with
-           | exception (Sys_error _ | Unix.Unix_error _) -> []
-           | entries ->
-             let expected_uid = Unix.geteuid () in
-             Array.fold_left
-               (fun removed entry ->
-                  if not (is_carried_package_folder_name entry) then removed
-                  else
-                    let cand_path = Filename.concat packages entry in
-                    match Unix.lstat cand_path with
-                    | exception Unix.Unix_error _ -> removed
-                    | cstat ->
-                      (match cstat.Unix.st_kind with
-                       | Unix.S_DIR when cstat.Unix.st_uid = expected_uid ->
-                         let cand_variants = with_realpath cand_path in
-                         let protected =
-                           List.exists
-                             (fun cv -> List.exists (String.equal cv) protected_dirs)
-                             cand_variants
-                           || List.exists
-                                (fun cv ->
-                                   List.exists
-                                     (fun target -> path_is_equal_or_prefix ~dir:cv target)
-                                     protected_prefixes)
-                                cand_variants
-                         in
-                         if protected then removed
-                         else if validate_removable_subtree ~expected_uid cand_path
-                                 && remove_validated_tree ~expected_uid cand_path
-                         then cand_path :: removed
-                         else removed
-                       | Unix.S_DIR | Unix.S_REG | Unix.S_LNK | Unix.S_CHR
-                       | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> removed))
-               []
-               entries
-             |> List.sort String.compare)
-        | None, _, _ | _, None, _ | _, _, None -> [])
-     | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> [])
+let prune_superseded_carried_packages ~base_path ~packages
+    ~(references : Lane_addon_config.package_references) reports =
+  let installed = List.filter_map (fun (report : report) ->
+    match report.result with
+    | Error _ -> None
+    | Ok release -> Some (report.package, Filename.dirname release.manifest_path)) reports in
+  let previous entry =
+    Option.bind (Lane_addon_carried.package_of_folder entry) (fun id ->
+      match List.assoc_opt id installed with
+      | Some current when not (String.equal entry (Filename.basename current)) ->
+          Some (Filename.concat packages entry)
+      | Some _ | None -> None)
+  in
+  try
+    if (Unix.lstat packages).st_kind <> Unix.S_DIR then []
+    else match Sys.readdir packages |> Array.to_list |> List.filter_map previous with
+    | [] -> []
+    | candidates ->
+        match bound_directories ~base_path with
+        | Error _ -> []
+        | Ok bindings ->
+            let protected = referenced_directories ~manifests:references.manifests ~bindings in
+            let expected_uid = Unix.geteuid () in
+            List.filter (fun path ->
+              let stat = Unix.lstat path in
+              stat.st_kind = Unix.S_DIR && stat.st_uid = expected_uid
+              && not (protected stat)
+              && validate_removable_subtree ~expected_uid path
+              && references.current ()
+              && bound_directories ~base_path = Ok bindings
+              && remove_validated_tree ~expected_uid path) candidates
+            |> List.sort String.compare
+  with Unix.Unix_error _ | Sys_error _ | End_of_file -> []
 
 let run ~base_path ~docker ~scope ~host_packages =
   if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)
   else
-    let chosen, unread = selected ~base_path scope in
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+    let references = Lane_addon_config.package_references
+        ~directory:(Lane_addon_config.directory ~config_root) in
+    let chosen, unread = selected references scope in
     let skipped, written = List.partition (not_requested ~host_packages) chosen in
     let packages = Config_dir_resolver.packages_dir ~base_path in
     let reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) written in
-    let pruned = prune_superseded_carried_packages ~base_path ~packages in
+    let pruned = prune_superseded_carried_packages ~base_path ~packages ~references reports in
     Ok { reports; not_requested = skipped; unread; pruned }
 
 let error_message = function

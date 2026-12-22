@@ -69,6 +69,10 @@ val needs_host_packages : id -> bool
     signal-triggers packages run on [masc-addon-worker], which every install
     puts beside masc from the same build, so they need no request. *)
 
+val package_of_folder : string -> id option
+(** Recognize a single folder name written by {!folder}, including older
+    revisions. This alone establishes neither ownership nor removability. *)
+
 val folder : packages:string -> id -> (string, string) result
 (** [<packages>/<name>-<revision>-<digest>], where [digest] is the first 12
     hex digits of {!package_digest} (RFC

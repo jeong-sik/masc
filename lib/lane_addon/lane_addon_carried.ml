@@ -127,6 +127,22 @@ let revision id = (descriptor id).revision
 let runs_on_host id = (descriptor id).host
 let needs_host_packages id = (descriptor id).delivery = Host_package
 
+let package_of_folder entry =
+  if not (one_segment entry) then None
+  else match String.rindex_opt entry '-' with
+  | Some dash when String.length entry - dash - 1 = folder_digest_length ->
+      let hex = String.sub entry (dash + 1) folder_digest_length in
+      if not (String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) hex)
+      then None
+      else
+        let matches id =
+          let prefix = name id ^ "-" in
+          let start = String.length prefix in
+          dash > start && String.starts_with ~prefix entry
+          && one_segment (String.sub entry start (dash - start)) in
+        (match List.filter matches all with [id] -> Some id | [] | _ :: _ :: _ -> None)
+  | Some _ | None -> None
+
 let folder ~packages id =
   let+ leaf = (descriptor id).folder_name in
   Filename.concat packages leaf

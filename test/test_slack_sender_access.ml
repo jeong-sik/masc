@@ -283,9 +283,9 @@ let access_follows_the_verified_app_and_not_its_token () =
       get (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some app))
     in
     let standing () = List.map (fun user -> code (decide t ~keeper user)) [ "U0ADMIN1"; guest ] in
-    exchange ~app:"A0OPERATOR" ~token:"xoxb-rotated" ~user:"U0ADMINBOT";
+    exchange ~app:"A0OPERATOR" ~token:"rotated-credential" ~user:"U0ADMINBOT";
     check (list string) "same app, new token" [ "linked_and_allowed"; "guest" ] (standing ());
-    exchange ~app:"A0NEWAPP" ~token:"xoxb-replacement" ~user:"U0NEWBOT";
+    exchange ~app:"A0NEWAPP" ~token:"other-app-credential" ~user:"U0NEWBOT";
     check (list string) "new app in the same team"
       [ "wrong_installation"; "wrong_installation" ] (standing ());
     let pressed =

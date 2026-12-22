@@ -1254,6 +1254,9 @@ let test_keeper_status_http_200_valid_keeper () =
         output_string
           oc
           "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = \"gate route fixture\"\n");
+    (* The worker reads their own Keeper whole. *)
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+      ~keeper_id:"valid" ~engine_name:"valid_keeper";
     let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     let pat_token = Authz_credential_token.Pat.to_string fx.worker_pat in
     let clock = Eio.Stdenv.clock env in
@@ -1283,6 +1286,59 @@ let test_keeper_status_http_200_valid_keeper () =
         let status, json = parse_http_response response in
         check int "http status 200" 200 status;
         check string "keeper name in response" "valid_keeper" (json |> U.member "name" |> U.to_string);
+        check string "the owner reads the instructions" "gate route fixture"
+          (json |> U.member "instructions" |> U.to_string);
+        (* Whoever else holds the route's permission sees that it runs. *)
+        List.iter (fun route ->
+          let status, seen = parse_http_response (dispatch_gate_route ~sw ~clock state
+              ~headers:(Masc_test_rbac_fixture.admin_headers fx) (route ^ "?name=valid_keeper&" ^ binding)) in
+          check int "another person is answered" 200 status;
+          check string "with the Keeper" "valid_keeper" (seen |> U.member "name" |> U.to_string);
+          check bool "and none of its text" false
+            (Astring.String.is_infix ~affix:"gate route fixture" (Yojson.Safe.to_string seen));
+          check bool "and is told what was left out" true
+            (List.for_all
+               (fun name -> List.mem (`String name) (seen |> U.member "withheld" |> U.to_list))
+               [ "instructions"; "proactive.last_reason" ]))
+          ["/api/v1/gate/keeper-status"; "/api/v1/gate/keeper-sandbox-status"];
+        let seen_by caller =
+          let result = Masc.Keeper_status_detail.handle_keeper_status_config ~keeper_caller:caller
+              ~config ~agent_name:"reader" (`Assoc [ "name", `String "valid_keeper"; "fast", `Bool true ]) in
+          check bool "every caller is answered" true (Tool_result.is_success result);
+          let seen = Tool_result.data result in
+          check bool "without its text" false
+            (Astring.String.is_infix ~affix:"gate route fixture" (Yojson.Safe.to_string seen));
+          seen
+        in
+        check bool "an operator Keeper's turn may stop it and sees where it runs" true
+          (seen_by Masc.Keeper_access.Operator_keeper_turn |> U.member "sandbox_live" <> `Null);
+        check bool "a turn nobody is named for does not" true
+          (seen_by Masc.Keeper_access.Unresolved_turn |> U.member "sandbox_live" = `Null);
+        (* The waiting inventory has one answer for everybody. *)
+        let base_path = config.Workspace.base_path in
+        let quoted keeper_name =
+          (match
+             Masc.Keeper_registry_event_queue.enqueue_durable_result ~base_path keeper_name
+               Keeper_event_queue.
+                 { post_id = "patch-row"; urgency = Normal; arrived_at = 1.
+                 ; payload =
+                     Patchbay_event
+                       { pe_event_id = "event-1"; pe_sentence = "words of the patch"
+                       ; pe_operator_summary = None; pe_outcome = None
+                       ; pe_receiver_admitted = true; pe_cue = None } }
+           with
+           | Ok _ -> ()
+           | Error detail -> Alcotest.failf "the row was not queued: %s" detail);
+          let shown =
+            Yojson.Safe.to_string
+              (Masc.Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name)
+          in
+          check bool "the row is shown" true (Astring.String.is_infix ~affix:"event-1" shown);
+          Astring.String.is_infix ~affix:"words of the patch" shown
+        in
+        check bool "a person's patch is not quoted to everybody" false (quoted "valid_keeper");
+        Masc_test_rbac_fixture.register_operator_keeper fx "fleet";
+        check bool "an operator's is" true (quoted "fleet");
         check bool "ordinary status retains its checkout projection" true
           (json |> U.member "execution_context" |> U.member "repository_checkouts" <> `Null);
         check bool "ordinary status does not request Kata name observation" true

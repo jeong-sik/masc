@@ -39,6 +39,7 @@ type pending_message =
   ; speaker : string
   ; content : string
   ; kind : pending_kind
+  ; skipped_before : int
   }
 
 (* A keeper broadcast projected into this keeper's transcript. The layer has no
@@ -342,6 +343,33 @@ let is_scope_line (m : Keeper_chat_store.chat_message) : bool =
   | None -> false
 ;;
 
+(* A line sent to this Keeper and nobody else, by somebody who may write to it.
+   For a person's Keeper that is its owner or a Keeper of theirs, also where the
+   line names the Keeper and is a [Mention]. A broadcast that names the Keeper
+   is delivered to it under [Workspace_message]. *)
+let sent_to_this_keeper_alone (m : Keeper_chat_store.chat_message) =
+  is_scope_line m
+  &&
+  match m.delivery_provenance with
+  | Some
+      { Keeper_chat_delivery_identity.delivery_key =
+          Workspace_message (_ : Keeper_chat_delivery_identity.Request_id.t)
+      ; transcript_slot = _
+      } -> false
+  | Some
+      { Keeper_chat_delivery_identity.delivery_key =
+          ( Operation (_ : Keeper_chat_delivery_identity.Request_id.t)
+          | Operation_checkpoint _ | Operation_native _
+          | Fusion_run (_ : Keeper_chat_delivery_identity.Request_id.t)
+          | Connector_message (_ : Keeper_chat_delivery_identity.Request_id.t)
+          | Operator_reply (_ : Keeper_chat_delivery_identity.Request_id.t)
+          | Approval_lifecycle (_ : Keeper_chat_delivery_identity.Request_id.t)
+          | Autonomous_turn _ )
+      ; transcript_slot = _
+      }
+  | None -> true
+;;
+
 (* Which reactive lane a row belongs to, or [None] when it is addressed to
    nobody here. Both the reactive lanes and the fleet layer read this one
    function — the lanes on [Some], the fleet layer on [None] — so a row cannot
@@ -357,22 +385,28 @@ let lane_of ~target_ids (m : Keeper_chat_store.chat_message) : pending_kind opti
   else None
 ;;
 
-let pending_messages_of_index
+let pending_rows_of_index
       ?ack_id
       ~(targets : string list)
       (index : Keeper_chat_observation_index.t)
-  : pending_message list
+  : (Keeper_chat_store.chat_message * pending_message) list
   =
   let target_ids = Keeper_lane_mentions.target_ids_of targets in
   Keeper_chat_observation_index.pending_users ?ack_id index
   |> List.filter_map (fun (m : Keeper_chat_store.chat_message) ->
     lane_of ~target_ids m
     |> Option.map (fun kind ->
-      { message_id = m.id
-      ; speaker = speaker_display m
-      ; content = m.content
-      ; kind
-      }))
+      ( m
+      , { message_id = m.id
+        ; speaker = speaker_display m
+        ; content = m.content
+        ; kind
+        ; skipped_before = 0
+        } )))
+;;
+
+let pending_messages_of_index ?ack_id ~targets index =
+  List.map snd (pending_rows_of_index ?ack_id ~targets index)
 ;;
 
 let pending_messages_of_messages ?ack_id ~targets messages =
@@ -406,6 +440,33 @@ let fleet_messages_of_messages ~limit ~targets messages =
   fleet_messages_of_index ~limit ~targets (Keeper_chat_observation_index.of_messages messages)
 ;;
 
+(* Nobody else's message opens a turn on a person's Runtime
+   ([Keeper_person_wake]), so mentions gather until the Keeper runs for another
+   reason, and their writers would decide how much that turn reads. They come
+   in as standing context, like the fleet layer and with its limit: the newest,
+   one preview line each. A row moves the cursor past the ones left out before
+   it, so it carries their number. What the owner sent stays whole. *)
+let others_as_context ~limit rows =
+  let is_others (m, (_ : pending_message)) = not (sent_to_this_keeper_alone m) in
+  let shown_from = List.length (List.filter is_others rows) - limit in
+  let _, _, kept =
+    List.fold_left
+      (fun (others, skipped, kept) ((_, message) as row) ->
+        if not (is_others row)
+        then others, 0, { message with skipped_before = skipped } :: kept
+        else if others >= shown_from
+        then
+          ( others + 1
+          , 0
+          , { message with content = preview_text message.content; skipped_before = skipped }
+            :: kept )
+        else others + 1, skipped + 1, kept)
+      (0, 0, [])
+      rows
+  in
+  List.rev kept
+;;
+
 let collect_message_scope_and_fleet
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
@@ -417,11 +478,17 @@ let collect_message_scope_and_fleet
   in
   let targets = message_feed_targets meta in
   let pending =
-    pending_messages_of_index
+    pending_rows_of_index
       ?ack_id:meta.runtime.message_scope_ack_id
       ~targets
       index
   in
   let fleet = fleet_messages_of_index ~limit:fleet_limit ~targets index in
-  pending, fleet
+  if Keeper_person_wake.owned_by_a_person ~keeper_name:meta.name
+  then
+    ( others_as_context ~limit:fleet_limit pending
+    , List.map
+        (fun message -> { message with fleet_content = preview_text message.fleet_content })
+        fleet )
+  else List.map snd pending, fleet
 ;;

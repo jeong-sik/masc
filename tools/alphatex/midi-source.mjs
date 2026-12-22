@@ -28,11 +28,12 @@ export function tempoEvent(event) {
   const data = tempoData(event.data), micros = data[0] * 65536 + data[1] * 256 + data[2]
   return { kind: 'tempo', id: event.id, track: event.track, tick: event.tick, micros, value: 60e6 / micros }
 }
-function tempoBytes(value) {
+export function tempoBytes(value) {
   if (!Number.isFinite(value) || value <= 0) throw new Error('Tempo BPM must be positive and finite')
   // SMF Set Tempo stores positive 24-bit microseconds per quarter note.
   // Round to the nearest representable microsecond, as JZZ.MIDI.smfBPM does.
-  const micros = integer(Math.round(60e6 / value), 'tempo microseconds', 1, 0xffffff)
+  const micros = Math.round(60e6 / value)
+  if (micros < 1 || micros > 0xffffff) throw new Error(`A MIDI file cannot hold a tempo of ${value} BPM. Its slowest is 3.6.`)
   return [micros >> 16, (micros >> 8) & 255, micros & 255]
 }
 const meterData = data => {
@@ -49,7 +50,7 @@ export function meterEvent(event) {
   return { kind: 'meter', id: event.id, track: event.track, tick: event.tick,
     numerator, denominator: 2 ** power, clocks, notated32nds }
 }
-function meterBytes({ numerator, denominator, clocks = 24, notated32nds = 8 }) {
+export function meterBytes({ numerator, denominator, clocks = 24, notated32nds = 8 }) {
   const power = Math.log2(denominator)
   if (!Number.isInteger(power) || power < 0 || power > 255 || 2 ** power !== denominator) throw new Error('Time-signature denominator must be a power of two')
   return meterData([numerator, power, clocks, notated32nds])

@@ -1051,12 +1051,16 @@ let intake
     | Keeper_event_queue.Patchbay_event _ ->
       None
   in
+  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
   let ready_batch selections =
     let hitl_batch = ref (Ok Keeper_hitl_resolution_batch.empty) in
     let admitted =
       List.filter
         (fun (selection : Keeper_event_queue_state.pending_selection) ->
            eligible selection.source
+           (* In the batch, a row that opens no turn would have the turn of
+              every other row refused. *)
+           && opens_a_turn selection.source
            && stimulus_ready_for_intake ~base_path selection.source
            &&
            match selection.source.payload with

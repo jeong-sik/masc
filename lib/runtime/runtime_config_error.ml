@@ -206,7 +206,7 @@ let exact_slot_body_deadline_gap_to_yojson (gap : exact_slot_body_deadline_gap) 
 let max_concurrent_key = Runtime_number_key.(name Max_concurrent)
 
 let error_of_undeclared_seats
-    ({ owner; slot_id = _; provider_id } : exact_lane_cli_slot_seats_undeclared)
+    ({ owner; slot_id; provider_id } : exact_lane_cli_slot_seats_undeclared)
   : Runtime_toml.parse_error
   =
   { path =
@@ -214,9 +214,10 @@ let error_of_undeclared_seats
         [ Runtime_toml_namespace.(path Providers) provider_id; max_concurrent_key ]
   ; message =
       Printf.sprintf
-        "[%s] starts a client of this account for each call, and no provider stops too many at \
-         once; state %s = <seats>"
+        "[%s] calls %S, which starts a client of this account each time, and no provider stops \
+         too many at once; state %s = <seats>"
         (Runtime_schema.exact_lane_table_name owner)
+        slot_id
         max_concurrent_key
   }
 ;;
@@ -271,7 +272,14 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
              floor
              Runtime_toml_orders.max_context_key
        }
-     | Request_refused reason -> { path; message = reason })
+     | Request_refused reason ->
+       { path =
+           key
+             (match step.effort with
+              | Some _ -> Runtime_toml_orders.effort_key
+              | None -> Runtime_toml_orders.thinking_key)
+       ; message = reason
+       })
 ;;
 
 let lines_of_errors errors =

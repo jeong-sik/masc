@@ -137,6 +137,23 @@ let test_absence_is_preserved () = with_fixture (fun ~base ~config:_ ->
   Alcotest.(check bool) "missing overrides stay absent" true (bundle.overrides = None);
   Alcotest.(check int) "empty readable Keeper directory" 0 (List.length bundle.keepers))
 
+(* Only the owner reads a person's declaration. It is named and not opened, so
+   one that does not load leaves the rest of the export whole. *)
+let test_a_persons_declaration_is_left_out () = with_fixture (fun ~base ~config ->
+  install ~base ~config;
+  Masc_test_rbac_fixture.with_fixture_eio ~base_path:base ~operator_keepers:["alpha"] (fun people ->
+    let person = "kp-export-person" in
+    Masc_test_rbac_fixture.create_person_keeper people ~owner:people.worker_user_id
+      ~keeper_id:"export-person" ~engine_name:person;
+    write (Filename.concat config ("keepers/" ^ person ^ ".toml"))
+      "[keeper]\ninstructions = \"Only my owner reads this.\"\ninvented_setting = true\n";
+    match Capture.capture ~base_path:base with
+    | Error error -> Alcotest.fail (Capture.error_to_string error)
+    | Ok receipt ->
+      Alcotest.(check (list string)) "the operator's declaration is exported" ["alpha"]
+        (List.map (fun (keeper : Bundle.keeper) -> keeper.name) receipt.bundle.keepers);
+      Alcotest.(check (list string)) "the person's is named" [person] receipt.persons_keepers))
+
 let () = Alcotest.run "World_configuration"
   ["documents", [
     Alcotest.test_case "full authored documents survive export and decode" `Quick test_full_documents;
@@ -145,4 +162,6 @@ let () = Alcotest.run "World_configuration"
     Alcotest.test_case "declaration symlink stays outside the export" `Quick test_symlink_is_not_followed;
     Alcotest.test_case "changed payload cannot retain its digest" `Quick test_changed_payload_digest;
     Alcotest.test_case "missing documents preserve absence" `Quick test_absence_is_preserved;
+    Alcotest.test_case "a person's declaration is left out and named" `Quick
+      test_a_persons_declaration_is_left_out;
   ]]

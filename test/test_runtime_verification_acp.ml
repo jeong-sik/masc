@@ -5,13 +5,13 @@ module Verify = Runtime_verification
 
 let test_acp_verification_identity () =
   let script = Unix.realpath "fixtures/verification_acp.py" in
-  let probe ?(effort = "") api_name scenario =
+  let probe ?(driver = "kimi_code") ?(effort = "") api_name scenario =
     let source = Printf.sprintf {|
 [runtime]
 default = "local.requested"
 [providers.local]
 protocol = "acp"
-driver = "kimi_code"
+driver = %S
 command = "python3"
 args = [%S, %S]
 [models.requested]
@@ -20,7 +20,7 @@ max-context = 65536
 tools-support = true
 %s
 [local.requested]
-|} script scenario api_name effort in
+|} driver script scenario api_name effort in
     let config = match Runtime_toml.parse_string source with
       | Ok config -> config
       | Error errors ->
@@ -73,6 +73,11 @@ tools-support = true
   let alias = probe "chosen" "active-alias" in
   check bool "a retired menu can still name the active alias" true
     (alias.failure = None && alias.observed_model = Some "qualified");
+  (* The host refuses an effort it did not start with, and this scenario
+     refuses an effort option. *)
+  let started = probe ~driver:"muse_code" ~effort:{|reasoning-effort = "high"|} "chosen" "accepted" in
+  check bool "a host that takes effort at its start is verified at it" true
+    (started.failure = None && started.observed_model = Some "chosen");
   refused (check_effort "effort-changed");
   refused (check_effort "effort-withdrawn");
   refused (check_effort "effort-after-selection");

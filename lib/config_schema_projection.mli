@@ -195,12 +195,21 @@ type schema_data =
   }
 
 type error =
+  | Refused of string
+      (** The target is the definition of a person's Keeper
+          ({!Keeper_access.operator_edits_definition}). *)
   | Not_found of string
   | Validation_failed of string
   | Store_unavailable of string
 
+val open_target : config_target -> (unit, error) result
+(** Whether the configuration editor opens [target]: {!Refused} for a person's
+    Keeper, {!Store_unavailable} when the owner of a Keeper is not known.
+    {!read} asks it, and a patch asks it before it reads the file. *)
+
 val read : base_path:string -> target:config_target -> unit -> (schema_data, error) result
-(** Read and project the categorized config schema for [target]. *)
+(** Read and project the categorized config schema for [target], when
+    {!open_target} opens it. *)
 
 val schema_data_to_json : schema_data -> Yojson.Safe.t
 (** Render [schema_data] into the exact [/api/v1/config/schema] JSON [data] payload. *)

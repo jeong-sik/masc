@@ -661,6 +661,14 @@ let process_config_sha256
         , `Assoc [ "limit_tokens", `Int limit_tokens; "threshold", `Float threshold ] )
       ]
   in
+  (* The same goes for a host that starts at an effort. One that takes effort
+     per session serves them all. *)
+  let effort =
+    match (Acp.profile_of_driver config.driver).effort_channel, config.effort with
+    | Acp.Effort_at_start, Some effort ->
+      [ "reasoning_effort", `String (Llm_provider.Reasoning_effort.to_string effort) ]
+    | Acp.Effort_at_start, None | Acp.Effort_in_session _, (Some _ | None) -> []
+  in
   let payload =
     `Assoc
       ([ "driver", `String (Acp.driver_to_string config.driver)
@@ -673,7 +681,8 @@ let process_config_sha256
       ; "oauth_source", `String (Option.value config.oauth_source ~default:"")
       ; "native_posture", `String (Runtime_native_tools.to_string native_posture)
       ]
-      @ compaction)
+      @ compaction
+      @ effort)
     |> Yojson.Safe.to_string
   in
   Agent_core_sha256.(digest_string payload |> to_hex)
@@ -1101,6 +1110,7 @@ let spawn_persistent_entry
                ; strip_env = config.strip_env
                ; skills_dirs
                ; contributor_mode = config.contributor_mode
+               ; start_effort = config.effort
                ; cwd = acp_cwd
                ; oauth_source = config.oauth_source
                ; dangerously_skip_permissions = key.dangerously_skip_permissions
@@ -3092,7 +3102,7 @@ let run_without_lifecycle
   let effective_effort =
     Acp.resolve_effective_effort
       ?turn_effort:prepared.reasoning_effort
-      ?provider_effort:config.effort
+      ?model_effort:config.effort
       ()
   in
   let effective_mode =
@@ -3945,6 +3955,7 @@ let run_without_lifecycle
           ; strip_env = config.strip_env
           ; skills_dirs
           ; contributor_mode = config.contributor_mode
+          ; start_effort = config.effort
           ; cwd = acp_cwd
           ; oauth_source = config.oauth_source
           ; dangerously_skip_permissions = key.dangerously_skip_permissions

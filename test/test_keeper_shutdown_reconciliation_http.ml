@@ -462,6 +462,36 @@ let test_audit_io_failure_keeps_the_applied_receipt () =
         (Yojson.Safe.Util.member "operation" readback = Keeper_shutdown_store.to_json (load ~config operation))))
 ;;
 
+(* The route admits any Admin, and a person's Keeper is not the operator's to
+   delete, whether or not it ever ran. *)
+let test_a_persons_keeper_is_not_purged () =
+  with_fixture (fun ~config ~router ~operation:_ ~fx ~admin_get:_ ~admin_post ~worker:_ ->
+    let person = "kp-purge-person" in
+    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+      ~keeper_id:"purge-person" ~engine_name:person;
+    let definition =
+      Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:config.base_path person in
+    let written = "[keeper]\ninstructions = \"Only my owner reads this.\"\n" in
+    Fs_compat.mkdir_p (Filename.dirname definition);
+    Out_channel.with_open_bin definition (fun channel -> output_string channel written);
+    let refused what name =
+      let status, _ = http ~router ~headers:admin_post ~meth:"POST"
+        ~path:"/api/v1/dashboard/agents/purge"
+        ~body:(Yojson.Safe.to_string (`Assoc [ "agent_name", `String name ])) () in
+      check int what 403 status;
+      check string "the definition is as it was" written
+        (In_channel.with_open_bin definition In_channel.input_all);
+      check bool "no purge was recorded" true
+        (store_ok (Keeper_shutdown_store.list_for_keeper ~config ~keeper_name:person) = [])
+    in
+    refused "a definition that never ran is refused" person;
+    refused "the name is judged as the purge reads it" (" " ^ person ^ " ");
+    let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String person; "trace_id", `String "purge-person" ])) in
+    ignore (require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta));
+    refused "a Keeper that ran is refused" person)
+;;
+
 let () = run "keeper shutdown acknowledgement HTTP"
   [ "actual router", [ test_case "admin authorization and observational preview" `Quick
         test_real_router_requires_admin_for_preview_and_commit
@@ -469,6 +499,8 @@ let () = run "keeper shutdown acknowledgement HTTP"
         test_commit_rechecks_preview_and_records_verified_actor
     ; test_case "purge admits the captured workspace before existing and new work" `Quick
         test_purge_workspace_admission_and_retry
+    ; test_case "a person's Keeper is not purged" `Quick
+        test_a_persons_keeper_is_not_purged
     ; test_case "explicit task retry authorization CAS and observation" `Quick
         test_explicit_task_retry_authorization_cas_and_readback
     ; test_case "audit I/O preserves the applied receipt" `Quick

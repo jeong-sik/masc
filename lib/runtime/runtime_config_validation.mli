@@ -58,10 +58,17 @@ val window_below_client_floor : Runtime_instance.t -> int option
 (** The resolved window of a Claude Code runtime when its client takes no such
     window. *)
 
-val request_refusal : Runtime_instance.t -> string option
-(** Why admission refuses the request an [Agent_core] runtime sends, with its
-    row's thinking applied as a turn applies it. [None] for an official
-    client, which builds its own request. *)
+type request_refusal =
+  | Inadmissible of string  (** Admission refuses the request, and says why. *)
+  | Reasoning_unsaid
+    (** The row turns the reasoning of the model on or off, and neither the row
+        nor the catalog says that the model reasons. The request would go out
+        without the switch. *)
+
+val request_refusal : Runtime_instance.t -> request_refusal option
+(** Why the request an [Agent_core] runtime sends cannot go out, with its row's
+    thinking applied as a turn applies it. [None] for an official client, which
+    builds its own request. *)
 
 val validate_runtime_thinking_requests :
   Runtime_instance.t list -> (unit, Runtime_config_error.load_failure) result

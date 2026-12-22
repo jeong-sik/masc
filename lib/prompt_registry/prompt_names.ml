@@ -464,6 +464,7 @@ let keeper_world_pending_messages_mention_row =
   "keeper.world.pending_messages.mention_row"
 ;;
 
+let keeper_world_pending_messages_skipped = "keeper.world.pending_messages.skipped"
 let keeper_world_pending_messages_scope_row = "keeper.world.pending_messages.scope_row"
 let keeper_world_own_board_posts_heading = "keeper.world.own_board_posts.heading"
 let keeper_world_own_board_posts_intro = "keeper.world.own_board_posts.intro"

@@ -4466,8 +4466,12 @@ let admitted_config text =
   with
   | [] -> Ok config
   | gaps ->
-    (* A job may call several models of one account. *)
-    Error (refused_at (List.sort_uniq compare (List.map error_of_undeclared_seats gaps)))
+    (* Jobs may call several models of one account, and one number answers for
+       all of them. *)
+    let by_key (left : Runtime_toml.parse_error) (right : Runtime_toml.parse_error) =
+      String.compare left.path right.path
+    in
+    Error (refused_at (List.sort_uniq by_key (List.map error_of_undeclared_seats gaps)))
 ;;
 
 let edit_models ?runtime_config_path ~expected_source_revision changes =

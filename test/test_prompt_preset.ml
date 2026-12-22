@@ -320,6 +320,56 @@ let test_restore_puts_the_saved_state_back () =
       autosave.Preset.instructions)
 ;;
 
+(* Everyone who reads the workspace state reads a preset, and a person's
+   instructions are private to them. *)
+let test_a_persons_instructions_stay_out_of_a_preset () =
+  let open Alcotest in
+  with_base (fun ~base_path ~keepers ~config:_ ->
+    Masc_test_rbac_fixture.with_fixture_eio ~base_path ~operator_keepers:[ "alpha" ] (fun fx ->
+      let person = "kp-preset-person" in
+      let definition = Filename.concat keepers (person ^ ".toml") in
+      let written = "[keeper]\ninstructions = \"Only my owner reads this.\"\n" in
+      Masc_test_rbac_fixture.create_person_keeper
+        fx
+        ~owner:fx.worker_user_id
+        ~keeper_id:"preset-person"
+        ~engine_name:person;
+      write_file definition written;
+      let unregistered = Filename.concat keepers "unregistered.toml" in
+      let unregistered_text = "[keeper]\ninstructions = \"The log names no Keeper for this.\"\n" in
+      write_file unregistered unregistered_text;
+      let snapshot = or_fail (Preset.capture ~base_path ~name:"morning" ~description:"") in
+      check (list (pair string string)) "only the operator's Keeper is captured"
+        [ "alpha", "Do the alpha work." ]
+        snapshot.Preset.instructions;
+      check bool "the comparison takes the same Keepers" true
+        (or_fail (Preset.matches_saved_settings ~base_path snapshot));
+      (* A preset written by hand can still name the two. The autosave has
+         neither text, so a restore must not write over them. *)
+      or_fail
+        (Preset.save
+           ~base_path
+           { snapshot with
+             Preset.name = "by-hand"
+           ; instructions =
+               [ "alpha", "Do the alpha work."
+               ; person, "The operator's words."
+               ; "unregistered", "The operator's words."
+               ]
+           });
+      let report = or_fail (Preset.restore ~base_path "by-hand") in
+      check (list string) "the restore skips what a capture leaves out"
+        [ person; "unregistered" ]
+        (List.sort String.compare
+           (List.map fst report.Preset.instructions_result.Preset.skipped));
+      check (list string) "and writes the operator's" [ "alpha" ]
+        report.Preset.instructions_result.Preset.applied;
+      check string "the person's definition is as it was" written
+        (In_channel.with_open_bin definition In_channel.input_all);
+      check string "the unregistered definition is as it was" unregistered_text
+        (In_channel.with_open_bin unregistered In_channel.input_all)))
+;;
+
 (* A preset saved before a release changed the default is still the
    operator's prompt. It restores, and it keeps the binding it was captured
    with, so the catalog can say the default moved under it rather than
@@ -339,6 +389,35 @@ let test_restore_preserves_manifest_while_journal_retained () =
       (instructions_of ~keepers);
     check bool "instruction failure is reported" true
       (List.mem_assoc "alpha" report.Preset.instructions_result.Preset.skipped))
+;;
+
+(* The autosave is the only way back, so a restore leaves instructions it does
+   not hold as they are. *)
+let test_a_restore_spares_instructions_the_autosave_lacks () =
+  let open Alcotest in
+  with_base (fun ~base_path ~keepers ~config:_ ->
+    let definition = Filename.concat keepers "alpha.toml" in
+    let restore instructions =
+      let morning = or_fail (Preset.capture ~base_path ~name:"spared" ~description:"") in
+      or_fail (Preset.save ~base_path { morning with Preset.instructions });
+      (or_fail (Preset.restore ~base_path "spared")).Preset.instructions_result
+    in
+    (* Two entries for one definition: whichever is written first stands for a
+       writer between the autosave and the other. *)
+    let changed = restore [ "alpha", "One text."; "alpha", "Another text." ] in
+    check (list string) "one is written" [ "alpha" ] changed.Preset.applied;
+    check
+      (list (pair string string))
+      "the other finds that text and is skipped"
+      [ "alpha", "its instructions changed after the autosave" ]
+      changed.Preset.skipped;
+    let unloadable = keeper_toml "The only copy of this." ^ "invented_setting = true\n" in
+    write_file definition unloadable;
+    let refused = restore [ "alpha", "Do the alpha work." ] in
+    check (list string) "a definition that does not load is skipped" [ "alpha" ]
+      (List.map fst refused.Preset.skipped);
+    check string "and keeps its text" unloadable
+      (In_channel.with_open_bin definition In_channel.input_all))
 ;;
 
 let test_override_written_against_an_older_default_still_restores () =
@@ -1674,6 +1753,10 @@ let () =
             test_saved_settings_read_durable_overrides_without_reloading
         ; Alcotest.test_case "restore puts the saved state back and autosaves first" `Quick
             test_restore_puts_the_saved_state_back
+        ; Alcotest.test_case "a person's instructions stay out of a preset" `Quick
+            test_a_persons_instructions_stay_out_of_a_preset
+        ; Alcotest.test_case "a restore spares instructions the autosave lacks" `Quick
+            test_a_restore_spares_instructions_the_autosave_lacks
         ; Alcotest.test_case "preset restores dotted and inline assignments" `Quick
             test_restore_edits_assignments_in_their_original_toml_layout
         ; Alcotest.test_case "restore preserves manifest while journal retained" `Quick

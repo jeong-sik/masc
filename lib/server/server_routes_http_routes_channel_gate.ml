@@ -474,6 +474,8 @@ let respond_keeper_tool_json ?config ?(project = Fun.id) ?(kind = Pool_work.Cpu)
   let config = match config with
     | Some config -> config
     | None -> Mcp_server.workspace_config state in
+  (* Read here: the worker below does not run on the request's fiber. *)
+  let keeper_caller = Server_routes_http_routes_activity.http_keeper_caller () in
   (* Metadata, history, ledger projection and HTTP encoding belong off the
      HTTP scheduler; the sandbox read uses IO weight because it can wait for
      runtime processes. The response stays on the request's own domain without
@@ -481,8 +483,8 @@ let respond_keeper_tool_json ?config ?(project = Fun.id) ?(kind = Pool_work.Cpu)
   let result =
     compute_gate_tool_result ~config ~kind ~sw ~clock ~tool_name
       ~read:(fun ~config ~sw ->
-        project, Keeper_tool_surface.dispatch (gate_keeper_ctx ~config ~sw ~clock state)
-          ~name:tool_name ~args)
+        project, Keeper_tool_surface.dispatch ~keeper_caller
+          (gate_keeper_ctx ~config ~sw ~clock state) ~name:tool_name ~args)
   in
   respond_gate_tool_result request reqd result
 

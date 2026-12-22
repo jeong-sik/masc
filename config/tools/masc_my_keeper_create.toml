@@ -2,11 +2,13 @@ name = "masc_my_keeper_create"
 domain = "keepers"
 title = "Create My Keeper"
 description = """
-Make a Keeper that you own. The answer is JSON with record "made", or \
-"existing" when you made a Keeper of this name before. The name is your \
-own: a Keeper of the same name that another person made is another \
-Keeper. Give the Keeper a Runtime with \
-masc_my_keeper_assign before you ask it anything."""
+Make a Keeper that you own, with the definition the server starts it from. \
+The answer is JSON with record "made", or "existing" when you made a Keeper \
+of this name before, and definition "written", or "existing" when it had \
+one. A call that gives other instructions or another activation_mode than \
+the Keeper has is refused, and the Keeper keeps its own. The name is your own: a \
+Keeper of the same name that another person made is another Keeper. Give \
+the Keeper a Runtime with masc_my_keeper_assign before you ask it anything."""
 defer_loading = true
 
 [[params]]
@@ -16,3 +18,22 @@ required = true
 min_length = 1
 description = """
 The name of the Keeper: letters, digits, dot, underscore and hyphen."""
+
+[[params]]
+name = "instructions"
+type = "string"
+min_length = 1
+description = """
+What the Keeper is told about its work, up to 12 KiB. Without it the Keeper is told to \
+answer your messages. It holds when the server runs the Keeper: the chat of \
+its own screen in the dashboard, patches and the turns it takes on its own. \
+masc_my_keeper_turn does not use it."""
+
+[[params]]
+name = "activation_mode"
+type = "string"
+enum = ["on_demand", "autonomous"]
+description = """
+on_demand, the default: the Keeper runs when your message or a patch wakes \
+it. autonomous: once it has a Runtime, it also takes turns of its own, on \
+your subscription."""

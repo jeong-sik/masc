@@ -1070,12 +1070,13 @@ let refresh_failure_reason_after_turn ~registry_entry ~turn_fail_count =
    wait cleanly for the staggered tick or periodic boundary instead of
    spinning back-to-back turns. *)
 let pending_stimulus_remains ~ctx ~keeper_name =
+  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
   match
     Keeper_registry_event_queue.peek_when_result
       ~base_path:ctx.config.base_path
       keeper_name
       ~now:(Time_compat.now ())
-      ~ready:Keeper_arrived_stimuli.follows_up_at_once
+      ~ready:(fun row -> opens_a_turn row && Keeper_arrived_stimuli.follows_up_at_once row)
   with
   | Ok (Some _) -> true
   | Ok None -> false
@@ -1135,12 +1136,13 @@ let current_keepalive_meta ~(ctx : _ context) ~(fallback : keeper_meta) =
    urgency) that should wake on this Keeper's deterministic staggered tick
    grid rather than sleeping the full adaptive idle interval. *)
 let pending_at_tick_stimulus_remains ~ctx ~keeper_name =
+  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
   match
     Keeper_registry_event_queue.peek_when_result
       ~base_path:ctx.config.base_path
       keeper_name
       ~now:(Time_compat.now ())
-      ~ready:Keeper_arrived_stimuli.wakes_at_tick
+      ~ready:(fun row -> opens_a_turn row && Keeper_arrived_stimuli.wakes_at_tick row)
   with
   | Ok (Some _) -> true
   | Ok None -> false
@@ -1254,7 +1256,6 @@ let run_keepalive_unified_turn
       ~pending_board_events
       ~(stop : bool Atomic.t)
       ~(proactive_warmup_elapsed : bool)
-      ~(reactive_wake : bool)
       ~(shared_context : Agent_core.Context.t)
       ~(deferred_runtime_lane :
           assignment_id:string -> Keeper_turn_driver.deferred_runtime_lane option)
@@ -1639,7 +1640,7 @@ let run_keepalive_unified_turn
               peeked)
           in
           let turn_input =
-            Keeper_heartbeat_source_batch.for_turn ~reactive:reactive_wake !source_batch
+            Keeper_heartbeat_source_batch.for_turn ~channel:turn_decision.channel !source_batch
           in
           let run_fresh_cycle () =
             match hitl_resolutions with
@@ -1931,12 +1932,6 @@ let run_heartbeat_loop
      Avoids re-parsing the JSON file on every heartbeat cycle when
      no operator has modified it.  Initialized to 0.0 so the first
      cycle always reads. *)
-  (* Wake-source carry (thundering-herd fix). Records whether the most recent
-     sleep ended via an external broadcast wakeup ([Woken]) or this keeper's own
-     cadence timer ([Timeout]). Read at turn dispatch so a broadcast-driven early
-     wake does not let the GLOBAL task backlog drive a turn on every keeper at
-     once. Single-fiber owned, like the other loop-local refs above. *)
-  let last_wake_source = ref Keeper_keepalive_signal.Timeout in
   let cadence_clock = Monotonic_deadline.start () in
   let cadence_now () = Monotonic_deadline.elapsed_seconds cadence_clock in
   let base_interval_sec () =
@@ -2084,15 +2079,6 @@ let run_heartbeat_loop
                around the dispatch and the pre/post guards mirror [hb_turn]
                transition [Hb_running -> Hb_idle]. *)
             turn_running := true;
-            (* [Woken] => this cycle was triggered by an external broadcast, not
-               the keeper's own cadence. The distinction is recorded as the
-               turn's wake reason. *)
-            let reactive_wake =
-              match !last_wake_source with
-              | Keeper_keepalive_signal.Woken -> true
-              | Keeper_keepalive_signal.Timeout | Keeper_keepalive_signal.Stopped ->
-                false
-            in
             let r =
               run_keepalive_unified_turn
                 ~periodic_due
@@ -2102,7 +2088,6 @@ let run_heartbeat_loop
                 ~pending_board_events
                 ~stop
                 ~proactive_warmup_elapsed
-                ~reactive_wake
                 ~shared_context
                 ~deferred_runtime_lane
                 ~on_deferred_runtime_consumed:
@@ -2224,14 +2209,10 @@ let run_heartbeat_loop
         Keeper_keepalive_signal.(
           record_stage stage_timing.board ~started:t_board_start ~finished:t_board_end;
           record_stage stage_timing.turn ~started:t_turn_start ~finished:t_turn_end);
-        (* Carry the inter-cycle sleep result into the next iteration so the
-           turn evaluator can distinguish a broadcast wakeup ([Woken]) from this
-           keeper's configured cadence ([Timeout]).
-
-           A nonempty batch can settle at a checkpoint if every admitted
+        (* A nonempty batch can settle at a checkpoint if every admitted
            source has a receipt or a confirmed withdrawal. The queue can
-           then supply the next [Woken] input. Any retained source keeps
-           that path closed so the loop does not repeat unfinished work
+           then supply the next cycle's input at once. Any retained source
+           keeps that path closed so the loop does not repeat unfinished work
            back to back.
 
            A failed cycle follows [turn_outcome.after_failure]
@@ -2355,21 +2336,25 @@ let run_heartbeat_loop
             ~pending_stimulus:(fun () ->
               pending_stimulus_remains ~ctx ~keeper_name:m.name)
         in
-        last_wake_source :=
-          (if next_cycle_now
-           then Keeper_keepalive_signal.Woken
-           else
-             Keeper_keepalive_signal.interruptible_sleep
-               ~cadence_sleeping
-               ~on_cadence_sleeping_changed:(fun () ->
-                 Dashboard_observation_commit.written ~base_path:ctx.config.base_path
-                   ~scope:`Workspace `Telemetry)
-               ~wake_policy
-               ~interrupt_when
-               ~clock:ctx.clock
-               ~stop
-               ~wakeup
-               sleep_duration);
+        if not next_cycle_now
+        then (
+          match
+            Keeper_keepalive_signal.interruptible_sleep
+              ~cadence_sleeping
+              ~on_cadence_sleeping_changed:(fun () ->
+                Dashboard_observation_commit.written ~base_path:ctx.config.base_path
+                  ~scope:`Workspace `Telemetry)
+              ~wake_policy
+              ~interrupt_when
+              ~clock:ctx.clock
+              ~stop
+              ~wakeup
+              sleep_duration
+          with
+          (* The next cycle decides why it runs from what it finds. *)
+          | Keeper_keepalive_signal.Stopped
+          | Keeper_keepalive_signal.Woken
+          | Keeper_keepalive_signal.Timeout -> ());
         (* The wake that ended the sleep is consumed, and the invalidation
            below can suspend. The next cycle is before its turn from here. A
            stop leaves through the [finally] that clears this. *)

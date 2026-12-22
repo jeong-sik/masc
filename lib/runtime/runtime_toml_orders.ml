@@ -344,13 +344,6 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
            ~min_p:model_values.min_p
        @ Runtime_toml_bindings.ollama_only_refusals ~path provider binding_values)
   in
-  let* () =
-    match provider.acp with
-    | None -> Ok ()
-    | Some options ->
-      Runtime_acp_client.validate_session_effort ~driver:options.driver step.effort
-      |> Result.map_error (error (dotted [ path; effort_key ]))
-  in
   let effort, switch = Schema.reasoning_of_step step in
   let spec =
     { model_values with
@@ -361,10 +354,14 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     ; streaming = facts.streaming
     ; capabilities = facts.capabilities
     ; max_context = facts.max_context
-    ; thinking_support = (if Option.is_some switch then switch else facts.thinking_support)
-      (* A step that says nothing about reasoning leaves it to the service,
-         and says so: a wire that reasons on its own refuses silence. *)
-    ; reasoning_uncontrolled = Option.is_none step.effort && Option.is_none step.thinking
+    ; thinking_support = facts.thinking_support
+    ; thinking_control =
+        (match switch, effort with
+         | Some on, (Some _ | None) -> Switched on
+         | None, Some _ -> As_supported
+         (* A step that says nothing about reasoning leaves it to the service,
+            and says so: a wire that reasons on its own refuses silence. *)
+         | None, None -> Uncontrolled)
     }
   in
   Ok

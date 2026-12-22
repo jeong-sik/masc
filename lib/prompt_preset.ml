@@ -5,7 +5,10 @@
      operator layer: the managed prompt files under [.masc/config/prompts]
      are re-synced from the binary at every boot, so a preset that copied
      them would be undone by the next start.
-   - each keeper's [keeper.instructions] in [.masc/config/keepers/<name>.toml].
+   - [keeper.instructions] of each of the operator's keepers, in
+     [.masc/config/keepers/<name>.toml]. A person's Keeper is not the
+     operator's: everyone who reads the workspace state reads a preset, and
+     that text is its owner's.
    - [\[runtime.assignments\]] and [\[runtime.exact_output_lanes.*\]] of
      runtime.toml — keeper routing, and the librarian / judge lanes.
 
@@ -536,24 +539,69 @@ let report_to_json (r : restore_report) : Yojson.Safe.t =
 
 (* ── Capture ───────────────────────────────────────────────────────── *)
 
+type left_out =
+  | Not_the_operators of string
+  | Owner_unread of string
+
+(* Whether a preset holds the instructions of a Keeper. Capture and restore
+   ask the same question. [keeper] is the TOML file name: what restore resolves, and what the
+   authorization log names a Keeper by ([keeper.name] may differ from it). A
+   definition the log names no Keeper for is left out like a person's:
+   nothing says whose words it holds. *)
+let preset_holds () =
+  let whose = Runtime_account_access.(engine_keeper_admission_of (read_once ())) in
+  fun keeper ->
+    match whose keeper with
+    | Runtime_account_access.Registered_operator_keeper -> Ok ()
+    | Runtime_account_access.Active_person_keeper _
+    | Runtime_account_access.Owner_disabled _ ->
+      Error
+        (Not_the_operators
+           (Keeper_access.definition_refusal_to_string ~keeper Keeper_access.Persons_keeper))
+    | Runtime_account_access.Unregistered_keeper ->
+      Error
+        (Not_the_operators
+           (Printf.sprintf "the authorization log names no Keeper %s" keeper))
+    | Runtime_account_access.Authz_uncertain ->
+      Error
+        (Owner_unread
+           (Keeper_access.definition_refusal_to_string
+              ~keeper
+              Keeper_access.Authorization_unread))
+;;
+
+let operator_definitions dir =
+  let holds = preset_holds () in
+  List.fold_right
+    (fun (path, discovery) found ->
+      let* found = found in
+      let keeper = Filename.remove_extension (Filename.basename path) in
+      match holds keeper with
+      | Ok () -> Ok ((keeper, path, discovery) :: found)
+      | Error (Not_the_operators _) -> Ok found
+      | Error (Owner_unread reason) -> Error reason)
+    (Keeper_types_profile_toml.discover_keepers_toml_with_paths dir)
+    (Ok [])
+;;
+
+let definition_instructions keeper (defaults : Keeper_types_profile.keeper_profile_defaults) =
+  Option.map
+    (fun text -> keeper, text)
+    defaults.Keeper_types_profile_defaults.instructions
+;;
+
 let capture_instructions ~base_path =
   let dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   if not (Fs_compat.is_directory dir)
-  then []
+  then Ok []
   else
-    Keeper_types_profile.discover_keepers_toml dir
-    |> List.filter_map (function
-      | Keeper_types_profile.Loaded { keeper_name = _; defaults } ->
-        (* Keyed by the TOML file name, which is what restore resolves;
-           [keeper.name] may differ from it. *)
-        (match
-           ( defaults.Keeper_types_profile_defaults.manifest_path
-           , defaults.Keeper_types_profile_defaults.instructions )
-         with
-         | Some path, Some text ->
-           Some (Filename.remove_extension (Filename.basename path), text)
-         | _ -> None)
-      | Keeper_types_profile.Invalid _ -> None)
+    operator_definitions dir
+    |> Result.map
+         (List.filter_map (fun (keeper, (_ : string), discovery) ->
+            match discovery with
+            | Keeper_types_profile.Loaded { keeper_name = _; defaults } ->
+              definition_instructions keeper defaults
+            | Keeper_types_profile.Invalid _ -> None))
 ;;
 
 let parse_error_line (e : Runtime_toml.parse_error) =
@@ -606,6 +654,7 @@ let capture ~base_path ~name ~description =
   else
     guard (fun () ->
       let* assignments, lanes = capture_runtime ~base_path in
+      let* instructions = capture_instructions ~base_path in
       Ok
         { name
         ; description
@@ -616,7 +665,7 @@ let capture ~base_path ~name ~description =
              the autosave a restore takes for safety is empty in exactly the
              case it was meant for. *)
         ; prompt_overrides = Prompt_registry.persisted_entries ()
-        ; instructions = capture_instructions ~base_path
+        ; instructions
         ; assignments
         ; lanes
         })
@@ -1076,15 +1125,41 @@ let restore_prompt_overrides ~base_path (entries : Override.entry list) =
   result)
 ;;
 
-let restore_instructions ~base_path instructions =
+(* The definition still has what the autosave took from it, or had none then
+   and has none now. Asked inside the manifest lock, so no writer of this
+   server comes between the answer and the write. *)
+let autosave_has ~saved keeper path =
+  match Keeper_types_profile_toml.load_keeper_toml path with
+  | Error error ->
+    Error
+      ("its definition does not load, so the autosave lacks it: "
+       ^ Keeper_types_profile_toml.keeper_toml_load_error_to_string error)
+  | Ok ((_ : string), defaults) ->
+    if
+      Option.equal
+        String.equal
+        defaults.Keeper_types_profile_defaults.instructions
+        (List.assoc_opt keeper saved)
+    then Ok ()
+    else Error "its instructions changed after the autosave"
+;;
+
+let restore_instructions ~base_path ~saved instructions =
+  let holds = preset_holds () in
   List.fold_left
     (fun acc (keeper, text) ->
-      match Config_dir_resolver.keeper_toml_path_opt_for_base_path ~base_path keeper with
-      | Some path when Sys.file_exists path ->
+      match
+        ( holds keeper
+        , Config_dir_resolver.keeper_toml_path_opt_for_base_path ~base_path keeper )
+      with
+      | Error (Not_the_operators reason | Owner_unread reason), _ ->
+        { acc with skipped = (keeper, reason) :: acc.skipped }
+      | Ok (), Some path when Sys.file_exists path ->
         (match
            Runtime.with_manifest_config_lock ~manifest_path:path
              ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
              (fun () ->
+               let* () = autosave_has ~saved keeper path in
                Keeper_toml_loader.edit_keeper_toml_fields_strict_staged
                  ~path
                  [ "instructions", Keeper_toml_loader.Set (Keeper_toml_loader.Toml_string text) ]
@@ -1096,7 +1171,8 @@ let restore_instructions ~base_path instructions =
              skipped =
                (keeper, detail) :: acc.skipped
            })
-      | Some _ | None -> { acc with skipped = (keeper, "no keeper TOML") :: acc.skipped })
+      | Ok (), (Some _ | None) ->
+        { acc with skipped = (keeper, "no keeper TOML") :: acc.skipped })
     { applied = []; skipped = [] }
     instructions
   |> finish
@@ -1328,7 +1404,7 @@ let restore_locked_with_config_commit ~commit ~base_path name =
   in
   let* () = save ~base_path current in
   let prompt_overrides_result = restore_prompt_overrides ~base_path target.prompt_overrides in
-  let instructions_result = restore_instructions ~base_path target.instructions in
+  let instructions_result = restore_instructions ~base_path ~saved:current.instructions target.instructions in
   let runtime_result, skipped_assignments, skipped_lanes =
     restore_runtime ~commit ~base_path ~assignments:target.assignments ~lanes:target.lanes
   in
@@ -1498,19 +1574,17 @@ let matches_saved_settings ~base_path snapshot =
       if Fs_compat.is_file dir then
         Error (dir ^ ": expected a Keeper configuration directory")
       else
-        Keeper_types_profile_toml.discover_keepers_toml_with_paths dir
-        |> List.fold_left (fun result (path, discovery) ->
+        let* definitions = operator_definitions dir in
+        List.fold_left (fun result (keeper, path, discovery) ->
           let* instructions = result in
           match discovery with
           | Keeper_types_profile.Invalid { error; _ } ->
               Error (path ^ ": " ^ Keeper_types_profile.keeper_toml_load_error_to_string error)
           | Keeper_types_profile.Loaded { defaults; _ } ->
-              let entry = Option.map (fun text ->
-                Filename.remove_extension (Filename.basename path), text)
-                defaults.Keeper_types_profile_defaults.instructions
-              in
-              Ok (match entry with None -> instructions | Some entry -> entry :: instructions))
-          (Ok [])
+              Ok (match definition_instructions keeper defaults with
+                | None -> instructions
+                | Some entry -> entry :: instructions))
+          (Ok []) definitions
     in
     let* assignments, lanes = capture_runtime ~base_path in
     Ok (same_settings snapshot

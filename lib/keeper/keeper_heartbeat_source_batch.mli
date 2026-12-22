@@ -36,8 +36,15 @@ val validate :
     becomes an admitted source and is not returned by [selections]. *)
 
 type turn_input
-val for_turn : reactive:bool -> t -> turn_input
+val for_turn : channel:Keeper_world_observation.keeper_cycle_channel -> t -> turn_input
+(** [channel] is the one the cycle was decided on
+    ({!Keeper_world_observation.keeper_cycle_decision}). *)
+
 val sources : turn_input -> t
 val wake : turn_input -> Keeper_registry.wake_reason
-(** Project payloads only at the observation/prompt boundary. Reactive empty
-    input and a cadence tick remain distinct. No Fresh/Resume is inferred. *)
+(** Project payloads only at the observation/prompt boundary. An input without
+    rows is named by its channel: [Proactive_tick] when the Keeper's own
+    schedule decided the cycle, [Woken []] when something it read elsewhere
+    did. What started the cycle does not tell the two apart: the boundary can
+    fall due while a woken cycle waits for its turn, and a turn that rolled over
+    runs on without a sleep. No Fresh/Resume is inferred. *)

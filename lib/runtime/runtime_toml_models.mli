@@ -13,6 +13,9 @@ val legacy_model_capability_keys : string list
 
 val legacy_model_keys : string list
 
+val thinking_control_format_key : string
+(** The capability that says how a wire switches reasoning on and off. *)
+
 val sampling_capability_errors :
   path:string ->
   described_at:string ->

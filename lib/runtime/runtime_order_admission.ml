@@ -1,5 +1,6 @@
 open Runtime_schema
 module Catalog = Runtime_service_catalog
+module Services = Runtime_toml_services
 module Effort = Llm_provider.Reasoning_effort
 module Refusal = Runtime_config_error
 
@@ -19,16 +20,29 @@ let window_fault made : Refusal.step_fault option =
    leaves the service to its own default. A step that only turns reasoning off
    has no level, so only the request can say whether the wire has a switch. *)
 let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option =
-  let level, _ = reasoning_of_step step in
-  match level, takes with
-  | Some level, Some takes when not (List.exists (Effort.equal level) takes) ->
+  let table = Services.model_path step.service step.model in
+  match reasoning_of_step step, takes with
+  | (Some level, (Some _ | None)), Some takes when not (List.exists (Effort.equal level) takes) ->
     Some (Refusal.Effort_not_taken takes)
-  | Some _, (Some _ | None) | None, (Some _ | None) ->
-    (match step.effort, step.thinking with
-     | None, None -> None
-     | Some _, (Some _ | None) | None, Some _ ->
-       List.find_map Runtime_config_validation.request_refusal made
-       |> Option.map (fun reason -> Refusal.Request_refused reason))
+  | (None, None), (Some _ | None) -> None
+  | ((Some _, (Some _ | None)) | (None, Some _)), (Some _ | None) ->
+    List.find_map Runtime_config_validation.request_refusal made
+    |> Option.map (fun refusal ->
+      Refusal.Request_refused
+        (match refusal with
+         | Runtime_config_validation.Reasoning_unsaid ->
+           Printf.sprintf
+             "nothing says whether %S reasons; state its %s in [%s]"
+             step.model
+             Services.thinking_support_key
+             table
+         | Inadmissible reason ->
+           Printf.sprintf
+             "%s; leave it out of the step, or state how the service switches it: %s in [%s.%s]"
+             reason
+             Runtime_toml_models.thinking_control_format_key
+             table
+             Runtime_number_key.capabilities_table))
 ;;
 
 let step_faults ~snapshot ~knows ~described ~made (step : order_step) : Refusal.step_fault list =
@@ -37,7 +51,8 @@ let step_faults ~snapshot ~knows ~described ~made (step : order_step) : Refusal.
   then [ Unknown_service ]
   else (
     match
-      stated (fun spec -> spec.max_context), Catalog.max_context snapshot step.service ~model:step.model
+      ( stated (fun spec -> spec.max_context)
+      , Catalog.max_context snapshot step.service ~model:step.model )
     with
     | None, None -> [ Unknown_window ]
     | Some _, (Some _ | None) | None, Some _ ->

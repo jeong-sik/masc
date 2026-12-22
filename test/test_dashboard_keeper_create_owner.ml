@@ -146,6 +146,51 @@ let test_a_person_keepers_name_is_refused () =
     Alcotest.(check bool) "no operator definition is written" false (definition_exists ~config name))
 ;;
 
+(* The editor's routes admit any Admin, and a person's definition is its
+   owner's. A preview answers with the lines around the change, so it is
+   refused as the write is. *)
+let test_a_persons_definition_is_not_opened () =
+  with_fixture (fun ~config fx ->
+    let name = "kp-dashboard-private" in
+    Masc_test_rbac_fixture.create_person_keeper
+      fx
+      ~owner:fx.worker_user_id
+      ~keeper_id:"dashboard-private"
+      ~engine_name:name;
+    let path = definition_path ~config name in
+    let written = "[keeper]\ninstructions = \"Only my owner reads this.\"\n" in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc written);
+    let edit ~dry_run =
+      Patch.config_patch_json
+        ~config
+        ~actor:"dashboard-test"
+        ~caller:(Some (admin_caller fx))
+        ~body_str:
+          (Yojson.Safe.to_string
+             (`Assoc
+                 [ "target", `String ("keeper:" ^ name)
+                 ; "dry_run", `Bool dry_run
+                 ; "changes", `List [ set_keeper "instructions" "The operator's words." ]
+                 ]))
+        ()
+    in
+    Alcotest.(check int)
+      "the schema is refused"
+      403
+      (status_of
+         (Patch.config_schema_json
+            ~base_path:config.Workspace.base_path
+            ~target:(Patch.Target_keeper name)
+            ()));
+    Alcotest.(check int) "the preview is refused" 403 (status_of (edit ~dry_run:true));
+    Alcotest.(check int) "the write is refused" 403 (status_of (edit ~dry_run:false));
+    Alcotest.(check string)
+      "the definition is as it was"
+      written
+      (In_channel.with_open_bin path In_channel.input_all))
+;;
+
 let test_a_refused_create_records_no_owner () =
   with_fixture (fun ~config fx ->
     let name = "dashboard-existing" in
@@ -318,6 +363,10 @@ let () =
             "a person's Keeper name is refused"
             `Quick
             test_a_person_keepers_name_is_refused
+        ; Alcotest.test_case
+            "a person's definition is not opened"
+            `Quick
+            test_a_persons_definition_is_not_opened
         ; Alcotest.test_case
             "a refused create records no owner"
             `Quick

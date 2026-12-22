@@ -15,10 +15,15 @@ type error =
   | Config_root_unavailable of string
   | Read_failed of { path : string; detail : string }
   | Configuration_lock_failed of string
+  | Owner_unread of string
+      (** The authorization records cannot say whose Keepers these are. *)
   | Invalid_bundle of World_configuration_bundle.error
 
 type receipt =
   { bundle : World_configuration_bundle.t
+  ; persons_keepers : string list
+      (** Names of the declarations left out because they are a person's: only
+          the owner reads one ({!Keeper_access.operator_edits_definition}). *)
   ; lock_warnings : Runtime.config_lock_warning list
   }
 
@@ -26,7 +31,8 @@ val capture : base_path:string -> (receipt, error) result
 (** Uses the resolved config root and the explicit workspace's durable
     override file. Missing documents are
     recorded as absent; unreadable/malformed files fail rather than silently
-    reducing the exported fleet. Does not modify or activate configuration.
+    reducing the exported fleet. A person's declaration is not opened, and
+    [persons_keepers] names it. Does not modify or activate configuration.
     File-lock admission may create its ordinary lock file. *)
 
 val error_to_string : error -> string

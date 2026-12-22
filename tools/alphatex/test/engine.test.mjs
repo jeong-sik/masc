@@ -1,8 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { midi } from '@coderline/alphatab'
-import { readScore, renderScore, midiForScore, createAudioExporter } from '../engine.mjs'
+import { readScore, renderScore } from '../engine.mjs'
 import { errorDetail } from '../diagnostics.mjs'
 
 const bass = String.raw`\title "반음 연결 연습"
@@ -40,26 +39,6 @@ test('interactive pages rasterize official systems without allocating one whole-
   assert.equal(last.pages[0].width, 600)
   assert.ok(first.pages[0].height < 1000)
   assert.ok(last.pages[0].height < 1000)
-})
-
-test('official MIDI generation produces notes for playback', () => {
-  const { midi } = midiForScore(bass, { smf1Mode: true })
-  assert.equal(Buffer.from(midi.toBinary()).subarray(0, 4).toString(), 'MThd')
-})
-
-test('official synthesizer produces audible PCM, including the score duration', () => {
-  const exporter = createAudioExporter(String.raw`\instrument 34 \tuning (G2 D2 A1 E1) :4 5.3 r 7.2 r`)
-  let peak = 0
-  let samples = 0
-  for (let chunk; (chunk = exporter.render(500));) {
-    samples += chunk.samples.length
-    for (const sample of chunk.samples) {
-      assert.ok(Number.isFinite(sample))
-      peak = Math.max(peak, Math.abs(sample))
-    }
-  }
-  assert.ok(peak > 0.001, `silent audio: peak ${peak}`)
-  assert.ok(samples >= 44100 * 2, `unexpectedly short audio: ${samples}`)
 })
 
 test('rejects the screenshot singular staff tab, preserving the actual syntax error', () => {
@@ -116,79 +95,4 @@ C3.2 G2 |
 
 test('invalid source does not turn into a successful empty score', () => {
   assert.throws(() => readScore(String.raw`\nonexistentDirective 123`))
-})
-
-test('solo percussion tracks match isolated parts even when they share MIDI channel 9', () => {
-  const parts = [
-    String.raw`\track "Kick" \instrument percussion :4 36 36 36 36`,
-    String.raw`\track "Snare" \instrument percussion :4 38 38 38 38`,
-  ]
-  const source = parts.join(' | ')
-  assert.deepEqual(readScore(source).score.tracks.map(track => track.playbackInfo.primaryChannel), [9, 9])
-  const pcm = (text, tracks) => {
-    const chunks = []
-    const exporter = createAudioExporter(text, { tracks })
-    for (let chunk; (chunk = exporter.render(500));) {
-      chunks.push(Buffer.from(chunk.samples.buffer, chunk.samples.byteOffset, chunk.samples.byteLength))
-    }
-    return Buffer.concat(chunks)
-  }
-  const kick = pcm(source, [0])
-  const snare = pcm(source, [1])
-  assert.deepEqual(kick, pcm(parts[0]))
-  assert.deepEqual(snare, pcm(parts[1]))
-  assert.notDeepEqual(kick, snare)
-})
-
-test('selected tracks retain global repeat and tempo order without accepting missing tracks', () => {
-  const source = String.raw`\tempo 80 \track "First" \ro :4 0.6 r r r | \tempo 120 \rc 2 0.6 r r r |
-\track "Second" :4 3.3 r r r | 5.3 r r r`
-  const full = midiForScore(source)
-  const selected = midiForScore(source, { tracks: [1] })
-  assert.equal(selected.score.tracks.length, 2)
-  assert.equal(selected.score.tracks[1].name, 'Second')
-  assert.equal(selected.score.tracks[1].index, 1)
-  assert.deepEqual(
-    selected.generator.tickLookup.masterBars.map(bar => [bar.start, bar.end, bar.masterBar.index, bar.tempoChanges]),
-    full.generator.tickLookup.masterBars.map(bar => [bar.start, bar.end, bar.masterBar.index, bar.tempoChanges]),
-  )
-  for (const tracks of [[], [-1], [2], [0.5]]) {
-    assert.throws(() => createAudioExporter(source, { tracks }), /existing score track indices/)
-  }
-})
-
-test('solo retains full-score pickup and grace timing plus channel/global events', () => {
-  const sources = [
-    String.raw`\tempo 80 \track "Long pickup" \ac :4 0.6 0.6 | :4 0.6 r r r |
-\track "Short pickup" :4 3.3 | :4 5.3 r r r`,
-    String.raw`\tempo 80 \track "Grace" :8 3.3{gr} 3.3 4.3 5.3 | :4 0.6 r r r |
-\track "Plain" :4 3.3 r r r | :4 5.3 r r r`,
-  ]
-  for (const source of sources) {
-    const full = midiForScore(source)
-    const selected = midiForScore(source, { tracks: [1] })
-    assert.equal(selected.midi.format, full.midi.format)
-    assert.equal(selected.midi.division, full.midi.division)
-    assert.equal(selected.midi.tickShift, full.midi.tickShift)
-    const grid = value => value.generator.tickLookup.masterBars.map(bar =>
-      [bar.start, bar.end, bar.masterBar.index, bar.tempoChanges])
-    assert.deepEqual(grid(selected), grid(full))
-    // Every retained event must keep its full-score order and original tick,
-    // including the unselected track 0's global end/tempo and channel state.
-    let cursor = 0
-    for (const event of selected.midi.events) {
-      while (cursor < full.midi.events.length
-        && JSON.stringify(full.midi.events[cursor]) !== JSON.stringify(event)) cursor++
-      assert.ok(cursor < full.midi.events.length)
-      cursor++
-    }
-    const selectedNotes = selected.midi.events.filter(event =>
-      event.type === midi.MidiEventType.NoteOn || event.type === midi.MidiEventType.NoteOff)
-    assert.ok(selectedNotes.length > 0)
-    assert.ok(selectedNotes.every(event => event.track === 1))
-    const globalTypes = new Set([midi.MidiEventType.TimeSignature, midi.MidiEventType.TempoChange,
-      midi.MidiEventType.EndOfTrack, midi.MidiEventType.ProgramChange, midi.MidiEventType.ControlChange])
-    const channelAndGlobal = events => events.filter(event => globalTypes.has(event.type))
-    assert.deepEqual(channelAndGlobal(selected.midi.events), channelAndGlobal(full.midi.events))
-  }
 })

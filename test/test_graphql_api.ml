@@ -9771,6 +9771,43 @@ let test_patchbay_configured_keepers_and_set_keeper_group () =
   Alcotest.(check int)
     "snapshot reflects unassign immediately" 0 (List.length members3)
 
+(* 18a. The operator's editors do not open the definition of a person's
+        Keeper: an Admin neither reads it through configSchema nor seats its
+        Keeper in a group, which would add the group's instructions. *)
+let test_a_persons_definition_is_not_opened () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun fx ->
+  let person = "kp-graphql-person" in
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"graphql-person" ~engine_name:person;
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  mkdir_p keepers_dir;
+  let path = Filename.concat keepers_dir (person ^ ".toml") in
+  let written = "[keeper]\ninstructions = \"Only my owner reads this.\"\n" in
+  write_raw path written;
+  let caller = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let read =
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("target", `String ("keeper:" ^ person)) ])
+      "query($target: String!) { configSchema(target: $target) { __typename } }"
+  in
+  Alcotest.(check int)
+    "configSchema refuses" 1
+    (List.length (gql_list (gql_member "errors" read)));
+  let seated =
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("keeperName", `String person) ])
+      {|mutation($keeperName: String!) {
+          setKeeperGroup(keeperName: $keeperName, groupId: null) { __typename } }|}
+    |> gql_member "data" |> gql_member "setKeeperGroup"
+  in
+  Alcotest.(check string)
+    "setKeeperGroup refuses" "KeeperGroupValidationFailure"
+    (gql_string (gql_member "__typename" seated));
+  Alcotest.(check string)
+    "the definition is as it was" written
+    (In_channel.with_open_bin path In_channel.input_all)
+
 (* 18b. setKeeperGroup, deleteKeeperGroup and the dashboard config patch
         wait for the locks the other group and Keeper writers hold. The
         test holds a lock, starts the write, and checks after
@@ -13343,6 +13380,8 @@ let () =
             `Quick test_patchbay_rbac_and_get_mutation_rejection
         ; test_case "configuredKeeperNames, setKeeperGroup"
             `Quick test_patchbay_configured_keepers_and_set_keeper_group
+        ; test_case "a person's definition is not opened"
+            `Quick test_a_persons_definition_is_not_opened
         ; test_case "setKeeperGroup and deleteKeeperGroup wait for group and Keeper locks"
             `Quick test_patchbay_group_membership_waits_for_locks
         ; test_case "deleteKeeperGroup refuses while a config journal awaits recovery"

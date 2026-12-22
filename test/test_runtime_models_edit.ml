@@ -667,10 +667,15 @@ let test_a_job_needs_the_seats_of_its_clients () =
     let edit changes =
       Runtime.edit_models ~runtime_config_path:path ~expected_source_revision:(revision file) changes
     in
-    let reads = set_job "librarian_exact" ~steps:(Some [ step "claude-code" "claude-opus-5-6" ]) in
+    let opus = step "claude-code" "claude-opus-5-6" in
+    let reads = set_job "librarian_exact" ~steps:(Some [ opus; { opus with effort = Some High } ]) in
     (match edit [ reads ] with
      | Error (Models_refused [ Invalid { path; message = _ } ]) ->
-       check string "the account that states none" "providers.first.max-concurrent" path
+       check
+         string
+         "the account that states none, once for both of its runtimes"
+         "providers.first.max-concurrent"
+         path
      | Error error -> failf "refused otherwise: %s" (failure error)
      | Ok _ -> fail "a job was given a client with no seats");
     check string "nothing is written" file (read ());
@@ -683,7 +688,12 @@ let test_a_job_needs_the_seats_of_its_clients () =
       check
         (list (list string))
         "the job is in the file"
-        [ [ "first.claude-opus-5-6"; "second.claude-opus-5-6" ] ]
+        [ [ "first.claude-opus-5-6"
+          ; "second.claude-opus-5-6"
+          ; "first.claude-opus-5-6-high"
+          ; "second.claude-opus-5-6-high"
+          ]
+        ]
         (List.map
            (fun (job : Schema.exact_output_lane_decl) -> job.slot_ids)
            (loaded (read ())).exact_output_lane_decls))

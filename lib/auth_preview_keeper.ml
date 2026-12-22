@@ -10,12 +10,40 @@ let turn_path = keepers_path ^ "/turn"
 let conversation_path = keepers_path ^ "/conversation"
 let conversation_entry_prefix = conversation_path ^ "/"
 let error status text = R.json status [ "error", `String text ]
-let make_shape = {|The body is {"keeper_id": "<name>"}.|}
+let make_shape =
+  {|The body is {"keeper_id": "<name>"}, with "instructions": "<text>" and "activation_mode": "on_demand" or "autonomous" when you choose them.|}
+;;
+
 let assign_shape = {|The body is {"keeper_id": "<name>", "runtime_id": "<id>"}.|}
 let readers_shape = {|The body is {"keeper_id": "<name>", "readers": "owner_only" or "shared_pool"}.|}
 let unknown_keeper = "No Keeper of yours has this name."
 let unknown_runtime = "No Runtime of yours has this id."
 let not_recorded = "The Keeper could not be recorded."
+let blank_instructions = "The instructions are blank. Leave them out for the default ones."
+
+(* Bytes of UTF-8. The instructions are sent with every turn. *)
+let max_instructions_bytes = 12 * 1024
+
+(* JSON writes one byte of text as six at most ([\u0001]), and the other fields
+   and the braces are short. *)
+let max_make_body_bytes = (6 * max_instructions_bytes) + 4096
+
+let long_instructions =
+  Printf.sprintf "The instructions are longer than %d bytes." max_instructions_bytes
+;;
+
+let defined_before =
+  "You made this Keeper before, and its instructions or its activation mode differ. Nothing was changed. Use another name for a Keeper with these."
+;;
+
+let defined_meanwhile =
+  "The Keeper was made, and another request of yours gave it other instructions or another activation mode at the same time. It has those. Use another name for a Keeper with these."
+;;
+
+let not_defined =
+  "The Keeper is recorded, but the server could not confirm the definition it starts the Keeper from. Make it again with the same name. If that fails too, ask the operator of this server."
+;;
+
 let ( let* ) = Result.bind
 
 let json_of body =
@@ -24,8 +52,7 @@ let json_of body =
   | json -> Some json
 ;;
 
-(* A Keeper name of the Keeper grammar, which is also the name of its TOML,
-   and then an id of the log. *)
+(* A Keeper name of the Keeper grammar, and then an id of the log. *)
 let keeper_id_of name =
   match Keeper_id.Keeper_name.of_string name with
   | Error detail -> Error detail
@@ -137,44 +164,119 @@ let draw_engine_name () =
   Random_id.prefixed ~prefix:engine_name_prefix ~bytes:engine_name_random_bytes
 ;;
 
-let make zone user_id ~body =
-  let answer =
-    let* name =
-      match json_of body with
-      | Some (`Assoc [ ("keeper_id", `String name) ]) -> Ok name
-      | Some _ | None -> Error (error R.Bad_request_400 make_shape)
+let make_request_of body =
+  let bad_shape = Error (error R.Bad_request_400 make_shape) in
+  let request ?instructions ?activation_mode name =
+    let* () =
+      match instructions with
+      | Some text when String.equal (String.trim text) "" ->
+        Error (error R.Bad_request_400 blank_instructions)
+      | Some text when String.length text > max_instructions_bytes ->
+        Error (error R.Bad_request_400 long_instructions)
+      | Some (_ : string) | None -> Ok ()
     in
+    let choice activation_mode =
+      Ok (name, { Person_keeper_declaration.activation_mode; instructions })
+    in
+    match activation_mode with
+    | None -> choice None
+    | Some text ->
+      (match Person_keeper_declaration.activation_mode_of_string text with
+       | Some mode -> choice (Some mode)
+       | None -> bad_shape)
+  in
+  match json_of body with
+  | Some (`Assoc fields) ->
+    (match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
+     | [ "keeper_id", `String name ] -> request name
+     | [ "instructions", `String instructions; "keeper_id", `String name ] ->
+       request name ~instructions
+     | [ "activation_mode", `String activation_mode; "keeper_id", `String name ] ->
+       request name ~activation_mode
+     | [ "activation_mode", `String activation_mode
+       ; "instructions", `String instructions
+       ; "keeper_id", `String name
+       ] -> request name ~instructions ~activation_mode
+     | _ -> bad_shape)
+  | Some _ | None -> bad_shape
+;;
+
+(* The definition the engine starts the Keeper from. The log is written first
+   because its record draws the engine name the file is named by, so a request
+   that stopped between the two is finished by making the Keeper again. *)
+let define ~base_path ~engine_name ~conflict declaration =
+  let written =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Person_keeper_declaration.commit
+        ~base_path
+        ~engine_name:(Authz_types.Engine_name.to_string engine_name)
+        declaration)
+  in
+  match written with
+  | Ok Person_keeper_declaration.Created -> Ok "written"
+  | Ok Person_keeper_declaration.Already_present -> Ok "existing"
+  | Error (Person_keeper_declaration.Other_values_present _) ->
+    Error (error R.Conflict_409 conflict)
+  | Error
+      (( Person_keeper_declaration.Name_not_a_file_component _
+       | Person_keeper_declaration.Path_unreadable _
+       | Person_keeper_declaration.Path_escapes_base_path _
+       | Person_keeper_declaration.Read_failed _
+       | Person_keeper_declaration.Write_failed _ ) as failure) ->
+    Log.Server.warn
+      "A person's Keeper has no definition the server can confirm: %s"
+      (Person_keeper_declaration.error_message failure);
+    Error (error R.Service_unavailable_503 not_defined)
+;;
+
+let make zone user_id ~base_path ~body =
+  let answer =
+    let* name, choice = make_request_of body in
     let* keeper_id = keeper_id_answer name in
-    let made record = keeper_json keeper_id [ "record", `String record ] in
-    let made_before () =
+    (* Before the log record, so that text the engine would refuse records no
+       Keeper. *)
+    let* declaration =
+      Person_keeper_declaration.make ~keeper_id choice
+      |> Result.map_error (fun reason ->
+        error R.Bad_request_400 (Printf.sprintf "The instructions are refused: %s." reason))
+    in
+    let recorded () =
       match keepers_of zone with
-      | Error uncertain -> Some (Error (R.zone_uncertain uncertain))
+      | Error uncertain -> Error (R.zone_uncertain uncertain)
       | Ok keepers ->
         (* A Keeper of this name that another person made is another
            Keeper: it is not read here, and it does not take the name. *)
-        (match Ks.find keepers ~owner:user_id keeper_id with
-         | Some (_ : Ks.keeper) -> Some (Ok (made "existing"))
-         | None -> None)
+        Ok (Ks.find keepers ~owner:user_id keeper_id)
     in
-    match made_before () with
-    | Some answer -> answer
+    let answered ?(conflict = defined_before) record (keeper : Ks.keeper) =
+      let* definition =
+        define ~base_path ~engine_name:keeper.Ks.engine_name ~conflict declaration
+      in
+      Ok (keeper_json keeper_id [ "record", `String record; "definition", `String definition ])
+    in
+    let* before = recorded () in
+    match before with
+    | Some keeper -> answered "existing" keeper
     | None ->
-      (match
-         Authz_keeper.make
-           zone
-           ~user_id
-           ~keeper_id
-           ~turn_scope:own_keeper_turn_scope
-           ~draw:Auth.generate_token
-           ~draw_engine_name
-       with
-       | Ok () -> Ok (made "made")
-       | Error error_ ->
-         (* Another request of the person can make the Keeper between the
-            read above and this write. The log then has it. *)
-         (match made_before () with
-          | Some answer -> answer
-          | None -> Error (failed error_)))
+      let made =
+        Authz_keeper.make
+          zone
+          ~user_id
+          ~keeper_id
+          ~turn_scope:own_keeper_turn_scope
+          ~draw:Auth.generate_token
+          ~draw_engine_name
+      in
+      let* after = recorded () in
+      (match made, after with
+       | Ok (), Some keeper -> answered ~conflict:defined_meanwhile "made" keeper
+       (* Another request of the person can make the Keeper between the read
+          above and this write. The log then has it. *)
+       | Error (_ : Authz_keeper.error), Some keeper -> answered "existing" keeper
+       | Error error_, None -> Error (failed error_)
+       | Ok (), None ->
+         Log.Server.warn "A Keeper record was written and is not in the log";
+         Error (error R.Internal_error_500 not_recorded))
   in
   Result.fold ~ok:Fun.id ~error:Fun.id answer
 ;;

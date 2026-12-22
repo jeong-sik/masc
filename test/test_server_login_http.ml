@@ -1344,12 +1344,31 @@ let the_preview_follows_a_login () =
       (keeper_post made {|{"keeper_id":".."}|});
     check_reply
       "a Keeper"
-      (200, {|{"keeper_id":"keeper-1","record":"made"}|})
+      (200, {|{"keeper_id":"keeper-1","record":"made","definition":"written"}|})
       (keeper_post made {|{"keeper_id":"keeper-1"}|});
     check_reply
       "the same Keeper again"
-      (200, {|{"keeper_id":"keeper-1","record":"existing"}|})
+      (200, {|{"keeper_id":"keeper-1","record":"existing","definition":"existing"}|})
       (keeper_post made {|{"keeper_id":"keeper-1"}|});
+    check_reply
+      "the same Keeper with a mode it does not have"
+      ( 409
+      , {|{"error":"You made this Keeper before, and its instructions or its activation mode differ. Nothing was changed. Use another name for a Keeper with these."}|} )
+      (keeper_post made {|{"keeper_id":"keeper-1","activation_mode":"autonomous"}|});
+    check_reply
+      "and with the one it has"
+      (200, {|{"keeper_id":"keeper-1","record":"existing","definition":"existing"}|})
+      (keeper_post made {|{"activation_mode":"on_demand","keeper_id":"keeper-1"}|});
+    (* Python writes Korean text as [\uXXXX], twice its bytes. The length that
+       counts is the text's, so the body is read whole and then judged. *)
+    check_reply
+      "long instructions a client escaped"
+      (400, {|{"error":"The instructions are longer than 12288 bytes."}|})
+      (keeper_post
+         made
+         (Printf.sprintf
+            {|{"keeper_id":"keeper-long","instructions":"%s"}|}
+            (String.concat "" (List.init 12289 (fun _ -> {|\u0061|})))));
     check_reply
       "a Runtime no one made"
       (404, {|{"error":"No Runtime of yours has this id."}|})
@@ -1933,12 +1952,110 @@ let a_person_keeps_keepers_over_mcp () =
       (result owner "masc_my_keeper_create" ~arguments:(keeper ".."));
     check
       "a Keeper"
-      ("false", {|{"keeper_id":"keeper-1","record":"made"}|})
+      ("false", {|{"keeper_id":"keeper-1","record":"made","definition":"written"}|})
       (result owner "masc_my_keeper_create" ~arguments:(keeper "keeper-1"));
     check
       "the same Keeper again"
-      ("false", {|{"keeper_id":"keeper-1","record":"existing"}|})
+      ("false", {|{"keeper_id":"keeper-1","record":"existing","definition":"existing"}|})
       (result owner "masc_my_keeper_create" ~arguments:(keeper "keeper-1"));
+    (* The definition is the file the engine starts the Keeper from. *)
+    let definition_path name =
+      let keeper_id = get_ok (Keeper_id.of_string name) in
+      let keepers =
+        match Authz_zone.read t.routes.R.zone with
+        | Error uncertain -> Alcotest.fail (Authz_zone.uncertain_to_string uncertain)
+        | Ok trusted ->
+          Authz_keeper.owned (trusted :> Authz_zone.snapshot).Authz_zone.state user_id
+      in
+      let engine_name =
+        match List.assoc_opt keeper_id keepers with
+        | Some keeper -> Engine_name.to_string keeper.Authz_keeper_state.engine_name
+        | None -> Alcotest.failf "the person owns no Keeper %s" name
+      in
+      Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:t.base engine_name
+    in
+    let defined name =
+      match Masc.Keeper_types_profile_toml.inspect_keeper_toml (definition_path name) with
+      | Error error ->
+        Alcotest.fail (Masc.Keeper_types_profile_toml.keeper_toml_load_error_to_string error)
+      | Ok (_, defaults) -> defaults
+    in
+    let mode name =
+      Option.map
+        Masc.Keeper_activation_mode.to_string
+        (defined name).Masc.Keeper_types_profile.activation_mode
+    in
+    Alcotest.(check (option string)) "waits to be woken" (Some "on_demand") (mode "keeper-1");
+    let chosen ?(name = "keeper-chosen") mode =
+      `Assoc
+        [ "keeper_id", `String name
+        ; "instructions", `String "Answer in one line."
+        ; "activation_mode", `String mode
+        ]
+    in
+    check
+      "a Keeper with instructions and a mode"
+      ("false", {|{"keeper_id":"keeper-chosen","record":"made","definition":"written"}|})
+      (result owner "masc_my_keeper_create" ~arguments:(chosen "autonomous"));
+    Alcotest.(check (option string)) "takes turns of its own" (Some "autonomous") (mode "keeper-chosen");
+    Alcotest.(check (option string))
+      "is told what its owner wrote"
+      (Some "주인이 지은 너의 이름은 `keeper-chosen` 다.\n\nAnswer in one line.")
+      (defined "keeper-chosen").Masc.Keeper_types_profile.instructions;
+    check
+      "another mode for a Keeper that is defined"
+      ( "true"
+      , error_json
+          "You made this Keeper before, and its instructions or its activation mode differ. Nothing was changed. Use another name for a Keeper with these." )
+      (result owner "masc_my_keeper_create" ~arguments:(chosen "on_demand"));
+    Alcotest.(check (option string)) "changes nothing" (Some "autonomous") (mode "keeper-chosen");
+    Alcotest.(check string)
+      "a mode that is not the owner's to choose"
+      "true"
+      (fst (result owner "masc_my_keeper_create" ~arguments:(chosen ~name:"keeper-manual" "manual")));
+    check
+      "blank instructions"
+      ("true", error_json "The instructions are blank. Leave them out for the default ones.")
+      (result
+         owner
+         "masc_my_keeper_create"
+         ~arguments:(`Assoc [ "keeper_id", `String "keeper-blank"; "instructions", `String " " ]));
+    (* Text the engine would refuse is refused before the log record: the list
+       of the person's Keepers below has none of the refused names. *)
+    check
+      "instructions the engine refuses"
+      ( "true"
+      , error_json
+          "The instructions are refused: keeper.instructions contains OPERATOR_TODO placeholder text." )
+      (result
+         owner
+         "masc_my_keeper_create"
+         ~arguments:
+           (`Assoc
+               [ "keeper_id", `String "keeper-todo"; "instructions", `String "OPERATOR_TODO" ]));
+    let of_length n = `Assoc [ "keeper_id", `String "keeper-long"; "instructions", `String (String.make n 'a') ] in
+    check
+      "instructions over the limit"
+      ("true", error_json "The instructions are longer than 12288 bytes.")
+      (result owner "masc_my_keeper_create" ~arguments:(of_length 12289));
+    (* A definition the engine cannot read is not reported as written. *)
+    let chosen_path = definition_path "keeper-chosen" in
+    let written = In_channel.with_open_bin chosen_path In_channel.input_all in
+    let put text = Out_channel.with_open_bin chosen_path (fun oc -> output_string oc text) in
+    put "[keeper";
+    check
+      "a definition the server cannot read"
+      ( "true"
+      , error_json
+          "The Keeper is recorded, but the server could not confirm the definition it starts the Keeper from. Make it again with the same name. If that fails too, ask the operator of this server." )
+      (result owner "masc_my_keeper_create" ~arguments:(chosen "autonomous"));
+    put written;
+    (* A request that stopped after the log record leaves no definition. *)
+    Sys.remove (definition_path "keeper-chosen");
+    check
+      "a Keeper without a definition gets one"
+      ("false", {|{"keeper_id":"keeper-chosen","record":"existing","definition":"written"}|})
+      (result owner "masc_my_keeper_create" ~arguments:(chosen "autonomous"));
     check
       "a Runtime no one made"
       ("true", error_json "No Runtime of yours has this id.")
@@ -1984,7 +2101,10 @@ let a_person_keeps_keepers_over_mcp () =
       (200, {|{"keeper_id":"keeper-1","readers":"owner_only","record":"set"}|})
       (over_the_page "owner_only");
     let listed =
-      listed_keepers t (user_of t admin) [ "keeper-1", Some "account-1.claude-sonnet-5-5" ]
+      listed_keepers
+        t
+        (user_of t admin)
+        [ "keeper-1", Some "account-1.claude-sonnet-5-5"; "keeper-chosen", None ]
     in
     check "the Keeper on its Runtime" ("false", listed) (result owner "masc_my_keepers");
     Alcotest.(check string)
@@ -2011,7 +2131,7 @@ let a_person_keeps_keepers_over_mcp () =
     (* A Keeper name is a person's own (issue #51073). *)
     check
       "they make a Keeper of the same name"
-      ("false", {|{"keeper_id":"keeper-1","record":"made"}|})
+      ("false", {|{"keeper_id":"keeper-1","record":"made","definition":"written"}|})
       (result theirs "masc_my_keeper_create" ~arguments:(keeper "keeper-1"));
     check
       "which is theirs, with no Runtime"
@@ -2447,24 +2567,24 @@ let a_patch_names_its_cables_that_deliver_nothing () =
                cables))
     in
     Alcotest.(check string)
-      "a Keeper with no definition, another person's and one nobody made"
-      (named
-         [ "mine", my_keeper, "keeper_absent"
-         ; "theirs", their_keeper, "owner_mismatch"
-         ; "nobodys", "alpha", "keeper_absent"
-         ])
+      "another person's Keeper and one nobody made, and not my own"
+      (named [ "theirs", their_keeper, "owner_mismatch"; "nobodys", "alpha", "keeper_absent" ])
       (undelivered
          (saved_patch
             (result
                mine
                "masc_my_patch_save"
                ~arguments:(`Assoc [ "patch_id", `String "three"; "toml", `String toml ]))));
-    Fs_compat.save_file
-      (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:t.base my_keeper)
-      "[keeper]\n";
+    (* A Keeper made before the server wrote definitions has none. *)
+    Sys.remove (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:t.base my_keeper);
     Alcotest.(check (list string))
-      "once my Keeper has a definition, the list names the other two"
-      [ named [ "theirs", their_keeper, "owner_mismatch"; "nobodys", "alpha", "keeper_absent" ] ]
+      "while my Keeper has no definition, the list names all three"
+      [ named
+          [ "mine", my_keeper, "keeper_absent"
+          ; "theirs", their_keeper, "owner_mismatch"
+          ; "nobodys", "alpha", "keeper_absent"
+          ]
+      ]
       (List.map undelivered (rows "patches" mine "masc_my_patches")))
 ;;
 

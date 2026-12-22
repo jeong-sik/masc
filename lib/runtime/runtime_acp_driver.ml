@@ -86,9 +86,10 @@ let model_selection_to_string = function
    - agy acp 1.5.14: thought_level = [low; medium; high; xhigh]
    - kimi acp 2.7.2: thinking = [low; high; max]
    - vibe-acp 3.1.0: thinking = [off; high]
-   - muse acp 1.4.25 (2026-11-24): no effort option in session/new configOptions
-     (only [mode] and [model]); effort is the process setting
-     [-c reasoning_effort="<level>"]. *)
+   Muse Code takes effort as a setting of its process. [muse --help] and the
+   protocol schema of muse 1.5.1 (2026-12-22) list the eight canonical values.
+   [muse acp] starts with any string there, so a level it does not know is
+   refused here, when runtime.toml loads. *)
 let effort_of_driver_string ~driver (raw : string) : Llm_provider.Reasoning_effort.t option =
   let normalized = String.lowercase_ascii (String.trim raw) in
   match Llm_provider.Reasoning_effort.of_string normalized with
@@ -164,6 +165,12 @@ type bridge_naming =
   | Shared_name of string
   | Per_owner_name of string
 
+(* How a host takes its reasoning effort: as an option of each session, or as
+   a setting of its process. *)
+type effort_channel =
+  | Effort_in_session of { config_id : string }
+  | Effort_at_start
+
 (* How a host takes the point at which it compacts its own session, checked on
    2026-11-26 against Antigravity 1.5.18, Kimi Code 2.7.2, Mistral Vibe 3.1.0
    and Muse Code 1.4.25. *)
@@ -218,7 +225,7 @@ type driver_profile =
   ; mode_for_native_read : string
   ; mode_for_native_full : string
   ; model_config_id : string
-  ; effort_config_id : string option
+  ; effort_channel : effort_channel
   ; compaction_point : compaction_point_channel
   ; message_limit : message_limit
   }

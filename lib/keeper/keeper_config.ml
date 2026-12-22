@@ -133,7 +133,8 @@ let keeper_fleet_messages_max_rp =
   _rp_int ~key:"keeper.fleet.messages.max"
     ~default:(fun () -> 10)
     ~min_v:0 ~max_v:1000
-    ~description:"Fleet messages injected into the world observation per turn (0 = disable)" ()
+    ~description:"Fleet messages injected into the world observation per turn (0 = disable). \
+                  A person's Keeper is also shown at most this many mentions" ()
 let keeper_fleet_messages_max () : int =
   Runtime_params.get keeper_fleet_messages_max_rp
 

@@ -41,7 +41,7 @@ to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 | `masc_whoami` | Who the server takes the credential for, which provider a person signs in with, and the role. | `read_state` |
 | `masc_my_runtimes` | Your subscriptions and the Runtimes on them. | `manage_own_provider` |
 | `masc_my_keepers` | Your Keepers, each with its Runtime and who reads it. | `manage_own_keeper` |
-| `masc_my_keeper_create` | Makes a Keeper you own. | `manage_own_keeper` |
+| `masc_my_keeper_create` | Makes a Keeper you own, with your instructions and its mode when you give them. | `manage_own_keeper` |
 | `masc_my_keeper_assign` | Gives one of your Keepers one of your Runtimes. | `manage_own_keeper` |
 | `masc_my_keeper_readers` | Puts one of your Keepers in the shared pool, where everyone who can read the workspace state reads it in full, tool results and memory included, or takes it out. The pool only reads. | `manage_own_keeper` |
 | `masc_my_keeper_turn` | Sends a Keeper a message and returns its answer. The Keeper goes on in its conversation. | `manage_own_keeper`, `invoke_model`, `use_tool` |
@@ -65,6 +65,34 @@ listed under [Error codes of a turn and a conversation](#error-codes-of-a-turn-a
 A Keeper or a Runtime of another person is answered as one that is not
 there. A Keeper name is your own: another person can have a Keeper of the
 same name, and each of you lists, assigns and runs only your own.
+
+`masc_my_keeper_create` also writes the definition the server starts the
+Keeper from:
+
+- `instructions` is what the Keeper is told, up to 12 KiB. Without it the Keeper
+  is told to answer your messages.
+- `activation_mode` is `on_demand` (the default: the Keeper runs when your
+  message or a patch wakes it) or `autonomous` (it also takes turns of its own,
+  on your subscription). A post on the board, a schedule and a message from
+  somebody else wake it in neither mode. Such messages are shown to it, the
+  newest ones only, in a turn that a patch opens or that it takes on its own.
+
+The answer names `definition`: `written`, or `existing` when the Keeper had
+one. To give a Keeper from before a definition, make it again with the same
+name. A call that gives other instructions or another mode than the Keeper has
+is a 409 and the Keeper keeps its own; make a Keeper of another name for them.
+
+The instructions hold when the server runs the Keeper: in the chat of the
+Keeper's own screen in the dashboard, for patches and in the turns it takes on
+its own. `masc_my_keeper_turn` and the dashboard's **개인 Keeper** page send
+your message to the client without them.
+
+The server looks for new definitions every 30 seconds by default
+(`[supervisor]` in `runtime.toml`) and runs the Keeper in the Docker sandbox
+with the `base` image, which setup builds. A server without them refuses the
+start. You are not told: its log says so, and `/health?full=1` lists the Keeper
+under `configured_without_meta_names`. Give an `autonomous` Keeper its Runtime right
+away: until it has one, the turns it takes on its own fail.
 
 The list does not decide what a call may do: each call is judged by the
 credential on its own. A read-only PAT lists the `masc_my_*` tools and is
@@ -249,7 +277,7 @@ document, the same document the Patchbay screen edits.
 
   | `reason` | Meaning |
   | --- | --- |
-  | `keeper_absent` | The server has no definition of that Keeper. A Keeper of yours can have none: it answers your turns, and no cable wakes it. |
+  | `keeper_absent` | The server has no definition of that Keeper. A Keeper you made before the server wrote definitions has none: it answers your turns, and no cable wakes it. Make it again with the same name, and it gets one. |
   | `owner_mismatch` | The Keeper is another person's. |
   | `operator_patch_required` | The Keeper takes events only from its owner's patches and the operator's. |
   | `patch_owner_inactive` | The account of the patch's owner is turned off. |

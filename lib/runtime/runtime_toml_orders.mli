@@ -16,6 +16,7 @@ val orders_key : string
 val service_key : string
 val model_key : string
 val effort_key : string
+val thinking_key : string
 (** The keys of a step. *)
 
 val steps_key : string

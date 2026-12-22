@@ -41,7 +41,7 @@ let cli_binding (runtime : Runtime_instance.t) =
       ; strings (List.sort_uniq String.compare config.strip_env)
       ; text (Acp.contributor_mode_to_string config.contributor_mode)
       ; optional Fun.id config.oauth_source
-      ; effort (Acp.resolve_effective_effort ?model_effort ?provider_effort:config.effort ())
+      ; effort config.effort
       ; text
           (Acp.resolve_mode_for_posture ~driver:config.driver
              ~posture:Runtime_native_tools.Native_none ~configured_mode:config.mode)

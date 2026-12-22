@@ -646,7 +646,7 @@ let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : too
   | Some keeper_name ->
     (match keeper_name with
     | Keeper_tool_name.Keeper_up -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_up ?judged_keeper ctx args))
-    | Keeper_tool_name.Keeper_status -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_status ctx args))
+    | Keeper_tool_name.Keeper_status -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_status ?keeper_caller ctx args))
     | Keeper_tool_name.Keeper_delegate ->
         Some
           (tool_result_with_tool_name
@@ -956,7 +956,9 @@ let () =
           Some
             (tool_result_with_tool_name
                ~tool_name:name
-               (Keeper_tool_surface_ops.keeper_status_body ~config ~agent_name args))
+               (Keeper_tool_surface_ops.keeper_status_body
+                  ~keeper_caller:(Keeper_dispatch_ref.Turn_caller.access_caller turn_caller)
+                  ~config ~agent_name args))
         | Keeper_tool_name.Keeper_sandbox_start ->
           run_external_effect (fun () ->
             Some

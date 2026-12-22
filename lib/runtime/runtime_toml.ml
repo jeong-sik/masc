@@ -604,20 +604,6 @@ let validate_ollama_only_binding_fields
     bindings
 ;;
 
-let validate_acp_binding_efforts (config : Runtime_schema.config) =
-  List.concat_map
-    (fun (binding : Runtime_schema.binding) ->
-       match binding.spec, Runtime_schema.provider_of_id config binding.provider_id,
-             Runtime_schema.model_of_binding config binding with
-       | None, Some { acp = Some options; _ }, Some model ->
-         let effort = Runtime_binding_effort.declared binding model in
-         (match Runtime_acp_client.validate_session_effort ~driver:options.driver effort with
-          | Ok () -> []
-          | Error detail -> error (Runtime_schema.binding_key binding) detail)
-       | _ -> [])
-    config.bindings
-;;
-
 (* [admission-priority-run-limit] orders the queue for an account's permits.
    Only an HTTP request admitted through [max-concurrent] waits in that
    queue: official-client runtimes run outside it, and a binding without
@@ -1186,7 +1172,6 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     match
       validate_ollama_only_binding_fields providers bindings
       @ validate_priority_run_limit_providers providers bindings
-      @ validate_acp_binding_efforts config
     with
     | _ :: _ as errors -> Error errors
     | [] -> Ok config)

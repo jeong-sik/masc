@@ -206,8 +206,8 @@ type provider =
   ; max_context : int option
     (** Provider context default; a binding override takes precedence, then the model default. *)
   ; max_concurrent : int option
-    (** How many calls this account may have running at once. A binding that
-        declares its own [max-concurrent] keeps it. *)
+    (** How many calls this account may have running at once, over all its
+        runtimes. A binding that states another number is refused. *)
   ; account_home : string option
     (** Absolute, operator-owned CLI state directory for Claude Code or Codex;
         when omitted they resolve their native account environment. *)
@@ -385,6 +385,17 @@ module Antigravity_pool : sig
   val name : t -> string
 end
 
+(** What a runtime asks of its service about reasoning, apart from a level.
+    What the model can do is [thinking_support]. *)
+type thinking_control =
+  | As_supported  (** Ask for what [thinking_support] says; it says nothing, ask nothing. *)
+  | Uncontrolled
+      (** Ask for nothing and take the provider's own default:
+          [reasoning-uncontrolled = true], or a step of an order that says
+          nothing about reasoning. *)
+  | Switched of bool  (** A step of an order turns it on or off. *)
+[@@deriving show, eq]
+
 type model_spec =
   { id : string
   ; table_id : string
@@ -405,12 +416,11 @@ type model_spec =
   ; top_p : float option
   ; top_k : int option
   ; min_p : float option
-  ; reasoning_uncontrolled : bool
-        (** [reasoning-uncontrolled] — this lane deliberately sends no thinking
-            control and takes the provider's own default. A wire that enables
-            reasoning without a control refuses a reasoning-capable row that
-            declares neither this nor an effort: the two requests are identical
-            and only this says the silence was meant. Default [false]. *)
+  ; thinking_control : thinking_control
+        (** A wire that enables reasoning without a control refuses a
+            reasoning-capable row that declares neither an effort nor
+            [Uncontrolled]: the two requests are identical and only this says
+            the silence was meant. *)
   ; reasoning_effort : Llm_provider.Reasoning_effort.t option
        [@equal fun a b -> a = b]
   ; context_rollover_threshold : float option
@@ -427,9 +437,9 @@ type model_spec =
 [@@deriving show, eq]
 
 val thinking_request : model_spec -> bool option
-(** The thinking request a model row asks for: [thinking_support], except
-    [None] on a [reasoning_uncontrolled] row, which sends no thinking control
-    at all. Every request built from a model row reads this. *)
+(** The thinking request a runtime makes, by its {!thinking_control}. [None]
+    sends no thinking control at all. Every request built from a model row
+    reads this, not [thinking_support]. *)
 
 (** {1 Layer 3: Binding} *)
 

@@ -2003,12 +2003,12 @@ let make_fields (type ctx)
                  (fun () ->
                     Csp.read ~base_path:auth.config.base_path ~target:parsed_target ())
              in
-             Ok
-               (match res with
-                | Ok doc -> csr_as_document doc
-                | Error (Csp.Not_found detail) -> csr_as_not_found detail
-                | Error (Csp.Validation_failed detail) -> csr_as_validation_failed detail
-                | Error (Csp.Store_unavailable detail) -> csr_as_unavailable detail)))
+             (match res with
+              | Ok doc -> Ok (csr_as_document doc)
+              | Error (Csp.Refused detail) -> Error (Gql_field_error.Failed detail)
+              | Error (Csp.Not_found detail) -> Ok (csr_as_not_found detail)
+              | Error (Csp.Validation_failed detail) -> Ok (csr_as_validation_failed detail)
+              | Error (Csp.Store_unavailable detail) -> Ok (csr_as_unavailable detail))))
   ; Schema.io_field "taskInspection"
       ~typ:(Schema.non_null task_inspection_result_typ)
       ~args:Arg.[ Arg.arg "taskId" ~typ:(Arg.non_null Arg.string) ]

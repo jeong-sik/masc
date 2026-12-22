@@ -302,17 +302,21 @@ let test_a_step_says_how_the_model_reasons () =
       (three_accounts
        ^ order [ own; own ^ {|, effort = "low"|}; own ^ ", thinking = false" ])
   in
-  let silent = binding config "own.big-model-1" in
-  check bool "no word on reasoning is the service's to decide" true (spec silent).reasoning_uncontrolled;
+  let asks id = Schema.show_thinking_control (spec (binding config id)).thinking_control in
+  let says = Schema.show_thinking_control in
+  check
+    string
+    "no word on reasoning is the service's to decide"
+    (says Uncontrolled)
+    (asks "own.big-model-1");
   let low = binding config "own.big-model-1-low" in
   check
     (option string)
     "an effort goes out as written"
     (Some "low")
     (Option.map Llm_provider.Reasoning_effort.to_string low.effort);
-  check bool "and is a word on reasoning" false (spec low).reasoning_uncontrolled;
-  let off = binding config "own.big-model-1-thinking-false" in
-  check (option bool) "the switch is off" (Some false) (spec off).thinking_support
+  check string "and is a word on reasoning" (says As_supported) (asks "own.big-model-1-low");
+  check string "the switch is off" (says (Switched false)) (asks "own.big-model-1-thinking-false")
 ;;
 
 (* The table of a model says whether it can reason, and the step says whether
@@ -323,7 +327,9 @@ let test_a_step_decides_whether_a_model_reasons () =
     loaded (told "true" ^ order [ own ^ {|, effort = "none"|}; own ^ {|, effort = "high"|} ])
   in
   let none = binding config "own.big-model-1-none" in
-  check (option bool) "no effort turns the reasoning off" (Some false) (spec none).thinking_support;
+  let asked made = Schema.thinking_request (spec made) in
+  check (option bool) "no effort turns the reasoning off" (Some false) (asked none);
+  check (option bool) "of a model that can reason" (Some true) (spec none).thinking_support;
   check
     (option string)
     "and is not sent as a level"
@@ -333,7 +339,7 @@ let test_a_step_decides_whether_a_model_reasons () =
     (option bool)
     "an effort leaves it on"
     (Some true)
-    (spec (binding config "own.big-model-1-high")).thinking_support;
+    (asked (binding config "own.big-model-1-high"));
   let refuse label key step =
     refused_at
       label
@@ -343,6 +349,63 @@ let test_a_step_decides_whether_a_model_reasons () =
   in
   refuse "an effort of a model that does not reason" "effort" (own ^ {|, effort = "high"|});
   refuse "its switch turned on" "thinking" (own ^ ", thinking = true")
+;;
+
+(* The switch goes out with the request or the runtime does not load: a model
+   told to stop reasoning never goes on without a word. *)
+let test_a_switch_goes_out_or_is_refused () =
+  let runtime ~facts step =
+    let config = loaded (own_account () ^ own_model ~extra:facts () ^ order [ step ]) in
+    match Runtime_instance.partition_bindings config config.bindings with
+    | [ runtime ], [] -> runtime
+    | _ -> fail "the step made something other than one runtime"
+  in
+  let answer (made : Runtime_instance.t) =
+    match Runtime_config_validation.validate_runtime_thinking_requests [ made ] with
+    | Ok () -> `Taken
+    | Error (Thinking_requests_inadmissible [ { runtime_id; reason; _ } ])
+      when String.equal runtime_id made.id -> `Refused reason
+    | Error _ -> fail "the refusal is about something else"
+  in
+  let enable_thinking (made : Runtime_instance.t) =
+    match made.execution with
+    | Agent_core sealed ->
+      let config =
+        Runtime_thinking_seed.(apply (of_model made.model))
+          (Runtime_account_access.api_declaration sealed)
+      in
+      Llm_provider.Backend_openai.build_request_assoc ~config ~messages:[] ()
+      |> Yojson.Safe.Util.(
+           fun body ->
+             path [ "chat_template_kwargs"; "enable_thinking" ] body
+             |> Fun.flip Option.bind to_bool_option)
+    | Codex_app_server _ | Claude_code _ | Acp _ -> fail "the step is answered over HTTP"
+  in
+  let reasons = "thinking-support = true\n" in
+  let control =
+    "\n[runtime.services.own.models.\"big/model:1\".capabilities]\n\
+     thinking-control-format = \"chat-template-kwargs\"\n"
+  in
+  List.iter
+    (fun step ->
+       let refused label facts =
+         match answer (runtime ~facts step) with
+         | `Refused _ -> ()
+         | `Taken -> failf "%s: %s loads without a word" label step
+       in
+       let taken label facts ~sends =
+         let made = runtime ~facts step in
+         (match answer made with
+          | `Taken -> ()
+          | `Refused reason -> failf "%s: %s is refused: %s" label step reason);
+         check (option bool) (label ^ ": " ^ step) sends (enable_thinking made)
+       in
+       refused "a model with no way to stop" reasons;
+       refused "a model nobody says reasons" "";
+       taken "a model that does not reason" "thinking-support = false\n" ~sends:None;
+       taken "a model with a way to stop" (reasons ^ control) ~sends:(Some false);
+       taken "a way to stop, and nothing on whether it reasons" control ~sends:(Some false))
+    [ own ^ {|, effort = "none"|}; own ^ ", thinking = false" ]
 ;;
 
 let test_an_account_has_one_limit () =
@@ -596,6 +659,7 @@ let () =
         ; test_case "a step says how the model reasons" `Quick test_a_step_says_how_the_model_reasons
         ; test_case "a step decides whether a model reasons" `Quick
             test_a_step_decides_whether_a_model_reasons
+        ; test_case "a switch goes out or is refused" `Quick test_a_switch_goes_out_or_is_refused
         ; test_case "an account has one limit" `Quick test_an_account_has_one_limit
         ; test_case "refusals name the step" `Quick test_refusals_name_the_step
         ; test_case "a name means one thing" `Quick test_a_name_means_one_thing

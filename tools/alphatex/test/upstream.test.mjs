@@ -5,7 +5,11 @@
 // https://github.com/CoderLine/alphaTab/blob/v1.8.4/packages/alphatex/src/metadata/staff/chord.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { renderScore, createAudioExporter } from '../engine.mjs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { exportWave } from '../audio.mjs'
+import { renderScore } from '../engine.mjs'
 
 const examples = {
   grace: ':8 3.3{gr} 3.3{gr ob}',
@@ -21,17 +25,12 @@ const examples = {
 }
 
 for (const [name, source] of Object.entries(examples)) {
-  test(`official ${name} notation renders and synthesizes audible finite samples`, () => {
+  test(`official ${name} notation renders and synthesizes audible finite samples`, t => {
     const rendered = renderScore(source, { page: 0 })
     assert.ok(rendered.pages[0].png.length > 0)
-    const exporter = createAudioExporter(source)
-    let peak = 0
-    for (let chunk; (chunk = exporter.render(500));) {
-      for (const sample of chunk.samples) {
-        assert.ok(Number.isFinite(sample))
-        peak = Math.max(peak, Math.abs(sample))
-      }
-    }
-    assert.ok(peak > 0.001, `${name} produced silent audio`)
+    const directory = mkdtempSync(join(tmpdir(), 'alphatex-upstream-'))
+    t.after(() => rmSync(directory, { recursive: true, force: true }))
+    // exportWave refuses a sample that is not a finite number.
+    assert.ok(exportWave(source, join(directory, 'score.wav')).peak > 0.001, `${name} produced silent audio`)
   })
 }

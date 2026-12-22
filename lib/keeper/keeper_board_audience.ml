@@ -66,6 +66,9 @@ let reader_for_keeper (meta : Keeper_meta_contract.keeper_meta) =
 let route_for_keeper ~audience ~(meta : Keeper_meta_contract.keeper_meta) ~signal =
   let self_ids = Message_scope.self_ids meta in
   if Message_scope.is_self_author ~self_ids signal.Board_dispatch.author
+     (* No board row opens a turn on a person's Runtime
+        ([Keeper_person_wake.row_opens_a_turn]), so none is queued. *)
+     || Keeper_person_wake.owned_by_a_person ~keeper_name:meta.name
   then Board_signal.Available Ignore
   else
     match Board_dispatch.read_post_for_evidence_unchecked ~post_id:signal.post_id with

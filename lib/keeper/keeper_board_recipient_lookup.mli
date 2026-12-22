@@ -6,7 +6,11 @@
     [mention_targets] when it has any, else its own name.  The recipient is the
     name itself in lower case, an alias as well as a Keeper's own name, because
     the router matches a recorded target against those names.  The server
-    hands this to {!Board_dispatch.init_jsonl}. *)
+    hands this to {!Board_dispatch.init_jsonl}.
+
+    A Keeper that a person owns answers to its name too, but the router delivers
+    it no post ({!Keeper_board_audience.route_for_keeper}). Naming it addresses
+    its owner, who can read the post. *)
 
 val answers : Keeper_meta_contract.keeper_meta -> Keeper_identity.Keeper_id.t -> bool
 (** [answers meta id] is [true] when [id] is one of the names the Keeper with
@@ -48,10 +52,10 @@ val make : config:Workspace.config -> Recipient_lookup.t
       alias, and the write is refused.
     - In a process that published multi-account access, a name no settings
       declare is declared when the authorization log names it as the engine
-      name of a person's Keeper: the engine does not run that Keeper, so it
-      has no settings. The log is read at most once per write and only for
-      such a name. A log that cannot be trusted fails the lookup. Another
-      process reads no log.
+      name of a person's Keeper: until the engine has started that Keeper
+      from its definition, it has no settings. The log is read at most once
+      per write and only for such a name. A log that cannot be trusted fails
+      the lookup. Another process reads no log.
     - A declared name the Board cannot hold as an identity (longer than 64
       bytes) fails the lookup. An undeclared name remains unresolved after a
       successful scan; a scan failure is still an error.

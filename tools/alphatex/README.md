@@ -108,12 +108,16 @@ pnpm test
 ```
 
 `--render` draws the whole score as one PNG. `--export-midi` writes a
-Standard MIDI File (format 0, one channel per instrument). `--audio` writes
-44.1 kHz stereo WAV, about 10 MB a minute. `--audio-max-bytes N` stops the
-WAV before it passes N bytes, header included: the partial file is removed
-and the export exits 73. Each prints one JSON line: engine, version, title,
-tracks and bars. Source that does not parse exits 65 with alphaTab's
-diagnostics on stderr; any other failure exits 1. MASC's
+Standard MIDI File with a track for each part. A part has one channel for its
+unbent notes and further ones for notes that bend, slide or shake apart from
+the others. A score that needs more than fifteen beside the drums goes on to
+the next MIDI port, and a player that passes over ports mixes those parts up.
+`--audio` plays the same performance and writes 44.1 kHz stereo WAV, about
+10 MB a minute. `--audio-max-bytes N` stops the WAV before it passes N bytes,
+header included: the partial file is removed and the export exits 73. Each
+prints one JSON line: engine, version, title, tracks and bars. Source that
+does not parse exits 65 with alphaTab's diagnostics on stderr; any other
+failure exits 1. MASC's
 `keeper_music_render` tool runs these exports on the server host and passes
 the largest WAV the attachment store could keep as `--audio-max-bytes`.
 
@@ -583,12 +587,11 @@ From `/score`, press **p** to open the piano-roll editor. It also opens directly
 with `masc-alphatex --sequence`; reopen a saved document with `--project song.json`.
 The score's **p** and **a** keys carry the current score and selected track (or
 all tracks) into MIDI editing and an arrangement respectively. The conversion
-uses alphaTab's SMF1 performance, retaining its tempo map, channels and expression
+is the one `--export-midi` writes, with its tempo map, channels and bends,
 alongside the original alphaTex and track selection. These are editable MIDI
-experiments: edits do not rewrite the original notation, and SMF1 does not retain
-all simultaneous per-note bend effects. Conversion errors remain errors instead
-of opening an empty project. MIDI source audition needs an explicit MIDI output
-or a verified VST instrument.
+experiments: edits do not rewrite the original notation. Conversion errors
+remain errors instead of opening an empty project. MIDI source audition needs an
+explicit MIDI output or a verified VST instrument.
 Projects save under `./music-projects` by default (`--project-root` changes this).
 An existing recording remains a separate take; the editor's **r** opens the capture
 screen and returns to the same phrase. It does not yet overdub into the project.

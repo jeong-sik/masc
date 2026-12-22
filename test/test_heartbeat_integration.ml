@@ -5866,7 +5866,7 @@ let test_runtime_observation_cannot_block_requested_turn () =
         [ { Masc.Keeper_world_observation_message_scope.message_id = "mention-1"
           ; speaker = "operator"
           ; content = "please run"
-          ; kind = Mention
+          ; kind = Mention; skipped_before = 0
           }
         ]
     }
@@ -5890,7 +5890,7 @@ let test_explicit_stop_blocks_requested_turn () =
         [ { Masc.Keeper_world_observation_message_scope.message_id = "mention-1"
           ; speaker = "operator"
           ; content = "please run"
-          ; kind = Mention
+          ; kind = Mention; skipped_before = 0
           }
         ]
     }
@@ -5975,7 +5975,7 @@ let test_reactive_profile_failure_has_no_turn_pulse () =
         Masc.Keeper_heartbeat_loop_cycle.run_keeper_cycle ~admission_token ~ctx
           ~meta_after_triage:meta ~stop:(Atomic.make false) ~obs:base_observation
           ~turn_decision ~shared_context:(Agent_core.Context.create ())
-          ~turn_input:(Masc.Keeper_heartbeat_source_batch.for_turn ~reactive:true
+          ~turn_input:(Masc.Keeper_heartbeat_source_batch.for_turn ~channel:turn_decision.channel
                          Masc.Keeper_heartbeat_source_batch.empty)
           ~on_turn_started:(fun () -> opened := true) ()) in
       (match outcome with

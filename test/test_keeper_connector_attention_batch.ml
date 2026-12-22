@@ -422,13 +422,13 @@ let test_scheduled_batches_preserve_result_delivery () =
       [first.post_id; last.post_id; board.post_id] (ids general);
     check bool "general batch has no captured reply route" true
       (Option.is_none (Keeper_unified_turn.continuation_channel_of_wake
-        (Batch.for_turn ~reactive:true general |> Batch.wake)));
+        (Batch.for_turn ~channel:Keeper_world_observation.Reactive general |> Batch.wake)));
     complete general;
     let routed_a = (intake ()).source_batch in
     check (list string) "distinct requests to the same exact reply route share a turn"
       [a1.post_id; a2.post_id] (ids routed_a);
     let channel = Keeper_unified_turn.continuation_channel_of_wake
-      (Batch.for_turn ~reactive:true routed_a |> Batch.wake) in
+      (Batch.for_turn ~channel:Keeper_world_observation.Reactive routed_a |> Batch.wake) in
     check bool "the origin reply route survives batching" true
       (Option.exists (Keeper_continuation_channel.same_route a) channel);
     (* A checkpoint retains both original requests; it cannot certify their
@@ -444,7 +444,7 @@ let test_scheduled_batches_preserve_result_delivery () =
     check bool "another thread in the same Slack channel keeps its own route" true
       (Option.exists (Keeper_continuation_channel.same_route b)
         (Keeper_unified_turn.continuation_channel_of_wake
-          (Batch.for_turn ~reactive:true routed_b |> Batch.wake)));
+          (Batch.for_turn ~channel:Keeper_world_observation.Reactive routed_b |> Batch.wake)));
     complete routed_b;
     let resumed_a = (intake ()).source_batch in
     check (list string) "the original requests resume together"
@@ -580,7 +580,7 @@ let test_fork_delivery_protects_one_source () =
         check (list string) "one readable source in this turn" [expected.post_id]
           (Batch.stimuli batch |> List.map (fun (s : Q.stimulus) -> s.post_id));
         let actual = Keeper_unified_turn.continuation_channel_of_wake
-          (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+          (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
         let original = match Q.continuation_channel_of_payload expected.payload with
           | Some c when Keeper_continuation_channel.is_routable c -> Some c
           | Some _ | None -> None in
@@ -677,7 +677,7 @@ let test_unrouted_schedule_does_not_take_a_connector_reply_route () =
           | [source] -> Q.continuation_channel_of_payload source.payload
           | [] | _ :: _ :: _ -> fail "a no-delivery schedule swallowed routed input" in
         let actual = Keeper_unified_turn.continuation_channel_of_wake
-          (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+          (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
         check bool "each batch preserves its original reply route" true
           (Option.equal Keeper_continuation_channel.same_route expected actual);
         List.iter (fun selection ->
@@ -883,6 +883,35 @@ let test_clock_after_settlement () =
       (false, false) (decisions ());
     check int "bad times and the ambiguous producer stay durable" 3
       (List.length (require (Queue.pending_selections_result ~base_path keeper_name))))
+;;
+
+(* The owner may put a schedule on their own Keeper, and a schedule opens no
+   turn on a person's Runtime ([Keeper_person_wake]). Its row stays queued, so
+   it must not ask for cycle after cycle, and a group must not see the Keeper
+   as busy for as long as the row is there. What a cycle is started for is the
+   decision's own case (test_keeper_lifecycle_global_gate). *)
+let test_a_row_that_opens_no_turn_asks_for_no_cycle () =
+  with_ctx "schedule-at-a-persons" (fun ~base_path ~keeper_name ~meta:_ ~ctx ->
+    enqueue_exn ~base_path keeper_name (scheduled_wake_stimulus ~occurrence:1 ~arrived_at:1.);
+    let decisions () =
+      let module Loop = Keeper_heartbeat_loop.For_testing in
+      [ "follow-up", Loop.pending_stimulus_remains ~ctx ~keeper_name
+      ; "tick", Loop.pending_at_tick_stimulus_remains ~ctx ~keeper_name
+      ; ( "busy"
+        , match Patchbay_runtime.keeper_status ~base_path keeper_name with
+          | Patchbay_engine.Member_busy -> true
+          | Patchbay_engine.Member_idle -> false
+          | Patchbay_engine.Member_stopped -> fail "the Keeper of this case runs" )
+      ]
+    in
+    let each answer = [ "follow-up", answer; "tick", answer; "busy", answer ] in
+    check (list (pair string bool)) "an operator's Keeper has work to run" (each true)
+      (decisions ());
+    Masc_test_rbac_fixture.with_fixture ~base_path (fun people ->
+      Masc_test_rbac_fixture.create_person_keeper people ~owner:people.worker_user_id
+        ~keeper_id:"reviewer" ~engine_name:keeper_name;
+      check (list (pair string bool)) "a person's Keeper has none" (each false)
+        (decisions ())))
 ;;
 
 let test_checkpoint_releases_a_withdrawn_schedule () =
@@ -1156,7 +1185,7 @@ let test_slack_replies_keep_their_thread () =
       check (list string) "only the selected thread enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
       let actual = Keeper_unified_turn.continuation_channel_of_wake
-        (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+        (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
       check bool "exact destination" true
         (Option.equal Keeper_continuation_channel.same_route channel actual);
       let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
@@ -1234,7 +1263,7 @@ let test_discord_answers_keep_their_channel () =
       check (list string) "only the selected channel enters this turn" expected
         (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
       let actual = Keeper_unified_turn.continuation_channel_of_wake
-        (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+        (Batch.for_turn ~channel:Keeper_world_observation.Reactive batch |> Batch.wake) in
       check bool "exact destination" true
         (Option.equal Keeper_continuation_channel.same_route channel actual);
       let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
@@ -2501,7 +2530,7 @@ let test_exact_batch_reaches_dispatch_and_settlement () =
       ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
     check bool "successful intake has no diagnostic authority" true
       (Option.is_none intake.diagnostic_selection);
-    let input = Batch.for_turn ~reactive:false intake.source_batch in
+    let input = Batch.for_turn ~channel:Keeper_world_observation.Scheduled_autonomous intake.source_batch in
     let batch = Batch.sources input in
     check bool "all exact identities reach turn input" true
       (Batch.selections batch = expected);
@@ -2653,6 +2682,8 @@ let () =
             test_patchbay_during_proactive_warmup
         ; test_case "retained invalid clocks cannot request another cycle" `Quick
             test_clock_after_settlement
+        ; test_case "a row that opens no turn asks a person's Keeper for no cycle" `Quick
+            test_a_row_that_opens_no_turn_asks_for_no_cycle
         ; test_case "withdrawal during a checkpoint releases the immediate follow-up" `Quick
             test_checkpoint_releases_a_withdrawn_schedule
         ; test_case "checkpoint yields preserve requests until exact settlement" `Quick

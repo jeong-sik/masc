@@ -1357,7 +1357,10 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
             (* Paired with the effort above: on a wire that turns reasoning on when the
                request carries no control, one of the two has to be said. This is the
                row saying it rides the provider default on purpose. *)
-            ~reasoning_uncontrolled:spec.reasoning_uncontrolled
+            ~reasoning_uncontrolled:
+              (match spec.thinking_control with
+               | Uncontrolled -> true
+               | As_supported | Switched _ -> false)
             ?keep_alive
             ?num_ctx
             ?repeat_penalty
@@ -1665,7 +1668,11 @@ let acp_execution (provider : Runtime_schema.provider)
         ; strip_env = options.strip_env
         ; skills_dirs = options.skills_dirs
         ; model = Runtime_acp_client.model_selection_of_string spec.api_name
-        ; effort = options.effort
+        ; effort =
+            Runtime_acp_client.resolve_effective_effort
+              ?model_effort:spec.reasoning_effort
+              ?provider_effort:options.effort
+              ()
         ; mode = options.mode
         ; contributor_mode = options.contributor_mode
         ; oauth_source

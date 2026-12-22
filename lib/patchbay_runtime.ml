@@ -70,13 +70,16 @@ let goal_producer_file_path ~config_root =
    row its wake was sent for went into the turn that was running. A row the
    heartbeat cannot use ([Keeper_arrived_stimuli.usable_wake_input]: a time
    that is not finite, a malformed Task verdict) stays queued for inspection
-   and opens no turn, so it does not count.
+   and opens no turn, so it does not count. Neither does a row that opens no
+   turn on the Runtime of the person who owns the Keeper
+   ([Keeper_person_wake]).
 
    A queue that cannot be read is taken to hold a row that opens a turn: the
    Keeper is then not handed work ahead of a member whose queue is known to
    hold none. *)
 let turn_about_to_open ~base_path ~cycle_due ~meta keeper_name =
   let enabled = Keeper_fork_workspace.may_open_alone meta in
+  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
   let trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
   match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
   | Error (_ : string) -> true
@@ -88,6 +91,7 @@ let turn_about_to_open ~base_path ~cycle_due ~meta keeper_name =
            || (cycle_due
                && Keeper_arrived_stimuli.usable_wake_input stimulus
                && not (Keeper_keepalive_signal.carried stimulus)))
+          && opens_a_turn stimulus
           && Keeper_fork_workspace.may_wake ~base_path ~keeper:keeper_name ~trace ~enabled stimulus)
         (Keeper_event_queue.to_list queue)
 

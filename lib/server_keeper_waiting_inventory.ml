@@ -303,7 +303,7 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
 (* One operator sentence per payload kind, from the payload's own typed
    fields. Every kind is enumerated: a new stimulus has to say what an
    operator should read it as before it can reach the queue view. *)
-let queue_payload_what : Keeper_event_queue.stimulus_payload -> string = function
+let queue_payload_what ~quotes_patches : Keeper_event_queue.stimulus_payload -> string = function
   | Board_routing_pending _ | Board_signal _ | Board_attention _ -> "Board 알림 대기"
   | Bootstrap -> "기동 직후 첫 턴"
   | Fusion_completed completion ->
@@ -356,9 +356,10 @@ let queue_payload_what : Keeper_event_queue.stimulus_payload -> string = functio
        Printf.sprintf "%s 실패 · %s" cc.cc_tool cc.cc_request_id
      | Composition_cancelled _ ->
        Printf.sprintf "%s 취소됨 · %s" cc.cc_tool cc.cc_request_id)
-  | Patchbay_event event ->
+  | Patchbay_event event when quotes_patches ->
     "패치베이 케이블 사건 · "
     ^ Option.value event.pe_operator_summary ~default:event.pe_sentence
+  | Patchbay_event event -> "패치베이 케이블 사건 · " ^ event.pe_event_id
 ;;
 
 let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
@@ -403,6 +404,12 @@ let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
    reprioritize any one of them. A single pending receipt renders exactly
    the ungrouped row. *)
 let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
+  (* Everyone who reads this inventory reads the row. What a person's patch
+     told their Keeper is the owner's, so the row names the event. *)
+  let quotes_patches =
+    Result.is_ok (Keeper_access.operator_edits_definition ~keeper:keeper_name)
+  in
+  let queue_payload_what = queue_payload_what ~quotes_patches in
   let module By_urgency = Map.Make (struct
     type t = Keeper_event_queue.urgency
     let compare = Stdlib.compare

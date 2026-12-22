@@ -87,10 +87,11 @@ let mandatory_exact_output_lane_violations lanes =
            (fun (lane : Runtime_schema.exact_output_lane_decl) ->
               String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
            lanes
+         |> Option.map Runtime_schema.models_of_job
        with
        | None -> Some (Mandatory_lane_missing { lane_id })
-       | Some { slot_ids = []; steps = []; _ } -> Some (Mandatory_lane_without_slots { lane_id })
-       | Some ({ slot_ids = _ :: _; _ } | { steps = _ :: _; _ }) -> None)
+       | Some No_model -> Some (Mandatory_lane_without_slots { lane_id })
+       | Some (Steps _ | Runtime_ids _) -> None)
     Standalone_lane.required_ids
 ;;
 

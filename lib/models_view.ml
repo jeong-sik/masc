@@ -334,9 +334,18 @@ let is_required : Runtime_schema.exact_lane_owner -> bool = function
   | Addon _ -> false
 ;;
 
-let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_lane_decl) =
+(* A job or a seat that lists runtime ids is left out. A change writes steps
+   alone, so a screen that changed one could not put the ids back. *)
+let steps_shown (models : Runtime_schema.named_models) =
+  match models with
+  | Steps steps -> Some steps
+  | No_model -> Some []
+  | Runtime_ids _ -> None
+;;
+
+let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_lane_decl) steps =
   let name = Runtime_schema.exact_lane_key job.owner in
-  let steps = List.mapi (step_of ~place:(Runtime_schema.Job job.owner)) job.steps in
+  let steps = List.mapi (step_of ~place:(Runtime_schema.Job job.owner)) steps in
   let called = Option.value (List.assoc_opt name called) ~default:[] in
   let answers_now, resumes_at =
     positions_of steps
@@ -383,8 +392,6 @@ let jobs_of (settings : Runtime_schema.config) =
   List.map builtin Standalone_lane.all @ List.filter is_of_an_addon declared
 ;;
 
-(* One that lists runtime ids is left out: shown without a step, it would read
-   as a job without a model. *)
 let job_views ~now ~step_of readings settings =
   (* The server leaves out of a job what cannot do it, so what the file lists
      can be more than what the job calls. While the registry cannot be read, no
@@ -395,21 +402,19 @@ let job_views ~now ~step_of readings settings =
     | Error (_ : string) -> []
   in
   List.filter_map
-    (fun (job : Runtime_schema.exact_output_lane_decl) ->
-       match job.steps, job.slot_ids with
-       | [], _ :: _ -> None
-       | [], [] | _ :: _, _ -> Some (job_view ~now ~step_of ~called readings job))
+    (fun job ->
+       steps_shown (Runtime_schema.models_of_job job)
+       |> Option.map (job_view ~now ~step_of ~called readings job))
     (jobs_of settings)
 ;;
 
-(* As a job, a seat that names a runtime id is left out. *)
 let seat_views ~step_of (media : Runtime_schema.media_overrides) =
   List.filter_map
     (fun seat ->
-       match Runtime_schema.media_step media seat, Runtime_schema.media_runtime media seat with
-       | Some step, _ -> Some { seat; step = Some (step_of ~place:(Runtime_schema.Seat seat) 0 step) }
-       | None, None -> Some { seat; step = None }
-       | None, Some (_ : string) -> None)
+       steps_shown (Runtime_schema.models_of_seat media seat)
+       |> Option.map (fun steps ->
+         let steps = List.mapi (step_of ~place:(Runtime_schema.Seat seat)) steps in
+         { seat; step = List.nth_opt steps 0 }))
     Runtime_schema.all_of_media_seat
 ;;
 

@@ -244,13 +244,15 @@ let exact_lanes_left_empty
             && String.equal gap.slot_id slot_id)
          gaps
   in
-  let names_nothing (lane : Runtime_schema.exact_output_lane_decl) =
-    List.is_empty lane.slot_ids && List.is_empty lane.steps
+  let names_a_model lane =
+    match Runtime_schema.models_of_job lane with
+    | Steps _ | Runtime_ids _ -> true
+    | No_model -> false
   in
   List.filter
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
        lane.enabled
-       && (not (names_nothing lane))
+       && names_a_model lane
        && List.for_all (left_out lane) lane.slot_ids)
     decls
   |> List.map (fun (lane : Runtime_schema.exact_output_lane_decl) ->

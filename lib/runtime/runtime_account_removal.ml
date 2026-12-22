@@ -253,9 +253,12 @@ let remove text ~id =
   let exact_lanes =
     List.filter_map
       (fun (lane : S.exact_output_lane_decl) ->
-         match lane.steps, List.filter is_runtime lane.slot_ids with
-         | _ :: _, _ | [], [] -> None
-         | [], (_ :: _ as gone) -> Some (lane, others lane.slot_ids, gone))
+         match S.models_of_job lane with
+         | Steps _ | No_model -> None
+         | Runtime_ids ids ->
+           (match List.filter is_runtime ids with
+            | [] -> None
+            | _ :: _ as gone -> Some (lane, others ids, gone)))
       config.exact_output_lane_decls
   in
   let* () =
@@ -267,9 +270,10 @@ let remove text ~id =
   let media_gone =
     List.filter_map
       (fun seat ->
-         match S.media_step config.media seat, S.media_runtime config.media seat with
-         | None, Some r when is_runtime r -> Some (S.media_seat_key seat, r)
-         | None, (Some _ | None) | Some _, (Some _ | None) -> None)
+         match S.models_of_seat config.media seat with
+         | Steps _ | No_model -> None
+         | Runtime_ids ids ->
+           List.find_opt is_runtime ids |> Option.map (fun id -> S.media_seat_key seat, id))
       S.all_of_media_seat
   in
   let assignments = List.filter (fun (_, r) -> routes_here r) config.keeper_assignments in

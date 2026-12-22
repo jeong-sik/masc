@@ -1105,12 +1105,17 @@ let finish_exact_request key operation =
 let await_exact_request request_id operation =
   (Atomic.get on_exact_request_wait) request_id;
   match Eio_guard.execution_context () with
-  | Eio_guard.Eio_fiber -> ignore (Eio.Promise.await operation.ready : exact_request_ready)
+  | Eio_guard.Eio_fiber -> Eio.Promise.await operation.ready
   | Eio_guard.Non_eio ->
       Mutex.protect exact_request_operations_mutex (fun () ->
-        while Option.is_none operation.readiness do
-          Condition.wait operation.ready_condition exact_request_operations_mutex
-        done)
+        let rec wait () =
+          match operation.readiness with
+          | Some result -> result
+          | None ->
+              Condition.wait operation.ready_condition exact_request_operations_mutex;
+              wait ()
+        in
+        wait ())
 
 let validate_deferred_fleet_content content =
   match Board_addressing.workspace_address content with
@@ -1252,10 +1257,23 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
   let key = masc_dir config, request_id in
   let own operation f =
     Fun.protect ~finally:(fun () -> finish_exact_request key operation) f in
-  let rec send () =
+  let rec send ~row_visible =
     let* existing = lookup () in
+    let before_row action =
+      (* The outbox is durable before the message. While a producer is
+         still publishing, it owes the very same readiness notification
+         as an unaddressed request. Never wait for the rest of fanout. *)
+      if row_visible then
+        Error (Broadcast_dependency_unavailable "Published broadcast disappeared")
+      else
+        match admit_exact_request key with
+        | Own_request operation -> own operation (fun () -> action operation)
+        | Active_request operation ->
+            let result = await_exact_request request_id operation in
+            send ~row_visible:(result = Row_visible)
+    in
     match existing with
-    | Some (Deferred_outbox (_, delivery)) -> Ok delivery
+    | Some (Deferred_outbox (_, delivery)) -> before_row (fun _ -> Ok delivery)
     | Some (Committed_broadcast (message, delivery)) ->
         (match fleet_delivery with
          | Deferred_fleet -> Ok {delivery with fanout_state=Fanout_not_started}
@@ -1265,32 +1283,28 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
              signal_exact_request operation Row_visible;
              replay message delivery))
     | None ->
-        (match admit_exact_request key with
-         | Active_request operation ->
-             await_exact_request request_id operation;
-             send ()
-         | Own_request operation -> own operation (fun () ->
-             (* Another process may win while we wait. The final lookup
-                and the first durable write share one workspace lock.
-                Release it before any idempotent replay. *)
-             let admit publish =
-               let* existing = locked_lookup () in
-               match existing with
-               | Some accepted -> Ok (fun () -> `Existing accepted)
-               | None ->
-                   let+ project = publish () in
-                   fun () -> `Published (project ()) in
-             let* outcome =
-               with_broadcast_submission ~admit ~request_id ?explicit_mention ~fleet_delivery ~audience
-                 ~on_committed:(fun () -> signal_exact_request operation Row_visible)
-                 config ~from_agent ~content in
-             match outcome with
-             | `Published delivery | `Existing (Deferred_outbox (_, delivery)) -> Ok delivery
-             | `Existing (Committed_broadcast (message, delivery)) ->
-                 signal_exact_request operation Row_visible;
-                 replay message delivery))
+        before_row (fun operation ->
+          (* Another process may win while we wait. The final lookup
+             and the first durable write share one workspace lock.
+             Release it before any idempotent replay. *)
+          let admit publish =
+            let* existing = locked_lookup () in
+            match existing with
+            | Some accepted -> Ok (fun () -> `Existing accepted)
+            | None ->
+                let+ project = publish () in
+                fun () -> `Published (project ()) in
+          let* outcome =
+            with_broadcast_submission ~admit ~request_id ?explicit_mention ~fleet_delivery ~audience
+              ~on_committed:(fun () -> signal_exact_request operation Row_visible)
+              config ~from_agent ~content in
+          match outcome with
+          | `Published delivery | `Existing (Deferred_outbox (_, delivery)) -> Ok delivery
+          | `Existing (Committed_broadcast (message, delivery)) ->
+              signal_exact_request operation Row_visible;
+              replay message delivery)
   in
-  send ()
+  send ~row_visible:false
 
 let broadcast_once ?fleet_delivery ~request_id config ~from_agent ~content =
   broadcast_once_internal ?fleet_delivery ~request_id config ~from_agent ~content

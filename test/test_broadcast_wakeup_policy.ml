@@ -758,6 +758,66 @@ let broadcast config content =
   |> committed
 ;;
 
+let test_retry_between_outbox_and_message ~refuse () =
+  with_workspace @@ fun config ->
+  Eio.Switch.run @@ fun sw ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let entered, note_entered = Eio.Promise.create () in
+  let publish, allow_publish = Eio.Promise.create () in
+  let observed, observe = Eio.Promise.create () in
+  let finish, allow_finish = Eio.Promise.create () in
+  let release signal resolver =
+    if not (Eio.Promise.is_resolved signal) then Eio.Promise.resolve resolver () in
+  let writes = ref 0 and admissions = ref 0 in
+  let write = Workspace_broadcast.For_testing.replace_write_json_commit
+      (fun config path json ->
+        incr writes;
+        release entered note_entered;
+        Eio.Promise.await publish;
+        if refuse then Error "fixture row refused"
+        else Workspace_utils.write_json_commit_result config path json) in
+  let wait = Workspace_broadcast.For_testing.replace_on_exact_request_wait
+      (fun _ -> Eio.Promise.resolve observe `Waiting) in
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ ->
+        incr admissions;
+        Eio.Promise.await finish;
+        Workspace_broadcast.Accepted) in
+  let send () =
+    Workspace_broadcast.broadcast_once ~request_id config ~from_agent:"sender"
+      ~content:"@alpha between writes" |> committed in
+  Fun.protect ~finally:(fun () ->
+    let (_ : Workspace_utils_backend_setup.config -> string -> Yojson.Safe.t ->
+        (Workspace_utils.write_json_commit, string) result) =
+      Workspace_broadcast.For_testing.replace_write_json_commit write in
+    let (_ : string -> unit) =
+      Workspace_broadcast.For_testing.replace_on_exact_request_wait wait in
+    Workspace_broadcast.set_on_broadcast_mention original;
+    release publish allow_publish;
+    release finish allow_finish)
+    (fun () ->
+      let first = Eio.Fiber.fork_promise ~sw send in
+      Eio.Promise.await entered;
+      let second = Eio.Fiber.fork_promise ~sw (fun () ->
+        Fun.protect ~finally:(fun () ->
+          if not (Eio.Promise.is_resolved observed) then Eio.Promise.resolve observe `Returned)
+          send) in
+      check bool "a committed outbox cannot hide an active producer" true
+        (Eio.Promise.await observed = `Waiting);
+      release publish allow_publish;
+      let receipt = Eio.Promise.await_exn second in
+      if refuse then
+        check bool "a failed owner leaves a durable deferred receipt" true
+          (receipt.mention_delivery = Deferred Workspace_status_unavailable)
+      else
+        check bool "the retry sees the committed row before intake finishes" true
+          (receipt.mention_delivery = Pending && receipt.fanout_state = Fanout_active);
+      release finish allow_finish;
+      check int "both calls identify one sequence" (Eio.Promise.await_exn first).seq receipt.seq;
+      check int "one publication attempt" 1 !writes;
+      check int "only the owner projects a committed mention" (if refuse then 0 else 1) !admissions)
+;;
+
 let test_addressed_broadcast_and_retry () =
   with_workspace @@ fun config ->
   configure_mention_targets config "alpha" [ "review" ];
@@ -1933,6 +1993,10 @@ let () =
             test_deferred_primary_refusal_wakes_precommit_retry
         ; test_case "deferred cancelled primary wakes a precommit Broadcast retry" `Quick
             test_deferred_cancelled_primary_wakes_precommit_retry
+        ; test_case "addressed retry waits for commit through the outbox" `Quick
+            (test_retry_between_outbox_and_message ~refuse:false)
+        ; test_case "addressed retry sees refusal after the outbox" `Quick
+            (test_retry_between_outbox_and_message ~refuse:true)
         ; test_case "addressed broadcast and retry reach only the alias owner" `Quick
             test_addressed_broadcast_and_retry
         ; test_case "multiple addresses narrow the context copies" `Quick

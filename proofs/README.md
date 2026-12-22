@@ -127,7 +127,7 @@ the product.
 | [`reasoning_replay`](reasoning_replay/) | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` |
 | [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
 | [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
-| [`slack_turn_admission`](slack_turn_admission/) | RFC `a-slack-guest-speaks-in-the-keepers-chat-queue` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
+| [`slack_turn_admission`](slack_turn_admission/) | RFC `connector-requests-and-human-approval` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
 
 ### Keeper fork
 

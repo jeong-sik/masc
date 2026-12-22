@@ -391,7 +391,7 @@ let make_tool_bundle_for_capability_surface
   (* A post ends the turn because it is the turn's answer. A conversation that
      takes no posts, such as a Slack guest's, is not answered that way: a post
      from there goes somewhere else, and the turn goes on after it to the final
-     text the guest gets (RFC a-slack-guest-turn-passes-through-patchbay-jacks
+     text the guest gets (RFC connector-requests-and-human-approval
      §3.5). *)
   let a_post_ends_the_turn =
     Result.is_ok (Keeper_chat_writer.takes_posts ~keeper_name:meta.name continuation_channel)

@@ -488,7 +488,7 @@ let resolve_turn_walk_owner
             (Runtime_account_access.No_operator_keeper keeper_name))
      | None, Turn_record.Autonomous -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name })
      (* A direct turn reads the writer the chat names, judged when the
-        turn opened (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+        turn opened (RFC connector-requests-and-human-approval
         §3.4). A guest's turn is an operator turn too; only its speaker
         differs. *)
      | None, Turn_record.Direct ->

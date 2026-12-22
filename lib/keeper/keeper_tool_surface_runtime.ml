@@ -1581,7 +1581,7 @@ module Make (Gate : GATE) = struct
      channel of the conversation the turn goes on with it passes no patch, so a
      guest is not reached that way: the final text of the turn that answers
      them is, through the answer cable (RFC
-     a-slack-guest-turn-passes-through-patchbay-jacks §3.5). The channel counts
+     connector-requests-and-human-approval §3.5). The channel counts
      whole, not the one thread: the guest reads the rest of it too, and Slack
      does not say where a post goes whose [thread_ts] names a reply. The writer
      is read when the tool is called, so a guest let out while the turn runs is

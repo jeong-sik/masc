@@ -274,7 +274,7 @@ type person_turn =
   }
 
 (** A person's Keeper turn that a Slack guest of its owner opened (RFC
-    a-slack-guest-speaks-in-the-keepers-chat-queue §3.4). It is that
+    connector-requests-and-human-approval §3.4). It is that
     Keeper's turn as {!Person_keeper_turn} is, but for three things: it asks
     for its accounts as {!Runtime_account_access.Guest_turn}, which runs only
     on the owner's own Runtime; a reading it makes on no Runtime asks the

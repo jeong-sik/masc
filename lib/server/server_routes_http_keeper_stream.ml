@@ -300,7 +300,7 @@ let input_speaker_of_request ~chat_writer payload =
        ~channel_user_name:payload.channel_user_name)
 
 (* Who wrote an operation's chat message, read from the zone once for the
-   turn that runs it (RFC a-slack-guest-speaks-in-the-keepers-chat-queue
+   turn that runs it (RFC connector-requests-and-human-approval
    §3.2). A source that does not decode is the error its payload would
    give. *)
 let operation_chat_writer ~keeper_name (operation : Keeper_chat_operation.t) =

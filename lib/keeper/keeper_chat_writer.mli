@@ -9,11 +9,11 @@ val of_route : keeper_name:string -> Keeper_continuation_channel.t option -> t
     nothing.
 
     A turn is judged by one such read, made when it opens (RFC
-    a-slack-guest-speaks-in-the-keepers-chat-queue §3.2): the input speaker,
+    connector-requests-and-human-approval §3.2): the input speaker,
     the turn owner and the principal all take the value the server read. *)
 
 (** Why the Keeper's own posts stay out of a conversation (RFC
-    a-slack-guest-turn-passes-through-patchbay-jacks §3.5). *)
+    connector-requests-and-human-approval §3.5). *)
 type no_posts =
   | To_a_guest
       (** A guest is answered through the Keeper's answer cable and in no other

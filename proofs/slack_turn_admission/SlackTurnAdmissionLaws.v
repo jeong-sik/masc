@@ -10,7 +10,7 @@
     guest. This module is the table from that judgment to the turn's
     standing.
 
-    Design: docs/rfc/RFC-a-slack-guest-speaks-in-the-keepers-chat-queue.md
+    Design: docs/rfc/RFC-connector-requests-and-human-approval.md
     §3.4.
 
     The OCaml side reads [writer] from [Slack_sender_access.decision] and the

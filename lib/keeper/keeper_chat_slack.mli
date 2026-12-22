@@ -222,7 +222,7 @@ val adapter_loop :
 
     With [Some release] as [release_reply], nothing the run makes reaches the
     channel before [release] lets it (RFC
-    a-slack-guest-turn-passes-through-patchbay-jacks §3.5): no stream, no
+    connector-requests-and-human-approval §3.5): no stream, no
     task card and no approval prompt, whatever [recipient] and
     [interactive_tool_approval] say. When the run finishes, [release] is
     asked once about all it leaves, and is not asked when it leaves nothing.

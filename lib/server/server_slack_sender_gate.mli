@@ -7,7 +7,7 @@
     person who may send the Keeper a turn reaches it, by a turn or by the
     ambient lane, and only such a person opening the app's Messages tab is
     offered prompts that name the Keeper's work. A guest of the Keeper (RFC
-    a-slack-guest-speaks-in-the-keepers-chat-queue §3.1) reaches it on the
+    connector-requests-and-human-approval §3.1) reaches it on the
     turn path only, as a turn of the Keeper's chat queue. The ambient lane
     and the Messages tab take no guest. A writer
     turned away on the turn path is told why in an ephemeral only they see;
@@ -123,7 +123,7 @@ val verdict
     verdict is [Turned_away] with {!Slack_gateway_state.Guest_code_sent}.
     When a grant was written, [name_guest grant_id] is called after [tell], for the
     caller to keep the new guest's name (RFC
-    a-slack-guest-speaks-in-the-keepers-chat-queue §3.5).
+    connector-requests-and-human-approval §3.5).
     Their next message reaches the Keeper as a guest's. Any other text is
     judged as before. Neither the text nor a code is logged. *)
 val gate

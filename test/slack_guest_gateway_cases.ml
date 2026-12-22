@@ -1,5 +1,5 @@
 (* A Keeper's Slack guests at the gateway (RFC
-   a-slack-guest-speaks-in-the-keepers-chat-queue §3.1), against a real zone
+   connector-requests-and-human-approval §3.1), against a real zone
    ({!Slack_sender_gate_rig}): a guest's message is a turn of the Keeper's
    chat queue as the owner's is, the turn start judges the guest the gate
    admitted, no fork takes a guest's message, and a thread a guest called is
@@ -182,7 +182,7 @@ let a_channel_grant_admits_its_channel_and_no_direct_message () =
    gateway's. The gate judges the channel in the gateway's team, which the
    continuation carries, so a grant of the channel there admits the writer
    and the turn start reads the same guest (RFC
-   a-slack-guest-speaks-in-the-keepers-chat-queue §3.1). *)
+   connector-requests-and-human-approval §3.1). *)
 let a_slack_connect_channel_is_judged_in_the_gateway_s_team () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) =

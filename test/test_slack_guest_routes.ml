@@ -469,7 +469,7 @@ let the_list_carries_the_reach_of_the_keeper () =
 ;;
 
 (* ---- the names of person guests (RFC
-   a-slack-guest-speaks-in-the-keepers-chat-queue §3.5) ---- *)
+   connector-requests-and-human-approval §3.5) ---- *)
 
 let guest id : G.guest =
   { keeper_name = person_keeper

@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-18
 updated: 2026-12-19
 author: claude
-related: ["a-patch-cable-runs-a-named-keeper-walk", "a-slack-guest-speaks-in-the-keepers-chat-queue", "vibe-holds-the-native-posture-with-its-own-tool-allowlist"]
+related: ["a-patch-cable-runs-a-named-keeper-walk", "connector-requests-and-human-approval", "vibe-holds-the-native-posture-with-its-own-tool-allowlist"]
 ---
 
 # RFC: 먼저 묻는 런타임에서도 walk 가 돈다
@@ -397,7 +397,7 @@ walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 - 5번은 「신뢰 기록이 없으면 조용히 안 돈다」와 「훅 기능이 꺼져 있다」를 스레드를 열기 전에 잡는다. 7번은 턴 도중에 잡는다.
 - 6번은 walk 입력을 디스크에 적지 않게 한다(§3.5). 홈을 지우기 전에 프로세스가 죽어도 남는 것이 없다. `store` 로 둔 값도 스레드와 같이 사라진다.
 - 1번과 6번이 `sessions_stay_in_server_home` 이 Codex 에 「남지 않는다」고 답하는 근거다. 두 곳이 따로 정하면 어긋난다. 그래서 홈과 스레드 종류는 턴이 요구한 자세에서 나오는 함수 하나로 정한다. 프로그램이 `Native_none` 을 요구한 턴은 walk 전용 홈과 일회용 스레드, 그 밖은 지금처럼 계정 홈과 남는 스레드다. 그런 턴은 셋이다. fork, 패치 walk, 과제 완료 리뷰어다. 리뷰어를 Codex 에 맡길지는 §8 에서 정한다.
-- `sessions_stay_in_server_home` 은 입력 종류를 읽고, 홈과 스레드는 요구한 자세를 읽는다. 둘이 맞으려면 fork·패치 walk 가 늘 `Native_none` 을 요구해야 한다. 둘은 드라이버가 강제한다. 손님 말은 Keeper 턴이라 sessionless 입력이 아니다(`RFC-a-slack-guest-speaks-in-the-keepers-chat-queue`).
+- `sessions_stay_in_server_home` 은 입력 종류를 읽고, 홈과 스레드는 요구한 자세를 읽는다. 둘이 맞으려면 fork·패치 walk 가 늘 `Native_none` 을 요구해야 한다. 둘은 드라이버가 강제한다. 손님 말은 Keeper 턴이라 sessionless 입력이 아니다(`RFC-connector-requests-and-human-approval`).
 - 훅의 `timeout` 은 운영 값이라 TOML 에 둔다.
 
 ### 4.3 훅은 MASC 에게 묻는다

@@ -187,7 +187,7 @@ let fork_conversation ~conversation ~is_app_mention =
    Keeper is busy. A guest's waits in the Keeper's chat queue: a fork walk
    takes only the persona and the message, not who wrote it, so it would
    answer a guest as the Keeper's owner (RFC
-   a-slack-guest-speaks-in-the-keepers-chat-queue §3.1). *)
+   connector-requests-and-human-approval §3.1). *)
 type fork_offer =
   | Fork_may_answer
   | Queue_only
@@ -1371,7 +1371,7 @@ let tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~ev
       keeper_name event_id (Connector_ingress_lane.submit_error_to_string error)
 
 (* ---------------------------------------------------------------- *)
-(* Slack guests (RFC a-slack-guest-speaks-in-the-keepers-chat-queue)  *)
+(* Slack guests (RFC connector-requests-and-human-approval)  *)
 (* ---------------------------------------------------------------- *)
 
 (* Keeps the name of a writer a guest code just let in, so the Keeper's guest
@@ -1401,7 +1401,7 @@ let name_new_guest ~ingress ~keeper_name ~event_id write =
    A channel is named by the gateway's team, which its continuation carries
    and a dashboard channel grant names: the turn judges the same place when
    it starts, so a guest the gate admits is a guest there too while the
-   grants stand (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.1).
+   grants stand (RFC connector-requests-and-human-approval §3.1).
    The event's own team may differ in a Slack Connect channel. *)
 let guest_place ~conversation ~gateway_team_id ~channel_id =
   match conversation with
@@ -1695,7 +1695,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
   let keeper_name = app.keeper_name in
   let submit ~channel_id ~conversation ~event_id ~user_id ~thread_ts ~sender_team_id ~text =
     (* A guest's message is admitted as the owner's is, to the same chat
-       queue (RFC a-slack-guest-speaks-in-the-keepers-chat-queue §3.1); only
+       queue (RFC connector-requests-and-human-approval §3.1); only
        a fork does not take it. *)
     let place = guest_place ~conversation ~gateway_team_id:team_id ~channel_id in
     let guest_name grant_id ~authorize ~user_id name =
@@ -2061,7 +2061,7 @@ let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id
    A guest's turn joins its thread as the owner's does, so a guest calls the
    Keeper once per thread; a reply in a thread the Keeper has not joined is
    ambient whoever writes it, and the ambient lane takes no guest (RFC
-   a-slack-guest-speaks-in-the-keepers-chat-queue §3.1). *)
+   connector-requests-and-human-approval §3.1). *)
 let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_user_id
     ~context_cache ?post_ephemeral ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =

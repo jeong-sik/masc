@@ -8,8 +8,8 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
-import subprocess
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -309,6 +309,18 @@ class RadioStoreLookupTests(unittest.TestCase):
         self.addCleanup(self.store.db.set_authorizer, None)
         return failures
 
+    def test_rejected_snapshot_release_does_not_wedge_the_store(self):
+        store = self.store
+        errors = self.fail_savepoint("RELEASE")
+        with self.assertRaises(sqlite3.DatabaseError):
+            with store.observe_queue("main") as (ids, rows):
+                self.assertFalse(ids)
+                self.assertEqual(list(rows), [])
+        self.assertEqual(len(errors), 1)
+        self.assertFalse(store.db.in_transaction)
+        store.set_meta("probe", "available")
+        self.assertEqual(store.get_meta("probe"), "available")
+
     def test_failed_release_cannot_publish_a_nested_change(self):
         store = self.store
         original = UnreadReview("main", 1, "first")
@@ -346,6 +358,113 @@ class RadioStoreLookupTests(unittest.TestCase):
         self.assertFalse(store.unread_reviews)
         store.set_meta("next", "ok")
         self.assertEqual(store.get_meta("next"), "ok")
+
+    def test_outer_rollback_failure_does_not_expose_uncommitted_state(self):
+        store = self.store
+        original = UnreadReview("main", 1, "aired")
+        store.unread_reviews["invitation"] = original
+        store.set_meta("current", "original")
+        refused = []
+
+        def deny_once(action, op, name, db, source):
+            if action == sqlite3.SQLITE_TRANSACTION and op == "ROLLBACK" and not refused:
+                refused.append(op)
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        store.db.set_authorizer(deny_once)
+        try:
+            with self.assertRaisesRegex(ValueError, "withdraw"):
+                with store.transaction():
+                    store.unread_reviews.clear()
+                    store.set_meta("current", "withdrawn")
+                    raise ValueError("withdraw")
+        finally:
+            store.db.set_authorizer(None)
+        self.assertEqual(refused, ["ROLLBACK"])
+        self.assertEqual(store.unread_reviews, {"invitation": original})
+        self.assertEqual(store.get_meta("current"), "original")
+        self.assertFalse(store.db.in_transaction)
+        store.set_meta("current", "next")
+        self.assertEqual(store.get_meta("current"), "next")
+
+    def test_a_permanently_failed_rollback_retires_the_connection(self):
+        db = self.store.db
+
+        def deny(action, op, name, database, source):
+            if action == sqlite3.SQLITE_TRANSACTION and op == "ROLLBACK":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(deny)
+        with self.assertRaisesRegex(ValueError, "withdraw"):
+            with self.store.transaction():
+                self.store.set_meta("temporary", "uncommitted")
+                raise ValueError("withdraw")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            db.execute("SELECT value FROM meta")
+        with sqlite3.connect(self.store.db_path) as observer:
+            self.addCleanup(observer.close)
+            self.assertIsNone(observer.execute("SELECT 1 FROM meta WHERE key='temporary'").fetchone())
+
+    def test_automatic_rollback_cannot_turn_followup_sql_into_autocommit(self):
+        store = self.store
+        db = store.db
+        cursor = db.cursor()
+        shortcut = db.execute("SELECT 1")
+        self.addCleanup(cursor.close)
+        self.addCleanup(shortcut.close)
+        for name, change in (
+                ("store", lambda: store.clear_mic_wait("main")),
+                ("connection", lambda: db.execute("DELETE FROM meta WHERE key='mic_wait:main'")),
+                ("batch", lambda: db.executemany("DELETE FROM meta WHERE key=?", [("mic_wait:main",)])),
+                ("cursor", lambda: cursor.execute("DELETE FROM meta WHERE key='mic_wait:main'")),
+                ("returned", lambda: shortcut.execute("DELETE FROM meta WHERE key='mic_wait:main'")),
+                ("script", lambda: db.executescript("DELETE FROM meta WHERE key='mic_wait:main';"))):
+            with self.subTest(route=name):
+                store.save_mic_wait("main", "morning", "speech", 5.0)
+                with self.assertRaises(sqlite3.Error):
+                    with store.transaction():
+                        try:
+                            with store.transaction():
+                                db.execute("INSERT OR ROLLBACK INTO meta(key,value) VALUES('mic_wait:main','x')")
+                        except sqlite3.IntegrityError:
+                            change()
+                self.assertIsNotNone(store.get_meta("mic_wait:main"))
+                self.assertFalse(db.in_transaction)
+
+    def test_an_inner_commit_cannot_publish_the_outer_scope(self):
+        db = self.store.db
+        for commit in (db.commit, lambda: db.executescript("SELECT 1;")):
+            with self.subTest(commit=commit):
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    with self.store.transaction():
+                        self.store.set_meta("temporary", "still private")
+                        commit()
+                self.assertIsNone(self.store.get_meta("temporary"))
+
+    def test_connection_context_cannot_publish_the_parent_early(self):
+        store = self.store
+        with self.assertRaisesRegex(ValueError, "withdraw"):
+            with store.transaction():
+                with store.db:
+                    store.set_meta("temporary", "pending")
+                raise ValueError("withdraw")
+        self.assertIsNone(store.get_meta("temporary"))
+        self.assertFalse(store.db.in_transaction)
+
+    def test_caught_connection_error_cannot_publish_an_incomplete_scope(self):
+        store = self.store
+        with self.assertRaises(sqlite3.Error):
+            with store.transaction():
+                try:
+                    with store.db:
+                        store.set_meta("temporary", "pending")
+                        raise ValueError("withdraw")
+                except ValueError:
+                    pass
+        self.assertIsNone(store.get_meta("temporary"))
+        self.assertFalse(store.db.in_transaction)
 
     def test_playout_identity_retains_only_the_last_insertion_after_drain(self):
         store = self.store

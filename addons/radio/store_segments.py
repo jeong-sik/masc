@@ -194,8 +194,7 @@ class SegmentsStoreMixin(StoreSession):
     def observe_queue(self, channel: str) -> Iterator[tuple[frozenset[str], Iterator[dict]]]:
         """Read membership and the inspected prefix in one SQLite snapshot, without catalog hydration."""
         cid = slug(channel, "channel")
-        self.db.execute("SAVEPOINT clock_queue")
-        try:
+        with self.transaction(snapshot=True):
             where, args = self._queued(cid)
             ids = frozenset(row[0] for row in self.db.execute("SELECT id FROM segments " + where, args))
             if not ids:
@@ -203,8 +202,6 @@ class SegmentsStoreMixin(StoreSession):
                 return
             with self.playout_queue(cid) as segments:
                 yield ids, segments
-        finally:
-            self.db.execute("RELEASE SAVEPOINT clock_queue")
 
     def _ordered_queue(self, channel: str, *, limit: int | None = None, offset: int = 0,
                        only_ids: tuple[str, ...] | None = None) -> sqlite3.Cursor:

@@ -671,7 +671,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
         (match released with
          | Ok () -> send_released ()
          | Error ((Rest.Delivery_withdrawn | Delivery_unverified) as err) -> on_send_result (Error err)
-         | Error ((Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _) as err) ->
+         | Error ((Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _) as err) ->
            withhold ~message ~nonce ~text:Keeper_chat_run_signal.answer_not_sent_notice err);
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
@@ -682,9 +682,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     | Event_error { issue; _ } when reviewing ->
         ignore (abandon_payload `Error);
         withhold ~message ~nonce ~text:(Keeper_chat_notice.message issue)
-          (Discord_rest_client.Other
-             { request_id = "keeper_chat_discord.not_released"
-             ; reason = "Discord run failed before review"; body_bytes = 0 });
+          (Rest.Request_refused "Discord run failed before review");
         Keeper_chat_events.reader_gone events
     | Event_error { issue; _ } ->
         let withheld = abandon_payload `Error in

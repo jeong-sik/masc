@@ -4,7 +4,12 @@ type error =
   | Binding_not_found | Authentication_failed | Invalid_payload of string
   | Delivery_conflict | Declaration_changed | Service_unavailable
 
-type receipt = { event_id : string; acceptance : Lane_webhook_ingress_store.acceptance }
+type receipt = {
+  event_id : string;
+  acceptance : Lane_webhook_ingress_store.acceptance;
+  handoff : Lane_webhook_ingress_store.handoff;
+      (** What the connection's [deliver_when] says of this arrival's payload. *)
+}
 type http_receipt =
   | Event_retained of receipt
   | Slack_acknowledged of receipt
@@ -23,7 +28,8 @@ val poke : config:Workspace.config -> installation_id:string -> binding_id:strin
     [can_trigger_keeper] for personal Keeper bindings, admits a durable receipt
     matching the binding's wire payload format, and immediately offers it to
     Patchbay without exposing signing key bytes. The receipt is stored as a
-    test signal, which keeps no delivery ID. *)
+    test signal, which keeps no delivery ID. The connection's [deliver_when]
+    reads [payload] as it reads a sender's. *)
 val read_evidence : config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
   (Yojson.Safe.t option,string) result
 module For_testing : sig

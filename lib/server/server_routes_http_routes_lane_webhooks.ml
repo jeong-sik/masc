@@ -25,7 +25,7 @@ let receive request reqd =
           | Internal _ -> failure request reqd `Bad_request "request body unavailable")
         ~on_body:(fun body ->
           match Ingress.accept_http ~config ~installation_id ~binding_id ~headers:(Httpun.Headers.to_list request.headers) ~body with
-          | Ok (Ingress.Event_retained {event_id;acceptance}) ->
+          | Ok (Ingress.Event_retained {event_id;acceptance;handoff=_}) ->
               let status = match acceptance with Lane_webhook_ingress_store.Retained -> "retained" | Already_retained -> "already_retained" in
               reply request reqd `Accepted (`Assoc ["event_id",`String event_id;"state",`String status])
           | Ok (Ingress.Slack_acknowledged _ | Ingress.Slack_ssl_check) ->
@@ -354,6 +354,7 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
           "protocol", `String (protocol_to_string item.protocol);
           "secret_name", `String item.secret_name;
           "timestamp_tolerance_seconds", tolerance;
+          "deliver_when", Lane_webhook_condition.to_json item.deliver_when;
           "credential_status", `String credential_status;
           "can_provision", `Bool can_provision;
         ])
@@ -547,7 +548,7 @@ let poke_inbound_webhook state _actor request reqd =
             Ingress.poke ~config ~installation_id ~binding_id ~expected_source_revision
               ~can_trigger_keeper:can_mutate_keeper ~payload
           with
-          | Ok { event_id; acceptance } ->
+          | Ok { event_id; acceptance; handoff } ->
               let state_str =
                 match acceptance with
                 | Lane_webhook_ingress_store.Retained -> "retained"
@@ -557,6 +558,7 @@ let poke_inbound_webhook state _actor request reqd =
                 (`Assoc [
                   "event_id", `String event_id;
                   "state", `String state_str;
+                  "offered", `Bool (match handoff with Lane_webhook_ingress_store.Offer -> true | Keep -> false);
                 ])
           | Error Ingress.Binding_not_found ->
               respond_no_store ~status:`Not_found request reqd

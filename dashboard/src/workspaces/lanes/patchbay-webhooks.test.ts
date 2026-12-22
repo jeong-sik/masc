@@ -57,6 +57,7 @@ const multiPortWebhookDecl: WebhookDeclarationInventory = {
       protocol: 'github_v1',
       secretName: 'gh_key',
       timestampToleranceSeconds: null,
+      deliverWhen: {},
       credentialStatus: 'ready',
       canProvision: true,
     },
@@ -71,6 +72,7 @@ const multiPortWebhookDecl: WebhookDeclarationInventory = {
       protocol: 'slack_v1',
       secretName: 'slack_key',
       timestampToleranceSeconds: null,
+      deliverWhen: {},
       credentialStatus: 'missing',
       canProvision: true,
     },
@@ -131,7 +133,7 @@ function savedUdpInventory(revision: string, port = 'udp') {
       id: 'udp-in', direction: 'inbound', port, identity: { kind: 'installation' },
       protocol: 'masc_v1', destination: null, endpoint_path: '/api/v1/lane-webhooks/webhook/udp-in',
       patchbay_jack: 'addon:ops/webhook.out.' + port, secret_name: 'udp-in_key',
-      timestamp_tolerance_seconds: null, credential_status: 'ready', can_provision: true,
+      timestamp_tolerance_seconds: null, deliver_when: {}, credential_status: 'ready', can_provision: true,
     }],
   }] })
 }
@@ -341,6 +343,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           protocol: 'masc_v1',
           secretName: 'audio_freq_key',
           timestampToleranceSeconds: null,
+          deliverWhen: {},
           credentialStatus: 'ready',
           canProvision: true,
         },
@@ -394,7 +397,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       }
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         pokeCalls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
-        return jsonResponse({ event_id: 'evt-sig-1', state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'evt-sig-1', state: 'retained', offered: true }, 202)
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -609,7 +612,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       }
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         calls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
-        return jsonResponse({ event_id: 'example', state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'example', state: 'retained', offered: true }, 202)
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -651,7 +654,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       const url = String(input)
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         pokeCalls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
-        return jsonResponse({ event_id: 'evt-canvas-1', state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'evt-canvas-1', state: 'retained', offered: true }, 202)
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -689,7 +692,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         pokeCalls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
-        return jsonResponse({ event_id: 'evt-canvas-2', state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'evt-canvas-2', state: 'retained', offered: true }, 202)
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -823,7 +826,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         pokeBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
         if (pokeBodies.length > 1) return jsonResponse({ error: 'offline' }, 503)
-        return jsonResponse({ event_id: 'webhook:' + 'd'.repeat(64), state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'webhook:' + 'd'.repeat(64), state: 'retained', offered: true }, 202)
       }
       if (url === `/api/v1/lane-webhook-receipts/${encodeURIComponent('webhook:' + 'd'.repeat(64))}`) {
         return jsonResponse({
@@ -1783,7 +1786,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       }
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         pokeCalls.push(JSON.parse(String(init.body)))
-        return jsonResponse({ event_id: 'evt-1', state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'evt-1', state: 'retained', offered: true }, 202)
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -3008,7 +3011,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         pokeCalls.push(JSON.parse(String(init.body)))
-        return jsonResponse({ event_id: 'evt-custom', state: 'already_retained' }, 202)
+        return jsonResponse({ event_id: 'evt-custom', state: 'already_retained', offered: true }, 202)
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -3086,7 +3089,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       const url = String(input)
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         stagePokes += 1
-        return jsonResponse({ event_id: 'evt-stage-poke', state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'evt-stage-poke', state: 'retained', offered: true }, 202)
       }
       return jsonResponse({}, 404)
     }) as typeof fetch

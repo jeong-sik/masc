@@ -51,6 +51,7 @@ const sampleBinding = (overrides: Partial<WebhookBindingInventory> = {}): Webhoo
   protocol: 'standard_v1',
   secretName: 'incoming_key',
   timestampToleranceSeconds: 300,
+  deliverWhen: {},
   credentialStatus: 'missing',
   canProvision: true,
   ...overrides,
@@ -73,6 +74,32 @@ const sampleInventory = (overrides: Partial<WebhookDeclarationInventory> = {}): 
   availableActions: ['send'],
   bindings: [sampleBinding()],
   ...overrides,
+})
+
+describe('전달 조건', () => {
+  const condition = { '/action': 'submitted', '/review/state': 'changes_requested' }
+  const held = sampleBinding({ id: 'gh', protocol: 'github_v1', port: 'changes', timestampToleranceSeconds: null, deliverWhen: condition })
+  const draft = {
+    id: 'gh', direction: 'inbound' as const, port: 'renamed', destination: '', identityKind: 'installation' as const,
+    keeperName: '', protocol: 'github_v1' as const, secretName: 'gh_key', timestampToleranceSeconds: '',
+  }
+
+  it('다른 칸을 고쳐 저장해도 파일에 있던 조건을 그대로 보낸다', () => {
+    const checked = validateWebhookDraft(draft, [held], 'gh')
+    if (!checked.ok) throw new Error(checked.error)
+    expect(changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec }))
+      .toMatchObject({ fields: { output_id: 'renamed', deliver_when: condition } })
+  })
+
+  it('조건이 없는 연결과 발신으로 바꾼 연결에는 칸을 쓰지 않는다', () => {
+    const plain = validateWebhookDraft(draft, [sampleBinding({ id: 'gh' })], 'gh')
+    const outbound = validateWebhookDraft({ ...draft, direction: 'outbound', destination: 'https://receiver.example/x' }, [held], 'gh')
+    for (const checked of [plain, outbound]) {
+      if (!checked.ok) throw new Error(checked.error)
+      const body = changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec })
+      expect(body.fields).not.toHaveProperty('deliver_when')
+    }
+  })
 })
 
 describe('addon-webhooks wire decoding and validation', () => {
@@ -103,6 +130,7 @@ describe('addon-webhooks wire decoding and validation', () => {
           protocol: 'standard_v1',
           secret_name: 'incoming_key',
           timestamp_tolerance_seconds: 300,
+          deliver_when: {},
           credential_status: 'needs_reapproval',
           can_provision: true,
         }],
@@ -132,6 +160,7 @@ describe('addon-webhooks wire decoding and validation', () => {
         protocol: 'standard_v1',
         secret_name: 'incoming_key',
         timestamp_tolerance_seconds: 300,
+        deliver_when: {},
         credential_status: 'invented_status',
         can_provision: true,
       }],
@@ -447,6 +476,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
             protocol: 'masc_v1',
             secret_name: 'inbound_key',
             timestamp_tolerance_seconds: null,
+            deliver_when: {},
             credential_status: 'missing',
             can_provision: true,
           }],
@@ -514,6 +544,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       protocol: 'masc_v1',
       secret_name: `${bindingId}_key`,
       timestamp_tolerance_seconds: null,
+      deliver_when: {},
       credential_status: 'missing',
       can_provision: true,
     })
@@ -713,6 +744,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
         protocol: 'standard_v1',
         secret_name: 'incoming_key',
         timestamp_tolerance_seconds: 300,
+        deliver_when: {},
         credential_status: 'missing',
         can_provision: true,
       }],
@@ -1027,12 +1059,13 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(quotedCmd).toContain("'AirPods'\\''s $(rm)rm -rf /'")
     expect(quotedCmd.split('\n').some((line) => line.trim() === 'rm -rf /')).toBe(false)
 
-    const receipt = decodePokeReceipt({ event_id: 'evt-poke-1', state: 'retained' })
-    expect(receipt).toEqual({ eventId: 'evt-poke-1', state: 'retained' })
+    const receipt = decodePokeReceipt({ event_id: 'evt-poke-1', state: 'retained', offered: true })
+    expect(receipt).toEqual({ eventId: 'evt-poke-1', state: 'retained', offered: true })
     expect(pokeReceiptLabel(receipt)).toBe('신호 접수')
-    expect(pokeReceiptLabel(decodePokeReceipt({ event_id: 'e', state: 'already_retained' })))
+    expect(pokeReceiptLabel({ ...receipt, offered: false })).toContain('전달 조건에 안 맞아')
+    expect(pokeReceiptLabel(decodePokeReceipt({ event_id: 'e', state: 'already_retained', offered: true })))
       .toBe('이미 접수된 신호')
-    expect(() => decodePokeReceipt({ event_id: ' ', state: 'retained' })).toThrow()
+    expect(() => decodePokeReceipt({ event_id: ' ', state: 'retained', offered: true })).toThrow()
     expect(() => decodePokeReceipt({ event_id: 'e', state: 'invalid' })).toThrow(/예상치 못한 응답 상태/)
 
     const posted: Record<string, unknown>[] = []
@@ -1041,7 +1074,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         posted.push(JSON.parse(String(init.body)) as Record<string, unknown>)
         if (posted.length > 1) return jsonResponse({ error: 'rejected' }, 422)
-        return jsonResponse({ event_id: 'evt-poke-42', state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'evt-poke-42', state: 'retained', offered: true }, 202)
       }
       return jsonResponse({}, 404)
     }) as typeof fetch

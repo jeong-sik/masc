@@ -123,6 +123,41 @@ let test_editor_roundtrip_and_strict_config () = with_declaration (fun ~base_pat
   ignore (input ~base_path ~owner:(Ok None) ~keeper_admitted:false ~read_secret:reader installation |> bound);
   check (list string) "installation credential has an independent namespace"
     [Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/lane-webhooks/installation/receive/signing"] !seen)
+let test_delivery_condition () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
+  let module Condition = Lane_webhook_condition in
+  let inbound_raw, outbound_raw = match List.map C.to_json d.webhooks with
+    | [inbound; outbound] -> inbound, outbound | _ -> fail "one connection each way" in
+  let declare raw condition = match raw with
+    | `Assoc fields -> C.parse (`List [`Assoc (("deliver_when",condition)::fields)])
+    | _ -> fail "object" in
+  let review = `Assoc ["/action",`String "submitted"; "/review/state",`String "changes_requested"] in
+  let declared = declare inbound_raw review |> ok in
+  let connection = List.hd declared in
+  check bool "the declaration keeps the condition" true
+    (Yojson.Safe.Util.member "deliver_when" (C.to_json connection) = review);
+  check bool "no condition writes no field" false
+    (List.mem_assoc "deliver_when" (Yojson.Safe.Util.to_assoc inbound_raw));
+  let held = input ~base_path {d with webhooks=declared} |> bound |> B.deliver_when in
+  let holds text = Condition.holds held (Yojson.Safe.from_string text) in
+  check bool "a change request passes" true
+    (holds {|{"action":"submitted","review":{"state":"changes_requested","body":"P1"}}|});
+  check bool "an approval stops" false (holds {|{"action":"submitted","review":{"state":"approved"}}|});
+  check bool "every clause must hold" false (holds {|{"action":"edited","review":{"state":"changes_requested"}}|});
+  check bool "GitHub's ping has neither field" false (holds {|{"zen":"Keep it logically awesome."}|});
+  check bool "a connection without one passes everything" true
+    (Condition.holds (input ~base_path d |> bound |> B.deliver_when) `Null);
+  let escaped = Condition.parse (`Assoc ["/a~1b/0/m~0n",`String "x"]) |> ok in
+  check bool "RFC 6901 escapes and array indexes" true
+    (Condition.holds escaped (Yojson.Safe.from_string {|{"a/b":[{"m~n":"x"}]}|}));
+  List.iter (fun (label, raw, condition) ->
+    check bool label true (Result.is_error (declare raw condition)))
+    ["empty condition", inbound_raw, `Assoc [];
+     "not a pointer", inbound_raw, `Assoc ["review.state",`String "x"];
+     "bad escape", inbound_raw, `Assoc ["/a~2",`String "x"];
+     "repeated pointer", inbound_raw, `Assoc ["/a",`String "x";"/a",`String "y"];
+     "not a string", inbound_raw, `Assoc ["/draft",`Bool false];
+     "outbound", outbound_raw, review])
+
 let test_credential_files () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ _ ->
   let root = Filename.concat base_path "private-keys" in Unix.mkdir root 0o700;
   let key = Filename.concat root "key" in write key "synthetic-only"; Unix.chmod key 0o600;
@@ -953,6 +988,7 @@ let () = run "lane webhook binding" [
   test_case "signed body and identity" `Quick test_exact_signed_bytes;
   test_case "pending authority continuity" `Quick test_connection_revision;
   test_case "declaration editor and strict config" `Quick test_editor_roundtrip_and_strict_config;
+  test_case "a delivery condition reads the payload" `Quick test_delivery_condition;
   test_case "private credential files" `Quick test_credential_files;
   test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;
   test_case "personal HTTP method and CSRF" `Quick test_personal_http_method_and_csrf;

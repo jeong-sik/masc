@@ -18,6 +18,9 @@ type row = private {
   revision : string; previous : string option; receipt : string; observed_at : float;
 }
 type acceptance = Retained | Already_retained
+(** Whether a new row waits for {!drain}. [Keep] retains the receipt as
+    settled: the connection's [deliver_when] does not hold for its payload. *)
+type handoff = Offer | Keep
 type error =
   | Conflicting_delivery
   | Other_format of int64
@@ -26,12 +29,13 @@ type error =
   | Storage_error of string
 val error_to_string : error -> string
 val admit : config:Workspace.config -> origin:origin -> observed_at:float -> source:source ->
-  context:Lane_webhook_wire.context -> body:string ->
+  context:Lane_webhook_wire.context -> handoff:handoff -> body:string ->
   ((row * acceptance), error) result
 (** A repeated [Sender (Named _)] in the same binding names the first row and
     records an attempt without publishing work; different bytes, context or
     authority conflict. An unnamed arrival and a test signal are always a new
-    row with an event ID chosen once at admission. *)
+    row with an event ID chosen once at admission. [handoff] is stored with a
+    new row only: a repeat leaves the first decision as it was. *)
 val envelope : row -> (Patchbay_signal.trigger_envelope, string) result
 val drain : config:Workspace.config -> accept:(row -> (unit, string) result) -> (unit, string) result
 (** Offer the oldest pending row outside its writer transaction. Its chain

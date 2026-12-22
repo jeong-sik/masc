@@ -28,7 +28,8 @@ let is_dynamic_port_package id =
 type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }
-type t = { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option }
+type t = { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option;
+  deliver_when : Lane_webhook_condition.t }
 
 let fields allowed = function
   | `Assoc pairs ->
@@ -64,7 +65,7 @@ let destination value =
     | _ -> Error "webhook destination must be HTTPS without userinfo or fragment"
   with Invalid_argument _ -> Error "invalid webhook destination"
 let parse_one json =
-  let* f = fields ["id";"identity";"direction";"output_id";"action_id";"destination";"secret_name";"protocol";"timestamp_tolerance_seconds"] json in
+  let* f = fields ["id";"identity";"direction";"output_id";"action_id";"destination";"secret_name";"protocol";"timestamp_tolerance_seconds";"deliver_when"] json in
   let* id = string f "id" in let* id = component id in
   let* secret_name = string f "secret_name" in let* secret_name = component secret_name in
   let* identity = match List.assoc_opt "identity" f with
@@ -99,7 +100,11 @@ let parse_one json =
     | (Masc_v1 | Github_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1 | Cloudevents_v1 | Cloudevents_hmac_v1), Inbound _
     | _, Outbound _ ->
         (match tolerance with None -> Ok None | Some _ -> Error "this webhook connection forbids timestamp tolerance") in
-  Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds}
+  let* deliver_when = match List.assoc_opt "deliver_when" f, direction with
+    | None, (Inbound _ | Outbound _) -> Ok Lane_webhook_condition.always
+    | Some raw, Inbound _ -> Lane_webhook_condition.parse raw
+    | Some _, Outbound _ -> Error "webhook deliver_when is only for inbound connections" in
+  Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds;deliver_when}
 let keeper_owner items =
   match List.sort_uniq Stdlib.compare (List.map (fun item -> item.identity) items) with
   | [] | [Installation] -> Ok None
@@ -124,7 +129,9 @@ let to_json t =
     | Outbound {action_id;destination} -> ["direction",`String "outbound";"action_id",`String action_id;"destination",`String destination] in
   let protocol = protocol_to_string t.protocol in
   let tolerance = Option.fold ~none:[] ~some:(fun seconds -> ["timestamp_tolerance_seconds",`Int seconds]) t.timestamp_tolerance_seconds in
-  `Assoc (["protocol",`String protocol;"id",`String t.id;"identity",identity_to_json t.identity;"secret_name",`String t.secret_name] @ route @ tolerance)
+  let condition = if Lane_webhook_condition.is_always t.deliver_when then []
+    else ["deliver_when",Lane_webhook_condition.to_json t.deliver_when] in
+  `Assoc (["protocol",`String protocol;"id",`String t.id;"identity",identity_to_json t.identity;"secret_name",`String t.secret_name] @ route @ tolerance @ condition)
 let validate_ports ?(allow_dynamic_ports = false) ~run_id ~installation_id ~outputs ~action_ids items =
   let module Jack = Patchbay_first_class in
   let owner = Jack.Mod_addon {run_id;installation_id} in

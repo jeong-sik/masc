@@ -355,7 +355,7 @@ let emit_token_usage_metrics
   | None, None -> ()
   | input_tokens, output_tokens ->
     Metrics.report_token_usage
-      ?response_model:(Types.reported_model_id resp)
+      ?response_model:(Types.usage_model_id resp)
       ~request_stream
       metrics
       ~provider

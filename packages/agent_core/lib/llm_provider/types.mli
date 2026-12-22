@@ -845,6 +845,8 @@ end
 type reported_model =
   | Provider_reported_model of string
   | Provider_model_not_reported
+  | Unpaired_stream_model of string
+  | Conflicting_stream_models
 [@@deriving show, yojson]
 
 (** Per-direction evidence, after the provider's normal cache or reasoning
@@ -1092,8 +1094,12 @@ type api_response =
 [@@deriving show]
 
 val reported_model_id : api_response -> string option
-(** The model named by this response's provider. [api_response.model] can
-    be the configured fallback when the provider reported no identity. *)
+(** A model attested by the provider response parser. An unpaired stream
+    name cannot establish pricing or tool identity. *)
+
+val usage_model_id : api_response -> string option
+(** Also accept an unpaired model observed on a parsed stream frame for
+    usage diagnostics. Conflicting observations never identify a model. *)
 
 val reported_tokens : api_response -> reported_token_usage
 (** Nonnegative input and output observations, independently. A decoder's

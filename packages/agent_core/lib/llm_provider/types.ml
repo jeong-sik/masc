@@ -1386,6 +1386,8 @@ end
 type reported_model =
   | Provider_reported_model of string
   | Provider_model_not_reported
+  | Unpaired_stream_model of string
+  | Conflicting_stream_models
 [@@deriving show, yojson]
 
 type reported_token_usage =
@@ -1529,10 +1531,23 @@ type api_response =
   }
 [@@deriving show]
 
-let reported_model_id (response : api_response) =
-  match Option.bind response.telemetry (fun telemetry -> telemetry.reported_model) with
-  | Some (Provider_reported_model id) when String.trim id <> "" -> Some id
-  | Some (Provider_reported_model _ | Provider_model_not_reported) | None -> None
+let observed_model (response : api_response) =
+  Option.bind response.telemetry (fun telemetry -> telemetry.reported_model)
+;;
+
+let nonblank_model id = if String.trim id = "" then None else Some id
+
+let reported_model_id response =
+  match observed_model response with
+  | Some (Provider_reported_model id) -> nonblank_model id
+  | Some (Provider_model_not_reported | Unpaired_stream_model _ | Conflicting_stream_models)
+  | None -> None
+;;
+
+let usage_model_id response =
+  match observed_model response with
+  | Some (Provider_reported_model id | Unpaired_stream_model id) -> nonblank_model id
+  | Some (Provider_model_not_reported | Conflicting_stream_models) | None -> None
 ;;
 
 let reported_tokens (resp : api_response) =

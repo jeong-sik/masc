@@ -590,8 +590,13 @@ let complete_stream_http
         | None -> ()
       in
       let module Usage = Provider_http_codec.Token_usage in
+      let module Stream_model = Provider_http_codec.Stream_model in
+      let observed_model = ref Stream_model.empty in
+      let observe_model name = observed_model := Stream_model.observe !observed_model name in
       let observed_usage = ref Usage.empty in
       let on_usage_json json =
+        if http_codec = Provider_http_codec.openai_responses then
+          observed_model := Stream_model.observe_response !observed_model json;
         observed_usage := Usage.observe http_codec !observed_usage json
       in
       let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
@@ -1065,6 +1070,7 @@ let complete_stream_http
                              dispatch
                                ([ Types.NDJSONError { message; error_type; raw } ], None)
                            | Ollama_wire.Ollama_chunk chunk ->
+                             observe_model chunk.oll_model;
                              (match chunk.oll_timings with
                               | Some _ as t -> stream_timings := t
                               | None -> ());
@@ -1131,6 +1137,7 @@ let complete_stream_http
                                in
                                (match parsed with
                                 | Openai_wire.Openai_chunk chunk ->
+                                  observe_model chunk.chunk_model;
                                   (match chunk.chunk_timings with
                                    | Some _ as t -> stream_timings := t
                                    | None -> ());
@@ -1505,6 +1512,7 @@ let complete_stream_http
             ~response_content:resp.Types.content
             ()
         in
+        let resp = Stream_model.attach http_codec !observed_model resp in
         let resp = Usage.attach http_codec !observed_usage resp in
         Ok
           (patch_telemetry

@@ -62,3 +62,15 @@ module Token_usage : sig
   (** A visit subtotal requires both directions and a valid price, if any. *)
   val subtotal : Types.api_response -> Types.api_usage option
 end
+
+(** Model evidence from validated stream frames, independent of the public
+    message lifecycle. A conflicting name invalidates attribution for the
+    rest of this HTTP attempt. *)
+module Stream_model : sig
+  type observation
+
+  val empty : observation
+  val observe : observation -> string -> observation
+  val observe_response : observation -> Yojson.Safe.t -> observation
+  val attach : t -> observation -> Types.api_response -> Types.api_response
+end

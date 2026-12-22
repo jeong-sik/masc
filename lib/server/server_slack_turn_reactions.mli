@@ -59,7 +59,9 @@ type conversation = private
   { channel_id : string
   ; audience : audience
   ; route : Keeper_continuation_channel.t
-  ; thread_ts : string option  (** [None] for a message outside a thread. *)
+  ; thread_ts : string option
+    (** The notice destination. A private channel notice on a root has
+        no thread yet. [route] always keeps the original registration and root. *)
   }
 
 val conversation_of_source : Yojson.Safe.t -> conversation option
@@ -86,8 +88,14 @@ val show : t -> keeper_name:string -> target -> mark -> unit
 (** Queues one mark for a message that no chat operation answers, such as
     one that a channel fork answered. Never waits on Slack. *)
 
-val project : t -> keeper_name:string -> Keeper_chat_operation.t list -> unit
-(** Queues the {!marks_of_batch} of one batch, as its rows stand now. Never
+val project :
+  ?settled:Keeper_chat_operation.Operation_id.t ->
+  t -> keeper_name:string -> Keeper_chat_operation.t list -> unit
+(** Only the Owner's accepted settlement supplies [settled]. Its leader can
+    receive a private failure notice when it cannot receive reactions. A
+    queue snapshot, cancellation or restart never requests one.
+
+    Queues the {!marks_of_batch} of one batch, as its rows stand now. Never
     waits on Slack: the Keeper's Owner calls this while it settles a turn.
     The new mark goes on before the old ones come off; when Slack refuses
     the new mark, the old ones stay. *)

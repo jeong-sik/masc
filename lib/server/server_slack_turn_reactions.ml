@@ -142,13 +142,22 @@ type conversation =
 let conversation_of_source source =
   match Keeper_chat_operation_payload.source_of_json source with
   | Error _ -> None
-  | Ok { Keeper_chat_operation_payload.continuation_channel; _ } ->
+  | Ok { Keeper_chat_operation_payload.continuation_channel; external_message_id; _ } ->
     (match continuation_channel with
      | Keeper_continuation_channel.Slack
          { channel_id; thread_ts; direct_messages_team_id; user_id; _ } ->
-       let audience = match direct_messages_team_id with
-         | Some _ -> Direct_message
-         | None -> Ephemeral user_id
+       (* A root is its own reply destination. Slack only displays threaded
+          ephemeral notices in an existing thread. Keep the original route
+          for authorization and use the writer's actual surface for the notice. *)
+       let audience, thread_ts =
+         match direct_messages_team_id with
+         | Some _ -> Direct_message, thread_ts
+         | None ->
+           let parent = match thread_ts, external_message_id with
+             | Some root, Some ts when String.equal root ts -> None
+             | _ -> thread_ts
+           in
+           Ephemeral user_id, parent
        in
        Some { channel_id; thread_ts; audience; route = continuation_channel }
      | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
@@ -175,13 +184,13 @@ type notice_outcome = Posted | Withheld | Post_failed
 
 (* A notice can wait behind reactions or another installation's verification.
    Neither a new link nor a new invitation inherits an earlier notice. *)
-let post_notice ~clock ~(post : post) ~keeper_name (conversation : conversation) ~text =
+let post_notice ~clock ~(post : post) ~keeper_name ~permit (conversation : conversation) ~text =
   match Server_slack_delivery_token.await ~clock ~keeper_name with
   | Error _ -> Post_failed
   | Ok token ->
     let authorize () =
       Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace ->
-        Slack_sender_access.may_post_notice
+        permit
           (Runtime_account_access.keeper_access_environment ())
           ~keeper:keeper_name ~app_workspace:(Some app_workspace) conversation.route)
     in
@@ -194,7 +203,7 @@ let post_notice ~clock ~(post : post) ~keeper_name (conversation : conversation)
 ;;
 
 type work =
-  | Show of target * mark
+  | Show of target * mark * conversation option
   | Tell of conversation * string
 
 type job =
@@ -205,21 +214,11 @@ type job =
 type t = { jobs : job Eio.Stream.t }
 
 let apply ~clock ~(post : post) { keeper_name; work } =
-  match work with
-  | Show (target, mark) ->
-    (match Server_slack_delivery_token.await ~clock ~keeper_name with
-     | Error error ->
-       record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
-     | Ok token ->
-       (* Progress is private to owner turns. The transport repeats this
-          check when adding the mark and retiring prior marks. *)
-       if Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route () then
-         replace ~clock ~token ~keeper_name target mark)
-  | Tell (conversation, text) ->
+  let notify permit conversation text =
     (* Count the final outcome once, including a withdrawal during a
        rate-limit wait. Slack's response and the route stay private. *)
     let outcome =
-      try post_notice ~clock ~post ~keeper_name conversation ~text with
+      try post_notice ~clock ~post ~keeper_name ~permit conversation ~text with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | _ -> Post_failed
     in
@@ -229,6 +228,27 @@ let apply ~clock ~(post : post) { keeper_name; work } =
      | Post_failed ->
        Slack_observability.record_inbound_dispatch Reply_send_error;
        Log.Server.warn "slack host notice delivery failed")
+  in
+  match work with
+  | Show (target, mark, unmarked) ->
+    (match Server_slack_delivery_token.await ~clock ~keeper_name with
+     | Error error ->
+       record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
+     | Ok token ->
+       (* Progress is private to owner turns. The transport repeats this
+          check when adding the mark and retiring prior marks. *)
+       if Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route () then
+         replace ~clock ~token ~keeper_name target mark
+       else
+         (* A missing owner authorization alone grants no right to post.
+            Verify the exact invitation on every attempt. *)
+         Option.iter
+           (fun conversation ->
+              notify Slack_sender_access.may_post_guest_reply conversation
+                Keeper_chat_run_signal.answer_not_sent_notice)
+           unmarked)
+  | Tell (conversation, text) ->
+    notify Slack_sender_access.may_post_notice conversation text
 ;;
 
 (* Unbounded on purpose: [project] and [tell] run inside a Keeper's Owner,
@@ -253,8 +273,11 @@ let start_with ~post ~sw ~clock =
 
 let start ~sw ~clock = start_with ~post:(post_to_slack ~clock) ~sw ~clock
 
-let show t ~keeper_name target mark =
-  Eio.Stream.add t.jobs { keeper_name; work = Show (target, mark) }
+let queue_mark t ~keeper_name target mark unmarked =
+  Eio.Stream.add t.jobs { keeper_name; work = Show (target, mark, unmarked) }
+;;
+
+let show t ~keeper_name target mark = queue_mark t ~keeper_name target mark None
 ;;
 
 let tell t ~keeper_name (operation : Op.t) text =
@@ -264,11 +287,36 @@ let tell t ~keeper_name (operation : Op.t) text =
     Eio.Stream.add t.jobs { keeper_name; work = Tell (conversation, text) }
 ;;
 
-let project t ~keeper_name operations =
-  List.iter
-    (fun ((operation : Op.t), mark) ->
-       match target_of_source operation.source with
-       | None -> ()
-       | Some target -> show t ~keeper_name target mark)
-    (marks_of_batch operations)
+(* The accepted row includes the Owner's final decision on effects.
+   Only the operation claimed by the Owner can speak for the batch.
+   A failed send or projection is not proof that no answer was sent. *)
+let unmarked_failure = function
+  | Op.Failed { failure = { kind = Op.Turn_exception; issue; _ }; _ } ->
+    Connector_laws.may_report_unanswered issue
+  | Op.Failed { failure =
+      { kind = (Interrupted_by_restart | Turn_cancelled | Store_unavailable | No_queued_operation
+               | Invalid_input | Turn_invariant | Delivery_failed); _ }; _ }
+  | Op.Queued | Op.Running _ | Op.Succeeded _ | Op.Cancelled _ -> false
+;;
+
+let project ?settled t ~keeper_name operations =
+  let enqueue claimed ((operation : Op.t), mark) =
+    match target_of_source operation.source with
+    | None -> ()
+    | Some target ->
+      let unmarked =
+        if Option.exists (Op.Operation_id.equal operation.operation_id) claimed
+           && unmarked_failure operation.state
+        then conversation_of_source operation.source
+        else None
+      in
+      queue_mark t ~keeper_name target mark unmarked
+  in
+  (* The store returns the claimed head followed by the operations that
+     share its outcome. Those members can receive marks but no extra text. *)
+  match marks_of_batch operations with
+  | [] -> ()
+  | head :: members ->
+    enqueue settled head;
+    List.iter (enqueue None) members
 ;;

@@ -430,6 +430,25 @@ let settlement_issue current = function
    | None -> Some Check_effect)
 | false -> current
 
+(** val may_report_unanswered : issue option -> bool **)
+
+let may_report_unanswered = function
+| Some i ->
+  (match i with
+   | Explain why ->
+     (match why with
+      | Timeout -> true
+      | Conversation_full -> true
+      | Input_limit -> true
+      | Busy -> true
+      | Interrupted -> false
+      | Unavailable -> true
+      | No_answer -> true
+      | Unspecified -> true)
+   | Check_effect -> false
+   | Already_done -> false)
+| None -> false
+
 (** val waiting_step :
     ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> 'a3) -> ('a3 * bool) ->
     'a1 -> 'a3 * bool **)

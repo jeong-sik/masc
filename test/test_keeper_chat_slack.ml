@@ -832,6 +832,7 @@ let stream_calls_of_run
     ?(append = fun ~ts:_ -> Ok ())
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
     ?(delete = fun ~ts:_ -> Ok ())
+    ?(plain_result = Ok ()) ?(blocks_result = Ok ())
     ?(settles = Ok ()) ?on_visible_reply ?session_closed ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
@@ -865,10 +866,10 @@ let stream_calls_of_run
        :: events)
       ~send_plain:(fun ~content ->
         note ("send: " ^ content);
-        Ok ())
+        plain_result)
       ~send_blocks:(fun ~content ~blocks:_ ->
         note ("send blocks: " ^ content);
-        Ok ())
+        blocks_result)
   in
   check bool "the run settles once" true (outcomes = [ settles ]);
   List.rev !calls
@@ -1283,6 +1284,116 @@ let test_an_error_fails_the_open_cards_and_ends_the_stream () =
        ; Masc.Keeper_chat_events.event_error "Prompt is too long"
        ])
 
+let test_terminal_notice_delivery_evidence () =
+  let module Stream = Slack_chat_stream in
+  let module Rest = Slack_rest_client in
+  let run ~opening ~closing ~settles ~visible ~fallback =
+    let openings = ref 0 and receipts = ref [] in
+    let calls =
+      stream_calls_of_run
+        ~start:(fun ~chunks:_ ->
+          incr openings;
+          if !openings = 1 then Ok () else opening)
+        ~stop:(fun ~ts ~chunks:_ ~blocks:_ -> if String.equal ts "s1" then Ok () else closing)
+        ~on_visible_reply:(fun ~answer result ->
+          receipts := (answer, result) :: !receipts)
+        ~settles
+        (tool_call 0 "Read"
+         @ [ said 1 "Preview "; Masc.Keeper_chat_events.event_error "private detail" ])
+    in
+    check int "the replacement carries the terminal notice" 2 !openings;
+    check bool "one receipt, no answer reference" true (!receipts = [None, visible]);
+    check int "only a known refusal permits a plain retry" fallback
+      (List.length (List.filter (String.starts_with ~prefix:"send: ") calls));
+    check bool "diagnostic stays private" false
+      (List.exists (fun call -> contains call "private detail") calls)
+  in
+  let limited = Stream.Rate_limited { retry_after_sec = Some 1. } in
+  let lost = Rest.Other "lost acknowledgement" in
+  run ~opening:(Ok ()) ~closing:(Error limited)
+    ~settles:(Error (Rest.refusal_of_code "ratelimited")) ~visible:(Ok ()) ~fallback:0;
+  run ~opening:(Ok ()) ~closing:(Error (Stream.Transport lost))
+    ~settles:(Error lost) ~visible:(Ok ()) ~fallback:0;
+  run ~opening:(Error (Stream.Transport lost)) ~closing:(Ok ())
+    ~settles:(Error lost) ~visible:(Error Connector_laws.Possibly_visible) ~fallback:0;
+  run ~opening:(Error limited) ~closing:(Ok ())
+    ~settles:(Ok ()) ~visible:(Ok ()) ~fallback:1
+
+let test_discarded_draft_is_not_a_receipt () =
+  let module Rest = Slack_rest_client in
+  let withdrawn = Error Rest.Delivery_withdrawn in
+  let run ?stop ?start events =
+    let receipts = ref [] in
+    ignore (stream_calls_of_run ?stop ?start ~plain_result:withdrawn
+      ~blocks_result:withdrawn ~settles:withdrawn
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts) events);
+    check bool "no answer, no surviving reply" true
+      (!receipts = [None, Error Connector_laws.Nothing_visible])
+  in
+  let failed = Masc.Keeper_chat_events.event_error "private detail" in
+  run [said 0 "The discarded draft"; failed];
+  run ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
+      Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn))
+    (tool_call 0 "Read" @ [failed]);
+  let n = ref 0 in
+  run ~start:(fun ~chunks:_ ->
+      incr n;
+      if !n = 1 then Ok () else Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn))
+    (tool_call 0 "Read" @ [said 1 "A preview "; failed])
+
+let test_unclosed_stream_keeps_the_visible_receipt () =
+  let module Stream = Slack_chat_stream in
+  let rejected = Stream.Rejected { error = "invalid_blocks"; messages = [] } in
+  let run ~stop events =
+    let delivered = ref [] in
+    let calls = stream_calls_of_run ~stop ~now:(fun () -> 0.) events
+      ~on_visible_reply:(fun ~answer result ->
+        delivered := (Option.is_some answer, Result.is_ok result) :: !delivered)
+    in
+    check (list (pair bool bool)) "answer remains delivered" [true,true] !delivered;
+    calls
+  in
+  let fallback = run ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error rejected)
+      (tool_call 0 "Read" @ [reply_details "Ready"; run_finished]) in
+  check bool "definite refusal still sends the answer" true
+    (List.mem "send blocks: Ready" fallback);
+  let lost = Slack_rest_client.Other "stop acknowledgement lost" in
+  let already_sent = run
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error (Stream.Transport lost))
+      [reply_details "Ready"; run_finished] in
+  check bool "no second copy of the acknowledged text" false
+    (List.mem "send blocks: Ready" already_sent);
+  let removed = run
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error (Stream.Rate_limited {retry_after_sec=None}))
+      [said 0 "Hello "; reply_details "Hello world."; run_finished] in
+  check bool "deletion resolves the close" true (List.mem "delete: s1" removed)
+
+let test_partial_reply_never_looks_unsent () =
+  let run ~reply ~first ~receipt =
+    let attempts = ref 0 and receipts = ref [] in
+    let outcomes =
+      run_adapter
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        [reply_details reply; run_finished]
+        ~send_plain:(fun ~content:_ -> fail "unexpected plain send")
+        ~send_blocks:(fun ~content:_ ~blocks:_ ->
+          incr attempts;
+          if !attempts = 1 then first else Error Slack_rest_client.Delivery_withdrawn)
+    in
+    check bool "delivery failed" true (match outcomes with [Error _] -> true | _ -> false);
+    check bool "no answer reference, preserve evidence" true (!receipts = [None, Error receipt]);
+    !attempts
+  in
+  check int "withdrawn before sending" 1
+    (run ~reply:"hello" ~first:(Error Slack_rest_client.Delivery_withdrawn)
+       ~receipt:Connector_laws.Nothing_visible);
+  check int "unknown first result" 1
+    (run ~reply:"hello" ~first:(Error (Slack_rest_client.Other "connection ended"))
+       ~receipt:Connector_laws.Possibly_visible);
+  check int "first part visible before withdrawal" 2
+    (run ~reply:(String.make (Slack_limits.markdown_text_chars + 1) 'a')
+       ~first:(Ok ()) ~receipt:Connector_laws.Possibly_visible)
+
 (* The attempt that opened a card is gone, so the card ends as an error. The
    next attempt's answer still ends the stream. *)
 let test_a_restarted_attempt_fails_its_open_cards () =
@@ -1558,7 +1669,7 @@ let test_rate_limited_stop_reports_cleanup_and_visible_fallback () =
       (stream_calls_of_run ~now:(fun () -> 0.)
          ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
            Error (Slack_chat_stream.Rate_limited { retry_after_sec }))
-         ~delete:(fun ~ts:_ -> deletion) ~settles:deletion
+         ~delete:(fun ~ts:_ -> deletion)
          ~on_visible_reply:(fun ~answer result ->
            visible := (Option.is_some answer, Result.is_ok result) :: !visible)
          [ said 0 "Hello "; reply_details "Hello world."; run_finished ]);
@@ -1567,6 +1678,25 @@ let test_rate_limited_stop_reports_cleanup_and_visible_fallback () =
   in
   run (Some 60.);
   run None
+
+let test_cleanup_cannot_reclassify_an_incomplete_answer () =
+  let detail = "operator-only cleanup detail" in
+  let lost = Slack_rest_client.Other detail in
+  let run events =
+    let calls = stream_calls_of_run ~settles:(Error lost) ~now:(fun () -> 0.)
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error (Slack_chat_stream.Transport lost))
+      events
+    in
+    check bool "no diagnostic in the channel" false
+      (List.exists (fun call -> contains call detail) calls)
+  in
+  run [said 0 "Ready "; reply_details "Ready now"; run_finished];
+  run [reply_details ("Ready\n\n" ^ table_of_values ["42"]); run_finished];
+  (* Posting a notice about a missing file does not deliver the file. *)
+  run [ Masc.Keeper_chat_events.Attachment_emitted
+          { attachment_id = "unavailable"; role = Attachment_assistant
+          ; tool_call_id = None; caption = None }
+      ; reply_details "Ready"; run_finished ]
 
 let test_rate_limited_rollover_preserves_the_stop_deadline () =
   let tool scope = tool_call scope (Printf.sprintf "t%d" scope) in
@@ -3255,6 +3385,63 @@ let working_run picture =
     ; run_finished
     ]
 
+let cleanup_after_media ~file_count ~successful ~stop_refused ~receipt events =
+  with_made_picture @@ fun ~base_path picture ->
+  let module E = Masc.Keeper_chat_events in
+  let bus = E.create () and uploads = ref 0 and outcomes = ref [] and receipts = ref [] in
+  List.iter (E.publish bus)
+    (E.Run_started {run_id="run-answer";thread_id="thread"}
+     :: tool_call 0 "Read" @ events picture @ [run_finished]);
+  E.close bus;
+  let lost = Slack_rest_client.Other "operator-only delete failure" in
+  let stream_transport =
+    { S.start_stream = (fun ~chunks:_ -> Ok "draft")
+    ; append_stream = (fun ~ts:_ ~chunks:_ -> Ok ())
+    ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ ->
+        if stop_refused then Error (Slack_chat_stream.Rate_limited {retry_after_sec=None})
+        else Ok ())
+    ; delete_stream = (fun ~ts:_ -> Error lost) }
+  in
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path ~stream_transport
+    ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ -> incr uploads; Ok "F1")
+    ~send_plain:(fun ~content -> check bool "no diagnostic text" false
+      (contains content "operator-only"); Ok ())
+    ~send_blocks:(fun ~content ~blocks -> check bool "no diagnostic blocks" false
+      (contains (content ^ json_string (`List blocks)) "operator-only"); Ok ())
+    ~on_visible_reply:(fun ~answer r -> receipts := (answer,r)::!receipts)
+    ~on_send_result:(fun r -> outcomes := r::!outcomes)
+    ();
+  check int "shared files" file_count !uploads;
+  check bool "only the proven receipt" true (!receipts = receipt);
+  check (list bool) "delivery includes every requested item" [successful]
+    (List.map Result.is_ok !outcomes)
+
+let no_text = reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+
+let test_file_cleanup_only () =
+  cleanup_after_media ~file_count:1 ~successful:true ~stop_refused:false
+    ~receipt:[None, Ok ()] (fun picture -> [picture;no_text])
+
+let test_block_cleanup_only () =
+  cleanup_after_media ~file_count:0 ~successful:true ~stop_refused:true
+    ~receipt:[None, Ok ()] (fun _ -> [link_block;no_text])
+
+let test_silent_cleanup () =
+  cleanup_after_media ~file_count:0 ~successful:false ~stop_refused:false
+    ~receipt:[] (fun _ -> [no_text])
+
+let test_status_cleanup () =
+  cleanup_after_media ~file_count:0 ~successful:false ~stop_refused:true
+    ~receipt:[None, Ok ()] (fun _ -> [reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint ""])
+
+let test_partial_file_cleanup () =
+  let missing = Masc.Keeper_chat_events.Attachment_emitted
+      { attachment_id = "unavailable"; role = Attachment_assistant
+      ; tool_call_id = None; caption = None } in
+  cleanup_after_media ~file_count:1 ~successful:false ~stop_refused:false
+    ~receipt:[None, Error Connector_laws.Possibly_visible]
+    (fun picture -> [picture;missing;no_text])
+
 let test_a_reply_to_release_leaves_whole () =
   with_made_picture @@ fun ~base_path picture ->
   let asked = "asked: Here it is. + 1 blocks + files [made.png]" in
@@ -3651,6 +3838,14 @@ let () =
             test_a_checkpoint_with_a_post_receipt_keeps_its_status
         ; test_case "an error fails the open cards and ends the stream" `Quick
             test_an_error_fails_the_open_cards_and_ends_the_stream
+        ; test_case "recarried error notices are posted once" `Quick
+            test_terminal_notice_delivery_evidence
+        ; test_case "discarded drafts do not confirm terminal content" `Quick
+            test_discarded_draft_is_not_a_receipt
+        ; test_case "an unresolved close does not retract accepted content" `Quick
+            test_unclosed_stream_keeps_the_visible_receipt
+        ; test_case "a receipt distinguishes withdrawal from partial delivery" `Quick
+            test_partial_reply_never_looks_unsent
         ; test_case "a restarted attempt fails its open cards" `Quick
             test_a_restarted_attempt_fails_its_open_cards
         ; test_case "a new run deletes the stale stream" `Quick
@@ -3673,6 +3868,18 @@ let () =
             test_a_refused_stream_sends_the_answer_as_a_message
         ; test_case "a refused stop reports cleanup and visible fallback separately" `Quick
             test_rate_limited_stop_reports_cleanup_and_visible_fallback
+        ; test_case "cleanup cannot reclassify an incomplete answer" `Quick
+            test_cleanup_cannot_reclassify_an_incomplete_answer
+        ; test_case "a shared file survives failed card cleanup" `Quick
+            test_file_cleanup_only
+        ; test_case "a posted block survives a refused stream close" `Quick
+            test_block_cleanup_only
+        ; test_case "silence does not confirm an answer" `Quick
+            test_silent_cleanup
+        ; test_case "a status does not confirm an answer" `Quick
+            test_status_cleanup
+        ; test_case "one shared file does not cover a missing one" `Quick
+            test_partial_file_cleanup
         ; test_case "rollover shares stop backoff with the next stream" `Quick
             test_rate_limited_rollover_preserves_the_stop_deadline
         ; test_case "replacement stops resume at the original deadline" `Quick

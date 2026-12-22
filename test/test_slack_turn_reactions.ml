@@ -132,7 +132,12 @@ let test_a_slack_source_names_its_message () =
    | Error detail -> fail detail
    | Ok source ->
      (match Reactions.target_of_source source with
-      | Some { Reactions.channel_id; message_ts } ->
+      | Some { Reactions.channel_id; message_ts; route } ->
+        check bool "speaker retained until dispatch" true
+          (match route with
+           | Keeper_continuation_channel.Slack { user_id; _ } -> String.equal user_id "U1"
+           | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+             false);
         check string "channel" "D777" channel_id;
         check string "the message's ts" "1712345678.000100" message_ts
       | None -> fail "a Slack source with its ts has a target"));

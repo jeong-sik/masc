@@ -189,7 +189,7 @@ val adapter_loop :
   ?base_path:string ->
   ?base_url:string ->
   release_reply:(outgoing_reply -> (unit, string) result) option ->
-  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
@@ -262,16 +262,19 @@ val adapter_loop :
     Reviewed prose never adds remote image blocks or mentions. An uncertain
     post is never repeated.
 
-    [on_visible_reply] observes the transport result of an answer, status,
+    [on_visible_reply] distinguishes a proven non-delivery from a partial or
+    uncertain receipt. It observes the result of an answer, status,
     rich message or terminal error notice. Intermediate diagnostics, discarded
     drafts and silent turns have no such result. [answer] is the turn whose
     answer text the channel received in full
     ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
     status, a rich message alone and an error notice carry [None].
     [on_send_result] is invoked exactly once for the terminal
-    [Run_finished]/[Event_error] delivery. A successful fallback still
-    reports a failed draft deletion here. [on_visible_reply] records the
-    result of the visible fallback itself. Interim protocol diagnostics are
+    [Run_finished]/[Event_error] delivery. Once Slack has confirmed a
+    complete answer including its blocks and files, failure to delete a
+    draft or close a stream is logged separately and leaves delivery
+    successful. Other turns still report unresolved cleanup here.
+    [on_visible_reply] records the result of the visible answer itself. Interim protocol diagnostics are
     logged server-side and reflected in task-card state rather than posted as
     plain messages in the channel, and they never settle the callback. A turn
     that finishes with no answer and no blocks to send
@@ -390,7 +393,7 @@ module For_testing : sig
        (string, error) result) ->
     ?base_url:string ->
     ?release_reply:(outgoing_reply -> (unit, string) result) ->
-    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->
     unit

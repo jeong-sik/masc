@@ -73,6 +73,21 @@ let an_unlinked_writer_links_by_sending_a_code () =
   check bool "the code is spent" false (still_live code)
 ;;
 
+let relinking_the_same_person_withdraws_the_original_notice () =
+  Rig.with_open_app @@ fun rig ->
+  let person = rig.fixture.player_user_id in
+  let code = take_code person in
+  check string "link code handled" "link_code_sent"
+    (Rig.receipt_label (rig.own_app (direct ~user_id:stranger ~text:code ~ts:"1710000000.000307" ())));
+  let zone = rig.fixture.zone in
+  let trusted = Result.get_ok (Authz_zone.read zone) in
+  let slack_user_id = slack_id Authz_types.Slack_user_id.of_string stranger in
+  let link_id, _ = Result.get_ok (Authz_slack_link.active_link trusted ~team_id ~slack_user_id) in
+  Rig.check_replaced_notice rig ~replace:(fun () ->
+    Result.get_ok (Authz_slack_link.unlink zone ~person link_id);
+    ignore (Result.get_ok (Rig.link rig.fixture ~person ~account:stranger)))
+;;
+
 let a_spent_code_is_still_control () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig.fixture.player_user_id in
@@ -158,6 +173,8 @@ let mixed_text_keeps_the_link_code_live () =
 let cases =
   [ test_case "pasted and repeated link codes" `Quick mixed_text_keeps_the_link_code_live
   ; test_case "an unlinked writer links by sending a code" `Quick an_unlinked_writer_links_by_sending_a_code
+  ; test_case "relinking the same person withdraws the original notice" `Quick
+      relinking_the_same_person_withdraws_the_original_notice
   ; test_case "a spent code is still control traffic" `Quick a_spent_code_is_still_control
   ; test_case "a code in a channel is not read" `Quick a_code_in_a_channel_is_not_read
   ; test_case "a linked writer's code is private" `Quick a_linked_writer_s_code_is_private

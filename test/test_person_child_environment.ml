@@ -321,33 +321,29 @@ max-concurrent = 4
 
 let test_codex_projection_dynamic_catalog_and_safe_os_keys () =
   on_a_person_home (fun account_home ->
-    let make_entry ~id ~auth : Llm_provider.Provider_catalog.entry =
-      { id
-      ; aliases = []
-      ; kind = Llm_provider.Provider_kind.OpenAI_compat
-      ; base_url = "https://example.invalid"
-      ; request_path = "/v1/chat/completions"
-      ; auth
-      ; default_model = None
-      ; discovery_timeout_s = None
-      ; max_context = None
-      ; capabilities = None
-      ; credential_scope = None
-      }
+    (* A provider of a custom model catalog, read as the server reads it. *)
+    let provider id =
+      Printf.sprintf
+        {|[[providers]]
+id = %S
+kind = "openai_compat"
+base_url = "https://example.invalid"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat"
+|}
+        id
     in
-    let providers =
+    let models =
       match
-        Llm_provider.Provider_catalog.of_entries
-          [ make_entry ~id:"acme-proxy"
-              ~auth:(Llm_provider.Provider_catalog.Api_key_env "SPECIAL_UPSTREAM_SECRET")
-          ; make_entry ~id:"ssl-proxy" ~auth:Llm_provider.Provider_catalog.No_auth
-          ]
+        Llm_provider.Model_catalog.of_toml_string ~source:"custom catalog"
+          (provider "acme-proxy" ^ provider "ssl-proxy")
       with
       | Ok catalog -> catalog
-      | Error detail -> Alcotest.failf "Provider_catalog.of_entries failed: %s" detail
+      | Error detail -> Alcotest.failf "Model_catalog.of_toml_string failed: %s" detail
     in
     let snapshot =
-      match Llm_provider.Catalog_snapshot.of_catalogs ~models:None ~providers:(Some providers) with
+      match Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some models) ~providers:None with
       | Ok s -> s
       | Error err ->
         Alcotest.failf "Catalog_snapshot.of_catalogs failed: %s"
@@ -356,7 +352,6 @@ let test_codex_projection_dynamic_catalog_and_safe_os_keys () =
     let env_pairs =
       [ "SSL_CERT_FILE", "/etc/ssl/cert.pem"
       ; "ACME_TOKEN", "secret-acme"
-      ; "SPECIAL_UPSTREAM_SECRET", "secret-special"
       ; "CLAUDE_API_KEY", "secret-claude"
       ; "GEMINI_API_KEY", "secret-gemini"
       ; "DEEPSEEK_API_KEY", "secret-deepseek"
@@ -372,12 +367,11 @@ let test_codex_projection_dynamic_catalog_and_safe_os_keys () =
 env_key = "ACME_TOKEN"
 
 [model_providers.dynamic.env_http_headers]
-h1 = "SPECIAL_UPSTREAM_SECRET"
-h2 = "CLAUDE_API_KEY"
-h3 = "GEMINI_API_KEY"
-h4 = "DEEPSEEK_API_KEY"
-h5 = "ZAI_API_KEY"
-h6 = "CUSTOM_SAFE_KEY"
+h1 = "CLAUDE_API_KEY"
+h2 = "GEMINI_API_KEY"
+h3 = "DEEPSEEK_API_KEY"
+h4 = "ZAI_API_KEY"
+h5 = "CUSTOM_SAFE_KEY"
 |}
     in
     Out_channel.with_open_bin config_path (fun oc -> Out_channel.output_string oc toml);
@@ -405,7 +399,6 @@ h6 = "CUSTOM_SAFE_KEY"
              (fun denied ->
                 Alcotest.(check bool) ("blocks " ^ denied) false (List.mem denied names))
              [ "ACME_TOKEN"
-             ; "SPECIAL_UPSTREAM_SECRET"
              ; "CLAUDE_API_KEY"
              ; "GEMINI_API_KEY"
              ; "DEEPSEEK_API_KEY"

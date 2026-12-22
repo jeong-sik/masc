@@ -74,40 +74,32 @@ let embedded_default_prefixes : string list Lazy.Mutexed.t =
       !prefixes)
 ;;
 
-let catalog_denied_env_rules () =
+let catalog_denied_prefixes () =
   let entries = Llm_provider.Catalog_snapshot.(entries (current ())) in
-  let exact_keys = ref [] in
   let prefixes = ref (Lazy.Mutexed.force embedded_default_prefixes) in
   List.iter
     (fun (entry : Llm_provider.Catalog_snapshot.entry) ->
-       (match entry.authentication with
-        | Llm_provider.Catalog_snapshot.Api_key_env env
-        | Llm_provider.Catalog_snapshot.Setup_token_env env ->
-          let upper = normalize_key env in
-          if upper <> "" && not (account_override_environment_key upper)
-          then add_unique exact_keys upper
-        | Llm_provider.Catalog_snapshot.No_auth
-        | Llm_provider.Catalog_snapshot.Caller_api_key -> ());
        List.iter
          (fun id_or_alias ->
             Option.iter (add_unique prefixes) (catalog_provider_root_prefix id_or_alias))
          (entry.id :: entry.aliases))
     entries;
-  !exact_keys, !prefixes
+  !prefixes
 ;;
 
 (* Strict denylist enforced even when a shared/untrusted [CODEX_HOME/config.toml]
    declares the variable in [model_providers.*.env_key] or [env_http_headers].
-   Provider prefixes and explicit auth env vars are derived from the union of
-   the embedded default model catalog and the live [Llm_provider.Catalog_snapshot]
-   SSOT so newly registered catalog providers are blocked automatically while
-   custom catalogs can never shrink baseline coverage or block allowed OS/TLS/
-   OpenAI/Codex/AWS environment keys. *)
-let is_denied_environment_key ~catalog_exact ~catalog_prefixes name =
+   Provider prefixes come from the ids and aliases of the embedded default model
+   catalog and the live [Llm_provider.Catalog_snapshot] together, so a provider
+   a custom catalog adds is blocked too, and no catalog can shrink the baseline
+   or block an allowed OS/TLS/OpenAI/Codex/AWS key. The catalogs name no key
+   variable: one that does not start with its provider's id passes when the
+   home asks for it. The home of a person's account may ask for none
+   ([Runtime_account_access.Home_asks_for_environment]). *)
+let is_denied_environment_key ~catalog_prefixes name =
   let upper = normalize_key name in
-  List.mem upper catalog_exact
-  || (not (child_environment_key_allowed upper)
-      && List.exists (fun prefix -> String.starts_with ~prefix upper) catalog_prefixes)
+  (not (child_environment_key_allowed upper)
+   && List.exists (fun prefix -> String.starts_with ~prefix upper) catalog_prefixes)
   || String.starts_with ~prefix:"MASC_" upper
   || String.starts_with ~prefix:"LD_" upper
   || String.starts_with ~prefix:"DYLD_" upper
@@ -143,8 +135,7 @@ let is_denied_environment_key ~catalog_exact ~catalog_prefixes name =
 ;;
 
 let project ~explicit_account ~home ~configured environment =
-  let catalog_exact, catalog_prefixes = catalog_denied_env_rules () in
-  let is_denied = is_denied_environment_key ~catalog_exact ~catalog_prefixes in
+  let is_denied = is_denied_environment_key ~catalog_prefixes:(catalog_denied_prefixes ()) in
   let configured = List.filter (fun name -> not (is_denied name)) configured in
   environment
   |> Array.to_list

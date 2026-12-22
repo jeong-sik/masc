@@ -1670,6 +1670,63 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(hit2, {"apple_song": "889900", "seconds": 180, "storefront": "kr"})
             self.assertEqual(bridge_calls, 2)
 
+    async def test_storefront_apple_song_sold_under_another_recording_code(self):
+        code = "KRA382400077"
+        reissue = {
+            "apple_song": "777001", "artist": "IU", "title": "Palette", "seconds": 217,
+            "isrc": "KRA382400099", "duration_measured": True,
+        }
+        live = {**reissue, "apple_song": "777002", "title": "Palette (Live)", "isrc": "KRA382400100"}
+        longer = {**reissue, "apple_song": "777003", "seconds": 260, "isrc": "KRA382400101"}
+
+        def searcher(decider):
+            search = TrackSearcher(
+                self.store,
+                allow_youtube=False,
+                allow_live_network=True,
+                apple_token_file=self.apple_file,
+                apple_origin="https://radio.example.org",
+                recording_decider=decider,
+            )
+            search._recording_decider = decider
+            return search
+
+        async def resolve(search, track_id, sold_under_the_code):
+            track = self.store.upsert_track(
+                track_id=track_id, source=TrackSource.SPOTIFY,
+                artist="IU", title="Palette", seconds=217, isrc=code,
+            )
+            with (
+                patch.object(search, "_lookup_apple_by_isrc_checked_sync", return_value=sold_under_the_code),
+                patch.object(search, "_search_apple_catalog_sync", return_value=[live, longer, reissue]),
+            ):
+                return await search.resolve_apple_song_for_storefront_async(track, country="KR")
+
+        found = {"apple_song": "777001", "seconds": 217, "storefront": "kr"}
+        python_only = searcher(None)
+        self.assertEqual(await resolve(python_only, "spotify:track:3333333333333333333331", []), found)
+        # No answer about the code is not an answer that the storefront lacks it.
+        self.assertIsNone(await resolve(python_only, "spotify:track:3333333333333333333332", None))
+
+        asked = []
+
+        class RecordingDecider:
+            async def plan(self, _ref):
+                return {"plan": {"queries": ["IU Palette"], "us_bridge_query": None}}
+
+            async def select(self, ref, candidates, *, excluded_ids=(), preferred_isrc=None):
+                asked.append((ref["isrc"], preferred_isrc))
+                winner = next(c for c in candidates if c["id"] == "777001")
+                return {"winner": {"id": winner["id"], "tier": "tier_1"}}
+
+            async def close(self):
+                pass
+
+        self.assertEqual(
+            await resolve(searcher(RecordingDecider()), "spotify:track:3333333333333333333333", []), found
+        )
+        self.assertEqual(asked, [(None, code)])
+
     async def test_storefront_apple_song_falls_through_on_decider_select_none(self):
         track = self.store.upsert_track(
             track_id="FALLTHRU001", source=TrackSource.YOUTUBE,

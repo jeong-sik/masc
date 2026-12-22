@@ -1,7 +1,14 @@
 (** Filesystem entries as observed through validated keys. *)
 type path = Eio.Fs.dir_ty Eio.Path.t
 
-type lookup = Visible | Legacy_sidecar | Reserved | Absent
+type lookup =
+  | Visible
+  | Legacy_sidecar
+  | Reserved
+  | Absent  (** Nothing has this name, or its link leads nowhere. *)
+  | Not_a_file
+      (** A directory or another kind of entry has this name. A reader that
+          took it for {!Absent} would start over from an empty record. *)
 
 val lookup : root:path -> key:string -> path -> lookup
 (** A link must have a readable key and a public target. Only a direct

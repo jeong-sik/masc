@@ -218,6 +218,8 @@ module FileSystem = struct
     | Error (Open_file_operation_failed { exception_; backtrace; _ }) ->
         Printexc.raise_with_backtrace exception_ backtrace
 
+  let not_a_file = IOError "expected a regular file"
+
   let read_payload flow =
     match Eio_unix.Resource.fd_opt flow with
     | None ->
@@ -229,7 +231,7 @@ module FileSystem = struct
         run_blocking_file_op (fun () ->
           Eio_unix.Fd.use_exn "backend-read-payload" fd (fun unix_fd ->
             let stat = Unix.fstat unix_fd in
-            if stat.st_kind <> Unix.S_REG then Error (IOError "expected a regular file")
+            if stat.st_kind <> Unix.S_REG then Error not_a_file
             else match Fd_read_exact.read unix_fd ~length:stat.st_size with
               | Some content -> Ok (native_identity stat, content)
               | None -> Error (IOError "short read of backend payload")))
@@ -271,6 +273,7 @@ module FileSystem = struct
       | Legacy_sidecar -> read_sidecar path read
       | Visible -> read ()
       | Absent -> Error (NotFound key)
+      | Not_a_file -> Error not_a_file
       | Reserved -> Error (InvalidKey "Reserved storage key")
     with
     | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) ->
@@ -490,7 +493,7 @@ module FileSystem = struct
            match View.lookup ~root:t.fs ~key path with
            | Visible -> true
            | Legacy_sidecar -> is_legacy_file path
-           | Reserved | Absent -> false
+           | Reserved | Absent | Not_a_file -> false
          with
          | Eio.Cancel.Cancelled _ as e -> raise e
          | _ -> false)

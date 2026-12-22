@@ -16,8 +16,10 @@ import shutil
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from provider import Key, Provider
 
@@ -168,6 +170,14 @@ def codex_login(home: Path, login: Login) -> None:
     private_file(home / "stand-in.json", login.as_json())
 
 
+# The clock of the server, of the browser and of whoever reads a time off a screen.
+TIMEZONE = "Asia/Seoul"
+
+
+def clock(at: float) -> str:
+    return datetime.fromtimestamp(at, ZoneInfo(TIMEZONE)).strftime("%H:%M")
+
+
 def accounts(root: Path, port: int) -> str:
     keys, homes = root / "keys", root / "homes"
     return f"""
@@ -303,7 +313,7 @@ def server_environment(world: World, assets: Path) -> dict[str, str]:
     (world.root / "tmp").mkdir(exist_ok=True)
     return {**kept, "PATH": f"{world.bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
             "HOME": str(world.home), "XDG_CONFIG_HOME": str(world.root / "xdg"),
-            "TMPDIR": str(world.root / "tmp"), "TZ": "Asia/Seoul",
+            "TMPDIR": str(world.root / "tmp"), "TZ": TIMEZONE,
             "MASC_ASSETS_DIR": str(assets), "MASC_HOST": "127.0.0.1",
             # Off, no Keeper is brought up at the start, and a message to one waits for ever. These Keepers are
             # on_demand: they take no turn of their own.

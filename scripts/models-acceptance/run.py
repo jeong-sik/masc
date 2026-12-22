@@ -79,6 +79,26 @@ def check(tools: Tools) -> None:
         print_log_problems(running.server)
 
 
+def efforts(tools: Tools) -> None:
+    """Where a service does not say which efforts a model takes, a screen offers them all. Does a save take one?"""
+    with fresh(tools, "efforts") as running:
+        offers = [(service["name"], offer["model"], offer["efforts"])
+                  for service in settings(running.server)["services"] for offer in service["offers"]]
+        unsaid = [{"service": service, "model": model, "effort": "high"} for service, model, named in offers if named is None]
+        # A step that cannot be asked is refused in the same way when it is saved.
+        answers = {data["step"]: data for _, data in
+                   running.server.events("/api/v1/runtime/models/check", {"steps": unsaid}, timeout=180) if isinstance(data, dict)}
+        refused = {index: answer["refusals"] for index, answer in answers.items() if answer.get("refusals")}
+        for service in dict.fromkeys(name for name, _, _ in offers):
+            named = [taken for name, _, taken in offers if name == service]
+            silent = [index for index, step in enumerate(unsaid) if step["service"] == service]
+            say(f"  {service}: {len(named)} models; efforts named for {sum(bool(taken) for taken in named)}, "
+                f"none taken by {named.count([])}, not said for {len(silent)}, "
+                f"and {sum(index in refused for index in silent)} of those refuse \"high\"")
+        for index, refusals in list(refused.items())[:3]:
+            say(f"    {unsaid[index]['model']}: {json.dumps(refusals, ensure_ascii=False)[:420]}")
+
+
 def turn(tools: Tools) -> None:
     """A message to a Keeper goes out as real calls, past the accounts that rest or refuse."""
     with fresh(tools, "turn") as running:
@@ -150,7 +170,7 @@ def connected(running: Running, asked: Mapping[str, object], keeper: str) -> Non
 
 
 PARTS: Mapping[str, Callable[[Tools], None]] = {
-    "boot": boot, "connections": connections, "check": check, "turn": turn, "restart": restart, "connect": connect,
+    "boot": boot, "connections": connections, "check": check, "efforts": efforts, "turn": turn, "restart": restart, "connect": connect,
     "dashboard": measure.dashboard, "tui": measure.tui, "faults": faults.planted,
 }
 

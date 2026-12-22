@@ -10,6 +10,7 @@ from pathlib import Path
 
 from hands import Hand, Save
 from server import SESSION_COOKIE, Server
+from world import TIMEZONE
 
 SCRIPT = Path(__file__).resolve().parent / "dashboard_tasks.mjs"
 TIMEOUT_S = 240
@@ -18,7 +19,7 @@ KEPT = ("PATH", "HOME", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "ACCEPTANCE_CHROMIUM
 
 def perform(server: Server, task: str, want: Mapping[str, object], shot: Path) -> Hand:
     ask = {"origin": server.origin, "cookie": {"name": SESSION_COOKIE, "value": server.session},
-           "task": task, "want": dict(want), "shot": str(shot)}
+           "task": task, "want": dict(want), "shot": str(shot), "timezone": TIMEZONE}
     done = subprocess.run(["node", str(SCRIPT)], input=json.dumps(ask), text=True, capture_output=True,
                           timeout=TIMEOUT_S, check=False,
                           env={name: os.environ[name] for name in KEPT if name in os.environ})

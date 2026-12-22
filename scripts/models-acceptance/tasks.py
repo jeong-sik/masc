@@ -17,7 +17,7 @@ from typing import Any
 
 from hands import Hand
 from rig import Running, say, settings, standing
-from world import KEEPERS
+from world import KEEPERS, clock
 
 type Want = Mapping[str, Any]
 TURN_TIMEOUT_S = 120
@@ -200,10 +200,6 @@ def described(running: Running, want: Want, hand: Hand) -> Verdict:
     went = [call for call in calls if call.model == want["model"] and call.effort == want["effort"]]
     shows_window = not want["sends_window"] or any(call.window == str(want["tokens"]) for call in went)
     return both(in_file, Verdict(bool(went) and shows_window, "; ".join(map(str, calls)) or "no call went out"))
-
-
-def clock(at: float) -> str:
-    return time.strftime("%H:%M", time.localtime(at))
 
 
 def rests_of(running: Running) -> dict[str, float]:

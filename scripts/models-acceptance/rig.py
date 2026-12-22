@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -102,7 +101,7 @@ def standing(value: Mapping[str, object] | None) -> str:
     until = value.get("until")
     when = ""
     if isinstance(until, dict):
-        when = " until " + time.strftime("%H:%M:%S", time.localtime(float(until["at"]))) + f" by {until['by']}"
+        when = " until " + worlds.clock(float(until["at"])) + f" by {until['by']}"
     return f"{value['state']}{'/' + str(value['cause']) if value.get('cause') else ''}{when}"
 
 

@@ -1,6 +1,6 @@
 // One task on the dashboard's Models screen, done with a real pointer and real keys, and counted.
 //
-// usage: node dashboard_tasks.mjs < ask.json    ask: {origin, cookie: {name, value}, task, want, shot}
+// usage: node dashboard_tasks.mjs < ask.json    ask: {origin, cookie: {name, value}, task, want, shot, timezone}
 // Writes one line of JSON: what was pressed, what the screen said, and how the server answered each save.
 // Whether the task is done is not decided here: tasks.py reads the settings file and the calls that went out.
 //
@@ -17,7 +17,7 @@ const SAVE_PATH = '/api/v1/runtime/models'
 
 let text = ''
 for await (const part of process.stdin) text += part
-const { origin, cookie, task, want, shot } = JSON.parse(text)
+const { origin, cookie, task, want, shot, timezone } = JSON.parse(text)
 
 const hand = { clicks: 0, drags: 0, fields: 0, letters: 0, scrolls: 0, ops: [] }
 const saves = []
@@ -27,7 +27,7 @@ const sending = new Map()
 
 const browser = await chromium.launch({ executablePath: process.env.ACCEPTANCE_CHROMIUM || undefined })
 const context = await browser.newContext({
-  viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1, colorScheme: 'dark', locale: 'ko-KR', timezoneId: 'Asia/Seoul',
+  viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1, colorScheme: 'dark', locale: 'ko-KR', timezoneId: timezone,
 })
 if (cookie) await context.addCookies([{ ...cookie, domain: '127.0.0.1', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }])
 const page = await context.newPage()

@@ -289,6 +289,14 @@ applies when reopening an earlier approval that contains only attachment IDs.
 Adding a filename to a previously stored blob cannot publish that later name.
 Discord voice messages and component documents keep their own naming rules.
 
+### Discord file input
+
+Set `discord_files.download_deadline_sec` in `runtime.toml` to a positive
+number of seconds (shipped value `10.0`). The files of one message share it:
+finding the message and downloading each file. A file still unread when it runs
+out reaches the Keeper as a line that names it as not read, and the turn starts
+with the rest.
+
 ### Discord file output
 
 Set `discord_files.upload_timeout_sec` in `runtime.toml` to a positive

@@ -124,6 +124,7 @@ let file_owned_keys =
   ; "slack_socket.reconnect_max_wait_sec"
   ; "slack_files.download_deadline_sec"
   ; "slack_files.upload_timeout_sec"
+  ; "discord_files.download_deadline_sec"
   ; "discord_files.upload_timeout_sec"
   ; "slack_events.read_before_ack_sec"
   ; "slack_caches.user_info_ttl_sec"

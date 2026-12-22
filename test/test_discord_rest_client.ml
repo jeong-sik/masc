@@ -565,7 +565,21 @@ let test_rate_limited_request_is_sent_once_more () =
   check bool "no request on failed verification" true (R.rejected_before_effect R.Delivery_unverified);
   check string "public error excludes private evidence"
     "Discord delivery authorization could not be verified" (Format.asprintf "%a" R.pp_error R.Delivery_unverified);
-  check int "no new sends until the binding is verified" 1 !calls
+  check int "no new sends until the binding is verified" 1 !calls;
+  let pause = Masc_http_client.default_request_timeout_sec +. 1. in
+  let delayed = R.Rate_limited { request_id = "paused"; retry_after_sec = pause } in
+  let attempts = ref 0 and waits = ref [] in
+  let defer () = incr attempts; Error delayed in
+  let sleep d = waits := d :: !waits in
+  check bool "a best-effort write hands back a long pause" true
+    (R.with_rate_limit_wait ~sleep defer = Error delayed);
+  check (list (float 0.)) "no long wait for cleanup" [] !waits;
+  check int "no cleanup retry" 1 !attempts;
+  attempts := 0;
+  check bool "a second 429 stays a refusal" true
+    (R.with_rate_limit_wait ~wait:Deliver_reply ~sleep defer = Error delayed);
+  check (list (float 0.)) "one complete provider wait" [pause] !waits;
+  check int "one resend" 2 !attempts
 
 (* ---------------------------------------------------------------- *)
 (* embed_to_json                                                     *)

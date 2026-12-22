@@ -21,22 +21,20 @@ type origin =
 
 let origin_of_channel ~keeper_name (channel : Keeper_continuation_channel.t) =
   match channel with
-  | Slack { registration; user_id; team_id; sender_team_id; direct_messages_team_id; _ } ->
+  | Slack { registration; _ } ->
+    (* The turn's own answer passes this same check. Who may settle a held
+       call is judged where it is settled: a Slack button needs an Operator
+       Keeper, the dashboard and the TUI their own session. With the button
+       rule here, a person's Keeper could never ask: its held calls would be
+       denied before anyone saw the question. *)
     let authorize () =
-      let { Slack_sender_access.decision; operator_keeper } =
-        Slack_sender_access.decide_saved_presser
-          (Runtime_account_access.keeper_access_environment ())
-          ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~registration
-      in
-      let same_app =
+      let app_workspace =
         match Slack_apps.open_keeper_bot ~keeper_name with
-        | None -> false
-        | Some (bot, _) ->
-          Slack_sender_access.same_workspace ~workspace:bot.team_id ~sender_team_id
-            ~direct_messages_team_id ~team_id
+        | None -> None
+        | Some (bot, _) -> Some bot.team_id
       in
-      Connector_laws.permit_delivery (Slack_sender_access.role decision) same_app
-        (Approval_update operator_keeper)
+      Slack_sender_access.may_post_reply (Runtime_account_access.keeper_access_environment ())
+        ~keeper:keeper_name ~app_workspace channel
     in
     Slack { registration; authorize }
   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->

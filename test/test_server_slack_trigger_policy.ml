@@ -3555,6 +3555,82 @@ let test_controls_stay_with_the_original_registration () =
     (fun () -> refused None; refused (Some original))
 ;;
 
+(* A person's Keeper shows no approval buttons in Slack. Its owner answers in
+   the dashboard, so the question has to get that far. *)
+let test_a_persons_keeper_asks_about_a_held_call () =
+  with_control_fixture @@ fun env _sw base fixture ->
+  let keeper_name = "worker-keeper" and owner_account = "U0MEMBER1" and team = "T123" in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "BWORKER"; bot_app_id = "AWORKER"; team_id = team; bot_name = None
+    ; team_name = None }
+  in
+  Masc_test_rbac_fixture.create_person_keeper fixture ~owner:fixture.worker_user_id
+    ~keeper_id:"keeper-w" ~engine_name:keeper_name;
+  ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
+      ~app_id:bot.bot_app_id ~owner:fixture.worker_user_id ~team ~user:owner_account);
+  Slack_apps.upsert_keeper_app ~keeper_name
+    (Slack_apps.Starting { bot_token = "worker-credential" });
+  (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+   | Ok () -> ()
+   | Error _ -> fail "could not open the person's app");
+  let registration =
+    Authz_record.Hash.to_hex
+      (Masc_test_rbac_fixture.slack_owner_link fixture ~keeper:keeper_name)
+  in
+  let registry = Keeper_tool_approval_registry.create () and asked = ref 0 in
+  let held_call ~from answer =
+    let route =
+      Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+        ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0WORKER"
+        ~thread_ts:None ~user_id:from
+      |> expect_value |> bind_control registration
+    in
+    let publish = function
+      | Keeper_chat_events.Tool_approval_requested { tool_call_id; approval_id; _ } ->
+        incr asked;
+        check bool "the answer reaches the waiting call" true
+          (Keeper_tool_approval_registry.settle registry ~base_path:base ~keeper_name
+             ~tool_call_id ~approval_id answer)
+      | _ -> ()
+    in
+    let gate =
+      Keeper_tool_approval_gate.create
+        ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name route)
+        ~registry ~late_approvals:(Keeper_late_approval.create ()) ~publish
+        ~redact_text:Fun.id ~clock:(Eio.Stdenv.clock env) ~base_path:base ~keeper_name
+        ~timeout_sec:None
+    in
+    match
+      gate.Keeper_tool_approval_gate.tool_approval
+        { Agent_core.Hooks.prompt =
+            { question = "Run it?"; because = "this call reaches outside masc" }
+        ; invocation =
+            Agent_core.Tool_contract.Invocation.create ~tool_use_id:"tc-held" ~turn:1
+              ~schedule:
+                { Agent_core.Tool_contract.planned_index = 0
+                ; batch_index = 0
+                ; batch_size = 1
+                ; execution_mode = Agent_core.Tool_contract.Serial
+                }
+              ~completion:Agent_core.Tool_contract.Continue_after_success
+        ; tool_name = "keeper_shell"
+        ; input = `Assoc []
+        }
+    with
+    | Agent_core.Hooks.Approved -> "approved"
+    | Agent_core.Hooks.Denied -> "denied"
+    | Agent_core.Hooks.Timed_out -> "timed out"
+  in
+  check string "the owner approves" "approved"
+    (held_call ~from:owner_account Keeper_tool_approval_registry.Approve);
+  check string "the owner declines" "denied"
+    (held_call ~from:owner_account Keeper_tool_approval_registry.Deny);
+  check int "each call was asked about" 2 !asked;
+  check string "a turn of another account" "denied"
+    (held_call ~from:"UOTHER" Keeper_tool_approval_registry.Approve);
+  check int "that one is not asked about" 2 !asked
+;;
+
 let test_tool_approval_authorized_approve_and_deny () =
   with_control_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
@@ -4183,6 +4259,8 @@ let () =
             test_tool_approval_authorized_approve_and_deny
         ; test_case "controls stay with the original Slack registration" `Quick
             test_controls_stay_with_the_original_registration
+        ; test_case "a person's Keeper asks about a held call" `Quick
+            test_a_persons_keeper_asks_about_a_held_call
         ; test_case "unauthorized bystander in a channel cannot settle" `Quick
             test_tool_approval_bystander_refused_and_requester_still_settles
         ; test_case "only the registered owner approves" `Quick

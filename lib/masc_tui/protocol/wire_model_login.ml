@@ -14,8 +14,8 @@ type told =
 type request = Write of Wire_runtime.setup_login_input | Stop
 
 let ( let* ) = Result.bind
-let owner = Wire_runtime.Setup_login_operator
-let start_path = Wire_runtime.setup_login_start_path owner
+let base_path = "/api/v1/setup/host-accounts/login"
+let start_path = base_path ^ "?auth_hints=1"
 
 let start_body { into; rows; columns } =
   let into =
@@ -58,9 +58,11 @@ let decode ~event json =
       Ok (Not_signed_in why)
   | other -> Error (Printf.sprintf "event: unknown value %S" other)
 
-let path ~login = function
-  | Write _ -> Wire_runtime.setup_login_input_path owner ~login_id:login
-  | Stop -> Wire_runtime.setup_login_cancel_path owner ~login_id:login
+let path ~login request =
+  let of_login = base_path ^ "/" ^ Wire_common.percent_encode login in
+  match request with
+  | Write _ -> of_login ^ "/input"
+  | Stop -> of_login ^ "/cancel"
 
 let body = function
   | Write input -> Wire_runtime.encode_setup_login_input input

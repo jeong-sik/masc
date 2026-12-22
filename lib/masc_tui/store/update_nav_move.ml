@@ -808,8 +808,6 @@ let apply_move (m : Model.t) dir =
                   | Nav.Goal_confirmation_proof
                   | Nav.Memory_act_form
                   | Nav.Wiki_edit_form
-                  | Nav.Setup_account_key_form
-                  | Nav.Setup_login_start_form
                   | Nav.Ma_provider_login_form
                   | Nav.Ma_provider_key_add_form
                   | Nav.Ma_provider_key_replace_form _
@@ -873,8 +871,6 @@ let apply_move (m : Model.t) dir =
               | Nav.Goal_confirmation_proof
               | Nav.Memory_act_form
               | Nav.Wiki_edit_form
-              | Nav.Setup_account_key_form
-              | Nav.Setup_login_start_form
               | Nav.Ma_provider_login_form
               | Nav.Ma_provider_key_add_form
               | Nav.Ma_provider_key_replace_form _
@@ -983,11 +979,7 @@ let apply_move (m : Model.t) dir =
             ({ m with nav = { m.nav with queue_scroll_offset } }, []))
     | Some Nav.Account ->
         let delta = move_delta dir in
-        ( {
-            m with
-            account = Operator_accounts.move ~delta m;
-          }
-        , [] )
+        ({ m with account = Account_store.move_selection ~delta m.account }, [])
     | Some Nav.Help ->
         let delta = scroll_delta dir in
         let max_scroll = help_max_scroll m in

@@ -1,19 +1,13 @@
 open Masc_tui_core
 open Masc_tui_keymap
 
-(* A person signs in their own provider account; the operator's login makes an
-   account Keepers run on, through the admin host route. *)
-let setup_login_access = function
-  | Masc_tui_protocol.Wire_runtime.Setup_login_person -> Rbac.Provider_login
-  | Masc_tui_protocol.Wire_runtime.Setup_login_operator -> Rbac.Admin_only
-
 let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   function
   | Cmd.Get_health -> Rbac.Always_public
   | Cmd.Get_auth_whoami -> Rbac.Identity_probe
   | Cmd.Get_auth_provider_accounts _ | Cmd.Get_auth_integrations _ ->
       Rbac.Manage_own_provider
-  | Cmd.Get_setup_login_status { owner; _ } -> setup_login_access owner
+  | Cmd.Get_setup_login_status _ -> Rbac.Provider_login
   | Cmd.Get_setup_inventory -> Rbac.Admin_only
   | Cmd.Get_auth_keepers | Cmd.Get_auth_keeper_conversation _ ->
       Rbac.Manage_own_keeper
@@ -53,7 +47,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_verification_evidence _
   | Cmd.Get_late_approval_attempts
   | Cmd.Get_artifact_checks
-  | Cmd.Get_runtime_config_raw
   (* The operator's account usage (RFC operator-quota-under-accounts §4.2). *)
   | Cmd.Get_runtime_accounts
   | Cmd.Get_model_settings
@@ -160,10 +153,10 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
 
 let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   function
-  | Cmd.Post_setup_login_start { owner; _ }
-  | Cmd.Post_setup_login_input { owner; _ }
-  | Cmd.Post_setup_login_cancel { owner; _ } ->
-      setup_login_access owner
+  | Cmd.Post_setup_login_start _
+  | Cmd.Post_setup_login_input _
+  | Cmd.Post_setup_login_cancel _ ->
+      Rbac.Provider_login
   (* Own-provider management routes (Human Admin | Worker) *)
   | Cmd.Post_ma_setup_account_key _
   | Cmd.Post_setup_account_verify _ ->
@@ -223,9 +216,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_model_login _
   | Cmd.Post_model_login_removal _
   | Cmd.Post_model_listing _
-  | Cmd.Post_setup_account_key _
-  | Cmd.Post_setup_account_removal_preview _
-  | Cmd.Post_setup_account_remove _
   | Cmd.Post_artifact_check _
   | Cmd.Post_artifact_share _
   | Cmd.Post_repo_add _
@@ -361,8 +351,7 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Addon_act_form _ ->
       Rbac.Workspace_write
   | Nav.Schedule_form -> Rbac.Workspace_write
-  | Nav.Setup_login_start_form | Nav.Setup_login_input_form _ ->
-      Rbac.Provider_login
+  | Nav.Setup_login_input_form _ -> Rbac.Provider_login
   | Nav.Ma_provider_login_form
   | Nav.Ma_provider_key_add_form
   | Nav.Ma_provider_key_replace_form _
@@ -388,7 +377,6 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Repo_add_form
   | Nav.Goal_confirmation_proof
   | Nav.Memory_act_form
-  | Nav.Setup_account_key_form
   | Nav.Github_token_form _
   | Nav.Board_delete_post _
   | Nav.Keeper_lifecycle_form _
@@ -681,18 +669,7 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
           | Nav.Keeper_trace
           | Nav.Keeper_identity ->
               Rbac.Admin_only)
-      | Nav.Runtime -> (
-          match m.runtime.active_tab with
-          | Nav.Runtime_models ->
-              if Option.is_some (Runtime_store.active_setup_login_id m.runtime)
-              then Rbac.Provider_login
-              else Rbac.Admin_only
-          | Nav.Runtime_connectors
-          | Nav.Runtime_addons_browser
-          | Nav.Runtime_tools_usage
-          | Nav.Runtime_job_runs
-          | Nav.Runtime_efficiency_spend ->
-              Rbac.Admin_only)
+      | Nav.Runtime -> Rbac.Admin_only
       | Nav.Work -> (
           match m.work.active_tab with
           | Nav.Work_pipeline ->

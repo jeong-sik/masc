@@ -1592,8 +1592,6 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
-    | Nav.Setup_account_key_form
-    | Nav.Setup_login_start_form
     | Nav.Board_comment _
     | Nav.Github_token_form _
     | Nav.Code_finder_form

@@ -255,8 +255,8 @@ let transaction_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
     | Sqlite3.DataTypeError detail | Sqlite3.InternalError detail -> Error (Storage_error detail))
 
 (* Every write opens its own connection, and SQLite stops waiting for another
-   connection's transaction after five seconds. Arrivals that came together
-   while commits were slow ran out of that time and were lost. One server
+   connection's transaction after five seconds. When one write took longer
+   than that, every arrival behind it was refused and lost. One server
    process writes this file, so its writes wait for one another here instead,
    as fibers and without a limit. [use_ro] opens the line again when a write
    raises; its connection is closed by then, which rolls the write back.

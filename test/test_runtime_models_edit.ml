@@ -89,6 +89,9 @@ max-context = 32768
 tools-support = true
 streaming = true
 
+[models.qwen.capabilities]
+supports-tool-choice = true
+
 [own.qwen]
 |}
 ;;

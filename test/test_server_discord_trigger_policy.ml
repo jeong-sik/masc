@@ -1195,8 +1195,8 @@ let image : Discord_gateway_state.inbound_attachment =
   { ia_id = "9509"; ia_filename = "diagram.png"; ia_size = Some 7; ia_content_type = Some "image/png" }
 ;;
 
-let file_message ~message_id ~content attachments =
-  match plain_message ~channel_id:"C123" ~message_id ~content () with
+let file_message ?(channel_id = "C123") ~message_id ~content attachments =
+  match plain_message ~channel_id ~message_id ~content () with
   | Discord_gateway_client.Message_create message ->
     Discord_gateway_client.Message_create { message with attachments }
   | _ -> fail "expected a Discord message"
@@ -1322,7 +1322,7 @@ let test_empty_ambient_retry_recovers_the_admitted_file () =
   exercise Channel_gate_discord_binding.Passive ~queued:0
 ;;
 
-let test_unstored_passive_requires_original_sender_and_parent () =
+let check_unstored_passive ~block_attention =
   let module Inbox = Keeper_discord_passive_inbox in
   let thread_id = "630000000000000001" and message_id = "9505" in
   let rows = [row ~unmentioned:Passive (Channel thread_id)] in
@@ -1337,12 +1337,15 @@ let test_unstored_passive_requires_original_sender_and_parent () =
     | Error detail -> fail detail
   in
   let transcript () = Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna" in
-  Fs_compat.mkdir_p path;
+  let blocked = if block_attention then
+      Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna"
+    else path in
+  Fs_compat.mkdir_p blocked;
   submit (message "first body");
   drain_luna ingress;
-  Unix.rmdir path;
-  check (list string) "SQLite refused the admitted message" ["luna"] (pending ());
-  check (list string) "one original attention before retry" [message_id]
+  Unix.rmdir blocked;
+  check (list string) "maintenance can discover the waiting message" ["luna"] (pending ());
+  check (list string) "attention precedes SQLite" (if block_attention then [] else [message_id])
     (recorded_message_ids ~base_dir);
   let retry = message "different body" in
   (match retry with
@@ -1355,7 +1358,10 @@ let test_unstored_passive_requires_original_sender_and_parent () =
   drain_luna ingress;
   check int "a changed speaker, account type or parent cannot project the receipt" 0
     (List.length (transcript ()));
-  check bool "mismatched retries cannot write the waiting receipt" false (Sys.file_exists path);
+  check bool "mismatched retries do not alter the initial storage stage"
+    block_attention (Sys.file_exists path);
+  check (list string) "mismatched retries cannot introduce an original"
+    (if block_attention then [] else [message_id]) (recorded_message_ids ~base_dir);
   check (list string) "the original is still available for recovery" ["luna"] (pending ());
   State.register_thread ~thread_id ~parent_channel_id:"C123";
   submit retry;
@@ -1365,6 +1371,134 @@ let test_unstored_passive_requires_original_sender_and_parent () =
     check (list string) "the retry did not record attention again" [message_id]
       (recorded_message_ids ~base_dir);
     check (list string) "the waiting receipt was settled" [] (pending ())
+;;
+
+let test_unstored_passive_requires_original_sender_and_parent () =
+  check_unstored_passive ~block_attention:true;
+  check_unstored_passive ~block_attention:false
+;;
+
+let with_waiting_passive run =
+  let channel_id = "8123" in
+  let rows = [row ~unmentioned:Passive (Channel channel_id)] in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows @@ fun ~base_dir ingress ->
+  let submit = G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn in
+  let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let pending () =
+    match Keeper_discord_passive_inbox.pending_keepers ~base_path:base_dir with
+    | Ok keepers -> keepers
+    | Error detail -> fail detail
+  in
+  let contents () =
+    Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"
+    |> List.map (fun (entry : Keeper_chat_store.chat_message) -> entry.content)
+  in
+  run ~base_dir ~path ~submit ~pending ~contents ~channel_id ~file_message:(file_message ~channel_id);
+  fun () ->
+    check int "no wake" 0 (queued_for_luna ~base_dir);
+    check (list string) "no unresolved receipt" [] (pending ())
+;;
+
+let test_passive_waits_for_a_readable_log () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ~channel_id ~file_message ->
+  let marker = "masked-on-arrival" and later = "masked-before-admission" in
+  let env = Filename.concat
+      (Keeper_secret_projection.secret_root ~base_path:base_dir ~keeper_name:"luna") "env" in
+  Fs_compat.mkdir_p env;
+  let fixture = Filename.concat env "EXAMPLE" in
+  write_file fixture marker;
+  write_file path "{broken}\n";
+  submit (file_message ~message_id:"9300" ~content:"" []);
+  submit (file_message ~message_id:" " ~content:"invalid coordinates" []);
+  check (list string) "invalid and unsupported inputs are never queued" [] (pending ());
+  let file = { image with ia_filename = marker ^ "-" ^ later ^ ".png" } in
+  submit (file_message ~message_id:"9301" ~content:("lunch " ^ marker ^ " " ^ later) [file]);
+  submit (file_message ~message_id:"9301" ~content:"replacement" []);
+  G.replay_pending_passive ~base_dir;
+  check (list string) "first candidate retained" ["luna"] (pending ());
+  check (list string) "no projection while the log is broken" [] (contents ());
+  let inbox = Inbox.For_testing.path ~base_path:base_dir in
+  check bool "only masked data reaches the durable candidate" false
+    (String_util.contains_substring (In_channel.with_open_bin inbox In_channel.input_all) marker);
+  write_file fixture later;
+  write_file path "";
+  let conversation_id = Keeper_discord_conversation.id ~guild_id:(Some "G123") ~channel_id in
+  let before trigger_message_id =
+    match Inbox.replay ~base_path:base_dir ~keeper_name:"luna"
+            ~scope:(Before { conversation_id; trigger_message_id }) with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  before "9301";
+  check (list string) "a trigger cannot see a later or equal message" [] (contents ());
+  before "9302";
+  G.replay_pending_passive ~base_dir;
+  check (list string) "the original is admitted once" ["9301"] (recorded_message_ids ~base_dir);
+  let log = In_channel.with_open_bin path In_channel.input_all in
+  check bool "text and file metadata respect both redaction policies" false
+    (String_util.contains_substring log marker || String_util.contains_substring log later);
+  match contents () with
+  | [body] ->
+    check bool "only the first message reached the transcript" true
+      (String.starts_with ~prefix:"lunch " body && String_util.contains_substring body ".png"
+       && not (String_util.contains_substring body marker || String_util.contains_substring body later))
+  | _ -> fail "expected the first redacted message exactly once"
+;;
+
+let test_passive_waits_for_the_original_tail () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  let exercise ~changed_author =
+    with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ~channel_id:_ ~file_message ->
+    let db = Inbox.For_testing.path ~base_path:base_dir in
+    Fs_compat.mkdir_p db;
+    let message content = file_message ~message_id:"9301" ~content [] in
+    submit (message "the original");
+    Unix.rmdir db;
+    let original = In_channel.with_open_bin path In_channel.input_all in
+    (* Simulate the first admission before the SQLite write and a reader
+       which cannot see the final newline while receiving a redelivery. *)
+    (match Inbox.purge ~base_path:base_dir ~keeper_name:"luna" ~remove_transcript:(fun () -> Ok ()) with
+     | Ok () -> () | Error detail -> fail detail);
+    write_file path (String.trim original);
+    (match message "a changed body" with
+     | Discord_gateway_client.Message_create created when changed_author ->
+       submit (Discord_gateway_client.Message_create { created with author_id = discord_bob_id })
+     | event -> submit event);
+    check (list string) "a torn tail cannot prove a new original" ["luna"] (pending ());
+    check (list string) "no projection before confirmation" [] (contents ());
+    write_file path original;
+    G.replay_pending_passive ~base_dir;
+    check (list string) "a repaired tail authorizes only its original writer"
+      (if changed_author then [] else ["the original"]) (contents ());
+    check string "no second admission" original (In_channel.with_open_bin path In_channel.input_all)
+  in
+  exercise ~changed_author:false;
+  exercise ~changed_author:true
+;;
+
+let test_deferred_passive_obeys_revocation_and_purge () =
+  let exercise ~purge =
+    with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ~channel_id ~file_message ->
+    write_file path "{broken}\n";
+    submit (file_message ~message_id:"9301" ~content:"not admitted" []);
+    check (list string) "one waiting message" ["luna"] (pending ());
+    if purge then (
+      match Keeper_discord_passive_inbox.purge ~base_path:base_dir ~keeper_name:"luna"
+              ~remove_transcript:(fun () -> Ok ()) with
+      | Ok () -> () | Error detail -> fail detail)
+    else (
+      match State.unbind ~channel_id ~actor_name:"test" with
+      | Ok _ -> () | Error detail -> fail detail);
+    write_file path "";
+    G.replay_pending_passive ~base_dir;
+    check (list string) "the former route cannot admit anything" [] (recorded_message_ids ~base_dir);
+    check (list string) "no transcript for the former owner" [] (contents ())
+  in
+  exercise ~purge:false;
+  exercise ~purge:true
 ;;
 
 let test_wake_retries_the_original_admission () =
@@ -1435,12 +1569,13 @@ let test_uncertain_attention_cannot_dispatch () =
    writer would otherwise see nothing at all. *)
 let test_unconfirmed_question_notice () =
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
-  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let channel = "8123" in
+  with_bound_luna ~rows:[row ~unmentioned:Wake (Channel channel)] @@ fun ~base_dir ingress ->
   let _, _, _, menu = model_control_fixture () in
   let replies = ref [] in
   let post ~authorize ~channel_id ~reply_to_message_id ~content =
     check bool "the original channel is still bound" true (authorize ());
-    check string "same channel" "8123" channel_id;
+    check string "same channel" channel channel_id;
     check bool "the notice omits the private diagnostic" true
       (String.trim content <> "" && not (String_util.contains_substring content base_dir));
     replies := reply_to_message_id :: !replies;
@@ -1454,8 +1589,8 @@ let test_unconfirmed_question_notice () =
   let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
   Fs_compat.mkdir_p (Filename.dirname path);
   write_file path "{invalid-record}\n";
-  submit (plain_message ~channel_id:"8123" ~message_id:"9300" ~content:"@luna" ());
-  (match plain_message ~channel_id:"8123" ~message_id:"9301" ~content:"@luna" () with
+  submit (plain_message ~channel_id:channel ~message_id:"9300" ~content:"@luna" ());
+  (match plain_message ~channel_id:channel ~message_id:"9301" ~content:"@luna" () with
    | Discord_gateway_client.Message_create created ->
      submit (Discord_gateway_client.Message_create { created with author_is_user_message = false })
    | _ -> fail "expected a Discord message");
@@ -2411,6 +2546,12 @@ let () =
             test_empty_ambient_retry_recovers_the_admitted_file
         ; test_case "an unstored passive receipt requires its original sender and parent" `Quick
             test_unstored_passive_requires_original_sender_and_parent
+        ; test_case "a passive message waits for readable attention" `Quick
+            test_passive_waits_for_a_readable_log
+        ; test_case "a repaired tail restores only the original author and body" `Quick
+            test_passive_waits_for_the_original_tail
+        ; test_case "a deferred passive admission respects revocation and purge" `Quick
+            test_deferred_passive_obeys_revocation_and_purge
         ; test_case "unknown attention cannot dispatch" `Quick test_uncertain_attention_cannot_dispatch
         ; test_case "an unconfirmed question gives only the person a notice" `Quick
             test_unconfirmed_question_notice

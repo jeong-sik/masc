@@ -96,6 +96,38 @@ let writer facts principal identity =
   | Some standing -> Standing standing
 ;;
 
+let may_review facts ~keeper ~principal ~record reviewer =
+  match facts with
+  | Unread -> false
+  | Snapshot { trusted; _ } ->
+    let state = state_of trusted in
+    let fact team user = account_fact facts ~team ~user in
+    let manages person =
+      Keeper_access.check ~state ~caller:(Keeper_access.Slack_linked_person person)
+        ~scope:Keeper_access_scope.Private_mutate ~keeper
+    in
+    let linked_users person =
+      Some
+        (Authz_state.slack_links_of state person
+         |> List.map (fun (_, (link : Authz_slack_link_state.link)) ->
+           Authz_types.Slack_user_id.to_string link.slack_user_id))
+    in
+    let manager =
+      match reviewer with
+      | Laws.Masc_person person -> manages person
+      | Laws.Slack_account (Some team, user) ->
+        (match fact team user with
+         | Laws.Linked (person, true) -> manages person
+         | Laws.Linked (_, false) | Laws.Admitted_guest | Laws.No_grant | Laws.Not_read -> false)
+      | Laws.Slack_account (None, _) | Laws.Discord_account _ | Laws.Operator_console
+      | Laws.Bot_app _ | Laws.Web_domain _ | Laws.Addon_output _ | Laws.Workspace
+      | Laws.Unknown_writer -> false
+    in
+    manager
+    && Laws.answer_accepted Authz_types.User_id.equal String.equal manages fact linked_users
+         principal record reviewer
+;;
+
 let writer_label = function
   | Principal -> "principal"
   | Standing standing -> Outside_text_vocabulary.standing standing

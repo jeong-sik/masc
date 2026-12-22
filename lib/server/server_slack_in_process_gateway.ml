@@ -1136,7 +1136,7 @@ let tool_approval_late_outcome_label = function
 let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
     ~approval_registry ~approval_late_store ~trigger_policy ~presser
     ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
-    ~message_ts ~thread_ts ~user_id ~keeper_name ~approval_id ~decision =
+    ~message_ts ~thread_ts ~user_team_id ~user_id ~keeper_name ~approval_id ~decision =
   Slack_observability.record_gateway_event ~route:Slack_observability.Control
     Slack_observability.Tool_approval_answered;
   let schedule_slack_ui ~opaque_id run =
@@ -1253,6 +1253,7 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
                    "Slack tool approval chat.update failed keeper=%s approval_id=%s channel=%s: %s"
                    keeper_name approval_id channel_id detail)
            in
+           let reviewer = Outside_text_laws.Slack_account (user_team_id, user_id) in
            let try_remember_late () =
              match
                Keeper_late_approval.remember_late
@@ -1262,7 +1263,7 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
                  ~keeper_name
                  ~tool_call_id:prompt.tool_call_id
                  ~approval_id
-                 ~actor:("slack:" ^ user_id)
+                 ~reviewer ~actor:("slack:" ^ user_id)
                  registry_decision
                  ()
              with
@@ -1311,6 +1312,7 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir
               else
                 let settled =
                   Keeper_tool_approval_registry.settle
+                    ~reviewer
                     ~base_path:base_dir
                     approval_registry
                     ~keeper_name
@@ -1869,7 +1871,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     handle_tool_approval_action ~app ~ingress ~clock ~base_dir
       ~approval_registry ~approval_late_store ~trigger_policy ~presser
       ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
-      ~message_ts ~thread_ts ~user_id ~keeper_name:payload_keeper ~approval_id ~decision
+      ~message_ts ~thread_ts ~user_team_id ~user_id ~keeper_name:payload_keeper ~approval_id ~decision
   | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.App_home_opened;

@@ -71,9 +71,17 @@ let handle_keeper_tool_approval ~actor state request reqd =
         respond_json_value_with_cors ~status:`Not_found request reqd
           (Stream.keeper_chat_stream_error_json "keeper not registered")
       else (
+        let reviewer =
+          match Server_auth_context.current () with
+          | None -> None
+          | Some { caller; _ } ->
+            match caller.Auth_gate.principal with
+            | Authz_types.Principal.Human person -> Some (Outside_text_laws.Masc_person person)
+            | Authz_types.Principal.Service _ -> None
+        in
         let settled =
           Keeper_tool_approval_registry.settle
-            ~base_path
+            ~base_path ?reviewer
             (Keeper_tool_approval_registry.shared ())
             ~keeper_name ~tool_call_id ~approval_id decision
         in
@@ -86,7 +94,7 @@ let handle_keeper_tool_approval ~actor state request reqd =
             match
               Keeper_late_approval.remember_late
                 (Keeper_late_approval.shared ())
-                ~base_path ~keeper_name ~tool_call_id ~approval_id ~actor decision ()
+                ?reviewer ~base_path ~keeper_name ~tool_call_id ~approval_id ~actor decision ()
             with
             | Keeper_late_approval.Remembered _ -> true
             | Keeper_late_approval.No_matching_ask -> false

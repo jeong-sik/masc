@@ -531,6 +531,27 @@ let test_a_consume_without_deliver_reads_as_uncertain () =
         = Late.Not_uncertain)
         true)
 
+let test_scoped_reviewer_survives_a_restart () =
+  with_journal (fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path:_ ->
+    let store = make () and approval_id = Random_id.uuid_v7 () in
+    let scope = `String "session-a" and args = edit_input "lib/a.ml" in
+    let reviewer = Outside_text_laws.Slack_account (Some "T1", "U1") in
+    Late.note_timed_out store ~scope ~approval_id ~base_path:workspace ~keeper_name:keeper
+      ~tool_call_id:"call" ~tool_name:"Edit" ~args ();
+    ignore (Late.remember_late store ~reviewer ~actor:"user" ~approval_id
+      ~base_path:workspace ~keeper_name:keeper ~tool_call_id:"call" Registry.Approve ());
+    let take ?scope store =
+      Late.take_reviewed store ?scope ~base_path:workspace ~keeper_name:keeper
+        ~tool_name:"Edit" ~args ()
+    in
+    let restored = make () in
+    check bool "cannot become an ordinary grant" true (take restored = None);
+    check bool "cannot apply to a changed session" true
+      (take restored ~scope:(`String "session-b") = None);
+    check bool "the reviewer survives" true
+      (take restored ~scope = Some (Registry.Approve, Some reviewer));
+    check bool "spent once across restarts" true (take (make ()) ~scope = None))
+
 let test_later_delivery_preserves_earlier_attempt () =
   with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
     let store = make () in
@@ -969,7 +990,9 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
 let () =
   run "keeper_late_approval"
     [ ( "remembering a late answer"
-      , [ test_case "later delivery and ack settle only their exact attempt" `Quick
+      , [ test_case "bind scoped answers to the authenticated reviewer" `Quick
+            test_scoped_reviewer_survives_a_restart
+        ; test_case "later delivery and ack settle only their exact attempt" `Quick
             test_later_delivery_preserves_earlier_attempt
         ; test_case "malformed v2 consume cannot resurrect approval" `Quick
             test_malformed_consume_cannot_restore_approval

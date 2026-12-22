@@ -39,6 +39,8 @@ type waiter =
   { key : key
   ; entry : pending
   ; resolve : outcome Eio.Promise.u
+  ; accepts : (Outside_text_writer.identity -> bool) option
+  ; reviewed_by : Outside_text_writer.identity option ref
   }
 
 type timing_out_entry =
@@ -97,7 +99,7 @@ let take_locked t matches =
       t.waiters;
   !taken
 
-let await ?base_path ?(on_timed_out = Fun.id) ?timeout_sec t ~clock ~on_registered ~keeper_name
+let wait ~reviewed_by ?base_path ?accepts ?(on_timed_out = Fun.id) ?timeout_sec t ~clock ~on_registered ~keeper_name
     ~tool_call_id ~approval_id ~tool_name ~args ~question ~because =
   let key =
     { key_base_path = base_path
@@ -121,7 +123,7 @@ let await ?base_path ?(on_timed_out = Fun.id) ?timeout_sec t ~clock ~on_register
   let displaced =
     Stdlib.Mutex.protect t.mutex (fun () ->
         let displaced = take_locked t (fun waiter -> same_key waiter.key key) in
-        t.waiters <- t.waiters @ [ { key; entry; resolve } ];
+        t.waiters <- t.waiters @ [ { key; entry; resolve; accepts; reviewed_by } ];
         displaced)
   in
   (* A second wait on the same id means the id is not naming one call. The
@@ -199,7 +201,21 @@ let await ?base_path ?(on_timed_out = Fun.id) ?timeout_sec t ~clock ~on_register
       Keeper_tool_approval_broadcast.waits_changed ~keeper_name);
     Printexc.raise_with_backtrace exn backtrace
 
-let settle ?base_path t ~keeper_name ~tool_call_id ~approval_id decision =
+let await_reviewed ?base_path ?accepts ?on_timed_out ?timeout_sec t ~clock ~on_registered
+    ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because =
+  let reviewed_by = ref None in
+  let outcome =
+    wait ~reviewed_by ?base_path ?accepts ?on_timed_out ?timeout_sec t ~clock
+      ~on_registered ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because
+  in
+  outcome, !reviewed_by
+
+let await ?base_path ?on_timed_out ?timeout_sec t ~clock ~on_registered
+    ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because =
+  wait ~reviewed_by:(ref None) ?base_path ?on_timed_out ?timeout_sec t ~clock
+    ~on_registered ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args ~question ~because
+
+let settle ?base_path ?reviewer t ~keeper_name ~tool_call_id ~approval_id decision =
   let matches_key (key : key) =
     matches_base_path ~requested:base_path ~waiter:key.key_base_path
     && String.equal key.key_keeper_name keeper_name
@@ -208,9 +224,24 @@ let settle ?base_path t ~keeper_name ~tool_call_id ~approval_id decision =
   let matches waiter =
     matches_key waiter.key && String.equal waiter.entry.approval_id approval_id
   in
+  (* The check can read the authorization log or session record. Never hold
+     the registry lock across those reads. Only the exact waiter we checked
+     can be removed, even if the provider reuses a tool call id. *)
+  let candidate =
+    Stdlib.Mutex.protect t.mutex (fun () -> List.find_opt matches t.waiters)
+  in
+  let accepted =
+    match candidate with
+    | None -> false
+    | Some { accepts = None; _ } -> true
+    | Some { accepts = Some accepts; _ } -> Option.fold ~none:false ~some:accepts reviewer
+  in
+  let checked waiter =
+    accepted && Option.fold ~none:false ~some:(fun current -> waiter == current) candidate
+  in
   let action =
     Stdlib.Mutex.protect t.mutex (fun () ->
-      match take_locked t matches with
+      match take_locked t checked with
       | Some waiter ->
         (* Counted atomically under [t.mutex] on the resolved answer: the wait
            this removes is an answer reaching an operator's call either way. *)
@@ -233,6 +264,7 @@ let settle ?base_path t ~keeper_name ~tool_call_id ~approval_id decision =
     Eio.Promise.await ready;
     false
   | `Taken waiter ->
+    waiter.reviewed_by := reviewer;
     Eio.Promise.resolve waiter.resolve (Answered decision);
     Keeper_tool_approval_broadcast.waits_changed ~keeper_name;
     true

@@ -38,6 +38,7 @@ type remembered = {
   (* The authenticated caller who made the decision, recorded at the HTTP
      boundary (task-1662). *)
 ; remembered_decision_actor : string
+; remembered_reviewer : Outside_text_writer.identity option
 ; remembered_answered_at : float
 }
 
@@ -120,8 +121,11 @@ let with_store t f = Eio_guard.run_in_systhread ~label:"late-approval-store" (fu
 let shared_store = create ()
 let shared () = shared_store
 
-let fingerprint_of (args : Yojson.Safe.t) =
-  Keeper_approval_request_fingerprint.request_fingerprint args
+let fingerprint_of ?scope (args : Yojson.Safe.t) =
+  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
+  match scope with
+  | None -> fingerprint args
+  | Some scope -> "outside_text/" ^ fingerprint (`List [scope; args])
 
 (* Journal plumbing (design D2). The store itself stays the in-memory
    authority it was; the journal is the crash boundary under it. [bind] is
@@ -158,6 +162,7 @@ type journal_row =
       ; approval_id : string
       ; decision : Registry.decision
       ; actor : string
+      ; reviewer : Outside_text_writer.identity option
       ; at : float
       }
   | Row_consume of
@@ -190,7 +195,9 @@ let decode_records records =
     let names = ["schema";"op";"base_path";"keeper";"tool";"fingerprint";"at"] @
       (match op with
        | Note_timed_out -> ["tool_call_id"; "approval_id"]
-       | Remember_late -> ["tool_call_id";"approval_id";"decision";"actor"]
+       | Remember_late ->
+         ["tool_call_id";"approval_id";"decision";"actor"]
+         @ (if List.mem_assoc "reviewer" fields then ["reviewer"] else [])
        | Consume | Deliver | Ack_uncertain -> ["consume_id"]) in
     if List.sort String.compare (List.map fst fields) <> List.sort String.compare names then
       bad "missing, duplicate or unknown journal fields";
@@ -216,10 +223,17 @@ let decode_records records =
     | Remember_late ->
         let tool_call_id = string "tool_call_id" in
         let actor = string "actor" in
+        let reviewer =
+          Option.map (fun value ->
+            match Outside_text_writer.identity_of_json value with
+            | Ok identity -> identity
+            | Error detail -> bad detail)
+            (List.assoc_opt "reviewer" fields)
+        in
         let decision = match Registry.decision_of_string (string "decision") with
           | Some decision -> decision
           | None -> bad "invalid decision" in
-        Row_remember_late { identity; tool_call_id; approval_id = string "approval_id"; decision; actor; at }
+        Row_remember_late { identity; tool_call_id; approval_id = string "approval_id"; decision; actor; reviewer; at }
     | Consume ->
         let id = string "consume_id" in
         if String_map.mem id !attempts then bad "duplicate consume attempt";
@@ -330,7 +344,7 @@ let bind_to_journal ?now ~base_path t =
                   ; expired_noted_at = at
                   }
                   :: !live_asks
-            | Row_remember_late { identity; tool_call_id; approval_id; decision; actor; at } ->
+            | Row_remember_late { identity; tool_call_id; approval_id; decision; actor; reviewer; at } ->
                 (* The ask leaves [live] — it was answered — and any
                    earlier memory of the same identity is the operator's
                    superseded answer, exactly what [remember_late]
@@ -351,6 +365,7 @@ let bind_to_journal ?now ~base_path t =
                   ; remembered_args_fingerprint = identity.row_fingerprint
                   ; remembered_decision = decision
                   ; remembered_decision_actor = actor
+                  ; remembered_reviewer = reviewer
                   ; remembered_answered_at = at
                   }
                   :: List.filter
@@ -512,7 +527,7 @@ let append_record_locked t record =
 (* NDT-OK: wall-clock default at this boundary; the gate passes its own
    clock's reading so ages are measured against the same clock family the
    wait ran on, and tests inject [~now]. *)
-let note_timed_out t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
+let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
     ~tool_call_id ~approval_id ~tool_name ~args () =
   let entry =
     { expired_base_path = base_path
@@ -520,7 +535,7 @@ let note_timed_out t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
     ; expired_tool_call_id = tool_call_id
     ; expired_approval_id = approval_id
     ; expired_tool_name = tool_name
-    ; expired_args_fingerprint = fingerprint_of args
+    ; expired_args_fingerprint = fingerprint_of ?scope args
     ; expired_noted_at = now
     }
   in
@@ -562,7 +577,7 @@ let same_identity (left : remembered) ~base_path ~keeper_name ~tool_name
   && String.equal left.remembered_tool_name tool_name
   && String.equal left.remembered_args_fingerprint args_fingerprint
 
-let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
+let remember_late t ?reviewer ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
     ~tool_call_id ~approval_id ~actor decision () =
   with_store t (fun () ->
       reap_locked t ~now;
@@ -588,6 +603,9 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
             ; ("actor", `String actor)
             ; ("at", `Float now)
             ]
+            @ (match reviewer with
+               | None -> []
+               | Some person -> ["reviewer", Outside_text_writer.identity_to_json person])
           in
           match append_record_locked t record with
           | Error () ->
@@ -611,6 +629,7 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
                 ; remembered_args_fingerprint = ask.expired_args_fingerprint
                 ; remembered_decision = decision
                 ; remembered_decision_actor = actor
+                ; remembered_reviewer = reviewer
                 ; remembered_answered_at = now
                 }
               in
@@ -629,9 +648,9 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
                      t.remembered;
               Remembered { tool_name = ask.expired_tool_name }))
 
-let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
+let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
     ~args () =
-  let args_fingerprint = fingerprint_of args in
+  let args_fingerprint = fingerprint_of ?scope args in
   with_store t (fun () ->
       (* A stale entry is reaped before the lookup, so an aged memory reads
          as no memory and the call is asked about again. *)
@@ -700,7 +719,10 @@ let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
               | Error () -> t.uncertain <-
                   {consume_id; base_path; keeper_name; tool_name; args_fingerprint; consumed_at=now}
                   :: t.uncertain);
-              Some entry.remembered_decision))
+              Some (entry.remembered_decision, entry.remembered_reviewer)))
+
+let take t ?now ~base_path ~keeper_name ~tool_name ~args () =
+  take_reviewed t ?now ~base_path ~keeper_name ~tool_name ~args () |> Option.map fst
 
 (* The D4/§7 operator acknowledgement of one consume-only tail. Nothing is
    re-applied and nothing is restored — the ack only closes the warning, so

@@ -47,6 +47,25 @@ type outcome =
           identifying one call, and answering both from one decision would
           approve a call the operator never saw. *)
 
+val await_reviewed :
+  ?base_path:string ->
+  ?accepts:(Outside_text_writer.identity -> bool) ->
+  ?on_timed_out:(unit -> unit) ->
+  ?timeout_sec:float ->
+  t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  on_registered:(unit -> unit) ->
+  keeper_name:string ->
+  tool_call_id:string ->
+  approval_id:string ->
+  tool_name:string ->
+  args:string ->
+  question:string ->
+  because:string ->
+  outcome * Outside_text_writer.identity option
+(** Return the authenticated reviewer of the answer which won settlement.
+    A rejected answer leaves the original question open. *)
+
 val await :
   ?base_path:string ->
   ?on_timed_out:(unit -> unit) ->
@@ -102,13 +121,16 @@ val await :
 
 val settle :
   ?base_path:string ->
+  ?reviewer:Outside_text_writer.identity ->
   t ->
   keeper_name:string ->
   tool_call_id:string ->
   approval_id:string ->
   decision ->
   bool
-(** Answer the exact wait the operator saw. The optional workspace [base_path],
+(** Answer the exact wait the operator saw. A wait with [accepts] requires
+    the authenticated [reviewer] to pass that check. An unauthorized answer
+    leaves the wait open for the person who can settle it. The optional workspace [base_path],
     Keeper, provider call ID and immutable approval ID are compared under the
     registry lock before removal.
     Returns [false] for a replacement, timed-out, answered or unknown wait. Callers report that

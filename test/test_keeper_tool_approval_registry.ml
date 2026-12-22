@@ -55,6 +55,33 @@ let test_an_answer_releases_the_wait () =
       check bool "and settle reports that someone was waiting" true !settled;
       check int "the wait is gone" 0 (List.length (Registry.pending registry)))
 
+let test_only_the_accepted_person_settles () =
+  with_env (fun ~clock ->
+    let registry = Registry.create () in
+    let owner = Outside_text_laws.Slack_account (Some "workspace", "owner") in
+    let call = "a" and id = "q" in
+    let settle ?reviewer () =
+      Registry.settle ?reviewer registry ~keeper_name:keeper ~tool_call_id:call
+        ~approval_id:id Registry.Approve
+    in
+    let check_owner reviewer =
+      check int "authority reads are outside the lock" 1 (List.length (Registry.pending registry));
+      reviewer = owner
+    in
+    let result, reviewer =
+      Registry.await_reviewed ~accepts:check_owner registry ~clock ~timeout_sec:5.0
+        ~keeper_name:keeper ~tool_call_id:call ~approval_id:id ~tool_name:"Execute"
+        ~question:"run?" ~because:"review" ~args:"{}"
+        ~on_registered:(fun () ->
+          check bool "a service cannot settle" false (settle ());
+          check bool "same id in another workspace" false
+            (settle ~reviewer:(Slack_account (Some "other", "owner")) ());
+          check bool "still open for the owner" true (settle ~reviewer:owner ()))
+    in
+    check outcome "accepted" (Registry.Answered Registry.Approve) result;
+    check bool "actual answerer" true (reviewer = Some owner);
+    check bool "exactly once" false (settle ~reviewer:owner ()))
+
 let test_a_denial_is_carried_as_itself () =
   with_env (fun ~clock ->
       let registry = Registry.create () in
@@ -503,6 +530,7 @@ let () =
             test_an_answer_releases_the_wait
         ; test_case "an answer settled as the timeout passed is the answer" `Quick
             test_an_answer_settled_as_the_timeout_passed_is_the_answer
+        ; test_case "only the authorized human settles" `Quick test_only_the_accepted_person_settles
         ; test_case "a denial is carried as itself" `Quick
             test_a_denial_is_carried_as_itself
         ; test_case "decision labels round-trip" `Quick

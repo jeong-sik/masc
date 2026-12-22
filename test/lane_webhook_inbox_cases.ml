@@ -281,6 +281,41 @@ let prune_settled_preserves_pending_and_vacuums () = with_inbox (fun ~base_path:
        (Printf.sprintf "SELECT accepted FROM observations WHERE event='%s'" old_pending.event_id));
   ignore (read config old_pending.event_id))
 
+(* The first write cannot commit while a reader holds the file. A cancelled
+   caller waits for its system thread to end, so an arrival that waited inside
+   SQLite would leave only when SQLite gave up, five seconds later, and by then
+   the first write would have failed as well. *)
+let arrivals_wait_for_one_another_outside_sqlite () = with_inbox (fun ~base_path:_ config ->
+  let path = S.database_path config in
+  let named name = admit config (S.Sender (Named name)) in
+  ignore (stored (named "before"));
+  let reader = Sqlite3.db_open ~mode:`NO_CREATE path in
+  let read_step statement =
+    if not (Sqlite3.Rc.is_success (Sqlite3.exec reader statement)) then fail (Sqlite3.errmsg reader) in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close reader : bool)) (fun () ->
+    Eio_main.run (fun env ->
+      read_step "BEGIN; SELECT count(*) FROM observations";
+      Eio.Switch.run (fun sw ->
+        let first = Eio.Fiber.fork_promise ~sw (fun () -> named "first") in
+        (* SQLite keeps this file from a transaction's first write to its end. *)
+        while not (Sys.file_exists (path ^ "-journal") || Eio.Promise.is_resolved first) do
+          Eio.Time.sleep env#clock 0.001
+        done;
+        let asked_at = Eio.Time.now env#clock in
+        Eio.Fiber.first
+          (fun () -> ignore (named "cancelled" : (S.row * S.acceptance, S.error) result))
+          (fun () -> ());
+        check bool "the cancelled arrival left before SQLite would give up" true
+          (Eio.Time.now env#clock -. asked_at < 2.0);
+        check bool "the first write still waits for the reader" false (Eio.Promise.is_resolved first);
+        read_step "COMMIT";
+        let _, acceptance = stored (Eio.Promise.await_exn first) in
+        check bool "the first arrival is retained" true (acceptance = S.Retained))));
+  ignore (stored (named "after"));
+  check (list (option string)) "the cancelled arrival wrote nothing and left the line open"
+    [Some "before"; Some "first"; Some "after"]
+    (query_column path "SELECT delivery FROM observations ORDER BY sequence"))
+
 let cases = [
   test_case "an unnamed arrival is a new event with no delivery ID" `Quick unnamed_arrivals_are_new_events;
   test_case "a sender's delivery ID is retained once" `Quick named_deliveries_are_retried_once;
@@ -293,6 +328,8 @@ let cases = [
   test_case "a stored row cannot change who named it" `Quick stored_source_is_bound;
   test_case "an inbox in another stored format is refused" `Quick other_formats_are_refused;
   test_case "the preflight reads every arrival" `Quick preflight_reads_every_arrival;
+  test_case "arrivals wait for one another outside SQLite" `Quick
+    arrivals_wait_for_one_another_outside_sqlite;
   test_case "pruning settled rows preserves pending work and enables incremental auto_vacuum" `Quick
     prune_settled_preserves_pending_and_vacuums;
 ]

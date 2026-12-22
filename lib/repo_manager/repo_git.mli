@@ -83,6 +83,12 @@ val run_git_read_only_raw : cwd:string -> string list -> (string, exact_read_err
     [GIT_OPTIONAL_LOCKS=0] and no prompt, for a reader that must keep a
     commit's or a file's bytes as they are. No timeout. *)
 
+val run_git_yes_or_no : cwd:string -> string list -> (bool, string) result
+(** A read-only git command that answers with its exit code, as
+    [merge-base --is-ancestor] does: [true] for 0 and [false] for 1. Any other
+    end is an [Error], so a git that did not start or could not read the
+    repository is never taken for a no. *)
+
 val fetch : repository:repository -> (string list, string) result
 (** [fetch ~repository] fetches all remotes and returns the list of remote
     branch names. Over HTTP(S), a transfer that moves less than a byte a

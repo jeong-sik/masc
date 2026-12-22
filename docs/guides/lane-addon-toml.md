@@ -686,9 +686,9 @@ paths = ["changelog.d/", "CHANGELOG.md"]
 ```
 
 - `paths` 는 저장소 루트 기준 상대 경로다. `/` 로 끝나면 디렉터리, 아니면 파일 하나다. `..` 와 절대 경로는 거절된다.
-- `read_records` 는 기본 브랜치의 first-parent 커밋을 오래된 것부터 준다: SHA, 작성자 이름, 커밋 시각, 제목, 본문, 첫 부모 대비 바뀐 경로. 결과의 `head` 는 읽은 브랜치 끝이고, 커서는 커밋 SHA 다. 그 끝이 닿지 않는 커서는 `not_allowed` 다.
+- `read_records` 는 기본 브랜치의 first-parent 커밋을 오래된 것부터 준다: SHA, 작성자 이름, 커밋 시각, 제목, 본문, 첫 부모 대비 바뀐 경로. 바뀐 경로만 8.25 MiB 를 넘는 커밋은 `paths` 를 비우고 `paths_omitted: true` 를 붙인다. 결과의 `head` 는 읽은 브랜치 끝이고, 커서는 커밋 SHA 다. 그 끝이 닿지 않는 커서는 `not_allowed` 다.
 - `read_file` 은 `{"kind": "read_file", "request_id", "source_id", "commit", "path"}` 다. 기본 브랜치 끝이 닿는 커밋에서, `paths` 안의 파일 하나의 바이트를 `{"status": "file", "source_id", "commit", "path", "encoding", "content", "bytes", "sha256"}` 로 준다. 텍스트면 `encoding` 이 `utf-8`, 아니면 `base64` 다. 바이트는 blob 으로 먼저 보존한다.
-- `paths` 밖의 파일, 기본 브랜치가 닿지 않는 커밋, 그 커밋에 없는 파일은 `not_allowed` 다. 8.25 MiB 를 넘는 파일과, 메시지와 바뀐 경로가 그보다 큰 커밋도 읽지 않고 `not_allowed` 로 답한다. 등록되지 않았거나 읽을 수 없는 저장소는 `source_unavailable` 로 기다린다.
+- `paths` 밖의 파일, 기본 브랜치가 닿지 않는 커밋, 그 커밋에 없는 파일은 `not_allowed` 다. 8.25 MiB 를 넘는 파일과 메시지가 그보다 큰 커밋도 읽지 않고 `not_allowed` 로 답한다. 등록되지 않았거나 읽을 수 없는 저장소는 `source_unavailable` 로 기다린다.
 
 `wiki` 권한은 이 workspace 의 wiki 를 읽는다. `source_id` 와 `kind` 말고 다른 키는 없다.
 

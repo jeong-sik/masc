@@ -1718,6 +1718,54 @@ let test_an_unreadable_commit_ends_the_page_before_it () =
       check string "and why" "source_unavailable" (text "reason" (member "reason" waiting))
     | _ -> fail "a read whose first commit cannot be read must wait")
 
+(* A commit whose changed paths alone are more than one process capture keeps:
+   a tree of 2,200 names of 4,000 bytes, written as git stores a tree. *)
+let test_a_commit_of_too_many_paths_comes_without_them () =
+  with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
+    let _first, _second, third = repository root in
+    let dir = Filename.concat root "repos/masc" in
+    let blob = git dir [ "rev-parse"; "HEAD:changelog.d/1.md" ] in
+    let raw_id = String.init 20 (fun i -> Char.chr (int_of_string ("0x" ^ String.sub blob (2 * i) 2))) in
+    let tree = Filename.concat root "tree-of-many-names" in
+    write tree
+      (String.concat ""
+         (List.init 2200 (fun i -> Printf.sprintf "100644 %04d%s\000%s" i (String.make 3996 'n') raw_id)));
+    let tree = git dir [ "hash-object"; "-t"; "tree"; "-w"; "--literally"; tree ] in
+    let many = git dir [ "commit-tree"; tree; "-p"; third; "-m"; "touch many files" ] in
+    let later = git dir [ "commit-tree"; tree; "-p"; many; "-m"; "touch none" ] in
+    ignore (git dir [ "update-ref"; "refs/heads/main"; later ]);
+    worker.listing := [ read ~after:third "p1" "masc-repo" ];
+    publish_lane_change ();
+    await clock (fun () -> delivered "p1" worker);
+    check (list (triple string bool bool)) "the record says that its paths are left out"
+      [ "touch many files", true, true; "touch none", true, false ]
+      (member "records" (result_of "p1" worker) |> Yojson.Safe.Util.to_list
+       |> List.map (fun record ->
+         text "subject" record, member "paths" record = `List [], member "paths_omitted" record = `Bool true)))
+
+(* An object git needs and cannot find stands for any trouble of git's own. It
+   is no answer about the commit or the file, so both reads wait for it. *)
+let test_a_read_waits_while_git_fails () =
+  with_installation ~declaration:repository_granted (fun clock config worker _ root ->
+    let first, second, third = repository root in
+    let dir = Filename.concat root "repos/masc" in
+    let object_file id =
+      Filename.concat dir (Printf.sprintf ".git/objects/%s/%s" (String.sub id 0 2) (String.sub id 2 (String.length id - 2))) in
+    let away = List.map object_file [ second; git dir [ "rev-parse"; third ^ ":changelog.d/2.md" ] ] in
+    List.iter (fun path -> Unix.rename path (path ^ ".away")) away;
+    worker.listing := [ read ~after:first "w1" "masc-repo"; read_file "w2" ~commit:third ~path:"changelog.d/2.md" ];
+    let before = cycles config in
+    publish_lane_change ();
+    await clock (fun () -> cycles config > before);
+    check (list string) "neither is refused" []
+      (List.filter (fun id -> delivered id worker) [ "w1"; "w2" ]);
+    List.iter (fun path -> Unix.rename (path ^ ".away") path) away;
+    publish_lane_change ();
+    await clock (fun () -> delivered "w1" worker && delivered "w2" worker);
+    check (list string) "the cursor was a commit of the branch" [ "add code"; "add the second fragment" ]
+      (member "records" (result_of "w1" worker) |> Yojson.Safe.Util.to_list |> List.map (text "subject"));
+    check string "the file was there" "second fragment\n" (text "content" (result_of "w2" worker)))
+
 let test_a_since_read_compares_commit_times () =
   with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
     let first, _second, third = repository root in
@@ -2632,6 +2680,9 @@ let () =
             test_commits_of_every_shape_keep_their_fields
         ; test_case "an unreadable commit ends the page before it" `Quick
             test_an_unreadable_commit_ends_the_page_before_it
+        ; test_case "a commit of too many paths comes without them" `Quick
+            test_a_commit_of_too_many_paths_comes_without_them
+        ; test_case "a read waits while git fails" `Quick test_a_read_waits_while_git_fails
         ; test_case "a since read compares commit times" `Quick test_a_since_read_compares_commit_times
         ; test_case "a file under the grant is read at a commit" `Quick test_a_file_under_the_grant_is_read_at_a_commit
         ; test_case "an unregistered repository waits" `Quick test_an_unregistered_repository_waits

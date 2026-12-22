@@ -296,6 +296,16 @@ let run_git_read_only_raw ~cwd args =
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
     Error (Git_failed (git_failure_detail args status ~stderr))
 
+let run_git_yes_or_no ~cwd args =
+  let status, _stdout, stderr =
+    Process_eio.run_argv_with_status_split ~env:(git_env read_only_git_env) (git_argv ~cwd args)
+  in
+  match status with
+  | Unix.WEXITED 0 -> Stdlib.Ok true
+  | Unix.WEXITED 1 -> Stdlib.Ok false
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+    Stdlib.Error (git_failure_detail args status ~stderr)
+
 let clone ~repository =
   let open Result.Syntax in
   let* () = validate_argument ~field:"url" repository.url in

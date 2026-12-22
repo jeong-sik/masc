@@ -269,24 +269,26 @@ let checkout ~base_path ~repository_id =
   let* head = git ~cwd [ "rev-parse"; "--verify"; "refs/heads/" ^ repository.Repo_manager_types.default_branch ^ "^{commit}" ] in
   Ok (cwd, String.trim head)
 
-(* Whether [commit] is a commit the default branch's head reaches. *)
+(* Whether [commit] is a commit the default branch's head reaches. [rev-list]
+   prints nothing for an id that is no commit here, on which [merge-base] would
+   fail. So an error is git's own trouble and says nothing about the commit. *)
 let reached ~cwd ~head commit =
-  match git ~cwd [ "cat-file"; "-t"; commit ] with
-  | Ok kind when String.trim kind = "commit" ->
-    (match git ~cwd [ "merge-base"; commit; head ] with
-     | Ok base -> String.equal (String.trim base) commit
-     | Error _ -> false)
-  | Ok _ | Error _ -> false
+  let* here = git ~cwd [ "rev-list"; "--ignore-missing"; "--no-walk=unsorted"; commit ] in
+  if String.equal (String.trim here) commit
+  then Repo_git.run_git_yes_or_no ~cwd [ "merge-base"; "--is-ancestor"; commit; head ]
+  else Ok false
 
-let commit_log shas =
-  [ "log"; "--no-walk=unsorted"; "-z"; "--name-only"; "--diff-merges=first-parent"
-  ; "--format=%x00%H%x00%an%x00%ct%x00%s%x00%b" ] @ shas
+let commit_log ~paths shas =
+  [ "log"; "--no-walk=unsorted"; "-z" ]
+  @ (if paths then [ "--name-only"; "--diff-merges=first-parent" ] else [])
+  @ ("--format=%x00%H%x00%an%x00%ct%x00%s%x00%b" :: shas)
 
 (* What {!commit_log} prints, split at its NULs: for each commit an empty
    field, its five fields and its changed paths. A line feed stands before the
    first path. No path is empty, so an empty field opens the next commit or
-   ends the output. *)
-let rec commit_records = function
+   ends the output. Without [paths] each record says that it leaves them out:
+   an empty list alone is a commit that changed nothing. *)
+let rec commit_records ~paths:asked = function
   | [ "" ] -> Ok []
   | "" :: sha :: author :: time :: subject :: body :: rest ->
     let named field = field <> "" in
@@ -297,14 +299,15 @@ let rec commit_records = function
       | first :: others when first.[0] = '\n' -> Ok (String.sub first 1 (String.length first - 1) :: others)
       | _ :: _ -> Error ("unreadable paths of commit " ^ sha)
     in
-    let* later = commit_records (List.drop_while named rest) in
+    let* later = commit_records ~paths:asked (List.drop_while named rest) in
     Ok
       (( sha
        , sized
            (`Assoc
-              [ "kind", `String "commit"; "sha", `String sha; "author", `String author
-              ; "committed_at", `Int committed_at; "subject", `String subject; "body", `String body
-              ; "paths", `List (List.map (fun path -> `String path) paths) ]) )
+              ([ "kind", `String "commit"; "sha", `String sha; "author", `String author
+               ; "committed_at", `Int committed_at; "subject", `String subject; "body", `String body
+               ; "paths", `List (List.map (fun path -> `String path) paths) ]
+               @ if asked then [] else [ "paths_omitted", `Bool true ])) )
        :: later)
   | _ -> Error "unreadable git log output"
 
@@ -312,15 +315,17 @@ let rec commit_records = function
    commit and 0.8 s for a hundred. *)
 let commits_per_process = 100
 
-(* The records of [shas], which one git process reads. *)
-let read_commits ~cwd shas =
+(* The records of [shas], which one git process reads. One commit can change
+   more paths than a capture keeps; that commit is read without them. *)
+let rec read_commits ?(paths = true) ~cwd shas =
   let unreadable detail = Unavailable ("a commit cannot be read: " ^ detail) in
-  match Repo_git.run_git_read_only_raw ~cwd (commit_log shas) with
-  | Error (Repo_git.Git_failed detail) -> Error (unreadable detail)
-  | Error (Repo_git.Output_too_large detail) -> Error (Not_allowed ("a commit is too large to read: " ^ detail))
-  | Ok output ->
+  match Repo_git.run_git_read_only_raw ~cwd (commit_log ~paths shas), shas with
+  | Error (Repo_git.Output_too_large _), [ _ ] when paths -> read_commits ~paths:false ~cwd shas
+  | Error (Repo_git.Output_too_large detail), _ -> Error (Not_allowed ("a commit is too large to read: " ^ detail))
+  | Error (Repo_git.Git_failed detail), _ -> Error (unreadable detail)
+  | Ok output, _ ->
     Domain_pool_ref.submit_cpu_or_inline ~name:"addon-records-commits" (fun () ->
-      commit_records (String.split_on_char '\000' output))
+      commit_records ~paths (String.split_on_char '\000' output))
     |> Result.map_error unreadable
 
 (* Each commit with its record, read [commits_per_process] at a time as the
@@ -358,8 +363,11 @@ let first_parent_commits ~cwd ~head start =
   let listed = function Ok output -> Commits (lines output) | Error detail -> Unreadable detail in
   match start with
   | From_beginning -> listed (git ~cwd [ "rev-list"; "--first-parent"; "--reverse"; head ])
-  | After after when commit_id_shaped after && reached ~cwd ~head after ->
-    listed (git ~cwd [ "rev-list"; "--first-parent"; "--reverse"; after ^ ".." ^ head ])
+  | After after when commit_id_shaped after ->
+    (match reached ~cwd ~head after with
+     | Ok true -> listed (git ~cwd [ "rev-list"; "--first-parent"; "--reverse"; after ^ ".." ^ head ])
+     | Ok false -> Not_on_branch
+     | Error detail -> Unreadable detail)
   | After _ -> Not_on_branch
   | Since at ->
     (match git ~cwd [ "log"; "--first-parent"; "--reverse"; "--format=%H %ct"; head ] with
@@ -752,6 +760,14 @@ let read_records ~base_path ~store ~grants ~github ~measure ~max_bytes ~source_i
            | Error read -> read
            | Ok page -> answer_page ~store ~source_id ~start page)))
 
+(* Whether [commit] holds a file at [path]. A directory or a submodule there
+   is no file. *)
+let holds_file ~cwd ~commit path =
+  let* listed = git ~cwd [ "--literal-pathspecs"; "ls-tree"; "--full-tree"; "-z"; commit; "--"; path ] in
+  match String.split_on_char ' ' listed with
+  | _mode :: "blob" :: _ -> Ok true
+  | _ -> Ok false
+
 let read_file ~base_path ~store ~grants ~source_id ~commit ~path =
   match granted grants source_id with
   | None -> not_granted source_id
@@ -766,10 +782,16 @@ let read_file ~base_path ~store ~grants ~source_id ~commit ~path =
       (match checkout ~base_path ~repository_id with
        | Error detail -> Unavailable ("repository " ^ repository_id ^ " cannot be read: " ^ detail)
        | Ok (cwd, head) ->
-         if not (reached ~cwd ~head commit) then Not_allowed "commit is not on the default branch"
-         else
+         let unreadable detail = Unavailable ("the file cannot be read: " ^ detail) in
+         match reached ~cwd ~head commit with
+         | Error detail -> unreadable detail
+         | Ok false -> Not_allowed "commit is not on the default branch"
+         | Ok true ->
            (match Repo_git.run_git_read_only_raw ~cwd [ "cat-file"; "blob"; commit ^ ":" ^ path ] with
-            | Error (Repo_git.Git_failed _) -> Not_allowed ("path " ^ path ^ " is not a file at that commit")
+            | Error (Repo_git.Git_failed detail) ->
+              (match holds_file ~cwd ~commit path with
+               | Ok false -> Not_allowed ("path " ^ path ^ " is not a file at that commit")
+               | Ok true | Error _ -> unreadable detail)
             | Error (Repo_git.Output_too_large _) -> Not_allowed ("path " ^ path ^ " is too large to read")
             | Ok bytes ->
               (match Systhread_host.run ~label:"addon-records-blob-write" (fun () -> Lane_addon_store.write_blob store bytes) with

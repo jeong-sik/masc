@@ -96,7 +96,7 @@ val read_records :
     [read_result] continuations rather than skipping the record or its cursor.
     A commit or a pull request that cannot be read ends the page before it,
     with [complete] false. A read that starts at it is unavailable, or not
-    allowed for a commit larger than one process capture keeps
+    allowed for a commit whose message is larger than one process capture keeps
     ({!Repo_git.run_git_read_only_raw}).
 
     Board records are posts (id, author, created and updated time,
@@ -106,9 +106,11 @@ val read_records :
     Repository records are the first-parent commits of the registered
     repository's default branch in its checkout under [base_path] (SHA,
     author name, commit time, subject, body, changed paths against the first
-    parent), and the page names the [head] it read. The cursor is a commit
-    SHA; one the head does not reach is not allowed. A repository that is not
-    registered or cannot be read is unavailable.
+    parent), and the page names the [head] it read. A commit that changed more
+    paths than one process capture keeps comes with none and with
+    [paths_omitted] true. The cursor is a commit SHA; one the head does not
+    reach is not allowed. A repository that is not registered or cannot be
+    read is unavailable.
 
     Wiki records are pages (name, revision, title, summary, author, body).
     The wiki keeps one body per page and replaces it on update, and its

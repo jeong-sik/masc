@@ -23,9 +23,10 @@ from models import (
 )
 from protocol import webhook_event_id
 from store_schema import DEFAULT_MAX_PENDING_REQUESTS
+from store_session import StoreSession
 
 
-class PanelStoreMixin:
+class PanelStoreMixin(StoreSession):
     # ---- Panel Dialogue Turns ----
 
     def create_panel_ask(

@@ -31,11 +31,12 @@ from store_schema import (
     MAX_SIGNAL_ATTEMPTS,
     _signal_priority,
 )
+from store_session import StoreSession
 
 LOG = logging.getLogger("radio.store")
 
 
-class NewsroomSignalsStoreMixin:
+class NewsroomSignalsStoreMixin(StoreSession):
     # ---- Newsroom Editorial Briefs & Live Spots ----
 
     def _archive_lead(self, old, now: float, withdraw) -> None:

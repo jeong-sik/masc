@@ -13,6 +13,8 @@ module Request = Addon_records.Request
 module Source = Addon_records.Source
 open Operator_quiz_parts
 
+module Verified = Map.Make (String)
+
 type t = {
   log : Operator_quiz_log.t;
   pages : Blobs.t;
@@ -22,6 +24,7 @@ type t = {
   reads : Pages.t;
   writes : Addon_records.Writes.t option;
   folded : (Event.t list * Session.t list) ref;
+  verified : string Verified.t ref;
 }
 
 type error = Addon_records.Errors.t
@@ -31,7 +34,7 @@ let ( let* ) = Result.bind
 let create ~state ~prompts ~fits =
   let pages = Operator_quiz_log.blobs state Operator_quiz_log.Pages in
   { log = Operator_quiz_log.create state; pages; requests = Operator_quiz_log.blobs state Operator_quiz_log.Requests;
-    prompts; fits; reads = Pages.create pages; writes = None; folded = ref ([], []) }
+    prompts; fits; reads = Pages.create pages; writes = None; folded = ref ([], []); verified = ref Verified.empty }
 
 let with_writes writes store = { store with writes = Some writes }
 let log_path store = Operator_quiz_log.path store.log
@@ -49,6 +52,7 @@ let snapshot store =
   if previous == events then Ok (events, sessions)
   else
     let* sessions = Session.fold events in
+    store.verified := Verified.empty;
     store.folded := (events, sessions);
     Ok (events, sessions)
 
@@ -71,29 +75,44 @@ type retained = {
   output : Exact_output.t;
   key : string;
   encoded : Blobs.encoded;
+  fingerprint : string;
+  checked : string Verified.t ref;
 }
 
 let load_request store request_id output key =
   let* encoded = Blobs.load store.requests key in
-  Ok { request_id; output; key; encoded }
+  Ok { request_id; output; key; encoded;
+       fingerprint = Blobs.fingerprint encoded; checked = store.verified }
 
 let load_grade store (requested : Event.Grade_requested.t) =
   load_request store requested.request_id Exact_output.Grade requested.digest
 
 let identity retained =
-  retained.key, retained.request_id, Blobs.fingerprint retained.encoded
+  retained.key, retained.request_id, retained.fingerprint
 
 let verified_body retained =
   let* body = Blobs.decode retained.encoded in
-  let* actual = digest body in
   let matches = match body with
     | `Assoc fields ->
       List.assoc_opt "kind" fields = Some (`String "exact_output")
       && List.assoc_opt "request_id" fields = Some (`String retained.request_id)
       && List.assoc_opt "output" fields = Some (`String (Exact_output.to_string retained.output))
     | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false in
-  if String.equal retained.key actual && matches then Ok body
-  else Error (`Log_error ("retained body does not match request " ^ retained.request_id))
+  let mismatch () = Error (`Log_error ("retained body does not match request " ^ retained.request_id)) in
+  if not matches then mismatch ()
+  else
+    (* Keep at most one fingerprint per key in this log revision. Every
+       lookup still reads the file and checks its logical request identity.
+       Only a verified byte-for-byte repeat can skip canonical encoding. *)
+    match Verified.find_opt retained.key !(retained.checked) with
+    | Some fingerprint when String.equal retained.fingerprint fingerprint -> Ok body
+    | Some _ | None ->
+      let* actual = digest body in
+      if not (String.equal retained.key actual) then mismatch ()
+      else begin
+        retained.checked := Verified.add retained.key retained.fingerprint !(retained.checked);
+        Ok body
+      end
 
 let read_author store (requested : Event.Exact_requested.t) =
   match requested.output with

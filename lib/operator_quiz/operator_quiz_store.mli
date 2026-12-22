@@ -51,7 +51,9 @@ val identity : retained -> string * string * string
 
 val verified_body : retained -> (Yojson.Safe.t, [> error ]) result
 (** Decode and check the canonical body digest, request ID and output
-    against the event before dispatch, delivery or replay. *)
+    against the event before dispatch, delivery or replay. Only the
+    canonical digest check is reusable, for the same raw bytes under the
+    same log key. A new log revision drops those checks. *)
 
 val read_author : t -> Event.Exact_requested.t -> (Yojson.Safe.t, [> error ]) result
 (** A verified author request, under the same checks as a grade. *)

@@ -24,7 +24,7 @@
 
     Internal helpers stay private at this boundary
     ([root_dir], [month_dir], [day_path], [seq_path],
-    [lock_path], [ensure_dirs], [read_current_seq],
+    [lock_path], [with_store_lock], [read_current_seq],
     [write_current_seq], [append_line], [parse_event_line],
     [collect_event_files], [read_all_events],
     [matches_filters]). *)
@@ -45,7 +45,7 @@ val store_dirname : string
 
 val root_entry_is_metadata : string -> bool
 (** Exact root-level bookkeeping names owned by this producer: the sequence
-    counter and the physical lock file used by the local flock fallback.
+    counter and the lock file its writers take.
     They are not dated event data. This classification applies only directly
     under this store root, not inside a month or another event store. *)
 
@@ -72,9 +72,10 @@ val emit :
     [Workspace_utils.masc_dir config / "activity-events" / YYYY-MM / YYYY-MM-DD.jsonl]
     and pushes it to every matching registered SSE client.
 
-    The file lock at {!Activity_graph_registry} scope is
-    held while the [seq] counter is bumped and the JSONL
-    line is appended, so concurrent emits serialize cleanly.
+    One job on a system thread takes the store's file lock,
+    bumps the [seq] counter and appends the JSONL line, so
+    concurrent emits serialize and the caller waits once. A
+    caller cancelled while it runs still gets its event.
     Push failures are logged via [Log.Misc.warn] and the
     failing client id is unregistered — emission never
     raises on a single dead client. *)

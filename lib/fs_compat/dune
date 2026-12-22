@@ -7,6 +7,7 @@
  (modules
   fd_cache
   owned_directory_chain
+  directory_descriptor
   owned_tree_cleanup
   retention_directory
   capability_leaf

@@ -103,6 +103,7 @@ let exact_outputs ~tracked_files ~directory world =
     let* bytes =
       match Files.read ~resolved raw_path with
       | input, bytes -> tracked_files := input :: !tracked_files; Ok bytes
+      | exception Unix.Unix_error (Unix.EINVAL, _, _) -> Error (label ^ " must name a regular file")
       | exception Sys_error detail -> Error (label ^ ": " ^ detail) in
     let* schema = try Ok (Yojson.Safe.from_string bytes)
       with Yojson.Json_error detail -> Error (label ^ ": " ^ detail) in
@@ -531,7 +532,7 @@ let load ~path =
   | Error _ as error -> error
   | Ok package ->
       let entry = { files = !tracked_files; package } in
-      if not (cached_manifest_valid entry) then
+      if not (Files.same_tree entry.files && cached_manifest_valid entry) then
         Error (Io_failure "package changed while reading")
       else (
         Stdlib.Mutex.protect manifest_cache_mu (fun () ->

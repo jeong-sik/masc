@@ -9,7 +9,11 @@ val read : ?resolved:string -> string -> t * string
 (** Read and version the same regular-file descriptor. When a caller already
     resolved the name for package-relative lookup, track that resolution too.
     A missing file raises [Unix.Unix_error]. An interrupted read raises
-    [End_of_file], and a non-regular input raises [Sys_error]. *)
+    [End_of_file]. Non-regular inputs raise [Unix.Unix_error]. *)
+
+val same_tree : t list -> bool
+(** All shared parent names referred to the same directories when opening
+    the files, even if their names moved back before the final check. *)
 
 val current : t -> bool
 (** The name still resolves to the observed version. Use this at the end

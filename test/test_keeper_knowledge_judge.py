@@ -50,7 +50,7 @@ with open(here + '/calls', 'a') as log:
         config=open(codex_home + '/config.toml').read())), file=log)
 answer = json.load(open(here + '/answers')).get(knowledge)
 if answer is None:
-    print(question, 'ERROR: usage limit reached', sep='\\n', file=sys.stderr)
+    print(question, 'codex', 'an answer that quotes memory', 'ERROR: usage limit reached', sep='\\n', file=sys.stderr)
     sys.exit(1)
 if answer == 'ends the run':
     os.kill(os.getppid(), signal.SIGTERM)
@@ -91,7 +91,8 @@ class Judge(unittest.TestCase):
         (self.bin / 'codex').write_text(CODEX)
         (self.bin / 'codex').chmod(0o700)
         self.version('codex-cli test')
-        # A statement with no answer here makes the stand-in fail as a spent account does. One whose
+        # A statement with no answer here makes the stand-in fail once it has written the question and
+        # an answer to stderr, as Codex does when its account runs out or the connection drops. One whose
         # answer is 'silent' makes it end well and print nothing, and one that 'ends the run' makes
         # it stop the evaluator.
         self.answers: dict[str, dict[str, bool | str] | str] = {f'Fact {i}.': holds(f'Fact {i}.') for i in range(15)}

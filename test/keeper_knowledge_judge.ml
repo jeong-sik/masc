@@ -18,19 +18,19 @@ open Keeper_knowledge_case
 open Keeper_knowledge_evidence
 open Keeper_knowledge_score
 
-(* Why [codex] failed: the last two lines it wrote to stderr, as an error in
-   its settings names the place on the second. It repeats the prompt there
-   first, and no line of the prompt is given back. *)
+(* Why [codex] failed, from what it wrote to stderr. An error in its settings
+   ends it before anything else, and names the place on a second line. Later
+   it repeats the question there and then writes the model's answer, which
+   quotes memory. So once it has repeated the question, only the last line is
+   given back. *)
 let cause ~stdin stderr =
   let lines text = List.filter (fun line -> not (is_blank line)) (String.split_on_char '\n' text) in
   let asked = lines stdin in
-  let rec last count = function
-    | line :: above when count > 0 && not (List.mem line asked) -> line :: last (count - 1) above
-    | [] | _ :: _ -> []
-  in
-  match List.rev (last 2 (List.rev (lines stderr))) with
-  | [] -> "no output"
-  | _ :: _ as said -> String.concat " " said
+  let said = lines stderr in
+  match List.rev said, List.exists (fun line -> List.mem line asked) said with
+  | [], (true | false) -> "no output"
+  | last :: (_ : string list), true | [ last ], false -> last
+  | last :: above :: (_ : string list), false -> above ^ " " ^ last
 ;;
 
 (* What [codex] printed, or why it failed. A [codex] that ends before it has

@@ -301,13 +301,18 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
 
     let* dispatching = save retained Progress.Dispatch_intended in
     let current = ref dispatching in
-    let unknown = ref false in
+    let report_remains = ref false in
     let provider_reached = ref false in
     let observations = ref [] in
     let failed_candidates = ref [] in
     let execution_bound = ref false in
+    (* The walk asks this once for each call whose outcome is unknown and stops
+       at the first yes, so its answer is also what this attempt goes by. *)
     let report_may_remain ~runtime_id =
-      Verifier_review_execution.report_may_remain ~original (O.progress !current) ~runtime_id in
+      let remains = Verifier_review_execution.report_may_remain ~base_path ~original
+        (O.progress !current) ~runtime_id in
+      if remains then report_remains := true;
+      remains in
     let on_execution_observer = on_execution in
     let on_execution obs =
       on_execution_observer obs;
@@ -323,10 +328,7 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
          | Verdict_reported -> ())
       | Attempt_failed {runtime_id;certainty;error;failure} ->
         (match certainty with
-          | AR.Outcome_unknown ->
-            provider_reached:=true;
-            if report_may_remain ~runtime_id then unknown:=true
-          | Definite_refusal -> provider_reached:=true
+          | AR.Outcome_unknown | Definite_refusal -> provider_reached:=true
           | Before_dispatch -> ());
         let candidate={Walk_result.runtime_id;certainty;failure;
           error_category=Agent_core.Error.(category error |> category_label)} in
@@ -353,7 +355,7 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
         (* The walk stopped at a call whose report may still be read and
            emptied its retry list, so each failed candidate's classification is
            kept beside the result. *)
-        | None when !unknown -> Progress.Execution_observed (Progress.Outcome_unknown
+        | None when !report_remains -> Progress.Execution_observed (Progress.Outcome_unknown
             (Walk_result.to_json ~candidates:(List.rev !failed_candidates) ~result:json))
         | None when not !provider_reached && not !execution_bound -> Progress.Admission_declined (`Assoc [
             "schema",`String "verifier_admission_refusal/v1";
@@ -382,7 +384,7 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
         ?on_tool_result ?sw ~prompt:(V.system_prompt_text original)
         ~lookup ~provider_rest ~base_path:(Authority.task_review_base_path authority) req in
       (match result.AR.verdict with
-       | None when !unknown -> observe_pending !current
+       | None when !report_remains -> observe_pending !current
        | None | Some _ -> Ok result)
     with
     | Retention_failed error -> Error error

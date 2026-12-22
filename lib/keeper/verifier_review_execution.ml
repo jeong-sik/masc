@@ -87,19 +87,6 @@ let references ~original progress =
     | Commit_conflicted _ | Refused _ | Refusal_settled _ | Successor_intended _ | Successor_observed _ | Observer _ -> Ok refs) (Ok []) (P.events progress) in
   Ok (List.rev refs)
 
-let report_may_remain ~original progress ~runtime_id =
-  match references ~original progress with
-  | Error _ -> true
-  | Ok references ->
-    List.exists
-      (fun reference ->
-         String.equal reference.runtime_id runtime_id
-         &&
-         match reference.execution with
-         | Types_core.Native_execution _ -> true
-         | Official_session -> false)
-      references
-
 type no_verdict_cause = No_settled_report | Answer_format_moved
 
 type observation =
@@ -245,6 +232,20 @@ let read_call ~base_path ~original reference =
                   | Agent.Terminal_succeeded -> Verifier_review_ending.Succeeded
                   | Terminal_failed -> Verifier_review_ending.Failed
                   | Terminal_cancelled -> Verifier_review_ending.Cancelled))))
+
+let report_may_remain ~base_path ~original progress ~runtime_id =
+  match references ~original progress with
+  | Error _ -> true
+  | Ok references ->
+    List.exists
+      (fun reference ->
+         String.equal reference.runtime_id runtime_id
+         &&
+         match read_call ~base_path ~original reference with
+         | Call_ended { reports = []; _ } -> false
+         | Call_ended { reports = _ :: _; _ }
+         | Call_awaiting | Call_unavailable _ | Call_repair _ -> true)
+      references
 
 let verdict_of_report (report : Agent.Execution_projection.settled_tool_invocation) =
   if not (succeeded report) then Error "report invocation has no successful handler settlement"

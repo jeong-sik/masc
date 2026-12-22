@@ -859,8 +859,8 @@ let is_permanent_producer_action error =
 ;;
 
 (* The provider said it is unavailable, or the official client that carried the
-   call closed its connection or did not start. The failure route the Keeper
-   walk reads calls these a server failure. [Agent_core.Error.is_retryable]
+   call closed its connection or did not start for the turn. The failure route
+   the Keeper walk reads calls these a server failure. [Agent_core.Error.is_retryable]
    answers [false] for them: it drives the retry loop inside one call, and that
    call has nothing left to run on. A later review starts its own client. *)
 let serving_side_went_away error =

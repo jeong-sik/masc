@@ -199,20 +199,31 @@ module For_testing : sig
     | Retry_not_requested
     | Retry_admitted of retry_admission
 
-  (** Why a review stopped without a verdict. The registry row and the WARN
-      line are both read off this sum. Only
-      [Not_reviewed] can request a retry: the evaluator's typed candidate
-      failures are the only automatic-retry authority, so no other stop can
-      ask for one. [retryable_runtimes] names the candidates whose failure
-      passes with time (a transient error, or a provider rest whose end is
-      known); a non-empty list is the request, and their recorded path rests
-      date it. *)
+  (** What the error behind a stop says about the same step taken again as it
+      is. [Passes_with_time]: a store that did not answer, or a lock another
+      writer held. [Not_known_to_pass]: the step meets the same error again,
+      or the error is text that says neither. *)
+  type outlook =
+    | Passes_with_time
+    | Not_known_to_pass
+
+  (** Why a review stopped without a verdict, or with one that did not reach
+      its Task. The registry row and the WARN line are both read off this sum.
+      Only typed evidence requests a retry. For [Not_reviewed] it is
+      [retryable_runtimes], the candidates whose failure passes with time (a
+      transient error, or a provider rest whose end is known): a non-empty
+      list is the request, and their recorded path rests date it. For
+      [Infrastructure_unavailable] and [Commit_failed] it is [outlook]. *)
   type stop_cause =
     | Infrastructure_unavailable of
         { stage : Verification_run_registry.infrastructure_stage
         ; detail : string
+        ; outlook : outlook
         }
-    | Commit_failed of { detail : string }
+    | Commit_failed of
+        { detail : string
+        ; outlook : outlook
+        }
     | Not_reviewed of
         { gate : string
         ; detail : string
@@ -250,11 +261,20 @@ module For_testing : sig
       evaluator's gate, its fallback reason (the gate name when it gave
       none), its terminal runtime and its per-candidate outcomes. *)
 
+  val commit_failed_of_worker_error : Verifier_review_worker.error -> stop_cause
+  (** The stop of a commit the worker bridge did not carry out. The record
+      store, and a commit left pending on its Task, pass with time. *)
+
+  val commit_failed_of_apply_error : commit_apply_error -> stop_cause
+  (** The stop of a commit the Task refused. {!Masc_domain.is_retryable} says
+      which refusals pass with time. *)
+
   val retry_request_of_stop_cause : stop_cause -> retry_request
-  (** [Retry_requested] for a [Not_reviewed] that names at least one
-      candidate whose failure passes with time; [No_retry_requested] for an
-      empty list and for every other constructor, preserving the
-      producer/operator contract. *)
+  (** [Retry_requested] for a [Not_reviewed] that names at least one candidate
+      whose failure passes with time, and for an [Infrastructure_unavailable]
+      or a [Commit_failed] that passes with time. [Observe_original_requested]
+      for [Execution_pending]. [No_retry_requested] for every other stop,
+      preserving the producer/operator contract. *)
 
   val retry_delay_sec : retry_interval_sec:float -> now:float -> stop_cause -> float
   (** How long the retry a stop requests waits: for [Not_reviewed],

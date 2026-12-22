@@ -613,20 +613,35 @@ type retry_scheduling =
   | Retry_not_requested
   | Retry_admitted of retry_admission
 
-(** Why a review stopped without a verdict. One constructor per way the Task
-    is left waiting on a producer, an operator, or the lane's own retry; the
-    registry row and the WARN line are both read off this sum, so neither can
-    say something the other does not. Only
-    [Not_reviewed] can request a retry. Its authority is the evaluator's typed
-    candidate failures, or, for a walk that stopped at a call whose outcome was
-    unknown, the execution records that establish the attempt produced no
-    verdict ([Verifier_review_worker]); no other stop can ask for one. *)
+(** What the error behind a stop says about the same step taken again as it
+    is. *)
+type outlook =
+  | Passes_with_time
+      (** A store that did not answer, or a lock another writer held. *)
+  | Not_known_to_pass
+      (** The step meets the same error again, or the error is text that says
+          neither. *)
+
+(** Why a review stopped without a verdict, or with one that did not reach its
+    Task. One constructor per way the Task is left waiting on a producer, an
+    operator, or the lane's own retry; the registry row and the WARN line are
+    both read off this sum, so neither can say something the other does not.
+
+    Only typed evidence requests a retry. [Not_reviewed] reads the evaluator's
+    typed candidate failures, or, for a walk that stopped at a call whose
+    outcome was unknown, the execution records that establish the attempt
+    produced no verdict ([Verifier_review_worker]).
+    [Infrastructure_unavailable] and [Commit_failed] read their [outlook]. *)
 type stop_cause =
   | Infrastructure_unavailable of
       { stage : Verification_run_registry.infrastructure_stage
       ; detail : string
+      ; outlook : outlook
       }
-  | Commit_failed of { detail : string }
+  | Commit_failed of
+      { detail : string
+      ; outlook : outlook
+      }
   | Not_reviewed of
       { gate : string
       ; detail : string
@@ -653,24 +668,29 @@ type process_outcome =
   | Superseded_by of { authority : string }
   | Stalled of stop_cause
 
-(* The one place that reads the review's retryability. The runtimes a
-   non-verdict names are the only automatic-retry authority: candidates whose
-   typed failure passes with time, or the runtimes whose executions ended
-   without a verdict when the walk stopped at an unknown outcome. A review that
-   names none leaves the next move to the producer, the operator, or the
-   whole-backlog sweep. *)
+(* The one place that reads whether a stop comes back by itself. A non-verdict
+   does when it names a runtime: a candidate whose typed failure passes with
+   time, or one whose execution ended without a verdict when the walk stopped
+   at an unknown outcome. A store or a Task that could not be reached does when
+   its error passes with time; a judgment retained by then is committed without
+   asking a reviewer. Every other stop leaves the next move to the producer,
+   the operator, or the whole-backlog sweep. *)
 let retry_request_of_stop_cause : stop_cause -> retry_request = function
   | Execution_pending _ -> Observe_original_requested
-  | Not_reviewed { retryable_runtimes = _ :: _; _ } -> Retry_requested
+  | Not_reviewed { retryable_runtimes = _ :: _; _ }
+  | Infrastructure_unavailable { outlook = Passes_with_time; _ }
+  | Commit_failed { outlook = Passes_with_time; _ } -> Retry_requested
   | Not_reviewed { retryable_runtimes = []; _ }
-  | Execution_repair_required _ | Infrastructure_unavailable _ | Commit_failed _ | Raised _ -> No_retry_requested
+  | Infrastructure_unavailable { outlook = Not_known_to_pass; _ }
+  | Commit_failed { outlook = Not_known_to_pass; _ }
+  | Execution_repair_required _ | Raised _ -> No_retry_requested
 ;;
 
 let registry_outcome_of_stop_cause : stop_cause -> Verification_run_registry.outcome
   = function
-  | Infrastructure_unavailable { stage; detail } ->
+  | Infrastructure_unavailable { stage; detail; outlook = _ } ->
     Verification_run_registry.Infrastructure_unavailable { stage; detail }
-  | Commit_failed { detail } -> Verification_run_registry.Commit_failed { detail }
+  | Commit_failed { detail; outlook = _ } -> Verification_run_registry.Commit_failed { detail }
   | Not_reviewed { gate; detail; model_absent_runtimes; _ } ->
     (* Display-only suffix naming permanently refused candidates; never
        matched. The typed field on [stop_cause] is the machine-readable form. *)
@@ -727,7 +747,7 @@ let stop_cause_label = function
 
 let stop_cause_detail = function
   | Infrastructure_unavailable { detail; _ }
-  | Commit_failed { detail }
+  | Commit_failed { detail; _ }
   | Not_reviewed { detail; _ }
   | Execution_pending {detail} | Execution_repair_required {detail}
   | Raised { detail } -> detail
@@ -864,6 +884,38 @@ let owner_load_error_detail = function
   | Load_store_unavailable detail | Corrupt_original detail -> detail
 ;;
 
+let outlook_of_owner_load_error = function
+  | Verifier_review_owner.Load_store_unavailable _ -> Passes_with_time
+  | Not_found | Corrupt_original _ -> Not_known_to_pass
+;;
+
+(* A commit the worker bridge left pending is retained: the next look reads the
+   Task again and applies the verdict only if it has not arrived. *)
+let commit_failed_of_worker_error (error : Verifier_review_worker.error) =
+  let detail, outlook =
+    match error with
+    | Verifier_review_worker.Execution_pending detail | Persistence_unavailable detail ->
+      detail, Passes_with_time
+    | Original_not_found -> "original absent", Not_known_to_pass
+    | Question_changed -> "the submitted question changed", Not_known_to_pass
+    | Authority_changed change ->
+      Verifier_review_authority_change.to_string change, Not_known_to_pass
+    | Attempt_closed -> "the attempt is over without a verdict", Not_known_to_pass
+    | Authority_unavailable detail | Original_corrupt detail | Grants_mismatch detail
+    | Execution_repair_required detail -> detail, Not_known_to_pass
+  in
+  Commit_failed { detail; outlook }
+;;
+
+let commit_failed_of_apply_error = function
+  | Invalid_commit_intent detail -> Commit_failed { detail; outlook = Not_known_to_pass }
+  | Workspace_commit_refused error ->
+    Commit_failed
+      { detail = Masc_domain.masc_error_to_string error
+      ; outlook = (if Masc_domain.is_retryable error then Passes_with_time else Not_known_to_pass)
+      }
+;;
+
 let commit_verdict_with_effects ~observe_original ~apply_original
       (config : Workspace_utils_backend_setup.config) (task : Masc_domain.task)
       ~store ~attempt ~installation_id ~package_id
@@ -875,14 +927,18 @@ let commit_verdict_with_effects ~observe_original ~apply_original
   let module AR = Task.Anti_rationalization in
   let operation () =
     let* retained = O.load_retained ~store ~verification_id ~attempt ~installation_id ~package_id
-      |> Result.map_error owner_load_error_detail in
+      |> Result.map_error (fun error -> Commit_failed
+        {detail=owner_load_error_detail error;outlook=outlook_of_owner_load_error error}) in
     let original=O.original retained in
-    let* judgment = match P.phase (O.progress retained) with
+    (* What the record holds reads the same on the next look. *)
+    let from_record read =
+      Result.map_error (fun detail -> Commit_failed {detail;outlook=Not_known_to_pass}) read in
+    let* judgment = from_record (match P.phase (O.progress retained) with
       | P.Judged json -> Ok json
       | Committing commit | Commit_unknown (commit,_) | Finished commit | Conflicted (commit,_) -> Ok commit.judgment
       | Captured | Admission_wait _ | Dispatch_pending _ | Rejected _ | Subdividing _ | Subdivided _ ->
-        Error "domain commit lacks original retained judgment" in
-    let* before,_started_at =
+        Error "domain commit lacks original retained judgment") in
+    let* before,_started_at = from_record (
       let status = match Lane_addon_request_progress.phase (O.progress retained) with
         | Committing commit | Commit_unknown (commit,_) | Finished commit | Conflicted (commit,_) ->
           (match commit.change.before with
@@ -899,19 +955,19 @@ let commit_verdict_with_effects ~observe_original ~apply_original
           && awaiting.assignee=(Verifier_review_original.review_request original).AR.agent_name ->
         Ok (`Assoc ["task_id",`String task.id;"status",Masc_domain.task_status_to_yojson status],awaiting.started_at)
       | Masc_domain.AwaitingVerification _ | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ ->
-        Error "domain commit preparation differs from original verification" in
-    let* captured_status=Verifier_review_publication.captured_before retained in
-    let* captured=Verifier_review_commit_intent.before_of_status ~original captured_status in
-    let* ()=if Yojson.Safe.equal before captured then Ok ()
-      else Error "domain intent before-state differs from the captured original" in
-    let* change=Verifier_review_commit_intent.prepare ~original ~judgment ~authority ~before in
+        Error "domain commit preparation differs from original verification") in
+    let* captured_status=from_record (Verifier_review_publication.captured_before retained) in
+    let* captured=from_record (Verifier_review_commit_intent.before_of_status ~original captured_status) in
+    let* ()=from_record (if Yojson.Safe.equal before captured then Ok ()
+      else Error "domain intent before-state differs from the captured original") in
+    let* change=from_record (Verifier_review_commit_intent.prepare ~original ~judgment ~authority ~before) in
     let after=change.P.after in
     let decode change = Verifier_review_commit_intent.decode
       ~original ~judgment ~authority change in
-    let* ()=match P.phase (O.progress retained) with
+    let* ()=from_record (match P.phase (O.progress retained) with
       | Finished commit -> let* _=decode commit.change in Ok ()
       | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-      | Commit_unknown _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> Ok () in
+      | Commit_unknown _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ -> Ok ()) in
     (* What the review read before it reported is read from its execution
        journal when the domain first applies the change, and once: a commit
        that applies nothing, because the verdict is already published or the
@@ -930,20 +986,12 @@ let commit_verdict_with_effects ~observe_original ~apply_original
       Log.Misc.info "system LLM completion authority confirmed task_id=%s verification_id=%s authority=%s verdict=%s"
         task.id verification_id (Masc_domain.completion_authority_actor authority) verdict_label;
       Ok (Committed,on_commit)
-    | Error (W.Worker_error error) ->
-      Error (match error with
-        | W.Original_not_found -> "original absent"
-        | W.Question_changed -> "the submitted question changed"
-        | W.Authority_changed change -> Verifier_review_authority_change.to_string change
-        | W.Attempt_closed -> "the attempt is over without a verdict"
-        | Authority_unavailable detail | Original_corrupt detail | Grants_mismatch detail | Execution_pending detail | Execution_repair_required detail
-        | Persistence_unavailable detail -> detail)
-    | Error (W.Apply_failed (Invalid_commit_intent detail)) -> Error detail
-    | Error (W.Apply_failed (Workspace_commit_refused error)) ->
-      Error (Masc_domain.masc_error_to_string error)
+    | Error (W.Worker_error error) -> Error (commit_failed_of_worker_error error)
+    | Error (W.Apply_failed error) -> Error (commit_failed_of_apply_error error)
     | Error (W.Commit_conflicted {commit; observed}) ->
-      let* _ = decode commit.P.change in
-      let* terminal_authority = Verifier_review_publication.terminal_authority_of_conflict ~task_id:task.id observed in
+      let* _ = from_record (decode commit.P.change) in
+      let* terminal_authority = from_record
+        (Verifier_review_publication.terminal_authority_of_conflict ~task_id:task.id observed) in
       Log.Misc.info
         "completion authority superseded task_id=%s verification_id=%s terminal=%s verdict=%s"
         task.id verification_id terminal_authority verdict_label;
@@ -951,9 +999,9 @@ let commit_verdict_with_effects ~observe_original ~apply_original
         Verification_run_registry.Superseded_by {authority=terminal_authority}) in
   match operation () with
   | Ok outcome -> outcome
-  | Error detail ->
+  | Error cause ->
     let _ = evaluator_runtime in
-    let cause=Commit_failed {detail} in Stalled cause,registry_outcome_of_stop_cause cause
+    Stalled cause,registry_outcome_of_stop_cause cause
 ;;
 
 let commit_verdict_with_config = commit_verdict_with_effects
@@ -1071,13 +1119,14 @@ let process_task_once ?(registry=Verification_run_registry.global ())
     match Verifier_review_owner.load_retained ~store ~verification_id
       ~attempt:(Verifier_review_original.attempt original)
       ~installation_id:host_installation_id ~package_id:host_package_id with
-    | Error _ -> Stalled (Commit_failed {detail="terminal review owner readback unavailable"})
+    | Error error -> Stalled (Commit_failed {detail="terminal review owner readback unavailable";
+        outlook=outlook_of_owner_load_error error})
     | Ok retained ->
       (match Lane_addon_request_progress.phase (Verifier_review_owner.progress retained) with
        | Finished _ | Conflicted _ ->
          (match Verifier_review_publication.publish_terminal ~store ~registry ~retained ~outcome with
           | Ok () -> process_outcome
-          | Error detail -> Stalled (Commit_failed {detail}))
+          | Error detail -> Stalled (Commit_failed {detail;outlook=Not_known_to_pass}))
        | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
        | Commit_unknown _ | Rejected _ | Subdividing _ | Subdivided _ ->
          (* The exact retained commit is unresolved; do not overwrite its
@@ -1088,12 +1137,14 @@ let process_task_once ?(registry=Verification_run_registry.global ())
     ignore (unless_original_publication ~store ~verification_id ~task_id:task.id ~producer:assignee
       ~otherwise:(fun () -> ignore (complete (Stalled cause,registry_outcome_of_stop_cause cause))));
     Stalled cause in
-  let defer_unavailable ~stage ~detail = stop (Infrastructure_unavailable { stage; detail }) in
+  let defer_unavailable ~stage ~outlook ~detail =
+    stop (Infrastructure_unavailable { stage; detail; outlook }) in
   try
     match Verifier_review_owner.retained_commits ~store
       ~selection:(Verifier_review_owner.Verification verification_id)
       ~installation_id:host_installation_id ~package_id:host_package_id with
     | Error error -> defer_unavailable ~stage:Verification_run_registry.Review_preparation
+        ~outlook:(outlook_of_owner_load_error error)
         ~detail:("original host judgment inventory unavailable: " ^ owner_load_error_detail error)
     | Ok pending ->
       match List.find_opt (fun retained ->
@@ -1130,7 +1181,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
       | None ->
       match admission_of_status task.task_status with
       | Not_awaiting -> Stalled (Infrastructure_unavailable {
-          stage=Verification_run_registry.Review_preparation;
+          stage=Verification_run_registry.Review_preparation;outlook=Not_known_to_pass;
           detail="Task is not awaiting this verification and has no retained host judgment"})
     | Review_completion ->
   Verification_run_registry.register_running
@@ -1152,6 +1203,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
     | Error reason ->
       defer_unavailable
         ~stage:Verification_run_registry.Review_preparation
+        ~outlook:Not_known_to_pass
         ~detail:reason
     | Ok prepared ->
       (let lookup_authority = Eio.Lazy.from_fun ~cancel:`Record (fun () -> Verification_authority_tools.create_task_review
@@ -1401,15 +1453,18 @@ let process_task_once ?(registry=Verification_run_registry.global ())
             | Error Verifier_review_worker.Attempt_closed ->
               stop (Execution_pending {detail="the attempt closed without asking a reviewer; the next attempt asks"})
             | Error (Verifier_review_worker.Authority_unavailable detail) ->
-              defer_unavailable ~stage:Verification_run_registry.Lookup_surface ~detail
+              defer_unavailable ~stage:Verification_run_registry.Lookup_surface
+                ~outlook:Not_known_to_pass ~detail
             | Error (Verifier_review_worker.Persistence_unavailable detail) ->
-              defer_unavailable ~stage:Verification_run_registry.Review_preparation ~detail
+              defer_unavailable ~stage:Verification_run_registry.Review_preparation
+                ~outlook:Passes_with_time ~detail
             | Error Verifier_review_worker.Original_not_found -> stop (Raised {detail="verifier original not found"})
             | Error (Verifier_review_worker.Original_corrupt detail | Grants_mismatch detail) -> stop (Raised {detail})
             | Error Verifier_review_worker.Question_changed ->
               stop (Raised {detail="the submitted subject or evidence changed after the review original was prepared"})
             | Error (Verifier_review_worker.Authority_changed change) ->
               defer_unavailable ~stage:Verification_run_registry.Lookup_surface
+                ~outlook:Not_known_to_pass
                 ~detail:(Verifier_review_authority_change.to_string change)
             | Ok (attempt,original,result) ->
             (* Every verdict lands in the calibration ledger the Harness
@@ -1453,7 +1508,8 @@ let process_task_once ?(registry=Verification_run_registry.global ())
          let publication = Verifier_review_owner.load_retained ~store:owner_store ~verification_id
            ~attempt ~installation_id ~package_id in
          (match publication with
-          | Error _ -> Stalled (Commit_failed {detail="retained review readback unavailable"})
+          | Error error -> Stalled (Commit_failed {detail="retained review readback unavailable";
+              outlook=outlook_of_owner_load_error error})
           | Ok retained -> with_retained_publication (fun () ->
             complete_retained ~store:owner_store ~retained
               (commit_verdict runtime task
@@ -1646,17 +1702,19 @@ let run_claimed (runtime : runtime) (key : review_key) turn =
     (* An evaluator failure that passes with time -- a transient error, or a
        path resting until a time its provider stated -- has no producer
        action that can legally advance the Task: it is still
-       [AwaitingVerification]. Re-arm the application-owned scan after the
-       durable run observation is recorded, then say in the log what the
-       scheduler did. Every other stall keeps the producer/operator contract,
-       and restart recovery still comes from [start]'s initial pending scan.
+       [AwaitingVerification]. The same holds for a store that did not answer
+       and for a Task that could not be written. Re-arm the application-owned
+       scan after the durable run observation is recorded, then say in the log
+       what the scheduler did. Every other stall keeps the producer/operator
+       contract, and restart recovery still comes from [start]'s initial
+       pending scan.
 
        A key requests a retry whenever one candidate's failure passes with
        time, and a provider rest dates that retry at the rest's end rather
-       than stopping it. A key that requests none had only failures time does
-       not change -- a credential, a configuration, a refused request, an
-       account refusal or a quota with no stated end -- and no timer looks at
-       it again. A wake that can follow the repair does: a configuration
+       than stopping it. A refused review that requests none had only failures
+       time does not change -- a credential, a configuration, a refused
+       request, an account refusal or a quota with no stated end -- and no
+       timer looks at it again. A wake that can follow the repair does: a configuration
        commit, an account login or a server start sweeps the backlog, and the
        refused review opens its next attempt. Until one comes, that Task sits
        in [AwaitingVerification] and a producer or operator must act. *)
@@ -2377,12 +2435,20 @@ module For_testing = struct
     | Retry_not_requested
     | Retry_admitted of retry_admission
 
+  type nonrec outlook = outlook =
+    | Passes_with_time
+    | Not_known_to_pass
+
   type nonrec stop_cause = stop_cause =
     | Infrastructure_unavailable of
         { stage : Verification_run_registry.infrastructure_stage
         ; detail : string
+        ; outlook : outlook
         }
-    | Commit_failed of { detail : string }
+    | Commit_failed of
+        { detail : string
+        ; outlook : outlook
+        }
     | Not_reviewed of
         { gate : string
         ; detail : string
@@ -2417,6 +2483,8 @@ module For_testing = struct
       | Some batch -> batch.sweep || Review_keys.mem {task_id;verification_id} batch.keys
 
   let not_reviewed_of_result = not_reviewed_of_result
+  let commit_failed_of_worker_error = commit_failed_of_worker_error
+  let commit_failed_of_apply_error = commit_failed_of_apply_error
   let retry_request_of_stop_cause = retry_request_of_stop_cause
   let retry_delay_sec = retry_delay_sec
   let stall_disposition_of_scheduling = stall_disposition_of_scheduling

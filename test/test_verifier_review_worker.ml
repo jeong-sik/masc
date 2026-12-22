@@ -417,9 +417,6 @@ let test_an_answer_without_a_report_opens_a_linked_retry () = with_workspace (fu
      | Ok _ | Error _ -> Alcotest.fail "the linked retry did not reach the slot again");
     Alcotest.(check int) "the same slot was asked twice" 2 !calls))
 
-(* The reviewer's reply was lost, so nobody knows its outcome. The walk stops
-   there and closes the attempt: that attempt is never sent again, and the next
-   one asks. *)
 (* The walk records a call before its request goes out. A walk without an owner
    records nothing. *)
 let record_call ~execution_owner ~runtime_id execution =

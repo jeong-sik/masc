@@ -442,22 +442,24 @@ let test_system_llm_retry_disposition_is_typed () =
    keep. The line is now chosen by the disposition the scheduler answered
    with, so it says which of the two things happens next, and a stop names
    its constructor. *)
-let root_unreadable_stop =
+let preparation_stop outlook =
   CA.For_testing.Infrastructure_unavailable
     { stage = Masc.Verification_run_registry.Review_preparation
     ; detail = "verification root unreadable: Not_found"
+    ; outlook
     }
 ;;
-
-let commit_failed_stop = CA.For_testing.Commit_failed { detail = "cas mismatch" }
 
 let raised_stop = CA.For_testing.Raised { detail = "Failure(\"boom\")" }
 let retryable_stop = not_reviewed_stop ~retryable_runtimes:[ "ollama_cloud.deepseek" ]
 
 (* Every constructor once, each with the label its line must carry. *)
 let stop_causes_with_labels =
-  [ root_unreadable_stop, "Infrastructure_unavailable{stage=review_preparation}"
-  ; commit_failed_stop, "Commit_failed"
+  [ ( preparation_stop CA.For_testing.Not_known_to_pass
+    , "Infrastructure_unavailable{stage=review_preparation}" )
+  ; ( CA.For_testing.Commit_failed
+        { detail = "cas mismatch"; outlook = CA.For_testing.Not_known_to_pass }
+    , "Commit_failed" )
   ; ( not_reviewed_stop ~retryable_runtimes:[]
     , "Not_reviewed{gate=evaluator_unavailable,slot=ollama_cloud.deepseek}" )
   ; raised_stop, "Raised"
@@ -467,20 +469,50 @@ let stop_causes_with_labels =
 let full_interval = VP.Retry_scheduled { delay = VP.Full_interval { seconds = 60.0 } }
 let shared_timer = VP.Retry_scheduled { delay = VP.Shared_timer }
 
-(* Only the evaluator's typed error can ask for a retry; every other stop
-   requests nothing, by the shape of the sum rather than by a check. *)
-let test_only_a_reviewed_stop_can_request_a_retry () =
-  (match CA.For_testing.retry_request_of_stop_cause retryable_stop with
-   | CA.For_testing.Retry_requested -> ()
-   | CA.For_testing.Observe_original_requested | CA.For_testing.No_retry_requested ->
-     Alcotest.fail "a retryable reviewed stop must carry its request");
+(* A stop comes back by itself only when typed evidence says that time can
+   clear it: a reviewer that may serve again, a store that did not answer, a
+   lock another writer held. *)
+let test_only_a_stop_that_time_can_clear_requests_a_retry () =
+  let refused_by_task error =
+    CA.For_testing.commit_failed_of_apply_error (CA.For_testing.Workspace_commit_refused error)
+  in
+  let refused_by_worker = CA.For_testing.commit_failed_of_worker_error in
   List.iter
-    (fun (cause, label) ->
+    (fun (label, cause) ->
+       match CA.For_testing.retry_request_of_stop_cause cause with
+       | CA.For_testing.Retry_requested -> ()
+       | CA.For_testing.Observe_original_requested | CA.For_testing.No_retry_requested ->
+         Alcotest.failf "%s must request a retry" label)
+    [ "a reviewer that may serve again", retryable_stop
+    ; "a preparation that passes with time", preparation_stop CA.For_testing.Passes_with_time
+    ; ( "a verdict that met a held Task lock"
+      , refused_by_task
+          (Masc_domain.System
+             (Masc_domain.System_error.LockContention { key = "tasks:.backlog"; attempts = 50 })) )
+    ; ( "a verdict whose Task could not be read"
+      , refused_by_task (Masc_domain.System (Masc_domain.System_error.IoError "unreadable backlog")) )
+    ; ( "a verdict whose record store did not answer"
+      , refused_by_worker (Masc.Verifier_review_worker.Persistence_unavailable "store closed") )
+    ; ( "a verdict whose commit nobody confirmed"
+      , refused_by_worker (Masc.Verifier_review_worker.Execution_pending "commit observation unavailable") )
+    ];
+  List.iter
+    (fun (label, cause) ->
        match CA.For_testing.retry_request_of_stop_cause cause with
        | CA.For_testing.No_retry_requested -> ()
        | CA.For_testing.Observe_original_requested | CA.For_testing.Retry_requested ->
          Alcotest.failf "%s must not request a retry" label)
-    stop_causes_with_labels
+    (List.map (fun (cause, label) -> label, cause) stop_causes_with_labels
+     @ [ ( "a verdict the Task's state refuses"
+         , refused_by_task (Masc_domain.Task (Masc_domain.Task_error.InvalidState "already done")) )
+       ; ( "a verdict on a replaced submission"
+         , refused_by_task
+             (Masc_domain.Task
+                (Masc_domain.Task_error.VerificationSuperseded
+                   { task_id = "task-1"; requested = "vrf-1"; current = "vrf-2" })) )
+       ; ( "a verdict whose record is corrupt"
+         , refused_by_worker (Masc.Verifier_review_worker.Original_corrupt "digest mismatch") )
+       ])
 ;;
 
 (* [since_seq] is exclusive and the ring's first entry carries seq 0, so an
@@ -5170,8 +5202,8 @@ let () =
         test_system_llm_retry_disposition_is_typed;
       Alcotest.test_case "a retry waits out a resting slot" `Quick
         test_retry_waits_out_a_resting_slot;
-      Alcotest.test_case "only a reviewed stop can request a retry" `Quick
-        test_only_a_reviewed_stop_can_request_a_retry;
+      Alcotest.test_case "only a stop that time can clear requests a retry" `Quick
+        test_only_a_stop_that_time_can_clear_requests_a_retry;
       Alcotest.test_case "announce_stall logs one WARN per stop cause and for the retry" `Quick
         test_announce_stall_logs_one_warn_per_stop_cause_and_for_the_retry;
       Alcotest.test_case "joining a running retry timer posts no interval" `Quick

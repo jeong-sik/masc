@@ -12,15 +12,16 @@ val capture : original:Verifier_review_original.t -> runtime_id:string -> execut
 val references : original:Verifier_review_original.t -> Lane_addon_request_progress.t ->
   (reference list, string) result
 
-val report_may_remain : original:Verifier_review_original.t ->
+val report_may_remain : base_path:string -> original:Verifier_review_original.t ->
   Lane_addon_request_progress.t -> runtime_id:string -> bool
-(** Whether a call to this runtime that ended with an unknown outcome may still
-    have its report read by {!observe}. [true] when a native execution of the
-    runtime is recorded, and when the references cannot be read. [false] for an
-    official client's session: it reports only to the walk that opened it, so
-    nothing is left once its call has returned. [false] too when nothing is
-    recorded for the runtime: an execution is recorded before its request goes
-    out, so no request did. *)
+(** Whether a call to this runtime that returned with an unknown outcome may
+    still have its report read by {!observe}. [true] when the record of a native
+    execution holds a settled report, has not ended, leaves an effect open or
+    cannot be read. [false] when that record ended without a report: it closes
+    before its call returns, so no report comes later. [false] for an official
+    client's session: it reports only to the walk that opened it. [false] too
+    when nothing is recorded for the runtime: an execution is recorded before
+    its request goes out, so no request did. *)
 
 type no_verdict_cause =
   | No_settled_report

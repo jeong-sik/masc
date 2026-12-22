@@ -4,9 +4,9 @@ title = "Resolve Task Recovery"
 description = """
 Recover one Task with exact compare-and-set over observed state (no liveness \
 or elapsed-time inference). Without expected_verification_id, recovers a \
-claimed or in-progress Task to todo. With expected_verification_id, reconciles \
-an awaiting_verification Task's repair-required review original and schedules \
-a fresh verification attempt."""
+claimed or in-progress Task to todo. With expected_verification_id, closes the \
+review attempt of an awaiting_verification Task that needs repair or ended \
+without a verdict, and schedules a fresh verification attempt."""
 defer_loading = true
 
 [[params]]

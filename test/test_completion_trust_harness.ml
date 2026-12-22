@@ -1068,14 +1068,15 @@ let with_shortest_pulse fn =
   Masc_test_deps.with_process_env
     Env_config_runtime_services.Timeouts.maintenance_pulse_interval_env (Some "1") fn
 
-(* Runs [fn] while the backlog cannot be read, then puts it back. *)
-let with_unreadable_backlog config fn =
+(* Leaves a backlog nobody can read. The function it returns puts it back. *)
+let break_backlog config =
   let path = Workspace_backlog.backlog_path config in
   let readable = In_channel.with_open_bin path In_channel.input_all in
   let write body = Out_channel.with_open_bin path (fun out -> output_string out body) in
-  Fun.protect ~finally:(fun () -> write readable) (fun () ->
-    write "{unreadable backlog";
-    fn ())
+  write "{unreadable backlog";
+  fun () -> write readable
+
+let with_unreadable_backlog config fn = Fun.protect ~finally:(break_backlog config) fn
 
 let test_a_turn_that_cannot_read_its_task_comes_back () =
   with_shortest_pulse (fun () ->
@@ -1088,6 +1089,24 @@ let test_a_turn_that_cannot_read_its_task_comes_back () =
         check bool "the review is looked at again" true (retry_pending ~task_id:"task-001" ~verification_id));
       ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
       check_done config))
+
+(* The backlog breaks while the reviewer answers, so its verdict cannot reach
+   the Task. The next look brings that verdict and asks no reviewer. *)
+let test_a_verdict_that_could_not_be_saved_is_saved_later () =
+  with_shortest_pulse (fun () ->
+    with_unreviewed_submission "completion_unsaved_verdict" (fun ~clock ~config ~meta:_ ~submit ->
+      let restore = ref Fun.id in
+      with_first_answer (fun ~evaluator_runtime ~on_runtime_attempt_error:_ ->
+        restore := break_backlog config;
+        Ok {AR.selected_runtime_id=evaluator_runtime;evaluator_execution=None;
+          verdict=Some (AR.Approve "decided while the backlog could not be read")}) (fun calls ->
+        let verification_id = submit "ready while the backlog cannot be read" in
+        Fun.protect ~finally:(fun () -> !restore ()) (fun () ->
+          take_turn ~verification_id ();
+          check bool "the review is looked at again" true (retry_pending ~task_id:"task-001" ~verification_id));
+        ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+        check_done config;
+        check int "one reviewer gave the verdict" 1 !calls)))
 
 (* A wake that names one review meets a backlog it cannot read. The next read
    looks at that review only; the refused one beside it stays refused. *)
@@ -1158,6 +1177,8 @@ let () =
             test_a_sweep_during_a_review_is_kept
         ; test_case "a turn that cannot read its Task comes back" `Quick
             test_a_turn_that_cannot_read_its_task_comes_back
+        ; test_case "a verdict that could not be saved is saved later" `Quick
+            test_a_verdict_that_could_not_be_saved_is_saved_later
         ; test_case "a failed backlog read keeps what it was asked for" `Quick
             test_a_failed_backlog_read_keeps_what_it_was_asked_for
         ] )

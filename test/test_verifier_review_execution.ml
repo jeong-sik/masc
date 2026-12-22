@@ -5,6 +5,7 @@ module O = Verifier_review_owner
 module P = Lane_addon_request_progress
 module X = Verifier_review_execution
 module W = Verifier_review_worker
+module A = Verification_authority_tools
 module Walk_result = Verifier_review_walk_result
 
 let get = function Ok value -> value | Error detail -> Alcotest.fail detail
@@ -38,10 +39,10 @@ let fixture_lookup : V.lookup =
   }
 let current_lookup () = Ok fixture_lookup
 
-let make_original () =
+let make_original ?(lookup=fixture_lookup) () =
   V.prepare ~generator_runtime:None ~verification_id ~attempt:0
     ~question:{AR.completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""; confirmation = None}
-    ~lookup:fixture_lookup
+    ~lookup
     {AR.task_title="T";task_description="D";completion_notes="N";agent_name="producer";
       task_id="task-001";evidence_refs=[];evidence_images=[]} |> get
 
@@ -143,8 +144,9 @@ let lost_writer_exit = 87
    [after_later_calls], when given, is the reply from the third request on.
    [refuse_from]: the provider refuses the request with this ordinal and every
    later one. [block_report]: the pre-execution gate refuses every tool call.
-   [extra_tools]: read-only tools offered beside the report. *)
-let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?(block_report=false)
+   [extra_tools]: read-only tools offered beside the report. [record]: how the
+   attempt's owner records the execution; without it the fixture is the owner. *)
+let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?record ?refuse_from ?(block_report=false)
     ?(later_calls=[]) ?after_later_calls ?(extra_tools=[]) ?process_end ?(on_result=fun _ -> ())
     ?(after_scope_ready=fun () -> ()) ?cancel_at
     env sw ~base_path ~store ~original ~current calls =
@@ -323,8 +325,12 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?
     ~on_scope_ready:(fun ~call_id ->
       if refuse_publication then Error "injected ownership publication failure"
       else (
-        let fact=X.capture ~original ~runtime_id ~execution:(Types_core.Native_execution {call_id}) |> get in
-        current:=O.advance ~store !current (P.Execution_observed (Waiting fact)) |> owner;
+        let execution = Types_core.Native_execution {call_id} in
+        (match record with
+         | Some record -> record ~execution |> get
+         | None ->
+           let fact=X.capture ~original ~runtime_id ~execution |> get in
+           current:=O.advance ~store !current (P.Execution_observed (Waiting fact)) |> owner);
         after_scope_ready ();
         Ok ())) () |> get in
   let run () = Eio.Switch.run (fun run_sw ->
@@ -783,6 +789,79 @@ let test_unknown_outcome_without_candidate_failures_stays_a_repair () = with_fix
       "result",O.result_to_json unknown_outcome_result]))) |> owner;
   check_stays_a_repair "an observation without candidate failures chose a retry" ~base_path ~store)
 
+let first_slot = "first-native-slot"
+let second_slot = "second-native-slot"
+
+(* A worker's review over two native slots, each call with its own journal. The
+   provider sends [first_calls] and refuses from request [refuse_from] on, which
+   ends the first slot's journal; the walk is told that its reply was lost. The
+   second slot reports a verdict. Returns what the worker answered and the slots
+   it asked, in order. *)
+let review_by_native_slots ~refuse_from ~first_calls = with_runtime (fun env sw ->
+  let base_path = Filename.temp_dir "verifier-native-slots-" "" in
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
+  Masc_test_deps.with_workspace base_path (fun () ->
+    Unix.mkdir (Common.masc_dir_from_base_path ~base_path) 0o700;
+    let store = store_of ~base_path in
+    let {AR.task_id;agent_name=producer;_} = V.review_request (make_original ()) in
+    let authority = A.create_task_review ~config:(Workspace_core.default_config base_path)
+      ~verification_id ~task_id ~producer
+      ~evidence_access:(Workspace_verification_store.Evidence_available
+        {request={id=verification_id;task_id;worker=producer;created_at=1.};items=[]}) |> get in
+    let original = make_original ~lookup:(V.lookup_of_authority authority) () in
+    O.retain ~store ~verification_id ~attempt:0 ~installation_id ~package_id original |> retained;
+    let asked = ref [] in
+    let previous = Atomic.get AR.run_llm_reviewer_fn in
+    let previous_slots = Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
+    Eio.Switch.on_release sw (fun () ->
+      Atomic.set AR.run_llm_reviewer_fn previous;
+      Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn previous_slots);
+    Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn
+      (fun () -> Ok [first_slot,Types_core.Catalog_slot;second_slot,Types_core.Catalog_slot]);
+    Atomic.set AR.run_llm_reviewer_fn (fun ~base_path:_ ?sw:_ ?execution_owner ~evaluator_runtime:runtime_id
+        ~candidate_kind:_ ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_
+        ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error () ->
+      asked := runtime_id :: !asked;
+      let record = match execution_owner with
+        | Some owner -> owner.AR.on_execution_ready ~runtime_id
+        | None -> Alcotest.fail "the worker's walk lost its execution owner" in
+      let run ?refuse_from calls = ignore (run_native ~runtime_id ~record ?refuse_from env sw
+        ~base_path ~store ~original ~current:(ref (load_attempt ~store)) calls) in
+      if String.equal runtime_id first_slot then (
+        run ~refuse_from first_calls;
+        let error = Agent_core.Error.Api (Agent_core.Error.Retry.NetworkError
+          {message="the reply was lost";kind=Llm_provider.Http_client.End_of_file}) in
+        on_runtime_attempt_error ~runtime_id ~attempt:0
+          ~dispatch:Runtime_attempt_dispatch.Dispatched error;
+        Error error)
+      else (
+        run [tool_call "second-slot-report" valid];
+        Ok {AR.selected_runtime_id=runtime_id;evaluator_execution=None;
+          verdict=Some (AR.Approve "checked exact evidence")}));
+    let answer = W.run_attempt ~store ~verification_id ~attempt:0 ~installation_id ~package_id
+      ~base_path ~prepare_authority:(fun () -> Ok authority) ~prepare_notes:(fun _ -> "reviewed by a native slot")
+      ~provider_rest:(fun _ -> AR.No_stated_rest) () in
+    Result.map snd answer, List.rev !asked))
+
+let test_native_slot_that_ended_without_a_report_hands_over () =
+  let answer,asked = review_by_native_slots ~refuse_from:1 ~first_calls:[] in
+  Alcotest.(check (list string)) "one attempt asks both slots" [first_slot;second_slot] asked;
+  match answer with
+  | Ok {AR.verdict=Some (Approve _);evaluator_runtime;_} ->
+    Alcotest.(check string) "the next slot gives the verdict" second_slot evaluator_runtime
+  | Ok _ | Error _ -> Alcotest.fail "the next slot did not answer the review"
+
+(* The first slot's report was refused, and its reply was lost before it could
+   report again. A record that holds a report is read before anyone else is
+   asked. *)
+let test_native_slot_that_left_a_report_stops_the_walk () =
+  let answer,asked = review_by_native_slots ~refuse_from:2
+    ~first_calls:[tool_call "report-without-reason" (`Assoc ["verdict",`String "REJECT";"reason",`String ""])] in
+  Alcotest.(check (list string)) "no other slot is asked" [first_slot] asked;
+  match answer with
+  | Error (W.Execution_repair_required _) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "the report the first slot left was not read"
+
 (* No walk result was retained: the walk was cut after the execution ended. *)
 let test_cut_walk_whose_execution_failed_is_reviewed_again () = with_fixture (fun env sw base_path store original current ->
   fail_without_report env sw ~base_path ~store ~original ~current;
@@ -1133,8 +1212,8 @@ let test_multi_reference_live_call_wins_and_unavailable_is_not_repair () =
         Eio.Promise.await finished)))
 
 (* [Completion_authority_agent.reconcile_verification_original_r] must refuse
-   live native executions ([Pending_awaiting]), settled verdicts
-   ([Pending_verdict]), and clean ended attempts ([Pending_no_verdict]). *)
+   live native executions ([Pending_awaiting]) and settled verdicts
+   ([Pending_verdict]), and close clean ended attempts ([Pending_no_verdict]). *)
 let test_reconcile_closes_only_an_attempt_that_can_no_longer_answer () =
   let host_installation = "masc.completion-authority" in
   let host_package = "masc.completion-authority.review" in
@@ -1229,8 +1308,8 @@ let test_reconcile_closes_only_an_attempt_that_can_no_longer_answer () =
     ignore (run_native env sw ~base_path ~store ~original ~current [tool_call "settled-v" valid]);
     expect_refused ~label:"Pending_verdict" config version);
   (* 3. Ended native execution without unsettled effects or verdict
-     ([Pending_no_verdict]). The run that could not save its end armed no timer,
-     so the operator's call is what moves it. *)
+     ([Pending_no_verdict]). Nothing can answer this attempt any more, so the
+     operator may close it before the daemon looks again. *)
   with_host_awaiting (fun env sw config version base_path store original current ->
     ignore (run_native env sw ~base_path ~store ~original ~current []);
     (match reconcile config version with
@@ -1343,6 +1422,8 @@ let () =
     Alcotest.test_case "two walk results stay a repair" `Quick test_two_walk_results_stay_a_repair;
     Alcotest.test_case "cancellation after the walk result does not hide it" `Quick test_cancellation_after_the_walk_result_does_not_hide_it;
     Alcotest.test_case "unknown outcome without candidate failures stays a repair" `Quick test_unknown_outcome_without_candidate_failures_stays_a_repair;
+    Alcotest.test_case "native slot that ended without a report hands over" `Quick test_native_slot_that_ended_without_a_report_hands_over;
+    Alcotest.test_case "native slot that left a report stops the walk" `Quick test_native_slot_that_left_a_report_stops_the_walk;
     Alcotest.test_case "cut walk whose execution failed is reviewed again" `Quick test_cut_walk_whose_execution_failed_is_reviewed_again;
     Alcotest.test_case "cut walk whose reviewer replied without a report is reviewed again" `Quick test_cut_walk_whose_reviewer_replied_without_a_report_is_reviewed_again;
     Alcotest.test_case "reviewer process ending before any report is reviewed again" `Quick test_reviewer_process_ending_before_any_report_is_reviewed_again;

@@ -61,7 +61,7 @@ system LLM completion authority requires original reconciliation task_id=<task> 
 
 The server cannot tell what that reviewer did: the execution's journal is missing
 or damaged, a tool call has no recorded result, or the recorded reports do not
-agree. It does not retry that review, and a restart does not resume it. An
+give one accepted verdict. It does not retry that review, and a restart does not resume it. An
 operator closes the stopped attempt and the server reviews the same submission
 again. This does not mark the Task done and does not write a verdict.
 
@@ -69,8 +69,10 @@ Other reviews without a verdict need no operator step here:
 
 - A review that a restart or a cancelled run cut is asked again as a new attempt
   when the server starts or the review is woken.
-- When an official client exits during its review, the next slot is asked. If no
-  slot gives a verdict, a timer asks again.
+- When an official client exits or a provider's reply is lost before a verdict was
+  reported, the next slot is asked. If no slot gives a verdict, a timer asks again.
+- A verdict that could not be written to its Task is kept. When the log line says
+  `will retry: Commit_failed`, the server writes it again and asks no reviewer.
 - A refused review runs again by itself when its log line says `will retry`.
   When the line says `producer or operator must act`, it runs again after the
   runtime configuration is saved, an account signs in, or the server starts. See
@@ -96,10 +98,10 @@ To close an attempt that stopped with the line above:
 
 3. Read the result. `review_scheduled=true` means a new attempt is queued.
 
-The same call also closes an attempt that ended without a verdict and was left
-open because the server could not save its result. Its log line reads
-`system LLM completion authority stopped: Infrastructure_unavailable`, and no
-timer follows it.
+The same call also closes an attempt that ended without a verdict and is still
+open, for example because the server could not save its result. The server closes
+such an attempt itself the next time it looks at the review; the call does it at
+once.
 
 A refused call changes nothing. It refuses, for example, when the backlog
 version, assignee or verification id moved, when the backlog could not be read,

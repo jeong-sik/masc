@@ -181,11 +181,13 @@ type provider_rest =
     again with nothing changed by a producer or an operator.
     [Reviews_again]: the failure passes with time — a transient error
     ({!Agent_core.Error.is_retryable}), a provider that said it is unavailable,
-    an official client that closed its connection or did not start, or a path
-    that rests until a time the provider stated ({!provider_rest}).
+    an official client that closed its connection or did not start for the turn,
+    or a path that rests until a time the provider stated ({!provider_rest}).
     [Model_absent]: a retired or unknown
     model, permanent for the unchanged request. [Producer_must_act]: nothing
-    that time alone changes. The walk reads this when the failure is
+    that time alone is known to change. A Claude Code sign-in check that failed
+    is one: it runs before the turn, and its error does not say why it failed.
+    The walk reads this when the failure is
     reported. A result without a verdict names the [Reviews_again] candidates
     and every slot that answered without a report ({!No_report_call}) in
     [retryable_runtimes]; a retained walk ({!review_rendered}) empties that

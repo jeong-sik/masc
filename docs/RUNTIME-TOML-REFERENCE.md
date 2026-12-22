@@ -118,8 +118,9 @@ stdio for official subscription CLIs, selected by `driver`: `antigravity`
 (`command = "muse"`, `args = ["acp"]`), and `grok_build` (`command = "grok"`,
 `args = ["--no-auto-update", "agent", "stdio"]`). Each Keeper owns
 an isolated child process and loopback HTTP MCP bridge. At native posture
-`none` the host runs in an empty temporary folder. At `read` and `full` it
-runs where a Codex Keeper does, never in the base path: the Keeper's sandbox
+`none` the host runs in an empty temporary folder; for `muse_code` that
+folder's path stays the same from start to start (below). At `read` and `full`
+it runs where a Codex Keeper does, never in the base path: the Keeper's sandbox
 host tree when its sandbox mounts one, otherwise
 `<config-dir>/official-clients/<SHA-256 of the canonical base path>/acp-workspaces/<SHA-256
 of the Keeper name>`, a `0700` folder every ACP driver of that Keeper shares.
@@ -164,7 +165,12 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   verified. The host does not start with the server's `HOME`: a Keeper's host
   gets `official-clients/<base path SHA-256>/muse-homes/<Keeper name SHA-256>`
   in the user's MASC config directory, kept across starts, and any other host
-  an empty folder removed with it. In that empty folder muse's bundled
+  an empty folder removed with it. At native posture `none` a Keeper's host
+  runs in the empty folder
+  `masc-muse-workspace-<base path SHA-256>-<Keeper name SHA-256>` of the
+  system's temporary folder, at every start: muse 1.5.1 refuses to resume a
+  session whose first working folder is gone. The folder is made again when
+  the system has cleaned it away. In the empty `HOME` of any other host muse's bundled
   skills are a link into `official-clients/muse-unpacked`, which those hosts
   share and which stays (about 52 MB with muse 1.5). It can be deleted while
   none of them runs; the next one fills it again. The place of muse's built-in

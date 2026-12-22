@@ -949,7 +949,10 @@ for line in sys.stdin:
    in the Keeper's private folder, the rule Codex follows (#39444). The folder
    lies in the user's config directory, outside the base path, so walking up
    from it never enters [<base_path>/.masc/auth] (#39314). At none the host
-   gets a new empty folder each time it spawns. *)
+   gets a new empty folder each time it spawns, except the one a Keeper's own
+   turns run on Muse Code, which resumes no session whose first folder is
+   gone. That one is in the temporary folder, so no repository the operator
+   keeps their home or config directory in is above it. *)
 let test_acp_read_and_full_run_in_the_keepers_private_folder () =
   let module Acp = Keeper_acp_runtime.For_testing in
   let host_cwd =
@@ -962,34 +965,75 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
   let base_path = Filename.temp_dir "acp-native-cwd-" "" in
   let config_home = Filename.temp_dir "acp-native-cwd-config-" "" |> Unix.realpath in
   let config_dir = Filename.concat config_home "masc" in
+  let temp_dir = Filename.temp_dir "acp-native-cwd-temp-" "" |> Unix.realpath in
   Fun.protect
-    ~finally:(fun () ->
-      Fs_compat.remove_tree base_path;
-      Fs_compat.remove_tree config_home)
+    ~finally:(fun () -> List.iter Fs_compat.remove_tree [ base_path; config_home; temp_dir ])
     (fun () ->
     let keeper_name = "keeper-a" in
-    let cwd posture =
-      match
-        Acp.native_cwd_of_posture ~config_dir:(Some config_dir) ~base_path ~keeper_name
-          ~sandbox_profile:None posture
-      with
+    let resolve ~driver ~posture_source posture =
+      Acp.native_cwd_of_posture ~config_dir:(Some config_dir) ~temp_dir ~base_path
+        ~keeper_name ~sandbox_profile:None ~driver ~posture_source posture
+    in
+    let cwd ~driver ~posture_source posture =
+      match resolve ~driver ~posture_source posture with
       | Ok cwd -> cwd
       | Error err -> fail (Agent_core.Error.to_string err)
     in
     let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
+    let canonical_base = Unix.realpath base_path in
     let private_folder =
       List.fold_left Filename.concat config_dir
-        [ "official-clients"; sha256 (Unix.realpath base_path); "acp-workspaces"
-        ; sha256 keeper_name ]
+        [ "official-clients"; sha256 canonical_base; "acp-workspaces"; sha256 keeper_name ]
     in
-    check host_cwd "read runs in the Keeper's private folder" (Keeper_acp_pool.Keeper_folder private_folder)
-      (cwd Runtime_native_tools.Native_read);
-    check host_cwd "full runs in the same folder" (Keeper_acp_pool.Keeper_folder private_folder)
-      (cwd Runtime_native_tools.Native_full);
-    check int "the folder is the current user's alone" 0o700
-      ((Unix.lstat private_folder).Unix.st_perm land 0o777);
-    check host_cwd "none spawns in a new empty folder each time" Keeper_acp_pool.Isolated_per_spawn
-      (cwd Runtime_native_tools.Native_none);
+    let muse_none_folder =
+      Filename.concat temp_dir
+        (String.concat "-"
+           [ "masc-muse-workspace"; sha256 canonical_base; sha256 keeper_name ])
+    in
+    let is_private dir =
+      check int "the folder is the current user's alone" 0o700
+        ((Unix.lstat dir).Unix.st_perm land 0o777)
+    in
+    List.iter
+      (fun driver ->
+         let check_cwd label ~posture_source expected posture =
+           check host_cwd
+             (Runtime_acp_client.show_driver driver ^ ": " ^ label)
+             expected (cwd ~driver ~posture_source posture)
+         in
+         let declared = Runtime_native_tools.Declared_on_disk in
+         check_cwd "read runs in the Keeper's private folder" ~posture_source:declared
+           (Keeper_acp_pool.Keeper_folder private_folder) Runtime_native_tools.Native_read;
+         check_cwd "full runs in the same folder" ~posture_source:declared
+           (Keeper_acp_pool.Keeper_folder private_folder) Runtime_native_tools.Native_full;
+         check_cwd "a none a program requires spawns in a new empty folder each time"
+           ~posture_source:(Runtime_native_tools.Program_defined Native_none)
+           Keeper_acp_pool.Isolated_per_spawn Runtime_native_tools.Native_none;
+         match driver with
+         | Runtime_acp_client.Muse_code ->
+           check_cwd "a Keeper's own none has the same folder at every start"
+             ~posture_source:declared
+             (Keeper_acp_pool.Keeper_folder muse_none_folder) Runtime_native_tools.Native_none
+         | Runtime_acp_client.Antigravity
+         | Runtime_acp_client.Kimi_code
+         | Runtime_acp_client.Mistral_vibe
+         | Runtime_acp_client.Grok_build ->
+           check_cwd "a Keeper's own none spawns in a new empty folder each time"
+             ~posture_source:declared
+             Keeper_acp_pool.Isolated_per_spawn Runtime_native_tools.Native_none)
+      Runtime_acp_client.all_drivers;
+    is_private private_folder;
+    is_private muse_none_folder;
+    let muse_none () =
+      resolve ~driver:Runtime_acp_client.Muse_code
+        ~posture_source:Runtime_native_tools.Declared_on_disk Runtime_native_tools.Native_none
+    in
+    Unix.rmdir muse_none_folder;
+    check bool "a folder the system cleaned away is made again" true
+      (Result.is_ok (muse_none ()) && Sys.is_directory muse_none_folder);
+    Unix.rmdir muse_none_folder;
+    Unix.symlink private_folder muse_none_folder;
+    check bool "a link put in its place is refused" true (Result.is_error (muse_none ()));
     check bool "no folder was made under the base path" false
       (Sys.file_exists
          (List.fold_left Filename.concat base_path [ ".masc"; "official-clients" ])))

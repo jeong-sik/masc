@@ -3,7 +3,8 @@
     and outlives the turn, and once without it, where the host is the
     turn's own. A [Native_none] host runs in a folder made for it alone,
     which goes with the host; the Keeper's eviction says how it went. A
-    [Native_read] host runs in the Keeper's own folder, which stays. *)
+    [Native_read] host runs in the Keeper's own folder, which stays, and so
+    does the empty folder a Keeper's own turns run in on Muse Code. *)
 
 open Alcotest
 open Masc
@@ -196,7 +197,8 @@ let with_keeper keeper_name f =
          f ~config_dir ~base_path ~script ~cwd_marker))
 ;;
 
-(* One Keeper turn on the mock, by [host_switch]. *)
+(* One Keeper turn on the mock, by [host_switch]. Without [posture] the turn
+   runs at the one the Keeper's file leaves to the client: none. *)
 let expect_answer (outcome : Keeper_official_client_attempt.outcome) =
   match outcome.result with
   | Ok (_ : Runtime_agent.run_result) -> ()
@@ -208,7 +210,7 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
       ?input_source ?on_guidance_prepared ?hooks ?on_memory_capacity_refusal ?fork_history
       ?(on_transmitted_model_input=ignore)
       ?(tools = []) ?on_official_client_tool_boundary
-      ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ~posture host_switch =
+      ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock ?posture host_switch =
   let config : Runtime_execution.acp_client =
     { driver
     ; cli_path = "python3"
@@ -249,7 +251,7 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
         ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 })
         ~history_front:Keeper_turn_history.starts_whole
         ~accepts_image_input:false
-        ~required_native_posture:posture
+        ?required_native_posture:posture
         ~runtime_id
         ~keeper_name
         ~pre_tool_rejects:(ref [])
@@ -367,9 +369,12 @@ let test_the_keepers_folder_stays host_switch () =
       match
         Keeper_acp_runtime.For_testing.native_cwd_of_posture
           ~config_dir:(Some config_dir)
+          ~temp_dir:base_path
           ~base_path
           ~keeper_name
           ~sandbox_profile:None
+          ~driver:Runtime_acp_client.Antigravity
+          ~posture_source:(Runtime_native_tools.Program_defined Native_read)
           Runtime_native_tools.Native_read
       with
       | Ok (Keeper_acp_pool.Keeper_folder dir) -> dir
@@ -392,6 +397,41 @@ let test_the_keepers_folder_stays host_switch () =
       check string "the host ran in the Keeper's folder" (Unix.realpath keeper_folder)
         (read_file cwd_marker);
       check bool "the Keeper's folder stays" true (exists keeper_folder)))
+;;
+
+(* muse resumes no session whose first folder is gone, so the next host of a
+   Muse Code Keeper with no native tools runs where the one before it did, and
+   finds that folder empty. *)
+let test_the_next_muse_host_runs_in_the_same_folder host_switch () =
+  let keeper_name = "muse-folder-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Fun.protect
+      ~finally:(fun () -> if exists cwd_marker then Unix.rmdir (read_file cwd_marker))
+    @@ fun () ->
+    Eio_main.run (fun env ->
+      let folder_of_a_host () =
+        let outcome =
+          run_turn
+            ~driver:Runtime_acp_client.Muse_code
+            ~env
+            ~base_path
+            ~keeper_name
+            ~script
+            ~cwd_marker
+            ~lock:false
+            host_switch
+        in
+        check string "the eviction" "closed" (outcome_label outcome);
+        let cwd = read_file cwd_marker in
+        check bool "the folder outlives the host" true (exists cwd);
+        check (array string) "the folder is empty" [||] (Sys.readdir cwd);
+        cwd
+      in
+      let first = folder_of_a_host () in
+      Sys.remove (cwd_marker ^ ".argv");
+      let second = folder_of_a_host () in
+      check bool "a second host started" true (exists (cwd_marker ^ ".argv"));
+      check string "it ran where the first did" first second))
 ;;
 
 (* A Muse Code host takes effort only when it starts and refuses a turn that
@@ -769,6 +809,8 @@ let () =
                 (test_an_isolated_host_folder_left_is_named host_switch)
             ; test_case "the Keeper's folder stays" `Quick
                 (test_the_keepers_folder_stays host_switch)
+            ; test_case "the next Muse Code host runs in the same folder" `Quick
+                (test_the_next_muse_host_runs_in_the_same_folder host_switch)
             ; test_case "a Muse Code host starts at the runtime's effort" `Quick
                 (test_a_muse_host_starts_at_the_runtimes_effort host_switch)
             ; test_case "initialize refusal precedes eviction" `Quick

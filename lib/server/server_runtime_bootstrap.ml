@@ -570,7 +570,7 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
              match ended with
              | Graphql_hive_usage_fiber.Shut_down ->
                Log.Server.info
-                 "graphql_hive: usage: %d records not sent at shutdown (%s)"
+                 "graphql_hive: usage: %d records not sent at shutdown (last known state: %s)"
                  not_sent
                  (Graphql_hive_usage_reporter.mode_to_string
                     (Graphql_hive_usage_reporter.mode reporter))

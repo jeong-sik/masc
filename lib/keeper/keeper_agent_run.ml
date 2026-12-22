@@ -820,9 +820,10 @@ let run_turn
   (* Turn-scoped Eio.Switch.
      Resources opened during a turn (sandbox exec handles, retry
      sub-tasks via [Keeper_turn_driver_try_provider]) that read
-     [Eio_context.get_switch_opt ()] now attach to [turn_sw], not the server root_sw. When this [Eio.Switch.run] closes (turn
-     end, success or cancellation), those resources are released —
-     bounding per-turn FD growth.
+     [Eio_context.get_switch_opt ()] now attach to [turn_sw], not the
+     server root_sw. When this [Eio.Switch.run] closes (turn end, success
+     or cancellation), those resources are released — bounding per-turn FD
+     growth.
 
      Server/dashboard fibers that read [get_switch_opt] from *outside*
      this binding are unaffected: they have no

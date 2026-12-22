@@ -1405,11 +1405,8 @@ streaming = true
                  = Some Masc.Keeper_runtime.Autoboot_disabled);
               (* Which MASC tools a turn gets comes from who owns the Keeper;
                  the definition cannot widen it. *)
-              let masc_tools ?masc_tools_enabled name =
-                Masc.Keeper_meta_contract.masc_tools
-                  { (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ])) with
-                    masc_tools_enabled
-                  }
+              let masc_tools ?masc_tools_enabled keeper_name =
+                Masc.Keeper_meta_contract.masc_tools_for ~keeper_name ~masc_tools_enabled
               in
               Alcotest.(check bool) "a person's Keeper gets the Board reads" true
                 (masc_tools alice.engine_name = Masc.Keeper_masc_tools.Board_reads

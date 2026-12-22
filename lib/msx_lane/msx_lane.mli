@@ -150,6 +150,7 @@ val error_to_string : error -> string
 val install_activity_observer : (unit -> Machine_configuration.activity) option -> unit
 (** Install the published Runtime observer. [None] means unobserved, so new
     execution is refused. Installation never changes the machine itself. *)
+
 val activity : unit -> Machine_configuration.activity
 (** Lock-free activity reading. New execution is admitted once at entry; already
     admitted work finishes even if activity changes while it waits/runs.
@@ -611,6 +612,7 @@ val checkpoint_info : path:string -> (checkpoint_info, error) result
     is disabled. A missing file is [Invalid_request] naming the path; a file
     that is there and will not read is [Unreadable]; bytes that do not
     parse as a checkpoint envelope are [Invalid_request]. *)
+
 type checkpoint_effect = {
   observation : observation;
   mark : change_mark;

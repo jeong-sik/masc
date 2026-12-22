@@ -32,12 +32,21 @@ val adapter_loop :
   ?reply_to_message_id:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
+  ?release_reply:(draft:string -> (unit, string) result) ->
   ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
-(** [adapter_loop ~token ~channel_id ~events ?base_url ?on_send_result ()]
-    subscribes to the event stream for one run and delivers its reply:
+(** [adapter_loop ~token ~channel_id ~events ?base_url ?release_reply ?on_send_result ()]
+    consumes one run and delivers its reply.
+
+    With [release_reply], no preview, typing activity, tool trail or public
+    status is sent. At the end of the run, the selected answer and the
+    descriptions of its media are submitted together, once. Only [Ok ()]
+    releases that delivery. A refusal or failed review settles [on_send_result]
+    without a visible reply. Cancellation propagates to the caller.
+
+    Without [release_reply], the adapter streams the reply as follows:
     - [Text_delta]: extends or replaces the preview. The first preview text
       a reader can see creates the draft with a POST; later changes PATCH it.
     - [Tool_call_start], [Native_tool_start]: the open response's text leaves
@@ -129,6 +138,7 @@ module For_testing : sig
     ?show_activity:(unit -> (unit, error) result) ->
     ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?base_url:string ->
+    ?release_reply:(draft:string -> (unit, string) result) ->
     ?now:(unit -> float) ->
     ?sleep:(float -> unit) ->
     ?fresh_nonce:(unit -> Discord_rest_client.nonce) ->

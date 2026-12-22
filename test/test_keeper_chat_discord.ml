@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?release_reply ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -19,7 +19,7 @@ let run_adapter ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  D.adapter_loop ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  D.adapter_loop ?release_reply ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -1345,9 +1345,151 @@ let test_visible_reply_names_the_answer_turn_only () =
   check (list (option string)) "an error notice names none" [ None ]
     (answers [ start; Masc.Keeper_chat_events.Event_error { message = "provider failed" } ])
 
+let run_reviewed release_reply events =
+  let sent = ref [] and seen = ref [] and reviews = ref [] in
+  let results =
+    run_adapter ~real_clock:true
+      ~release_reply:(fun ~draft ->
+        reviews := (draft, !sent) :: !reviews;
+        release_reply ~draft)
+      ~show_activity:(fun () -> fail "typing was visible before release")
+      ~post_message:(fun ~nonce:_ ~content:_ -> fail "a draft was posted")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "a draft was edited")
+      ~send_message:(fun ~content -> sent := content :: !sent; Ok ())
+      ~send_embed:(fun ~reply_to_message_id:_ (embed : Discord_rest_client.embed) ->
+        sent := embed.title :: !sent; Ok ())
+      ~on_visible_reply:(fun ~answer result -> seen := (Option.is_some answer, Result.is_ok result) :: !seen)
+      events
+  in
+  results, !reviews, List.rev !sent, !seen
+;;
+
+let reviewed_link title =
+  Masc.Keeper_chat_events.Link_block
+    { url = "https://example.org/hidden?sig=private-link"
+    ; title; description = Some "Quarterly totals"; image = None }
+;;
+
+let test_one_review_before_the_whole_reply () =
+  let module E = Masc.Keeper_chat_events in
+  let restarted = E.Agent_core_runtime_attempt_started { runtime_id = Some "next"; attempt_index = Some 2 } in
+  let answer = "Final report" in
+  let results, reviews, sent, seen =
+    run_reviewed (fun ~draft:_ -> Ok ())
+      [ reply_started; said 1 "early draft "; reviewed_link "old link"; restarted
+      ; tool_started 2 "private-work"; tool_ended 2 "private-work"
+      ; reviewed_link "Chart"; reply_details answer; run_finished ]
+  in
+  check_single_ok "released once" results;
+  check (list string) "only the answer and selected media" [answer; "Chart"] sent;
+  check (list (pair bool bool)) "one confirmed answer" [true, true] seen;
+  match reviews with
+  | [draft, []] ->
+    List.iter (fun word -> check bool word true (contains draft word))
+      [ answer; "Chart"; "Quarterly totals" ];
+    List.iter (fun word -> check bool word false (contains draft word))
+      [ "old link"; "early draft"; "private-work"; "private-link"; "example.org" ]
+  | _ -> fail "expected one review before any Discord request"
+;;
+
+let test_review_withholds_every_write () =
+  let module E = Masc.Keeper_chat_events in
+  let image = E.Image_block { url = "https://example.org/hidden"; caption = Some "Map" } in
+  List.iter (fun release ->
+    let outcomes, reviews, sent, seen =
+      run_reviewed release
+        [ reply_started; said 1 "draft "; reviewed_link "Chart"; image
+        ; reply_details "Final report"; run_finished ]
+    in
+    check int "one review" 1 (List.length reviews);
+    check bool "includes the image caption" true (contains (fst (List.hd reviews)) "Map");
+    check (list string) "no write" [] sent;
+    check int "no visible receipt" 0 (List.length seen);
+    match outcomes with
+    | [ Error error ] ->
+      check bool "review diagnostics stay private" false
+        (contains (Format.asprintf "%a" Discord_rest_client.pp_error error) "sensitive")
+    | _ -> fail "the withheld answer must settle once as a failure")
+    [ (fun ~draft:_ -> Error "sensitive decision"); (fun ~draft:_ -> failwith "sensitive exception") ]
+;;
+
+let test_review_only_sees_releasable_content () =
+  let module E = Masc.Keeper_chat_events in
+  let events =
+    [ [reply_started; reply_text "unsettled "; run_finished]
+    ; [reply_started; reviewed_link "private"; reply_details
+         ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled "elsewhere"; run_finished]
+    ; [reply_started; reply_details
+         ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint "checkpoint"; run_finished]
+    ; [reply_started; reviewed_link "private"]
+    ; [reply_started; reviewed_link "private"; E.Event_error { message = "internal error" }] ]
+  in
+  List.iter (fun events ->
+    let results, reviews, sent, seen = run_reviewed (fun ~draft:_ -> Ok ()) events in
+    check int "the terminal outcome settles once" 1 (List.length results);
+    check int "no draft to review" 0 (List.length reviews);
+    check (list string) "nothing reached the channel" [] sent;
+    check int "no visible receipt" 0 (List.length seen)) events
+;;
+
+let test_review_sees_safe_media_without_text () =
+  let module E = Masc.Keeper_chat_events in
+  let token = "private-token" in
+  let audio = E.Audio_block { token; mime = "audio/mpeg"; message_text = "recording"; duration_sec = None } in
+  let link = reviewed_link "Overview" in
+  let outcome, reviews, sent, seen =
+    run_reviewed (fun ~draft:_ -> Error "held")
+      [ reply_started; link; audio; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+      ; run_finished ]
+  in
+  check int "one terminal report" 1 (List.length outcome);
+  check int "no visible answer" 0 (List.length seen);
+  check (list string) "no standalone upload or link" [] sent;
+  match reviews with
+  | [draft, []] ->
+    check bool "the link is described" true (contains draft "Overview");
+    check bool "the audio is accounted for" true (contains draft "recording");
+    check bool "no playback token" false (contains draft token)
+  | _ -> fail "expected one approval for the entire media-only reply"
+;;
+
+let test_review_cancellation_propagates () =
+  let interrupted ~draft:_ = raise (Eio.Cancel.Cancelled Exit) in
+  match run_reviewed interrupted [ reply_started; reply_details "held"; run_finished ] with
+  | exception Eio.Cancel.Cancelled Exit -> ()
+  | _ -> fail "adapter swallowed cancellation of the review"
+;;
+
+let test_review_masks_confidential_text () =
+  let module E = Masc.Keeper_chat_events in
+  let id = Attachment_store.id_prefix ^ String.make 64 'd' in
+  let other = Attachment_store.id_prefix ^ String.make 64 'e' in
+  let msg = "Result " ^ id ^ " " ^ other ^ " https://example.org/a?signature=secret-query\nAuthorization: Bearer secret-header" in
+  let _, reviews, sent, _ =
+    run_reviewed (fun ~draft:_ -> Error "held")
+      [reply_started; E.Attachment_emitted { attachment_id = id; role = Attachment_user
+       ; tool_call_id = None; caption = None }; reply_details msg; run_finished]
+  in
+  check (list string) "no send on refusal" [] sent;
+  match reviews with
+  | [draft, []] ->
+    check bool "review has the answer" true (contains draft "Result");
+    List.iter (fun secret -> check bool "no private values" false (contains draft secret))
+      [id; other; "secret-query"; "secret-header"]
+  | _ -> fail "expected the selected answer once"
+;;
+
 let () =
   run "keeper_chat_discord"
-    [ ( "streaming-redaction"
+    [ ( "release"
+      , [ test_case "review the selected reply and its rich content once" `Quick test_one_review_before_the_whole_reply
+        ; test_case "refusal and reviewer errors send nothing" `Quick test_review_withholds_every_write
+        ; test_case "no review of drafts, statuses or failures" `Quick test_review_only_sees_releasable_content
+        ; test_case "review standalone media" `Quick test_review_sees_safe_media_without_text
+        ; test_case "review cancellation propagates" `Quick test_review_cancellation_propagates
+        ; test_case "omit private values" `Quick test_review_masks_confidential_text
+        ] )
+    ; ( "streaming-redaction"
       , [ test_case "holds back trailing token" `Quick
             test_streaming_holds_back_trailing_token
         ; test_case "redacts delimited secret" `Quick

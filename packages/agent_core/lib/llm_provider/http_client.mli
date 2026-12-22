@@ -557,6 +557,16 @@ val create_cache
 (** Snapshot of current cache statistics. *)
 val cache_stats : cache -> cache_stats
 
+(** [with_new_connections f] runs [f]. Each request made in it, by this fiber
+    or one it forks, goes out on a connection opened for it, whatever cache its
+    caller holds. The cache keeps its idle connections and parks the new one
+    afterwards.
+
+    A request sent again after its connection was lost belongs in here. What
+    took that connection, such as a changed network address, has taken the idle
+    ones too, and none of them says so until it is used. *)
+val with_new_connections : (unit -> 'a) -> 'a
+
 (** Proactive rate-limit response headers captured from provider responses
     (Anthropic [anthropic-ratelimit-*] headers: requests, input tokens, output
     tokens, and combined tokens limit / remaining / reset timestamp).

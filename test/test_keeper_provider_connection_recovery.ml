@@ -84,39 +84,43 @@ let test_progress_during_request_revokes_reconnect () =
   check bool "authority is checked after the failed request" true (result == failed)
 ;;
 
-(* [net], except that its first connection is lost once it has delivered
-   [last]: the next read ends as when the kernel gives a connection up. *)
-let losing_the_first_connection (net : Eio_unix.Net.t) ~last : Eio_unix.Net.t =
+(* [net], except that the connections open once one of them has delivered
+   [last] are lost: the next read or write ends as when the kernel gives a
+   connection up. A connection opened later works. *)
+let losing_open_connections (net : Eio_unix.Net.t) ~last : Eio_unix.Net.t =
   let received = Buffer.create 1024 in
-  let module Lost = struct
+  let delivered () = Astring.String.is_infix ~affix:last (Buffer.contents received) in
+  let lost call =
+    raise (Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (Unix.ETIMEDOUT, call, ""))))
+  in
+  let module Open_before = struct
     type tag = [ `Generic | `Unix ]
     type t = tag Eio.Net.stream_socket_ty Eio.Resource.t
 
     let read_methods = []
 
     let single_read t buffer =
-      if Astring.String.is_infix ~affix:last (Buffer.contents received)
-      then raise (Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (Unix.ETIMEDOUT, "readv", ""))));
+      if delivered () then lost "readv";
       let length = Eio.Flow.single_read t buffer in
       Buffer.add_string received (Cstruct.to_string ~len:length buffer);
       length
 
-    let single_write t = Eio.Flow.single_write t
+    let single_write t buffers =
+      if delivered () then lost "writev" else Eio.Flow.single_write t buffers
+
     let copy t ~src = Eio.Flow.Pi.simple_copy ~single_write t ~src
     let shutdown t = Eio.Flow.shutdown t
     let close t = Eio.Resource.close t
   end in
-  let connections = ref 0 in
   let module Network = struct
     type tag = [ `Generic | `Unix ]
     type t = Eio_unix.Net.t
 
     let connect t ~sw address =
-      incr connections;
       let socket = Eio.Net.connect ~sw t address in
-      if !connections = 1
-      then Eio.Resource.T (socket, Eio.Net.Pi.stream_socket (module Lost))
-      else socket
+      if delivered ()
+      then socket
+      else Eio.Resource.T (socket, Eio.Net.Pi.stream_socket (module Open_before))
 
     let listen t ~reuse_addr ~reuse_port ~backlog ~sw address =
       Eio.Net.listen t ~reuse_addr ~reuse_port ~backlog ~sw address
@@ -147,9 +151,27 @@ let whole_answer =
 let write path content =
   Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel content)
 
+(* Leaves two idle connections to [base_url] in the server's connection cache.
+   Only requests in flight together do. *)
+let leave_idle_connections ~sw ~net ~mono_clock ~base_url =
+  Provider_connection_cache_ref.install ~sw ~mono_clock
+    ~idle_ttl_seconds:Exact_output_fixture.fixture_wait_seconds;
+  match Provider_connection_cache_ref.for_this_domain () with
+  | None -> fail "the cache was installed on this domain"
+  | Some cache ->
+    let get () =
+      match Http.get_sync ~cache ~sw ~net ~url:(base_url ^ "/idle") ~headers:[] () with
+      | Ok _ -> ()
+      | Error _ -> fail "the request that leaves an idle connection failed"
+    in
+    Eio.Fiber.both get get;
+    check int "idle connections" 2 (Http.cache_stats cache).total_idle
+;;
+
 (* A Keeper's first model request, through the HTTP client. The provider sends
-   its headers and [first], and then the connection is lost. A second request
-   is answered in full. Returns the turn, the request bodies and the events. *)
+   its headers and [first], and then the connection is lost with the idle ones
+   in the cache. A second request is answered in full. Returns the turn, the
+   request bodies and the events. *)
 let run_losing_the_first_request ~first =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -163,13 +185,16 @@ let run_losing_the_first_request ~first =
     Eio.Path.rmtree Eio.Path.(env#fs / base_path));
   let requests = ref [] in
   let headers = Cohttp.Header.init_with "content-type" "text/event-stream" in
-  let callback _connection _request body =
-    requests := Eio.Buf_read.(of_flow ~max_size:1_000_000 body |> take_all) :: !requests;
-    if List.length !requests = 1
-    then
-      Cohttp_eio.Server.respond ~status:`OK ~headers
-        ~body:(Exact_output_fixture.stalling_source first) ()
-    else Cohttp_eio.Server.respond_string ~status:`OK ~headers ~body:whole_answer ()
+  let callback _connection request body =
+    if String.equal (Cohttp.Request.resource request) "/idle"
+    then Cohttp_eio.Server.respond_string ~status:`OK ~body:"idle" ()
+    else (
+      requests := Eio.Buf_read.(of_flow ~max_size:1_000_000 body |> take_all) :: !requests;
+      if List.length !requests = 1
+      then
+        Cohttp_eio.Server.respond ~status:`OK ~headers
+          ~body:(Exact_output_fixture.stalling_source first) ()
+      else Cohttp_eio.Server.respond_string ~status:`OK ~headers ~body:whole_answer ())
   in
   let socket =
     Eio.Net.listen env#net ~sw ~backlog:8 ~reuse_addr:true
@@ -182,6 +207,9 @@ let run_losing_the_first_request ~first =
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     Cohttp_eio.Server.run socket (Cohttp_eio.Server.make ~callback ()) ~on_error:(fun _ -> ()));
+  let base_url = Printf.sprintf "http://127.0.0.1:%d" port in
+  let net = losing_open_connections env#net ~last:first in
+  leave_idle_connections ~sw ~net ~mono_clock:env#mono_clock ~base_url;
   let catalog_path = Filename.concat base_path "models.toml" in
   write catalog_path
     {|[[models]]
@@ -204,14 +232,14 @@ supports_native_streaming = true
 default = "loopback.sample"
 [providers.loopback]
 protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:%d"
+endpoint = "%s"
 [models.sample]
 api-name = "sample-model"
 max-context = 200000
 streaming = true
 [loopback.sample]
 |}
-       port);
+       base_url);
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> fail detail);
@@ -231,7 +259,7 @@ streaming = true
         ~goal:"answer once"
         ~on_event:(fun event -> events := event :: !events)
         ~sw
-        ~net:(losing_the_first_connection env#net ~last:first)
+        ~net
         ())
   in
   turn, !requests, !events
@@ -243,7 +271,7 @@ let test_a_request_lost_before_its_answer_goes_out_again () =
   let turn, requests, events = run_losing_the_first_request ~first:role_only in
   (match turn with
    | Ok answered ->
-     check string "the second connection's answer" "recovered"
+     check string "the new connection's answer" "recovered"
        (Agent_core.Types.text_of_response answered.Masc.Keeper_turn_driver.run_result.response)
    | Error error -> fail (Agent_core.Error.to_string error));
   (match requests with

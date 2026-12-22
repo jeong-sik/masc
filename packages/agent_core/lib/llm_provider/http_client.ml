@@ -1605,14 +1605,24 @@ let held_flow = function
   | Leased lease -> Http_client_cache.lease_connection lease
 ;;
 
+(* Bound while requests must not go out on a parked connection. *)
+let new_connections : unit Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let with_new_connections f = Eio.Fiber.with_binding new_connections () f
+
 let open_connection cache ~sw ~net ~origin =
   match cache with
   | None ->
     let* connection = make_connection ~sw ~net ~origin () in
     Ok (One_shot connection)
   | Some { pool; tls_config } ->
+    let checkout =
+      match Eio.Fiber.get new_connections with
+      | Some () -> Http_client_cache.checkout_new
+      | None -> Http_client_cache.checkout
+    in
     let* lease =
-      Http_client_cache.checkout pool (cache_key_of_origin origin) ~create:(fun ~sw ->
+      checkout pool (cache_key_of_origin origin) ~create:(fun ~sw ->
         make_connection ?tls_config ~sw ~net ~origin ())
     in
     Ok (Leased lease)

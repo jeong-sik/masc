@@ -404,16 +404,19 @@ let open_owned (cache : t) ~create =
     Printexc.raise_with_backtrace exn bt
 ;;
 
+let checkout_new (cache : t) key ~create =
+  match open_owned cache ~create with
+  | Ok owned ->
+    Atomic.incr cache.create_count_total;
+    Ok { cache; key; owned; provenance = Created; released = Atomic.make false }
+  | Error _ as error -> error
+;;
+
 let checkout (cache : t) key ~create =
   match take cache key with
   | Some owned ->
     Ok { cache; key; owned; provenance = Reused; released = Atomic.make false }
-  | None ->
-    (match open_owned cache ~create with
-     | Ok owned ->
-       Atomic.incr cache.create_count_total;
-       Ok { cache; key; owned; provenance = Created; released = Atomic.make false }
-     | Error _ as error -> error)
+  | None -> checkout_new cache key ~create
 ;;
 
 let%test_module "a connection owner that fails" =

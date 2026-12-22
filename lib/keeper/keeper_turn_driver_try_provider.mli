@@ -908,9 +908,9 @@ val connection_recovery_sequence :
 (** A connection lost ([Http_client.network_error_kind_loses_connection])
     before the answer began ([Agent_core.Types.sse_event_starts_answer]) and
     before checkpoint or effect progress may be answered by rebuilding the same
-    HTTP attempt with fresh connections. The reconnect result is returned
-    directly, including its checkpoint and failure; it does not enter another
-    reconnect loop. Other failures remain unchanged.
+    HTTP attempt on new connections ([Http_client.with_new_connections]). The
+    reconnect result is returned directly, including its checkpoint and failure;
+    it does not enter another reconnect loop. Other failures remain unchanged.
 
     The connection must have opened ([Http_client.NetworkError]). For one that
     never opened ([Http_client.Connect_failed]) the walk moves to the next
@@ -942,9 +942,9 @@ val run_try_provider_with_truncation_recovery :
     that order. What a candidate narrowed stays for the run's later requests.
 
     A materialized Agent Core HTTP lane whose connection closes before any
-    stream event or checkpoint/effect progress reconnects with an uncached
-    transport. Official clients retain their own recovery. HTTP itself never
-    replays a POST.
+    stream event or checkpoint/effect progress reconnects on new connections.
+    Official clients retain their own recovery. HTTP itself never replays a
+    POST.
 
     Run the carried-range eviction first. When the accepted
     boundary instead reports a typed [MaxTokens] truncation, remove only that

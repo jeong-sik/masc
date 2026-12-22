@@ -158,6 +158,10 @@ let stage_route
       in
       let first = dispatch provider_config initial strategy in
       let fixed = { prep with Agent_turn.narrower = [] } in
+      let resend ?on_retry_attempt provider =
+        Llm_provider.Http_client.with_new_connections (fun () ->
+          dispatch ?on_retry_attempt provider fixed strategy)
+      in
       let failover second =
         match model_retry_failover, second.Llm_provider.Completion_outcome.result with
         | Some policy, Error error when not !blocked && retryable_stream_failure error ->
@@ -172,7 +176,7 @@ let stage_route
               | Ok true ->
                 Eio.Switch.check sw;
                 let candidate = Llm_provider.Provider_config.freeze_for_request candidate in
-                let third = dispatch ?on_retry_attempt:on_model_retry_attempt candidate fixed strategy in
+                let third = resend ?on_retry_attempt:on_model_retry_attempt candidate in
                 (match third.result with
                  | Ok _ -> policy.select_provider candidate
                  | Error _ -> ());
@@ -188,7 +192,7 @@ let stage_route
          (match retry_failed_attempt first.request_provenance with
           | Ok true ->
             Eio.Switch.check sw;
-            dispatch provider_config fixed strategy |> failover
+            resend provider_config |> failover
           | Ok false -> first
           | Error error -> Llm_provider.Completion_outcome.before_serialization (Error error))
        | Ok _ | Error _ -> first)

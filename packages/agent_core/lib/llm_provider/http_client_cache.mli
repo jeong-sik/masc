@@ -94,6 +94,14 @@ val checkout
   -> create:(sw:Eio.Switch.t -> (connection, 'e) result)
   -> (lease, 'e) result
 
+(** {!checkout} that leaves the parked connections alone: the lease is always
+    on the connection [create] opens. *)
+val checkout_new
+  :  t
+  -> Key.t
+  -> create:(sw:Eio.Switch.t -> (connection, 'e) result)
+  -> (lease, 'e) result
+
 (** Ends a lease. [Park] parks its connection for later reuse, or closes it
     when the origin already holds [max_idle_per_host] idle connections, the
     cache is stopped, or its owner switch is off. [Close reason] closes it and counts [reason] in

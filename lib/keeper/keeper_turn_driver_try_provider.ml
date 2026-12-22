@@ -5323,7 +5323,7 @@ let run_try_provider_with_truncation_recovery
             | None -> Ok ()
             | Some recheck -> recheck () in
           match admitted with
-          | Ok () -> Provider_connection_cache_ref.with_fresh_connections attempt
+          | Ok () -> Llm_provider.Http_client.with_new_connections attempt
           | Error error -> Error error,None,None)
         ~attempt ()
     | Some { Runtime_instance.execution =

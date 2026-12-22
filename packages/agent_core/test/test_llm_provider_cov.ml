@@ -1488,6 +1488,30 @@ let test_thinking_enable_is_satisfied_by_declared_inherent_contract () =
      = None)
 ;;
 
+(* An effort can come without a toggle. The body writer raises on one its wire
+   has no field for, so admission has to refuse it first. *)
+let test_admission_refuses_an_effort_no_field_carries () =
+  let admission thinking_control_format =
+    { (make_config
+         ~model_id:"levels-without-a-field"
+         ~reasoning_effort:Reasoning_effort.High
+         ())
+      with
+      model_capabilities_override =
+        Some
+          { Capabilities.openai_compat_chat_capabilities with
+            supports_reasoning = true
+          ; accepted_reasoning_efforts = Some [ Reasoning_effort.High ]
+          ; thinking_control_format
+          }
+    }
+    |> Complete_common.request_admission
+    |> Result.is_ok
+  in
+  Alcotest.(check bool) "no field" false (admission Capabilities.No_thinking_control);
+  Alcotest.(check bool) "a field of its own" true (admission Capabilities.Reasoning_effort)
+;;
+
 (* The refusal has to name the value it resolved and where that value came
    from. On 2026-08-24 this fired 112 times over twenty minutes while
    runtime.toml already carried the correction from the outage it was
@@ -1916,6 +1940,10 @@ let () =
             "enable is satisfied by declared inherent contract"
             `Quick
             test_thinking_enable_is_satisfied_by_declared_inherent_contract
+        ; Alcotest.test_case
+            "admission refuses an effort no field carries"
+            `Quick
+            test_admission_refuses_an_effort_no_field_carries
         ; Alcotest.test_case
             "enable rejects undeclared contract"
             `Quick

@@ -688,14 +688,26 @@ let validate_all_with_thinking_control
      validate_admission_declaration config)
 ;;
 
+(* The toggle's own check says nothing of an effort that comes without one, and
+   the body writer raises on an effort its wire has no field for. *)
+let validate_request_controls (config : Provider_config.t) =
+  let caps, (_ : capability_source) = resolve_capabilities_for_config config in
+  match openai_compat_request_control_artifact ~caps config with
+  | None | Some (Ok (_ : Reasoning_dialect.request_control_artifact)) -> Ok ()
+  | Some (Error rejection) ->
+    Error (Reasoning_dialect.request_control_rejection_to_message rejection)
+;;
+
 let request_admission (config : Provider_config.t) =
   let open Result.Syntax in
   let* () = validate_common config in
   let* () =
     match config.kind with
     | Provider_config.Anthropic -> Backend_anthropic.validate_nonexact_thinking_controls config
+    | Provider_config.OpenAI_compat ->
+      let* () = validate_thinking_control_request config in
+      validate_request_controls config
     | Provider_config.Kimi
-    | Provider_config.OpenAI_compat
     | Provider_config.Ollama
     | Provider_config.Gemini
     | Provider_config.Glm -> validate_thinking_control_request config

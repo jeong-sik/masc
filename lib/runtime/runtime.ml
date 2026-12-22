@@ -98,7 +98,7 @@ let exact_lane_slot_references
        if slots_name_runtimes ~target_source lane.owner
        then
          lane.slot_ids
-         |> List.filter (fun id -> not (turned_off ~dropped_bindings id))
+         |> List.filter (fun id -> not (walked_past ~dropped_bindings id))
          |> List.map
               (exact_lane_reference ~owner:lane.owner ~key:Runtime_schema.exact_lane_slots_key)
        else [])
@@ -398,8 +398,9 @@ type materialized_config =
   ; source_config : Runtime_schema.config
   ; turned_off_ids : string list
       (** The bindings the file declares and turns off ([enabled = false] on
-          the binding or its provider). An exact-lane slot naming one is
-          dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2 Q5). *)
+          the binding or its provider), and the ones of the steps this server
+          came up past. An exact-lane slot naming one is dropped, not refused
+          (RFC exact-lane-walks-one-slot-list §3.2 Q5). *)
   }
 
 let degrade_loaded_for_missing_catalog
@@ -522,8 +523,35 @@ let degrade_loaded_for_missing_catalog
       , degradation )
 ;;
 
+(* Who asks for the file. [Strict] judges every declaration here. [Save] and
+   [Boot] leave a runtime's own declarations to [prepare_degraded_loaded], which
+   first takes out what the catalog has no row for. They part on a step that
+   cannot run: a save refuses the file, and a server that comes up goes past the
+   step. *)
+type purpose =
+  | Strict
+  | Save
+  | Boot
+
+let runtimes_that_answer ~purpose cfg runtimes =
+  (match purpose with
+   | Strict | Save ->
+     Runtime_order_admission.check cfg runtimes |> Result.map (fun () -> runtimes, [])
+   | Boot ->
+     Runtime_order_admission.pass_over cfg runtimes
+     |> Result.map (fun { Runtime_order_admission.refusals; runtime_ids } ->
+       List.iter
+         (fun refusal ->
+            let { path; message } : Runtime_toml.parse_error = error_of_order_refusal refusal in
+            Log.Server.warn "%s: %s. This server goes past it" path message)
+         refusals;
+       ( List.filter (fun (r : t) -> not (List.mem r.id runtime_ids)) runtimes
+       , List.map (fun id -> id, Passed_over) runtime_ids )))
+  |> Result.map_error (fun refusals -> Orders_refused refusals)
+;;
+
 let materialize_config
-    ?(validate_runtime_declarations = true)
+    ~purpose
     (cfg : Runtime_schema.config)
   : ( materialized_config * Runtime_schema.exact_output_lane_decl list
     , load_failure )
@@ -534,10 +562,8 @@ let materialize_config
      binding makes a runtime the operator declared not exist, and the messages
      below can only describe an id something else referenced. *)
   let* () = validate_no_dangling_bindings ~dropped_bindings in
-  let* () =
-    Runtime_order_admission.check cfg runtimes
-    |> Result.map_error (fun refusals -> Orders_refused refusals)
-  in
+  let* runtimes, passed_over = runtimes_that_answer ~purpose cfg runtimes in
+  let dropped_bindings = passed_over @ dropped_bindings in
   let assignments = cfg.keeper_assignments in
   (* Assignments name a declared lane or a runtime, so they are
      validated with the materialized lanes, like every other route id (#25394).
@@ -551,10 +577,15 @@ let materialize_config
     lanes_of_decls ~dropped_bindings runtimes cfg.lane_decls
   in
   List.iter
-    (fun (lane_id, turned_off) ->
-       Log.Server.info "runtime lane %S walks without %s: turned off in runtime.toml"
-         lane_id (String.concat ", " turned_off))
-    (turned_off_lane_candidates ~dropped_bindings cfg.lane_decls);
+    (fun (lane_id, past) ->
+       Log.Server.info "runtime lane %S walks without %s"
+         lane_id
+         (String.concat
+            ", "
+            (List.map
+               (fun (id, reason) -> Printf.sprintf "%s (%s)" id (string_of_drop_reason reason))
+               past)))
+    (candidates_walked_past ~dropped_bindings cfg.lane_decls);
   List.iter
     (fun (step, service) ->
        Log.Server.warn "%s is passed over: no account that is on answers for %S" step
@@ -652,11 +683,11 @@ let materialize_config
   in
   let* () = validate_exact_lane_cli_slot_seats ~runtimes active_exact_output_lanes in
   let* () =
-    if validate_runtime_declarations
-    then (
+    match purpose with
+    | Strict ->
       let* () = validate_runtime_max_context runtimes in
-      validate_runtime_thinking_requests runtimes)
-    else Ok ()
+      validate_runtime_thinking_requests runtimes
+    | Save | Boot -> Ok ()
   in
   (* Every runtime on one provider account must declare the account's
      allowance alike: admission keeps one allowance per account. *)
@@ -718,14 +749,14 @@ let materialize_config
     ; turned_off_ids =
         List.filter_map
           (fun (id, (_ : drop_reason)) ->
-             if turned_off ~dropped_bindings id then Some id else None)
+             if walked_past ~dropped_bindings id then Some id else None)
           dropped_bindings
     }
   in
   Ok (loaded, cfg.exact_output_lane_decls)
 ;;
 
-let load_list_internal ~(config_path : string) ~validate_runtime_declarations
+let load_list_internal ~(config_path : string) ~purpose
   : ( materialized_config * Runtime_schema.exact_output_lane_decl list
     , load_failure )
     result
@@ -734,23 +765,23 @@ let load_list_internal ~(config_path : string) ~validate_runtime_declarations
     Runtime_toml.parse_file config_path
     |> Result.map_error (fun errs -> Toml_unparsable errs)
   in
-  materialize_config ~validate_runtime_declarations cfg
+  materialize_config ~purpose cfg
 ;;
 
 (* The path is still the caller's label for this content; nothing in the typed
    failure needs it, so it is accepted and not read. *)
-let load_list_internal_text ~config_path:(_ : string) ~content ~validate_runtime_declarations =
+let load_list_internal_text ~config_path:(_ : string) ~content ~purpose =
   let* cfg =
     Runtime_toml.parse_string content
     |> Result.map_error (fun errs -> Toml_unparsable errs)
   in
-  materialize_config ~validate_runtime_declarations cfg
+  materialize_config ~purpose cfg
 ;;
 
 (* The public five-tuple stays as its callers destructure it. The remaining
    runtime.toml settings travel in the named materialization to [set_loaded]. *)
 let load_list ~config_path =
-  load_list_internal ~config_path ~validate_runtime_declarations:true
+  load_list_internal ~config_path ~purpose:Strict
   |> Result.map
        (fun ((loaded : materialized_config), _) ->
          ( loaded.runtimes
@@ -761,7 +792,7 @@ let load_list ~config_path =
 ;;
 
 let runtimes_of_config cfg =
-  materialize_config ~validate_runtime_declarations:true cfg
+  materialize_config ~purpose:Strict cfg
   |> Result.map (fun ((loaded : materialized_config), _) -> loaded.runtimes)
 ;;
 
@@ -1164,7 +1195,7 @@ let set_loaded
 
 let init_default ~config_path =
   let* (loaded : materialized_config), exact_output_lane_decls =
-    load_list_internal ~config_path ~validate_runtime_declarations:true
+    load_list_internal ~config_path ~purpose:Strict
     |> Result.map_error (to_diagnostic_text ~config_path)
   in
   set_loaded ~config_path ~exact_output_lane_decls loaded;
@@ -1406,7 +1437,7 @@ let unpublish_exact_output_registry () =
    the gate that load_list intentionally no longer applies, kept out of load_list
    so unit tests stay catalog-independent. *)
 let init_default_strict_report ~config_path =
-  match load_list_internal ~config_path ~validate_runtime_declarations:true with
+  match load_list_internal ~config_path ~purpose:Strict with
   | Error failure -> Error (Runtime_config_error (to_diagnostic_text ~config_path failure))
   | Ok ((loaded : materialized_config), exact_output_lane_decls) ->
     (match missing_runtime_model_capabilities ~config_path loaded.runtimes with
@@ -1462,7 +1493,7 @@ let initialize_degraded_loaded ~config_path parsed =
 ;;
 
 let init_default_degraded_report ~config_path =
-  load_list_internal ~config_path ~validate_runtime_declarations:false
+  load_list_internal ~config_path ~purpose:Boot
   |> initialize_degraded_loaded ~config_path
 ;;
 
@@ -1470,7 +1501,7 @@ let init_default_degraded_observation (observation : config_observation) =
   load_list_internal_text
     ~config_path:observation.path
     ~content:observation.source_text
-    ~validate_runtime_declarations:false
+    ~purpose:Boot
   |> initialize_degraded_loaded ~config_path:observation.path
 ;;
 
@@ -2379,7 +2410,7 @@ let materialize_runtime_config_text ~config_path content =
         config_path
         (runtime_parse_errors_to_string errs))
   in
-  materialize_config ~validate_runtime_declarations:false cfg
+  materialize_config ~purpose:Save cfg
   |> Result.map_error (to_diagnostic_text ~config_path)
 ;;
 

@@ -650,7 +650,7 @@ steps = [
 | --- | --- |
 | `service` | `claude-code`, `codex`, an ACP driver (`antigravity`, `kimi_code`, `mistral_vibe`, `muse_code`, `grok_build`), or for HTTP the catalog provider id. An HTTP account the catalog does not know is a service of its own id |
 | `model` | the model id the service takes |
-| `effort` | optional reasoning level. `none` switches the reasoning of an HTTP model off |
+| `effort` | optional reasoning level, one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
 | `thinking` | bool, optional, HTTP only: the switch by itself, for a model without levels |
 | `accounts` | optional account ids that answer this step, in order. Omitted, the service's accounts answer |
 | request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4 and the compaction keys of §3, with the meaning they have there |
@@ -664,6 +664,10 @@ steps = [
   refused, unless the catalog knows the model.
 - A step none of whose accounts is on is passed over, and the load logs which
   one. An order with no step anybody answers is refused.
+- A save refuses the file for a step whose service nobody knows, whose window
+  neither the catalog nor a model table states, or whose `effort` the model does
+  not take. A server that comes up under a newer catalog logs such a step and
+  goes past it, unless the order has no other.
 - Two steps that ask for the same thing share their runtimes, and a walk calls
   each runtime once.
 
@@ -673,7 +677,7 @@ steps = [
 | --- | --- |
 | `accounts` | account ids in the order they answer. Needed when two or more accounts of the service are on and a step does not name its own. An empty list means no account answers for the service |
 | `start` | `"first"` (default): every Keeper starts at the first account. `"by_keeper"`: each Keeper starts at its own and goes round |
-| `models."<model>"` | what a model is, when the catalog does not know it |
+| `models."<model>"` | what a model is, when the catalog does not know it. A step that names such a model needs its `max-context` here |
 
 A model table takes `max-context` and `capabilities` (§3). For an HTTP service
 it also takes `tools-support` (required), `thinking-support`, `streaming`,

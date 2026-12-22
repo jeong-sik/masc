@@ -21,6 +21,14 @@ let window_fault made : Refusal.step_fault option =
    has no level, so only the request can say whether the wire has a switch. *)
 let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option =
   let table = Services.model_path step.service step.model in
+  let capability reason key =
+    Printf.sprintf
+      "%s; leave it out of the step, or state %s in [%s.%s]"
+      reason
+      key
+      table
+      Runtime_number_key.capabilities_table
+  in
   match reasoning_of_step step, takes with
   | (Some level, (Some _ | None)), Some takes when not (List.exists (Effort.equal level) takes) ->
     Some (Refusal.Effort_not_taken takes)
@@ -36,13 +44,11 @@ let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option 
              step.model
              Services.thinking_support_key
              table
-         | Inadmissible reason ->
-           Printf.sprintf
-             "%s; leave it out of the step, or state how the service switches it: %s in [%s.%s]"
-             reason
-             Runtime_toml_models.thinking_control_format_key
-             table
-             Runtime_number_key.capabilities_table))
+         | Levels_unsaid reason ->
+           capability reason Runtime_toml_models.accepted_reasoning_efforts_key
+         | Control_unsaid reason ->
+           capability reason Runtime_toml_models.thinking_control_format_key
+         | Not_taken reason -> reason ^ "; leave it out of the step"))
 ;;
 
 let step_faults ~snapshot ~knows ~described ~made (step : order_step) : Refusal.step_fault list =
@@ -57,17 +63,26 @@ let step_faults ~snapshot ~knows ~described ~made (step : order_step) : Refusal.
     | None, None -> [ Unknown_window ]
     | Some _, (Some _ | None) | None, Some _ ->
       let takes =
-        match
-          stated (fun spec ->
-            Option.bind spec.capabilities (fun capabilities -> capabilities.accepted_reasoning_efforts))
-        with
-        | Some _ as own -> own
-        | None -> Catalog.efforts snapshot step.service ~model:step.model
+        Catalog.efforts
+          snapshot
+          step.service
+          ~model:step.model
+          ~stated:
+            (stated (fun spec ->
+               Option.bind spec.capabilities (fun capabilities ->
+                 capabilities.accepted_reasoning_efforts)))
       in
       List.filter_map Fun.id [ window_fault made; thinking_fault ~takes ~made step ])
 ;;
 
-let check (config : config) (runtimes : Runtime_instance.t list) =
+type refused_step =
+  { refusal : Refusal.order_refusal
+  ; asked_for : string list  (** The runtimes the step makes. *)
+  }
+
+(* The service tables nobody reads, and each order with the steps it cannot
+   run. *)
+let judge (config : config) (runtimes : Runtime_instance.t list) =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
   let knows service =
     Catalog.knows snapshot service
@@ -87,17 +102,47 @@ let check (config : config) (runtimes : Runtime_instance.t list) =
            List.exists (fun call -> String.equal call.runtime_id runtime.id) calls)
         runtimes
     in
+    let asked_for = List.map (fun (call : step_call) -> call.runtime_id) calls in
     step_faults ~snapshot ~knows ~described:(described step) ~made step
-    |> List.map (fun fault -> Refusal.Step_refused { order = order.id; index; step; fault })
+    |> List.map (fun fault ->
+      { refusal = Refusal.Step_refused { order = order.id; index; step; fault }; asked_for })
   in
-  let refusals =
-    List.filter_map
+  ( List.filter_map
       (fun (service : service) ->
          if knows service.name then None else Some (Refusal.Service_table_unknown service.name))
       services
-    @ List.concat_map (fun order -> List.concat (List.mapi (of_step order) order.steps)) declared
-  in
-  match refusals with
+  , List.map (fun order -> order, List.concat (List.mapi (of_step order) order.steps)) declared )
+;;
+
+let refusals_of refused = List.map (fun { refusal; asked_for = _ } -> refusal) refused
+
+let check config runtimes =
+  let tables, orders = judge config runtimes in
+  match tables @ List.concat_map (fun (_, refused) -> refusals_of refused) orders with
   | [] -> Ok ()
-  | _ :: _ -> Error refusals
+  | _ :: _ as refusals -> Error refusals
+;;
+
+type passed =
+  { refusals : Refusal.order_refusal list
+  ; runtime_ids : string list
+  }
+
+let pass_over config (runtimes : Runtime_instance.t list) =
+  let tables, orders = judge config runtimes in
+  let refused = List.concat_map snd orders in
+  let runtime_ids = List.concat_map (fun { asked_for; refusal = _ } -> asked_for) refused in
+  let runs ({ runtime_id; account = _ } : step_call) =
+    (not (List.mem runtime_id runtime_ids))
+    && List.exists (fun (r : Runtime_instance.t) -> String.equal r.id runtime_id) runtimes
+  in
+  let emptied ((order : order), refused) =
+    match refused with
+    | _ :: _ when not (List.exists (fun step -> List.exists runs step.calls) order.steps) ->
+      refusals_of refused
+    | [] | _ :: _ -> []
+  in
+  match List.concat_map emptied orders with
+  | [] -> Ok { refusals = tables @ refusals_of refused; runtime_ids }
+  | _ :: _ as refusals -> Error refusals
 ;;

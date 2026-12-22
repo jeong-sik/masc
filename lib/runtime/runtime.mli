@@ -854,7 +854,8 @@ val source_config : unit -> Runtime_schema.config option
 
 val turned_off_ids : unit -> string list
 (** The bindings the loaded file declares and turns off ([enabled = false]
-    on the binding or its provider), from the same loaded state as
+    on the binding or its provider), and the ones of the steps this server came
+    up past, from the same loaded state as
     {!get_runtimes}. An exact-lane slot naming one is dropped, not refused
     (RFC exact-lane-walks-one-slot-list §3.2 Q5). Boot and the deployment
     preflight judge the loaded file with these; a save preview judges its

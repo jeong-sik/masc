@@ -17,12 +17,14 @@ type drop_reason =
           [*_not_declared] pair. A provider no enabled binding names is not
           checked, as an unused [providers.x] row is not. *)
   | Execution_unbuildable of string
+  | Passed_over
       (** Why a binding did not become a runtime. Closed so consumers decide per
           case instead of matching the rendered text: the [*_not_declared] pair
           is a dangling reference (an operator typo, fatal at
           {!Runtime.load_list}), while a disabled binding or provider is a choice the
           operator wrote down and [Execution_unbuildable] is an adapter
-          capability limit — both non-fatal. *)
+          capability limit — both non-fatal. [Passed_over] is a step of an order
+          that a save refuses and a server that comes up goes past. *)
 
 val string_of_drop_reason : drop_reason -> string
 (** Operator-facing rendering. Single source for the wording, so a reason read

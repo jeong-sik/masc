@@ -30,6 +30,7 @@ capabilities_base = "openai_chat_extended"
 model_id = "roomy"
 suggested_clients = ["claude_code"]
 base = "anthropic"
+anthropic_thinking_control = "always_adaptive"
 max_context_tokens = 1000000
 accepted_reasoning_efforts = ["low", "high"]
 
@@ -190,32 +191,54 @@ let test_a_fault_names_its_step () =
        (config [ {|service = "claude-code", model = "unheard-of"|}; short ^ {|, effort = "high"|} ]))
 ;;
 
-(* A switch goes out with the request or the step is refused, and the refusal
-   says which key of the model would let it. *)
-let test_a_switch_nobody_can_send () =
-  let refuse label ~saying ?(facts = "") step =
+(* What the step says of thinking goes out with the request or the step is
+   refused, and the refusal says what is missing from the model's table. *)
+let test_thinking_the_request_cannot_carry () =
+  let refuse label ~key ~saying ?(facts = "") step =
     match load (Printf.sprintf "%s%s" (config [ roomy; step ]) facts) with
     | Error (Runtime_config_error.Orders_refused [ refusal ]) ->
       let { path; message } : Runtime_toml.parse_error =
         Runtime_config_error.error_of_order_refusal refusal
       in
-      check string label (at ".thinking") path;
+      check string label (at key) path;
       check bool (label ^ ": " ^ message) true (String_util.contains_substring message saying)
     | Error failure -> failf "%s: refused for another reason: %s" label (describe failure)
     | Ok _ -> failf "%s was accepted" label
   in
   let off = {|service = "own", model = "thinker", thinking = false|} in
+  let high = {|service = "own", model = "thinker", effort = "high"|} in
   let thinker = "\n[runtime.services.own.models.thinker]\nmax-context = 65536\ntools-support = true\n" in
+  let capabilities = "[runtime.services.own.models.thinker.capabilities]\n" in
   refuse
     "a model nobody says reasons"
+    ~key:".thinking"
     ~saying:"thinking-support in [runtime.services.own.models.thinker]"
     ~facts:thinker
     off;
   refuse
     "a model with no way to stop"
+    ~key:".thinking"
     ~saying:"thinking-control-format in [runtime.services.own.models.thinker.capabilities]"
     ~facts:(thinker ^ "thinking-support = true\n")
     off;
+  refuse
+    "a level of a model that lists none"
+    ~key:".effort"
+    ~saying:"accepted-reasoning-efforts in [runtime.services.own.models.thinker.capabilities]"
+    ~facts:thinker
+    high;
+  refuse
+    "a level no field of the request carries"
+    ~key:".effort"
+    ~saying:"thinking-control-format in [runtime.services.own.models.thinker.capabilities]"
+    ~facts:(thinker ^ capabilities ^ "accepted-reasoning-efforts = [\"low\", \"high\"]\n")
+    high;
+  refuse
+    "a model that always thinks"
+    ~key:".effort"
+    ~saying:"cannot disable always-on adaptive thinking; leave it out of the step"
+    ~facts:"\n[providers.claude]\nprotocol = \"anthropic-compatible-http\"\nendpoint = \"https://claude.invalid\"\n"
+    {|service = "claude", model = "roomy", effort = "none"|};
   check
     (list (pair string int))
     "a model with one"
@@ -227,23 +250,29 @@ let test_a_switch_nobody_can_send () =
            thinking-control-format = \"chat-template-kwargs\"\n"))
 ;;
 
-(* The client's own flags bound what a step may ask, with a row for the model
-   or without one. *)
+(* The client's own flags bound what a step may ask, whoever lists the levels
+   of the model. *)
 let test_claude_code_has_levels_of_its_own () =
   let described =
-    "[runtime.services.claude-code.models.newer]\nmax-context = 500000\n"
+    "[runtime.services.claude-code.models.newer]\nmax-context = 500000\n\n\
+     [runtime.services.claude-code.models.calm]\nmax-context = 500000\n\
+     [runtime.services.claude-code.models.calm.capabilities]\n\
+     accepted-reasoning-efforts = [\"none\", \"low\", \"ultra\"]\n"
   in
   let newer = {|service = "claude-code", model = "newer"|} in
+  let calm = {|service = "claude-code", model = "calm"|} in
   check
     (list (pair string int))
-    "thinking turned off, and a level of a model without a row"
-    [ "subscription.roomy-none", 1000000; "subscription.newer-max", 500000 ]
-    (windows (described ^ config [ roomy ^ {|, effort = "none"|}; newer ^ {|, effort = "max"|} ]));
-  check
-    (list string)
-    "a level the client has no flag for"
-    [ at ".effort" ]
-    (refused (described ^ config [ roomy; newer ^ {|, effort = "ultra"|} ]))
+    "a level of a model without a list, and thinking turned off where the list has it"
+    [ "subscription.newer-max", 500000; "subscription.calm-none", 500000 ]
+    (windows (described ^ config [ newer ^ {|, effort = "max"|}; calm ^ {|, effort = "none"|} ]));
+  let refuse label step =
+    check (list string) label [ at ".effort" ] (refused (described ^ config [ newer; step ]))
+  in
+  refuse "a level the client has no flag for" (newer ^ {|, effort = "ultra"|});
+  refuse "the same level, stated by the table" (calm ^ {|, effort = "ultra"|});
+  refuse "a model that thinks by its row" (roomy ^ {|, effort = "none"|});
+  refuse "a model nobody says can stop" (newer ^ {|, effort = "none"|})
 ;;
 
 (* An ACP client says which levels it takes when a session starts, so a save
@@ -298,6 +327,50 @@ let test_a_service_table_nobody_reads () =
     (refused ("[runtime.services.claude_code]\nstart = \"by_keeper\"\n" ^ config [ roomy ]))
 ;;
 
+(* A new build can come with a catalog that refuses a step the last one took. A
+   save says so, and a server that comes up walks past the step as long as the
+   order has another. *)
+let test_a_server_comes_up_past_a_refused_step () =
+  let loaded = Runtime.For_testing.snapshot () in
+  let path = Filename.temp_file "order-admission" ".toml" in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore loaded;
+      Sys.remove path)
+    (fun () ->
+       let come_up steps =
+         let text = config steps in
+         Out_channel.with_open_bin path (fun channel -> output_string channel text);
+         ( Result.is_ok (Runtime.validate_config_text ~runtime_config_path:path text)
+         , Runtime.init_default_degraded_report ~config_path:path )
+       in
+       let gone = {|service = "claude-code", model = "renamed"|} in
+       (match come_up [ gone; short ] with
+        | true, _ -> fail "a save took the step"
+        | false, Error error -> failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
+        | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
+          (match Runtime.resolve_assignment "main" with
+           | `Lane lane ->
+             check
+               (list string)
+               "the order answers from its next step"
+               [ "codex-one.short" ]
+               (Runtime_lane.ordered_candidates lane)
+           | `Unavailable _ | `Missing -> fail "the order is gone"));
+       match come_up [ gone ] with
+       | true, _ -> fail "a save took the only step"
+       | false, Ok (Runtime.Initialized | Initialized_degraded _) ->
+         fail "an order with nobody to answer came up"
+       | false, Error error ->
+         check
+           bool
+           "the refusal names the step"
+           true
+           (String_util.contains_substring
+              (Runtime.strict_init_error_to_string error)
+              "runtime.orders.main.steps.1.model"))
+;;
+
 (* The shipped catalog, not the one above: what a client offers in the model
    list has to load when it is chosen. *)
 let test_a_model_a_client_offers_is_a_step () =
@@ -336,12 +409,13 @@ let () =
       , [ case "each service has its own window" test_each_service_has_its_own_window
         ; case "a fault names its step" test_a_fault_names_its_step
         ; case "a step is judged before its account comes" test_a_step_is_judged_before_its_account_comes
-        ; case "a switch nobody can send" test_a_switch_nobody_can_send
+        ; case "thinking the request cannot carry" test_thinking_the_request_cannot_carry
         ; case "Claude Code has levels of its own" test_claude_code_has_levels_of_its_own
         ; case "an ACP step waits for its session" test_an_acp_step_waits_for_its_session
         ; case "a binding keeps to the client's window" test_a_binding_keeps_to_the_client's_window
         ; case "a window the client does not take" test_a_window_the_client_does_not_take
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
+        ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
         ; test_case
             "a model a client offers is a step"
             `Quick

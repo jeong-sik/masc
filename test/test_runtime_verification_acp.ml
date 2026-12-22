@@ -4,6 +4,11 @@ open Alcotest
 module Verify = Runtime_verification
 
 let test_acp_verification_identity () =
+  (* A Muse host keeps what it unpacks in the user's config folder. *)
+  let config_home = Filename.temp_dir "acp-model-check-config-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree config_home)
+  @@ fun () ->
+  Unix.putenv "XDG_CONFIG_HOME" config_home;
   let script = Unix.realpath "fixtures/verification_acp.py" in
   let probe ?(driver = "kimi_code") ?(effort = "") api_name scenario =
     let source = Printf.sprintf {|

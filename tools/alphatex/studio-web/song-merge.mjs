@@ -80,8 +80,9 @@ function clashes(tracks, parts, saved) {
 
 // What another editor saved, with what was changed here since `base` on top, or
 // `theirs` itself where it has all of that. Undefined where the two do not go together,
-// as with two new parts on one channel of a phrase file.
+// as with two edits of one recording or two new parts on one channel of a phrase file.
 export function mergedSong(song, base, mine, theirs) {
+  if (song.kind === 'audio') return undefined
   const tracks = mergedItems(base.tracks, mine.tracks, theirs.tracks, mergedTrack)
   const parts = mergedItems(base.parts, mine.parts, theirs.parts, mergedPart)
   if (!tracks || !parts || clashes(tracks, parts, theirs.tracks)) return undefined
@@ -91,23 +92,38 @@ export function mergedSong(song, base, mine, theirs) {
   return areSame(tracks, theirs.tracks) && areSame(parts, theirs.parts) ? theirs : { tracks, parts }
 }
 
-// Earlier states of the song, to go back to after a save turned `base` into
-// `saved`. A note that the file no longer holds is one to put in, with a new ID.
-export function restorable(states, base, saved) {
+// Makes an earlier state of the song one to go back to after a save turned `base`
+// into `saved`. A note that the file no longer holds is one to put in, with a new ID.
+export function restoring(song, base, saved) {
+  if (song.kind === 'audio') return state => state
   const renamed = new Map()
   for (const [index, { notes }] of base.tracks.entries()) {
     const kept = byId(saved.tracks[index].notes)
     for (const note of notes) if (!kept.has(note.id)) renamed.set(note.id, 'new:' + crypto.randomUUID())
   }
   // Most states share most of their tracks.
-  const done = new Map()
+  const done = new WeakMap()
   const restored = track => {
     if (!done.has(track)) done.set(track, !track.notes.some(note => renamed.has(note.id)) ? track
       : { ...track, notes: track.notes.map(note => renamed.has(note.id) ? { ...note, id: renamed.get(note.id) } : note) })
     return done.get(track)
   }
-  return states.map(({ tracks, parts }) => ({ tracks: tracks.map(restored), parts }))
+  return ({ tracks, parts }) => ({ tracks: tracks.map(restored), parts })
 }
+
+// Puts a state that was undone on top of a save from elsewhere. Where the two do not go
+// together it stays in place of the save, and is marked as lacking it.
+export const redoing = (song, base, saved, restore) => state => {
+  const merged = mergedSong(song, base, state, saved)
+  return merged && !state.lacking ? merged : { ...merged ?? restore(state), lacking: true }
+}
+
+// Undo and redo go by steps, functions that give the state they lead to. A save changes
+// where every step leads, and each is worked out only when it is taken, so that a long
+// history does not hold the page up. The dashboard keeps the steps when it closes the page.
+// They are made here, where they cannot keep the page itself in memory.
+export const stepTo = state => () => state
+export const changedSteps = (steps, change) => steps.map(step => () => change(step()))
 
 // The tracks and parts that two states of a song do not have alike.
 export function changedTracks(base, theirs) {

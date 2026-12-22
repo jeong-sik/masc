@@ -1,0 +1,27 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mergedSong } from '../studio-web/song-merge.mjs'
+
+const note = (id, tick, pitch) => ({ id, tick, duration: 240, pitch, velocity: 90 })
+const bass = { id: 'track-0-0', name: 'Bass', channel: 0, notes: [note('a', 0, 40)] }
+const lead = { id: 'lead', name: 'Lead', channel: 1, program: 80, notes: [note('h', 0, 84)] }
+const played = (item, ...notes) => ({ ...item, notes: [...item.notes, ...notes] })
+const state = (track, ...parts) => ({ tracks: [track], parts })
+const merged = (base, mine, theirs) => mergedSong({ id: 'song', kind: 'midi' }, base, mine, theirs)
+
+test('what two editors changed at once is all in the merged song', () => {
+  const theirs = played(bass, note('k', 480, 41))
+  assert.deepEqual(merged(state(bass), state({ ...bass, sound: { level: 70 } }), state(theirs)), state({ ...theirs, sound: { level: 70 } }))
+  assert.deepEqual(merged(state(bass, lead), state(bass, { ...lead, level: 70 }), state(theirs, lead)), state(theirs, { ...lead, level: 70 }))
+  // A part taken away here stays away.
+  assert.deepEqual(merged(state(bass, lead), state(bass), state(theirs, lead)), state(theirs))
+  // A new part of both, as after a save whose answer was lost, holds the notes of both.
+  const both = merged(state(bass), state(bass, played(lead, note('m', 480, 85))), state(bass, played(lead, note('k', 960, 86))))
+  assert.deepEqual(both.parts[0].notes.map(({ id }) => id).sort(), ['h', 'k', 'm'])
+})
+
+test('a part that one editor took away while the other changed it is left to the musician', () => {
+  const changed = state(bass, played(lead, note('m', 480, 85)))
+  assert.equal(merged(state(bass, lead), changed, state(bass)), undefined)
+  assert.equal(merged(state(bass, lead), state(bass), changed), undefined)
+})

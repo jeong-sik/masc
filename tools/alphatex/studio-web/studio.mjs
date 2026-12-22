@@ -6,7 +6,7 @@ import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound,
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
 import { editOverlaps, phraseOf, placed, quantized, shifted, stepOccupancy, tieTarget } from './note-edits.mjs'
-import { changedTracks, mergedSong, restorable } from './song-merge.mjs'
+import { changedSteps, changedTracks, mergedSong, redoing, restoring, stepTo } from './song-merge.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -647,7 +647,7 @@ export function mountStudio(host, bridge) {
   }
   function commit(next) {
     stopTake()
-    past.push(draft)
+    past.push(stepTo(draft))
     future = []
     draft = next
     render()
@@ -1273,9 +1273,9 @@ export function mountStudio(host, bridge) {
     const id = ++owner
     const commands = [ui.create, ui.import, ui.startImport, ui.cprImport, ui.library, ui.reload, ui.export, ui.addTrack]
     for (const el of commands) el.disabled = true
-    let told = false
     try {
       message('')
+      told = false
       return await fn()
     } catch (e) {
       if (propagate) throw e
@@ -1294,7 +1294,7 @@ export function mountStudio(host, bridge) {
         ui.document.removeAttribute('aria-busy')
         for (const el of commands) el.disabled = false
         render()
-        if (missed) void catchUp(told)
+        if (missed) void catchUp()
       }
     }
   }
@@ -1302,40 +1302,43 @@ export function mountStudio(host, bridge) {
   // returns the tracks that came changed. From there, undo leads back through what
   // this page has shown. Where the two do not go together it says so and changes nothing.
   function takeIn(saved) {
-    const whole = song.kind === 'audio' || saved.source?.data !== song.source?.data
-    const before = baseline, theirs = initialDraft(saved), next = !dirty() ? theirs : whole ? undefined : mergedSong(song, before, draft, theirs)
+    const audio = song.kind === 'audio', reimported = saved.source?.data !== song.source?.data
+    const before = baseline, theirs = initialDraft(saved)
+    const next = !dirty() ? theirs : reimported ? undefined : mergedSong(saved, before, draft, theirs)
     if (!next) {
       refused = saved.revision
       message(apartMessage)
       return undefined
     }
-    if (whole) {
+    if (reimported) {
       const state = viewport()
       install(saved)
       restoreView(state)
       remember()
       return []
     }
+    const restore = restoring(saved, before, theirs)
+    past = changedSteps([...past, stepTo(draft)], restore)
+    future = changedSteps(future, redoing(saved, before, theirs, restore))
     // Values that are typed and not applied yet stay in their fields.
     const shown = () => fields.map((name) => ui[name].value), typed = shown()
-    drawRoll()
+    if (!audio) drawRoll()
     const drawn = shown()
-    past = restorable([...past, draft], before, theirs)
-    // What was undone here can be done again on top of the save.
-    future = future.flatMap((state) => mergedSong(song, before, state, theirs) ?? [])
+    refused = undefined
     song = saved
     baseline = theirs
     draft = next
     render()
     fields.forEach((name, i) => { if (typed[i] !== drawn[i]) ui[name].value = typed[i] })
-    refreshSound()
+    if (!audio) refreshSound()
     remember()
-    return changedTracks(before, theirs)
+    return audio ? [] : changedTracks(before, theirs)
   }
   const apartMessage = '다른 곳에서 이 곡을 저장했는데 여기서 고친 것과 합치지 못했습니다. 편집본을 다른 이름으로 저장하거나 저장본을 다시 여세요.'
   function tellTaken(changed) {
     const names = changed.slice(0, 3).map(({ name }) => name).join(', ') + (changed.length > 3 ? ' 외 ' + (changed.length - 3) + '개' : '')
-    message('다른 곳에서 저장한 변경을 불러왔습니다' + (names && ': ' + names) + '.' + (past.length ? ' 실행 취소로 되돌릴 수 있습니다.' : ''))
+    message('다른 곳에서 저장한 변경을 불러왔습니다' + (names && ': ' + names) + '.'
+      + (past.length ? ' 실행 취소로 되돌릴 수 있습니다.' : ' 원본 파일이 바뀌어 실행 취소 기록은 지웠습니다.'))
   }
   // What comes in from elsewhere waits until no pointer is down: its message
   // moves the page, and would move it under a drag.
@@ -1354,9 +1357,9 @@ export function mountStudio(host, bridge) {
   const move = (e) => { if (!e.buttons && held.has(e.pointerId)) release(e) }
   window.addEventListener('pointermove', move, true)
   // Another editor, such as a Keeper, can save the song that is open here.
-  let looking = false, missed = false, refused, doubt
   // `told`: the page already says that the song was saved elsewhere, and what to do.
-  async function catchUp(told = false) {
+  let looking = false, missed = false, told = false, refused, doubt
+  async function catchUp() {
     missed = true
     if (looking) return
     looking = true
@@ -1381,7 +1384,7 @@ export function mountStudio(host, bridge) {
     } catch (e) {
       if (!told) message(doubt = '다른 곳에서 저장한 것이 있는지 확인하지 못했습니다. ' + e.message)
     } finally {
-      looking = false
+      looking = told = false
     }
   }
   function remember() {
@@ -1421,8 +1424,8 @@ export function mountStudio(host, bridge) {
       }
       baseline = prior.baseline
       draft = recover(prior.draft)
-      past = prior.past.map(recover)
-      future = prior.future.map(recover)
+      past = prior.past
+      future = prior.future
     }
     if (prior) restoreView(prior.viewport)
     remember()
@@ -1580,7 +1583,9 @@ export function mountStudio(host, bridge) {
       } catch (error) {
         if (!isConflict(error)) throw error
         const saved = await bridge.command({ op: 'open', id: song.id }).catch(() => { throw error })
-        if (active() && takeIn(saved)) message('다른 곳에서 먼저 저장했습니다. 그 위에 여기서 고친 것을 얹었으니 확인하고 다시 저장하세요.')
+        // After a save whose answer was lost, the song holds what is here already.
+        if (active() && takeIn(saved)) message(dirty()
+          ? '다른 곳에서 먼저 저장했습니다. 그 위에 여기서 고친 것을 얹었으니 확인하고 다시 저장하세요.' : '저장했습니다.')
         return
       }
       if (active()) {
@@ -1590,7 +1595,7 @@ export function mountStudio(host, bridge) {
         song = result
         baseline = initialDraft(result)
         draft = baseline
-        if (song.kind !== 'audio') [past, future] = [past, future].map((states) => restorable(states, before, baseline))
+        past = changedSteps(past, restoring(song, before, baseline))
         render()
         remember()
         message('저장했습니다.')
@@ -1702,10 +1707,11 @@ export function mountStudio(host, bridge) {
   function undo(from, to) {
     if (!busy && from.length) {
       stopTake()
-      to.push(draft)
-      draft = from.pop()
+      to.push(stepTo(draft))
+      draft = from.pop()()
       render()
       if (song.kind !== 'audio') refreshSound()
+      if (from === future && draft.lacking) message('다시 실행한 편집과 합칠 수 없어, 다른 곳에서 저장한 변경을 뺐습니다. 실행 취소로 되돌릴 수 있습니다.')
       // A save that did not go together with the edits here comes in once they are gone.
       if (refused && !dirty()) {
         refused = undefined

@@ -88,7 +88,7 @@ let list_directory path =
         Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
           let stat = Unix.fstat fd in
           let input = {path; resolved = Some resolved; version = Version.version_of_stats stat;
-                       parents = (resolved, identity stat) :: parents} in
+                       parents = (resolved, Directory stat) :: parents} in
           Ok (Some (input, names fd)))
       with
       | End_of_file -> Error "directory changed while reading"

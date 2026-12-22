@@ -66,6 +66,11 @@ let usage_window_name = function
   | Other -> "OTHER"
 ;;
 
+let media_seat_name : Runtime_schema.media_seat -> string = function
+  | Reads_images -> "READS_IMAGES"
+  | Makes_images -> "MAKES_IMAGES"
+;;
+
 let service_label service =
   match Runtime_service.label service with
   | Some label -> label
@@ -140,6 +145,28 @@ let settings_type ~standing ~failed_attempt =
         ; field "resumesAt" float (fun (order : View.order) -> order.resumes_at)
         ; field "fusionSeats" (all string) (fun (order : View.order) -> order.fusion_seats)
         ; field "spareUnreached" (all int) (fun (order : View.order) -> order.spare_unreached)
+        ]
+  in
+  let job_type =
+    Schema.obj "ModelJob"
+      ~fields:
+        [ field "name" (req string) (fun (job : View.job) -> job.name)
+        ; field "required" (req bool) (fun (job : View.job) -> job.required)
+        ; field "enabled" (req bool) (fun (job : View.job) -> job.enabled)
+        ; field "maxOutputTokens" int (fun (job : View.job) -> job.max_output_tokens)
+        ; field "steps" (all step_type) (fun (job : View.job) -> job.steps)
+        ; field "answersNow" position_type (fun (job : View.job) -> job.answers_now)
+        ; field "resumesAt" float (fun (job : View.job) -> job.resumes_at)
+        ]
+  in
+  let media_seat_type =
+    Schema.obj "ModelMediaSeat"
+      ~fields:
+        [ field
+            "seat"
+            (req (enum "ModelMediaSeatKind" media_seat_name Runtime_schema.all_of_media_seat))
+            (fun (seat : View.seat) -> seat.seat)
+        ; field "step" step_type (fun (seat : View.seat) -> seat.step)
         ]
   in
   let usage_type =
@@ -280,5 +307,7 @@ let settings_type ~standing ~failed_attempt =
       ; field "orders" (all order_type) (fun settings -> settings.view.orders)
       ; field "services" (all service_type) (fun settings -> settings.view.services)
       ; field "keepers" (all keeper_type) (fun settings -> settings.view.keepers)
+      ; field "jobs" (all job_type) (fun settings -> settings.view.jobs)
+      ; field "media" (all media_seat_type) (fun settings -> settings.view.media)
       ]
 ;;

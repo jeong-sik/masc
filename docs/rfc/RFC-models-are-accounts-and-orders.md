@@ -239,7 +239,7 @@ MCP 배정, Keeper 만들기, 프리셋 되돌리기, 설치도 같은 함수로
 - 앞 칸이 방금 실패했으면 그 실패. 시간 초과나 5xx 는 순서를 바꾸지 않으므로, 다음에 부를 칸과 마지막에 답한 칸이 다를 수 있다
 - 그 순서와 칸을 쓰는 Keeper
 
-다음에 부를 칸은 실제 턴이 걷는 것과 같은 함수(`Runtime.lane_walk`, `Runtime_candidate_standing.order`)로 계산한다.
+다음에 부를 칸은 실제 턴이 걷는 것과 같은 함수(`Runtime.lane_walk`, `Runtime_candidate_standing.order`)로 계산한다. 내부 작업은 작업이 걷는 함수(`Runtime_candidate_standing.order_exact`)로 계산한다. 서버가 그 작업에서 빼놓은 계정은 세지 않는다. 본문 시간 한도가 없는 HTTP 계정이나, 완료 심사를 할 수 없는 클라이언트가 그렇다.
 
 ### D10. 화면은 하나다
 

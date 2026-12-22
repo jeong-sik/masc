@@ -74,6 +74,13 @@
   (names fresh_file_write_stubs)))
 
 (library
+ (name directory_entries)
+ (package masc)
+ (modules directory_entries)
+ (flags (:standard -w +4+33+37))
+ (libraries fs_compat_internal unix eio eio.unix))
+
+(library
  (name fs_compat)
  (public_name masc.fs_compat)
  (modules

@@ -1443,6 +1443,18 @@ let tool_in_row_start start =
   | exception Yojson.Json_error _ -> None
 ;;
 
+(* The selector and projection are supplied by the caller. Their failures
+   say nothing about the ledger and must never trigger an index rebuild. *)
+exception Projection_raised of exn * Printexc.raw_backtrace
+
+let[@inline] project f =
+  match f () with
+  | value -> value
+  | exception ((Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _) as exn) ->
+    let trace = Printexc.get_raw_backtrace () in
+    raise_notrace (Projection_raised (exn, trace))
+;;
+
 (* Each row is read, checked and handed to [f] before the next one is read,
    so a caller that keeps only a small projection never holds the parsed
    bodies of the whole selection at once. Rows that follow each other in one
@@ -1453,7 +1465,7 @@ let tool_in_row_start start =
    wanted 184 of 4,973 rows. Parsing every one of them whole, each through its
    own open, kept the other readers of the ledger waiting for up to 4.6 s. *)
 let map_locations ?(wants = Fun.const true) ~files ~f locations =
-  let refused = Option.fold ~none:false ~some:(fun tool -> not (wants tool)) in
+  let refused = Option.fold ~none:false ~some:(fun tool -> not (project (fun () -> wants tool))) in
   let rec rows_of_file channel ~path acc = function
     | ((row_path, offset, length, _, _, _) as location) :: rest
       when String.equal row_path path ->
@@ -1465,7 +1477,7 @@ let map_locations ?(wants = Fun.const true) ~files ~f locations =
         if refused (tool_of_row json)
         then rows_of_file channel ~path acc rest
         else (
-          match f location json with
+          match project (fun () -> f location json) with
           | Some value -> rows_of_file channel ~path (value :: acc) rest
           | None -> rows_of_file channel ~path acc rest)
     | ([] | _ :: _) as rest -> Ok (acc, rest)
@@ -1578,7 +1590,9 @@ let with_index_opt ~on_scan ~store:ledger ~read =
         match attempt () with
         | Ok _ as result -> result
         | Error detail as error -> discard ~because:detail; error
-    with Continuity_unavailable detail -> Error detail)
+    with
+    | Continuity_unavailable detail -> Error detail
+    | Projection_raised (exn, trace) -> Printexc.raise_with_backtrace exn trace)
 ;;
 
 let with_index ~store ~read = with_index_opt ~on_scan:None ~store ~read
@@ -1595,7 +1609,7 @@ let latest_by_keeper ~store ~keeper_names ~project =
             | name :: rest ->
               reset_stmt stmt;
               let* locations = select_with_stmt index stmt ~keeper_name:(Some name) ~n:1 in
-              let* values = map_locations ~files ~f:(fun _ -> project) locations in
+              let* values = map_locations ~files ~f:(fun _ row -> Some (project row)) locations in
               let rows = match values with
                 | [] -> rows
                 | value :: _ -> String_map.add name value rows

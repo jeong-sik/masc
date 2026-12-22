@@ -107,7 +107,9 @@ type timeline_call =
 
 let timeline_call json =
   match json_float_opt_member "ts" json, json_string_opt_member "tool" json with
-  | Some ts_unix, Some tool_name ->
+  | Some ts_unix, Some tool_name when Keeper_memory_time.displayable ts_unix ->
+      let trace = Keeper_row_facts.trace_id json in
+      let turn = Keeper_row_facts.turn_number "keeper_turn_id" json in
       let outcome = Tool_result.recorded_call_outcome json in
       let outcome_word = outcome_word_of_tool_call outcome in
       let duration_ms = json_float_opt_member "duration_ms" json in
@@ -119,17 +121,17 @@ let timeline_call json =
       in
       let event =
         timeline_event_json
-           ?trace_id:(Keeper_row_facts.trace_id json)
-           ?keeper_turn_id:(keeper_turn_id_of_json json)
+           ?trace_id:trace ?keeper_turn_id:turn
            ?task_id:(json_string_opt_member "task_id" json)
            ~goal_ids:(goal_ids_of_json json)
            ~ts_unix ~kind:"tool_call"
            ~title:(Printf.sprintf "Tool · %s" tool_name)
            ~summary ~severity:(severity_of_tool_call outcome) ()
       in
-      Some { event; trace = Keeper_row_facts.trace_id json
-           ; turn = Keeper_row_facts.turn_number "keeper_turn_id" json; at = ts_unix }
-  | _ -> None
+      Ok { event; trace; turn; at = ts_unix }
+  | Some _, Some _ | None, _ -> Error "tool call has no displayable timestamp"
+  | Some _, None -> Error "tool call has no name"
+;;
 
 let live_pending_approval_timeline_event json =
   match json_float_opt_member "requested_at" json with

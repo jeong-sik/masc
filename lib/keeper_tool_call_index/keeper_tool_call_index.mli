@@ -78,14 +78,15 @@ val current_frontier :
 val latest_by_keeper :
   store:Dated_jsonl.t ->
   keeper_names:string list ->
-  project:(Yojson.Safe.t -> 'a option) ->
+  project:(Yojson.Safe.t -> 'a) ->
   ((keeper_name:string -> 'a option), string) result
 (** Read the newest row of each requested Keeper under one ledger
     observation, in the order used by [recent_rows]. The returned lookup
     is immutable. It only holds the projected values. [project] must be
     pure and non-blocking, runs in the index worker and may run again on
-    retry. Returning [None] omits the value, without substituting an older
-    row. A read failure applies to the whole observation. *)
+    retry. A storage failure applies to the whole observation. Projector
+    exceptions propagate without invalidating the index. Use a result value
+    to represent a failure specific to one Keeper. *)
 
 val recent_rows :
   store:Dated_jsonl.t ->

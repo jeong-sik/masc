@@ -6506,6 +6506,12 @@ frequency = "FM 98.7"
         result = await self.call(None, "radio_scripts", script_id=ref["script_id"])
         self.assertEqual((await self.call("host-a", "radio_scripts", include_closed=True))["scripts"][0]["script_id"],
                          ref["script_id"])
+        # A script that is named is the answer. The list options change nothing about it.
+        self.assertEqual(await self.call(None, "radio_scripts", script_id=ref["script_id"], include_closed=True,
+                                         before=ref["script_id"]), result)
+        await self.call("host-b", "radio_scripts", script_id=ref["script_id"], include_closed=True, rejected=True)
+        await self.call("host-a", "radio_scripts", script_id=ref["script_id"], channel="cinema",
+                        include_closed=True, rejected=True)
         self.assertEqual([r["reviewer"] for r in result["history"]], ["night-editor", EDITOR])
         self.assertEqual([r["decision"] for r in result["history"]], ["approve", "revise"])
         self.assertEqual((result["voice_status"], result["track_status"]), ("finished", "playing"))

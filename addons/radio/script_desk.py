@@ -804,8 +804,6 @@ class ScriptDesk:
                 raise ValueError("The delivery does not identify a current script revision")
             script_id = authorized
         if script_id is not None:
-            if before is not None or include_closed:
-                raise ValueError("Use before and include_closed only for the list")
             row = self._get(script_id)
             if channel is not None and channel != row["channel"]:
                 raise ValueError("Script belongs to another channel")

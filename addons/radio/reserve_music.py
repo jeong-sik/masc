@@ -485,9 +485,11 @@ class MusicReserve:
         window = self._opening(air, ch, now, booking=True, probe=probe)
         if not window or not window.question:
             return None
-        spots = self._spots(air, ch, now, remaining)
+        service = StationService(air.store, ch.id, air.config.station, now)
+        spots = service.playable(air.breaks, remaining, observe=bool(probe))
         if probe:
-            return next((clip for clip in spots if air.breaks.can_supply(clip.filename)), None)
+            first = next(spots, None)
+            return first.clip if first is not None else None
         return air.breaks.choose_spot(ch.id, spots)
 
     def panel_song(self, air, ch, key, now, *, probe: PanelProbe | None = None):
@@ -502,18 +504,9 @@ class MusicReserve:
             return clip
         return None
 
-    @staticmethod
-    def _spots(air, ch, now, remaining, *, service: StationService | None = None):
-        st = air.config.station
-        service = service or StationService(air.store, ch.id, st, now)
-        return air.breaks.due_spots(
-            ch.id, remaining=remaining, now=now, tz=st.tz(), window=st.timed_window_seconds,
-            last_slot=service.served, recent=service.recent,
-        )
-
     def has_due_spot(self, air, ch, now, remaining, *, observe=False, service: StationService | None = None):
-        supply = air.breaks.can_supply if observe else air.breaks.available
-        return any(supply(c.filename) for c in self._spots(air, ch, now, remaining, service=service))
+        service = service or StationService(air.store, ch.id, air.config.station, now)
+        return next(service.playable(air.breaks, remaining, observe=observe), None) is not None
 
     @staticmethod
     def _fits(air, ch, now, duration, deadline):

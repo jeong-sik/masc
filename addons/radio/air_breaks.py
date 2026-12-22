@@ -630,10 +630,7 @@ class AirBreaksMixin:
                       and any(reel.notices(ch.id, now, tz, remaining=left, allow_cut=True)))
         if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = self._booking_room(ch, now, slot_end, queued=bool(queued))
-            last_slot, recent = service.served, service.recent
-            spots = reel.due_spots(ch.id, remaining=space, now=now, tz=tz, window=st.timed_window_seconds,
-                                   last_slot=last_slot, recent=recent)
-            timed = reel.choose_spot(ch.id, spots, preferred)
+            timed = reel.choose_spot(ch.id, service.playable(reel, space), preferred)
             if timed:
                 return timed
             # A declined question frees a booked slot. Keep the requested
@@ -644,7 +641,7 @@ class AirBreaksMixin:
                 if report:
                     opening = reel.missed_opening(
                         report, channel=ch.id, now=now, tz=tz, window=st.timed_window_seconds, rest=st.timed_rest_seconds,
-                        remaining=room, last_slot=last_slot, recent_timed=recent,
+                        remaining=room, last_slot=service.served, recent_timed=service.recent,
                     )
                     if opening is None:
                         return report

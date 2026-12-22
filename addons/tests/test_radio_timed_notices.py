@@ -835,16 +835,61 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertIsNone(self.observe().world.occurrence)
 
     def test_individual_bookings_report_the_first_outstanding_minute_without_a_draw(self):
-        self.use(timed_minutes=[])
-        self.now = _kst_ts(16, 31)
-        self.reel()
-        self.campaign(minute=31)
-        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 10, None, Rotation("ad", minute=30)))
+        self.overlapping_bookings()
         with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
             reading = self.observe()
         self.assertEqual(reading.world.occurrence.slot, _kst_ts(16, 30))
         draw.assert_not_called()
         self.assertFalse(self.air.breaks.recent)
+
+    def overlapping_bookings(self):
+        self.use(timed_minutes=[])
+        self.now = _kst_ts(16, 31)
+        self.reel()
+        self.campaign(minute=31)
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 9, None, Rotation("ad", minute=30)))
+
+    async def test_rotation_cannot_spend_a_later_booking_first(self):
+        self.overlapping_bookings()
+        due = self.observe().world.occurrence
+        self.assertEqual(due.slot, _kst_ts(16, 30))
+        # The first item in the reel belongs to the newer slot.
+        with patch("station_breaks.secrets.choice", side_effect=lambda clips: clips[0]):
+            await self.air.tick()
+        self.assertEqual(self.store.last_station_slot("main"), due.slot)
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-spot-a.mp3")
+        self.now += 10
+        self.assertEqual(self.observe().world.occurrence.slot, _kst_ts(16, 31))
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+
+    def test_rotation_accepts_a_preference_only_in_the_selected_minute(self):
+        self.overlapping_bookings()
+        self.add_clip(StationClip("B", "B", "station-spot-b.mp3", 10, None, Rotation("ad", minute=30)))
+        service = StationService(self.store, "main", self.config.station, self.now)
+        reel = self.air.breaks
+        first = reel.by_filename["station-spot-a.mp3"]
+        second = reel.by_filename["station-spot-b.mp3"]
+        later = reel.by_filename["campaign.mp3"]
+        self.assertIs(reel.choose_spot("main", service.playable(reel, None), second), second)
+        reel.recent["main", False] = [first.filename]
+        self.assertIs(reel.choose_spot("main", service.playable(reel, None), later), second)
+        self.assertFalse(list(service.playable(reel, 8)))
+
+    async def test_missing_material_cannot_block_a_later_booking(self):
+        self.overlapping_bookings()
+        (self.store.audio_dir / "station-spot-a.mp3").unlink()
+        self.assertEqual(self.observe().world.occurrence.slot, _kst_ts(16, 31))
+        await self.air.tick()
+        self.assertEqual(self.store.last_station_slot("main"), _kst_ts(16, 31))
+
+    async def test_private_wait_uses_the_same_first_booking(self):
+        await self.waiting_panel(minute=31, timed=False, review=True)
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 9, None, Rotation("ad", minute=30)))
+        self.assertEqual(self.observe().world.occurrence.slot, _kst_ts(16, 30))
+        with patch("station_breaks.secrets.choice", side_effect=lambda clips: clips[0]):
+            await self.air.tick()
+        self.assertEqual(self.store.last_station_slot("main"), _kst_ts(16, 30))
 
     def test_individual_booking_starts_at_the_first_valid_hour(self):
         self.use(timed_minutes=[])

@@ -80,6 +80,14 @@ class StationService:
     def recent(self) -> dict[str, float]:
         return self._store.recent_timed_starts(self._channel, self._now - self._station.timed_rest_seconds)
 
+    def bookings(self, reel: StationBreaks) -> Iterator[Booking]:
+        st = self._station
+        return reel.bookings(self._channel, self._now, st.tz(), st.timed_window_seconds)
+
+    def playable(self, reel: StationBreaks, remaining: float | None, *, observe: bool = False) -> Iterator[Booking]:
+        return reel.playable_bookings(self.bookings(reel), station_slot=self.slot, remaining=remaining,
+                                      last_slot=self.served, recent=self.recent, observe=observe)
+
     @property
     def open(self) -> bool:
         return self.slot is not None and (self.served is None or self.served < self.slot)
@@ -348,15 +356,30 @@ class StationBreaks:
                 if slot is not None and clip.rotation.eligible(channel, now, tz, clip.duration):
                     yield Booking(slot, clip)
 
-    def due_spots(self, channel: str, *, remaining: float | None, now: float, tz, window: int,
-                  last_slot: float | None, recent: Collection[str]) -> Iterator[StationClip]:
-        for booking in self.bookings(channel, now, tz, window):
-            if booking.due(remaining=remaining, last_slot=last_slot, recent=recent):
-                yield booking.clip
+    def playable_bookings(self, bookings: Iterable[Booking], *, station_slot: int | None,
+                          remaining: float | None, last_slot: float | None, recent: Collection[str],
+                          observe: bool = False) -> Iterator[Booking]:
+        """Rotate within the first playable minute, keeping reel order on ties.
 
-    def choose_spot(self, channel: str, spots: Iterable[StationClip],
+        Playing a later individual booking first would fence out all earlier
+        minutes. In a station window every start serves that single window,
+        even when a clock change has left two physical minutes open.
+        """
+        supply = self.can_supply if observe else self.available
+        due = (b for b in bookings if b.due(remaining=remaining, last_slot=last_slot, recent=recent))
+        ordered = sorted(due, key=lambda b: b.slot) if station_slot is None else due
+        first = None
+        for booking in ordered:
+            if first is not None and booking.slot != first:
+                return
+            if supply(booking.clip.filename):
+                if station_slot is None:
+                    first = booking.slot
+                yield booking
+
+    def choose_spot(self, channel: str, spots: Iterable[Booking],
                     preferred: StationClip | None = None) -> StationClip | None:
-        valid = [clip for clip in spots if self.available(clip.filename)]
+        valid = [booking.clip for booking in spots]
         return self._rotate(channel, False, valid, preferred) if valid else None
 
     def notices(self, channel: str, now: float, tz, *, remaining: float | None = None,

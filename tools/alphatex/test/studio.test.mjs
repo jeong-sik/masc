@@ -258,6 +258,17 @@ test('edits of different notes are one change, so notes can trade places on one 
   assert.deepEqual(saved.tracks[0].notes.map(note => [note.tick, note.duration, note.velocity]), [[0, 240, 60], [1440, 960, 100]])
 })
 
+test('notes that move together after a tie are one change', () => {
+  const events = [0, 240, 480, 720].flatMap(tick => note(tick, 0, 40)).sort((x, y) => x.tick - y.tick)
+  const line = midiSourceFromEvents([...events, { tick: 960, kind: 'meta', type: 0x2f, data: [] }], { ppq: 480 })
+  const [first, second, third, fourth] = midiSourcePattern(line).notes.map(({ id }) => id)
+  // The first note comes to lie in the place that the tied one leaves.
+  const edits = [{ kind: 'tie', id: second, nextId: third }, { kind: 'change', id: first, tick: 480 },
+    { kind: 'change', id: second, tick: 720 }, { kind: 'change', id: fourth, tick: 1200 }]
+  assert.deepEqual(midiSourcePattern(applySourceEdits('midi', line, edits)).notes.map(({ start, duration }) => [start, duration]),
+    [[480, 240], [720, 480], [1200, 240]])
+})
+
 test('native phrases retain stored sound and edit through the common revisioned file', async t => {
   const { root, run } = await setup(t)
   const project = { ...newProject(), sound: { kind: 'soundfont' } }

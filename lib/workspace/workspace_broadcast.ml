@@ -1176,12 +1176,21 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
       | Some (Committed_broadcast (m, delivery)) when needs_route current ->
         let* () = confirm_replay_marker config m in
         let bound = {m with routing} in
-        let* updated = record_mention_row write_json_commit_result config bound (message_to_yojson bound)
+        let rewrite config path _ = Store.rewrite_routing config path ~before:m ~after:bound in
+        let* updated = record_mention_row rewrite config bound (message_to_yojson bound)
           |> Result.map_error unavailable in
         Ok (Some (Committed_broadcast (updated, {delivery with routing})))
       | Some (Deferred_outbox (m, delivery)) when needs_route current ->
         let updated = {m with routing} in
-        let* () = write_outbox_marker config updated |> Result.map_error unavailable in
+        let path = mention_outbox_file config m.request_id in
+        let* { mirror_error } =
+          Store.rewrite_routing config path ~before:m ~after:updated |> Result.map_error unavailable in
+        Option.iter
+          (fun detail ->
+             Log.Misc.warn
+               "workspace mention outbox mirror write failed request_id=%s: %s"
+               m.request_id detail)
+          mirror_error;
         Ok (Some (Deferred_outbox (updated, {delivery with routing})))
       | Some (Committed_broadcast _ | Deferred_outbox _) | None -> Ok current
   in

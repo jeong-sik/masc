@@ -385,6 +385,13 @@ let update_field key value = function
   | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
   | _ -> invalid_arg "workspace message envelope"
 
+let rewrite_routing config path ~(before : Masc_domain.message) ~(after : Masc_domain.message) =
+  let* current, envelope = read_receipt config path in
+  let* () =
+    if current = before then Ok () else Error "workspace message changed before routing update" in
+  let routing = Yojson.Safe.Util.member "routing" (Masc_domain.message_to_yojson after) in
+  commit_document ~previous:envelope config path (update_field "routing" routing envelope)
+
 let with_status status =
   update_field "mention_delivery" (Masc_domain.message_mention_delivery_to_yojson status)
 

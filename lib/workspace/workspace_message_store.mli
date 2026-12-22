@@ -71,6 +71,11 @@ val receipt_owner :
   config -> request_id:string -> seq:int -> from_agent:string ->
   (Keeper_id.Keeper_name.t option, string) result
 
+val rewrite_routing :
+  config -> string -> before:Masc_domain.message -> after:Masc_domain.message ->
+  (Workspace_utils.write_json_commit, string) result
+(** Change only routing in the observed stored envelope under the delivery lock. *)
+
 val settle :
   config -> Masc_domain.message -> Masc_domain.message_mention_delivery ->
   (Workspace_utils.write_json_commit, string) result

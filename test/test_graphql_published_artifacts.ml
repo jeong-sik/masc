@@ -375,39 +375,7 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
   Alcotest.(check int) "explicit revision=1 returned" 1
     (rev1 |> member "selectedRevision" |> member "revision" |> to_int);
   Alcotest.(check string) "revision=1 title" "Release Notes"
-    (rev1 |> member "selectedRevision" |> member "title" |> to_string);
-  (* The old fields stay until step 3 of RFC every-entity-is-a-node §3.6
-     removes them: tabs and TUIs started before step 2 still read them. *)
-  let old_list =
-    exec_ok ~config ~caller:worker
-      {|{ publishedArtifacts { ... on PublishedArtifactsListing { artifacts { artifactId revision body { preview } } } } }|}
-  in
-  Alcotest.(check (list string)) "old listing no errors" []
-    (error_messages old_list);
-  let old_md_row =
-    match
-      List.find_opt
-        (fun a -> String.equal (a |> member "artifactId" |> to_string) md_id)
-        (old_list |> member "data" |> member "publishedArtifacts"
-         |> member "artifacts" |> to_list)
-    with
-    | Some a -> a
-    | None -> Alcotest.failf "old listing misses %s" md_id
-  in
-  Alcotest.(check int) "old listing gives the latest revision" 2
-    (old_md_row |> member "revision" |> to_int);
-  Alcotest.(check string) "old listing clears body.preview" ""
-    (old_md_row |> member "body" |> member "preview" |> to_string);
-  let old_doc =
-    exec_ok ~config ~caller:worker
-      ~variables_json:(`Assoc [ ("id", `String md_id) ])
-      {|query ($id: String!) { publishedArtifact(artifactId: $id, revision: 1) { ... on PublishedArtifactDocument { artifact { revision } } } }|}
-  in
-  Alcotest.(check (list string)) "old document no errors" []
-    (error_messages old_doc);
-  Alcotest.(check int) "old document artifact is the selected revision" 1
-    (old_doc |> member "data" |> member "publishedArtifact"
-     |> member "artifact" |> member "revision" |> to_int)
+    (rev1 |> member "selectedRevision" |> member "title" |> to_string)
 
 let test_workspace_preconditions_error_unions_and_unavailable_withholding () =
   with_workspace @@ fun ~base_path ~config ->

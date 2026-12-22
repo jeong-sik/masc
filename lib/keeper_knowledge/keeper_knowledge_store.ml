@@ -1,0 +1,484 @@
+module Sql = Sqlite3
+module Data = Sqlite3.Data
+module K = Keeper_knowledge
+module By_id = Map.Make (Int)
+
+type t = { path : string }
+
+type error =
+  | Unavailable of string
+  | Refused of string
+
+let error_to_string = function
+  | Unavailable detail -> "the knowledge store cannot be used now: " ^ detail
+  | Refused detail -> "the knowledge store is refused: " ^ detail
+;;
+
+let ( let* ) = Result.bind
+
+(* What a return code says about the file. The statements are constant, so
+   one that does not compile ([ERROR]) names a table or column the file does
+   not have, and a row it will not take ([CONSTRAINT]) contradicts the rows
+   it holds. *)
+let failure (rc : Sql.Rc.t) detail =
+  match rc with
+  | NOTADB | CORRUPT | ERROR | CONSTRAINT -> Refused detail
+  | OK | INTERNAL | PERM | ABORT | BUSY | LOCKED | NOMEM | READONLY | INTERRUPT | IOERR
+  | NOTFOUND | FULL | CANTOPEN | PROTOCOL | EMPTY | SCHEMA | TOOBIG | MISMATCH | MISUSE
+  | NOFLS | AUTH | FORMAT | RANGE | ROW | DONE | UNKNOWN _ -> Unavailable detail
+;;
+
+let guard f =
+  try f () with
+  | Sql.Error detail | Sql.SqliteError detail | Sql.InternalError detail | Sys_error detail ->
+    Error (Unavailable detail)
+  | Unix.Unix_error (code, call, _) ->
+    Error (Unavailable (call ^ ": " ^ Unix.error_message code))
+;;
+
+let check db rc =
+  if Sql.Rc.is_success rc
+  then Ok ()
+  else Error (failure rc (Sql.Rc.to_string rc ^ ": " ^ Sql.errmsg db))
+;;
+
+let exec db sql = check db (Sql.exec db sql)
+
+let statement db sql values f =
+  match Sql.prepare db sql with
+  | exception (Sql.Error detail | Sql.SqliteError detail) ->
+    Error (failure (Sql.errcode db) detail)
+  | stmt ->
+    Fun.protect
+      ~finally:(fun () -> ignore (Sql.finalize stmt : Sql.Rc.t))
+      (fun () ->
+         let* () = check db (Sql.bind_values stmt values) in
+         f stmt)
+;;
+
+let run db sql values = statement db sql values (fun stmt -> check db (Sql.step stmt))
+
+let select db sql decode =
+  statement db sql [] (fun stmt ->
+    let rc, rows =
+      Sql.fold stmt ~init:(Ok []) ~f:(fun rows row ->
+        let* rows = rows in
+        let* row = decode row in
+        Ok (row :: rows))
+    in
+    let* () = check db rc in
+    Result.map List.rev rows)
+;;
+
+let each f values =
+  List.fold_left (fun sofar value -> Result.bind sofar (fun () -> f value)) (Ok ()) values
+;;
+
+let transaction db ~start f =
+  let* () = exec db start in
+  match f () with
+  | Ok value ->
+    let* () = exec db "COMMIT" in
+    Ok value
+  | Error _ as error ->
+    ignore (Sql.exec db "ROLLBACK" : Sql.Rc.t);
+    error
+;;
+
+let version = 1
+
+(* An item is active while [ended_in], the answer that ended it, is NULL.
+   [superseded_by] tells one that another took over from one that was
+   retracted. The next item's id, the number of answers and the place in the
+   turn log follow from the last rows, so no column repeats them. *)
+let schema =
+  Printf.sprintf
+    {|
+CREATE TABLE answers (
+  number INTEGER PRIMARY KEY CHECK (number >= 0),
+  at REAL NOT NULL,
+  read_to INTEGER NOT NULL CHECK (read_to >= 0)
+) STRICT;
+CREATE TABLE operations (
+  answer INTEGER NOT NULL REFERENCES answers (number),
+  place INTEGER NOT NULL CHECK (place >= 0),
+  operation TEXT NOT NULL,
+  PRIMARY KEY (answer, place)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE items (
+  id INTEGER PRIMARY KEY CHECK (id >= 0),
+  kind TEXT NOT NULL,
+  actor TEXT,
+  task TEXT,
+  goal TEXT,
+  words TEXT NOT NULL,
+  superseded_by INTEGER REFERENCES items (id) DEFERRABLE INITIALLY DEFERRED,
+  ended_in INTEGER REFERENCES answers (number),
+  CHECK (task IS NULL OR goal IS NULL),
+  CHECK (superseded_by IS NULL OR ended_in IS NOT NULL)
+) STRICT;
+CREATE TABLE evidence (
+  item INTEGER NOT NULL REFERENCES items (id),
+  place INTEGER NOT NULL CHECK (place >= 0),
+  row TEXT NOT NULL,
+  private_to TEXT,
+  PRIMARY KEY (item, place)
+) STRICT, WITHOUT ROWID;
+PRAGMA user_version = %d;
+|}
+    version
+;;
+
+let mistyped = Error (Refused "a column holds another type")
+
+let number = function
+  | Data.INT n when Int64.compare n 0L >= 0 && Int64.compare n (Int64.of_int max_int) <= 0 ->
+    Ok (Int64.to_int n)
+  | Data.INT n -> Error (Refused (Printf.sprintf "%Ld is not a number it holds" n))
+  | Data.(NONE | NULL | FLOAT _ | TEXT _ | BLOB _) -> mistyped
+;;
+
+let words = function
+  | Data.TEXT words -> Ok words
+  | Data.(NONE | NULL | INT _ | FLOAT _ | BLOB _) -> mistyped
+;;
+
+let time = function
+  | Data.FLOAT at -> Ok at
+  | Data.(NONE | NULL | INT _ | TEXT _ | BLOB _) -> mistyped
+;;
+
+let optional column = function
+  | Data.NULL -> Ok None
+  | Data.(NONE | INT _ | FLOAT _ | TEXT _ | BLOB _) as value ->
+    Result.map Option.some (column value)
+;;
+
+let refused result = Result.map_error (fun detail -> Refused detail) result
+
+let kind_name : K.kind -> string = function
+  | Constraint -> "constraint"
+  | Preference -> "preference"
+  | Decision -> "decision"
+  | Lesson -> "lesson"
+  | Commitment -> "commitment"
+;;
+
+let kind_of_name : string -> (K.kind, error) result = function
+  | "constraint" -> Ok Constraint
+  | "preference" -> Ok Preference
+  | "decision" -> Ok Decision
+  | "lesson" -> Ok Lesson
+  | "commitment" -> Ok Commitment
+  | name -> Error (Refused ("unknown kind " ^ name))
+;;
+
+let actor_of_scope : K.scope -> string option = function
+  | Keeper_wide -> None
+  | Actor person -> Some person
+;;
+
+let scope_of_actor : string option -> K.scope = function
+  | None -> Keeper_wide
+  | Some person -> Actor person
+;;
+
+(* The Task and the Goal of a binding. *)
+let columns_of_binding : K.binding -> string option * string option = function
+  | Standing -> None, None
+  | Until_ends (Task id) -> Some id, None
+  | Until_ends (Goal id) -> None, Some id
+;;
+
+let binding_of_columns : string option * string option -> (K.binding, error) result = function
+  | None, None -> Ok Standing
+  | Some id, None -> Ok (Until_ends (Task id))
+  | None, Some id -> Ok (Until_ends (Goal id))
+  | Some _, Some _ -> Error (Refused "an item is bound to a Task and a Goal")
+;;
+
+(* The successor and the ending answer of a status. *)
+let columns_of_status : K.status -> int option * int option = function
+  | Active -> None, None
+  | Superseded (successor, answer) -> Some successor, Some answer
+  | Retracted answer -> None, Some answer
+;;
+
+let status_of_columns : int option * int option -> (K.status, error) result = function
+  | None, None -> Ok Active
+  | Some successor, Some answer -> Ok (Superseded (successor, answer))
+  | None, Some answer -> Ok (Retracted answer)
+  | Some _, None -> Error (Refused "an item has a successor but did not end")
+;;
+
+(* The values of each owner, in the order of the rows. *)
+let by_owner rows =
+  let owners =
+    List.fold_right
+      (fun (owner, value) owners -> By_id.add_to_list owner value owners)
+      rows
+      By_id.empty
+  in
+  fun owner -> Option.value (By_id.find_opt owner owners) ~default:[]
+;;
+
+let read_store db =
+  let* evidence =
+    select db "SELECT item, row, private_to FROM evidence ORDER BY item, place" (fun row ->
+      let* item = number row.(0) in
+      let* name = words row.(1) in
+      let* private_to = optional words row.(2) in
+      Ok (item, { K.row = name; private_to }))
+  in
+  let evidence = by_owner evidence in
+  let* items =
+    select
+      db
+      "SELECT id, kind, actor, task, goal, words, superseded_by, ended_in FROM items ORDER BY id"
+      (fun row ->
+         let* id = number row.(0) in
+         let* kind = Result.bind (words row.(1)) kind_of_name in
+         let* actor = optional words row.(2) in
+         let* task = optional words row.(3) in
+         let* goal = optional words row.(4) in
+         let* binding = binding_of_columns (task, goal) in
+         let* text = Result.bind (words row.(5)) (fun words -> refused (K.text words)) in
+         let* superseded_by = optional number row.(6) in
+         let* ended_in = optional number row.(7) in
+         let* status = status_of_columns (superseded_by, ended_in) in
+         Ok
+           { K.id; kind; scope = scope_of_actor actor; binding; text; evidence = evidence id; status })
+  in
+  let* last =
+    select db "SELECT number, read_to FROM answers ORDER BY number DESC LIMIT 1" (fun row ->
+      let* answer = number row.(0) in
+      let* read_to = number row.(1) in
+      Ok (answer + 1, read_to))
+  in
+  let answers, read_to =
+    match last with
+    | [] -> 0, 0
+    | position :: _ -> position
+  in
+  let next_id = List.fold_left (fun next (item : K.item) -> Int.max next (item.id + 1)) 0 items in
+  Ok { K.next_id; answers; read_to; items }
+;;
+
+let int n = Data.INT (Int64.of_int n)
+let optional_int = Option.fold ~none:Data.NULL ~some:int
+let optional_text = Option.fold ~none:Data.NULL ~some:(fun text -> Data.TEXT text)
+
+let add_evidence db id ~from evidence =
+  each
+    (fun (place, { K.row; private_to }) ->
+       run
+         db
+         "INSERT INTO evidence VALUES (?, ?, ?, ?)"
+         [ int id; int place; Data.TEXT row; optional_text private_to ])
+    (List.mapi (fun offset evidence -> from + offset, evidence) evidence)
+;;
+
+let add_item db ({ id; kind; scope; binding; text; evidence; status } : K.item) =
+  let task, goal = columns_of_binding binding in
+  let superseded_by, ended_in = columns_of_status status in
+  let* () =
+    run
+      db
+      "INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      [ int id
+      ; Data.TEXT (kind_name kind)
+      ; optional_text (actor_of_scope scope)
+      ; optional_text task
+      ; optional_text goal
+      ; Data.TEXT (text :> string)
+      ; optional_int superseded_by
+      ; optional_int ended_in
+      ]
+  in
+  add_evidence db id ~from:0 evidence
+;;
+
+(* The laws keep an item's kind, scope and binding, and add evidence only at
+   its end. *)
+let change_item db (before : K.item) (after : K.item) =
+  let superseded_by, ended_in = columns_of_status after.status in
+  let* () =
+    run
+      db
+      "UPDATE items SET words = ?, superseded_by = ?, ended_in = ? WHERE id = ?"
+      [ Data.TEXT (after.text :> string)
+      ; optional_int superseded_by
+      ; optional_int ended_in
+      ; int after.id
+      ]
+  in
+  let had = List.length before.evidence in
+  add_evidence db after.id ~from:had (List.drop had after.evidence)
+;;
+
+let write_items db (before : K.store) (after : K.store) =
+  let old = By_id.of_list (List.map (fun (item : K.item) -> item.id, item) before.items) in
+  each
+    (fun (item : K.item) ->
+       match By_id.find_opt item.id old with
+       | None -> add_item db item
+       | Some old -> if old = item then Ok () else change_item db old item)
+    after.items
+;;
+
+let write_answer db ~number ~at ~read_to operations =
+  let* () = run db "INSERT INTO answers VALUES (?, ?, ?)" [ int number; Data.FLOAT at; int read_to ] in
+  each
+    (fun (place, operation) ->
+       run
+         db
+         "INSERT INTO operations VALUES (?, ?, ?)"
+         [ int number
+         ; int place
+         ; Data.TEXT (Yojson.Safe.to_string (K.operation_to_yojson operation))
+         ])
+    (List.mapi (fun place operation -> place, operation) operations)
+;;
+
+let close db = ignore (Sql.db_close db : bool)
+let unavailable result = Result.map_error (fun detail -> Unavailable detail) result
+
+let reading t f =
+  guard (fun () ->
+    let* db = unavailable (Sqlite_file.open_reader (Owned Wal) t.path) in
+    Fun.protect
+      ~finally:(fun () -> close db)
+      (fun () -> transaction db ~start:"BEGIN" (fun () -> f db)))
+;;
+
+let writing t f =
+  guard (fun () ->
+    let db = Sql.db_open ~mode:`NO_CREATE t.path in
+    Fun.protect
+      ~finally:(fun () -> close db)
+      (fun () ->
+         let* () = unavailable (Sqlite_file.configure_lock_wait db) in
+         let* () = exec db "PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL" in
+         transaction db ~start:"BEGIN IMMEDIATE" (fun () -> f db)))
+;;
+
+let read t = reading t read_store
+
+type outcome =
+  | Committed of K.store
+  | Rejected of (int * K.refusal) list
+  | Moved
+
+let commit t ~at ~answers ~capacity ~source_state question operations =
+  writing t (fun db ->
+    let* before = read_store db in
+    if before.answers <> answers
+    then Ok Moved
+    else (
+      match K.commit ~capacity ~source_state question before operations with
+      | Error refusals -> Ok (Rejected refusals)
+      | Ok after ->
+        let* () =
+          write_answer db ~number:before.answers ~at ~read_to:after.read_to operations
+        in
+        let* () = write_items db before after in
+        Ok (Committed after)))
+;;
+
+type answer =
+  { number : int
+  ; at : float
+  ; read_to : int
+  ; operations : K.operation list
+  }
+
+let operation_of_text text =
+  match Yojson.Safe.from_string text with
+  | exception Yojson.Json_error detail -> Error (Refused detail)
+  | json -> refused (K.operation_of_yojson json)
+;;
+
+let answers t =
+  reading t (fun db ->
+    let* operations =
+      select db "SELECT answer, operation FROM operations ORDER BY answer, place" (fun row ->
+        let* answer = number row.(0) in
+        let* operation = Result.bind (words row.(1)) operation_of_text in
+        Ok (answer, operation))
+    in
+    let operations = by_owner operations in
+    select db "SELECT number, at, read_to FROM answers ORDER BY number" (fun row ->
+      let* answer = number row.(0) in
+      let* at = time row.(1) in
+      let* read_to = number row.(2) in
+      Ok { number = answer; at; read_to; operations = operations answer }))
+;;
+
+let make staged =
+  let db = Sql.db_open ~mode:`NO_CREATE staged in
+  let journal mode =
+    Sqlite_file.set_journal db mode
+    |> Result.map_error (fun error -> Unavailable (Sqlite_file.journal_error_to_string error))
+  in
+  Fun.protect
+    ~finally:(fun () -> close db)
+    (fun () ->
+       let* () = journal Delete in
+       let* () = exec db "PRAGMA synchronous = FULL" in
+       let* () = transaction db ~start:"BEGIN IMMEDIATE" (fun () -> exec db schema) in
+       journal Wal)
+;;
+
+let sync path =
+  let fd = Unix.openfile path [ O_RDONLY; O_CLOEXEC ] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
+;;
+
+(* The file gets its name once it is complete, so a crash leaves no store or
+   an empty one. If another opener was first, its file stays. *)
+let publish ~directory path =
+  let staged = Filename.temp_file ~temp_dir:directory ".knowledge-" ".sqlite3" in
+  Fun.protect
+    ~finally:(fun () ->
+      (* Once renamed there is nothing to remove. *)
+      try Sys.remove staged with
+      | Sys_error _ -> ())
+    (fun () ->
+       let* () = make staged in
+       sync staged;
+       (try Fs_compat.rename_noreplace staged path with
+        | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+       sync directory;
+       Ok ())
+;;
+
+let check_version db =
+  let* found = select db "PRAGMA user_version" (fun row -> number row.(0)) in
+  let* journal = select db "PRAGMA journal_mode" (fun row -> words row.(0)) in
+  if found = [ version ] && journal = [ "wal" ]
+  then Ok ()
+  else Error (Refused (Printf.sprintf "it is not version %d with a WAL journal" version))
+;;
+
+let check_references db =
+  let* tables = select db "PRAGMA foreign_key_check" (fun row -> words row.(0)) in
+  match tables with
+  | [] -> Ok ()
+  | table :: _ -> Error (Refused ("a row of " ^ table ^ " refers to one that is not there"))
+;;
+
+let open_ ~directory =
+  guard (fun () ->
+    let path = Filename.concat directory "knowledge.sqlite3" in
+    let* () = if Sys.file_exists path then Ok () else publish ~directory path in
+    let t = { path } in
+    (* A writer opens it first: the SQLite of macOS opens a WAL file
+       read-only only after a writer has made the files beside it. *)
+    let* store =
+      writing t (fun db ->
+        let* () = check_version db in
+        let* () = check_references db in
+        read_store db)
+    in
+    if K.valid store then Ok t else Error (Refused "its items do not hold together"))
+;;

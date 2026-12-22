@@ -128,7 +128,7 @@ the product.
 | [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
 | [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
 | [`slack_turn_admission`](slack_turn_admission/) | RFC `a-slack-guest-speaks-in-the-keepers-chat-queue` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
-| [`keeper_knowledge`](keeper_knowledge/) | No OCaml caller yet. The [knowledge RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md#7-단계와-확인) moves the extraction under `lib/` in layer 2 and compares the new store with it. |
+| [`keeper_knowledge`](keeper_knowledge/) | `lib/keeper_knowledge/keeper_knowledge.ml` decides with the extraction what an answer changes, and `keeper_knowledge_store.ml` keeps the result in one SQLite file per Keeper. The server does not open the file before [layer 5 of the RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md#7-단계와-확인). |
 
 ### Keeper fork
 
@@ -329,7 +329,10 @@ each row to `J` is the runner's job.
 `proofs/keeper_knowledge` models what a Keeper keeps in long-term memory,
 when an item stops applying, and what a turn receives
 ([knowledge RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md)).
-The extraction stays beside the suite until a caller exists.
+The extraction is private to `lib/keeper_knowledge`, which offers
+`commit_answer`, `recall`, `valid` and `in_effect` with names in place of
+numbers. `test_keeper_knowledge_store` gives random answers to the SQLite
+store and to the extraction in memory and compares the two after each.
 [Lifecycle composition](keeper_knowledge/Composition.v) connects recall to
 the decisions that complete, return or cancel a Task and reopen a Goal.
 It assumes the host uses the resulting state for the right source. A

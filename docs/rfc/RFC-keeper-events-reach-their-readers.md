@@ -503,7 +503,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | `Resolves_keeper` | 실행할 행동마다. 메시지는 `Private_mutate`, 진단은 `Private_read` 다. 복구는 Keeper 를 내렸다 다시 켜므로 `masc_keeper_up` 처럼 `Operator_admin` 이다 | `masc_operator_confirm` |
 | `Resolves_keeper` | 인스턴스가 사람 Keeper 의 fusion run 에 묶였으면 그 Keeper 에 판정한다(D6). 읽는 도구는 `Private_read`, 움직이는 도구는 `Private_mutate` 다 | 읽기: `masc_lane_observe`, `masc_lane_action_status`, `masc_lane_updates`. 움직이기: `masc_lane_attach`, `masc_lane_detach`, `masc_lane_act`, `masc_schedule_lane_act_create`, `masc_schedule_lane_act_update` |
 | `Carries_keepers` | 못 읽는 Keeper 의 행을 뺀다(`Private_read`) | `masc_keeper_waiting_inventory`, `masc_schedule_list`, `masc_lane_inspect`·`masc_lane_slice` 의 인스턴스 행, world memory 의 claims·facts·log resource |
-| `Carries_keepers` | 행은 남기고 원문 칸을 뺀다(`Private_read`) | `masc_keeper_status` 의 지시문·최근 대화·proactive 미리보기와 그 까닭, `masc://events` 의 fusion 결정 `reason` |
+| `Carries_keepers` | 행은 남기고 원문 칸을 뺀다(`Private_read`) | `masc_keeper_status`: 도는지, 언제 돌았는지, 어떻게 맞췄는지만 답하고 뺀 칸의 이름을 `withheld` 로 알린다. 원문이 실리는 칸이 여럿이고 늘어나서, 뺄 칸이 아니라 남길 칸을 적는다. `/api/v1/gate/keeper-status`·`/api/v1/gate/keeper-sandbox-status` 도 같은 답이다. `masc://events` 의 fusion 결정 `reason` |
 | `Carries_keepers` | 행은 남기고 설정·호스트 경로 칸을 뺀다(`Sandbox_or_stop`) | `masc_keeper_audit`, `masc_keeper_status` 의 `sandbox_live`·`execution_context`·`history_internal`·`evidence_dir` |
 | `Carries_keepers` | 선물은 막지 않는다. 받는 Keeper 를 못 읽으면 답에서 그 잔액(`to_balance_milli`)을 뺀다(`Private_read`) | `keeper_candle_gift` |
 
@@ -678,7 +678,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 9b | executor 가 부른 쪽 값을 받는다. `Names_keeper` 칸의 이름을 `Keeper_name.of_string` 으로 바꿔 판정하고, 판정한 이름을 handler 에 넘긴다. 거짓이면 handler 를 부르지 않는다. PAT 로 Keeper 를 바꾸는 도구와 사람 Keeper 에 턴을 보내는 HTTP 길은 `Manage_own_keeper` 도 본다. `masc://keepers/{keeper}/memory` resource 도 같은 칸을 받는다(D7, §6-8) | `lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio.ml`, `lib/mcp_server_eio_resource.ml`, `lib/server/server_mcp_transport_http.ml`, `Names_keeper` handler, HTTP 턴 길 | `test/test_mcp_server_eio.ml`(Keeper memory 자원을 Admin 세션은 읽고 Worker 는 -32007 로 거절된다), `test/test_mcp_tool_matrix_cases.ml`(Keeper 를 고르는 도구가 handler 전에 부른 쪽으로 판정된다) |
 | 9c | Keeper 의 턴이 부른 쪽 값(`Person_keeper_turn`, `Operator_keeper_turn`, `Unresolved_turn`)을 넘긴다. 운영자 Keeper 의 턴은 Admin 세션 규칙으로 판정한다. lane evidence callback 이 부른 쪽 값을 받는다(D7, §6-7) | `lib/keeper/keeper_tool_surface.ml`, `lib/keeper_access.{ml,mli}`, `lib/lane_addon/lane_addon_runtime.{ml,mli}` | 없음 |
 | 9d | `Resolves_keeper` handler 가 찾은 Keeper 를 부른 쪽 값으로 판정한다. 같은 handler 를 쓰는 HTTP 길도 부른 쪽 값을 넘긴다(D7) | schedule·sandbox 멈추기·운영자 확인·`masc_keeper_delegate_status_many` handler, `/api/v1/operator/confirm` 길 | `test/test_schedule_tool_wiring.ml`(행이 사라진 예약의 `masc_schedule_notes_list` 는 거절된다) |
-| 10 | `Carries_keepers` handler 가 부른 쪽 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다(D7) | `masc_keeper_status`, `masc_keeper_audit`, waiting inventory, schedule 목록, world memory resource, `masc://events` 의 handler, `/api/v1/dashboard/scheduled-automation` 길 | §8 의 MCP 시험(여러 Keeper 를 싣는 도구) |
+| 10 | `masc_keeper_status` 는 했다. 나머지 `Carries_keepers` handler 가 부른 쪽 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다(D7) | `masc_keeper_audit`, waiting inventory, schedule 목록, world memory resource, `masc://events` 의 handler, `/api/v1/dashboard/scheduled-automation` 길 | §8 의 MCP 시험(여러 Keeper 를 싣는 도구) |
 
 - 층 2 의 세션 시험은 고치기 전 코드에서 먼저 돌린다. 실패한 hosted run 을 PR 본문에 적고 나서 고친다.
 - 층 2 는 41개 파일과 훅을 부르는 곳을 바꾼다. 대부분 `~about:Workspace` 한 줄이다. 훅 타입을 바꾸면 컴파일러가 훅을 부르는 곳을 모두 짚는다.

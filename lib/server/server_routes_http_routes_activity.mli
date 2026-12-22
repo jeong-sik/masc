@@ -10,6 +10,11 @@ val add_routes :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   Http_server_eio.Router.t -> Http_server_eio.Router.t
 
+val http_keeper_caller : unit -> Keeper_access.caller
+(** Who asks on the current request's fiber, for a Keeper tool the route runs:
+    the caller its gate admitted, and {!Keeper_access.Unresolved_turn} when
+    there is none in a server with accounts. *)
+
 (** {1 Board reads shared with the multi-account server}
 
     A route decides who is reading, then answers with these, so the

@@ -337,8 +337,9 @@ let admit zone ~name ~hex =
   user_id, namespace
 ;;
 
-(* The Runtime that asks the account of the person for [model]. *)
-let runtime_on zone ~name ~user_id ~account ~model =
+(* The Runtime that asks the account of the person for [model], at [effort] when
+   the person chose one. *)
+let runtime_on ?effort zone ~name ~user_id ~account ~model =
   let runtime_id = get (Runtime_id.of_string (Provider_account_id.to_string account ^ "." ^ model)) in
   (match
      Authz_runtime.make
@@ -346,7 +347,7 @@ let runtime_on zone ~name ~user_id ~account ~model =
        ~user_id
        ~provider_account_id:account
        ~runtime_id
-       ~asked:{ Authz_runtime_event.model; effort = None; thinking = None }
+       ~asked:{ Authz_runtime_event.model; effort; thinking = None }
        ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
        ~draw:(fun () -> "grant-" ^ name)
    with
@@ -359,7 +360,7 @@ let runtime_on zone ~name ~user_id ~account ~model =
    [integration], whose login receipt names that integration, and makes the
    Runtime of [model] on it. The id of the account is the id of its login,
    which has the shape of a generated token. *)
-let join zone ~base_path ~name ~hex ~integration ~client ~model =
+let join ?effort zone ~base_path ~name ~hex ~integration ~client ~model =
   let user_id, namespace = admit zone ~name ~hex in
   let account = get (Provider_account_id.of_string (String.make 64 hex)) in
   login_home
@@ -387,7 +388,7 @@ let join zone ~base_path ~name ~hex ~integration ~client ~model =
    with
    | Ok () -> ()
    | Error (Receipt.Not_found | Receipt.Unavailable) -> Alcotest.fail "the login receipt was not saved");
-  let runtime_id = runtime_on zone ~name ~user_id ~account ~model in
+  let runtime_id = runtime_on ?effort zone ~name ~user_id ~account ~model in
   { person = { Login.zone; user_id; namespace }; account_id = Provider_account_id.to_string account }, runtime_id
 ;;
 
@@ -578,8 +579,9 @@ let test_turn () =
           (Filename.concat config Config_dir_resolver.runtime_toml_filename)
           (fun out -> output_string out (runtime_toml ~claude ~codex));
         let alice, alice_runtime =
-          join zone ~base_path ~name:"alice" ~hex:'a' ~integration:"claude_code"
-            ~client:Runtime_setup_login_client.Claude ~model:"claude-sonnet-5"
+          join ~effort:Llm_provider.Reasoning_effort.High zone ~base_path ~name:"alice" ~hex:'a'
+            ~integration:"claude_code" ~client:Runtime_setup_login_client.Claude
+            ~model:"claude-sonnet-5"
         in
         (* The stream of a person's connection allows no origin (issue
            #51421); the operator's stream reflects only origins admitted by
@@ -1015,6 +1017,10 @@ let test_turn () =
           "by token"
           (text_of (seen claude) "prompt");
         Alcotest.(check string) "with her message" "hello" (text_of first "prompt");
+        Alcotest.(check (option string))
+          "at the effort she chose"
+          (Some "high")
+          (after "--effort" (args_of first));
         Alcotest.(check (option string))
           "with no built-in tool but the lookup"
           (Some "ToolSearch")

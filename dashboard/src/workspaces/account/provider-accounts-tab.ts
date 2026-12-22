@@ -302,7 +302,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
               <span className="ap-badge" data-testid="personal-provider-scope-badge">개인 전용 (BYOK) · 내 Person Keeper만 사용</span>
             </div>
             <p className="ap-card-sub">
-              내 개인 Keeper 턴에만 쓰는 구독과 API 키입니다. 서버 공용 Keeper·판단 레인이 쓸 새 프로바이더(OpenAI 등)와 모델은 호스트 설정(runtime.toml)에 먼저 선언되어야 이 목록에서도 선택할 수 있습니다.
+              내 개인 Keeper 턴에만 쓰는 구독과 API 키입니다. 서버 설정(runtime.toml)에 있는 프로바이더만 연결할 수 있습니다. 모델은 거기에 없어도 그 서비스의 카탈로그에 있으면 고를 수 있습니다.
             </p>
           </div>
           <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>

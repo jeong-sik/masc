@@ -477,6 +477,16 @@ signed in: its Invites, Allowlist and Members tabs
   and no list shows the account.
 - Once a key was replaced, 0.73.1 and earlier builds do not read the
   records.
+- Once a check recorded a model (step 6), 0.88.0 and earlier builds do not
+  read the records. A Runtime those builds recorded names no model, and this
+  release does not start while the log holds one. Such a record stays in the
+  log after its person or account is gone, so count them there before the
+  upgrade. This prints the number, which must be 0:
+
+  ```sh
+  jq -r 'select(.kind == "runtime" and (.body | has("model") | not)) | .kind' \
+    <base>/.masc/auth/authz.jsonl | wc -l
+  ```
 
 ## Try it on this machine first
 

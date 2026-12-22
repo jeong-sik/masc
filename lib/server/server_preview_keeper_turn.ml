@@ -401,6 +401,10 @@ let call_claude
       ~clock
       ~cwd:Eio.Path.(Eio.Stdenv.fs env / cwd)
       ~account
+      ?reasoning_effort:
+        (Option.map
+           Runtime_claude_code.cli_admitted_reasoning_effort
+           runtime.Runtime_instance.model.reasoning_effort)
       ~session_mode
       ~on_stream_event:(Server_preview_keeper_turn_progress.observe progress)
       config
@@ -476,6 +480,7 @@ let call_codex
     let* () = native_error config.native in
     Runtime_codex_app_server.run_turn
       ~thread:Runtime_codex_app_server.Ephemeral
+      ?reasoning_effort:runtime.Runtime_instance.model.reasoning_effort
       ~mgr
       ~clock
       ~cwd

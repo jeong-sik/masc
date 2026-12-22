@@ -20,6 +20,7 @@ import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   ACTIVITY_DETAIL_LABELS,
   decodeActivity,
+  receiptLabel,
   type Receipt,
 } from '../keepers/external-activity'
 
@@ -78,7 +79,7 @@ export function describeWebhookActivityRow(row: WebhookActivityRow): {
   readonly tone: 'ok' | 'warn' | 'err'
 } {
   if (row.kind === 'webhook_in') {
-    return { label: '수신됨', tone: 'ok' }
+    return { label: receiptLabel(row), tone: 'ok' }
   }
   if (row.kind === 'webhook_rejected') {
     return { label: `거부됨 (HTTP ${row.http})`, tone: 'err' }

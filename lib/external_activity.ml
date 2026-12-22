@@ -40,6 +40,7 @@ let detail_code_to_string = function
 
 type webhook =
   | Received
+  | Kept
   | Rejected of int
   | Acknowledged of int
   | Not_dispatched
@@ -82,7 +83,7 @@ let fields = function
       service, kind, state, room, None, None, tenant_id
   | Webhook { installation; binding; delivery } ->
       let kind, state, http = match delivery with
-        | Received -> "webhook_in", "received", None
+        | Received | Kept -> "webhook_in", "received", None
         | Rejected code -> "webhook_rejected", "rejected", Some code
         | Acknowledged code -> "webhook_out", "confirmed", Some code
         | Not_dispatched -> "webhook_out", "not_sent", None
@@ -335,6 +336,13 @@ let source_fits source interaction = match source, interaction with
   | Attention _, (Reply _ | Post _) | Operation_reply _, (Message | Ambient | Post _)
   | Posted_message _, (Message | Ambient) -> false
 
+(* Whether a received Webhook was offered to Patchbay is a separate fact from
+   its receipt, so the v3 row stays as it is and this names the exceptions. *)
+let is_kept = function
+  | Webhook { delivery = Kept; _ } -> true
+  | Webhook { delivery = Received | Rejected _ | Acknowledged _ | Not_dispatched | Unknown _; _ }
+  | Chat _ -> false
+
 let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_run event =
   let service, kind, state, label, installation, http, tenant_id = fields event in
   let visibility = scope owner in
@@ -403,6 +411,18 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_ru
                     text visibility; Sqlite3.Data.FLOAT at] in
                   Sql.done_ ~error:storage_failure db st ~operation)
           | _ -> Ok () in
+        let* () =
+          if not (inserted && is_kept event) then Ok ()
+          else
+            let operation = "record kept webhook" in
+            let* () = exec db ~operation {|
+              CREATE TABLE IF NOT EXISTS webhook_kept (
+                event_key TEXT PRIMARY KEY REFERENCES activity(event_key) ON DELETE CASCADE
+              ) STRICT;
+            |} in
+            statement db ~operation "INSERT INTO webhook_kept(event_key) VALUES (?)" (fun st ->
+              let* () = bind db st [text event_key] in
+              Sql.done_ ~error:storage_failure db st ~operation) in
         (* A retry keeps the first row, and with it the first row's source. *)
         match source with
         | Some source when inserted ->
@@ -625,11 +645,15 @@ let row_json scopes st =
   if not (Float.is_finite at) || at <= 0. then Error Unavailable
   else
     let keeper = match owner with Installation -> `Null | Keeper { name; _ } -> `String name in
-    Ok (`Assoc ["id", `String (col 0); "keeper", keeper; "ts", `Float at;
+    let kept = match Sqlite3.column st 12 with
+      | Sqlite3.Data.INT 0L -> []
+      | INT 1L -> ["kept", `Bool true]
+      | NONE | NULL | INT _ | FLOAT _ | TEXT _ | BLOB _ -> raise (Sqlite3.Error "invalid kept mark") in
+    Ok (`Assoc (["id", `String (col 0); "keeper", keeper; "ts", `Float at;
       "service", `String (col 3); "kind", `String (col 4); "state", `String (col 5);
       "label", optional_string 6; "installation", optional_string 7; "http_status", http;
       "receipt_id", optional_string 9; "detail", optional_string 10;
-      "tenant_id", optional_string 11])
+      "tenant_id", optional_string 11] @ kept))
 
 (* Both an inclusive start and an exclusive continuation must be present
    in this reader's view. Resolve them inside the same read transaction. *)
@@ -684,10 +708,16 @@ let details ~view ~schema db scopes page =
     | V0 -> "NULL,NULL,NULL"
     | V1 -> "receipt_id,detail,NULL"
     | V2 -> "receipt_id,detail,tenant_id" in
+  (* The table is made by the first arrival that was not offered. *)
+  let* marked = has_table db
+    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='webhook_kept'" in
+  let kept = if marked
+    then ",EXISTS(SELECT 1 FROM webhook_kept k WHERE k.event_key=activity.event_key)"
+    else ",0" in
   let sql, decode = match view with
     | Receipts _ | Linked _ | Latest ->
       ("SELECT id,scope,at,service,kind,state,label,installation,http,"
-       ^ extra ^ " FROM activity WHERE id=?"), row_json
+       ^ extra ^ kept ^ " FROM activity WHERE id=?"), row_json
     | Decisions ->
       "SELECT id,scope,at,asked_at,approval_id,tool,outcome FROM tool_decisions WHERE id=?",
       settlement_json in

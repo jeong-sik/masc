@@ -15,7 +15,7 @@ let () = Mirage_crypto_rng_unix.use_default ()
 let runtime_fixture =
   {|
 [runtime]
-default = "stub-http.stub-model"
+default = "main"
 
 [providers.stub-http]
 display-name = "Stub HTTP"
@@ -27,28 +27,26 @@ display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = "/usr/bin/true"
 
-[models.stub-model]
-api-name = "gpt-5.4"
+[runtime.orders.main]
+steps = [{ service = "stub-http", model = "gpt-5.4" }]
+
+[runtime.orders.fusion-judge]
+steps = [
+  { service = "claude-code", model = "claude-sonnet-5" },
+  { service = "stub-http", model = "gpt-5.4" },
+]
+
+[runtime.services.stub-http.models."gpt-5.4"]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[stub-http.stub-model]
-
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
-
-[claude_code."claude-sonnet-5"]
-
-[runtime.lanes.fusion-judge]
-candidates = ["claude_code.claude-sonnet-5", "stub-http.stub-model"]
 |}
 ;;
 
-let http_runtime = "stub-http.stub-model"
+let http_runtime = "stub-http.gpt-5.4"
 let cli_runtime = "claude_code.claude-sonnet-5"
 let judge_lane = "fusion-judge"
 let keeper = "roster-keeper"

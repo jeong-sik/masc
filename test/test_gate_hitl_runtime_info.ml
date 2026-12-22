@@ -27,17 +27,17 @@ let test_nonblocking_hitl_is_available () =
 let test_default_on_effort_inventory_roundtrip () =
   let source format = Printf.sprintf
     {|[runtime]
-default = "test_provider.test_model"
+default = "main"
 [providers.test_provider]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
-[models.test_model.capabilities]
+tools-support = false
+[runtime.services.test_provider.models.test_model.capabilities]
 thinking-control-format = "%s"
-[test_provider.test_model]
-is-default = true
 |} format in
   let path = Filename.temp_file "runtime-effort-" ".toml" in
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
@@ -53,8 +53,9 @@ is-default = true
     match Runtime_toml.parse_string (source format) with
     | Error _ -> fail "projected format cannot be reloaded"
     | Ok cfg ->
-      match cfg.Runtime_schema.models with
-      | [{capabilities=Some caps;_}] ->
+      match List.concat_map (fun (service : Runtime_schema.service) -> service.models)
+              cfg.Runtime_schema.orders.services with
+      | [{spec={capabilities=Some caps;_};_}] ->
         check bool "reloaded declaration retains typed control" true
           (caps.Runtime_schema.thinking_control_format=Runtime_schema.Reasoning_effort_default_on)
       | _ -> fail "reloaded runtime lost model capabilities")

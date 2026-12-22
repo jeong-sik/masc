@@ -320,7 +320,7 @@ let api_runtime ~port =
     Printf.sprintf
       {|
 [runtime]
-default = "operator_api.first"
+default = "main"
 [providers.operator_api]
 display-name = "Operator endpoint"
 protocol = "openai-compatible-http"
@@ -328,16 +328,17 @@ endpoint = "http://127.0.0.1:%d/v1"
 [providers.operator_api.credentials]
 type = "inline"
 value = "operator-key"
-[models.first]
-api-name = "first-model"
+
+[runtime.orders.main]
+steps = [{ service = "operator_api", model = "first" }]
+
+[runtime.services.operator_api.models.first]
 max-context = 4096
 tools-support = true
 streaming = true
 
-[models.first.capabilities]
+[runtime.services.operator_api.models.first.capabilities]
 supports-tool-choice = true
-
-[operator_api.first]
 |}
       port
   in
@@ -1699,24 +1700,6 @@ let test_multi_account () =
         in
         let template_toml =
           {|
-[models.sonnet]
-api-name = "claude-sonnet-4"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[models.codex]
-api-name = "gpt-5-codex"
-max-context = 128000
-tools-support = true
-streaming = true
-
-[models.muse]
-api-name = "muse-1"
-max-context = 128000
-tools-support = true
-streaming = true
-
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
@@ -1733,12 +1716,28 @@ display-name = "Local HTTP"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[claude_code.sonnet]
-[codex.codex]
-[local.sonnet]
-
 [runtime]
-default = "claude_code.sonnet"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "sonnet" }]
+
+[runtime.orders.codex]
+steps = [{ service = "codex", model = "codex" }]
+
+[runtime.orders.local]
+steps = [{ service = "local", model = "sonnet" }]
+
+[runtime.services.claude-code.models.sonnet]
+max-context = 200000
+
+[runtime.services.codex.models.codex]
+max-context = 128000
+
+[runtime.services.local.models.sonnet]
+max-context = 200000
+tools-support = true
+streaming = true
 |}
         in
         let template_cfg =
@@ -2435,7 +2434,7 @@ default = "claude_code.sonnet"
             Printf.sprintf
               {|
 [runtime]
-default = "operator_api.first"
+default = "main"
 [providers.operator_api]
 display-name = "Operator endpoint"
 protocol = "openai-compatible-http"
@@ -2445,14 +2444,14 @@ type = "inline"
 value = "sk-operator-must-not-leak"
 [providers.operator_api.headers]
 x-operator-secret = "op-header-must-not-leak"
-[models.first]
-api-name = "first-model"
+[runtime.orders.main]
+steps = [{ service = "operator_api", model = "first" }]
+[runtime.services.operator_api.models.first]
 max-context = 4096
 tools-support = true
 streaming = true
-[models.first.capabilities]
+[runtime.services.operator_api.models.first.capabilities]
 supports-tool-choice = true
-[operator_api.first]
 |}
               port
           in

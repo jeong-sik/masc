@@ -80,14 +80,14 @@ let test_gate_interrupt mode expected () =
   let config = Workspace.default_config base_path in
   let config_path = Filename.concat base_path "runtime.toml" in
   Fs_compat.save_file config_path {|[runtime]
-default = "gate_fixture.model"
+default = "main"
 [providers.gate_fixture]
 protocol = "claude-code"
 command = "/must-not-dispatch"
-[models.model]
-api-name = "gate-fixture"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "model" }]
+[runtime.services.claude-code.models.model]
 max-context = 200000
-[gate_fixture.model]
 |};
   (match Runtime.init_default ~config_path with Ok () -> () | Error e -> Alcotest.fail e);
   let keeper_name = "gate-interrupt" and turn_id = 8251 in

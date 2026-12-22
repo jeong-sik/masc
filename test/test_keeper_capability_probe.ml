@@ -254,14 +254,14 @@ args = ["acp"]
 type = "file"
 path = %S
 
-[models.gemini]
-api-name = "gemini-fixture"
-max-context = 128000
-
-[antigravity.gemini]
-
 [runtime]
-default = "antigravity.gemini"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "antigravity", model = "gemini" }]
+
+[runtime.services.antigravity.models.gemini]
+max-context = 128000
 |}
     cli_path
     oauth_source
@@ -531,14 +531,15 @@ let test_official_client_probe_refuses_an_agent_core_runtime () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n";
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n";
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () -> Runtime.For_testing.restore snapshot)

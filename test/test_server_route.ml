@@ -660,17 +660,17 @@ let test_provider_dispatch_service_authority () =
   let config_path = Filename.concat base_path "dispatch-runtime.toml" in
   Out_channel.with_open_bin config_path (fun oc -> output_string oc {|
 [runtime]
-default = "dispatch.test"
+default = "main"
 [providers.dispatch]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 admission-account = "studio"
-[models.test]
-api-name = "test-model"
-max-context = 1024
-[dispatch.test]
-is-default = true
 max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "dispatch", model = "test" }]
+[runtime.services.dispatch.models.test]
+max-context = 1024
+tools-support = false
 |});
   (match Runtime.init_default ~config_path with Ok () -> () | Error e -> fail e);
   Eio.Switch.run @@ fun sw ->

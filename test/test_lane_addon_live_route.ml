@@ -929,12 +929,13 @@ let test_the_machine_stream_is_passive () =
               Out_channel.with_open_bin runtime_path (fun channel -> output_string channel {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.sample]
-api-name = "sample"
-max-context = 1024
-[local.sample]
 [runtime]
-default = "local.sample"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "local", model = "sample" }]
+[runtime.services.local.models.sample]
+max-context = 1024
+tools-support = false
 [machines.msx]
 enabled = true
 |});

@@ -85,14 +85,15 @@ let test_the_declared_body_timeout_reaches_a_turn_that_named_none () =
     config_path
     (Printf.sprintf
        {|[runtime]
-default = "silent.sample"
+default = "main"
 [providers.silent]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
-[models.sample]
-api-name = "silent-model"
+[runtime.orders.main]
+steps = [{ service = "silent", model = "sample" }]
+[runtime.services.silent.models.sample]
 max-context = 200000
-[silent.sample]
+tools-support = false
 |}
        port);
   (match Runtime.init_default ~config_path with

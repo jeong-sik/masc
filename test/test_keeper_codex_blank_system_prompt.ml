@@ -83,14 +83,14 @@ let runtime_toml cli_path =
      protocol = \"codex-app-server\"\n\
      command = %S\n\
      \n\
-     [models.codex]\n\
-     api-name = \"codex-fixture\"\n\
-     max-context = 400000\n\
-     \n\
-     [codex.codex]\n\
-     \n\
      [runtime]\n\
-     default = \"codex.codex\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"codex\", model = \"codex\" }]\n\
+     \n\
+     [runtime.services.codex.models.codex]\n\
+     max-context = 400000\n"
     cli_path
 ;;
 

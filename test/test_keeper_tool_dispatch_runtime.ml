@@ -4760,12 +4760,12 @@ let test_approved_background_execute_refused_start_settles_failed () =
 let receipt_route_toml = {|[providers.codex]
 protocol = "codex-app-server"
 command = "/bin/false"
-[models.codex]
-api-name = "gpt-fixture"
-max-context = 400000
-[codex.codex]
 [runtime]
-default = "codex.codex"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "codex" }]
+[runtime.services.codex.models.codex]
+max-context = 400000
 |}
 
 let test_approved_background_execute_starts_on_a_worker () =
@@ -7945,17 +7945,16 @@ for line in sys.stdin:
 [providers.official]
 protocol = "codex-app-server"
 command = %S
-[models.gate]
-api-name = "gate-fixture"
-max-context = 400000
-tools-support = true
-[models.primary]
-api-name = "unused-primary-fixture"
-max-context = 400000
-[official.gate]
-[official.primary]
 [runtime]
-default = "official.primary"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "primary" }]
+[runtime.orders.gate]
+steps = [{ service = "codex", model = "gate-fixture" }]
+[runtime.services.codex.models.gate-fixture]
+max-context = 400000
+[runtime.services.codex.models.primary]
+max-context = 400000
 |} command);
   let executions = ref 0 in
   let tool = Agent_core.Tool.create ~name:"WebSearch" ~description:"Actual deferred Gate receipt" ~parameters:[]
@@ -7968,7 +7967,7 @@ default = "official.primary"
     Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
       (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
       on_runtime_ready ();
-      let native_runtime = match Runtime.get_runtime_by_id "official.gate" with
+      let native_runtime = match Runtime.get_runtime_by_id "official.gate-fixture" with
         | Some runtime -> runtime
         | None -> fail "native Gate fixture runtime missing" in
       let native_config = match native_runtime.Runtime_instance.execution with
@@ -7980,7 +7979,7 @@ default = "official.primary"
         ~configured_reasoning_effort:native_runtime.model.reasoning_effort
         ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
           ~runtime:native_runtime) ?official_client_continuation:continuation
-        ~runtime_id:"official.gate" ~keeper_name:meta.Masc.Keeper_meta_contract.name
+        ~runtime_id:"official.gate-fixture" ~keeper_name:meta.Masc.Keeper_meta_contract.name
         ~turn_start:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 }) ~history_front:Masc.Keeper_turn_history.starts_whole
         ~pre_tool_rejects:(ref []) ~base_path:config.base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.base_path) ~goal ~goal_blocks
         ~system_prompt:"Inspect the exact Gate result and continue the original operation after its resolution."
@@ -8269,13 +8268,10 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
           Out_channel.with_open_text runtime_config (fun channel ->
             Printf.fprintf channel {|
 [runtime]
-default = "primary.fixture"
+default = "main"
 
 [runtime.assignments]
 %S = "frozen-direct-assignment"
-
-[runtime.lanes.frozen-direct-assignment]
-candidates = ["primary.fixture", "alternate.fixture", "final.fixture"]
 
 [providers.primary]
 protocol = "openai-compatible-http"
@@ -8289,16 +8285,27 @@ endpoint = "http://127.0.0.1:2"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:3"
 
-[models.fixture]
-api-name = "fixture"
+[runtime.orders.main]
+steps = [{ service = "primary", model = "fixture" }]
+
+[runtime.orders.frozen-direct-assignment]
+steps = [
+  { service = "primary", model = "fixture" },
+  { service = "alternate", model = "fixture" },
+  { service = "final", model = "fixture" },
+]
+
+[runtime.services.primary.models.fixture]
 max-context = 200000
+tools-support = false
 
-[primary.fixture]
-is-default = true
+[runtime.services.alternate.models.fixture]
+max-context = 200000
+tools-support = false
 
-[alternate.fixture]
-
-[final.fixture]
+[runtime.services.final.models.fixture]
+max-context = 200000
+tools-support = false
 |} keeper_name);
           let saved = Runtime.For_testing.snapshot () in
           Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) (fun () ->
@@ -8358,9 +8365,9 @@ is-default = true
       (match native_fixture with
        | Some (run, capture, executions) ->
          let check_runtime_selection () =
-           check string "fixture primary differs from the runtime that actually yielded" "official.primary"
+           check string "fixture primary differs from the runtime that actually yielded" "main"
              (Masc.Keeper_meta_contract.runtime_id_of_meta meta);
-           check string "production direct-turn selection resumes actual fallback runtime" "official.gate"
+           check string "production direct-turn selection resumes actual fallback runtime" "official.gate-fixture"
              (Masc.Keeper_turn.For_testing.resolve_direct_turn_runtime_id ~meta ~resume_lane:None
                 ~gate_resume:(Some admission) |> require "native resume runtime selection") in
          let continuation = Gate.official_client admission |> Option.get in

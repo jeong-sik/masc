@@ -42,9 +42,10 @@ val with_delivery_mutex : config -> (unit -> 'a) -> 'a
 
 val restore_receipt :
   config -> Masc_domain.message -> Yojson.Safe.t ->
-  (Workspace_utils_ops.write_json_commit, string) result
+  (Masc_domain.message * Workspace_utils_ops.write_json_commit, string) result
 (** Under the delivery lock, restore the missing receipt from its marker.
-    A competing local claim or a different mirror prevents recovery. *)
+    Return the actual receipt, which may have bound an exact target on disk
+    before the marker advanced. A competing claim prevents recovery. *)
 
 val filename : string -> string
 val file : config -> string -> string

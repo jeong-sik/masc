@@ -95,17 +95,26 @@ let with_delivery_lock config ~unavailable f =
 (* A Memory mirror may be absent, already current, or the exact predecessor
    of this transition. An unrelated local document never grants permission
    to replace it. Compare JSON objects independently of their key order. *)
-let mirror_plan ?previous ?(precedes = fun _ _ -> false) path next =
+let local_document path =
   let* local = Workspace_document_presence.local_contents path in
   match local with
-  | None -> Ok `Write
+  | None -> Ok None
   | Some raw ->
-      let* message, current = decode_document ~context:path raw
+      let+ row = decode_document ~context:path raw
         |> Result.map_error (function Malformed detail | Incompatible detail -> detail) in
+      Some row
+
+let plan_for ?previous ?(precedes = fun _ _ -> false) next = function
+  | None -> Ok `Write
+  | Some (message, current) ->
       if Yojson.Safe.equal current next then Ok `Current
       else if Option.exists (Yojson.Safe.equal current) previous || precedes message current
       then Ok `Write
       else Error "local receipt disagrees with the expected transition"
+
+let mirror_plan ?previous ?precedes path next =
+  let* local = local_document path in
+  plan_for ?previous ?precedes next local
 
 let repair_mirror ?precedes ~previous path next =
   let* plan = mirror_plan ?precedes ~previous path next in
@@ -461,9 +470,9 @@ module Pending_copy = struct
      with the same request ID at another sequence or sender is a conflict,
      even when the canonical path is absent. Neither key can bootstrap a
      request when both have disappeared. *)
-  let inspect config ((message : Masc_domain.message), json) =
+  let inspect ~missing config (((message : Masc_domain.message), json) as surviving) =
     match config.backend with
-    | FileSystem _ -> Ok false
+    | FileSystem _ -> Ok None
     | Memory _ ->
         let request_id = message.request_id in
         let receipt = message_file config message in
@@ -472,11 +481,27 @@ module Pending_copy = struct
           | Missing -> Ok false
           | One name when String.equal name (Filename.basename receipt) -> Ok true
           | One _ | Duplicate -> Error "another workspace receipt claims this request" in
-        let check path =
-          mirror_plan ~precedes:(precedes message json) ~previous:(without_owner json) path json in
-        let* _ = check receipt in
-        let+ _ = check (file config request_id) in
-        present
+        let* local = local_document receipt in
+        let* () = if Option.is_some local = present then Ok ()
+          else Error "workspace receipt changed during recovery" in
+        let* recovered =
+          match missing, local with
+          | `Receipt, Some ((current, envelope) as row)
+            when message.routing = Routing_unrecorded && message.sender_origin = None
+                 && message.mention_delivery = Mention_pending && current.routing = Exact_keeper
+                 && Yojson.Safe.equal (with_route message json) envelope ->
+              (* The disk receipt committed first. This is the sole valid
+                 forward route change. Never copy the old marker over it. *)
+              let* owner = assignment envelope in
+              let+ _ = exact_destination current owner in
+              row
+          | _ ->
+              let+ _ = plan_for ~precedes:(precedes message json)
+                  ~previous:(without_owner json) json local in
+              surviving in
+        let+ _ = mirror_plan ~precedes:(precedes message json) ~previous:(without_owner json)
+            (file config request_id) json in
+        if present then Some recovered else None
 
   let create config path (message, json) =
     create_document ~precedes:(precedes message json) config path json
@@ -484,8 +509,10 @@ end
 
 let restore_receipt config message envelope =
   let pending = message, envelope in
-  let* _ = Pending_copy.inspect config pending in
-  Pending_copy.create config (message_file config message) pending
+  let* existing = Pending_copy.inspect ~missing:`Receipt config pending in
+  let ((current, _) as receipt) = Option.value existing ~default:pending in
+  let+ written = Pending_copy.create config (message_file config current) receipt in
+  current, written
 
 let restore_marker config (message : Masc_domain.message) =
   let* current, envelope = read_receipt config (message_file config message) in
@@ -499,7 +526,7 @@ let restore_marker config (message : Masc_domain.message) =
       | (Resolve_mentions _ | Routing_unrecorded), None ->
           Error "no recorded Keeper for the lost outbox marker" in
     let pending = current, envelope in
-    let* _ = Pending_copy.inspect config pending in
+    let* _ = Pending_copy.inspect ~missing:`Marker config pending in
     let* () = Pending_copy.confirm config (message_file config message) pending in
     Pending_copy.create config (file config message.request_id) pending
 
@@ -521,7 +548,7 @@ module Exact = struct
   let pair config ~owner ((message : Masc_domain.message), _ as receipt) marker =
     let* () = match marker with
       | Some _ -> Ok ()
-      | None -> Result.map ignore (Pending_copy.inspect config receipt) in
+      | None -> Result.map ignore (Pending_copy.inspect ~missing:`Marker config receipt) in
     let* committed = advance config (message_file config message) ~owner receipt in
     let path = file config message.request_id in
     match marker with
@@ -545,12 +572,13 @@ let bind_exact config ~recipient ~source (message : Masc_domain.message) =
       | `Marker, Some ((_, envelope) as pending) ->
           let* owner = assignment envelope in
           let* _ = exact_destination message owner in
-          let* has_receipt = Pending_copy.inspect config pending in
-          if has_receipt then (
-            let* written = Pending_copy.create config (message_file config message) pending in
-            let* () = require_mirror written in
-            Exact.pair config ~owner pending marker)
-          else Result.map ignore (Exact.advance config (file config request_id) ~owner pending)
+          let* existing = Pending_copy.inspect ~missing:`Receipt config pending in
+          (match existing with
+           | Some receipt ->
+               let* written = Pending_copy.create config (message_file config message) receipt in
+               let* () = require_mirror written in
+               Exact.pair config ~owner receipt marker
+           | None -> Result.map ignore (Exact.advance config (file config request_id) ~owner pending))
       | `Receipt, _ ->
           let* ((current, fields) as receipt) = read_receipt config (message_file config message) in
           if current <> message then changed

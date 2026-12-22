@@ -668,7 +668,7 @@ let reconcile_pending_mentions_unlocked ?before config =
                       message
                   | None ->
                       Store.restore_receipt config marker envelope
-                      |> Result.map (record_mention_commit config marker)
+                      |> Result.map (fun (receipt, written) -> record_mention_commit config receipt written)
                       |> Result.map_error (fun detail -> Committed_message_unavailable detail))
              | Ok (Some _) | Ok None ->
                  Error (Committed_message_unavailable "outbox changed during recovery")

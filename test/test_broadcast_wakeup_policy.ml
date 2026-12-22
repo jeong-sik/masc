@@ -2026,6 +2026,12 @@ let test_split_memory_route ~keep ~local () =
       ~keeper_name:"alpha" ~request_id in
   (match local with
    | `Legacy -> ()
+   | `Advanced | `Recovered | `Advanced_extension ->
+       let row = Workspace_utils.read_json disk receipt |> Masc_domain.message_of_yojson |> Result.get_ok in
+       let routing = Masc_domain.message_to_yojson {row with routing = Exact_keeper}
+          |> Yojson.Safe.Util.member "routing" in
+       let extra = if local = `Advanced_extension then ["other", `Bool true] else [] in
+       publish receipt (extra @ (("routing", routing) :: List.remove_assoc "routing" (observed receipt)))
    | `Interrupted ->
        let row = Workspace_utils.read_json config surviving |> Masc_domain.message_of_yojson |> Result.get_ok in
        let routing = Masc_domain.message_to_yojson {row with routing = Exact_keeper}
@@ -2046,18 +2052,17 @@ let test_split_memory_route ~keep ~local () =
     let contents path = In_channel.with_open_bin path In_channel.input_all in
     contents marker, contents receipt, Workspace_utils.read_json config surviving in
   let before = documents () in
-  let result = retry () in
+  let result = if local = `Recovered then None else Some (retry ()) in
   match local with
-  | `Legacy | `Interrupted ->
-      let delivery = committed result in
-      check int "same sequence" seq delivery.seq;
+  | `Legacy | `Interrupted | `Advanced | `Recovered ->
+      Option.iter (fun result -> check int "same sequence" seq (committed result : Workspace_broadcast.broadcast_delivery).seq) result;
       ignore (recover ());
       let committed = Workspace_utils.read_json disk receipt |> Masc_domain.message_of_yojson |> Result.get_ok in
       check bool "exact disk receipt" true
         (committed.routing = Exact_keeper && committed.mention_delivery = Mention_accepted);
       check int "one direct intake" 1 (row_count ());
       check bool "the matching disk marker is retired" false (Sys.file_exists marker)
-  | `Extension | `Terminal | `Duplicate ->
+  | `Extension | `Terminal | `Duplicate | `Advanced_extension ->
       ignore (recover ());
       check int "a competing disk claim forbids intake" 0 (row_count ());
       check bool "keep both stores unchanged on a conflict" true (before = documents ())
@@ -2758,6 +2763,12 @@ let () =
             (test_split_memory_route ~keep:`Receipt ~local:`Terminal)
         ; test_case "reject a duplicate local copy with only the receipt key" `Quick
             (test_split_memory_route ~keep:`Receipt ~local:`Duplicate)
+        ; test_case "reuse an exact local receipt ahead of the surviving marker" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Advanced)
+        ; test_case "reconcile the exact local receipt without the original producer" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Recovered)
+        ; test_case "decline an unrelated envelope with an exact local route" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Advanced_extension)
         ; test_case "finish a route mirror after admission" `Quick
             (test_interrupted_route_mirror ~row:`Assigned)
         ; test_case "finish a route mirror before admission" `Quick

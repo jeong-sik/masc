@@ -189,6 +189,25 @@ let fail_current_scope t =
   then t.failed_scopes <- t.current_stream_scope :: t.failed_scopes
 ;;
 
+(* A response may have closed a syntactically complete ToolUse block and then
+   failed before Agent Core sealed its source map. Quarantine that uncommitted
+   scope before advancing; otherwise a later failure could persist it as normal
+   delivery evidence. *)
+let abandon_current_scope t =
+  fail_current_scope t;
+  advance_to_empty_scope t
+;;
+
+(* Only the HTTP transport emits [Connected], once per response it opens. What
+   an unsealed scope still holds then came from a response that was cut and
+   whose request went out again. *)
+let open_response t =
+  if t.message_presence <> Message_unseen
+     || t.current_scope_progress_seen
+     || current_scope_is_invalid t
+  then abandon_current_scope t
+;;
+
 let start_runtime_attempt t =
   let previous_scope =
     if t.runtime_attempt_seen && not (current_scope_is_sealed t)
@@ -197,12 +216,7 @@ let start_runtime_attempt t =
   in
   (if t.runtime_attempt_seen
    then (
-    (* A candidate may have closed a syntactically complete ToolUse block and
-       then failed before Agent Core sealed its source map. Quarantine that
-       uncommitted scope before advancing; otherwise a later fallback failure
-       could persist the earlier candidate as normal delivery evidence. *)
-    fail_current_scope t;
-    advance_to_empty_scope t;
+    abandon_current_scope t;
     (* Agent Core turn ordinals restart inside a fallback/outer retry. Their
        source bindings therefore belong to the active attempt, not the whole
        HTTP request. Only already sealed delivery/execution evidence remains
@@ -1112,7 +1126,8 @@ let on_event t (evt : Agent_core.Types.sse_event) =
   (match evt with
    | Agent_core.Types.MessageStart { id; model; usage } ->
      prepare_message_start t ~id ~model ~usage
-   | Llm_provider.Types.MessageStop | Llm_provider.Types.InlineContentReplay _ | Llm_provider.Types.ResponsesOutputItems _ | Llm_provider.Types.PromptProgress _ | Llm_provider.Types.Ping | Llm_provider.Types.Connected
+   | Agent_core.Types.Connected -> open_response t
+   | Llm_provider.Types.MessageStop | Llm_provider.Types.InlineContentReplay _ | Llm_provider.Types.ResponsesOutputItems _ | Llm_provider.Types.PromptProgress _ | Llm_provider.Types.Ping
    | Llm_provider.Types.ContentBlockStart _ | Llm_provider.Types.ContentBlockDelta _
    | Llm_provider.Types.ContentBlockStop _ | Llm_provider.Types.MessageDelta _
    | Llm_provider.Types.SSEError _ | Llm_provider.Types.NDJSONError _

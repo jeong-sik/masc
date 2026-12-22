@@ -971,7 +971,7 @@ let run_new_turn
           let+ () = Pipeline_execution_scope.close_provider_attempt_for_retry execution
             ~provenance
             { Execution_event.kind = Provider_failure
-            ; detail = "provider stream failed before content"
+            ; detail = "provider stream failed before the answer"
             ; data = None
             } in
           true

@@ -1818,6 +1818,41 @@ let test_autonomous_turn_journal_is_live_and_replayable () =
       Alcotest.(check bool) "no operation identity on autonomous wire" true (member "operation_id" body = `Null)))
 ;;
 
+(* A model call cut while the model was thinking goes out again. A reader of
+   the running turn sees the second response as well. *)
+let test_a_model_call_sent_again_is_readable () =
+  let module Stream = Masc.Keeper_autonomous_stream in
+  let base_dir = temp_base_path "keeper-autonomous-resent" in
+  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+    Eio_main.run (fun _ ->
+      Eio.Switch.run @@ fun sw ->
+      let turn_ref = Ids.Turn_ref.make ~trace_id:"resent-trace" ~absolute_turn:1 in
+      let stream = Stream.create ~sw ~base_path:base_dir ~keeper_name:"k" ~turn_ref in
+      Stream.on_tool_stream_observation stream
+        (Masc.Keeper_hooks_agent_core.Runtime_attempt_started
+           {runtime_id="http:test"; lane_attempt_index=0; checkpoint_owner=Runtime_execution.Masc_agent_core});
+      let message id = Agent_core.Types.MessageStart {id; model="m"; usage=None} in
+      List.iter (Stream.on_event stream)
+        [ Connected; message "cut"
+        ; ContentBlockDelta {index=0; delta=ThinkingDelta "half a thought\n"}
+        ; Connected; message "again"
+        ; ContentBlockDelta {index=0; delta=TextDelta "answer\n"}
+        ; ContentBlockStop {index=0} ];
+      let entries = read_ok (L.read_journal_path_result
+        (L.turn_journal_path ~base_dir ~keeper_name:"k" ~turn_ref)) in
+      let shown = List.filter_map (fun (entry : L.journaled_event) ->
+        match entry.event with
+        | E.Agent_core_thinking_delta _ -> Some "thinking"
+        | E.Model_content_activity {content_scope; state = E.Content_ended; _} ->
+          Some (Printf.sprintf "%d ended" content_scope)
+        | E.Text_delta {text; response = E.Observed_response {response_scope; _}} ->
+          Some (Printf.sprintf "%d:%s" response_scope text)
+        | _ -> None) entries in
+      Stream.finish stream Stream.Cancelled;
+      Alcotest.(check (list string)) "the cut thinking, then the second response"
+        ["thinking"; "0 ended"; "1:answer\n"; "1 ended"] shown))
+;;
+
 let test_text_owner_codec () =
   List.iter (fun response ->
     let event = E.Text_delta {text="part"; response} in
@@ -2024,6 +2059,8 @@ let () =
             test_native_content_cannot_become_assistant_text
         ; Alcotest.test_case "autonomous turn stream is live and replayable" `Quick
             test_autonomous_turn_journal_is_live_and_replayable
+        ; Alcotest.test_case "a model call sent again is readable" `Quick
+            test_a_model_call_sent_again_is_readable
         ; Alcotest.test_case "autonomous turn journal wakes its follower" `Quick
             test_autonomous_turn_journal_wakes_its_follower
         ; Alcotest.test_case

@@ -48,13 +48,16 @@ val on_event : t -> Agent_core.Types.sse_event -> unit
     finalize. Snapshots replace the accumulated fragments rather than appending,
     matching the provider contract. The next raw event after [seal_turn]
     starts a fresh server scope even when the provider message id is blank or
-    reused. Within an unsealed response, an exact repeated [MessageStart]
-    retains its scope; a different message quarantines any open tool occurrence
-    before starting a fresh message scope. A duplicate tool start is idempotent
-    only before payload; after payload or stop it is quarantined. A [MediaDelta]
-    marks its index as media-occupied until the block's terminator. Canonical
-    producer streams announce media first; bare-media handling remains a defense
-    for direct callers. Other non-tool events are ignored. *)
+    reused. So does a [Connected] that arrives while the scope is unsealed and
+    holds part of a response: that response was cut and its request went out
+    again, so its rows are quarantined. Within an unsealed response, an exact
+    repeated [MessageStart] retains its scope; a different message quarantines
+    any open tool occurrence before starting a fresh message scope. A duplicate
+    tool start is idempotent only before payload; after payload or stop it is
+    quarantined. A [MediaDelta] marks its index as media-occupied until the
+    block's terminator. Canonical producer streams announce media first;
+    bare-media handling remains a defense for direct callers. Other non-tool
+    events are ignored. *)
 
 val seal_turn :
   t ->

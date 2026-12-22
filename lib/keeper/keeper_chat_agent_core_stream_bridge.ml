@@ -368,6 +368,18 @@ let is_committed state (tool : tool_ref) =
     state.committed_tools
 ;;
 
+(* The ends of the model blocks the current scope observed and left open. *)
+let open_content_ends state =
+  match state.current_stream_scope with
+  | None -> []
+  | Some stream_scope ->
+      state.model_content
+      |> List.sort (fun (left,_,_) (right,_,_) -> Int.compare left right)
+      |> List.filter_map (fun (index,channel,active) ->
+          if active then Some (model_content_event state ~stream_scope ~index
+            ~channel Keeper_chat_events.Content_ended) else None)
+;;
+
 let poison_scope ?(preserve_committed = false) ?(retire_content = true) state ~kind ~reason =
   let retained (tool : tool_ref) = preserve_committed && is_committed state tool in
   let tools = List.filter (fun tool -> not (retained tool)) (tools_in_current_scope state) in
@@ -405,15 +417,7 @@ let poison_scope ?(preserve_committed = false) ?(retire_content = true) state ~k
   (* Poisoning makes later scope events inadmissible. Retire only the model
      blocks this scope actually observed; this is an activity boundary, not
      a provider MessageStop or a Keeper turn completion. *)
-  let content_ends = if not retire_content then [] else match state.current_stream_scope with
-    | None -> []
-    | Some stream_scope ->
-        state.model_content
-        |> List.sort (fun (left,_,_) (right,_,_) -> Int.compare left right)
-        |> List.filter_map (fun (index,channel,active) ->
-            if active then Some (model_content_event state ~stream_scope ~index
-              ~channel Keeper_chat_events.Content_ended) else None)
-  in
+  let content_ends = if retire_content then open_content_ends state else [] in
   let state = remember_tool_quarantines state ~kind tools in
   { bridge_state =
       { state with
@@ -995,7 +999,8 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
     (evt : Agent_core.Types.sse_event) =
   let open Agent_core.Types in
   let open Keeper_chat_events in
-  let bridge_state = enter_stream_scope bridge_state stream_scope in
+  let before = bridge_state in
+  let bridge_state = enter_stream_scope before stream_scope in
   let quarantined_content_rejection =
     reject_quarantined_content_event ~stream_scope bridge_state evt
   in
@@ -1013,7 +1018,12 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
   | (Scope_live | Scope_cut), None ->
   match evt with
   | Connected ->
-      { bridge_state; chat_events = [ Agent_core_stream_connected ] }
+      (* A scope left with open content held a response that was cut. *)
+      let cut_content_ends =
+        if before.current_stream_scope = Some stream_scope then []
+        else open_content_ends before
+      in
+      { bridge_state; chat_events = cut_content_ends @ [ Agent_core_stream_connected ] }
   | MessageStart { id; model; usage } ->
       let incoming_start = id, model, usage in
       let provider_message_id =

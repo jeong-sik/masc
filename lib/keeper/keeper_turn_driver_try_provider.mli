@@ -941,10 +941,10 @@ val run_try_provider_with_truncation_recovery :
     carrier, the turn boundary, the demotion and where this turn began, in
     that order. What a candidate narrowed stays for the run's later requests.
 
-    A materialized Agent Core HTTP lane whose connection closes before any
-    stream event or checkpoint/effect progress reconnects on new connections.
-    Official clients retain their own recovery. HTTP itself never replays a
-    POST.
+    A materialized Agent Core HTTP lane whose connection is lost before its
+    answer began, and before checkpoint or effect progress, reconnects on new
+    connections. Official clients retain their own recovery. HTTP itself never
+    replays a POST.
 
     Run the carried-range eviction first. When the accepted
     boundary instead reports a typed [MaxTokens] truncation, remove only that

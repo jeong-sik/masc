@@ -14,6 +14,19 @@ val interactive :
 (** The fallback text and native controls for an eligible single question.
     Labels are never truncated, renumbered, or changed by redaction. *)
 
+type edit =
+  channel_id:string -> ts:string -> text:string -> blocks:Yojson.Safe.t list ->
+  (unit, Slack_rest_client.error) result
+
+val retire_controls :
+  ?edit:edit -> ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  token:string -> authorize:(unit -> bool) -> channel_id:string -> ts:string ->
+  body:string -> notice:string -> on_failure:(unit -> unit) -> unit -> bool
+(** Replace the controls on the exact posted message. On failure, call
+    [on_failure] once and, when appropriate, try a text-only update with
+    the same destination and a fresh authorization. Never repost or answer.
+    [false] means that removal of the controls could not be confirmed. *)
+
 val post_args : Keeper_ask.ask -> Yojson.Safe.t option
 (** The [keeper_surface_post] arguments that put {!text} in the conversation
     the question returns to. [None] when that is not a Slack conversation. *)

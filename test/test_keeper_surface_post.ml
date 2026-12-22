@@ -949,7 +949,7 @@ let test_mentions_require_exact_resolved_target_roster () =
         ~speaker_id:"UOTHER"
     ]
   in
-  check (result unit string) "current Discord participant is allowed" (Ok ())
+  check (result unit reject) "current Discord participant is allowed" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~target:(SP.To_discord { channel_id = "D-current" })
        ~messages
@@ -960,9 +960,10 @@ let test_mentions_require_exact_resolved_target_roster () =
        ~messages
        [ "9999999999" ]
    with
-   | Error message ->
+   | Error (SP.Outside_roster message) ->
      check bool "cross-channel id is named" true
        (Astring.String.is_infix ~affix:"9999999999" message)
+   | Error (SP.Member_lookup_failed _) -> fail "Discord used the Slack member lookup"
    | Ok () -> fail "cross-channel Discord participant was mentionable");
   let slack_messages =
     [ roster_message
@@ -985,7 +986,7 @@ let test_mentions_require_exact_resolved_target_roster () =
         ~speaker_id:"UOTHERCHANNEL"
     ]
   in
-  check (result unit string) "same-channel cross-thread Slack participant is allowed" (Ok ())
+  check (result unit reject) "same-channel cross-thread Slack participant is allowed" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~target:
          (SP.To_slack
@@ -995,7 +996,7 @@ let test_mentions_require_exact_resolved_target_roster () =
             })
        ~messages:slack_messages
        [ "UOTHERTHREAD" ]);
-  check (result unit string) "Slack subteam user-group id is allowed" (Ok ())
+  check (result unit reject) "Slack subteam user-group id is allowed" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~target:
          (SP.To_slack
@@ -1044,12 +1045,12 @@ let test_slack_mentions_fall_back_to_channel_members () =
     asked := wanted :: !asked;
     answer
   in
-  check (result unit string) "a roster id asks no one" (Ok ())
+  check (result unit reject) "a roster id asks no one" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~slack_channel_members:(members (Error "not asked"))
        ~target:slack_target ~messages:[ slack_speaker "USPOKE" ] [ "USPOKE" ]);
   check (list (list string)) "members not read" [] !asked;
-  check (result unit string) "a silent member is mentionable" (Ok ())
+  check (result unit reject) "a silent member is mentionable" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~slack_channel_members:(members (Ok [ "USILENT" ]))
        ~target:slack_target ~messages:[ slack_speaker "USPOKE" ]
@@ -1060,20 +1061,21 @@ let test_slack_mentions_fall_back_to_channel_members () =
        ~slack_channel_members:(members (Ok [ "USILENT" ]))
        ~target:slack_target ~messages:[] [ "USILENT"; "UOUTSIDE" ]
    with
-   | Error message ->
+   | Error (SP.Outside_roster message) ->
      check bool "the outsider is named" true
        (Astring.String.is_infix ~affix:"UOUTSIDE" message);
      check bool "the member is not" false
        (Astring.String.is_infix ~affix:"USILENT" message)
+   | Error (SP.Member_lookup_failed _) -> fail "the member lookup succeeded"
    | Ok () -> fail "an id outside the channel was mentionable");
   (match
      SP.validate_user_mentions_against_roster
-       ~slack_channel_members:(members (Error "missing_scope"))
+       ~slack_channel_members:(members (Error (Slack_rest_client.refusal_of_code "missing_scope")))
        ~target:slack_target ~messages:[] [ "USILENT" ]
    with
-   | Error message ->
-     check bool "Slack's reason ends the rejection" true
-       (Astring.String.is_infix ~affix:"missing_scope" message)
+   | Error (SP.Member_lookup_failed (Slack_rest_client.Slack_api { error; _ })) ->
+     check string "Slack's reason is preserved" "missing_scope" error
+   | Error _ -> fail "lookup failure lost Slack's reason"
    | Ok () -> fail "a failed members read admitted the mention");
   asked := [];
   (match
@@ -1117,6 +1119,20 @@ let test_channel_members_reads_until_every_id_is_seen () =
    | Error (Slack_rest_client.Other _) -> ()
    | Error other -> failf "unexpected error: %a" Slack_rest_client.pp_error other
    | Ok found -> failf "a read cut short answered %s" (String.concat "," found));
+  let withdrawn ~cursor =
+    match cursor with
+    | None -> Ok (members_page ~next_cursor:"p2" [ "UA" ])
+    | Some _ ->
+      Slack_rest_client.conversations_members ~authorize:(fun () -> false)
+        ~token:"xoxb-fixture" ~channel_id:"C1" ~cursor ()
+  in
+  (match
+     SP.validate_user_mentions_against_roster
+       ~slack_channel_members:(M.among ~fetch_page:withdrawn)
+       ~target:slack_target ~messages:[] [ "UA"; "UB" ]
+   with
+   | Error (SP.Member_lookup_failed Slack_rest_client.Delivery_withdrawn) -> ()
+   | Error _ | Ok () -> fail "a withdrawn lookup must discard even the first page");
   let refused ~cursor:_ = Error (Slack_rest_client.refusal_of_code "not_in_channel") in
   match M.among ~fetch_page:refused [ "UA" ] with
   | Error (Slack_rest_client.Slack_api { error; _ }) ->

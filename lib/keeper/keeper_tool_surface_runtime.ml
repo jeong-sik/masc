@@ -1165,7 +1165,7 @@ module Make (Gate : GATE) = struct
 
   (* Recheck the coordinates, open question and exact approved controls after a
      wait. Use the token from the same app snapshot as the workspace check. *)
-  let slack_question_token ~base_path ~keeper_name ~ask_id ~channel_id ~thread_ts ~content ~blocks =
+  let slack_question_target ~base_path ~keeper_name ~ask_id ~channel_id ~thread_ts ~content ~blocks =
     match ask_id with
     | None -> Ok None
     | Some ask_id ->
@@ -1179,7 +1179,7 @@ module Make (Gate : GATE) = struct
            slack_question ~redaction ~app_team_id:bot.team_id ~channel_id ~thread_ts ask
          in
          if String.equal expected_text content && List.equal Yojson.Safe.equal expected_blocks blocks
-         then Ok (Some token)
+         then Ok (Some (token, ask.continuation))
          else Error "the approved Slack question no longer matches its text or controls")
 
   (* Tools invoked outside Slack are authorized by the external action gate.
@@ -1194,8 +1194,8 @@ module Make (Gate : GATE) = struct
       Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace:_ -> true)
   ;;
 
-  (* The post and its mention lookup require the same authority.
-     Questions and reads always require a verified direct sender. *)
+  (* Only a gated post can use an operator observation. Its mention lookup
+     and the post itself require the same authority. *)
   let slack_post_check = function
     | None -> Slack_sender_access.authorize_action
     | Some _ -> Slack_sender_access.authorize_reply
@@ -1285,6 +1285,7 @@ module Make (Gate : GATE) = struct
         ?discord_document_send
         ?discord_send
         ?slack_send
+        ?slack_question_edit
         ?slack_files_send
     =
     let continuation_channel =
@@ -1324,23 +1325,28 @@ module Make (Gate : GATE) = struct
     (* The provider may already have delivered the message. Persist its
        receipt and its chat row independently, and always publish the row
        that succeeded. Neither failure is a reason to repost. *)
-    let record_post ~ask_id ~message_id ~observe append =
-      Eio.Cancel.protect (fun () ->
+    let record_post ?(on_missing_receipt = ignore) ~ask_id ~message_id ~observe append =
+      let delivery, history = Eio.Cancel.protect (fun () ->
         let delivery =
           match ask_id, message_id with
           | Some ask_id, Some message_id ->
-            Keeper_ask_store.remember_delivery ~base_path:config.Workspace.base_path
-              ~keeper_name:meta.name ~ask_id ~message_id
+            (try Keeper_ask_store.remember_delivery ~base_path:config.Workspace.base_path
+                   ~keeper_name:meta.name ~ask_id ~message_id
+             with exn ->
+               Llm_provider.Reserved_exn.reraise_if_reserved exn;
+               Error "question message receipt unavailable")
           | Some _, None -> Error "missing question message id"
           | None, (Some _ | None) -> Ok ()
         in
-        let history = record_sent ~observe Confirmed append in
+        delivery, record_sent ~observe Confirmed append)
+      in
+      match delivery, history with
+      | Ok (), Ok () -> Ok ()
+      | Ok (), Error detail -> Error ("message sent, but local chat persistence failed: " ^ detail)
+      | Error _, history ->
+        on_missing_receipt ();
         let fallback = "Question receipt unavailable. Answer on the dashboard and do not repost." in
-        match delivery, history with
-        | Ok (), Ok () -> Ok ()
-        | Ok (), Error detail -> Error ("message sent, but local chat persistence failed: " ^ detail)
-        | Error _, Ok () -> Error fallback
-        | Error _, Error _ -> Error (fallback ^ " The chat row is also unavailable."))
+        Error (if Result.is_ok history then fallback else fallback ^ " The chat row is also unavailable.")
     in
     (* A long message goes out in parts. Those in the channel when it fails or
        is stopped go into the conversation, or the Keeper posts them again.
@@ -1709,7 +1715,7 @@ module Make (Gate : GATE) = struct
            ~slack_reach
            () |> Result.map_error workflow
          in
-         slack_question_token ~base_path:config.Workspace.base_path
+         slack_question_target ~base_path:config.Workspace.base_path
            ~keeper_name:meta.name ~ask_id ~channel_id ~thread_ts ~content ~blocks
          |> Result.map_error workflow
        with
@@ -1719,7 +1725,7 @@ module Make (Gate : GATE) = struct
            ~class_
            ~effect_disposition:Tool_result.Proven_pre_effect
            (Keeper_surface_post.error_json message)
-       | Ok question_token ->
+       | Ok question_target ->
             (match slack_files_prepare ~approved ~base_path:config.Workspace.base_path files with
              | Error detail ->
                observe Not_sent;
@@ -1738,9 +1744,9 @@ module Make (Gate : GATE) = struct
                    match ask_id with
                    | None -> true
                    | Some _ ->
-                     match slack_question_token ~base_path:config.Workspace.base_path
+                     match slack_question_target ~base_path:config.Workspace.base_path
                              ~keeper_name:meta.name ~ask_id ~channel_id ~thread_ts ~content ~blocks with
-                     | Ok (Some live) -> String.equal live token
+                     | Ok (Some (live, _)) -> String.equal live token
                      | Error _ | Ok None -> false
                  in
                  question_open
@@ -1769,11 +1775,11 @@ module Make (Gate : GATE) = struct
                  sending ~stopped @@ fun () ->
                  match prepared_files with
                  | [] ->
-                   (match slack_send, question_token with
+                   (match slack_send, question_target with
                     | Some send, _ ->
                       on_post Slack_rest_client.In_flight;
                       Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
-                    | None, Some token ->
+                    | None, Some (token, _) ->
                       Ok (Keeper_chat_slack.post_message_with_blocks_ts ~on_post ~authorize:(authorize token)
                             ?clock:(Eio_context.get_clock_opt ()) ?thread_ts ~token
                             ~channel:channel_id ~content ~blocks ()
@@ -1841,6 +1847,24 @@ module Make (Gate : GATE) = struct
                     ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
                     (Keeper_chat_slack.keeper_reason send_error)
                 | Ok (Ok message_id) ->
+                  (* The only safe target is the ts just returned by this
+                     post. Never substitute the thread root or a file ID. *)
+                  let on_missing_receipt () =
+                    match question_target, message_id, files with
+                    | Some (token, route), Some ts, Keeper_surface_post.Slack_text_only
+                      when String.trim ts <> ""
+                        && Option.is_some (Slack_ask_choice.first_action_id (`List blocks)) ->
+                      (* Use the verified route retained across the send. The
+                         receipt store may be down or the ask already closed. *)
+                      let authorize = Slack_sender_access.authorize_reply ~keeper:meta.name ~token route in
+                      if not (Keeper_ask_slack_message.retire_controls ?edit:slack_question_edit
+                                ?clock:(Eio_context.get_clock_opt ()) ~token ~authorize
+                                ~channel_id ~ts ~body:content
+                                ~notice:"Slack에서 답할 수 없습니다. 대시보드에서 질문을 확인해 주세요."
+                                ~on_failure:ignore ()) then
+                        Log.Keeper.warn "Slack question controls could not be removed keeper=%s" meta.name
+                    | (Some _ | None), (Some _ | None), (Slack_text_only | Slack_files _) -> ()
+                  in
                   (* A top-level chat.postMessage opens its own thread.
                      An upload returns file IDs, never a thread root. *)
                   let thread_ts =
@@ -1855,7 +1879,7 @@ module Make (Gate : GATE) = struct
                       prepared_files
                   in
                   (match
-                     record_post ~ask_id ~message_id ~observe (fun () ->
+                     record_post ~on_missing_receipt ~ask_id ~message_id ~observe (fun () ->
                        let surface, conversation_id =
                          slack_post_chat_route
                            ~base_dir:config.Workspace.base_path
@@ -2034,6 +2058,47 @@ module Make (Gate : GATE) = struct
       (Format.asprintf "Slack %s read failed: %a" what Slack_rest_client.pp_error error)
   ;;
 
+  (* The REST callback only reports a boolean. The read guard distinguishes
+     an expired verification from withdrawal when it returns to the Keeper. *)
+  let pp_slack_read_diagnostic fmt (error : Slack_rest_client.error) =
+    match error with
+    | Delivery_withdrawn -> Format.pp_print_string fmt "Slack read access could not be confirmed"
+    | Network _ | Http_status _ | Slack_api _ | Other _ -> Slack_rest_client.pp_error fmt error
+  ;;
+
+  (* Check the originating turn and token at every request and after
+     rendering the page, which can wait on additional user lookups. *)
+  let with_slack_read ~keeper ~continuation_channel ~what read =
+    match continuation_channel with
+    | Some (Keeper_continuation_channel.Slack _ as route) ->
+      (match Slack_sender_access.with_verified_read ~keeper ~clock:(Eio_context.get_clock_opt ())
+               route read with
+       | Ok result -> result
+       | Error Read_withdrawn -> slack_read_error ~what Slack_rest_client.Delivery_withdrawn
+       | Error Read_verification_timed_out ->
+         discord_tool_error ~code:Tool_args.Timeout
+           "Slack app verification did not finish before the read deadline."
+       | Error Read_unavailable ->
+         discord_tool_error ~code:Tool_args.External_service_unavailable
+           "Slack access could not be verified. Try again when the app and accounts are available.")
+    | None
+    | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) ->
+      match Slack_apps.bot_token_for ~keeper_name:keeper with
+      | Error (Slack_app.App_unreachable reason) ->
+        channel_selection_failure (No_channel_binding (Slack_app.unreachable_to_string reason))
+      | Error ((Slack_app.Slack_disabled | Slack_config_invalid _) as token_error) ->
+        discord_tool_error
+          ~code:Tool_args.Auth_required
+          ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
+      | Ok token ->
+        let authorize = authorize_slack_tool ~keeper ~token ~continuation_channel in
+        let withdrawn () = slack_read_error ~what Slack_rest_client.Delivery_withdrawn in
+        if not (authorize ()) then withdrawn ()
+        else
+          let result = read ~token ~authorize in
+          if authorize () then result else withdrawn ()
+  ;;
+
   let names_slack = function
     | Some word ->
       Keeper_continuation_channel.kind_of_channel_word word
@@ -2046,7 +2111,7 @@ module Make (Gate : GATE) = struct
      so a thread of many writers adds at most that much to the read; a writer
      asked after it runs out, or whose lookup fails, keeps no workspace and no
      link can find them. [unfilled] lists those writers with the reason. *)
-  let slack_writer_team_lookup ~base_dir ~token =
+  let slack_writer_team_lookup ~base_dir ~token ~authorize =
     let clock = Eio_context.get_clock_opt () in
     let deadline =
       Option.map
@@ -2075,11 +2140,11 @@ module Make (Gate : GATE) = struct
          | Some left when left <= 0. -> Error "the lookup time ran out"
          | Some _ | None ->
            (match
-              Slack_rest_client.users_info ?clock ?timeout_sec:time_left ~token ~user_id ()
+              Slack_rest_client.users_info ~authorize ?clock ?timeout_sec:time_left ~token ~user_id ()
             with
             | Error error ->
               let reason =
-                "users.info: " ^ Format.asprintf "%a" Slack_rest_client.pp_error error
+                "users.info: " ^ Format.asprintf "%a" pp_slack_read_diagnostic error
               in
               Hashtbl.replace info_cache user_id (Error reason);
               Error reason
@@ -2126,24 +2191,19 @@ module Make (Gate : GATE) = struct
      each writer's standing to the turn's [principal], and [fields] of the page.
      [what] names the read in the log and in the error; [scope] adds what the
      log line needs beyond the channel. *)
-  let slack_page_read ~base_dir ~(meta : keeper_meta) ~principal ~what ~scope ~requested_channel
-      ~limit ~fetch ~fields =
+  let slack_page_read ~base_dir ~(meta : keeper_meta) ~continuation_channel ~principal
+      ~what ~scope ~requested_channel ~limit ~fetch ~fields =
+    with_slack_read ~keeper:meta.name ~continuation_channel ~what @@ fun ~token ~authorize ->
     match slack_reaction_channel ~meta requested_channel with
     | Error selection_error -> channel_selection_failure selection_error
     | Ok channel_id ->
       (* The page is read with the Keeper's own app's token, so mentions read
          by that app's channel names. *)
-      (match Slack_apps.bot_token_for ~keeper_name:meta.name with
-       | Error token_error ->
-         discord_tool_error
-           ~code:Tool_args.Auth_required
-           ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
-       | Ok token ->
          let limit =
            Keeper_surface_read.normalize_limit
              (Option.value limit ~default:Keeper_surface_read.default_limit)
          in
-         (match fetch ~token ~channel_id ~limit with
+         (match fetch ~authorize ~token ~channel_id ~limit with
           | Error error ->
             Log.Keeper.warn
               ~keeper_name:meta.name
@@ -2151,17 +2211,17 @@ module Make (Gate : GATE) = struct
               what
               channel_id
               scope
-              (Format.asprintf "%a" Slack_rest_client.pp_error error);
+              (Format.asprintf "%a" pp_slack_read_diagnostic error);
             slack_read_error ~what error
           | Ok page ->
-            let team_of, user_name_of, unfilled =
-              slack_writer_team_lookup ~base_dir ~token
-            in
-            let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
-            let read_writers = Keeper_slack_thread_read.page_writers ~team_of page in
             Keeper_surface_post.record_observed_slack_channel_users
               ~keeper_name:meta.name ~channel_id
               (Keeper_slack_thread_read.observed_user_ids page);
+            let team_of, user_name_of, unfilled =
+              slack_writer_team_lookup ~base_dir ~token ~authorize
+            in
+            let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
+            let read_writers = Keeper_slack_thread_read.page_writers ~team_of page in
             (match unfilled () with
              | [] -> ()
              | (user_id, reason) :: _ as missed ->
@@ -2205,7 +2265,7 @@ module Make (Gate : GATE) = struct
                        ~channel:(fun ~channel_id ->
                          Keeper_slack_channel_names.recall ~keeper_name:meta.name ~channel_id)
                        page)))
-            |> Keeper_tool_execution.with_read_writers read_writers))
+            |> Keeper_tool_execution.with_read_writers read_writers)
   ;;
 
   (* What a Slack read of a thread or a channel takes besides its own field:
@@ -2229,7 +2289,7 @@ module Make (Gate : GATE) = struct
       else Ok (channel_id, limit, cursor)
   ;;
 
-  let handle_slack_thread_read ~base_dir ~(meta : keeper_meta) ~principal ~args =
+  let handle_slack_thread_read ~base_dir ~(meta : keeper_meta) ~continuation_channel ~principal ~args =
     match slack_read_args ~mode:"thread" args, strict_string_opt "thread_ts" args with
     | Error message, _ | _, Error message ->
       discord_tool_error ~code:Tool_args.Validation_error message
@@ -2246,13 +2306,14 @@ module Make (Gate : GATE) = struct
          slack_page_read
            ~base_dir
            ~meta
+           ~continuation_channel
            ~principal
            ~what:"thread"
            ~scope:(" thread_ts=" ^ thread_ts_raw)
            ~requested_channel
            ~limit
-           ~fetch:(fun ~token ~channel_id ~limit ->
-             Slack_rest_client.conversations_replies
+           ~fetch:(fun ~authorize ~token ~channel_id ~limit ->
+             Slack_rest_client.conversations_replies ~authorize
                ?clock:(Eio_context.get_clock_opt ())
                ~token
                ~channel_id
@@ -2269,20 +2330,21 @@ module Make (Gate : GATE) = struct
      messages, newest first, read from Slack when the Keeper asks, as a
      thread is. A thread's replies stay out of a channel's page; the Keeper
      reads them with mode "thread". *)
-  let handle_slack_channel_read ~base_dir ~(meta : keeper_meta) ~principal ~args =
+  let handle_slack_channel_read ~base_dir ~(meta : keeper_meta) ~continuation_channel ~principal ~args =
     match slack_read_args ~mode:"messages" args with
     | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
     | Ok (requested_channel, limit, cursor) ->
       slack_page_read
         ~base_dir
         ~meta
+        ~continuation_channel
         ~principal
         ~what:"channel"
         ~scope:""
         ~requested_channel
         ~limit
-        ~fetch:(fun ~token ~channel_id ~limit ->
-          Slack_rest_client.channel_messages
+        ~fetch:(fun ~authorize ~token ~channel_id ~limit ->
+          Slack_rest_client.channel_messages ~authorize
             ?clock:(Eio_context.get_clock_opt ())
             ~token
             ~channel_id
@@ -2294,45 +2356,28 @@ module Make (Gate : GATE) = struct
             ~user_name ~usergroup ~channel page)
   ;;
 
-  (* The emoji are the workspace's, so no channel is chosen: a Keeper reads
-     them when it reaches Slack at all. *)
-  let slack_reached ~(meta : keeper_meta) =
-    match Channel_gate_slack_state.of_keeper ~keeper_name:meta.name with
-    | Channel_gate_slack_state.Unreachable reason ->
-      Error (No_channel_binding (Slack_app.unreachable_to_string reason))
-    | Channel_gate_slack_state.Through_own_app { team_id = _ } -> Ok ()
-  ;;
-
-  let handle_slack_emoji_read ~(meta : keeper_meta) ~args =
+  let handle_slack_emoji_read ~(meta : keeper_meta) ~continuation_channel ~args =
     match strict_string_opt "query" args with
     | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
     | Ok query ->
-      (match slack_reached ~meta with
-       | Error selection_error -> channel_selection_failure selection_error
-       | Ok () ->
-         (match Slack_apps.bot_token_for ~keeper_name:meta.name with
-          | Error token_error ->
-            discord_tool_error
-              ~code:Tool_args.Auth_required
-              ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
-          | Ok token ->
-            (match
-               Slack_rest_client.emoji_list ?clock:(Eio_context.get_clock_opt ()) ~token ()
-             with
-             | Error error ->
-               Log.Keeper.warn
-                 ~keeper_name:meta.name
-                 "slack_emoji_read failed: %s"
-                 (Format.asprintf "%a" Slack_rest_client.pp_error error);
-               slack_read_error ~what:"emoji" error
-             | Ok emojis ->
-               Log.Keeper.info
-                 ~keeper_name:meta.name
-                 "slack_emoji_read count=%d"
-                 (List.length emojis);
-               Keeper_tool_execution.success
-                 (Yojson.Safe.to_string
-                    (Tool_args.ok_assoc (Keeper_slack_emoji_read.result_fields ?query emojis))))))
+      with_slack_read ~keeper:meta.name ~continuation_channel ~what:"emoji" (fun ~token ~authorize ->
+         (match
+            Slack_rest_client.emoji_list ~authorize ?clock:(Eio_context.get_clock_opt ()) ~token ()
+          with
+          | Error error ->
+            Log.Keeper.warn
+              ~keeper_name:meta.name
+              "slack_emoji_read failed: %s"
+              (Format.asprintf "%a" pp_slack_read_diagnostic error);
+            slack_read_error ~what:"emoji" error
+          | Ok emojis ->
+            Log.Keeper.info
+              ~keeper_name:meta.name
+              "slack_emoji_read count=%d"
+              (List.length emojis);
+            Keeper_tool_execution.success
+              (Yojson.Safe.to_string
+                 (Tool_args.ok_assoc (Keeper_slack_emoji_read.result_fields ?query emojis)))))
   ;;
 
   (* A [surface] that is no string is left to the Discord read, which refuses it. *)
@@ -2342,7 +2387,22 @@ module Make (Gate : GATE) = struct
     | Error _ -> false
   ;;
 
-  let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~principal ~args =
+  (* Local history can already contain messages from the next installation.
+     A Slack turn keeps its original registration even for this offline read.
+     Other sources can consult their own history while the connector is down. *)
+  let with_local_read ~keeper ~continuation_channel ~args read =
+    match continuation_channel with
+    | Some (Keeper_continuation_channel.Slack _) ->
+      if asks_slack args then
+        with_slack_read ~keeper ~continuation_channel ~what:"history"
+          (fun ~token:_ ~authorize:_ -> read ())
+      else read ()
+    | None
+    | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) ->
+      read ()
+  ;;
+
+  let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~continuation_channel ~principal ~args =
     match
       discord_validate_unique_object ~context:"keeper_surface_read arguments" args
     with
@@ -2350,16 +2410,17 @@ module Make (Gate : GATE) = struct
     | Ok () ->
       (match surface_read_mode_of_args args with
        | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
-       | Ok Emojis when asks_slack args -> handle_slack_emoji_read ~meta ~args
+       | Ok Emojis when asks_slack args -> handle_slack_emoji_read ~meta ~continuation_channel ~args
        | Ok Messages when asks_slack args ->
-         handle_slack_channel_read ~base_dir:config.Workspace.base_path ~meta ~principal ~args
+         handle_slack_channel_read ~base_dir:config.Workspace.base_path ~meta ~continuation_channel ~principal ~args
        | Ok
            (( Discord_channel | Messages | Discord_members | Discord_member
             | Emojis | Discord_roles | Discord_channels ) as mode) ->
          handle_discord_surface_read ~meta ~args ~mode
        | Ok Slack_thread ->
-         handle_slack_thread_read ~base_dir:config.Workspace.base_path ~meta ~principal ~args
+         handle_slack_thread_read ~base_dir:config.Workspace.base_path ~meta ~continuation_channel ~principal ~args
        | Ok Local_lane ->
+         with_local_read ~keeper:meta.name ~continuation_channel ~args @@ fun () ->
          let cursor =
            if Option.is_some (Json_util.assoc_member_opt "before" args) then
              Error "local history uses cursor from the previous response, not before"
@@ -3257,8 +3318,12 @@ module Make (Gate : GATE) = struct
               let members_among wanted =
                 match Slack_apps.bot_token_for ~keeper_name:meta.name with
                 | Error token_error ->
-                  Error ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
+                  Error (Slack_rest_client.Other (Slack_app.token_error_to_string token_error))
                 | Ok token ->
+                  let authorize =
+                    authorize_slack_tool ~check:(slack_post_check ask_id)
+                      ~keeper:meta.name ~token ~continuation_channel
+                  in
                   let clock = Eio_context.get_clock_opt () in
                   let deadline =
                     Option.map
@@ -3274,14 +3339,8 @@ module Make (Gate : GATE) = struct
                     | Some left when left <= 0. ->
                       Error (Slack_rest_client.Other "the members read time ran out")
                     | Some _ | None ->
-                      Slack_rest_client.conversations_members ?clock ?timeout_sec:time_left
+                      Slack_rest_client.conversations_members ~authorize ?clock ?timeout_sec:time_left
                         ~token ~channel_id ~cursor ())
-                  |> Result.map_error (fun error ->
-                    let reason = Format.asprintf "%a" Slack_rest_client.pp_error error in
-                    Log.Keeper.warn ~keeper_name:meta.name
-                      "keeper_surface_post: members of channel=%s not read: %s"
-                      channel_id reason;
-                    reason)
               in
               ( Keeper_external_attention.slack_attention_user_ids ~channel_id
                   (Keeper_external_attention.load_recent_events
@@ -3299,11 +3358,23 @@ module Make (Gate : GATE) = struct
                ~additional_user_ids ?slack_channel_members ~target ~messages
                mention_user_ids
            with
-           | Error message ->
+           | Error (Keeper_surface_post.Outside_roster message) ->
              fail
                ~class_:Tool_result.Workflow_rejection
                ~effect_disposition:Tool_result.Proven_pre_effect
                (Keeper_surface_post.error_json message)
+           | Error (Member_lookup_failed Slack_rest_client.Delivery_withdrawn) ->
+             fail
+               ~class_:Tool_result.Policy_rejection
+               ~effect_disposition:Tool_result.Proven_pre_effect
+               (Keeper_surface_post.error_json "This turn cannot verify Slack channel members. Nothing was sent.")
+           | Error (Member_lookup_failed ((Network _ | Http_status _ | Slack_api _ | Other _) as error)) ->
+             let reason = Format.asprintf "%a" Slack_rest_client.pp_error error in
+             Log.Keeper.warn ~keeper_name:meta.name "keeper_surface_post: members not read: %s" reason;
+             fail
+               ~class_:Tool_result.Runtime_failure
+               ~effect_disposition:Tool_result.Proven_pre_effect
+               (Keeper_surface_post.error_json ("The Slack channel's members could not be read: " ^ reason))
            | Ok () ->
            match target with
            | Keeper_surface_post.To_native route ->
@@ -3507,6 +3578,8 @@ module Make (Gate : GATE) = struct
           ?discord_document_send
           ?discord_send
           ?slack_send
+          ?(slack_question_edit = fun ~channel_id:_ ~ts:_ ~text:_ ~blocks:_ ->
+              Error Slack_rest_client.Delivery_withdrawn)
           ?slack_files_send
           replay
       =
@@ -3519,6 +3592,7 @@ module Make (Gate : GATE) = struct
         ?discord_document_send
         ?discord_send
         ?slack_send
+        ~slack_question_edit
         ?slack_files_send
         replay
     ;;

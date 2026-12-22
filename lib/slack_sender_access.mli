@@ -328,3 +328,16 @@ val authorize_reply
   -> bool
 (** Re-read the installation and the speaker's access before each attempt.
     Applies to progress marks, uploads and the reply itself. *)
+
+type read_refusal = Read_withdrawn | Read_verification_timed_out | Read_unavailable
+
+val with_verified_read
+  :  keeper:string
+  -> clock:([> float Eio.Time.clock_ty ] Eio.Resource.t) option
+  -> Keeper_continuation_channel.t
+  -> (token:string -> authorize:(unit -> bool) -> 'a)
+  -> ('a, read_refusal) result
+(** Check the Slack turn's original registration before calling the reader
+    once, on each transport check and before returning its result. Only a
+    verifying app can wait. All checks share one Slack request deadline.
+    With no clock a pending verification is unavailable immediately. *)

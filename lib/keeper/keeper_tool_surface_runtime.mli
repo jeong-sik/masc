@@ -69,6 +69,7 @@ module Make (_ : GATE) : sig
   val handle_surface_read_with_outcome
     :  config:Workspace.config
     -> meta:keeper_meta
+    -> continuation_channel:Keeper_continuation_channel.t option
     -> principal:Outside_text_writer.principal
     -> args:Yojson.Safe.t
     -> Keeper_tool_execution.t
@@ -208,6 +209,7 @@ module Make (_ : GATE) : sig
          blocks:Yojson.Safe.t list ->
          mention_user_ids:string list ->
          (string option, Keeper_chat_slack.error) result) ->
+      ?slack_question_edit:Keeper_ask_slack_message.edit ->
       ?slack_files_send:
         (channel_id:string ->
          thread_ts:string option ->

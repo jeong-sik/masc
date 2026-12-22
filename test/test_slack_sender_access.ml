@@ -945,6 +945,8 @@ let a_queued_operation_cannot_cross_registrations () =
     let check_route label allowed route =
       let live = Runtime_account_access.Multi_account_zone t.zone in
       let post check = check live ~keeper ~app_workspace:(Some team) route in
+      let token = get (Slack_apps.bot_token_for ~keeper_name:keeper) in
+      check bool (label ^ " tool access") allowed (A.authorize_reply ~keeper ~token route ());
       check bool (label ^ " answer") allowed (post A.may_post_reply);
       check bool (label ^ " notice") allowed (post A.may_post_notice);
       check bool (label ^ " approval") allowed (post A.may_post_approval);
@@ -972,6 +974,39 @@ let a_queued_operation_cannot_cross_registrations () =
     install "AREPLACED";
     check_route "after replacement" false old;
     check_route "replacement" true (dm_route t keeper account);
+    (* A running turn still carries the same principal. The newly registered
+       app in this workspace must never supply data to that turn. *)
+    let config = Workspace.default_config t.base_path in
+    let meta = get (Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper; "trace_id", `String "previous-slack-app" ])) in
+    let refused label fields =
+      let result =
+        Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+          ~config ~meta ~continuation_channel:(Some old)
+          ~principal:(Outside_text_laws.Person t.admin_user_id)
+          ~args:(`Assoc (("surface", `String "slack") :: fields))
+      in
+      let body = Yojson.Safe.from_string result.raw_output in
+      check string ("old turn cannot read " ^ label) "precondition_failed"
+        Yojson.Safe.Util.(member "error_code" body |> to_string)
+    in
+    let mode value = "mode", `String value in
+    let channel = "channel_id", `String general in
+    refused "messages" [ mode "messages"; channel ];
+    refused "thread" [ mode "thread"; channel; "thread_ts", `String "1700000000.000100" ];
+    refused "emojis" [ mode "emojis" ];
+    refused "local history" [ mode "local" ];
+    refused "default history" [];
+    let post =
+      Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+        ~config ~meta ~continuation_channel:old
+        ~args:(`Assoc [ "surface", `String "slack"; channel; "content", `String "hello"
+                     ; "mention_user_ids", `List [ `String "U0SILENT" ] ])
+        ()
+    in
+    check bool "the old turn cannot look up a member through the replacement app" true
+      (post.disposition = Tool_result.Failed Tool_result.Policy_rejection
+       && post.failure_effect_disposition = Tool_result.Proven_pre_effect);
     install "A0OPERATOR";
     check_route "after restoring the first app" false old;
     check_route "restored" true (dm_route t keeper account))
@@ -1002,6 +1037,159 @@ let unlink_admin (t : F.t) =
        (get (Authz_types.Slack_link_id.of_string "link-u0admin1")))
 ;;
 
+let a_read_waits_for_its_registration () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and clock = Eio_mock.Clock.make () in
+    let route = dm_route t keeper "U0ADMIN1" in
+    let bot, token = Option.get (Slack_apps.open_keeper_bot ~keeper_name:keeper) in
+    let verifying bot_token =
+      Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token })
+    in
+    let hello () =
+      get (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some bot.bot_app_id))
+    in
+    let calls = ref 0 in
+    let read query =
+      A.with_verified_read ~keeper ~clock:(Some clock) route (fun ~token:_ ~authorize ->
+        incr calls; query authorize)
+    in
+    let waiting operation resume =
+      Eio.Switch.run @@ fun sw ->
+      let result = Eio.Fiber.fork_promise ~sw operation in
+      check bool "verification holds the result" false (Eio.Promise.is_resolved result);
+      resume ();
+      Eio.Promise.await_exn result
+    in
+    verifying token;
+    let first = waiting (fun () -> read (fun authorize -> authorize ())) (fun () ->
+      check int "no early query" 0 !calls;
+      hello ()) in
+    check bool "the original registration reads" true (first = Ok true);
+    let second = waiting (fun () ->
+      read (fun _ -> verifying token; "history")) hello in
+    check bool "the completed query survives verification" true (second = Ok "history");
+    check int "one query per read" 2 !calls;
+    let limit = Slack_rest_client.default_http_timeout_sec in
+    let start = Eio.Time.now clock in
+    let expired = waiting (fun () ->
+      read (fun authorize ->
+        Eio_mock.Clock.set_time clock (start +. limit /. 2.);
+        verifying token;
+        check bool "no request after the deadline" false (authorize ());
+        hello ();
+        check bool "a later hello cannot revive the failed read" false (authorize ())))
+      (fun () -> Eio_mock.Clock.advance clock)
+    in
+    check bool "timeout is not a revocation" true (expired = Error A.Read_verification_timed_out);
+    check (float 0.) "one shared verification deadline" (start +. limit) (Eio.Time.now clock);
+    let rotated = waiting (fun () ->
+      read (fun _ -> verifying "rotated-fixture-token"; "private")) hello in
+    check bool "a different token cannot release earlier data" true (rotated = Error A.Read_withdrawn);
+    verifying token;
+    check bool "without a clock the app is temporarily unavailable" true
+      (A.with_verified_read ~keeper ~clock:None route
+         (fun ~token:_ ~authorize:_ -> fail "no early query") = Error A.Read_unavailable);
+    let revoked = waiting (fun () -> read (fun _ -> fail "the link is gone"))
+      (fun () -> unlink_admin t; hello ()) in
+    check bool "reopening cannot restore a revoked link" true (revoked = Error A.Read_withdrawn);
+    check int "verification never replays a request" 4 !calls)
+;;
+
+let a_guest_read_requires_the_original_invitation () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and guest = "U0STRANGER" in
+    let invite generation =
+      grant ~generation t ~author:t.admin_user_id ~keeper (person_subject guest)
+    in
+    let read route = A.with_verified_read ~keeper ~clock:None route in
+    let refused route =
+      read route (fun ~token:_ ~authorize:_ -> fail "no read without its original sender")
+    in
+    let before = dm_route t keeper guest in
+    invite "first-";
+    let dm = dm_route t keeper guest in
+    let _, registration =
+      A.decide_with_registration (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper ~sender_team_id:(Some team) ~sender_user_id:guest ~place:in_general
+    in
+    let channel =
+      get (Keeper_continuation_channel.slack ~sender_team_id:(Some team) ~team_id:(Some team)
+             ~channel_id:general ~thread_ts:(Some "1700000000.000100") ~user_id:guest)
+    in
+    let thread =
+      get (Keeper_continuation_channel.with_slack_registration channel (Option.get registration))
+    in
+    let allowed route =
+      read route (fun ~token ~authorize ->
+        check bool "a guest read grants no reaction" false (A.authorize_action ~keeper ~token route ());
+        authorize ()) = Ok true
+    in
+    check bool "guest thread" true (allowed thread);
+    check bool "guest DM" true (allowed dm);
+    check bool "a missing registration cannot inherit the invitation" true
+      (refused before = Error A.Read_withdrawn);
+    check bool "an unreadable zone blocks the first query" true
+      (F.with_unreadable_zone (fun () -> refused thread) = Error A.Read_unavailable);
+    let unavailable = read thread (fun ~token:_ ~authorize ->
+      F.with_unreadable_zone (fun () -> check bool "no lookup" false (authorize ()));
+      check bool "access recovery cannot release an unverified page" false (authorize ()))
+    in
+    check bool "uncertainty is not revocation" true (unavailable = Error A.Read_unavailable);
+    let withdrawn = read thread (fun ~token:_ ~authorize ->
+      check bool "the first page may start" true (authorize ());
+      get (Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
+             (get (Authz_types.Slack_guest_grant_id.of_string ("first-" ^ keeper))));
+      check bool "no lookup after revocation" false (authorize ());
+      "unreleased page")
+    in
+    check bool "no revoked result" true (withdrawn = Error A.Read_withdrawn);
+    check bool "no read after revocation" true (refused dm = Error A.Read_withdrawn);
+    invite "next-";
+    check bool "a new invitation cannot reopen the old thread" true
+      (refused thread = Error A.Read_withdrawn);
+    let current = dm_route t keeper guest in
+    check bool "the new invitation works" true (allowed current);
+    let replaced = read current (fun ~token:_ ~authorize:_ ->
+      open_app keeper ~workspace:"TOTHER";
+      "unreleased history")
+    in
+    check bool "recheck the app even on a local read" true (replaced = Error A.Read_withdrawn))
+;;
+
+let slack_read_modes_share_the_verification_deadline () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and clock = Eio_mock.Clock.make () in
+    let continuation_channel = Some (dm_route t keeper "U0ADMIN1") in
+    let config = Workspace.default_config t.F.base_path in
+    let meta = get (Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper; "trace_id", `String "slack-read" ])) in
+    let snapshot = Eio_context.snapshot_state () in
+    Fun.protect ~finally:(fun () -> Eio_context.restore_state snapshot) @@ fun () ->
+    Eio_context.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+    let token = get (Slack_apps.bot_token_for ~keeper_name:keeper) in
+    Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token = token });
+    let timed_out (label, fields) =
+      Eio.Switch.run @@ fun sw ->
+      let result = Eio.Fiber.fork_promise ~sw (fun () ->
+        Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+          ~config ~meta ~continuation_channel
+          ~principal:(Outside_text_laws.Person t.admin_user_id)
+          ~args:(`Assoc (("surface", `String "slack") :: fields))) in
+      check bool (label ^ " waits for verification") false (Eio.Promise.is_resolved result);
+      Eio_mock.Clock.advance clock;
+      let result = Eio.Promise.await_exn result in
+      let body = Yojson.Safe.from_string result.raw_output in
+      check string label "timeout" Yojson.Safe.Util.(member "error_code" body |> to_string)
+    in
+    let mode value = "mode", `String value and channel = "channel_id", `String general in
+    List.iter timed_out
+      [ "messages", [mode "messages"; channel]
+      ; "thread", [mode "thread"; channel; "thread_ts", `String "1700000000.000100"]
+      ; "emoji", [mode "emojis"]
+      ; "history", [mode "local"]
+      ; "default history", [] ])
+;;
+
 let a_channel_observation_only_authorizes_the_owner_s_operator_post () =
   with_installation (fun t ->
     let environment = Runtime_account_access.Multi_account_zone t.zone in
@@ -1011,6 +1199,10 @@ let a_channel_observation_only_authorizes_the_owner_s_operator_post () =
     in
     let route = room_route t keeper "U0ADMIN1" in
     check bool "observed owner message" true (post ~keeper route);
+    check bool "an observation is not a request to read" true
+      (A.with_verified_read ~keeper ~clock:None route
+         (fun ~token:_ ~authorize:_ -> fail "an observation must not start a read")
+       = Error A.Read_withdrawn);
     check bool "not a direct answer" false
       (A.may_post_reply environment ~keeper ~app_workspace:(Some team) route);
     check bool "not an approval" false
@@ -1721,6 +1913,10 @@ let () =
             a_queued_slack_turn_requires_the_registered_installation
         ; test_case "reconnect without reviving guests" `Quick
             reconnecting_the_owner_leaves_old_invitations_closed
+        ; test_case "a Slack read waits for its original registration" `Quick a_read_waits_for_its_registration
+        ; test_case "guest reads require the original invitation" `Quick
+            a_guest_read_requires_the_original_invitation
+        ; test_case "all Slack read modes share the verification timeout" `Quick slack_read_modes_share_the_verification_deadline
         ; test_case "a queued turn cannot cross registrations" `Quick a_queued_operation_cannot_cross_registrations
         ; test_case "private approval prompt" `Quick approvals_are_private_to_the_live_owner
         ; test_case "another Slack account" `Quick operator_slack_turn_rechecks_owner

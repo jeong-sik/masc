@@ -382,6 +382,7 @@ type custom_emoji =
   }
 
 val emoji_list :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -420,6 +421,7 @@ val parse_files_info_response :
     An answer for a different [file_id] is [Other]. *)
 
 val users_info :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -570,6 +572,7 @@ val parse_conversations_replies_response :
     a broken page, not a skippable entry. *)
 
 val conversations_replies :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -598,6 +601,7 @@ val parse_channel_messages_response :
   status:int -> body:string -> (channel_messages_ok, error) result
 
 val channel_messages :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -787,6 +791,7 @@ val parse_conversations_members_response :
     tests. [ok=true] without a list of string [members] is [Other]. *)
 
 val conversations_members :
+  authorize:(unit -> bool) ->
   ?clock:_ Eio.Time.clock ->
   ?timeout_sec:float ->
   token:string ->
@@ -794,7 +799,9 @@ val conversations_members :
   cursor:string option ->
   unit ->
   (conversations_members_ok, error) result
-(** One page of a conversation's member user ids. A token without the
+(** One page of a conversation's member user ids. Check [authorize] before
+    each attempt, including after a wait, and before returning the page.
+    A token without the
     conversation kind's read scope gets [missing_scope] as a typed
     {!Slack_api} error. A rate limit is waited out once as {!send} does
     with [Wait_once]. *)

@@ -563,11 +563,8 @@ let read_claim config ~request_id = function
           then Ok (Some message)
           else Error (Committed_message_corrupt "committed Broadcast filename and content disagree")
 
-let record_mention_row write config message =
-  match
-    write config (message_file config message)
-      (message_to_yojson message)
-  with
+let record_mention_row write config message json =
+  match write config (message_file config message) json with
   | Error detail -> Error detail
   | Ok { mirror_error } ->
     Option.iter
@@ -663,15 +660,15 @@ let reconcile_pending_mentions_unlocked ?before config =
            let request_id = outbox_message.request_id in
            let committed =
              let* row = read_claim config ~request_id claim in
-             match Store.read_outbox config ~request_id with
-             | Ok (Some marker) when marker = outbox_message ->
+             match Store.read_outbox_document config ~request_id with
+             | Ok (Some (marker, envelope)) when marker = outbox_message ->
                  (match row with
                   | Some message ->
                       let+ () = Store.confirm_assignment config message
                         |> Result.map_error (fun detail -> Committed_message_corrupt detail) in
                       message
                   | None ->
-                      record_mention_row Store.create_receipt config marker
+                      record_mention_row Store.create_receipt config marker envelope
                       |> Result.map_error (fun detail -> Committed_message_unavailable detail))
              | Ok (Some _) | Ok None ->
                  Error (Committed_message_unavailable "outbox changed during recovery")
@@ -1178,7 +1175,8 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
       match current with
       | Some (Committed_broadcast (m, delivery)) when needs_route current ->
         let* () = confirm_replay_marker config m in
-        let* updated = record_mention_row write_json_commit_result config {m with routing}
+        let bound = {m with routing} in
+        let* updated = record_mention_row write_json_commit_result config bound (message_to_yojson bound)
           |> Result.map_error unavailable in
         Ok (Some (Committed_broadcast (updated, {delivery with routing})))
       | Some (Deferred_outbox (m, delivery)) when needs_route current ->
@@ -1296,6 +1294,8 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
             match existing with
             | Some accepted -> Ok (fun () -> `Existing accepted)
             | None ->
+                let* () = Store.confirm_fresh_request config ~request_id
+                  |> Result.map_error (fun detail -> Broadcast_dependency_unavailable detail) in
                 let+ project = publish () in
                 fun () -> `Published (project ()) in
           let* outcome =

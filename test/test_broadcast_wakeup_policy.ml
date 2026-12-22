@@ -1796,6 +1796,64 @@ let test_assigned_retry_preserves_current_mirrors () =
         held files))
 ;;
 
+let test_reconstruct_an_assigned_memory_receipt () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@review recover the assigned request" |> committed in
+  let receipt = with_intake_transform (fun _ -> Workspace_broadcast.Deferred Handler_unavailable) send in
+  let key = Workspace_utils.key_of_path config (receipt_file disk request_id) |> Option.get in
+  Workspace_utils.backend_delete config ~key |> Result.get_ok |> ignore;
+  configure_mention_targets config "alpha" [ "alpha" ];
+  configure_mention_targets config "beta" [ "review" ];
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "the matching assigned mirror is usable" 0 report.corrupt_rows;
+  check int "recovery confirms the previous intake" 1 report.already_accepted;
+  check int "the receipt retains its sequence" receipt.seq (send ()).seq;
+  let rows keeper_name =
+    count_delivery_rows ~base_path:disk.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "no transfer on reconstruction" [1; 0] (List.map rows ["alpha"; "beta"])
+;;
+
+let test_empty_memory_cannot_republish_a_disk_request ~terminal () =
+  with_workspace @@ fun disk ->
+  let listeners = [ "alpha"; "beta" ] in
+  configure_mention_targets disk "alpha" [ "review" ];
+  with_broadcast_handler disk listeners @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send config = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@review do not switch" in
+  let first () = send disk |> committed in
+  if terminal then ignore (first ())
+  else (
+    match with_intake_transform (fun _ -> raise (Eio.Cancel.Cancelled Exit)) first with
+    | exception Eio.Cancel.Cancelled Exit -> ()
+    | _ -> fail "expected interruption before settlement");
+  let path = receipt_file disk request_id in
+  let read () = In_channel.with_open_bin path In_channel.input_all in
+  let before = read () in
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" [ "alpha" ];
+  configure_mention_targets config "beta" [ "review" ];
+  (* Restore the disk session's handler before resuming its work. *)
+  let result = with_broadcast_handler config listeners (fun () -> send config) in
+  let rows keeper_name =
+    count_delivery_rows ~base_path:disk.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "a new backend cannot take over an existing request" [1; 0]
+    (List.map rows listeners);
+  (match result with
+   | Error (Workspace_broadcast.Broadcast_dependency_unavailable _) -> ()
+   | _ -> fail "the selected store must report the competing disk claim");
+  check string "the existing receipt survives" before (read ());
+  check int "no new publication" 0 (List.length (Workspace.get_all_messages_raw config ~since_seq:0));
+  if not terminal then (
+    let report = Workspace_broadcast.reconcile_pending_mentions disk |> Result.get_ok in
+    check int "the original backend retains its obligation" 1 report.already_accepted)
+;;
+
 let test_assignment_mirror_failure () =
   with_workspace @@ fun disk ->
   let config = delivery_memory disk in
@@ -1877,7 +1935,9 @@ let test_pending_owner_evidence () =
   let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
   List.iter (fun owner ->
     set owner;
-    check int "damaged or unavailable owner keeps the work pending" 1 (recover ()).deferred;
+    let report = recover () in
+    check int "damaged or unavailable owner keeps the work pending" 1
+      (report.corrupt_rows + report.deferred);
     check (list int) "a fresh alias cannot take over" [ 0; 0 ] (List.map rows listeners))
     [ `Int 9; `String ""; `String "absent" ];
   set (`String "alpha");
@@ -2311,6 +2371,12 @@ let () =
             (test_divergent_receipt_mirror ~during_recovery:true)
         ; test_case "an unassigned mirror cannot publish a transferable intake" `Quick
             test_assignment_mirror_failure
+        ; test_case "reconstruct a missing assigned Memory receipt" `Quick
+            test_reconstruct_an_assigned_memory_receipt
+        ; test_case "a disk marker blocks republication by empty Memory" `Quick
+            (test_empty_memory_cannot_republish_a_disk_request ~terminal:false)
+        ; test_case "a terminal disk receipt blocks republication by empty Memory" `Quick
+            (test_empty_memory_cannot_republish_a_disk_request ~terminal:true)
         ; test_case "owner assignment cannot replace a changed outbox" `Quick
             test_changed_marker_during_resolution
         ; test_case "rejection is final across registration" `Quick

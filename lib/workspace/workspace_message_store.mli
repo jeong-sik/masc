@@ -28,9 +28,13 @@ val routing_for_delivery : Masc_domain.message -> Masc_domain.broadcast_routing
 
 val outbox_dirname : string
 val with_delivery_lock : config -> unavailable:(string -> 'a) -> (unit -> 'a) -> 'a
-(** Serialize addressed submissions and recovery per workspace. On disk,
-    the same file lock spans processes. Memory uses only the local mutex.
+(** Serialize addressed submissions and recovery per workspace. Memory
+    writers publish local mirrors under the same process and file locks.
     Lock acquisition errors take [unavailable] without running the body. *)
+
+val confirm_fresh_request : config -> request_id:string -> (unit, string) result
+(** Under the publication lock, a Memory miss alone cannot authorize a new
+    producer request. An existing disk claim must remain with its store. *)
 
 val with_delivery_mutex : config -> (unit -> 'a) -> 'a
 (** Local admission for retention, which independently checks the marker
@@ -75,6 +79,11 @@ val settle :
 val confirm_assignment : config -> Masc_domain.message -> (unit, string) result
 (** A pending owner can precede the receipt update. A settled message
     and its marker must agree about the assignment. *)
+
+val read_outbox_document :
+  config -> request_id:string -> ((Masc_domain.message * Yojson.Safe.t) option, string) result
+(** Keep the actual envelope, including the resolved owner, when rebuilding
+    a missing committed receipt from a validated marker. *)
 
 val read_outbox : config -> request_id:string -> (Masc_domain.message option, string) result
 (** Use the identical filename, schema and sequence checks for a retry. *)

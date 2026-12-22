@@ -45,7 +45,7 @@ let committed_request name =
     | None -> None
     | Some i -> Some (String.sub name (i + 1) (stop - i - 1))
 
-let committed_names config requested =
+let committed_names_in ~local config requested =
   let directory = messages_dir config in
   let index () =
     let table = Hashtbl.create (List.length requested) in
@@ -64,16 +64,21 @@ let committed_names config requested =
           (fun name -> match committed_request name with
              | None -> ()
              | Some id -> add id name) in
-    let* () = match config.backend with
-      | Memory _ -> Result.map (List.iter visit) (list_dir_result config directory)
-      | FileSystem _ -> Workspace_document_presence.iter_local_names directory visit in
+    let* () =
+      if local then Workspace_document_presence.iter_local_names directory visit
+      else Result.map (List.iter visit) (list_dir_result config directory)
+    in
     Ok (Hashtbl.find table)
   in
-  match requested, config.backend with
-  | [], _ -> Ok (fun _ -> String_assoc.Missing)
-  | _ :: _, Memory _ -> index ()
-  | _ :: _, FileSystem _ ->
+  match requested with
+  | [] -> Ok (fun _ -> String_assoc.Missing)
+  | _ :: _ when local ->
       Fs_compat.Systhread_host.run ~label:"workspace-mention-identities" index
+  | _ :: _ -> index ()
+
+let committed_names config requested =
+  let local = match config.backend with FileSystem _ -> true | Memory _ -> false in
+  committed_names_in ~local config requested
 
 let outbox_dirname = "message-mention-outbox"
 let outbox_dir config = Filename.concat (masc_dir config) outbox_dirname
@@ -82,10 +87,7 @@ let with_delivery_mutex config f = File_lock_eio.with_mutex (outbox_dir config) 
 let with_delivery_lock config ~unavailable f =
   let acquired = ref false in
   let run () = acquired := true; f () in
-  try
-    match config.backend with
-    | Memory _ -> with_delivery_mutex config run
-    | FileSystem _ -> File_lock_eio.with_lock (outbox_dir config) run
+  try File_lock_eio.with_lock (outbox_dir config) run
   with
   | (Unix.Unix_error _ | Sys_error _ | File_lock_eio.Flock_timeout _) as exn
     when not !acquired -> unavailable (Printexc.to_string exn)
@@ -121,7 +123,25 @@ let commit_document ?previous config path json =
             |> Result.map_error Backend_types.show_error in
           {mirror_error = None}
 
+module Name = Keeper_id.Keeper_name
+let owner_key = "resolved_primary_keeper"
+
+let assignment = function
+  | `Assoc fields ->
+      (match List.assoc_opt owner_key fields with
+       | None -> Ok None
+       | Some (`String name) ->
+           Name.of_string name |> Result.map Option.some
+           |> Result.map_error (fun _ -> "invalid assigned Keeper")
+       | Some _ -> Error "invalid assigned Keeper")
+  | _ -> Error "expected a workspace message"
+
+let without_owner = function
+  | `Assoc fields -> `Assoc (List.remove_assoc owner_key fields)
+  | _ -> invalid_arg "workspace assignment"
+
 let create_receipt config path json =
+  let* owner = assignment json in
   match config.backend, key_of_path config path with
   | _, None -> Error "message has no storage key"
   | FileSystem storage, Some key ->
@@ -133,11 +153,27 @@ let create_receipt config path json =
   | Memory storage, Some key ->
       (* Every writer of an addressed Memory row takes the same local lock. *)
       if Backend.Memory.exists storage key then Error "another writer committed the message"
-      else commit_document config path json
+      else
+        let previous = Option.map (fun _ -> without_owner json) owner in
+        commit_document ?previous config path json
 
 let suffix = ".json"
 let filename request_id = request_id ^ suffix
 let file config request_id = Filename.concat (outbox_dir config) (filename request_id)
+
+let confirm_fresh_request config ~request_id =
+  match config.backend with
+  | FileSystem _ -> Ok () (* the locked lookup already used the same directory *)
+  | Memory _ ->
+      let conflict = Error "another workspace store already holds this request" in
+      match Workspace_document_presence.local_presence (file config request_id) with
+      | Present -> conflict
+      | Unavailable detail -> Error detail
+      | Absent ->
+          let* claims = committed_names_in ~local:true config [request_id] in
+          match claims request_id with
+          | Missing -> Ok ()
+          | One _ | Duplicate -> conflict
 
 type rejection =
   | Malformed_filename
@@ -311,19 +347,6 @@ let receipt_path config ~request_id ~seq ~from_agent =
 let message_file config (message : Masc_domain.message) =
   receipt_path config ~request_id:message.request_id ~seq:message.seq ~from_agent:message.from_agent
 
-module Name = Keeper_id.Keeper_name
-let owner_key = "resolved_primary_keeper"
-
-let assignment = function
-  | `Assoc fields ->
-      (match List.assoc_opt owner_key fields with
-       | None -> Ok None
-       | Some (`String name) ->
-           Name.of_string name |> Result.map Option.some
-           |> Result.map_error (fun _ -> "invalid assigned Keeper")
-       | Some _ -> Error "invalid assigned Keeper")
-  | _ -> Error "expected a workspace message"
-
 let read_receipt config path =
   let* raw = read config path in
   let* raw = Option.to_result ~none:"missing committed message" raw in
@@ -381,10 +404,7 @@ let bind config path json owner =
   | Some name, _ when name <> owner -> Error "Keeper assignment changed"
   | Some _, FileSystem _ -> Ok ()
   | Some _, Memory _ ->
-      let previous = match json with
-        | `Assoc fields -> `Assoc (List.remove_assoc owner_key fields)
-        | _ -> invalid_arg "workspace assignment" in
-      repair_mirror ~previous path json
+      repair_mirror ~previous:(without_owner json) path json
   | None, _ ->
       let bound = update_field owner_key (`String (Name.to_string owner)) json in
       let* written = commit_document ~previous:json config path bound in

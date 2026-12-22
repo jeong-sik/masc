@@ -963,11 +963,10 @@ let accept_message_create
       ~(message_reference_message_id : string option)
       ~(referenced_message_author_id : string option) () =
     let keeper_name = resolution.State.keeper_name in
-    (* The host's ingress lane survives gateway restarts. After the binding
-       read, both replies and receipts must still belong to this gateway. *)
+    (* The ingress lane survives both gateway restarts and Keeper removal.
+       Each send attempt still needs the original owner, route and bot. *)
     let authorize () =
-      State.current_recipient ~base_path:base_dir ~keeper_name ~channel_id
-        ~guild_id ~parent_channel_id:resolution.parent_channel_id
+      Keeper_discord_passive_inbox.active_current active_message
       && current_installation ()
     in
     let post = post ~authorize in
@@ -1149,7 +1148,12 @@ let accept_message_create
               ~dispatch:(fun delivery -> select ~model_choice ~delivery)
               ~content:question ~text:question ~authored_text:question
     in
-    let outcome = Keeper_discord_passive_inbox.with_active_admission active_message decide in
+    let outcome =
+      match Keeper_discord_passive_inbox.with_active_admission active_message
+              (fun permission -> Ok (decide permission)) with
+      | Ok (Some _ as action) when Keeper_discord_passive_inbox.active_current active_message -> action
+      | Ok _ | Error _ -> None
+    in
     match Option.map (fun run -> run ()) outcome with
     | None -> None
     | Some (outcome, purpose) -> Some (fun () ->
@@ -1398,6 +1402,11 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~active_messa
                 admit ~redact:Fun.id ~refresh:Fun.id ~content
                 |> Result.map_error original_error_detail)
         in
+        let still_current () =
+          if Keeper_discord_passive_inbox.active_current active_message then Ok ()
+          else Error "Discord wake owner or binding changed"
+        in
+        let* () = still_current () in
         let* id = Keeper_chat_delivery_identity.Request_id.of_string original.event_id in
         let delivery_key = Keeper_chat_delivery_identity.Connector_message id in
         let* appended = Keeper_chat_store.append_user_message_once
@@ -1414,6 +1423,7 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~active_messa
             ~base_dir ~keeper_name ~delivery_key appended in
         (* An existing transcript slot can still be missing its durable
            stimulus. Retry delivery with the same event key in both cases. *)
+        let* () = still_current () in
         Server_connector_attention_delivery.deliver ~base_path:base_dir
           ~keeper_name ~event_id:original.event_id ~channel
       in
@@ -1526,9 +1536,29 @@ let submit_ingress ingress ~lane ~event_id run =
       (Connector_ingress_lane.submit_error_to_string error)
 ;;
 
-(* A message resolves its binding once, guild included, and that one answer
-   decides the turn, the record or the drop. [passed_connector_policy] is the
-   state machine's verdict; it also counts a message no row answers for. *)
+(* The stable Keeper ID survives a normal restart. Older metadata without
+   an ID is still scoped to the local transcript lifetime. Missing or
+   unreadable metadata cannot identify the recipient. *)
+let capture_keeper ~base_dir ~keeper_name =
+  let path = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
+      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
+  let identity () =
+    match Keeper_registry.get ~base_path:base_dir keeper_name with
+    | Some current -> Some current.meta.keeper_id
+    | None ->
+      (match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_dir path with
+       | Ok (Some meta) when String.equal meta.name keeper_name -> Some meta.keeper_id
+       | Ok (Some _ | None) | Error _ -> None)
+  in
+  match identity () with
+  | None -> Fun.const false
+  | Some expected -> fun () -> Option.exists (Option.equal Keeper_id.Uid.equal expected) (identity ())
+;;
+
+(* The initial binding decides the turn, the record or the drop. A delayed
+   delivery can lose this route but cannot switch to another one.
+   [passed_connector_policy] is the state machine's verdict, including
+   a message no row answers for. *)
 let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
       ~models ingress ~dispatch_for_delivery ~passive_owner ~base_dir
       ~passed_connector_policy (ev : Gw.gateway_event) =
@@ -1580,8 +1610,17 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
          Connector_ingress_lane.Keeper_lane resolution.State.keeper_name
        in
        let active_message () =
+         let capture_owner () =
+           let present = capture_keeper ~base_dir ~keeper_name:resolution.keeper_name in
+           fun () ->
+             present () &&
+             match State.current_binding ~base_path:base_dir ~channel_id ~guild_id
+                     ~parent_channel_id:resolution.parent_channel_id with
+             | Ok (Some current) -> current = resolution
+             | Ok None | Error _ -> false
+         in
          Keeper_discord_passive_inbox.active_message ~base_path:base_dir
-           ~keeper_name:resolution.keeper_name ~message_id
+           ~keeper_name:resolution.keeper_name ~capture_owner ~message_id
            ~conversation_id:(Keeper_discord_conversation.id ~guild_id ~channel_id)
        in
        (* A draft or rejected command has no attention row. Keep its ID
@@ -1718,20 +1757,8 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
 
 let passive_owner ~base_dir ~keeper_name =
   let same_lifetime = Keeper_discord_passive_inbox.until_purged ~base_path:base_dir ~keeper_name in
-  let expected = Option.map (fun entry -> entry.Keeper_registry.fiber_stop)
-      (Keeper_registry.get ~base_path:base_dir keeper_name) in
-  let path = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
-      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
-  let present () =
-    match expected, Keeper_registry.get ~base_path:base_dir keeper_name with
-    | Some previous, Some current when previous == current.fiber_stop -> true
-    | Some _, Some _ | None, Some _ | (Some _ | None), None ->
-      (match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_dir path with
-       | Ok (Some meta) -> String.equal meta.name keeper_name
-       | Ok None | Error _ -> false)
-  in
-  let admitted_owner = present () in
-  fun () -> admitted_owner && same_lifetime () && present ()
+  let present = capture_keeper ~base_dir ~keeper_name in
+  fun () -> present () && same_lifetime ()
 ;;
 
 let replay_pending_passive ~base_dir =

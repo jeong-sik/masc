@@ -350,21 +350,34 @@ let waiting key =
 
 type active_admission = May_record | Confirm_only
 type active_message =
-  { owner : replay_owner
+  { base_path : string
+  ; keeper_name : string
+  ; current_owner : unit -> bool
   ; held : unit -> bool
   ; held_on_arrival : bool
   }
 
-let active_message ~base_path ~keeper_name ~conversation_id ~message_id =
+let active_message ~base_path ~keeper_name ~capture_owner ~conversation_id ~message_id =
   let identity = event_id ~conversation_id ~message_id Message in
   let key = base_path, keeper_name, conversation_id, message_id, identity in
   let held () = Option.is_some (waiting key) in
-  { owner = replay_owner ~base_path ~keeper_name; held; held_on_arrival = held () }
+  let same_lifetime = until_purged ~base_path ~keeper_name in
+  let held_on_arrival = held () in
+  let present = capture_owner () in
+  let current_owner () = present () && same_lifetime () in
+  { base_path; keeper_name; current_owner; held; held_on_arrival }
 ;;
 
-let with_active_admission message f =
-  Cross_context_mutex.with_lock message.owner.mutex (fun () ->
-    if message.held_on_arrival || message.held () then f Confirm_only else f May_record)
+let configuration_available ~base_path ~keeper_name =
+  match Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name () with
+  | Error ({ purpose = Configuration_removal; _ } as removal) ->
+    Error (Keeper_lifecycle_reservation.snapshot_to_string removal)
+  | Ok () | Error { purpose = Paused_work_disposition | Keepalive_launch; _ } -> Ok ()
+;;
+
+let active_current message =
+  message.current_owner ()
+  && Result.is_ok (configuration_available ~base_path:message.base_path ~keeper_name:message.keeper_name)
 ;;
 
 let remember key retry =
@@ -387,11 +400,15 @@ let store_or_remember
 
 let with_admission_lock ~base_path ~keeper_name f =
   Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name (fun () ->
-    match Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name () with
-    | Error ({ purpose = Configuration_removal; _ } as removal) ->
-      Error (Keeper_lifecycle_reservation.snapshot_to_string removal)
-    | Ok () | Error { purpose = Paused_work_disposition | Keepalive_launch; _ } ->
-      Cross_context_mutex.with_lock (replay_owner ~base_path ~keeper_name).mutex f)
+    let* () = configuration_available ~base_path ~keeper_name in
+    Cross_context_mutex.with_lock (replay_owner ~base_path ~keeper_name).mutex f)
+;;
+
+let with_active_admission message f =
+  with_admission_lock ~base_path:message.base_path ~keeper_name:message.keeper_name (fun () ->
+    if not (message.current_owner ()) then Error "Discord message owner or binding changed"
+    else if message.held_on_arrival || message.held () then f Confirm_only
+    else f May_record)
 ;;
 
 let redactor ~base_path ~keeper_name =

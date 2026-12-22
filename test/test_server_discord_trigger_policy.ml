@@ -286,8 +286,24 @@ let discord_message ~message_id =
     }
 ;;
 
+let luna_metadata ~base_dir =
+  Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
+    (Keeper_runtime_root_entry.keeper_basename ~keeper_name:"luna" Metadata)
+;;
+
+let install_luna ~base_dir =
+  let path = luna_metadata ~base_dir in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String "luna"; "paused", `Bool true
+              ; "keeper_id", `String (Keeper_id.Uid.to_string (Keeper_id.Uid.generate ())) ])
+    |> Result.get_ok in
+  write_file path (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta))
+;;
+
 let test_durable_accept_precedes_delivery_handoff () =
   with_temp_dir @@ fun base_dir ->
+  install_luna ~base_dir;
   Masc_test_deps.with_workspace base_dir @@ fun () ->
   (match State.bind ~channel_id:"8123" ~keeper_name:"luna" ~actor_name:"test" with
    | Error detail -> fail detail
@@ -463,13 +479,7 @@ let drain_luna ingress =
 
 let with_bound_luna ?thread_id ?rows f =
   with_temp_dir @@ fun base_dir ->
-  let keeper_dir = Common.keepers_runtime_dir_of_base ~base_path:base_dir in
-  Fs_compat.mkdir_p keeper_dir;
-  let meta = Masc_test_deps.meta_of_json_fixture
-      (`Assoc [ "name", `String "luna"; "paused", `Bool true ]) |> Result.get_ok in
-  write_file
-    (Filename.concat keeper_dir (Keeper_runtime_root_entry.keeper_basename ~keeper_name:"luna" Metadata))
-    (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
+  install_luna ~base_dir;
   Masc_test_deps.with_workspace base_dir @@ fun () ->
   (match rows with
    | None ->
@@ -1453,6 +1463,18 @@ let test_passive_retry_cannot_change_producer () =
   check (list string) "only the first body" ["first body"] (contents ())
 ;;
 
+let while_luna_waits ingress run =
+  let release, resume = Eio.Promise.create () in
+  (match Connector_ingress_lane.submit ingress
+           ~lane:(Connector_ingress_lane.Keeper_lane "luna")
+           ~event_id:{ source = "test"; opaque_id = "hold" }
+           (fun () -> Eio.Promise.await release) with
+   | Ok () -> ()
+   | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve resume ()) run;
+  drain_luna ingress
+;;
+
 let test_queued_wake_cannot_outlive_the_passive_claim () =
   with_waiting_passive @@ fun ~base_dir ~ingress ~path ~submit ~pending ~contents ->
   let message content = file_message ~message_id:"9301" ~content [] in
@@ -1464,20 +1486,79 @@ let test_queued_wake_cannot_outlive_the_passive_claim () =
            ~stance:{ trigger = None; unmentioned = Wake } ~actor_name:"test" with
    | Ok _ -> ()
    | Error detail -> fail detail);
-  let release, resume = Eio.Promise.create () in
-  (match Connector_ingress_lane.submit ingress
-           ~lane:(Connector_ingress_lane.Keeper_lane "luna")
-           ~event_id:{ source = "test"; opaque_id = "hold" }
-           (fun () -> Eio.Promise.await release) with
-   | Ok () -> ()
-   | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
-  Fun.protect ~finally:(fun () -> Eio.Promise.resolve resume ()) (fun () ->
+  while_luna_waits ingress (fun () ->
     submit (message "edited into a wake");
     G.replay_pending_passive ~base_dir;
     check (list string) "maintenance retires the revoked claim" [] (pending ()));
-  drain_luna ingress;
   check (list string) "the queued edit cannot become an original" [] (recorded_message_ids ~base_dir);
   check (list string) "no projection after revocation" [] (contents ())
+;;
+
+let purge_luna ~base_dir =
+  match Keeper_discord_passive_inbox.purge ~base_path:base_dir ~keeper_name:"luna"
+          ~remove_transcript:(fun () -> Ok ()) with
+  | Ok () -> ()
+  | Error detail -> fail detail
+;;
+
+(* No pending passive item. A former recipient's wake must not create
+   attention in the next lifetime, even if the same name is still bound. *)
+let test_queued_wake_requires_the_original_keeper () =
+  let exercise label change =
+    with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+    let wake id =
+      G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn
+        (file_message ~message_id:id ~content:"waiting" [])
+    in
+    while_luna_waits ingress (fun () ->
+      wake "9310";
+      change ~base_dir);
+    check (list string) (label ^ ": no original") [] (recorded_message_ids ~base_dir);
+    check int (label ^ ": no stimulus") 0 (queued_for_luna ~base_dir);
+    check int (label ^ ": no transcript") 0
+      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"));
+    fun () -> ()
+  in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  exercise "purged, identical metadata" purge_luna;
+  exercise "missing Keeper" (fun ~base_dir -> Sys.remove (luna_metadata ~base_dir));
+  exercise "another Keeper with the same name" install_luna;
+  exercise "removed channel binding" (fun ~base_dir:_ ->
+    match State.unbind ~channel_id:"8123" ~actor_name:"test" with
+    | Ok _ -> ()
+    | Error detail -> fail detail)
+;;
+
+let test_trigger_requires_the_original_keeper () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let turns = ref [] and receipts = ref [] in
+  let dispatch_for_delivery _ ~channel:_ ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
+    turns := content :: !turns;
+    Gate_protocol.Reply { content = ""; structured = None; stats = None;
+                          message_request = Some (queued_request "accepted") }
+  in
+  let react ~authorize ~channel_id:_ ~message_id =
+    receipts := (message_id, authorize ()) :: !receipts;
+    Ok ()
+  in
+  let ask message_id content =
+    G.For_testing.submit_triggered_event ~current_installation:(Fun.const true) ~react
+      ingress ~base_dir ~dispatch_for_delivery (file_message ~message_id ~content [])
+  in
+  while_luna_waits ingress (fun () ->
+    ask "9320" "before";
+    purge_luna ~base_dir);
+  Sys.remove (luna_metadata ~base_dir);
+  ask "9321" "nobody";
+  install_luna ~base_dir;
+  ask "9322" "after";
+  fun () ->
+    check (list string) "only messages with a recipient reached the gate" ["before"; "after"]
+      (List.rev !turns);
+    check (list (pair string bool)) "a delayed receipt cannot reach the next lifetime"
+      ["9320", false; "9322", true] (List.rev !receipts)
 ;;
 
 let test_prior_question_survives_a_waiting_passive_retry () =
@@ -2648,6 +2729,10 @@ let () =
             test_passive_retry_cannot_change_producer
         ; test_case "a queued wake cannot claim a retired passive message" `Quick
             test_queued_wake_cannot_outlive_the_passive_claim
+        ; test_case "a queued wake stays in the original Keeper lifetime" `Quick
+            test_queued_wake_requires_the_original_keeper
+        ; test_case "trigger and receipt recheck the original Keeper" `Quick
+            test_trigger_requires_the_original_keeper
         ; test_case "a repaired question predates a held passive retry" `Quick
             test_prior_question_survives_a_waiting_passive_retry
         ; test_case "a passive retry waits for readable owner evidence" `Quick

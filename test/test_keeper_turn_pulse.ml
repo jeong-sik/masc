@@ -290,10 +290,11 @@ let test_the_last_answer_is_the_latest_one () =
       ; line ~slot:91 ~outcome:"success" ~runtime:{|"b.second"|}
       ; line ~slot:92 ~outcome:"error" ~runtime:{|"c.third"|}
       ; line ~slot:93 ~outcome:"success" ~runtime:"null"
+      ; line ~slot:94 ~outcome:"input_required" ~runtime:{|"c.third"|}
       ];
     Alcotest.check
       answer
-      "a failed turn and a turn that names no runtime are read past"
+      "turns that failed, that name no runtime or that ended asking for input are read past"
       (Some ("b.second", at_slot 91))
       (last_answer (seeded config "answered"));
     let base_path = config.Masc.Workspace.base_path in
@@ -305,7 +306,7 @@ let test_the_last_answer_is_the_latest_one () =
     Alcotest.check answer "an earlier one does not" (Some ("d.fourth", at_slot 95)) (note 94 "a.first");
     Alcotest.(check int)
       "an answer is not a turn"
-      4
+      5
       (List.fold_left
          (fun sum ({ tally = { ok; rested; failed }; _ } : Pulse.slot) -> sum + ok + rested + failed)
          0

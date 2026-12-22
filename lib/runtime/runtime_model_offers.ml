@@ -109,7 +109,10 @@ let describe
     | Claude_code | Codex | Acp _ -> false
   in
   { model = spec.api_name
-  ; window = or_listed spec.max_context (fun offer -> offer.window)
+  ; window =
+      (match or_listed spec.max_context (fun offer -> offer.window) with
+       | Some _ as window -> window
+       | None -> Catalog.max_context snapshot service.name ~model:spec.api_name)
   ; efforts
   ; thinking_switch =
       (match stated (fun capabilities -> capabilities.declared_thinking_control_format), listed with

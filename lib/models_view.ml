@@ -44,22 +44,30 @@ type skip =
   ; standing : Standing.standing
   }
 
-type answer =
-  { runtime_id : string
-  ; service : Runtime_service.t option
+type answerer =
+  { service : Runtime_service.t
   ; model : string
   ; effort : Llm_provider.Reasoning_effort.t option
   ; account : string
+  }
+
+type answer =
+  { runtime_id : string
   ; at : float
+  ; by : answerer option
+  }
+
+type turn_start =
+  { order : string
+  ; next : place option
+  ; resumes_at : float option
+  ; skipped : skip list
   }
 
 type keeper =
   { name : string
-  ; order : string option
   ; follows_default : bool
-  ; next : place option
-  ; resumes_at : float option
-  ; skipped : skip list
+  ; start : turn_start option
   ; last_answered : answer option
   }
 
@@ -74,28 +82,38 @@ type t =
   ; keepers : keeper list
   }
 
-(* A walk makes no call to a path that rests: with nobody else to call, the turn
-   waits for the first release. A path whose last call failed is called again,
-   after its siblings. An account that is blocked is called and refused, so it
-   answers nobody. *)
-let callable (standing : Standing.standing) =
-  match standing.st_state with
-  | Laws.Verified | Unverified | Blocked -> true
-  | Deferred | Blocked_account -> false
-;;
+(* What a walk that comes to a path does. It waits only for a time the provider
+   stated. A rest MASC chose puts a path last and no more
+   (RFC-provider-path-rest, K1 and K4). *)
+type path =
+  | Callable
+  | Held_until of float
+  | Needs_a_person
+    (** It is called and refused, until someone gives the account a key, logs it
+        in or pays for it. *)
 
-let earliest left right =
-  match left, right with
-  | Some left, Some right -> Some (Float.min left right)
-  | (Some _ as at), None | None, at -> at
+let path_of ~now (runtime : Runtime_instance.t) (standing : Standing.standing) =
+  match standing.st_state, standing.st_cause with
+  | ( Laws.Blocked_account
+    , Some (Laws.Cause_key_missing | Cause_credential | Cause_payment | Cause_request) ) ->
+    Needs_a_person
+  | ( Blocked_account
+    , (Some (Cause_rate | Cause_window | Cause_provider | Cause_connection) | None) )
+  | (Verified | Unverified | Blocked | Deferred), (Some _ | None) ->
+    Runtime_candidate_standing.stated_until
+      ~now
+      ~quota_scope_of:(fun runtime -> Some (Runtime_instance.quota_scope_of_runtime runtime))
+      ~candidate_backpressure_of:(fun (runtime : Runtime_instance.t) ->
+        Some runtime.candidate_backpressure)
+      runtime
+    |> Option.fold ~none:Callable ~some:(fun until -> Held_until until)
 ;;
-
-let release (standing : Standing.standing) = Option.map fst standing.st_until
 
 (* What the runtimes answer now, by their ids, read once for the whole view. *)
 type reading =
   { runtime : Runtime_instance.t
   ; now : Standing.runtime_reading
+  ; path : path
   ; window : int option
   }
 
@@ -107,15 +125,18 @@ let read_runtimes ~now runtimes =
        let key_missing =
          Runtime_credential_state.(key_missing (of_runtime runtime))
        in
+       let reading =
+         read
+           ~key_missing
+           ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
+           runtime.candidate_backpressure
+       in
        Hashtbl.replace
          readings
          runtime.id
          { runtime
-         ; now =
-             read
-               ~key_missing
-               ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
-               runtime.candidate_backpressure
+         ; now = reading
+         ; path = path_of ~now runtime reading.Standing.standing
          ; window = Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime)
          })
     runtimes;
@@ -126,16 +147,31 @@ let standing_of readings id =
   Option.map (fun reading -> reading.now.Standing.standing) (Hashtbl.find_opt readings id)
 ;;
 
-(* The first of [ids], as a walk takes them, that may be called. *)
-let answering readings ids =
-  List.find_opt (fun id -> Option.fold (standing_of readings id) ~none:false ~some:callable) ids
+let paths readings ids =
+  List.filter_map
+    (fun id -> Option.map (fun { path; _ } -> id, path) (Hashtbl.find_opt readings id))
+    ids
 ;;
 
+(* The first of [ids], as a walk takes them, that it calls and that may answer. *)
+let answering readings ids =
+  List.find_map
+    (function
+      | id, Callable -> Some id
+      | _, (Held_until _ | Needs_a_person) -> None)
+    (paths readings ids)
+;;
+
+(* When nobody of [ids] answers, the first time one is called again. *)
 let resumption readings ids =
-  List.fold_left
-    (fun soonest id -> earliest soonest (Option.bind (standing_of readings id) release))
-    None
-    ids
+  List.filter_map
+    (function
+      | _, Held_until until -> Some until
+      | _, (Callable | Needs_a_person) -> None)
+    (paths readings ids)
+  |> function
+  | [] -> None
+  | first :: rest -> Some (List.fold_left Float.min first rest)
 ;;
 
 let walk_from_the_first ~now readings ids =
@@ -243,61 +279,48 @@ let order_view ~now ~is_on ~fusion_seats_of ~refusals readings (order : Runtime_
 let last_answer ~readings ~base_path ~keeper_name =
   Option.bind (Keeper_turn_pulse.get ~base_path ~keeper_name) (fun pulse -> pulse.last_answer)
   |> Option.map (fun ({ at; runtime_id } : Keeper_turn_pulse.answer) ->
-    match Hashtbl.find_opt readings runtime_id with
-    | Some { runtime; _ } ->
-      { runtime_id
-      ; service = Some (Runtime_schema.service_of_provider runtime.provider)
-      ; model = runtime.model.api_name
-      ; effort = runtime.model.reasoning_effort
-      ; account = runtime.provider.id
-      ; at
-      }
-    | None ->
-      (* A runtime id is the account and the model it names, so an answer from
-         one that is gone still says who gave it. *)
-      let account, model =
-        match String.index_opt runtime_id '.' with
-        | Some dot ->
-          ( String.sub runtime_id 0 dot
-          , String.sub runtime_id (dot + 1) (String.length runtime_id - dot - 1) )
-        | None -> runtime_id, runtime_id
-      in
-      { runtime_id; service = None; model; effort = None; account; at })
+    { runtime_id
+    ; at
+    ; by =
+        Option.map
+          (fun { runtime; _ } ->
+             { service = Runtime_schema.service_of_provider runtime.provider
+             ; model = runtime.model.api_name
+             ; effort = runtime.model.reasoning_effort
+             ; account = runtime.provider.id
+             })
+          (Hashtbl.find_opt readings runtime_id)
+    })
 ;;
 
-(* The place a Keeper calls a runtime from: its own order's, or else the spare
-   order's. *)
-let place_in positions ~own ~spare id =
+(* The place a Keeper on [order] calls a runtime from: that order's, or else the
+   spare order's. *)
+let place_in positions ~order ~spare id =
   List.find_map
     (fun order ->
-       Option.bind order (fun order ->
-         Option.bind (List.assoc_opt order positions) (fun places ->
-           List.find_opt (fun (position : position) -> String.equal position.runtime_id id) places
-           |> Option.map (fun position -> { order; position }))))
-    [ own; spare ]
+       Option.bind (List.assoc_opt order positions) (fun places ->
+         List.find_opt (fun (position : position) -> String.equal position.runtime_id id) places
+         |> Option.map (fun position -> { order; position })))
+    (order :: Option.to_list spare)
 ;;
 
-let keeper_view ~now ~base_path ~snapshot ~spare ~readings ~positions name =
-  let source, target = Runtime_dispatch_lanes.assignment_target snapshot name in
-  let own = Option.bind target (fun id -> if List.mem_assoc id positions then Some id else None) in
-  let spill = Runtime.spill_of_keeper ~keeper_name:name in
-  let place = place_in positions ~own ~spare in
+let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
+  let spill = Runtime.spill_of_keeper ~keeper_name in
+  let place = place_in positions ~order ~spare in
   let walked, declared =
     match
-      Option.map
-        (Keeper_turn_driver.assignment_walk_order
-           ~now
-           ~walk:(Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:name))
-           ~spill)
-        target
+      Keeper_turn_driver.assignment_walk_order
+        ~now
+        ~walk:(Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name))
+        ~spill
+        order
     with
-    | None | Some (Error (Assignment_missing | Catalog_unavailable _)) -> [], []
-    | Some (Ok walk) ->
+    | Error (Assignment_missing | Catalog_unavailable _) -> [], []
+    | Ok walk ->
       ( walk.order
-      , (match Option.map snapshot.Runtime.rs_resolve_assignment target with
-         | Some (`Lane lane) ->
-           Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name:name ~spill lane)
-         | Some (`Unavailable _ | `Missing) | None -> walk.declared) )
+      , (match snapshot.Runtime.rs_resolve_assignment order with
+         | `Lane lane -> Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name ~spill lane)
+         | `Unavailable _ | `Missing -> walk.declared) )
   in
   let next = answering readings walked in
   let rec before = function
@@ -305,12 +328,7 @@ let keeper_view ~now ~base_path ~snapshot ~spare ~readings ~positions name =
     | id :: rest ->
       if Option.fold next ~none:false ~some:(String.equal id) then [] else id :: before rest
   in
-  { name
-  ; order = own
-  ; follows_default =
-      (match source with
-       | Runtime_dispatch_lanes.Default -> true
-       | Explicit -> false)
+  { order
   ; next = Option.bind next place
   ; resumes_at =
       (match next with
@@ -323,6 +341,21 @@ let keeper_view ~now ~base_path ~snapshot ~spare ~readings ~positions name =
            | Some place, Some standing -> Some { place; standing }
            | None, (Some _ | None) | Some _, None -> None)
         (before declared)
+  }
+;;
+
+let keeper_view ~now ~base_path ~snapshot ~spare ~readings ~positions name =
+  let source, target = Runtime_dispatch_lanes.assignment_target snapshot name in
+  { name
+  ; follows_default =
+      (match source with
+       | Runtime_dispatch_lanes.Default -> true
+       | Explicit -> false)
+  ; start =
+      (match target with
+       | Some order when List.mem_assoc order positions ->
+         Some (turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name:name order)
+       | Some _ | None -> None)
   ; last_answered = last_answer ~readings ~base_path ~keeper_name:name
   }
 ;;

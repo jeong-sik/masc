@@ -5212,9 +5212,9 @@ type ModelKeeperPosition {
 type ModelLastAnswer {
   runtimeId: String!
   service: String
-  model: String!
+  model: String
   effort: String
-  account: String!
+  account: String
   at: Float!
 }
 

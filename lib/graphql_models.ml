@@ -239,27 +239,30 @@ let settings_type ~standing ~failed_attempt =
         ]
   in
   let last_answer_type =
+    let by read (answer : View.answer) = Option.bind answer.by read in
     Schema.obj "ModelLastAnswer"
       ~fields:
         [ field "runtimeId" (req string) (fun (answer : View.answer) -> answer.runtime_id)
-        ; field "service" string (fun (answer : View.answer) ->
-            Option.map Runtime_service.name answer.service)
-        ; field "model" (req string) (fun (answer : View.answer) -> answer.model)
-        ; field "effort" string (fun (answer : View.answer) ->
-            Option.map Effort.to_string answer.effort)
-        ; field "account" (req string) (fun (answer : View.answer) -> answer.account)
+        ; field "service" string (by (fun (by : View.answerer) ->
+            Some (Runtime_service.name by.service)))
+        ; field "model" string (by (fun (by : View.answerer) -> Some by.model))
+        ; field "effort" string (by (fun (by : View.answerer) ->
+            Option.map Effort.to_string by.effort))
+        ; field "account" string (by (fun (by : View.answerer) -> Some by.account))
         ; field "at" (req float) (fun (answer : View.answer) -> answer.at)
         ]
   in
   let keeper_type =
+    let start read (keeper : View.keeper) = Option.bind keeper.start read in
     Schema.obj "ModelKeeper"
       ~fields:
         [ field "name" (req string) (fun (keeper : View.keeper) -> keeper.name)
-        ; field "order" string (fun (keeper : View.keeper) -> keeper.order)
+        ; field "order" string (start (fun (start : View.turn_start) -> Some start.order))
         ; field "followsDefault" (req bool) (fun (keeper : View.keeper) -> keeper.follows_default)
-        ; field "next" keeper_position_type (fun (keeper : View.keeper) -> keeper.next)
-        ; field "resumesAt" float (fun (keeper : View.keeper) -> keeper.resumes_at)
-        ; field "skipped" (all skip_type) (fun (keeper : View.keeper) -> keeper.skipped)
+        ; field "next" keeper_position_type (start (fun (start : View.turn_start) -> start.next))
+        ; field "resumesAt" float (start (fun (start : View.turn_start) -> start.resumes_at))
+        ; field "skipped" (all skip_type) (fun (keeper : View.keeper) ->
+            Option.fold keeper.start ~none:[] ~some:(fun (start : View.turn_start) -> start.skipped))
         ; field "lastAnswered" last_answer_type (fun (keeper : View.keeper) ->
             keeper.last_answered)
         ]

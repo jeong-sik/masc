@@ -35,11 +35,13 @@ type order =
     (** The narrowest step: a turn goes on into any of them. *)
   ; steps : step list
   ; answers_now : position option
-    (** For a Keeper that starts at the first account. [None] when nobody can
-        be called. *)
+    (** Where a turn that starts now is answered, for a Keeper that starts at
+        the first account. An account on a rest that no provider dated is
+        called, last, so it can be this one. [None] when every account waits
+        for a time its provider stated or for a person. *)
   ; resumes_at : float option
-    (** When [answers_now] is [None], the first time a call may go out
-        again. *)
+    (** When [answers_now] is [None], the first of the times the providers
+        stated. [None] too when every account waits for a person. *)
   ; fusion_seats : string list
   ; spare_unreached : int list
     (** The steps of the spare order, from 0, that a turn of this one does not
@@ -56,26 +58,35 @@ type skip =
   ; standing : Runtime_standing.standing
   }
 
-type answer =
-  { runtime_id : string
-  ; service : Runtime_service.t option
-    (** [None] when the file no longer has the runtime. *)
+type answerer =
+  { service : Runtime_service.t
   ; model : string
   ; effort : Llm_provider.Reasoning_effort.t option
   ; account : string
+  }
+
+type answer =
+  { runtime_id : string
   ; at : float
+  ; by : answerer option
+    (** [None] when the settings no longer have the runtime. *)
+  }
+
+type turn_start =
+  { order : string
+  ; next : place option
+    (** Where a new turn is answered, in the spare order when nobody of its own
+        can be called. As {!order.answers_now}. *)
+  ; resumes_at : float option  (** As {!order.resumes_at}. *)
+  ; skipped : skip list  (** What it passes over to get to [next]. *)
   }
 
 type keeper =
   { name : string
-  ; order : string option
-    (** [None] when it is given something that is not an order. *)
   ; follows_default : bool
-  ; next : place option
-    (** Where its next turn starts, in the spare order when its own cannot
-        be called. *)
-  ; resumes_at : float option
-  ; skipped : skip list  (** What it passes over to get to [next]. *)
+  ; start : turn_start option
+    (** [None] when it is given something that is not an order: a lane or one
+        runtime. It may well be answered; nothing is said of who does. *)
   ; last_answered : answer option
   }
 

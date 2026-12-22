@@ -293,23 +293,24 @@ let sample_of_row ~schedule_of_turn ~at json =
     | Some Autonomous_cycle -> Some (autonomous_cause ())
     | None -> None
   in
+  let ended = Option.bind (Json_util.get_string json "outcome") Keeper_decision_outcome.of_string in
   let outcome =
-    match Json_util.get_string json "outcome" with
-    | Some label ->
-      (match Keeper_decision_outcome.of_string label with
-       | Some (Success | Checkpoint | Input_required) -> Some Turn_ok
-       | Some Failed -> Some Turn_failed
-       | Some Rested -> Some Turn_rested
-       | None -> None)
-    | None -> None
+    Option.map
+      (fun (ended : Keeper_decision_outcome.t) ->
+         match ended with
+         | Success | Checkpoint | Input_required -> Turn_ok
+         | Failed -> Turn_failed
+         | Rested -> Turn_rested)
+      ended
   in
-  (* The row of a failed turn names the runtime it failed on. *)
+  (* The row of a failed turn names the runtime it failed on, and the row of a
+     turn that ended asking for input the one it asked from. *)
   let answered_by =
-    match outcome with
-    | Some Turn_ok ->
+    match ended with
+    | Some (Success | Checkpoint) ->
       Option.bind (Json_util.get_object json "provider_context") (fun context ->
         Json_util.get_string context "executed_runtime_id")
-    | Some (Turn_rested | Turn_failed) | None -> None
+    | Some (Input_required | Failed | Rested) | None -> None
   in
   match Json_util.get_string json "event", outcome, cause with
   | Some "turn", Some outcome, Some cause -> Some { at; outcome; cause; answered_by }

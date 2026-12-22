@@ -76,8 +76,8 @@ follower = "main"
 |}
 ;;
 
-let with_part part by =
-  match Astring.String.cut ~sep:part settings_text with
+let with_part ?(text = settings_text) part by =
+  match Astring.String.cut ~sep:part text with
   | Some (before, after) -> before ^ by ^ after
   | None -> failf "the settings have no %s" part
 ;;
@@ -166,16 +166,25 @@ let runtime id =
   | None -> failf "%s is not loaded" id
 ;;
 
+let scope id = Runtime_instance.quota_scope_of_runtime (runtime id)
+
 let refuse_credential id =
   Runtime_credential_refusal.note_refused
-    ~scope:(Runtime_instance.quota_scope_of_runtime (runtime id))
+    ~scope:(scope id)
     ~at:(Unix.gettimeofday ())
     Runtime_credential_refusal.Credential_rejected
 ;;
 
-let forgive id =
-  Runtime_credential_refusal.note_answered
-    ~scope:(Runtime_instance.quota_scope_of_runtime (runtime id))
+let forgive id = Runtime_credential_refusal.note_answered ~scope:(scope id)
+let order_of settings name = settings |> member "orders" |> named name
+let keeper_of settings name = settings |> member "keepers" |> named name
+
+let position ?(step = 0) account id =
+  parsed (Printf.sprintf {|{"step":%d,"account":%S,"runtimeId":%S}|} step account id)
+;;
+
+let place ?(step = 0) order account id =
+  parsed (Printf.sprintf {|{"order":%S,"step":%d,"account":%S,"runtimeId":%S}|} order step account id)
 ;;
 
 let test_the_account_that_cannot_answer_is_passed_over () =
@@ -225,7 +234,7 @@ let test_the_account_that_cannot_answer_is_passed_over () =
 
 let spend ~resets_at id =
   Runtime_quota_window.note_exhausted
-    ~scope:(Runtime_instance.quota_scope_of_runtime (runtime id))
+    ~scope:(scope id)
     ~source:Runtime_quota_window.Provider_quota_refused
     ~resets_at
 ;;
@@ -262,6 +271,141 @@ let test_a_keeper_goes_on_in_the_spare_order () =
      |> List.map (fun skip ->
        ( skip |> member "account" |> to_string
        , skip |> member "standing" |> member "state" |> to_string )))
+;;
+
+(* A walk holds back only what a provider dated (RFC-provider-path-rest, K1 and
+   K4). *)
+let test_an_undated_rest_only_puts_an_account_last () =
+  with_settings (fun ~config ~config_path:_ ->
+    let throttle id =
+      Runtime_candidate_backpressure.note_rate_limit
+        ~candidate:(runtime id).Runtime_instance.candidate_backpressure
+        ~retry_after:None
+    in
+    throttle first;
+    check json "its sibling is called before it" (position "second" second)
+      (order_of (settings config) "main" |> member "answersNow");
+    throttle second;
+    let main = order_of (settings config) "main" in
+    check json "with nobody else it is called all the same" (position "first" first)
+      (member "answersNow" main);
+    check json "so there is nothing to wait for" `Null (member "resumesAt" main));
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let yesterday = Unix.gettimeofday () -. 86400. in
+  List.iter
+    (fun id ->
+       Runtime_quota_window.note_observed_exhausted_at
+         ~now:yesterday
+         ~scope:(scope id)
+         ~source:Runtime_quota_window.Provider_quota_refused)
+    [ first; second ];
+  let main = order_of (settings config) "main" in
+  check json "a quota refused without a date is asked again after its rest" (position "first" first)
+    (member "answersNow" main);
+  check string "though the account has not answered since" "BLOCKED_ACCOUNT"
+    (main |> member "steps" |> index 0 |> member "calls" |> index 0 |> member "standing"
+     |> member "state" |> to_string)
+;;
+
+let test_an_account_that_needs_a_person_is_not_waited_for () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let release = Unix.gettimeofday () +. 3600. in
+  refuse_credential first;
+  Fun.protect ~finally:(fun () -> List.iter forgive [ first; second ])
+  @@ fun () ->
+  spend ~resets_at:release second;
+  check (float 1.) "the account with a date is waited for" release
+    (order_of (settings config) "main" |> member "resumesAt" |> to_float);
+  refuse_credential second;
+  let main = order_of (settings config) "main" in
+  check json "one that has to log in again does not come back by itself" `Null
+    (member "resumesAt" main);
+  check json "and answers nobody" `Null (member "answersNow" main)
+;;
+
+let test_an_account_without_its_key_is_passed_over () =
+  let keyed =
+    with_part
+      {|endpoint = "http://127.0.0.1:9/v1"
+|}
+      {|endpoint = "http://127.0.0.1:9/v1"
+
+[providers.own.credentials]
+type = "env"
+key = "MASC_TEST_A_KEY_NOBODY_SET"
+|}
+  in
+  let call = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
+  with_settings
+    ~text:
+      (with_part
+         ~text:keyed
+         call
+         (call ^ {|
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}))
+  @@ fun ~config ~config_path:_ ->
+  let assigned = keeper_of (settings config) "assigned" in
+  check json "the next step answers" (place ~step:1 "backup" "first" first) (member "next" assigned);
+  check
+    json
+    "and the Keeper says which key it misses"
+    (parsed
+       {|[{"order":"backup","step":0,"account":"own","standing":{"state":"BLOCKED_ACCOUNT","cause":"KEY_MISSING"}}]|})
+    (member "skipped" assigned)
+;;
+
+(* A Keeper calls again itself what it saw fail, and the others call it last. *)
+let test_a_failure_is_read_as_the_keeper_reads_it () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  Runtime_candidate_backpressure.note_failed_attempt
+    ~candidate:(runtime first).Runtime_instance.candidate_backpressure
+    ~failure:Server_error
+    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"follower");
+  let settings = settings config in
+  check json "the order is answered by the next account" (position "second" second)
+    (order_of settings "main" |> member "answersNow");
+  check json "the Keeper that saw it fail starts there again" (place "main" "first" first)
+    (keeper_of settings "follower" |> member "next")
+;;
+
+let test_a_keeper_on_no_order_says_nothing_of_who_answers () =
+  with_settings
+    ~text:(with_part {|assigned = "backup"|} (Printf.sprintf "assigned = %S" own))
+  @@ fun ~config ~config_path:_ ->
+  let assigned = keeper_of (settings config) "assigned" in
+  check
+    (list json)
+    "it has no order, though the spare order calls the same runtime"
+    [ `Null; `Null; `Null; `List [] ]
+    (List.map (fun field -> member field assigned) [ "order"; "next"; "resumesAt"; "skipped" ])
+;;
+
+let test_the_last_answer_names_the_model_while_the_settings_have_it () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let last_answer runtime_id ~at =
+    Keeper_turn_pulse.note_answer
+      ~base_path:config.Workspace.base_path
+      ~keeper_name:"follower"
+      ~at
+      ~runtime_id;
+    let answer = keeper_of (settings config) "follower" |> member "lastAnswered" in
+    List.map (fun field -> member field answer) [ "runtimeId"; "service"; "model"; "effort"; "account" ]
+  in
+  let now = Unix.gettimeofday () in
+  check
+    (list json)
+    "a runtime the settings have"
+    [ `String first; `String "claude-code"; `String "claude-opus-5-6"; `String "high"; `String "first" ]
+    (last_answer first ~at:now);
+  check
+    (list json)
+    "one they no longer have is only its id"
+    [ `String "gone.model-high"; `Null; `Null; `Null; `Null ]
+    (last_answer "gone.model-high" ~at:(now +. 1.))
 ;;
 
 (* A turn is built for the windows of its own order. *)
@@ -411,6 +555,30 @@ let () =
             "a Keeper goes on in the spare order"
             `Quick
             test_a_keeper_goes_on_in_the_spare_order
+        ; test_case
+            "an undated rest only puts an account last"
+            `Quick
+            test_an_undated_rest_only_puts_an_account_last
+        ; test_case
+            "an account that needs a person is not waited for"
+            `Quick
+            test_an_account_that_needs_a_person_is_not_waited_for
+        ; test_case
+            "an account without its key is passed over"
+            `Quick
+            test_an_account_without_its_key_is_passed_over
+        ; test_case
+            "a failure is read as the Keeper reads it"
+            `Quick
+            test_a_failure_is_read_as_the_keeper_reads_it
+        ; test_case
+            "a Keeper on no order says nothing of who answers"
+            `Quick
+            test_a_keeper_on_no_order_says_nothing_of_who_answers
+        ; test_case
+            "the last answer names the model while the settings have it"
+            `Quick
+            test_the_last_answer_names_the_model_while_the_settings_have_it
         ; test_case
             "a narrow spare is not gone on into"
             `Quick

@@ -36,7 +36,7 @@ let answer =
       "accountFactNotedAt": null,
       "usage": [{ "window": "MINUTES", "minutes": 180, "label": null, "usedFraction": 0.5,
                   "remaining": null, "currency": null, "resetsAt": null }],
-      "maxConcurrent": 4
+      "maxConcurrent": 4, "listsModels": false
     }],
     "undecided": false,
     "offers": [{ "model": "claude-sonnet-5-6", "window": null, "efforts": null,
@@ -221,8 +221,8 @@ let test_a_refusal_names_its_step () =
               Makes_no_images { place = seat Makes_images; model = "m" };
               Model_in_use
                 {
-                  service = "s"; model = "m"; orders = [ "main" ]; jobs = [];
-                  seats = [ Reads_images ];
+                  service = "s"; model = "m";
+                  places = { orders = [ "main" ]; jobs = []; seats = [ Reads_images ] };
                 };
             ]));
   Alcotest.(check bool) "another revision is not a refusal" true
@@ -232,7 +232,7 @@ let test_a_refusal_names_its_step () =
     (Result.is_error (declined {|{"ok":false,"error":"the file is locked"}|}))
 
 let undo_of text =
-  match Wire_models_answer.decode_saved (Yojson.Safe.from_string text) with
+  match Wire_models_answer.decode_saved (Edit []) (Yojson.Safe.from_string text) with
   | Ok (Saved { undo; _ }) -> undo
   | Ok (Refused _ | Revision_conflict) | Error _ -> Alcotest.fail "it was saved"
 

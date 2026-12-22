@@ -52,7 +52,7 @@ let used ?(resets_at = at_1505) five_hour week =
   ]
 
 let account ?place ?(enabled = true) ?(billing = Subscription) ?refused_at ?(usage = [])
-    ?max_concurrent name label standing : account =
+    ?max_concurrent ?(lists_models = false) name label standing : account =
   {
     name;
     label;
@@ -65,6 +65,7 @@ let account ?place ?(enabled = true) ?(billing = Subscription) ?refused_at ?(usa
     refused_at;
     usage;
     max_concurrent;
+    lists_models;
   }
 
 let offer ?window ?efforts ?(thinking_switch = false) ?(takes_tools = true) ?takes_images
@@ -171,7 +172,7 @@ let openrouter : service =
     accounts =
       [
         account "openrouter-home" "개인" ready ~place:0 ~billing:Api_key
-          ~usage:[ balance 41.2 ] ~max_concurrent:8;
+          ~usage:[ balance 41.2 ] ~max_concurrent:8 ~lists_models:true;
       ];
     offers =
       [
@@ -190,7 +191,8 @@ let workshop : service =
     kind = Api;
     start = First;
     undecided = false;
-    accounts = [ account "workshop" "작업실" failed ~place:0 ~billing:Local ];
+    accounts =
+      [ account "workshop" "작업실" failed ~place:0 ~billing:Local ~lists_models:true ];
     offers = [ offer "inkling-2-mini" ~window:262_144 ~efforts:[] ];
   }
 

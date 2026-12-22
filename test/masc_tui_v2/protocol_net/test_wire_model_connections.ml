@@ -1,0 +1,251 @@
+(* Connecting an account: what the server says can be connected, what is sent
+   to connect it, and what comes back, from the first question it is asked to
+   the models it lists. *)
+
+open Masc_tui_protocol
+open Wire_models
+open Wire_models_write
+
+let json = Yojson.Safe.from_string
+
+let service ?(name = {|"glm-coding"|}) ?(command = "null") by =
+  Printf.sprintf
+    {|{ "service": %s, "label": "GLM Coding Plan", "billing": "SUBSCRIPTION", "by": "%s",
+        "command": %s, "installed": null, "page": "https://example.test/keys",
+        "connected": 1, "takesAnother": true,
+        "suggested": { "model": "glm-5.4", "effort": "high" }, "offers": [] }|}
+    name by command
+
+let found ?(kept_login = "null") ?(variable = "null") source =
+  Printf.sprintf
+    {|{ "service": "glm-coding", "label": "GLM Coding Plan", "source": "%s",
+        "keptLogin": %s, "variable": %s, "login": null, "sameLoginAs": ["glm-home"] }|}
+    source kept_login variable
+
+let read ~found ~services =
+  Wire_model_connections.decode
+    (json
+       (Printf.sprintf {|{"data":{"modelConnections":{"found":[%s],"services":[%s]}}}|}
+          (String.concat "," found)
+          (String.concat "," services)))
+
+let test_what_can_be_connected () =
+  let read =
+    read
+      ~found:
+        [
+          found "OWN_LOGIN";
+          found "KEPT_LOGIN" ~kept_login:{|"glm-coding-2"|};
+          found "ENVIRONMENT" ~variable:{|"ZAI_API_KEY"|};
+          found "LOCAL_SERVER";
+        ]
+      ~services:
+        [
+          service "LOGIN";
+          service "TERMINAL" ~command:{|"muse login"|};
+          service "KEY";
+          service "OPEN";
+          service "ADDRESS" ~name:"null";
+        ]
+  in
+  match read with
+  | Error message -> Alcotest.fail message
+  | Ok { found; connectable } ->
+      Alcotest.(check bool) "each source brings what connecting it needs" true
+        (List.map (fun (f : Wire_model_connections.found) -> f.source) found
+         = [ Own_login; Kept_login "glm-coding-2"; Environment "ZAI_API_KEY"; Local_server ]);
+      let way : Wire_model_connections.connectable -> _ = function
+        | Service { way; name; _ } -> Some (name, way)
+        | Own_server { connected } -> if connected = 1 then None else Alcotest.fail "count"
+      in
+      Alcotest.(check bool) "each way in is told apart, and a server of one's own has no name"
+        true
+        (List.map way connectable
+         = [
+             Some ("glm-coding", Login);
+             Some ("glm-coding", Terminal "muse login");
+             Some ("glm-coding", Key);
+             Some ("glm-coding", Open);
+             None;
+           ])
+
+let refuses what read field =
+  match read with
+  | Ok _ -> Alcotest.fail (what ^ " was read")
+  | Error message ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%s names %s (%s)" what field message)
+        true
+        (Astring.String.is_infix ~affix:field message)
+
+let test_what_is_missing_names_its_field () =
+  refuses "a way in nobody knows"
+    (read ~found:[] ~services:[ service "KEY"; service "FAX" ])
+    "services[1].by";
+  refuses "a login in a terminal without its command"
+    (read ~found:[] ~services:[ service "TERMINAL" ])
+    "services[0].command";
+  refuses "a service without a name"
+    (read ~found:[] ~services:[ service "KEY" ~name:"null" ])
+    "services[0].service";
+  refuses "a kept login without its id"
+    (read ~found:[ found "KEPT_LOGIN" ] ~services:[])
+    "found[0].keptLogin";
+  refuses "a variable without its name"
+    (read ~found:[ found "ENVIRONMENT" ] ~services:[])
+    "found[0].variable"
+
+let is_sent says ?call target expected =
+  Alcotest.(check bool) says true
+    (Yojson.Safe.equal
+       (Yojson.Safe.sort (body ~expected_revision:"r1" (Connect { target; call })))
+       (Yojson.Safe.sort (json expected)))
+
+let test_an_account_is_sent () =
+  let by way_in = Of_service { service = "glm-coding"; way_in } in
+  let sent with_ =
+    Printf.sprintf {|{"expected_revision":"r1","service":"glm-coding","with":%s}|} with_
+  in
+  is_sent "the login of the person who runs the server" (by Own_login)
+    (sent {|{"own_login":true}|});
+  is_sent "a login that was kept" (by (Kept_login "glm-coding-2"))
+    (sent {|{"kept_login":"glm-coding-2"}|});
+  is_sent "a login that just ended" (by (Finished_login "l1")) (sent {|{"login":"l1"}|});
+  is_sent "a variable" (by (Variable "ZAI_API_KEY")) (sent {|{"variable":"ZAI_API_KEY"}|});
+  is_sent "a key" (by (Pasted_key "k")) (sent {|{"key":"k"}|});
+  is_sent "a server that asks for nothing" (by Nothing_asked) (sent "{}");
+  is_sent "a server of one's own has a name and no service, and always says its key"
+    (At_address { address = "http://127.0.0.1:9000/v1"; key = None; label = "Attic" })
+    {|{"expected_revision":"r1","label":"Attic",
+       "with":{"address":"http://127.0.0.1:9000/v1","key":null}}|};
+  is_sent "the first step that calls it goes along"
+    ~call:{ order = "main"; model = "glm-5.4"; effort = Some Effort_high }
+    (by (Variable "ZAI_API_KEY"))
+    {|{"expected_revision":"r1","service":"glm-coding","with":{"variable":"ZAI_API_KEY"},
+       "call":{"order":"main","model":"glm-5.4","effort":"high"}}|}
+
+let test_an_account_was_connected () =
+  let connect =
+    Connect { target = Of_service { service = "glm-coding"; way_in = Own_login }; call = None }
+  in
+  let saved = {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|} in
+  let connected =
+    {|{"ok":true,"revision":"r2","undo":[],"warnings":[],"account":"glm-coding",
+       "orders":["main"],"jobs":["verifier_exact"],"seats":["reads_images"]}|}
+  in
+  let read changes text = Wire_models_answer.decode_saved changes (json text) in
+  Alcotest.(check bool) "it says what calls the account from now on" true
+    (match read connect connected with
+     | Ok (Saved { connected = Some { account; places }; _ }) ->
+         account = "glm-coding"
+         && places
+            = {
+                orders = [ "main" ];
+                jobs = [ "verifier_exact" ];
+                seats = [ Reads_images ];
+              }
+     | Ok (Saved { connected = None; _ } | Refused _ | Revision_conflict) | Error _ -> false);
+  Alcotest.(check bool) "an answer that names no account is not one" true
+    (Result.is_error (read connect saved));
+  Alcotest.(check bool) "and a change of the settings connects nothing" true
+    (match read (Edit []) saved with
+     | Ok (Saved { connected; _ }) -> connected = None
+     | Ok (Refused _ | Revision_conflict) | Error _ -> false)
+
+let test_an_account_was_not_connected () =
+  let text =
+    {|{"ok":false,"error":"refused","code":"model_settings_refused","refusals":[
+       {"code":"already_connected","account":"glm-home"},
+       {"code":"login_not_finished"},
+       {"code":"not_on_this_computer","missing":"ZAI_API_KEY"},
+       {"code":"not_a_key"},
+       {"code":"key_refused"},
+       {"code":"not_a_model_server","detail":"it answered with a web page"}]}|}
+  in
+  Alcotest.(check bool) "each says why" true
+    (Wire_models_answer.decode_declined (json text)
+     = Ok
+         (Refused
+            [
+              Already_connected { account = "glm-home" };
+              Login_not_finished;
+              Not_on_this_computer { missing = "ZAI_API_KEY" };
+              Not_a_key;
+              Key_refused;
+              Not_a_model_server { detail = "it answered with a web page" };
+            ]))
+
+let test_an_answer_came_or_did_not () =
+  let read text = Wire_model_check.decode (json text) in
+  Alcotest.(check bool) "it came" true
+    (read {|{"step":0,"account":"glm-home","answered":true,"model":null,"seconds":1.8}|}
+     = Ok
+         {
+           step = 0;
+           outcome = Answered { account = "glm-home"; model = None; seconds = 1.8 };
+         });
+  let silent code : (Wire_model_check.event, string) result =
+    read
+      (Printf.sprintf
+         {|{"step":2,"account":"glm-home","answered":false,"code":"%s",
+            "message":"why","detail":null}|}
+         code)
+  in
+  let is why : (Wire_model_check.event, string) result =
+    Ok
+      {
+        step = 2;
+        outcome = Silent { account = "glm-home"; why; message = "why"; detail = None };
+      }
+  in
+  Alcotest.(check bool) "it did not, and the screen knows what to do" true
+    (silent "client_not_authenticated" = is Signed_out && silent "rate_limited" = is Used_up);
+  Alcotest.(check bool) "or only the server's own sentence says why" true
+    (silent "answer_not_valid" = is Unnamed);
+  Alcotest.(check bool) "a step nobody can be asked says what a save would" true
+    (read
+       {|{"step":1,"account":null,"answered":false,
+          "refusals":[{"code":"effort_not_taken","takes":["low"]}]}|}
+     = Ok
+         {
+           step = 1;
+           outcome =
+             Cannot_be_asked
+               [
+                 Effort_not_taken
+                   { place = { owner = None; step = None }; takes = [ Effort_low ] };
+               ];
+         })
+
+let test_an_account_lists_its_models () =
+  Alcotest.(check bool) "what its server does not say is not made up" true
+    (Wire_model_listing.decode
+       (json
+          {|{"models":[{"model":"a/b","window":262144,"takes_tools":true},
+                       {"model":"c","window":null,"takes_tools":null}]}|})
+     = Ok
+         [
+           { model = "a/b"; window = Some 262_144; takes_tools = Some true };
+           { model = "c"; window = None; takes_tools = None };
+         ])
+
+let () =
+  Alcotest.run "wire model connections"
+    [
+      ( "reading",
+        [
+          Alcotest.test_case "what can be connected" `Quick test_what_can_be_connected;
+          Alcotest.test_case "what is missing" `Quick test_what_is_missing_names_its_field;
+        ] );
+      ( "connecting",
+        [
+          Alcotest.test_case "what is sent" `Quick test_an_account_is_sent;
+          Alcotest.test_case "it was connected" `Quick test_an_account_was_connected;
+          Alcotest.test_case "it was not" `Quick test_an_account_was_not_connected;
+        ] );
+      ( "asking",
+        [
+          Alcotest.test_case "whether an answer comes" `Quick test_an_answer_came_or_did_not;
+          Alcotest.test_case "which models there are" `Quick test_an_account_lists_its_models;
+        ] );
+    ]

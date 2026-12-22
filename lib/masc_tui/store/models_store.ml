@@ -120,7 +120,9 @@ let refused settings refusals t =
         | Deadline_missing _ | Answer_form_unstated _ | Service_does_no_jobs _
         | Cannot_judge _ | Reads_no_images _ | Makes_no_images _
         | Accounts_undecided _ | Order_in_use _ | Order_exists _ | Order_absent _
-        | Model_in_use _ | Invalid _ ->
+        | Model_in_use _ | Already_connected _ | Login_not_finished
+        | Not_on_this_computer _ | Not_a_key | Key_refused | Not_a_model_server _
+        | Invalid _ ->
             false)
       refusals
   in

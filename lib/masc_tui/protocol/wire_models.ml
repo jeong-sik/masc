@@ -72,6 +72,7 @@ type account = {
   refused_at : float option;
   usage : usage list;
   max_concurrent : int option;
+  lists_models : bool;
 }
 
 type offer = {

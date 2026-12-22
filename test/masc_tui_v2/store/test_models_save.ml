@@ -58,7 +58,12 @@ let undo_json : Yojson.Safe.t list =
 let saved ?(undo = Some undo_json) revision =
   Ok
     (Wire_models_answer.Saved
-       { revision; undo = Option.map undo_of_answer undo; warnings = [] })
+       {
+         revision;
+         undo = Option.map undo_of_answer undo;
+         warnings = [];
+         connected = None;
+       })
 
 let first_later settings : Models_save.action =
   Change (Move_step { at = at settings "main" 0; by = Later })

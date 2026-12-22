@@ -170,11 +170,14 @@ let of_refusal settings = function
   | Order_in_use { order; _ } | Order_exists { order } | Order_absent { order } ->
       Some (Order order)
   | Model_in_use { service; model; _ } -> Some (Described { service; model })
-  | Count_missing { account } | Deadline_missing { account } ->
+  | Count_missing { account } | Deadline_missing { account } | Already_connected { account }
+    ->
       Option.map
         (fun ((s : service), _) -> Account { service = s.name; account })
         (Models_words.account_named settings account)
-  | Invalid _ -> None
+  | Login_not_finished | Not_on_this_computer _ | Not_a_key | Key_refused
+  | Not_a_model_server _ | Invalid _ ->
+      None
 
 let of_edit settings : Models_edit.t -> t option = function
   | Add_step { owner; _ } -> (
@@ -191,7 +194,7 @@ let of_edit settings : Models_edit.t -> t option = function
   | Set
       ( Set_default _ | Set_spare _ | Set_context_cap _ | Describe_model _
       | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _
-      | Enable_job _ | Limit_job _ )
+      | Disconnect_account _ | Enable_job _ | Limit_job _ )
   | Change_step _ | Drop_values _ | Remove_step _ | Limit_order _ | Remove_order _
   | Put_keepers _
   | For_everybody _ | Replace_model _ | Move_account _ | Keep_aside _

@@ -149,6 +149,17 @@ let setting settings = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 계정은 한 번에 %d개까지 부릅니다." label max_concurrent)
         ~en:(Printf.sprintf "“%s” now takes %d calls at once." label max_concurrent)
+  | Disconnect_account { account; with_steps } ->
+      let label = Models_words.account settings account in
+      if with_steps then
+        Say.make
+          ~ko:(Printf.sprintf "「%s」 계정을 뺐습니다. 이 계정만 부르던 칸도 지웠습니다." label)
+          ~en:
+            (Printf.sprintf "Disconnected “%s”. The steps only it answered are gone too." label)
+      else
+        Say.make
+          ~ko:(Printf.sprintf "「%s」 계정을 뺐습니다." label)
+          ~en:(Printf.sprintf "Disconnected “%s”." label)
   | Enable_job { job; enabled } ->
       let job = owner (In_job job) in
       if enabled then

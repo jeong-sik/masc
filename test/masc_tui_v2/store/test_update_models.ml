@@ -75,7 +75,7 @@ let change (m : Model.t) =
 let undo = Wire_models_write.undo_of_answer [ `Assoc [ ("change", `String "set_service") ] ]
 
 let saved revision =
-  reply (Msg.Reply_models (Ok (Saved { revision; undo = Some undo; warnings = [] })))
+  reply (Msg.Reply_models (Ok (Saved { revision; undo = Some undo; warnings = []; connected = None })))
 
 let test_opening_reads_the_settings () =
   let asked auth_session =

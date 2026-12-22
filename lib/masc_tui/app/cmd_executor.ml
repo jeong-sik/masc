@@ -3260,12 +3260,13 @@ let execute_post t ~epoch req =
                   Error (msg_error_of_http err)
             in
             Some (Msg.Reply_memory_act { keeper; result })
-        | Cmd.Post_models _ ->
+        | Cmd.Post_models { changes; _ } ->
             let ep = Atomic.get t.endpoint in
             let body_str = Yojson.Safe.to_string body in
             let result =
               match post_raw_for ~wait t ~body:body_str ep ~path with
-              | Ok raw -> decode_raw_json t ~decode:Wire_models_answer.decode_saved raw
+              | Ok raw ->
+                  decode_raw_json t ~decode:(Wire_models_answer.decode_saved changes) raw
               | Error (Http_client.Http_error { body = declined; _ } as err) -> (
                   match
                     decode_raw_json t ~decode:Wire_models_answer.decode_declined declined

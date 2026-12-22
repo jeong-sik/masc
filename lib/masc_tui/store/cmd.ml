@@ -974,7 +974,7 @@ let post_request_path = function
   | Post_verification_verdict _ -> Wire_work.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_knowledge.keeper_memory_act_path ~keeper
-  | Post_models _ -> Wire_models_write.path
+  | Post_models { changes; _ } -> Wire_models_write.path changes
   | Post_setup_account_key _ -> Wire_runtime.setup_credential_path
   | Post_ma_setup_account_key _ -> Wire_account.setup_accounts_key_path
   | Post_setup_account_verify _ -> Wire_account.setup_accounts_verify_path

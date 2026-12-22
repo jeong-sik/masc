@@ -143,20 +143,34 @@ let refusal settings = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서가 없습니다." order)
         ~en:(Printf.sprintf "There is no order “%s”." order)
-  | Model_in_use { model; orders; jobs; seats; _ } ->
-      let places =
-        List.concat
-          [
-            List.map (fun name -> Models_words.owner (In_order name)) orders;
-            List.map (fun name -> Models_words.owner (In_job name)) jobs;
-            List.map (fun seat -> Models_words.owner (In_seat seat)) seats;
-          ]
-      in
-      let places = Say.concat ~sep:", " places in
+  | Model_in_use { model; places; _ } ->
+      let places = Say.concat ~sep:", " (List.map Models_words.owner (owners places)) in
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 아직 부르는 곳이 있습니다: %s" model places.ko)
         ~en:(Printf.sprintf "%s is still called by %s." model places.en)
-  | Invalid { message; _ } -> Say.literal message
+  | Already_connected { account = name } ->
+      let account = account settings name in
+      Say.make
+        ~ko:(account.ko ^ " 계정으로 이미 연결돼 있습니다.")
+        ~en:(Printf.sprintf "This is already connected, as %s." account.en)
+  | Login_not_finished ->
+      Say.make ~ko:"로그인이 끝나지 않았습니다. 다시 로그인하세요."
+        ~en:"The login did not finish. Sign in again."
+  | Not_on_this_computer { missing } ->
+      Say.make
+        ~ko:(Printf.sprintf "이 컴퓨터에 없습니다: %s" missing)
+        ~en:(Printf.sprintf "Not on this computer: %s" missing)
+  | Not_a_key ->
+      Say.make ~ko:"키로 쓸 수 없는 글입니다. 키만 한 줄로 붙여 넣으세요."
+        ~en:"This is not a key. Paste only the key, on one line."
+  | Key_refused ->
+      Say.make ~ko:"서버가 키를 받아 주지 않습니다. 맞는 키를 넣으세요."
+        ~en:"The server does not accept the key. Enter one that it does."
+  | Not_a_model_server { detail } ->
+      Say.make
+        ~ko:(Printf.sprintf "모델 서버로 답하지 않습니다: %s" detail)
+        ~en:(Printf.sprintf "It does not answer as a model server: %s" detail)
+  | Invalid { message } -> Say.literal message
 
 let obstacle settings : Models_edit.obstacle -> Say.t = function
   | Order_missing order -> refusal settings (Order_absent { order })

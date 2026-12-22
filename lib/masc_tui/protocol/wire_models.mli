@@ -119,6 +119,8 @@ type account = {
           key is missing. *)
   usage : usage list;
   max_concurrent : int option;
+  lists_models : bool;
+      (** Its server can be asked which models it has. *)
 }
 
 type offer = {

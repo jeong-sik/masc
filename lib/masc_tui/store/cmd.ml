@@ -221,6 +221,7 @@ type get_request =
     }
   | Get_lane_addon_slice of {
       run_id : string option;
+      instance_id : string option;
       lane_id : string option;
     }
   | Get_lane_addon_asks of { include_resolved : bool }
@@ -986,8 +987,8 @@ let get_request_path = function
       Wire_runtime.lane_addon_declaration_read_path ~source_path
   | Get_lane_addon_action_status { instance_id; request_id } ->
       Wire_runtime.lane_addon_action_status_path ~instance_id ~request_id
-  | Get_lane_addon_slice { run_id; lane_id } ->
-      Wire_runtime.lane_addon_slice_path ?run_id ?lane_id ()
+  | Get_lane_addon_slice { run_id; instance_id; lane_id } ->
+      Wire_runtime.lane_addon_slice_path ?run_id ?instance_id ?lane_id ()
   | Get_lane_addon_asks { include_resolved } ->
       Wire_runtime.lane_addon_asks_path ~include_resolved ()
 

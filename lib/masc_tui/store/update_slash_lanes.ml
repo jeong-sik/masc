@@ -371,6 +371,12 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
              expected_source_revision = None;
            })
   | Slash.Addon_slice { run_id; lane_id } ->
+      (* A lane is `<instance>/<lane>`; a word without the slash is an instance. *)
+      let instance_id, lane_id =
+        match lane_id with
+        | Some word when not (String.contains word '/') -> (Some word, None)
+        | Some _ | None -> (None, lane_id)
+      in
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"애드온 슬라이스 조회 중…" ~en:"Fetching addon slice…")
           m
@@ -378,7 +384,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
           Cmd.Http_get
             {
               epoch = m.epoch;
-              req = Cmd.Get_lane_addon_slice { run_id; lane_id };
+              req = Cmd.Get_lane_addon_slice { run_id; instance_id; lane_id };
             };
         ] )
   | Slash.Addon_asks { include_resolved } ->

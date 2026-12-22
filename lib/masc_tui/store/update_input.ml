@@ -1945,10 +1945,10 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                     | Rbac.Denied reason ->
                         (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                     | Rbac.Allowed ->
-                    let lane_id =
+                    let instance_id =
                       Option.map
                         (fun (inst : Wire_runtime.addon_instance) ->
-                          inst.addon_id)
+                          inst.instance_id)
                         (Runtime_store.selected_addon_instance m.runtime)
                     in
                     ( Model.with_toast ~now ~level:Model.Toast_info
@@ -1961,7 +1961,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                             epoch = m.epoch;
                             req =
                               Cmd.Get_lane_addon_slice
-                                { run_id = None; lane_id };
+                                { run_id = None; instance_id; lane_id = None };
                           };
                       ] ))
                 | Some "W"

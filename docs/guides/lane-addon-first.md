@@ -238,8 +238,8 @@ worker가 시작됩니다. 여기서는 앞서 저장한 파일이 적용됐는�
 `<instance_id>/hello`입니다. API 응답에서 읽은 `instance_id`로 `GET
 /api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=<instance_id>/hello`를
 읽습니다. `rows`에서 `fields.message`가 `hello from an empty repository`인 행과
-그 coverage를 대조하세요. instance ID 없이 `lane_id=hello`로 물으면 행이
-나오지 않습니다.
+그 coverage를 대조하세요. instance ID 없이 `lane_id=hello`로 물으면
+거절합니다. 한 인스턴스의 행을 모두 보려면 `instance_id`로 묻습니다.
 
 거절 사유는 `GET /api/v1/lane-addons` 응답의
 `configuration.issues`에 표시됩니다. `configuration.complete = false`이면 목록이

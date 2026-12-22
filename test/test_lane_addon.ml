@@ -867,6 +867,18 @@ let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ 
     check bool "the operator is told why the record is unreadable" true
       (refusal Lane_addon_sources.Operator_configuration retained_id
        <> refusal Lane_addon_sources.Operator_configuration "absent-instance")) unreadable_ids;
+  let slice_refusal access instance_id =
+    match Runtime.dispatch ~config ~access ~operation:Runtime.Slice
+      (`Assoc ["instance_id", `String instance_id]) with
+    | Error message -> message
+    | Ok _ -> fail "an unreadable or absent instance has no slice" in
+  List.iter (fun retained_id ->
+    check string "another caller's slice does not tell an unreadable record from an absent one"
+      (slice_refusal (Lane_addon_sources.Keeper "someone") "absent-instance")
+      (slice_refusal (Lane_addon_sources.Keeper "someone") retained_id);
+    check bool "the operator's slice says the record is unreadable" true
+      (slice_refusal Lane_addon_sources.Operator_configuration retained_id
+       <> slice_refusal Lane_addon_sources.Operator_configuration "absent-instance")) unreadable_ids;
   let slice access = unwrap (Runtime.dispatch ~config ~access ~operation:Runtime.Slice (`Assoc [])) in
   let coverage_sources access =
     slice access |> member "coverage" |> Yojson.Safe.Util.to_list |> List.map (text "source_id") in
@@ -1322,6 +1334,24 @@ let test_private_fusion_reads_survive_retirement () = with_fixture (fun env _sw 
   await clock (fun () -> int "observation_seq" (instance config id) = 1);
   let view = unwrap (call owner Runtime.Inspect ["instance_id",`String id]) in
   let row_id = member "rows" view |> Yojson.Safe.Util.to_list |> List.hd |> text "id" in
+  let lane_id = member "rows" view |> Yojson.Safe.Util.to_list |> List.hd |> text "lane_id" in
+  let package_lane = String.sub lane_id (String.length id + 1) (String.length lane_id - String.length id - 1) in
+  let slice_of caller lane = call caller Runtime.Slice ["lane_id",`String lane] in
+  check (Alcotest.list string) "a lane named as its row carries it answers that row" [row_id]
+    (unwrap (slice_of owner lane_id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
+  check bool "the package's own lane name is refused" true (Result.is_error (slice_of owner package_lane));
+  check bool "an instance id alone is no lane" true (Result.is_error (slice_of owner id));
+  check bool "a package lane with a slash is told the form of a lane_id" true
+    (match slice_of owner "outputs/producer/count" with
+     | Error message -> String.ends_with ~suffix:"as a row carries it" message
+     | Ok _ -> false);
+  let slice_instance caller instance = call caller Runtime.Slice ["instance_id",`String instance] in
+  check (Alcotest.list string) "an instance answers its rows" [row_id]
+    (unwrap (slice_instance owner id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
+  check bool "another Keeper's instance is refused in the words of an absent one" true
+    (match slice_instance foreign id, slice_instance owner "absent-instance" with
+     | Error hidden, Error absent -> hidden = absent
+     | (Ok _ | Error _), (Ok _ | Error _) -> false);
   let unverified = Lane_addon_runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect (`Assoc [])
     |> Result.map_error Lane_addon_runtime.error_to_string |> unwrap in
   check Alcotest.int "bare caller attribution never grants private access" 0
@@ -1418,8 +1448,6 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
         (Tool_result.is_success first);
       check Alcotest.int "first attributed call exposes no private instance" 0
         (member "instances" (Tool_result.data first) |> Yojson.Safe.Util.to_list |> List.length);
-      check Alcotest.int "first attributed call exposes no private rows" 0
-        (member "rows" (Tool_result.data first) |> Yojson.Safe.Util.to_list |> List.length);
       check bool "first call cached only an attributed name" true
         (match Client_registry_eio.get_resolved_name anonymous_session with
          | Some (name, false) -> String.equal name owner
@@ -1429,12 +1457,19 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
         (Tool_result.is_success anonymous);
       check Alcotest.int "cached attribution exposes no private instance" 0
         (member "instances" (Tool_result.data anonymous) |> Yojson.Safe.Util.to_list |> List.length);
-      check Alcotest.int "cached attribution exposes no private rows" 0
-        (member "rows" (Tool_result.data anonymous) |> Yojson.Safe.Util.to_list |> List.length);
+      check bool "cached attribution cannot read the private instance" false
+        (Tool_result.is_success (inspect anonymous_session (`Assoc ["instance_id", `String id])));
       let owned = inspect ~bearer:(Masc_test_deps.gate_principal owner) owner_session empty in
       check bool "valid Keeper credential reads its private instance" true
         (Tool_result.is_success owned);
-      let owned_rows = member "rows" (Tool_result.data owned) |> Yojson.Safe.Util.to_list in
+      check bool "a listing leaves the package and the rows to the instance's own read" true
+        (match member "instances" (Tool_result.data owned) |> Yojson.Safe.Util.to_list with
+         | [listed] -> text "instance_id" listed = id && int "rows_count" listed = 1
+             && member "package" listed = `Null && member "rows" (Tool_result.data owned) = `Null
+         | [] | _ :: _ :: _ -> false);
+      let owned_rows = inspect ~bearer:(Masc_test_deps.gate_principal owner) owner_session
+          (`Assoc ["instance_id", `String id])
+        |> Tool_result.data |> member "rows" |> Yojson.Safe.Util.to_list in
       check Alcotest.int "valid owner sees its private instance" 1
         (member "instances" (Tool_result.data owned) |> Yojson.Safe.Util.to_list |> List.length);
       check Alcotest.int "valid owner sees its private row" 1 (List.length owned_rows);

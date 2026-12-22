@@ -238,6 +238,7 @@ type get_request =
     }
   | Get_lane_addon_slice of {
       run_id : string option;
+      instance_id : string option;
       lane_id : string option;
     }
   | Get_lane_addon_asks of { include_resolved : bool }

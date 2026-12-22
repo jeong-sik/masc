@@ -108,7 +108,8 @@ val lane_addon_evidence_path : string
 val lane_addon_actions_path : string
 val lane_addon_action_status_path :
   instance_id:string -> request_id:string -> string
-val lane_addon_slice_path : ?run_id:string -> ?lane_id:string -> unit -> string
+val lane_addon_slice_path :
+  ?run_id:string -> ?instance_id:string -> ?lane_id:string -> unit -> string
 val lane_addon_asks_path : ?include_resolved:bool -> unit -> string
 val lane_addon_ask_answer_path : string
 val lane_addon_operator_path : string

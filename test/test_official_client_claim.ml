@@ -161,6 +161,19 @@ let test_a_record_that_moved_hides_no_failure base_path =
   | exception Exit -> ()
 ;;
 
+let test_a_claim_that_is_not_released_waits_for_recovery base_path =
+  let claim = take base_path in
+  (match
+     Claim.run claim (fun () ->
+       (* The store releases this failure only for a turn that has an id. *)
+       Claim.fails_as claim Store.Retryable_turn_failed;
+       Error refusal)
+   with
+   | Ok () -> fail "the turn did not fail"
+   | Error error -> check bool "more than the turn's error" true (error <> refusal));
+  check string "record" "state_persistence_failed" (left_in base_path)
+;;
+
 let test_a_client_that_was_not_asked_leaves_what_it_found base_path =
   let first = settle_first base_path in
   let claim = take ~tools:changed_tools base_path in
@@ -219,8 +232,8 @@ let () =
             "settled first, released owner_stopped_turn"
         ; raised "another cancellation" ~said:Store.Protocol_failed
             (Eio.Cancel.Cancelled Exit) "transport_interrupted"
-        ; raised "a cancellation inside another exception" ~said:Store.Transport_interrupted
-            (Fun.Finally_raised (Eio.Cancel.Cancelled Exit)) "transport_interrupted"
+        ; raised "a cancellation inside another exception" ~said:Store.Protocol_failed
+            (Fun.Finally_raised (Eio.Cancel.Cancelled Exit)) "protocol_failed"
         ; raised "a failure that was said" ~said:Store.Host_hook_failed Exit
             "host_hook_failed"
         ; raised "never one that can pass" ~said:Store.Pre_dispatch_failed Exit
@@ -231,6 +244,8 @@ let () =
             (in_workspace test_a_refused_write_keeps_its_name)
         ; test_case "a record that moved hides no failure" `Quick
             (in_workspace test_a_record_that_moved_hides_no_failure)
+        ; test_case "a claim that is not released waits for recovery" `Quick
+            (in_workspace test_a_claim_that_is_not_released_waits_for_recovery)
         ; test_case "a client that was not asked leaves what it found" `Quick
             (in_workspace test_a_client_that_was_not_asked_leaves_what_it_found)
         ; test_case "an unsaved session leaves what it found" `Quick

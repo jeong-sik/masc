@@ -104,11 +104,13 @@ val run :
     before the claim has ended gives it up: a failure that can pass is
     released, and any other waits for recovery ({!Store.failure_disposition}).
     A returned error gives it up as {!fails_as} last said. An owner's stop
-    counts as [Owner_stopped_turn] and any other cancellation as
-    [Transport_interrupted]. Any other exception keeps what {!fails_as} said
-    when that needs recovery, and is [Transport_interrupted] when it does not.
+    counts as [Owner_stopped_turn], also when another exception carries it,
+    and any other [Cancelled] as [Transport_interrupted]. Any other exception
+    keeps what {!fails_as} said when that needs recovery, and is
+    [Transport_interrupted] when it does not.
 
-    When the record cannot be written, the returned error names both failures.
+    A claim that the store refuses to release waits for recovery instead.
+    Whenever a write is refused, the returned error names both failures.
     For an exception, that is logged and the exception is raised again.
     [Out_of_memory], [Stack_overflow] and [Sys.Break] pass through with the
     claim open; the next process marks it. *)

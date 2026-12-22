@@ -171,17 +171,34 @@ let settle ?holding t ~session_id ~turn_id =
       (Printf.sprintf "%s session settlement failed: %s" (client_name t.found) detail))
 ;;
 
+let wait_for_recovery t ~detail =
+  write t
+    (Store.require_recovery ~failure:(failure t) ~detail ~required_at:(Time_compat.now ()))
+;;
+
+let let_go t =
+  match t.way_back with
+  | As_found -> put_back t
+  | Release ->
+    write t
+      (Store.release_transient ~failure:(failure t) ~released_at:(Time_compat.now ()))
+;;
+
 let give_up t ~detail =
   match t.held.Store.phase with
   | Ready | Settled _ | Recovery_required _ -> Ok ()
   | Start _ | Active _ | Turn_inflight _ ->
-    let failure = failure t in
-    let now = Time_compat.now () in
-    (match Store.failure_disposition failure, t.way_back with
-     | Transient, As_found -> put_back t
-     | Transient, Release -> write t (Store.release_transient ~failure ~released_at:now)
-     | (Ambiguous | Fatal), (As_found | Release) ->
-       write t (Store.require_recovery ~failure ~detail ~required_at:now))
+    (match Store.failure_disposition (failure t) with
+     | Ambiguous | Fatal -> wait_for_recovery t ~detail
+     | Transient ->
+       (* A claim left open refuses every later turn of this process. One the
+          store will not let go waits for recovery, by now as
+          [State_persistence_failed]. *)
+       let_go t
+       |> Result.map_error (fun refused ->
+         match wait_for_recovery t ~detail:(detail ^ "; " ^ refused) with
+         | Ok () -> refused
+         | Error also_refused -> refused ^ "; " ^ also_refused))
 ;;
 
 (* An owner's stop is no ambiguity: the owner knows the turn did not finish,

@@ -3933,6 +3933,7 @@ let run_without_lifecycle
           Claim.mark_turn_started claim ~session_id ~turn_id
           |> Result.map_error internal_error
         in
+        Claim.fails_as claim Session_store.Host_hook_failed;
         let latency_ms =
           Int.of_float (Float.max 0.0 ((Time_compat.now () -. started_at) *. 1000.0))
         in

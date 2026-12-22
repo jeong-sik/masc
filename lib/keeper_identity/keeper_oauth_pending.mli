@@ -80,9 +80,10 @@ val matches_selection : attachment -> fingerprint:string -> revision:string -> b
 val catalog_scope : catalog_publication -> scope
 val attachment_current : attachment -> bool
 val renewed_since : attachment -> attachment option
-(** The attachment as it is now, when its credentials were published again after
-    this one was captured. [None] while the captured one is still current, and
-    [None] once the connection was detached: a detached one is not picked up. *)
+(** The attachment as it is now, when the login this one was captured from has
+    been renewed since. [None] while the captured one is still current, once
+    the connection was detached, after a new login (it may be another user of
+    the service), and when the renewal could not be stored. *)
 val same_attachment : attachment -> attachment -> bool
 val observe_catalog : attachment -> catalog_observation
 (** Capture the catalog revision before reading a list without superseding a refresh. *)

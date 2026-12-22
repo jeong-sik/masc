@@ -49,6 +49,10 @@ let fresh_revision () = Atomic.make None
 type scope_state = {
   latest_start : admission;
   epoch : unit ref;
+  (* Replaced when someone logs in and when a renewal could not be stored.
+     While it stays, each newer credential came from renewing the one before
+     it, so it is the same login. *)
+  login : unit ref;
   credential_revision : credential_revision;
   catalog_revision : unit ref;
 }
@@ -73,6 +77,7 @@ type attachment = {
   owner : t;
   scope : scope;
   epoch : unit ref;
+  login : unit ref;
   credential_revision : credential_revision;
   observed_selection : selection option;
 }
@@ -132,7 +137,7 @@ let state_for_scope (t : t) key =
   match List.assoc_opt key t.scopes with
   | Some state -> state
   | None ->
-      let state = {latest_start=0; epoch=ref (); credential_revision=fresh_revision (); catalog_revision=ref ()} in
+      let state = {latest_start=0; epoch=ref (); login=ref (); credential_revision=fresh_revision (); catalog_revision=ref ()} in
       set_scope_state t key state;
       state
 
@@ -144,7 +149,7 @@ let scope_key (scope : scope) = scope.keeper, scope.provider_id, scope.account
 let attachment_for (owner : t) ((keeper, provider_id, account) as key) =
   let state = state_for_scope owner key in
   {owner; scope={base_path=owner.base_path;keeper;provider_id;account};
-   epoch=state.epoch;credential_revision=state.credential_revision;
+   epoch=state.epoch;login=state.login;credential_revision=state.credential_revision;
    observed_selection=Atomic.get state.credential_revision}
 
 let capture_attachment t ~keeper ~provider_id ~account =
@@ -190,6 +195,7 @@ let renewed_since attachment =
     let key = scope_key attachment.scope in
     match List.assoc_opt key attachment.owner.scopes with
     | Some state when state.epoch == attachment.epoch
+        && state.login == attachment.login
         && state.credential_revision != attachment.credential_revision ->
         Some (attachment_for attachment.owner key)
     | Some _ | None -> None)
@@ -241,6 +247,10 @@ let advance_credentials t key =
   let state = state_for_scope t key in
   set_scope_state t key {state with credential_revision=fresh_revision (); catalog_revision=ref ()}
 
+let replace_login t key =
+  let state = state_for_scope t key in
+  set_scope_state t key {state with login=ref ()}
+
 let publish_renewal attachment ~write =
   with_lock attachment.owner (fun () ->
     if not (attachment_current_locked attachment) then Publication_superseded
@@ -249,13 +259,15 @@ let publish_renewal attachment ~write =
       advance_credentials attachment.owner key;
       match write () with
       | Ok () -> Published (attachment_for attachment.owner key)
-      | Error detail -> Publication_failed detail)
+      | Error detail ->
+          replace_login attachment.owner key;
+          Publication_failed detail)
 
 let retire_scope t ~keeper ~provider_id ~account ~local_delete =
   with_lock t (fun () ->
     t.admitted <- t.admitted + 1;
     set_scope_state t (keeper,provider_id,account)
-      {latest_start=t.admitted;epoch=ref ();credential_revision=fresh_revision ();catalog_revision=ref ()};
+      {latest_start=t.admitted;epoch=ref ();login=ref ();credential_revision=fresh_revision ();catalog_revision=ref ()};
     t.entries <- List.map (fun (entry : entry) ->
       if entry.keeper=keeper && entry.provider_id=provider_id
          && Keeper_oauth_account.equal entry.account account then
@@ -279,6 +291,7 @@ let retire_keeper t ~keeper ~local_delete =
             key,
               { latest_start = next_admitted
               ; epoch = ref ()
+              ; login = ref ()
               ; credential_revision = fresh_revision ()
               ; catalog_revision = ref ()
               })
@@ -431,6 +444,7 @@ let publish_credentials t ~state ~write =
     | Some entry ->
       let key = entry.keeper, entry.provider_id, entry.account in
       advance_credentials t key;
+      replace_login t key;
       let interrupted completed_writes interrupted_write =
         let progress = {completed_writes=List.rev completed_writes; interrupted_write} in
         t.entries <- List.map (fun entry ->

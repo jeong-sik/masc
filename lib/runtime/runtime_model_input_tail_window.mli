@@ -104,11 +104,7 @@ val compaction_anchor_metadata : Agent_core.Types.metadata
     {!compaction_anchor_marker_key} alone. *)
 
 val is_compaction_anchor : Agent_core.Types.message -> bool
-(** Recognizes current and historical host-marked compaction boundaries. *)
-
-val for_compaction_replay : Agent_core.Types.message list -> Agent_core.Types.message list
-(** Replace an old inline, untyped host summary with a pinned archive notice.
-    This preserves caller-input positions while removing unsupported claims. *)
+(** Whether the host marked the message as a compaction summary. *)
 
 type label =
   | Pinned

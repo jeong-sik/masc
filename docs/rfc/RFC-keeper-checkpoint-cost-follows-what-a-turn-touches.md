@@ -291,19 +291,18 @@ anchor 는 위치가 아니라 이름이다(RFC-compaction-anchor-names-a-turn-a
 
 - `annotate` 는 다음 메시지를 pinned 로 둔다(`runtime_model_input_tail_window.ml:154-172, 188-213`).
   - origin 이 `System_context` 나 `Outside_context` 인 메시지
-  - working state, compaction anchor(v1·v2)
+  - working state, compaction anchor
   - System 역할의 non-historical 메시지
 - pinned 메시지는 어느 자르기에서도 남는다. 그래서 base 앞에 저장된 pinned 메시지가 있으면 꼬리와 전체의 요청이 다르다.
   - preamble 도 갈린다. 꼬리 첫 atom 부터 여는 range 도 base 앞 메시지를 빼므로, 그 atom 이 User 메시지가 아니면 preamble 을 붙인다(`project_from_atom` 이 `first_message` 를 받는다, S3d5c). 전체는 base 앞 pinned 메시지 가운데 compaction anchor 가 있으면 preamble 을 붙이지 않는다.
-- 운영 체크포인트에 저장된 pinned 메시지는 0개였다(위 표). working state 와 v2 anchor 는 요청마다 만들고 저장하지 않는다.
-- S3e 에서 Keeper 저장 경로가 pinned 로 놓일 메시지를 typed error 로 거절한다. 그러면 base 앞에 pinned 메시지가 생기지 않는다.
-- v1 anchor 를 쓰는 곳은 없다. `masc.compaction_anchor.v1` 을 찾으면 읽는 쪽(`runtime_model_input_tail_window.ml:47-66`)만 나온다. S3e 에서 v1 읽기를 지운다. 앞 판은 이것을 꼬리와 전체가 달라서라고 적었는데, `for_compaction_replay` 자체는 메시지마다 바꾼다. 달라지는 까닭은 v1 anchor 가 pinned 라는 데 있다.
+- 운영 체크포인트에 저장된 pinned 메시지는 0개였다(위 표). working state 와 compaction anchor 는 요청마다 만들고 저장하지 않는다.
+- 저장할 때 pinned 메시지를 거절하는 검사는 두지 않는다(S3e). 막을 저장이 운영에 하나도 없는데, 검사를 두면 이력 저장이 실패하는 길만 하나 는다. 누군가 pinned 메시지를 저장하기 시작하면 그 변경이 이 절을 다시 정한다.
 - head 에 pinned 색인을 두지 않는다. 그 색인은 purge 와 clear 가 같이 맞춰야 하는 두 번째 정본이 된다.
 - 요청마다 앞에 붙는 pinned 행은 `openings` 와 용량 격자가 다르게 센다(S3d2 에서 찾음, S3d 전부터 그렇다).
   - Codex 와 Claude Code 는 task reference 를 이력 앞에 붙인다(`keeper_codex_runtime.ml:1271`, `keeper_claude_code_runtime.ml:1194`).
   - 격자는 고정되지 않은 메시지만 센다(`grid_cuts`). `openings` 는 모든 자리를 센다.
   - 그래서 그 목록에서 `openings` 가 주는 메시지 번호는 저장된 번호보다 하나 크다. digest 없이 저장된 개수(Librarian 닫힌 메시지, 턴 로그)를 atom 으로 바꾸면 한 atom 앞에서 열 수 있다. seed 와 ledger 는 여는 메시지 digest 를 보므로 어긋나면 버려진다. `sends_from` 은 0번 atom 에서 시작하지 않을 때 하나 크게 적힌다.
-  - S3e 에서 `openings` 의 번호도 고정되지 않은 메시지만 세게 할지 정한다.
+  - `openings` 가 세는 법은 그대로 둔다(S3e). task reference 는 Resume 에만 붙고, Resume 은 보낼 범위를 고르지 않는다. 그래서 이 목록의 번호로 저장된 이력을 읽는 곳이 없다.
 
 #### 턴 경로 밖의 소비자 (S3d)
 
@@ -423,7 +422,7 @@ S3d 는 여덟 단계로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8
 | S3c2d | demotion 계획이 요청이 보내는 첫 atom 부터만 잰다. 운영 실측(2026-12-12, 메시지 2만 넘는 이력의 요청 353개): 계획 중앙값 4.5초·최대 32초, 계획이 다룬 메시지의 98.8% 가 첫 atom 앞이었다 | #58463(측정) 병합, 고침 #58491 |
 | S3c3 | 운영 anchor 를 꼬리와 전체로 풀어 견준다. 코드 없음: 생산자의 `Full` 은 S3d, 꼬리 읽기는 S3f | 측정 통과(위) |
 | S3d | 턴 경로 밖의 소비자가 꼬리를 받거나 `Full` 을 명시한다. 여덟 단계(S3d1~S3d8, 위). 먼저 턴 로드 시간을 운영에서 잰다 | #58475(측정), S3d1 #58533, S3d2 #58549, S3d3a #58578, S3d3b #58617, S3d4 #58663, S3d5a #58737, S3d5b #59113, S3d5c #59313 |
-| S3e | pinned 메시지 저장을 거절하고 v1 anchor 읽기를 지운다 | |
+| S3e | 쓰는 곳이 없는 옛 compaction anchor 표시 읽기를 지운다. pinned 메시지 저장은 거절하지 않는다(위) | |
 | S3f | 턴 경로가 꼬리를 읽는다. `prepare_run_context` 가 `Full_required` 를 받으면 for-save 전체 로드로 다시 읽고 이유를 센다. base 를 고르는 로더가 anchor 이름이 꼬리에서 맞지 않으면 물러난다(위 규칙). base 는 마지막 닫힌 turn 의 시작과 pending bridged turn 의 닫힌 개수, 턴 경로가 읽는 메시지 번호 이하이고, 열린 도구 묶음 뒤에 두지 않는다. 입력 producer 는 `prepare_run_context` 뒤 `Keeper_turn_checkpoint.create`(`keeper_agent_run.ml:1810`)에서 돈다. 그래서 그 `Whole_history_required` 는 위 처리기를 못 탄다. `prepare` 는 Owner 명령(`begin_input_checkpoint`)을 먼저 보내므로, S3f 는 견주기만 떼어 전체를 읽고 다시 견준다. 꼬리의 atom 0 을 이력의 처음으로 읽는 곳이 남아 있다(working state 가 없을 때의 `anchor_rides` 와 `leaves_out_past_working_state` 는 S3d6a 에서 고쳤다). 응답 기록은 `From_first_atom` 으로 적혀 seed 를 남기지 않는다(`runtime_model_input_tail_window.ml:103`, `keeper_turn_driver_try_provider.ml:3910`, `keeper_carried_front.ml:76-82`). 끝난 turn 이 없으면 인자 참조를 끈다(`keeper_turn_driver_try_provider.ml:2755`). lane 자르기가 없다고 본다(`keeper_official_client_host.ml:469`). S3f 는 이것들을 `first_message` 로 고친다. 경계 anchor 커밋(`keeper_turn_driver_try_provider.ml:3107`)은 base 앞 메시지를 읽어야 하니, 꼬리에서 어떻게 할지 S3f 전에 정한다. ACP 세션 시작은 턴 중간이라 그 처리기를 못 탄다. 그 hydrate 가 `Whole_history_required` 를 받으면 그 자리에서 디스크의 base 앞 메시지를 읽어 전체로 hydrate 한다(사용자 결정 2026-12-14, 드물고 답이 정확하다. 다시 hydrate 하지 않으면 턴 중간에 저장된 행을 놓치고, hydrate 없이 시작하면 턴이 빠진다). 로드 시간 줄(#58475)로 전후를 잰다 | |
 
 - S3c1 의 turn 기록 창은 이렇게 바뀐다.

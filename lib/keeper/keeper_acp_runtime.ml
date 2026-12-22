@@ -2926,11 +2926,7 @@ let run_without_lifecycle
     | Start_list.From_turn messages ->
       let first_message = Keeper_turn_history.front_first_message history_front in
       (* The same list the host composes from, so atom positions agree. *)
-      let openings =
-        Runtime_model_input_tail_window.openings_from
-          ~first_message
-          (Runtime_model_input_tail_window.for_compaction_replay messages)
-      in
+      let openings = Runtime_model_input_tail_window.openings_from ~first_message messages in
       let carried_front_seed =
         match Keeper_request_source.trace_id input_source with
         | None -> carried_front_seed

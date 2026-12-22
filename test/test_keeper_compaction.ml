@@ -642,7 +642,6 @@ let test_grouped_atom_receipts () =
 
 let test_transcript_evidence_survives_restart () =
   let module O = Keeper_compaction_observation in
-  let module W = Runtime_model_input_tail_window in
   let open Agent_core.Types in
   with_temp_dir
   @@ fun keepers_dir ->
@@ -825,29 +824,7 @@ let test_transcript_evidence_survives_restart () =
       refolded
   in
   check bool "a turn folded again drops its stale copy first and keeps the turn after it" true
-    (rolled_refold.observations = without_stale_copy);
-  let stale =
-    { (message User [ Text "stale claim" ]) with
-      origin = Agent_instruction
-    ; metadata = [ "masc.compaction_anchor.v1", `Bool true ]
-    }
-  in
-  let user = message User [ Text "stale claim" ] in
-  let request, _ =
-    W.project_from_atom ~first_message:0
-      ~measure_message_bytes:msg_bytes
-      ~first_atom:0
-      [ stale; C.anchor_to_message next; user ]
-  in
-  check bool "model replays safe history and preserves identical user-supplied text" true
-    (match request.messages with
-     | [ notice; current; original ] ->
-       notice.origin = Outside_context
-       && notice.content <> stale.content
-       && W.is_compaction_anchor current
-       && current.origin = Outside_context
-       && original = user
-     | _ -> false)
+    (rolled_refold.observations = without_stale_copy)
 ;;
 
 let test_leading_atoms_are_archived_once () =

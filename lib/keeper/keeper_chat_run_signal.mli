@@ -22,6 +22,10 @@ val read : Keeper_chat_events.t -> t
 (** The next event of the bus, classified. Blocks like
     {!Keeper_chat_events.subscribe}. *)
 
+val answer_not_sent_notice : string
+(** Public notice for a response withheld before the channel received it.
+    Neither the withheld draft nor the reviewer's decision is interpolated. *)
+
 val failure_notice : string -> string
 (** The text a chat channel sends when the run ends in [Failed message].
     Discord, Slack and Telegram send this same notice, so the asker learns

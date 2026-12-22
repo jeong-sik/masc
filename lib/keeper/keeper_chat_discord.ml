@@ -260,9 +260,11 @@ let combine_delivery_results primary overflow =
   | Error _ -> primary
   | Ok () -> overflow
 
+module Review = Keeper_chat_discord_review
+
 let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     ~edit_message ~delete_message ~send_message ~send_embed
-    ?show_activity ?clock ?base_url
+    ?show_activity ?clock ?base_url ?release_reply
     (* NDT-OK: wall time only paces external Discord edits; tests inject
        [now]. *)
     ?(now = Unix.gettimeofday)
@@ -295,11 +297,55 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
       Log.Keeper.warn "keeper_chat_discord: rich delivery failed: %s"
         (Format.asprintf "%a" Discord_rest_client.pp_error error)
   in
+  (* A live delivery can post rich events immediately. A reviewed one
+     holds the same values until this attempt has a terminal outcome. *)
+  let pending = ref [] in
+  let private_refs = ref [] in
+  let include_media = ref false in
+  let reset_pending () =
+    pending := [];
+    private_refs := [];
+    include_media := false
+  in
+  let reviewing = Option.is_some release_reply in
+  let protect token = if reviewing then private_refs := token :: !private_refs in
+  let emit describe send =
+    if reviewing then pending := (describe (), send) :: !pending
+    else note_rich_delivery (send ())
+  in
   let send_rich_embed embed =
-    send_embed ~reply_to_message_id embed |> note_rich_delivery
+    emit (fun () -> Review.embed embed) (fun () -> send_embed ~reply_to_message_id embed)
+  in
+  (* The notice has no answer turn. Its delivery cannot turn the failed
+     review or run into a successful operation. *)
+  let withhold reason =
+    let notice = send_reply ~content:Keeper_chat_run_signal.answer_not_sent_notice in
+    on_send_result (combine_delivery_results notice (Error reason));
+    on_visible_reply ~answer:None notice
+  in
+  let reviewed_reply review draft =
+    let answer = Keeper_chat_reply_draft.answer_turn draft in
+    let text = match Keeper_chat_reply_draft.final draft, answer with
+      | Some (Keeper_chat_blocks.Connector_text text), Some _ -> if !include_media then text else ""
+      | Some (Connector_status _ | Connector_no_visible_reply), _
+      | Some (Connector_text _), None | None, _ -> ""
+    in
+    List.iter send_rich_embed (rich_embeds_of_text text);
+    let parts = if !include_media then List.rev !pending else [] in
+    match Review.release review ~text ~parts:(List.map fst parts) ~private_refs:!private_refs with
+    | Error error -> withhold error
+    | Ok () ->
+      let messages = final_messages ~text ~trail:None in
+      let delivered = List.fold_left (fun result content ->
+        Result.bind result (fun () -> send_reply ~content)) (Ok ()) messages in
+      let result = List.fold_left (fun result (_, send) -> Result.bind result send) delivered parts in
+      on_send_result result;
+      if text <> "" || parts <> [] then
+        on_visible_reply ~answer:(if Result.is_ok result then answer else None) result
   in
   let tool_trail = ref (Keeper_chat_tool_trail.create ()) in
   let activity_error_logged = ref false in
+  let show_activity = if reviewing then None else show_activity in
   let refresh_activity () =
     match show_activity with
     | None -> ()
@@ -333,6 +379,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
        interval instead. That is the edit taking narration out when its tool
        call starts, which a skip could leave up for a whole tool run. *)
     let show ?(wait_for_turn = false) ~ownership ~draft () =
+      if reviewing then continue ~ownership ~draft ()
+      else
       let preview_text = stable_stream_prefix (Keeper_chat_reply_draft.preview draft) in
       let content =
         live_content ~preview:(Keeper_chat_reply_draft.preview draft)
@@ -442,10 +490,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
        fixed error projection as public journal/SSE consumers. Ordinary text
        has already passed the Keeper's captured-secret redactor upstream. *)
     let event = Keeper_chat_events.public_content ~redact_text:Fun.id event in
-    (* This adapter keeps tool activity off the channel as messages; the trail
-       collects the same events so the delivered reply can still name the work.
-       See keeper_chat_tool_trail.mli. *)
-    Keeper_chat_tool_trail.on_event !tool_trail event;
+    (* A reviewed answer includes no tool trail, even after its release. *)
+    if not reviewing then Keeper_chat_tool_trail.on_event !tool_trail event;
     match event with
     | Text_delta {text; response} ->
         (match Keeper_chat_response_ownership.admit ownership response with
@@ -457,6 +503,9 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Text_message_end ->
         (* The reply is settled once, at Run_finished, from Reply_details. *)
         continue ()
+    | Run_finished _ when reviewing ->
+        Option.iter (fun review -> reviewed_reply review draft) release_reply;
+        Keeper_chat_events.reader_gone events
     | Run_finished { run_id = _ } ->
         let trail = Keeper_chat_tool_trail.fenced !tool_trail in
         let delivered_messages text = final_messages ~text ~trail in
@@ -547,6 +596,11 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            nothing for this channel; a checkpoint that also posted still
            leaves its status here. *)
         continue ()
+    | Event_error _ when reviewing ->
+        withhold (Discord_rest_client.Other
+          { request_id = "keeper_chat_discord.not_released"
+          ; reason = "Discord run failed before review"; body_bytes = 0 });
+        Keeper_chat_events.reader_gone events
     | Event_error { message = error_message } ->
         let content = Keeper_chat_run_signal.failure_notice error_message in
         let result =
@@ -563,6 +617,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         on_visible_reply ~answer:None result;
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
+        reset_pending ();
         rich_delivery := Ok ();
         sent_rich := false;
         refresh_activity ();
@@ -574,6 +629,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
           ~held_narration:false
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
+        reset_pending ();
         (* The interrupted attempt's text leaves the screen now, by the same
            rule as a tool call start, rather than when the next attempt
            first writes or calls a tool. *)
@@ -581,6 +637,9 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         show ~wait_for_turn:held_narration ~ownership
           ~draft:(Keeper_chat_reply_draft.attempt_restarted draft) ()
     | Reply_details details ->
+        include_media := (match details.turn_outcome with
+          | Keeper_turn_outcome.Terminal_effect_settled | Input_restart -> false
+          | Visible_reply | No_visible_reply | Continuation_checkpoint | Awaiting_gate_approval -> true);
         continue ~draft:(Keeper_chat_reply_draft.settle draft details) ()
     | Provider_retry_observed _ -> continue ()
     | Text_message_start _ -> continue ()
@@ -596,7 +655,15 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Agent_core_content_block_stop _
     | (Agent_core_thinking_delta _ | Agent_core_thinking_snapshot _)
     | Agent_core_thinking_signature_delta _ -> continue ()
-    | Agent_core_media_delta { media_type; media_ref; _ } ->
+    | Agent_core_media_delta { media_type; media_ref; response; _ } ->
+        let admitted =
+          if reviewing then Keeper_chat_response_ownership.admit ownership (Observed_response response)
+          else Keeper_chat_response_ownership.Admitted ownership
+        in
+        (match admitted with
+         | Stale -> continue ()
+         | Admitted ownership | Server_written ownership ->
+        protect media_ref;
         (match
            Option.map Attachment_store.media_kind_of_mime
              (Attachment_store.mime_of_string media_type)
@@ -614,7 +681,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            send_rich_embed (Discord_rest_client.image_embed ~url ~caption:None)
          | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
          | None -> ());
-        continue ()
+        continue ~ownership ())
     | Agent_core_stream_protocol_error error ->
         Log.Keeper.warn
           "keeper_chat_discord: stream protocol diagnostic: %s"
@@ -656,7 +723,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Link_block { url; title; description; image } ->
         send_rich_embed (Discord_rest_client.link_embed ~url ~title ~description ~image);
         continue ()
-    | Attachment_emitted _ ->
+    | Attachment_emitted { attachment_id; _ } ->
+        protect attachment_id;
         continue ()
     | Image_block { url; caption } ->
         send_rich_embed (Discord_rest_client.image_embed ~url ~caption);
@@ -667,8 +735,10 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            turned that outcome into the status this run delivers. *)
         continue ()
     | Audio_block { token = audio_token; mime = _; message_text; duration_sec } ->
-        let content = audio_block_content ~base_url ~audio_token ~message_text ~duration_sec in
-        send_reply ~content |> note_rich_delivery;
+        protect audio_token;
+        emit (fun () -> Review.audio ~message_text) (fun () ->
+          let content = audio_block_content ~base_url ~audio_token ~message_text ~duration_sec in
+          send_reply ~content);
         continue ()
   in
   let run () =
@@ -690,7 +760,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            refresh_loop ())
   | _ -> run ()
 
-let adapter_loop ~clock ~token ~channel_id ?reply_to_message_id ~events ?base_url
+let adapter_loop ~clock ~token ~channel_id ?reply_to_message_id ~events ?base_url ?release_reply
     ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
   adapter_loop_with_transport ?reply_to_message_id ~events
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
@@ -709,7 +779,7 @@ let adapter_loop ~clock ~token ~channel_id ?reply_to_message_id ~events ?base_ur
       |> Result.map (fun _ -> ()))
     ~show_activity:(fun () ->
       Discord_rest_client.trigger_typing ~clock ~token ~channel_id ())
-    ~clock ?base_url ?on_visible_reply ~on_send_result ()
+    ~clock ?base_url ?release_reply ?on_visible_reply ~on_send_result ()
 
 module For_testing = struct
   let streaming_patch_content = streaming_patch_content

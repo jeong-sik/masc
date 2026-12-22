@@ -60,13 +60,14 @@ let patch_json ~base_path ~trusted ~writer (doc : T.patch_doc) =
       in
       [ "authority", `String "owned"; "owner", `String (T.Owner.to_string owner); "mine", `Bool mine ]
   in
+  let toml = T.to_toml_string doc in
   `Assoc
     ([ "patch_id", `String doc.T.id; "name", `String doc.T.name; "enabled", `Bool doc.T.enabled ]
      @ authority
      @ [ "editable", `Bool editable
        ; "undelivered_cables", `List (List.map undelivered_json undelivered)
-       ; "revision", `String (Store.revision doc)
-       ; "toml", `String (T.to_toml_string doc)
+       ; "revision", `String (Store.revision_of_canonical_toml toml)
+       ; "toml", `String toml
        ])
 ;;
 
@@ -146,15 +147,12 @@ let save_over ~base_path ~trusted who ~patch_id ~toml ~replaces =
 ;;
 
 let save ~base_path ~trusted who ~patch_id ~toml ~create_only ~expected_revision =
-  let save_over replaces = save_over ~base_path ~trusted who ~patch_id ~toml ~replaces in
-  match create_only, expected_revision with
-  | true, Some (_ : string) ->
+  match Store.replacement ~create_only ~expected_revision with
+  | None ->
     error
       R.Bad_request_400
       "create_only is for a patch that was never saved, and expected_revision for one you read: send one of them."
-  | true, None -> save_over Store.Nothing
-  | false, Some revision -> save_over (Store.Revision revision)
-  | false, None -> save_over Store.Whatever_is_stored
+  | Some replaces -> save_over ~base_path ~trusted who ~patch_id ~toml ~replaces
 ;;
 
 let delete ~base_path who ~patch_id =

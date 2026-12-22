@@ -192,11 +192,6 @@ let root_pairs content =
   | Error _ ->
       None
 
-(* A broken cable can keep the patch out of the editor while its rules
-   still apply. Use the same locked bytes as [parse_stored]. *)
-let refused_patch_has_rules content =
-  Option.exists (pairs_declare_tables "outside_text") (root_pairs content)
-
 let toml_declares_operator_parts toml =
   match root_pairs toml with
   | None -> false
@@ -306,13 +301,22 @@ let check_outside_text ~base_path (doc : Patchbay_toml.patch_doc) =
     | [], _ -> Ok ()
     | first :: _, _ -> Error first
 
-let revision doc =
-  Agent_core_sha256.(to_hex (digest_string (Patchbay_toml.to_toml_string doc)))
+let revision_of_canonical_toml toml =
+  Agent_core_sha256.(to_hex (digest_string toml))
+
+let revision doc = revision_of_canonical_toml (Patchbay_toml.to_toml_string doc)
 
 type replaces =
   | Whatever_is_stored
   | Nothing
   | Revision of string
+
+let replacement ~create_only ~expected_revision =
+  match create_only, expected_revision with
+  | true, Some _ -> None
+  | true, None -> Some Nothing
+  | false, Some value -> Some (Revision value)
+  | false, None -> Some Whatever_is_stored
 
 type save_outcome =
   | Saved of Patchbay_toml.patch_doc
@@ -371,7 +375,8 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                       Error `Revision_conflict
                   | Error (Patch_parse_error contents), Whatever_is_stored -> (
                       match caller with
-                      | Patchbay_toml.Operator _ -> Ok (None, refused_patch_has_rules contents)
+                      | Patchbay_toml.Operator _ ->
+                          Ok (None, Patchbay_toml.refused_patch_may_have_rules contents)
                       | Patchbay_toml.Person _ | Patchbay_toml.Service ->
                           Error
                             (`Authority
@@ -419,7 +424,9 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                         | Ok _ when had_rules && rule_input = Patchbay_toml.Rules_omitted ->
                             Error
                               (Save_validation_failure
-                                 "This patch has approval rules. Keep your edits and reopen Rack to review them. To remove all rules in TOML, put outside_text = [] before [patch].")
+                                 "The stored approval rules are missing from this edit or could not be read. \
+                                  Copy your edits, discard the draft and reload Rack to review the stored patch. \
+                                  To remove all rules in TOML, put outside_text = [] before [patch].")
                         | Ok candidate -> (
                             let checked =
                               Result.bind (check_outside_text ~base_path:config.base_path candidate)

@@ -62,11 +62,19 @@ val revision : Patchbay_toml.patch_doc -> string
 (** The SHA-256, in lowercase hex, of the document as the server writes it
     ({!Patchbay_toml.to_toml_string}). *)
 
+val revision_of_canonical_toml : string -> string
+(** For a view that already holds {!Patchbay_toml.to_toml_string}'s output.
+    Pass the rendered document, never a submission or raw file bytes. *)
+
 (** What the caller knows to be stored under the id. *)
 type replaces =
   | Whatever_is_stored  (** Not checked. *)
   | Nothing  (** The save of a patch the editor started itself. *)
   | Revision of string  (** The {!revision} the caller read. *)
+
+val replacement : create_only:bool -> expected_revision:string option -> replaces option
+(** [None] when the caller asks to create a new patch and replace a known
+    revision at the same time. *)
 
 type save_outcome =
   | Saved of Patchbay_toml.patch_doc
@@ -102,7 +110,8 @@ val save :
 
     If the existing patch has approval rules, a replacement must mention
     [outside_text]. An explicit empty array clears all rules. The same
-    check applies when repairing a patch whose wiring cannot be read.
+    check applies when repairing a patch whose wiring cannot be read
+    and the rules are present or cannot be determined.
 
     With [Nothing], any stored file under the id refuses the save, a file
     that does not parse included. With [Whatever_is_stored], only an

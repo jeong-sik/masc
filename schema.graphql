@@ -5475,7 +5475,7 @@ type ModelsMetricsModel {
 }
 
 type Mutation {
-  savePatch(createOnly: Boolean, id: String!, toml: String!): SavePatchResult!
+  savePatch(createOnly: Boolean, expectedRevision: String, id: String!, toml: String!): SavePatchResult!
   deletePatch(id: String!): DeletePatchResult!
   saveKeeperGroup(checks: [PatchbayGroupCheckInput!], createOnly: Boolean, description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!, requiredIdentities: [String!]): SaveKeeperGroupResult!
   deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
@@ -6035,6 +6035,7 @@ type PatchbayPassageRecord {
 
 type PatchbayPatch {
   id: String!
+  revision: String!
   name: String!
   description: String!
   enabled: Boolean!

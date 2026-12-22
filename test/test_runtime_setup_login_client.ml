@@ -107,20 +107,18 @@ let the_browser_command_comes_from_path_or_the_sign_in_is_refused () = fixture (
 let saved_provider account_home =
   match Runtime_toml.parse_string (Printf.sprintf {|
 [runtime]
-default = "claude-code.claude-sonnet-5"
+default = "main"
 
 [providers.claude-code]
 protocol = "claude-code"
 command = "/usr/bin/true"
 account-home = %S
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[claude-code."claude-sonnet-5"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |} account_home) with
   | Ok { Runtime_schema.providers = [ provider ]; _ } -> provider
   | Ok _ -> fail "expected one provider"

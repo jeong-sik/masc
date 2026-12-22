@@ -52,23 +52,23 @@ let runtime_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
-   max-context = 200000\n\
-   \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   \n\
-   [rr_claude.sonnet]\n\
-   \n\
-   [rr_codex.sol]\n\
-   \n\
    [runtime]\n\
-   default = \"rr_claude.sonnet\"\n\
+   default = \"main\"\n\
    \n\
    [runtime.assignments]\n\
-   assigned = \"rr_codex.sol\"\n"
+   assigned = \"sol\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.sol]\n\
+   steps = [{ service = \"codex\", model = \"gpt-5.6-sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
+   max-context = 200000\n\
+   \n\
+   [runtime.services.codex.models.\"gpt-5.6-sol\"]\n\
+   max-context = 400000\n"
 
 let wire_credential : Runtime_credential_state.t -> Wire_runtime.credential_state =
   function
@@ -130,7 +130,7 @@ let test_live_roundtrip_via_atdgen () =
         ids_of_view
         (List.map (fun (r : Wire_runtime.runtime_option) -> r.id) snap.runtimes);
       Alcotest.(check (option string)) "default_route is the loaded default"
-        (Some "rr_claude.sonnet") snap.default_route;
+        (Some "main") snap.default_route;
       Alcotest.(check (list string)) "only the default runtime is the default"
         [ "rr_claude.sonnet" ]
         (List.filter_map
@@ -153,7 +153,7 @@ let test_live_roundtrip_via_atdgen () =
       Alcotest.(check int) "CLI runtimes have no API admission" 0
         (List.length snap.provider_admission);
       Alcotest.(check (list (triple string (list string) bool)))
-        "lanes are the declared lanes and the one the assignment resolves to"
+        "lanes are the orders the file states"
         (List.map
            (fun (l : View.lane) ->
              ( l.lane_id

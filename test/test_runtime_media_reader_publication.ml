@@ -30,12 +30,13 @@ let runtime_config =
   {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.sample]
-api-name = "sample"
-max-context = 1024
-[local.sample]
 [runtime]
-default = "local.sample"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "local", model = "sample" }]
+[runtime.services.local.models.sample]
+max-context = 1024
+tools-support = false
 |}
 
 let row (reader : Runtime_schema.media_reader_decl) =

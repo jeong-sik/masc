@@ -137,17 +137,11 @@ let client_login_files () =
 let inventory_config ~account_home ~oauth_file =
   match Runtime_toml.parse_string (Printf.sprintf {|
 [runtime]
-default = "stub-http.stub-model"
+default = "main"
 
 [providers.stub-http]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9/v1"
-
-[models.stub-model]
-api-name = "gpt-5.4"
-max-context = 200000
-
-[stub-http.stub-model]
 
 [providers.claude-selected]
 protocol = "claude-code"
@@ -158,16 +152,6 @@ account-home = %S
 protocol = "claude-code"
 command = "/usr/bin/true"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-
-[claude-selected."claude-sonnet-5"]
-
-[claude-inherited."claude-sonnet-5"]
-
 [providers.agy]
 protocol = "acp"
 driver = "antigravity"
@@ -175,11 +159,27 @@ command = "/usr/bin/true"
 args = ["acp"]
 credentials = { type = "file", path = %S }
 
-[models.gemini]
-api-name = "gemini-fixture"
-max-context = 128000
+[runtime.orders.main]
+steps = [{ service = "stub-http", model = "gpt-5.4" }]
 
-[agy.gemini]
+[runtime.orders.claude-selected]
+steps = [{ service = "claude-code", model = "claude-sonnet-5", accounts = ["claude-selected"] }]
+
+[runtime.orders.claude-inherited]
+steps = [{ service = "claude-code", model = "claude-sonnet-5", accounts = ["claude-inherited"] }]
+
+[runtime.orders.gemini]
+steps = [{ service = "antigravity", model = "gemini" }]
+
+[runtime.services.stub-http.models."gpt-5.4"]
+max-context = 200000
+tools-support = false
+
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
+
+[runtime.services.antigravity.models.gemini]
+max-context = 128000
 |} account_home oauth_file) with
   | Ok config -> config
   | Error errors ->

@@ -1,4 +1,5 @@
-(* #37435 — [\[models.<id>.capabilities\]] keys carry exact TOML presence.
+(* #37435 — the keys of a model's [capabilities] table carry exact TOML
+   presence.
 
    An unwritten key used to parse as [false], so it was indistinguishable from
    a written [false]. That one conflation produced two opposite symptoms: on a
@@ -22,18 +23,18 @@ let config_with_partial_capabilities =
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 
-[models.partial]
-api-name = "fixture-partial-model"
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "fixture_novel_endpoint", model = "partial" }]
+
+[runtime.services.fixture_novel_endpoint.models.partial]
 max-context = 8192
 tools-support = true
 
-[models.partial.capabilities]
+[runtime.services.fixture_novel_endpoint.models.partial.capabilities]
 supports-image-input = true
-
-[fixture_novel_endpoint.partial]
-
-[runtime]
-default = "fixture_novel_endpoint.partial"
 |}
 ;;
 
@@ -125,19 +126,18 @@ let config_with_top_k_but_no_declaration =
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 
-[models.sampled]
-api-name = "fixture-sampled-model"
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "fixture_novel_endpoint", model = "sampled", top-k = 20 }]
+
+[runtime.services.fixture_novel_endpoint.models.sampled]
 max-context = 8192
 tools-support = true
-top-k = 20
 
-[models.sampled.capabilities]
+[runtime.services.fixture_novel_endpoint.models.sampled.capabilities]
 supports-image-input = true
-
-[fixture_novel_endpoint.sampled]
-
-[runtime]
-default = "fixture_novel_endpoint.sampled"
 |}
 ;;
 
@@ -162,11 +162,10 @@ let test_undeclared_sampling_support_still_refuses_top_k () =
 ;;
 
 (* #53659 — whether a turn may carry tools has one answer per Runtime. The
-   AGENT_CORE catalog has a row for this model on this provider, and the row
-   writes no [tools-support], which the parser reads as [false]. The catalog
-   row is what the turn's tool surface reads, so the readiness check and the
-   onboarding status read it too, instead of refusing a model the turn would
-   give tools. *)
+   AGENT_CORE catalog has a row for this model on this provider, and the file
+   says [tools-support = false] of it. The catalog row is what the turn's tool
+   surface reads, so the readiness check and the onboarding status read it too,
+   instead of refusing a model the turn would give tools. *)
 let config_with_catalogued_model =
   {|[providers.openrouter]
 protocol = "openai-compatible-http"
@@ -176,36 +175,37 @@ endpoint = "https://openrouter.ai/api/v1"
 type = "env"
 key = "OPENROUTER_API_KEY"
 
-[models.catalogued]
-api-name = "z-ai/glm-5.3-flash"
-thinking-support = true
-reasoning-effort = "low"
-
-[openrouter.catalogued]
-
 [runtime]
-default = "openrouter.catalogued"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash", effort = "low" }]
+
+[runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
+tools-support = false
+thinking-support = true
 |}
 ;;
 
-(* The same uncatalogued model as above, with no [tools-support]: there is
-   no catalog row, so the row's key is still the only answer. *)
+(* The same uncatalogued model as above, saying [tools-support = false]: there
+   is no catalog row, so the file's key is still the only answer. *)
 let config_with_uncatalogued_model_without_tools =
   {|[providers.fixture_novel_endpoint]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 
-[models.partial]
-api-name = "fixture-partial-model"
-max-context = 8192
-
-[models.partial.capabilities]
-supports-image-input = true
-
-[fixture_novel_endpoint.partial]
-
 [runtime]
-default = "fixture_novel_endpoint.partial"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "fixture_novel_endpoint", model = "partial" }]
+
+[runtime.services.fixture_novel_endpoint.models.partial]
+max-context = 8192
+tools-support = false
+
+[runtime.services.fixture_novel_endpoint.models.partial.capabilities]
+supports-image-input = true
 |}
 ;;
 
@@ -235,9 +235,9 @@ let test_catalog_row_answers_tool_calling () =
   @@ fun () ->
   check
     bool
-    "the catalog row answers, not the row's unwritten key"
+    "the catalog row answers, not the file's key"
     true
-    (declares_tools "openrouter.catalogued")
+    (declares_tools "openrouter.z-ai-glm-5.3-flash-low")
 ;;
 
 let test_uncatalogued_row_key_answers_tool_calling () =
@@ -248,7 +248,7 @@ let test_uncatalogued_row_key_answers_tool_calling () =
   @@ fun () ->
   check
     bool
-    "an unwritten key declares none"
+    "a key that says no declares none"
     false
     (declares_tools "fixture_novel_endpoint.partial")
 ;;

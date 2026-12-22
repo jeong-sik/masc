@@ -197,6 +197,7 @@ val handle_query :
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
+  ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
   ?allow_mutations:bool ->
@@ -243,6 +244,9 @@ val handle_query :
     when it is omitted, queries selecting [Query.boardHearths],
     [Query.boardSubBoards], [Query.boardPost], or [Query.boardPosts] fail
     closed with a GraphQL error.
+    [reads_attachment] says whether the caller may read a stored attachment;
+    when it is omitted, [node(id:)] of an [Attachment] fails closed with a
+    GraphQL error.
     [authz_state] is the authorization state the request was judged against:
     when it is omitted, queries selecting [Query.personalKeepers] or
     [Query.providerAccounts] fail closed with a GraphQL error.
@@ -269,6 +273,7 @@ val handle_query_http :
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
+  ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
   ?allow_mutations:bool ->
@@ -301,6 +306,7 @@ val handle_request_http :
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
+  ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
   string ->
@@ -326,6 +332,7 @@ val handle_request :
      (Model_inference_metrics.aggregate, string) result) ->
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
+  ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
   string ->

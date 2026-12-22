@@ -82,11 +82,17 @@ type signal_page = {
   sp_signal_scan_truncated : bool;
 }
 
+type attachment_reader = {
+  store : Attachment_store.t;
+  reads_attachment : Attachment_store.t -> Attachment_store.meta -> bool;
+}
+
 type 'ctx bundle = {
   query_fields : ('ctx, unit) Schema.field list;
   post_typ : ('ctx, post_row option) Schema.typ;
   comment_typ : ('ctx, comment_row option) Schema.typ;
   sub_board_typ : ('ctx, Board.sub_board option) Schema.typ;
+  attachment_typ : ('ctx, Attachment_store.meta option) Schema.typ;
 }
 
 type hearth_filter_resolution =
@@ -420,6 +426,23 @@ let load_sub_board auth sub_board_id =
       | Some sub_board -> Graphql_node_ref.Found sub_board
       | None -> Graphql_node_ref.Hidden)
 
+(* The answers of [GET /api/v1/attachments/<id>] for the same caller. The
+   judge runs here and not in the pool: it moves its own file reads off the
+   request's domain. *)
+let load_attachment { store; reads_attachment } id =
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Attachment_store.get_meta store ~id)
+  with
+  | Ok None -> Graphql_node_ref.Hidden
+  | Ok (Some meta) ->
+      if reads_attachment store meta then Graphql_node_ref.Found meta
+      else Graphql_node_ref.Forbidden "ephemeral attachment belongs to another keeper"
+  | Error error ->
+      Log.Misc.error "attachment read failed: %s"
+        (Attachment_store.get_error_to_string error);
+      Graphql_node_ref.Failed "attachment unreadable"
+
 let make_bundle ~authorize =
   let sub_board_access_typ =
     Schema.enum "BoardSubBoardAccess"
@@ -468,7 +491,7 @@ let make_bundle ~authorize =
         ]
   in
   let attachment_media_kind_typ =
-    Schema.enum "BoardAttachmentMediaKind"
+    Schema.enum "AttachmentMediaKind"
       ~values:
         [ Schema.enum_value "IMAGE" ~value:Media_image
         ; Schema.enum_value "AUDIO" ~value:Media_audio
@@ -477,7 +500,7 @@ let make_bundle ~authorize =
         ]
   in
   let attachment_origin_typ =
-    Schema.enum "BoardAttachmentOrigin"
+    Schema.enum "AttachmentOrigin"
       ~values:
         [ Schema.enum_value "USER_UPLOAD" ~value:Attachment_store.User_upload
         ; Schema.enum_value "TOOL_CAPTURE" ~value:Attachment_store.Tool_capture
@@ -641,9 +664,14 @@ let make_bundle ~authorize =
         ]
   in
   let attachment_typ =
-    Schema.obj "BoardAttachment"
+    Schema.obj "Attachment"
       ~fields:
-        [ Schema.field "attachmentId"
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (m : Attachment_store.meta) ->
+              Graphql_node_ref.(encode (Attachment m.id)))
+        ; Schema.field "attachmentId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (m : Attachment_store.meta) -> m.id)
@@ -1546,4 +1574,5 @@ let make_bundle ~authorize =
     post_typ;
     comment_typ;
     sub_board_typ;
+    attachment_typ;
   }

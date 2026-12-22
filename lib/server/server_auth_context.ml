@@ -82,6 +82,23 @@ let board_reader_of ~state (caller : Auth_gate.authenticated) =
     }
 ;;
 
+let may_read_attachment
+      ~state
+      ~(caller : Auth_gate.authenticated)
+      store
+      (meta : Attachment_store.meta)
+  =
+  match meta.retention with
+  | Attachment_store.Durable -> true
+  | Attachment_store.Ephemeral _ ->
+    let actor = actor_of_principal caller.Auth_gate.principal in
+    let keepers = actor :: visible_keeper_names ~state caller in
+    Systhread_host.run ~label:__FUNCTION__ (fun () ->
+      List.exists
+        (fun keeper -> Attachment_store.has_ephemeral_pin store ~keeper ~sha256:meta.sha256)
+        keepers)
+;;
+
 type keeper_access_scope = Keeper_access_scope.t =
   | Private_read
   | Private_mutate

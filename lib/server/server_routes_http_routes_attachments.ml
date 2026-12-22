@@ -636,30 +636,13 @@ let respond_get_error delivery request reqd err =
       reqd
 ;;
 
-let may_read_attachment
-      ~state
-      ~(caller : Auth_gate.authenticated)
-      store
-      (meta : Attachment_store.meta)
-  =
-  match meta.retention with
-  | Attachment_store.Durable -> true
-  | Attachment_store.Ephemeral _ ->
-    let actor = Server_auth_context.actor_of_principal caller.Auth_gate.principal in
-    let keepers = actor :: Server_auth_context.visible_keeper_names ~state caller in
-    Systhread_host.run ~label:__FUNCTION__ (fun () ->
-      List.exists
-        (fun keeper -> Attachment_store.has_ephemeral_pin store ~keeper ~sha256:meta.sha256)
-        keepers)
-;;
-
 let authorize_http_read_meta ~store ~(meta : Attachment_store.meta) =
   match meta.retention with
   | Attachment_store.Durable -> true
   | Attachment_store.Ephemeral _ ->
     (match Server_auth_context.current () with
      | Some { Server_auth_context.caller; state } ->
-       may_read_attachment ~state ~caller store meta
+       Server_auth_context.may_read_attachment ~state ~caller store meta
      | None -> false)
 ;;
 
@@ -1668,7 +1651,7 @@ let handle_get_subpath state request reqd =
   Server_auth_gate_wrappers.with_human_member
     reqd
     ~on_member:(fun caller authz_state ->
-      let may_read = may_read_attachment ~state:authz_state ~caller in
+      let may_read = Server_auth_context.may_read_attachment ~state:authz_state ~caller in
       serve_get_subpath ~may_read ~extra_headers:[ "vary", "Cookie" ] ~base_path request reqd)
 ;;
 

@@ -113,9 +113,10 @@ let with_board_workspace f =
       f ~base_path ~config)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?board_reader query =
+    ?board_reader ?reads_attachment query =
   let response =
-    Graphql_api.handle_query ~config ~caller ?board_reader ~query ()
+    Graphql_api.handle_query ~config ~caller ?board_reader ?reads_attachment
+      ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -169,8 +170,8 @@ let test_field_permissions_and_uppercase_enums () =
     ; ( "BoardSortOrder"
       , [ "HOT"; "TRENDING"; "RECENT"; "UPDATED"; "DISCUSSED" ] )
     ; ("BoardVoteDirection", [ "UP"; "DOWN" ])
-    ; ("BoardAttachmentMediaKind", [ "IMAGE"; "AUDIO"; "VIDEO"; "DOCUMENT" ])
-    ; ( "BoardAttachmentOrigin"
+    ; ("AttachmentMediaKind", [ "IMAGE"; "AUDIO"; "VIDEO"; "DOCUMENT" ])
+    ; ( "AttachmentOrigin"
       , [ "USER_UPLOAD"; "TOOL_CAPTURE"; "MODEL_GENERATED"; "CONNECTOR_INBOUND" ] )
     ; ("BoardSuccessionChainScope", [ "FULL"; "BOUNDED" ])
     ]
@@ -281,8 +282,8 @@ let create_sub_board ~slug ~access =
 
 (* [node(id:)] for an object of the type [on]. The answer picks [__typename],
    then [fields]. *)
-let read_node ~config ~caller ?board_reader ~on ~fields node_ref =
-  exec_ok ~config ~caller ?board_reader
+let read_node ~config ~caller ?board_reader ?reads_attachment ~on ~fields node_ref =
+  exec_ok ~config ~caller ?board_reader ?reads_attachment
     (Printf.sprintf "{ node(id: %S) { __typename ... on %s { %s } } }"
        (Graphql_node_ref.encode node_ref) on fields)
 
@@ -609,17 +610,106 @@ let test_comment_node_is_the_thread_comment () =
     "BoardComment"
     (node_of (read operator kept_comment) |> member "__typename" |> to_string)
 
+let attachment_fields =
+  "id attachmentId sha256 url mimeType kind bytes width height filename origin \
+   createdAtUnix retention"
+
+let put_attachment ~base_path ~retention bytes =
+  let store = Attachment_store.create ~base_path in
+  match
+    Attachment_store.put ~origin:Attachment_store.User_upload
+      ~created_by:"user:alice" ~filename:"note.txt" ~declared_mime:"text/plain"
+      ~retention store ~bytes
+  with
+  | Ok meta -> meta
+  | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+
+(* [node(id:)] gives an attachment as its post does, and answers as
+   [GET /api/v1/attachments/<id>] when there is none, when the judge refuses
+   and when the store cannot be read. *)
+let test_attachment_node_is_the_posts_attachment () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let meta = put_attachment ~base_path ~retention:Attachment_store.Durable "a note" in
+  let post_id =
+    match
+      Board_dispatch.create_post ~author:"alice"
+        ~title:"With a file" ~body:"see the file" ~content:"see the file"
+        ~post_kind:Board.Human_post ~attachment_ids:[ meta.id ] ()
+    with
+    | Ok post -> Board.Post_id.to_string post.id
+    | Error failure ->
+        Alcotest.fail (Board.Post_publication_failure.to_string failure)
+  in
+  let judged = ref [] in
+  let read ?(allow = true) id =
+    read_node ~config ~caller:worker ~board_reader:(member_reader "bob")
+      ~reads_attachment:(fun _ (meta : Attachment_store.meta) ->
+        judged := meta.id :: !judged;
+        allow)
+      ~on:"Attachment" ~fields:attachment_fields
+      (Graphql_node_ref.Attachment id)
+  in
+  let on_post =
+    read_post_root ~config ~caller:worker ~board_reader:(member_reader "bob")
+      ~fields:(Printf.sprintf "post { attachments { __typename %s } }" attachment_fields)
+      post_id
+    |> member "post" |> member "attachments" |> to_list
+  in
+  let answer = read meta.id in
+  Alcotest.(check (list string)) "no error" [] (error_messages answer);
+  Alcotest.(check (list string)) "node gives the post's attachment"
+    (List.map Yojson.Safe.to_string on_post)
+    [ Yojson.Safe.to_string (node_of answer) ];
+  Alcotest.(check (list string)) "the judge saw this attachment" [ meta.id ] !judged;
+  let refused label messages answer =
+    Alcotest.(check (list string)) label messages (error_messages answer);
+    Alcotest.(check bool) (label ^ ": null") true (node_of answer = `Null)
+  in
+  refused "no such attachment" [] (read ("att_" ^ String.make 64 '0'));
+  refused "the judge refuses"
+    [ "ephemeral attachment belongs to another keeper" ]
+    (read ~allow:false meta.id);
+  refused "no judge"
+    [ "Attachment access is not configured" ]
+    (read_node ~config ~caller:worker ~board_reader:(member_reader "bob")
+       ~on:"Attachment" ~fields:"id" (Graphql_node_ref.Attachment meta.id));
+  let sidecar =
+    let store = Attachment_store.create ~base_path in
+    let rec find dir =
+      Sys.readdir dir |> Array.to_list
+      |> List.concat_map (fun name ->
+        let path = Filename.concat dir name in
+        if Sys.is_directory path then find path
+        else if String.starts_with ~prefix:meta.sha256 name
+                && Filename.check_suffix name ".json" then [ path ]
+        else [])
+    in
+    match find (Attachment_store.root_dir store) with
+    | [ path ] -> path
+    | paths -> Alcotest.failf "one metadata file, got %d" (List.length paths)
+  in
+  Fs_compat.save_file sidecar "{broken";
+  refused "a damaged file" [ "attachment unreadable" ] (read meta.id)
+
 (* A Board Node makes the check of its root field, so the callers that root
    refuses get its message for an object that exists. *)
 let test_board_nodes_refuse_whom_their_roots_refuse () =
-  with_board_workspace @@ fun ~base_path:_ ~config ->
+  with_board_workspace @@ fun ~base_path ~config ->
   let sub_board = create_sub_board ~slug:"general" ~access:Board.Open in
   let post_id = create_post ~title:"Note" "for everyone" in
   let comment_id =
     add_comment ~reader:Board_access.Operator ~post_id ~author:"bob" "noted"
   in
+  let attachment =
+    put_attachment ~base_path ~retention:Attachment_store.Durable "a note"
+  in
   let nodes =
-    [ ( "BoardPost"
+    [ ( "Attachment"
+      , Printf.sprintf "{ boardPost(id: %S) { __typename } }" post_id
+      , Graphql_node_ref.Attachment attachment.id )
+    ; ( "BoardPost"
       , Printf.sprintf "{ boardPost(id: %S) { __typename } }" post_id
       , post_node_ref post_id )
     ; ( "BoardComment"
@@ -1150,5 +1240,7 @@ let () =
             test_comment_node_is_the_thread_comment
         ; Alcotest.test_case "a BoardSubBoard Node is the listed sub-board" `Quick
             test_sub_board_node_is_the_listed_sub_board
+        ; Alcotest.test_case "an Attachment Node is the post's attachment" `Quick
+            test_attachment_node_is_the_posts_attachment
         ] )
     ]

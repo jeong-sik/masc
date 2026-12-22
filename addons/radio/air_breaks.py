@@ -585,13 +585,22 @@ class AirBreaksMixin:
                 preferred = clip
         return preferred
 
+    def _station_room(self, ch: ChannelConfig, now: float, slot_end: int) -> float | None:
+        """Time for anything longer than a notice. An approved script without audio keeps its airtime."""
+        end = min(slot_end if ch.shows else math.inf, self.scripts.fill_deadline(ch.id, now))
+        return None if end == math.inf else end - now
+
     def _booking_room(self, ch: ChannelConfig, now: float, slot_end: int, *, queued: bool,
-                      skipped: Sequence[str] = ()) -> float | None:
-        """A timed spot may use only the part of a programme not promised to queued material."""
-        if not ch.shows:
-            return None
-        left = slot_end - now
-        return left - self.store.reserved_seconds(ch.id, excluding=skipped) if queued else left
+                      skipped: Sequence[str] = (), notice: bool = False) -> float | None:
+        """A timed spot may use only the part of a programme not promised to queued material.
+
+        A `notice` may also air while an approved script waits for its audio.
+        """
+        left = slot_end - now if ch.shows else None
+        room = left if notice else self._station_room(ch, now, slot_end)
+        if room is None or not queued:
+            return room
+        return room - self.store.reserved_seconds(ch.id, excluding=skipped)
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
@@ -600,6 +609,7 @@ class AirBreaksMixin:
                               preferred: StationClip | None = None, reading: bool = False,
                               missed_answer: bool = False, for_start: bool = False) -> StationClip | None:
         left = slot_end - now if ch.shows else None
+        room = self._station_room(ch, now, slot_end)
         tz = st.tz()
         # A late follow-up may use one announced song while the host still
         # owes a response. A different open invitation always keeps priority.
@@ -610,7 +620,7 @@ class AirBreaksMixin:
                 return None
             if (not asking and not queued and not pending_request and not reel.suspended and not reading
                     and self._late_panel_report(ch, programme, now)):
-                if report := self._report(ch, now, left):
+                if report := self._report(ch, now, room):
                     return report
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                recent_notices=self._recent_notices(ch, st, now), for_start=for_start)
@@ -631,11 +641,11 @@ class AirBreaksMixin:
             # music or notice ahead of optional reports and reserve songs.
             if (not missed_answer and not timed_only and not notice_due and not reading
                     and queued is None and not reel.suspended):
-                report = self._report(ch, now, left)
+                report = self._report(ch, now, room)
                 if report:
                     opening = reel.missed_opening(
                         report, channel=ch.id, now=now, tz=tz, window=st.timed_window_seconds, rest=st.timed_rest_seconds,
-                        remaining=left, last_slot=last_slot, recent_timed=recent,
+                        remaining=room, last_slot=last_slot, recent_timed=recent,
                     )
                     if opening is None:
                         return report
@@ -675,7 +685,8 @@ class AirBreaksMixin:
                         played_at = original_history(self.store, st, reel, ch.id, now)
                     if music and st.limits_song_repeats:
                         held = expand(self.store, st, self.pending_music(ch.id, now), set()).originals
-                    clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
+                    clip = reel.select(ch.id, music=music, remaining=room if music else left, now=now, tz=tz,
+                                       preferred=preferred,
                                        recent_notices=None if music else self._recent_notices(ch, st, now),
                                        played_at=played_at, held=held, opening=window, for_start=for_start)
                     if clip:

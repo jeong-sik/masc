@@ -9,6 +9,25 @@ class Refusal(InvalidInput):
         self.code = code
 
 
+class SpeechUnavailable(Refusal):
+    """No engine returned audio. The words, the turn and any approval are still good."""
+
+    def __init__(self, message: str):
+        super().__init__("speech_unavailable", message)
+
+
+class NoAirtime(Refusal):
+    """The turn cannot finish in the time its programme has left.
+
+    `too_long` says the finished recording does not fit even with nothing ahead of it.
+    Otherwise a skipped song can still make room.
+    """
+
+    def __init__(self, message: str, *, too_long: bool = False):
+        super().__init__("no_airtime", message)
+        self.too_long = too_long
+
+
 def fields(value, required=(), optional=()):
     value = object_value(value, "fields")
     missing = set(required) - value.keys()

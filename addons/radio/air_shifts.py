@@ -281,7 +281,8 @@ class AirShiftsMixin:
             return True
         # The host may take an earlier request into review before any
         # reply segment exists. The reservation ends with its programme.
-        return self.scripts.has_reserved_request(ch.id, now, include_queued=not needs_reply, view=view)
+        return self.scripts.has_reserved_request(ch.id, now, include_queued=not needs_reply,
+                                                 for_fill=for_fill, view=view)
 
     def _covered_handover(self, ch, row, current, now):
         """A host who has spoken in the closing window can leave the remaining cut to the station."""

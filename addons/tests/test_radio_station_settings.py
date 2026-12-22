@@ -140,6 +140,7 @@ STATION_KNOBS = (
     ("dialogue_first_audio_timeout_seconds", 5, 1, 60, 12),
     ("ffmpeg_encode_timeout_seconds", 20, 5, 120, 55),
     ("local_tts_timeout_seconds", 45, 5, 900, 180),
+    ("speech_retry_seconds", 30, 5, 600, 60),
 )
 
 

@@ -156,7 +156,7 @@ def _listener(air: AirEngine, ch: ChannelConfig, st: StationConfig, slot_start: 
         return True
     since = air._request_start(slot_start if ch.shows else 0, now, st.request_hold_seconds)
     return (air.store.has_pending_listener_request(ch.id, since=since, excluding=skipped)
-            or air.scripts.has_reserved_request(ch.id, now, include_queued=True, submitted_since=since,
+            or air.scripts.has_reserved_request(ch.id, now, include_queued=True, submitted_since=since, for_fill=True,
                                                view=PanelQueue(tuple(skipped), observe=True)))
 
 
@@ -216,6 +216,7 @@ class _Booking:
     last: float | None
     recent: frozenset[str]
     remaining: float | None
+    notice_remaining: float | None
 
     def occurrence(self, ch: ChannelConfig, st: StationConfig, now: float) -> Occurrence | None:
         """Check the files after releasing the queue snapshot. An ID cut to a handover is not a whole notice."""
@@ -231,7 +232,7 @@ class _Booking:
                 return Occurrence(entry.slot if self.slot is None else self.slot, True)
         if self.slot is None:
             return None
-        notices = reel.notices(ch.id, now, st.tz(), remaining=self.remaining, observe=True)
+        notices = reel.notices(ch.id, now, st.tz(), remaining=self.notice_remaining, observe=True)
         return Occurrence(self.slot, False) if any(notices) else None
 
 
@@ -253,13 +254,14 @@ def _booking(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, s
         served = max(served, slot)
     recent = frozenset(name for name, at in starts.items() if at > cutoff)
     # A panel lead already reserves the queued conversation and handover.
-    room = panel_lead
-    if room is None:
+    room = notice_room = panel_lead
+    if panel_lead is None:
         room = air._booking_room(ch, now, slot_end, queued=queued, skipped=skipped)
-    return served, _Booking(reel, slot, bookings, last, recent, room)
+        notice_room = air._booking_room(ch, now, slot_end, queued=queued, skipped=skipped, notice=True)
+    return served, _Booking(reel, slot, bookings, last, recent, room, notice_room)
 
 
-def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> int | None:
+def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, room: float) -> int | None:
     """A song the station can play now: its prepared reserve pick, else an original not aired today (RFC §4)."""
     pick = air.reserve.prepared.get(ch.id)
     if pick is not None and air.reserve.hint(air, ch.id, now) == pick.clip:
@@ -272,7 +274,7 @@ def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> i
     lengths = (clip.duration for clip in reel.scheduled(ch.id, now, st.tz(), music=True)
                if clip.rotation.kind == "original" and clip.original_sha256 not in used and clip.filename not in used
                and reel.can_supply(clip.filename))
-    shortest = min(lengths, default=None)
+    shortest = min((length for length in lengths if length <= room), default=None)
     return math.ceil(shortest) if shortest is not None else None
 
 
@@ -391,7 +393,9 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         deadlines.append((now + window, Deadline.ANSWER_WINDOW))
     deadline, bound = min(deadlines, key=lambda end: end[0])
     left = max(0, math.floor(deadline - now))
-    report = air._report(ch, now, left, use=ReportUse.OBSERVE)
+    # As in playout, a song or a report leaves an approved script without audio its airtime.
+    room = air.scripts.fill_deadline(ch.id, now) - now
+    report = air._report(ch, now, min(left, room), use=ReportUse.OBSERVE)
     return Reading(served, World(
         regime=_regime(air, ch, st, show, now),
         occurrence=occurrence,
@@ -403,10 +407,10 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         air=on_air,
         left=left,
         opening=opening,
-        song=_song(air, ch, st, now),
+        song=_song(air, ch, st, now, room),
         # The station has no edited news to fill with yet (RFC §6.1, last row).
         news=None,
-        report=math.ceil(report.duration) if report else None,
+        report=math.ceil(report.duration) if report and report.duration <= room else None,
         part=_part(air, ch, st, show, slot_start, key, now),
         # No [[ambience]] recordings yet (RFC §4). A later stage adds them.
         ambience=False,

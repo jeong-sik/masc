@@ -203,6 +203,8 @@ class LocalPlayback:
 @dataclass
 class _Booth:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # STOP ends the session. Work that began in it can no longer reach the queue.
+    session: object = field(default_factory=object)
     preparing_track: str | None = None
     preparing_request: tuple[str, str] | None = None
     ad_lib_programme: str | None = None

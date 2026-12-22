@@ -1,10 +1,12 @@
 """One station notice at each booked minute. Songs cover a quiet presenter in between."""
+import asyncio
 from datetime import datetime
 import hashlib
 from pathlib import Path
 import secrets
 import sqlite3
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +37,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
             self.now += STEP_SECONDS
             await self.prepare()
             await self.air.tick()
+            await asyncio.gather(*self.air.scripts.recordings.values())
             current = self.store.current_segment()
             if current and current["id"] != last:
                 last = current["id"]
@@ -96,6 +99,132 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         # The window from 16:30 to 16:38 has no notice to give, so songs go on inside it.
         songs = self.minutes([s for s in started if s["kind"] == SegmentKind.TRACK])
         self.assertTrue(any("16:30" <= m < "16:38" for m in songs), songs)
+
+    async def approve_without_audio(self, song, *, requested):
+        """The host's next song is approved, but no engine speaks for the host. Returns the request and the engine."""
+        asked = self.now - self.config.station.request_hold_seconds
+        request = (self.store.add_listener_request(listener_name="청취자", query_text="신청", track_id=song,
+                                                   now=asked)["id"] if requested else None)
+        draft = await self.air.speak(actor="host-a", channel="main", text="다음 곡입니다. {song}.", consent=True,
+                                     delivery="scripted", listen_for="첫 소절을 들어 보세요.", track_id=song,
+                                     request_id=request)
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        speak = self.voice.synthesize
+
+        async def silent_host(speaker, words, **options):
+            return (None, 0.0) if speaker == "host-a" else await speak(speaker, words, **options)
+
+        self.voice.synthesize = silent_host
+        await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, lambda: None)
+        self.assertFalse(self.observe().world.listener)
+        return request, speak
+
+    async def songs_around_a_silent_engine(self, song, *, requested, silent=1000):
+        """What airs while the approved song waits for an engine, and in the ten minutes after one answers."""
+        request, speak = await self.approve_without_audio(song, requested=requested)
+        waiting = self.songs(await self.broadcast(self.now + silent))
+        self.voice.synthesize = speak
+        # The booking itself stands: nobody else can answer the request or choose another next song.
+        self.assertTrue(self.air.scripts.next_song_reserved("main"))
+        if request:
+            with self.assertRaises(ValueError):
+                self.air.scripts.check_request_available("main", request, self.now)
+        return waiting, self.songs(await self.broadcast(self.now + 600))
+
+    async def test_station_songs_cover_an_approved_request_that_has_no_audio_yet(self):
+        self.use(timed_minutes=[0, 30])
+        # The station could play the requested song itself.
+        song, *others = await self.stock(*[200] * 4)
+        waiting, later = await self.songs_around_a_silent_engine(song, requested=True)
+        self.assertEqual(set(waiting), set(others))
+        self.assertEqual(later.count(song), 1)
+
+    async def test_station_songs_cover_an_approved_next_song_that_has_no_audio_yet(self):
+        self.use()
+        song, *others = await self.stock(*[200] * 4)
+        waiting, later = await self.songs_around_a_silent_engine(song, requested=False)
+        self.assertEqual(set(waiting), set(others))
+        self.assertEqual(later.count(song), 1)
+
+    async def test_no_station_song_pushes_an_approved_request_past_the_end_of_its_programme(self):
+        self.use(timed_minutes=[0, 30])
+        song, *_ = await self.stock(*[200] * 4)
+        self.now = _kst_ts(23, 59) + 86400 + 60 - 400
+        waiting, later = await self.songs_around_a_silent_engine(song, requested=True, silent=60)
+        self.assertEqual((waiting, later[:1]), ([], [song]))
+
+    async def songs_until_the_end_of_an_own_pick(self, **rest):
+        """Where notices rest, only a song can cover the wait, and the end of the programme may cut the pick."""
+        self.use(**rest)
+        song, *_ = await self.stock(*[200] * 4)
+        self.now = _kst_ts(23, 59) + 86400 + 60 - 700
+        waiting, _ = await self.songs_around_a_silent_engine(song, requested=False, silent=690)
+        self.assertNotIn(song, waiting)
+        return len(waiting)
+
+    async def test_station_songs_cover_an_own_pick_without_audio_between_timed_notices(self):
+        self.assertEqual(await self.songs_until_the_end_of_an_own_pick(timed_minutes=[0, 30]), 3)
+
+    async def test_station_songs_cover_an_own_pick_without_audio_while_notices_rest(self):
+        self.assertEqual(await self.songs_until_the_end_of_an_own_pick(notice_repeat_seconds=60), 3)
+
+    async def test_no_station_song_takes_the_time_a_long_own_pick_has_left(self):
+        # Short notices cover this wait, so the pick starts as soon as an engine answers.
+        self.use()
+        song, *_ = await self.stock(300, *[200] * 3)
+        self.now = _kst_ts(23, 59) + 86400 + 60 - 320
+        waiting, later = await self.songs_around_a_silent_engine(song, requested=False, silent=60)
+        self.assertEqual((waiting, later[:1]), ([], [song]))
+
+    async def request_beside(self, offer, *, left):
+        """A 200 second request is approved with `left` seconds to go, and one recording fails.
+
+        `offer` gives the station something else it could air meanwhile.
+        """
+        self.use(timed_minutes=[0, 30])
+        song, *_ = await self.stock(*[200] * 4)
+        offer()
+        self.now = _kst_ts(23, 59) + 86400 + 60 - left
+        _, later = await self.songs_around_a_silent_engine(song, requested=True, silent=20)
+        self.assertEqual(later[:1], [song])
+
+    async def test_a_station_original_leaves_an_approved_request_its_time(self):
+        theme = StationClip("theme", "T", "main-theme.mp3", 200, 2, Rotation("original", channels=("main",)))
+        await self.request_beside(lambda: self.add_clip(theme), left=300)
+
+    async def test_a_booked_campaign_leaves_an_approved_request_its_time(self):
+        campaign = StationClip("Campaign", "C", "campaign.mp3", 45, None, Rotation("campaign", minute=56))
+        await self.request_beside(lambda: self.add_clip(campaign), left=250)
+
+    def add_weather(self):
+        expires = self.now + 86400
+        clip = StationClip("Weather", "W", "weather-report.mp3", 45, None, Rotation("weather", end=expires))
+        (self.store.audio_dir / clip.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.weather.channels = frozenset({"main"})
+        self.air.weather.latest = SimpleNamespace(
+            current=lambda now: now < expires, report=SimpleNamespace(expires=expires),
+            audio=SimpleNamespace(clip=clip), catalog=dict, on_air=dict)
+
+    async def test_a_report_leaves_an_approved_request_its_time(self):
+        await self.request_beside(self.add_weather, left=250)
+
+    async def test_the_clock_sees_what_playout_airs_beside_an_approved_request(self):
+        self.use(timed_minutes=[57])
+        song, *_ = await self.stock(*[170] * 4)
+        self.add_clip(StationClip("theme", "T", "main-theme.mp3", 100, 2, Rotation("original", channels=("main",))))
+        self.add_weather()
+        end = _kst_ts(23, 59) + 86400 + 60
+        self.now = end - 220
+        self.assertEqual((self.observe().world.song, self.observe().world.report), (100, 45))
+        await self.approve_without_audio(song, requested=True)
+        self.assertFalse(self.songs(await self.broadcast(end - 185)))
+        seen = self.observe().world
+        self.assertEqual((seen.song, seen.report, seen.occurrence), (None, None, None))
+        # The window opens. Its notice is short enough to cover the wait.
+        self.now = end - 180
+        self.assertFalse(self.observe().world.occurrence.paid)
+        self.assertEqual([s["title"] for s in await self.broadcast(self.now + STEP_SECONDS)], ["bumper"])
 
     async def test_the_longest_rested_song_returns_when_no_fresh_one_is_left(self):
         self.use(timed_minutes=[0, 30])

@@ -390,6 +390,20 @@ change together, so one with a setting of its own moves to a free channel.
 Putting a Cubase project in again keeps the settings of each track whose name
 is still there.
 
+In the Key Editor, drag over an empty place to pick every note inside the frame,
+Shift+click to add or drop one, or press ⌘A (Ctrl+A) for the whole track. Picked
+notes change together, as one edit: drag one of them or use the arrows to move
+them, drag the end of one to change their lengths, drag a velocity handle to
+change them all by as much, or type a length or velocity for all. **Q** (격자
+맞춤) moves their starts to the grid. A note that would run into the next one of
+its key ends there, and one whose place is taken by its key stays and is counted.
+⌘C, ⌘X and ⌘V copy, cut and paste, also out of a score that cannot be edited and
+into another song. ⌘D (반복) puts the notes once more right after themselves. A
+copy keeps its place in the beat: it is pasted at the entry cursor, or else at
+the beat nearest the playhead. A click beside several picked notes lets go of
+them. An edit that would make two notes of one key sound at once is refused
+whole.
+
 For step entry in the Dashboard Key Editor, choose a note value and **리듬**.
 Focus the piano roll and press **Enter** to write a note and advance. **R**
 rests for one step in an empty position. With a note selected, it silences

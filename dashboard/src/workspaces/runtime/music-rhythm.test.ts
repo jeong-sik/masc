@@ -49,7 +49,7 @@ async function editor(song: Song = source, recordDiagnostic?: (event: string, ou
   Object.defineProperty(roll, 'setPointerCapture', { value() {} })
   const clickNote = (x: number) =>
     roll.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: x, clientY: 150 }))
-  const key = (value: string) => roll.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true }))
+  const key = (value: string, init: KeyboardEventInit = {}) => roll.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, ...init }))
   return { command, select, field, clickNote, key, roll }
 }
 
@@ -120,10 +120,11 @@ it('uses the final insertion port when a draft note is moved across a port chang
     ports: [{ tick: 0, port: 0 }, { tick: 320, port: 3 }],
     notes: [{ ...source.tracks[0]!.notes[1]!, tick: 480 }],
   }] }
-  const { clickNote, field, select, key, command } = await editor(song)
+  const { clickNote, field, select, key, command, roll } = await editor(song)
   select('snap', '8')
   select('feel', 'triplet')
   clickNote(68)
+  pointer(roll, 'pointerup', 68, 150)
   field('tick').value = String(320 / 480)
   field('apply').click()
   expect(field('tie').disabled).toBe(false)
@@ -292,6 +293,103 @@ it('reports completed note drags once, preserving keyboard input and refusing ov
     { op: 'record-diagnostic', event: 'note_drag', outcome: 'error', reason: 'invalid_edit' },
     { op: 'record-diagnostic', event: 'note_drag', outcome: 'ok', reason: 'draft_changed' },
     { op: 'record-diagnostic', event: 'project_save', outcome: 'ok', reason: 'saved' },
+  ])
+})
+
+function drag(target: EventTarget, from: [number, number], to: [number, number]) {
+  pointer(target, 'pointerdown', ...from)
+  pointer(target, 'pointermove', ...to)
+  pointer(target, 'pointerup', ...to)
+}
+const savedBy = (command: ReturnType<typeof vi.fn>) => command.mock.calls.map(([r]) => r).filter(r => r.op === 'save').at(-1)
+
+it('moves, stretches and strengthens the notes inside a drawn frame as one edit', async () => {
+  const { roll, field, key, command, select } = await editor()
+  select('snap', '16')
+  drag(roll, [66, 130], [300, 170])
+  expect(field('noteName').textContent).toBe('2개 음')
+  key('ArrowUp')
+  // The end of the second note, then its velocity handle.
+  drag(roll, [260, 140], [210, 140])
+  expect(field('message').textContent).toBe('')
+  drag(roll, [197, 301], [197, 291])
+  field('save').click()
+  expect(savedBy(command)).toMatchObject({ edits: [
+    { id: 'a', tick: 0, pitch: 61, duration: 120, velocity: 127 }, { id: 'b', tick: 320, pitch: 61, duration: 120, velocity: 107 },
+  ] })
+})
+
+it('lets go of several notes with a click beside them, and one undo takes back their move', async () => {
+  const { roll, field, key, select } = await editor()
+  select('snap', '16')
+  key('a', { metaKey: true })
+  key('ArrowRight')
+  expect(field('tick').value).toBe(String((320 + 120) / 480))
+  field('undo').click()
+  expect(field('save').disabled).toBe(true)
+  expect(field('noteName').textContent).toBe('2개 음')
+  drag(roll, [400, 60], [400, 60])
+  expect(field('noteName').textContent).toBe('Note')
+  expect(field('save').disabled).toBe(true)
+  drag(roll, [400, 60], [400, 60])
+  expect(field('save').disabled).toBe(false)
+})
+
+it('leaves notes outside the shown frame alone when the pointer ends beyond the notes', async () => {
+  const track = source.tracks[0]!
+  // The keys on view are 48 to 72, over 16 beats.
+  const { roll, field } = await editor({ ...source, tracks: [{ ...track,
+    notes: [track.notes[0]!, { ...track.notes[1]!, tick: 480, pitch: 48 }, { ...track.notes[1]!, id: 'low', tick: 960, pitch: 46 }, { ...track.notes[1]!, id: 'late', tick: 16 * 480 }],
+  }] })
+  drag(roll, [66, 130], [900, 320])
+  expect(field('noteName').textContent).toBe('2개 음')
+})
+
+it('says why a note of a read-only score stays', async () => {
+  const { field, key } = await editor({ ...source, kind: 'gp' })
+  key('a', { metaKey: true })
+  key('Delete')
+  expect(field('message').textContent).toContain('원본 악보 트랙')
+  expect(field('noteName').textContent).toBe('2개 음')
+})
+
+it('copies a phrase of a read-only score into a part, from beat to beat, and repeats it', async () => {
+  const track = source.tracks[0]!
+  const { select, field, key, command } = await editor({ ...source, kind: 'gp', tracks: [{ ...track,
+    notes: [{ ...track.notes[0]!, tick: 60 }, { ...track.notes[1]!, tick: 500, duration: 200 }],
+  }] })
+  key('a', { ctrlKey: true })
+  key('c', { ctrlKey: true })
+  select('instrument', 'bass')
+  field('addTrack').click()
+  field('seek').value = '900'
+  field('seek').dispatchEvent(new Event('input'))
+  key('v', { ctrlKey: true })
+  key('d', { ctrlKey: true })
+  expect(field('message').textContent).toBe('')
+  key('v', { ctrlKey: true })
+  expect(field('message').textContent).toContain('이미 있습니다')
+  field('save').click()
+  expect(savedBy(command).parts[0].notes).toMatchObject([
+    { tick: 1020, duration: 160, pitch: 60, velocity: 85 }, { tick: 1460, duration: 200, pitch: 60, velocity: 63 },
+    { tick: 1980, duration: 160 }, { tick: 2420, duration: 200 },
+  ])
+})
+
+it('puts played notes on the grid without joining two strikes of one key', async () => {
+  const track = source.tracks[0]!, at = (id: string, tick: number, duration: number, pitch = 60) => ({ ...track.notes[0]!, id, tick, duration, pitch })
+  const { key, field, command, select } = await editor({ ...source, tracks: [{ ...track,
+    notes: [at('early', 110, 140), at('late', 245, 100), at('flam', 262, 60, 62), at('hit', 270, 60, 62)],
+  }] })
+  select('snap', '16')
+  key('a', { metaKey: true })
+  // The physical key, with a Korean input source on.
+  key('ㅂ', { code: 'KeyQ' })
+  expect(field('message').textContent).toContain('1개 음')
+  field('save').click()
+  expect(savedBy(command).edits).toEqual([
+    expect.objectContaining({ id: 'early', tick: 120, duration: 120 }), expect.objectContaining({ id: 'late', tick: 240, duration: 100 }),
+    expect.objectContaining({ id: 'flam', tick: 240, duration: 30 }),
   ])
 })
 

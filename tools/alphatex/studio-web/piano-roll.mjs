@@ -1,8 +1,12 @@
 // Both timelines use source ticks. Playheads are DOM overlays so transport
 // updates leave the note canvases, keyboard focus and pointer captures alone.
+import { shifted } from './note-edits.mjs'
+
 const ROWS = 25
 const RULER = 25
 const VELOCITY = 58
+// How near its end a note is taken to change its length, in pixels.
+const NOTE_END = 6
 // Stable track hues are shared by the track list, clips, notes and velocity lane.
 const trackTokens = ['--k-8', '--k-11', '--k-3', '--k-6', '--k-1', '--k-5']
 export const trackColor = (index) => 'var(' + trackTokens[index % trackTokens.length] + ')'
@@ -316,17 +320,24 @@ export function arrangementView(root, ruler, palette, actions) {
   }
 }
 
+// The letter of a key also while the keyboard writes another alphabet.
+function keyName({ key, code }) {
+  if (/^[a-z]$/i.test(key)) return key.toLowerCase()
+  return /^Key[A-Z]$/.test(code) ? code.at(-1).toLowerCase() : key
+}
+
 export function pianoRoll(container, palette, actions) {
   const canvas = document.createElement('canvas')
   canvas.tabIndex = 0
   canvas.setAttribute(
     'aria-label',
-    '피아노롤. 클릭으로 입력, 방향키로 이동, Enter로 음표 입력 후 진행, R로 쉼표, T로 붙임줄. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',
+    '피아노롤. 클릭으로 입력, 빈 곳을 끌거나 Shift+클릭으로 여러 음 선택, 방향키로 이동, Enter로 음표 입력 후 진행, R로 쉼표, T로 붙임줄, Q로 격자 맞춤. 아래 Velocity 레인에서 세기를 바꿀 수 있습니다.',
   )
   const head = overlay('ms-roll-head')
   const cursor = overlay('ms-entry-cursor')
-  cursor.hidden = true
-  container.append(canvas, cursor, head)
+  const frame = overlay('ms-roll-frame')
+  cursor.hidden = frame.hidden = true
+  container.append(canvas, cursor, frame, head)
   let state,
     drag,
     // Where the notes are painted, for the playhead that moves over them.
@@ -351,7 +362,9 @@ export function pianoRoll(container, palette, actions) {
       { gutter, bottom, beat, row } = metrics({ width, height })
     if (row <= 0 || beat <= 0) return
     painted = { gutter, beat }
-    const { ppq, first, high, notes, selected, step, trackIndex } = state
+    const { ppq, first, high, picked, step, trackIndex } = state
+    // Dragged notes are drawn where they would land.
+    const notes = drag?.change ? state.notes.map(n => picked.has(n.id) ? drag.change(n) : n) : state.notes
     const colors = palette()
     const color = colors.tracks[trackIndex % colors.tracks.length]
     ctx.fillStyle = colors.page
@@ -431,20 +444,24 @@ export function pianoRoll(container, palette, actions) {
     ctx.beginPath()
     ctx.rect(gutter, RULER, width - gutter, bottom - RULER)
     ctx.clip()
-    notes.forEach((n, i) => {
+    for (const n of notes) {
       if (
         n.tick + n.duration <= first ||
         n.tick >= first + state.beats * ppq ||
         n.pitch > high ||
         n.pitch <= high - ROWS
       )
-        return
+        continue
       const x = gutter + ((n.tick - first) / ppq) * beat,
         y = RULER + (high - n.pitch) * row,
         w = Math.max(3, (n.duration / ppq) * beat - 1)
       ctx.fillStyle = color
       ctx.fillRect(x + 1, y + 1, w, Math.max(2, row - 2))
-      if (i === selected) {
+      if (picked.has(n.id)) {
+        ctx.fillStyle = colors.ink
+        ctx.globalAlpha = 0.4
+        ctx.fillRect(x + 1, y + 1, w, Math.max(2, row - 2))
+        ctx.globalAlpha = 1
         // The outside edge reads against the grid; the inside edge reads against the note.
         ctx.strokeStyle = colors.ink
         ctx.strokeRect(x + 0.5, y + 0.5, w + 1, Math.max(2, row - 1))
@@ -455,23 +472,24 @@ export function pianoRoll(container, palette, actions) {
         ctx.fillStyle = colors.surface
         ctx.fillText(pitchName(n.pitch), x + 4, y + row * 0.74)
       }
-    })
+    }
     ctx.restore()
-    for (let i = 0; i < notes.length; i++) {
-      const n = notes[i]
+    for (const n of notes) {
       if (n.tick < first || n.tick >= first + state.beats * ppq) continue
       const x = gutter + ((n.tick - first) / ppq) * beat + 2,
         y = height - 5 - (n.velocity / 127) * (height - velocityTop - 5)
-      ctx.fillStyle = i === selected ? colors.ink : color
+      ctx.fillStyle = picked.has(n.id) ? colors.ink : color
       ctx.fillRect(x, y, 2, height - 5 - y)
       ctx.fillRect(x - 2, y - 2, 6, 4)
     }
     position(tick)
   }
   function point(event) {
-    const { rect, gutter, beat, row, bottom } = metrics(),
-      x = event.clientX - rect.left,
-      y = event.clientY - rect.top
+    const { rect } = metrics()
+    return pointAt(event.clientX - rect.left, event.clientY - rect.top)
+  }
+  function pointAt(x, y) {
+    const { rect, gutter, beat, row, bottom } = metrics()
     return {
       time: state.first + Math.max(0, (x - gutter) / beat) * state.ppq,
       pitch: state.high - Math.floor((y - RULER) / row),
@@ -480,10 +498,36 @@ export function pianoRoll(container, palette, actions) {
       velocity: limit(Math.round(((rect.height - 5 - y) / (rect.height - bottom - 14)) * 127), 1, 127),
     }
   }
+  const noteAt = p => state.notes.findLast(n => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration)
+  // A short note is all middle: it is moved, not stretched.
+  function atEnd(note, p) {
+    const pixels = ticks => (ticks / state.ppq) * metrics().beat
+    return pixels(note.duration) >= 3 * NOTE_END && pixels(note.tick + note.duration - p.time) <= NOTE_END
+  }
+  function velocityAt(p) {
+    const { beat } = metrics()
+    const near = state.notes.map(note => ({ note, away: Math.abs((note.tick - p.time) / state.ppq) * beat })).filter(n => n.away <= 8)
+    return (near.find(n => state.picked.has(n.note.id)) ?? near.sort((a, b) => a.away - b.away)[0])?.note
+  }
+  // What a drag does to every picked note, in grid steps, keys and velocity.
+  function effect({ kind, time, pitch, note }, p) {
+    const ticks = Math.round((p.time - time) / state.step) * state.step
+    if (kind === 'velocity') return { velocity: p.velocity - note.velocity }
+    return kind === 'length' ? { duration: ticks } : { tick: ticks, pitch: p.pitch - pitch }
+  }
+  // A frame ends at the edges of the notes on view, so it picks only what it shows.
+  function onView({ x, y }) {
+    const { rect, gutter, bottom } = metrics()
+    return pointAt(limit(x, gutter, rect.width), limit(y, RULER, bottom - 1))
+  }
+  function framed(from, to) {
+    const [start, end] = [from.time, to.time].sort((a, b) => a - b), [low, high] = [from.pitch, to.pitch].sort((a, b) => a - b)
+    return state.notes.filter(n => n.tick < end && n.tick + n.duration > start && n.pitch >= low && n.pitch <= high).map(n => n.id)
+  }
   canvas.onpointerdown = (e) => {
     if (!state || e.button !== 0) return
     const p = point(e),
-      { gutter, beat, bottom } = metrics()
+      { gutter, bottom } = metrics()
     canvas.focus()
     if (p.x < gutter) {
       if (p.y >= RULER && p.y < bottom) actions.key(p.pitch)
@@ -493,63 +537,91 @@ export function pianoRoll(container, palette, actions) {
       actions.seek(Math.round(p.time))
       return
     }
-    if (p.y >= bottom) {
-      const nearby = state.notes
-        .map((n, i) => ({ i, dx: Math.abs(((n.tick - p.time) / state.ppq) * beat) }))
-        .filter((n) => n.dx <= 8)
-      const nearest = nearby.find((n) => n.i === state.selected) ?? nearby.sort((a, b) => a.dx - b.dx)[0]
-      if (nearest) {
-        actions.select(nearest.i, false)
-        drag = { ...p, kind: 'velocity', id: e.pointerId }
-        canvas.setPointerCapture(e.pointerId)
-      }
+    const strength = p.y >= bottom, note = strength ? velocityAt(p) : noteAt(p)
+    if (strength && !note) return
+    const more = e.shiftKey || e.ctrlKey || e.metaKey, picked = [...state.picked]
+    if (note && more) {
+      const others = picked.filter(id => id !== note.id)
+      actions.pick(others.length < picked.length ? others : [...others, note.id], others.length === picked.length)
       return
     }
-    const note = state.notes.findLastIndex(
-      (n) => n.pitch === p.pitch && n.tick <= p.time && p.time < n.tick + n.duration,
-    )
-    if (note < 0) {
-      actions.add(Math.floor(p.time / state.step) * state.step, p.pitch)
-      return
-    }
-    actions.select(note)
-    drag = { ...p, kind: 'note', id: e.pointerId }
+    // A picked note takes the others along, and any other note is picked alone.
+    if (note) actions.pick(state.picked.has(note.id) ? [...picked.filter(id => id !== note.id), note.id] : [note.id], !strength)
+    drag = { ...p, note, more, kind: !note ? 'frame' : strength ? 'velocity' : atEnd(note, p) ? 'length' : 'note', id: e.pointerId }
     canvas.setPointerCapture(e.pointerId)
+  }
+  canvas.onpointermove = (e) => {
+    if (!state) return
+    const p = point(e)
+    if (!drag) {
+      const note = state.writable && p.x >= metrics().gutter && noteAt(p)
+      canvas.style.cursor = note && atEnd(note, p) ? 'ew-resize' : ''
+      return
+    }
+    if (drag.id !== e.pointerId) return
+    drag.moved ||= movedPointer(drag.x, drag.y, p.x, p.y)
+    if (!drag.moved) return
+    if (drag.kind === 'frame') {
+      const { x, y } = onView(p)
+      Object.assign(frame.style, { left: Math.min(drag.x, x) + 'px', top: Math.min(drag.y, y) + 'px',
+        width: Math.abs(drag.x - x) + 'px', height: Math.abs(drag.y - y) + 'px' })
+      frame.hidden = false
+    } else if (state.writable) {
+      drag.change = shifted(state.notes.filter(n => state.picked.has(n.id)), effect(drag, p), state.step)
+      redraw()
+    }
+  }
+  function endDrag() {
+    const ended = drag
+    drag = undefined
+    frame.hidden = true
+    if (ended?.change) redraw()
+    return ended
   }
   canvas.onpointerup = (e) => {
     if (!drag || drag.id !== e.pointerId || !state) return
-    const start = drag,
-      p = point(e)
-    drag = undefined
-    const moved = movedPointer(start.x, start.y, p.x, p.y)
-    if (start.kind === 'velocity') {
-      actions.velocity(p.velocity, p.velocity !== start.velocity || moved)
+    const start = endDrag(),
+      p = point(e),
+      moved = start.moved || movedPointer(start.x, start.y, p.x, p.y)
+    if (start.kind === 'frame') {
+      const picked = [...state.picked]
+      if (moved) actions.pick([...new Set([...(start.more ? picked : []), ...framed(start, onView(p))])], false)
+      // With several notes picked, a click beside them lets go of them.
+      else if (picked.length > 1 && !start.more) actions.pick([], false)
+      else if (!start.more) actions.add(Math.floor(start.time / state.step) * state.step, start.pitch)
       return
     }
-    const delta = Math.round((p.time - start.time) / state.step) * state.step
-    if (delta || p.pitch !== start.pitch || moved)
-      actions.dragNote(delta, p.pitch - start.pitch)
+    const change = effect(start, p)
+    if (start.kind === 'velocity') actions.change(change, moved || p.velocity !== start.velocity)
+    else if (moved || Object.values(change).some(by => by !== 0)) actions.change(change, true)
+    else if (state.picked.size > 1) actions.pick([start.note.id], false)
   }
   canvas.onpointercancel = (e) => {
-    if (drag?.id === e.pointerId) drag = undefined
+    if (drag?.id === e.pointerId) endDrag()
   }
   canvas.onkeydown = (e) => {
-    if (!state || e.ctrlKey || e.metaKey || e.altKey) return
-    const moves = {
-      ArrowLeft: [-state.step, 0],
-      ArrowRight: [state.step, 0],
-      ArrowUp: [0, 1],
-      ArrowDown: [0, -1],
-    }
-    if (moves[e.key]) {
-      e.preventDefault()
-      actions.move(...moves[e.key])
-    } else {
-      const action = { Enter: actions.enter, r: actions.rest, t: actions.tie, Delete: actions.remove, Backspace: actions.remove }[e.key]
+    if (!state || e.altKey) return
+    const name = keyName(e)
+    if (e.ctrlKey || e.metaKey) {
+      const action = !e.shiftKey && { a: actions.pickAll, c: actions.copy, x: actions.cut, v: actions.paste, d: actions.repeat }[name]
       if (action) {
         e.preventDefault()
         action()
       }
+      return
+    }
+    const moves = {
+      ArrowLeft: { tick: -state.step },
+      ArrowRight: { tick: state.step },
+      ArrowUp: { pitch: 1 },
+      ArrowDown: { pitch: -1 },
+    }
+    const action = moves[name] ? () => actions.move(moves[name])
+      : { Enter: actions.enter, r: actions.rest, t: actions.tie, q: actions.quantize, Delete: actions.remove, Backspace: actions.remove,
+        Escape: () => { if (!endDrag()) actions.pick([], false) } }[name]
+    if (action) {
+      e.preventDefault()
+      action()
     }
   }
   function position(value) {
@@ -589,12 +661,12 @@ export function rhythmTicks(ppq, denominator, feel) {
 
 // Step entry shares MIDI destinations across tracks. An occupied cursor can pass
 // over the sounding note; a later attack inside a proposed step must stay intact.
-export function stepOccupancy(tracks, note, channel, port, excluded) {
+export function stepOccupancy(tracks, note, channel, port) {
   let occupiedUntil = note.tick
   let laterAttack = false
   for (const track of tracks) {
     for (const other of track.notes) {
-      if (other === excluded || other.duration <= 0 || other.pitch !== note.pitch || (other.channel ?? track.channel) !== channel
+      if (other.duration <= 0 || other.pitch !== note.pitch || (other.channel ?? track.channel) !== channel
         || (other.port ?? 0) !== port) continue
       const end = other.tick + other.duration
       if (other.tick <= note.tick && note.tick < end) occupiedUntil = Math.max(occupiedUntil, end)
@@ -603,18 +675,6 @@ export function stepOccupancy(tracks, note, channel, port, excluded) {
   }
   if (occupiedUntil > note.tick) return { kind: 'occupied', end: occupiedUntil }
   return { kind: laterAttack ? 'overlap' : 'free' }
-}
-
-// Preserve existing source overlaps when changing velocity or shortening a
-// note. Only a newly occupied interval (or a different key) needs checking.
-export function editOverlaps(tracks, before, after, defaultChannel) {
-  const channel = after.channel ?? defaultChannel, port = after.port ?? 0
-  const end = after.tick + after.duration
-  const blocked = (tick, until) => tick < until && stepOccupancy(tracks,
-    { tick, duration: until - tick, pitch: after.pitch }, channel, port, before).kind !== 'free'
-  if (after.pitch !== before.pitch || channel !== (before.channel ?? defaultChannel) || port !== (before.port ?? 0))
-    return blocked(after.tick, end)
-  return blocked(after.tick, Math.min(before.tick, end)) || blocked(Math.max(after.tick, before.tick + before.duration), end)
 }
 
 export function tieTarget(notes, first, defaultChannel, tracks = []) {

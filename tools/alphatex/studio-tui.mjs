@@ -8,7 +8,8 @@ import { studioCommand } from './studio-command.mjs'
 import { saveStudioFromTui } from './studio-tui-commands.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
 import { StudioNoteAudition } from './studio-tui-audition.mjs'
-import { rhythmTicks, tieTarget, stepOccupancy, editOverlaps } from './studio-web/piano-roll.mjs'
+import { rhythmTicks, tieTarget, stepOccupancy } from './studio-web/piano-roll.mjs'
+import { editOverlaps } from './studio-web/note-edits.mjs'
 import { StatusReader } from './status-reader.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
 import { studioViewport, pitchName, noteLength, musicTime, trackList, pianoRows, studioFrame } from './studio-tui-layout.mjs'
@@ -137,7 +138,7 @@ export async function viewStudio(project, options) {
     requireEditableTrack()
     const value = action === 'insert' ? { tick, pitch, duration: length, velocity } : { ...selected, ...fields }
     if (action !== 'remove' && (value.tick < 0 || value.pitch < 0 || value.pitch > 127 || value.duration < 1 || value.velocity < 1 || value.velocity > 127)) return
-    if (action === 'change' && editOverlaps(tracks(), selected, value, track().channel)) throw new Error('The edit overlaps another note on this MIDI key')
+    if (action === 'change' && editOverlaps(tracks(), [[selected, value]], track().channel)) throw new Error('The edit overlaps another note on this MIDI key')
     if (trackIsPart()) {
       const parts = draft.parts.map(part => {
         if (part.id !== trackId) return part

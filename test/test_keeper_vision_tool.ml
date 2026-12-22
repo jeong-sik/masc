@@ -456,21 +456,22 @@ let write_file path content =
 let no_image_runtime_toml =
   {|
 [runtime]
-default = "p0.text"
+default = "main"
 
 [providers.p0]
 protocol = "openai-compatible-http"
 endpoint = "https://p0.example/v1"
 
-[models.text]
-api-name = "text"
-max-context = 4096
+[runtime.orders.main]
+steps = [{ service = "p0", model = "text" }]
 
-[models.text.capabilities]
+[runtime.services.p0.models.text]
+max-context = 4096
+tools-support = false
+
+[runtime.services.p0.models.text.capabilities]
 supports-image-input = false
 supports-multimodal-inputs = false
-
-[p0.text]
 |}
 
 let init_runtime_or_fail path =
@@ -525,7 +526,7 @@ let reinit_vision_runtime_from_stack () =
 let vision_failover_runtime_toml =
   {|
 [runtime]
-default = "p1.vision-a"
+default = "main"
 
 [providers.p1]
 protocol = "ollama-http"
@@ -535,47 +536,49 @@ endpoint = "https://p1.example/v1"
 protocol = "ollama-http"
 endpoint = "https://p2.example/v1"
 
-[models.vision-a]
-api-name = "vision-a"
-max-context = 4096
+[runtime.orders.main]
+steps = [{ service = "p1", model = "vision-a" }]
 
-[models.vision-a.capabilities]
+[runtime.orders.vision-b]
+steps = [{ service = "p2", model = "vision-b" }]
+
+[runtime.services.p1.models.vision-a]
+max-context = 4096
+tools-support = false
+
+[runtime.services.p1.models.vision-a.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
 
-[models.vision-b]
-api-name = "vision-b"
+[runtime.services.p2.models.vision-b]
 max-context = 4096
+tools-support = false
 
-[models.vision-b.capabilities]
+[runtime.services.p2.models.vision-b.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
-
-[p1.vision-a]
-
-[p2.vision-b]
 |}
 
 
 let single_vision_runtime_toml =
   {|
 [runtime]
-default = "p3.vision-c"
+default = "main"
 
 [providers.p3]
 protocol = "ollama-http"
 endpoint = "https://p3.example/v1"
 
-[models.vision-c]
-api-name = "vision-c"
-max-context = 4096
-temperature = 1.0
+[runtime.orders.main]
+steps = [{ service = "p3", model = "vision-c", temperature = 1.0 }]
 
-[models.vision-c.capabilities]
+[runtime.services.p3.models.vision-c]
+max-context = 4096
+tools-support = false
+
+[runtime.services.p3.models.vision-c.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
-
-[p3.vision-c]
 |}
 
 (* Vision falls back to every image-capable runtime after explicit
@@ -591,7 +594,7 @@ supports-multimodal-inputs = true
 let uncapped_vision_fallback_runtime_toml =
   {|
 [runtime]
-default = "p0.text"
+default = "main"
 
 [providers.p0]
 protocol = "openai-compatible-http"
@@ -601,25 +604,27 @@ endpoint = "http://127.0.0.1:1/v1"
 protocol = "ollama-http"
 endpoint = "http://127.0.0.1:2/v1"
 
-[models.text]
-api-name = "text"
-max-context = 4096
+[runtime.orders.main]
+steps = [{ service = "p0", model = "text" }]
 
-[models.text.capabilities]
+[runtime.orders.vision-a]
+steps = [{ service = "p4", model = "vision-a" }]
+
+[runtime.services.p0.models.text]
+max-context = 4096
+tools-support = false
+
+[runtime.services.p0.models.text.capabilities]
 supports-image-input = false
 supports-multimodal-inputs = false
 
-[models.vision-a]
-api-name = "vision-a"
+[runtime.services.p4.models.vision-a]
 max-context = 4096
+tools-support = false
 
-[models.vision-a.capabilities]
+[runtime.services.p4.models.vision-a.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
-
-[p0.text]
-
-[p4.vision-a]
 |}
 
 let test_provider_for_vision_uses_runtime_temperature () =
@@ -667,28 +672,29 @@ let test_uncapped_vision_fallback_reaches_provider () =
 let image_capable_vision_runtime_toml =
   {|
 [runtime]
-default = "local.vision"
+default = "main"
 
 [providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[models.vision]
-api-name = "vision"
-max-context = 4096
+[runtime.orders.main]
+steps = [{ service = "local", model = "vision" }]
 
-[models.vision.capabilities]
+[runtime.services.local.models.vision]
+max-context = 4096
+tools-support = false
+
+[runtime.services.local.models.vision.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
-
-[local.vision]
 |}
 
 let test_temp_runtime_toml_restores_runtime_cache () =
   with_temp_runtime_toml vision_failover_runtime_toml (fun () ->
     let before = Runtime.get_runtime_ids () in
     with_temp_runtime_toml single_vision_runtime_toml (fun () ->
-      assert (Runtime.get_runtime_ids () = [ "p3.vision-c" ]));
+      assert (Runtime.get_runtime_ids () = [ "p3.vision-c-temperature-1" ]));
     assert (Runtime.get_runtime_ids () = before));
   assert (Vt.vision_runtime_ids ~now:(Unix.gettimeofday ()) = [])
 
@@ -2112,7 +2118,7 @@ let test_delegates_media_follows_lane_capability () =
     if not (Vi.delegates_media ~runtime_id:"p9.absent")
     then failwith "an id naming no lane must delegate rather than drop");
   with_temp_runtime_toml single_vision_runtime_toml (fun () ->
-    if Vi.delegates_media ~runtime_id:"p3.vision-c"
+    if Vi.delegates_media ~runtime_id:"p3.vision-c-temperature-1"
     then
       failwith
         "a candidate that takes images itself must keep them for the RFC-0265 \
@@ -2168,32 +2174,35 @@ let truncated_json_response ~stop_reason : Agent_core.Types.api_response =
 let vision_output_limit_runtime_toml =
   {|
 [runtime]
-default = "p1.vision-a"
+default = "main"
 [providers.p1]
 protocol = "openai-compatible-http"
 endpoint = "https://p1.example/v1"
 [providers.p2]
 protocol = "openai-compatible-http"
 endpoint = "https://p2.example/v1"
-[models.vision-a]
-api-name = "vision-a"
+[runtime.orders.main]
+steps = [{ service = "p1", model = "vision-a", max-tokens = 65536 }]
+[runtime.orders.vision-b]
+steps = [{ service = "p2", model = "vision-b", max-tokens = 60000 }]
+[runtime.services.p1.models.vision-a]
 max-context = 131072
-[models.vision-a.capabilities]
+tools-support = false
+[runtime.services.p1.models.vision-a.capabilities]
 max-output-tokens = 32768
 supports-image-input = true
 supports-multimodal-inputs = true
-[models.vision-b]
-api-name = "vision-b"
+[runtime.services.p2.models.vision-b]
 max-context = 131072
-[models.vision-b.capabilities]
+tools-support = false
+[runtime.services.p2.models.vision-b.capabilities]
 max-output-tokens = 49152
 supports-image-input = true
 supports-multimodal-inputs = true
-[p1.vision-a]
-max-tokens = 65536
-[p2.vision-b]
-max-tokens = 60000
 |}
+
+let limited_vision_a = "p1.vision-a-max-tokens-65536"
+let limited_vision_b = "p2.vision-b-max-tokens-60000"
 
 let test_max_tokens_failover_preserves_image_and_candidate_wire_limits () =
   let well_formed_cut =
@@ -2205,7 +2214,7 @@ let test_max_tokens_failover_preserves_image_and_candidate_wire_limits () =
         let calls = ref [] in
         let first_messages = ref None in
         let limit_labels =
-          [ "runtime_id", "p1.vision-a"; "result", "error"; "reason", "output_token_limit" ]
+          [ "runtime_id", limited_vision_a; "result", "error"; "reason", "output_token_limit" ]
         in
         let before_limit =
           metric_value Keeper_metrics.VisionCandidateAttempts ~labels:limit_labels
@@ -2250,7 +2259,7 @@ let test_max_tokens_failover_preserves_image_and_candidate_wire_limits () =
         (match outcome with
            | Vt.Vo_ok reading ->
              assert (reading.text = "complete screenshot reading");
-             assert (reading.runtime_id = "p2.vision-b");
+             assert (reading.runtime_id = limited_vision_b);
              assert (reading.requested_model = "vision-b");
              assert (reading.response_model = "vision-test-model")
            | _ -> failwith "expected successful fallback reading")))
@@ -2322,7 +2331,7 @@ let test_end_turn_broken_json_walks_and_exhaustion_reports_typed_failure () =
     match outcome with
     | Vt.Vo_invalid_structured_response detail ->
       (* the exhausted walk reports the LAST candidate that answered *)
-      assert (String_util.contains_substring detail "p2.vision-b")
+      assert (String_util.contains_substring detail limited_vision_b)
     | _ -> failwith "exhausted broken-json walk must report the typed failure")
 
 let test_length_failover_preserves_candidate_http_recovery () =
@@ -2352,7 +2361,7 @@ let test_length_failover_preserves_candidate_http_recovery () =
           (match outcome with
            | Vt.Vo_ok reading ->
              assert (reading.text = "candidate HTTP fallback");
-             assert (reading.runtime_id = "p2.vision-b");
+             assert (reading.runtime_id = limited_vision_b);
              assert (reading.requested_model = "vision-b");
              assert (reading.response_model = "vision-test-model")
            | _ -> failwith "expected successful fallback reading"))))
@@ -3113,7 +3122,7 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
     in
     assert (List.rev !calls = [ "vision-a"; "vision-b" ]);
     (match outcome with
-     | Vt.Vo_ok r -> assert (String.equal r.runtime_id "p2.vision-b")
+     | Vt.Vo_ok r -> assert (String.equal r.runtime_id limited_vision_b)
      | _ -> failwith "expected failover after TimeoutError");
     (* Ordinary exception surfaces Printexc.to_string *)
     let outcome_fail =

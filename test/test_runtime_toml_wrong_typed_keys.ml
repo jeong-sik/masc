@@ -17,28 +17,33 @@ let load_errors content =
   | Ok _ -> failf "expected the config to be refused, it loaded"
 ;;
 
-(* Enough of a runtime.toml to load; each row replaces one leaf of it. The
-   model id is the table key, so [models.m] is one model named "m" that
-   [runtime.default] reaches as "p.m". *)
-let config ~provider_lines ~model_lines =
-  Printf.sprintf
-    {|
-[providers.p]
-%s
-
-[models.m]
-%s
-
-[runtime]
-default = "p.m"
-|}
-    provider_lines
-    model_lines
-;;
+(* An account is enough of a runtime.toml to load; each row replaces one leaf
+   of it. *)
+let account lines = Printf.sprintf "[providers.p]\n%s\n" lines
 
 let well_typed_provider =
   {|protocol = "openai-compatible-http"
 endpoint = "https://example.invalid/v1"|}
+;;
+
+(* An order whose one step asks that account for the model "m", and the table
+   the service has for it. *)
+let order ?(step = "") ?(model_lines = "tools-support = true") () =
+  account well_typed_provider
+  ^ Printf.sprintf
+      {|
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "p", model = "m"%s }]
+
+[runtime.services.p.models.m]
+max-context = 4096
+%s
+|}
+      step
+      model_lines
 ;;
 
 (* What the operator wrote, and the "<path>: <key> must be <kind>" prefix
@@ -54,37 +59,38 @@ let with_credentials usage_read =
 ;;
 
 let provider_case label extra refusal_names =
-  { label
-  ; toml =
-      config ~provider_lines:(well_typed_provider ^ "\n" ^ extra) ~model_lines:""
-  ; refusal_names
-  }
+  { label; toml = account (well_typed_provider ^ "\n" ^ extra); refusal_names }
 ;;
 
-let model_case label extra refusal_names =
-  { label; toml = config ~provider_lines:well_typed_provider ~model_lines:extra; refusal_names }
+let step_case label extra refusal_names =
+  { label; toml = order ~step:(", " ^ extra) (); refusal_names }
+;;
+
+let model_case label model_lines refusal_names =
+  { label; toml = order ~model_lines (); refusal_names }
+;;
+
+let capability_case label extra refusal_names =
+  model_case
+    label
+    ("tools-support = true\n[runtime.services.p.models.m.capabilities]\n" ^ extra)
+    refusal_names
 ;;
 
 let cases =
   [ { label = "providers.p.endpoint = 1"
     ; toml =
-        config
-          ~provider_lines:"protocol = \"openai-compatible-http\"\nendpoint = 1"
-          ~model_lines:""
+        account "protocol = \"openai-compatible-http\"\nendpoint = 1"
     ; refusal_names = "providers.p.endpoint: endpoint must be a string"
     }
   ; { label = "providers.p.command = 1"
     ; toml =
-        config
-          ~provider_lines:"protocol = \"openai-compatible-http\"\ncommand = 1"
-          ~model_lines:""
+        account "protocol = \"openai-compatible-http\"\ncommand = 1"
     ; refusal_names = "providers.p.command: command must be a string"
     }
   ; { label = "providers.p.protocol = 1"
     ; toml =
-        config
-          ~provider_lines:"protocol = 1\nendpoint = \"https://example.invalid/v1\""
-          ~model_lines:""
+        account "protocol = 1\nendpoint = \"https://example.invalid/v1\""
     ; refusal_names = "providers.p.protocol: protocol must be a string"
     }
   ; provider_case
@@ -165,23 +171,19 @@ let cases =
       "providers.p.usage-read: usage-read needs the provider's [credentials]"
   ; { label = "providers.p.usage-read on codex-app-server"
     ; toml =
-        config
-          ~provider_lines:
-            "protocol = \"codex-app-server\"\ncommand = \"/usr/bin/true\"\n\
-             [providers.p.usage-read]\nshape = \"ollama-balance\"\n\
-             url = \"https://example.invalid/usage\""
-          ~model_lines:""
+        account
+          "protocol = \"codex-app-server\"\ncommand = \"/usr/bin/true\"\n\
+           [providers.p.usage-read]\nshape = \"ollama-balance\"\n\
+           url = \"https://example.invalid/usage\""
     ; refusal_names =
         "providers.p.usage-read: usage-read is only for an API-key HTTP provider"
     }
   ; { label = "providers.p.usage-read on claude-code"
     ; toml =
-        config
-          ~provider_lines:
-            "protocol = \"claude-code\"\ncommand = \"/usr/bin/true\"\n\
-             [providers.p.usage-read]\nshape = \"ollama-balance\"\n\
-             url = \"https://example.invalid/usage\""
-          ~model_lines:""
+        account
+          "protocol = \"claude-code\"\ncommand = \"/usr/bin/true\"\n\
+           [providers.p.usage-read]\nshape = \"ollama-balance\"\n\
+           url = \"https://example.invalid/usage\""
     ; refusal_names =
         "providers.p.usage-read: usage-read is only for an API-key HTTP provider"
     }
@@ -222,67 +224,84 @@ let cases =
           [providers.p.usage-read.credit]\nurl = \"https://credits.example.test/credits\"")
       "providers.p.usage-read.credit.url: url host \"credits.example.test\" must be the provider endpoint host \"example.invalid\""
   ; model_case
-      "models.m.api-name = 1"
-      "api-name = 1"
-      "models.m.api-name: api-name must be a string"
-  ; model_case
-      "models.m.model-name = 1"
-      "model-name = 1"
-      "models.m.model-name: model-name must be a string"
-  ; model_case
-      "models.m.tools-support = \"yes\""
+      "the model's tools-support = \"yes\""
       "tools-support = \"yes\""
-      "models.m.tools-support: tools-support must be a boolean"
+      "runtime.services.p.models.m.tools-support: tools-support must be a boolean"
   ; model_case
-      "models.m.thinking-support = \"yes\""
-      "thinking-support = \"yes\""
-      "models.m.thinking-support: thinking-support must be a boolean"
+      "the model's thinking-support = \"yes\""
+      "tools-support = true\nthinking-support = \"yes\""
+      "runtime.services.p.models.m.thinking-support: thinking-support must be a boolean"
   ; model_case
-      "models.m.preserve-thinking = 1"
+      "the model's streaming = 1"
+      "tools-support = true\nstreaming = 1"
+      "runtime.services.p.models.m.streaming: streaming must be a boolean"
+  ; capability_case
+      "the model's supports-tool-choice = 1"
+      "supports-tool-choice = 1"
+      "runtime.services.p.models.m.capabilities.supports-tool-choice: supports-tool-choice must \
+       be a boolean"
+  ; capability_case
+      "the model's supports-document-input = 1"
+      "supports-document-input = 1"
+      "runtime.services.p.models.m.capabilities.supports-document-input: supports-document-input \
+       must be a boolean"
+  ; capability_case
+      "the model's emits-usage-tokens = 1"
+      "emits-usage-tokens = 1"
+      "runtime.services.p.models.m.capabilities.emits-usage-tokens: emits-usage-tokens must be a \
+       boolean"
+  ; capability_case
+      "the model's max-output-tokens = \"x\""
+      "max-output-tokens = \"x\""
+      "runtime.services.p.models.m.capabilities.max-output-tokens: max-output-tokens must be an \
+       integer"
+  ; step_case
+      "the step's preserve-thinking = 1"
       "preserve-thinking = 1"
-      "models.m.preserve-thinking: preserve-thinking must be a boolean"
-  ; model_case
-      "models.m.streaming = 1"
-      "streaming = 1"
-      "models.m.streaming: streaming must be a boolean"
-  ; model_case
-      "models.m.reasoning-effort = 1"
-      "reasoning-effort = 1"
-      "models.m.reasoning-effort: reasoning-effort must be a string"
-  ; model_case
-      "models.m.reasoning-uncontrolled = 1"
-      "reasoning-uncontrolled = 1"
-      "models.m.reasoning-uncontrolled: reasoning-uncontrolled must be a boolean"
-  ; model_case
-      "models.m.capabilities.supports-tool-choice = 1"
-      "[models.m.capabilities]\nsupports-tool-choice = 1"
-      "models.m.capabilities.supports-tool-choice: supports-tool-choice must be a boolean"
-  ; model_case
-      "models.m.capabilities.supports-document-input = 1"
-      "[models.m.capabilities]\nsupports-document-input = 1"
-      "models.m.capabilities.supports-document-input: supports-document-input must be a boolean"
-  ; model_case
-      "models.m.capabilities.emits-usage-tokens = 1"
-      "[models.m.capabilities]\nemits-usage-tokens = 1"
-      "models.m.capabilities.emits-usage-tokens: emits-usage-tokens must be a boolean"
-  ; model_case
-      "models.m.capabilities.max-output-tokens = \"x\""
-      "[models.m.capabilities]\nmax-output-tokens = \"x\""
-      "models.m.capabilities.max-output-tokens: max-output-tokens must be an integer"
+      "runtime.orders.main.steps.1.preserve-thinking: preserve-thinking must be a boolean"
+  ; step_case
+      "the step's effort = 1"
+      "effort = 1"
+      "runtime.orders.main.steps.1.effort: effort must be a string"
   ; { label = "exec.ssh.endpoints.e.host = 1"
     ; toml =
-        config ~provider_lines:well_typed_provider ~model_lines:""
+        account well_typed_provider
         ^ "\n[exec.ssh.endpoints.e]\nhost = 1\nuser = \"u\"\n"
     ; refusal_names = "exec.ssh.endpoints.e.host: host must be a string"
     }
   ; { label = "providers = 1"
-    ; toml = "providers = 1\n\n[models.m]\n\n[runtime]\ndefault = \"p.m\"\n"
+    ; toml = "providers = 1\n\n[runtime]\ndefault = \"main\"\n"
     ; refusal_names = "providers: [providers] must be a TOML table"
     }
+  ]
+;;
+
+(* Keys that only a [models] table has. *)
+let model_table_cases =
+  let case label model_lines refusal_names =
+    { label
+    ; toml = account well_typed_provider ^ "\n[models.m]\n" ^ model_lines ^ "\n"
+    ; refusal_names
+    }
+  in
+  [ case
+      "models.m.api-name = 1"
+      "api-name = 1"
+      "models.m.api-name: api-name must be a string"
+  ; case
+      "models.m.model-name = 1"
+      "model-name = 1"
+      "models.m.model-name: model-name must be a string"
+  ; case
+      "models.m.reasoning-effort = 1"
+      "reasoning-effort = 1"
+      "models.m.reasoning-effort: reasoning-effort must be a string"
+  ; case
+      "models.m.reasoning-uncontrolled = 1"
+      "reasoning-uncontrolled = 1"
+      "models.m.reasoning-uncontrolled: reasoning-uncontrolled must be a boolean"
   ; { label = "models = 1"
-    ; toml =
-        "models = 1\n\n[providers.p]\n" ^ well_typed_provider
-        ^ "\n\n[runtime]\ndefault = \"p.m\"\n"
+    ; toml = "models = 1\n\n" ^ account well_typed_provider
     ; refusal_names = "models: [models] must be a TOML table"
     }
   ]
@@ -300,13 +319,11 @@ let test_of_case { label; toml; refusal_names } =
 (* A well-formed [usage-read] reaches the provider record as its variant. *)
 let test_usage_read_parses_to_the_shape () =
   let toml =
-    config
-      ~provider_lines:
-        (well_typed_provider ^ "\n"
-         ^ with_credentials
-             "[providers.p.usage-read]\nshape = \"zai-quota-limit\"\n\
-              url = \"https://example.invalid/api/monitor/usage/quota/limit\"")
-      ~model_lines:""
+    account
+      (well_typed_provider ^ "\n"
+       ^ with_credentials
+           "[providers.p.usage-read]\nshape = \"zai-quota-limit\"\n\
+            url = \"https://example.invalid/api/monitor/usage/quota/limit\"")
   in
   match Runtime_toml.parse_string toml with
   | Error errors ->
@@ -330,13 +347,11 @@ let test_usage_read_parses_to_the_shape () =
 (* A declared [refresh-s] reaches the record as its seconds. *)
 let test_usage_read_carries_its_refresh_period () =
   let toml =
-    config
-      ~provider_lines:
-        (well_typed_provider ^ "\n"
-         ^ with_credentials
-             "[providers.p.usage-read]\nshape = \"openrouter-key\"\n\
-              url = \"https://example.invalid/api/v1/key\"\nrefresh-s = 600.0")
-      ~model_lines:""
+    account
+      (well_typed_provider ^ "\n"
+       ^ with_credentials
+           "[providers.p.usage-read]\nshape = \"openrouter-key\"\n\
+            url = \"https://example.invalid/api/v1/key\"\nrefresh-s = 600.0")
   in
   match Runtime_toml.parse_string toml with
   | Error errors ->
@@ -351,14 +366,12 @@ let test_usage_read_carries_its_refresh_period () =
 
 let test_usage_read_carries_credit_url () =
   let toml =
-    config
-      ~provider_lines:
-        (well_typed_provider ^ "\n"
-         ^ with_credentials
-             "[providers.p.usage-read]\nshape = \"openrouter-key\"\n\
-              url = \"https://example.invalid/api/v1/key\"\nrefresh-s = 600.0\n\
-              [providers.p.usage-read.credit]\nurl = \"https://example.invalid/api/v1/credits\"")
-      ~model_lines:""
+    account
+      (well_typed_provider ^ "\n"
+       ^ with_credentials
+           "[providers.p.usage-read]\nshape = \"openrouter-key\"\n\
+            url = \"https://example.invalid/api/v1/key\"\nrefresh-s = 600.0\n\
+            [providers.p.usage-read.credit]\nurl = \"https://example.invalid/api/v1/credits\"")
   in
   match Runtime_toml.parse_string toml with
   | Error errors ->
@@ -379,6 +392,7 @@ let () =
   run
     "runtime_toml_wrong_typed_keys"
     [ "a wrong-typed leaf is a refusal that names the key", List.map test_of_case cases
+    ; "a wrong-typed leaf of a [models] table", List.map test_of_case model_table_cases
     ; ( "usage-read"
       , [ test_case "a declared usage-read parses to its shape" `Quick
             test_usage_read_parses_to_the_shape

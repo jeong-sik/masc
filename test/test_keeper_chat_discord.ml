@@ -1824,7 +1824,7 @@ let test_new_limit_rechecks_binding () =
   let run ~withdraw =
     let live = ref true and sent = ref 0 and receipts = ref [] in
     let result =
-      run_adapter ~authorize:(fun () -> !live)
+      run_adapter ~authorize:(fun () -> Discord_rest_client.permission !live)
         ~sleep:(fun seconds ->
           check (float 0.) "all of Retry-After" 30. seconds;
           if withdraw then live := false)

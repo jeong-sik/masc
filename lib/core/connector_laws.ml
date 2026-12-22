@@ -737,3 +737,54 @@ let record_upload required prior report =
 
 let record_upload_visibility prior report =
   combine_effect prior (upload_effect report)
+
+type session_status =
+| Session_processing
+| Session_active
+| Session_suspended
+| Session_closed
+
+(** val session_activity :
+    session_status option -> session_status option -> session_status ->
+    session_status option **)
+
+let session_activity preserve previous requested =
+  match preserve with
+  | Some _ -> None
+  | None ->
+    (match previous with
+     | Some s ->
+       (match s with
+        | Session_processing ->
+          (match requested with
+           | Session_processing -> None
+           | Session_active -> Some requested
+           | Session_suspended -> Some requested
+           | Session_closed -> Some requested)
+        | Session_active ->
+          (match requested with
+           | Session_processing -> Some requested
+           | Session_active -> None
+           | Session_suspended -> Some requested
+           | Session_closed -> Some requested)
+        | Session_suspended ->
+          (match requested with
+           | Session_processing -> Some requested
+           | Session_active -> Some requested
+           | Session_suspended -> None
+           | Session_closed -> Some requested)
+        | Session_closed ->
+          (match requested with
+           | Session_processing -> Some requested
+           | Session_active -> Some requested
+           | Session_suspended -> Some requested
+           | Session_closed -> None))
+     | None -> Some requested)
+
+(** val session_stop :
+    session_status option -> session_status -> session_status **)
+
+let session_stop preserve requested =
+  match preserve with
+  | Some latest -> latest
+  | None -> requested

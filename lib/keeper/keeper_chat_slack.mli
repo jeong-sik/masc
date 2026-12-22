@@ -148,13 +148,6 @@ val file_comment_text : mention_user_ids:string list -> string -> string
     and [<!...>] escaped so only validated mentions and strict subteam tokens
     reach Slack. *)
 
-val mark_session_closed :
-  keeper_name:string -> channel_id:string -> thread_ts:string -> unit
-(** Record that [keeper_name] explicitly closed Slack agent session
-    [(channel_id, thread_ts)] during an active turn so the turn's terminal
-    [chat.stopStream] / [agents.sessions.setStatus] preserves [Session_closed]
-    instead of moving the session back to [Session_active]. *)
-
 val stream_recipient :
   direct_messages_team_id:string option ->
   team_id:string option ->
@@ -349,12 +342,6 @@ module For_testing : sig
   (** Pure chat.postMessage JSON builder used to prove deferred replies retain
       the originating Slack thread. *)
 
-  val is_session_closed :
-    keeper_name:string -> channel_id:string -> thread_ts:string -> bool
-
-  val clear_session_closed :
-    keeper_name:string -> channel_id:string -> thread_ts:string -> unit
-
   type stream_transport =
     { start_stream :
         chunks:Slack_chat_stream.chunk list -> (string, Slack_chat_stream.error) result
@@ -388,7 +375,7 @@ module For_testing : sig
       (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?approval_channel_id:string ->
     ?set_activity_status:(status:session_status -> (unit, error) result) ->
-    ?session_closed:(unit -> bool) ->
+    ?session_turn:Slack_session_turn.t ->
     ?now:(unit -> float) ->
     ?base_path:string ->
     ?upload_files:

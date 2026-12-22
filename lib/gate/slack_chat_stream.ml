@@ -1,6 +1,6 @@
 (* See slack_chat_stream.mli. *)
 
-type session_status =
+type session_status = Connector_laws.session_status =
   | Session_processing
   | Session_active
   | Session_suspended
@@ -266,44 +266,47 @@ let set_suggested_prompts ?authorize ?clock ?timeout_sec ~wait ~token ~channel_i
       (call ?authorize ?clock ?timeout_sec ~wait ~token
          ~meth:Slack_web_method.Assistant_threads_set_suggested_prompts fields)
 
-let session_title_max_codepoints = 80
+type title_source = Opening_message | Rename
 
-let truncate_utf8_codepoints text max_codepoints =
-  let len = String.length text in
-  let rec scan byte_idx count =
-    if byte_idx >= len then text
-    else if count >= max_codepoints then String.sub text 0 byte_idx
-    else
-      let dec = String.get_utf_8_uchar text byte_idx in
-      let step = max 1 (Uchar.utf_decode_length dec) in
-      scan (byte_idx + step) (count + 1)
+(* Both agents.sessions methods accept 200 characters. Never shorten a
+   requested rename, including a replay of an approved title. The default
+   DM title only needs the prefix that can actually be displayed. *)
+let session_title source raw =
+  let limit = Slack_limits.session_title_chars in
+  let length = String.length raw in
+  let buffer = Buffer.create (min length limit) in
+  let overflow last_start =
+    match source with
+    | Rename -> Error (Printf.sprintf "title must be at most %d characters" limit)
+    | Opening_message ->
+      let prefix = Buffer.sub buffer 0 last_start in
+      Ok (String.trim prefix ^ "…")
   in
-  scan 0 0
+  let rec scan pos count space last_start =
+    if pos >= length then
+      if count = 0 then Error "title must not be empty"
+      else Ok (Buffer.contents buffer)
+    else
+      match raw.[pos] with
+      | ' ' | '\t' | '\n' | '\r' -> scan (pos + 1) count (count > 0) last_start
+      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
+        Error "title must not contain control characters"
+      | _ ->
+        let decoded = String.get_utf_8_uchar raw pos in
+        if not (Uchar.utf_decode_is_valid decoded) then Error "title must be valid UTF-8"
+        else if count = limit then overflow last_start
+        else if space && count + 1 = limit then overflow (Buffer.length buffer)
+        else
+          let size = Uchar.utf_decode_length decoded in
+          let start = Buffer.length buffer in
+          if space then Buffer.add_char buffer ' ';
+          Buffer.add_substring buffer raw pos size;
+          scan (pos + size) (count + if space then 2 else 1) false start
+  in
+  scan 0 0 false 0
 
-let session_title_of_prompt text =
-  let buf = Buffer.create (min (String.length text) 128) in
-  let in_space = ref true in
-  String.iter
-    (fun ch ->
-       match ch with
-       | ' ' | '\t' | '\n' | '\r' ->
-         if not !in_space then (
-           Buffer.add_char buf ' ';
-           in_space := true)
-       | _ ->
-         Buffer.add_char buf ch;
-         in_space := false)
-    text;
-  let normalized = String.trim (Buffer.contents buf) in
-  if String.equal normalized "" then None
-  else
-    let title = truncate_utf8_codepoints normalized session_title_max_codepoints in
-    if String.length title < String.length normalized then
-      let prefix =
-        truncate_utf8_codepoints normalized (session_title_max_codepoints - 1)
-      in
-      Some (String.trim prefix ^ "…")
-    else Some title
+let normalize_session_title raw = session_title Rename raw
+let session_title_of_prompt raw = Result.to_option (session_title Opening_message raw)
 
 module For_testing = struct
   let build_start_body ~channel_id ~thread_ts ~recipient ?task_display_mode

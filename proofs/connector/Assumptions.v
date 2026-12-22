@@ -93,3 +93,6 @@ Print Assumptions nothing_visible_after_upload_exact.
 Print Assumptions supplementary_before_refusal.
 Print Assumptions complete_uploads_exact.
 Print Assumptions unshared_uploads_exact.
+Print Assumptions retired_turn_preserves_status.
+Print Assumptions session_activity_exact.
+Print Assumptions open_session_stop.

@@ -1678,6 +1678,27 @@ let test_documented_manual_repair_values_make_records_readable () =
         check_application config "dos-counter" "applied";
         detach clock config id)) accesses) visibilities
 
+let test_live_inspection_leaves_out_retained_instances () =
+  with_fixture (fun env _ config directory packages _ ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    let readable json =
+      json
+      |> replace_field "visibility" (`Assoc ["kind", `String "shared"])
+      |> replace_field "source_access" (`Assoc ["kind", `String "operator_configuration"]) in
+    let retained = seed_records config (fixture_records ~transform:readable ()) in
+    write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
+    ignore (reconcile config directory);
+    let id = declared_instance config "observer" |> text "instance_id" in
+    await_ready clock config id;
+    let ids operation =
+      dispatch config operation [] |> values "instances"
+      |> List.map (text "instance_id") |> List.sort String.compare in
+    check (list string) "the whole inspection lists the retained instances too"
+      (List.sort String.compare (id :: retained)) (ids Runtime.Inspect);
+    check (list string) "the live inspection lists only what runs" [id] (ids Runtime.Inspect_live);
+    detach clock config id)
+
 let test_unreadable_records_hold_only_the_declaration_they_name () =
   with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
@@ -2488,8 +2509,10 @@ let test_unlistable_binding_store_stops_reconciliation () =
     let result = reconcile config directory in
     check (list string) "a store that cannot be listed starts no declaration" [] (starts state);
     check bool "the store failure is a configuration issue" true (values "issues" result <> []);
-    check bool "Inspect refuses a store that cannot be listed" true
-      (Result.is_error (Runtime.dispatch ~config ~operation:Runtime.Inspect (`Assoc []))))
+    List.iter (fun operation ->
+      check bool "Inspect refuses a store that cannot be listed" true
+        (Result.is_error (Runtime.dispatch ~config ~operation (`Assoc []))))
+      [Runtime.Inspect; Runtime.Inspect_live])
 
 let test_inventory_keeps_the_original_application_observation () =
   with_fixture (fun _env _sw config directory packages state ->
@@ -2583,6 +2606,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_record_without_sequence_is_a_fault_of_its_owner;
   test_case "a file that is not JSON holds every declaration but not Inspect" `Quick
     test_unparsable_file_holds_every_declaration_but_not_inspect;
+  test_case "a live inspection leaves out retained instances" `Quick
+    test_live_inspection_leaves_out_retained_instances;
   test_case "a binding store that cannot be listed stops reconciliation" `Quick
     test_unlistable_binding_store_stops_reconciliation;
   test_case "binding inventory issues carry failure-kind tags" `Quick

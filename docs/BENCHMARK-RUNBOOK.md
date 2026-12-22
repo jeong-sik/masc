@@ -13,14 +13,6 @@ Aggregate the checked-in evidence fixture:
 The case catalog is `benchmarks/data/tool_call_quality_cases.json`. The script
 passes the catalog and the evidence file through the benchmark CLI.
 
-## Keeper Continuity Observation
-
-For a real Keeper's sequence of constraints, corrections, topic changes and
-stop/resume, use the [temporal observation harness](guides/KEEPER-TEMPORAL-CONTINUITY.md).
-It captures exact operation/turn identities, canonical prepared input, replies
-and recorded tool calls. Its semantic assessment does not create a pass
-threshold.
-
 ## Isolated Server Ports
 
 An isolated benchmark or campaign server must not bind the production ports

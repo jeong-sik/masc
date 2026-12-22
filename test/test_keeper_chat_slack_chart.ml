@@ -204,6 +204,11 @@ let test_a_table_keeps_its_place_while_text_follows () =
   same "an oversized middle table stays in place for pagination" ("설명\n\n" ^ long ^ "\n\n다음");
   let full = List.hd (split_keep long).visuals in
   check int "a long table shows a full page" 100 Yojson.Safe.Util.(member "page_size" full |> to_int);
+  let first = "📈\n\n" ^ month 1 ^ "\n\n" and second = "\n\n" ^ month 2 in
+  let room = Slack_limits.markdown_text_chars - Slack_limits.utf_16_units (first ^ second) in
+  let source n = first ^ String.make n 'a' ^ second ^ "\n\n끝" in
+  same "both tables are in place up to the Markdown limit" (source room);
+  same "both tables keep their positions when the prose grows" (source (room + 1));
   same "a header that calls a group shows the name" "| <!subteam^S1> |\n| --- |\n| first |";
   same "a channel reference keeps its name" "| 채널 |\n| --- |\n| <#C123> |";
   same "a cell that calls a person shows the name" "| 담당 |\n| --- |\n| <@U123> |"
@@ -221,7 +226,8 @@ let test_the_fallback_text_has_no_chart_json () =
     (Chart.fallback_text pair);
   check string "the preview counts the complete fallback"
     (Chart.fallback_text pair) (Chart.split ~open_fence:Hold (pair ^ "\n")).visual_fallback;
-  check string "an answer with text: the text" "Up.\n\nDone."
+  check string "the chart remains between the paragraphs that refer to it"
+    ("Up.\n\n" ^ bar_description ^ "\n\nDone.")
     (Chart.fallback_text ("Up.\n\n" ^ fence bar ^ "\n\nDone."))
 
 let test_chart_descriptions_fit_after_slack_escaping () =
@@ -279,7 +285,9 @@ let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
       | space, newline ->
         let cut = Int.max (Option.value space ~default:(-1)) (Option.value newline ~default:(-1)) in
         Some (String.trim (String.sub prefix 0 cut)))
+    |> List.sort_uniq String.compare
   in
+  let long_row = "\n| " ^ String.make 4_000 'x' ^ " | y |" in
   List.iter
     (fun answer ->
        let final = (split_keep answer).text in
@@ -292,6 +300,10 @@ let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
     [ after ^ " 계속."
     ; table ^ "\n\n" ^ fence bar ^ "\n\n" ^ table ^ "\n\n다음 문단 계속."
     ; "설명\n\n  " ^ table ^ "\n\n다음 문단 계속."
+    ; "첫째\n\n" ^ table ^ "\n\n둘째\n\n" ^ table ^ "\n\n" ^ table
+    ; "설명\n\n" ^ table ^ long_row ^ long_row ^ long_row ^ "\n\n다음 문단\n\n" ^ table ^ "\n\n끝 말."
+    ; "설명\n\n| 담당 |\n| --- |\n| <@U123> |\n\n" ^ table ^ "\n\n다음 문단 계속."
+    ; table ^ "\n\n" ^ fence {|{"title":"","series":[{"label":"a","values":[1]}]}|} ^ "\n\n다음 문단 계속."
     ; "설명\n\n" ^ table ^ "\n| 세 번째 | 셋 | 여분 |\n\n다음 문단 계속."
     ; "Here is the chart:\n\n" ^ fence bar ^ "\n\nAnd the text after it."
     ; String.concat "\n\n" [ fence bar; fence bar; fence bar; "end" ]

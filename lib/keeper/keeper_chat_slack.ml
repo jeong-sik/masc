@@ -99,16 +99,7 @@ let split_at_codepoint s ~limit =
 
 let truncate_to_limit s limit = fst (split_at_codepoint s ~limit)
 
-let escape_mrkdwn_text s =
-  let buf = Buffer.create (String.length s) in
-  String.iter
-    (function
-      | '&' -> Buffer.add_string buf "&amp;"
-      | '<' -> Buffer.add_string buf "&lt;"
-      | '>' -> Buffer.add_string buf "&gt;"
-      | c -> Buffer.add_char buf c)
-    s;
-  Buffer.contents buf
+let escape_mrkdwn_text = Slack_wire_text.escape
 
 let truncate_block_text s = truncate_to_limit s Slack_limits.section_text_chars
 
@@ -285,6 +276,17 @@ let markdown_of_text ?(allow_subteam = false) ~mentionable text =
   |> escape_keeping_mentions ~allow_subteam ~mentionable
        ~escape:Slack_wire_text.without_mentions
 
+let fallback_chars text = utf8_codepoint_count (escape_mrkdwn_text text)
+
+let draw_reply ?block_budget ~open_fence text =
+  let fits prose =
+    utf8_codepoint_count (markdown_of_text ~mentionable:[] prose) <= Slack_limits.markdown_text_chars
+  in
+  Keeper_chat_slack_chart.split ?block_budget ~fits ~open_fence text
+
+let accessible_reply =
+  Keeper_chat_slack_chart.fallback_text ~fits:(fun text -> fallback_chars text <= slack_post_text_limit)
+
 let markdown_wire ?(allow_subteam = false) ~mentionable text =
   truncate_to_limit
     (markdown_of_text ~allow_subteam ~mentionable text)
@@ -375,13 +377,14 @@ let media_blocks_of_text ?base_url ?(expand_images = true) text =
 
 (* The answer's text, then its pictures, then the charts Slack draws
    (RFC a-keeper-uses-slack-to-the-full §3.6 R2). *)
-let content_blocks_of_text ?base_url ?(expand_images = true) ?(allow_subteam = true) ?(reserved = 0) ~mentionable text =
+let content_blocks_of_text ?base_url ?(expand_images = true) ?(allow_subteam = true)
+    ?(reserved = 0) ~mentionable text =
   if String.trim text = "" then []
   else
     let media = media_blocks_of_text ?base_url ~expand_images text in
     let block_budget = slack_max_blocks - reserved - List.length media - 1 in
     let { Keeper_chat_slack_chart.text = drawn; visuals; _ } =
-      Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep text
+      draw_reply ~block_budget ~open_fence:Keep text
     in
     let text_blocks =
       if String.trim drawn = "" then []
@@ -409,7 +412,8 @@ let file_comment_text ~mention_user_ids content =
     (user_ids |> List.map mention_of_slack_id |> String.concat " ") ^ "\n" ^ text
 
 let final_message_blocks ~base_url ~expand_images ~allow_subteam ~mentionable ~content ~event_blocks =
-  content_blocks_of_text ?base_url ~expand_images ~allow_subteam ~reserved:(List.length event_blocks) ~mentionable content @ event_blocks
+  content_blocks_of_text ?base_url ~expand_images ~allow_subteam
+    ~reserved:(List.length event_blocks) ~mentionable content @ event_blocks
 
 (* ── HTTP delivery ───────────────────────────────────────────────── *)
 
@@ -576,11 +580,16 @@ let merge_mentionable base extra =
 let build_message_body
     ?thread_ts ?(allow_subteam = false) ?(mention_user_ids = []) ?(mentionable = [])
     ~channel ~content ~blocks () =
-  let effective_mentionable = merge_mentionable mentionable mention_user_ids in
   let fallback_content =
-    redact content
-    |> escape_keeping_mentions ~allow_subteam ~mentionable:effective_mentionable
-         ~escape:escape_mrkdwn_text
+    let plain = redact content in
+    (* A chart label can be a literal Slack id. The fallback combines
+       data with prose. Only the authored block can address a reader. *)
+    if List.exists (fun block ->
+        Json_util.assoc_string_opt "type" block = Some "data_visualization") blocks
+    then escape_mrkdwn_text plain
+    else
+      let mentionable = merge_mentionable mentionable mention_user_ids in
+      escape_keeping_mentions ~allow_subteam ~mentionable ~escape:escape_mrkdwn_text plain
   in
   let content =
     match mention_user_ids with
@@ -840,6 +849,13 @@ let escaped_width text pos =
   then String.length escaped_angle
   else 1
 
+(* The accessible text of a block post escapes every control character,
+   including ampersands that cost just one character in Markdown. *)
+let fallback_width =
+  let width c = fallback_chars (String.make 1 c) in
+  let amp = width '&' and lt = width '<' and gt = width '>' in
+  function '&' -> amp | '<' -> lt | '>' -> gt | _ -> 1
+
 (* A fenced code block's opening line, as the reply wrote it, where that
    line ends, and the fence that closes the block. *)
 type reply_fence =
@@ -935,15 +951,17 @@ let markdown_pieces text =
       0 blocks
   in
   let codepoint_step pos = step_in text pos in
-  (* The furthest end from [start] whose text takes at most [room]. *)
-  let piece_end start ~room =
-    let rec walk pos width =
+  (* Both fields of a block post must fit the same page. *)
+  let piece_end start ~room ~fallback_room =
+    let rec walk pos width fallback =
       if pos >= length then pos
       else
         let width = width + escaped_width text pos in
-        if width > room then pos else walk (pos + codepoint_step pos) width
+        let fallback = fallback + fallback_width text.[pos] in
+        if width > room || fallback > fallback_room then pos
+        else walk (pos + codepoint_step pos) width fallback
     in
-    walk start 0
+    walk start 0 0
   in
   let block_around pos = List.find_opt (fun block -> block.first < pos && pos < block.stop) blocks in
   let fence_around pos =
@@ -965,8 +983,8 @@ let markdown_pieces text =
     | None -> (max_end, max_end)
     | Some block ->
       let fits_a_piece () =
-        width_of (String.sub text block.first (block.stop - block.first)) + closing_room
-        <= Slack_limits.markdown_text_chars
+        piece_end block.first ~room:(Slack_limits.markdown_text_chars - closing_room)
+          ~fallback_room:(slack_post_text_limit - closing_room) >= block.stop
       in
       if block.first > start && fits_a_piece () then (block.first, block.first)
       else
@@ -987,11 +1005,14 @@ let markdown_pieces text =
         | Some fence -> fence.opening_line ^ "\n"
       in
       let room = Slack_limits.markdown_text_chars - width_of prefix in
-      if piece_end start ~room >= length then
+      let fallback_room = slack_post_text_limit - fallback_chars prefix in
+      if piece_end start ~room ~fallback_room >= length then
         List.rev ((prefix ^ String.sub text start (length - start)) :: pieces)
       else
         let max_end =
-          Int.max (piece_end start ~room:(room - closing_room)) (start + codepoint_step start)
+          Int.max
+            (piece_end start ~room:(room - closing_room) ~fallback_room:(fallback_room - closing_room))
+            (start + codepoint_step start)
         in
         let stop, next = cut_point ~start ~max_end in
         let body = prefix ^ String.sub text start (stop - start) in
@@ -1002,59 +1023,11 @@ let markdown_pieces text =
   in
   cut ~start:0 ~reopen:None []
 
-let fallback_chars text = utf8_codepoint_count (escape_mrkdwn_text text)
-
-(* A guest exchange owns exactly one Slack message timestamp. Never split
-   its answer, create remote image blocks, or interpret markup as controls.
-   Only raw cells and chart data can leave the text representation. *)
-module Guest_reply = struct
-  type failure = Too_long | Send_failed of error
-
-  let send ~channel ~thread_ts ~post ~text =
-    let text = redact text in
-    let submit body =
-      Result.bind (post body) Slack_rest_client.require_message_ts
-      |> Result.map_error (fun error -> Send_failed error)
-    in
-    let document ~content ~blocks =
-      submit (build_message_body ~channel ~thread_ts ~content ~blocks ())
-    in
-    let text_only () =
-      if utf8_codepoint_count (Slack_wire_text.without_mentions text) <= Slack_limits.markdown_text_chars
-      then submit (Slack_rest_client.markdown_body ~channel_id:channel ~thread_ts ~text ())
-      else if fallback_chars text <= slack_post_text_limit
-      then document ~content:text ~blocks:[]
-      else Error Too_long
-    in
-    let drawn =
-      Keeper_chat_slack_chart.split ~block_budget:(slack_max_blocks - 1) ~open_fence:Keep text
-    in
-    match drawn.visuals with
-    | [] -> text_only ()
-    | visuals ->
-      let content =
-        if String.trim drawn.text = "" then drawn.visual_fallback
-        else drawn.text ^ "\n\n" ^ drawn.visual_fallback
-      in
-      let prose = markdown_of_text ~mentionable:[] drawn.text in
-      if utf8_codepoint_count prose > Slack_limits.markdown_text_chars
-         || fallback_chars content > slack_post_text_limit
-      then text_only ()
-      else
-        let blocks =
-          if String.trim prose = "" then visuals
-          else markdown_block prose :: visuals
-        in
-        match document ~content ~blocks with
-        | Error (Send_failed error) when Slack_rest_client.refused_blocks error -> text_only ()
-        | (Ok _ | Error (Send_failed _ | Too_long)) as result -> result
-end
-
-(* A table consumes its own cell allowance, not the Markdown allowance.
-   First project the complete, redacted answer. If it needs several messages,
-   split prose as before and give each page of a table its own message. *)
+(* Tables use a separate cell allowance. A chart's accessible description
+   can exceed its source when the renderer supplies point labels. Measure
+   the projected message before separating visuals from their prose. *)
 let reply_pieces ~expand_images ~reserved text =
-  let tables =
+  let visuals =
     Keeper_chat_blocks.visual_spans text
     |> List.filter_map (function
       | Keeper_chat_blocks.Pipe_table { first; stop; table = Some table } ->
@@ -1062,18 +1035,22 @@ let reply_pieces ~expand_images ~reserved text =
         Keeper_chat_slack_chart.table_pages ~fallback_chars ~fallback_limit:slack_post_text_limit
           ~source table
         |> Option.map (fun pages -> first, stop, pages)
+      | Closed_chart { first; stop; chart = Some chart }
+        when Result.is_ok (Keeper_chat_slack_chart.data_visualization chart) ->
+        Some (first, stop, [String.sub text first (stop - first)])
       | Pipe_table { table = None; _ } | Closed_chart _ | Open_chart _ -> None)
   in
   let fits_one_message () =
     let block_budget = slack_max_blocks - reserved - List.length (media_blocks_of_text ~expand_images text) - 1 in
-    let drawn = Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep text in
+    let drawn = draw_reply ~block_budget ~open_fence:Keep text in
     utf8_codepoint_count (markdown_of_text ~mentionable:[] drawn.text)
     <= Slack_limits.markdown_text_chars
-    && fallback_chars (Keeper_chat_slack_chart.fallback_text text) <= slack_post_text_limit
+    && fallback_chars drawn.visual_fallback <= slack_post_text_limit
+    && fallback_chars (accessible_reply text) <= slack_post_text_limit
   in
-  match tables with
+  match visuals with
   | [] -> markdown_pieces text
-  | _ when List.for_all (function _, _, [_] -> true | _ -> false) tables
+  | _ when List.for_all (function _, _, [_] -> true | _ -> false) visuals
            && fits_one_message () -> [text]
   | _ ->
     let add_prose rev first stop =
@@ -1085,7 +1062,7 @@ let reply_pieces ~expand_images ~reserved text =
     in
     let cursor, rev =
       List.fold_left (fun (cursor, rev) (first, stop, pages) ->
-        stop, List.rev_append pages (add_prose rev cursor first)) (0, []) tables
+        stop, List.rev_append pages (add_prose rev cursor first)) (0, []) visuals
     in
     List.rev (add_prose rev cursor (String.length text))
 
@@ -1975,7 +1952,7 @@ let adapter_loop_with_transport
         in
         (* A chart fence streams only once it is whole, and then as a chart
            at the end, not as code. *)
-        let drawn = Keeper_chat_slack_chart.split ~open_fence:Hold flushable in
+        let drawn = draw_reply ~open_fence:Hold flushable in
         let preview = without_trailing_space drawn.text in
         let candidate_wire =
           markdown_of_text ~allow_subteam:true ~mentionable:!stream_mentionable preview
@@ -2195,12 +2172,18 @@ let adapter_loop_with_transport
        | Stop_delivery error | Maybe_applied error -> Failed error)
   in
   let post_piece ~mentionable ~event_blocks piece =
-    let content = Keeper_chat_slack_chart.fallback_text piece in
+    let content = accessible_reply piece in
     let blocks =
       final_message_blocks ~base_url ~expand_images ~allow_subteam ~mentionable
         ~content:piece ~event_blocks
     in
-    send_blocks ~content ~blocks
+    match send_blocks ~content ~blocks with
+    | Error error
+      when reviewing && event_blocks = [] && content <> "" && Slack_rest_client.refused_blocks error ->
+      (* The text contains every cell and point. An event block has no
+         equivalent here. [send_plain] checks the live grant again. *)
+      send_plain ~content
+    | (Ok () | Error _) as result -> result
   in
   let terminal_plan_chunks ~has_plan ~plan_phase ~target_phase =
     if has_plan && plan_phase <> Some target_phase then
@@ -2281,7 +2264,7 @@ let adapter_loop_with_transport
       let block_budget =
         slack_max_blocks - List.length media - List.length event_blocks - List.length head_feedback - 1
       in
-      let drawn = Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep head in
+      let drawn = draw_reply ~block_budget ~open_fence:Keep head in
       (* Moving a trailing table into a separate block leaves its paragraph
          separator behind. Match the preview so the separator cannot turn
          a refused block into a retry of already delivered answer text. *)
@@ -3165,8 +3148,15 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       ~send_plain:(fun ~on_post ~content ->
         send_message ~on_post ~authorize ~clock ?thread_ts ~token ~channel ~content ())
       ~send_blocks:(fun ~on_post ~content ~blocks ->
-        send_message_with_blocks ~on_post ~authorize ~clock ?thread_ts ~allow_subteam:(Option.is_none release_reply)
-          ~mentionable:(if Option.is_none release_reply then current_mentionable () else []) ~token ~channel ~content
+        (* Only a generated Markdown block can contain authored mentions.
+           A detached figure's notification text comes from data cells. *)
+        let prose =
+          List.exists (fun block -> Json_util.assoc_string_opt "type" block = Some "markdown") blocks
+        in
+        let prose = prose && Option.is_none release_reply in
+        let mentionable = if prose then current_mentionable () else [] in
+        send_message_with_blocks ~on_post ~authorize ~clock ?thread_ts ~allow_subteam:prose
+          ~mentionable ~token ~channel ~content
           ~blocks () |> Result.map ignore)
       ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
@@ -3204,8 +3194,8 @@ module For_testing = struct
   let build_session_status_body = build_session_status_body
   let task_display_mode_of_chunks = task_display_mode_of_chunks
   let make_initial_title_status_sender = make_initial_title_status_sender
-  let build_message_body ~channel ~content ~blocks ?thread_ts () =
-    build_message_body ~channel ~content ~blocks ?thread_ts ()
+  let build_message_body ?allow_subteam ?mentionable ~channel ~content ~blocks ?thread_ts () =
+    build_message_body ?allow_subteam ?mentionable ~channel ~content ~blocks ?thread_ts ()
   let is_session_closed = is_session_closed
   let clear_session_closed = clear_session_closed
 

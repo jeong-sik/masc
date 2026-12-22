@@ -299,7 +299,7 @@ type part =
 (* Blocks come after the whole text. A chart carries its title there. A table
    is only its rows, so one with text after it keeps its place as Markdown,
    even when the caller must send it as a page of its own. *)
-let drawn ~audience ~block_budget ~open_fence source =
+let drawn ~audience ~block_budget ~fits ~open_fence source =
   let length = String.length source in
   (* Where the text ends, and the parts before it from the last one back.
      A stream ends before a part that can still change, and before a table
@@ -321,8 +321,7 @@ let drawn ~audience ~block_budget ~open_fence source =
         else visualization chart
       in
       (match block with
-       | Ok visual ->
-         parts (slots - 1) (charts + 1) ((first, stop, Chart visual) :: rev) rest
+       | Ok visual -> parts (slots - 1) (charts + 1) ((first, stop, Chart visual) :: rev) rest
        | Error reason -> parts slots charts ((first, stop, Words { note = note reason }) :: rev) rest)
     | Blocks.Pipe_table { first; stop; _ } :: _ when stop > length -> first, slots, rev
     | Blocks.Pipe_table { first; stop; table } :: rest ->
@@ -365,7 +364,13 @@ let drawn ~audience ~block_budget ~open_fence source =
       write stop rev rest
     | (first, stop, Chart visual) :: rest ->
       copy cursor first;
-      write (past_line_breaks stop) (visual :: rev) rest
+      (match audience with
+       | Message -> write (past_line_breaks stop) (visual :: rev) rest
+       | Notification ->
+         (* Keep each description between the paragraphs it explains.
+            Slack screen readers may only read the top-level text. *)
+         Buffer.add_string text (fst visual ());
+         write stop rev rest)
     | (first, stop, Table { table; _ }) :: rest ->
       if first < last_from then write cursor rev rest
       else (
@@ -373,23 +378,36 @@ let drawn ~audience ~block_budget ~open_fence source =
         let rows () = String.sub source first (stop - first) in
         write (past_line_breaks stop) ((rows, data_table table) :: rev) rest)
   in
-  let visuals = write 0 [] (List.rev rev_parts) in
-  Buffer.contents text, visuals
+  let render parts =
+    let visuals = write 0 [] parts in
+    Buffer.contents text, visuals
+  in
+  let parts = List.rev rev_parts in
+  let prose, visuals = render parts in
+  let annotated = function
+    | _, _, Words { note } -> note <> ""
+    | _, _, (Table _ | Chart _) -> false
+  in
+  (* A generated note must never push the author's last sentence off a
+     page. Reuse the parsed spans, including the original chart fences. *)
+  if List.exists annotated parts && not (fits prose) then (
+    Buffer.clear text;
+    render (List.map (function
+      | first, stop, Words _ -> first, stop, Words { note = "" }
+      | (_, _, (Table _ | Chart _)) as part -> part) parts))
+  else prose, visuals
 ;;
 
 let describe_visuals visuals =
   String.concat "\n\n" (List.map (fun (describe, _) -> describe ()) visuals)
 ;;
 
-let split ?(block_budget = Tool_shard_types.max_rich_blocks) ~open_fence source =
-  let text, visuals = drawn ~audience:Message ~block_budget ~open_fence source in
+let split ?(block_budget = Tool_shard_types.max_rich_blocks) ?(fits = fun _ -> true) ~open_fence source =
+  let text, visuals = drawn ~audience:Message ~block_budget ~fits ~open_fence source in
   { text; visuals = List.map snd visuals; visual_fallback = describe_visuals visuals }
 ;;
 
-let fallback_text source =
-  match drawn ~audience:Notification ~block_budget:Tool_shard_types.max_rich_blocks
-          ~open_fence:Keep source with
-  | text, _ when String.trim text <> "" -> text
-  | text, [] -> text
-  | _, charts -> describe_visuals charts
+let fallback_text ?(fits = fun _ -> true) source =
+  fst (drawn ~audience:Notification ~block_budget:Tool_shard_types.max_rich_blocks ~fits
+         ~open_fence:Keep source)
 ;;

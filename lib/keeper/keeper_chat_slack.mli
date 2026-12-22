@@ -62,24 +62,6 @@ val effect_disposition : error -> Tool_result.failure_effect_disposition
     status and an unreadable answer are
     {!Tool_result.Effect_outcome_unknown}. *)
 
-module Guest_reply : sig
-  type text = private string
-  type failure = Too_long | Send_failed of error
-
-  val prepare : string -> text
-  (** Redact the full reply before recording it. The inbox, Slack renderer
-      and subsequent guest turns share this text. *)
-
-  val send :
-    channel:string -> thread_ts:string ->
-    post:(string -> (string option, error) result) ->
-    text:text -> (string, failure) result
-  (** One isolated answer, confirmed by its message timestamp. [post] receives
-      a chat.postMessage body and must recheck the installation and guest on
-      every attempt. Only an explicit refusal of the blocks permits a plain
-      fallback. No previews, media requests, mentions or host actions. *)
-end
-
 val post_message_with_blocks_ts :
   ?on_post:(Slack_rest_client.post_state -> unit) ->
   ?authorize:(unit -> bool) ->
@@ -109,7 +91,10 @@ val send_message_with_blocks :
     to 40,000 characters, including the mentions. A [<@ID>] written in [content]
     stays a mention in the fallback when [ID] is in [mentionable] (nobody by
     default). Strict [<!subteam^S...>] tokens stay intact in [content] only
-    when [allow_subteam] is [true] ([false] by default). Logs errors via
+    when [allow_subteam] is [true] ([false] by default). If the message
+    includes a chart, its accessible description can contain literal ids.
+    In that case the fallback escapes all inline mentions. Explicit recipients
+    and mentions in authored Markdown blocks are unaffected. Logs errors via
     [Log.Keeper.warn]. [Some ts] identifies the posted message. [None]
     means Slack accepted the message without returning its timestamp. *)
 
@@ -287,8 +272,9 @@ val adapter_loop :
     a generic failure description. Cancellation interrupts the review with
     the adapter and propagates to its caller.
     [authorize] remains mandatory for every send and retry after release.
-    Reviewed prose never adds remote image blocks or mentions. An uncertain
-    post is never repeated.
+    Reviewed prose never adds remote image blocks or mentions. A page drawn
+    entirely from the approved text can fall back to its accessible text
+    only on an explicit block refusal. An uncertain post is never repeated.
 
     [on_upload] receives one result per file group before [on_visible_reply],
     after any rate-limit wait. The callback only collects observations and
@@ -382,6 +368,8 @@ module For_testing : sig
       {!adapter_loop}. *)
 
   val build_message_body :
+    ?allow_subteam:bool ->
+    ?mentionable:string list ->
     channel:string ->
     content:string ->
     blocks:Yojson.Safe.t list ->

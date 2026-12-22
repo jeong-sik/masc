@@ -110,7 +110,7 @@ type material =
 | M_booking
 
 type observation = { started : material; cut : bool; asked_ahead : bool;
-                     timed_deadline : bool }
+                     turn_held : bool; timed_deadline : bool }
 
 val required_material : minute_due -> action -> material option
 

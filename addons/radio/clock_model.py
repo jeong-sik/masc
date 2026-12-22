@@ -198,6 +198,7 @@ class Observation:
     started: Start | None
     cut: str | None
     asked_ahead: bool
+    turn_held: bool
 
     def record(self, request: Request, model: Action | Refusal | Unanswered, *,
                at: float, channel: str) -> dict[str, object]:
@@ -215,6 +216,8 @@ class Observation:
             row["cut"] = self.cut
         if self.asked_ahead:
             row["asked_ahead"] = True
+        if self.turn_held:
+            row["turn_held"] = True
         return row
 
 

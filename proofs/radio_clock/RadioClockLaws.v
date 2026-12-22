@@ -502,7 +502,9 @@ Proof. split; reflexivity. Qed.
 
     These rows describe a difference only after the recorded choice
     has been replayed successfully. Station labels and the deadline
-    that won a tie are known to the host, not to [clock]. *)
+    that won a tie are known to the host, not to [clock]. So is
+    [turn_held]: the station keeps the turn for a listener request
+    whose hold is over in the world the model was asked about. *)
 
 Inductive material := M_other | M_id | M_interlude | M_news | M_booking.
 
@@ -510,6 +512,7 @@ Record observation := {
   started : material;
   cut : bool;
   asked_ahead : bool;
+  turn_held : bool;
   timed_deadline : bool
 }.
 
@@ -644,12 +647,13 @@ Definition describes (minute : minute_due) (w : world) (obs : observation)
   | Timed_waits_for_turn =>
       match candidate, w_panel w with
       | A_timed, (PA_waiting | PA_pickup) => true
-      | A_timed, _ => w_listener w
+      | A_timed, _ => w_listener w || turn_held obs
       | _, _ => false
       end
   | Station_audio_for_listener =>
-      w_listener w && (notice || match aired with A_song => true | _ => false end)
-        && holds candidate
+      (notice || match aired with A_song => true | _ => false end) &&
+      (w_listener w && holds candidate ||
+       turn_held obs && match candidate with A_report => true | _ => false end)
   | Timed_waits_for_news =>
       match candidate, aired, w_head w, started obs with
       | A_timed, A_queue, HD_ready, M_news => true
@@ -720,6 +724,29 @@ Theorem report_requires_window served w obs aired candidate :
 Proof.
   rewrite explanations_iff. unfold describes.
   destruct candidate; try discriminate. destruct aired; intuition discriminate.
+Qed.
+
+Theorem timed_wait_requires_a_held_turn served w obs aired candidate :
+  In Timed_waits_for_turn (explanations served w obs aired candidate) ->
+  candidate = A_timed /\
+  (w_panel w = PA_waiting \/ w_panel w = PA_pickup \/
+   w_listener w = true \/ turn_held obs = true).
+Proof.
+  rewrite explanations_iff. unfold describes.
+  destruct candidate; try discriminate.
+  destruct (w_panel w), (w_listener w), (turn_held obs); intuition discriminate.
+Qed.
+
+(** A turn held too long explains a station song in place of a report.
+    It never explains one that the model had no material for. *)
+Theorem station_audio_requires_a_held_turn served w obs aired candidate :
+  In Station_audio_for_listener (explanations served w obs aired candidate) ->
+  (w_listener w = true /\ holds candidate = true) \/
+  (turn_held obs = true /\ candidate = A_report).
+Proof.
+  rewrite explanations_iff. unfold describes. intro H.
+  apply andb_true_iff in H. destruct H as [_ H].
+  destruct (w_listener w), (turn_held obs), candidate; cbn in *; intuition discriminate.
 Qed.
 
 Theorem paid_due_is_not_free served w obs aired :

@@ -340,6 +340,15 @@ let test_usergroups_list_request_and_answers () =
           (fun (group : R.usergroup) -> group.usergroup_id, group.handle, group.group_name)
           groups)
    | Error e -> failf "unexpected error: %a" R.pp_error e);
+  List.iter
+    (fun body ->
+      match read body with
+      | Error (R.Other _) -> ()
+      | Error _ | Ok _ -> fail "group lookup requires one explicit success")
+    [ {|{"usergroups":[]}|}
+    ; {|{"ok":true,"usergroups":[],"error":"missing_scope"}|}
+    ; {|{"ok":true,"usergroups":{}}|}
+    ];
   match read {|{"ok":false,"error":"missing_scope"}|} with
   | Error (R.Slack_api _) -> ()
   | Ok _ | Error _ -> fail "a refusal is Slack_api"

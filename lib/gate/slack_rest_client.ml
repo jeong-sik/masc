@@ -1031,38 +1031,32 @@ let build_usergroups_list_request ~token =
   (Slack_web_method.(url Usergroups_list), headers, form_encode [])
 
 let parse_usergroups_list_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s)" msg))
-    | Ok json ->
-      if Gate_rest_json.bool_field "ok" json <> Some true then Error (refusal_of_answer json)
-      else
-        (match Gate_rest_json.to_yojson json with
-         | `Assoc fields ->
-           (match List.assoc_opt "usergroups" fields with
-            | Some (`List items) ->
-              (* A group without an id cannot be looked up, so it is left out;
-                 its mention keeps standing as written. *)
-              (* A blank field is no field: an empty handle gives way to the
-                 group's name. *)
-              let field name item =
-                Option.bind (yojson_string_field name item) (fun value ->
-                  if String.equal (String.trim value) "" then None else Some value)
-              in
-              Ok
-                (List.filter_map
-                   (fun item ->
-                      Option.map
-                        (fun usergroup_id ->
-                           { usergroup_id
-                           ; handle = field "handle" item
-                           ; group_name = field "name" item
-                           })
-                        (field "id" item))
-                   items)
-            | Some _ | None -> Error (Other "usergroups must be an array"))
-         | _ -> Error (Other "ok=true but response is not an object"))
+  let* json = parse_web_response ~status ~body in
+  (match Gate_rest_json.to_yojson json with
+   | `Assoc fields ->
+     (match List.assoc_opt "usergroups" fields with
+      | Some (`List items) ->
+        (* A group without an id cannot be looked up, so it is left out;
+           its mention keeps standing as written. *)
+        (* A blank field is no field: an empty handle gives way to the
+           group's name. *)
+        let field name item =
+          Option.bind (yojson_string_field name item) (fun value ->
+            if String.equal (String.trim value) "" then None else Some value)
+        in
+        Ok
+          (List.filter_map
+             (fun item ->
+                Option.map
+                  (fun usergroup_id ->
+                     { usergroup_id
+                     ; handle = field "handle" item
+                     ; group_name = field "name" item
+                     })
+                  (field "id" item))
+             items)
+      | Some _ | None -> Error (Other "usergroups must be an array"))
+   | _ -> Error (Other "ok=true but response is not an object"))
 
 let usergroups_list ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
   build_usergroups_list_request ~token

@@ -1,5 +1,4 @@
-let escape_cell value =
-  let value = Secret_patterns.redact_text value in
+let spell_cell value =
   let out = Buffer.create (String.length value) in
   String.iter (function
     | '\n' | '\r' -> Buffer.add_char out ' '
@@ -7,6 +6,11 @@ let escape_cell value =
       Buffer.add_char out '\\'; Buffer.add_char out ch
     | ch -> Buffer.add_char out ch) value;
   Buffer.contents out
+
+(* The mask over the whole message runs later, when the message has a
+   Keeper. A token with an underscore then reads [ghp\_...], which no
+   pattern knows, and whoever draws the table takes the backslash off. *)
+let escape_cell value = spell_cell (Secret_patterns.redact_text value)
 
 let table ~header ~rows =
   match header, rows with

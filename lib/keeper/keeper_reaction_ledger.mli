@@ -82,6 +82,12 @@ val iter_all_entries_result :
 (** A misplaced ledger makes the observation unavailable. Otherwise use
     {!Dated_jsonl.iter_all_entries_result}, including its partial-read rules. *)
 
+val projected_cancellation :
+  base_path:string -> keeper_name:string -> transition_id:string ->
+  (Keeper_event_queue_state.transition_receipt option, Dated_jsonl.read_error) result
+(** Look up a projected cancellation after its queue receipt was compacted.
+    The caller must check the receipt against the queue's exact witness. *)
+
 val store_dir : base_path:string -> keeper_name:string -> string
 (** Where rows are written and read, generation included. A reader that
     rebuilds this path itself keeps looking at the old namespace after a

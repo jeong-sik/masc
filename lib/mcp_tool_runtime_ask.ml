@@ -304,7 +304,7 @@ let row_json (ask_id, ((a : Keeper_ask.ask), resolution)) =
       ("ask_id", `String ask_id);
       ("asked_at", `Float a.asked_at);
       ("context", match a.context with None -> `Null | Some c -> `String c);
-      ("continuation", Keeper_continuation_channel.to_yojson a.continuation);
+      ("continuation", Keeper_continuation_channel.public_yojson a.continuation);
       ( "discord_origin",
         match a.discord_origin with
         | None -> `Null

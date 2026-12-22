@@ -9,13 +9,13 @@ let tool_name = "tool_execute"
 let producer_label = "execute_background"
 
 (* Key of the producer context kept in the request record. *)
-let context_key = "execute_background"
+let context_key = Keeper_msg_async_record.background_context_key
 
 let arguments_field = "arguments"
 
 (* The channel of the turn that started the run, kept in the request record so
    a receipt written after a restart names it too. *)
-let origin_field = "origin"
+let origin_field = Keeper_msg_async_record.background_origin_field
 
 let origin_of_call = function
   | Some channel -> channel

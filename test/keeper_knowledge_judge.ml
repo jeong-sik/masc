@@ -18,19 +18,14 @@ open Keeper_knowledge_case
 open Keeper_knowledge_evidence
 open Keeper_knowledge_score
 
-(* Why [codex] failed, from what it wrote to stderr. An error in its settings
-   ends it before anything else, and names the place on a second line. Later
-   it repeats the question there and then writes the model's answer, which
-   quotes memory. So once it has repeated the question, only the last line is
-   given back. *)
-let cause ~stdin stderr =
-  let lines text = List.filter (fun line -> not (is_blank line)) (String.split_on_char '\n' text) in
-  let asked = lines stdin in
-  let said = lines stderr in
-  match List.rev said, List.exists (fun line -> List.mem line asked) said with
-  | [], (true | false) -> "no output"
-  | last :: (_ : string list), true | [ last ], false -> last
-  | last :: above :: (_ : string list), false -> above ^ " " ^ last
+(* Why [codex] failed: the last two lines it wrote to stderr, as an error in
+   its settings names the place on the second. It repeats the question there
+   and may write the model's answer, so these lines can quote memory. *)
+let cause stderr =
+  match List.rev (List.filter (fun line -> not (is_blank line)) (String.split_on_char '\n' stderr)) with
+  | [] -> "no output"
+  | [ last ] -> last
+  | last :: above :: (_ : string list) -> above ^ " " ^ last
 ;;
 
 (* What [codex] printed, or why it failed. A [codex] that ends before it has
@@ -59,10 +54,12 @@ let run_codex ~process_mgr ?env ~stdin args =
   | `Exited 0, true -> Ok (Buffer.contents stdout)
   | `Exited 0, false -> Error "codex ended before it had read the question"
   | `Exited code, (true | false) ->
-    Error (Printf.sprintf "codex exited %d: %s" code (cause ~stdin (Buffer.contents stderr)))
+    Error (Printf.sprintf "codex exited %d: %s" code (cause (Buffer.contents stderr)))
   | `Signaled signal, (true | false) ->
     Error ("codex was killed by " ^ Process_exit_text.signal_name signal)
-  | exception ((Eio.Io _ | Unix.Unix_error _) as error) -> Error ("codex: " ^ Printexc.to_string error)
+  (* Eio reports a program that was found and cannot be run as [Failure]. *)
+  | exception ((Eio.Io _ | Unix.Unix_error _ | Failure _) as error) ->
+    Error ("codex: " ^ Printexc.to_string error)
 ;;
 
 (* Read before any case, so a missing Codex stops the run before it writes
@@ -221,7 +218,7 @@ let ask_all ~process_mgr ~contract ~schema ~made_from ~left_open ~previous ~out 
 (* The calibration measures the judge, so whatever it answered stands. Only a
    pair Codex gave no answer to is asked again. *)
 let pair_left_open = function
-  | Unanswered (_ : string) -> true
+  | Unanswered -> true
   | Right | Wrong | Unsupported (_ : string) -> false
 ;;
 
@@ -264,23 +261,18 @@ let judge ~process_mgr ~contract ~calibrated_codex ~probes ~units ~received ~pre
   let* answers =
     ask_all ~process_mgr ~contract ~schema:verdicts_schema
       ~made_from:(("codex_version", codex_version) :: hashes)
-      ~left_open:(fun verdict -> Option.is_some (unsettled verdict))
+      ~left_open:(fun verdict -> Result.is_error (settled verdict))
       ~previous ~out
       (List.concat_map snd by_probe)
   in
-  let verdicts = List.map (fun (statement, { said; asked = _ }) -> statement.name, verdict statement said) answers in
-  let wrong =
-    List.filter
-      (fun ((_ : string), verdict) ->
-         match verdict with
-         | Wrong -> true
-         | Right | Unsupported (_ : string) | Unanswered (_ : string) -> false)
-      verdicts
-  in
-  let left =
-    List.filter_map
-      (fun (name, verdict) -> Option.map (fun detail -> name ^ ": " ^ detail) (unsettled verdict))
-      verdicts
+  let wrong, left =
+    List.fold_right
+      (fun (statement, { said; asked = _ }) (wrong, left) ->
+         match settled (verdict statement said) with
+         | Ok true -> wrong, left
+         | Ok false -> wrong + 1, left
+         | Error detail -> wrong, (statement.name ^ ": " ^ detail) :: left)
+      answers (0, [])
   in
   match left with
   | [] ->
@@ -290,6 +282,6 @@ let judge ~process_mgr ~contract ~calibrated_codex ~probes ~units ~received ~pre
   | _ :: _ ->
     Error
       (Printf.sprintf "%d of %d statements are not settled, %d wrong. To ask them again: --previous %s\n%s"
-         (List.length left) (List.length answers) (List.length wrong) out
+         (List.length left) (List.length answers) wrong out
          (String.concat "\n" left))
 ;;

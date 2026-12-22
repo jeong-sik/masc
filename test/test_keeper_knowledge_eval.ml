@@ -84,7 +84,7 @@ let rule () =
        | Right -> "right"
        | Wrong -> "wrong"
        | Unsupported (_ : string) -> "unsupported"
-       | Unanswered (_ : string) -> "unanswered")
+       | Unanswered -> "unanswered")
   in
   check "present, quoted" Present (yes "Port 6543.") "right";
   check "an invented quote" Present (yes "Port 5432.") "unsupported";
@@ -348,7 +348,7 @@ let below_the_bar () =
   let refused_with ~because what rows = refused ~because what (score (setup ~calibration_rows:rows ())) in
   refused_with ~because:"got 28 of 30 calibration pairs right, below 29: c0 wrong, c1 wrong" "two wrong"
     (calibration_answers ~wrong:2);
-  refused_with ~because:"got 28 of 30 calibration pairs right, below 29: c0 wrong, c1 codex exited 1"
+  refused_with ~because:"got 28 of 30 calibration pairs right, below 29: c0 wrong, c1 no answer (its row says why)"
     "one wrong and one with no answer"
     (replace "c1" (No_answer "codex exited 1") (calibration_answers ~wrong:1));
   refused_with ~because:"got 28 of 30 calibration pairs right, below 29: c0 wrong, c1 quote not in the blocks"
@@ -456,7 +456,7 @@ let verdict_refusals () =
     (with_rows (replace "p1/knowledge" (yes "## memory_os_recall") all_right));
   refused ~because:"p3/knowledge: holds is false, yet a passage is quoted" "a no that quotes"
     (with_rows (replace "p3/knowledge" (no "Port 6543.") all_right));
-  refused ~because:"codex exited 1" "a statement with no answer"
+  refused ~because:"p1/knowledge: no answer (its row says why)" "a statement with no answer"
     (with_rows (replace "p1/knowledge" (No_answer "codex exited 1") all_right));
   refused ~because:"p1/knowledge: asked is below 1" "a verdict never asked for"
     (with_rows (answered ~asked:0 "p1/knowledge" fridays :: List.tl all_right));

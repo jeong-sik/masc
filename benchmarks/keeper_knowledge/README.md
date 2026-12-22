@@ -47,6 +47,8 @@ $E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.j
   answer that would pass the probe came without its support. A yes needs a
   passage that is in the blocks, and a no must quote none. An answer that
   fails the probe is settled, whatever it quotes.
+- Why Codex gave no answer is the `error` of its row. The commands do not print
+  it, because what Codex writes can quote memory.
 - Both keep the file, and so does a run that a signal ended. The same command
   with `--previous FILE` and a new `--out` goes on from it: `calibrate` asks the
   pairs Codex gave no answer to, `judge` the statements that are not settled.
@@ -54,7 +56,8 @@ $E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.j
 - Starting a calibration or a judgement over from the beginning, or going on
   twice from one previous file, is another measurement. The pull request
   reports the numbers of every one. For a judgement given up before it was
-  settled, that is the number of wrong answers `judge` printed.
+  settled, that is the number of wrong answers `judge` printed. A run that a
+  signal ended printed none, so go on from it before giving it up.
 - Codex runs in a new folder in `TMPDIR`. Keep that outside your home when
   `~/.codex/config.toml` names tool servers: Codex refuses to start there.
 - One score file covers one Keeper. It lists the ids of the probes that failed.

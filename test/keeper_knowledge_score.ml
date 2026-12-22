@@ -107,10 +107,10 @@ let passed_calibration contract ~pairs ~calibration =
   let missed =
     List.filter_map
       (fun (statement, verdict) ->
-         match verdict with
-         | Right -> None
-         | Wrong -> Some (statement.name ^ " wrong")
-         | Unsupported detail | Unanswered detail -> Some (statement.name ^ " " ^ detail))
+         match settled verdict with
+         | Ok true -> None
+         | Ok false -> Some (statement.name ^ " wrong")
+         | Error detail -> Some (statement.name ^ " " ^ detail))
       judged
   in
   let right = List.length judged - List.length missed in
@@ -198,11 +198,9 @@ let judged_probes path answers by_probe =
     all
       (List.map
          (fun (statement, verdict) ->
-            match verdict with
-            | Right -> Ok (statement.name, true)
-            | Wrong -> Ok (statement.name, false)
-            | Unsupported detail | Unanswered detail ->
-              Error (Printf.sprintf "%s: %s: %s" path statement.name detail))
+            match settled verdict with
+            | Ok right -> Ok (statement.name, right)
+            | Error detail -> Error (Printf.sprintf "%s: %s: %s" path statement.name detail))
          judged)
   in
   Ok

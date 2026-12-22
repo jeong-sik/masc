@@ -54,6 +54,8 @@ if answer is None:
     sys.exit(1)
 if answer == 'ends the run':
     os.kill(os.getppid(), signal.SIGTERM)
+elif answer == 'cannot start again':
+    os.chmod(__file__, 0)
 elif answer != 'silent':
     print(json.dumps(answer))
 '''
@@ -93,8 +95,8 @@ class Judge(unittest.TestCase):
         self.version('codex-cli test')
         # A statement with no answer here makes the stand-in fail once it has written the question and
         # an answer to stderr, as Codex does when its account runs out or the connection drops. One whose
-        # answer is 'silent' makes it end well and print nothing, and one that 'ends the run' makes
-        # it stop the evaluator.
+        # answer is 'silent' makes it end well and print nothing. One that 'ends the run' makes it stop
+        # the evaluator, and 'cannot start again' makes it a file that cannot be run.
         self.answers: dict[str, dict[str, bool | str] | str] = {f'Fact {i}.': holds(f'Fact {i}.') for i in range(15)}
         self.answers |= {f'Not {i}.': LACKS for i in range(15, 30)}
         self.answers |= {'No deploys on Fridays.': holds(BLOCK), 'Fridays are quiet.': holds(BLOCK),
@@ -157,8 +159,10 @@ class Judge(unittest.TestCase):
         done, calls = self.calibrate()
         self.assertEqual(done.returncode, 1, done.stdout)
         self.assertIn('28 of 30 calibration pairs right, below 29: '
-                      'c3 codex exited 1: ERROR: usage limit reached, c4 quote not in the blocks', done.stderr)
+                      'c3 no answer (its row says why), c4 quote not in the blocks\n', done.stderr)
         self.assertEqual((len(calls), len(rows(self.dir / 'calibration.jsonl'))), (30, 31), 'the file stays')
+        self.assertEqual(rows(self.dir / 'calibration.jsonl')[4]['error'],
+                         'codex exited 1: an answer that quotes memory ERROR: usage limit reached')
         done, calls = self.judge()
         self.assertEqual((done.returncode, calls), (1, []), 'nothing is asked of a judge below the bar')
         self.assertFalse((self.dir / 'verdicts.jsonl').exists())
@@ -176,7 +180,8 @@ class Judge(unittest.TestCase):
         done, calls = self.judge('first.jsonl')
         self.assertEqual((done.returncode, len(calls)), (1, 3))
         self.assertIn('2 of 3 statements are not settled, 1 wrong. To ask them again: --previous first.jsonl\n'
-                      'p1/knowledge: quote not in the blocks\np3/knowledge: judge answer: ', done.stderr)
+                      'p1/knowledge: quote not in the blocks\np3/knowledge: no answer (its row says why)\n',
+                      done.stderr)
         self.answers |= {'No deploys on Fridays.': holds(BLOCK), 'The port is 6543.': LACKS,
                          'Fridays are quiet.': holds(BLOCK)}
         done, calls = self.judge(previous='first.jsonl')
@@ -204,8 +209,18 @@ class Judge(unittest.TestCase):
                 (self.bin / 'skips_the_question').write_text(ending)
                 done, _ = self.judge()
                 self.assertEqual(done.returncode, 1)
-                self.assertIn(f'p1/knowledge: {reported}\n', done.stderr)
+                self.assertEqual(rows(self.dir / 'verdicts.jsonl')[1]['error'], reported)
                 (self.dir / 'verdicts.jsonl').unlink()
+
+    def test_a_codex_that_cannot_start_again_takes_no_answer_away(self):
+        self.calibrated()
+        self.answers['The port is 6543.'] = 'cannot start again'
+        done, calls = self.judge()
+        self.assertEqual((done.returncode, len(calls)), (1, 2))
+        _, first, *others = rows(self.dir / 'verdicts.jsonl')
+        self.assertEqual(first, dict(statement='p1/knowledge', asked=1, **holds(BLOCK)))
+        self.assertEqual([(row['statement'], 'error' in row) for row in others],
+                         [('p2/knowledge', True), ('p3/knowledge', True)])
 
     def test_a_run_ended_by_a_signal_goes_on_from_its_file(self):
         self.calibrated()

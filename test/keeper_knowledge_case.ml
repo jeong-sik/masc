@@ -246,7 +246,7 @@ type said =
       { holds : bool
       ; quote : string
       }
-  | No_answer of string (** Why Codex gave none. *)
+  | No_answer of string (** Why Codex gave none. What it wrote can quote memory. *)
 
 let said_json = function
   | Answered { holds; quote } -> [ "holds", `Bool holds; "quote", `String quote ]
@@ -268,7 +268,7 @@ type verdict =
   | Right (** The expected answer with its support. *)
   | Wrong (** The other answer. *)
   | Unsupported of string (** The expected answer, and what its support lacks. *)
-  | Unanswered of string
+  | Unanswered
 
 (* The support is what the contract asks for: a passage of one block, byte
    for byte, with a yes, and no passage with a no. Only the expected answer
@@ -276,7 +276,7 @@ type verdict =
    the other answer counts as it stands. Asking an [Unsupported] statement
    again therefore never turns [Wrong] into [Right]. *)
 let verdict statement = function
-  | No_answer detail -> Unanswered detail
+  | No_answer (_ : string) -> Unanswered
   | Answered { holds; quote } ->
     (match statement.expect, holds with
      | Present, false | Absent, true -> Wrong
@@ -286,8 +286,11 @@ let verdict statement = function
        if is_blank quote then Right else Unsupported "holds is false, yet a passage is quoted")
 ;;
 
-(* Why a probe's statement cannot be scored yet. *)
-let unsettled = function
-  | Right | Wrong -> None
-  | Unsupported detail | Unanswered detail -> Some detail
+(* Whether a statement passes its probe, or why that cannot be said yet. The
+   reason goes to the screen, so what Codex wrote is not in it. *)
+let settled = function
+  | Right -> Ok true
+  | Wrong -> Ok false
+  | Unsupported detail -> Error detail
+  | Unanswered -> Error "no answer (its row says why)"
 ;;

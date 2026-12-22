@@ -327,7 +327,9 @@ let all () =
      | Some kept when kept.dirs == dirs && same_look kept.found found -> kept.declarations
      | Some _ | None ->
        let declarations = read_all dirs found in
-       (* What kept a file from being read can pass without the file changing. *)
+       (* What kept a file from being read can pass without the file changing.
+          [Unreadable] is also a file that does not parse. A list with one is
+          read again too, and costs what every list did. *)
        if List.for_all is_declared declarations
        then Atomic.set kept (Some { dirs; found; declarations });
        declarations)

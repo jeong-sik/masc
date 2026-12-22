@@ -59,18 +59,35 @@ A Task can stay in `awaiting_verification` with this server log line:
 system LLM completion authority requires original reconciliation task_id=<task> verification_id=<verification> reason=<detail>
 ```
 
-The server does not retry that review, and a restart does not resume it. An
+The server cannot tell what that reviewer did: the execution's journal is missing
+or damaged, a tool call has no recorded result, or the recorded reports do not
+give one accepted verdict. It does not retry that review, and a restart does not resume it. An
 operator closes the stopped attempt and the server reviews the same submission
 again. This does not mark the Task done and does not write a verdict.
 
-1. If the stop came from a failure the walk now moves past (a Claude Code
-   failure before the turn was written, or a Codex start-up time-out before
-   `turn/start`, #59302), deploy that fix first. Otherwise the new attempt can
-   stop on the same slot again.
-2. Read the Task's assignee and `verification_id`, and `backlog_version`, with
+Other reviews without a verdict need no operator step here:
+
+- A review that a restart or a cancelled run cut is asked again as a new attempt
+  when the server starts or the review is woken.
+- When an official client exits or a provider's reply is lost before a verdict was
+  reported, the next slot is asked. If no slot gives a verdict, a timer asks again.
+- A verdict that could not be written to its Task is kept. When the log line says
+  `will retry: Commit_failed`, the server writes it again and asks no reviewer.
+- `will retry: Infrastructure_unavailable` means the record store could not be
+  read or written. When it comes back every minute with the same reason, a record
+  file needs repair. One such file stops every review. They go on by themselves
+  once it can be read.
+- A refused review runs again by itself when its log line says `will retry`.
+  When the line says `producer or operator must act`, it runs again after the
+  runtime configuration is saved, an account signs in, or the server starts. See
+  [Reviewer quota recovery](./operations/reviewer-quota-recovery.md).
+
+To close an attempt that stopped with the line above:
+
+1. Read the Task's assignee and `verification_id`, and `backlog_version`, with
    `masc_operator_snapshot`. A stale version is refused as `Version mismatch (expected N, got M)`, where
    `M` is the current one.
-3. Call `masc_operator_task_recovery_resolve` once per Task. It takes effect at
+2. Call `masc_operator_task_recovery_resolve` once per Task. It takes effect at
    once; there is no `masc_operator_confirm` step.
 
    ```json
@@ -83,12 +100,17 @@ again. This does not mark the Task done and does not write a verdict.
    }
    ```
 
-4. Read the result. `review_scheduled=true` means a new attempt is queued.
+3. Read the result. `review_scheduled=true` means a new attempt is queued.
+
+The same call also closes an attempt that ended without a verdict and is still
+open, for example because the server could not save its result. The server closes
+such an attempt itself the next time it looks at the review; the call does it at
+once.
 
 A refused call changes nothing. It refuses, for example, when the backlog
 version, assignee or verification id moved, when the backlog could not be read,
-when the review is still running, when it already holds a judgment, or when an
-automatic retry applies. Read the error before drawing a conclusion: a version
+when the review is still running, when it already holds a judgment, or when the
+attempt is closed already. Read the error before drawing a conclusion: a version
 mismatch can come from a change to another Task, so read the version again and
 retry.
 

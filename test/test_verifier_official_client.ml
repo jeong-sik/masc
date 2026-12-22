@@ -59,10 +59,14 @@ receive()
 mcp(2,'tools/list',{})
 mcp(3,'tools/call',{'name':'tool_read_file','arguments':{'file_path':'proof.txt'}})
 mcp(4,'tools/call',{'name':'tool_read_file','arguments':{'file_path':'proof.png'}})
+if mode == 'exit-before-verdict':
+    sys.exit(3)
 if mode != 'missing':
     mcp(5,'tools/call',{'name':'report_review_verdict','arguments':{'verdict':'APPROVE','reason':'read-only fixture receipt'}})
 if mode == 'duplicate':
     mcp(6,'tools/call',{'name':'report_review_verdict','arguments':{'verdict':'REJECT','reason':'duplicate'}})
+if mode == 'exit-after-verdict':
+    sys.exit(3)
 emit({'type':'assistant','parent_tool_use_id':None,'session_id':session,'uuid':'assistant','message':{'role':'assistant','model':'verifier-fixture','content':[{'type':'text','text':'APPROVE (prose is not a verdict)'}]}})
 emit({'type':'result','subtype':'success','is_error':False,'session_id':session,'uuid':'result','result':'APPROVE (prose is not a verdict)','api_error_status':None})
 for line in sys.stdin:
@@ -88,6 +92,10 @@ default = "official.verifier"
 [runtime.exact_output_lanes.verifier_exact]
 slots = ["official.verifier"]
 |} command
+
+(* What an owner answers for an official client: its session reports only to the
+   walk that runs it. *)
+let no_report_remains ~runtime_id:_ = false
 
 let records path = In_channel.with_open_bin path In_channel.input_lines
   |> List.map Yojson.Safe.from_string
@@ -182,6 +190,7 @@ candidates = ["forbidden.verifier", "official.verifier"]
     let system_prompt=Prompt_registry.render_prompt_template Prompt_names.verification_system [] |> Result.get_ok in
     let execution_owner : AR.execution_owner = {keeper_name="owned-official-review";
       session_root=Filename.concat root "original-review-session";
+      report_may_remain=no_report_remains;
       on_execution_ready=(fun ~runtime_id ~execution ->
         check string "exact admitted CLI runtime owns its session" "official.verifier" runtime_id;
         check int "owner is confirmed before the client starts" launches_before_review
@@ -209,7 +218,8 @@ candidates = ["forbidden.verifier", "official.verifier"]
   let result = review () in
   if owned then check bool "valid CLI verifier remains supported with an original owner" true !owner_confirmed;
   (match mode, result.AR.verdict, result.gate with
-   | ("valid" | "large-read"), Some (AR.Approve "read-only fixture receipt"), AR.Structured_tool -> ()
+   | ("valid" | "large-read" | "exit-after-verdict"), Some (AR.Approve "read-only fixture receipt"),
+     AR.Structured_tool -> ()
    | "missing", None, AR.Invalid_verdict -> ()
    | "duplicate", None, AR.Evaluator_unavailable -> ()
    | _ -> failf "unexpected verdict outcome: gate=%s detail=%s"
@@ -392,6 +402,64 @@ let test_failed_review_leaves_no_failed_attempt_mark () =
   in
   check bool "the slot holds no failed-attempt mark" true (Option.is_none failed_attempt)
 
+(* A client that exits in the middle of an owned review leaves nothing that can
+   still report. The next slot is asked in the same walk; a slot without a next
+   one is named for a retry. *)
+let test_owned_review_outlives_a_lost_client () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  Eio_context.set_env env;
+  Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  Fs_compat.set_fs env#fs;
+  let saved = Runtime.For_testing.snapshot () in
+  let previous_slots = Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
+  let root = Filename.temp_file "verifier-lost-client-" "" in
+  Unix.unlink root; Unix.mkdir root 0o700;
+  Eio.Switch.on_release sw (fun () ->
+    Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn previous_slots;
+    Runtime.For_testing.restore saved;
+    Fs_compat.remove_tree root);
+  let lookup =
+    match VAT.create_goal_proof ~submitted_evidence:[] ~config:(Workspace.default_config root) with
+    | Ok tools -> { AR.schemas = VAT.schemas tools; dispatch = VAT.dispatch tools }
+    | Error detail -> fail detail
+  in
+  let lost, _ = fixture_script root ~mode:"exit-before-verdict" in
+  let next, _ = fixture_script root ~mode:"valid" in
+  let config_path = Filename.concat root "runtime.toml" in
+  write config_path (runtime_config lost ^ Printf.sprintf {|
+[providers.next]
+protocol = "claude-code"
+command = %S
+[next.verifier]
+|} next);
+  (match Runtime.init_default ~config_path with Ok () -> () | Error e -> fail e);
+  let system_prompt =
+    Prompt_registry.render_prompt_template Prompt_names.verification_system [] |> Result.get_ok in
+  let review slots =
+    Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn
+      (fun () -> Ok (List.map (fun slot -> slot, Types_core.Cli_slot) slots));
+    let execution_owner : AR.execution_owner =
+      { keeper_name = "lost-client-review"
+      ; session_root = Filename.concat root "original-review-session"
+      ; on_execution_ready = (fun ~runtime_id:_ ~execution:_ -> Ok ())
+      ; report_may_remain = no_report_remains
+      } in
+    AR.review_rendered ~generator_runtime:None ~system_prompt ~execution_owner ~sw:(Some sw)
+      ~prompt:"Read the proof before reporting."
+      ~lookup ~provider_rest:Verification_retry.provider_rest ~base_path:root
+      { AR.task_title = "Owned CLI review"; task_description = "Read the proof"
+      ; completion_notes = "fixture"; agent_name = "producer"; task_id = "task-cli"
+      ; evidence_refs = []; evidence_images = [] }
+  in
+  let handed_over = review [ "official.verifier"; "next.verifier" ] in
+  check string "the next slot gives the verdict" "next.verifier" handed_over.AR.evaluator_runtime;
+  check bool "the review ends with a verdict" true
+    (handed_over.verdict = Some (AR.Approve "read-only fixture receipt"));
+  let alone = review [ "official.verifier" ] in
+  check bool "a lost client gives no verdict" true (Option.is_none alone.AR.verdict);
+  check (list string) "its slot is asked again later" [ "official.verifier" ] alone.retryable_runtimes
+
 (* A verifier review runs the Claude Code client in its own folder under the
    user config directory (#60798). Each case gets a temporary one so the
    review never writes under the runner's HOME. *)
@@ -403,7 +471,7 @@ let () =
   Workspace_metric_hooks.install ();
   Alcotest.run "official-client completion verifier"
     ["actual client dispatch", List.map (fun mode -> test_case mode `Quick (isolated (fun () -> test_review mode)))
-      ["valid"; "missing"; "duplicate"; "large-read"];
+      ["valid"; "missing"; "duplicate"; "large-read"; "exit-after-verdict"];
      "shadow lane", [test_case "verifier uses direct binding while Keeper routing retains its lane" `Quick
        (isolated (fun () -> test_review ~shadow_lane:true "valid"))];
      "original ownership", [test_case "owned CLI remains supported and binds before dispatch" `Quick
@@ -411,4 +479,6 @@ let () =
      "admission", [test_case "unsafe direct clients and lanes never spawn" `Quick
        (isolated test_unsafe_slots_refused_before_spawn)];
      "failure evidence", [test_case "a failed review leaves no failed-attempt mark" `Quick
-       (isolated test_failed_review_leaves_no_failed_attempt_mark)]]
+       (isolated test_failed_review_leaves_no_failed_attempt_mark);
+       test_case "an owned review outlives a lost client" `Quick
+       (isolated test_owned_review_outlives_a_lost_client)]]

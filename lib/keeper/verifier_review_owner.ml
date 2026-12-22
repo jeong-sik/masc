@@ -46,6 +46,23 @@ type load_error =
 
 type verification_scope = All_verifications | Verification of string
 
+(* [Load_store_unavailable] is a store that may come back. A binding, a key or
+   an input the store refuses is refused again the next time, so it is the
+   original that is wrong. A record file that does not decode still comes from
+   the store as [Store_unavailable]. *)
+let load_error_of_owner (error : Owner.error) =
+  match error with
+  | Owner.Store_unavailable _ -> Load_store_unavailable (Owner.error_to_string error)
+  | Owner.Binding_conflict | Owner.Invalid_identity _ | Owner.Invalid_request _ ->
+    Corrupt_original (Owner.error_to_string error)
+
+let load_error_of_update (error : Owner.update_error) =
+  match error with
+  | Owner.Ownership_error error -> load_error_of_owner error
+  (* The record moved on: the next look reads what it holds by then. *)
+  | Owner.State_conflict -> Load_store_unavailable (Owner.update_error_to_string error)
+  | Owner.Invalid_transition _ -> Corrupt_original (Owner.update_error_to_string error)
+
 let map_retain_error ~request_id (err : Owner.error) : retain_error =
   match err with
   | Owner.Binding_conflict -> Already_retained request_id
@@ -109,12 +126,7 @@ let load ~store ~verification_id ~attempt =
     |> Result.map_error (fun detail -> Corrupt_original detail)
   in
   let* existing =
-    Owner.load ~store ~scope ~request_id
-    |> Result.map_error (function
-      | Owner.Store_unavailable detail -> Load_store_unavailable detail
-      | Owner.Binding_conflict -> Load_store_unavailable "verifier review owner binding conflict"
-      | Owner.Invalid_identity detail -> Load_store_unavailable detail
-      | Owner.Invalid_request detail -> Load_store_unavailable detail)
+    Owner.load ~store ~scope ~request_id |> Result.map_error load_error_of_owner
   in
   match existing with
   | None -> Error Not_found
@@ -149,7 +161,7 @@ let load_for_destination ~store ~verification_id ~attempt ~installation_id ~pack
   let* request_id = attempt_request_id ~verification_id ~attempt
     |> Result.map_error (fun detail -> Corrupt_original detail) in
   let* existing = Owner.load ~store ~scope ~request_id
-    |> Result.map_error (fun error -> Load_store_unavailable (Owner.error_to_string error)) in
+    |> Result.map_error load_error_of_owner in
   match existing with
   | None -> Error Not_found
   | Some record ->
@@ -178,7 +190,7 @@ let load_retained ~store ~verification_id ~attempt ~installation_id ~package_id 
   let* request_id = attempt_request_id ~verification_id ~attempt
     |> Result.map_error (fun d -> Corrupt_original d) in
   let* record = Owner.load ~store ~scope ~request_id
-    |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e)) in
+    |> Result.map_error load_error_of_owner in
   match record with
   | None -> Error Not_found
   | Some record ->
@@ -188,7 +200,7 @@ let load_retained ~store ~verification_id ~attempt ~installation_id ~package_id 
 
 let advance_events_with ~publish ~store retained events =
   match publish ~store ~expected:retained.record ~events with
-  | Error error -> Error (Load_store_unavailable (Owner.update_error_to_string error))
+  | Error error -> Error (load_error_of_update error)
   | Ok (Owner.Unconfirmed detail) -> Error (Load_store_unavailable
       ("verifier progress publication unconfirmed; restore original before any effect: " ^ detail))
   | Ok (Owner.Already_stored _) when List.exists (function Progress.Dispatch_intended -> true
@@ -296,7 +308,7 @@ let known_observations = function
       let* reached,failed=state in
       match Verifier_review_ending.of_observation observation,observation with
       (* An execution that ended without a settled report: its record says how. *)
-      | Some (id,(Verifier_review_ending.Succeeded | Failed | Cancelled | Owner_lost)),_ ->
+      | Some (id,(Verifier_review_ending.Succeeded | Failed | Cancelled | Owner_lost | Unrecorded)),_ ->
         Ok (reached,id::failed)
       | None,`Assoc fields when List.sort String.compare (List.map fst fields)=["fact"]
           && List.assoc "fact" fields=`String "admission_refused" -> Ok (reached,failed)
@@ -410,14 +422,22 @@ let operator_reconciliation_to_json reconciliation ~result =
   let+ _ = operator_reconciliation_of_json json in
   json
 
+let no_reviewer_reached_schema = "verifier_review_no_reviewer_reached/v1"
+let no_reviewer_reached = `Assoc [ "schema", `String no_reviewer_reached_schema ]
+
 type execution_refusal =
   | Reviewer_refusal of AR.review_result
   | Operator_reconciled of operator_reconciliation * AR.review_result
+  | No_reviewer_reached
 
 let execution_refusal_of_json json =
   match json with
   | `Assoc fields ->
     (match List.assoc_opt "schema" fields with
+     | Some (`String schema) when String.equal schema no_reviewer_reached_schema ->
+       if Yojson.Safe.equal json no_reviewer_reached
+       then Ok No_reviewer_reached
+       else Error "invalid refusal of an attempt that reached no reviewer"
      | Some (`String schema) when String.equal schema operator_reconciliation_schema ->
        let+ reconciliation, result = operator_reconciliation_of_json json in
        Operator_reconciled (reconciliation, result)
@@ -429,20 +449,16 @@ let execution_refusal_of_json json =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "original execution refusal must be an object"
 
-(* A successor needs a refusal that authorizes one: an execution refusal that
-   names a runtime to review again, an explicit operator reconciliation, or a
-   before-dispatch refusal whose closed evidence says what moved away from this
-   original. The stage decides which evidence to read. *)
+(* A successor needs a refusal that authorizes one: closed execution evidence
+   that says the attempt ended without a verdict, or a before-dispatch refusal
+   whose closed evidence says what moved away from this original. The stage
+   decides which evidence to read. *)
 let successor_authorized original (refusal : Progress.refusal) =
   match refusal.stage with
   | Progress.Execution ->
     let* decoded = execution_refusal_of_json refusal.evidence in
     (match decoded with
-     | Operator_reconciled _ -> Ok ()
-     | Reviewer_refusal result ->
-       (match result.AR.retryable_runtimes with
-        | _ :: _ -> Ok ()
-        | [] -> Error "original refusal has no typed safe retry"))
+     | Reviewer_refusal _ | Operator_reconciled _ | No_reviewer_reached -> Ok ())
   | Progress.Before_dispatch ->
     let* change = Verifier_review_authority_change.of_json refusal.evidence in
     if Verifier_review_authority_change.begins_at ~authority:(V.authority_binding original)
@@ -545,7 +561,7 @@ let selected_records ~store ~selection =
   match selection with
   | All_verifications ->
     Owner.load_scope ~store ~scope
-    |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e))
+    |> Result.map_error load_error_of_owner
   | Verification verification_id when String.trim verification_id = "" ->
     Error (Corrupt_original "verifier selection requires a non-blank verification_id")
   | Verification verification_id ->
@@ -584,7 +600,7 @@ let selected_records ~store ~selection =
     in
     let* loaded =
       Owner.load_scope_matching ~store ~scope ~keep ~verify_skipped
-      |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e))
+      |> Result.map_error load_error_of_owner
     in
     let* records = loaded in
     let* selected = List.fold_left (fun acc record ->
@@ -653,7 +669,7 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
     let* request_id=attempt_request_id ~verification_id ~attempt:(V.attempt child)
       |> Result.map_error corrupt in
     let* successor=Owner.prepare_successor ~store ~scope ~request_id ~request:(V.to_json child)
-      |> Result.map_error (fun e -> Load (Load_store_unavailable (Owner.error_to_string e))) in
+      |> Result.map_error (fun error -> Load (load_error_of_owner error)) in
     let* parent=advance ~store parent (Progress.Successor_intended successor) |> loaded in
     let* child=retain_child parent successor child |> loaded in Ok (V.attempt child.original) in
   let rec walk parent rest =
@@ -663,7 +679,7 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
       let* child = loaded (match rest with
         | child::_ -> Ok child.original
         | [] -> let* json = Owner.load_successor_request ~store ~scope successor
-            |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e)) in
+            |> Result.map_error load_error_of_owner in
           V.of_json json |> Result.map_error (fun d -> Corrupt_original d)) in
       let* expected_key=attempt_request_id ~verification_id ~attempt:(V.attempt child)
         |> Result.map_error corrupt in
@@ -671,22 +687,12 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
         else Error (corrupt "verifier successor key differs") in
       let* child=retain_child parent successor child |> loaded in
       walk child (match rest with [] -> [] | _::tail -> tail)
-    | Progress.Rejected {stage=Progress.Execution;evidence},[] ->
-      (* A refusal that cannot be read is an error; a reviewer refusal that
-         names no runtime to review again leaves the next move to a producer or
-         an operator; an explicit operator reconciliation always opens the next
-         attempt under the current lookup authority. *)
-      let* refused = execution_refusal_of_json evidence |> Result.map_error corrupt in
-      (match refused with
-       | Operator_reconciled _ -> allocate parent
-       | Reviewer_refusal result ->
-         (match result.AR.retryable_runtimes with
-          | [] -> Ok (V.attempt parent.original)
-          | _ :: _ -> allocate parent))
-    | Progress.Rejected ({stage=Progress.Before_dispatch;_} as refusal),[] ->
-      (* The same question met another lookup authority
-         or answer format before dispatch. The next attempt asks it again with
-         the current authority, whatever the refused attempt held. *)
+    | Progress.Rejected refusal,[] ->
+      (* A refused attempt is over. Restoring it would answer this wake with
+         what the lane said before, so the wake asks the question again as the
+         next attempt, under the lookup authority current now. The runtimes a
+         refusal names date the lane's own retry; they do not decide whether a
+         wake may ask. A refusal that cannot be read is an error. *)
       let* () = successor_authorized parent.original refusal |> Result.map_error corrupt in
       allocate parent
     | (Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
@@ -812,7 +818,7 @@ let pending_commits ~terminal_pending ~store ~selection ~installation_id ~packag
    archive directory. If a later change ever moves an attempt that is not the
    last, this lookup stops at that gap and answers for the attempts before it.
    The later ones then wait for a whole-scope read, which runs at boot and
-   after a failed backlog read and reads every record. A record that is there
+   when the reviewers changed and reads every record. A record that is there
    and cannot be read is an error; it is never taken for the end. *)
 let attempts_by_name ~store ~verification_id ~installation_id ~package_id =
   if String.trim verification_id = ""

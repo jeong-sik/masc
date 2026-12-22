@@ -344,6 +344,26 @@ let install () =
       | Some owner -> owner.Task.Anti_rationalization.keeper_name
       | None -> "completion-review-" ^ Random_id.uuid_v7 () in
     let selected_runtime_id = ref None in
+    (* A reported verdict stands when its session fails afterwards: the report
+       tool has already answered that it was recorded, so the review hears of no
+       failure. A contradicted report is no verdict. *)
+    let verdict_stands () =
+      match !verdict_call with
+      | { Task.Anti_rationalization.recorded = Some _; violation = None; refusal = _ } -> true
+      | { recorded = None; violation = (Some _ | None); refusal = _ }
+      | { recorded = Some _; violation = Some _; refusal = _ } -> false
+    in
+    let on_runtime_attempt_error ~runtime_id ~attempt ~dispatch error =
+      if not (verdict_stands ())
+      then on_runtime_attempt_error ~runtime_id ~attempt ~dispatch error
+    in
+    let reply selected_runtime_id =
+      Ok
+        { Task.Anti_rationalization.selected_runtime_id
+        ; verdict = !verdict_call.recorded
+        ; evaluator_execution = !evaluator_execution
+        }
+    in
     match
       Masc_agent_core_bridge.run_safe ~caller:Masc_agent_core_bridge.Anti_rationalization (fun () ->
         match Runtime.verifier_exact_slot_admission ~candidate_kind ~runtime_id:evaluator_runtime with
@@ -447,9 +467,15 @@ let install () =
               ("task completion verdict protocol violation: " ^ detail))
        | None ->
          (match !selected_runtime_id with
-          | Some selected_runtime_id -> Ok {Task.Anti_rationalization.selected_runtime_id;
-              verdict= !verdict_call.recorded; evaluator_execution= !evaluator_execution}
+          | Some selected_runtime_id -> reply selected_runtime_id
           | None -> Error (Agent_core.Error.Internal "verifier dispatch omitted its selected runtime")))
+    | Error error when verdict_stands () ->
+      (* A slot asks one runtime, so the session that failed is the slot's. *)
+      Log.Task.warn
+        "[anti-rationalization] the reviewer session failed after its verdict was recorded; the verdict stands runtime=%s: %s"
+        evaluator_runtime
+        (Agent_core.Error.to_string error);
+      reply evaluator_runtime
     | Error err ->
       Error err);
 

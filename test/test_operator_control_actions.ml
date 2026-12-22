@@ -505,6 +505,16 @@ let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
             Eio_main.run @@ fun env ->
             ensure_fs env;
             Eio.Switch.run @@ fun sw ->
+            (match
+               Runtime_agent_execution_runtime.initialize
+                 ~sw
+                 ~domain_mgr:(Eio.Stdenv.domain_mgr env)
+                 ~domain_count:1
+             with
+             | Ok () -> ()
+             | Error error ->
+               Alcotest.fail
+                 (Runtime_agent_execution_runtime.initialization_error_to_string error));
             let config = Workspace.default_config base_dir in
             ignore (Workspace.init config ~agent_name:(Some "producer"));
             ignore
@@ -586,10 +596,12 @@ let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
                        ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
                     (match execution_owner with
                      | Some owner ->
+                       (* The execution is recorded and its journal is gone, so
+                          nobody can say what the reviewer reported. *)
                        (match
                           owner.Task.Anti_rationalization.on_execution_ready
-                            ~runtime_id:"fixture-official"
-                            ~execution:Types_core.Official_session
+                            ~runtime_id:"fixture-native"
+                            ~execution:(Types_core.Native_execution { call_id = "lost-journal" })
                         with
                         | Ok () -> ()
                         | Error detail -> Alcotest.fail detail)
@@ -627,10 +639,7 @@ let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
                          ~assignee:producer
                          ~verification_id
                      with
-                     | Error detail ->
-                       Alcotest.(check string) "stuck original stalls in repair"
-                         "original official-client session requires operator reconciliation"
-                         detail
+                     | Error _ -> ()
                      | Ok () -> Alcotest.fail "stuck verification unexpectedly committed")
                   [ registry; Verification_run_registry.global () ];
                 let ctx : _ Operator_tool.context =

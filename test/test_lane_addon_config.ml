@@ -2270,9 +2270,11 @@ let cached_before_alias ~inventory () = with_directory (fun root packages direct
   let held = read first in
   let folder = if inventory then "two" else "one" in
   Unix.symlink folder (Filename.concat packages "current");
-  add_sibling packages;
+  let previous = (Unix.stat packages).st_mtime in
+  Unix.utimes packages previous (previous -. 1.);
   let second = declare "second" "current" in
-  let confirm () =
+  check bool "a standalone read can reuse the original declaration" true (read first == held);
+  let check_again () =
     if inventory then (
       let snapshot = Config.load ~packages ~workspace:root ~directory in
       check bool "both declarations can be reconciled" true snapshot.complete;
@@ -2280,8 +2282,9 @@ let cached_before_alias ~inventory () = with_directory (fun root packages direct
       check (list string) "old physical name and new alias" ["one"; "two"]
         (List.map (fun (d : Config.declaration) -> d.package.title) snapshot.declarations))
     else check string "new alias can use the same manifest" folder (read second).package.title in
-  confirm ();
-  confirm ();
+  check_again ();
+  check_again ();
+  (* Keep both ephemeron keys alive to test actual cache reuse. *)
   check string "previous value" "one" (Sys.opaque_identity held).package.title;
   ignore (Sys.opaque_identity first))
 

@@ -661,11 +661,13 @@ type stream_transport =
 type plan_phase =
   | Plan_working
   | Plan_awaiting_approval
+  | Plan_awaiting_dashboard_approval
   | Plan_completed
 
 let plan_title = function
   | Plan_working -> "Working on tools"
   | Plan_awaiting_approval -> "Waiting for approval"
+  | Plan_awaiting_dashboard_approval -> "Waiting for approval in the dashboard"
   | Plan_completed -> "Completed"
 
 type stream_text_state =
@@ -1416,6 +1418,12 @@ let adapter_loop_with_transport
     ref String_map.empty
   in
   let registered_approval_ids : string list ref = ref [] in
+  (* With no buttons posted here, the live title says where to answer, so
+     the thread keeps no extra message. *)
+  let awaiting_phase () =
+    if String_map.is_empty !approval_messages then Plan_awaiting_dashboard_approval
+    else Plan_awaiting_approval
+  in
   let update_posted_approval ~ts ~tool_call_name ~outcome_label ~actor =
     match update_approval with
     | None -> ()
@@ -1659,7 +1667,7 @@ let adapter_loop_with_transport
     | [] -> stream := Not_started
     | carried ->
       let phase =
-        if !open_approvals <> [] || !awaiting_approval then Plan_awaiting_approval
+        if !open_approvals <> [] || !awaiting_approval then awaiting_phase ()
         else Plan_working
       in
       let chunks =
@@ -2127,7 +2135,7 @@ let adapter_loop_with_transport
   let deliver_blocks ~blocks =
     if stream_has_markdown !stream then discard_stream_for_replacement ();
     let target_phase =
-      if !awaiting_approval then Plan_awaiting_approval else Plan_completed
+      if !awaiting_approval then awaiting_phase () else Plan_completed
     in
     match stream_transport, !stream with
     | Some transport, Open { ts; card_ids; has_plan; plan_phase; text_state = _ } ->
@@ -2763,7 +2771,6 @@ let adapter_loop_with_transport
         { tool_call_id; approval_id; tool_call_name; args; question; because } ->
         if not (List.mem approval_id !open_approvals) then
           open_approvals := approval_id :: !open_approvals;
-        emit_plan_update Plan_awaiting_approval;
         if not (String_map.mem approval_id !approval_messages) then begin
           match post_approval () with
           | None -> ()
@@ -2818,6 +2825,7 @@ let adapter_loop_with_transport
                     "keeper_chat_slack: failed to post tool approval prompt approval_id=%s: %s"
                     approval_id (Format.asprintf "%a" pp_error error)))
         end;
+        emit_plan_update (awaiting_phase ());
         update_activity Session_suspended;
         loop ()
     | Tool_approval_settled { tool_call_id = _; approval_id; outcome } ->

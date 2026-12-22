@@ -7,7 +7,7 @@ Records the question and returns; continue independent work while waiting. Recor
 arrive in a separate wake with the original questions, context and supplied
 Task/Goal IDs and the calling execution when observed by the host. Use for missing external decisions. Tool approvals use the Gate.
 Everyone in the Slack conversation can read the question. Check `slack_post` and do not repost it. MASC can render a single choice question as buttons or a menu for the registered Slack owner. Multiple selections require submit. The dashboard remains available.
-A Discord question is visible in that channel. Check `discord_post` and do not repost it. For a direct chat, the person who started it may answer a single question via buttons, a menu or a free-text modal. The dashboard remains available. The answer returns to the original conversation."""
+A Discord question is visible in that channel. Check `discord_post` and do not repost it. An operator Keeper can offer buttons, a menu or a free-text modal for one question when the conversation has a recorded initiator. Only that person may answer there. The dashboard remains available. The answer returns to the original conversation."""
 # 지연 판단은 호출 수가 아니라 그 도구가 필요했던 서로 다른 턴 수로 한다
 # (masc #32062): 실으면 스키마 x 요청 수, 지연하면 필요했던 턴 수 x 표면 바이트다.
 # HTTP 레인 운영 기록의 두 기간(2026-11-22..25 요청 4,704건, 2026-11-26..29

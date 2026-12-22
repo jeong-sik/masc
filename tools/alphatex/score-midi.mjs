@@ -9,15 +9,12 @@ import { readScore } from './engine.mjs'
 import { meterBytes, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
 
 const legatoSlide = alphaTab.model.SlideOutType.Legato
-const instrumentChange = alphaTab.model.AutomationType.Instrument
 const ticksPerQuarter = 960
 // A brush longer than its beat gives notes that end before they start, and
 // some players drop a note that ends as it starts. This is about 5 ms.
 const shortestNote = 10
 const drumChannel = 9
 const melodicChannels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
-const alphaTexProgram = 25
-const standardKit = 0
 const wheelCenter = 8192
 const wheelMax = 16383
 // alphaTab counts 512 steps to a semitone and sets every channel to a bend range
@@ -201,13 +198,6 @@ function trackEvents({ controls, lanes, routes }) {
   })
 }
 
-// alphaTex starts every track as the steel guitar, and hands that number to the
-// first beat of the drums too. There it would pick a TR-808 kit.
-function startOnStandardKit(track) {
-  const start = track.staves[0].bars[0].voices[0].beats[0].automations.find(({ type }) => type === instrumentChange)
-  if (start.value === alphaTexProgram) start.value = standardKit
-}
-
 function selected(tracks, count) {
   if (tracks === undefined) return () => true
   if (!Array.isArray(tracks) || tracks.length === 0 || tracks.some(index => !Number.isInteger(index) || index < 0 || index >= count)) {
@@ -223,7 +213,6 @@ export function scoreMidi(source, { tracks, notation } = {}) {
   const { score, settings } = readScore(source)
   const sounds = selected(tracks, score.tracks.length)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
-  if (!(source instanceof Uint8Array)) score.tracks.filter(isDrums).forEach(startOnStandardKit)
   const played = performance(score, settings)
   const parts = played.tracks.map((track, index) => {
     const drums = isDrums(score.tracks[index])

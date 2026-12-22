@@ -57,3 +57,8 @@ val connect :
 (** Nothing is left behind when it fails: a pasted key is kept in a private
     file of the operator only once an account names it. No model is called; an
     address is asked which models it has. *)
+
+val listed :
+  base_path:string -> string -> (Runtime_model_discovery.model list, refusal) result
+(** The models the server of an account says it has. An official client has no
+    such list. *)

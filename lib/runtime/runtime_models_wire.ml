@@ -436,6 +436,12 @@ let refusal_to_yojson refusal : Yojson.Safe.t =
   `Assoc (("code", text code) :: fields)
 ;;
 
+let step_refusal_to_yojson refusal : Yojson.Safe.t =
+  let code, fields = refusal_fields refusal in
+  let is_place (key, _) = List.mem key [ "order"; "job"; "seat"; "step"; "path" ] in
+  `Assoc (("code", text code) :: List.filter (fun field -> not (is_place field)) fields)
+;;
+
 let refusal_text : refusal -> string = function
   | Already_connected account -> Printf.sprintf "account %S gets in the same way" account
   | Order_absent order -> Printf.sprintf "no order is called %S" order

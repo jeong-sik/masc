@@ -1113,3 +1113,17 @@ let exec_ssh_endpoint_note (cfg : config) (name : string) : string option =
 let binding_key (b : binding) : string =
   Runtime_binding_key.make ~provider_id:b.provider_id ~model_id:b.model_id
 ;;
+
+let alone (config : config) provider binding : config =
+  { config with
+    providers = [ provider ]
+  ; bindings = [ binding ]
+  ; default_runtime_id = Some (binding_key binding)
+  ; spare_lane_id = None
+  ; keeper_assignments = []
+  ; media = empty_media_overrides
+  ; orders = no_orders
+  ; lane_decls = []
+  ; exact_output_lane_decls = []
+  }
+;;

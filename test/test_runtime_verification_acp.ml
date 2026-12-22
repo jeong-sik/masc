@@ -64,6 +64,9 @@ tools-support = true
       (not unsupported.Verify.tool_called &&
        match unsupported.failure with Some (Verify.Provider_rejected _) -> true | _ -> false)
   in
+  let spent = probe "chosen" "spent" in
+  check bool "a plan that is used up is told as one" true
+    (match spent.failure with Some (Verify.Quota_exhausted _) -> true | _ -> false);
   refused (probe "chosen" "options");
   refused (probe "chosen" "empty");
   let accepted = probe "chosen" "accepted" in

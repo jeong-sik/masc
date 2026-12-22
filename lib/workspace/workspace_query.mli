@@ -201,6 +201,21 @@ val is_agent_session_bound : config -> agent_name:string -> bool
     and rows with no recorded origin remain available in the full log. *)
 val is_posted_message : Masc_domain.message -> bool
 
+type workspace_overview =
+  | Workspace_absent of string list
+  | Workspace_observed of
+      { agent_sources : (Masc_domain.agent * agent_source) list
+      ; roster_failures : string list
+      ; backlog : (Workspace_backlog.backlog_observation, string) result
+      ; recent_messages : Masc_domain.message list
+      }
+
+val observe_overview : ?message_limit:int -> config -> workspace_overview
+(** Read a roster and backlog using one observation of membership, also
+    reading messages when [message_limit] is positive. An absent workspace
+    may carry a membership read error. This is a read-only view, not a
+    transaction across files. *)
+
 (** Return raw messages since [since_seq], up to [limit]. *)
 val get_messages_raw :
   config -> since_seq:int -> limit:int -> Masc_domain.message list

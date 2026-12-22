@@ -520,11 +520,11 @@ let get_agents_raw config =
     presenting a short list as a complete one. *)
 let active_agent_sources ?known_state ~runtime_gap config =
   match state_backed_active_agents ?known_state config with
-  | None -> [], []
+  | None -> Error []
   | Some (_, (_ :: _ as failures)) when not (is_initialized config) ->
       (* An unreadable name, e.g. a dangling link, does not establish
          a workspace to which file and runtime agents can belong. *)
-      [], failures
+      Error failures
   | Some (members, state_failures) ->
     let tag source agents = List.map (fun agent -> agent, source) agents in
     let agents_path = agents_dir config in
@@ -538,14 +538,20 @@ let active_agent_sources ?known_state ~runtime_gap config =
     let workspace_agents = tag Agent_record records in
     let state_agents = tag Workspace_state members in
     let runtime, runtime_failure = active_runtime_agents config in
-    ( merge_sourced (merge_sourced workspace_agents state_agents) (tag Keeper_registry runtime)
+    Ok ( merge_sourced (merge_sourced workspace_agents state_agents) (tag Keeper_registry runtime)
     , record_failures @ state_failures @ Option.to_list (Option.map runtime_gap runtime_failure) )
 
-let get_active_agent_sources_observed config =
+let public_agent_sources config =
   active_agent_sources ~runtime_gap:(fun _ -> "runtime agent roster unavailable") config
 
+let roster_or_empty = function
+  | Ok observations -> observations
+  | Error failures -> [], failures
+
+let get_active_agent_sources_observed config = roster_or_empty (public_agent_sources config)
+
 let get_active_agents_observed ?known_state config =
-  let rows, failures = active_agent_sources ?known_state ~runtime_gap:Fun.id config in
+  let rows, failures = roster_or_empty (active_agent_sources ?known_state ~runtime_gap:Fun.id config) in
   List.map fst rows, failures
 
 (** Return active agents only.  Returns [[]] when MASC is not
@@ -1020,17 +1026,31 @@ let collect_recent_messages config ~msgs_path ~since_seq ~limit ~scan ~warn_labe
 
 (** Get raw message list (for dashboard).
     Returns [[]] when MASC is not initialized. *)
-let get_messages_raw config ~since_seq ~limit =
-  if not (is_initialized config) then []
+let recent_messages config ~since_seq ~limit =
+  if limit <= 0 then []
   else
-    let msgs_path = messages_dir config in
-    collect_recent_messages
-      config
-      ~msgs_path
-      ~since_seq
-      ~limit
-      ~scan:Newest_window
-      ~warn_label:"message"
+    collect_recent_messages config ~msgs_path:(messages_dir config)
+      ~since_seq ~limit ~scan:Newest_window ~warn_label:"message"
+
+let get_messages_raw config ~since_seq ~limit =
+  if is_initialized config then recent_messages config ~since_seq ~limit else []
+
+type workspace_overview =
+  | Workspace_absent of string list
+  | Workspace_observed of
+      { agent_sources : (Masc_domain.agent * agent_source) list
+      ; roster_failures : string list
+      ; backlog : (Workspace_backlog.backlog_observation, string) result
+      ; recent_messages : Masc_domain.message list
+      }
+
+let observe_overview ?(message_limit = 0) config =
+  match public_agent_sources config with
+  | Error failures -> Workspace_absent failures
+  | Ok (agent_sources, roster_failures) ->
+      let backlog = read_backlog_observation_with_source_r config in
+      let recent_messages = recent_messages config ~since_seq:0 ~limit:message_limit in
+      Workspace_observed { agent_sources; roster_failures; backlog; recent_messages }
 
 let get_messages_matching config ~since_seq ~limit ~keep =
   if not (is_initialized config) then []

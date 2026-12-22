@@ -619,6 +619,10 @@ derived automatically from each configured binding's model catalog row,
 transport contract, live ACP probe, and explicit `[models.<id>.capabilities]`
 overrides. (`[runtime].media_failover` was removed and is rejected at load.)
 
+Either key may hold one step instead of a runtime binding id, as in
+`vision_reader = { service = "gemini", model = "gemini-3.5-flash" }`. The seat
+then calls the first account of that service that is on.
+
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `vision_reader` | runtime binding id | optional explicit vision fallback binding for text-only runtimes (`keeper_analyze_image` and text-only attempt projection). When explicitly set, delegated vision fallback is **strictly pinned** to this binding so calls never spill over to unchosen paid providers. When omitted, MASC auto-discovers configured healthy vision-capable runtimes. |
@@ -644,9 +648,25 @@ name a lane instead of a single runtime.
 | Key | Meaning |
 | --- | --- |
 | `enabled` | bool, default `true` (a required lane cannot be disabled) |
-| `slots` | runtime ids, walked in the order written. HTTP and official-client ids share this one list |
+| `steps` | services and models, asked in the order written, with the keys an order's step has ([RFC](rfc/RFC-models-are-accounts-and-orders.md), D2). The walk calls every account of a step before the next step |
+| `slots` | runtime ids, walked in the order written. HTTP and official-client ids share this one list. Refused beside `steps` |
 | `max_output_tokens` | positive int output budget |
-| `thinking` | bool thinking control |
+| `thinking` | bool thinking control. Refused beside `steps`: a step says itself how its model thinks |
+
+```toml
+[runtime.exact_output_lanes.librarian_exact]
+steps = [
+  { service = "claude-code", model = "claude-haiku-5-5", effort = "low" },
+  { service = "glm-coding", model = "glm-5.3-flash" },
+]
+max_output_tokens = 8000
+```
+
+`[runtime].max-context` caps the window of these runtimes as it does for an
+order. An enabled lane is refused when no account that is on answers any of its
+steps; the steps of a disabled lane may wait for one.
+
+A table may list runtime ids instead:
 
 ```toml
 [runtime.exact_output_lanes.librarian_exact]
@@ -687,15 +707,14 @@ not called before that time. A slot whose seats are full is passed, whatever
 its kind; when every remaining slot is full the walk waits for the first seat
 that frees.
 
-**Seats rule** (#53025): an enabled lane whose `slots` entry resolves to an
-official client whose binding declares no `max-concurrent` is refused at load,
-built-in and add-on lanes alike. The refusal is
+**Seats rule** (#53025): an enabled lane that walks an official client whose
+account declares no `max-concurrent` is refused at load, built-in and add-on
+lanes alike, whether `slots` or `steps` name it. The refusal is
 `Exact_lane_cli_slot_seats_undeclared`
-(`lib/runtime/runtime_config_error.ml`); it names the lane table, the slot and
-the provider, and tells you to add `max-concurrent = <seats>` to the binding
-table of that runtime. A raw-config save is refused the same way. A lane with
-`enabled = false` is not checked, nor is a slot whose binding or provider is
-switched off. See
+(`lib/runtime/runtime_config_error.ml`); it names the lane table and the key to
+add, `[providers.<account>].max-concurrent`. A raw-config save is refused the
+same way. A lane with `enabled = false` is not checked, nor is a slot whose
+binding or provider is switched off. See
 [lane add-on TOML](guides/lane-addon-toml.md) and
 [provider admission fairness](guides/provider-admission-fairness.md).
 
@@ -768,11 +787,13 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `reasoning-effort` + `reasoning-uncontrolled` together | two contradictory requests |
 | `max-concurrent` ≤ 0, `max-tokens` ≤ 0, non-positive `max-context` | meaningless values are rejected, not downgraded |
 | `admission-priority-run-limit` on an official-client provider, or with no `max-concurrent` binding | nothing waits in the permit queue it would order |
-| exact-output lane with an empty `slots`, while enabled | nothing to run |
+| exact-output lane with an empty `slots` and no `steps`, while enabled | nothing to run |
 | `cli_slots` key in an exact-output lane table | every slot goes in the one `slots` list; move the entries to the end of `slots` (§7) |
 | `[runtime].spare` naming no declared `[runtime.lanes]` table | `Spare_lane_refused` (`Spare_names_exact_lane`, `Spare_names_runtime`, `Spare_not_declared`): the spare is a conversation lane |
 | `[runtime].spare` that is not a string, a `[runtime.spare]` table included | the key holds one lane id |
-| official-client `slots` entry of an enabled exact-output lane whose binding declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
+| official client an enabled exact-output lane walks whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
+| `slots` or `thinking` beside `steps` in an exact-output lane table | a step names its model and says how it thinks (§7) |
+| `steps` of an enabled exact-output lane, or the step of a media seat, that no account that is on answers | nobody to call |
 | `catalog-provider` naming no catalog row, beside the provider's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked only for an enabled provider named by an enabled binding |
 
 Discovery (not load-time): an uncatalogued provider with no credentials

@@ -109,8 +109,8 @@ type cause =
       ; shown : shown
       ; slot : string (** The id of the slot that answered. *)
       ; trace : string
-      (** The trace the question's last unit names. The new facts carry it
-          as their origin and the snapshot the commit leaves names it. *)
+      (** The trace the last unit read names. The new facts carry it as
+          their origin and the snapshot the commit leaves names it. *)
       ; missing : Librarian_unit.missing_at list
       (** What the question could not show of the units it read. *)
       }

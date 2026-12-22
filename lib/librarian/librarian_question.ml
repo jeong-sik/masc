@@ -416,6 +416,26 @@ let has_item ({ kind; _ } : Read_unit.t) =
   | Reset { items; _ } -> not (List.is_empty items)
 ;;
 
+(* A turn whose unit holds nothing an answer could rest on, nearly always
+   because its model call failed. The width narrows by the units that hold
+   items (§7.6), so a run of such turns before the head, each shown with its
+   stimuli, would keep the question as large at every width, and reading
+   would stop there.
+
+   Two outcomes say what became of the turn's messages, so those turns are
+   shown: after [Save_failed] the next turn's items hold them (§5.2), and
+   after [Stale_save] the history does not. So is a turn that lacks a part:
+   the answer is told what is missing. *)
+let says_nothing ({ kind; missing; _ } : Read_unit.t) =
+  match kind with
+  | Turn { outcome; unattributed = []; own = []; _ } ->
+    (match outcome with
+     | Save_failed | Stale_save -> false
+     | Completed | Errored | Cancelled | Close_missing | Process_exited | Rolled_over ->
+       List.is_empty missing)
+  | Turn _ | Reset _ -> false
+;;
+
 let personal_sources index (unit : Read_unit.t) =
   let unit_name = unit_name index in
   List.filter_map
@@ -495,9 +515,12 @@ let make ?world_index ~(lane : Librarian_memory_lane.question_side) ~from ~shows
   if Librarian_question_laws.Refusal.empty_read has_item units
   then Nothing_readable { reach; missing }
   else (
-    let units_line = json_line label_units (`List (List.mapi unit_json units)) in
-    let names = List.mapi (fun index (read : Read_unit.t) -> unit_name index, read.line) units in
-    let personal_sources = List.concat (List.mapi personal_sources units) in
+    let units_shown = List.filter (fun read -> not (says_nothing read)) units in
+    let units_line = json_line label_units (`List (List.mapi unit_json units_shown)) in
+    let names =
+      List.mapi (fun index (read : Read_unit.t) -> unit_name index, read.line) units_shown
+    in
+    let personal_sources = List.concat (List.mapi personal_sources units_shown) in
     (* A question of the item alone has neither Memory line, so its front
        half is the question side's alone and Memory changing leaves its id
        as it was (§7.4). When a read-only World Memory Index snapshot is

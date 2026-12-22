@@ -2396,6 +2396,22 @@ let test_a_client_exit_waits_for_a_running_call () =
        | Ok _ -> fail "a client that left completed the turn")
 ;;
 
+(* The call runs in a fiber of its own, beside one that waits for it. *)
+let test_an_interrupt_inside_a_call_keeps_its_cause () =
+  let tool =
+    probe_with Agent_core.Tool_contract.Serial (fun _ ->
+      raise Keeper_operator_interrupt.Operator_interrupt)
+  in
+  with_fixture ~before_initialize_response:mcp_handshake
+    [ Emit first_call; Emit second_call; Emit assistant; Emit result ]
+    (fun path ->
+       match run_fixture ~dynamic_tools:[ tool ] path with
+       | exception exn ->
+         check bool "the turn ends with the operator's interrupt" true
+           (Keeper_operator_interrupt.is_operator_interrupt exn)
+       | Ok _ | Error _ -> fail "an interrupted call did not end the turn")
+;;
+
 (* Claude Code waits for each call of a tool that has no hint, and the hint
    says the tool changes nothing: a declaration that depends on the input does
    not say that. *)
@@ -5949,6 +5965,8 @@ let () =
             test_no_call_starts_after_the_host_stops_the_turn
         ; test_case "a client exit waits for a running call" `Quick
             test_a_client_exit_waits_for_a_running_call
+        ; test_case "an interrupt inside a call keeps its cause" `Quick
+            test_an_interrupt_inside_a_call_keeps_its_cause
         ; test_case "the read-only hint follows the declaration" `Quick
             test_read_only_hint_follows_the_declaration
         ; test_case "unknown frame types fail closed in both phases" `Quick

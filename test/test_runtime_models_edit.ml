@@ -1138,13 +1138,17 @@ steps = [{ service = "own", model = "small" }]
 
 (* --- Accounts that come and go --- *)
 
-let new_account ~text service entry =
+let new_account ?call service entry config =
   match Runtime_model_services.find (Runtime_service.of_name service) with
   | None -> failf "masc connects no %s" service
   | Some row ->
-    (match Runtime_new_account.of_service (loaded text) row ~label:None entry with
-     | Ok account -> account
+    (match Runtime_new_account.of_service config row ~label:None entry with
+     | Ok account -> Ok { Edit.account; call }
      | Error detail -> failf "no account of %s: %s" service detail)
+;;
+
+let connected ~text accounts changes =
+  Edit.connect ~content:text (loaded text) accounts changes
 ;;
 
 let accounts_of_service text service =
@@ -1169,10 +1173,9 @@ command = "codex"
   let call : Edit.call = { order = "main"; model = "deepseek-flash"; effort = Some High } in
   List.iter
     (fun (label, text, service, (entry : Runtime_new_account.entry), call, accounts) ->
-       let account = new_account ~text service entry in
-       match Edit.connect ~content:text (loaded text) { account; call } with
+       match connected ~text [ new_account ?call service entry ] [] with
        | Error refusals -> failf "%s was refused: %s" label (refusals_text refusals)
-       | Ok plan ->
+       | Ok (plan, _) ->
          check (option string) label (answered_by accounts)
            (accounts_of_service plan.text (Runtime_service.of_name service));
          let steps = List.length (steps_of plan.text "main") in
@@ -1200,15 +1203,55 @@ command = "codex"
       , Some call
       , Schema.Only "deepseek" )
     ];
-  match
-    Edit.connect
-      ~content:file
-      (loaded file)
-      { account = new_account ~text:file "claude-code" Unstated; call = None }
-  with
+  match connected ~text:file [ new_account "claude-code" Unstated ] [] with
   | Error [ Already_connected "first" ] -> ()
   | Error refusals -> failf "the login of the first was refused otherwise: %s" (refusals_text refusals)
   | Ok _ -> fail "one login became two accounts"
+;;
+
+(* What the setup saves for somebody who has none of the accounts the file came
+   with. *)
+let test_one_save_puts_new_accounts_in_place_of_the_first () =
+  let first =
+    {|[runtime]
+default = "main"
+max-context = 400000
+
+[providers.claude-code]
+protocol = "claude-code"
+command = "claude"
+
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
+]
+|}
+  in
+  let key name = Runtime_new_account.Key_variable name in
+  let leaves account = Edit.Disconnect_account { account; with_steps = true } in
+  let deepseek = step ~effort:High "deepseek" "deepseek-flash" in
+  match
+    connected
+      ~text:first
+      [ new_account "deepseek" (key "MASC_TEST_ONE"); new_account "deepseek" (key "MASC_TEST_TWO") ]
+      [ Set_order { id = "main"; steps = [ deepseek ]; max_context = None }
+      ; leaves "claude-code"
+      ; leaves "codex"
+      ]
+  with
+  | Error refusals -> failf "the save was refused: %s" (refusals_text refusals)
+  | Ok (plan, accounts) ->
+    let ids = List.map (fun (account : Schema.provider) -> account.id) in
+    check (list string) "each account has a name of its own" [ "deepseek"; "deepseek-2" ]
+      (ids accounts);
+    check (list string) "the first accounts are gone" [ "deepseek"; "deepseek-2" ]
+      (ids (loaded plan.text).providers);
+    check bool "Keepers call the new ones" true (steps_of plan.text "main" = [ deepseek ])
 ;;
 
 let test_an_account_leaves () =
@@ -1708,6 +1751,10 @@ let () =
             test_a_file_without_orders_gets_its_first
         ; test_case "a table written otherwise" `Quick test_a_table_written_otherwise
         ; test_case "a new account answers last" `Quick test_a_new_account_answers_last
+        ; test_case
+            "one save puts new accounts in place of the first"
+            `Quick
+            test_one_save_puts_new_accounts_in_place_of_the_first
         ; test_case "an account leaves" `Quick test_an_account_leaves
         ; test_case
             "an account leaves the jobs and the seats"

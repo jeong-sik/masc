@@ -22,3 +22,12 @@ val types :
   'ctx types
 (** A type of one name is one value in a schema: those that both answer are
     made once, and the two that other fields answer too are given. *)
+
+(** {1 Names}
+
+    The members of the enums, for [masc models found], which says the same
+    outside GraphQL. *)
+
+val billing_name : Models_account_view.billing -> string
+val source_name : Models_connect_view.source -> string
+val by_name : Models_connect_view.by -> string

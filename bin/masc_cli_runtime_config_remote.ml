@@ -483,9 +483,10 @@ let receipt_body ~clock server id =
 let sample_receipt ~clock server id =
   Result.bind (receipt_body ~clock server id) (Sample_client.parse_receipt id)
 
-let sample ~clock server ~request_id ~request ~emit =
+(* A request whose answer streams is sent once: the cached cookie is refreshed
+   on a read before it. *)
+let with_confirmed_session ~clock server send =
   let open Result.Syntax in
-  (* Refresh the cached cookie on a read before sending the paid request. *)
   let* status, _ =
     get_with_session_refresh ~clock ~url:(server.origin ^ "/auth/session") server
   in
@@ -493,11 +494,32 @@ let sample ~clock server ~request_id ~request ~emit =
     if status = 200 then Ok ()
     else Error (Printf.sprintf "The workspace server did not confirm the local operator session (HTTP %d)." status)
   in
-  checked server ~refused:Result.error (fun () ->
+  checked server ~refused:Result.error send
+
+let post_events ~clock server ~path ~body ~on_chunk =
+  Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
+    ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
+    ~url:(server.origin ^ path)
+    ~headers:(("accept", "text/event-stream") :: server.headers)
+    ~body ~on_chunk ()
+
+let sample ~clock server ~request_id ~request ~emit =
+  with_confirmed_session ~clock server (fun () ->
     Sample_client.submit ~request_id ~request ~emit ~lookup:(receipt_body ~clock server)
-      ~post:(fun ~body ~on_chunk ->
-        Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
-          ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
-          ~url:(server.origin ^ Sample.path)
-          ~headers:(("accept", "text/event-stream") :: server.headers)
-          ~body ~on_chunk ()))
+      ~post:(post_events ~clock server ~path:Sample.path))
+
+let post_json_events ~clock server ~path body ~emit =
+  with_confirmed_session ~clock server (fun () ->
+    let decoder = Sse_wire.create_decoder () in
+    let on_chunk chunk =
+      List.iter
+        (fun ({ data; id = _ } : Sse_wire.frame) -> emit (Yojson.Safe.from_string data))
+        (Sse_wire.feed decoder chunk)
+    in
+    match post_events ~clock server ~path ~body:(Yojson.Safe.to_string body) ~on_chunk with
+    | Ok (Masc_http_client.Pool.Streamed _) -> Ok ()
+    | Ok (Masc_http_client.Pool.Buffered { status; body; _ }) ->
+      Error (refusal ~action:"the request" ~status body)
+    | Error failure -> Error (Masc_http_client.failure_to_string failure)
+    | exception Yojson.Json_error detail ->
+      Error ("The workspace server sent an event that is not JSON: " ^ detail))

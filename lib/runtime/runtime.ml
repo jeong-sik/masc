@@ -4679,11 +4679,9 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
   |> Result.map fst
 ;;
 
-let connect_account ?runtime_config_path ~expected_source_revision connection =
+let connect_accounts ?runtime_config_path ~expected_source_revision connections changes =
   commit_models_plan ?runtime_config_path ~expected_source_revision (fun ~content config ->
-    let* connection = connection config in
-    Runtime_models_edit.connect ~content config connection
-    |> Result.map (fun plan -> plan, Runtime_new_account.provider connection.Runtime_models_edit.account))
+    Runtime_models_edit.connect ~content config connections changes)
 ;;
 
 let create_runtime_lane ?runtime_config_path ~lane_id ~runtime_ids () =

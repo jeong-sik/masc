@@ -1109,15 +1109,17 @@ val edit_models :
     does. Read, comparison and commit share the config write lock. No change
     at all loads the file as it is now, so an edit made by hand takes effect. *)
 
-val connect_account :
+val connect_accounts :
   ?runtime_config_path:string ->
   expected_source_revision:string ->
   (Runtime_schema.config ->
-  (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result) ->
-  (models_edit * Runtime_schema.provider, models_edit_error) result
-(** {!edit_models} for an account the file does not have, which it answers
-    with. The account is made from the settings read under the lock, so its
-    name is free there. *)
+  (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result)
+  list ->
+  Runtime_models_edit.change list ->
+  (models_edit * Runtime_schema.provider list, models_edit_error) result
+(** {!edit_models} with accounts the file does not have, which it connects
+    before the changes and answers with. Each is made from the settings read
+    under the lock, so its name is free there. *)
 
 type asked_step =
   { account : string  (** The account the step calls first. *)

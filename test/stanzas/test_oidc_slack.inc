@@ -9,4 +9,4 @@
 (test
  (name test_oidc_slack)
  (modules test_oidc_slack)
- (libraries alcotest masc.auth slack_id_token_fixture ptime uri yojson))
+ (libraries alcotest masc.auth masc.masc_core slack_id_token_fixture ptime uri yojson))

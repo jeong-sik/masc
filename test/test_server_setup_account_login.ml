@@ -115,6 +115,17 @@ let boundaries () = Eio_main.run (fun env ->
         check string "an operator's login of a provider without an account-home" "400"
           (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
              ~body:{|{"integration_id":"claude_code"}|});
+        List.iter (fun (label, body, status) ->
+          check string label status
+            (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
+               ~body))
+          [ "a new account of a service", {|{"service":"claude-code"}|}, "503";
+            "a service a person signs in to at a terminal", {|{"service":"muse_code"}|}, "400";
+            "a service that takes a key", {|{"service":"deepseek"}|}, "400";
+            "a service and a row at once",
+            {|{"service":"claude-code","integration_id":"claude_code"}|}, "400";
+            "a new account of an account",
+            {|{"service":"claude-code","expected_scope_id":"a"}|}, "400" ];
         check string "valid terminal size reaches the operator login start" "503"
           (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
              ~body:{|{"integration_id":"antigravity_acp","terminal_size":{"columns":120,"rows":40}}|});

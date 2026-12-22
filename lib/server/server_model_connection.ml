@@ -252,8 +252,14 @@ let spellings address =
   if String.ends_with ~suffix:api_version address then [ address ] else [ address ^ api_version; address ]
 ;;
 
-let wants_a_key status =
-  List.exists (fun known -> Httpun.Status.to_code known = status) [ `Unauthorized; `Forbidden ]
+let wants_a_key = function
+  | Discovery.Http_error status ->
+    List.exists (fun known -> Httpun.Status.to_code known = status) [ `Unauthorized; `Forbidden ]
+  | Discovery.Invalid_connection
+  | Discovery.Credential_unavailable
+  | Discovery.Request_failed
+  | Discovery.Invalid_response
+  | Discovery.Repeated_page -> false
 ;;
 
 (* The spelling the server lists its models under. *)
@@ -273,7 +279,7 @@ let answering_address ~credential address =
       | endpoint :: rest ->
         (match ask endpoint with
          | Ok (_ : Discovery.model list) -> Ok endpoint
-         | Error (Discovery.Http_error status) when wants_a_key status -> Error Key_refused
+         | Error refusal when wants_a_key refusal -> Error Key_refused
          | Error refusal -> first_of refusal rest)
     in
     first_of Discovery.Invalid_connection (spellings address)

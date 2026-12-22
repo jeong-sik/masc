@@ -118,4 +118,38 @@ Section Station.
       + intros [_ [_ E]]. discriminate.
       + intros [_ [_ E]]. exfalso. apply (E r). now left.
   Qed.
+  Let verified := S.validate_match (R.material_mismatch served w obs aired) check.
+
+  Theorem accepted_observation_iff :
+    S.accepted verified = true <->
+    R.clock served w = recorded /\
+      ((recorded = aired /\
+        forall expected, R.required_material (R.due_of served (R.w_occurrence w)) aired = Some expected ->
+                         R.started obs = expected) \/
+       (recorded <> aired /\ exists r,
+          R.describes (R.due_of served (R.w_occurrence w)) w obs aired recorded r = true)).
+  Proof.
+    assert (matched : check = S.Matched <-> R.clock served w = recorded /\ recorded = aired).
+    { unfold check. apply S.matched_iff. exact equality. }
+    unfold verified. rewrite S.validated_iff, accepted_station_iff, matched, R.material_compatible_iff.
+    destruct (same recorded aired) eqn:D.
+    - apply equality in D. tauto.
+    - assert (recorded <> aired).
+      { intro E. assert (same recorded aired = true) by (apply equality; exact E). congruence. }
+      tauto.
+  Qed.
+
+  Theorem missing_material_rejected expected :
+    R.clock served w = recorded -> recorded = aired ->
+    R.required_material (R.due_of served (R.w_occurrence w)) aired = Some expected ->
+    R.started obs <> expected ->
+    verified = S.Unexplained.
+  Proof.
+    intros C A needed wrong.
+    assert (matched : check = S.Matched).
+    { unfold check. apply S.matched_iff; [exact equality|]. now split. }
+    unfold verified. rewrite matched.
+    rewrite (proj2 (R.material_mismatch_iff served w obs aired expected) (conj needed wrong)).
+    reflexivity.
+  Qed.
 End Station.

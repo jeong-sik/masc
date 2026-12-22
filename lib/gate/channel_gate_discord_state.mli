@@ -320,6 +320,12 @@ val send_question :
   channel_id:string -> ?reply_to_message_id:string -> Discord_question.t ->
   (string, send_error) result
 
+val send_document :
+  authorize:Discord_rest_client.authorization ->
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  Discord_rest_client.document -> (string, send_error) result
+(** Send an approved presentation using the current bot. *)
+
 val send_message :
   authorize:Discord_rest_client.authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

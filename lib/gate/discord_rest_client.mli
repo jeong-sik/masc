@@ -19,6 +19,11 @@ val max_files_per_message : int
 (** Most files one Discord message carries. Discord refuses more with JSON
     error 30015, "Maximum number of attachments in a message reached (10)". *)
 
+val max_message_request_bytes : int
+(** Discord's 25 MiB Create Message limit covers the entire encoded body,
+    including JSON, multipart framing and all files.
+    @see <https://docs.discord.com/developers/resources/message#create-message> Create Message *)
+
 val split_at_codepoint : string -> limit:int -> string * string
 (** [split_at_codepoint s ~limit] returns [(head, tail)] where [head] is
     a valid-UTF-8 prefix of [s] of at most [limit] Unicode scalar values
@@ -444,6 +449,25 @@ val upload_filename : upload -> string
 val upload_media_type : upload -> string
 val upload_byte_size : upload -> int
 
+type document
+(** One validated Components V2 Create Message request. No token is
+    captured. Repeated attempts reuse its destination, encoded body, nonce
+    and multipart boundary. *)
+
+val prepare_document :
+  channel_id:string -> ?reply_to_message_id:string ->
+  uploads:(string * upload) list ->
+  Discord_document.t -> (document, string) result
+(** Check the destination, allowed mentions, ordered uploads and exact
+    encoded size against {!max_message_request_bytes} before assembling
+    the multipart body. No HTTP request is made. *)
+
+val post_document :
+  authorize:authorization -> ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  token:string -> document -> (string, error) result
+(** One JSON or multipart POST. The same request may be retried after an
+    explicit rate-limit response, subject to fresh authorization. *)
+
 val send_files :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -632,6 +656,10 @@ type upload_build_error =
   | Boundary_in_payload
     (** The boundary's delimiter ["--" ^ boundary] occurs inside the JSON
         payload or a file, where it would end the part early. *)
+
+val build_document_request :
+  token:string -> document -> string * (string * string) list * string
+(** Render a prepared request with the current token. *)
 
 val build_upload_request :
   token:string ->

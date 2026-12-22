@@ -1010,9 +1010,118 @@ let test_upload_request_refuses_a_boundary_inside_a_part () =
   | Ok _ -> ()
   | Error R.Boundary_in_payload -> fail "a non-delimiter was refused"
 
+let prepare_document ?(uploads = []) source =
+  let open Result.Syntax in
+  let* doc = Discord_document.make ~content:"분기" ~mention_user_ids:["7"]
+    ~attachment_ids:(List.map fst uploads) (Yojson.Safe.from_string source) in
+  R.prepare_document ~channel_id:"123" ~reply_to_message_id:"42" ~uploads doc
+;;
+
+let document_request ?uploads source =
+  match prepare_document ?uploads source with
+  | Ok post -> post
+  | Error detail -> fail detail
+;;
+
+let check_document_body body =
+  let open Yojson.Safe.Util in
+  let json = Yojson.Safe.from_string body in
+  check int "Components V2" Discord_components.components_v2 (json |> member "flags" |> to_int);
+  let keys = List.map fst (to_assoc json) in
+  List.iter (fun name -> check bool name false (List.mem name keys))
+    ["content"; "embeds"; "poll"; "sticker_ids"];
+  check string "first Text Display" "<@7>\n분기"
+    (json |> member "components" |> index 0 |> member "content" |> to_string);
+  check string "reply" "42"
+    (json |> member "message_reference" |> member "message_id" |> to_string);
+  check bool "only named users, no reply ping" true
+    (Yojson.Safe.equal (member "allowed_mentions" json)
+       (Yojson.Safe.from_string {|{"users":["7"],"replied_user":false}|}));
+  check bool "enforce nonce" true (json |> member "enforce_nonce" |> to_bool);
+  check bool "nonce" true (json |> member "nonce" |> to_string |> String.length > 0);
+  json
+;;
+
+let test_document_json () =
+  let post = document_request {|[{"type":10,"content":"42"}]|} in
+  let url, headers, body = R.build_document_request ~token:"first" post in
+  check string "channel" (R.api_base ^ "/channels/123/messages") url;
+  check string "json" "application/json" (List.assoc "Content-Type" headers);
+  let fields = check_document_body body |> Yojson.Safe.Util.to_assoc in
+  check bool "no attachment field" false (List.mem_assoc "attachments" fields);
+  let _, _, next = R.build_document_request ~token:"second" post in
+  check string "same payload and nonce" body next;
+  match R.post_document ~authorize:(fun () -> Error R.Withdrawn) ~token:"unused" post with
+  | Error R.Delivery_withdrawn -> ()
+  | Error _ | Ok _ -> fail "a changed destination must stop the request"
+;;
+
+let test_document_files () =
+  let picture = test_upload ~filename:"fig.png" ~media_type:"image/png" "a\000b" in
+  let sound = test_upload ~filename:"clip.ogg" ~media_type:"audio/ogg" "ogg" in
+  let post = document_request ~uploads:["a",picture; "b",sound]
+      {|[{"type":12,"items":[{"media":{"url":"attachment://a"}}]}]|} in
+  let _, headers, body = R.build_document_request ~token:"first" post in
+  let _, next_headers, next_body = R.build_document_request ~token:"second" post in
+  let content_type = header_value headers "Content-Type" in
+  check string "replay keeps boundary" content_type (header_value next_headers "Content-Type");
+  check string "replay keeps payload, nonce and files" body next_body;
+  check string "replay uses current token" "Bot second" (header_value next_headers "Authorization");
+  let prefix = "multipart/form-data; boundary=" in
+  let media, boundary = String.cut_first (String.length prefix) content_type in
+  check string "multipart" prefix media;
+  ignore (test_boundary boundary);
+  match multipart_parts ~boundary body with
+  | [ (_, payload); (_, bytes); (_, audio) ] ->
+    let open Yojson.Safe.Util in
+    let json = check_document_body payload in
+    let filename file = member "filename" file |> to_string in
+    check (list string) "attached names" ["fig.png";"clip.ogg"]
+      (json |> member "attachments" |> to_list |> List.map filename);
+    let items = member "components" json in
+    check string "gallery reference" "attachment://fig.png"
+      (items |> index 1 |> member "items" |> index 0 |> member "media" |> member "url" |> to_string);
+    check string "sound reference" "attachment://clip.ogg"
+      (items |> index 2 |> member "file" |> member "url" |> to_string);
+    check string "picture unchanged" "a\000b" bytes;
+    check string "sound unchanged" "ogg" audio
+  | _ -> fail "wanted a single JSON payload and two uploads"
+;;
+
+let test_document_request_size () =
+  let source = {|[{"type":10,"content":"첨부\n\"파일\""}]|} in
+  let uploads shared last =
+    let file filename bytes =
+      test_upload ~filename ~media_type:"application/octet-stream"
+        ~description:"기록\n\"원본\"" bytes
+    in
+    [ "a", file "첫째.bin" shared; "b", file "second.bin" shared; "c", file "last.bin" last ]
+  in
+  let encoded_size uploads =
+    let post = document_request ~uploads source in
+    let _, _, body = R.build_document_request ~token:"unused" post in
+    String.length body
+  in
+  (* Measure the wire overhead, including the fixed-width random boundary
+     and nonce, without duplicating the client's encoding or size formula. *)
+  let overhead = encoded_size (uploads "" "") in
+  let available = R.max_message_request_bytes - overhead in
+  let shared = String.make (available / 3) '\000' in
+  let last = String.make (available - (2 * String.length shared)) '\255' in
+  check int "25 MiB including JSON and framing fits" (25 * 1024 * 1024)
+    (encoded_size (uploads shared last));
+  match prepare_document ~uploads:(uploads shared (last ^ "!")) source with
+  | Error _ -> ()
+  | Ok _ -> fail "accepted one extra byte across three uploads"
+;;
+
 let () =
   run "discord_rest_client"
-    [ ( "build_upload_request"
+    [ ( "component documents"
+      , [ test_case "JSON, reply, mentions, nonce and withdrawal" `Quick test_document_json
+        ; test_case "multipart gallery and audio" `Quick test_document_files
+        ; test_case "complete multipart request size" `Quick test_document_request_size ] )
+    ; ( "build_upload_request"
       , [ test_case "payload_json then files[n] in order, bytes unchanged"
             `Quick test_upload_request_is_payload_json_then_files_in_order
         ; test_case "values that break part headers are refused" `Quick

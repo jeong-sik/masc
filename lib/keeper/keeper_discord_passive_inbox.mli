@@ -39,17 +39,22 @@ type active_admission = May_record | Confirm_only
 type active_message
 
 val active_message :
-  base_path:string -> keeper_name:string -> conversation_id:string -> message_id:string ->
-  active_message
-(** Capture the message identity and any passive claim before a wake is
-    queued or a triggered delivery waits on a channel lookup. *)
+  base_path:string -> keeper_name:string -> capture_owner:(unit -> unit -> bool) ->
+  conversation_id:string -> message_id:string -> active_message
+(** Capture the passive claim and transcript lifetime before the owner
+    lookup can yield. [capture_owner ()] returns a fresh recipient check. *)
+
+val active_current : active_message -> bool
+(** Recheck the receiving Keeper and binding after admission, including
+    delayed receipt and reply attempts. *)
 
 val with_active_admission :
-  active_message -> (active_admission -> 'a) -> 'a
+  active_message -> (active_admission -> ('a, string) result) -> ('a, string) result
 (** Serialize the decision and attention write for a turn or wake with
-    passive receipt and replay. A message held at either point permits only
-    recovery of an existing original. Dispatch, transcript writes and replies
-    run after the callback returns, as they can themselves require replay. *)
+    passive receipt and replay. A changed owner or a removal reservation
+    prevents even confirmation. A message held at either point permits
+    only recovery of an existing original. Dispatch, transcript writes and
+    replies run after the callback returns, as they can require replay. *)
 
 val until_purged : base_path:string -> keeper_name:string -> (unit -> bool)
 (** Capture the current local transcript lifetime. A successful purge invalidates
@@ -108,9 +113,6 @@ val replay_if_owned :
     lock as transcript purge. [Owner_changed] means the replay was skipped. *)
 
 val capture_keeper : base_path:string -> keeper_name:string -> (unit -> bool)
-val with_admission : base_path:string -> keeper_name:string -> (unit -> 'a) -> ('a, string) result
-(** Serialize a first observation against replay and removal. No transcript
-    or stimulus write runs under the admission lock. *)
 
 (** Unconfirmed admissions share the inbox's durable first-write identity
     and purge boundary. They are never passive transcript receipts. *)

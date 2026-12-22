@@ -17,6 +17,7 @@ let sorted rule p xs =
     Some (match rule with
       | S.Rounded -> xs.((offset + 50) / 100)
       | S.Nearest_rank -> xs.(((n * percent) + 99) / 100 - 1)
+      | S.Strict_coverage -> xs.((n * percent) / 100)
       | S.Linear ->
         let lower = xs.(offset / 100) and upper = xs.((offset + 99) / 100) in
         let b = offset mod 100 in
@@ -57,7 +58,7 @@ let check_population data =
         (if count = 0 then None else Some xs.(count - 1))
         (Option.map (fun s -> s.S.maximum) pair))
       [ R.P50; R.P90; R.P95; R.P99 ])
-    [ S.Linear; S.Nearest_rank; S.Rounded ];
+    [ S.Linear; S.Nearest_rank; S.Strict_coverage; S.Rounded ];
   check (option value) "rounded reader after selection" (sorted S.Rounded R.P95 xs)
     (Option.map (fun s -> s.S.tail) (read t))
 

@@ -23,12 +23,13 @@ Proof. repeat split. Qed.
 
 (** Every public rule supplies its own bounded offset. The extracted
     function cannot receive an arbitrary integer as a rounding bias. *)
-Inductive rule := Rounded | Nearest_rank | Linear.
+Inductive rule := Rounded | Nearest_rank | Linear | Strict_coverage.
 Definition bias p method :=
   match method with
   | Rounded => half
   | Nearest_rank => Init.Nat.sub (percent p) 1
   | Linear => 0
+  | Strict_coverage => percent p
   end.
 
 Lemma bias_bound p method : bias p method < 100.
@@ -54,6 +55,11 @@ Definition nearest_rank (p : percentile) (population : nat) : option nat :=
   | O => None
   | S last => Some (coverage p last)
   end.
+
+(** Streaming chooses the first observation whose cumulative fraction
+    strictly exceeds the requested percentile. At a boundary this chooses
+    the next observation, for example the upper middle of an even sample. *)
+Definition strict_coverage p last := position p last Strict_coverage.
 
 (** Linear interpolation uses the adjacent samples bracketing the exact
     position on [0, n-1]. The weight of the upper sample is in hundredths. *)
@@ -138,6 +144,23 @@ Proof.
   pose proof (coverage_bracket P50 last). pose proof (coverage_bracket P90 last).
   pose proof (coverage_bracket P95 last). pose proof (coverage_bracket P99 last).
   unfold percent, scale, half, ten in *. lia.
+Qed.
+
+Theorem strict_coverage_spec p last :
+  strict_coverage p last <= last /\
+  100 * strict_coverage p last <= S last * percent p < 100 * S (strict_coverage p last).
+Proof.
+  unfold strict_coverage. split. apply position_bound.
+  pose proof (position_spec p last Strict_coverage). cbn [bias] in *.
+  destruct p; unfold percent, scale, half, ten in *; lia.
+Qed.
+
+Theorem strict_median_before_tail p last :
+  strict_coverage P50 last <= strict_coverage p last.
+Proof.
+  pose proof (strict_coverage_spec P50 last).
+  pose proof (strict_coverage_spec p last).
+  destruct p; unfold percent, scale, half, ten in *; lia.
 Qed.
 
 Theorem linear_position p last :

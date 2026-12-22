@@ -131,7 +131,7 @@ let rec select_three values start stop low high i j k =
       let b, c = select values cut stop upper_min high j k in
       a, b, c
 
-type rule = Tool_rank_laws.rule = Rounded | Nearest_rank | Linear
+type rule = Tool_rank_laws.rule = Rounded | Nearest_rank | Linear | Strict_coverage
 
 let pair t values first second =
   if Values.length t.values > 0 then
@@ -165,6 +165,7 @@ let percentile_in_place rule p t =
     Some (match rule with
       | Rounded -> single t t.values (Rank.rounded p last)
       | Nearest_rank -> single t t.values (Rank.coverage p last)
+      | Strict_coverage -> single t t.values (Rank.strict_coverage p last)
       | Linear -> linear t t.values p last)
 
 let discrete t values last index tail =
@@ -180,6 +181,7 @@ let summarize rule tail t values =
     match rule with
     | Rounded -> discrete t values last Rank.rounded tail
     | Nearest_rank -> discrete t values last Rank.coverage tail
+    | Strict_coverage -> discrete t values last Rank.strict_coverage tail
     | Linear ->
       let median = linear t values P50 last in
       let tail = linear t values tail last in

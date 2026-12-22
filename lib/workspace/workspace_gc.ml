@@ -225,68 +225,6 @@ let archive_terminal_tasks config ~days () =
   let live, _, summary = archive_task_phase config window in
   live, summary
 
-module Directory = Fs_compat.Retention_directory
-
-(* Only the workspace root itself can be a link. Resolve it once, then hold
-   the messages directory while expiring rows. Each captured file must still
-   have the identity and content we used to decide its age. *)
-let with_message_copies root f =
-  let copies =
-    Directory.with_root root (fun dir ->
-      Directory.with_child dir messages_dirname (fun held -> f (Some held)))
-  in
-  match copies with
-  | Some (Some ()) -> ()
-  | None | Some None -> f None
-
-let capture_suffix = ".retiring"
-
-let load_message_copy root copies name =
-  let directory = Filename.concat root messages_dirname in
-  match copies with
-  | None ->
-      (* An absent optional mirror is fine. A link or a non-directory that
-         was refused by [with_child] does not establish absence. *)
-      (match Workspace_document_presence.local_presence directory with
-       | Absent -> Ok None
-       | Present | Unavailable _ -> Error ())
-  | Some held ->
-      let owner_uid = Unix.geteuid () in
-      let path = Filename.concat directory name in
-      Fs_compat.load_owned_regular_file_with_snapshot ~single_link:true ~owner_uid
-        ~ownership_root:root path
-      |> Result.map_error (fun _ -> ())
-      |> Result.map (Option.map (fun ({content; snapshot} : Fs_compat.owned_regular_file_contents) ->
-          content, fun () ->
-            let capture = Filename.chop_suffix name committed_message_suffix ^ capture_suffix in
-            Directory.remove_if_unchanged held name ~capture ~owner_uid
-              ~device:snapshot.device ~inode:snapshot.inode ~expected:content))
-
-let message_for_retention config root copies ~name ~path =
-  match config.backend with
-  | FileSystem _ ->
-      (match load_message_copy root copies name with
-       | Ok entry -> entry
-       | Error _ -> None)
-  | Memory store ->
-      Option.bind (key_of_path config path) (fun key ->
-        match Backend.Memory.get store key with
-        | Error _ -> None
-        | Ok expected ->
-            let remove () =
-              (* Keep the authoritative key available for retry when a
-                 matching copy could not be retired. A different local
-                 document belongs to its own store. *)
-              let ready =
-                match load_message_copy root copies name with
-                | Ok None -> true
-                | Ok (Some (content, retire)) -> not (String.equal content expected) || retire ()
-                | Error _ -> false
-              in
-              ready && Backend.Memory.delete_if_value store key ~expected
-            in
-            Some (expected, remove))
-
 let observed_message ~path ~seq bytes =
   let ( let* ) = Option.bind in
   let* message = Workspace_message_store.decode ~context:path bytes |> Result.to_option in
@@ -335,13 +273,13 @@ let gc config ~days () =
   in
 
   let pending = ref 0 and uncertain = ref 0 in
-  let inspect copies name =
+  let inspect read name =
     match message_seq_of_filename name with
     | None ->
-        if Filename.check_suffix name capture_suffix then incr uncertain
+        if Filename.check_suffix name Workspace_message_store.capture_suffix then incr uncertain
     | Some seq ->
         let path = Filename.concat messages_path name in
-        match message_for_retention config root copies ~name ~path with
+        match read name with
         | None -> incr uncertain
         | Some (bytes, remove) ->
             match observed_message ~path ~seq bytes with
@@ -354,9 +292,9 @@ let gc config ~days () =
                 | `Delivery_pending -> incr pending
                 | `Unconfirmed -> incr uncertain
   in
-  let visit copies name =
+  let visit read name =
     Eio_guard.fair_yield ();
-    match inspect copies name with
+    match inspect read name with
     | () -> ()
     | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
         incr uncertain;
@@ -368,7 +306,7 @@ let gc config ~days () =
     | Error detail -> raise (Sys_error detail)
   in
   if names <> [] then
-    with_message_copies root (fun copies -> List.iter (visit copies) names);
+    Workspace_message_store.with_messages config ~root (fun read -> List.iter (visit read) names);
 
   let record text = results := text :: !results in
   if !old_msg_count > 0 then

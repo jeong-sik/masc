@@ -14,7 +14,6 @@ val read : config -> string -> (string option, string) result
 (** Read from the selected store. Only absence yields [Ok None]. *)
 
 val outbox_dirname : string
-val outbox_dir : config -> string
 val filename : string -> string
 val file : config -> string -> string
 
@@ -41,3 +40,22 @@ val reserved_sequence : config -> (int, string) result
 (** Highest sequence already accepted by the outbox, including any
     surviving local markers in Memory mode as a number floor only. Read this before
     scanning completed messages as delivery can turn a marker into a row. *)
+
+val capture_suffix : string
+
+val with_messages :
+  config -> root:string ->
+  ((string -> (string * (unit -> bool)) option) -> 'a) -> 'a
+(** Read a committed message from the selected store, together with its
+    conditional removal. The callback owns the directory handle. A removal
+    must be used inside that callback and only after an expiry decision. *)
+
+val remove_quarantined : config -> name:string -> raw:string -> (unit, string) result
+(** Remove the literal leaf only if the quarantine evidence matches. *)
+
+val same_submission : marker:Masc_domain.message -> committed:Masc_domain.message -> bool
+(** A pending submission can gain an exact route on retry, and a terminal
+    delivery status. Its recorded recipients and other fields must agree. *)
+
+val remove_settled : config -> Masc_domain.message -> (unit, string) result
+(** A settled receipt can retire only its own marker. *)

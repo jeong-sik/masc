@@ -426,6 +426,42 @@ let test_durable_outbox_defers_failed_message_commit () =
          Alcotest.(check int) "one canonical message is recovered" 1
            (List.length recovered)))
 
+let test_quarantine_removes_the_literal_leaf () =
+  with_test_env (fun config ->
+    let dir = Filename.concat (Workspace_utils.masc_dir config)
+      Workspace_broadcast.mention_outbox_dirname in
+    let nested = Filename.concat dir "a" in
+    Workspace_utils.mkdir_p nested;
+    let path = Filename.concat dir "a:b.json" and unrelated = Filename.concat nested "b.json" in
+    Out_channel.with_open_bin path (fun oc -> output_string oc "quarantine this");
+    Out_channel.with_open_bin unrelated (fun oc -> output_string oc "retain this");
+    let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+    Alcotest.(check int) "one quarantine" 1 (List.length report.quarantine_receipts);
+    Alcotest.(check (pair bool bool)) "literal removed, nested preserved"
+      (false, true) (Sys.file_exists path, Sys.file_exists unrelated);
+    Alcotest.(check string) "unchanged sibling" "retain this"
+      (In_channel.with_open_bin unrelated In_channel.input_all);
+    let again = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+    Alcotest.(check int) "no second quarantine" 0 again.corrupt_rows)
+
+let test_terminal_delivery_cannot_remove_a_replacement () =
+  with_test_env (fun config ->
+    let module B = Workspace_broadcast in
+    let dir = Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname in
+    let file id = Filename.concat dir (id ^ ".json") in
+    let replaced = "a different obligation" in
+    let prior = B.For_testing.replace_on_broadcast_mention (fun receipt ->
+      Out_channel.with_open_bin (file receipt.request_id) (fun oc -> output_string oc replaced);
+      B.Accepted) in
+    let receipt = Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention prior) (fun () ->
+      B.broadcast ~audience:B.System_record config ~from_agent:"claude"
+        ~content:"@gemini replacement during acceptance"
+      |> Result.get_ok) in
+    let path = file receipt.request_id in
+    Alcotest.(check bool) "terminal cleanup leaves a replacement" true (Sys.file_exists path);
+    Alcotest.(check string) "the new bytes survive" replaced
+      (In_channel.with_open_bin path In_channel.input_all))
+
 let test_malformed_outbox_is_quarantined_before_successor_delivery () =
   with_test_env (fun config ->
     let previous_wake =
@@ -1029,6 +1065,8 @@ let () =
         test_accepted_outbox_reserves_its_sequence;
       Alcotest.test_case "durable outbox defers failed message commit" `Quick
         test_durable_outbox_defers_failed_message_commit;
+      Alcotest.test_case "literal outbox leaves" `Quick test_quarantine_removes_the_literal_leaf;
+      Alcotest.test_case "replacement during acceptance" `Quick test_terminal_delivery_cannot_remove_a_replacement;
       Alcotest.test_case "malformed outbox quarantines before successor" `Quick
         test_malformed_outbox_is_quarantined_before_successor_delivery;
       Alcotest.test_case "startup rejects unpurged message schema" `Quick

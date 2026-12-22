@@ -98,3 +98,100 @@ let reserved_sequence config =
          reserving a number never grants permission to replay the copy. *)
       fold_entries (outbox_dir config) ~list:Workspace_document_presence.local_names
         ~read:Workspace_document_presence.local_contents ~init:floor ~f:highest
+
+module Directory = Fs_compat.Retention_directory
+
+(* Bind the cleanup to the same directory, inode and bytes used for the
+   decision. A storage key is not a filesystem name. In particular, [a:b]
+   and [a/b] describe two different paths in a local store. *)
+let with_copies root dirname f =
+  match Directory.with_root root (fun dir ->
+    Directory.with_child dir dirname (fun held -> f (Some held))) with
+  | Some (Some result) -> result
+  | None | Some None -> f None
+
+let load_copy root dirname copies ~name ~capture =
+  let directory = Filename.concat root dirname in
+  match copies with
+  | None ->
+      (match Workspace_document_presence.local_presence directory with
+       | Absent -> Ok None
+       | Present -> Error "cannot open the document directory"
+       | Unavailable detail -> Error detail)
+  | Some held ->
+      let owner_uid = Unix.geteuid () in
+      let path = Filename.concat directory name in
+      Fs_compat.load_owned_regular_file_with_snapshot ~single_link:true ~owner_uid
+        ~ownership_root:root path
+      |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
+      |> Result.map (Option.map (fun ({content; snapshot} : Fs_compat.owned_regular_file_contents) ->
+          content, fun () ->
+            Directory.remove_if_unchanged held name ~capture ~owner_uid
+              ~device:snapshot.device ~inode:snapshot.inode ~expected:content))
+
+let removable config root dirname copies ~name ~capture =
+  let copy () = load_copy root dirname copies ~name ~capture in
+  match config.backend with
+  | FileSystem _ -> copy ()
+  | Memory store ->
+      let path = Filename.concat (Filename.concat (masc_dir config) dirname) name in
+      let* key = key_of_path config path |> Option.to_result ~none:"missing storage key" in
+      let* value = backend_get config ~key |> Result.map_error Backend_types.show_error in
+      let candidate expected =
+        let remove () =
+          (* Keep the authoritative key if its matching mirror could not be
+             retired. A different local document belongs to its own store. *)
+          let ready = match copy () with
+            | Ok None -> true
+            | Ok (Some (bytes, retire)) -> not (String.equal bytes expected) || retire ()
+            | Error _ -> false in
+          ready && Backend.Memory.delete_if_value store key ~expected in
+        expected, remove in
+      Ok (Option.map candidate value)
+
+let capture_suffix = ".retiring"
+
+let with_messages config ~root f =
+  with_copies root messages_dirname (fun held ->
+    let read name =
+      let capture = Filename.chop_suffix name committed_message_suffix ^ capture_suffix in
+      match removable config root messages_dirname held ~name ~capture with
+      | Ok value -> value
+      | Error _ -> None in
+    f read)
+
+let retire_marker config name ~missing ~matches =
+  try
+    let root = Fs_compat.realpath (masc_dir config) in
+    with_copies root outbox_dirname (fun held ->
+      (* The capture fits even for a malformed name at NAME_MAX. *)
+      let capture = Filename.chop_suffix name suffix ^ ".held" in
+      let* row = removable config root outbox_dirname held ~name ~capture in
+      match row with
+      | None -> missing
+      | Some (raw, remove) ->
+          if matches raw && String.equal root (Fs_compat.realpath (masc_dir config)) && remove ()
+          then Ok () else Error "outbox marker changed or could not be retired")
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (Printexc.to_string exn)
+
+let remove_quarantined config ~name ~raw =
+  retire_marker config name ~missing:(Error "outbox entry disappeared")
+    ~matches:(String.equal raw)
+
+let same_submission ~(marker : Masc_domain.message) ~(committed : Masc_domain.message) =
+  let can_bind = marker.mention_delivery = Mention_pending
+    && marker.routing = Routing_unrecorded && committed.routing = Exact_keeper in
+  (marker.routing = committed.routing || can_bind)
+  && (marker.mention_delivery = Mention_pending
+      || marker.mention_delivery = committed.mention_delivery)
+  && {marker with routing = committed.routing; mention_delivery = committed.mention_delivery}
+     = committed
+
+let remove_settled config (message : Masc_domain.message) =
+  let name = filename message.request_id in
+  retire_marker config name ~missing:(Ok ()) ~matches:(fun raw ->
+    match entry name raw with
+    | Ok pending -> same_submission ~marker:pending ~committed:message
+    | Error _ -> false)

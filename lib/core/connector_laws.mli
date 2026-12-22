@@ -1,4 +1,6 @@
 
+val negb : bool -> bool
+
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
 val rev_append : 'a1 list -> 'a1 list -> 'a1 list
@@ -252,6 +254,12 @@ type reply_receipt =
 | Reply_failed of failed_reply
 
 val record_part : reply_receipt -> effect_evidence -> reply_receipt
+
+val body_complete : reply_receipt -> bool
+
+val may_follow_body : bool -> bool -> bool
+
+val may_report_missing : bool -> bool -> bool -> bool
 
 type component_slot =
 | At_root

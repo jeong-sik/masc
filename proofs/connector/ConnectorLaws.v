@@ -778,6 +778,33 @@ Proof.
   destruct (receipt_of parts) as [| |[]]; simpl; intuition discriminate.
 Qed.
 
+(** A supplemental post can follow a complete body. A file-only answer
+    has no body to wait for. A count of missing files was never part of
+    a reviewed answer, so it cannot follow one. *)
+Definition body_complete (r : reply_receipt) : bool :=
+  match r with Reply_complete => true | No_receipt | Reply_failed _ => false end.
+
+Definition may_follow_body (files_only complete : bool) := orb files_only complete.
+
+Definition may_report_missing (reviewed files_only complete : bool) :=
+  andb (negb reviewed) (may_follow_body files_only complete).
+
+Theorem report_missing_exact reviewed files_only complete :
+  may_report_missing reviewed files_only complete = true <->
+    reviewed = false /\ (files_only = true \/ complete = true).
+Proof. destruct reviewed, files_only, complete; simpl; intuition discriminate. Qed.
+
+Theorem reviewed_reply_excludes_missing_notice files_only complete :
+  may_report_missing true files_only complete = false.
+Proof. reflexivity. Qed.
+
+Theorem missing_notice_after_text parts :
+  may_report_missing false false (body_complete (receipt_of parts)) = true <->
+  parts <> [] /\ Forall (fun part => part = Committed) parts.
+Proof.
+  rewrite <- complete_exact. destruct (receipt_of parts); simpl; intuition discriminate.
+Qed.
+
 Theorem refusal_exact : forall parts,
   receipt_of parts = Reply_failed Nothing_visible <->
   parts <> [] /\ Forall (fun part => part = No_evidence) parts.

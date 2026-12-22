@@ -2423,19 +2423,12 @@ let adapter_loop_with_transport
          in
          post_rest (post_piece ~event_blocks:(event_blocks @ head_feedback) head) rest)
   in
-  (* Report missing files separately from the receipt for the text. *)
-  let tell_left_out delivery =
-    match Left_out.notice !left_out with
-    | None -> delivery
-    | Some content ->
-      match remark ~content with
-      | Ok () -> delivery
-      | Error error ->
-        Log.Keeper.warn "keeper_chat_slack: could not tell the channel of missing files: %s"
-          (Format.asprintf "%a" pp_error error);
-        match delivery, !untold_error with
-        | Ok (), Some lost -> Error lost
-        | Ok (), None | Error _, _ -> delivery
+  let tell_left_out ~content =
+    let result = remark ~content in
+    Result.iter_error (fun error ->
+      Log.Keeper.warn "keeper_chat_slack: could not tell the channel of missing files: %s"
+        (Format.asprintf "%a" pp_error error)) result;
+    result
   in
   let deliver_notice notice =
     let wire = notice_wire notice in
@@ -2730,10 +2723,10 @@ let adapter_loop_with_transport
         (* A media-only answer needs all its files. For a text answer keep
            the text receipt independent of any missing supplementary file.
            A text that did not arrive says more than its missing files. *)
-        let result, tells =
+        let result, files_only =
           match projection with
           | Some Keeper_chat_blocks.Connector_no_visible_reply | None -> delivery, true
-          | Some (Connector_text _ | Connector_status _) -> result, Result.is_ok result
+          | Some (Connector_text _ | Connector_status _) -> result, false
         in
         (* Only text the channel received in full names the answer; a failed
            or partial send reports its result without it. *)
@@ -2749,10 +2742,9 @@ let adapter_loop_with_transport
            Even a successful missing-file notice leaves the answer incomplete. *)
         settle_delivery
           ~complete_answer:(carries_answer && Option.is_none !untold_error)
-          (match reviewing, delivery, !untold_error with
-           | true, Ok (), Some error -> Error error
-           | true, Ok (), None | true, Error _, _ -> delivery
-           | false, _, _ -> if tells then tell_left_out delivery else delivery);
+          (Left_out.settle !left_out ~reviewed:reviewing ~files_only
+             ~body_complete:(Result.is_ok result) ~untold_error:!untold_error
+             ~tell:tell_left_out delivery);
         end_activity ();
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->

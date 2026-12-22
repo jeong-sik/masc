@@ -25,3 +25,21 @@ let notice t =
   | [] -> None
   | lines -> Some (String.concat "\n" lines)
 ;;
+
+(* The primary receipt is already settled. A failed explanation must
+   not hide a file failure or turn a delivered answer into another send. *)
+let settle t ~reviewed ~files_only ~body_complete ~untold_error ~tell delivery =
+  let untold () =
+    match delivery, untold_error with
+    | Ok (), Some error -> Error error
+    | Error _, _ | Ok (), None -> delivery
+  in
+  if not (Connector_laws.may_report_missing reviewed files_only body_complete) then untold ()
+  else
+    match notice t with
+    | None -> delivery
+    | Some content ->
+      (match tell ~content with
+       | Ok () -> delivery
+       | Error _ -> untold ())
+;;

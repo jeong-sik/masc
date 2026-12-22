@@ -1,4 +1,10 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val app : 'a1 list -> 'a1 list -> 'a1 list **)
 
 let app x =
@@ -561,6 +567,23 @@ let record_part prior part =
         | Uncertain -> Reply_failed Possibly_visible
         | Committed -> Reply_failed Possibly_visible)
      | Possibly_visible -> Reply_failed Possibly_visible)
+
+(** val body_complete : reply_receipt -> bool **)
+
+let body_complete = function
+| No_receipt -> false
+| Reply_complete -> true
+| Reply_failed _ -> false
+
+(** val may_follow_body : bool -> bool -> bool **)
+
+let may_follow_body =
+  (||)
+
+(** val may_report_missing : bool -> bool -> bool -> bool **)
+
+let may_report_missing reviewed files_only complete =
+  (&&) (negb reviewed) (may_follow_body files_only complete)
 
 type component_slot =
 | At_root

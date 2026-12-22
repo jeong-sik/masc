@@ -12,3 +12,16 @@ val unread : t -> t
 
 val notice : t -> string option
 (** [None] when no files are missing. *)
+
+val settle :
+  t ->
+  reviewed:bool ->
+  files_only:bool ->
+  body_complete:bool ->
+  untold_error:'error option ->
+  tell:(content:string -> (unit, 'notice_error) result) ->
+  (unit, 'error) result ->
+  (unit, 'error) result
+(** A separate notice may follow only an unreviewed file-only answer or
+    a fully delivered unreviewed body. Preserve the primary failure, or
+    the supplemental failure if the channel could not be told. *)

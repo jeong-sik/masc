@@ -109,18 +109,21 @@ export type Receipt = Common & (
 // provider's message verdict intact while projecting all delivery evidence
 // into the same status for Settings, timeline filters and folded threads.
 export function receiptDelivery(receipt: Receipt) {
-  const uploads = receipt.kind === 'reply' || receipt.kind === 'post' ? receipt.uploads : undefined
+  const evidence = receipt.kind === 'reply' || receipt.kind === 'post' ? receipt : undefined
+  const uploads = evidence?.uploads
+  const unreadable = evidence?.uploadsUnreadable === true
   const uncertain = (uploads?.counts.unconfirmed ?? 0) > 0
   const missing = (uploads?.counts.not_sent ?? 0) > 0
-  const hasFileIssues = uncertain || missing
-  const outcome = receipt.state === 'unconfirmed' || uncertain ? 'unsettled'
+  const hasFileIssues = unreadable || uncertain || missing
+  const outcome = receipt.state === 'unconfirmed' || uncertain
+    || (unreadable && receipt.state === 'confirmed') ? 'unsettled'
     : receipt.state === 'not_sent' || receipt.state === 'rejected' || missing ? 'failed'
     : 'succeeded'
   const status = hasFileIssues && receipt.state === 'confirmed'
     ? receipt.kind === 'post' ? '본문 확인' : '답변 확인'
     : receiptLabel(receipt)
-  const headline = hasFileIssues
-    ? status + ' · 첨부 ' + [uncertain && '미확인', missing && '누락'].filter(Boolean).join('·')
+  const headline = unreadable ? status + ' · 첨부 기록을 읽지 못했습니다'
+    : hasFileIssues ? status + ' · 첨부 ' + [uncertain && '미확인', missing && '누락'].filter(Boolean).join('·')
     : status
   return { uploads, hasFileIssues, outcome, headline } as const
 }

@@ -139,7 +139,7 @@ let backend worker : Runtime.For_testing.backend = {
         worker.calls := arguments :: !(worker.calls);
         Option.iter Eio.Promise.await !(worker.barrier);
         Ok { Lane_addon_action.status = Package_confirmed; result = obj [ "composed", `Bool true ];
-             output = composed });
+             output = Some composed });
       stop = (fun () -> Ok (Lane_addon_lifecycle.Released
         { engine = Lane_addon_lifecycle.Docker_engine "fixture-engine"; container_id = Some instance_id }));
       resource = Lane_addon_lifecycle.Container_resource instance_id; host = None } in

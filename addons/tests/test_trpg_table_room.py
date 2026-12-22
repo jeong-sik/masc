@@ -9,13 +9,17 @@ reaches the frame in a few writes."""
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
+import os
 from pathlib import Path
 import random
 import shutil
+import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 sys.path.insert(0, str(PACKAGE))
@@ -119,6 +123,109 @@ class Table:
             elif self.size(reply) > self.limit:
                 found.append(f"{name} takes {self.size(reply)} bytes")
         return found
+
+
+class AppendReceipts(unittest.TestCase):
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.root = Path(state.name)
+        self.table = Table(self.root)
+        self.action = opening((KEEPER, False), (OPERATOR, True))
+
+    def start(self, expected):
+        args = {"context": CONTEXT, "request_id": "open-1", "action": self.action}
+        answer = self.table.call("lane_act", args)
+        self.assertFalse(answer["isError"])
+        content = answer["structuredContent"]
+        self.assertEqual((answer["content"][0]["text"], content["status"]), (expected, expected))
+        if expected != "confirmed":
+            self.assertEqual(content["result"]["request_id"], "open-1")
+        return content
+
+    def failed_sync(self, directory):
+        sync = os.fsync
+        wrote = False
+
+        def fail(fd):
+            nonlocal wrote
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                wrote = True
+                if not directory:
+                    raise OSError(errno.EIO, "failed to sync file")
+            elif wrote:
+                raise OSError(errno.EIO, "failed to sync parent")
+            return sync(fd)
+
+        with patch("os.fsync", fail):
+            receipt = self.start("outcome_unknown")
+        self.assertTrue(wrote)
+        log = self.table.worker.flow.campaigns.log(1)
+        self.assertEqual(len(log.path.read_bytes().splitlines()), 1)
+        reopened = Table(self.root)
+        self.assertIsNotNone(reopened.worker.flow.table())
+        self.assertEqual(receipt["output"], reopened.worker.observation())
+
+    def test_file_sync_after_the_complete_line(self):
+        self.failed_sync(directory=False)
+
+    def test_directory_sync_after_the_complete_line(self):
+        self.failed_sync(directory=True)
+
+    def test_a_second_read_failure_preserves_the_unknown_receipt(self):
+        sync = os.fsync
+
+        def fail(fd):
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError(errno.EIO, "file sync")
+            return sync(fd)
+
+        with patch("os.fsync", fail), patch.object(self.table.worker, "observation",
+                                                 side_effect=OSError(errno.EIO, "reread")):
+            receipt = self.start("outcome_unknown")
+        self.assertIsNotNone(Table(self.root).worker.flow.table())
+        self.assertIsNone(receipt["output"])
+        self.assertIn("file sync", receipt["result"]["reason"])
+
+    def test_long_action_id_or_storage_error_preserves_receipt_and_actual_rows(self):
+        for request_id, reason in (("a" * LIMIT, "write"), ("open-1", "한" * LIMIT)):
+            with tempfile.TemporaryDirectory() as root:
+                table = Table(Path(root))
+                args = {"context": CONTEXT, "request_id": request_id, "action": self.action}
+                with patch("os.write", side_effect=OSError(errno.EIO, reason)):
+                    reply = table.call("lane_act", args)
+                self.assertFalse(reply["isError"])
+                self.assertLessEqual(table.size(reply), LIMIT)
+                receipt = reply["structuredContent"]
+                self.assertEqual(receipt["status"], "outcome_unknown")
+                self.assertEqual(receipt["output"], table.worker.observation())
+
+    def test_action_id_must_be_encodable_before_the_campaign_uses_it(self):
+        answer = self.table.act("\ud800", self.action)
+        self.assertEqual(answer["status"], "failed_before_effect")
+        self.assertEqual(list(self.root.rglob("log.jsonl")), [])
+        self.start("confirmed")
+
+    def test_escaped_rpc_id_counts_before_writing(self):
+        rpc_id = "\n" * ((LIMIT - 500) // 2)
+        args = {"context": CONTEXT, "request_id": "open-1", "action": self.action}
+        reply = server.call(self.table.worker, {"name": "lane_act", "arguments": args}, rpc_id=rpc_id)
+        self.assertEqual(list(self.root.rglob("log.jsonl")), [])
+        self.assertLessEqual(server.frame_bytes(rpc_id, reply), LIMIT)
+        self.assertTrue(reply["isError"] or reply["structuredContent"]["status"] == "failed_before_effect")
+
+    def test_zero_progress_stops_and_an_explicit_new_attempt_can_write(self):
+        with patch("os.write", side_effect=[0, OSError(errno.EIO, "repeated write")]) as write:
+            self.start("outcome_unknown")
+            write.assert_called_once()
+        self.assertIsNone(Table(self.root).worker.flow.table())
+        self.start("confirmed")
+        self.assertEqual(len(Table(self.root).worker.flow.campaigns.log(1).lines()), 1)
+
+    def test_read_failure_before_any_write_is_a_refusal(self):
+        with patch.object(self.table.worker.flow, "holds", side_effect=OSError(errno.EIO, "read")):
+            self.start("failed_before_effect")
+        self.assertEqual(list(self.root.rglob("log.jsonl")), [])
 
 
 class Room(unittest.TestCase):

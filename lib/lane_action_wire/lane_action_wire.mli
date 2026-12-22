@@ -26,6 +26,7 @@ val worker_answer :
     decision. [Ok] holds the requested result and [Error] the reason
     it could not be obtained. Both travel in the [result] field. *)
 
+val all_of_transfer : transfer list
 val all_of_package_status : package_status list
 
 val status_name : package_status -> string

@@ -183,7 +183,7 @@ class Flow:
             raise InvalidResult("no campaign is open at this table")
         return start
 
-    def write(self, lines: Lines) -> None:
+    def write(self, lines: Lines, *, check_reply: Callable[[], None] | None = None) -> None:
         """Append [lines] to the campaign they belong to: a new folder for an
         open, the last campaign's otherwise. Lines the campaigns do not take
         now are an error, and lines the log cannot keep or the replies could
@@ -203,6 +203,10 @@ class Flow:
             reason = self.holds(lines)
         if reason is not None:
             raise Unfit(reason)
+        # Check the calling request's own reply after the event codec
+        # and the table's future-reply checks, before any storage mutation.
+        if check_reply is not None:
+            check_reply()
         log.append(list(lines))
 
     def write_picture(self, campaign: int, lines: Lines) -> None:

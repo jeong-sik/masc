@@ -1522,18 +1522,19 @@ let perform_action m e (c : connection) ({receipt = queued; host_action} : queue
             let sources = `Assoc ["kind", `String "lane_action";
               "request", Lane_addon_action.to_json running;
               "package_status", Lane_action_wire.status_json package_result.Lane_addon_action.status] in
-            (* A host POST produces an HTTP receipt. Only a package's own
-               returned observation may advance its output sequence. *)
-            let evidence = match host_action with
-              | None -> commit_output m e ~sources package_result.output
-              | Some _ -> Ok () in
+            (* A receipt alone never advances the observation sequence.
+               An actual packet with empty rows does. *)
+            let evidence = match host_action, package_result.output with
+              | None, Some output -> commit_output m e ~sources output
+              | Some _, _ | None, None -> Ok () in
             (match evidence with
              | Error message -> {(unkept "uncommitted evidence" received) with
                  detail = Some ("package returned a result but its evidence was not committed: " ^ message)}
              | Ok () ->
-                 let detail = Option.value
-                   ~default:"outcome reported by the package; interpret its result and retained evidence"
-                   host_detail in
+                 let detail = match host_detail, package_result.output with
+                   | Some detail, _ -> detail
+                   | None, None -> "package outcome recorded without a new observation"
+                   | None, Some _ -> "outcome reported by the package; interpret its result and retained evidence" in
                  {(after ~saved:running.state "a kept package result"
                      (Lane_action_laws.Package_answered package_result.status) received) with
                    detail = Some detail}) in

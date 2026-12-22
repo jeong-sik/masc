@@ -1,5 +1,9 @@
 (** MCP reply limits shared by the Lane host and stdio workers. *)
 
+val widest_host_id : int
+(** An integer whose JSON representation reserves the largest id the
+    host's OCaml client can issue. *)
+
 val bytes : ?id:Mcp_protocol.Jsonrpc.id -> Mcp_protocol.Mcp_types.tool_result -> int
 (** Size of the SDK's JSON-RPC reply with this request id, including
     its newline. Without [id], reserve the widest integer id the host

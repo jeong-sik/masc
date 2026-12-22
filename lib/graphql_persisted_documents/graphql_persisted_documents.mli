@@ -36,6 +36,9 @@ val bundle_hash : t -> string
 
 val count : t -> int
 
+val entries : t -> (string * string) list
+(** Each hash and its text, in hash order. *)
+
 val app_name : string
 (** [masc-dashboard] *)
 

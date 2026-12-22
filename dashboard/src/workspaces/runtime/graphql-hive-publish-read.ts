@@ -67,7 +67,7 @@ function mapOffReason(raw: RelayOff['offReason']): GraphqlHiveOffReason | null {
   }
 }
 
-function mapRetryReason(raw: RelayRetrying['retryReason']): GraphqlHiveRetryReason | null {
+export function mapRetryReason(raw: RelayRetrying['retryReason']): GraphqlHiveRetryReason | null {
   switch (raw) {
     case 'NO_RESPONSE':
       return 'no_response'
@@ -82,7 +82,7 @@ function mapRetryReason(raw: RelayRetrying['retryReason']): GraphqlHiveRetryReas
   }
 }
 
-function mapStopReason(raw: RelayStopped['stopReason']): GraphqlHiveStopReason | null {
+export function mapStopReason(raw: RelayStopped['stopReason']): GraphqlHiveStopReason | null {
   switch (raw) {
     case 'REFUSED_STATUS':
       return 'refused_status'

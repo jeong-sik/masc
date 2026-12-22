@@ -18150,6 +18150,8 @@ let document_query ~find_document = function
   | Query_text text -> Ok text
   | Document_id id -> Result.map_error document_error_response (find_document id)
 
+let document_id_of = function Query_text _ -> None | Document_id id -> Some id
+
 (* RFC the-registry-knows-who-reads-each-field §3.4: layer 3 usage. The
    server installs a sink only when layer 3 is on; without one a request does
    no usage work. A request only hands over what it already holds; the
@@ -18165,6 +18167,7 @@ type usage_observation = {
   usage_duration_ns : int;
   usage_errors_total : int;
   usage_client : Graphql_hive_usage_report.client option;
+  usage_document_id : string option;
 }
 
 let usage_query observation = observation.usage_query
@@ -18175,6 +18178,7 @@ let usage_weight observation =
     0
     (observation.usage_query
      :: (Option.to_list observation.usage_operation_name
+        @ Option.to_list observation.usage_document_id
         @ Graphql_hive_coordinates.set_names observation.usage_variables))
   + Option.fold ~none:0 ~some:Graphql_hive_usage_report.client_bytes observation.usage_client
 
@@ -18218,7 +18222,8 @@ let usage_record entries observation =
         (Graphql_hive_usage_report.record entry
            ~timestamp_ms:observation.usage_timestamp_ms
            ~duration_ns:observation.usage_duration_ns
-           ~errors_total:observation.usage_errors_total ~client:observation.usage_client)
+           ~errors_total:observation.usage_errors_total ~client:observation.usage_client
+           ~document_id:observation.usage_document_id)
   | Error
       ( Graphql_hive_usage_entries.Unparsable _
       | Graphql_hive_usage_entries.Collect_failed _
@@ -18242,7 +18247,7 @@ let response_errors_total (response : http_response) =
 
 let ms_per_second = 1000.
 
-let observe_usage ~started ~client ~query ~operation_name ~raw_vars response =
+let observe_usage ~started ~client ~document_id ~query ~operation_name ~raw_vars response =
   match Atomic.get usage_sink with
   | None -> ()
   | Some { add; client_max_bytes = _ } ->
@@ -18255,11 +18260,12 @@ let observe_usage ~started ~client ~query ~operation_name ~raw_vars response =
           usage_duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started));
           usage_errors_total = response_errors_total response;
           usage_client = client;
+          usage_document_id = document_id;
         }
 
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
   let started = Mtime_clock.counter () in
   let operation_name = normalize_operation_name operation_name in
@@ -18381,7 +18387,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                             has_errors = true;
                           })))
            in
-           observe_usage ~started ~client:usage_client ~query:source ~operation_name ~raw_vars response;
+           observe_usage ~started ~client:usage_client ~document_id ~query:source ~operation_name ~raw_vars response;
            response)
 
 let response_of_http (r : http_response) : response =
@@ -18447,7 +18453,7 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ?document_id:(document_id_of document) ~allow_mutations:true ?variables_json ?operation_name ~query
                   ()))
   | Ok _ ->
       error_http_response `Bad_request "Request body must be a JSON object"

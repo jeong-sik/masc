@@ -5955,6 +5955,7 @@ describe('workspaces/runtime', () => {
         target: 'hive-target-1',
         settingsProblems: [],
         publish: { __typename: 'GraphqlHivePublishRetrying', at: 1_700_000_000, retryReason: 'RATE_LIMITED', httpStatus: 429, nextInSeconds: 30, detail: 'HTTP 429' },
+        deployment: null,
         usage: { __typename: 'GraphqlHiveUsageOff', offReason: 'NOT_STARTED' },
       } } })
     }

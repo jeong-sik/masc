@@ -37,7 +37,6 @@
 type record =
   | Hive_registry  (** Hive token: publish schema, app deployments *)
   | Hive_usage  (** Hive token: report usage *)
-  | Hive_cdn  (** Hive CDN access key of the target *)
 
 val all_records : record list
 

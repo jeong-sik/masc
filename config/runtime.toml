@@ -1910,9 +1910,6 @@ read_timeout_sec = 15.0
 # usage_buffer_bytes = 67108864
 # usage_client_max_bytes = 256
 # usage_timeout_seconds = 10
-# cdn_timeout_seconds = 5
-# cdn_found_entries = 256
-# cdn_missing_entries = 1024
 
 [slack_socket]
 # Seconds between WebSocket Pings on each Slack Socket Mode connection, more

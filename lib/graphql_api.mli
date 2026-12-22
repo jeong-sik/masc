@@ -194,7 +194,7 @@ val usage_query : usage_observation -> string
 
 val usage_weight : usage_observation -> int
 (** The bytes of text it holds: the document, the operation name, the names
-    of the set variables, and the client's name and version. A buffer of
+    of the set variables, the document id, and the client's name and version. A buffer of
     observations is bounded by the sum. *)
 
 val install_usage_sink : client_max_bytes:int -> (usage_observation -> unit) -> unit
@@ -316,6 +316,9 @@ val document_query :
     [DOCUMENTS_UNAVAILABLE] when the server has no usable document file;
     nothing runs. *)
 
+val document_id_of : request_document -> string option
+(** The id, when the request named its document by one. *)
+
 val handle_query_http :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
@@ -339,6 +342,7 @@ val handle_query_http :
   ?authz_state:Authz_state.t ->
   ?observer_instance_id:string ->
   ?usage_client:Graphql_hive_usage_report.client ->
+  ?document_id:string ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
@@ -350,7 +354,8 @@ val handle_query_http :
     handlers can serialize, hash, and compress in a single CPU-pool job without
     re-parsing the encoded JSON string. [usage_client] is the client the
     request's headers name ({!usage_client_of_headers}); the usage record
-    carries it when layer 3 is on. *)
+    carries it when layer 3 is on. [document_id] is the id [query] was found
+    by ({!document_id_of}), for the same record. *)
 
 val handle_request_http :
   config:Workspace.config ->

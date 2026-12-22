@@ -20,7 +20,7 @@ let some = function
 let record id =
   some
     (Option.map
-       (fun entry -> Report.record entry ~timestamp_ms:id ~duration_ns:1000 ~errors_total:0 ~client:None)
+       (fun entry -> Report.record entry ~timestamp_ms:id ~duration_ns:1000 ~errors_total:0 ~client:None ~document_id:None)
        (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]))
 ;;
 
@@ -451,7 +451,7 @@ let test_byte_bound_counts_prepared_records () =
   in
   add_ids ~bytes:1 reporter [ 1 ];
   R.add reporter ~bytes:1
-    (Report.record entry ~timestamp_ms:2 ~duration_ns:1 ~errors_total:0 ~client:None);
+    (Report.record entry ~timestamp_ms:2 ~duration_ns:1 ~errors_total:0 ~client:None ~document_id:None);
   tick reporter;
   Alcotest.check ints "the older record stays" [ 1 ] (last_sent hive);
   Alcotest.(check int) "the large one goes alone" 1 (R.counts reporter).buffer_full
@@ -536,7 +536,7 @@ let test_shared_entry_counts_once () =
   List.iter
     (fun id ->
        R.add reporter ~bytes:1
-         (Report.record entry ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None))
+         (Report.record entry ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None ~document_id:None))
     (range 1 30);
   tick reporter;
   Alcotest.check ints "one batch" (range 1 30) (last_sent hive)
@@ -571,7 +571,7 @@ let test_batch_stays_under_the_report_limit () =
   let big id =
     some
       (Option.map
-         (fun entry -> Report.record entry ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None)
+         (fun entry -> Report.record entry ~timestamp_ms:id ~duration_ns:1 ~errors_total:0 ~client:None ~document_id:None)
          (Report.entry ~request_operation_name:None ~document
             ~coordinates:
               (List.init 100 (fun i -> Printf.sprintf "Query.f%d_%d_%s" id i (String.make 10_000 'x')))))
@@ -683,7 +683,7 @@ let test_entry_cache () =
   let fields result =
     match result with
     | Ok entry ->
-      (match Yojson.Safe.from_string (Report.body [ Report.record entry ~timestamp_ms:1 ~duration_ns:1 ~errors_total:0 ~client:None ]) with
+      (match Yojson.Safe.from_string (Report.body [ Report.record entry ~timestamp_ms:1 ~duration_ns:1 ~errors_total:0 ~client:None ~document_id:None ]) with
        | `Assoc f ->
          (match List.assoc "map" f with
           | `Assoc [ (_, `Assoc e) ] -> Yojson.Safe.Util.(convert_each to_string (List.assoc "fields" e))
@@ -886,7 +886,8 @@ let test_report_shape () =
                (Report.client_of_headers ~max_bytes:32 (function
                   | "x-graphql-client-name" -> Some "masc-dashboard"
                   | "x-graphql-client-version" -> Some "abc"
-                  | _ -> None)))
+                  | _ -> None))
+             ~document_id:None)
          (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping"; "Query.x" ]))
   in
   let body = Report.body [ record 1; record 2; other ] in
@@ -908,6 +909,24 @@ let test_report_shape () =
      Alcotest.(check (list string)) "no other keys"
        [ "operationMapKey"; "timestamp"; "execution"; "metadata" ] (Yojson.Safe.Util.keys op)
    | _ -> Alcotest.fail "operations");
+  let by_id =
+    some
+      (Option.map
+         (fun entry ->
+           Report.record entry ~timestamp_ms:4 ~duration_ns:5 ~errors_total:0
+             ~client:
+               (Report.client_of_headers ~max_bytes:32 (fun _ -> Some "from-the-headers"))
+             ~document_id:(Some "masc-dashboard~v~h"))
+         (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]))
+  in
+  (match member "operations" (Yojson.Safe.from_string (Report.body [ by_id ])) with
+   | `List [ op ] ->
+     Alcotest.(check string) "the document id" "masc-dashboard~v~h"
+       (Yojson.Safe.Util.to_string (member "persistedDocumentHash" op));
+     Alcotest.(check (list string)) "and no client beside it"
+       [ "operationMapKey"; "timestamp"; "execution"; "persistedDocumentHash" ]
+       (Yojson.Safe.Util.keys op)
+   | _ -> Alcotest.fail "one operation");
   let unnamed =
     match Graphql_parser.parse "{ ping }" with
     | Ok d -> d
@@ -921,7 +940,7 @@ let test_report_shape () =
   let make_unnamed name =
     some
       (Option.map
-         (fun entry -> Report.record entry ~timestamp_ms:1 ~duration_ns:1 ~errors_total:0 ~client:None)
+         (fun entry -> Report.record entry ~timestamp_ms:1 ~duration_ns:1 ~errors_total:0 ~client:None ~document_id:None)
          (Report.entry ~request_operation_name:name ~document:unnamed ~coordinates:[ "Query.ping" ]))
   in
   Alcotest.(check bool) "no coordinates, no record" true
@@ -932,7 +951,7 @@ let test_report_shape () =
   let many_errors =
     some
       (Option.map
-         (fun entry -> Report.record entry ~timestamp_ms:1 ~duration_ns:1 ~errors_total:70_000 ~client:None)
+         (fun entry -> Report.record entry ~timestamp_ms:1 ~duration_ns:1 ~errors_total:70_000 ~client:None ~document_id:None)
          (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ]))
   in
   (match Yojson.Safe.from_string (Report.body [ many_errors ]) |> member "operations" with
@@ -950,7 +969,7 @@ let test_report_shape () =
   let with_bang =
     some
       (Option.map
-         (fun entry -> Report.record entry ~timestamp_ms:4 ~duration_ns:1 ~errors_total:0 ~client:None)
+         (fun entry -> Report.record entry ~timestamp_ms:4 ~duration_ns:1 ~errors_total:0 ~client:None ~document_id:None)
          (Report.entry ~request_operation_name:None ~document
             ~coordinates:[ "Query.ping!"; "Query.ping" ]))
   in

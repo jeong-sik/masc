@@ -21,7 +21,7 @@ let record =
     Option.get
       (Report.entry ~request_operation_name:None ~document ~coordinates:[ "Query.ping" ])
   in
-  fun id -> Report.record entry ~timestamp_ms:id ~duration_ns:1000 ~errors_total:0 ~client:None
+  fun id -> Report.record entry ~timestamp_ms:id ~duration_ns:1000 ~errors_total:0 ~client:None ~document_id:None
 ;;
 
 let ids_of_body body =

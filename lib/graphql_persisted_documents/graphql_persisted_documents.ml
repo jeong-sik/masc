@@ -61,6 +61,7 @@ let refusal_to_string = function
 
 let bundle_hash t = t.bundle_hash
 let count t = Texts.cardinal t.texts
+let entries t = Texts.bindings t.texts
 let app_name = "masc-dashboard"
 
 type unknown = Id_out_of_form | Other_app | Not_in_bundle

@@ -38,7 +38,13 @@ $E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.j
 
 - `units` and `received` read a live workspace and call no model. Copy both
   before the prompt captures reach their retention age and before the commit
-  log is compacted: the working state a turn carried is kept nowhere else.
+  log is compacted.
+- `received` writes the last working state committed when the capture was
+  written. A request can carry an older one, or none. For every probe turn,
+  compare it with the request that was sent (the provider-input snapshot) or
+  with the official client's own session record, and put the state the turn
+  really carried in the row. The pull request says how many turns could not be
+  compared.
 - `calibrate` and `judge` call the judge model through the Codex CLI on the
   operator's login, once per statement: 30 for the pairs, one per probe, two
   per correction.

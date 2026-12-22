@@ -1,9 +1,9 @@
 (** The received-memory export of the Keeper knowledge evaluation (RFC
     a-keeper-keeps-knowledge-until-its-source-ends §5.1): the memory blocks
     the named turns received, read from the Keeper's prompt captures, and the
-    working state that stood in for the conversation their requests left out,
-    read from the commit log. That is what the current system gave each probe
-    turn. Each row also names where the current Librarian had read to when the
+    last working state committed when each capture was written, read from the
+    commit log. A request can carry an older state, or none, so the README
+    asks for each probe turn to be compared with what was sent. Each row also names where the current Librarian had read to when the
     blocks were assembled, which replay keeps. *)
 
 open Masc
@@ -14,7 +14,7 @@ module String_map = Map.Make (String)
 type position =
   { written_at : float
   ; offset : int
-  ; working_state : string option (** What a turn's request carried from then on. *)
+  ; working_state : string option (** The state in force once this line was written. *)
   }
 
 (* The positions the commit log names in [log_id], newest first, and how

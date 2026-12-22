@@ -50,59 +50,22 @@ let comment_of_yojson = Board_votes_json.comment_of_yojson
 
 module String_map = Set_util.StringMap
 
-(** Update a post's thread_id (for linking Board post → Conversation thread) *)
-let set_thread_id store ~post_id ~thread_id : (unit, board_error) Result.t =
-  match Post_id.of_string post_id with
-  | Error e -> Error e
-  | Ok pid ->
-      with_lock store (fun () ->
-        match Hashtbl.find_opt store.posts (Post_id.to_string pid) with
-        | None -> Error (Post_not_found post_id)
-        | Some post ->
-            let updated = { post with thread_id = Some thread_id } in
-            put_post store updated;
-            Ok ()
-      )
+(* Never earlier than what the post already says: readers follow changes by
+   this time. *)
+let touched_now (post : post) = Stdlib.Float.max post.updated_at (Time_compat.now ())
 
 (** Set a post's [pinned] flag (operator-curated pin, owner-gated at the HTTP
-    boundary). Persists immediately via [append_post] (like [create_post])
-    rather than only marking dirty for the flusher: pinning is a low-frequency
-    operator action that must survive a restart in the flush window, unlike
-    [vote] (high-frequency, flusher-batched) or [set_thread_id] (in-memory). *)
+    boundary). Like every change to an existing post, it is in the file when
+    this returns [Ok]. *)
 let set_pinned store ~post_id ~pinned : (unit, board_error) Result.t =
   match Post_id.of_string post_id with
   | Error e -> Error e
   | Ok pid ->
     with_persist_lock store (fun () ->
-      let staged =
-        with_lock store (fun () ->
-          match Hashtbl.find_opt store.posts (Post_id.to_string pid) with
-          | None -> Error (Post_not_found post_id)
-          | Some post ->
-              let now = Time_compat.now () in
-              Ok { post with pinned; updated_at = now })
-      in
-      match staged with
-      | Error e -> Error e
-      | Ok updated ->
-          (match append_post store updated with
-           | (Posts_not_written _ | Posts_write_unknown _) as outcome ->
-               finish_posts_write outcome
-           | Posts_written _ as outcome ->
-               with_lock store (fun () ->
-                 let key = Post_id.to_string updated.id in
-                 match Hashtbl.find_opt store.posts key with
-                 | Some current ->
-                   let committed =
-                     { current with
-                       pinned;
-                       updated_at = Stdlib.Float.max current.updated_at updated.updated_at;
-                     }
-                   in
-                   put_post store committed;
-                   invalidate_post_caches store
-                 | None -> ());
-               finish_posts_write outcome))
+      match with_lock store (fun () -> Hashtbl.find_opt store.posts (Post_id.to_string pid)) with
+      | None -> Error (Post_not_found post_id)
+      | Some post ->
+        Board_core_persist.replace_post store { post with pinned; updated_at = touched_now post })
 
 (** [Successor id] names the post that continues the thread;
     [No_successor] says none does. *)
@@ -120,9 +83,9 @@ let summary_is_blank summary =
 ;;
 
 (** Close a post (typed [closed] state, task-1758/#39356). Same durability
-    and rollback shape as [set_pinned]. The caller supplies authority or a
-    pure check against the current row. Re-closing an already-closed post
-    overwrites the previous [closed] value.
+    as [set_pinned]. The caller supplies authority or a pure check against the
+    current row. Re-closing an already-closed post overwrites the previous
+    [closed] value.
 
     Both checks live here so every caller shares one boundary:
 
@@ -175,33 +138,13 @@ let set_closed ?(authorize = fun _ -> Ok ()) store ~post_id ~closed_by ~successo
                            (Post_id.to_string sid)))
                  | Some _ | None -> Ok ()
                in
-               let now = Time_compat.now () in
                let closed =
-                 Some { closed_by = closed_by_id; closed_at = now; successor_id; summary = Some summary }
+                 Some { closed_by = closed_by_id; closed_at = Time_compat.now (); successor_id
+                      ; summary = Some summary }
                in
-               Ok { post with closed; updated_at = now })
+               Ok { post with closed; updated_at = touched_now post })
          in
-         match staged with
-         | Error e -> Error e
-         | Ok updated ->
-           (match append_post store updated with
-            | (Posts_not_written _ | Posts_write_unknown _) as outcome ->
-              finish_posts_write outcome
-            | Posts_written _ as outcome ->
-              with_lock store (fun () ->
-                let key = Post_id.to_string updated.id in
-                match Hashtbl.find_opt store.posts key with
-                | Some current ->
-                  let committed =
-                    { current with
-                      closed = updated.closed;
-                      updated_at = Stdlib.Float.max current.updated_at updated.updated_at;
-                    }
-                  in
-                  put_post store committed;
-                  invalidate_post_caches store
-                | None -> ());
-              finish_posts_write outcome)))
+         Result.bind staged (Board_core_persist.replace_post store)))
 ;;
 
 (** Reopen a closed post: clears [closed] back to [None]. A true no-op on an
@@ -222,32 +165,12 @@ let reopen ?(authorize = fun _ -> Ok ()) store ~post_id : (unit, board_error) Re
           | Some post ->
             let* () = authorize post in
             if Option.is_none post.closed then Ok None
-            else (
-              let now = Time_compat.now () in
-              Ok (Some { post with closed = None; updated_at = now })))
+            else Ok (Some { post with closed = None; updated_at = touched_now post }))
       in
       match staged with
       | Error e -> Error e
       | Ok None -> Ok () (* already open: no write, no updated_at bump *)
-      | Ok (Some updated) ->
-        (match append_post store updated with
-         | (Posts_not_written _ | Posts_write_unknown _) as outcome ->
-           finish_posts_write outcome
-         | Posts_written _ as outcome ->
-           with_lock store (fun () ->
-             let key = Post_id.to_string updated.id in
-             match Hashtbl.find_opt store.posts key with
-             | Some current ->
-               let committed =
-                 { current with
-                   closed = None;
-                   updated_at = Stdlib.Float.max current.updated_at updated.updated_at;
-                 }
-               in
-               put_post store committed;
-               invalidate_post_caches store
-             | None -> ());
-           finish_posts_write outcome))
+      | Ok (Some updated) -> Board_core_persist.replace_post store updated)
 ;;
 
 type cleanup_conditions = Board_deletion.cleanup_conditions

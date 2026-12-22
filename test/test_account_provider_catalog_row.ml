@@ -17,30 +17,39 @@ let contains haystack needle =
 let lane_id = "librarian_exact"
 let key_a = "MASC_TEST_CLAUDE_A_KEY"
 let key_b = "MASC_TEST_CLAUDE_B_KEY"
-let slot_a = "claude_a.haiku"
-let slot_b = "claude_b.haiku"
+let haiku = "claude-haiku-5-5"
+let runtime_id ?(model = haiku) name = name ^ "." ^ model
+let slot_a = runtime_id "claude_a"
+let slot_b = runtime_id "claude_b"
 
-let account ?(extra = "") ?seats ?(binding = "") name key =
-  Printf.sprintf {|[providers.%s]
+(* The tables of an account, and the step that calls it. *)
+type account = { tables : string; step : string }
+
+let step ?(model = haiku) ~service name =
+  Printf.sprintf "{ service = %S, model = %S, accounts = [%S] }" service model name
+;;
+
+(* An account answers for the catalog row it speaks as, or for a service of its
+   own name. *)
+let account ?speaks_as ?(extra = "") name key =
+  { tables =
+      Printf.sprintf {|[providers.%s]
 protocol = "messages-http"
 endpoint = "https://api.anthropic.com"
 exact-body-timeout-s = 1200.0
 %s
+%s
 [providers.%s.credentials]
 type = "env"
 key = "%s"
-
-[%s.haiku]
-%s
-%s
 |}
-    name
-    extra
-    name
-    key
-    name
-    (match seats with None -> "" | Some seats -> Printf.sprintf "max-concurrent = %d" seats)
-    binding
+        name
+        (Option.fold ~none:"" ~some:(Printf.sprintf "catalog-provider = %S") speaks_as)
+        extra
+        name
+        key
+  ; step = step ~service:(Option.value speaks_as ~default:name) name
+  }
 ;;
 
 let lane_table lane slots =
@@ -50,19 +59,18 @@ let lane_table lane slots =
     (String.concat ", " (List.map (Printf.sprintf "%S") slots))
 ;;
 
-(* Every required lane and [lane_id] are declared with both accounts; [lanes]
-   replaces a declared lane's slots or adds a lane. *)
-let runtime_toml ?(a = account "claude_a" key_a ~extra:"catalog-provider = \"claude\"")
-    ?(b = account "claude_b" key_b ~extra:"catalog-provider = \"claude\"") ?(extra = "")
-    ?(default = slot_b) ?(lanes = []) () =
+(* One order calls every account. Every required lane and [lane_id] are declared
+   with both accounts; [lanes] replaces a declared lane's slots or adds a
+   lane. *)
+let runtime_toml ?(a = account "claude_a" key_a ~speaks_as:"claude")
+    ?(b = account "claude_b" key_b ~speaks_as:"claude") ?(others = []) ?(lanes = []) () =
   let declared = List.sort_uniq String.compare (lane_id :: Standalone_lane.required_ids) in
+  let accounts = a :: b :: others in
   String.concat "\n"
-    ([ Printf.sprintf "[runtime]\ndefault = %S\n" default
-     ; "[models.haiku]\napi-name = \"claude-haiku-5-5\"\n"
-     ; a
-     ; b
-     ; extra
+    ([ Printf.sprintf "[runtime]\ndefault = \"main\"\n\n[runtime.orders.main]\nsteps = [%s]\n"
+         (String.concat ", " (List.map (fun (account : account) -> account.step) accounts))
      ]
+     @ List.map (fun (account : account) -> account.tables) accounts
      @ List.map
          (fun lane ->
             lane_table lane
@@ -129,26 +137,31 @@ let test_accounts_of_a_catalog_row_are_exact_slots () =
        (Registry.rejected_slots registry))
 ;;
 
-(* What an operator writes today for an account the catalog does not know:
-   the dialect by hand, and the context window and a capabilities table on
-   the model, or boot drops the runtime. *)
-let manual name key = account name key ~extra:"kind = \"anthropic\"\nrequest-path = \"/v1/messages\""
-
-let with_capabilities text =
-  Str.global_replace (Str.regexp_string "api-name = \"claude-haiku-5-5\"\n")
-    "api-name = \"claude-haiku-5-5\"\nmax-context = 200000\n" text
-  ^ "\n[models.haiku.capabilities]\nsupports-system-prompt = true\n"
+(* What an operator writes for an account the catalog does not know: the
+   dialect by hand, and the model described in the service's table, or the
+   step is refused. *)
+let manual name key =
+  let written = account name key ~extra:"kind = \"anthropic\"\nrequest-path = \"/v1/messages\"" in
+  { written with
+    tables =
+      written.tables
+      ^ Printf.sprintf {|
+[runtime.services.%s.models.%s]
+max-context = 200000
+tools-support = false
+[runtime.services.%s.models.%s.capabilities]
+supports-system-prompt = true
+|} name haiku name haiku
+  }
 ;;
 
 let test_accounts_without_the_key_are_not_exact_slots () =
   with_fixture @@ fun ~path ->
-  let with_capabilities =
-    with_capabilities (runtime_toml ~a:(manual "claude_a" key_a) ~b:(manual "claude_b" key_b) ())
-  in
+  let text = runtime_toml ~a:(manual "claude_a" key_a) ~b:(manual "claude_b" key_b) () in
   (* The runtimes load, so Keeper turns can use them, but the catalog has no
      row for either account: every lane is left with no slot and the required
      lanes refuse the registry. *)
-  match boot ~path with_capabilities with
+  match boot ~path text with
   | () -> fail "the registry published with no slot the catalog can admit"
   | exception Env_config_core.Config_error message ->
     check bool "the runtimes loaded" true
@@ -158,31 +171,28 @@ let test_accounts_without_the_key_are_not_exact_slots () =
       (contains message "has no admitted target")
 ;;
 
-(* Admission keeps one allowance per account. Two bindings of one account that
-   declare different seats are refused; the same seats on two accounts of one
-   catalog row are not, because each account has its own key. *)
+(* Admission keeps one allowance per key. Two accounts of one catalog row may
+   declare different seats, because each has its own key; two that sign in with
+   one key may not. *)
 let test_two_accounts_of_one_row_admit_apart () =
   with_fixture @@ fun ~path ->
-  let text =
+  let text ~key_of_b =
     runtime_toml
-      ~a:(account "claude_a" key_a ~seats:2 ~extra:"catalog-provider = \"claude\"")
-      ~b:(account "claude_b" key_b ~seats:3 ~extra:"catalog-provider = \"claude\"")
+      ~a:(account "claude_a" key_a ~speaks_as:"claude" ~extra:"max-concurrent = 2")
+      ~b:(account "claude_b" key_of_b ~speaks_as:"claude" ~extra:"max-concurrent = 3")
       ()
   in
-  (match load ~path text with
+  (match load ~path (text ~key_of_b:key_b) with
    | Ok _ -> ()
    | Error failure ->
      failf "two accounts with their own seats must load: %s"
        (Runtime_config_error.to_diagnostic_text ~config_path:path failure));
-  let one_account_two_seats =
-    text ^ "\n[models.sonnet]\napi-name = \"claude-sonnet-5-5\"\n\n[claude_a.sonnet]\nmax-concurrent = 3\n"
-  in
-  match load ~path one_account_two_seats with
+  match load ~path (text ~key_of_b:key_a) with
   | Error (Runtime_config_error.Admission_allowances_disagree _) -> ()
   | Error failure ->
     failf "refused for another reason: %s"
       (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-  | Ok _ -> fail "one account declaring two seat counts must be refused"
+  | Ok _ -> fail "one key declared with two seat counts must be refused"
 ;;
 
 let test_a_spent_account_leaves_the_other_open () =
@@ -213,7 +223,7 @@ let refused_binding ~path text =
 
 let test_a_catalog_provider_typo_is_refused_at_load () =
   with_fixture @@ fun ~path ->
-  let text = runtime_toml ~a:(account "claude_a" key_a ~extra:"catalog-provider = \"claud\"") () in
+  let text = runtime_toml ~a:(account "claude_a" key_a ~speaks_as:"claud") () in
   match refused_binding ~path text with
   | [ ( id
       , Runtime_config_error.Catalog_provider_refused
@@ -230,12 +240,10 @@ let test_a_catalog_provider_typo_is_refused_at_load () =
 let test_a_catalog_row_that_names_another_row_is_refused () =
   with_fixture @@ fun ~path ->
   let text =
-    runtime_toml ~a:(account "claude_a" key_a ~extra:"catalog-provider = \"claude\"")
-      ~b:(account "claude_b" key_b ~extra:"catalog-provider = \"claude\"") ()
-    ^ "\n" ^ account "claude" key_a ~extra:"catalog-provider = \"deepseek-anthropic\""
+    runtime_toml ~others:[ account "claude" key_a ~speaks_as:"deepseek-anthropic" ] ()
   in
   match refused_binding ~path text with
-  | [ ( "claude.haiku"
+  | [ ( "claude.claude-haiku-5-5"
       , Runtime_config_error.Catalog_provider_refused
           { provider_id = "claude"; refusal = Runtime_adapter.Beside_own_row; _ } ) ] -> ()
   | dropped ->
@@ -261,7 +269,7 @@ let test_kind_beside_catalog_provider_is_refused_at_load () =
   with_fixture @@ fun ~path ->
   let text =
     runtime_toml
-      ~a:(account "claude_a" key_a ~extra:"catalog-provider = \"claude\"\nkind = \"anthropic\"") ()
+      ~a:(account "claude_a" key_a ~speaks_as:"claude" ~extra:"kind = \"anthropic\"") ()
   in
   match only_refusal ~path text with
   | id, Runtime_adapter.Beside_kind -> check string "the binding" slot_a id
@@ -274,7 +282,7 @@ let test_kind_beside_catalog_provider_is_refused_at_load () =
    and its slot is left out of the lane at boot. *)
 let test_another_spelling_of_the_row_is_refused_at_load () =
   with_fixture @@ fun ~path ->
-  let text = runtime_toml ~a:(account "claude_a" key_a ~extra:"catalog-provider = \"Claude\"") () in
+  let text = runtime_toml ~a:(account "claude_a" key_a ~speaks_as:"Claude") () in
   match only_refusal ~path text with
   | id, Runtime_adapter.Names_alias row_id ->
     check string "the binding" slot_a id;
@@ -309,11 +317,7 @@ let init ~path text =
    serving; the install check refuses the same file and says which slot. *)
 let test_install_check_refuses_a_slot_boot_drops () =
   with_fixture @@ fun ~path ->
-  let text =
-    with_capabilities
-      (runtime_toml ~a:(account "claude_a" key_a ~extra:"catalog-provider = \"claude\"")
-         ~b:(manual "claude_b" key_b) ())
-  in
+  let text = runtime_toml ~b:(manual "claude_b" key_b) () in
   init ~path text;
   (match Server_runtime_bootstrap.check_exact_output_registry () with
    | () -> fail "the install check passed a lane that boot would shorten"
@@ -333,15 +337,13 @@ let test_install_check_passes_when_every_slot_is_admitted () =
   Server_runtime_bootstrap.check_exact_output_registry ()
 ;;
 
-(* RFC exact-lane-walks-one-slot-list Q5: a slot whose binding the operator
+(* RFC exact-lane-walks-one-slot-list Q5: a slot whose account the operator
    turned off is dropped, not refused. The install check passes the file and
    boot publishes the lane without that slot. *)
 let test_install_check_passes_a_turned_off_slot () =
   with_fixture @@ fun ~path ->
   let text =
-    runtime_toml ~default:slot_a
-      ~b:(account "claude_b" key_b ~extra:"catalog-provider = \"claude\"" ~binding:"enabled = false")
-      ()
+    runtime_toml ~b:(account "claude_b" key_b ~speaks_as:"claude" ~extra:"enabled = false") ()
   in
   init ~path text;
   Server_runtime_bootstrap.check_exact_output_registry ();
@@ -371,7 +373,7 @@ let slot_in ?(lane = lane_id) position slot_id =
    reads it. *)
 let test_a_slot_no_binding_carries_is_refused_at_load () =
   with_fixture @@ fun ~path ->
-  let typo = "claude_a.haiku-typo" and removed = "claude_c.haiku" in
+  let typo = slot_a ^ "-typo" and removed = runtime_id "claude_c" in
   Fs_compat.save_file path (runtime_toml ~lanes:[ lane_id, [ slot_a; typo; removed ] ] ());
   match Runtime.init_default ~config_path:path with
   | Ok () -> fail "a file naming a slot no binding carries loaded"
@@ -379,22 +381,28 @@ let test_a_slot_no_binding_carries_is_refused_at_load () =
     names detail (Printf.sprintf "[runtime.exact_output_lanes.%s].slots entry %S" lane_id typo)
 ;;
 
-let official = {|[providers.official]
+let official ?(extra = "") () =
+  { tables =
+      Printf.sprintf {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-
-[official.haiku]
-max-context = 200000
 max-concurrent = 1
-|}
+%s
+
+[runtime.services.claude-code.models.%s]
+max-context = 200000
+|} extra haiku
+  ; step = step ~service:"claude-code" "official"
+  }
+;;
 
 (* An official client named in [slots] is a CLI slot by what its id names in
    the runtime table: the install check passes it and boot publishes it in
    its declared place, ahead of the HTTP slot written after it. *)
 let test_install_check_passes_an_official_client_in_slots () =
   with_fixture @@ fun ~path ->
-  let cli = "official.haiku" in
-  let text = runtime_toml ~extra:official ~lanes:[ lane_id, [ cli; slot_a ] ] () in
+  let cli = runtime_id "official" in
+  let text = runtime_toml ~others:[ official () ] ~lanes:[ lane_id, [ cli; slot_a ] ] () in
   init ~path text;
   Server_runtime_bootstrap.check_exact_output_registry ();
   boot ~path text;
@@ -403,14 +411,15 @@ let test_install_check_passes_an_official_client_in_slots () =
     (selected_slots registry lane_id)
 ;;
 
-(* Q5 for a CLI slot: an official client whose binding says enabled = false
+(* Q5 for a CLI slot: an official client whose account says enabled = false
    loads, is dropped by boot, and passes the install check; the lane walks the
    slot that is on. *)
 let test_install_check_passes_a_turned_off_official_client () =
   with_fixture @@ fun ~path ->
-  let cli = "official.haiku" in
+  let cli = runtime_id "official" in
   let text =
-    runtime_toml ~extra:(official ^ "enabled = false\n") ~lanes:[ lane_id, [ cli; slot_a ] ] ()
+    runtime_toml ~others:[ official ~extra:"enabled = false" () ]
+      ~lanes:[ lane_id, [ cli; slot_a ] ] ()
   in
   init ~path text;
   check (list string) "a turned-off official client is no CLI slot" []
@@ -428,10 +437,19 @@ let test_install_check_passes_a_turned_off_official_client () =
 
 let test_install_check_names_a_model_the_catalog_has_no_row_for () =
   with_fixture @@ fun ~path ->
-  let mystery = "claude_a.mystery" in
-  let extra = "[models.mystery]\napi-name = \"claude-mystery-9\"\n\n[claude_a.mystery]\n" in
+  let model = "claude-mystery-9" in
+  let mystery = runtime_id ~model "claude_a" in
+  let calling_it =
+    { tables =
+        Printf.sprintf
+          "[runtime.services.claude.models.%s]\nmax-context = 200000\ntools-support = false\n"
+          model
+    ; step = step ~model ~service:"claude" "claude_a"
+    }
+  in
   let message =
-    install_refusal ~path (runtime_toml ~extra ~lanes:[ lane_id, [ slot_a; mystery ] ] ())
+    install_refusal ~path
+      (runtime_toml ~others:[ calling_it ] ~lanes:[ lane_id, [ slot_a; mystery ] ] ())
   in
   names
     message
@@ -439,9 +457,9 @@ let test_install_check_names_a_model_the_catalog_has_no_row_for () =
      ^ Printf.sprintf
          " ignored because model %S has no AGENT_CORE catalog row under provider %S and \
           runtime.toml model %S states no "
-         "claude-mystery-9"
+         model
          "claude_a"
-         "mystery")
+         model)
 ;;
 
 (* A slot rule 3 leaves out is named with the sentence the boot WARN logs for
@@ -449,11 +467,12 @@ let test_install_check_names_a_model_the_catalog_has_no_row_for () =
    this reaches the check directly. *)
 let test_install_check_names_a_deadline_gap_as_boot_does () =
   with_fixture @@ fun ~path ->
+  let b = account "claude_b" key_b ~speaks_as:"claude" in
   let b =
-    Str.global_replace
-      (Str.regexp_string "exact-body-timeout-s = 1200.0\n")
-      ""
-      (account "claude_b" key_b ~extra:"catalog-provider = \"claude\"")
+    { b with
+      tables =
+        Str.global_replace (Str.regexp_string "exact-body-timeout-s = 1200.0\n") "" b.tables
+    }
   in
   let message = install_refusal ~path (runtime_toml ~b ()) in
   let gaps =

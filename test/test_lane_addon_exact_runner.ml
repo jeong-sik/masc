@@ -620,6 +620,76 @@ let test_a_lane_whose_every_slot_waits_starts_nothing () =
       check (list string) "the host retains one deferral and no Started attempt"
         [ "every_slot_held" ] (attempt_labels ~store "h1")))
 
+let antigravity_accounts ~official ~secondary =
+  Printf.sprintf
+    {|[providers.official]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+credentials = {type = "file", path = %S}
+max-concurrent = 1
+
+[providers.secondary]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+credentials = {type = "file", path = %S}
+max-concurrent = 1
+
+|}
+    official secondary
+
+(* An order's runtime spends the pool the shipped settings give its model. *)
+let shipped_pools =
+  {|[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "antigravity", model = "claude-sonnet-5-5-high", accounts = ["official"] }]
+
+[runtime.orders.companion]
+steps = [{ service = "antigravity", model = "gemini-3.8-flash-high", accounts = ["official"] }]
+
+[runtime.orders.third]
+steps = [{ service = "antigravity", model = "claude-sonnet-5-5-high", accounts = ["secondary"] }]
+
+[runtime.services.antigravity.models.claude-sonnet-5-5-high]
+max-context = 8192
+
+[runtime.services.antigravity.models."gemini-3.8-flash-high"]
+max-context = 8192
+|}
+
+(* Only a binding table names a pool of its own, so only there can the pool of
+   a runtime change. *)
+let own_pools pool =
+  Printf.sprintf
+    {|[runtime]
+default = "official.custom"
+
+[models.custom]
+api-name = "operator-model"
+max-context = 8192
+
+[official.custom]
+antigravity-quota-pool = %S
+
+[models.companion]
+api-name = "companion"
+max-context = 8192
+
+[official.companion]
+antigravity-quota-pool = "gemini"
+
+[models.third]
+api-name = "second-account-third-party"
+max-context = 8192
+
+[secondary.third]
+antigravity-quota-pool = "3p"
+|}
+    pool
+
 let test_model_pool_wakes_exact ~edit_pool () =
   let module Usage = Runtime_provider_usage_window in
   let module Registry = Runtime_exact_output_registry in
@@ -632,49 +702,16 @@ let test_model_pool_wakes_exact ~edit_pool () =
     in
     let account = oauth "exact-usage" and second = oauth "exact-second" in
     let config_path = Filename.concat base_path "runtime.toml" in
-    let id = "official.custom" in
-    let configure pool =
+    let id, companion, third =
+      if edit_pool then "official.custom", "official.companion", "secondary.third"
+      else
+        ( "official.claude-sonnet-5-5-high"
+        , "official.gemini-3.8-flash-high"
+        , "secondary.claude-sonnet-5-5-high" )
+    in
+    let configure models =
       Out_channel.with_open_bin config_path (fun oc ->
-        Printf.fprintf oc
-          {|[runtime]
-default = "official.custom"
-
-[providers.official]
-protocol = "acp"
-driver = "antigravity"
-command = "/usr/bin/true"
-credentials = {type = "file", path = %S}
-
-[models.custom]
-api-name = "operator-model"
-max-context = 8192
-
-[official.custom]
-max-concurrent = 1
-antigravity-quota-pool = %S
-
-[models.companion]
-api-name = "companion"
-max-context = 8192
-
-[official.companion]
-max-concurrent = 1
-antigravity-quota-pool = "gemini"
-
-[providers.secondary]
-protocol = "acp"
-driver = "antigravity"
-command = "/usr/bin/true"
-credentials = {type = "file", path = %S}
-
-[models.third]
-api-name = "second-account-third-party"
-max-context = 8192
-
-[secondary.third]
-max-concurrent = 1
-antigravity-quota-pool = "3p"
-|} account pool second);
+        output_string oc (antigravity_accounts ~official:account ~secondary:second ^ models));
       match Runtime.init_default ~config_path with
       | Ok () -> ()
       | Error detail -> fail detail
@@ -691,8 +728,7 @@ antigravity-quota-pool = "3p"
         ; thinking = None }
       in
       let lanes =
-        [lane lane_id id; lane "quiz/review" "official.companion";
-         lane "quiz/translate" "secondary.third"]
+        [lane lane_id id; lane "quiz/review" companion; lane "quiz/translate" third]
       in
       match Registry.publish ~runtime_observations ~lanes
               ~cli_runtime_ids:(List.concat_map (fun (l : Runtime_schema.exact_output_lane_decl) ->
@@ -701,14 +737,14 @@ antigravity-quota-pool = "3p"
       | Ok _ -> ()
       | Error e -> fail (Registry.publication_error_to_string e)
     in
-    configure "3p";
+    configure (if edit_pool then own_pools "3p" else shipped_pools);
     publish_lane ();
     let scope_of id = Runtime_instance.quota_scope_of_runtime (fixture_runtime id) in
     let scope = scope_of id in
     check bool "one account, different pools" true
-      (Runtime_quota_window.scope_equal scope (scope_of "official.companion"));
+      (Runtime_quota_window.scope_equal scope (scope_of companion));
     check bool "another account, same pool" false
-      (Runtime_quota_window.scope_equal scope (scope_of "secondary.third"));
+      (Runtime_quota_window.scope_equal scope (scope_of third));
     let now = Time_compat.now () in
     let until = Float.ceil (now +. 3600.) in
     let report =
@@ -747,7 +783,7 @@ antigravity-quota-pool = "3p"
       publish_lane ();
       Usage.record ~scope ~observed_at:(now +. 1.) report;
       check (list string) "same reset and binding preserve the suspension" [] !woken;
-      if edit_pool then (configure "gemini"; publish_lane ())
+      if edit_pool then (configure (own_pools "gemini"); publish_lane ())
       else Usage.record ~scope ~observed_at:(now +. 2.) { report with windows = [] };
       check (list string) "wake only the matching lane, once" [lane_id] !woken;
       (match answered_by (run ()) with

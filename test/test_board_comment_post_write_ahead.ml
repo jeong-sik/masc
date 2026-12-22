@@ -511,9 +511,8 @@ let test_restart_recomputes_reply_count_from_comment_wal () =
    with
    | Ok _ -> ()
    | Error e -> Alcotest.fail (Board.show_board_error e));
-  (* No snapshot flush: the posts snapshot on disk still carries
-     reply_count = 0 and the post's creation-time [updated_at]. The
-     comment WAL row alone must restore both. *)
+  (* The post's row still carries reply_count = 0 and the creation-time
+     [updated_at]. The comment WAL row alone must restore both. *)
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
   Result.get_ok (Board_dispatch.init_jsonl
@@ -534,44 +533,6 @@ let test_restart_recomputes_reply_count_from_comment_wal () =
          (List.length comments)
      | Error e -> Alcotest.fail (Board.show_board_error e))
   | Error e -> Alcotest.fail (Board.show_board_error e)
-
-(* Adding a comment bumps the post's [updated_at] in memory and marks it
-   dirty; only [flush_dirty] carries that to the posts file. That flush
-   cleared the dirty flags before writing, so a failed write dropped the bump
-   from the file and from the queue at once -- nothing would retry, and a
-   keeper cursor already past the old [updated_at] would not rescan the post
-   (#26168). The flags now survive the failure. *)
-let test_flush_failure_keeps_the_post_bump_scheduled () =
-  let post = create_post_exn ~author:"flush-retry-author" ~content:"flush retry body" in
-  let store = Board_dispatch.backend () in
-  flush ();
-  Alcotest.(check bool) "flushed clean before the comment" false store.Board.dirty_posts;
-  (match
-     Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
-       ~post_id:(Board.Post_id.to_string post.Board.id)
-       ~author:"flush-retry-commenter"
-       ~content:"a reply that bumps updated_at"
-       ()
-   with
-   | Ok _ -> ()
-   | Error e -> Alcotest.fail ("comment must succeed: " ^ Board.show_board_error e));
-  Alcotest.(check bool)
-    "the comment marked the post dirty"
-    true
-    store.Board.dirty_posts;
-  let before = Board.persist_error_count () in
-  with_blocked_board_masc_dir (fun () ->
-  flush ();
-  Alcotest.(check bool)
-    "the failed flush was counted"
-    true
-    (Board.persist_error_count () > before);
-  Alcotest.(check bool)
-    "the bump is still scheduled after the write failed"
-    true
-    store.Board.dirty_posts
-  )
-;;
 
 let test_creation_commits_before_releasing_persistence () =
   let store = Board_dispatch.backend () in
@@ -1081,8 +1042,5 @@ let () =
           Alcotest.test_case "restart derives reply_count from comment WAL"
             `Quick
             (with_eio test_restart_recomputes_reply_count_from_comment_wal);
-          Alcotest.test_case "a failed flush keeps the post bump scheduled"
-            `Quick
-            (with_eio test_flush_failure_keeps_the_post_bump_scheduled);
         ] );
     ]

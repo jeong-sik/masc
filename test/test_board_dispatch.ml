@@ -1344,50 +1344,6 @@ let test_comment_signal_preserves_comment_and_parent_identity () =
        Alcotest.fail "comment write emitted the wrong Board signal kind")
   | None -> Alcotest.fail "comment write emitted no Board signal"
 
-let test_comment_persists_post_reply_count () =
-  let post =
-    match
-      Board_dispatch.create_post ~author:"automation-author"
-        ~content:"automation post for reply_count persistence"
-        ~post_kind:Board.Automation_post ()
-    with
-    | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
-    | Ok post -> post
-  in
-  let post_id = Board.Post_id.to_string post.id in
-  (match
-     Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id ~author:"automation-commenter"
-       ~content:"automation/direct comment reply" ()
-   with
-   | Error e -> Alcotest.fail (Board.show_board_error e)
-   | Ok _ -> ());
-  (* Write-ahead (#28952): the comment append is the durable WAL row;
-     the posts snapshot picks up the bumped reply_count on the next
-     flush, exactly like vote counts — not inline with the comment. *)
-  Board.flush_dirty (Board_dispatch.backend ());
-  let persisted_reply_count =
-    Board.persist_path (Board.global ())
-    |> Fs_compat.load_jsonl
-    |> List.find_map (fun json ->
-      match Safe_ops.json_string_opt "id" json with
-      | Some id when String.equal id post_id ->
-        Some (Safe_ops.json_int ~default:(-1) "reply_count" json)
-      | _ -> None)
-  in
-  Alcotest.(check (option int))
-    "post snapshot reply_count updated by the flush after a comment"
-    (Some 1)
-    persisted_reply_count;
-  Board.reset_global_for_test ();
-  Board_dispatch.reset_for_test ();
-  Result.get_ok (Board_dispatch.init_jsonl
-    ~base_path:(Env_config_core.base_path ())
-    ~recipient_lookup:every_name_declared ());
-  match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
-  | Error e -> Alcotest.fail (Board.show_board_error e)
-  | Ok fetched ->
-    Alcotest.(check int) "reply_count survives restart" 1 fetched.reply_count
-
 let test_add_comment_persistence_failure_rolls_back_without_fanout () =
   let post =
     match
@@ -2413,23 +2369,6 @@ let test_whitespace_hearth_becomes_none () =
       Alcotest.(check (option string)) "whitespace-only hearth stored as None"
         None post.hearth
 
-let test_set_thread_id () =
-  match
-    Board_dispatch.create_post ~author:"thread-test" ~content:"link me"
-      ~post_kind:Board.Human_post ()
-  with
-  | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
-  | Ok post ->
-      let pid = Board.Post_id.to_string post.id in
-      match Board_dispatch.set_thread_id ~post_id:pid ~thread_id:"thread-abc" with
-      | Error e -> Alcotest.fail (Board.show_board_error e)
-      | Ok () ->
-          match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:pid with
-          | Error e -> Alcotest.fail (Board.show_board_error e)
-          | Ok p ->
-              Alcotest.(check (option string)) "thread_id set"
-                (Some "thread-abc") p.thread_id
-
 let test_set_pinned () =
   match
     Board_dispatch.create_post ~author:"pin-test" ~content:"pin me"
@@ -2445,8 +2384,7 @@ let test_set_pinned () =
       (match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:pid with
        | Error e -> Alcotest.fail (Board.show_board_error e)
        | Ok p -> Alcotest.(check bool) "pinned set in memory" true p.pinned);
-      (* set_pinned marks the post dirty, so the flag must survive a restart
-         (unlike set_thread_id which is in-memory only). *)
+      (* The pin is in the file before [set_pinned] answers. *)
       Board.reset_global_for_test ();
       Board_dispatch.reset_for_test ();
       Result.get_ok (Board_dispatch.init_jsonl
@@ -2549,10 +2487,7 @@ let test_each_post_write_announces_its_change () =
     (Board_dispatch.update_post ~post_id ~editor:"write-hook"
        ~content:"a post to write to, edited" ());
   (* The store trims the id it is given; the event names the post as stored. *)
-  ok "thread"
-    (Board_dispatch.set_thread_id ~post_id:(" " ^ post_id ^ " ")
-       ~thread_id:"write-hook-thread");
-  ok "pin" (Board_dispatch.set_pinned ~post_id ~pinned:true);
+  ok "pin" (Board_dispatch.set_pinned ~post_id:(" " ^ post_id ^ " ") ~pinned:true);
   ok "unpin" (Board_dispatch.set_pinned ~post_id ~pinned:false);
   ok "close"
     (Board_dispatch.set_closed ~post_id ~closed_by:"write-hook"
@@ -2562,8 +2497,7 @@ let test_each_post_write_announces_its_change () =
   Alcotest.(check (list (pair string string)))
     "each write is announced once, in order"
     (List.map (fun change -> (post_id, change))
-       [ "edited"; "thread_set"; "pinned"; "unpinned"; "closed"; "reopened";
-         "deleted" ])
+       [ "edited"; "pinned"; "unpinned"; "closed"; "reopened"; "deleted" ])
     (List.rev !changes);
   Alcotest.(check int) "no other event was raised" 1 !others
 
@@ -2613,7 +2547,6 @@ let test_a_refused_post_write_announces_nothing () =
   refused "update"
     (Board_dispatch.update_post ~post_id:missing ~editor:"write-hook"
        ~content:"nothing to edit" ());
-  refused "thread" (Board_dispatch.set_thread_id ~post_id:missing ~thread_id:"t");
   refused "pin" (Board_dispatch.set_pinned ~post_id:missing ~pinned:true);
   refused "close"
     (Board_dispatch.set_closed ~post_id:missing ~closed_by:"write-hook"
@@ -4004,8 +3937,6 @@ let () =
       Alcotest.test_case "add and get" `Quick (with_eio test_add_and_get_comments);
       Alcotest.test_case "signal preserves comment and parent identity" `Quick
         (with_eio test_comment_signal_preserves_comment_and_parent_identity);
-      Alcotest.test_case "comment persists post reply_count" `Quick
-        (with_eio test_comment_persists_post_reply_count);
       Alcotest.test_case "comment append failure rolls back without fanout" `Quick
         (with_eio test_add_comment_persistence_failure_rolls_back_without_fanout);
       Alcotest.test_case "get_post_and_comments atomic" `Quick
@@ -4070,7 +4001,6 @@ let () =
       Alcotest.test_case "hearths" `Quick (with_eio test_hearths);
       Alcotest.test_case "whitespace-only hearth becomes None" `Quick
         (with_eio test_whitespace_hearth_becomes_none);
-      Alcotest.test_case "set_thread_id" `Quick (with_eio test_set_thread_id);
       Alcotest.test_case "comment and vote advance cursor index" `Quick
         (with_eio test_comment_and_vote_advance_cursor_index);
       Alcotest.test_case "set_pinned toggle + restart" `Quick (with_eio test_set_pinned);

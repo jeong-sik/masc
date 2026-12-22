@@ -61,24 +61,26 @@ let runtime_toml ~codex_cli ~claude_cli =
      protocol = \"claude-code\"\n\
      command = \"/definitely/missing/claude\"\n\
      \n\
-     [models.codex]\n\
-     api-name = \"gpt-fixture\"\n\
+     [runtime]\n\
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"codex\", model = \"codex\" }]\n\
+     \n\
+     [runtime.orders.claude]\n\
+     steps = [{ service = \"claude-code\", model = \"claude\", accounts = [\"claude\"] }]\n\
+     \n\
+     [runtime.orders.missing]\n\
+     steps = [{ service = \"claude-code\", model = \"missing\", accounts = [\"missing\"] }]\n\
+     \n\
+     [runtime.services.codex.models.codex]\n\
      max-context = 128000\n\
      \n\
-     [models.claude]\n\
-     api-name = \"claude-fixture\"\n\
+     [runtime.services.claude-code.models.claude]\n\
      max-context = 200000\n\
      \n\
-     [models.missing]\n\
-     api-name = \"claude-missing\"\n\
-     max-context = 200000\n\
-     \n\
-     [codex.codex]\n\
-     [claude.claude]\n\
-     [missing.missing]\n\
-     \n\
-     [runtime]\n\
-     default = \"codex.codex\"\n"
+     [runtime.services.claude-code.models.missing]\n\
+     max-context = 200000\n"
     codex_cli
     claude_cli
 ;;

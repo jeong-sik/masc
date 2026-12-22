@@ -16,8 +16,9 @@ from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
 from clock_model import Deadline, Head
 from clock_state import world
-from models import AskState, SegmentKind, SegmentStatus, TrackSource
+from models import AskState, RequestStatus, SegmentKind, SegmentStatus, TrackSource
 from script_desk import State, Verdict
+from song_rotation import original_history
 from station_breaks import Rotation, StationBreaks, StationClip, StationService
 from store import RadioStore
 
@@ -78,6 +79,55 @@ class TimedNotices(test_radio_reserve.ReserveStation):
 
     def songs(self, started):
         return [s["track_id"] for s in started if s["kind"] == SegmentKind.TRACK]
+
+    def past_broadcasts(self, count):
+        """Two months ago: a question nobody answered, a song, a booked notice, a signal and a relief offer each minute."""
+        rows = [{"row": n - count, "n": n, "at": self.now - 60 * 86400 + 60 * n} for n in range(count)]
+        with self.store.transaction():
+            for n in range(count):
+                self.store.upsert_track(track_id=f"PAST{n:07d}", source=TrackSource.YOUTUBE,
+                                        artist="가수 0", title=f"지난 노래 {n}", seconds=200)
+            for part in ("""segments(rowid,id,channel,kind,status,speaker,thread_id,duration,created_at,started_at,ends_at)
+                            VALUES(4*:row,'line'||:n,'main','voice','finished','host-a','talk'||:n,9,:at,:at,:at+9)""",
+                         """segments(rowid,id,channel,kind,status,speaker,track_id,duration,created_at,started_at,ends_at)
+                            VALUES(4*:row+1,'song'||:n,'main','track','finished','host-a',printf('PAST%07d',:n),20,
+                                   :at+10,:at+10,:at+30)""",
+                         """segments(rowid,id,channel,kind,status,speaker,audio_file,duration,created_at,started_at,ends_at)
+                            VALUES(4*:row+2,'spot'||:n,'main','spot','finished','station','past.mp3',20,
+                                   :at+30,:at+30,:at+50)""",
+                         """segments(rowid,id,channel,kind,status,speaker,audio_file,duration,created_at,started_at,ends_at)
+                            VALUES(4*:row+3,'sign'||:n,'main','spot','finished','station','sign.mp3',8,
+                                   :at+51,:at+51,:at+59)""",
+                         "track_air_credits(segment_id,artist,title) VALUES('song'||:n,'가수 0','지난 노래 '||:n)",
+                         "interludes(segment_id,music_at) VALUES('spot'||:n,:at+32)",
+                         "station_plays(segment_id,channel,category,slot) VALUES('spot'||:n,'main','ad',:at)",
+                         "station_plays(segment_id,channel,category) VALUES('sign'||:n,'main','signal')",
+                         """panel_asks(id,channel,thread_id,host,guest,prompt,turn_index,ask_segment_id,state,created_at,updated_at)
+                            VALUES('ask'||:n,'main','talk'||:n,'host-a','guest-c','질문',1,'line'||:n,'expired',:at,:at)""",
+                         """standby_offers(id,channel,slot_start,primary_host,relief_host,state,created_at,expires_at,updated_at)
+                            VALUES('offer'||:n,'main',CAST(:at AS INTEGER),'host-a','host-b','expired',:at,:at+60,:at+60)"""):
+                self.store.db.executemany("INSERT INTO " + part, rows)
+
+    async def test_a_tick_reads_no_more_after_months_of_broadcasts(self):
+        self.use(timed_minutes=[0, 30], song_cooldown_hours=30)
+        await self.stock(*[200] * 8)
+
+        async def read():
+            steps = []
+            for _ in range(60):
+                self.now += STEP_SECONDS
+                await self.prepare()
+                self.store.db.set_progress_handler(lambda: steps.append(1), 100)
+                await self.air.tick()
+                self.observe()
+                original_history(self.store, self.config.station, self.air.breaks, "main", self.now)
+                self.store.db.set_progress_handler(None, 0)
+            return len(steps)
+
+        before = await read()
+        self.past_broadcasts(2000)
+        # One statement that scans one of these tables on every tick would triple the total.
+        self.assertLess(await read(), 2 * before)
 
     async def test_a_window_airs_its_notice_before_the_next_of_many_songs(self):
         self.use(timed_minutes=[0, 30])
@@ -285,6 +335,20 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.add_clip(StationClip("theme", "T", "main-theme.mp3", 100, 2, Rotation("original", channels=("main",))))
         started = await self.broadcast(self.now + 600)
         self.assertIn("theme", [s["title"] for s in started])
+
+    async def test_the_clock_sees_a_station_original_free_at_its_first_note(self):
+        """The rest can end while the introduction plays. Playout starts the introduction, so the clock has a song."""
+        self.use(timed_minutes=[0, 30], song_cooldown_hours=30)
+        await self.stock(200)
+        self.path.unlink()
+        self.add_clip(StationClip("theme", "T", "main-theme.mp3", 100, 2, Rotation("original", channels=("main",))))
+        started = await self.broadcast(self.now + 600)
+        first, = (s["started_at"] for s in started if s["title"] == "theme")
+        for at, song in ((first + 30 * 3600 - 1, None), (first + 30 * 3600 + 1, 100)):
+            self.now = at
+            self.assertEqual(self.observe().world.song, song)
+            await self.air.tick()
+            self.assertEqual((self.store.current_segment() or {}).get("title") == "theme", song is not None)
 
     async def test_a_campaign_due_after_a_guest_is_not_joined_by_a_notice(self):
         await self.history()
@@ -1099,6 +1163,27 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertTrue(reading.world.listener)
         self.assertIs(reading.world.head, Head.READY)
         self.assertFalse(reading.asked_ahead)
+
+    async def test_a_turn_kept_for_an_answer_in_review_is_evidence_for_a_late_booking(self):
+        # The station keeps the turn until the review ends. The model gives the request its hold and no more.
+        self.use(timed_minutes=[30], request_hold_seconds=60)
+        self.reel()
+        self.campaign()
+        self.now = _kst_ts(16, 28)
+        request = self.store.add_listener_request(listener_name="청취자", query_text="신청", track_id=self.track["id"],
+                                                  now=self.now)["id"]
+        await self.air.speak(actor="host-a", channel="main", text="신청하신 {song}.", consent=True, delivery="scripted",
+                             listen_for="첫 소절을 들어 보세요.", track_id=self.track["id"], request_id=request)
+        reading = self.observe()
+        self.assertEqual((reading.world.listener, reading.turn_held), (True, False))
+        self.now = _kst_ts(16, 30)
+        reading = self.observe()
+        self.assertEqual((reading.world.listener, reading.turn_held), (False, True))
+        self.assertTrue(reading.world.occurrence.paid)
+        await self.air.tick()
+        self.assertNotEqual((self.store.current_segment() or {}).get("audio_file"), "campaign.mp3")
+        self.store.update_listener_request(request, status=RequestStatus.DISMISSED, now=self.now)
+        self.assertFalse(self.observe().turn_held)
 
     async def test_private_panel_can_use_a_whole_notice_without_a_rotation_draw(self):
         await self.waiting_panel()

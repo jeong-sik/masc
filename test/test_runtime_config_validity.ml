@@ -8002,6 +8002,7 @@ let test_repo_runtime_toml_codex_and_kimi_acp_vision_declarations () =
            (Some true)
            img)
     [ "codex-gpt-6-2-sol"
+    ; "acp-kimi-k3-2-flash"
     ; "acp-kimi-k3"
     ; "acp-kimi-k3-256k"
     ; "acp-kimi-for-coding"

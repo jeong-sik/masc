@@ -543,10 +543,8 @@ let recover_open_turns m ~before =
   let finish history open_turns = Ok { m with history; open_turns } in
   if before > max_slice_bytes then finish Incomplete m.open_turns
   else
-    Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ @@ fun ~check ->
     with_marked_record m (fun ic _ ->
       let rec read history open_turns =
-        check ();
         let byte_offset = pos_in ic in
         if byte_offset = before then finish history open_turns
         else if byte_offset > before then finish Incomplete open_turns

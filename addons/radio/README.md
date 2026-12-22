@@ -1211,22 +1211,25 @@ timed advert or campaign rests on that channel for `timed_rest_seconds`
 ### Comparing the clock with its model
 
 The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
-with `--decide <path to masc-radio-decide>` to compare the two first. Airing does
-not change. In each channel's tick, once what had to end has ended and before
-anything new starts, the worker sends the channel's state to
-`masc-radio-decide`. After the tick it appends one JSON line to
+with `--decide <path to masc-radio-decide>` to compare the two first. What airs
+does not change. In each channel's tick, once what had to end has ended and before
+anything new starts, the worker reads the channel's state. After the tick it
+asks `masc-radio-decide` about that state, and appends one JSON line to
 `clock-shadow.jsonl` in the state folder whenever the clock's choice or the
 model's choice changes. Consecutive `timed` matches retain the occurrence and
-the start that actually aired. The observer writes decisions, cuts and errors
-in observation order within each channel, even if the model replies out of
-order. A slow answer holds back the log for its own channel only. A segment that changed between two ticks, such as a
-`radio_control` stop, gets its own line. An answer that does not arrive within
-`decide_timeout_seconds` (default 0.2, above 0 and at most 0.2) is recorded as
-missing. The budget includes scheduling and waiting for the pipe. An interrupted
-exchange retires its pipe so another channel cannot receive the unread reply.
-A question that expires before writing or after consuming a complete answer
-does not discard the pipe. A program that names other keys on its first line
-is never asked.
+the start that actually aired. Each channel's decisions, cuts and errors keep
+the order of its ticks. A segment that changed between two ticks, such as a
+`radio_control` stop, gets its own line.
+
+The worker waits at most `decide_timeout_seconds` (default 0.2, above 0 and at
+most 0.2) for each answer. The rest of the station waits with it, the next
+channel's tick included. A missing answer is therefore the program's own delay,
+however long the tick takes. The stage that airs the model's choice will wait
+the same way before each start. A program that answers late, stops answering or
+writes a line nobody asked for is replaced, because its next line would answer
+another question. While a program starts, the worker records the answer as
+missing without waiting. A program that names other keys on its first line is
+never asked.
 
 Set `STATE` to the station's state folder and use the same executable. The report
 reads the file through its length at open. It sends no requests to the station.
@@ -1239,17 +1242,22 @@ masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
 The report replays each stored request with the current Rocq-extracted clock.
 A changed choice (`drift`) fails the check even if the old model and the
 station agreed. Only reproduced answers contribute to the first and last
-answer times for each channel. One difference can match several rules from
-§6.1. Each such difference counts once under `explained`. The JSON output includes the
-per-channel totals, observation spans, all rule counts and the original line
-numbers for unresolved observations.
+answer times for each channel. A row whose answer did not arrive (`starting`,
+`late` or `exited`) is replayed too. If what aired is not the replayed choice
+and no rule explains it, the row counts as `unexplained_unanswered` instead of
+`unanswered` and fails the check.
+One difference can match several rules from §6.1. Each such difference counts
+once under `explained`. The JSON output includes the per-channel totals,
+observation spans, all rule counts and the original line numbers for
+unresolved observations.
 
 For a `timed` start, `occurrence.paid` means that a campaign or ad was due.
 The `served` field gives the last occurrence served. When the clock and model
 both chose `timed`, a station ID in place of a booking, or a booking in place of
-an ID, is `unexplained`. The report shows `expected_material` and `observed_material`
-on that line. This check distinguishes the kind of material. It cannot verify
-the identity of a recording or the sound a listener received.
+an ID, is `unexplained`, or `unexplained_unanswered` if the answer did not arrive.
+The report shows `expected_material` and `observed_material` on that line. This
+check distinguishes the kind of material. It cannot verify the identity of a
+recording or the sound a listener received.
 
 The command exits 0 when every known channel spans at least 72 hours and
 every difference is explained. It exits 1 for insufficient observations,
@@ -2330,7 +2338,7 @@ writes to the programme queue.
    that installation's broadcasts. Use a separate installation to test private profiles.
 5. Check the actual actors and contributions in the transcript. A retained signal is a receipt.
    Check Patchbay passages and Keeper activity if the response is missing.
-   The [Radio skill](skills/radio/SKILL.md) explains how to read `radio_studio_cue` and answer
+   The [Radio skill](skills/radio/references/studio.md) explains how to read `radio_studio_cue` and answer
    once with `radio_studio_turn`. Both use the current, host-verified `webhook_event_id`.
    Only the recipient can read the brief for that invitation. They can consent to a line,
    share a silent production note or pass. A verbatim copy of the current role or speaker
@@ -3064,8 +3072,12 @@ authorize a review. No editor name or group membership belongs in station data.
    A bulletin ahead of the host draft keeps its place. A request for changes
    returns the turn to the writer. A failed send releases host calls even
    if transport is still retrying the same event.
-   After Patchbay retains the request, a gap or station fill can call the
-   host for coverage while the assigned editor still has the original draft.
+   What was on air when the author submitted the draft, or when the editor
+   asked for a rewrite, covers the wait without another microphone call.
+   After Patchbay retains the request, a gap or a later station fill can call
+   the host for coverage while the assigned editor still has the original
+   draft. While the author rewrites, any later song or gap can. Withdrawing
+   the draft releases the call at once.
    The clock records automatic music and notices at playout. On upgrade,
    an older song without that record keeps playing as a programmed choice.
    A channel stop cancels outstanding copy. Old-show decisions cannot air
@@ -3087,8 +3099,9 @@ authorize a review. No editor name or group membership belongs in station data.
    restart keeps the approval.
    The editor can still ask for changes, and the author can still cancel. The
    end of the programme, a closed request, or a guest or newsreader who starts
-   hosting another channel withdraws the script as usual. A recording that
-   turns out too long for the time left withdraws it with
+   hosting another channel withdraws the script as usual. So does a new song
+   when the script speaks about the one before it (`previous_song_changed`). A
+   recording that turns out too long for the time left withdraws it with
    `cancellation_reason="no_airtime"`. Approving it again skips the pause and
    needs the same confirmations as the first time. New feedback replaces the
    decision on record, with its reviewer and time. `radio_script_redispatch`

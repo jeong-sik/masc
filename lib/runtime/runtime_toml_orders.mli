@@ -81,6 +81,6 @@ val unanswered_jobs : Runtime_schema.config -> Runtime_schema.exact_output_lane_
 (** The jobs that are on and list steps no account that is on answers. A save
     refuses them, and a server that comes up goes on without them. *)
 
-val nobody_answers : Runtime_schema.answered_step list -> string
-(** Why a place with these steps is refused when no account that is on answers
-    any of them. *)
+val nobody_answers : Runtime_service.t list -> string
+(** Why a place whose steps ask these services is refused when no account that
+    is on answers any of them. *)

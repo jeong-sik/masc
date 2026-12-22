@@ -33,19 +33,19 @@ let validate_parent ~reader ~post_id ~audience (post : post) =
       else Error (Validation_error "Direct Board comments can address only the parent post's readers")
 
 let capture store ~reader (comment : comment) =
-  let* parent = match store.posts_source with
-    | Posts_readable { observation; _ } when
-        String.equal observation.source_path (Board_paths.persist_path store) -> Ok observation
+  let* parent, posts = match store.posts_source with
+    | Posts_readable { observation; rows; _ } when
+        String.equal observation.source_path (Board_paths.persist_path store) -> Ok (observation, rows)
     | Posts_readable _ | Posts_unobserved | Posts_refused _ | Posts_unsettled _ -> unavailable () in
   let post_id = Post_id.to_string comment.post_id in
-  let* post = Board_posts_rows.latest ~post_id parent.snapshot in
+  let* post = Option.to_result ~none:(Post_not_found post_id) (Board_row_index.find post_id posts) in
   let* audience = match comment.audience with
     | Some audience -> Ok audience
     | None -> Error (Validation_error "Comment audience is unavailable.") in
   let* () = validate_parent ~reader ~post_id ~audience post in
   (* A public source-only settlement can leave an older model behind. That
      model drives routing and commit, so a fresh source cannot authorize its
-     old access/hearth fields. Normal dirty reply counters may still differ. *)
+     old access/hearth fields. The counts in memory can be ahead of the row. *)
   let* () = match Hashtbl.find_opt store.posts post_id with
     | None -> Error (Post_not_found post_id)
     | Some cached ->

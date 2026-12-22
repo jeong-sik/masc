@@ -446,8 +446,8 @@ let refusal_fields : refusal -> string * json_fields = function
   | Limit_missing lane -> "limit_missing", place_fields (Schema.Job (Builtin lane)) ~step:None
   | Step_at_fault (Service_table_unknown service) ->
     "unknown_service", [ "service", service_json service ]
-  | Step_at_fault (Job_unanswered job) ->
-    "nobody_answers", place_fields (Schema.Job job.owner) ~step:None
+  | Step_at_fault (Job_unanswered { owner; waiting = _ }) ->
+    "nobody_answers", place_fields (Schema.Job owner) ~step:None
   | Step_at_fault (Step_refused { place; index; step; fault }) ->
     let code, fields = fault_fields fault in
     ( code

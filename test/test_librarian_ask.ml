@@ -19,7 +19,7 @@ module Digest = Agent_core.Checkpoint_objects
 
 let keeper_id = "keeper-a"
 let session = "session-1"
-let slot_id = "openrouter.fast"
+let slot_id = "openrouter.z-ai-glm-5.3-flash"
 let prompt = "You keep one Keeper's Memory."
 let schema = `Assoc [ "type", `String "object" ]
 let schemas = { Librarian_memory_lane.range = schema; item_alone = schema; room = schema }
@@ -42,47 +42,45 @@ let write_at = 101.0
 let runtime_toml ~endpoint ~binding ~cli =
   let memory_slots, client =
     match cli with
-    | None -> "\"openrouter.fast\"", ""
+    | None -> Printf.sprintf "%S" slot_id, ""
     | Some command ->
-      ( "\"openrouter.fast\", \"claude_code.claude-sonnet-5\""
+      ( Printf.sprintf "%S, \"claude_code.claude-sonnet-5\"" slot_id
       , Printf.sprintf
           {|[providers.claude_code]
 protocol = "claude-code"
 command = "%s"
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 200000
-tools-support = true
-streaming = true
-[claude_code."claude-sonnet-5"]
 max-concurrent = 1
+[runtime.orders.cli]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 200000
 |}
           command )
   in
   Printf.sprintf
     {|[runtime]
-default = "openrouter.fast"
+default = "main"
 [runtime.exact_output_lanes.librarian_memory]
 slots = [%s]
 max_output_tokens = 1024
 [runtime.exact_output_lanes.board_attention_exact]
-slots = ["openrouter.fast"]
+slots = ["openrouter.z-ai-glm-5.3-flash"]
 [runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["openrouter.fast"]
+slots = ["openrouter.z-ai-glm-5.3-flash"]
 [providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "%s"
 connect-timeout-s = %.1f
 exact-body-timeout-s = %.1f
+%s
 [providers.openrouter.credentials]
 type = "env"
 key = "OPENROUTER_API_KEY"
-[models.fast]
-api-name = "z-ai/glm-5.3-flash"
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
+[runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 max-context = 128000
-[openrouter.fast]
-%s
 %s
 |}
     memory_slots

@@ -968,7 +968,6 @@ type posts_source_failure =
   | Posts_missing
   | Posts_source_binding_mismatch
   | Posts_policy_source_is_posts_source
-  | Posts_snapshot_stale
   | Posts_workspace_binding_refused of Board_workspace_binding.rejection
   | Posts_raised of { exception_ : exn; backtrace : Printexc.raw_backtrace }
 
@@ -986,6 +985,7 @@ type posts_source_state =
   | Posts_unobserved
   | Posts_readable of {
       observation : posts_source_observation;
+      rows : post Board_row_index.t;
       diagnostics : posts_source_diagnostic list;
     }
   | Posts_refused of {
@@ -1016,6 +1016,7 @@ type posts_source_read =
   | Posts_complete of {
       observation : posts_source_observation;
       posts : post list;
+      rows : post Board_row_index.t;
       diagnostics : posts_source_diagnostic list;
       entries : Source_file.entries;
     }
@@ -1103,6 +1104,7 @@ type comments_recovery_receipt = {
 
 type comments_publication = {
   observation : comments_source_observation;
+  rows : comment Board_row_index.t;
   diagnostics : comments_source_diagnostic list;
 }
 (** The actual successful append receipt, retained before model publication.
@@ -1331,8 +1333,8 @@ type deletion_progress =
   | Sources_written
 (** Sources_uncertain retains an unknown source effect and requires fresh-store
     recovery. Same-store reload and ordinary flush do not replay that effect.
-    Sources_written means all sources selected by the recorded operation have
-    known durable receipts: four for a post, Posts and Policy for a sub-board. *)
+    Sources_written means no file still holds a row the recorded operation
+    removed: every file that did has a known durable rewrite. *)
 
 type deletion_work = {
   decision_receipt : deletion_receipt;
@@ -1443,9 +1445,15 @@ type votes_source_state =
     until model publication is acknowledged. Unknown writes and unfinished
     publication require a fresh store; an ordinary reload cannot clear them. *)
 
+module Rewrites = struct
+  type file = Posts | Comments | Votes | Reactions | Sub_boards
+  include Set.Make (struct type t = file let compare = Stdlib.compare end)
+end
+
 type store = {
   (** Canonical posts observation/refusal/uncertainty, owned by persist_mutex.
-      Successful loads and writes advance it; dirty cards need not equal its bytes. *)
+      Successful loads and writes advance it. A post in memory can be ahead of
+      its row in the counts and the activity time, which loading works out. *)
   mutable posts_source : posts_source_state;
   posts_source_io : posts_source_io;
   (** Source authority is owned by persist_mutex. *)
@@ -1463,9 +1471,9 @@ type store = {
   mutable workspace_binding: Board_workspace_binding.t;
   posts: (string, post) Hashtbl.t;
   comments: (string, comment) Hashtbl.t;
-  (* #10086: value carries [(direction, cast_ts)] so
-     [rewrite_vote_log] persists the original vote timestamp on
-     every flush instead of overwriting it with the wall clock.
+  (* #10086: value carries [(direction, cast_ts)] so a rewrite of
+     the ledger persists the original vote timestamp
+     instead of overwriting it with the wall clock.
      The float is Unix seconds at which the vote was first cast,
      or the flip time on a direction change. *)
   vote_log: (string, vote_direction * float) Hashtbl.t;
@@ -1481,12 +1489,9 @@ type store = {
   mutable recent_post_index: Recent_post_set.t;           (** Incremental immutable Recent index *)
   comments_by_post: (string, string list) Hashtbl.t;      (** post_id -> comment_id list *)
   reactions: (string, reaction) Hashtbl.t;                 (** unique target/user/emoji reactions *)
-  mutable dirty_posts: bool;                               (** Deferred flush flag *)
-  mutable dirty_comments: bool;                            (** Deferred flush flag *)
+  mutable rewrites_due: Rewrites.t;                        (** Files that hold a row that has to go *)
   mutable deletion_state: deletion_state;
-  dirty_post_ids: (string, unit) Hashtbl.t;                 (** Deferred post snapshots *)
-  dirty_comment_ids: (string, unit) Hashtbl.t;              (** Deferred comment snapshots *)
-  mutable last_flush: float;                               (** Last deferred flush time *)
+  mutable last_flush: float;                               (** When a flush was last asked for *)
   flusher_inbox: flusher_msg Eio.Stream.t;
   flusher_inbox_capacity: int;
   sub_boards: (string, sub_board) Hashtbl.t;               (** sub_board_id -> sub_board *)

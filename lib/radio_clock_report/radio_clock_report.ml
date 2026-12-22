@@ -9,6 +9,7 @@ type status =
   | Drift
   | Refused
   | Unanswered of Radio_clock_log.unavailable
+  | Unexplained_unanswered
   | Fault
   | Between
   | Unreadable
@@ -27,7 +28,8 @@ let missing counts =
   By_status.bindings counts
   |> List.filter_map (function
        | Unanswered why, n -> Some (why, n)
-       | (Matched | Explained | Unexplained | Drift | Refused | Fault | Between | Unreadable), _ -> None)
+       | (Matched | Explained | Unexplained | Drift | Refused | Unexplained_unanswered
+         | Fault | Between | Unreadable), _ -> None)
 
 type span = { first : float; last : float }
 type channel = { name : string; counts : counts; span : span option }
@@ -36,7 +38,7 @@ type occurrences = { hits : int; first_line : int }
 type difference = {
   status : status;
   observed : action;
-  recorded : action;
+  recorded : action option;
   current : action;
   material : Radio_clock_wire.material_difference option;
 }
@@ -65,7 +67,8 @@ let required_hours = 72
 let hours window = (window.last -. window.first) /. 3600.
 
 let rejected = function
-  | Unreadable | Fault | Refused | Unexplained | Drift | Unanswered (L.Other_names | L.Not_runnable) -> true
+  | Unreadable | Fault | Refused | Unexplained | Unexplained_unanswered | Drift
+  | Unanswered (L.Other_names | L.Not_runnable) -> true
   | Matched | Explained | Between | Unanswered (L.Starting | L.Late | L.Exited) -> false
 
 let failures counts channels =
@@ -110,20 +113,29 @@ let classify line ({ channel; at; event } : L.t) acc =
   match event with
   | L.Between -> Between, acc
   | L.Fault why -> note Fault (State_error (channel, at, why))
-  | L.Pair { answer = L.Refused why; _ } -> note Refused (Refusal (channel, at, why))
-  | L.Pair { answer = L.Unanswered why; _ } ->
-      let key = Unanswered why in
-      if rejected key then note key (Unavailable (channel, at, why)) else key, acc
-  | L.Pair { request; observed; evidence; answer = L.Recorded recorded } ->
-      let verdict, material = Radio_clock_wire.assess_with_material request ~recorded ~observed ~evidence in
-      let difference status current =
+  | L.Pair { request; observed; evidence; answer } ->
+      let assess recorded = Radio_clock_wire.assess_with_material request ~recorded ~observed ~evidence in
+      let difference status recorded current material =
         note status (Disagreement (channel, at, { status; observed; recorded; current; material }))
       in
-      match verdict with
-      | S.Drift current -> difference Drift current
-      | S.Matched -> Matched, acc
-      | S.Unexplained -> difference Unexplained recorded
-      | S.Explained (first, rest) -> Explained, List.fold_left (remember line) acc (first :: rest)
+      match answer with
+      | L.Refused why -> note Refused (Refusal (channel, at, why))
+      | L.Unanswered ((L.Other_names | L.Not_runnable) as why) ->
+          note (Unanswered why) (Unavailable (channel, at, why))
+      | L.Unanswered ((L.Starting | L.Late | L.Exited) as why) -> (
+          (* The station aired its own choice without waiting for this answer. *)
+          let current = Radio_clock_wire.choice request in
+          match assess current with
+          | S.Unexplained, material -> difference Unexplained_unanswered None current material
+          | S.Drift replayed, material -> difference Drift None replayed material
+          | (S.Matched | S.Explained _), _ -> Unanswered why, acc)
+      | L.Recorded recorded -> (
+          match assess recorded with
+          | S.Drift current, material -> difference Drift (Some recorded) current material
+          | S.Matched, _ -> Matched, acc
+          | S.Unexplained, material -> difference Unexplained (Some recorded) recorded material
+          | S.Explained (first, rest), _ ->
+              Explained, List.fold_left (remember line) acc (first :: rest))
 
 let observe line (row : L.t) acc =
   let key, acc = classify line row acc in
@@ -139,7 +151,7 @@ let observe line (row : L.t) acc =
         (match c.span with
          | None -> Some { first = at; last = at }
          | Some w -> Some { first = min w.first at; last = max w.last at })
-    | Drift | Refused | Unanswered _ | Fault | Between | Unreadable -> c.span
+    | Drift | Refused | Unanswered _ | Unexplained_unanswered | Fault | Between | Unreadable -> c.span
   in
   { acc with by_channel = By_channel.add name { name; counts; span } acc.by_channel }
 

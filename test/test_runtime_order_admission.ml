@@ -807,13 +807,13 @@ max-context = 1000000
     refused "a review that goes from the one who judges to the one who cannot"
       ~from:(without "codex-one" reviewed)
       ~names:
-        [ "runtime.exact_output_lanes.verifier_exact: "
+        [ "turn on one of claude-code\n"
         ; "runtime.exact_output_lanes.verifier_exact.steps.2.model"
         ]
       (without "subscription" reviewed);
     refused "a review turned on with nobody who judges"
       ~from:(config [ wired ] ^ review ~state:"enabled = false\n" [ short ])
-      ~names:[ "runtime.exact_output_lanes.verifier_exact: " ]
+      ~names:[ "runtime.exact_output_lanes.verifier_exact.steps.1.model" ]
       (config [ wired ] ^ review [ short ]))
 ;;
 

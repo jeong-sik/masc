@@ -122,6 +122,10 @@ let starts_and_cuts quiet () =
     pair ~extra:[ "asked_ahead", `Bool true ] (set [ key, `String value ] quiet) "silence"
   in
   ignore (observe (ahead "head" "continues"));
+  let held listener =
+    pair ~extra:[ "turn_held", `Bool true ] (set [ "listener", `Bool listener ] quiet) "silence"
+  in
+  Alcotest.(check bool) "turn kept past the model's hold" true (observe (held false)).evidence.turn_held;
   List.iter (fun row -> refuses (json row))
     [ pair quiet "stop"; pair quiet "continue"; pair music "stop"; pair music "silence";
       pair ~extra:[ cut ] music "continue"; pair ~extra:[ cut ] quiet "silence";
@@ -138,7 +142,7 @@ let starts_and_cuts quiet () =
       start "queue" "panel"; start "panel" "queue"; start "timed" "news"; start "song" "nothing";
       start "silence" "queue"; pair quiet "song"; pair ~extra:[ "started", started "queue" ] music "queue";
       pair ~extra:[ "cut", `String "new"; "started", started "queue" ] music "queue";
-      ahead "slot" "hostless"; ahead "head" "ready"; ahead "panel" "answer_ready" ]
+      held true; ahead "slot" "hostless"; ahead "head" "ready"; ahead "panel" "answer_ready" ]
 
 module Report = Radio_clock_report
 
@@ -223,7 +227,7 @@ let replay_before_counting quiet () =
   Alcotest.(check int) "moved" 1 (count result.counts Drift);
   Alcotest.(check int) "observations" 2 (total result.counts);
   let expected = Disagreement ("main", ending,
-      { status = Drift; recorded = A_queue; current = A_song; observed = A_queue; material = None }) in
+      { status = Drift; recorded = Some A_queue; current = A_song; observed = A_queue; material = None }) in
   Alcotest.(check bool) "drift retains the source" true (result.issues = [ 3, expected ]);
   Alcotest.(check bool) "drift does not extend the span" true
     (List.map (fun c -> c.span) result.channels = [ Some { first = 0.; last = 0. } ]);
@@ -241,6 +245,37 @@ let replay_before_counting quiet () =
   Alcotest.(check bool) "unexplained fails gate" true (result.failures = [ Rejected (Unexplained, 1) ]);
   let result = read_report (good ^ silence ^ entry ~time:ending fake) in
   Alcotest.(check bool) "drift fails even with enough span" true (result.failures = [ Rejected (Drift, 1) ])
+
+let unanswered_differences quiet () =
+  let open Report in
+  let ending = float_of_int required_hours *. 3600. in
+  let good = entry (answer quiet) ^ entry ~time:ending (answer quiet) in
+  List.iter (fun why ->
+    let unheard ?(state = quiet) action extra =
+      entry ~time:(ending +. 1.) (pair ~model:(`Assoc [ "unanswered", `String (unavailable_name why) ]) ~extra state action)
+    in
+    let result = read_report (good ^ unheard "silence" []) in
+    Alcotest.(check int) "an explained difference stays unanswered" 1 (count result.counts (Unanswered why));
+    Alcotest.(check bool) "and keeps the condition" true (result.failures = []);
+    let result = read_report (good ^ unheard "queue" [ "started", started "queue" ]) in
+    Alcotest.(check bool) "an unexplained one fails it" true
+      (result.failures = [ Rejected (Unexplained_unanswered, 1) ]);
+    let found = Disagreement ("main", ending +. 1.,
+      { status = Unexplained_unanswered; observed = A_queue; recorded = None; current = A_song; material = None }) in
+    Alcotest.(check bool) "with the replayed choice" true (result.issues = [ 3, found ]);
+    Alcotest.(check int) "no answer reproduced" 2 (reproduced result.counts);
+    Alcotest.(check bool) "nor extended the span" true
+      (List.map (fun c -> c.span) result.channels = [ Some { first = 0.; last = ending } ]);
+    let booked = set [ "occurrence", `Assoc [ "slot", `Int 1; "paid", `Bool true ] ] quiet in
+    let start label = [ "started", started ~station:(`String label) "timed" ] in
+    let result = read_report (good ^ unheard ~state:booked "timed" (start "ad")) in
+    Alcotest.(check int) "the booked clip aired" 1 (count result.counts (Unanswered why));
+    let result = read_report (good ^ unheard ~state:booked "timed" (start "bumper")) in
+    Alcotest.(check bool) "an ID in place of the booked clip" true
+      (List.map snd result.issues = [ Disagreement ("main", ending +. 1.,
+        { status = Unexplained_unanswered; observed = A_timed; recorded = None; current = A_timed;
+          material = Some { expected_material = M_booking; observed_material = M_id } }) ]))
+    [ Starting; Late; Exited ]
 
 let malformed quiet () =
   let a = answer quiet in
@@ -315,6 +350,14 @@ let report_cli quiet () =
       Alcotest.(check string) "affected channel" "main" (issue |> member "channel" |> to_string);
       Alcotest.(check (float 0.)) "failure at" 11. (issue |> member "at" |> to_float)))
     [ "not_runnable"; "other_names" ];
+  let unheard = pair ~model:(`Assoc [ "unanswered", `String "late" ]) ~extra:[ "started", started "queue" ] quiet "queue" in
+  with_file (good ^ entry unheard) (fun path ->
+    let summary = Yojson.Safe.from_string (run path 1) in
+    let issue = summary |> member "issues" |> index 0 in
+    Alcotest.(check string) "unanswered difference" "unexplained_unanswered" (issue |> member "status" |> to_string);
+    Alcotest.(check bool) "nothing recorded" true (member "recorded" issue = `Null);
+    Alcotest.(check string) "replayed choice" "song" (issue |> member "current" |> to_string);
+    ignore (run ~json:false path 1));
   with_file (good ^ "\n" ^ fail) (fun path ->
     let summary = Yojson.Safe.from_string (run path 1) in
     let issue = summary |> member "issues" |> index 0 in
@@ -352,6 +395,7 @@ let cases quiet =
     Alcotest.test_case "the start must satisfy the booking" `Quick (same_action_different_material quiet);
     Alcotest.test_case "only answer spans count per channel" `Quick (coverage quiet);
     Alcotest.test_case "replay before counting a recorded choice" `Quick (replay_before_counting quiet);
+    Alcotest.test_case "differences without an answer" `Quick (unanswered_differences quiet);
     Alcotest.test_case "physical lines and incomplete appends" `Quick (malformed quiet);
     Alcotest.test_case "strict JSON, names and whole seconds" `Quick (exact_json quiet);
     Alcotest.test_case "disjoint events and unavailable answers" `Quick (event_boundaries quiet);

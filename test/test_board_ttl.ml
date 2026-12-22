@@ -151,7 +151,7 @@ let test_same_id_expiry () =
   let post = { parent with id = Result.get_ok (Post_id.of_string comment_id) } in
   Hashtbl.add store.posts comment_id post;
   Stdlib.incr store.post_count;
-  mark_dirty_post store comment_id;
+  store.rewrites_due <- Rewrites.singleton Posts;
   flush_dirty store;
   ignore (Result.get_ok (vote store ~reader ~voter ~post_id:comment_id ~direction:Down));
   ignore (Result.get_ok (vote_comment store ~reader ~voter ~comment_id ~direction:Up));
@@ -327,7 +327,8 @@ let test_sweep_cascades_an_expired_post_to_its_comments () =
     (Hashtbl.length store.reactions)
 
 (* Retained threads can predate a lower write-time cap. Build their rows
-   with the same index, dirty flags and counts as a committed reply. *)
+   with the same index and counts as a committed reply. The next flush puts it
+   in the file. *)
 let insert_filler_comment store (post : post) =
   let post_id = Post_id.to_string post.id in
   let author = Result.get_ok (Agent_id.of_string "commenter") in
@@ -359,8 +360,7 @@ let insert_filler_comment store (post : post) =
       reply_count = current_post.reply_count + 1
     ; updated_at = comment.created_at
     };
-  mark_dirty_post store post_id;
-  mark_dirty_comment store comment_key;
+  store.rewrites_due <- Rewrites.(add Posts (add Comments store.rewrites_due));
   invalidate_post_caches store;
   invalidate_comment_caches store;
   comment_key
@@ -438,19 +438,13 @@ let test_sweep_drains_a_post_larger_than_two_comment_batches () =
   ignore (unwrap (vote store ~reader:Masc_board_handlers.Board_access.Operator ~voter:"voter-agent" ~post_id ~direction:Up));
   let current = Hashtbl.find store.posts post_id in
   Hashtbl.replace store.posts post_id { current with expires_at = 1.0 };
-  (* Only removals below may dirty these rows. *)
-  store.dirty_posts <- false;
-  store.dirty_comments <- false;
-  Hashtbl.clear store.dirty_post_ids;
-  Hashtbl.clear store.dirty_comment_ids;
+  Alcotest.(check bool) "votes and reactions leave no file due" true
+    (Rewrites.is_empty store.rewrites_due);
   let reload () =
     reset_global_for_test ();
     global ()
   in
   let check_partial store expected_remaining =
-    let present_before =
-      List.map (fun cid -> cid, Hashtbl.mem store.comments cid) comment_ids
-    in
     let removed_posts, removed_comments = sweep store in
     Alcotest.(check int) "post survives partial cascade" 0 removed_posts;
     Alcotest.(check int) "one comment batch removed" Limits.sweeper_batch_size
@@ -466,12 +460,9 @@ let test_sweep_drains_a_post_larger_than_two_comment_batches () =
     Alcotest.(check int) "post and surviving reply votes retained"
       (expected_remaining + 1) (Hashtbl.length store.vote_log);
     Alcotest.(check int) "post count retained" 1 !(store.post_count);
-    Alcotest.(check bool) "changed post marked dirty" true
-      (Hashtbl.mem store.dirty_post_ids post_id);
-    List.iter (fun (cid, was_present) ->
-      Alcotest.(check bool) "only this pass's deleted comments marked dirty"
-        (was_present && not (Hashtbl.mem store.comments cid))
-        (Hashtbl.mem store.dirty_comment_ids cid)) present_before;
+    Alcotest.(check bool) "every file that held a removed row is due" true
+      (Rewrites.equal store.rewrites_due
+         (Rewrites.of_list [ Posts; Comments; Votes; Reactions ]));
     flush_dirty store;
     let resumed = reload () in
     Alcotest.(check int) "restart retains the unfinished expired parent" 1
@@ -501,8 +492,8 @@ let test_sweep_drains_a_post_larger_than_two_comment_batches () =
   Alcotest.(check int) "all dependent votes removed" 0
     (Hashtbl.length store.vote_log);
   Alcotest.(check (pair int int)) "next sweep has no work" (0, 0) (sweep store);
-  (* A failed final reaction snapshot must stay scheduled even when the
-     post/comment tables are already empty. *)
+  (* The files that could be written are done; the one that could not stays
+     due, also when every table is already empty. *)
   let reaction_path = reactions_path store in
   Sys.remove reaction_path;
   Fs_compat.mkdir_p reaction_path;
@@ -510,12 +501,9 @@ let test_sweep_drains_a_post_larger_than_two_comment_batches () =
   flush_dirty store;
   Alcotest.(check bool) "reaction write failure is observed" true
     (persist_error_count () > errors_before);
-  Alcotest.(check bool) "empty cleanup remains scheduled for retry" true
-    store.dirty_posts;
+  Alcotest.(check bool) "only the reactions file stays due" true
+    (Rewrites.equal store.rewrites_due (Rewrites.singleton Reactions));
   Unix.rmdir reaction_path;
-  flush_dirty store;
-  Alcotest.(check bool) "successful retry clears dirty state" false
-    store.dirty_posts;
   let finished = reload () in
   Alcotest.(check int) "restart has no posts" 0 (Hashtbl.length finished.posts);
   Alcotest.(check int) "restart has no comments" 0 (Hashtbl.length finished.comments);

@@ -118,7 +118,6 @@ type addressed_board_signal = {
 
 type post_change =
   | Post_edited
-  | Post_thread_set
   | Post_pinned
   | Post_unpinned
   | Post_closed
@@ -127,7 +126,6 @@ type post_change =
 
 let post_change_to_string = function
   | Post_edited -> "edited"
-  | Post_thread_set -> "thread_set"
   | Post_pinned -> "pinned"
   | Post_unpinned -> "unpinned"
   | Post_closed -> "closed"
@@ -1332,10 +1330,6 @@ let list_hearths ~reader ?choose ?(exclude_system = false) ?(exclude_automation 
     Hashtbl.fold (fun k r acc -> (k, !r) :: acc) counts []
     |> List.sort (fun (a, x) (b, y) ->
       let c = Int.compare y x in if c = 0 then String.compare a b else c))
-
-let set_thread_id ~post_id ~thread_id =
-  write_post ~post_id Post_thread_set (fun store post_id ->
-    Board.set_thread_id store ~post_id ~thread_id)
 
 let set_pinned ~post_id ~pinned =
   write_post ~post_id (if pinned then Post_pinned else Post_unpinned) (fun store post_id ->

@@ -417,13 +417,12 @@ let with_configured_verifier_cli f =
     Out_channel.with_open_bin path (fun out -> output_string out {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-[models.verifier]
-api-name = "verifier-fixture"
-max-context = 400000
-tools-support = true
-[official.verifier]
 [runtime]
-default = "official.verifier"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "verifier-fixture" }]
+[runtime.services.claude-code.models.verifier-fixture]
+max-context = 400000
 |});
     (match Runtime.init_default ~config_path:path with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
@@ -436,7 +435,7 @@ let test_lane_activity_publication_preserves_acquired_work () =
       {source="activity";contents=replacement_catalog}) in
   let lane : Runtime_schema.exact_output_lane_decl =
     {owner = Runtime_schema.Builtin Standalone_lane.Verifier;enabled=true;steps=Own [];
-     slot_ids=[replacement_target; "official.verifier"];max_output_tokens=None;thinking=None} in
+     slot_ids=[replacement_target; "official.verifier-fixture"];max_output_tokens=None;thinking=None} in
   let unwrap = function Ok value -> value
     | Error error -> Alcotest.fail (Registry.publication_error_to_string error) in
   let original = unwrap (Registry.publish ~lanes:[lane] snapshot) in
@@ -463,15 +462,15 @@ let test_lane_activity_publication_preserves_acquired_work () =
    | Ok _ -> Alcotest.fail "disabled lane accepted new work");
   Alcotest.(check bool) "implicit verifier refuses a new review" true
     (Result.is_error (Runtime.verifier_exact_lane_slots ()));
-  Alcotest.(check bool) "accepted review had a CLI candidate" true (List.mem ("official.verifier", Types_core.Cli_slot) accepted);
+  Alcotest.(check bool) "accepted review had a CLI candidate" true (List.mem ("official.verifier-fixture", Types_core.Cli_slot) accepted);
   Alcotest.(check bool) "accepted CLI candidate retains its execution constraint" true
-    (Result.is_ok (Runtime.verifier_exact_slot_admission ~candidate_kind:Types_core.Cli_slot ~runtime_id:"official.verifier"));
+    (Result.is_ok (Runtime.verifier_exact_slot_admission ~candidate_kind:Types_core.Cli_slot ~runtime_id:"official.verifier-fixture"));
   require_lane_slots "previous acquired snapshot remains usable" ~lane_id:(Runtime_schema.exact_lane_key lane.owner)
     ~expected:lane.slot_ids original;
   Alcotest.(check bool) "all configured candidates remain stored" true
     (Registry.declared_lane current ~lane_id:(Runtime_schema.exact_lane_key lane.owner) = Some off);
   replace {off with slot_ids=[replacement_target]};
-  let runtime_id, candidate_kind = List.find (fun (id, _) -> id = "official.verifier") accepted in
+  let runtime_id, candidate_kind = List.find (fun (id, _) -> id = "official.verifier-fixture") accepted in
   Alcotest.(check bool) "accepted CLI kind survives completed declaration replacement" true
     (candidate_kind = Types_core.Cli_slot &&
      Result.is_ok (Runtime.verifier_exact_slot_admission ~candidate_kind ~runtime_id));
@@ -495,7 +494,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
       (Exact_output.Full_replacement
          { source = "cli-slot-carry"; contents = replacement_catalog })
   in
-  let cli = [ "official.verifier" ] in
+  let cli = [ "official.verifier-fixture" ] in
   (match Registry.publish
      ~lanes:[{owner = Runtime_schema.Builtin Standalone_lane.Librarian;enabled = true; steps = Own []; slot_ids=[replacement_target; replacement_target];max_output_tokens=Some 4_096; thinking = None}]
      snapshot with
@@ -941,26 +940,23 @@ let test_hitl_auto_judge_lane_bootstrap ~clock ~mono_clock ~net ~proc_mgr ~fs ()
      Alcotest.failf
        "failed mandatory admission lost the published registry: %s"
        (Registry.publication_error_to_string error));
-  let runtime_lane_candidates =
-    [ binding_slot; secondary_binding_slot ]
-  in
   write_file
     runtime_path
     (runtime_toml
-       ~runtime_lane_candidates
+       ~include_verifiers_order:true
        binding_slot);
   create_server_state ();
 require_lane_slots
-  "runtime lane does not rewrite the explicit exact lane"
+  "an order does not rewrite the explicit exact lane"
     ~lane_id:"hitl_auto_judge"
 ~expected:[ binding_slot ]
-    (current_registry "runtime-lane HITL bootstrap");
+    (current_registry "HITL bootstrap beside an order");
   let explicit_slots = [ secondary_binding_slot; binding_slot ] in
   write_file
     runtime_path
     (runtime_toml
        ~hitl_slots:explicit_slots
-       ~runtime_lane_candidates
+       ~include_verifiers_order:true
        binding_slot);
   create_server_state ();
   require_lane_slots
@@ -969,17 +965,26 @@ require_lane_slots
     ~expected:explicit_slots
     (current_registry "explicit HITL lane bootstrap");
   (* Exercise the first-install writer and actual server admission. Each CLI
-     binding declares a seat so setup can select it for exact-output lanes.
+     account declares a seat so setup can select it for exact-output lanes.
      Authentication is a separate setup check. *)
   List.iter
-    (fun (protocol, command) ->
+    (fun (protocol, service, command) ->
        write_file runtime_path
          (runtime_toml binding_slot
           ^ Printf.sprintf
-              "\n[providers.first_cli]\nprotocol = %S\ncommand = %S\n[models.verifier]\napi-name = \"verifier-fixture\"\nmax-context = 400000\ntools-support = true\n[first_cli.verifier]\nmax-concurrent = 1\n"
-              protocol command);
+              {|
+[providers.first_cli]
+protocol = %S
+command = %S
+max-concurrent = 1
+[runtime.orders.first_cli]
+steps = [{ service = %S, model = "verifier-fixture" }]
+[runtime.services.%s.models.verifier-fixture]
+max-context = 400000
+|}
+              protocol command service service);
        create_server_state ();
-       let runtime_id = "first_cli.verifier" in
+       let runtime_id = "first_cli.verifier-fixture" in
        (match Runtime.set_first_run_runtime ~runtime_config_path:runtime_path
                 ~runtime_id () with
         | Ok _ -> ()
@@ -1023,7 +1028,7 @@ require_lane_slots
         | _, Error detail -> Alcotest.fail detail
         | _, Ok slots -> Alcotest.(check (list string))
             "configured Claude direct binding supplies completion authority" [runtime_id] (List.map fst slots)))
-    [ "codex-app-server", "codex"; "claude-code", "claude" ]
+    [ "codex-app-server", "codex", "codex"; "claude-code", "claude-code", "claude" ]
 ;;
 
 let test_published_registry_value_is_generation_stable () =

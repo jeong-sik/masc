@@ -59,6 +59,11 @@ let with_eio f () =
   f ()
 
 let store () = Board_dispatch.backend ()
+let rewrites_due () = (store ()).Board.rewrites_due
+
+(* A post put straight into the table reaches its file by the next flush. *)
+let rewrite_posts_at_next_flush () =
+  (store ()).Board.rewrites_due <- Board.Rewrites.singleton Posts
 
 let refuse_posts_source () =
   let active = store () in
@@ -110,12 +115,9 @@ let check_post_deleted label post_id =
 
 let test_unrecorded_deletion_preserves_the_model () =
   let doomed = create_post_exn ~content:"deleted while the disk is broken" in
-  let survivor = create_post_exn ~content:"stays and gets re-marked dirty" in
+  let survivor = create_post_exn ~content:"stays" in
   let doomed_id = Board.Post_id.to_string doomed.id in
   let survivor_id = Board.Post_id.to_string survivor.id in
-  flush ();
-  Alcotest.(check bool)
-    "flushed clean before the delete" false (store ()).Board.dirty_posts;
   with_blocked_board_masc_dir (fun () ->
   let writes = ref 0 in
   Board_dispatch.set_board_sse_hook (function
@@ -127,7 +129,8 @@ let test_unrecorded_deletion_preserves_the_model () =
    | Ok _ -> Alcotest.fail "unrecorded deletion must be refused");
   Alcotest.(check int) "unrecorded deletion emits no applied transition" 0 !writes;
   ignore (Result.get_ok (Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:doomed_id));
-  Alcotest.(check bool) "unrecorded deletion creates no dirty snapshot work" false (store ()).Board.dirty_posts
+  Alcotest.(check bool) "unrecorded deletion leaves no file due for a rewrite" true
+    (Board.Rewrites.is_empty (rewrites_due ()))
   );
   Board.reset_global_for_test ();
   let repaired = Board.global () in
@@ -143,6 +146,13 @@ let require_ok = function
   | Ok value -> value
   | Error error -> Alcotest.fail (Board.show_board_error error)
 
+(* A deletion rewrites the reactions file only when it takes a reaction away. *)
+let react post_id =
+  ignore
+    (require_ok
+       (Board_dispatch.toggle_reaction ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_post
+          ~target_id:post_id ~user_id:"reactor" ~emoji:"👍"))
+
 let test_individual_snapshot_failure path () =
   let doomed = create_post_exn ~content:"delete the final post and all dependent rows" in
   let post_id = Board.Post_id.to_string doomed.id in
@@ -151,11 +161,7 @@ let test_individual_snapshot_failure path () =
        (Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id ~author:"comment-author"
           ~content:"dependent reply" ()));
   ignore (require_ok (Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~post_id ~voter:"voter" ~direction:Board.Up));
-  ignore
-    (require_ok
-       (Board_dispatch.toggle_reaction ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_post
-          ~target_id:post_id ~user_id:"reactor" ~emoji:"👍"));
-  flush ();
+  react post_id;
   let active = store () in
   let path = path (store ()) in
   let admission_source_obstructed = String.equal path (Board.persist_path active)
@@ -173,8 +179,8 @@ let test_individual_snapshot_failure path () =
        | _, Ok (Board.Deletion_decision_pending detail) -> Alcotest.fail detail
        | true, Ok (Board.Deletion_persistence_pending _) | _, Ok Board.Durable_deletion ->
          Alcotest.fail "unexpected deletion boundary for the obstructed source");
-      Alcotest.(check bool) "only an admitted deletion creates snapshot retry work" (not admission_source_obstructed)
-        ((store ()).Board.dirty_posts || (store ()).Board.dirty_comments));
+      Alcotest.(check bool) "only an admitted deletion leaves files due" (not admission_source_obstructed)
+        (not (Board.Rewrites.is_empty (rewrites_due ()))));
   Alcotest.(check bool) "retry retains the original store" true (active == store ());
   if admission_source_obstructed then (
     Alcotest.(check bool) "restored old posts file still contains the doomed row" true
@@ -192,16 +198,15 @@ let test_individual_snapshot_failure path () =
   Alcotest.(check bool) "retry removes the doomed row from the actual posts file" false
     (row_has_post_id post_id (post_rows ()));
   (* A source a refused write left unreadable stays refused. [require_readable]
-     answers from the recorded source state and never re-reads the file
-     (lib/board/board_votes_source.ml:73-74), so restoring the path does not let
-     the batch finish: the posts work stays pending and [dirty_posts] stays set.
-     The retry is still a retry -- the store is the original one and the deletion
-     stays applied -- it simply cannot clear the work while another source of the
-     same batch is refused. #47224 wrote this line expecting a successful retry
-     to clear it, which mixed posts retry with whole-batch recovery. *)
+     answers from the recorded source state and never re-reads the file, so
+     restoring the path does not let the deletion finish: the obstructed file
+     stays due. The retry is still a retry -- the store is the original one and
+     the deletion stays applied -- it simply cannot rewrite a refused source. *)
   Alcotest.(check bool)
-    "retry keeps posts work only for an admitted deletion whose batch cannot finish"
-    (not admission_source_obstructed) active.Board.dirty_posts;
+    "files stay due only for an admitted deletion that cannot finish"
+    (not admission_source_obstructed) (not (Board.Rewrites.is_empty active.Board.rewrites_due));
+  Alcotest.(check bool) "the posts file, rewritten first, is not due again" false
+    (Board.Rewrites.mem Posts active.Board.rewrites_due);
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
   Result.get_ok (Board_dispatch.init_jsonl
@@ -327,7 +332,8 @@ let test_delete_refuses_changed_same_cursor_bytes () =
      file's row, as a restart would show it. *)
   let kept = require_ok (Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id) in
   Alcotest.(check string) "the read after the refusal shows the file's row" "body-bbbb" kept.body;
-  Alcotest.(check bool) "refusal creates no pending snapshot" false active.dirty_posts;
+  Alcotest.(check bool) "refusal leaves no file due" true
+    (Board.Rewrites.is_empty active.rewrites_due);
   flush ();
   Alcotest.(check string) "ordinary flush preserves every foreign byte" changed
     (In_channel.with_open_bin path In_channel.input_all);
@@ -391,7 +397,7 @@ let require_post_effect_failure_without_wait ~tool_name result =
 let test_mcp_pending_delete_is_post_effect_failure () =
   let post = create_post_exn ~content:"tool deletion is applied before persistence" in
   let post_id = Board.Post_id.to_string post.id in
-  flush ();
+  react post_id;
   with_blocked_reactions (fun () ->
     let result =
       Board_tool.handle_tool ~reader:Masc_board_handlers.Board_access.Operator ~result_boundary:Tool_output.Sent_to_client "masc_board_delete"
@@ -411,10 +417,11 @@ let test_mcp_pending_delete_is_post_effect_failure () =
 let test_cleanup_counts_pending_separately () =
   let post = create_post_exn ~content:"old post to clean up" in
   let post_id = Board.Post_id.to_string post.id in
+  react post_id;
   let old_post = { post with Board.created_at = Time_compat.now () -. 7200.0 } in
   Board.put_post (store ()) old_post;
   Board.invalidate_post_caches (store ());
-  (store ()).Board.dirty_posts <- true;
+  rewrite_posts_at_next_flush ();
   flush ();
   with_blocked_reactions (fun () ->
     let result =
@@ -439,7 +446,7 @@ let test_cleanup_refusal_is_pre_effect () =
   Board.put_post (store ())
     { post with Board.created_at = Time_compat.now () -. 7200.0 };
   Board.invalidate_post_caches (store ());
-  (store ()).Board.dirty_posts <- true;
+  rewrite_posts_at_next_flush ();
   flush ();
   let _repair_source = refuse_posts_source () in
   let result =
@@ -463,13 +470,14 @@ let test_cleanup_mixed_pending_and_refused_is_post_effect () =
   let refused = create_post_exn ~content:"second old post is refused" in
   let pending_id = Board.Post_id.to_string pending.id in
   let refused_id = Board.Post_id.to_string refused.id in
+  react pending_id;
   let now = Time_compat.now () in
   Board.put_post (store ())
     { pending with Board.created_at = now -. 7200.0 };
   Board.put_post (store ())
     { refused with Board.created_at = now -. 10800.0 };
   Board.invalidate_post_caches (store ());
-  (store ()).Board.dirty_posts <- true;
+  rewrite_posts_at_next_flush ();
   flush ();
   let repair_source = ref None in
   with_blocked_reactions (fun () ->

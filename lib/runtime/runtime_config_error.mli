@@ -146,8 +146,12 @@ type step_fault =
 
 type order_refusal =
   | Service_table_unknown of Runtime_service.t
-  | Job_unanswered of Runtime_schema.exact_output_lane_decl
-      (** The job is on, and no account that is on answers any of its steps. *)
+  | Job_unanswered of
+      { owner : Runtime_schema.exact_lane_owner
+      ; waiting : Runtime_service.t list
+      }
+      (** The job is on, and none of its steps answers. An account of the
+          [waiting] services would. *)
   | Step_refused of
       { place : Runtime_schema.step_place
       ; index : int  (** From 0. A path and a screen count from 1. *)

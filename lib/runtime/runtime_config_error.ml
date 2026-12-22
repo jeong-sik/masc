@@ -102,7 +102,10 @@ type step_fault =
 
 type order_refusal =
   | Service_table_unknown of Runtime_service.t
-  | Job_unanswered of Runtime_schema.exact_output_lane_decl
+  | Job_unanswered of
+      { owner : Runtime_schema.exact_lane_owner
+      ; waiting : Runtime_service.t list
+      }
   | Step_refused of
       { place : Runtime_schema.step_place
       ; index : int
@@ -256,14 +259,9 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
   match refusal with
   | Service_table_unknown service ->
     { path = Runtime_toml_services.service_path service; message = nobody }
-  | Job_unanswered job ->
-    let steps =
-      match job.steps with
-      | Own steps -> steps
-      | Follows_default order -> order.steps
-    in
-    { path = Runtime_toml_orders.place_path (Runtime_schema.Job job.owner)
-    ; message = Runtime_toml_orders.nobody_answers steps
+  | Job_unanswered { owner; waiting } ->
+    { path = Runtime_toml_orders.place_path (Runtime_schema.Job owner)
+    ; message = Runtime_toml_orders.nobody_answers waiting
     }
   | Step_refused { place; index; step; fault } ->
     let path = Runtime_toml_orders.step_path place index in

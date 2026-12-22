@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import panel_fill
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
 from models import PanelQueue, PlaybackMode, PlayPurpose, QueueRemoval, ReportUse, SegmentKind, SlotFormat, SegmentStatus
-from song_rotation import used_in_rotation
+from song_rotation import original_history
 from station_breaks import StationService
 from voice import voice_stamp
 
@@ -256,12 +256,12 @@ def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, room
     reel = air.breaks
     if reel is None or reel.suspended:
         return None
-    used = used_in_rotation(air.store, st, reel, ch.id, now, include_today=True,
-                            reserved=air.pending_music(ch.id, now)).originals
-    lengths = (clip.duration for clip in reel.scheduled(ch.id, now, st.tz(), music=True)
-               if clip.rotation.kind == "original" and clip.original_sha256 not in used and clip.filename not in used
-               and reel.can_supply(clip.filename))
-    shortest = min((length for length in lengths if length <= room), default=None)
+    # As in playout, a song has to be free at its first note. That can be a few seconds after its introduction starts.
+    played_at = original_history(air.store, st, reel, ch.id, now, include_today=True,
+                                 reserved=air.pending_music(ch.id, now))
+    shortest = min((clip.duration for clip in reel.scheduled(ch.id, now, st.tz(), music=True)
+                    if clip.music_after is not None and clip.duration <= room and reel.can_supply(clip.filename)
+                    and played_at(now + clip.music_after).isdisjoint((clip.filename, clip.original_sha256))), default=None)
     return math.ceil(shortest) if shortest is not None else None
 
 
@@ -298,6 +298,8 @@ class Reading:
     world: World
     # A presenter's question waits for the panel's answer before it airs (RFC §6.1, the report row).
     asked_ahead: bool
+    # The station keeps the turn for a listener request past the model's hold (RFC §6.1).
+    turn_held: bool
     # The end that set `world.left`.
     bound: Deadline
     queued: frozenset[str]
@@ -357,6 +359,8 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
                 break
         head, panel, window, asked_ahead = candidate or (Head.NONE, Panel.NONE, None, False)
         listener = pending and _listener(air, ch, st, slot_start, now, skipped)
+        turn_held = (pending and not listener
+                     and air.listener_has_priority(ch, now, for_fill=True, view=PanelQueue(tuple(skipped), observe=True)))
         served, booking = _booking(air, ch, now, slot_end, service=service, bookings=bookings,
                                    queued=candidate is not None, skipped=skipped, panel_lead=window)
     occurrence = booking.occurrence(ch, st, now) if booking is not None else None
@@ -403,4 +407,4 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         # No [[ambience]] recordings yet (RFC §4). A later stage adds them.
         ambience=False,
         listener=listener,
-    ), asked_ahead, bound, queued, cur or kept)
+    ), asked_ahead, turn_held, bound, queued, cur or kept)

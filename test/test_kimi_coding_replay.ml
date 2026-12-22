@@ -220,11 +220,11 @@ let test_configured_effort model_id () =
     check_effort "explicit disable without a configured depth" (Some "none")
       (request {default with enable_thinking = Some false}))
 
-(* The Coding Plan model table, checked 2026-11-28T11:38Z
-   (https://www.kimi.com/code/docs/en/kimi-code/models.html): K3.1 Pro answers
-   a thinking-disabled request with HTTP 400, and K2.7 Code Highspeed takes no
-   thinking depth. The catalog ladder refuses both in admission, before the
-   request leaves. *)
+(* The Coding Plan model table, checked 2026-12-22
+   (https://www.kimi.com/code/docs/en/kimi-code/models.html): K3.1 Pro and
+   K3.2 Flash answer a thinking-disabled request with HTTP 400, and K2.7 Code
+   Highspeed takes no thinking depth. The catalog ladder refuses both in
+   admission, before the request leaves. *)
 let admitted_request config =
   Result.bind (Provider.Complete_common.validate_all config)
     (fun () -> Provider.Complete_common.serialize_http_request ~stream:false ~config
@@ -295,7 +295,7 @@ let () =
     ; "thinking-only models refuse a disable",
       List.map (fun model_id ->
           test_case model_id `Quick (test_thinking_only_model_refuses_disable model_id))
-        ["kimi-k3-1-pro"; "kimi-k3-1-pro-highspeed"]
+        ["kimi-k3-1-pro"; "kimi-k3-1-pro-highspeed"; "kimi-k3-2-flash"]
     ; "fixed-depth model takes no effort",
       [ test_case "kimi-for-coding-highspeed" `Quick
           (test_fixed_depth_model_takes_no_effort "kimi-for-coding-highspeed") ] ]

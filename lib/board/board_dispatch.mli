@@ -87,11 +87,10 @@ type addressed_board_signal = {
 (** Signal payload paired with the audience fixed before the originating Board
     mutation. The hook must consume this authority, not parse mutable text. *)
 
-(** What an edit, a thread change, a pin, a close, a reopen or a delete did to
-    one post. [Post_changed] carries it. *)
+(** What an edit, a pin, a close, a reopen or a delete did to one post.
+    [Post_changed] carries it. *)
 type post_change =
   | Post_edited
-  | Post_thread_set
   | Post_pinned
   | Post_unpinned
   | Post_closed
@@ -151,13 +150,13 @@ val set_board_signal_hook : (addressed_board_signal -> unit) -> unit
 
 val set_board_sse_hook : (board_sse_event -> unit) -> unit
 (** Replace the in-process SSE hook invoked from every mutating
-    operation. {!update_post}, {!set_thread_id}, {!set_pinned},
-    {!set_closed}, {!reopen} and {!delete_post} raise [Post_changed] once the
-    store took the write, including an applied deletion whose snapshot
-    persistence remains pending. A write the store refuses or a deletion whose
-    decision has not established model removal raises nothing. An exception
-    from the hook does not change the operation's result or stop its Keeper
-    signal; it is logged as an error. *)
+    operation. {!update_post}, {!set_pinned}, {!set_closed}, {!reopen} and
+    {!delete_post} raise [Post_changed] once the store took the write,
+    including an applied deletion whose files are not all rewritten yet. A
+    write the store refuses or a deletion whose decision has not established
+    model removal raises nothing. An exception from the hook does not change
+    the operation's result or stop its Keeper signal; it is logged as an
+    error. *)
 
 val emit_board_sse_event : visibility:Board.visibility option -> board_sse_event -> unit
 (** Publish a public event, or a payload-free [Board_changed] invalidation for
@@ -385,11 +384,6 @@ val delete_post :
   authorization:Board.deletion_authorization ->
   post_id:string -> (Board.deletion_outcome, Board.board_error) Result.t
 
-val set_thread_id :
-  post_id:string ->
-  thread_id:string ->
-  (unit, Board.board_error) Result.t
-
 val set_pinned :
   post_id:string ->
   pinned:bool ->
@@ -604,7 +598,8 @@ val stats : reader:Board_access.reader -> unit -> Yojson.Safe.t
 (** {1 Persistence} *)
 
 val flush : unit -> unit
-(** Force-flush dirty posts/comments to disk. *)
+(** Rewrite now the files that hold a row that has to go. A new post, comment
+    or vote is in its file already. *)
 
 (** {1 AI curation} *)
 

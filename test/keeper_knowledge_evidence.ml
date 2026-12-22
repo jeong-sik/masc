@@ -22,12 +22,14 @@ type turn =
 type unit_row =
   { index : int
   ; line : int
+  ; closed_at : float (** When the turn closed, or the reset was announced. *)
   ; turn : turn option
   }
 
 let unit_of_json row =
   let* index = int_field "index" row in
   let* line = int_field "line" row in
+  let* closed_at = float_field "at" row in
   let* named =
     let* turn_ref_json = field "turn_ref" row in
     match turn_ref_json with
@@ -49,7 +51,7 @@ let unit_of_json row =
     | Some (_ : string), None ->
       Error (Printf.sprintf "unit %d: a turn ref without the line its turn opened at" index)
   in
-  Ok { index; line; turn }
+  Ok { index; line; closed_at; turn }
 ;;
 
 (* Offset 0 is the log's first line, which starts the log and is no unit. *)
@@ -142,6 +144,11 @@ let check_evidence contract units probes =
   |> Result.map ignore
 ;;
 
+(* When the last unit before [line] closed. The units are in line order. *)
+let closed_before units line =
+  List.fold_left (fun last unit -> if unit.line < line then Some unit.closed_at else last) None units
+;;
+
 (** What the judge is asked about one Keeper. *)
 type inputs =
   { by_probe : (probe * statement list) list
@@ -159,7 +166,7 @@ let read_inputs contract ~probes ~units ~received =
     all
       (List.map
          (fun probe ->
-            let* blocks = captured_blocks turns probe in
+            let* blocks = captured_blocks ~closed_before:(closed_before units) turns probe in
             Ok (probe, probe_statements ~blocks probe))
          probes)
   in

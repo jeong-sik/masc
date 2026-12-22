@@ -568,19 +568,19 @@ let first_call ~providers steps =
   List.find_map (fun (answered : Schema.answered_step) -> List.find_opt is_on answered.calls) steps
 ;;
 
-let nobody_answers steps =
+let nobody_answers services =
   Printf.sprintf
     "no account that is on answers any step; connect or turn on one of %s"
-    (List.map
-       (fun (answered : Schema.answered_step) -> Runtime_service.name answered.step.service)
-       steps
+    (List.map Runtime_service.name services
      |> List.sort_uniq String.compare
      |> String.concat ", ")
 ;;
 
 let call_or_refuse ~providers place steps =
+  let service_of (answered : Schema.answered_step) = answered.step.service in
   first_call ~providers steps
-  |> Option.to_result ~none:(error (place_path place) (nobody_answers steps))
+  |> Option.to_result
+       ~none:(error (place_path place) (nobody_answers (List.map service_of steps)))
 ;;
 
 let unanswered_jobs (config : Schema.config) =

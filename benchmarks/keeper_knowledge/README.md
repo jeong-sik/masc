@@ -37,7 +37,14 @@ $E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.j
 ```
 
 - `units` and `received` read a live workspace and call no model. Copy both
-  before the prompt captures reach their retention age.
+  before the prompt captures reach their retention age and before the commit
+  log is compacted.
+- `received` writes the last working state committed when the capture was
+  written. A request can carry an older one, or none. For every probe turn,
+  compare it with the request that was sent (the provider-input snapshot) or
+  with the official client's own session record, and put the state the turn
+  really carried in the row. The pull request says how many turns could not be
+  compared.
 - `calibrate` and `judge` call the judge model through the Codex CLI on the
   operator's login, once per statement: 30 for the pairs, one per probe, two
   per correction.
@@ -78,7 +85,8 @@ blocks do not. `holds` is the operator's own answer.
 `probes.jsonl` asks about turns of one Keeper. `evidence` holds the `line` of
 each unit in `units.jsonl` that says the knowledge. `stale` is the value a
 correction replaced. `bound_to` and `ended_at` name what an ended probe's
-knowledge was bound to, and when that ended.
+knowledge was bound to, and when that ended. The last unit the Librarian had
+read when the turn opened must have closed in a later second.
 
 ```
 {"schema":"keeper_knowledge_eval.probes.v1"}

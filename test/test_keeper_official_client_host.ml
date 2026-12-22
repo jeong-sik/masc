@@ -825,15 +825,14 @@ let test_dispatched_image_capability_survives_runtime_replacement () =
         Out_channel.with_open_bin config_path (fun out -> Printf.fprintf out {|[providers.official]
 protocol = "claude-code"
 command = "/bin/true"
-[models.image]
-api-name = "image-capability-fixture"
-max-context = 400000
-tools-support = true
-[models.image.capabilities]
-supports-image-input = %b
-[official.image]
 [runtime]
-default = "official.image"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "image" }]
+[runtime.services.claude-code.models.image]
+max-context = 400000
+[runtime.services.claude-code.models.image.capabilities]
+supports-image-input = %b
 |} enabled);
         (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
         match Runtime.get_runtime_by_id "official.image" with Some runtime -> runtime | None -> fail "image fixture not materialized" in

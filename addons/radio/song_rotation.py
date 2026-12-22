@@ -76,11 +76,11 @@ def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBre
                      previews: dict[str, dict] | None = None, include_today: bool = False,
                      heard_through: float | None = None, excerpt_since: float | None = None) -> SongUse:
     start, end = station.song_history_window(now, include_today=include_today)
+    heard = now if heard_through is None else heard_through
     booked = reserved.union(store.scheduled_tracks(channel)) if reserved is not None else set()
-    music = store.station_music_since(channel, start, end, now if heard_through is None else heard_through,
-                                      excerpt_since=excerpt_since)
+    music = store.station_music_since(channel, start, end, heard, excerpt_since=excerpt_since)
     if reserved is not None:
-        music.extend(store.announced_originals(channel, now))
+        music.extend(store.announced_originals(channel, heard))
     # A shorter rolling cooldown must not return a listener original on
     # the same station day. Preserve longer windows for this source too.
     originals = store.listener_originals_since(channel, *station.song_history_window(now, include_today=True))
@@ -116,14 +116,15 @@ def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBre
 
 
 def original_history(store: RadioStore, station: StationConfig, reel: StationBreaks,
-                     channel: str, now: float) -> Callable[[float], frozenset[str]]:
+                     channel: str, now: float, *, reserved: set[str] | None = None,
+                     include_today: bool = False) -> Callable[[float], frozenset[str]]:
     """Share the same history across introductions until a past start actually expires."""
     histories: dict[tuple[int, int], frozenset[str]] = {}
     boundaries: list[float] = []
     if station.song_cooldown_hours:
         latest = now + max(c.music_after for c in reel.music if c.music_after is not None)
-        first = station.song_history_window(now)[0]
-        last = station.song_history_window(latest)[0]
+        first = station.song_history_window(now, include_today=include_today)[0]
+        last = station.song_history_window(latest, include_today=include_today)[0]
         if last > first:
             boundaries = store.song_start_times(channel, first, last)
 
@@ -131,11 +132,13 @@ def original_history(store: RadioStore, station: StationConfig, reel: StationBre
         # Listener originals always rest for the station day. Two introductions
         # can straddle midnight even when no rolling cooldown expires.
         day = station.broadcast_day(onset)
-        expired = bisect_left(boundaries, station.song_history_window(onset)[0]) if boundaries else 0
+        since = station.song_history_window(onset, include_today=include_today)[0]
+        expired = bisect_left(boundaries, since) if boundaries else 0
         key = expired, day[0]
         if key not in histories:
-            if station.limits_song_repeats:
-                histories[key] = used_in_rotation(store, station, reel, channel, onset, heard_through=now).originals
+            if station.limits_song_repeats or include_today:
+                histories[key] = used_in_rotation(store, station, reel, channel, onset, heard_through=now,
+                                                  reserved=reserved, include_today=include_today).originals
             else:
                 histories[key] = frozenset(store.listener_originals_since(channel, *day))
         return histories[key]

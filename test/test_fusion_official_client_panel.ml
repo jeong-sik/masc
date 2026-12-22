@@ -19,7 +19,19 @@ let fixture ~claude_cli =
   Printf.sprintf
     {|
 [runtime]
-default = "stub-http.stub-model"
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "stub-http", model = "gpt-5.4" },
+  { service = "claude-code", model = "claude-sonnet-5" },
+]
+
+[runtime.orders.fusion-judge]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-5" },
+  { service = "claude-code", model = "claude-sonnet-5" },
+]
 
 [providers.stub-http]
 display-name = "Stub HTTP"
@@ -31,32 +43,15 @@ display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = "%s"
 
-[models.stub-model]
-api-name = "gpt-5.4"
+[runtime.services.stub-http.models."gpt-5.4"]
 max-context = 200000
 tools-support = true
-streaming = true
 
-[stub-http.stub-model]
-
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
 
-[claude_code."claude-sonnet-5"]
-
-[models."claude-opus-5-5"]
-api-name = "claude-opus-5-5"
+[runtime.services.claude-code.models.claude-opus-5-5]
 max-context = 1000000
-tools-support = true
-streaming = true
-
-[claude_code."claude-opus-5-5"]
-
-[runtime.lanes.fusion-judge]
-candidates = ["claude_code.claude-opus-5-5", "claude_code.claude-sonnet-5"]
 |}
     claude_cli
 ;;
@@ -69,7 +64,7 @@ let () =
 ;;
 
 let official_client_runtime = "claude_code.claude-sonnet-5"
-let agent_core_runtime = "stub-http.stub-model"
+let agent_core_runtime = "stub-http.gpt-5.4"
 let judge_lane = "fusion-judge"
 let judge_lane_first = "claude_code.claude-opus-5-5"
 
@@ -263,7 +258,7 @@ let test_official_client_judge_reaches_its_client () =
    instructions in its input. The stub records exactly what it received in
    session/prompt and answers with a valid judge synthesis, which also drives the
    official-client judge through a successful parse. *)
-let agy_runtime = "agy.gemini"
+let agy_runtime = "agy.gemini-fixture"
 
 let shell_quote text =
   "'" ^ String.concat "'\"'\"'" (String.split_on_char '\'' text) ^ "'"
@@ -273,20 +268,18 @@ let agy_fixture ~agy_cli ~oauth_source =
   Printf.sprintf
     {|
 [runtime]
-default = "stub-http.stub-model"
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "stub-http", model = "gpt-5.4" },
+  { service = "antigravity", model = "gemini-fixture" },
+]
 
 [providers.stub-http]
 display-name = "Stub HTTP"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9/v1"
-
-[models.stub-model]
-api-name = "gpt-5.4"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[stub-http.stub-model]
 
 [providers.agy]
 protocol = "acp"
@@ -295,11 +288,12 @@ command = %S
 args = ["acp"]
 credentials = { type = "file", path = %S }
 
-[models.gemini]
-api-name = "gemini-fixture"
-max-context = 128000
+[runtime.services.stub-http.models."gpt-5.4"]
+max-context = 200000
+tools-support = true
 
-[agy.gemini]
+[runtime.services.antigravity.models.gemini-fixture]
+max-context = 128000
 |}
     agy_cli
     oauth_source
@@ -716,7 +710,10 @@ for line in sys.stdin: pass
 ;;
 
 let test_all_official_client_failed_usage () =
-  List.iter (fun (mode, protocol, input_tokens) ->
+  let claude = "claude-code", "claude-code" and codex = "codex-app-server", "codex" in
+  List.iter (fun (mode, (protocol, service), input_tokens) ->
+    let effort = if mode="codex-effort" then Some "ultra" else None in
+    let runtime_id = String.concat "-" ("paid.paid-fixture" :: Option.to_list effort) in
     let root = Filename.temp_dir "fusion-paid-failure" "" in
     let snapshot = Runtime.For_testing.snapshot () in
     Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot; remove_tree root) (fun () ->
@@ -729,28 +726,26 @@ let test_all_official_client_failed_usage () =
         ("import sys\nsys.argv[0]=" ^ Printf.sprintf "%S" mode ^ "\n" ^ failed_usage_host_script);
       let config_path = Filename.concat root "runtime.toml" in
       write_file ~path:config_path ~perm:0o600 (Printf.sprintf {|
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = %S, model = "paid-fixture"%s }]
+[runtime.services.%s.models.paid-fixture]
+max-context = 200000
 [providers.paid]
 protocol = %S
 command = %S
-[models.fixture]
-api-name = "paid-fixture"
-max-context = 200000
-tools-support = true
-%s
-[paid.fixture]
-[runtime]
-default = "paid.fixture"
-|} protocol cli (if mode="codex-effort" then "reasoning-effort = \"ultra\"" else ""));
+|} service (Option.fold ~none:"" ~some:(Printf.sprintf ", effort = %S") effort) service protocol cli);
       (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
       let check_usage usage =
         check int (mode ^ " failed input") input_tokens usage.Fusion_types.input_tokens;
         check int (mode ^ " failed output") 7 usage.output_tokens in
       (match in_eio_context (fun () -> Masc.Fusion_official_client.run_panelist
-         ~base_dir:root ~runtime_id:"paid.fixture" ~system_prompt:"" ~prompt:"paid attempt" ()) with
+         ~base_dir:root ~runtime_id ~system_prompt:"" ~prompt:"paid attempt" ()) with
        | Error (_, usage) -> check_usage usage
        | Ok _ -> fail "paid failure unexpectedly succeeded");
       (match with_eio (fun ~sw ~net -> Masc.Fusion_judge.run ~base_dir:root ~sw ~net
-         ~judge_model:"paid.fixture" ~judge_system_prompt:"Return synthesis" ~question:"Choose"
+         ~judge_model:runtime_id ~judge_system_prompt:"Return synthesis" ~question:"Choose"
          ~panel:sample_panel ~web_tools:false ()) with
        | Error (_, usage) -> check_usage usage
        | Ok _ -> fail "paid judge failure unexpectedly succeeded");
@@ -760,8 +755,7 @@ default = "paid.fixture"
           |> List.map (fun row -> Yojson.Safe.Util.to_string (Yojson.Safe.from_string row)) in
         check (list string) "panel and judge carry configured effort through live admission"
           ["high"; "high"] efforts)))
-    ["claude", "claude-code", 16; "codex", "codex-app-server", 11;
-     "codex-fill", "codex-app-server", 11; "codex-effort", "codex-app-server", 11]
+    ["claude", claude, 16; "codex", codex, 11; "codex-fill", codex, 11; "codex-effort", codex, 11]
 ;;
 
 let run_single_judge ~base_dir ~route ~on_route =
@@ -1221,8 +1215,6 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": req_id, "result": {}})
 |}
 
-let bounded_agy_runtime = "agy.gemini-bounded"
-
 (* A preset deadline bounds the whole ACP run, so a host that never answers
    ends in a timeout when it passes. *)
 let test_silent_acp_host_ends_on_the_preset_deadline () =
@@ -1238,20 +1230,12 @@ let test_silent_acp_host_ends_on_the_preset_deadline () =
   let config_path = Filename.concat base_dir "runtime.toml" in
   write_file ~path:oauth_source ~perm:0o600 (Masc_test_deps.antigravity_oauth_fixture "fixture");
   write_file ~path:agy_cli ~perm:0o700 silent_agy_script;
-  write_file ~path:config_path ~perm:0o600
-    (agy_fixture ~agy_cli ~oauth_source
-     ^ {|
-[models.gemini-bounded]
-api-name = "gemini-fixture"
-max-context = 128000
-
-[agy.gemini-bounded]
-|});
+  write_file ~path:config_path ~perm:0o600 (agy_fixture ~agy_cli ~oauth_source);
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> failf "bounded ACP fixture must initialize: %s" detail);
   let runtime =
-    match Runtime.get_runtime_by_id bounded_agy_runtime with
+    match Runtime.get_runtime_by_id agy_runtime with
     | Some runtime -> runtime
     | None -> fail "the bounded ACP runtime must resolve"
   in
@@ -1280,12 +1264,12 @@ max-context = 128000
   (match result with
    | Error failure ->
      (match
-        Masc.Fusion_official_client.panel_failure ~runtime_id:bounded_agy_runtime failure
+        Masc.Fusion_official_client.panel_failure ~runtime_id:agy_runtime failure
       with
       | Fusion_types.Timeout -> ()
       | _ ->
         failf "a silent ACP host must time out, got %s"
-          (Masc.Fusion_official_client.failure_detail ~runtime_id:bounded_agy_runtime failure))
+          (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime failure))
    | Ok _ -> fail "a silent ACP host cannot answer");
   check bool "the preset deadline ended the run" true (elapsed < 30.0)
 ;;

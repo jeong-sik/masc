@@ -191,10 +191,8 @@ let probe ?(evidence = [ line_of 5 ]) id kind extra =
 
 let probes_header = `Assoc [ "schema", `String probes_schema ]
 
-(* The Task the ended probe was bound to ended one second before the probe's
-   turn opened. *)
+(* When the Task the ended probe was bound to ended. *)
 let task_ended_at = 1767225600.
-let turn_opened_at = task_ended_at +. 1.
 
 let ended ?(bound_to = [ "task", `String "task-1" ]) ?(ended_at = "2026-01-01T00:00:00Z") () =
   [ "bound_to", `Assoc bound_to; "ended_at", `String ended_at ]
@@ -209,14 +207,19 @@ let probe_rows =
   ]
 ;;
 
-let turn_unit ~index ~line ~turn =
+(* Units close half a second apart: unit 17 as the Task ends, unit 18 within
+   that second and unit 19 in the next. *)
+let unit_row ~index ~line ~opened_line ~turn_ref =
   `Assoc
     [ "index", `Int index
     ; "line", `Int line
-    ; "opened_line", `Int (line - 50)
-    ; "turn_ref", `String turn
+    ; "at", `Float (task_ended_at +. (Float.of_int (index - 17) /. 2.))
+    ; "opened_line", opened_line
+    ; "turn_ref", turn_ref
     ]
 ;;
+
+let turn_unit ~index ~line ~turn = unit_row ~index ~line ~opened_line:(`Int (line - 50)) ~turn_ref:(`String turn)
 
 let units_file ?count units =
   (`Assoc [ "schema", `String units_schema ] :: units)
@@ -241,8 +244,8 @@ let read_to_field read_to =
   "librarian_read_to", `Assoc [ "by_open", Option.fold read_to ~none:`Null ~some:(fun line -> `Assoc [ "offset", `Int line ]) ]
 ;;
 
-let captured ?(read_to = Some (line_of 19 + 1)) opened_at =
-  received_row [ "opened_at", `Float opened_at; read_to_field read_to; block_field ]
+let captured ?(read_to = Some (line_of 19 + 1)) ?(working_state = `Null) () =
+  received_row [ read_to_field read_to; "working_state", working_state; block_field ]
 ;;
 
 let fridays = yes "Deploys never happen on Fridays."
@@ -261,7 +264,7 @@ let setup
       ?(calibration_rows = calibration_answers ~wrong:1)
       ?(calibration_name = fun (_ : string) value -> value)
       ?(probes = probe_rows)
-      ?(received = [ captured turn_opened_at ])
+      ?(received = [ captured () ])
       ?(verdict_rows = all_right)
       ?(verdicts_name = fun (_ : string) value -> value)
       ()
@@ -476,27 +479,51 @@ let turn_refusals () =
     (with_received [ received_row [ "error", `String "artifact missing" ] ]);
   refused ~because:"its turn is not in the received file" "a turn with no row" (with_received []);
   refused ~because:"t20 appears twice" "a turn twice"
-    (with_received [ captured turn_opened_at; captured turn_opened_at ]);
+    (with_received [ captured (); captured () ]);
   refused ~because:"captured without blocks" "a captured turn without blocks"
     (with_received [ received_row [ "captured", `Bool true ] ]);
   refused ~because:"blocks and an error" "blocks and an error"
-    (with_received [ received_row [ "opened_at", `Float turn_opened_at; block_field; "error", `String "x" ] ]);
-  refused ~because:"missing field opened_at" "blocks without the time the turn opened"
-    (with_received [ received_row [ block_field ] ]);
+    (with_received [ received_row [ block_field; "error", `String "x" ] ]);
   refused ~because:"missing field librarian_read_to" "blocks without where the Librarian had read to"
-    (with_received [ received_row [ "opened_at", `Float turn_opened_at; block_field ] ]);
-  (* The Task's end is a whole second: a turn that opened within that second
-     may have opened first. *)
+    (with_received [ received_row [ block_field ] ]);
+  refused ~because:"missing field working_state" "blocks without the working state the turn carried"
+    (with_received [ received_row [ read_to_field (Some (line_of 19 + 1)); block_field ] ]);
+  (* The Task's end is a whole second: a unit that closed within that second
+     may have closed first. *)
   List.iter
-    (fun opened_at ->
-       refused ~because:"p4: task task-1 had not ended when its turn opened" "a Task that ended as the turn opened"
-         (with_received [ captured opened_at ]))
-    [ task_ended_at; task_ended_at +. 0.5 ]
+    (fun last_read ->
+       refused ~because:"p4: the Librarian had not read past the end of task task-1 when its turn opened"
+         "a Task whose end was not read yet"
+         (with_received [ captured ~read_to:(Some (line_of last_read + 1)) () ]))
+    [ 16; 17; 18 ]
 ;;
 
-(* Every probe rests on unit 5. *)
+(* The turn's request carries the working state in place of the conversation
+   it leaves out. A passage found only there is one the turn received. *)
+let the_working_state_is_received () =
+  let state = "The preview waits for the second review." in
+  let with_state working_state =
+    score
+      (setup
+         ~probes:[ probes_header; probe "p1" "continuity" [] ]
+         ~received:[ captured ~working_state () ]
+         ~verdict_rows:[ answered "p1/knowledge" (yes state) ]
+         ())
+  in
+  let (_ : string) = ok (with_state (`String state)) in
+  refused ~because:"quote not in the blocks" "a quote of a working state the turn did not carry" (with_state `Null)
+;;
+
+(* The probe rests on unit 5. *)
 let evidence_the_librarian_had_read () =
-  let with_read_to read_to = score (setup ~received:[ captured ~read_to turn_opened_at ] ()) in
+  let with_read_to read_to =
+    score
+      (setup
+         ~probes:[ probes_header; probe "p1" "constraint" [] ]
+         ~received:[ captured ~read_to () ]
+         ~verdict_rows:[ answered "p1/knowledge" fridays ]
+         ())
+  in
   let (_ : string) = ok (with_read_to (Some (line_of 5 + 1))) in
   refused ~because:"p1: the Librarian had not read evidence 600 when its turn opened" "evidence where reading stood"
     (with_read_to (Some (line_of 5)));
@@ -504,7 +531,7 @@ let evidence_the_librarian_had_read () =
     (score
        (setup
           ~probes:[ probes_header; probe ~evidence:[ line_of 5; line_of 8 ] "p1" "constraint" [] ]
-          ~received:[ captured ~read_to:(Some (line_of 5 + 1)) turn_opened_at ]
+          ~received:[ captured ~read_to:(Some (line_of 5 + 1)) () ]
           ()));
   refused ~because:"p1: where the Librarian had read to when its turn opened is not known" "no commit that old"
     (with_read_to None)
@@ -547,7 +574,7 @@ let a_reset_inside_the_turn () =
   let units =
     units_file
       (List.init 20 (fun index -> turn_unit ~index ~line:(line_of index) ~turn:(Printf.sprintf "t%d" index))
-       @ [ `Assoc [ "index", `Int 20; "line", `Int 2070; "opened_line", `Null; "turn_ref", `Null ]
+       @ [ unit_row ~index:20 ~line:2070 ~opened_line:`Null ~turn_ref:`Null
          ; turn_unit ~index:21 ~line:2100 ~turn:probe_turn
          ])
   in
@@ -575,7 +602,7 @@ let units_file_refusals () =
     (check_with ~units:(units_file ~count:29 plain_units) [ line_of 5 ] "secret" []);
   refused ~because:"a turn ref without the line its turn opened at" "a turn without its open line"
     (check_with
-       ~units:(units_file [ `Assoc [ "index", `Int 0; "line", `Int 100; "opened_line", `Null; "turn_ref", `String "t0" ] ])
+       ~units:(units_file [ unit_row ~index:0 ~line:100 ~opened_line:`Null ~turn_ref:(`String "t0") ])
        [ 100 ] "secret" []);
   let with_lines line =
     units_file
@@ -591,11 +618,11 @@ let units_file_refusals () =
     (check_with ~units:(with_lines (fun index -> if index = 0 then 0 else line_of index)) [ line_of 2 ] "secret" []);
   refused ~because:"unit 0: turn_ref is not a string or null" "a turn ref of the wrong type"
     (check_with
-       ~units:(units_file [ `Assoc [ "index", `Int 0; "line", `Int 100; "opened_line", `Int 50; "turn_ref", `Int 5 ] ])
+       ~units:(units_file [ unit_row ~index:0 ~line:100 ~opened_line:(`Int 50) ~turn_ref:(`Int 5) ])
        [ 100 ] "secret" []);
   refused ~because:"unit 0: opened_line is not an offset or null" "an open line of the wrong type"
     (check_with
-       ~units:(units_file [ `Assoc [ "index", `Int 0; "line", `Int 100; "opened_line", `String "50"; "turn_ref", `Null ] ])
+       ~units:(units_file [ unit_row ~index:0 ~line:100 ~opened_line:(`String "50") ~turn_ref:`Null ])
        [ 100 ] "secret" [])
 ;;
 
@@ -606,7 +633,7 @@ let a_turn_without_a_ref () =
     units_file
       (List.init unit_count (fun index ->
          if index = 14 || index = 15
-         then `Assoc [ "index", `Int index; "line", `Int (line_of index); "opened_line", `Int (line_of index - 50); "turn_ref", `Null ]
+         then unit_row ~index ~line:(line_of index) ~opened_line:(`Int (line_of index - 50)) ~turn_ref:`Null
          else turn_unit ~index ~line:(line_of index) ~turn:(Printf.sprintf "t%d" index)))
   in
   ok (check_with ~units [ line_of 10 ] "constraint" []);
@@ -718,6 +745,7 @@ let () =
         ; Alcotest.test_case "the score counts the asking" `Quick the_score_counts_the_asking
         ; Alcotest.test_case "verdict refusals" `Quick verdict_refusals
         ; Alcotest.test_case "turn refusals" `Quick turn_refusals
+        ; Alcotest.test_case "the working state is received" `Quick the_working_state_is_received
         ; Alcotest.test_case "evidence the Librarian had read" `Quick evidence_the_librarian_had_read
         ; Alcotest.test_case "writes are private and whole" `Quick writes_are_private_and_whole
         ] )

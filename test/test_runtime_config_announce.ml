@@ -11,7 +11,7 @@ let lane_id = "librarian_exact"
 
 let runtime_toml () =
   Printf.sprintf {|[runtime]
-default = "openai-responses.probe"
+default = "main"
 %s
 [providers.openai-responses]
 protocol = "openai-compatible-http"
@@ -19,13 +19,12 @@ endpoint = "https://api.openai.com"
 [providers.openai-responses.credentials]
 type = "env"
 key = "OPENAI_API_KEY"
-[models.probe]
-api-name = "gpt-5.6-luna"
-[openai-responses.probe]
+[runtime.orders.main]
+steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
 |}
     (String.concat "\n"
        (List.map
-          (fun lane -> Printf.sprintf "[runtime.exact_output_lanes.%s]\nslots = [\"openai-responses.probe\"]\nmax_output_tokens = 4096" lane)
+          (fun lane -> Printf.sprintf "[runtime.exact_output_lanes.%s]\nslots = [\"openai-responses.gpt-5.6-luna\"]\nmax_output_tokens = 4096" lane)
           (List.sort_uniq String.compare (lane_id :: Standalone_lane.required_ids))))
 
 (* Long enough for the daemon to wake on an idle machine; a signal that does

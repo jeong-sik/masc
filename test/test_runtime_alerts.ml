@@ -7,9 +7,8 @@
 open Alcotest
 open Masc
 
-let own_id = "own_a.wide_model"
-let spare_id = "spare_c.wide_model"
-let elsewhere_id = "elsewhere_e.wide_model"
+let own_id = "own_a.wide-model"
+let spare_id = "spare_c.wide-model"
 
 (* Three providers, so three account scopes. Inline keys keep every account
    configured: only the facts a case writes can raise an account alert. The
@@ -18,11 +17,8 @@ let elsewhere_id = "elsewhere_e.wide_model"
 let runtime_toml =
   {|
 [runtime]
-default = "own_a.wide_model"
+default = "main"
 spare = "reserve"
-
-[runtime.lanes.reserve]
-candidates = [ "spare_c.wide_model" ]
 
 [providers.own_a]
 display-name = "Own A"
@@ -42,21 +38,38 @@ protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:5"
 credentials = { type = "inline", value = "alerts-elsewhere-key" }
 
-[models.wide_model]
-api-name = "wide-model"
+[runtime.orders.main]
+steps = [{ service = "own_a", model = "wide-model" }]
+
+[runtime.orders.reserve]
+steps = [{ service = "spare_c", model = "wide-model" }]
+
+[runtime.orders.elsewhere_e]
+steps = [{ service = "elsewhere_e", model = "wide-model" }]
+
+[runtime.services.own_a.models.wide-model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[models.wide_model.capabilities]
+[runtime.services.own_a.models.wide-model.capabilities]
 supports-tool-choice = true
 
-[own_a.wide_model]
-is-default = true
+[runtime.services.spare_c.models.wide-model]
+max-context = 200000
+tools-support = true
+streaming = true
 
-[spare_c.wide_model]
+[runtime.services.spare_c.models.wide-model.capabilities]
+supports-tool-choice = true
 
-[elsewhere_e.wide_model]
+[runtime.services.elsewhere_e.models.wide-model]
+max-context = 200000
+tools-support = true
+streaming = true
+
+[runtime.services.elsewhere_e.models.wide-model.capabilities]
+supports-tool-choice = true
 |}
 ;;
 
@@ -350,17 +363,17 @@ let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_kee
   rest spare_id;
   expect_notice "every candidate rests";
   check walks "the assignment the Keeper walks, released first by its own candidate"
-    [ own_id, own_id, [ "alpha" ] ]
+    [ "main", own_id, [ "alpha" ] ]
     (assignments_with_nothing_to_call ~config);
-  check string "the operator is told" ("raised: assignment " ^ own_id ^ " [alpha]")
+  check string "the operator is told" "raised: assignment main [alpha]"
     (change_name (expect_told "every candidate rests"));
   Runtime_candidate_backpressure.notify_rest_recorded ();
   expect_quiet "the same list read again";
-  (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:elsewhere_id () with
+  (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:"elsewhere_e" () with
    | Ok (_ : Runtime.config_commit_receipt) -> ()
    | Error detail -> failf "moving the default: %s" detail);
   expect_notice "the commit that moves the Keeper";
-  check string "the operator is told it cleared" ("cleared: assignment " ^ own_id ^ " [alpha]")
+  check string "the operator is told it cleared" "cleared: assignment main [alpha]"
     (change_name (expect_told "the commit that moves the Keeper"));
   check bool "the old assignment still rests" true
     (Runtime_quota_window.is_exhausted ~scope:(scope_of own_id) ~now:(Unix.gettimeofday ()));
@@ -374,7 +387,7 @@ let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_kee
 let test_the_first_read_since_start_tells_what_already_holds_once () =
   with_fiber ~before_install:(fun () -> rest own_id; rest spare_id)
   @@ fun ~config:_ ~path:_ ~expect_notice:_ ~expect_quiet ~expect_told ~told ->
-  check string "what held at the start" ("open at start: assignment " ^ own_id ^ " [alpha]")
+  check string "what held at the start" "open at start: assignment main [alpha]"
     (change_name (expect_told "the start"));
   Runtime_candidate_backpressure.notify_rest_recorded ();
   expect_quiet "the same list read again";
@@ -452,7 +465,7 @@ supports_structured_output = false
 input_per_million = 1.0
 
 [[targets]]
-id = "own_a.wide_model"
+id = "own_a.wide-model"
 provider_ref = "own_a"
 model_id = "wide-model"
 |}
@@ -474,7 +487,7 @@ model_id = "wide-model"
                 [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
                   ; enabled = true
                   ; steps = Own []
-                  ; slot_ids = [ "own_a.wide_model" ]
+                  ; slot_ids = [ "own_a.wide-model" ]
                   ; max_output_tokens = Some 4096
                   ; thinking = None
                   }
@@ -491,9 +504,9 @@ model_id = "wide-model"
           | Account_needs_person _ | No_callable_candidate _ -> None)
       in
       check (list (pair string (list string))) "healthy lane raises no alert" [] (verifier_alerts ());
-      Completion_authority_agent.set_verifier_lane_blocked_for_testing (Some [ "own_a.wide_model" ]);
+      Completion_authority_agent.set_verifier_lane_blocked_for_testing (Some [ "own_a.wide-model" ]);
       check (list (pair string (list string))) "exhausted lane raises alert"
-        [ "verifier_exact", [ "own_a.wide_model" ] ] (verifier_alerts ());
+        [ "verifier_exact", [ "own_a.wide-model" ] ] (verifier_alerts ());
       Completion_authority_agent.clear_verifier_lane_blocked ();
       check (list (pair string (list string))) "cleared lane drops alert" [] (verifier_alerts ()))
 ;;

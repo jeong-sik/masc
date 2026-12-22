@@ -4912,6 +4912,18 @@ let usage_of_muse_turn (acp_usage : usage) (turn : Runtime_muse_session_log.turn
   }
 ;;
 
+(* Some hosts write down what a prompt cost, or how it ended, in a file of
+   their own. The functions below find, read and decode it on the pool: one
+   prompt can add tens of megabytes to it, and the domain that waits here runs
+   every other session of this process. *)
+
+(* [read] runs on the pool after the host has answered. A caller that stops
+   the turn keeps the session only if the prompt returns, so a cancellation
+   waits for the read. *)
+let read_after_answer ~name read =
+  Eio.Cancel.protect (fun () -> Domain_pool_ref.submit_cpu_or_inline ~name read)
+;;
+
 (* Kimi Code 2.7.3 answers a prompt before it writes the prompt's [turn.ended]
    record. In four prompts measured on 2026-11-27 the record was missing at the
    answer and 20 ms later in all four, and present after 100 ms in one, after
@@ -4926,10 +4938,16 @@ let kimi_turn_end_poll_s = 0.05
 let read_kimi_prompt_until_it_ends ~clock { since; carried_compactions } =
   let deadline = Eio.Time.now clock +. kimi_turn_end_wait_s in
   let rec read mark counted =
-    let* record, next = Runtime_kimi_session_log.read_prompt mark in
+    (* The host can write the ending while a read waits for a worker or
+       decodes, so the last read is one that began after the wait. *)
+    let began = Eio.Time.now clock in
+    let* record, next =
+      read_after_answer ~name:__FUNCTION__ (fun () ->
+        Runtime_kimi_session_log.read_prompt mark)
+    in
     let compactions = counted + record.compactions in
     match record.turn_end with
-    | None when Runtime_kimi_session_log.can_still_end next && Eio.Time.now clock < deadline ->
+    | None when Runtime_kimi_session_log.can_still_end next && began < deadline ->
       Eio.Time.sleep clock kimi_turn_end_poll_s;
       read next compactions
     | turn_end ->
@@ -4945,6 +4963,72 @@ let read_kimi_prompt_until_it_ends ~clock { since; carried_compactions } =
       Ok (turn_end, compactions, { since = next; carried_compactions })
   in
   read since carried_compactions
+;;
+
+(* The journal's length before the prompt is sent: what it gains after that
+   is the prompt's. A journal that cannot be found never stops the prompt. *)
+let mark_usage_journal t ~session_id =
+  match t.usage_journal with
+  | No_usage_journal -> None
+  | Muse_usage_journal root ->
+    Some
+      (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+         let* root = root in
+         Runtime_muse_session_log.mark root ~session_id))
+;;
+
+(* The same for a host that records its compactions in its own file. A
+   prompt counts from where the session's last count stopped, so a prompt
+   that failed or was cancelled leaves its compactions to this one. *)
+let mark_compaction_journal t ~session_id ~blocks =
+  match t.compaction_journal with
+  | No_compaction_journal -> None
+  | Kimi_compaction_journal { root; counted_to } ->
+    let text =
+      match blocks with
+      | [ Text_block text ] -> Some text
+      | [] | [ Image_block _ ] | _ :: _ :: _ -> None
+    in
+    let last = Hashtbl.find_opt counted_to session_id in
+    let marked =
+      let* since =
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          let* since =
+            match last with
+            | Some cursor -> Runtime_kimi_session_log.mark_next_prompt cursor.since
+            | None ->
+              let* root = root in
+              Runtime_kimi_session_log.mark root ~session_id
+          in
+          Ok (Runtime_kimi_session_log.expect_prompt since ~text))
+      in
+      let carried_compactions =
+        match last with
+        | Some cursor -> cursor.carried_compactions
+        | None -> 0
+      in
+      let cursor = { since; carried_compactions } in
+      Hashtbl.replace counted_to session_id cursor;
+      Ok cursor
+    in
+    Some (counted_to, marked)
+;;
+
+(* What an answered prompt cost, and where the count came from. Without its
+   journal a Muse prompt has no count of the session: the [used] its frames
+   carried is the host's estimate. *)
+let usage_of_answered_prompt ~journal_mark (acp_usage : usage) =
+  let unreadable err = { acp_usage with context_used = None }, Usage_unreadable err in
+  match journal_mark with
+  | None -> acp_usage, Usage_from_acp
+  | Some (Error err) -> unreadable err
+  | Some (Ok mark) ->
+    (match
+       read_after_answer ~name:__FUNCTION__ (fun () ->
+         Runtime_muse_session_log.read_turn mark)
+     with
+     | Ok turn -> usage_of_muse_turn acp_usage turn, Usage_from_muse_journal turn
+     | Error err -> unreadable err)
 ;;
 
 let prompt
@@ -5064,6 +5148,10 @@ let prompt
     | Allow_read_and_masc_mcp { mcp_server_name; _ } -> Some mcp_server_name
     | Allow_all | Allow_host_image_generation | Deny_all -> t.mcp_server_name
   in
+  (* Both marks wait for the pool, so they come before the turn is registered:
+     a prompt cancelled there leaves no turn behind. *)
+  let journal_mark = mark_usage_journal t ~session_id in
+  let compaction_mark = mark_compaction_journal t ~session_id ~blocks in
   with_state_lock t (fun () ->
     t.active_turn <-
       Some
@@ -5114,45 +5202,6 @@ let prompt
      prompt ends when the agent answers, when its stdout closes (the reader
      fails every pending request), or when the caller cancels this fiber. *)
   let wait_prompt promise = Ok (Eio.Promise.await promise) in
-  (* The journal's length before the prompt is sent: what it gains after that
-     is the prompt's. A journal that cannot be found never stops the prompt. *)
-  let journal_mark =
-    match t.usage_journal with
-    | No_usage_journal -> None
-    | Muse_usage_journal root ->
-      Some
-        (let* root = root in
-         Runtime_muse_session_log.mark root ~session_id)
-  in
-  (* The same for a host that records its compactions in its own file. A
-     prompt counts from where the session's last count stopped, so a prompt
-     that failed or was cancelled leaves its compactions to this one. *)
-  let compaction_mark =
-    match t.compaction_journal with
-    | No_compaction_journal -> None
-    | Kimi_compaction_journal { root; counted_to } ->
-      let text = match blocks with
-        | [ Text_block text ] -> Some text
-        | [] | [ Image_block _ ] | _ :: _ :: _ -> None
-      in
-      let marked =
-        let* since, carried_compactions =
-          match Hashtbl.find_opt counted_to session_id with
-          | Some cursor ->
-            let* since = Runtime_kimi_session_log.mark_next_prompt cursor.since in
-            Ok (since, cursor.carried_compactions)
-          | None ->
-            let* root = root in
-            let* since = Runtime_kimi_session_log.mark root ~session_id in
-            Ok (since, 0)
-        in
-        let since = Runtime_kimi_session_log.expect_prompt since ~text in
-        let cursor = { since; carried_compactions } in
-        Hashtbl.replace counted_to session_id cursor;
-        Ok cursor
-      in
-      Some (counted_to, marked)
-  in
   let sent = ref false in
   let on_sent () = sent := true; Option.iter (fun f -> f ()) on_prompt_sent in
   let result =
@@ -5206,18 +5255,7 @@ let prompt
     log_host_error t err;
     Error err
   | Ok (stop_reason, acp_usage), Host_record_counted host_count ->
-    (* Without its journal a Muse prompt has no count of the session: the
-       [used] its frames carried is the host's estimate. *)
-    let without_journal = { acp_usage with context_used = None } in
-    let usage, usage_source =
-      match journal_mark with
-      | None -> acp_usage, Usage_from_acp
-      | Some (Error err) -> without_journal, Usage_unreadable err
-      | Some (Ok mark) ->
-        (match Runtime_muse_session_log.read_turn mark with
-         | Ok turn -> usage_of_muse_turn acp_usage turn, Usage_from_muse_journal turn
-         | Error err -> without_journal, Usage_unreadable err)
-    in
+    let usage, usage_source = usage_of_answered_prompt ~journal_mark acp_usage in
     (* Muse records completed compactions and model usage separately.
        Its [context_compaction_installed] records decide compaction. *)
     let compacted_if compacted = if compacted then Compacted else Not_compacted in

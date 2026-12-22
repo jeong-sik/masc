@@ -237,14 +237,21 @@ let added ~before now =
   let same_job (left : exact_output_lane_decl) (right : exact_output_lane_decl) =
     equal_exact_lane_owner left.owner right.owner
   in
+  let waits_for { step; verdict; _ } =
+    match verdict with
+    | Silent -> Some step.service
+    | Answers | Refused _ | Unfit _ -> None
+  in
   (* A step this change breaks says itself why nobody does its job. *)
-  let says_why job = List.exists (is_of job) steps in
-  let of_job job =
-    if says_why job
+  let of_job (job : exact_output_lane_decl) =
+    if List.exists (is_of job) steps
     then []
-    else
-      Refusal.Job_unanswered job
-      :: List.concat_map refusals_of (List.filter (is_of job) now.steps)
+    else (
+      let own = List.filter (is_of job) now.steps in
+      let refused = List.concat_map refusals_of own in
+      match List.filter_map waits_for own with
+      | [] -> refused
+      | _ :: _ as waiting -> Refusal.Job_unanswered { owner = job.owner; waiting } :: refused)
   in
   List.map
     (fun service -> Refusal.Service_table_unknown service)

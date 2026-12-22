@@ -163,7 +163,6 @@ Board 는 이미 한 프로세스, 한 store, 잠금 하나로 쓴다.
 | `Expired` | `sweep` | 만료된 글·댓글 id |
 
 `Post_marked` 의 칸과 `set_closed` 가 담는 값(`closed_by`, `successor`, `summary`)은 L1 에서 `lib/board/board_votes.ml:158` 을 읽고 정한다.
-`set_thread_id` 는 사건으로 만들지 않는다. 운영 경로가 부르지 않으니 L4 에서 지운다.
 
 ### 2.3 쓰기: 정하기 → 붙이기 → 반영, 한 자리 안에서
 
@@ -234,10 +233,9 @@ writer 는 지금 모델을 가장 짧은 사건 목록으로 다시 쓸 수 있
 없어지는 것:
 
 - 파일별 source 모듈 여섯(`lib/board/board_{posts,comments,votes,reactions,sub_boards,deletion}_source.ml` 과 `.mli`)
-- `lib/board/board_snapshot_batch.ml`, `lib/board/board_target_admission.ml` 의 파일 울타리, `lib/board/board_deletion.ml` 의 표지·재개 부분, `lib/board/board_posts_inspection.ml`
+- `lib/board/board_target_admission.ml` 의 파일 울타리, `lib/board/board_deletion.ml` 의 표지·재개 부분, `lib/board/board_posts_inspection.ml`
 - `board_types` 의 파일별 상태 타입, dirty 표지와 id 표, `post_rows`·`comment_rows`
 - flusher 의 `Flush` 갈래(`lib/board/board_dispatch.ml:173`), flush 실패를 로그와 counter 로만 남기는 길(`lib/board/board_deletion.ml:553`)
-- 운영 경로가 부르지 않는 `set_thread_id`(`lib/board/board_dispatch.ml:1148`, `lib/board/board_votes.ml:69`)
 - 종료할 때의 `Board_dispatch.flush ()`(`bin/main_eio.ml:760`, `bin/main_stdio_eio.ml:197`). 쓰지 않은 상태가 메모리에 남지 않는다.
 - 위 모듈만 붙잡는 시험 14개, 7,369줄(`test/test_board_*source*.ml`, `test_board_delete_*.ml`, `test_board_deletion_recovery.ml`, `test_board_persistence_*.ml`, `test_board_snapshot_rows.ml`, `test_board_sub_board_deletion_recovery.ml`, `test_board_ttl.ml`, `test_board_vote_persistence.ml`)
 

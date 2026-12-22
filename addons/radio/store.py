@@ -101,6 +101,7 @@ class RadioStore(
             pass
         self.db.executescript(SCHEMA)
         self._migrate_schema()
+        self._index_credits()
         self.listeners = ListenerTally(self.db, self.transaction)
         with self.transaction():
             briefs = {row["name"] for row in self.db.execute("PRAGMA table_info(programme_briefs)")}
@@ -280,6 +281,29 @@ class RadioStore(
         self.db.execute(
             "CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL"
         )
+
+    def _index_credits(self):
+        """Derive a track's rotation credit once, when it is written, for the lookups of every tick.
+
+        The table lives with this connection, the only one that writes tracks, and
+        follows its commits and rollbacks. The database file never contains it.
+        """
+        self.db.executescript("""
+            CREATE TEMP TABLE rotation_credits(
+                track_id TEXT PRIMARY KEY,
+                artist TEXT NOT NULL COLLATE NOCASE,
+                title TEXT NOT NULL COLLATE NOCASE
+            ) WITHOUT ROWID;
+            INSERT INTO rotation_credits SELECT id, artist, radio_rotation_title(title) FROM tracks;
+            CREATE INDEX temp.idx_rotation_credits ON rotation_credits(artist, title);
+            CREATE TEMP TRIGGER rotation_credit_added AFTER INSERT ON main.tracks BEGIN
+                INSERT INTO rotation_credits VALUES (NEW.id, NEW.artist, radio_rotation_title(NEW.title));
+            END;
+            CREATE TEMP TRIGGER rotation_credit_changed AFTER UPDATE OF artist, title ON main.tracks BEGIN
+                UPDATE rotation_credits SET artist=NEW.artist, title=radio_rotation_title(NEW.title)
+                 WHERE track_id=NEW.id;
+            END;
+        """)
 
     def configure_returns(self, station: StationConfig, outputs: set[str]):
         """A named return line may be shared by a host and panelist with the same handle."""

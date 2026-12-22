@@ -131,6 +131,12 @@ let reloaded base_path expected =
   load_posts store expected;
   store
 
+(* A store as a restart builds it: every source read, every count worked out. *)
+let restarted base_path =
+  let store = make_store base_path in
+  require_board (Board.initialize_store store);
+  store
+
 let test_explicit_load_before_create base_path _workspace =
   present_empty_posts base_path;
   let store = make_store base_path in
@@ -476,27 +482,6 @@ let test_post_append_adds_one_piece base_path _workspace =
     ~lookup:Recipient_lookup.none_declared ~post_id:(Board.Post_id.to_string second.id)
     ~author:"source-writer" ~content:"the admission finds the appended post" ~ttl_hours:0 ()))
 
-let test_retained_snapshot_is_stale base_path _workspace =
-  present_empty_posts base_path;
-  let store = make_store base_path in
-  load_posts store 0;
-  let post = require_post (create store "before captured snapshot") in
-  let snapshot = Board.with_persist_lock store (fun () ->
-    Board.with_lock store (fun () -> Board.capture_posts_snapshot store)) in
-  ignore (require_board (edit store post "newer actual edit"));
-  let before = read_bytes (Board.persist_path store) in
-  (match Board.with_persist_lock store (fun () ->
-     Board.save_posts_snapshot store snapshot) with
-   | Board.Posts_not_written { failure = Board.Posts_snapshot_stale; _ } -> ()
-   | Board.Posts_not_written _ | Board.Posts_write_unknown _ | Board.Posts_written _ ->
-     Alcotest.fail "old captured rows were not refused as stale");
-  Alcotest.(check string) "stale capture never replaces the current source"
-    before (read_bytes (Board.persist_path store));
-  Alcotest.(check string) "stale capture preserves current published memory"
-    "newer actual edit" (current store post).body;
-  ignore (require_post (create store "still authorized after stale capture"));
-  check_observed_bytes store
-
 let durable_delete store (post : Board.post) =
   match Board.delete_post store ~authorization:Board.Operator_deletion ~post_id:(Board.Post_id.to_string post.id) with
   | Ok Board.Durable_deletion -> ()
@@ -519,7 +504,6 @@ let test_cross_writer_projection base_path _workspace =
   let first_id = Board.Post_id.to_string first.id in
   ignore (require_board (edit store first "edited first post"));
   require_board (Board.set_pinned store ~post_id:first_id ~pinned:true);
-  require_board (Board.set_thread_id store ~post_id:first_id ~thread_id:"source-thread");
   require_board (Board.set_closed store ~post_id:first_id ~closed_by:"source-writer"
     ~successor:(Board.Successor (Board.Post_id.to_string second.id))
     ~summary:"continued by the second post" ());
@@ -542,8 +526,8 @@ let test_cross_writer_projection base_path _workspace =
   let order store = Board.list_posts store ()
     |> List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id) in
   let expected_order = order store in
-  let fresh = reloaded base_path 2 in
-  load_comments fresh 1;
+  ignore (reloaded base_path 2);
+  let fresh = restarted base_path in
   let saved = current fresh first in
   Alcotest.(check string) "edit body survives every writer" "edited first post" saved.body;
   Alcotest.(check string) "post identity survives every writer" first_id
@@ -552,9 +536,8 @@ let test_cross_writer_projection base_path _workspace =
     (Board.Agent_id.to_string saved.author);
   Alcotest.(check bool) "pin persists" true saved.pinned;
   Alcotest.(check bool) "reopen persists" true (Option.is_none saved.closed);
-  Alcotest.(check (option string)) "thread persists" (Some "source-thread") saved.thread_id;
   Alcotest.(check (option string)) "sub-board removal projects its posts" None saved.hearth;
-  Alcotest.(check (pair int int)) "flushed counters persist" (1, 1)
+  Alcotest.(check (pair int int)) "counters survive every writer" (1, 1)
     (saved.votes_up, saved.reply_count);
   Alcotest.(check (list string)) "public feed order survives reload" expected_order (order fresh);
   let saved_comment = require_board (Board.get_comment fresh
@@ -687,21 +670,24 @@ let test_rewrite_cleanup fault base_path _workspace =
   let store, armed, _, fired, _ = fault_store base_path in
   load_posts store 0;
   let post = require_post (create store "before committed rewrite") in
+  ignore (require_board (edit store post "committed rewrite"));
+  ignore (reloaded base_path 2);
   armed := Some fault;
   (match fault with
-   | Ordinary_close -> ignore (require_board (edit store post "committed rewrite"))
+   | Ordinary_close -> Board.flush_dirty store
    | Timeout_close | Allocation_close ->
-     expect_reserved fault (fun () -> ignore (edit store post "committed rewrite")));
+     expect_reserved fault (fun () -> Board.flush_dirty store));
   Alcotest.(check int) "actual stable-lock descriptor failed once" 1 !fired;
   check_known_settlement store;
   check_observed_bytes store;
-  Alcotest.(check string) "known rewrite published before reserved rethrow"
-    "committed rewrite" (current store post).body;
+  Alcotest.(check bool) "a known rewrite is not due again" true
+    (Board.Rewrites.is_empty store.Board.rewrites_due);
   let fresh = reloaded base_path 1 in
   Alcotest.(check string) "fresh reload sees exactly one rewritten row"
     "committed rewrite" (current fresh post).body;
   ignore (require_board (edit store post "next rewrite without replay"));
   ignore (require_post (create store "append after rewrite settlement"));
+  Board.flush_dirty store;
   let next = reloaded base_path 2 in
   Alcotest.(check string) "persistence mutex remains usable"
     "next rewrite without replay" (current next post).body;
@@ -721,15 +707,9 @@ let test_unknown_rewrite_cannot_be_read_clear base_path _workspace =
   let store, _, armed, _, fired = fault_store base_path in
   load_posts store 0;
   let post = require_post (create store "before unknown rewrite") in
-  let post_id = Board.Post_id.to_string post.id in
-  require_board (Board.set_thread_id store ~post_id ~thread_id:"pending-memory-canary");
-  load_votes store;
-  ignore (require_board (Board.vote store ~reader:Masc_board_handlers.Board_access.Operator
-    ~voter:"pending-memory-voter" ~post_id ~direction:Board.Up));
-  Alcotest.(check bool) "actual vote leaves a dirty parent snapshot" true
-    (Board.with_lock store (fun () -> store.dirty_posts));
+  ignore (require_board (edit store post "published but durability unknown"));
   armed := true;
-  require_io_refusal (edit store post "published but durability unknown");
+  Board.flush_dirty store;
   Alcotest.(check int) "actual post-rename parent-sync hook failed once" 1 !fired;
   require_unknown_parent_sync store;
   let bytes = read_bytes (Board.persist_path store) in
@@ -740,16 +720,16 @@ let test_unknown_rewrite_cannot_be_read_clear base_path _workspace =
   require_unknown_parent_sync store;
   require_pre_effect (create store "ordinary reload cannot authorize another write");
   require_io_refusal (edit store post "cannot overwrite an unsettled effect");
-  Alcotest.(check string) "display retains the old row without write authority"
-    "before unknown rewrite" (current store post).body;
-  Alcotest.(check bool) "unknown edit retains the pending dirty snapshot" true
-    (Board.with_lock store (fun () -> store.dirty_posts));
+  Alcotest.(check string) "a refused edit does not reach memory"
+    "published but durability unknown" (current store post).body;
+  Alcotest.(check bool) "an unknown rewrite stays due" true
+    (Board.Rewrites.mem Posts store.Board.rewrites_due);
   Board.flush_dirty store;
   Alcotest.(check string) "unknown source cannot be overwritten or cleaned" bytes
     (read_bytes (Board.persist_path store));
   require_unknown_parent_sync store;
-  Alcotest.(check bool) "refused flush keeps the pending snapshot dirty" true
-    (Board.with_lock store (fun () -> store.dirty_posts));
+  Alcotest.(check bool) "a refused flush keeps it due" true
+    (Board.Rewrites.mem Posts store.Board.rewrites_due);
   Alcotest.(check string) "fresh load keeps the actual new body after refused flush"
     "published but durability unknown" (current (reloaded base_path 1) post).body
 
@@ -768,18 +748,13 @@ let test_flush_cleanup_preserves_later_work base_path _workspace =
   let post_id = Board.Post_id.to_string post.id in
   let comment = require_board (Board.add_comment ~reader:Masc_board_handlers.Board_access.Operator store
     ~lookup:Recipient_lookup.none_declared ~post_id ~author:"batch-reader"
-    ~content:"comment awaiting its counter snapshot" ~ttl_hours:0 ()) in
+    ~content:"comment whose votes are only in the ledger" ~ttl_hours:0 ()) in
   let comment_id = Board.Comment_id.to_string comment.id in
   List.iter (fun direction ->
     ignore (require_board (Board.vote store ~reader:Masc_board_handlers.Board_access.Operator ~voter:"batch-voter" ~post_id ~direction));
     ignore (require_board (Board.vote_comment store ~reader:Masc_board_handlers.Board_access.Operator ~voter:"batch-comment-voter"
       ~comment_id ~direction))) [Board.Up; Board.Down; Board.Up];
-  require_board (Board.set_thread_id store ~post_id ~thread_id:"flush-batch-thread");
-  let before = reloaded base_path 1 in
-  load_comments before 1;
-  let old_comment = require_board (Board.get_comment before ~comment_id) in
-  Alcotest.(check int) "comment counter is not yet in its on-disk snapshot"
-    0 old_comment.votes_up;
+  require_board (Board.set_pinned store ~post_id ~pinned:true);
   let votes_path = Paths.store_file_path store Paths.Votes in
   Alcotest.(check int) "actual flips leave six append-only vote rows" 6
     (jsonl_row_count votes_path);
@@ -790,28 +765,27 @@ let test_flush_cleanup_preserves_later_work base_path _workspace =
   check_known_settlement store;
   check_observed_bytes store;
   let known_posts = content_string (readable_observation store).snapshot.content in
-  Alcotest.(check string) "reserved posts cleanup stops before the comment snapshot"
-    comments_before (read_bytes (Board.comments_path store));
   Alcotest.(check int) "reserved posts cleanup stops before votes compaction" 6
     (jsonl_row_count votes_path);
-  (* Pending ledgers use the existing posts retry group. A separate retry may
-     exact-CAS rewrite the known posts bytes while completing that work. *)
+  Alcotest.(check bool) "only the vote ledger is still due" true
+    (Board.Rewrites.equal store.Board.rewrites_due (Board.Rewrites.singleton Votes));
   Board.flush_dirty store;
   check_observed_bytes store;
-  Alcotest.(check string) "separate grouped retry preserves exact known post bytes"
+  Alcotest.(check string) "the next flush leaves the known post bytes alone"
     known_posts (read_bytes (Board.persist_path store));
+  Alcotest.(check string) "votes on a comment never rewrite the comments file"
+    comments_before (read_bytes (Board.comments_path store));
   Alcotest.(check (list string)) "retry neither duplicates nor recreates a post"
     [post_id] (List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id)
       (Board.list_posts store ()));
-  let fresh = reloaded base_path 1 in
-  load_comments fresh 1;
+  ignore (reloaded base_path 1);
+  let fresh = restarted base_path in
   let saved_post = current fresh post in
   Alcotest.(check (pair int int)) "posts counters survive interrupted batch"
     (1, 1) (saved_post.votes_up, saved_post.reply_count);
-  Alcotest.(check (option string)) "dirty thread projection was written"
-    (Some "flush-batch-thread") saved_post.thread_id;
+  Alcotest.(check bool) "the pin was written" true saved_post.pinned;
   let saved_comment = require_board (Board.get_comment fresh ~comment_id) in
-  Alcotest.(check (pair string int)) "later comment snapshot was not lost"
+  Alcotest.(check (pair string int)) "the comment and its vote were not lost"
     (comment.content, 1) (saved_comment.content, saved_comment.votes_up);
   Alcotest.(check int) "later votes compaction was not lost" 2
     (jsonl_row_count votes_path);
@@ -965,9 +939,7 @@ let test_fresh_workspace_accepts_every_writer base_path _workspace =
   load_policy store;
   ignore (require_board (Board.create_sub_board store ~slug:"fresh" ~name:"fresh"
     ~description:"first topic in a fresh workspace" ~owner:"source-writer" ()));
-  Board.flush_dirty store;
-  let fresh = reloaded base_path 1 in
-  load_comments fresh 1;
+  let fresh = restarted base_path in
   Alcotest.(check string) "the first post persisted" post.body (current fresh post).body;
   Alcotest.(check (pair int int)) "the first vote and comment persisted" (1, 1)
     ((current fresh post).votes_up, (current fresh post).reply_count)
@@ -1008,8 +980,9 @@ let test_unknown_stops_posts_source base_path workspace =
     ~io:{ posts = Some posts_io } () in
   load_posts store 0;
   let post = require_post (create store "before unknown effect") in
+  ignore (require_board (edit store post "actual rename with unknown durability"));
   armed := true;
-  require_io_refusal (edit store post "actual rename with unknown durability");
+  Board.flush_dirty store;
   require_unknown_parent_sync store;
   let retained = store.Board.posts_source in
   let before_posts = !posts_calls in
@@ -1095,9 +1068,10 @@ let test_unknown_reserved_keeps_mutex_usable base_path _workspace =
     ~io:{ posts = Some io } () in
   load_posts store 0;
   let post = require_post (create store "before reserved unknown") in
+  ignore (require_board (edit store post "reserved rename published"));
   armed := true;
-  (match edit store post "reserved rename published" with
-   | _ -> Alcotest.fail "reserved unknown did not rethrow"
+  (match Board.flush_dirty store with
+   | () -> Alcotest.fail "reserved unknown did not rethrow"
    | exception Eio.Time.Timeout -> ());
   Alcotest.(check int) "reserved parent-sync hook failed once" 1 !fired;
   (match store.Board.posts_source with
@@ -1122,7 +1096,7 @@ let test_unknown_reserved_keeps_mutex_usable base_path _workspace =
     "reserved rename published" (current next post).body;
   ignore (require_board (edit next post "edit through the fresh store"));
   Alcotest.(check string) "fresh store accepts a new edit without rearming the old one"
-    "edit through the fresh store" (current (reloaded base_path 1) post).body
+    "edit through the fresh store" (current (reloaded base_path 2) post).body
 
 let test_explicit_raise_poisons_persist_only base_path _workspace =
   present_empty_posts base_path;
@@ -1229,7 +1203,8 @@ let test_dispatch_writes_reobserve base_path _workspace =
        | Error (Board.Unauthorized _) -> ()
        | Error error -> Alcotest.fail (Board.show_board_error error)
        | Ok () -> Alcotest.fail "close accepted the previous owner after reobservation");
-      let fresh = reloaded base_path 2 in
+      (* And the edit a fourth. *)
+      let fresh = reloaded base_path 4 in
       let updated = current fresh first in
       Alcotest.(check bool) "pin survived concurrent edit" true updated.pinned;
       Alcotest.(check bool) "unauthorized close did not persist" true (Option.is_none updated.closed);
@@ -1237,10 +1212,10 @@ let test_dispatch_writes_reobserve base_path _workspace =
         (Board.Agent_id.to_string updated.author);
       Alcotest.(check string) "external append kept" external_.body (current fresh external_).body)
 
-(* A vote, a reaction and a thread link each gate on a readable posts source.
-   Reached first after another writer's append, each must reobserve on its
-   own instead of refusing until some other entry point happens to run. *)
-let test_dispatch_vote_reaction_thread_reobserve base_path _workspace =
+(* A vote and a reaction each gate on a readable posts source. Reached first
+   after another writer's append, each must reobserve on its own instead of
+   refusing until some other entry point happens to run. *)
+let test_dispatch_vote_reaction_reobserve base_path _workspace =
   present_empty_posts base_path;
   Fun.protect
     ~finally:(fun () ->
@@ -1278,13 +1253,6 @@ let test_dispatch_vote_reaction_thread_reobserve base_path _workspace =
       ignore (require_board (Board_dispatch.toggle_reaction ~reader
         ~target_type:Board.Reaction_post ~target_id:post_id ~user_id:"peer" ~emoji:"👍"));
       Alcotest.(check bool) "reaction reobserved the source" true (readable store);
-      cause_stale ();
-      (* [set_thread_id] stays in memory until the flusher writes it, so the
-         check is that the shared [write_post] entry reobserved first. *)
-      require_board (Board_dispatch.set_thread_id ~post_id ~thread_id:"thread-4036");
-      Alcotest.(check bool) "write_post reobserved the source" true (readable store);
-      Alcotest.(check (option string)) "thread link applied" (Some "thread-4036")
-        (current store first).thread_id;
       ignore (require_post (create store "a post after every entry point recovered")))
 
 (* #55449: posts ask the predicate every source asks, so a read again that met
@@ -1366,8 +1334,9 @@ let test_unsettled_reobservation_names_restart base_path _workspace =
   let store, _, armed, _, fired = fault_store base_path in
   load_posts store 0;
   let post = require_post (create store "before unknown rewrite") in
+  ignore (require_board (edit store post "published but durability unknown"));
   armed := true;
-  require_io_refusal (edit store post "published but durability unknown");
+  Board.flush_dirty store;
   Alcotest.(check int) "actual post-rename parent-sync hook failed once" 1 !fired;
   require_unknown_parent_sync store;
   let retained = store.Board.posts_source in
@@ -1430,7 +1399,6 @@ let () =
         ; case "partial then Missing never grants empty authority" test_partial_then_missing
         ; case "ordinary reads never recover torn tails" test_torn_tail_is_not_recovered
         ; case "Present disappearance is retained" test_present_disappearance_is_retained
-        ; case "retained typed snapshot cannot overwrite a newer edit" test_retained_snapshot_is_stale
         ; case "a post append adds one piece (T3, T4)" test_post_append_adds_one_piece
         ; case "all actual writers preserve one posts source" test_cross_writer_projection
         ; case "a fresh workspace starts empty and accepts every writer"
@@ -1456,8 +1424,8 @@ let () =
         [ case "another writer's append is reobserved once" test_stale_observation_is_reobserved
         ; case "Dispatch reobserves before pinning and checks the current author"
             test_dispatch_writes_reobserve
-        ; case "Dispatch votes, reactions and thread links reobserve"
-            test_dispatch_vote_reaction_thread_reobserve
+        ; case "Dispatch votes and reactions reobserve"
+            test_dispatch_vote_reaction_reobserve
         ; case "unsettled reobservation names the restart"
             test_unsettled_reobservation_names_restart
         ; case "a contended posts read is tried again once no deletion is pending"

@@ -165,21 +165,11 @@ val append_comment : store -> reader:Board_access.reader -> comment -> (comment_
 val publish_comment_append : store -> comment_append_receipt -> (unit, board_error) result
 (** Append against the exact loaded comments observation while holding
     persistence. Retain the receipt through a normal model publication; typed
-    rejection must record its owned row's dirty cleanup before acknowledgement.
+    rejection must mark its owned row's cleanup before acknowledgement.
     A projection exception retains unfinished publication and denies rewrites. *)
 
-(** {1 Whole-state JSONL rewrite} *)
+(** {1 Sources} *)
 
-(** A captured whole-posts replacement uses the exact prior source bytes and
-    cursor. It cannot discard rejected source rows or adopt unrelated disk state. *)
-type posts_snapshot = Board_core_persist.posts_snapshot
-(** Frozen candidate rows and their exact expected source observation. *)
-val capture_posts_snapshot : ?replacement:post -> store -> posts_snapshot
-val save_posts_snapshot : store -> posts_snapshot -> posts_write_outcome
-(** Capture under persist then state; save retains persist and acquires no
-    recursive Board lock. A stale or unreadable source cannot authorize save.
-    Snapshots bind the physical workspace and exact source observation, not a store-owner
-    token; trusted callers sharing both may pass a captured snapshot. *)
 val require_posts_source_readable : store -> (unit, board_error) result
 (** Pure source gate; caller holds the persistence mutex. Refused and unsettled
     sources never grant a write. Definite transient nonwrites retain the expected
@@ -228,33 +218,12 @@ val inspect_posts_source_with_io_for_testing :
   io:Fs_compat.private_jsonl_transaction_io_for_testing -> posts_inspection
 
 
-type comments_snapshot = Board_core_persist.comments_snapshot
-val capture_comments_snapshot : store -> comments_snapshot
-val save_comments_snapshot : store -> comments_snapshot -> (unit, board_error) result
-(** Capture under persist then state, retain persistence through the write.
-    The candidate is bound to its captured source bytes, cursor and workspace.
-    Failed/unknown loads and stale source changes grant no write authority. *)
 val require_comments_source_readable : store -> (unit, board_error) result
 val settle_comments_source : store -> (comments_recovery_receipt option, board_error) result
 val acknowledge_comments_recovery : store -> comments_recovery_receipt -> (unit, board_error) result
 (** Explicitly fence a fresh source without replay. Completed receipts survive
     cleanup exceptions and can be retrieved again. Receive and acknowledge the
     exact receipt under persistence, then reload the complete model. *)
-
-(** Atomically rewrites {!comments_path} from
-    [store.comments]. The snapshot is captured under the state lock and written
-    outside it while retaining the persistence lock. Failure re-marks comments
-    dirty for the flusher to retry; callers must not invoke this while already
-    holding the state lock. *)
-val rewrite_comments : store -> unit
-
-(** Marks one post for append-only deferred persistence.  Call with
-    [store.mutex] already held. *)
-val mark_dirty_post : store -> string -> unit
-
-(** Marks one comment for append-only deferred persistence.  Call with
-    [store.mutex] already held. *)
-val mark_dirty_comment : store -> string -> unit
 
 (** {1 Wire encoders} *)
 

@@ -14,10 +14,9 @@ type reserved_settlement = {
 }
 exception Reserved_settlement of reserved_settlement
 (** Internal known-primary carrier, unwrapped after all enclosing Board locks.
-    [result] preserves success versus proven nonwrite for batch retry marking. *)
+    [result] says whether the write is known to have landed, so its caller
+    knows if the file is still due for a rewrite. *)
 
-type snapshot
-val capture : ?replacement:post -> store -> snapshot
 val append : store -> post -> posts_write_outcome
 type creation_append =
   | Creation_append_outcome of posts_write_outcome
@@ -33,7 +32,10 @@ val append_creation_with_policy : store ->
     [Creation_policy_refused]; the caller notifies that Policy source owner
     before finishing reserved diagnostics. Pin/close/reopen keep plain append.
     Filesystem workers receive captured values and never mutate source state. *)
-val rewrite : store -> snapshot -> posts_write_outcome
+val rewrite : store -> post list -> posts_write_outcome
+(** Make the file hold exactly these posts, one row each. The caller copied
+    them from the table in this persistence interval. Their rows are encoded on
+    the pool. *)
 val read : store -> posts_source_read
 val publish_read : store -> posts_source_read -> unit
 val require_readable : store -> (unit, board_error) result

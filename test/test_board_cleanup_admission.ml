@@ -24,7 +24,7 @@ let old_post store ?(visibility = Board.Public) ~age ~title () =
   Board.with_persist_lock store (fun () -> Board.with_lock store (fun () ->
     Board.put_post store post;
     Board.invalidate_post_caches store;
-    store.Board.dirty_posts <- true));
+    store.Board.rewrites_due <- Board.Rewrites.singleton Posts));
   Board.flush_dirty store;
   post
 
@@ -189,14 +189,11 @@ let test_vote_readset required base =
     require (Board.require_posts_source_readable owner);
     require (Board.require_comments_source_readable owner))
   else (
-    (match outcome with
-     | Ok (Board.Deletion_persistence_pending _) -> ()
-     | Ok Board.Durable_deletion | Ok (Board.Deletion_decision_pending _) | Error _ ->
-       Alcotest.fail "override should record the decision before the later leaf CAS refusal");
-    Alcotest.(check bool) "unrequested vote guard does not block the original decision" false (present owner post);
-    Alcotest.(check bool) "known decision marker is retained" true (Sys.file_exists marker);
-    let restarted = fresh base in
-    Alcotest.(check bool) "original decision completes on fresh recovery" false (present restarted post))
+    durable outcome;
+    Alcotest.(check bool) "unrequested vote guard does not block the decision" false (present owner post);
+    (* The deletion took no vote row, so it does not write that file. *)
+    Alcotest.(check string) "the vote written meanwhile stays" suffix (snapshot votes_path).bytes;
+    Alcotest.(check bool) "the post stays deleted after a restart" false (present (fresh base) post))
 
 let test_known_marker_cleanup base =
   let seed = Board_dispatch.backend () in

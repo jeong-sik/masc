@@ -2179,6 +2179,9 @@ let mcp_list =
   {|{"type":"control_request","request_id":"mcp-list-1","request":{"subtype":"mcp_message","server_name":"masc","message":{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}}}|}
 ;;
 
+(* MASC answers this control request like any other. A script that leaves the
+   answer unread reads one answer behind from then on, and ends its turn
+   without waiting for the tool result. *)
 let mcp_initialized_notification =
   {|{"type":"control_request","request_id":"mcp-notify-1","request":{"subtype":"mcp_message","server_name":"masc","message":{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}}}|}
 ;;
@@ -2221,7 +2224,7 @@ let test_a_withdrawn_control_request_does_not_fail_the_turn () =
   with_fixture
     ~before_initialize_response:
       [ Emit_and_read mcp_initialize
-      ; Emit mcp_initialized_notification
+      ; Emit_and_read mcp_initialized_notification
       ; Emit (control_cancel_request "mcp-init-1")
       ]
     [ Emit_and_read mcp_call
@@ -2697,7 +2700,7 @@ let test_api_diagnostic_preserves_mcp_effects () =
        let events = ref [] in
        with_fixture
          [ Emit_and_read mcp_initialize
-         ; Emit mcp_initialized_notification
+         ; Emit_and_read mcp_initialized_notification
          ; Emit_and_read mcp_call
          ; Emit diagnostic
          ; Emit rate_limit_rejected
@@ -2979,7 +2982,7 @@ let test_tool_call_before_turn_admission_is_rejected () =
   with_fixture
     ~before_initialize_response:
       [ Emit_and_read mcp_initialize
-      ; Emit mcp_initialized_notification
+      ; Emit_and_read mcp_initialized_notification
       ; Emit_and_read mcp_call
       ]
     []
@@ -3014,7 +3017,7 @@ let test_context_overflow_after_tool_records_effect () =
   let call_count = ref 0 in
   with_fixture
     [ Emit_and_read mcp_initialize
-    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list
     ; Emit_and_read mcp_call
     ; Emit prompt_too_long_result
@@ -3175,7 +3178,7 @@ let test_dynamic_tool_abort_stops_the_provider_loop () =
   in
   with_fixture
     [ Emit_and_read mcp_initialize
-    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list
     ; Emit_and_read mcp_call
     ]
@@ -3225,7 +3228,7 @@ let test_host_stop_carries_the_newest_request_input () =
     ; Emit child_tool_assistant
     ; Emit child_tool_result
     ; Emit_and_read mcp_initialize
-    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list
     ; Emit_and_read mcp_call
     ]
@@ -3273,7 +3276,7 @@ let test_dynamic_tool_callback ?(content = "MASC_TOOL_RESULT")
   in
   with_fixture
     [ Emit_and_read mcp_initialize
-    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list
     ; Emit_and_read mcp_call
     ; Emit assistant
@@ -3457,7 +3460,7 @@ let test_stream_events_preserve_text_and_tool_identity () =
   in
   with_fixture
     [ Emit_and_read mcp_initialize
-    ; Emit mcp_initialized_notification
+    ; Emit_and_read mcp_initialized_notification
     ; Emit_and_read mcp_list
     ; Emit assistant
     ; Emit_and_read mcp_call
@@ -5601,28 +5604,26 @@ let test_declared_window_sets_autocompact_on_every_launch () =
    before any Keeper turn launches the client with it. The Claude Code
    runtime is the default because an official client needs no catalog row. *)
 let test_config_refuses_a_window_below_the_autocompact_floor () =
-  let config_text binding_window =
+  let config_text order_window =
     Printf.sprintf
       {|
 [runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 protocol = "claude-code"
 command = "/usr/bin/true"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-
-[claude_code."claude-sonnet-5"]
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 max-context = %d
+
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
-      binding_window
+      order_window
   in
-  let validate binding_window =
+  let validate order_window =
     let path = Filename.temp_file "claude-autocompact-window" ".toml" in
     Fun.protect
       ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
@@ -5630,7 +5631,7 @@ max-context = %d
          Out_channel.with_open_bin path (fun channel ->
            Out_channel.output_string channel (config_text 400_000));
          Runtime.validate_config_text ~runtime_config_path:path
-           (config_text binding_window))
+           (config_text order_window))
   in
   (match validate 400_000 with
    | Ok () -> ()
@@ -5645,7 +5646,7 @@ max-context = %d
       in
       at 0
     in
-    check bool "names the runtime" true (names "claude_code.claude-sonnet-5");
+    check bool "names the order" true (names "runtime.orders.main.");
     check bool "names the client floor" true
       (names (string_of_int Runtime_claude_code.autocompact_window_floor_tokens))
 ;;

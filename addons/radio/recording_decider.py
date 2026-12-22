@@ -1,10 +1,9 @@
 """One masc-radio-recording process, asked one JSON line at a time.
 
-Built on addons/radio/stdio_decider.StdioLineProcess (shared with
-clock_decider.py): one lifecycle task owns spawning, greeting verification, and
-retirement of the child process, and one asyncio.Lock serializes NDJSON
-exchanges on stdin/stdout. Missing/non-runnable binaries or mismatched
-greetings are refused permanently without retry loops.
+Built on addons/radio/stdio_decider.StdioLineProcess: one lifecycle task owns
+spawning, greeting verification, and retirement of the child process, and one
+asyncio.Lock serializes NDJSON exchanges on stdin/stdout. Missing/non-runnable
+binaries or mismatched greetings are refused permanently without retry loops.
 """
 from __future__ import annotations
 
@@ -282,7 +281,6 @@ class RecordingDecider(StdioLineProcess[str]):
             same_names=same_names,
             not_runnable="not_runnable",
             other_names="other_names",
-            strict_utf8_greeting=True,
         )
         self.call_timeout = call_timeout
 
@@ -323,7 +321,7 @@ class RecordingDecider(StdioLineProcess[str]):
         )
         budget = self.call_timeout + (self.greeting_timeout if needs_start else 0.0)
         deadline = loop.time() + budget
-        reply = await self.request_until(wire_line, deadline, wait_for_start=True)
+        reply = await self.request_until(wire_line, deadline)
         if isinstance(reply, ExchangeFailure):
             return None
         try:

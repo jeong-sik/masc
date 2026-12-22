@@ -265,19 +265,24 @@ let with_rest_runtimes f =
       Sys.remove path)
     (fun () ->
        Out_channel.with_open_bin path (fun out -> output_string out {|[runtime]
-default = "quota_slot.test_model"
+default = "main"
+[runtime.orders.main]
+steps = [
+  { service = "quota_slot", model = "test_model" },
+  { service = "serving_slot", model = "test_model" },
+]
 [providers.quota_slot]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 [providers.serving_slot]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2/v1"
-[models.test_model]
-api-name = "test-model"
+[runtime.services.quota_slot.models.test_model]
 max-context = 200000
 tools-support = true
-[quota_slot.test_model]
-[serving_slot.test_model]
+[runtime.services.serving_slot.models.test_model]
+max-context = 200000
+tools-support = true
 |});
        (match Runtime.init_default ~config_path:path with
         | Ok () -> ()
@@ -749,30 +754,29 @@ let with_configured_verifier_cli f =
     Out_channel.with_open_bin path (fun out -> output_string out {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
-[models.verifier]
-api-name = "verifier-fixture"
-max-context = 400000
-tools-support = true
-[official.verifier]
 [providers.http]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.verifier-a]
-api-name = "verifier-model"
-max-context = 8192
-tools-support = true
-[models.verifier-a.capabilities]
-supports-system-prompt = true
-[models.verifier-b]
-api-name = "verifier-model"
-max-context = 8192
-tools-support = true
-[models.verifier-b.capabilities]
-supports-system-prompt = true
-[http.verifier-a]
-[http.verifier-b]
 [runtime]
-default = "official.verifier"
+default = "main"
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "verifier" },
+  { service = "http", model = "verifier-a" },
+  { service = "http", model = "verifier-b" },
+]
+[runtime.services.claude-code.models.verifier]
+max-context = 400000
+[runtime.services.http.models.verifier-a]
+max-context = 8192
+tools-support = true
+[runtime.services.http.models.verifier-a.capabilities]
+supports-system-prompt = true
+[runtime.services.http.models.verifier-b]
+max-context = 8192
+tools-support = true
+[runtime.services.http.models.verifier-b.capabilities]
+supports-system-prompt = true
 |});
     (match Runtime.init_default ~config_path:path with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
@@ -914,29 +918,31 @@ let mixed_client_config =
   {|[providers.official]
 protocol = "claude-code"
 command = "fixture-not-executed"
+max-concurrent = 2
 [providers.native_only]
 protocol = "codex-app-server"
 command = "fixture-not-executed"
-[models.verifier]
-api-name = "verifier-fixture"
-max-context = 400000
-tools-support = true
-[official.verifier]
-max-concurrent = 2
-[native_only.verifier]
 max-concurrent = 2
 [providers.http]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.verifier-a]
-api-name = "verifier-model"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "verifier" },
+  { service = "codex", model = "verifier" },
+  { service = "http", model = "verifier-a" },
+]
+[runtime.services.claude-code.models.verifier]
+max-context = 400000
+[runtime.services.codex.models.verifier]
+max-context = 400000
+[runtime.services.http.models.verifier-a]
 max-context = 8192
 tools-support = true
-[models.verifier-a.capabilities]
+[runtime.services.http.models.verifier-a.capabilities]
 supports-system-prompt = true
-[http.verifier-a]
-[runtime]
-default = "official.verifier"
 |}
 ;;
 

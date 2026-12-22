@@ -207,7 +207,7 @@ class ScriptDesk:
     def _get(self, script_id: str) -> dict:
         row = self.db.execute(
             """SELECT s.*, v.copy_json, v.review_event_id, v.review_ask_id, v.submitted_at,
-                      v.reviewer, v.decision, v.feedback
+                      v.reviewed_at, v.reviewer, v.decision, v.feedback
                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.script_id = ?""", (token(script_id),),
         ).fetchone()
@@ -240,7 +240,7 @@ class ScriptDesk:
     def _host_copies(self, channel: str, *, programme: str | None = None, host: str | None = None):
         """Read outstanding host drafts in order, including requested rewrites."""
         return self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at, v.decision FROM radio_scripts s
+            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?, ?) AND json_type(v.copy_json, '$.newsroom') IS NULL
                  AND json_type(v.copy_json, '$.panel_reply') IS NULL
@@ -317,8 +317,8 @@ class ScriptDesk:
         return f"{key}:{row['script_id']}:{row['revision']}" if row else key
 
     def _waiting_host(self, row: dict | Row | None, now: float) -> str | None:
-        """Only the first live revision can be waiting for the editor."""
-        if row is None or row["state"] != State.REVIEW or "newsroom" in json.loads(row["copy_json"]):
+        """The host's first live revision is with the editor, or back with its author for a rewrite."""
+        if row is None or "newsroom" in json.loads(row["copy_json"]):
             return None
         # The script at the front owns the invitation, including a bulletin
         # ahead of the host. Neither elapsed time nor a second draft moves it.
@@ -326,7 +326,8 @@ class ScriptDesk:
         if not head:
             return None
         front = row if head == row["script_id"] else self._get(head)
-        if front["state"] != State.REVIEW:
+        rewriting = row["state"] == State.CHANGES
+        if front["state"] != State.REVIEW and not (rewriting and front is row):
             return None
         delivery = self._delivery(front)
         if delivery is None or delivery["status"] in (DeliveryState.FAILED, DeliveryState.WITHDRAWN):
@@ -334,10 +335,14 @@ class ScriptDesk:
         # fail_signal records unsuccessful sends even while the outbox can retry.
         if delivery["status"] == DeliveryState.PENDING and delivery["attempts"]:
             return None
-        if delivery["status"] == DeliveryState.RETAINED:
+        if rewriting or delivery["status"] == DeliveryState.RETAINED:
             ch = self.air.config.station.channel(row["channel"])
             current = self.air.current_air(ch, now)
-            if (current is None or current["is_fill"] or self.air.awaiting_after_song(ch.id, current)
+            # Whatever was already on air when the copy changed hands covers
+            # the wait. A later song or clip can call the host again.
+            if current and current["started_at"] < row["reviewed_at" if rewriting else "submitted_at"]:
+                return row["author"]
+            if (rewriting or current is None or current["is_fill"] or self.air.awaiting_after_song(ch.id, current)
                     or (current["speaker"] != row["author"] and self.store.segment_role(current["id"]) == "newsroom")):
                 return None
         return row["author"]
@@ -1570,7 +1575,7 @@ class ScriptDesk:
                     with self.store.transaction():
                         self._cancel_pair(row, reason, now)
         rows = self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at, v.decision FROM radio_scripts s
+            """SELECT s.*, v.copy_json, v.submitted_at, v.reviewed_at, v.decision FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.channel=? AND s.state IN (?,?) ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES),
         ).fetchall()
@@ -2095,7 +2100,11 @@ class ScriptDesk:
     def _refuse_retake(self, row: dict, retake: _Retake, exc: Exception) -> None:
         current = self._get(row["script_id"])
         if current["revision"] != row["revision"] or not self._awaiting_recording(current):
-            return  # Sent back, revised or withdrawn while the engine was at work.
+            # Sent back, revised or withdrawn while the engine was at work, or queued just before this error.
+            if not isinstance(exc, ValueError):
+                LOG.warning("An attempt to record script %s failed after its state had changed (%s): %s",
+                            row["script_id"], type(exc).__name__, exc)
+            return
         if isinstance(exc, NoAirtime) and exc.too_long:
             # The next recording would be as long. Do not pay for it.
             with self.store.transaction():

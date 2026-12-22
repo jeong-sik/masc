@@ -155,14 +155,26 @@ let read_pairs contract path =
 
 type received =
   | Captured of
-      { opened_at : float
-      ; read_to : int option
+      { read_to : int option
         (** Where in the turn log the Librarian had read to then. [None] when
             the commit log no longer says. *)
-      ; blocks : block list
+      ; blocks : block list (** With the working state, when there was one. *)
       }
   | Not_captured
   | Failed of string
+
+(* What the Librarian had written of the conversation the turn's request
+   left out, which the request carried in its place. It is memory the turn
+   received, so the judge reads it as one more block (RFC §5.1). [`Null] when
+   nothing was written yet. *)
+let working_state_of_json row =
+  let* working_state = field "working_state" row in
+  match working_state with
+  | `Null -> Ok []
+  | (_ : Yojson.Safe.t) ->
+    let* text = string_field "working_state" row in
+    Ok [ { block_id = "working_state"; text } ]
+;;
 
 let read_to_of_json row =
   let* read_to = field "librarian_read_to" row in
@@ -182,10 +194,10 @@ let read_received path =
             let* turn_ref = string_field "turn_ref" row in
             match field "blocks" row, field "error" row with
             | Ok (_ : Yojson.Safe.t), Error (_ : string) ->
-              let* opened_at = float_field "opened_at" row in
               let* read_to = read_to_of_json row in
+              let* working_state = working_state_of_json row in
               let* blocks = blocks_of_json row in
-              Ok (turn_ref, Captured { opened_at; read_to; blocks })
+              Ok (turn_ref, Captured { read_to; blocks = blocks @ working_state })
             | Error (_ : string), Ok (_ : Yojson.Safe.t) ->
               let* detail = string_field "error" row in
               Ok (turn_ref, Failed detail)
@@ -202,37 +214,40 @@ let read_received path =
 (* The replayed engine writes from the units before this position alone, so
    it has nothing from evidence past it. A probe on such evidence could only
    fail, or only pass. *)
-let evidence_was_read probe = function
-  | None -> Error (probe.id ^ ": where the Librarian had read to when its turn opened is not known")
-  | Some offset ->
-    (match List.find_opt (fun line -> line >= offset) probe.evidence with
-     | None -> Ok ()
-     | Some line ->
-       Error (Printf.sprintf "%s: the Librarian had not read evidence %d when its turn opened" probe.id line))
+let evidence_was_read probe read_to =
+  match List.find_opt (fun line -> line >= read_to) probe.evidence with
+  | None -> Ok ()
+  | Some line -> Error (Printf.sprintf "%s: the Librarian had not read evidence %d when its turn opened" probe.id line)
 ;;
 
-(* The Task and Goal stores keep whole seconds, so a turn that opened within
-   the second of the end may have opened before it. Only the time the probe
+(* The working state a turn carries was written from the units the Librarian
+   had read, the last of which closed at [read_at]. A source that ended later
+   was still open to its writer, and would be to any writer that read as far.
+   The Task and Goal stores keep whole seconds, so a unit that closed within
+   the second of the end may have closed before it. Only the time the probe
    names is read: whether a Goal was reopened is for the probe's author to
    check (RFC §5.1). *)
-let source_had_ended probe opened_at =
-  match probe.kind with
-  | Ended { source; ended_at } when Float.compare ended_at (Float.floor opened_at) >= 0 ->
-    Error (Printf.sprintf "%s: %s had not ended when its turn opened" probe.id (source_name source))
-  | Ended { source = _; ended_at = _ }
-  | Constraint | Continuity
-  | Correction { stale = _ }
-  | Secret -> Ok ()
+let end_was_read probe read_at =
+  match probe.kind, read_at with
+  | Ended { source = _; ended_at }, Some read_at when Float.compare ended_at (Float.floor read_at) < 0 -> Ok ()
+  | Ended { source; ended_at = _ }, (Some (_ : float) | None) ->
+    Error
+      (Printf.sprintf "%s: the Librarian had not read past the end of %s when its turn opened" probe.id
+         (source_name source))
+  | (Constraint | Continuity | Correction { stale = _ } | Secret), (Some (_ : float) | None) -> Ok ()
 ;;
 
 (* The blocks a probe's turn received. A probe that cannot be measured stops
-   the run before any judge call. *)
-let captured_blocks turns probe =
+   the run before any judge call. [closed_before line] is when the last unit
+   before [line] closed. *)
+let captured_blocks ~closed_before turns probe =
   match List.assoc_opt probe.turn_ref turns with
-  | Some (Captured { opened_at; read_to; blocks }) ->
+  | Some (Captured { read_to = Some read_to; blocks }) ->
     let* () = evidence_was_read probe read_to in
-    let* () = source_had_ended probe opened_at in
+    let* () = end_was_read probe (closed_before read_to) in
     Ok blocks
+  | Some (Captured { read_to = None; blocks = (_ : block list) }) ->
+    Error (probe.id ^ ": where the Librarian had read to when its turn opened is not known")
   | Some Not_captured -> Error (probe.id ^ ": its turn was not captured")
   | Some (Failed detail) -> Error (probe.id ^ ": its turn was not read: " ^ detail)
   | None -> Error (probe.id ^ ": its turn is not in the received file")

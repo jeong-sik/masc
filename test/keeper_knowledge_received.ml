@@ -1,9 +1,10 @@
 (** The received-memory export of the Keeper knowledge evaluation (RFC
     a-keeper-keeps-knowledge-until-its-source-ends §5.1): the memory blocks
-    the named turns received, read from the Keeper's prompt captures, which
-    is what the current system gave each probe turn. Each row also names
-    where the current Librarian had read to when the blocks were assembled,
-    which replay keeps. *)
+    the named turns received, read from the Keeper's prompt captures, and the
+    last working state committed when each capture was written, read from the
+    commit log. A request can carry an older state, or none, so the README
+    asks for each probe turn to be compared with what was sent. Each row also names where the current Librarian had read to when the
+    blocks were assembled, which replay keeps. *)
 
 open Masc
 open Keeper_knowledge_json
@@ -13,6 +14,10 @@ module String_map = Map.Make (String)
 type position =
   { written_at : float
   ; offset : int
+  ; working_state : string option (** The state in force once this line was written. *)
+  ; unreadable_after : bool
+    (** The line after it does not decode, so what was read and written next
+        is not known. *)
   }
 
 (* The positions the commit log names in [log_id], newest first, and how
@@ -21,15 +26,20 @@ type position =
 let positions log_path ~log_id =
   Librarian_log_store.fold log_path ~init:([], 0)
     ~f:(fun (newest_first, undecodable) (scanned : Librarian_log_store.scanned) ->
-      let here at turn_log offset =
+      let here at turn_log offset working_state =
         if Turn_log.Log_id.equal turn_log log_id
-        then { written_at = at; offset } :: newest_first, undecodable
+        then
+          { written_at = at; offset; working_state; unreadable_after = false } :: newest_first, undecodable
         else newest_first, undecodable
       in
       match scanned.line with
-      | Ok (Started { at; turn_log; turn_log_offset; _ }) -> here at turn_log turn_log_offset
-      | Ok (Committed { at; turn_log; turn_log_offset; _ }) -> here at turn_log turn_log_offset
-      | Error (_ : Librarian_log_store.undecodable) -> newest_first, undecodable + 1)
+      | Ok (Started { at; turn_log; turn_log_offset; _ }) -> here at turn_log turn_log_offset None
+      | Ok (Committed { at; turn_log; turn_log_offset; working_state; _ }) ->
+        here at turn_log turn_log_offset working_state
+      | Error (_ : Librarian_log_store.undecodable) ->
+        (match newest_first with
+         | [] -> []
+         | newest :: older -> { newest with unreadable_after = true } :: older), undecodable + 1)
   |> Result.map_error Private_jsonl_scan.error_to_string
 ;;
 
@@ -42,15 +52,29 @@ let opened_times turns_path =
   |> Result.map_error Private_jsonl_scan.error_to_string
 ;;
 
-(* The last commit-log line written at or before [time]. Reading had passed
-   every unit before its [offset]; a unit read only in part is not passed. A
-   unit the Librarian skipped is passed too: what it said is this system's
-   loss (RFC §5.1). [`Null] when no line is that old, as after the log was
-   compacted: the archive is not read. *)
-let read_to positions time =
-  match List.find_opt (fun { written_at; _ } -> Float.compare written_at time <= 0) positions with
-  | Some { written_at; offset } -> `Assoc [ "offset", `Int offset; "written_at", `Float written_at ]
+(* The last commit-log line written at or before [time]. [None] when no line
+   is that old, as after the log was compacted: the archive is not read. *)
+let position_at positions time =
+  List.find_opt (fun { written_at; _ } -> Float.compare written_at time <= 0) positions
+;;
+
+(* Reading had passed every unit before [offset]; a unit read only in part is
+   not passed. A unit the Librarian skipped is passed too: what it said is
+   this system's loss (RFC §5.1). *)
+let read_to = function
+  | Some { written_at; offset; working_state = _; unreadable_after = _ } ->
+    `Assoc [ "offset", `Int offset; "written_at", `Float written_at ]
   | None -> `Null
+;;
+
+let working_state = function
+  | Some { working_state = Some text; _ } -> `String text
+  | Some { working_state = None; _ } | None -> `Null
+;;
+
+let unreadable_after = function
+  | Some { unreadable_after; _ } -> unreadable_after
+  | None -> false
 ;;
 
 type received =
@@ -61,7 +85,8 @@ type received =
 (* Where the current Librarian had read to, at two bounds: when the turn
    opened and when its capture was written. The blocks were assembled in
    between. Replay writes only to the first bound, so the new engine never
-   sees a commit the current system could not have seen (RFC §5.1). *)
+   sees a commit the current system could not have seen (RFC §5.1). The
+   working state is that of the second bound, as the blocks are. *)
 let received_row place ~positions ~opened turn_ref =
   let id = "turn_ref", `String (Ids.Turn_ref.to_string turn_ref) in
   match String_map.find_opt (Ids.Turn_ref.to_string turn_ref) opened with
@@ -69,32 +94,37 @@ let received_row place ~positions ~opened turn_ref =
   | Some opened_at ->
     (match Keeper_prompt_capture.read_turn ~config:place.config ~keeper:place.keeper ~turn_ref with
      | Ok capture ->
-       let blocks =
-         List.filter_map
-           (fun ({ id; text } : Keeper_prompt_capture.block) ->
-              if is_memory_block id
-              then
-                Some
-                  (`Assoc
-                      [ "id", `String (Prompt_block_id.to_string id)
-                      ; "sha256", `String (sha256_hex text)
-                      ; "text", `String text
-                      ])
-              else None)
-           capture.blocks
-       in
-       ( Captured
-       , `Assoc
-           [ id
-           ; "opened_at", `Float opened_at
-           ; "captured_at", `Float capture.captured_at
-           ; ( "librarian_read_to"
-             , `Assoc
-                 [ "by_open", read_to positions opened_at
-                 ; "by_capture", read_to positions capture.captured_at
-                 ] )
-           ; "blocks", `List blocks
-           ] )
+       let at_open = position_at positions opened_at in
+       let at_capture = position_at positions capture.captured_at in
+       if unreadable_after at_open || unreadable_after at_capture
+       then
+         ( Failed
+         , `Assoc
+             [ id; "error", `String "a commit-log line after the last readable one does not decode" ] )
+       else
+         let blocks =
+           List.filter_map
+             (fun ({ id; text } : Keeper_prompt_capture.block) ->
+                if is_memory_block id
+                then
+                  Some
+                    (`Assoc
+                        [ "id", `String (Prompt_block_id.to_string id)
+                        ; "sha256", `String (sha256_hex text)
+                        ; "text", `String text
+                        ])
+                else None)
+             capture.blocks
+         in
+         ( Captured
+         , `Assoc
+             [ id
+             ; "opened_at", `Float opened_at
+             ; "captured_at", `Float capture.captured_at
+             ; "librarian_read_to", `Assoc [ "by_open", read_to at_open; "by_capture", read_to at_capture ]
+             ; "working_state", working_state at_capture
+             ; "blocks", `List blocks
+             ] )
      | Error (Turn_not_captured _) -> Uncaptured, `Assoc [ id; "captured", `Bool false ]
      | Error
          (( Unknown_keeper _

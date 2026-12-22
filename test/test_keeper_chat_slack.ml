@@ -2542,6 +2542,55 @@ let test_session_close_dominates_replacement_and_approval () =
   check (list string) "no setStatus after confirmation" [ "processing" ]
     (List.rev_map session_status_name !statuses)
 
+let test_cancel_discard_queued_behind_close () =
+  Eio_main.run @@ fun _ ->
+  let module E = Masc.Keeper_chat_events in
+  let run trigger =
+    with_session_app @@ fun session_turn ->
+    Eio.Switch.run @@ fun sw ->
+    let events = E.create () in
+    List.iter (E.publish events)
+      [ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
+      ; said 0 "Checking. "; trigger ];
+    E.close events;
+    let release, acknowledge = Eio.Promise.create () in
+    let opened, ready = Eio.Promise.create () in
+    let calls = ref [] in
+    let start_stream ~chunks:_ =
+      (* The close owns the status lock on a different switch. The adapter
+         then consumes the queued event and blocks on that same lock before
+         the controller waiting on [opened] gets to run. *)
+      Eio.Fiber.fork ~sw (fun () ->
+        close_session (fun () -> Eio.Promise.await release; Ok ()));
+      Eio.Promise.resolve ready ();
+      Ok "draft"
+    in
+    let stream_transport =
+      { S.start_stream
+      ; append_stream = (fun ~ts:_ ~chunks:_ -> fail "unexpected append")
+      ; stop_stream = (fun ~wait ~ts ~chunks ~blocks ~session_status ->
+          Eio.Fiber.check ();
+          calls := stop_line ~wait ~ts ~chunks ~blocks ~session_status :: !calls;
+          Ok ())
+      ; delete_stream = (fun ~ts:_ -> fail "interrupted discard must not delete")
+      }
+    in
+    (match Eio.Switch.run (fun turn_sw ->
+       Eio.Fiber.fork ~sw:turn_sw (fun () ->
+         S.adapter_loop ~keeper_name:feedback_keeper ~session_turn ~events ~stream_transport
+           ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
+           ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected blocks post") ());
+       Eio.Promise.await opened;
+       Eio.Switch.fail turn_sw Exit;
+       Eio.Promise.resolve acknowledge ()) with
+     | () -> fail "the adapter switch did not fail"
+     | exception Exit -> ());
+    check (list string) "protected cleanup stops the original stream once after close"
+      [ "stop draft closed (no wait): " ] !calls
+  in
+  run (tool_started 1 "Read");
+  run run_finished
+
 let test_close_targets_only_live_turns () =
   Eio_main.run @@ fun _ ->
   with_session_app @@ fun first ->
@@ -2898,6 +2947,44 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
        ~thread_ts:(Some "1710000001.000100")
        ~external_message_id:None
        ~prompt:"질문")
+
+let test_reload_during_session_registration () =
+  let module Events = Masc.Keeper_chat_events in
+  Eio_main.run @@ fun env ->
+  with_session_app @@ fun _ ->
+  let keeper_name = feedback_keeper in
+  let run answer =
+    let bot, token =
+      match Slack_apps.open_keeper_bot ~keeper_name with
+      | Some app -> app
+      | None -> fail "missing app before reload"
+    in
+    Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Bot_checked { bot_token = token; bot });
+    let events = Events.create () in
+    let attempts = ref 0 and outcomes = ref [] in
+    (* Observe the real adapter at the authorization boundary without HTTP. *)
+    let authorize () = incr attempts; false in
+    Eio.Fiber.both
+      (fun () ->
+        Masc.Keeper_chat_slack.adapter_loop ~authorize ~clock:(Eio.Stdenv.clock env)
+          ~keeper_name ~token ~channel:session_channel ~thread_ts:session_root
+          ~recipient:Slack_chat_stream.Direct_message ~mentionable:[] ~events
+          ~on_send_result:(fun result -> outcomes := result :: !outcomes) ())
+      (fun () ->
+        (* The adapter missed registration while Verifying and now awaits events. *)
+        (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+         | Ok () -> ()
+         | Error _ -> fail "same-token hello failed");
+        close_session (fun () -> Ok ());
+        Events.publish events (Events.Run_started { run_id = "run-answer"; thread_id = "thread" });
+        List.iter (Events.publish events) (tool_call 0 "Read" @ answer @ [ run_finished ]);
+        Events.close events);
+    !attempts, !outcomes
+  in
+  check bool "no status or task card writes after hello" true
+    (run [] = (0, [ Ok () ]));
+  check bool "only the ordinary reply still requests authorization" true
+    (run [ reply_details "Done." ] = (1, [ Error Slack_rest_client.Delivery_withdrawn ]))
 
 (* Of the files a tool call named, what the model made goes with the reply; a
    capture and the asker's own upload stay behind. *)
@@ -4316,6 +4403,8 @@ let () =
             test_explicit_session_close_preserves_closed_terminal_status
         ; test_case "explicit close survives replacement and approval" `Quick
             test_session_close_dominates_replacement_and_approval
+        ; test_case "cancelling a discard queued behind close still stops its stream" `Quick
+            test_cancel_discard_queued_behind_close
         ; test_case "a pending close applies only to its live turns" `Quick
             test_close_targets_only_live_turns
         ; test_case "session writes are scoped to verified app and workspace" `Quick
@@ -4330,6 +4419,8 @@ let () =
     ; ( "thread-routing"
       , [ test_case "deferred reply keeps thread_ts" `Quick
             test_message_body_preserves_reply_thread
+        ; test_case "a same-token hello cannot enable an unregistered adapter" `Quick
+            test_reload_during_session_registration
         ; test_case "settled media uses file uploads and reports unavailable files" `Quick
             test_local_media_delivery
         ; test_case "a supplementary file may remain visible after Slack refuses the answer" `Quick

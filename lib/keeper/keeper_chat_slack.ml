@@ -1214,15 +1214,15 @@ let adapter_loop_with_transport
        | Ok (), Some (_, error) -> on_send_result (Error error)
        | Ok (), None -> on_send_result (Ok ()))
   in
-  (* A 429 reaches the REST callback before the wait. Cancellation there
-     bypasses [with_pause]'s result, so cleanup must still see the pending
-     stop retry. A new attempt or a returned result ends that wait. *)
-  let awaiting_stop_retry = ref false in
+  (* Before the POST the stream can still be stopped by protected cleanup.
+     During a request or a 429 wait, cancellation can bypass the result.
+     Keep the POST state until the call returns. *)
+  let pending_stop_post = ref None in
   let last_activity_status = ref None in
   let stream_transport =
     Option.map (fun make ->
         let on_stop_post state =
-          awaiting_stop_retry := (state = Slack_rest_client.Rejected_429);
+          pending_stop_post := Some state;
           on_post state
         in
         let transport = make ~on_post ~on_stop_post in
@@ -1240,7 +1240,7 @@ let adapter_loop_with_transport
                 Result.iter (fun () -> last_activity_status := Some status) result;
                 result))
           in
-          awaiting_stop_retry := false;
+          pending_stop_post := None;
           (match result with
            | Ok () -> closed ts
            | Error error ->
@@ -1544,44 +1544,43 @@ let adapter_loop_with_transport
          List.mem id open_ids || List.mem id kept_closed_ids)
       all_cards
   in
+  (* Keep the stream available to [close_interrupted] while its stop is
+     waiting for a session write or authorization. Once the POST starts,
+     an interrupted discard must not repeat a possibly applied stop or
+     bypass Retry-After. A returned refusal still proceeds to deletion. *)
+  let stop_before_delete transport ~ts ~session_status ~next =
+    match
+      transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
+        ~blocks:[] ~session_status
+    with
+    | result ->
+      stream := next;
+      Result.iter_error (stream_failed ~call:"chat.stopStream") result
+    | exception exn when Option.is_some !pending_stop_post ->
+      stream := next;
+      raise exn
+  in
   (* Discard the currently open/stopped stream so pre-tool narration, a
      retired attempt's text, or a diverged prefix never survives in the
      channel. Keeps the session [processing] and remembers any cards that were
      on the deleted stream so the replacement stream carries them on. *)
   let discard_stream_for_replacement ?(on_delete_failure = fun () -> ()) () =
     Pacing.restart pacing;
+    let discard transport ts =
+      stop_before_delete transport ~ts ~session_status:Session_processing ~next:Not_started;
+      match transport.delete_stream ~ts with
+      | Ok () -> retract_preview ()
+      | Error error ->
+        on_delete_failure ();
+        Log.Keeper.warn
+          "keeper_chat_slack: chat.delete of replaced stream %s failed: %s" ts
+          (Format.asprintf "%a" pp_error error)
+    in
     match stream_transport, !stream with
     | Some transport, Open { ts; card_ids; _ } ->
       remember_recarry card_ids;
-      stream := Not_started;
-      (match
-         transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
-           ~blocks:[] ~session_status:Session_processing
-       with
-       | Ok () -> ()
-       | Error error -> stream_failed ~call:"chat.stopStream" error);
-      (match transport.delete_stream ~ts with
-       | Ok () -> retract_preview ()
-       | Error error ->
-         on_delete_failure ();
-         Log.Keeper.warn
-           "keeper_chat_slack: chat.delete of replaced stream %s failed: %s" ts
-           (Format.asprintf "%a" pp_error error))
-    | Some transport, Stopped_by_user { ts; _ } ->
-      stream := Not_started;
-      (match
-         transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
-           ~blocks:[] ~session_status:Session_processing
-       with
-       | Ok () -> ()
-       | Error error -> stream_failed ~call:"chat.stopStream" error);
-      (match transport.delete_stream ~ts with
-       | Ok () -> retract_preview ()
-       | Error error ->
-         on_delete_failure ();
-         Log.Keeper.warn
-           "keeper_chat_slack: chat.delete of stopped stream %s failed: %s" ts
-           (Format.asprintf "%a" pp_error error))
+      discard transport ts
+    | Some transport, Stopped_by_user { ts; _ } -> discard transport ts
     | Some _, Unconfirmed_preview _ -> stream := Unavailable
     | None, _
     | Some _, (Not_started | Finished | Unavailable) -> ()
@@ -1994,17 +1993,12 @@ let adapter_loop_with_transport
       let current =
         match current_stream () with
         | Some (ts, _) ->
-          stream := Finished;
           (* Slack refuses to delete a message that is still streaming
              ([cant_delete_message]) and deletes it once the stream stops,
              right after (RFC §6). The messages before it were stopped when
              the run moved on from them. *)
-          (match
-             transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
-               ~blocks:[] ~session_status:(terminal_session_status ())
-           with
-           | Ok () -> ()
-           | Error error -> stream_failed ~call:"chat.stopStream" error);
+          stop_before_delete transport ~ts ~session_status:(terminal_session_status ())
+            ~next:Finished;
           [ ts ]
         | None -> []
       in
@@ -2406,7 +2400,7 @@ let adapter_loop_with_transport
     clear_approval_waits ~outcome_label:"중단됨" ();
     let final_status = terminal_session_status () in
     (match stream_transport, current_stream () with
-     | Some _, Some _ when !awaiting_stop_retry -> ()
+     | Some _, Some _ when !pending_stop_post = Some Slack_rest_client.Rejected_429 -> ()
      | Some transport, Some (ts, card_ids) ->
        mark_unsent (Keeper_chat_slack_cards.fail_open !cards);
        (match
@@ -2958,6 +2952,14 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
   in
   Slack_session_turn.with_turn ~keeper_name ~token ~channel_id:channel ~thread_ts
   @@ fun session_turn ->
+    (* A reload can put the app back into verification after token lookup.
+       A later hello can authorize replies, but close cannot retire a turn
+       that missed registration. Keep both session writers off for it. *)
+    let set_activity_status, stream_transport =
+      match session_turn with
+      | Some _ -> set_activity_status, stream_transport
+      | None -> None, None
+    in
     adapter_loop_with_transport ?stream_transport
       ~send_plain:(fun ~on_post ~content ->
         send_message ~on_post ~authorize ~clock ?thread_ts ~token ~channel ~content ())

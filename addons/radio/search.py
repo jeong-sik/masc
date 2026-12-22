@@ -1609,7 +1609,14 @@ class TrackSearcher:
         return out
 
     def has_recording_decider(self) -> bool:
-        return self._recording_decider is not None and self._recording_decider.refused is None
+        return self._recording_decider is not None and self._recording_decider.running
+
+    def start_recording_decider(self) -> None:
+        """Start it with the worker, so that a program that cannot run is logged before the first question."""
+        if self._recording_decider is not None:
+            task = asyncio.create_task(self._recording_decider.start())
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
 
     async def cancel_background_tasks(self) -> None:
         tasks = list(self._bg_tasks)
@@ -2135,10 +2142,10 @@ class TrackSearcher:
         if len(unique_ids) >= 2:
             recording_key = f"isrc:{isrc}" if isrc else f"track:{track_id}"
             self.store.link_recordings(recording_key, unique_ids, isrc=isrc)
-            for tid in unique_ids:
-                self.store.record_resolution(tid, "resolved")
-        else:
-            self.store.record_resolution(track_id, "error" if had_error else "single_source")
+        # A lookup that failed anywhere is not over, whatever it found.
+        status = "error" if had_error else "resolved" if len(unique_ids) >= 2 else "single_source"
+        for tid in unique_ids:
+            self.store.record_resolution(tid, status)
         return self.store.linked_recordings(track_id) or [track]
 
     async def _find_catalog_siblings(
@@ -2153,11 +2160,13 @@ class TrackSearcher:
     ) -> tuple[dict | None, dict | None, bool]:
         """The Apple Music and Spotify recordings of a measured YouTube track.
 
-        Only masc-radio-recording says which one is the same song. The search
-        stops at the first question it does not answer. The last value says that
-        a lookup failed or the program gave no answer, so the track is tried
-        again after RESOLUTION_RETRY_TTL.
+        Only masc-radio-recording says which one is the same song. The first
+        question it does not answer ends the search and leaves both open, since a
+        recording found so far can lose to one it has not judged. The last value
+        says that a lookup failed or the program gave no answer, so the track is
+        tried again after RESOLUTION_RETRY_TTL.
         """
+        unanswered = (None, None, True)
         isrc = reference["isrc"]
         want_apple = TrackSource.APPLE_MUSIC not in seen_sources and self.has_apple_credentials()
         want_spotify = TrackSource.SPOTIFY not in seen_sources and self.has_spotify_credentials()
@@ -2223,14 +2232,15 @@ class TrackSearcher:
                 if want_spotify_q else asyncio.sleep(0, result=None),
                 return_exceptions=True,
             )
-            if isinstance(apple_res, Exception):
+            # None is a storefront that could not be reached, not one without the song.
+            if isinstance(apple_res, Exception) or (want_apple_q and apple_res is None):
                 had_error = True
             elif isinstance(apple_res, list) and (batch := _by_id(apple_res)):
                 for cid, cand in batch.items():
                     apple_pool.setdefault(cid, cand)
                 sel = await _select(reference, batch, isrc)
                 if sel is None:
-                    return apple_match, spotify_match, True
+                    return unanswered
                 winner = sel["winner"]
                 if winner is not None and winner["tier"] in _FIRST_TIERS:
                     apple_match = apple_pool.get(winner["id"])
@@ -2241,7 +2251,7 @@ class TrackSearcher:
                     spotify_pool.setdefault(cid, cand)
                 sel = await _select(reference, batch, normalize_isrc(apple_match.get("isrc")) if apple_match else isrc)
                 if sel is None:
-                    return apple_match, spotify_match, True
+                    return unanswered
                 winner = sel["winner"]
                 if winner is not None and winner["tier"] in _FIRST_TIERS:
                     spotify_match = spotify_pool.get(winner["id"])
@@ -2249,13 +2259,13 @@ class TrackSearcher:
         if apple_match is None and apple_pool:
             sel = await _select(reference, apple_pool, isrc)
             if sel is None:
-                return apple_match, spotify_match, True
+                return unanswered
             winner = sel["winner"]
             apple_match = apple_pool.get(winner["id"]) if winner is not None else None
         if spotify_match is None and spotify_pool:
             sel = await _select(reference, spotify_pool, normalize_isrc(apple_match.get("isrc")) if apple_match else isrc)
             if sel is None:
-                return apple_match, spotify_match, True
+                return unanswered
             winner = sel["winner"]
             spotify_match = spotify_pool.get(winner["id"]) if winner is not None else None
 
@@ -2281,7 +2291,7 @@ class TrackSearcher:
                             apple_match, TrackSource.APPLE_MUSIC, by_clean
                         )
                         if not answered:
-                            return apple_match, spotify_match, True
+                            return unanswered
         elif spotify_match and not apple_match and want_apple:
             if spotify_match.get("isrc"):
                 try:
@@ -2304,26 +2314,29 @@ class TrackSearcher:
                             self._search_apple_catalog_sync, clean_ap_q, 5, country, exact_storefront=True
                         )
                     except Exception:
-                        by_clean, had_error = [], True
-                    if isinstance(by_clean, list):
+                        by_clean = None
+                    if by_clean is None:
+                        had_error = True
+                    else:
                         apple_match, answered = await _select_clean_match(
                             spotify_match, TrackSource.SPOTIFY, by_clean
                         )
                         if not answered:
-                            return apple_match, spotify_match, True
+                            return unanswered
 
         us_q = plan["us_bridge_query"]
         if apple_match is None and want_apple and _safe_country(country) != "US" and us_q:
             try:
                 us_rows = await asyncio.to_thread(self._search_apple_catalog_sync, us_q, 5, "US", exact_storefront=True)
             except Exception:
-                us_rows, had_error = [], True
-            us_batch = _by_id(us_rows) if isinstance(us_rows, list) else {}
+                us_rows = None
+            had_error = had_error or us_rows is None
+            us_batch = _by_id(us_rows or [])
             us_hit: dict | None = None
             if us_batch:
                 sel = await _select(reference, us_batch, isrc)
                 if sel is None:
-                    return apple_match, spotify_match, True
+                    return unanswered
                 winner = sel["winner"]
                 us_hit = us_batch.get(winner["id"]) if winner is not None else None
             if us_hit and us_hit.get("isrc"):

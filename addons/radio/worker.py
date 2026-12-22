@@ -4077,6 +4077,7 @@ async def run_station(args, sock):
             apple_origin=apple_origin,
             recording_bin=args.recording,
         )
+        search.start_recording_decider()
         if args.music_dir:
             await search.scan_local_music_async()
 

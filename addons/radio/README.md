@@ -1280,11 +1280,14 @@ is handwritten OCaml.
 
 The program plans the catalogue searches for a YouTube track and says which
 Apple Music or Spotify result is the same recording. It also picks the song of
-an Apple Music storefront. Nothing else makes these choices: while the program
-is missing or does not answer, the track keeps only the recordings it already
-has. A storefront is asked about again at the next request, a track after 15
-minutes. The worker logs an error at start if the program is missing, and
-`/health` reports whether it runs via `"recording_decider"`.
+an Apple Music storefront. Nothing takes its place while it is missing or does
+not answer: a search that loses an answer adds no recording to the track and is
+tried again after 15 minutes, and a storefront is asked about again at the next
+request. Two choices need no answer from it: a result with the same ISRC, and
+the YouTube upload of an Apple Music or Spotify track.
+
+The worker starts the program with itself and logs an error if it cannot run.
+`/health` says whether it runs, under `"recording_decider"`.
 
 ### Waiting for station material
 

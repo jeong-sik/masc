@@ -25,6 +25,7 @@ from test_radio_addon import FakeVoice, _kst_ts
 from test_radio_script_desk import STATION
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource, normalize_isrc
+from recording_decider import names_line
 from reserve_music import MusicReserve
 from search import (
     RESOLUTION_OK_TTL,
@@ -64,7 +65,6 @@ needs_the_program = unittest.skipUnless(
 
 class ScriptedProgram:
     """Answers as masc-radio-recording would, for the songs named in `same`, and None once `silent`."""
-    refused = None
 
     def __init__(self, same: dict[str, str], *, queries: tuple[str, ...] = ("q",), us_bridge_query: str | None = None):
         self.same, self.queries, self.us_bridge_query = same, queries, us_bridge_query
@@ -1637,6 +1637,88 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                     bundle = await search.resolve_track_bundle_async(track["id"], country="KR", force=True)
                     self.assertEqual({t["id"] for t in bundle}, {track["id"], "apple:222"})
 
+    def bundle_search(self, program) -> TrackSearcher:
+        return TrackSearcher(self.store, allow_youtube=False, allow_live_network=True, apple_token_file=self.apple_file,
+                             apple_origin="https://radio.example.org", spotify_toml=self.spotify_file,
+                             recording_decider=program)
+
+    async def test_a_recording_found_before_a_lost_answer_is_not_kept(self):
+        apple = {"id": "apple:222", "apple_song": "222", "source": "apple_music", "artist": "IU", "title": "Palette",
+                 "seconds": 225, "isrc": "KRA381700222", "url": "https://music.apple.com/kr/song/222",
+                 "duration_measured": True}
+        spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 216,
+                   "isrc": "KRA381700333", "url": "https://open.spotify.com/track/3333333333333333333333",
+                   "duration_measured": True}
+        track = self.store.upsert_track(track_id="LOSTANSWER1", source=TrackSource.YOUTUBE, artist="IU",
+                                        title="Palette", seconds=217, channel="IU - Topic")
+        program = ScriptedProgram({"apple:222": "tier_1", SPOTIFY_TRACK: "tier_1"})
+        search, answer = self.bundle_search(program), program.select
+
+        async def silent_about_spotify(*args, **kwargs):
+            found = await answer(*args, **kwargs)
+            return found if len(program.asked) == 1 else None
+
+        async def linked() -> set[str]:
+            return {t["id"] for t in await search.resolve_track_bundle_async(track["id"], country="KR", force=True)}
+
+        with (
+            patch.object(search, "_search_apple_catalog_sync", return_value=[apple]),
+            patch.object(search, "_search_spotify_api_sync", return_value=[spotify]),
+            patch.object(search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            with patch.object(program, "select", side_effect=silent_about_spotify):
+                self.assertEqual(await linked(), {track["id"]})
+            self.assertEqual(self.store.get_resolution(track["id"])["status"], "error")
+            # The two are different releases, and the Spotify one is closer in length.
+            self.assertEqual(await linked(), {track["id"], SPOTIFY_TRACK})
+            self.assertEqual(self.store.get_resolution(track["id"])["status"], "resolved")
+            # What was linked stays, but a later lookup without an answer is not a finished one.
+            program.silent = True
+            self.assertEqual(await linked(), {track["id"], SPOTIFY_TRACK})
+        self.assertEqual(self.store.get_resolution(track["id"])["status"], "error")
+
+    async def test_a_storefront_that_cannot_be_reached_is_tried_again(self):
+        spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 217,
+                   "isrc": None, "url": "https://open.spotify.com/track/3333333333333333333333",
+                   "duration_measured": True}
+        # The query, or the storefront, that the network loses. `kr` is the station's own.
+        for n, (lost, found, status) in enumerate((
+            (None, [spotify], "resolved"), (None, [], "single_source"),
+            (("q", "KR"), [spotify], "error"), (("IU Palette", "KR"), [spotify], "error"),
+            (("us", "US"), [spotify], "error"), (("us", "US"), [], "error"),
+        )):
+            with self.subTest(lost=lost, spotify=bool(found)):
+                track = self.store.upsert_track(track_id=f"UNREACHED{n:02d}", source=TrackSource.YOUTUBE, artist="IU",
+                                                title="Palette", seconds=217, channel="IU - Topic")
+                program = ScriptedProgram({SPOTIFY_TRACK: "tier_1"}, us_bridge_query="us")
+                search = self.bundle_search(program)
+
+                def apple(query, _limit, country, *, exact_storefront):
+                    return None if (query, country) == lost else []
+
+                with (
+                    patch.object(search, "_search_apple_catalog_sync", side_effect=apple),
+                    patch.object(search, "_search_spotify_api_sync", return_value=found),
+                ):
+                    bundle = await search.resolve_track_bundle_async(track["id"], country="KR")
+                # What the working service found is used at once.
+                self.assertEqual({t["id"] for t in bundle} >= {track["id"], *(t["id"] for t in found)}, True)
+                self.assertEqual(self.store.get_resolution(track["id"])["status"], status)
+
+    async def test_health_says_whether_the_program_runs(self):
+        program = self.root / "matcher"
+        program.write_text(f"#!/bin/sh\necho '{names_line()}'\ncat >/dev/null\n", encoding="utf-8")
+        program.chmod(0o700)
+        for path, runs in ((program, True), (self.root / "missing", False)):
+            with self.subTest(runs=runs):
+                search = TrackSearcher(self.store, allow_youtube=False, recording_bin=str(path))
+                self.addAsyncCleanup(search.cancel_background_tasks)
+                self.assertFalse(search.has_recording_decider())
+                with nullcontext() if runs else self.assertLogs("radio.recording", "ERROR"):
+                    search.start_recording_decider()
+                    await asyncio.gather(*search._bg_tasks)
+                self.assertEqual(search.has_recording_decider(), runs)
+
     def test_editions_compatible_equivalence_laws(self):
         self.assertTrue(_editions_compatible("Song (Live)", "Song (Live Acoustic)"))
         self.assertTrue(_editions_compatible("Song (Live Acoustic)", "Song (Live)"))
@@ -1656,10 +1738,9 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             }
 
         class BundleDecider:
-            def __init__(self, *, plan_resp, select_fn, refused: str | None = None):
+            def __init__(self, *, plan_resp, select_fn):
                 self._plan_resp = plan_resp
                 self._select_fn = select_fn
-                self.refused = refused
                 self.plan_refs: list[dict] = []
                 self.select_calls: list[tuple[dict, list[dict], str | None]] = []
 
@@ -1688,7 +1769,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
             apple_origin="https://radio.example.org", recording_decider=deriv_decider,
         )
-        self.assertTrue(s_deriv.has_recording_decider())
         with (
             patch.object(s_deriv, "_search_apple_catalog_sync") as mock_ap,
             patch.object(s_deriv, "_search_spotify_api_sync") as mock_sp,
@@ -1906,7 +1986,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("spotify", [call[0]["source"] for call in rev_decider.select_calls])
 
-        # 4. Empty queries from decider.plan does not raise, and refused decider reports False.
+        # 4. Empty queries from decider.plan does not raise.
         empty_track = self.store.upsert_track(
             track_id="BNDEMPTY001", source=TrackSource.YOUTUBE,
             artist="Empty", title="Song", seconds=180,
@@ -1925,8 +2005,6 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             apple_origin="https://radio.example.org", recording_decider=empty_decider,
         )
         self.assertEqual([t["id"] for t in await s_empty.resolve_track_bundle_async(empty_track["id"], country="KR")], [empty_track["id"]])
-        empty_decider.refused = "not_runnable"
-        self.assertFalse(s_empty.has_recording_decider())
 
         # 5. SPOTIFY seed transient _lookup_apple_by_isrc_checked_sync None records "error" not "single_source".
         sp_seed = self.store.upsert_track(

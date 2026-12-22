@@ -152,15 +152,14 @@ let claude_runtime_toml cli_path =
      protocol = \"claude-code\"\n\
      command = %S\n\
      \n\
-     [models.claude]\n\
-     api-name = \"claude-fixture\"\n\
-     max-context = 200000\n\
-     tools-support = true\n\
-     \n\
-     [claude.claude]\n\
-     \n\
      [runtime]\n\
-     default = \"claude.claude\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"claude-code\", model = \"claude-fixture\" }]\n\
+     \n\
+     [runtime.services.claude-code.models.claude-fixture]\n\
+     max-context = 200000\n"
     cli_path
 ;;
 
@@ -246,7 +245,7 @@ let walks_dir ~base_path =
 let entries dir = if exists dir then Array.to_list (Sys.readdir dir) else []
 
 (* Runs [f] in an Eio context with the runtimes of [toml], by default the
-   fake CLI as runtime [claude.claude]. *)
+   fake CLI as runtime [claude.claude-fixture]. *)
 let with_runtime_config ?toml ~cli_path f =
   let runtime_path = Filename.temp_file "masc-guest-walk-runtime-" ".toml" in
   Out_channel.with_open_bin runtime_path (fun output ->
@@ -282,7 +281,7 @@ let with_runtime ?toml ~cli_path f =
 let run_walk
     ~base_path
     ~config_dir
-    ?(runtime_id = "claude.claude")
+    ?(runtime_id = "claude.claude-fixture")
     ?(walk_id = "walk-1")
     ?(text = "GUEST GOAL")
     ()
@@ -395,7 +394,7 @@ let test_a_walk_answers_and_leaves_the_host_as_it_was () =
                 Keeper_turn_driver.run_named
                   ~input_source:(Keeper_request_source.Keeper_history { trace_id = "host-trace" })
                   ~walk_owner:Keeper_turn_driver.One_shot_walk
-                  ~runtime_id:"claude.claude"
+                  ~runtime_id:"claude.claude-fixture"
                   ~keeper_name:host_name
                   ~base_path
                   ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
@@ -454,7 +453,7 @@ let test_fork_has_its_own_input_and_no_parent_files () =
       Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None host_name;
       let input : Keeper_fork.input =
         { keeper=host_name; trace="host-trace"; parent="turn:7"; task=None; basis=None
-        ; persona="HOST PERSONA"; route="claude.claude"; subject="FORK QUESTION"
+        ; persona="HOST PERSONA"; route="claude.claude-fixture"; subject="FORK QUESTION"
         ; context="FORK EVIDENCE"
         ; source=Thought {turn="turn:7";call="call-3";resource=None;channel=None} } in
       let module Isolated = Keeper_isolated_walk in
@@ -516,7 +515,7 @@ let test_fork_has_its_own_input_and_no_parent_files () =
             fail "unexpected invalidation" in
         check bool "an identical binding can finish after reload" true !unchanged;
         check string "result only" "FORK ANSWER" draft.text;
-        check string "runtime that answered" "claude.claude" draft.runtime;
+        check string "runtime that answered" "claude.claude-fixture" draft.runtime;
         check bool "parent stores unchanged" true (before = snapshot ());
         check bool "private client removed" false (exists (planted_folder ~cwd_marker));
         check bool "temporary workspace gone" false (exists (folder :> string));
@@ -590,7 +589,7 @@ let test_fork_replay_and_delivery () =
           let original = args "chosen context only" in
           refused (call ~origin:"retired" "keeper_fork" original);
           check (option string) "the isolated candidate keeps the assigned route"
-            (Some "claude.claude") (Keeper_isolated_runtime.fork_route ~keeper_name:keeper);
+            (Some "main") (Keeper_isolated_runtime.fork_route ~keeper_name:keeper);
           let first = success (call "keeper_fork" original) in
           let id = J.(first |> member "fork_id" |> to_string) in
           let exact = `Assoc ["fork_id", `String id] in
@@ -609,7 +608,7 @@ let test_fork_replay_and_delivery () =
           hidden (route "two") exact;
           let row () = Option.get (stored (Store.get store ~keeper ~id)) in
           check string "frozen instructions" (keeper ^ " fixture instructions") (row ()).input.persona;
-          check string "assigned lane" "claude.claude" (row ()).input.route;
+          check string "assigned lane" "main" (row ()).input.route;
           check int "one branch" 1 (List.length (stored (Store.pending_for store ~keeper)));
           let connector invocation channel others =
             let first = success (call ~channel ~invocation "keeper_fork" original) in
@@ -1061,15 +1060,14 @@ let test_a_client_saving_in_the_server_home_is_refused () =
              command = %S\n\
              args = [\"acp\"]\n\
              \n\
-             [models.kimi]\n\
-             api-name = \"k3\"\n\
-             max-context = 262144\n\
-             tools-support = true\n\
-             \n\
-             [kimi.kimi]\n\
-             \n\
              [runtime]\n\
-             default = \"kimi.kimi\"\n"
+             default = \"main\"\n\
+             \n\
+             [runtime.orders.main]\n\
+             steps = [{ service = \"kimi_code\", model = \"k3\" }]\n\
+             \n\
+             [runtime.services.kimi_code.models.k3]\n\
+             max-context = 262144\n"
             command
         in
         Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None host_name;
@@ -1077,7 +1075,7 @@ let test_a_client_saving_in_the_server_home_is_refused () =
           with_runtime ~toml ~cli_path:command (fun env ->
             check (option string) "a server-home-only lane cannot start a fork"
               None (Keeper_isolated_runtime.fork_route ~keeper_name:host_name);
-            let outcome = run_walk ~base_path ~config_dir ~runtime_id:"kimi.kimi" () in
+            let outcome = run_walk ~base_path ~config_dir ~runtime_id:"kimi.k3" () in
             let started_by_the_walk = exists started in
             (* The host's own turn on the same client. The script exits at
                once, so the turn fails; only its start is checked. *)
@@ -1086,7 +1084,7 @@ let test_a_client_saving_in_the_server_home_is_refused () =
                  Keeper_turn_driver.run_named
                    ~input_source:(Keeper_request_source.Keeper_history { trace_id = "host-trace" })
                    ~walk_owner:Keeper_turn_driver.One_shot_walk
-                   ~runtime_id:"kimi.kimi"
+                   ~runtime_id:"kimi.k3"
                    ~keeper_name:host_name
                    ~base_path
                    ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

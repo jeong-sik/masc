@@ -53,12 +53,11 @@ endpoint = "https://construction.invalid/v1"
 [providers.construction.credentials]
 type = "file"
 path = %S
-[models.selected]
-api-name = "construction-model"
-max-context = 8192
-[construction.selected]
 [runtime]
-default = "construction.selected"
+default = "main"
+max-context = 8192
+[runtime.orders.main]
+steps = [{ service = "construction", model = "construction-model" }]
 |} path in
   match Runtime_toml.parse_string source with
   | Error _ -> fail "construction fixture must parse"

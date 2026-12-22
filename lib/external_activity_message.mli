@@ -10,7 +10,8 @@ val enrich_page : base_path:string -> Yojson.Safe.t -> Yojson.Safe.t
 
     - [{"status":"shown", "author", "author_id", "text", "truncated"}]: the
       text is masked with the secrets the Keeper had when it arrived and with
-      those it has now, like its conversation, then cut to a preview. It is
+      those it has now, like its conversation. HTTP queries and fragments
+      are hidden before the preview cut and in the full text. It is
       empty when the message had none, such as a lone attachment. It holds
       the line per file the gateway adds for the Keeper only for a message
       recorded before files were listed, which has no [attachments]. A reply or a

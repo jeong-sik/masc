@@ -26,12 +26,38 @@ let context ~keeper ?message_id surface =
   | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _ -> []
 ;;
 
-(* Render all text as text. Never hand control payloads, operator traces,
-   HTML/SVG markup, signed CDN addresses or playback tokens to the renderer. *)
-let reference url =
-  Option.bind (B.redacted_http_url_opt url) (fun url ->
-    let uri = Uri.of_string url in
-    if Uri.query uri = [] && Uri.fragment uri = None then Some url else None)
+(* An HTTP query or fragment can carry a playback token. Stop at its
+   delimiter, even if it is empty, so the renderer never makes a link. *)
+let address_prefix url =
+  match Seq.find (fun (_, c) -> c = '?' || c = '#') (String.to_seqi url) with
+  | None -> None
+  | Some (i, _) -> Some (String.sub url 0 (i + 1) ^ "…")
+;;
+
+(* The same address can be a reference, a line in the plain preview or
+   part of a list, table or code sample. Only mask the display copy, after
+   parsing: a query can itself contain Markdown punctuation. *)
+let http_addresses =
+  Re.compile Re.(seq [no_case (alt [str "http://"; str "https://"]);
+                      rep1 (compl [space; set "<>\"|`"])])
+;;
+
+let display_text text =
+  if not (String.contains text '?' || String.contains text '#') then text
+  else
+    Re.replace http_addresses text ~f:(fun group ->
+      let url = Re.Group.get group 0 in
+      Option.value (address_prefix url) ~default:url)
+;;
+
+(* Never hand control payloads, operator traces, HTML or SVG to the renderer. *)
+let reference url ~link =
+  Option.map (fun url ->
+    match address_prefix url with
+    | None -> true, link url
+    | Some shown ->
+      false, `Assoc ["t", `String "p"; "text", `String (B.escape_html shown)])
+    (B.redacted_http_url_opt url)
 ;;
 
 let public_block = function
@@ -49,25 +75,38 @@ let public_block = function
   | Mermaid { source; _ } ->
     Some (true, `Assoc ["t", `String "code"; "text", `String source; "label", `String "mermaid"])
   | Link { title; url; _ } ->
-    Option.map (fun url ->
-      true, `Assoc ["t", `String "link"; "url", `String url; "label", `String title])
-      (reference url)
+    reference url ~link:(fun url ->
+      `Assoc ["t", `String "link"; "url", `String url; "label", `String title])
   | Image { src; cap; _ } ->
-    Option.map (fun url ->
-      true, `Assoc (["t", `String "image"; "url", `String url]
-        @ Json_util.string_field_if_present "label" cap)) (reference src)
+    reference src ~link:(fun url ->
+      `Assoc (["t", `String "image"; "url", `String url]
+        @ Json_util.string_field_if_present "label" cap))
   | Code { source = None; _ } | Voice _ | Attach _
   | Svg _ | Trace _ | Thinking _ | Status _ | Fusion _ -> None
 ;;
 
+let rec after ~prefix body =
+  match prefix, body with
+  | [], rest -> Some rest
+  | wanted :: prefix, block :: body when wanted = block -> after ~prefix body
+  | _ :: _, ([] | _ :: _) -> None
+;;
+
+(* A stored body keeps the text's lines, which a chat renders as Markdown.
+   Here they are only text, so its lists, headings and callouts are read
+   from the same parse when those lines belong to the visible document. *)
 let document ~content blocks =
   let project body = List.filter_map public_block body in
-  let from_content () = project (B.parse_text_to_blocks content) in
-  let shown, explicit = match blocks with
-    | Some (_ :: _ as body) -> project body, true
-    | Some [] | None -> from_content (), false in
-  if List.exists fst shown || (explicit && shown <> [] && shown <> from_content ())
-  then [ "blocks", `List (List.map snd shown) ]
+  let { B.written; outlined } = B.parse_document content in
+  let body, explicit = match blocks with
+    | Some (_ :: _ as body) -> body, true
+    | Some [] | None -> written, false in
+  let shown = project body in
+  if List.exists fst shown || (explicit && shown <> [] && shown <> project written) then
+    let shown = match after ~prefix:written body with
+      | Some rest -> project (outlined () @ rest)
+      | None -> shown in
+    [ "blocks", Secret_patterns.redact_json_with ~on_string:display_text (`List (List.map snd shown)) ]
   else []
 ;;
 

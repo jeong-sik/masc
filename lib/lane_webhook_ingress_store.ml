@@ -262,7 +262,7 @@ let transaction_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
    raises; its connection is closed by then, which rolls the write back. *)
 let writers = Eio.Mutex.create ()
 
-(* A wait this long means that an earlier write is stuck, not that the line is busy. *)
+(* A wait this long means that an earlier write is slow or that many are ahead. *)
 let long_wait_s = 5.0
 
 let in_line write =

@@ -261,7 +261,11 @@ let publish_renewal attachment ~write =
       | Ok () -> Published (attachment_for attachment.owner key)
       | Error detail ->
           replace_login attachment.owner key;
-          Publication_failed detail)
+          Publication_failed detail
+      | exception exn ->
+          let backtrace = Printexc.get_raw_backtrace () in
+          replace_login attachment.owner key;
+          Printexc.raise_with_backtrace exn backtrace)
 
 let retire_scope t ~keeper ~provider_id ~account ~local_delete =
   with_lock t (fun () ->

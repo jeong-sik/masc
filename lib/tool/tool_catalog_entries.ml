@@ -229,9 +229,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_dashboard", No_keeper, read_state_tool);
     ("masc_board_list", No_keeper, read_state_tool);
     ("masc_board_post_get", No_keeper, read_state_tool);
-    ("masc_board_curation_read", No_keeper, read_state_tool);
-    ( "masc_board_curation_submit", No_keeper,
-      broadcast_tool );
     ("masc_tool_help", No_keeper, read_state_tool);
     ("masc_transition", No_keeper, complete_task_tool);
     ("masc_plan_set_task", No_keeper, broadcast_tool);
@@ -306,7 +303,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("masc_operator_confirm", Resolves_keeper, with_required_permission Masc_domain.CanAdmin broadcast_tool);
     ("masc_board_hearths", No_keeper, read_state_tool);
     ("masc_board_search", No_keeper, read_state_tool);
-    ("masc_board_profile", No_keeper, read_state_tool);
     ("masc_board_stats", No_keeper, read_state_tool);
     ("masc_board_sub_board_list", No_keeper, read_state_tool);
     ("masc_board_sub_board_get", No_keeper, read_state_tool);

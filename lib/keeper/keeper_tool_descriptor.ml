@@ -1351,18 +1351,15 @@ let masc_board_descriptor board_name =
   (* Concurrent rows are the store-read operations: each resolves through
      [Board_dispatch] into [Board_core] reads that snapshot under
      [store.mutex] (an [Eio.Mutex]; board_core.mli "Locking + cache
-     invalidation"), or into the [Atomic]-held curation snapshot
-     ([Board_curation.latest_snapshot]). The [maybe_sweep] hook on reads
+     invalidation"). The [maybe_sweep] hook on reads
      reserves timestamps under the same mutex and hands the work to the
      flusher fiber. Write operations stay [Serial]. *)
   let ordinary_execution_mode =
     match board_name with
     | Tool_name.Board_name.Board_stats
-    | Board_curation_read
     | Board_hearths
     | Board_list
     | Board_post_get
-    | Board_profile
     | Board_search
     | Board_sub_board_get
     | Board_sub_board_list -> Concurrent
@@ -1370,7 +1367,6 @@ let masc_board_descriptor board_name =
       | Board_close
       | Board_comment
       | Board_comment_vote
-      | Board_curation_submit
       | Board_delete
       | Board_post
       | Board_post_update
@@ -1418,15 +1414,12 @@ let masc_board_descriptor board_name =
           | Board_close
           | Board_comment
           | Board_comment_vote
-          | Board_curation_read
-          | Board_curation_submit
           | Board_delete
           | Board_hearths
           | Board_list
           | Board_post
           | Board_post_get
           | Board_post_update
-          | Board_profile
           | Board_reaction
           | Board_reopen
           | Board_search

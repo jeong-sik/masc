@@ -1237,42 +1237,6 @@ let post_visible_in_store ~reader store post_id =
   | Some post -> Board_access.can_read ~reader post
   | None -> false
 
-type author_profile_totals =
-  { post_count : int
-  ; post_score : int
-  ; comment_count : int
-  ; comment_score : int
-  }
-
-let author_profile_totals ~reader ~author =
-  let normalize name = String.lowercase_ascii (String.trim name) in
-  let author = normalize author in
-  let matches_author id = String.equal (normalize (Board.Agent_id.to_string id)) author in
-  let store = backend () in
-  Board_core_persist.maybe_sweep store;
-  Board.with_lock store (fun () ->
-    let post_count, post_score =
-      Hashtbl.fold
-        (fun _ (post : Board.post) (count, score) ->
-           if matches_author post.author && Board_access.can_read ~reader post
-           then count + 1, score + post.votes_up - post.votes_down
-           else count, score)
-        store.Board.posts
-        (0, 0)
-    in
-    let comment_count, comment_score =
-      Hashtbl.fold
-        (fun _ (comment : Board.comment) (count, score) ->
-           if matches_author comment.author
-              && post_visible_in_store ~reader store (Board.Post_id.to_string comment.post_id)
-           then count + 1, score + comment.votes_up - comment.votes_down
-           else count, score)
-        store.Board.comments
-        (0, 0)
-    in
-    { post_count; post_score; comment_count; comment_score })
-;;
-
 let stats ~reader () =
   let store = backend () in
   Board.with_lock store (fun () ->
@@ -1437,32 +1401,6 @@ let backend_name () =
   match Atomic.get backend_state with
   | Active (_, _, _) -> "jsonl"
   | Uninitialized -> "uninitialized"
-
-(* AI curation delegate — thin wrappers around Board_curation *)
-
-let submit_curation_snapshot ~submitted_by ?summary ~ordering ~highlights
-    ?(tag_suggestions = []) ?(answer_matches = []) ~rationale
-    ?(provenance = `Assoc []) () =
-  let snap : Board_curation.curation_snapshot = {
-    id = Board_curation.generate_id ();
-    generated_at = Time_compat.now ();
-    submitted_by;
-    summary;
-    ordering;
-    highlights;
-    tag_suggestions;
-    answer_matches;
-    rationale;
-    provenance;
-  } in
-  Board_curation.submit_snapshot snap;
-  snap
-
-type curation_read_error = Curation_operator_required
-
-let latest_curation_snapshot ~reader () =
-  if Board_access.is_operator reader then Ok (Board_curation.latest_snapshot ())
-  else Error Curation_operator_required
 
 (** {1 SubBoard operations} *)
 

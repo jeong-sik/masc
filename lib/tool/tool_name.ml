@@ -57,10 +57,7 @@ module Board_name = struct
     | Board_search
     | Board_comment_vote
     | Board_reaction
-    | Board_profile
     | Board_hearths
-    | Board_curation_read
-    | Board_curation_submit
     | Board_delete
     | Board_cleanup
     | Board_close
@@ -77,15 +74,12 @@ module Board_name = struct
     | Board_close -> "close"
     | Board_comment -> "comment"
     | Board_comment_vote -> "comment_vote"
-    | Board_curation_read -> "curation_read"
-    | Board_curation_submit -> "curation_submit"
     | Board_delete -> "delete"
     | Board_post_get -> "post_get"
     | Board_hearths -> "hearths"
     | Board_list -> "list"
     | Board_post -> "post"
     | Board_post_update -> "post_update"
-    | Board_profile -> "profile"
     | Board_reaction -> "reaction"
     | Board_reopen -> "reopen"
     | Board_search -> "search"
@@ -109,7 +103,6 @@ module Board_name = struct
     | Board_close
     | Board_comment
     | Board_comment_vote
-    | Board_curation_submit
     | Board_delete
     | Board_post
     | Board_post_update
@@ -119,11 +112,9 @@ module Board_name = struct
     | Board_sub_board_delete
     | Board_sub_board_update
     | Board_vote -> true
-    | Board_curation_read
     | Board_post_get
     | Board_hearths
     | Board_list
-    | Board_profile
     | Board_search
     | Board_stats
     | Board_sub_board_get
@@ -138,14 +129,11 @@ module Board_name = struct
     | Board_close
     | Board_comment
     | Board_comment_vote
-    | Board_curation_read
-    | Board_curation_submit
     | Board_hearths
     | Board_list
     | Board_post
     | Board_post_get
     | Board_post_update
-    | Board_profile
     | Board_reaction
     | Board_reopen
     | Board_search

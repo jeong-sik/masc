@@ -279,8 +279,6 @@ let test_structurally_invalid_schema_is_excluded () =
 let descriptions_owned_elsewhere =
   [ (* Board: [masc_board_descriptor] carries the Keeper projection's own text *)
     "masc_board_comment"
-  ; "masc_board_curation_read"
-  ; "masc_board_curation_submit"
   ; "masc_board_list"
   ; "masc_board_post"
   ; "masc_board_search"
@@ -1407,7 +1405,6 @@ let test_masc_board_registry_has_descriptor_projection () =
     ; Board_vote
     ; Board_comment_vote
     ; Board_reaction
-    ; Board_curation_submit
     ; Board_delete
     ; Board_cleanup
     ; Board_close
@@ -1609,11 +1606,9 @@ let test_concurrent_execution_opt_ins_are_exact () =
     ; "masc_agent_timeline"
     (* Ask-store reads behind a mutex-guarded version cache. *)
     ; "masc_ask_status"
-    ; "masc_board_curation_read"
     ; "masc_board_hearths"
     ; "masc_board_list"
     ; "masc_board_post_get"
-    ; "masc_board_profile"
     ; "masc_board_search"
     ; "masc_board_stats"
     ; "masc_board_sub_board_get"

@@ -575,18 +575,6 @@ val list_hearths
     [list_posts]: it runs under the Board lock and must neither call the Board
     nor raise. *)
 
-type author_profile_totals =
-  { post_count : int
-  ; post_score : int
-  ; comment_count : int
-  ; comment_score : int
-  }
-
-val author_profile_totals : reader:Board_access.reader -> author:string -> author_profile_totals
-(** Aggregate current stored posts and comments for the exact normalized
-    author in one snapshot. Only include posts visible to the reader and
-    comments whose parent post is visible. *)
-
 val stats : reader:Board_access.reader -> unit -> Yojson.Safe.t
 (** Board snapshot ([post_count] / [comment_count] / per-author /
     per-hearth aggregates) projected to JSON. *)
@@ -596,30 +584,6 @@ val stats : reader:Board_access.reader -> unit -> Yojson.Safe.t
 val flush : unit -> unit
 (** Rewrite now the files that hold a row that has to go. A new post, comment
     or vote is in its file already. *)
-
-(** {1 AI curation} *)
-
-val submit_curation_snapshot :
-  submitted_by:string ->
-  ?summary:string ->
-  ordering:string list ->
-  highlights:string list ->
-  ?tag_suggestions:Board_curation.curation_tag_suggestion list ->
-  ?answer_matches:Board_curation.curation_answer_match list ->
-  rationale:string ->
-  ?provenance:Yojson.Safe.t ->
-  unit ->
-  Board_curation.curation_snapshot
-(** Create a fresh {!Board_curation.curation_snapshot} and make it the
-    current latest snapshot.  Returns the snapshot (including its
-    generated ID and timestamp) so callers can log or forward it. *)
-
-type curation_read_error = Curation_operator_required
-
-val latest_curation_snapshot : reader:Board_access.reader ->
-  unit -> (Board_curation.curation_snapshot option, curation_read_error) result
-(** An operator can read the latest snapshot, with [Ok None] indicating that
-    this process has no snapshot. Refuse other readers without inspecting it. *)
 
 (** {1 SubBoard operations} *)
 

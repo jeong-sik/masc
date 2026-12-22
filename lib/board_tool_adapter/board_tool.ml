@@ -10,19 +10,17 @@
                                 Board_error renderer, Yojson boundary.
     - {!Board_tool_handlers}  — agent-lookup callback, SOUL-evolution
                                 hook, vote / comment_vote / reaction /
-                                stats / search / profile / hearths /
+                                stats / search / hearths /
                                 delete / board_cleanup handlers.
     - {!Board_tool_registry}  — tool schema list ({!tools}) advertised
                                 to MCP clients.
     - {!Board_tool_dispatch}  — [handle_tool] routing and
                                 {!Tool_dispatch} registration.
 
-    Post, sub-board and curation handlers:
+    Post and sub-board handlers:
     - {!Board_tool_post}      — post lifecycle (create / list / get /
                                 comment_add).
     - {!Board_tool_sub_board} — sub-board CRUD handlers.
-    - {!Board_tool_curation}  — curation_read / curation_submit
-                                handlers.
 
     The includes below preserve the public value identities, including
     [sort_order]. *)
@@ -31,7 +29,6 @@ include Board_tool_format
 include Board_tool_handlers
 include Board_tool_post
 include Board_tool_sub_board
-include Board_tool_curation
 include Board_tool_schemas
 include Board_tool_registry
 include Board_tool_dispatch

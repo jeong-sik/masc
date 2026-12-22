@@ -334,9 +334,7 @@ let observed_affordances_of_observation
   let affordances = ref [] in
   let add affordance = affordances := affordance :: !affordances in
   if List.exists Keeper_world_observation.is_board_context_event observation.pending_board_events
-  then (
-    add "board_post_or_comment";
-    add "board_curation");
+  then add "board_post_or_comment";
   if Keeper_world_observation_message_scope.has_kind
        Keeper_world_observation_message_scope.Scope observation.pending_messages
   then add "message_sweep";

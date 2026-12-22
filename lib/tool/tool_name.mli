@@ -38,10 +38,7 @@ module Board_name : sig
     | Board_search
     | Board_comment_vote
     | Board_reaction
-    | Board_profile
     | Board_hearths
-    | Board_curation_read
-    | Board_curation_submit
     | Board_delete
     | Board_cleanup
     | Board_close

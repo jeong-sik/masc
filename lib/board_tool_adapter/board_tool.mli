@@ -7,7 +7,7 @@
       [masc_board_*] tool name),
     - the {b tools} list advertised to MCP clients
       (post/list/get, comments, votes, reactions, stats,
-      search, profile, hearths, curation, cleanup/delete,
+      search, hearths, cleanup/delete,
       and sub-board operations),
     - the {b sort-order parser} ({!parse_sort_order})
       shared with the dashboard board route.
@@ -20,12 +20,12 @@
     [judgment_arg], [normalize_board_post_meta],
     [handle_post_create] / [_list] /
     [_get] / [_comment_add] / [_vote] / [_stats] /
-    [_search] / [_comment_vote] / [_profile] /
+    [_search] / [_comment_vote] /
     [_hearth_list] / [_delete] / [_board_cleanup],
     [tool_post_list],
     [tool_post_get], [tool_comment_add], [tool_vote],
     [tool_stats], [tool_search], [tool_comment_vote],
-    [tool_profile], [tool_hearth_list], [tool_delete],
+    [tool_hearth_list], [tool_delete],
     [board_tool_cleanup]). *)
 
 open Masc_board_handlers
@@ -90,7 +90,7 @@ val tool_post_create : Masc_domain.tool_schema
 val tools : Masc_domain.tool_schema list
 (** All board tool schemas in advertisement order:
     post / list / get / comment / vote / stats / search /
-    comment_vote / reaction / profile / hearth_list / delete. *)
+    comment_vote / reaction / hearth_list / delete. *)
 
 (** {1 Board dispatcher} *)
 

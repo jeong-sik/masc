@@ -861,7 +861,6 @@ let test_a_credential_free_request_opens_a_path_by_its_kind () =
     ; "/api/v1/status", false
     ; "/api/v1/openapi.json", false
     ; "/api/v1/gate/connector/names", false
-    ; "/api/v1/board/curation", false
     ; "/api/v1/board/hearths", false
     ; "/api/v1/board/sub-boards", false
     ; "/api/v1/board/sub-boards/some-board", false

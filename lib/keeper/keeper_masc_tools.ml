@@ -11,13 +11,10 @@ let reads_the_board = function
   | Board_close
   | Board_comment
   | Board_comment_vote
-  | Board_curation_read
-  | Board_curation_submit
   | Board_delete
   | Board_hearths
   | Board_post
   | Board_post_update
-  | Board_profile
   | Board_reaction
   | Board_reopen
   | Board_stats

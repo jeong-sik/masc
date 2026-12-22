@@ -375,9 +375,9 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
           | Tool_name.Board_name.Board_list | Tool_name.Board_name.Board_post_get
           | Tool_name.Board_name.Board_comment | Tool_name.Board_name.Board_stats
           | Tool_name.Board_name.Board_search | Tool_name.Board_name.Board_comment_vote
-          | Tool_name.Board_name.Board_reaction | Tool_name.Board_name.Board_profile
-          | Tool_name.Board_name.Board_hearths | Tool_name.Board_name.Board_curation_read
-          | Tool_name.Board_name.Board_curation_submit | Tool_name.Board_name.Board_delete
+          | Tool_name.Board_name.Board_reaction
+          | Tool_name.Board_name.Board_hearths
+          | Tool_name.Board_name.Board_delete
           | Tool_name.Board_name.Board_cleanup | Tool_name.Board_name.Board_close
           | Tool_name.Board_name.Board_reopen | Tool_name.Board_name.Board_sub_board_create
           | Tool_name.Board_name.Board_sub_board_list | Tool_name.Board_name.Board_sub_board_get
@@ -442,10 +442,7 @@ let dispatch ~reader ~config ~agent_name ~arguments ~(state : Mcp_server.server_
       ( Tool_name.Board_name.Board_list
       | Tool_name.Board_name.Board_stats
       | Tool_name.Board_name.Board_search
-      | Tool_name.Board_name.Board_profile
       | Tool_name.Board_name.Board_hearths
-      | Tool_name.Board_name.Board_curation_read
-      | Tool_name.Board_name.Board_curation_submit
       | Tool_name.Board_name.Board_reaction
       | Tool_name.Board_name.Board_sub_board_create
       | Tool_name.Board_name.Board_sub_board_list

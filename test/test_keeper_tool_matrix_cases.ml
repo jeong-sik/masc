@@ -403,9 +403,6 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
   | "masc_board_post_get" ->
       `Assoc [ ("post_id", `String (Generic.ensure_board_post fixture.generic)) ]
   | "masc_board_list" -> `Assoc [ ("limit", `Int 5) ]
-  | "masc_board_curation_read" -> `Assoc []
-  | "masc_board_curation_submit" ->
-      `Assoc [ ("rationale", `String "tool matrix curation") ]
   | "masc_board_comment" ->
       `Assoc
         [

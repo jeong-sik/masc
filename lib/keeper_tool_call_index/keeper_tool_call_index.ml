@@ -1391,6 +1391,18 @@ let select_identity_locations ~sql store ~keeper_name ~identities =
 (* Each row is read, checked and handed to [f] before the next one is read,
    so a caller that keeps only a small projection never holds the parsed
    bodies of the whole selection at once. *)
+(* An exception in a caller's projection says nothing about ledger
+   integrity. Keep it out of the storage retry and index rebuild path. *)
+exception Projection_raised of exn * Printexc.raw_backtrace
+
+let project_row f location json =
+  match f location json with
+  | value -> value
+  | exception ((Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _) as exn) ->
+    let trace = Printexc.get_raw_backtrace () in
+    raise_notrace (Projection_raised (exn, trace))
+;;
+
 let map_locations ~files ~f locations =
   let rec loop acc = function
     | [] -> Ok (List.rev acc)
@@ -1410,7 +1422,7 @@ let map_locations ~files ~f locations =
       if String.length line = length
          && keeper_of_row json = Some keeper && ts_of_row json = Some ts
          && execution_id_of_row json = execution_id
-      then loop (match f location json with Some value -> value :: acc | None -> acc) rest
+      then loop (match project_row f location json with Some value -> value :: acc | None -> acc) rest
       else Error ("indexed ledger row no longer matches its identity: " ^ path)
   in
   loop [] locations
@@ -1500,7 +1512,9 @@ let with_index_opt ~on_scan ~store:ledger ~read =
         match attempt () with
         | Ok _ as result -> result
         | Error detail as error -> discard ~because:detail; error
-    with Continuity_unavailable detail -> Error detail)
+    with
+    | Continuity_unavailable detail -> Error detail
+    | Projection_raised (exn, trace) -> Printexc.raise_with_backtrace exn trace)
 ;;
 
 let with_index ~store ~read = with_index_opt ~on_scan:None ~store ~read
@@ -1517,7 +1531,7 @@ let latest_by_keeper ~store ~keeper_names ~project =
             | name :: rest ->
               reset_stmt stmt;
               let* locations = select_with_stmt index stmt ~keeper_name:(Some name) ~n:1 in
-              let* values = map_locations ~files ~f:(fun _ -> project) locations in
+              let* values = map_locations ~files ~f:(fun _ row -> Some (project row)) locations in
               let rows = match values with
                 | [] -> rows
                 | value :: _ -> String_map.add name value rows

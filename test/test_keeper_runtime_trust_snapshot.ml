@@ -700,6 +700,63 @@ let test_latest_outside_global_tail () =
     [ "mcp_images"; "mcp_view" ]
 ;;
 
+let test_only_keeper_turn_ids () =
+  with_tool_rows @@ fun _ name _ append _ observe ->
+  append ~ids:[ "turn", `Int 33 ] name "agent" 1_700_000_000.;
+  append ~ids:[ "turn_id", `Int 22 ] name "decision" 1_700_000_001.;
+  append ~ids:[ "keeper_turn_id", `Int 19; "keeper_turn_id", `Int 19 ] name "duplicate" 1_700_000_002.;
+  append ~ids:[ "keeper_turn_id", `Int 0; "turn", `Int 44 ] name "real" 1_700_000_003.;
+  let _, detail = observe () in
+  let open Yojson.Safe.Util in
+  let turns =
+    member "causal_timeline" detail |> to_list
+    |> List.filter_map (fun row ->
+      if member "kind" row = `String "tool_call"
+      then Some (member "keeper_turn_id" row |> to_int_option)
+      else None)
+  in
+  Alcotest.(check (list (option int))) "only a unique Keeper id is evidence"
+    [ Some 0; None; None; None ] turns
+;;
+
+let test_tool_time_isolation () =
+  with_tool_rows @@ fun config name _ append _ _ ->
+  append name "out-of-range" 1e18;
+  append "neighbor" "healthy" 1_700_000_000.;
+  let profile_snapshot = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
+  let view, _ = K.fleet_readers ~keeper_names:[name; "neighbor"] ~read_policy:Current
+      ~profile_snapshot ~config in
+  let broken = view ~meta:(make_meta name) in
+  let healthy = view ~meta:(make_meta "neighbor") in
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool) "the bad timestamp is visible" true (broken.completeness <> Complete);
+  Alcotest.(check bool) "other tool calls remain available" true (healthy.completeness = Complete);
+  Alcotest.(check (option string)) "the healthy observation survives" (Some "healthy")
+    (member "latest_causal_event" healthy.json |> member "task_id" |> to_string_option);
+  let detail = K.snapshot_json ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "detail exposes the failed observation" true
+    (member "recent_tool_calls_unavailable" detail <> `Null);
+  Alcotest.(check bool) "no invented timestamp" true (member "latest_tool_call" detail = `Null)
+;;
+
+let test_projector_does_not_rebuild () =
+  with_tool_rows @@ fun _ name _ append _ _ ->
+  let module Index = Keeper_tool_call_index in
+  let store = Option.get (Masc.Keeper_tool_call_log.store ()) in
+  append name "work" 1_700_000_000.;
+  ignore (Result.get_ok (Index.recent_rows ~store ~keeper_name:name ~n:1 ()));
+  let ledger_dir = Dated_jsonl.base_dir store in
+  let path = Index.database_path ~ledger_dir in
+  let before = Unix.stat path in
+  let calls = ref 0 in
+  let project _ = incr calls; raise (Unix.Unix_error (Unix.EOVERFLOW, "project", "")) in
+  (match Index.latest_by_keeper ~store ~keeper_names:[name] ~project with
+   | exception Unix.Unix_error (Unix.EOVERFLOW, "project", "") -> ()
+   | _ -> Alcotest.fail "the projector failure was handled as a ledger error");
+  Alcotest.(check int) "no storage retry" 1 !calls;
+  Alcotest.(check int) "same database" before.st_ino (Unix.stat path).st_ino
+;;
+
 let test_tool_projection_capture () =
   with_tool_rows @@ fun config name _ append _ _ ->
   let profiles = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
@@ -2125,6 +2182,9 @@ let () =
         ; Alcotest.test_case "turn boundary at equal timestamps" `Quick (test_calls_tie_across_turns 0.)
         ; Alcotest.test_case "turn boundary at equal subsecond timestamps" `Quick (test_calls_tie_across_turns 0.125)
         ; Alcotest.test_case "same-second tool calls" `Quick test_tools_in_one_second
+        ; Alcotest.test_case "use only Keeper ids for timeline calls" `Quick test_only_keeper_turn_ids
+        ; Alcotest.test_case "an out of range timestamp affects one Keeper" `Quick test_tool_time_isolation
+        ; Alcotest.test_case "projector failure leaves the index alone" `Quick test_projector_does_not_rebuild
         ; Alcotest.test_case "one ledger observation per fleet" `Quick test_tool_projection_capture
         ; Alcotest.test_case "tool calls stay within the observed workspace" `Quick test_tool_projection_workspace
         ; Alcotest.test_case "unavailable tool-call index" `Quick test_tool_projection_index_error

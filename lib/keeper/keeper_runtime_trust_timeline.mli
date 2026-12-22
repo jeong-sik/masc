@@ -31,7 +31,7 @@ val timeline_event_json :
   Yojson.Safe.t
 
 type timeline_call
-val timeline_call : Yojson.Safe.t -> timeline_call option
+val timeline_call : Yojson.Safe.t -> (timeline_call, string) result
 (** Retain only timeline fields and the explicit Keeper and trace identity.
     Raw inputs, outputs and private envelope references are excluded. *)
 

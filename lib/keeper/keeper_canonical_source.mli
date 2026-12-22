@@ -37,7 +37,7 @@ type t =
     pool. *)
 val of_turn :
   history_front:Keeper_turn_history.front ->
-  system_guard:Keeper_official_client_context_projection.canonical_system_guard ->
+  system_guard:Keeper_official_client_host.canonical_system_guard ->
   initial_messages:Agent_core.Types.message list ->
   nudges:Agent_core.Types.message list ->
   t

@@ -1,6 +1,6 @@
 module Codec = Keeper_official_client_context_codec
+module Host = Keeper_official_client_host
 module Objects = Agent_core.Checkpoint_objects
-module Projection = Keeper_official_client_context_projection
 
 type t =
   { message_count : int
@@ -12,7 +12,7 @@ type t =
    ([Keeper_turn_bridge.prepend_resume_handoff]). Neither makes the session's
    history another one. *)
 let changes_the_history message =
-  (not (Projection.is_carried_on_resume message))
+  (not (Host.is_carried_on_resume message))
   && Option.is_none (Keeper_turn_bridge.bridged_turn_ref_of_message message)
 ;;
 
@@ -26,7 +26,7 @@ let step chain message =
 
 let of_turn
       ~history_front
-      ~(system_guard : Projection.canonical_system_guard)
+      ~(system_guard : Host.canonical_system_guard)
       ~initial_messages
       ~nudges
   =

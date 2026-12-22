@@ -105,7 +105,7 @@ let holding history after =
     { checkpoint with Agent_core.Checkpoint.messages = checkpoint.messages @ after }
 
 let guard =
-  { Keeper_official_client_context_projection.guard_system_prompt = "You keep the lane."
+  { Keeper_official_client_host.guard_system_prompt = "You keep the lane."
   ; guard_rest = []
   ; resume_system_notice = None
   }

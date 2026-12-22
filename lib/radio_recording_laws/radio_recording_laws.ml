@@ -152,6 +152,11 @@ type isrc_relation =
 | IR_mismatch
 | IR_preferred_match
 
+type channel_kind =
+| CK_topic
+| CK_artist
+| CK_other
+
 type thresholds = { th_cross_service_max_delta : int;
                     th_youtube_catalog_max_delta : int;
                     th_isrc_max_delta : int; th_extended_tail_max_delta : 
@@ -204,13 +209,15 @@ type candidate_facts = { cf_id_rank : int; cf_excluded : bool;
                          cf_raw_title_match : title_match_facts;
                          cf_eff_title_match : title_match_facts option;
                          cf_swapped_artist_matches : bool;
-                         cf_swapped_title_matches : bool }
+                         cf_swapped_title_matches : bool;
+                         cf_channel : channel_kind }
 
 type accepted_verdict = { av_id_rank : int; av_tier : match_tier;
                           av_rank : int; av_duration_delta_s : int;
                           av_artist_evidence : artist_evidence;
                           av_title_evidence : title_evidence;
-                          av_has_isrc : bool; av_preferred_isrc : bool }
+                          av_has_isrc : bool; av_preferred_isrc : bool;
+                          av_channel : channel_kind }
 
 type evaluation =
 | EV_accepted of accepted_verdict
@@ -279,7 +286,8 @@ let try_artist_match th r c artist_ok delta =
 let make_verdict c tier rank delta ae te has_isrc preferred =
   { av_id_rank = c.cf_id_rank; av_tier = tier; av_rank = rank;
     av_duration_delta_s = delta; av_artist_evidence = ae; av_title_evidence =
-    te; av_has_isrc = has_isrc; av_preferred_isrc = preferred }
+    te; av_has_isrc = has_isrc; av_preferred_isrc = preferred; av_channel =
+    c.cf_channel }
 
 (** val match_non_isrc :
     thresholds -> reference_facts -> candidate_facts -> int -> evaluation **)
@@ -408,6 +416,13 @@ let pref_order = function
 | true -> 0
 | false -> Stdlib.Int.succ 0
 
+(** val channel_order : channel_kind -> int **)
+
+let channel_order = function
+| CK_topic -> 0
+| CK_artist -> Stdlib.Int.succ 0
+| CK_other -> Stdlib.Int.succ (Stdlib.Int.succ 0)
+
 (** val has_isrc_order : bool -> int **)
 
 let has_isrc_order = function
@@ -433,20 +448,31 @@ let better_or_equal a b =
                       then true
                       else if (<) b.av_rank a.av_rank
                            then false
-                           else let ha = has_isrc_order a.av_has_isrc in
-                                let hb = has_isrc_order b.av_has_isrc in
-                                if (<) ha hb
+                           else let ca = channel_order a.av_channel in
+                                let cb = channel_order b.av_channel in
+                                if (<) ca cb
                                 then true
-                                else if (<) hb ha
+                                else if (<) cb ca
                                      then false
-                                     else if (<) a.av_duration_delta_s
-                                               b.av_duration_delta_s
+                                     else let ha = has_isrc_order a.av_has_isrc
+                                          in
+                                          let hb = has_isrc_order b.av_has_isrc
+                                          in
+                                          if (<) ha hb
                                           then true
-                                          else if (<) b.av_duration_delta_s
-                                                    a.av_duration_delta_s
+                                          else if (<) hb ha
                                                then false
-                                               else (<=) a.av_id_rank
-                                                      b.av_id_rank
+                                               else if (<)
+                                                         a.av_duration_delta_s
+                                                         b.av_duration_delta_s
+                                                    then true
+                                                    else if (<)
+                                                              b.av_duration_delta_s
+                                                              a.av_duration_delta_s
+                                                         then false
+                                                         else (<=)
+                                                                a.av_id_rank
+                                                                b.av_id_rank
 
 (** val better_match :
     accepted_verdict -> accepted_verdict -> accepted_verdict **)
@@ -467,3 +493,24 @@ let rec select_winner th r = function
       | Some w -> Some (better_match v w)
       | None -> Some v)
    | EV_rejected (_, _) -> select_winner th r rest)
+
+type pair_choice =
+| PC_both
+| PC_first
+| PC_second
+
+(** val settle_pair :
+    thresholds -> int -> int -> int -> bool -> edition_flags -> edition_flags
+    -> pair_choice **)
+
+let settle_pair th reference_s first_s second_s isrcs_differ first_ed second_ed =
+  if negb isrcs_differ
+  then PC_both
+  else if (&&)
+            ((<=) (abs_diff first_s second_s) th.th_cross_service_max_delta)
+            (editions_compatible first_ed second_ed)
+       then PC_both
+       else if (<) (abs_diff second_s reference_s)
+                 (abs_diff first_s reference_s)
+            then PC_second
+            else PC_first

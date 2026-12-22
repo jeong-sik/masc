@@ -17,4 +17,5 @@ Extraction Language OCaml.
 Extraction "radio_recording_laws.ml"
   is_derivative_only is_unplugged_equivalent same_editions editions_compatible
   choose_pure_noise_repair cross_script_pair default_thresholds abs_diff
-  decide_candidate tier_order pref_order has_isrc_order better_or_equal better_match select_winner.
+  decide_candidate tier_order pref_order channel_order has_isrc_order better_or_equal better_match select_winner
+  settle_pair.

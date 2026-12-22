@@ -152,6 +152,12 @@ type rejection_reason =
   | Title_mismatch
 [@@deriving enumerate]
 
+type pair_choice = L.pair_choice =
+  | PC_both
+  | PC_first
+  | PC_second
+[@@deriving enumerate]
+
 let source_kind_name = function
   | Apple_music -> "apple_music"
   | Spotify -> "spotify"
@@ -201,6 +207,11 @@ let rejection_reason_name = function
   | Artist_mismatch -> "artist_mismatch"
   | Title_mismatch -> "title_mismatch"
 
+let pair_choice_name = function
+  | PC_both -> "both"
+  | PC_first -> "first"
+  | PC_second -> "second"
+
 let of_name name all s = List.find_opt (fun x -> String.equal (name x) s) all
 let source_kind_of_name s = of_name source_kind_name all_of_source_kind s
 let edition_marker_of_name s = of_name edition_marker_name all_of_edition_marker s
@@ -226,6 +237,8 @@ type candidate_track = {
   id : string;
   artist : string;
   title : string;
+  raw_title : string option;
+  channel : string option;
   duration_s : int;
   isrc : isrc option;
   playable : bool;
@@ -774,7 +787,7 @@ let fold_spans_with_index spans =
   done;
   (Array.of_list (List.rev !rev_folded), idx, !count)
 
-(* Strictly check only the 5 dash-qualifier families from search.py _DASH_QUALIFIER_RE. *)
+(* Strictly check only the 5 dash-qualifier families. *)
 let is_dash_qualifier_only_slice arr raw_pos raw_stop =
   let pos, stop = trim_slice_bounds arr raw_pos raw_stop in
   if pos >= stop then false
@@ -2005,7 +2018,15 @@ let rejection_reason_of_law = function
   | L.RR_artist_mismatch -> Artist_mismatch
   | L.RR_title_mismatch -> Title_mismatch
 
-let title_match_facts_of ~title ~raw_title ~cand_title : L.title_match_facts =
+(* The song's own name inside a title such as "Meaning of you (너의 의미)". A
+   video's shortened title can lose it, so its full title is read too. *)
+let inner_title ~title ~raw_title =
+  match extract_bilingual_inner_title title with
+  | Some _ as hit -> hit
+  | None -> Option.bind raw_title extract_bilingual_inner_title
+
+let title_match_facts_of ~title ~raw_title (cand : candidate_track) : L.title_match_facts =
+  let cand_title = cand.title in
   let ref_full = title ^ " " ^ raw_title in
   let exact = title_matches title cand_title in
   let ref_core = core_title_key ~strip_live_tags:false title in
@@ -2013,12 +2034,8 @@ let title_match_facts_of ~title ~raw_title ~cand_title : L.title_match_facts =
     (not (String.equal ref_core ""))
     && String.equal ref_core (core_title_key ~strip_live_tags:false cand_title)
   in
-  let ref_inner =
-    match extract_bilingual_inner_title title with
-    | Some _ as hit -> hit
-    | None -> extract_bilingual_inner_title raw_title
-  in
-  let cand_inner = extract_bilingual_inner_title cand_title in
+  let ref_inner = inner_title ~title ~raw_title:(Some raw_title) in
+  let cand_inner = inner_title ~title:cand_title ~raw_title:cand.raw_title in
   let bilingual =
     (match ref_inner with
      | Some ri -> title_matches ri cand_title
@@ -2054,6 +2071,17 @@ let ref_facts_of (ref_track : reference_track) (plan : internal_plan) : L.refere
     rf_has_channel_alias = Option.is_some plan.public.channel_alias;
     rf_swapped_editions;
   }
+
+(* YouTube makes a channel named "<artist> - Topic" for the recordings a label
+   delivers. The key drops the dash. *)
+let channel_kind_of ~artist channel : L.channel_kind =
+  match channel with
+  | None -> L.CK_other
+  | Some name ->
+      let key = norm_key name in
+      if String.equal key (norm_key (artist ^ " topic")) then L.CK_topic
+      else if String.equal key (norm_key artist) then L.CK_artist
+      else L.CK_other
 
 let candidate_facts_of
     ~(ref_track : reference_track)
@@ -2100,16 +2128,21 @@ let candidate_facts_of
     cf_isrc_rel;
     cf_has_isrc;
     cf_is_preferred_isrc;
-    cf_editions = edition_flags_of_title cand.title;
+    cf_editions =
+      edition_flags_of_title
+        (match cand.raw_title with
+         | Some full -> cand.title ^ " " ^ full
+         | None -> cand.title);
     cf_primary_artist_matches = artist_matches plan.public.effective_artist cand.artist;
     cf_alias_artist_matches;
-    cf_raw_title_match = title_match_facts_of ~title:raw_title ~raw_title ~cand_title:cand.title;
+    cf_raw_title_match = title_match_facts_of ~title:raw_title ~raw_title cand;
     cf_eff_title_match =
       (if has_eff_alt then
-         Some (title_match_facts_of ~title:eff_title ~raw_title ~cand_title:cand.title)
+         Some (title_match_facts_of ~title:eff_title ~raw_title cand)
        else None);
     cf_swapped_artist_matches;
     cf_swapped_title_matches;
+    cf_channel = channel_kind_of ~artist:plan.public.effective_artist cand.channel;
   }
 
 let match_record_of_verdict (cand : candidate_track) (v : L.accepted_verdict) : match_record =
@@ -2188,3 +2221,18 @@ let select_best ref_track ~excluded_ids ~preferred_isrc candidates =
               facts_list
           in
           { winner; evaluations })
+
+let settle_pair ~duration_s (first : candidate_track) (second : candidate_track) =
+  let isrcs_differ =
+    match (first.isrc, second.isrc) with
+    | Some a, Some b -> not (equal_isrc a b)
+    | Some _, None | None, Some _ | None, None -> false
+  in
+  L.settle_pair
+    L.default_thresholds
+    duration_s
+    first.duration_s
+    second.duration_s
+    isrcs_differ
+    (edition_flags_of_title first.title)
+    (edition_flags_of_title second.title)

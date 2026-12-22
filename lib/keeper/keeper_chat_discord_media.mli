@@ -23,6 +23,9 @@ val embed : t -> Discord_rest_client.embed -> unit
 
 type pending = { embeds : int; uploads : int }
 
+val has_files : t -> bool
+(** At least one local file was eligible for delivery in this attempt. *)
+
 val pending : t -> pending option
 (** Count the withheld payload without reading or sending any file. *)
 

@@ -1,11 +1,8 @@
 let redact = Observability_redact.redact_text
 
-type disposition = Include_media | Omit_media
+type disposition = Connector_laws.media_disposition = Include_media | Omit_media
 
-let disposition = function
-  | Keeper_turn_outcome.Visible_reply | No_visible_reply -> Include_media
-  | Input_restart | Terminal_effect_settled | Continuation_checkpoint
-  | Awaiting_gate_approval -> Omit_media
+let disposition outcome = snd (Connector_laws.reply_plan outcome None)
 
 type item =
   { dedup_key : string
@@ -26,6 +23,8 @@ type batch =
 type limit = File_count | Total_bytes
 
 let empty = { entries = By_id.empty; order_rev = []; total_bytes = 0 }
+
+let count batch = List.length batch.order_rev
 
 let items batch = List.rev_map (fun key -> By_id.find key batch.entries) batch.order_rev
 
@@ -338,3 +337,37 @@ let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
             ; title
             ; content_type = Voice_bridge_core.clip_content_type format
             ; bytes })
+
+(* Approval authorizes the pending action, not an extra file share. No bytes
+   or attachment identifiers survive this run for an automatic replay. *)
+let status_text ~has_files kind =
+  let status = Keeper_chat_blocks.status_kind_connector_text kind in
+  match kind, has_files with
+  | Keeper_chat_blocks.Awaiting_gate_approval, true ->
+    status ^ "\n첨부 파일은 보내지 않았습니다. 작업을 승인해도 파일은 자동으로 전송되지 않습니다."
+  | Awaiting_gate_approval, false | Continuation_checkpoint, _ -> status
+;;
+
+type loss = Not_sent | Unconfirmed
+type 'error missing = { first : 'error; refused : bool; unknown : bool }
+
+let missing prior evidence error =
+  let prior = Option.value prior ~default:{ first = error; refused = false; unknown = false } in
+  Some (match evidence with
+    | Not_sent -> { prior with refused = true }
+    | Unconfirmed -> { prior with unknown = true })
+;;
+
+let settle_files ~body ~tell missing delivery =
+  match delivery, missing with
+  | Error _, _ | Ok (), None -> delivery
+  | Ok (), Some { first; refused; unknown } ->
+    if not body then Error first
+    else
+      let content =
+        (if refused then ["전송되지 않은 첨부 파일이 있습니다."] else [])
+        @ (if unknown then ["전송 여부를 확인하지 못한 첨부 파일이 있습니다."] else [])
+        |> String.concat "\n"
+      in
+      match tell ~content with Ok () -> Ok () | Error _ -> Error first
+;;

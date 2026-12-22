@@ -106,7 +106,9 @@ val adapter_loop :
     must deliver its final text or error, including any overflow, or delete
     its draft. At [Run_finished], rich messages and uploads are sent
     before settlement, with or without [reply_to_message_id]. The callback
-    includes any failures and defaults to a no-op.
+    includes file failures for a media-only reply. After a confirmed text,
+    missing or unconfirmed files fail delivery if the notice also fails.
+    The callback defaults to a no-op.
 
     The loop exits after one turn; the caller must restart it for
     subsequent turns. *)

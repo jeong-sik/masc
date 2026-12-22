@@ -111,10 +111,12 @@ let upload (item : Media.item) =
 
 type pending = { embeds : int; uploads : int }
 
+let has_files t = Media.count t.files > 0
+
 (* Count the contents without opening the store, computing filenames or
    preparing an upload after the turn has failed. *)
 let pending t =
-  let uploads = List.length (Media.items t.files) in
+  let uploads = Media.count t.files in
   match t.writes_rev, uploads with
   | [], 0 -> None
   | writes, _ -> Some { embeds = List.length writes; uploads }

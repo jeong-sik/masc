@@ -2270,14 +2270,13 @@ let test_local_media_delivery () =
        let voice_token = Voice_bridge_core.fresh_audio_token () in
        let audio_file = Filename.concat audio_dir (voice_token ^ ".mp3") in
        Fs_compat.save_file audio_file audio_bytes;
-       let run_with ?base_url ?on_visible_reply ~upload_file events =
+       let run_with ?base_url ?on_visible_reply ?(send_plain = fun ~content:_ -> Ok ()) ~upload_file events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
          let stream = Masc.Keeper_chat_events.create () in
          List.iter (Masc.Keeper_chat_events.publish stream) events;
          Masc.Keeper_chat_events.close stream;
-         S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
-           ~send_plain:(fun ~content:_ -> Ok ())
+         S.adapter_loop ~keeper_name:feedback_keeper ~events:stream ~send_plain
            ~send_blocks:(fun ~content:_ ~blocks ->
              sent_blocks := blocks @ !sent_blocks;
              Ok ())
@@ -2379,9 +2378,9 @@ let test_local_media_delivery () =
            (Masc_http_client.Request_failed
               (Masc_http_client.Pool.Exchange_failed "connection reset")) in
        List.iter (fun failure ->
-         let attempted = ref [] in
+         let attempted = ref [] and notices = ref [] in
          let blocks, results =
-           run_with ~base_url
+           run_with ~base_url ~send_plain:(fun ~content -> notices := content :: !notices; Ok ())
              ~upload_file:(fun ~filename ~title:_ ~content_type:_ ~bytes:_ ->
                attempted := filename :: !attempted;
                Error failure)
@@ -2393,7 +2392,10 @@ let test_local_media_delivery () =
              ; reply_details ("![chart](" ^ base_url ^ local_url ^ ")")
              ; run_finished ]
          in
-         check bool "share error survives text delivery" true (results = [Error failure]);
+         check bool "text and explicit omission settle together" true (results = [Ok ()]);
+         let notice = if failure = refusal then "전송되지 않은 첨부 파일이 있습니다."
+           else "전송 여부를 확인하지 못한 첨부 파일이 있습니다." in
+         check (list string) "one safe notice distinguishes a lost response" [notice] !notices;
          check (list string) "one attempt per file" ["chart.png"; "voice.mp3"] (List.rev !attempted);
          check bool "no private image block or public playback token" false
            (List.exists (fun block ->
@@ -2401,7 +2403,7 @@ let test_local_media_delivery () =
               contains json "\"image_url\"" || contains json voice_token) blocks))
          [refusal; unanswered];
        let rel_fallback_blocks, rel_fallback_outcomes =
-         run_with
+         run_with ~send_plain:(fun ~content:_ -> Error unanswered)
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
              Error (Slack_rest_client.refusal_of_code "missing_scope"))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2b"; thread_id = "t2b" }
@@ -2460,8 +2462,8 @@ let test_local_media_delivery () =
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r3" }
            ]
        in
-       check bool "a malformed clip has no successful delivery" true
-         (match ext_outcomes with [Error (Slack_rest_client.Other _)] -> true | _ -> false);
+       check bool "a malformed clip is reported alongside the delivered text" true
+         (ext_outcomes = [Ok ()]);
        check int "external URLs and traversal tokens never call upload_file" 0
          !ext_uploads;
        check bool "external image stays URL block" true
@@ -2492,8 +2494,8 @@ let test_local_media_delivery () =
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r4" }
            ]
        in
-       check bool "a later image block preserves the original upload error" true
-         (merged_outcomes = [ Error refusal ]);
+       check bool "a later image block does not undo the file notice" true
+         (merged_outcomes = [Ok ()]);
        check (list (option string)) "title merged from later Image_block"
          [ Some "Merged caption" ] !merged_titles;
        check bool "a duplicate reference cannot post the local URL" false
@@ -2622,8 +2624,8 @@ let test_local_media_delivery () =
            { index = 0; media_type = "image/png"; source_type = Agent_core.Types.Base64_kind
            ; media_ref = local_url; response = { response_generation = 0; response_scope = 0 } } in
        let held = [started; made meta.id; delta; link_block] in
-       let control tail =
-         let blocks, outcomes = run_with ~base_url ~upload_file:no_upload
+       let control ?(upload_file = no_upload) tail =
+         let blocks, outcomes = run_with ~base_url ~upload_file
              (held @ tail @ [run_finished]) in
          check bool "control turn settles once" true (outcomes = [Ok ()]);
          blocks
@@ -2634,12 +2636,30 @@ let test_local_media_delivery () =
          [ []; [reply_details ~turn_outcome:Outcome.Input_restart ""]
          ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""; effect_completed] ];
        List.iter (fun receipt ->
-         let blocks = control
+         let uploads = ref 0 in
+         let upload_file ~filename:_ ~title:_ ~content_type:_ ~bytes:_ =
+           incr uploads; Ok "F_CHECKPOINT" in
+         let blocks = control ~upload_file
              (reply_details ~turn_outcome:Outcome.Continuation_checkpoint "" :: receipt) in
-         check int "checkpoint sends just its status" 1 (List.length blocks);
-         check bool "no duplicate link" false
-           (List.exists (fun block -> contains (json_string block) "https://example.com") blocks))
+         check int "a checkpoint uploads its image once" 1 !uploads;
+         check int "the link and the status" 2 (List.length blocks);
+         check int "the link once" 1
+           (List.length (List.filter (fun block ->
+              contains (json_string block) "https://example.com") blocks));
+         let blocks = control
+             (reply_details ~turn_outcome:Outcome.Awaiting_gate_approval "" :: receipt) in
+         check int "a recorded approval releases no media" 1 (List.length blocks);
+         let wire = json_string (List.hd blocks) in
+         check bool "the status explains that approval cannot send these files" true
+           (contains wire "작업을 승인해도 파일은 자동으로 전송되지 않습니다.");
+         List.iter (fun private_value -> check bool "no file references on the approval" false
+             (contains wire private_value)) [meta.id; "chart.png"; "https://example.com"])
          [ []; [effect_completed] ];
+       let restart = E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some 1 } in
+       let status = control [restart; reply_details ~turn_outcome:Outcome.Awaiting_gate_approval ""] in
+       check int "one status after a new attempt" 1 (List.length status);
+       check bool "an earlier attempt's files are not missing from this one" false
+         (contains (json_string (List.hd status)) "첨부 파일");
        (match Attachment_store.delete_unreferenced store ~sha256:meta.sha256 with
         | Ok true -> ()
         | Ok false -> fail "missing chart fixture"
@@ -2656,8 +2676,9 @@ let test_local_media_delivery () =
                  receipts := (Option.is_some answer, Result.is_ok result) :: !receipts)
                [started; event; details; run_finished]
            in
-           check bool "unavailable file fails the complete delivery" true
-             (match outcomes with [Error (Slack_rest_client.Other _)] -> true | _ -> false);
+           check bool "a missing file needs a delivered body and a notice" true
+             (if body then outcomes = [Ok ()]
+              else match outcomes with [Error (Slack_rest_client.Other _)] -> true | _ -> false);
            check (list (pair bool bool)) "only a delivered body has an answer receipt"
              [body, body] !receipts;
            check bool "no broken local URLs" false

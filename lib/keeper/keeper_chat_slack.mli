@@ -220,12 +220,16 @@ val adapter_loop :
     The selected attempt can carry external links and images as blocks
     and Keeper-generated attachments and voice as file uploads. A media-only
     reply sends them on their own. A restart or terminal external post
-    sends none. A status outcome sends only its status block.
+    sends none. A checkpoint can share the selected attempt's files.
+    An approval wait with queued files explains that they were withheld
+    and that approving the action will not automatically send them.
     [Tool_context_block] stays out of the conversation.
 
     [base_url] identifies the local server for attachment URLs. The default
     is {!Env_config_core.masc_http_base_url}. Failed uploads and missing
-    files fail delivery without posting a local URL.
+    files never post a local URL. If the text arrived, one notice reports
+    missing or unconfirmed attachments. A missing file fails a media-only
+    reply and any reply where this notice fails.
 
     With [Some release] as [release_reply], the channel receives only the
     settled public answer and its selected attachments, once [release]

@@ -1841,12 +1841,14 @@ let test_a_model_call_sent_again_is_readable () =
       let shown = List.filter_map (fun (entry : L.journaled_event) ->
         match entry.event with
         | E.Agent_core_thinking_delta _ -> Some "thinking"
+        | E.Model_content_activity {content_scope; state = E.Content_ended; _} ->
+          Some (Printf.sprintf "%d ended" content_scope)
         | E.Text_delta {text; response = E.Observed_response {response_scope; _}} ->
           Some (Printf.sprintf "%d:%s" response_scope text)
         | _ -> None) entries in
       Stream.finish stream Stream.Cancelled;
       Alcotest.(check (list string)) "the cut thinking, then the second response"
-        ["thinking"; "1:answer\n"] shown))
+        ["thinking"; "0 ended"; "1:answer\n"] shown))
 ;;
 
 let test_text_owner_codec () =

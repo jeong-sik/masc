@@ -11,11 +11,16 @@
     without a message per call. {!Keeper_chat_slack} shows the same calls as
     task cards on its streamed reply instead, titled by {!label}.
 
-    The renderer names each call by one argument ({!tool_subject}). *)
+    Channel trails never retain tool inputs. Only explicit operator
+    projections may name a call by one argument ({!tool_subject}). *)
 
 type t
 
 val create : unit -> t
+(** Detailed trail for the operator. *)
+
+val for_channel : unit -> t
+(** Discard tool input deltas and snapshots at ingestion. *)
 
 val on_event : t -> Keeper_chat_events.keeper_chat_event -> unit
 (** Feed one chat event. [Tool_call_start] opens a call, [Tool_call_args]

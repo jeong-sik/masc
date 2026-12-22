@@ -505,6 +505,9 @@ tcp_listen_backlog = 128
 # Largest inbound connector message the channel gate admits, in bytes, at
 # least 1. MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH in the environment comes first.
 channel_gate_max_content_bytes = 262144
+# Local batching of Slack and Discord previews in seconds, strictly positive.
+# A provider Retry-After takes precedence. Final replies skip local batching.
+connector_preview_interval_sec = 1.0
 # Maximum HTTP request body size accepted by the server, in bytes, at least 1
 # (20 MiB). Oversized requests respond with 413 Payload Too Large.
 max_body_bytes = 20971520

@@ -213,6 +213,12 @@ module Transport : sig
       address before that file is applied, so
       [Server_bootstrap_http.resolve_host] reads the workspace's key itself. *)
 
+  val connector_preview_interval_store_name : string
+  val connector_preview_interval_toml_key : string
+  val connector_preview_interval_sec : unit -> float
+  (** [transport.connector_preview_interval_sec] batches Slack and Discord
+      preview edits. Terminal delivery is independent of this interval. *)
+
   val max_body_bytes_env : string
   val max_body_bytes_toml_key : string
 

@@ -7,17 +7,17 @@
     {!Keeper_chat_tool_trail}). When that response turns into a tool call its
     text leaves the draft. At [Run_finished] the draft becomes the answer
     Reply_details names, or is deleted when the turn left no answer here.
-    Live edits are paced at [min_edit_interval_s] (Discord rate limit: 5
-    edits / 5 s); the terminal edit or delete waits out one 429. Draft
+    Live edits use [transport.connector_preview_interval_sec] and respect
+    Discord's Retry-After. Rich messages and terminal writes share the
+    provider pause with previews and skip the local interval. Draft
     content holds back the current trailing non-whitespace segment
     until a delimiter arrives, so partial secret-like tokens are not published
     before the redactor can see the complete token.
 
     While the run is active, the production adapter refreshes Discord's
     native typing indicator. Tool lifecycle events never create standalone
-    tool messages. The trail carries each call's name and the one argument it
-    acted on -- a path, a command, a search pattern -- which a channel with
-    readers beyond the keeper's operator should be bound with in mind.
+    tool messages. A channel's trail carries the names of tools.
+    Arguments and results stay off the channel.
 
     @since 2.145.0 *)
 
@@ -53,9 +53,9 @@ val adapter_loop :
     - [Text_delta]: extends or replaces the preview. The first preview text
       a reader can see creates the draft with a POST; later changes PATCH it.
     - [Tool_call_start], [Native_tool_start]: the open response's text leaves
-      the draft. When Discord holds that text, the edit waits out the rest of
-      the edit interval rather than being skipped. Tool argument events
-      update the trail rows.
+      the draft. When Discord may hold that text, including after an
+      ambiguous edit, only a provider pause can delay removal. Tool
+      admission may rename a row. Argument events stay off the channel.
     - [Agent_core_runtime_attempt_started]: the interrupted attempt's text
       leaves the draft by the same rule.
     - [Reply_details]: settles what the run delivers, through
@@ -69,7 +69,10 @@ val adapter_loop :
     - [Event_error]: the draft becomes the error notice, or one is posted.
     - The bus closing before [Run_finished] or [Event_error]: the draft is
       deleted, and the settlement is an error naming the missing terminal.
-    - [Link_block], [Image_block], [Audio_block]: rich block embeds.
+    - [Link_block], [Image_block], [Audio_block]: once a draft may exist,
+      hold these posts in arrival order until [Run_finished] settles the
+      draft. A slow create-message route cannot strand the preview. A
+      provider pause already received still applies to every write.
 
     [base_url] is used to build public voice-audio URLs; when omitted the
     configured {!Env_config_core.masc_http_base_url} is used.
@@ -154,7 +157,7 @@ module For_testing : sig
       exercising the real event-loop state machine. [show_activity] represents
       one native typing refresh; its failure is observational and never settles
       [on_send_result]. [now] and [sleep] make edit pacing deterministic;
-      [sleep] defaults to the clock's, and without either an edit that must
-      happen goes out at once. [fresh_nonce] makes the per-reply
+      [sleep] defaults to the clock's. Without either, a required write
+      during a provider pause returns the refusal. [fresh_nonce] makes the per-reply
       create-message nonce deterministic. *)
 end

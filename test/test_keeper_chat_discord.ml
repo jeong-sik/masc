@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?release_reply ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?release_reply ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -19,7 +19,7 @@ let run_adapter ?release_reply ?on_visible_reply ?show_activity ?now ?sleep ?fre
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  D.adapter_loop ?release_reply ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  D.adapter_loop ?release_reply ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -325,7 +325,7 @@ let test_streamed_response_owner_survives_retry () =
   check_single_ok "response ownership terminal result" outcomes;
   check (list string) "the first response opens the draft" ["old "] (List.rev !posts);
   check (list string) "retired response bytes do not return after retry"
-    ["newer "; "fresh"] (List.rev !edits)
+    ["newer "; "응답을 준비하고 있습니다."; "fresh"] (List.rev !edits)
 
 let test_a_settled_adapter_delivers_nothing_the_turn_publishes_after_it () =
   let sends = ref [] in
@@ -697,6 +697,57 @@ let test_tool_activity_uses_native_surface_without_messages () =
    successful one. Leaving last_edit_time stale let the very next token retry
    immediately, so a 429 window attracted one edit attempt per token. The
    failure must re-arm the throttle. *)
+let test_stream_backoff_is_respected_at_settlement () =
+  let ts = ref 0. and edits = ref [] and waits = ref [] in
+  let now () = !ts in
+  let sleep s = ts := !ts +. s; waits := s :: !waits in
+  let ticks = ref [0.; 2.; 2.; 2.; 4.; 5.] in
+  let clock () =
+    (match !ticks with [] -> () | t :: rest -> ts := t; ticks := rest);
+    now ()
+  in
+  let outcomes =
+    run_adapter ~now:clock ~sleep
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+      ~edit_message:(fun ~message_id:_ ~content ->
+        edits := content :: !edits;
+        if List.length !edits = 1 then
+          Error (Discord_rest_client.Rate_limited { request_id = "limited"; retry_after_sec = 10. })
+        else Ok ())
+      ~send_message:(fun ~content:_ -> fail "reuse the draft")
+      [ Masc.Keeper_chat_events.Run_started {run_id="run"; thread_id="room"}
+      ; Masc.Keeper_chat_events.Text_delta {text="a "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="b "; response=Server_text}
+      ; Masc.Keeper_chat_events.Text_delta {text="c "; response=Server_text}
+      ; Masc.Keeper_chat_events.Run_finished {run_id="run"}
+      ]
+  in
+  check_single_ok "final edit" outcomes;
+  check (list string) "no extra write during a provider pause" ["a b "; "a b c "] (List.rev !edits);
+  check (list (float 0.0001)) "settlement waits through the remaining pause" [7.] !waits
+;;
+
+let test_stable_draft_is_independent_of_chunk_boundaries () =
+  let module Draft = Masc.Keeper_chat_reply_draft in
+  let chunks = ["한"; "글 "; "문장\t끝"; "\n"; "last"; "Word"] in
+  let _ =
+    List.fold_left
+      (fun (draft, full) text ->
+         let draft = Draft.append_text draft ~response:Server_text text in
+         let full = full ^ text in
+         check string "stable prefix" (Draft.stable_prefix full) (Draft.stable_preview draft);
+         check string "full text" full (Draft.preview draft);
+         draft, full)
+      (Draft.empty, "") chunks
+  in
+  let long = List.init 10000 (fun _ -> "z") in
+  let full =
+    List.fold_left (fun d -> Draft.append_text d ~response:Server_text) Draft.empty long
+  in
+  check string "one long open token" "" (Draft.stable_preview full);
+  check int "all pieces survive settlement" 10000 (String.length (Draft.preview full))
+;;
+
 let test_failed_stream_edit_rearms_the_throttle () =
   let times = ref [ 10.0; 11.2; 11.3; 11.4; 12.5; 12.6 ] in
   let now () =
@@ -854,6 +905,153 @@ let test_rich_only_reply_reports_delivery_failure () =
   check_single_network_error "referenced image failure" "embed send failed"
     (run ~reply_to_message_id:"901" ());
   check_single_ok "an ordinary channel keeps its primary text receipt" (run ())
+
+let limited_for retry_after_sec =
+  Error (Discord_rest_client.Rate_limited { request_id = "limited"; retry_after_sec })
+
+let test_draft_and_rich_messages_share_backoff () =
+  let image = Masc.Keeper_chat_events.Image_block
+      { url = "https://example.com/image.png"; caption = None } in
+  let audio = Masc.Keeper_chat_events.Audio_block
+      { token = "clip"; mime = "audio/wav"; message_text = "clip"; duration_sec = None } in
+  let time = ref 0. and writes = ref [] in
+  let note what = writes := (what, !time) :: !writes in
+  let outcomes =
+    run_adapter ~base_url:"https://masc.example.com" ~reply_to_message_id:"901" ~now:(fun () -> !time)
+      ~sleep:(fun seconds -> time := !time +. seconds)
+      ~post_message:(fun ~nonce:_ ~content:_ -> note "preview"; limited_for 2.)
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no draft was created")
+      ~send_embed:(fun ~reply_to_message_id:_ _ -> note "image"; limited_for 3.)
+      ~send_message:(fun ~content ->
+        if String.equal content "answer" then (note "final"; Ok ())
+        else (note "audio"; limited_for 4.))
+      [ reply_started; reply_text "a "; image; reply_text "b "; audio
+      ; reply_text "c "; reply_details "answer"; reply_finished ]
+  in
+  check (list (pair string (float 0.0001))) "each POST honors the previous deadline"
+    [ "preview", 0.; "image", 2.; "audio", 5.; "final", 9. ] (List.rev !writes);
+  match outcomes with
+  | [ Error (Discord_rest_client.Rate_limited { retry_after_sec = 3.; _ }) ] -> ()
+  | _ -> fail "referenced reply must retain the first rich delivery failure"
+
+let test_limited_rich_post_cannot_strand_a_draft () =
+  let image = Masc.Keeper_chat_events.Image_block
+      { url = "https://example.com/plot.png"; caption = None } in
+  let link = Masc.Keeper_chat_events.Link_block
+      { url = "https://example.com/report"; title = "Report"; description = None; image = None } in
+  let run (first, second, expected) =
+    let calls = ref [] in
+    let note name = calls := name :: !calls in
+    let delay = Masc_http_client.default_request_timeout_sec +. 1. in
+    let outcomes =
+      run_adapter ~reply_to_message_id:"901" ~now:(fun () -> 0.)
+        ~sleep:(fun _ -> fail "the provider pause exceeds the request deadline")
+        ~post_message:(fun ~nonce:_ ~content:_ -> note "draft"; Ok "42")
+        ~edit_message:(fun ~message_id ~content ->
+          check string "edit the original draft" "42" message_id;
+          note content;
+          Ok ())
+        ~send_message:(fun ~content:_ -> fail "do not post the answer twice")
+        ~send_embed:(fun ~reply_to_message_id (embed : Discord_rest_client.embed) ->
+          check (option string) "original reply target" (Some "901") reply_to_message_id;
+          note (if Option.is_some embed.image then "image" else "link");
+          limited_for delay)
+        [reply_started; reply_text "draft "; first; second; reply_details "answer"; reply_finished]
+    in
+    check (list string) "final PATCH precedes the refused POST and its pause holds subsequent writes"
+      ["draft"; "answer"; expected] (List.rev !calls);
+    check bool "the referenced reply still reports the media refusal" true
+      (outcomes = [limited_for delay])
+  in
+  List.iter run [image, link, "image"; link, image, "link"]
+;;
+
+let held_image =
+  Masc.Keeper_chat_events.Agent_core_media_delta
+    { index = 0; media_type = "image/png"; source_type = Agent_core.Types.Base64_kind
+    ; media_ref = "https://private.example/old.png"
+    ; response = { response_generation = 1; response_scope = 1 } }
+
+let held_posts =
+  let module E = Masc.Keeper_chat_events in
+  [ E.Image_block { url = "https://private.example/draft.png"; caption = Some "private figure" }
+  ; E.Link_block
+      { url = "https://private.example/report"; title = "private report"
+      ; description = None; image = Some "https://private.example/thumbnail.png" }
+  ; E.Audio_block
+      { token = "private-clip"; mime = "audio/wav"; message_text = "private transcript"
+      ; duration_sec = None }
+  ; held_image ]
+
+let test_failed_turn_accounts_for_held_posts () =
+  let run ?reply_to_message_id edit =
+    let calls = ref [] and visible = ref [] in
+    let outcomes =
+      run_adapter ?reply_to_message_id ~base_url:"https://private.example"
+        ~on_visible_reply:(fun ~answer result -> visible := (answer, result) :: !visible)
+        ~post_message:(fun ~nonce:_ ~content -> calls := content :: !calls; Ok "42")
+        ~edit_message:(fun ~message_id ~content ->
+          check string "the existing draft" "42" message_id;
+          calls := content :: !calls; edit)
+        ~send_message:(fun ~content:_ -> fail "no audio or second notice")
+        ~send_embed:(fun ~reply_to_message_id:_ _ -> fail "no failed-attempt embeds")
+        ([ reply_started; reply_text "draft " ] @ held_posts
+         @ [ Masc.Keeper_chat_events.Event_error { message = "private provider detail" } ])
+    in
+    check (list string) "only the draft and public error edit"
+      [ "draft "; "Keeper error: The Keeper turn failed." ] (List.rev !calls);
+    check bool "the visible receipt belongs to the error notice" true
+      (!visible = [ None, edit ]);
+    outcomes
+  in
+  check_single_network_error "the original PATCH error has priority" "edit failed"
+    (run ~reply_to_message_id:"901" (Error (Discord_rest_client.Network "edit failed")));
+  List.iter (fun reply_to_message_id ->
+    match run ?reply_to_message_id (Ok ()) with
+    | [ Error (Discord_rest_client.Other { request_id; reason; body_bytes }) ] ->
+      check string "local omission" "keeper_chat_discord.media_withheld" request_id;
+      check int "no request body" 0 body_bytes;
+      check string "only the cause and counts leave the adapter"
+        "Discord withheld media because the turn failed (images=2, links=1, audio=1)" reason
+    | _ -> fail "an edited error notice cannot confirm the queued media")
+    [ Some "901"; None ]
+;;
+
+let test_retry_does_not_publish_held_posts () =
+  let module E = Masc.Keeper_chat_events in
+  let images = ref [] in
+  let next = "https://example.com/answer.png" in
+  let outcomes =
+    run_adapter ~base_url:"https://private.example" ~reply_to_message_id:"901"
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "42")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> Ok ())
+      ~send_message:(fun ~content:_ -> fail "no audio from the interrupted attempt")
+      ~send_embed:(fun ~reply_to_message_id:_ (embed : Discord_rest_client.embed) ->
+        images := embed.image :: !images; Ok ())
+      ([ reply_started
+       ; E.Text_delta { text = "draft "; response =
+           Observed_response { response_generation = 1; response_scope = 1 } } ]
+       @ held_posts
+       @ [ E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some 1 }
+         ; held_image
+         ; E.Image_block { url = next; caption = None }
+         ; reply_details "new answer"; reply_finished ])
+  in
+  check_single_ok "the selected attempt settled normally" outcomes;
+  check (list (option string)) "only the selected attempt's image" [ Some next ] !images
+;;
+
+let test_zero_delay_post_still_batches_preview () =
+  let posts = ref [] in
+  let outcomes =
+    run_adapter ~now:(fun () -> 0.)
+      ~post_message:(fun ~nonce:_ ~content -> posts := content :: !posts; limited_for 0.)
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no draft was created")
+      ~send_message:(fun ~content -> check string "full answer" "a b c " content; Ok ())
+      [ reply_started; reply_text "a "; reply_text "b "; reply_text "c "; reply_finished ]
+  in
+  check_single_ok "settlement skips local pacing" outcomes;
+  check (list string) "a 429 consumes one preview interval" ["a "] !posts
 
 let test_unanswered_posts_that_all_fail_settle_the_final_error () =
   let outcomes, posts, edits =
@@ -1021,8 +1219,7 @@ let test_a_settled_external_effect_deletes_the_draft () =
        ; run_finished
        ])
 
-(* The server finishes a turn without text quietly only when the turn made
-   media; the media went out as embeds when it arrived. *)
+(* A media-only turn removes its draft before posting the embeds. *)
 let test_a_media_only_turn_deletes_the_draft () =
   check (list string) "the narration goes; the media stays"
     [ "post: Drawing the chart. "; "delete: draft" ]
@@ -1045,12 +1242,9 @@ let test_a_silent_turn_ends_in_the_error_notice () =
        ; Masc.Keeper_chat_events.Event_error { message = "no visible reply" }
        ])
 
-(* With the clock held inside one interval, the narration on screen still
-   leaves when its tool call starts: the edit waits out the interval. *)
-let test_shown_narration_leaves_after_the_interval () =
-  check (list string) "the removal waits, then edits"
+let test_shown_narration_leaves_without_local_wait () =
+  check (list string) "removal and settlement bypass the preview interval"
     [ "post: Let me read. "
-    ; "sleep: 1.0"
     ; "edit: " ^ read_trail
     ; "edit: Done.\n" ^ read_trail
     ]
@@ -1068,7 +1262,6 @@ let test_shown_narration_leaves_after_the_interval () =
 let test_narration_never_shown_needs_no_edit () =
   check (list string) "one removal, then the answer"
     [ "post: Look. "
-    ; "sleep: 1.0"
     ; "edit: " ^ read_trail
     ; "edit: Done.\n```\n\xe2\x94\x9c Read\n\xe2\x94\x94 Grep\n```"
     ]
@@ -1083,8 +1276,56 @@ let test_narration_never_shown_needs_no_edit () =
        ; run_finished
        ])
 
-(* A runtime attempt that ends early leaves its text on screen until the
-   next attempt writes. The restart takes it out by the tool-call rule. *)
+let attempt_restart =
+  Masc.Keeper_chat_events.Agent_core_runtime_attempt_started
+    { runtime_id = Some "next-runtime"; attempt_index = Some 1 }
+
+let test_refused_retirement_keeps_the_original_deadline () =
+  let timeout = Masc_http_client.default_request_timeout_sec in
+  let ticks = ref [-2.; 0.; 0.; 0.; 5.; timeout +. 5.] in
+  let now () =
+    match !ticks with
+    | tick :: rest -> ticks := rest; tick
+    | [] -> timeout +. 5.
+  in
+  let edits = ref [] and sleeps = ref [] in
+  let outcomes =
+    run_adapter ~now ~sleep:(fun seconds -> sleeps := seconds :: !sleeps)
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+      ~edit_message:(fun ~message_id:_ ~content ->
+        edits := content :: !edits;
+        match !edits with [_] -> limited_for (timeout +. 10.) | _ -> Ok ())
+      ~send_message:(fun ~content:_ -> fail "reuse the draft")
+      [ reply_started; said 0 "a "; said 0 "b "; attempt_restart
+      ; reply_details "answer"; reply_finished ]
+  in
+  check_single_ok "settles at the provider's original deadline" outcomes;
+  check (list string) "no retirement PATCH while refused" ["a b "; "answer"] (List.rev !edits);
+  check (list (float 0.0001)) "only the remaining delay" [5.] !sleeps
+
+let test_ambiguous_patch_requires_retirement () =
+  let time = ref 0. and edits = ref [] in
+  let now () =
+    let current = !time in
+    if !edits <> [] then time := 2.;
+    current
+  in
+  let outcomes =
+    run_adapter ~now
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+      ~edit_message:(fun ~message_id:_ ~content ->
+        edits := content :: !edits;
+        if List.length !edits = 2 then Error (Discord_rest_client.Network "timeout")
+        else Ok ())
+      ~send_message:(fun ~content:_ -> fail "reuse the draft")
+      [ reply_started; said 0 "read "; tool_started 0 "Read"; tool_ended 0 "Read"
+      ; said 1 "possibly visible "; attempt_restart; reply_details "answer"; reply_finished ]
+  in
+  check_single_ok "final edit" outcomes;
+  check (list string) "a timed-out edit invalidates the previous trail"
+    [ read_trail; "possibly visible \n" ^ read_trail; read_trail; "answer\n" ^ read_trail ]
+    (List.rev !edits)
+
 let test_a_restarted_attempt_takes_its_narration_out () =
   check (list string) "the interrupted text leaves before the next attempt"
     [ "post: Let me read. "
@@ -1584,6 +1825,10 @@ let () =
             test_live_draft_shortens_text_for_the_trail
         ; test_case "callback once for fallback POST" `Quick
             test_terminal_callback_once_for_fallback_post
+        ; test_case "stable prefix across chunk boundaries" `Quick
+            test_stable_draft_is_independent_of_chunk_boundaries
+        ; test_case "provider pause survives until final edit" `Quick
+            test_stream_backoff_is_respected_at_settlement
         ; test_case "runtime retry drops stale text and keeps tool evidence" `Quick
             test_runtime_attempt_discards_unfinished_text_and_keeps_tool_trail
         ; test_case "streamed response ownership survives retry" `Quick
@@ -1646,8 +1891,22 @@ let () =
             test_a_long_answer_splits_only_its_text
         ; test_case "an error replaces the draft" `Quick
             test_an_error_replaces_the_draft
-        ; test_case "shown narration leaves after the interval" `Quick
-            test_shown_narration_leaves_after_the_interval
+        ; test_case "retirement skips the preview interval" `Quick
+            test_shown_narration_leaves_without_local_wait
+        ; test_case "retirement refusal preserves the provider deadline" `Quick
+            test_refused_retirement_keeps_the_original_deadline
+        ; test_case "a possibly applied PATCH needs retirement" `Quick
+            test_ambiguous_patch_requires_retirement
+        ; test_case "draft and rich message POSTs share backoff" `Quick
+            test_draft_and_rich_messages_share_backoff
+        ; test_case "a limited rich POST cannot strand a draft" `Quick
+            test_limited_rich_post_cannot_strand_a_draft
+        ; test_case "an error notice accounts separately for withheld media" `Quick
+            test_failed_turn_accounts_for_held_posts
+        ; test_case "a retry cannot publish the retired attempt's media" `Quick
+            test_retry_does_not_publish_held_posts
+        ; test_case "zero delay POST still batches previews" `Quick
+            test_zero_delay_post_still_batches_preview
         ; test_case "narration never shown needs no edit" `Quick
             test_narration_never_shown_needs_no_edit
         ; test_case "a native tool start takes narration out" `Quick

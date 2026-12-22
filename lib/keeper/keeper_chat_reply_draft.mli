@@ -9,9 +9,9 @@
     ({!Keeper_chat_run_signal.visible_text}). {!Keeper_chat_discord} streams,
     so it also needs a live preview; this module keeps the preview and,
     through {!Keeper_chat_blocks.connector_projection}, the answer or status
-    a streaming connector leaves. {!Keeper_chat_slack} shows tool cards while
-    the run is live and only the answer it leaves: a Slack stream only
-    appends, so narration it showed could not be taken back.
+    a streaming connector leaves. {!Keeper_chat_slack} streams text and
+    tool cards. Slack streams only append, so the adapter stops and deletes
+    a stream holding retired text and carries its cards to the next one.
 
     The preview is the text of the provider response that is still open.
     Text of a new response replaces it. A tool call start means the open
@@ -45,6 +45,13 @@ val settle : t -> Keeper_chat_events.reply_details -> t
 val preview : t -> string
 (** The open response's text, or [""] when no response is open. *)
 
+val stable_prefix : string -> string
+(** Text up to and including the last ASCII whitespace delimiter. *)
+
+val stable_preview : t -> string
+(** The same prefix from the live draft. A long open token is never
+    concatenated or scanned again to find the previous delimiter. *)
+
 val final : t -> Keeper_chat_blocks.connector_projection option
 (** What the channel keeps when the run finishes.
 
@@ -57,3 +64,18 @@ val final : t -> Keeper_chat_blocks.connector_projection option
 val answer_turn : t -> Ids.Turn_ref.t option
 (** The turn whose answer text {!final} leaves. [None] for a status, a turn
     without an answer, and text the server wrote without {!settle}. *)
+
+(** One stream's write budget. Clock readings and provider instructions
+    enter at the edge. A local batching interval can only skip previews. *)
+module Pacing : sig
+  type t
+  type decision = Send | Merge | Wait of float
+  val create : ?now:(unit -> float) -> unit -> t
+  val sent : t -> unit
+  val restart : t -> unit
+  (** Clear the previous draft's local interval, preserving any Retry-After. *)
+
+  val defer : t -> seconds:float -> unit
+  val remaining : t -> float
+  val plan : t -> Connector_laws.write_intent -> decision
+end

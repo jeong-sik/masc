@@ -869,12 +869,13 @@ let stream_calls_of_run
     ?(start = fun ~chunks:_ -> Ok ())
     ?(append = fun ~ts:_ -> Ok ())
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
-    ?(settles = Ok ()) ?session_closed ?now ?mentionable ?extra_mentionable events =
+    ?(delete = fun ~ts:_ -> Ok ())
+    ?(settles = Ok ()) ?on_visible_reply ?session_closed ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let started = ref 0 in
   let outcomes =
-    run_adapter ?session_closed ?now ?mentionable ?extra_mentionable
+    run_adapter ?on_visible_reply ?session_closed ?now ?mentionable ?extra_mentionable
       ~stream_transport:
         { S.start_stream =
             (fun ~chunks ->
@@ -895,7 +896,7 @@ let stream_calls_of_run
         ; delete_stream =
             (fun ~ts ->
               note ("delete: " ^ ts);
-              Ok ())
+              delete ~ts)
         }
       (Masc.Keeper_chat_events.Run_started
          { run_id = "run-answer"; thread_id = "thread-answer" }
@@ -1484,6 +1485,61 @@ let test_a_refused_stream_sends_the_answer_as_a_message () =
     (stream_calls_of_run ~start:refuse
        (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]))
 
+let test_rate_limited_stop_reports_cleanup_and_visible_fallback () =
+  let run retry_after_sec =
+    let deletion = Error (Masc.Keeper_chat_slack.Other "cannot delete stream") in
+    let visible = ref [] in
+    check (list string) "one refused stop, one cleanup and one complete fallback"
+      [ "start: text Hello"
+      ; "stop s1 active: text  world. +1 blocks"
+      ; "delete: s1"
+      ; "send blocks: Hello world."
+      ]
+      (stream_calls_of_run ~now:(fun () -> 0.)
+         ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
+           Error (Slack_chat_stream.Rate_limited { retry_after_sec }))
+         ~delete:(fun ~ts:_ -> deletion) ~settles:deletion
+         ~on_visible_reply:(fun ~answer result ->
+           visible := (Option.is_some answer, Result.is_ok result) :: !visible)
+         [ said 0 "Hello "; reply_details "Hello world."; run_finished ]);
+    check (list (pair bool bool)) "the full fallback has its own visible receipt"
+      [true, true] !visible
+  in
+  run (Some 60.);
+  run None
+
+let test_rate_limited_rollover_preserves_the_stop_deadline () =
+  let tool scope = tool_call scope (Printf.sprintf "t%d" scope) in
+  let calls =
+    stream_calls_of_run ~now:(fun () -> 0.)
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
+        Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some 60. }))
+      (List.concat_map tool (List.init 51 Fun.id) @ [reply_details "Done."; run_finished])
+  in
+  check (list string) "the other methods remain available during a stop pause"
+    [ "stop s1 processing: "
+    ; "start: plan Working on tools | card tool-50-1 t50 in_progress"
+    ; "append s2: card tool-50-1 t50 complete"
+    ; "send blocks: Done."
+    ]
+    (List.drop_while (fun call -> not (String.starts_with ~prefix:"stop" call)) calls)
+
+let test_replacement_stop_resumes_at_original_deadline () =
+  let time = ref 0. in
+  check (list string) "a locally skipped stop does not renew the provider pause"
+    [ "start: text first"; "stop s1 processing: "; "delete: s1"
+    ; "start: text second"; "delete: s2"
+    ; "start: text answer"; "stop s3 active:  +1 blocks"
+    ]
+    (stream_calls_of_run ~now:(fun () -> !time)
+       ~stop:(fun ~ts ~chunks:_ ~blocks:_ ->
+         if String.equal ts "s1" then
+           Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some 60. })
+         else Ok ())
+       ~delete:(fun ~ts:_ -> time := !time +. 30.; Ok ())
+       [ said 0 "first "; said 1 "second "; said 2 "answer "
+       ; reply_details "answer"; run_finished ])
+
 (* Slack may have applied part of the call, and the answer is not sent twice. *)
 let test_a_stop_slack_may_have_applied_is_not_sent_again () =
   check (list string) "no second message"
@@ -1774,6 +1830,20 @@ let test_stream_plan_mode_and_session_title_builders () =
 
 (* Layer 5: live Text_delta streaming coalesces bursts on cadence and appends
    only the remaining suffix + feedback buttons in chat.stopStream. *)
+let test_live_text_waits_for_append_budget () =
+  let tick = ref 0. in
+  let now () = tick := !tick +. 2.; !tick in
+  check (list string) "429 coalesces on append only and stop delivers the unsent suffix"
+    [ "start: text one"
+    ; "append s1: text  two"
+    ; "stop s1 active: text  two three four. +1 blocks"
+    ]
+    (stream_calls_of_run ~now
+       ~append:(fun ~ts:_ -> Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some 60. }))
+       [ said 0 "one "; said 0 "two "; said 0 "three "; said 0 "four."
+       ; reply_details "one two three four."; run_finished ])
+;;
+
 let test_live_text_delta_streaming_coalesces_and_appends_suffix () =
   let times = ref [ 0.0; 0.2; 1.1; 1.2 ] in
   let now () =
@@ -2883,6 +2953,9 @@ let run_to_release ?base_url ?(review = ignore) ~base_path ~release events =
      :: events);
   Masc.Keeper_chat_events.close bus;
   S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path ?base_url
+    ~mentionable:[ "U060QL6SV1V" ]
+    ~extra_mentionable:(fun () -> fail "guest reads no owner mention roster")
+    ~set_activity_status:(fun ~status:_ -> noted "session status")
     ~stream_transport:
       { S.start_stream =
           (fun ~chunks ->
@@ -2944,12 +3017,13 @@ let working_run picture =
 let test_a_reply_to_release_leaves_whole () =
   with_made_picture @@ fun ~base_path picture ->
   let asked = "asked: Here it is. + 1 blocks + files [made.png]" in
-  let calls, outcomes, (_ : string) =
+  let calls, outcomes, sent =
     run_to_release ~base_path ~release:(Ok ()) (working_run picture)
   in
   check (list string) "nothing before it is released, and all of it after"
     [ asked; "file: made.png"; "sent: Here it is."; "seen" ]
     calls;
+  check bool "no tool or feedback controls" false (contains sent "\"actions\"");
   check bool "delivered" true (outcomes = [ Ok () ]);
   let calls, outcomes, (_ : string) =
     run_to_release ~base_path ~release:(Error "kept by the test") (working_run picture)
@@ -3036,6 +3110,25 @@ let test_a_waiting_turn_shows_no_status_before_release () =
     ; "a file alone", [ picture ], "asked:  + 0 blocks + files [made.png]"
     ; "a link alone", [ link_block ], "asked:  + 1 blocks + files []"
     ]
+
+let test_guest_failure_never_releases_an_operator_notice () =
+  with_made_picture @@ fun ~base_path picture ->
+  let calls, outcomes, (_ : string) =
+    run_to_release ~base_path ~release:(Ok ())
+      [ said 0 "Unfinished. "; picture; link_block
+      ; Masc.Keeper_chat_events.Event_error { message = "internal provider diagnostics" } ]
+  in
+  check (list string) "no draft, notice, upload or receipt" [] calls;
+  check bool "operator sees the failure" true
+    (match outcomes with [ Error _ ] -> true | _ -> false);
+  let calls, outcomes, (_ : string) =
+    run_to_release ~base_path ~release:(Ok ())
+      [ Masc.Keeper_chat_events.Text_delta
+          { text = "server reconciliation"; response = Masc.Keeper_chat_events.Server_text }
+      ; run_finished ]
+  in
+  check (list string) "a server reconciliation is not the guest answer" [] calls;
+  check bool "no answer was owed" true (outcomes = [ Ok () ])
 
 let test_review_exception_settles_without_a_write () =
   with_made_picture @@ fun ~base_path picture ->
@@ -3233,6 +3326,12 @@ let () =
             test_past_fifty_cards_a_new_message_takes_the_open_card
         ; test_case "a refused stream sends the answer as a message" `Quick
             test_a_refused_stream_sends_the_answer_as_a_message
+        ; test_case "a refused stop reports cleanup and visible fallback separately" `Quick
+            test_rate_limited_stop_reports_cleanup_and_visible_fallback
+        ; test_case "rollover shares stop backoff with the next stream" `Quick
+            test_rate_limited_rollover_preserves_the_stop_deadline
+        ; test_case "replacement stops resume at the original deadline" `Quick
+            test_replacement_stop_resumes_at_original_deadline
         ; test_case "a stop Slack may have applied is not sent again" `Quick
             test_a_stop_slack_may_have_applied_is_not_sent_again
         ; test_case "a stream the person stopped takes no more cards" `Quick
@@ -3251,6 +3350,7 @@ let () =
             test_tool_approval_prompt_post_and_settle_updates_message
         ; test_case "stale tool approval buttons are cleared on error, close, restart, and interrupt" `Quick
             test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrupt
+        ; test_case "Slack respects per-method Retry-After" `Quick test_live_text_waits_for_append_budget
         ; test_case "live Text_delta streaming coalesces and appends suffix" `Quick
             test_live_text_delta_streaming_coalesces_and_appends_suffix
         ; test_case "diverged final reply replaces live stream cleanly" `Quick
@@ -3279,6 +3379,8 @@ let () =
             test_review_keeps_the_words_and_slack_keeps_the_destinations
         ; test_case "a waiting turn shows no status" `Quick
             test_a_waiting_turn_shows_no_status_before_release
+        ; test_case "guest failures and reconciliation stay private" `Quick
+            test_guest_failure_never_releases_an_operator_notice
         ; test_case "a failed review settles once without publishing" `Quick
             test_review_exception_settles_without_a_write
         ; test_case "a stopped turn ends the wait" `Quick

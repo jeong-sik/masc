@@ -200,6 +200,18 @@ let test_no_tools_renders_nothing () =
   Alcotest.(check (option string)) "no block" None (Trail.render t)
 ;;
 
+let test_channel_drops_arguments () =
+  let t = Trail.for_channel () in
+  let emit = Trail.on_event t in
+  emit (tool_start "a" "Read");
+  emit (tool_args "a" {|{"file_path":"/internal/document"}|});
+  Alcotest.(check (option string)) "a channel receives no path"
+    (Some "└ Read") (Trail.render t);
+  emit (tool_snapshot "a" {|{"command":"private command"}|});
+  Alcotest.(check (option string)) "snapshots cannot change channel titles"
+    (Some "Read") (Trail.label t (occurrence "a"))
+;;
+
 let test_argument_deltas_accumulate () =
   let t =
     trail_of
@@ -439,6 +451,7 @@ let () =
         ] )
     ; ( "trail"
       , [ Alcotest.test_case "no tools" `Quick test_no_tools_renders_nothing
+        ; Alcotest.test_case "channel arguments are private" `Quick test_channel_drops_arguments
         ; Alcotest.test_case "deltas accumulate" `Quick test_argument_deltas_accumulate
         ; Alcotest.test_case "snapshot replaces" `Quick test_snapshot_replaces_deltas
         ; Alcotest.test_case "interleaved fragments and replacements" `Quick

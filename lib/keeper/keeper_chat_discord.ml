@@ -391,6 +391,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     payload := fresh_payload ()
   in
   let flush_payload ~writes ~media_only =
+    (* A notice belongs to this delivery, even if access returns later. *)
+    let may_tell = ref (not (reviewing || media_only)) in
     let write item =
       let required = match item with
         | Rich.Upload (Table_in_upload, _, _) -> true
@@ -416,7 +418,11 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     let result, missing = List.fold_left (fun (result, missing) item ->
       match write item with
       | Ok () -> result, missing
-      | Error error as outcome ->
+      | Error (Rest.Delivery_withdrawn | Delivery_unverified) as outcome ->
+        may_tell := false;
+        combine_delivery_results result outcome, missing
+      | Error (Rest.Network _ | Http_status _ | Discord_api _
+              | Rate_limited _ | Other _ as error) as outcome ->
         match item with
         | Rich.Embed _ -> combine_delivery_results result outcome, missing
         | Refused _ -> result, Reply_media.missing missing Not_sent error
@@ -430,7 +436,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
           | Table_in_upload -> combine_delivery_results result outcome, missing)
       (Ok (), None) writes
     in
-    result, missing, (not (reviewing || media_only))
+    result, missing, !may_tell
   in
   let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in

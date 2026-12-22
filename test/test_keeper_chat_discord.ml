@@ -1028,13 +1028,21 @@ let test_combined_figure_lengths () =
 let test_table_upload_is_part_of_answer () =
   let module Rest = Discord_rest_client in
   let body = "| A | B |\n| --- | --- |\n| " ^ String.make Rest.message_content_limit 'x' ^ " | 1 |" in
-  let run ?release_reply ~upload ~expected_answer notices =
+  let run ?release_reply ?deny_upload ~upload ~expected_answer notices =
+    let denial = ref None in
+    let authorize () =
+      match !denial with
+      | None -> Ok ()
+      | Some reason -> denial := None; Error reason
+    in
     let receipts = ref [] and posts = ref [] and uploads = ref 0 in
     let result =
-      run_adapter ?release_reply ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      run_adapter ?release_reply ~authorize ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
         ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
         ~send_message:(fun ~content -> posts := content :: !posts; Ok ())
-        ~send_embed:(fun ~reply_to_message_id:_ _ -> Error (Rest.Network "optional embed"))
+        ~send_embed:(fun ~reply_to_message_id:_ _ ->
+          denial := deny_upload;
+          Error (Rest.Network "optional embed"))
         ~send_files:(fun ~reply_to_message_id:_ ~files:(file, rest) ->
           incr uploads;
           check (list string) "the body goes in this upload" [ "text/plain" ]
@@ -1046,7 +1054,7 @@ let test_table_upload_is_part_of_answer () =
         ; reply_finished ]
     in
     check_single_network_error "first rich failure is reported" "optional embed" result;
-    check int "the table is uploaded once" 1 !uploads;
+    check int "at most one authorized upload" (if Option.is_some deny_upload then 0 else 1) !uploads;
     (match List.rev !posts with
      | summary :: rest ->
        check bool "the post is a summary" true (contains summary "A · B (1)");
@@ -1064,6 +1072,10 @@ let test_table_upload_is_part_of_answer () =
   run ~upload:lost ~expected_answer:false ["전송 여부를 확인하지 못한 첨부 파일이 있습니다."];
   run ~upload:refused ~expected_answer:false ["전송되지 않은 첨부 파일이 있습니다."];
   run ~release_reply:(fun ~draft:_ -> Ok ()) ~upload:lost ~expected_answer:false [];
+  (* The next authorization would succeed. A withdrawn upload cannot
+     produce a notice, even when an earlier embed failed first. *)
+  run ~deny_upload:Rest.Withdrawn ~upload:(Error Rest.Delivery_withdrawn) ~expected_answer:false [];
+  run ~deny_upload:Rest.Unverifiable ~upload:(Error Rest.Delivery_unverified) ~expected_answer:false [];
   run ~upload:(Ok ()) ~expected_answer:true []
 ;;
 

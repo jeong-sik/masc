@@ -113,29 +113,30 @@ enum AsyncWorkerOwnership {
   DISK_ONLY_OWNERSHIP_UNKNOWN
 }
 
-type BoardAttachment {
+type Attachment implements Node {
+  id: ID!
   attachmentId: String!
   sha256: String!
   url: String!
   mimeType: String!
-  kind: BoardAttachmentMediaKind!
+  kind: AttachmentMediaKind!
   bytes: Int!
   width: Int
   height: Int
   filename: String
-  origin: BoardAttachmentOrigin!
+  origin: AttachmentOrigin!
   createdAtUnix: Float!
   retention: String!
 }
 
-enum BoardAttachmentMediaKind {
+enum AttachmentMediaKind {
   IMAGE
   AUDIO
   VIDEO
   DOCUMENT
 }
 
-enum BoardAttachmentOrigin {
+enum AttachmentOrigin {
   USER_UPLOAD
   TOOL_CAPTURE
   MODEL_GENERATED
@@ -178,7 +179,7 @@ type BoardComment implements Node {
   reactions: [BoardReactionSummary!]!
   supportedReactionEmojis: [String!]!
   attachmentIds: [String!]!
-  attachments: [BoardAttachment!]!
+  attachments: [Attachment!]!
 }
 
 type BoardCommentContextItem {
@@ -251,7 +252,7 @@ type BoardPost implements Node {
   reactions: [BoardReactionSummary!]!
   supportedReactionEmojis: [String!]!
   attachmentIds: [String!]!
-  attachments: [BoardAttachment!]!
+  attachments: [Attachment!]!
   metaJson: String
   successionChainRootId: String
   chainDepth: Int!

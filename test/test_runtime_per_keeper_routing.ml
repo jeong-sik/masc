@@ -2568,9 +2568,10 @@ let exact_lane_slots path lane =
 (* An exact lane lists only the slots the registry admitted, so a pick that
    rewrote the whole order from that list deleted every declared slot the
    registry dropped. [append] reads the declaration under the write lock and
-   adds to its end. *)
+   adds to its end. The default of this file is no order, so nothing answers a
+   lane it does not declare. *)
 let test_an_exact_slot_append_keeps_the_declared_order () =
-  with_runtime_file (fun path ->
+  with_binding_table_file (fun path ->
     Runtime.set_exact_output_lane_slots ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slots:[ "openai.small"; "openai.gpt" ] ()
     |> lane_write_ok "declare the lane";
@@ -3052,9 +3053,11 @@ let test_candle_appraiser_is_explicitly_configured_with_both_transports () =
 ;;
 
 (* An official client's append to an undeclared lane creates the lane with
-   that one slot, written under [slots] like any other. *)
+   that one slot, written under [slots] like any other. The default is no order,
+   so nothing answers the lane before. *)
 let test_a_cli_append_to_an_undeclared_lane_writes_slots () =
-  with_official_client_runtime_file (fun path ->
+  with_binding_table_file (fun path ->
+    write_file path (String.trim (read_file path) ^ "\n\n" ^ official_client_tables);
     Runtime.append_exact_output_lane_slot ~runtime_config_path:path
       ~lane:Runtime.Board_attention ~slot:"codex.codex" ()
     |> lane_write_ok "append to an undeclared lane";

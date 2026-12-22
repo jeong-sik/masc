@@ -2,7 +2,7 @@
 // SoundFont of the operator's. It writes float samples to files; this module
 // adds up the ports, ends the sound, levels it and writes the WAV.
 import { spawn } from 'node:child_process'
-import { closeSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { audioTooLarge, waveHeaderBytes, writeExporterWave } from './audio.mjs'
 import { exportMidiSource, exportMidiSourcePattern, importMidiSource, midiSourceFromEvents, midiSourcePattern } from './midi-source.mjs'
@@ -18,6 +18,9 @@ const channels = 2
 const frameBytes = channels * Int16Array.BYTES_PER_ELEMENT
 const blockFrames = 4096
 const stderrMaxLength = 4096
+// Twelve parts of six-note chords ring with more than 1024 voices at once, and
+// fluidsynth's own 256 cuts notes off from six such parts on.
+const voices = 2048
 
 const decibels = db => 10 ** (db / 20)
 // FluidSynth's own level depends on the SoundFont and on how many parts sound
@@ -53,7 +56,8 @@ const drumBank = ({ kind, bytes }) => kind === 'channel' && bytes[0] === 0xb9 &&
 // fluidsynth has sixteen channels and passes over MIDI ports, so every port is
 // a file of its own, with the whole performance's tempo and length.
 function portFiles({ events, ticks, timing }) {
-  const played = events.filter(event => event.kind === 'meta' ? event.type === 0x51 : !drumBank(event))
+  // It refuses a whole file for one F7 packet, which plays nothing here.
+  const played = events.filter(event => event.kind === 'meta' ? event.type === 0x51 : event.status !== 0xf7 && !drumBank(event))
   const ports = new Set(played.filter(event => event.kind === 'channel').map(event => event.port))
   return [...ports].map(port => exportMidiSource(midiSourceFromEvents([
     ...played.filter(event => event.kind === 'meta' || event.port === port),
@@ -69,6 +73,7 @@ function play(midiPath, samplesPath, soundfontPath, home) {
       '-o', 'synth.midi-bank-select=mma',
       // Load the instruments that play, not the whole font.
       '-o', 'synth.dynamic-sample-loading=1',
+      '-o', `synth.polyphony=${voices}`,
       // Before 2.6.0 fluidsynth plays this one when it cannot load the other.
       '-o', 'synth.default-soundfont=',
       soundfontPath, midiPath],
@@ -119,13 +124,18 @@ export async function exportFluidWave(source, path, { soundfontPath, pattern, ma
 
   // Beside the output, so a caller that stops the export and removes its folder
   // leaves nothing.
-  const directory = mkdtempSync(join(dirname(path), '.fluid-wave-'))
+  const directory = mkdtempSync(join(resolve(dirname(path)), '.fluid-wave-'))
   try {
     const played = [], messages = []
     for (const [index, bytes] of portFiles(performance).entries()) {
       const midiPath = join(directory, `${index}.mid`), samplesPath = join(directory, `${index}.raw`)
       writeFileSync(midiPath, bytes)
-      messages.push(await play(midiPath, samplesPath, font, directory))
+      const message = await play(midiPath, samplesPath, font, directory)
+      // fluidsynth ends with 0 on a full disk too.
+      if (statSync(samplesPath).size < written * channels * Float32Array.BYTES_PER_ELEMENT) {
+        throw new Error(`fluidsynth wrote only part of the sound: ${message}`)
+      }
+      messages.push(message)
       played.push(samplesPath)
     }
     const peaks = Array.from(mixed(played), loudest), peak = loudest(peaks)

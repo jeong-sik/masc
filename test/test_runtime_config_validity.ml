@@ -4245,7 +4245,7 @@ let test_runtime_capability_gate_uses_provider_qualified_catalog () =
              msg
        | Ok () ->
          check (option bool) "provider-qualified preserve policy" None
-           (Runtime_inference.for_runtime ~name:"ollama_cloud.shared-thinking-thinking-true")
+           (Runtime_inference.for_runtime ~name:(Runtime.get_default_runtime_id ()))
              .Runtime_thinking_seed.preserve_thinking))
 
 (* Proves F048: a Gemini-format provider resolves capabilities under its own

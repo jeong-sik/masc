@@ -436,8 +436,9 @@ let sync path =
 
 (* The file gets its name once it is complete, so a crash leaves no store or
    an empty one. If another opener was first, its file stays. *)
-let publish ~directory path =
-  let staged = Filename.temp_file ~temp_dir:directory ".knowledge-" ".sqlite3" in
+let publish path =
+  let directory = Filename.dirname path in
+  let staged = Filename.temp_file ~temp_dir:directory (Filename.basename path ^ ".") ".new" in
   Fun.protect
     ~finally:(fun () ->
       (* Once renamed there is nothing to remove. *)
@@ -467,10 +468,9 @@ let check_references db =
   | table :: _ -> Error (Refused ("a row of " ^ table ^ " refers to one that is not there"))
 ;;
 
-let open_ ~directory =
+let open_ ~path =
   guard (fun () ->
-    let path = Filename.concat directory "knowledge.sqlite3" in
-    let* () = if Sys.file_exists path then Ok () else publish ~directory path in
+    let* () = if Sys.file_exists path then Ok () else publish path in
     let t = { path } in
     (* A writer opens it first: the SQLite of macOS opens a WAL file
        read-only only after a writer has made the files beside it. *)

@@ -16,9 +16,9 @@ type error =
 
 val error_to_string : error -> string
 
-(** The store of the Keeper whose directory this is. A missing one is made,
-    empty. The file is readable by its owner alone. *)
-val open_ : directory:string -> (t, error) result
+(** The store in the file at [path]. A missing file is made, with an empty
+    store that only the file's owner can read. *)
+val open_ : path:string -> (t, error) result
 
 val read : t -> (Keeper_knowledge.store, error) result
 

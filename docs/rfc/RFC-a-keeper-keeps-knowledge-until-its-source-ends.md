@@ -505,6 +505,9 @@ suite 는 writer 와 `recall` 이 주어진 입력에서 하는 일을 증명한
 
 - 층 2~4 는 운영 서버에서 켜지 않는다. 녹화된 턴 로그로 평가 계약을 돌려 확인한다.
   옛 경로와 새 경로를 운영에서 같이 돌리는 호환 코드를 만들지 않는다.
+- 층 5 에서 운영 저장소 파일을 만들 때 그 이름을 두 목록에 올린다.
+  Keeper 를 지울 때 함께 지우는 목록(`lib/server/server_dashboard_http_delete_actions.ml`)에서 빠지면 지운 Keeper 의 지식이 남는다.
+  blob 정리가 아는 목록(`lib/server/server_tool_blob_scope.ml`)에서 빠지면 그 작업 공간의 blob 삭제가 모두 거부된다.
 - 층 5 에서 지울 후보는 아래와 같다. 파일마다 호출처를 찾은 뒤 지운다.
   - `lib/librarian/` 110개 파일 21,959줄 중 장기 기억 writer 몫. 턴 읽기(`librarian_read_unit`, `librarian_unread`, `librarian_width` 와 그 증명)는 남을 수 있다.
   - `lib/keeper/keeper_memory*`, `lib/keeper/*librarian*` 98개 파일 17,005줄 중 장기 기억 몫.

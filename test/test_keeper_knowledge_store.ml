@@ -9,15 +9,14 @@ let ok = function
 
 let same what expected found = if expected <> found then Alcotest.failf "%s differs" what
 let text words = Result.get_ok (K.text words)
-let database directory = Filename.concat directory "knowledge.sqlite3"
 
-let with_directory f () =
+let with_path f () =
   let directory = Filename.temp_dir "keeper-knowledge-" "" in
   Fun.protect
     ~finally:(fun () ->
       Array.iter (fun name -> Sys.remove (Filename.concat directory name)) (Sys.readdir directory);
       Unix.rmdir directory)
-    (fun () -> f directory)
+    (fun () -> f (Filename.concat directory "keeper.knowledge.db"))
 ;;
 
 let all_open (_ : K.source) = K.Open
@@ -38,10 +37,10 @@ let commit ?(answers = 0) store question operations =
 
 (* The expected store is written by hand, not taken from the functions that
    decide the change. *)
-let answers_are_kept directory =
-  let store = ok (Store.open_ ~directory) in
+let answers_are_kept path =
+  let store = ok (Store.open_ ~path) in
   same "a new store" K.empty (ok (Store.read store));
-  Alcotest.(check int) "its owner's alone" 0o600 (Unix.stat (database directory)).st_perm;
+  Alcotest.(check int) "its owner's alone" 0o600 (Unix.stat path).st_perm;
   let create kind binding words row =
     K.Create { kind; scope = Keeper_wide; binding; text = text words; cites = [ row ] }
   in
@@ -85,7 +84,7 @@ let answers_are_kept directory =
         ]
     }
   in
-  let again = ok (Store.open_ ~directory) in
+  let again = ok (Store.open_ ~path) in
   same "the store" expected (ok (Store.read again));
   same
     "the answers"
@@ -160,10 +159,10 @@ let random_answer rng (store : K.store) =
 let the_file_follows_the_laws () =
   let changed = ref 0 and refused = ref 0 and late = ref 0 and ended = ref 0 in
   for seed = 1 to 16 do
-    with_directory
-      (fun directory ->
+    with_path
+      (fun path ->
          let rng = Random.State.make [| seed |] in
-         let file = ok (Store.open_ ~directory) in
+         let file = ok (Store.open_ ~path) in
          let states = Hashtbl.create 4 in
          let source_state source =
            Option.value (Hashtbl.find_opt states source) ~default:K.Open
@@ -206,7 +205,7 @@ let the_file_follows_the_laws () =
                 expected := after));
            same (what ^ ": the file") !expected (ok (Store.read file))
          done;
-         let again = ok (Store.open_ ~directory) in
+         let again = ok (Store.open_ ~path) in
          same (Printf.sprintf "seed %d, opened again" seed) !expected (ok (Store.read again));
          same (Printf.sprintf "seed %d, the log" seed) (List.rev !log) (ok (Store.answers again));
          List.iter
@@ -219,8 +218,8 @@ let the_file_follows_the_laws () =
     [ "change", changed; "refusal", refused; "late answer", late; "ending", ended ]
 ;;
 
-let refused what directory =
-  match Store.open_ ~directory with
+let refused what path =
+  match Store.open_ ~path with
   | Error (Store.Refused _) -> ()
   | Error (Unavailable detail) -> Alcotest.failf "%s: unavailable: %s" what detail
   | Ok (_ : Store.t) -> Alcotest.failf "%s was opened" what
@@ -230,9 +229,9 @@ let bytes path = In_channel.with_open_bin path In_channel.input_all
 
 let wrong_stores_are_refused () =
   let is_refused what spoil =
-    with_directory
-      (fun directory ->
-         let store = ok (Store.open_ ~directory) in
+    with_path
+      (fun path ->
+         let store = ok (Store.open_ ~path) in
          ignore
            (commit
               store
@@ -245,10 +244,9 @@ let wrong_stores_are_refused () =
                   ; cites = [ "7:0" ]
                   }
               ]);
-         let path = database directory in
          spoil path;
          let before = bytes path in
-         refused what directory;
+         refused what path;
          Alcotest.(check bool) (what ^ ": left as it is") true (String.equal before (bytes path)))
       ()
   in
@@ -276,8 +274,8 @@ let wrong_stores_are_refused () =
     ]
 ;;
 
-let a_missing_directory_is_unavailable directory =
-  match Store.open_ ~directory:(Filename.concat directory "absent") with
+let a_missing_directory_is_unavailable path =
+  match Store.open_ ~path:(Filename.concat path "in no directory") with
   | Error (Store.Unavailable _) -> ()
   | Error (Refused detail) -> Alcotest.failf "refused: %s" detail
   | Ok (_ : Store.t) -> Alcotest.fail "opened"
@@ -328,13 +326,13 @@ let () =
   Alcotest.run
     "keeper_knowledge_store"
     [ ( "store"
-      , [ Alcotest.test_case "answers are kept" `Quick (with_directory answers_are_kept)
+      , [ Alcotest.test_case "answers are kept" `Quick (with_path answers_are_kept)
         ; Alcotest.test_case "the file follows the laws" `Quick the_file_follows_the_laws
         ; Alcotest.test_case "wrong stores are refused" `Quick wrong_stores_are_refused
         ; Alcotest.test_case
             "a missing directory is unavailable"
             `Quick
-            (with_directory a_missing_directory_is_unavailable)
+            (with_path a_missing_directory_is_unavailable)
         ] )
     ; "turn", [ Alcotest.test_case "a turn receives by name" `Quick a_turn_receives_by_name ]
     ]

@@ -17,6 +17,7 @@
  */
 
 
+import { highlightArtifactCode } from './artifact-code-highlight'
 import { htmlTemplateContents, keepLeadingNewlines } from './artifact-html-dom'
 import { enhanceMascChartFigures } from './artifact-masc-charts'
 import { rescueDarkThemeSvgTextContrast } from './artifact-svg-contrast'
@@ -158,6 +159,7 @@ export function prepareArtifactHtmlPreviewWithMeta(
   }
 
   enhanceMascChartFigures(parsed)
+  if (applyElementTheme) highlightArtifactCode(parsed)
   if (applyElementTheme && activeTheme.colorScheme === 'dark') {
     rescueDarkThemeSvgTextContrast(parsed)
   }

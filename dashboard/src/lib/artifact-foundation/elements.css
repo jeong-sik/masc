@@ -141,6 +141,16 @@
   font-size: 0.86em;
 }
 
+/* Token spans written into `pre > code.language-*` by artifact-code-highlight.ts. */
+:where(.masc-tok-kw) { color: var(--brass-1); font-weight: 600; }
+:where(.masc-tok-str, .masc-tok-add) { color: var(--ok-fg); }
+:where(.masc-tok-cmt) { color: var(--fg-3); font-style: italic; }
+:where(.masc-tok-num, .masc-tok-lit) { color: var(--warn-fg); }
+:where(.masc-tok-type, .masc-tok-key) { color: var(--info-fg); }
+:where(.masc-tok-hunk) { color: var(--info-fg); font-weight: 600; }
+:where(.masc-tok-punct) { color: var(--fg-2); }
+:where(.masc-tok-del) { color: var(--err-fg); }
+
 /* A Markdown table arrives wrapped in <div role="region">. Inside one, a cell
    keeps its words whole and a table wider than the column scrolls in the
    region; the body's overflow-wrap: anywhere would otherwise let the columns

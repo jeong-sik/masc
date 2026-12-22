@@ -299,12 +299,13 @@ let state_to_overwrite = function
     state
 
 let update_state config f =
-  with_file_lock config (state_path config) (fun () ->
+  match with_file_lock_r config (state_path config) (fun () ->
     let state = state_to_overwrite (observe_state_uncached config) in
     let new_state = f state in
     write_state config new_state;
-    new_state
-  )
+    new_state) with
+  | Ok state -> state
+  | Error error -> raise (Sys_error (Masc_domain.masc_error_to_string error))
 
 (* ============================================ *)
 (* Sequence Numbers                             *)

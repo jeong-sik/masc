@@ -989,10 +989,9 @@ let find_broadcast_message ~recipient ~request_id config ~from_agent ~content =
 
 let find_mention_outbox_message ~request_id config ~from_agent ~content =
   let audience = Fleet_conversation in
-  match read_committed_message config (mention_outbox_file config request_id) with
+  match Store.read_outbox config ~request_id with
   | Ok None -> Ok None
-  | Error (Committed_message_unavailable detail | Committed_message_corrupt detail) ->
-    Error (Broadcast_dependency_unavailable detail)
+  | Error detail -> Error (Broadcast_dependency_unavailable detail)
   | Ok (Some outbox_msg) ->
     if not (String.equal outbox_msg.request_id request_id
       && String.equal outbox_msg.from_agent from_agent

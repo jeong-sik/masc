@@ -213,32 +213,16 @@ let confirm_document_absence config path =
       | Unavailable detail -> Error detail
 
 let read_json_doc config path =
-  let missing () =
-    confirm_document_absence config path
-    |> Result.map_error (fun detail -> Json_doc_unreadable detail)
-  in
-  let local () =
-    match Safe_ops.read_file_result path with
-    | Error (Safe_ops.File_not_found _) -> missing ()
-    | Error (Safe_ops.Read_failed _ as error) ->
-        Error (Json_doc_unreadable (Safe_ops.read_file_error_to_string error))
-    | Ok content -> parse_json_doc ~context:path content
-  in
-  match key_of_path config path with
-  | Some key -> begin
-      match config.backend with
-      | FileSystem _ when Sys.file_exists path -> local ()
-      | Memory _ | FileSystem _ ->
-          (match backend_get config ~key with
-           | Error e ->
-               Error
-                 (Json_doc_unreadable
-                    (Printf.sprintf "backend_get failed for %s: %s"
-                       key (Backend_types.show_error e)))
-           | Ok None -> missing ()
-           | Ok (Some content) -> parse_json_doc ~context:path content)
-    end
-  | None -> local ()
+  let raw = match config.backend, key_of_path config path with
+    | Memory _, Some key ->
+        backend_get config ~key
+        |> Result.map_error (fun error ->
+            Printf.sprintf "backend_get failed for %s: %s" key (Backend_types.show_error error))
+    | FileSystem _, _ | Memory _, None -> Workspace_document_presence.local_contents path in
+  match raw with
+  | Error detail -> Error (Json_doc_unreadable detail)
+  | Ok None -> Ok None
+  | Ok (Some content) -> parse_json_doc ~context:path content
 
 let read_text config path =
   match key_of_path config path with

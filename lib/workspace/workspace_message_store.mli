@@ -26,6 +26,9 @@ type rejection =
 
 type entry = (Masc_domain.message, rejection * string) result
 
+val read_outbox : config -> request_id:string -> (Masc_domain.message option, string) result
+(** Use the identical filename, schema and sequence checks for a retry. *)
+
 val fold_outbox :
   config -> init:'a ->
   f:('a -> name:string -> raw:string -> entry -> ('a, string) result) ->
@@ -35,5 +38,6 @@ val fold_outbox :
     quarantine by the delivery process. *)
 
 val reserved_sequence : config -> (int, string) result
-(** Highest sequence already accepted by the outbox. Read this before
+(** Highest sequence already accepted by the outbox, including any
+    surviving local markers in Memory mode as a number floor only. Read this before
     scanning completed messages as delivery can turn a marker into a row. *)

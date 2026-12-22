@@ -6,7 +6,7 @@ val recover_sequence : floor:int -> Yojson.Safe.t -> int
 (** Keep an unambiguous recorded integer and every committed message. *)
 
 val require_writable : Yojson.Safe.t -> unit
-(** A repeated sequence cannot authorize issuing a new number. *)
+(** A repeated or unrepresentable sequence cannot authorize a new number. *)
 
 val commit : Workspace_utils_backend_setup.config -> string -> Yojson.Safe.t -> unit
 (** Recheck the held lease at publication. A failed primary write raises

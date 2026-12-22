@@ -1107,7 +1107,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
   let store=Lane_addon_store.of_config runtime.config in
   (* The run row shows this review and decides nothing about it. When its end
      cannot be written, the review still ends the way it did, and the row says
-     it runs until the next attempt registers. *)
+     it runs until the next attempt registers or the server starts again. *)
   let complete ?evaluator_runtime (process_outcome, outcome) =
     (match
        Verification_run_registry.mark_completed
@@ -1710,7 +1710,12 @@ let run_claimed (runtime : runtime) (key : review_key) turn =
          match turn () with
          | ended -> ended
          (* A turn runs in a fiber of the server's switch, where an exception
-            that escapes it ends the server. It ends this review instead. *)
+            that escapes it ends the server. It ends this review instead. Only
+            a reserved one, such as a cancellation, goes on, also when a
+            handler of the turn wrapped it. *)
+         | exception Retained_review_failed (exn, backtrace)
+           when Llm_provider.Reserved_exn.contains_reserved exn ->
+           Printexc.raise_with_backtrace exn backtrace
          | exception exn ->
            Llm_provider.Reserved_exn.reraise_if_reserved exn;
            Reviewed (Stalled (Raised { detail = Printexc.to_string exn })))

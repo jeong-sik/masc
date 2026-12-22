@@ -1154,8 +1154,8 @@ let break_run_log () =
     if written then Sys.rename kept path
 
 (* The log breaks while the reviewer refuses, so the end of the run cannot be
-   written. The daemon takes a turn in a fiber of the server's switch, so a
-   turn that raises would end the server. *)
+   written. The daemon takes the turn in a fiber of the server's switch, which
+   is this case's own here: a turn that raised would end the case. *)
 let test_a_review_whose_run_row_cannot_be_ended_ends_as_it_did () =
   with_shortest_pulse (fun () ->
     with_unreviewed_submission "completion_unwritable_run_end" (fun ~clock ~config ~meta:_ ~submit ->
@@ -1165,26 +1165,36 @@ let test_a_review_whose_run_row_cannot_be_ended_ends_as_it_did () =
         overloaded ~evaluator_runtime ~on_runtime_attempt_error) (fun calls ->
         let verification_id = submit "ready while the run log cannot be written" in
         Fun.protect ~finally:(fun () -> !restore ()) (fun () ->
-          take_turn ~verification_id ();
-          check bool "the refusal passes with time, so a timer asks again" true
-            (retry_pending ~task_id:"task-001" ~verification_id));
+          sweep ();
+          await_condition ~clock "the timer of a refusal that passes with time" (fun () ->
+            retry_pending ~task_id:"task-001" ~verification_id));
         ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
         check_done config;
         check int "a reviewer was asked again" 2 !calls)))
 
-(* No run row can be written when the review starts, so no reviewer is asked.
-   The review comes back by itself once the log can be written. *)
+(* No run row can be written when the second attempt starts, so no reviewer is
+   asked and the row of the first attempt stays as it was. The review comes
+   back by itself once the log can be written. *)
 let test_a_review_whose_run_row_cannot_be_started_comes_back () =
   with_shortest_pulse (fun () ->
     with_unreviewed_submission "completion_unwritable_run_start" (fun ~clock ~config ~meta:_ ~submit ->
-      reviewer_response := Reviewer_verdict (AR.Approve "asked once the run log could be written");
-      let verification_id = submit "ready while the run log cannot be written" in
-      Fun.protect ~finally:(break_run_log ()) (fun () ->
+      with_first_answer no_credit (fun calls ->
+        let verification_id = submit "ready for a reviewer that refuses first" in
+        let run_row () =
+          match Masc.Verification_run_registry.get
+            (Masc.Verification_run_registry.global ()) ~verification_id with
+          | Some run -> run
+          | None -> fail "the first attempt has no run row" in
         take_turn ~verification_id ();
-        check int "no reviewer is asked" 0 (List.length !reviewer_calls);
-        check bool "the review is looked at again" true (retry_pending ~task_id:"task-001" ~verification_id));
-      ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
-      check_done config))
+        let refused = run_row () in
+        Fun.protect ~finally:(break_run_log ()) (fun () ->
+          take_turn ~verification_id ();
+          check int "no reviewer is asked" 1 !calls;
+          check bool "the first attempt's row stays as it was" true (run_row () = refused);
+          check bool "the review is looked at again" true (retry_pending ~task_id:"task-001" ~verification_id));
+        ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+        check_done config;
+        check int "a reviewer was asked again" 2 !calls)))
 
 (* The read of the Task raises, which no step of the turn turns into a result.
    Only this review ends: the daemon takes the next sweep. *)

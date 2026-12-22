@@ -700,6 +700,17 @@ let test_exact_value_is_masked_in_printed_json () =
     {|{"command":"echo [REDACTED] done"}|}
     (R.redact_text copy printed)
 
+(* A Slack or Discord table becomes Markdown while the message is decoded, so
+   these characters stand behind backslashes when the Keeper's values are
+   looked for. *)
+let test_exact_value_is_masked_in_a_connector_table () =
+  let secret = "cell_value|with*marks" in
+  with_exact_secret ~keeper_name:"cell-spelling" secret @@ fun redaction ->
+  let table = Connector_markdown.table ~header:[ "key" ] ~rows:[ [ secret ] ] |> Option.get in
+  not_contains "the cell does not hold the value as written" table secret;
+  Alcotest.(check string) "the cell carries the mark" "| key |\n| --- |\n| [REDACTED] |"
+    (R.redact_text redaction table)
+
 (* Each line of at least eight bytes is a value of its own. A shorter line is
    covered only by the whole value, and printed JSON spells the whole value
    with its line breaks escaped. *)
@@ -1489,6 +1500,8 @@ let () =
             test_json_redaction_covers_object_keys;
           Alcotest.test_case "masks an exact value in printed json" `Quick
             test_exact_value_is_masked_in_printed_json;
+          Alcotest.test_case "masks an exact value in a connector's table" `Quick
+            test_exact_value_is_masked_in_a_connector_table;
           Alcotest.test_case "printed json keeps no short line of a value" `Quick
             test_printed_json_keeps_no_short_line_of_a_value;
           Alcotest.test_case "stream keeps back the value and not a longer spelling" `Quick

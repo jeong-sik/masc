@@ -2828,6 +2828,7 @@
 (include stanzas/test_discord_gateway_state.inc)
 
 (include stanzas/test_slack_gateway_state.inc)
+(include stanzas/test_slack_block_structure.inc)
 
 
 (include stanzas/test_slack_connector_config.inc)

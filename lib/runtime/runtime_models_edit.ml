@@ -409,7 +409,14 @@ let rename_order ~order ~name state =
     let names =
       List.map (fun (was, now) -> was, if String.equal now order then name else now) state.names
     in
-    let+ state = set_routes references (Some name) { state with text; orders; names } in
+    let known =
+      List.map
+        (fun (place, step) ->
+           ( (if Schema.equal_step_place place (Order order) then Schema.Order name else place)
+           , step ))
+        state.known
+    in
+    let+ state = set_routes references (Some name) { state with text; orders; names; known } in
     state, Some [ Rename_order { order = name; name = order } ]
 ;;
 

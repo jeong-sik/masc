@@ -1327,10 +1327,15 @@ let test_a_new_name_takes_the_faults_along () =
   let waiting = (planned [ main ~accounts:[ "second" ] None ]).text in
   let waiting = (planned ~text:waiting [ turned "second" false ]).text in
   with_file waiting (fun ~path ~write:_ ~read ->
-    match save ~path ~on:(read ()) [ night; main below_the_client ] with
-    | Error (Models_refused [ Step_at_fault (Step_refused { place = Order "main"; index = 0; _ }) ]) -> ()
-    | Error error -> failf "the new order was refused otherwise: %s" (failure error)
-    | Ok _ -> fail "a new step at fault passed for the one that waited under the old name")
+    (match save ~path ~on:(read ()) [ night; main below_the_client ] with
+     | Error (Models_refused [ Step_at_fault (Step_refused { place = Order "main"; index = 0; _ }) ]) ->
+       ()
+     | Error error -> failf "the new order was refused otherwise: %s" (failure error)
+     | Ok _ -> fail "a new step at fault passed for the one that waited under the old name");
+    match save ~path ~on:(read ()) [ night; main ~accounts:[ "second" ] None ] with
+    | Error (Models_refused [ Nobody_answers { place = Order "main"; step = Some 0 } ]) -> ()
+    | Error error -> failf "the copy was refused otherwise: %s" (failure error)
+    | Ok _ -> fail "a copy of a step that waits was saved")
 ;;
 
 (* A build can come with a catalog that refuses a step the file has. *)

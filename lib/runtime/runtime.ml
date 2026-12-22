@@ -365,8 +365,8 @@ type materialized_config =
           the binding or its provider), and the ones of the steps this server
           came up past. An exact-lane slot naming one is dropped, not refused
           (RFC exact-lane-walks-one-slot-list §3.2 Q5). *)
-  ; steps_passed_over : order_refusal list
-      (** What the steps of the file ask for that this server goes past. *)
+  ; order_refusals : order_refusal list
+      (** What the file says of models that this server cannot do. *)
   }
 
 let degrade_loaded_for_missing_catalog
@@ -500,6 +500,16 @@ type purpose =
   | Save of { on_disk : unit -> Runtime_order_admission.judgement }
   | Boot
 
+(* What its turns and its jobs go past: a job that is off calls nobody. *)
+let gone_past ~jobs refusals =
+  List.filter
+    (fun (refusal : order_refusal) ->
+       match refusal with
+       | Step_refused { place; _ } -> not (Runtime_schema.is_job_turned_off jobs place)
+       | Job_unanswered _ | Service_table_unknown _ -> true)
+    refusals
+;;
+
 let warn_steps_passed_over refusals =
   List.iter
     (fun refusal ->
@@ -523,11 +533,11 @@ let runtimes_that_answer ~purpose cfg runtimes =
        Runtime_order_admission.check_change ~on_disk cfg runtimes
        |> Result.map_error Runtime_order_admission.stop_refusals
      | Boot ->
-       let+ passed =
+       let+ (passed : Runtime_order_admission.passed) =
          Runtime_order_admission.pass_over cfg runtimes
          |> Result.map_error (List.concat_map snd)
        in
-       warn_steps_passed_over passed.Runtime_order_admission.refusals;
+       warn_steps_passed_over (gone_past ~jobs:passed.jobs passed.refusals);
        passed)
     |> Result.map_error (fun refusals -> Orders_refused refusals)
   in
@@ -546,7 +556,7 @@ let materialize_config
      binding makes a runtime the operator declared not exist, and the messages
      below can only describe an id something else referenced. *)
   let* () = validate_no_dangling_bindings ~dropped_bindings in
-  let* runtimes, { Runtime_order_admission.refusals = steps_passed_over; runtime_ids; jobs } =
+  let* runtimes, { Runtime_order_admission.refusals = order_refusals; runtime_ids; jobs } =
     runtimes_that_answer ~purpose cfg runtimes
   in
   let dropped_bindings =
@@ -737,7 +747,7 @@ let materialize_config
           (fun (id, (_ : drop_reason)) ->
              if walked_past ~dropped_bindings id then Some id else None)
           dropped_bindings
-    ; steps_passed_over
+    ; order_refusals
     }
   in
   Ok (loaded, jobs)
@@ -864,8 +874,8 @@ type loaded_state =
            leaves them out and the startup report names them. *)
   ; turned_off_ids : string list
         (* [materialized_config.turned_off_ids] of the loaded text. *)
-  ; steps_passed_over : order_refusal list
-        (* [materialized_config.steps_passed_over] of the loaded text. *)
+  ; order_refusals : order_refusal list
+        (* [materialized_config.order_refusals] of the loaded text. *)
   ; jobs : Runtime_schema.exact_output_lane_decl list
   }
 
@@ -890,7 +900,7 @@ let empty_loaded_state : loaded_state =
   ; startup_degradation = None
   ; exact_slots = { gaps = []; emptied_lane_ids = [] }
   ; turned_off_ids = []
-  ; steps_passed_over = []
+  ; order_refusals = []
   ; jobs = []
   }
 
@@ -1178,7 +1188,7 @@ let set_loaded
           runtimes
           exact_output_lane_decls
     ; turned_off_ids = loaded.turned_off_ids
-    ; steps_passed_over = loaded.steps_passed_over
+    ; order_refusals = loaded.order_refusals
     ; jobs = exact_output_lane_decls
     };
   Runtime_typesafeai_policy.publish loaded.typesafeai;
@@ -1532,7 +1542,12 @@ let startup_degradation () = (runtime_state ()).startup_degradation
 let startup_degraded () = Option.is_some (startup_degradation ())
 let exact_slot_degradation () = (runtime_state ()).exact_slots
 let exact_slot_body_deadline_gaps () = (exact_slot_degradation ()).gaps
-let steps_passed_over () = (runtime_state ()).steps_passed_over
+
+let steps_passed_over () =
+  let state = runtime_state () in
+  gone_past ~jobs:state.jobs state.order_refusals
+;;
+
 let jobs () = (runtime_state ()).jobs
 
 let default_runtime_id_or_fail () =
@@ -2012,7 +2027,7 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_media : Runtime_schema.media_overrides
   ; rs_config_path : string option
   ; rs_source : (config_source_revision * Runtime_schema.config) option
-  ; rs_steps_passed_over : order_refusal list
+  ; rs_order_refusals : order_refusal list
   ; rs_resolve_assignment : string ->
       [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
   }
@@ -2028,7 +2043,7 @@ let dashboard_runtime_resolved_snapshot () =
   ; rs_media = state.media
   ; rs_config_path = state.config_path
   ; rs_source = state.source
-  ; rs_steps_passed_over = state.steps_passed_over
+  ; rs_order_refusals = state.order_refusals
   ; rs_resolve_assignment = resolve_assignment_in state
   }
 ;;

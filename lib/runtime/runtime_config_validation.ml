@@ -182,12 +182,7 @@ let steps_nobody_answers (config : Runtime_schema.config) =
     | Nobody | In_order [] -> true
     | In_order (_ :: _) | Only _ | Undecided _ -> false
   in
-  let is_off place =
-    List.exists
-      (fun (job : Runtime_schema.exact_output_lane_decl) ->
-         (not job.enabled) && Runtime_schema.equal_step_place place (Job job.owner))
-      config.exact_output_lane_decls
-  in
+  let is_off = Runtime_schema.is_job_turned_off config.exact_output_lane_decls in
   let of_place (place, steps) =
     List.mapi
       (fun index ({ step; _ } : Runtime_schema.answered_step) ->

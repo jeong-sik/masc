@@ -569,11 +569,16 @@ steps = [{ %s }]
 
 [runtime.exact_output_lanes.board_attention_exact]
 steps = [{ %s }, { %s }]
+
+[runtime.exact_output_lanes.workspace_memory_curator]
+enabled = false
+steps = [{ %s }]
 |}
         gone
         absent
         gone
         short
+        gone
     in
     (match come_up jobs with
      | Error error ->
@@ -586,11 +591,16 @@ steps = [{ %s }, { %s }]
          (List.sort String.compare (Runtime.exact_slot_degradation ()).emptied_lane_ids);
        check
          (list string)
-         "the steps it goes past are the ones the catalog refuses"
+         "the steps it goes past are the ones the catalog refuses to a job that is on"
          [ "runtime.exact_output_lanes.board_attention_exact.steps.1.model"
          ; "runtime.exact_output_lanes.librarian_exact.steps.1.model"
          ]
-         (passed_over ()));
+         (passed_over ());
+       check
+         int
+         "the Models screen has what keeps the job that is off from running"
+         3
+         (List.length (Runtime.dashboard_runtime_resolved_snapshot ()).rs_order_refusals));
     (* A review by Codex and a reader of [wire] are faults of the place: the
        same models go on answering the order. *)
     let alone =

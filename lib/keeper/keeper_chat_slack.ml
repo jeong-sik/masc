@@ -1087,6 +1087,7 @@ module String_map = Map.Make (String)
 type approval_context =
   { channel_id : string
   ; thread_ts : string option
+  ; registration : string option
   }
 
 type posted_approval =
@@ -2758,9 +2759,9 @@ let adapter_loop_with_transport
                  approval_id
              | Some blocks ->
                (match approval_context with
-                | Some { channel_id; thread_ts } ->
+                | Some { channel_id; thread_ts; registration } ->
                   Slack_tool_approval.register_prompt ~approval_id ~tool_call_id
-                    ~keeper_name ~tool_call_name ~channel_id ?thread_ts
+                    ~keeper_name ~tool_call_name ~channel_id ?registration ?thread_ts
                     ~now:(now ()) ();
                   registered_approval_ids :=
                     approval_id :: !registered_approval_ids
@@ -2923,7 +2924,7 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
     send ?title ~status ()
 
 let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
-    ?initial_session_title ?(interactive_tool_approval = fun () -> false) ~keeper_name
+    ?initial_session_title ?approval_registration ?(interactive_tool_approval = fun () -> false) ~keeper_name
     ~mentionable ?(extra_mentionable = fun () -> []) ~events ?base_path
     ?base_url ?on_upload ?on_visible_reply ?on_send_result () =
   let current_mentionable () =
@@ -3009,7 +3010,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       None
   in
   let post_approval () =
-    if interactive_tool_approval () then
+    if Option.is_some approval_registration && interactive_tool_approval () then
       Some (fun ~wait ~content ~blocks ->
         post_message_with_blocks_ts ~authorize:interactive_tool_approval ~wait ~clock ?thread_ts ~token ~channel ~content ~blocks ())
     else None
@@ -3041,7 +3042,8 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
         send_message_with_blocks ~on_post ~authorize:(once_verified authorize) ~clock ?thread_ts
           ~allow_subteam:prose ~mentionable ~token ~channel ~content
           ~blocks () |> Result.map ignore)
-      ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
+      ~post_approval ~update_approval
+      ~approval_context:{ channel_id = channel; thread_ts; registration = approval_registration }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
       ?session_turn
       ?base_path ?upload_files ?base_url ?on_upload ?on_visible_reply ?on_send_result ()
@@ -3081,12 +3083,12 @@ module For_testing = struct
 
   let adapter_loop ~keeper_name ?(mentionable = []) ?extra_mentionable ~events
       ?stream_transport ?(begin_post = fun signal -> signal Slack_rest_client.In_flight) ~send_plain
-      ~send_blocks ?post_approval ?update_approval ?approval_channel_id
+      ~send_blocks ?post_approval ?update_approval ?approval_channel_id ?approval_registration
       ?set_activity_status ?session_turn ?now ?base_path ?upload_files
       ?base_url ?on_upload ?on_visible_reply ?on_send_result () =
     let approval_context =
       Option.map
-        (fun channel_id -> { channel_id; thread_ts = None })
+        (fun channel_id -> { channel_id; thread_ts = None; registration = approval_registration })
         approval_channel_id
     in
     let stream_transport = Option.map (fun transport ~on_post ~on_stop_post ->

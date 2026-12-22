@@ -9,8 +9,41 @@ type t =
   ; identity_tool_index : Keeper_identity_tool_index.t
   }
 
-let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
+type origin =
+  | Non_slack
+  | Slack of { registration : string option; authorize : unit -> bool }
+
+let origin_of_channel ~keeper_name (channel : Keeper_continuation_channel.t) =
+  match channel with
+  | Slack { registration; user_id; team_id; sender_team_id; direct_messages_team_id; _ } ->
+    let authorize () =
+      let { Slack_sender_access.decision; operator_keeper } =
+        Slack_sender_access.decide_saved_presser
+          (Runtime_account_access.keeper_access_environment ())
+          ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~registration
+      in
+      let same_app =
+        match Slack_apps.open_keeper_bot ~keeper_name with
+        | None -> false
+        | Some (bot, _) ->
+          Slack_sender_access.same_workspace ~workspace:bot.team_id ~sender_team_id
+            ~direct_messages_team_id ~team_id
+      in
+      Connector_laws.permit_delivery (Slack_sender_access.role decision) same_app
+        (Approval_update operator_keeper)
+    in
+    Slack { registration; authorize }
+  | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+    Non_slack
+
+let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
     ~keeper_name ~timeout_sec =
+  let slack_registration, current =
+    match origin with
+    | Non_slack -> None, (fun () -> true)
+    | Slack { registration = None; _ } -> None, (fun () -> false)
+    | Slack { registration = Some registration; authorize } -> Some registration, authorize
+  in
   let pre_tool_use ~identity_tool_index (event : Agent_core.Hooks.hook_event) =
     match event with
     | Agent_core.Hooks.PreToolUse { tool_name; input; _ } -> (
@@ -44,7 +77,7 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
     | Agent_core.Hooks.OnStop _ ->
         Agent_core.Hooks.Continue
   in
-  let tool_approval (request : Agent_core.Hooks.tool_approval_request) =
+  let ask (request : Agent_core.Hooks.tool_approval_request) =
     let tool_call_id =
       Agent_core.Tool_contract.Invocation.tool_use_id request.invocation
     in
@@ -92,7 +125,7 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
       match
         (* The registry's wait runs on this same clock, so ages in the store
            are measured against the same clock family. *)
-        Late.take late_approvals ~now:(Eio.Time.now clock) ~base_path
+        Late.take late_approvals ~now:(Eio.Time.now clock) ?slack_registration ~base_path
           ~keeper_name ~tool_name:request.tool_name ~args:request.input ()
       with
       | Some remembered ->
@@ -131,7 +164,7 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
                      carries on. Recording the expired ask inside [on_timed_out]
                      keeps any racing [settle] waiting until the ask is durable
                      so a late answer is never discarded. *)
-                  Late.note_timed_out late_approvals ~now:(Eio.Time.now clock)
+                  Late.note_timed_out late_approvals ~now:(Eio.Time.now clock) ?slack_registration
                     ~base_path ~keeper_name ~tool_call_id ~approval_id
                     ~tool_name:request.tool_name ~args:request.input ())
                 registry ?timeout_sec ~clock
@@ -166,12 +199,27 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
           | Registry.Displaced ->
             (Agent_core.Hooks.Denied, Keeper_chat_events.Displaced))
     in
+    (* Both the journal and a live waiter can yield. An approval whose
+       authority ended while we waited is spent, never restored. *)
     (* Sent on every path, including the ones where nobody answered, so a pane
        showing the prompt stops showing it. Protect from ambient cancellation
        so a cancellation racing with settlement cannot orphan the open prompt. *)
-    Eio.Cancel.protect (fun () ->
-      settle label);
-    decision
+    let decision =
+      Eio.Cancel.protect (fun () ->
+        match decision with
+        | Agent_core.Hooks.Approved when not (current ()) ->
+          settle Keeper_chat_events.Cancelled;
+          Agent_core.Hooks.Denied
+        | Approved | Denied | Timed_out -> settle label; decision)
+    in
+    (* Publishing the settlement may itself yield. Check outside the
+       registry and journal locks, immediately before returning to the tool. *)
+    match decision with
+    | Agent_core.Hooks.Approved when not (current ()) -> Agent_core.Hooks.Denied
+    | Approved | Denied | Timed_out -> decision
+  in
+  let tool_approval request =
+    if current () then ask request else Agent_core.Hooks.Denied
   in
   { pre_tool_use; tool_approval;
     identity_tool_index = Keeper_identity_tool_index.empty }

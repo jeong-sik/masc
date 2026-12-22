@@ -2150,6 +2150,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
   let approval_gate =
     approval_gate_for_speaker chat_speaker ~create:(fun () ->
       Keeper_tool_approval_gate.create
+        ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name:payload.name continuation_channel)
         ~registry:(Keeper_tool_approval_registry.shared ())
         ~late_approvals:(Keeper_late_approval.shared ())
         ~publish:(fun event -> push_worker_event (Stream_chat_event event))
@@ -3469,7 +3470,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                   settle_delivery (Error "DISCORD_BOT_TOKEN is not configured");
                   Keeper_chat_events.reader_gone events)
              | Keeper_continuation_channel.Slack
-                 { channel_id; thread_ts; team_id; user_id; direct_messages_team_id } ->
+                 { channel_id; thread_ts; team_id; user_id; direct_messages_team_id; registration; _ } ->
                (match
                   Server_slack_delivery_token.await ~keeper_name
                 with
@@ -3505,6 +3506,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                         (Keeper_chat_slack.stream_recipient ~direct_messages_team_id
                            ~team_id ~user_id)
                       ?initial_session_title
+                      ?approval_registration:registration
                       ~interactive_tool_approval
                       ~keeper_name
                       ~mentionable:

@@ -49,7 +49,7 @@ let with_gate f =
       let late = Late.create () in
       let events = Events.create () in
       let gate =
-        Gate.create ~redact_text:Fun.id ~registry ~late_approvals:late
+        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry ~late_approvals:late
           ~publish:(Events.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some 0.05)
       in
@@ -175,6 +175,101 @@ let test_an_answer_that_names_no_ask_is_dropped () =
            ~tool_call_id:"call-never-held" ~actor:"mode-operator"
            Registry.Approve ()))
 
+let test_slack_answer_requires_the_original_registration_after_restart () =
+  with_journal @@ fun ~clock ~journal ~make ~remove:_ ~base_path ->
+  let events = Events.create () and input = edit_input "lib/a.ml" in
+  let original = String.make 64 'a' and replacement = String.make 64 'b' in
+  let gate store origin =
+    Gate.create ~origin ~registry:(Registry.create ()) ~late_approvals:store
+      ~redact_text:Fun.id ~publish:(Events.publish events)
+      ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(Some 0.01)
+  in
+  let slack registration = Gate.Slack { registration; authorize = (fun () -> true) } in
+  let first = make () in
+  let approval_id = time_out (gate first (slack (Some original)))
+      ~events ~tool_call_id:"old" ~tool_name:"Edit" ~input in
+  check remember_outcome "remember the late Slack click"
+    (Late.Remembered { tool_name = "Edit" })
+    (Late.remember_late first ~base_path ~keeper_name:keeper ~tool_call_id:"old"
+       ~approval_id ~actor:"slack:U1" Registry.Approve ());
+  check bool "the journal carries no raw registration" false
+    (String_util.contains_substring (In_channel.with_open_bin journal In_channel.input_all) original);
+  let restored = make () in
+  let retry id origin =
+    (gate restored origin).tool_approval (request ~tool_call_id:id ~tool_name:"Edit" ~input)
+  in
+  let ordinary_id =
+    time_out (gate restored Gate.Non_slack) ~events ~tool_call_id:"ordinary"
+      ~tool_name:"Edit" ~input
+  in
+  check remember_outcome "an ordinary approval remains independent"
+    (Late.Remembered {tool_name = "Edit"})
+    (Late.remember_late restored ~base_path ~keeper_name:keeper ~tool_call_id:"ordinary"
+       ~approval_id:ordinary_id ~actor:"mode-operator" Registry.Deny ());
+  check approval "another registration asks for itself" Agent_core.Hooks.Timed_out
+    (retry "other" (slack (Some replacement)));
+  check approval "a legacy Slack source cannot claim the answer" Agent_core.Hooks.Denied
+    (retry "legacy" (slack None));
+  check approval "revocation blocks the original registration" Agent_core.Hooks.Denied
+    (retry "revoked" (Gate.Slack {registration = Some original; authorize = (fun () -> false)}));
+  check approval "only the original authorized call spends the answer" Agent_core.Hooks.Approved
+    (retry "authorized" (slack (Some original)));
+  check approval "the ordinary call still receives its own answer" Agent_core.Hooks.Denied
+    (retry "independent" Gate.Non_slack);
+  check bool "the spent decision cannot be restored" true
+    (Late.take (make ()) ~base_path ~keeper_name:keeper ~tool_name:"Edit"
+       ~args:input ~slack_registration:original () = None)
+
+let test_legacy_slack_click_cannot_become_an_ordinary_answer () =
+  with_journal @@ fun ~clock:_ ~journal:_ ~make ~remove:_ ~base_path ->
+  let first = make () and tool_name = "Edit" and args = edit_input "lib/a.ml" in
+  let approval_id = "legacy" and tool_call_id = "old" in
+  Late.note_timed_out first ~base_path ~keeper_name:keeper ~tool_call_id ~approval_id
+    ~tool_name ~args ();
+  ignore (Late.remember_late first ~base_path ~keeper_name:keeper ~tool_call_id
+    ~approval_id ~actor:"slack:U1" Registry.Approve ());
+  let restored = make () in
+  let take ?slack_registration () =
+    Late.take restored ~base_path ~keeper_name:keeper ~tool_name ~args ?slack_registration ()
+  in
+  check bool "no ordinary approval from an old Slack actor" true (take () = None);
+  check bool "no backfill from today's registration" true
+    (take ~slack_registration:(String.make 64 'a') () = None)
+
+let test_slack_permission_changes_during_approval () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env and tool_name = "Edit" and input = edit_input "lib/a.ml" in
+  let registration = String.make 64 'a' in
+  let run remembered =
+    let allowed = ref true and registry = Registry.create () and late = Late.create () in
+    let origin = Gate.Slack {registration = Some registration; authorize = (fun () -> !allowed)} in
+    if remembered then begin
+      Late.note_timed_out late ~base_path:workspace ~keeper_name:keeper
+        ~tool_call_id:"old" ~approval_id:"old" ~tool_name ~args:input
+        ~slack_registration:registration ();
+      ignore (Late.remember_late late ~base_path:workspace ~keeper_name:keeper
+        ~tool_call_id:"old" ~approval_id:"old" ~actor:"slack:U1" Registry.Approve ())
+    end;
+    let publish = function
+      | Events.Tool_approval_requested { approval_id; tool_call_id; _ } ->
+        if remembered then allowed := false
+        else check bool "the live waiter was settled" true
+            (Registry.settle registry ~base_path:workspace ~keeper_name:keeper
+              ~tool_call_id ~approval_id Registry.Approve)
+      | Events.Tool_approval_settled _ -> allowed := false
+      | _ -> ()
+    in
+    let gate = Gate.create ~origin ~registry ~late_approvals:late ~redact_text:Fun.id ~publish
+        ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some 0.05) in
+    check approval "a revoked approval cannot reach the tool" Agent_core.Hooks.Denied
+      (gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input));
+    check bool "the revoked decision is never reinserted" true
+      (Late.take late ~base_path:workspace ~keeper_name:keeper ~tool_name
+         ~args:input ~slack_registration:registration () = None)
+  in
+  run true;
+  run false
+
 let test_an_ask_that_timed_out_long_ago_cannot_be_answered () =
   with_gate (fun ~clock:_ ~late ~events:_ ~gate:_ ->
       let approval_id = Random_id.uuid_v7 () in
@@ -292,7 +387,7 @@ let test_a_remembered_answer_does_not_cross_keepers () =
       (* Same store, another keeper's gate: the identity carries the keeper
          name, so the identical call from somebody else is asked about. *)
       let other_gate =
-        Gate.create ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
+        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
           ~publish:(Events.publish (Events.create ()))
           ~clock ~base_path:workspace ~keeper_name:"keeper.two" ~timeout_sec:(Some 0.05)
       in
@@ -922,7 +1017,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       let registry = Registry.create () in
       let attempted = Events.create () in
       let held_during_publication = ref [] in
-      let gate = Gate.create ~registry ~late_approvals:first ~redact_text:Fun.id
+      let gate = Gate.create ~origin:Gate.Non_slack ~registry ~late_approvals:first ~redact_text:Fun.id
         ~publish:(fun event ->
           Events.publish attempted event;
           held_during_publication :=
@@ -954,7 +1049,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       check (list string) "publication failure neither reinserts nor acknowledges the decision"
         ["note_timed_out"; "remember_late"; "consume"; "deliver"] ops;
       let events = Events.create () in
-      let retry_gate = Gate.create ~registry ~late_approvals:restored ~redact_text:Fun.id
+      let retry_gate = Gate.create ~origin:Gate.Non_slack ~registry ~late_approvals:restored ~redact_text:Fun.id
         ~publish:(Events.publish events) ~clock ~base_path:workspace ~keeper_name:keeper
         ~timeout_sec:(Some 0.05) in
       let retry = retry_gate.Gate.tool_approval
@@ -969,7 +1064,13 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
 let () =
   run "keeper_late_approval"
     [ ( "remembering a late answer"
-      , [ test_case "later delivery and ack settle only their exact attempt" `Quick
+      , [ test_case "late Slack decisions stay with their original registration across restart" `Quick
+            test_slack_answer_requires_the_original_registration_after_restart
+        ; test_case "legacy Slack clicks cannot authorize ordinary calls" `Quick
+            test_legacy_slack_click_cannot_become_an_ordinary_answer
+        ; test_case "Slack permission is checked through approval publication" `Quick
+            test_slack_permission_changes_during_approval
+        ; test_case "later delivery and ack settle only their exact attempt" `Quick
             test_later_delivery_preserves_earlier_attempt
         ; test_case "malformed v2 consume cannot resurrect approval" `Quick
             test_malformed_consume_cannot_restore_approval

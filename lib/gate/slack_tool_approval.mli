@@ -146,6 +146,9 @@ type prompt_settlement =
     Slack. Keyed by immutable [approval_id]. *)
 type active_prompt =
   { approval_id : string
+  ; registration : string option
+      (** The originating turn's private registration. Never sent in a
+          button. [None] cannot authorize a real Slack settlement. *)
   ; tool_call_id : string
   ; keeper_name : string
   ; tool_call_name : string
@@ -163,6 +166,7 @@ val register_prompt :
   keeper_name:string ->
   tool_call_name:string ->
   channel_id:string ->
+  ?registration:string ->
   ?thread_ts:string ->
   ?message_ts:string ->
   ?now:float ->
@@ -180,11 +184,12 @@ val find_prompt : now:float -> approval_id:string -> active_prompt option
     [Timed_out_pending_late] entries ([now > expires_at]). *)
 
 val claim_slack_settlement :
-  approval_id:string ->
+  prompt:active_prompt ->
   actor:string ->
   outcome_label:string ->
   bool
-(** Atomically transition an [Open] prompt to [Settled_via_slack] before
+(** Atomically transition the exact [Open] prompt returned by {!find_prompt}
+    to [Settled_via_slack] before
     calling {!Keeper_tool_approval_registry.settle}. Returns [true] iff this
     call won the [Open -> Settled_via_slack] transition (preventing double
     settlement and duplicate concurrent [chat.update] calls). *)
@@ -212,7 +217,7 @@ val mark_timed_out :
     - If [Settled_via_slack _], removes the entry and returns it so the adapter
       skips overwriting the gateway's [chat.update]. *)
 
-val claim_late_settlement : now:float -> approval_id:string -> bool
+val claim_late_settlement : now:float -> prompt:active_prompt -> bool
 (** Atomically consume a non-expired [Timed_out_pending_late] prompt (reaping
     expired entries at [now]). Returns [true] iff this call claimed the single
     late-approval attempt. *)

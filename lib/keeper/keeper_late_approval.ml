@@ -21,9 +21,8 @@ type expired_ask =
 
 (* An operator's answer to an expired ask, keyed by the call rather than the
    call id: the retry carries a fresh tool_call_id, so identity here is
-   (keeper, tool, canonical-args fingerprint) — the same fingerprint the
-   durable approval rules use
-   ({!Keeper_approval_request_fingerprint.request_fingerprint}).
+   workspace, Keeper, tool and the fingerprint of the canonical arguments
+   scoped to the original owner registration for Slack.
 
    [remembered_answered_at] is what keeps a 180-second-window human decision
    from becoming a permanent credential: past [ttl_sec] the entry is stale
@@ -120,8 +119,16 @@ let with_store t f = Eio_guard.run_in_systhread ~label:"late-approval-store" (fu
 let shared_store = create ()
 let shared () = shared_store
 
-let fingerprint_of (args : Yojson.Safe.t) =
-  Keeper_approval_request_fingerprint.request_fingerprint args
+(* Keep the v2 journal's identity and consume/ack protocol intact. A scoped
+   identity cannot equal a plain arguments digest, even for a tool whose
+   input has the same JSON shape. The private registration stays off disk
+   and out of operator-facing uncertainty records. *)
+let fingerprint_of ~slack_registration (args : Yojson.Safe.t) =
+  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
+  match slack_registration with
+  | None -> fingerprint args
+  | Some registration ->
+    "slack:" ^ fingerprint (`List [`String registration; args])
 
 (* Journal plumbing (design D2). The store itself stays the in-memory
    authority it was; the journal is the crash boundary under it. [bind] is
@@ -512,7 +519,7 @@ let append_record_locked t record =
 (* NDT-OK: wall-clock default at this boundary; the gate passes its own
    clock's reading so ages are measured against the same clock family the
    wait ran on, and tests inject [~now]. *)
-let note_timed_out t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
+let note_timed_out t ?(now = Unix.gettimeofday ()) ?slack_registration ~base_path ~keeper_name
     ~tool_call_id ~approval_id ~tool_name ~args () =
   let entry =
     { expired_base_path = base_path
@@ -520,7 +527,7 @@ let note_timed_out t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
     ; expired_tool_call_id = tool_call_id
     ; expired_approval_id = approval_id
     ; expired_tool_name = tool_name
-    ; expired_args_fingerprint = fingerprint_of args
+    ; expired_args_fingerprint = fingerprint_of ~slack_registration args
     ; expired_noted_at = now
     }
   in
@@ -629,9 +636,9 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
                      t.remembered;
               Remembered { tool_name = ask.expired_tool_name }))
 
-let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
+let take t ?(now = Unix.gettimeofday ()) ?slack_registration ~base_path ~keeper_name ~tool_name
     ~args () =
-  let args_fingerprint = fingerprint_of args in
+  let args_fingerprint = fingerprint_of ~slack_registration args in
   with_store t (fun () ->
       (* A stale entry is reaped before the lookup, so an aged memory reads
          as no memory and the call is asked about again. *)
@@ -640,7 +647,12 @@ let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
         if Option.is_some t.journal_error then None else List.find_opt
           (fun entry ->
             same_identity entry ~base_path ~keeper_name ~tool_name
-              ~args_fingerprint)
+              ~args_fingerprint
+            (* Older gateways wrote the exact actor stamp [slack:<user>]
+               with an unscoped fingerprint. Never promote that answer
+               into a non-Slack decision after a restart. *)
+            && (Option.is_some slack_registration
+                || not (String.starts_with ~prefix:"slack:" entry.remembered_decision_actor)))
           t.remembered
       with
       | None -> None

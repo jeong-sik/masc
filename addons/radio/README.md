@@ -3054,11 +3054,13 @@ authorize a review. No editor name or group membership belongs in station data.
    next pause that much longer. The presenter can speak during these
    attempts. On a scheduled channel station songs can cover the wait, even
    with `one_song_ahead`. A listener's requested song plays whole or not at
-   all, so everything except short notices leaves time for its script and song
+   all, so station songs, spots and reports leave time for its script and song
    before the programme ends. The end of the programme can cut the presenter's
-   own pick short, so it keeps time for its introduction only. Without
-   `timed_minutes`, short notices cover the wait and reserve songs leave the
-   whole pick its time. A restart keeps the approval.
+   own pick short, so they leave time for its introduction only. If notices
+   never rest (neither `timed_minutes` nor `notice_repeat_seconds` is set),
+   they cover the wait, and reserve songs leave the whole pick its time. A
+   `[[gap]]` song needs no limit because it gives way at its next beat. A
+   restart keeps the approval.
    The editor can still ask for changes, and the author can still cancel. The
    end of the programme, a closed request, or a guest or newsreader who starts
    hosting another channel withdraws the script as usual. A recording that

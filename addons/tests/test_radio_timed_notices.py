@@ -154,13 +154,20 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         waiting, later = await self.songs_around_a_silent_engine(song, requested=True, silent=60)
         self.assertEqual((waiting, later[:1]), ([], [song]))
 
-    async def test_station_songs_cover_an_own_pick_that_gets_no_audio_until_its_programme_ends(self):
-        # With timed notices only a song can cover the wait, and the end of the programme may cut the pick.
-        self.use(timed_minutes=[0, 30])
-        song, *others = await self.stock(*[200] * 4)
+    async def songs_until_the_end_of_an_own_pick(self, **rest):
+        """Where notices rest, only a song can cover the wait, and the end of the programme may cut the pick."""
+        self.use(**rest)
+        song, *_ = await self.stock(*[200] * 4)
         self.now = _kst_ts(23, 59) + 86400 + 60 - 700
         waiting, _ = await self.songs_around_a_silent_engine(song, requested=False, silent=690)
-        self.assertEqual(set(waiting), set(others))
+        self.assertNotIn(song, waiting)
+        return len(waiting)
+
+    async def test_station_songs_cover_an_own_pick_without_audio_between_timed_notices(self):
+        self.assertEqual(await self.songs_until_the_end_of_an_own_pick(timed_minutes=[0, 30]), 3)
+
+    async def test_station_songs_cover_an_own_pick_without_audio_while_notices_rest(self):
+        self.assertEqual(await self.songs_until_the_end_of_an_own_pick(notice_repeat_seconds=60), 3)
 
     async def test_no_station_song_takes_the_time_a_long_own_pick_has_left(self):
         # Short notices cover this wait, so the pick starts as soon as an engine answers.

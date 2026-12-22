@@ -246,8 +246,8 @@ class MusicReserve:
                 or air.pickup_holds_floor(ch.id, key, now)):
             return None
         day, midnight = st.broadcast_day(now)
-        # Without timed notices, short ones cover the wait. A song there leaves the presenter's pick whole.
-        approved = air.scripts.fill_deadline(ch.id, now, whole_picks=not st.timed_minutes)
+        # Notices that never rest cover the wait. A song there leaves the presenter's pick whole.
+        approved = air.scripts.fill_deadline(ch.id, now, whole_picks=not st.rests_notices)
         deadline = min(end if ch.shows else midnight, midnight, approved)
         if timed := air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds):
             deadline = min(deadline, timed)

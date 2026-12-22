@@ -725,28 +725,39 @@ let reaction_delivery : Gw.delivery =
 let message_delivery : Gw.delivery =
   { envelope_id = Some "message"; event = slack_message ~ts:"1710000002.000100" () }
 
-let test_a_reaction_being_read_holds_up_no_message () =
+let check_suspended_delivery (waiting : Gw.delivery) =
+  let expected = Option.get waiting.envelope_id in
   Eio_main.run @@ fun _env ->
   let acks = ref [] in
   let send_ack id = acks := id :: !acks in
   Eio.Switch.run (fun sw ->
     let slack_answered, answer = Eio.Promise.create () in
     let admit = function
-      | Gw.Reaction_added _ ->
+      | Gw.Reaction_added _ | Gw.Agent_session_stopped _ ->
         Eio.Promise.await slack_answered;
         Ok Gw.Durable_accepted
-      | Gw.Message_create _ | Gw.App_mention _ | Gw.Agent_session_stopped _
+      | Gw.Message_create _ | Gw.App_mention _
       | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
       | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
       | Gw.Ignored_event _ -> Ok Gw.Durable_accepted
     in
     let hand_over = Slack_socket_client.For_testing.hand_over ~sw ~admit ~send_ack ~refused:fail in
-    hand_over reaction_delivery;
-    check (list string) "no ACK before the reaction is taken" [] !acks;
+    hand_over waiting;
+    check (list string) "no ACK before host acceptance" [] !acks;
     hand_over message_delivery;
     check (list string) "the message behind it is taken" [ "message" ] !acks;
     Eio.Promise.resolve answer ());
-  check (list string) "then the reaction" [ "reaction"; "message" ] !acks
+  check (list string) "the delayed event follows acceptance" [ expected; "message" ] !acks
+
+let test_a_reaction_being_read_holds_up_no_message () =
+  check_suspended_delivery reaction_delivery
+
+let test_stopping_one_turn_does_not_delay_the_next_ack () =
+  check_suspended_delivery
+    { envelope_id = Some "stop"
+    ; event = Gw.Agent_session_stopped
+        { user_id = "U123"; channel_id = "C123"; team_id = Some "T123"
+        ; thread_ts = "1710000000.000100"; event_ts = "1710000001.000100" } }
 
 (* The fiber runs on the gateway's switch, which a raise would fail. *)
 let test_a_reactions_failed_ack_leaves_the_gateway_running () =
@@ -3733,6 +3744,7 @@ let () =
         ; test_case "an unreadable attention log withholds the thread ACK" `Quick
             test_an_unreadable_attention_log_withholds_the_thread_ack
         ; test_case "transport refusal and exception withhold ACK" `Quick test_transport_refusal_and_exception_withhold_ack
+        ; test_case "stop waits only for its own ACK" `Quick test_stopping_one_turn_does_not_delay_the_next_ack
         ; test_case "a reaction being read holds up no message" `Quick test_a_reaction_being_read_holds_up_no_message
         ; test_case "a reaction's failed ACK leaves the gateway running" `Quick test_a_reactions_failed_ack_leaves_the_gateway_running
         ; test_case "a personal Keeper records ambient messages without waking" `Quick

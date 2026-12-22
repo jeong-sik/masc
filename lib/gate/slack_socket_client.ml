@@ -203,11 +203,9 @@ let deliver ~admit ~send_ack (delivery : Slack_gateway_state.delivery) =
     Ok receipt
 ;;
 
-(* A reaction is taken only after Slack has told who put it on and on what,
-   so it gets its own fiber and the inputs behind it do not wait. Its ACK
-   still follows the host's acceptance. Question controls arrive already
-   acknowledged and may write the answer log. The remaining events run in the
-   order it came. *)
+(* Network lookups, question storage and stopping a Keeper can all suspend.
+   Leave those operations on this connection's switch. The host still owns
+   the receipt, so neither a failed stop nor an interrupted wait is ACKed. *)
 let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.delivery) =
   let take () =
     match deliver ~admit ~send_ack delivery with
@@ -215,7 +213,8 @@ let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.deli
     | Error (Slack_gateway_state.Retryable_refusal detail) -> refused detail
   in
   match delivery.event with
-  | Slack_gateway_state.Reaction_added _ | Slack_gateway_state.Question_submitted _ ->
+  | Slack_gateway_state.Reaction_added _ | Slack_gateway_state.Question_submitted _
+  | Slack_gateway_state.Agent_session_stopped _ ->
     Eio.Fiber.fork ~sw (fun () ->
       (* [deliver] answers for the host's exceptions, so what is caught here
          is a failed ACK. Left to rise, it would fail the gateway's switch. *)
@@ -223,7 +222,7 @@ let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.deli
       | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
       | exn -> refused (Printexc.to_string exn))
   | Slack_gateway_state.Message_create _ | Slack_gateway_state.App_mention _
-  | Slack_gateway_state.Agent_session_stopped _ | Slack_gateway_state.Feedback_given _
+  | Slack_gateway_state.Feedback_given _
   | Slack_gateway_state.Tool_approval_action _ | Slack_gateway_state.App_home_opened _
   | Slack_gateway_state.App_context_changed _ | Slack_gateway_state.Agent_session_title_changed _
   | Slack_gateway_state.Ignored_event _ -> take ()
@@ -316,7 +315,7 @@ let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~t
     in
 
     let deliver_to_host admit delivery =
-      (* The connection may be replaced while a reaction is read. *)
+      (* Host acceptance can outlive the connection that received this event. *)
       let received_on = !conn_ref in
       let send_ack envelope_id =
         match received_on with

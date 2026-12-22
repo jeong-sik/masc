@@ -14,5 +14,6 @@ let row transfer =
   `Assoc [ "with_result", status true; "without_result", status false ]
 
 let () =
-  `Assoc (List.map row Wire.all_of_transfer)
+  `Assoc [ "widest_host_id", `Int Lane_worker_reply.widest_host_id;
+           "outcomes", `Assoc (List.map row Wire.all_of_transfer) ]
   |> Yojson.Safe.pretty_to_string |> print_endline

@@ -9,7 +9,7 @@
 (executable
  (name emit_trpg_act_receipts)
  (modules emit_trpg_act_receipts)
- (libraries yojson masc.lane_action_laws masc.lane_action_wire))
+ (libraries yojson masc.lane_action_laws masc.lane_action_wire masc.lane_worker_reply))
 
 (rule
  (target trpg-act-receipts.json)

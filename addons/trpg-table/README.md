@@ -132,6 +132,11 @@ If an append or sync failed, `outcome_unknown` means that the log may already
 contain the turn. Read the table and its exported log before deciding whether
 to act again. The worker loads `act-receipts.json`, generated from the same
 extracted decision as native workers by `test/emit_trpg_act_receipts.ml`.
+The host already retains the action ID. When space is tight, the worker may
+omit its copy of that ID and the detailed error to keep the observation.
+If reading the table again fails or the new view cannot fit, `result.observation`
+is `before_write` and the attached rows describe the table just before the
+attempt. Read the current table before relying on those rows.
 
 A row action, **Next scene**, on the table's row sends `resolve` for the round
 the row shows, on a screen that draws row actions. The Dashboard draws no

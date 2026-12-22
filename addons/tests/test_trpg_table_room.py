@@ -139,7 +139,7 @@ class AppendReceipts(unittest.TestCase):
         self.assertFalse(answer["isError"])
         content = answer["structuredContent"]
         self.assertEqual((answer["content"][0]["text"], content["status"]), (expected, expected))
-        if expected != "confirmed":
+        if expected != "confirmed" and "observation" not in content["result"]:
             self.assertEqual(content["result"]["request_id"], "open-1")
         return content
 
@@ -173,9 +173,53 @@ class AppendReceipts(unittest.TestCase):
         self.failed_sync(directory=True)
 
     def test_a_second_read_failure_preserves_the_unknown_receipt(self):
-        with patch("os.write", side_effect=OSError(errno.EIO, "write")), \
-                patch.object(self.table.worker, "observation", side_effect=OSError(errno.EIO, "read")):
-            self.start("outcome_unknown")
+        original = self.table.worker.observation
+        before = original()
+        attempted = False
+
+        def write(*args):
+            nonlocal attempted
+            attempted = True
+            raise OSError(errno.EIO, "write")
+
+        def read():
+            if attempted:
+                raise OSError(errno.EIO, "read")
+            return original()
+
+        with patch("os.write", write), patch.object(self.table.worker, "observation", read):
+            receipt = self.start("outcome_unknown")
+        self.assertTrue(attempted)
+        self.assertEqual(receipt["result"]["observation"], "before_write")
+        self.assertEqual(receipt["output"], before)
+
+    def test_long_action_id_or_storage_error_preserves_receipt_and_actual_rows(self):
+        for request_id, reason in (("a" * LIMIT, "write"), ("open-1", "한" * LIMIT)):
+            with tempfile.TemporaryDirectory() as root:
+                table = Table(Path(root))
+                args = {"context": CONTEXT, "request_id": request_id, "action": self.action}
+                with patch("os.write", side_effect=OSError(errno.EIO, reason)):
+                    reply = table.call("lane_act", args)
+                self.assertFalse(reply["isError"])
+                self.assertLessEqual(table.size(reply), LIMIT)
+                receipt = reply["structuredContent"]
+                self.assertEqual(receipt["status"], "outcome_unknown")
+                self.assertNotIn("observation", receipt["result"])
+                self.assertEqual(receipt["output"], table.worker.observation())
+
+    def test_action_id_must_be_encodable_before_the_campaign_uses_it(self):
+        answer = self.table.act("\ud800", self.action)
+        self.assertEqual(answer["status"], "failed_before_effect")
+        self.assertEqual(list(self.root.rglob("log.jsonl")), [])
+        self.start("confirmed")
+
+    def test_escaped_rpc_id_counts_before_writing(self):
+        rpc_id = "\n" * ((LIMIT - 500) // 2)
+        args = {"context": CONTEXT, "request_id": "open-1", "action": self.action}
+        reply = server.call(self.table.worker, {"name": "lane_act", "arguments": args}, rpc_id=rpc_id)
+        self.assertEqual(list(self.root.rglob("log.jsonl")), [])
+        self.assertLessEqual(server.frame_bytes(rpc_id, reply), LIMIT)
+        self.assertTrue(reply["isError"] or reply["structuredContent"]["status"] == "failed_before_effect")
 
     def test_zero_progress_stops_and_an_explicit_new_attempt_can_write(self):
         with patch("os.write", side_effect=[0, OSError(errno.EIO, "repeated write")]) as write:

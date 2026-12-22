@@ -32,6 +32,11 @@ type request =
 
 val request_of_body : string -> (request, string) result
 
+val kept_login_of_body : string -> (Runtime_account_home_layout.client * string, string) result
+(** A login made through masc: the client that signed in and the account id its
+    folder has. masc keeps the logins of Claude Code and Codex; any other
+    service is an error. *)
+
 val name_of_target : target -> string
 (** The service, or what the person calls their server. *)
 

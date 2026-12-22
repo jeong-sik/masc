@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { scoreDocument } from '../score-handoff.mjs'
-import { midiForScore } from '../engine.mjs'
+import { scoreMidi } from '../score-midi.mjs'
 import { exportMidiSource, midiSourcePattern, importMidiSource, validateMidiSource } from '../midi-source.mjs'
 import { newEditor, editorCommand, editorHarmony } from '../sequencer-editor.mjs'
 import { arrangementFromMidiSource } from '../phrase-arrangement.mjs'
@@ -20,16 +20,15 @@ const source = String.raw`\title "Current score"
 :4 C4 D4 r r | :4 E4 D4 r r |`
 const bytes = value => Buffer.from(exportMidiSource(value))
 
-test('actual score worker retains the current notation, solo/full performance and original official MIDI bytes',async()=>{
+test('actual score worker retains the current notation, solo/full performance and the MIDI the score exports',async()=>{
  for(const tracks of [undefined,[1]]){
   const snapshot={source,...(tracks ? {tracks}: {})},document=await scoreDocument(snapshot)
-  const official=midiForScore(source,{smf1Mode:true,tracks})
-  assert.deepEqual(bytes(document),Buffer.from(official.midi.toBinary()))
+  assert.deepEqual(bytes(document),bytes(scoreMidi(source,{tracks})))
   assert.equal(document.name,'Current score');assert.equal(document.notation.source,source)
   assert.deepEqual(document.notation.tracks,tracks)
   const performance=midiSourcePattern(document)
   assert.ok(performance.notes.length>0);assert.ok(performance.events.filter(e=>e.kind==='meta'&&e.type===0x51).length>1)
-  if(tracks)assert.ok(performance.notes.every(note=>note.channel===2))
+  if(tracks)assert.ok(performance.notes.every(note=>note.track===1))
   const arranged=arrangementFromMidiSource(document)
   assert.deepEqual(arranged.project.assets[0].source,document)
   assert.equal(arranged.project.clips[0].offset,0);assert.equal(arranged.project.clips[0].extent,performance.ticks)

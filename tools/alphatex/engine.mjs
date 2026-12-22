@@ -99,43 +99,7 @@ export function renderScore(source, { width = 1000, scale = 1, tracks, page, bar
   }
 }
 
-export function midiForScore(source, { smf1Mode = false, tracks } = {}) {
-  const { score, settings } = readScore(source)
-  if (tracks !== undefined) {
-    if (!Array.isArray(tracks) || tracks.length === 0
-      || tracks.some(index => !Number.isInteger(index) || index < 0 || index >= score.tracks.length)) {
-      throw new Error('audio track selection must contain existing score track indices')
-    }
-  }
-  const midi = new alphaTab.midi.MidiFile()
-  const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midi, smf1Mode)
-  const generator = new alphaTab.midi.MidiFileGenerator(score, settings, handler)
-  generator.generate()
-  if (tracks !== undefined) {
-    // Generate the complete score first: pickup duration and grace tickShift
-    // depend on other parts. Channel-volume muting cannot isolate percussion
-    // parts sharing channel 9. Filter their sounding events instead, keeping
-    // the official tempo/repeat grid and channel-wide program/control state.
-    const type = alphaTab.midi.MidiEventType
-    const scoped = new Set([type.NoteOn, type.NoteOff, type.AlphaTabRest,
-      type.PitchBend, type.PerNotePitchBend])
-    const selected = new Set(tracks)
-    for (const track of midi.tracks) {
-      const events = track.events.filter(event => !scoped.has(event.type) || selected.has(event.track))
-      track.events.length = 0
-      for (const event of events) track.events.push(event)
-    }
-  }
-  return { score, midi, generator }
-}
-
-export function createAudioExporter(source, { soundfont, tracks, sampleRate = 44100 } = {}) {
-  const { midi, generator } = midiForScore(source, { tracks })
-  return createMidiAudioExporter(midi, { soundfont, sampleRate,
-    syncPoints: generator.syncPoints, transpositionPitches: generator.transpositionPitches })
-}
-
-export function createMidiAudioExporter(midi, { soundfont, sampleRate = 44100, syncPoints = [], transpositionPitches = new Map() } = {}) {
+export function createMidiAudioExporter(midi, { soundfont, sampleRate = 44100 } = {}) {
   const options = new alphaTab.synth.AudioExportOptions()
   options.sampleRate = sampleRate
   options.soundFonts = [soundfont ?? readFileSync(fileURLToPath(import.meta.resolve('@coderline/alphatab/soundfont/sonivox.sf2')))]
@@ -148,5 +112,5 @@ export function createMidiAudioExporter(midi, { soundfont, sampleRate = 44100, s
     sampleRate, ready: unusedEvent, sampleRequest: unusedEvent,
     samplesPlayed: unusedEvent, open() {},
   }, 0)
-  return synth.exportAudio(options, midi, syncPoints, transpositionPitches)
+  return synth.exportAudio(options, midi, [], new Map())
 }

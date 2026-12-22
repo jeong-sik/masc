@@ -6121,7 +6121,28 @@ let test_muse_hosts_share_what_muse_unpacks () =
     ((Unix.stat (skills second)).Unix.st_perm land 0o777);
   let third = made "third" in
   Fs_compat.mkdir_p (skills third);
-  check bool "a folder where a link goes is refused" true (Result.is_error (share third))
+  check bool "a folder where a link goes is refused" true (Result.is_error (share third));
+  let plugins home = Filename.concat home ".local/share/muse/plugins/cache/builtin" in
+  let absent path =
+    match Unix.lstat path with
+    | (_ : Unix.stats) -> false
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+  in
+  (* Placing the second link is what fails here, after the first is in. *)
+  check bool "and the link placed before it is gone" true (absent (plugins third));
+  let fourth = made "fourth" in
+  check (result unit string) "a host that shares" (Ok ()) (share fourth);
+  (* The second shared folder is what cannot be used here. *)
+  let shared_skills = Filename.concat config_dir "official-clients/muse-unpacked/skills" in
+  Fs_compat.remove_tree shared_skills;
+  Out_channel.with_open_bin shared_skills ignore;
+  let fifth = made "fifth" in
+  List.iter
+    (fun home ->
+       check bool "a shared folder that is a file is refused" true (Result.is_error (share home));
+       check bool "without the plugins link" true (absent (plugins home));
+       check bool "and without the skills link" true (absent (skills home)))
+    [ fourth; fifth ]
 ;;
 
 let test_muse_host_environment () =

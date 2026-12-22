@@ -270,37 +270,56 @@ let unpacked_folders =
 
 let shared_folder_path = Filename.concat "official-clients" "muse-unpacked"
 
+(* A host reads both folders from the shared place or unpacks both itself. So
+   every folder is checked before the first link, and a failure takes away the
+   links that are there. *)
 let share_unpacked ~home ~config_dir =
-  let share (relative, name) =
-    let shared = Filename.concat shared_folder_path name in
+  let folders =
+    List.map
+      (fun (relative, name) ->
+         let shared = Filename.concat shared_folder_path name in
+         relative, shared, Filename.concat home relative, Filename.concat config_dir shared)
+      unpacked_folders
+  in
+  let check (relative, shared, _, target) =
     let* () = ensure_folders ~home:config_dir shared in
     (* muse starts without its skills and says nothing when it cannot write
        here. *)
-    Unix.access (Filename.concat config_dir shared) [ Unix.W_OK; Unix.X_OK ];
-    let* () = ensure_folders ~home (Filename.dirname relative) in
-    place_link
-      ~path:(Filename.concat home relative)
-      ~target:(Filename.concat config_dir shared)
+    Unix.access target [ Unix.W_OK; Unix.X_OK ];
+    ensure_folders ~home (Filename.dirname relative)
+  in
+  let each act =
+    List.fold_left
+      (fun before folder ->
+         let* () = before in
+         act folder)
+      (Ok ())
+      folders
+  in
+  let remove (_, _, path, target) =
+    match Unix.readlink path with
+    | exception Unix.Unix_error _ -> None
+    | found when not (String.equal found target) -> None
+    | _ ->
+      (match Unix.unlink path with
+       | () -> None
+       | exception Unix.Unix_error (error, _, _) ->
+         Some (Printf.sprintf "; the link %s stays: %s" path (Unix.error_message error)))
   in
   let failed detail =
-    Error (Printf.sprintf "could not share what muse unpacks with %s: %s" home detail)
+    let left = List.filter_map remove folders |> String.concat "" in
+    Error (Printf.sprintf "could not share what muse unpacks with %s: %s%s" home detail left)
   in
-  try
+  match
     Fs_compat.mkdir_p config_dir;
-    match
-      List.fold_left
-        (fun shared folder ->
-           let* () = shared in
-           share folder)
-        (Ok ())
-        unpacked_folders
-    with
-    | Ok () -> Ok ()
-    | Error detail -> failed detail
+    let* () = each check in
+    each (fun (_, _, path, target) -> place_link ~path ~target)
   with
-  | Unix.Unix_error (error, fn, arg) ->
+  | Ok () -> Ok ()
+  | Error detail -> failed detail
+  | exception Unix.Unix_error (error, fn, arg) ->
     failed (Printf.sprintf "%s: %s %s" (Unix.error_message error) fn arg)
-  | Sys_error detail -> failed detail
+  | exception Sys_error detail -> failed detail
 ;;
 
 let host_environment ~home env =

@@ -87,7 +87,8 @@ val share_unpacked : home:string -> config_dir:string -> (unit, string) result
     that write there. [config_dir] is the user's MASC config directory, made
     when missing; the folders under it are made [0700]. [Error] when a folder
     on the way is not a folder, a shared folder cannot be written, or a file
-    operation fails. *)
+    operation fails. [home] then has neither link, so the host unpacks its own
+    copy of both; a link that could not be removed is named in the error. *)
 
 val variables_left_out : string list
 (** [XDG_CONFIG_HOME], [XDG_DATA_HOME], [XDG_STATE_HOME], [CODEX_HOME],

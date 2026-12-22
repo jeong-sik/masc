@@ -1593,19 +1593,18 @@ let () =
       let runtime_path = Filename.concat workspace_dir "runtime.toml" in
       Fs_compat.save_file runtime_path {|
 [runtime]
-default = "test_provider.test_model"
+default = "main"
 [providers.test_provider]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.test_model]
-api-name = "test-model"
+max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test-model" }]
+[runtime.services.test_provider.models.test-model]
 max-context = 8192
 tools-support = true
 streaming = true
-[test_provider.test_model]
-is-default = true
-max-concurrent = 1
 |};
       (match Runtime.init_default ~config_path:runtime_path with
        | Ok () -> () | Error detail -> failwith detail);
@@ -1633,7 +1632,7 @@ max-concurrent = 1
            let observation = Masc.Keeper_world_observation.observe
              ~pending_board_events:(Some []) ~config ~meta in
            let result = { (run_result ~stop_reason ()) with
-             runtime_id = "test_provider.test_model";
+             runtime_id = "test_provider.test-model";
              turn_outcome =
                Masc.Keeper_turn_outcome.of_result_surface
                  ~response_text:"done" stop_reason } in
@@ -1776,7 +1775,7 @@ max-concurrent = 1
                             ; cost_usd = None
                             }
                       })
-                 ~runtime_attempt:("run-left", "test_provider.test_model", 0) ()
+                 ~runtime_attempt:("run-left", "test_provider.test-model", 0) ()
              with
              | Ok () -> ()
              | Error (_ : Masc.Keeper_hooks_agent_core.append_failure) ->
@@ -1791,7 +1790,7 @@ max-concurrent = 1
                match
                  Masc.Keeper_turn_spend.observe_agent_core_response
                    (Masc.Keeper_turn_spend.start_attempt Masc.Keeper_turn_spend.empty
-                      ~routing_run_id:"run-left" ~runtime_id:"test_provider.test_model"
+                      ~routing_run_id:"run-left" ~runtime_id:"test_provider.test-model"
                       ~lane_attempt_index:0)
                    ~response_id:"" ~ordinal:1 ~model:"test-model"
                    (Some
@@ -1810,7 +1809,7 @@ max-concurrent = 1
              ~pending_board_events:(Some []) ~config ~meta in
            let usage = { Agent_core.Types.zero_api_usage with input_tokens = 100; output_tokens = 10 } in
            let result = { (run_result ~stop_reason ~usage ()) with
-             runtime_id = "test_provider.test_model";
+             runtime_id = "test_provider.test-model";
              turn_outcome =
                Masc.Keeper_turn_outcome.of_result_surface
                  ~response_text:"done" stop_reason } in
@@ -3438,8 +3437,8 @@ let () =
   with_temp_dir "keeper-decision-row-lane" @@ fun workspace_dir ->
   let keeper_name = "decision-row-lane" in
   let lane = "decision-lane" in
-  let head_runtime = "primary.test_model" in
-  let answering_runtime = "fallback.test_model" in
+  let head_runtime = "primary.test-model" in
+  let answering_runtime = "fallback.test-model" in
   let config = Masc.Workspace.default_config workspace_dir in
   let meta : KMC.keeper_meta =
     meta_fixture_exn
@@ -3462,31 +3461,33 @@ let () =
   Fs_compat.save_file runtime_path
     (Printf.sprintf {|
 [runtime]
-default = "%s"
-[runtime.lanes.%s]
-candidates = ["%s", "%s"]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "primary", model = "test-model" }]
+[runtime.orders.%s]
+steps = [{ service = "primary", model = "test-model" }, { service = "fallback", model = "test-model" }]
 [runtime.assignments]
 %s = "%s"
 [providers.primary]
 display-name = "Primary Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
 [providers.fallback]
 display-name = "Fallback Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:2"
-[models.test_model]
-api-name = "test-model"
+max-concurrent = 1
+[runtime.services.primary.models.test-model]
 max-context = 8192
 tools-support = true
 streaming = true
-[primary.test_model]
-is-default = true
-max-concurrent = 1
-[fallback.test_model]
-max-concurrent = 1
+[runtime.services.fallback.models.test-model]
+max-context = 8192
+tools-support = true
+streaming = true
 |}
-       head_runtime lane head_runtime answering_runtime keeper_name lane);
+       lane keeper_name lane);
   (match Runtime.init_default ~config_path:runtime_path with
    | Ok () -> () | Error detail -> failwith detail);
   let observation =

@@ -87,72 +87,70 @@ let outcome_label (outcome : Run.outcome) =
   | Laws.Failed Laws.Review_many_verdicts -> "failed review_many_verdicts"
 ;;
 
-let runtime_toml ~good ~busy ~waiting ~judge ~cut ~spare ~client =
+let server_toml (account, endpoint) =
   Printf.sprintf
-    {|[runtime]
-default = "good.sample"
-[providers.good]
+    {|[providers.%s]
 protocol = "openai-compatible-http"
 endpoint = %S
-[providers.busy]
-protocol = "openai-compatible-http"
-endpoint = %S
-[providers.waiting]
-protocol = "openai-compatible-http"
-endpoint = %S
-[providers.judge]
-protocol = "openai-compatible-http"
-endpoint = %S
-[providers.cut]
-protocol = "openai-compatible-http"
-endpoint = %S
-[providers.spare]
-protocol = "openai-compatible-http"
-endpoint = %S
-[providers.codex]
+[runtime.services.%s.models.tool-fixture]
+max-context = 200000
+tools-support = true
+streaming = false
+|}
+    account
+    endpoint
+    account
+;;
+
+(* No order can call a client that takes no tools, so the last lane is written
+   as the older tables are. *)
+let runtime_toml ~servers ~client =
+  String.concat "" (List.map server_toml servers)
+  ^ Printf.sprintf
+      {|[providers.codex]
 protocol = "codex-app-server"
 command = %S
 [providers.claude]
 protocol = "claude-code"
 command = %S
-[models.sample]
-api-name = "tool-fixture"
+[runtime]
+default = "answers"
+[runtime.orders.answers]
+steps = [
+  { service = "codex", model = "tool-fixture" },
+  { service = "good", model = "tool-fixture" },
+]
+[runtime.orders.refuses]
+steps = [{ service = "codex", model = "tool-fixture" }]
+[runtime.orders.busy_then_refuses]
+steps = [
+  { service = "busy", model = "tool-fixture" },
+  { service = "codex", model = "tool-fixture" },
+]
+[runtime.orders.waits_and_refuses]
+steps = [
+  { service = "waiting", model = "tool-fixture" },
+  { service = "codex", model = "tool-fixture" },
+]
+[runtime.orders.judges]
+steps = [{ service = "judge", model = "tool-fixture" }]
+[runtime.orders.cut_then_spare]
+steps = [
+  { service = "cut", model = "tool-fixture" },
+  { service = "spare", model = "tool-fixture" },
+]
+[runtime.services.codex.models.tool-fixture]
 max-context = 200000
-tools-support = true
-streaming = false
 [models.no_tools]
 api-name = "tool-fixture"
 max-context = 200000
 tools-support = false
-[good.sample]
-[busy.sample]
-[waiting.sample]
-[judge.sample]
-[cut.sample]
-[spare.sample]
-[codex.sample]
 [claude.no_tools]
-[runtime.lanes.answers]
-candidates = ["codex.sample", "claude.no_tools", "good.sample"]
-[runtime.lanes.refuses]
-candidates = ["claude.no_tools", "codex.sample"]
-[runtime.lanes.busy_then_refuses]
-candidates = ["busy.sample", "codex.sample"]
-[runtime.lanes.waits_and_refuses]
-candidates = ["waiting.sample", "codex.sample"]
-[runtime.lanes.judges]
-candidates = ["judge.sample"]
-[runtime.lanes.cut_then_spare]
-candidates = ["cut.sample", "spare.sample"]
+[runtime.lanes.client_without_tools]
+candidates = ["claude.no_tools"]
 |}
-    good
-    busy
-    waiting
-    judge
-    cut
-    spare
-    client
-    client
+      client
+      client
 ;;
 
 let model_row provider =
@@ -235,8 +233,15 @@ let with_lanes f =
                      (Masc_test_deps.admit_catalogs ~models:(Some loaded) ~providers:None));
                 let config_path = Filename.concat root "runtime.toml" in
                 write config_path
-                  (runtime_toml ~good:good.base_url ~busy:busy.base_url ~waiting:waiting.base_url
-                     ~judge:judge.base_url ~cut:cut.base_url ~spare:spare.base_url ~client);
+                  (runtime_toml ~client
+                     ~servers:
+                       [ "good", good.base_url
+                       ; "busy", busy.base_url
+                       ; "waiting", waiting.base_url
+                       ; "judge", judge.base_url
+                       ; "cut", cut.base_url
+                       ; "spare", spare.base_url
+                       ]);
                 (match Runtime.init_default_degraded_report ~config_path with
                  | Ok Runtime.Initialized -> ()
                  | Ok (Runtime.Initialized_degraded _) -> fail "a lane candidate did not load"
@@ -282,13 +287,13 @@ let with_lanes f =
                   }))))
 ;;
 
-(* Codex cannot turn its own tools off and the second client's model carries
-   no tools, so neither starts. The provider after them gets the search and
-   nothing else, without the parameters that open result pages. *)
+(* Codex cannot turn its own tools off, so it does not start. The provider
+   after it gets the search and nothing else, without the parameters that open
+   result pages. *)
 let test_the_declared_search_reaches_the_model_that_answers () =
   with_lanes (fun lanes ->
-    check string "the third candidate answered" ("answered " ^ answer) (lanes.outcome_on "answers");
-    check bool "no passed-over client started" false (lanes.client_started ());
+    check string "the second candidate answered" ("answered " ^ answer) (lanes.outcome_on "answers");
+    check bool "the passed-over client did not start" false (lanes.client_started ());
     match Fixture.request_bodies lanes.good with
     | [ body ] ->
       let open Yojson.Safe.Util in
@@ -315,6 +320,13 @@ let test_a_lane_that_refuses_throughout_is_refused () =
     check bool "no client started" false (lanes.client_started ()))
 ;;
 
+let test_a_client_whose_model_takes_no_tools_is_refused () =
+  with_lanes (fun lanes ->
+    check string "its model cannot take the search" "failed runtime_refused"
+      (lanes.outcome_on "client_without_tools");
+    check bool "the client did not start" false (lanes.client_started ()))
+;;
+
 (* The last candidate refuses in both, and its error is the one the lane
    returns. *)
 let test_a_busy_or_waiting_candidate_is_not_a_refusal () =
@@ -323,7 +335,7 @@ let test_a_busy_or_waiting_candidate_is_not_a_refusal () =
       (lanes.outcome_on "busy_then_refuses");
     check bool "the busy provider was asked" true (Fixture.post_count lanes.busy > 0);
     let waiting =
-      match Runtime.get_runtime_by_id "waiting.sample" with
+      match Runtime.get_runtime_by_id "waiting.tool-fixture" with
       | Some runtime -> Runtime_instance.quota_scope_of_runtime runtime
       | None -> fail "the waiting runtime is not loaded"
     in
@@ -362,6 +374,8 @@ let () =
             test_the_declared_search_reaches_the_model_that_answers
         ; test_case "a lane that refuses throughout is refused" `Quick
             test_a_lane_that_refuses_throughout_is_refused
+        ; test_case "a client whose model takes no tools is refused" `Quick
+            test_a_client_whose_model_takes_no_tools_is_refused
         ; test_case "a busy or waiting candidate is not a refusal" `Quick
             test_a_busy_or_waiting_candidate_is_not_a_refusal
         ] )

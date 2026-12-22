@@ -1,0 +1,102 @@
+(** Saving and deleting a patch file under [<config_root>/patches/].
+
+    GraphQL [savePatch]/[deletePatch] ({!Graphql_patchbay}) and the account
+    server's MCP patch tools call {!save} and {!delete}. The caller decides
+    who may call and maps the outcome to its own answer. This module decides
+    what that caller may store, under the patches lock that every patch
+    write takes. *)
+
+(** The disk step a save or delete could not finish. *)
+type storage_step =
+  | Make_config_dir
+  | Check_config_root
+  | Take_patches_lock
+  | Read_patch_file
+  | Save_step of Patchbay_toml.storage_step
+  | Remove_patch_file
+
+(** [detail] is the system error. It can name host paths, so only the
+    operator reads it. *)
+type storage_failure = {
+  step : storage_step;
+  patch_id : string;
+  detail : string;
+}
+
+val storage_failure_reason :
+  via:string ->
+  caller:Patchbay_toml.caller ->
+  outcome:[ `Saved | `Deleted ] ->
+  storage_failure ->
+  string
+(** The answer a writer reads. The step and the patch id make the sentence,
+    e.g. ["the server could not lock the patches directory, so patch 'p' was
+    not saved"]. Only an [Operator] also reads the detail. The detail goes
+    to the server log once, with [via], the field or tool that wrote. *)
+
+val config_root_of : Workspace_utils.config -> string
+(** The workspace's config root, as
+    {!Config_dir_resolver.resolve_for_base_path} resolves it. *)
+
+val group_members_now :
+  config:Workspace_utils.config ->
+  config_root:string ->
+  Patchbay_first_class.slug ->
+  string list
+(** Applied to [~config ~config_root], reads the groups' rosters once
+    ({!Patchbay_runtime.load_group_members}). The function it returns names
+    the Keepers of a group by those rosters, and [[]] for a group with no
+    roster. *)
+
+val is_operator_keeper : string -> bool
+(** [true] when the Keeper's authorization records make it an Operator
+    Keeper, as for a running turn of that Keeper. No record, a Person Keeper
+    or an unreadable zone is [false]. *)
+
+type save_outcome =
+  | Saved of Patchbay_toml.patch_doc
+      (** The stored patch, with the id the save validated and the name
+          trimmed. *)
+  | Save_validation_failure of string
+      (** The id or the TOML the caller sent is refused. *)
+  | Save_walk_law_failure of Patchbay_walks.refusal list
+      (** The patch is enabled and breaks the walk laws. *)
+  | Save_authority_denied of string
+  | Save_already_exists of string
+      (** [create_only] was set and a file already holds the id. *)
+  | Save_storage_failure of storage_failure
+
+val save :
+  config:Workspace_utils.config ->
+  caller:Patchbay_toml.caller ->
+  create_only:bool ->
+  id:string ->
+  toml:string ->
+  save_outcome
+(** Validates [id], creates the config root and takes the patches lock.
+    Inside the lock it reads the stored file, parses [toml], checks
+    [caller] with {!Patchbay_toml.authorize_write}, checks the Fusion wiring
+    of an enabled patch and writes with {!Patchbay_toml.save_atomic}.
+
+    With [create_only], any stored file under the id refuses the save, a
+    file that does not parse included. Without it, only an [Operator]
+    overwrites a stored file that does not parse. When [toml] fails the
+    schema and declares walks or a cable into an operator port, a [Person]
+    or [Service] is refused for authority, not for the schema. *)
+
+type delete_outcome =
+  | Deleted of string
+  | Delete_not_found of string
+  | Delete_authority_denied of string
+  | Delete_validation_failure of string
+  | Delete_storage_failure of storage_failure
+
+val delete :
+  config:Workspace_utils.config ->
+  caller:Patchbay_toml.caller ->
+  id:string ->
+  delete_outcome
+(** Validates [id] and, under the patches lock, removes [<id>.toml] when
+    {!Patchbay_toml.authorize_delete} lets [caller] delete it. A missing
+    config root or file is [Delete_not_found]. Only an [Operator] deletes a
+    stored file that does not parse. *)

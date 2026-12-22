@@ -2,6 +2,7 @@ module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module StringMap = Map.Make (String)
 module StringSet = Set.Make (String)
+module Patch_store = Patchbay_patch_store
 
 (* ------------------------------------------------------------------------- *)
 (* Payload-free enum projections                                             *)
@@ -534,24 +535,6 @@ type generate_cover_outcome =
   | Generate_cover_unavailable of string
   | Generate_cover_validation_failure of string
 
-(* The disk step a save or delete could not finish. *)
-type storage_step =
-  | Make_config_dir
-  | Check_config_root
-  | Take_patches_lock
-  | Read_patch_file
-  | Save_step of Patchbay_toml.storage_step
-  | Remove_patch_file
-
-(* [detail] is the system error. It names host paths, and Printexc writes a
-   path with %S, so no substring rule finds every form of it: only the
-   operator reads [detail]. *)
-type storage_failure = {
-  step : storage_step;
-  patch_id : string;
-  detail : string;
-}
-
 (* Which walk law a save broke. A refusal of the laws also carries what it is
    about, so the schema's enum lists the laws here, in the order the laws
    declare their refusals. [walk_law_of_refusal] names one for every refusal
@@ -646,14 +629,14 @@ type save_patch_outcome =
   | Save_patch_walk_law_failure of Patchbay_walks.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
-  | Save_patch_storage_failure of storage_failure
+  | Save_patch_storage_failure of Patch_store.storage_failure
 
 type delete_patch_outcome =
   | Delete_patch_ok of string
   | Delete_patch_not_found of string
   | Delete_patch_authority_denied of string
   | Delete_patch_validation_failure of string
-  | Delete_patch_storage_failure of storage_failure
+  | Delete_patch_storage_failure of Patch_store.storage_failure
 
 type save_group_outcome =
   | Save_group_ok of group_view
@@ -704,82 +687,8 @@ let json_bool_opt = function
 let json_field key fields = List.assoc_opt key fields
 
 (* ------------------------------------------------------------------------- *)
-(* Config root and file loading                                              *)
+(* Patch file loading                                                        *)
 (* ------------------------------------------------------------------------- *)
-
-let config_root_of (config : Workspace_utils.config) =
-  (Config_dir_resolver.resolve_for_base_path ~base_path:config.base_path)
-    .config_root
-    .path
-
-let is_enoent_path path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (code, _, _) -> code = Unix.ENOENT
-  | (_ : Unix.stats) -> false
-
-let ensure_dir dir =
-  match Fs_compat.mkdir_p dir with
-  | () -> Ok ()
-  | exception Unix.Unix_error (code, _, _) ->
-      Error (Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code))
-  | exception Sys_error msg -> Error msg
-
-let with_patches_lock ~config_root (f : unit -> 'a) : ('a, string) result =
-  let lock_path =
-    File_lock_eio.lock_file_path (Patchbay_toml.patches_dir ~config_root)
-  in
-  match File_lock_eio.with_durable_lock_observed ~lock_path f with
-  | File_lock_eio.Lock_not_acquired err ->
-      Error (File_lock_eio.durable_lock_error_to_string err)
-  | File_lock_eio.Body_completed { value; release_error } ->
-      (match release_error with
-      | None -> ()
-      | Some err ->
-          Log.Keeper.warn
-            "graphql_patchbay: patches lock release warning lock=%s: %s"
-            lock_path (File_lock_eio.durable_lock_error_to_string err));
-      Ok value
-
-type regular_file_read =
-  | File_absent
-  | File_contents of string
-  | File_read_error of string
-
-let read_regular_file path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (code, _, _) ->
-      if code = Unix.ENOENT then File_absent
-      else
-        File_read_error
-          (Printf.sprintf "stat %s: %s" path (Unix.error_message code))
-  | st ->
-      if st.Unix.st_kind <> Unix.S_REG then
-        File_read_error (Printf.sprintf "%s is not a regular file" path)
-      else (
-        match Fs_compat.load_file path with
-        | content -> File_contents content
-        | exception Unix.Unix_error (code, _, _) ->
-            if code = Unix.ENOENT then File_absent
-            else
-              File_read_error
-                (Printf.sprintf "read %s: %s" path (Unix.error_message code))
-        | exception Sys_error msg ->
-            if is_enoent_path path then File_absent else File_read_error msg)
-
-type patch_read_error =
-  | Patch_io_error of string
-  | Patch_parse_error of Patchbay_toml.parse_error
-
-let load_patch_one ~config_root ~id :
-    (Patchbay_toml.patch_doc option, patch_read_error) result =
-  let path = Patchbay_toml.patch_file_path ~config_root ~id in
-  match read_regular_file path with
-  | File_absent -> Ok None
-  | File_read_error msg -> Error (Patch_io_error msg)
-  | File_contents content -> (
-      match Patchbay_toml.parse_toml ~id content with
-      | Ok doc -> Ok (Some doc)
-      | Error err -> Error (Patch_parse_error err))
 
 let refused_file_of_patch (r : Patchbay_toml.refused_patch) : refused_file_view
     =
@@ -1248,22 +1157,6 @@ let view_cable_lines ~(config : Workspace_utils.config) ~patch_id ~cable_id
                   row_keepers;
             })
 
-(* The Keepers of a group as the routing engine's rosters name them now. *)
-let group_members_now ~(config : Workspace_utils.config) ~config_root =
-  let groups =
-    Patchbay_runtime.load_group_members ~base_path:config.base_path
-      ~config_root
-  in
-  fun group ->
-    match
-      List.find_opt
-        (fun (id, (_ : string list)) ->
-          Patchbay_first_class.equal_slug id group)
-        groups
-    with
-    | Some ((_ : Patchbay_first_class.slug), names) -> names
-    | None -> []
-
 (* For each patch of [docs], the loop one of its cables is on with the
    groups' members as they are now: the loop a save of the patch is refused
    for ({!Patchbay_toml.save_atomic}), found by the same function. [docs] are
@@ -1291,7 +1184,8 @@ let loops_among ~(config : Workspace_utils.config)
       let deliveries =
         Patchbay_loop.read
           ~members:
-            (group_members_now ~config ~config_root:(config_root_of config))
+            (Patch_store.group_members_now ~config
+               ~config_root:(Patch_store.config_root_of config))
           delivering
       in
       fun (doc : Patchbay_toml.patch_doc) ->
@@ -1686,7 +1580,7 @@ let installed_addons_of_config ~access (config : Workspace_utils.config) =
   installed_addons
     (visible_declarations ~access
        (load_addon_config ~base_path:config.base_path
-          ~config_root:(config_root_of config))
+          ~config_root:(Patch_store.config_root_of config))
          .declarations)
 
 let addon_port_views ~rings (Visible declarations) : addon_port_view list =
@@ -1793,18 +1687,6 @@ let is_operator_access = function
   | Lane_addon_sources.Operator_configuration -> true
   | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated -> false
 
-(* A walk borrows an Operator Keeper (RFC a-patch-cable-runs-a-named-keeper-walk
-   §3.10). The authorization records decide it, as for a running turn of that
-   Keeper: no record, a Person Keeper, or an unreadable zone is no operator. *)
-let is_operator_keeper keeper_name =
-  match Keeper_access.caller_of_keeper_turn keeper_name with
-  | Keeper_access.Operator_keeper_turn -> true
-  | Keeper_access.Caller (_ : Auth_gate.authenticated)
-  | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
-  | Keeper_access.Unresolved_turn
-  | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-      false
-
 let operator_fusion_policy ~base_path access =
   if is_operator_access access then Fusion_config_loader.load ~base_path
   else Ok Fusion_config.disabled
@@ -1849,46 +1731,6 @@ let sanitize_host_paths ~base_path ~config_root ~access text =
       (fun acc (needle, replacement) ->
         replace_substring ~needle ~replacement acc)
       text roots
-
-let storage_step_to_string = function
-  | Make_config_dir -> "could not create its configuration directory"
-  | Check_config_root -> "could not read its configuration directory"
-  | Take_patches_lock -> "could not lock the patches directory"
-  | Read_patch_file -> "could not read the stored patch file"
-  | Save_step Patchbay_toml.Read_patches_dir ->
-      "could not read the patches directory"
-  | Save_step Patchbay_toml.Make_patches_dir ->
-      "could not create the patches directory"
-  | Save_step Patchbay_toml.Write_patch_file -> "could not write the patch file"
-  | Remove_patch_file -> "could not remove the patch file"
-
-(* A Keeper's refusal over a stored patch that does not parse. The parse
-   error quotes the file's values (a cover path, an address), which can name
-   host paths, so the sentence holds only the patch id. The operator is not
-   refused here and reads the parse error from Query.patchbay. *)
-let unparsable_stored_patch_reason ~id ~action =
-  Printf.sprintf
-    "stored patch '%s' does not parse, so only the Operator may %s it" id
-    action
-
-(* The answer a writer reads. A writer who is not the operator reads a
-   sentence built from the step and the patch id only. The detail goes to
-   the operator and to the server log once. *)
-let storage_failure_reason ~mutation ~(caller : Patchbay_toml.caller)
-    ~(outcome : [ `Saved | `Deleted ]) (failure : storage_failure) =
-  Log.Keeper.warn "graphql_patchbay: %s storage failure patch=%s step=%s: %s"
-    mutation failure.patch_id
-    (storage_step_to_string failure.step)
-    failure.detail;
-  let sentence =
-    Printf.sprintf "the server %s, so patch '%s' was not %s"
-      (storage_step_to_string failure.step)
-      failure.patch_id
-      (match outcome with `Saved -> "saved" | `Deleted -> "deleted")
-  in
-  match caller with
-  | Patchbay_toml.Operator _ -> sentence ^ ": " ^ failure.detail
-  | Patchbay_toml.Person _ | Patchbay_toml.Service -> sentence
 
 let sanitize_refused ~base_path ~config_root ~access ~dir_label
     (item : refused_file_view) : refused_file_view =
@@ -2092,7 +1934,7 @@ let with_lane_cover_generator_for_test (gen : lane_cover_generator) f =
 let load_snapshot ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) : snapshot_view =
   let base_path = config.base_path in
-  let config_root = config_root_of config in
+  let config_root = Patch_store.config_root_of config in
   let addon_load = load_addon_config ~base_path ~config_root in
   let visible = visible_declarations ~access addon_load.declarations in
   let installed = installed_addons visible in
@@ -2398,7 +2240,7 @@ let load_snapshot ~(config : Workspace_utils.config)
       (* Only an operator saves a patch that declares a walk, so only the
          operator's editor is told which Keepers a walk may borrow. *)
       (if is_operator_access access
-       then List.filter is_operator_keeper configured_keepers
+       then List.filter Patch_store.is_operator_keeper configured_keepers
        else []);
     ai_cover_available =
       is_operator_access access
@@ -2488,7 +2330,7 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
       Generate_cover_unavailable "no_image_generator_available"
     else
       let prompt = build_lane_cover_prompt ~title:trimmed_title ~archetype in
-      let config_root = config_root_of config in
+      let config_root = Patch_store.config_root_of config in
       let scrub reason =
         sanitize_host_paths ~base_path:config.base_path ~config_root
           ~access:Lane_addon_sources.Unauthenticated reason
@@ -2509,232 +2351,49 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
 (* Mutation handlers                                                         *)
 (* ------------------------------------------------------------------------- *)
 
-(* A Keeper's draft that [Patchbay_toml.parse_toml] refuses for what only an
-   Operator declares answers as an authority refusal: read from the raw TOML,
-   any [[walks]] table or any cable into an operator port
-   ([Patchbay_toml.needs_operator_authority] on the parsed patch). *)
-let pairs_declare_walks pairs =
-  match List.assoc_opt "walks" pairs with
-  | Some (Otoml.TomlTableArray (_ :: _) | Otoml.TomlArray (_ :: _)) -> true
-  | Some
-      ( Otoml.TomlTableArray [] | Otoml.TomlArray [] | Otoml.TomlString _
-      | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
-      | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlTable _
-      | Otoml.TomlInlineTable _ )
-  | None ->
-      false
-
-let toml_declares_operator_parts toml =
-  match Otoml.Parser.from_string_result toml with
-  | Ok (Otoml.TomlTable pairs) -> (
-      pairs_declare_walks pairs
-      ||
-      match List.assoc_opt "cables" pairs with
-      | Some (Otoml.TomlArray items | Otoml.TomlTableArray items) ->
-          List.exists
-            (function
-              | Otoml.TomlTable fields | Otoml.TomlInlineTable fields -> (
-                  match List.assoc_opt "to" fields with
-                  | Some (Otoml.TomlString raw) -> (
-                      match Patchbay_first_class.parse_in_jack raw with
-                      | Ok jack ->
-                          Patchbay_first_class.requires_operator_authority_in_port jack.port
-                      | Error _ -> false)
-                  | Some
-                      ( Otoml.TomlInteger _ | Otoml.TomlFloat _
-                      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
-                      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-                      | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-                      | Otoml.TomlTable _ | Otoml.TomlInlineTable _
-                      | Otoml.TomlTableArray _ )
-                  | None ->
-                      false)
-              | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
-              | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
-              | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-              | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-              | Otoml.TomlTableArray _ ->
-                  false)
-            items
-      | Some
-          ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
-          | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
-          | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-          | Otoml.TomlLocalTime _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ )
-      | None ->
-          false)
-  | Ok
-      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
-      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
-      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
-      | Otoml.TomlTableArray _ )
-  | Error _ ->
-      false
-
-(* [create_only] is the save of a patch the editor started itself. It is
-   refused when a file already holds the id, read inside the lock that the
-   write takes: the id may have been taken since the editor last listed the
-   patches, and a file that does not parse is not in that list at all. *)
-let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
-  let open Result.Syntax in
-  let presets = Patchbay_fusion_wiring.presets ~utilities:patch.utilities in
-  if not patch.enabled || List.is_empty presets then Ok ()
-  else
-    let* policy = Fusion_config_loader.load ~base_path in
-    let check preset =
-      let name = Patchbay_first_class.slug_to_string preset in
-      match Patchbay_fusion_wiring.resolve_profile ~policy preset with
-      | Error _ as error -> error
-      | Ok declared ->
-          match Patchbay_fusion_wiring.of_patch ~utilities:patch.utilities ~cables:patch.cables ~preset with
-          | None -> Error ("Fusion seat declaration disappeared: " ^ name)
-          | Some graph ->
-              Fusion_seat_graph.validate_preset declared graph
-              |> Result.map (fun _ -> ())
-              |> Result.map_error (fun error -> "Fusion preset " ^ name ^ ": " ^
-                   Fusion_seat_graph.error_to_string error) in
-    List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
-
 let save_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
     ~create_only ~id ~toml : save_patch_outcome =
-  let config_root = config_root_of config in
-  match Patchbay_toml.validate_patch_id id with
-  | Error reason -> Save_patch_validation_failure reason
-  | Ok valid_id -> (
-      let storage step detail =
-        { step; patch_id = valid_id; detail }
+  match Patch_store.save ~config ~caller ~create_only ~id ~toml with
+  | Patch_store.Save_validation_failure reason ->
+      Save_patch_validation_failure reason
+  | Patch_store.Save_walk_law_failure refusals ->
+      Save_patch_walk_law_failure refusals
+  | Patch_store.Save_authority_denied reason ->
+      Save_patch_authority_denied reason
+  | Patch_store.Save_already_exists patch_id ->
+      Save_patch_already_exists patch_id
+  | Patch_store.Save_storage_failure failure ->
+      Save_patch_storage_failure failure
+  | Patch_store.Saved normalized ->
+      let active_patches, _ =
+        scan_patches_dir ~config_root:(Patch_store.config_root_of config)
       in
-      match ensure_dir config_root with
-      | Error detail -> Save_patch_storage_failure (storage Make_config_dir detail)
-      | Ok () -> (
-          let write_res =
-            with_patches_lock ~config_root (fun () ->
-                let existing_res =
-                  match load_patch_one ~config_root ~id:valid_id with
-                  | Ok None -> Ok None
-                  | Ok (Some existing) ->
-                      if create_only then Error `Already_exists
-                      else Ok (Some existing)
-                  | Error (Patch_io_error detail) ->
-                      Error (`Storage (storage Read_patch_file detail))
-                  | Error (Patch_parse_error _) -> (
-                      if create_only then Error `Already_exists
-                      else
-                        match caller with
-                        | Patchbay_toml.Operator _ -> Ok None
-                        | Patchbay_toml.Person _ | Patchbay_toml.Service ->
-                            Error
-                              (`Authority
-                                (unparsable_stored_patch_reason ~id:valid_id
-                                   ~action:"overwrite")))
-                in
-                match existing_res with
-                | Error `Already_exists ->
-                    Error (Save_patch_already_exists valid_id)
-                | Error (`Storage failure) ->
-                    Error (Save_patch_storage_failure failure)
-                | Error (`Authority reason) ->
-                    Error (Save_patch_authority_denied reason)
-                | Ok existing -> (
-                    match Patchbay_toml.parse_toml ~id:valid_id toml with
-                    | Error (Patchbay_toml.Invalid_schema _ as err) -> (
-                        match caller with
-                        | (Patchbay_toml.Person _ | Patchbay_toml.Service)
-                          when toml_declares_operator_parts toml ->
-                            Error
-                              (Save_patch_authority_denied
-                                 (Patchbay_toml.auth_error_to_string
-                                    Patchbay_toml.operator_parts_need_operator))
-                        | Patchbay_toml.Person _ | Patchbay_toml.Service
-                        | Patchbay_toml.Operator _ ->
-                            Error
-                              (Save_patch_validation_failure
-                                 (Patchbay_toml.parse_error_to_string err)))
-                    | Error
-                        (( Patchbay_toml.Invalid_toml _
-                         | Patchbay_toml.Invalid_graph _ ) as err) ->
-                        Error
-                          (Save_patch_validation_failure
-                             (Patchbay_toml.parse_error_to_string err))
-                    | Ok candidate -> (
-                        match
-                          Patchbay_toml.authorize_write ~caller ~existing
-                            ~candidate
-                        with
-                        | Error auth_err ->
-                            Error
-                              (Save_patch_authority_denied
-                                 (Patchbay_toml.auth_error_to_string auth_err))
-                        | Ok candidate -> (
-                            let checked = check_enabled_fusion_wiring ~base_path:config.base_path candidate
-                              |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
-                            match Result.bind checked (fun () ->
-                              Patchbay_toml.save_atomic ~config_root ~caller
-                                ~existing
-                                ~group_members:
-                                  (group_members_now ~config ~config_root)
-                                ~is_operator_keeper candidate)
-                            with
-                            | Error (Patchbay_toml.Save_rejected reason) ->
-                                Error (Save_patch_validation_failure reason)
-                            | Error (Patchbay_toml.Save_unproduced_cables errs) ->
-                                Error
-                                  (Save_patch_validation_failure
-                                     (errs
-                                     |> List.map
-                                          Patchbay_toml.unproduced_cable_to_string
-                                     |> String.concat "; "))
-                            | Error (Patchbay_toml.Save_walk_refused refusals) ->
-                                Error (Save_patch_walk_law_failure refusals)
-                            | Error
-                                (Patchbay_toml.Save_storage_failed { step; detail })
-                              ->
-                                Error
-                                  (Save_patch_storage_failure
-                                     (storage (Save_step step) detail))
-                            | Ok () -> Ok candidate))))
-          in
-          match write_res with
-          | Error lock_err ->
-              Save_patch_storage_failure (storage Take_patches_lock lock_err)
-          | Ok (Error outcome) -> outcome
-          | Ok (Ok candidate) ->
-              let normalized =
-                {
-                  candidate with
-                  Patchbay_toml.id = valid_id;
-                  name = String.trim candidate.name;
-                }
-              in
-              let active_patches, _ = scan_patches_dir ~config_root in
-              let all_patches =
-                if
-                  List.exists
-                    (fun (p : Patchbay_toml.patch_doc) ->
-                      String.equal p.id valid_id)
-                    active_patches
-                then active_patches
-                else normalized :: active_patches
-              in
-              let view =
-                project_patch
-                  ~installed:(installed_addons_of_config ~access config)
-                  ~all_patches
-                  ~passages:(load_passages ~config)
-                  ~loop_of:(loops_among ~config all_patches)
-                  normalized
-              in
-              Save_patch_ok view))
+      let all_patches =
+        if
+          List.exists
+            (fun (p : Patchbay_toml.patch_doc) ->
+              String.equal p.id normalized.id)
+            active_patches
+        then active_patches
+        else normalized :: active_patches
+      in
+      let view =
+        project_patch
+          ~installed:(installed_addons_of_config ~access config)
+          ~all_patches
+          ~passages:(load_passages ~config)
+          ~loop_of:(loops_among ~config all_patches)
+          normalized
+      in
+      Save_patch_ok view
 
 (* Catalog entries populate the dock's selectable suggestions. *)
 let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed :
     Patchbay_dock.catalog =
   let rings = rings_outside_patch ~installed in
   let base_path = config.base_path in
-  let config_root = config_root_of config in
+  let config_root = Patch_store.config_root_of config in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
   {
     addons =
@@ -2834,7 +2493,7 @@ let dock_ground ~(config : Workspace_utils.config)
       let visible =
         visible_declarations ~access
           (load_addon_config ~base_path:config.base_path
-             ~config_root:(config_root_of config))
+             ~config_root:(Patch_store.config_root_of config))
             .declarations
       in
       let dock_installed = installed_addons visible in
@@ -2849,7 +2508,7 @@ let dock_ground ~(config : Workspace_utils.config)
           dock_catalog ~config ~access ~visible ~installed:dock_installed;
         dock_installed;
       })
-    (draft_among_stored ~config_root:(config_root_of config) ~caller:(Some caller)
+    (draft_among_stored ~config_root:(Patch_store.config_root_of config) ~caller:(Some caller)
        draft)
 
 (* The draft as the screen draws a patch: its cards on their stages and its
@@ -2857,7 +2516,7 @@ let dock_ground ~(config : Workspace_utils.config)
 let view_draft ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) ~caller
     (draft : Graphql_patchbay_dock.draft) : (patch_view, string) result =
-  let config_root = config_root_of config in
+  let config_root = Patch_store.config_root_of config in
   Result.map
     (fun (doc, others) ->
       project_patch
@@ -2875,7 +2534,7 @@ let reseat_draft ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) ~caller ~seat ~occupant
     (draft : Graphql_patchbay_dock.draft) : (patch_view, string) result =
   let ( let* ) = Result.bind in
-  let config_root = config_root_of config in
+  let config_root = Patch_store.config_root_of config in
   let* seat = Patchbay_first_class.parse_module_addr seat in
   let* occupant = Patchbay_first_class.parse_module_addr occupant in
   let* doc, others = draft_among_stored ~config_root ~caller draft in
@@ -2971,63 +2630,17 @@ let dock_targets ~(config : Workspace_utils.config)
            ~peers:(enabled_patches ground.dock_others)
            ~subject:drag.dragged ~targets:drag.targets ground.dock_draft)
 
-let unlink_patch_file ~config_root ~id : delete_patch_outcome =
-  let path = Patchbay_toml.patch_file_path ~config_root ~id in
-  match Unix.unlink path with
-  | () -> Delete_patch_ok id
-  | exception Unix.Unix_error (code, _, _) ->
-      if code = Unix.ENOENT then Delete_patch_not_found id
-      else
-        Delete_patch_storage_failure
-          {
-            step = Remove_patch_file;
-            patch_id = id;
-            detail =
-              Printf.sprintf "unlink %s: %s" path (Unix.error_message code);
-          }
-
 let delete_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~id : delete_patch_outcome =
-  let config_root = config_root_of config in
-  match Patchbay_toml.validate_patch_id id with
-  | Error reason -> Delete_patch_validation_failure reason
-  | Ok valid_id -> (
-      let storage step detail =
-        Delete_patch_storage_failure { step; patch_id = valid_id; detail }
-      in
-      match Unix.lstat config_root with
-      | exception Unix.Unix_error (code, _, _) ->
-          if code = Unix.ENOENT then Delete_patch_not_found valid_id
-          else
-            storage Check_config_root
-              (Printf.sprintf "stat %s: %s" config_root
-                 (Unix.error_message code))
-      | st when st.Unix.st_kind <> Unix.S_DIR ->
-          storage Check_config_root
-            (Printf.sprintf "%s is not a directory" config_root)
-      | (_ : Unix.stats) -> (
-          match
-            with_patches_lock ~config_root (fun () ->
-                match load_patch_one ~config_root ~id:valid_id with
-                | Ok None -> Delete_patch_not_found valid_id
-                | Error (Patch_io_error detail) -> storage Read_patch_file detail
-                | Error (Patch_parse_error _) -> (
-                    match caller with
-                    | Patchbay_toml.Operator _ ->
-                        unlink_patch_file ~config_root ~id:valid_id
-                    | Patchbay_toml.Person _ | Patchbay_toml.Service ->
-                        Delete_patch_authority_denied
-                          (unparsable_stored_patch_reason ~id:valid_id
-                             ~action:"delete"))
-                | Ok (Some existing) -> (
-                    match Patchbay_toml.authorize_delete ~caller ~existing with
-                    | Error auth_err ->
-                        Delete_patch_authority_denied
-                          (Patchbay_toml.auth_error_to_string auth_err)
-                    | Ok () -> unlink_patch_file ~config_root ~id:valid_id))
-          with
-          | Error lock_err -> storage Take_patches_lock lock_err
-          | Ok outcome -> outcome))
+  match Patch_store.delete ~config ~caller ~id with
+  | Patch_store.Deleted patch_id -> Delete_patch_ok patch_id
+  | Patch_store.Delete_not_found patch_id -> Delete_patch_not_found patch_id
+  | Patch_store.Delete_authority_denied reason ->
+      Delete_patch_authority_denied reason
+  | Patch_store.Delete_validation_failure reason ->
+      Delete_patch_validation_failure reason
+  | Patch_store.Delete_storage_failure failure ->
+      Delete_patch_storage_failure failure
 
 let keeper_references_for_group ~exact_slug ~base_path
     (gid : Patchbay_first_class.slug) =
@@ -3229,7 +2842,7 @@ let with_group_config_lock ~base_path f =
 let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
     ~instructions ~goals ~required_identities ~checks : save_group_outcome =
   let base_path = config.base_path in
-  let config_root = config_root_of config in
+  let config_root = Patch_store.config_root_of config in
   match Patchbay_first_class.validate_slug id with
   | Error reason -> Save_group_validation_failure reason
   | Ok valid_id -> (
@@ -3300,7 +2913,7 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
 let delete_keeper_group ~(config : Workspace_utils.config) ~id :
     delete_group_outcome =
   let base_path = config.base_path in
-  let config_root = config_root_of config in
+  let config_root = Patch_store.config_root_of config in
   match Patchbay_first_class.validate_slug id with
   | Error reason -> Delete_group_validation_failure reason
   | Ok valid_id -> (
@@ -3378,7 +2991,7 @@ let delete_keeper_group ~(config : Workspace_utils.config) ~id :
 let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
     set_group_outcome =
   let base_path = config.base_path in
-  let config_root = config_root_of config in
+  let config_root = Patch_store.config_root_of config in
   match Keeper_id.Keeper_name.of_string keeper_name with
   | Error reason ->
       Set_group_validation_failure
@@ -5358,7 +4971,7 @@ let make_fields (type ctx)
                            (fun () ->
                              let sanitize =
                                sanitize_host_paths ~base_path:config.base_path
-                                 ~config_root:(config_root_of config) ~access
+                                 ~config_root:(Patch_store.config_root_of config) ~access
                              in
                              match
                                view_cable_lines ~config ~patch_id ~cable_id
@@ -5474,7 +5087,7 @@ let make_fields (type ctx)
                     save_patch_as_already_exists taken_id
                 | Save_patch_storage_failure failure ->
                     save_patch_as_storage_failure
-                      (storage_failure_reason ~mutation:"savePatch" ~caller
+                      (Patch_store.storage_failure_reason ~via:"savePatch" ~caller
                          ~outcome:`Saved failure)))
     ; Schema.io_field "deletePatch"
         ~typ:(Schema.non_null delete_patch_result_typ)
@@ -5500,7 +5113,7 @@ let make_fields (type ctx)
                     delete_patch_as_validation_failure reason
                 | Delete_patch_storage_failure failure ->
                     delete_patch_as_storage_failure
-                      (storage_failure_reason ~mutation:"deletePatch" ~caller
+                      (Patch_store.storage_failure_reason ~via:"deletePatch" ~caller
                          ~outcome:`Deleted failure)))
     ; Schema.io_field "saveKeeperGroup"
         ~typ:(Schema.non_null save_keeper_group_result_typ)
@@ -5581,7 +5194,7 @@ let make_fields (type ctx)
               | Ok bytes ->
                   (match
                      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                       Keeper_check_harness_store.put ~config_root:(config_root_of config) bytes)
+                       Keeper_check_harness_store.put ~config_root:(Patch_store.config_root_of config) bytes)
                    with
                   | Ok sha256 -> Ok (sha256, String.length bytes)
                   | Error error ->

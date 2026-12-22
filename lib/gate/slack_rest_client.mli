@@ -119,7 +119,12 @@ type pause =
   ; sleep : float -> unit
   }
 
+type post_state = In_flight | Rejected_429
+(** Cancellation may leave an authorized POST unconfirmed. A 429 proves
+    this attempt applied nothing, including while a retry is pending. *)
+
 val resend_after_rate_limit :
+  ?on_post:(post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   wait:rate_limit_wait ->
   pause:pause option ->
@@ -128,11 +133,15 @@ val resend_after_rate_limit :
   (Masc_http_client.response, error) result
 (** [authorize] is checked immediately before each attempt including a
     retry after a pause. A refused attempt never calls [post].
+    [on_post] records [In_flight] after authorization just before each
+    [post], and [Rejected_429] on every 429 before any pause. It must
+    not yield. The returned result settles the call.
     The rule of {!send}, given how to [post]. The second try's time is
     [timeout_sec] less the first try and the wait, and there is no second
     try when nothing is left. Without [pause] it never waits. *)
 
 val send :
+  ?on_post:(post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   wait:rate_limit_wait ->
@@ -826,7 +835,7 @@ val download_private_file :
     3. [POST https://slack.com/api/files.completeUploadExternal] *)
 
 val max_files_per_upload : int
-(** Maximum number of files shared in one {!upload_files} batch (10). *)
+(** MASC's per-request bound. A reply may contain several such batches. *)
 
 type upload_url_ok = {
   upload_url : string;
@@ -894,7 +903,17 @@ val parse_complete_upload_response :
 (** Require precisely one confirmation for every submitted file. Return
     the IDs in request order, even if Slack replies in another order. *)
 
+type upload_failure = Staging_failed of error | Sharing_failed of error
+(** Slack discards staged bytes without a completion call. Only a failure
+    during completion can leave uncertainty about delivery to the channel. *)
+
+val upload_groups :
+  upload_file_spec list -> (upload_file_spec, error) Connector_laws.upload_group list
+(** The same preflight as {!upload_files}. Retain order, account for every
+    candidate, and isolate invalid files from adjacent batches. *)
+
 val upload_files :
+  ?on_sharing:(post_state -> unit) ->
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -904,25 +923,19 @@ val upload_files :
   ?message:upload_message ->
   files:upload_file_spec list ->
   unit ->
-  (string list, error) result
+  (string list, upload_failure) result
 (** Execute Slack's 3-step upload flow for one or more files and share them
     into [channel_id] (and optional [thread_ts]) in one
     [files.completeUploadExternal] call, with [message] as the text or the
-    blocks of the message that shares them. *)
+    blocks of the message that shares them. [on_sharing] observes only
+    the completion POST, including its retry, with the [on_post] contract
+    of {!resend_after_rate_limit}. *)
 
-val upload_file :
-  ?authorize:(unit -> bool) ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  token:string ->
-  channel_id:string ->
-  ?thread_ts:string ->
-  ?message:upload_message ->
-  ?title:string ->
-  ?content_type:string ->
-  filename:string ->
-  bytes:string ->
-  unit ->
-  (string, error) result
-(** Convenience wrapper around {!upload_files} for one file, returning its
-    Slack [file_id]. *)
+module For_testing : sig
+  val run_upload :
+    channel_id:string -> files:upload_file_spec list ->
+    reserve:(upload_file_spec -> (upload_url_ok, error) result) ->
+    transfer:(upload_url:string -> upload_file_spec -> (unit, error) result) ->
+    complete:(completed_file_ref list -> (string list, error) result) ->
+    (string list, upload_failure) result
+end

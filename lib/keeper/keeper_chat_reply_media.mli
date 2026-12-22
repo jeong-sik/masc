@@ -12,15 +12,15 @@ type item = private
   ; bytes : string }
 
 type batch
-type limit = File_count | Total_bytes
+type limit = Total_bytes
 val empty : batch
-val add : ?max_files:int -> batch -> pending -> (batch, limit) result
+val add : batch -> pending -> (batch, limit) result
 val count : batch -> int
 val items : base_path:string -> keeper_name:string -> batch -> item list
 (** Apply the Keeper's current masking policy once per batch at settlement.
     Ordered by first appearance. Repeated content can add a missing title.
-    [add] enforces the total-byte limit before retaining, plus a file
-    count when [max_files] is supplied for a single remote request. *)
+    [add] enforces the total-byte limit across all batches of the reply.
+    Each transport enforces its own file count per request. *)
 
 type resolution = Ready of pending | Excluded | Unavailable of string
 (** An [Excluded] file is private and never announced. An [Unavailable]

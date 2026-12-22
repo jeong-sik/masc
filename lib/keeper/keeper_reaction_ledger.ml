@@ -788,15 +788,14 @@ let unique_stimulus_ids stimulus_ids =
    file identities and surfaces strict directory/open/read failures.
 
    What is kept per Keeper: the cursors, and one accumulator per stimulus the
-   dashboard has asked about. Not the ledger, and not every stimulus in it -
-   an id nobody asks about is never tracked. An accumulator keeps six
-   timestamps, two counts, a reason and the event ids seen for that one
-   stimulus. Each observed kind is determined by its recorded timestamp.
+   ledger holds. Not the ledger: an accumulator keeps six timestamps, two
+   counts, a reason and the event ids seen for that one stimulus. Each observed
+   kind is determined by its recorded timestamp.
 
-   A stimulus asked about for the first time cannot be answered from a
-   partial read, so it clears the cursors and every tracked accumulator
-   restarts from an empty ledger read. That is the same full scan as before,
-   once per stimulus rather than once per refresh.
+   Keeping only the stimuli somebody asked about cost a whole ledger read for
+   each new wake, since a stimulus asked about for the first time cannot be
+   answered from what was read before. On 2026-12-22 the ledgers held 223 MB,
+   the largest 42 MB with about 8,600 stimuli.
 
    Bounding the scan by the wake's [started_at] would be wrong, and the
    reason is not obvious: [Keeper_wake_enqueued] carries an
@@ -810,27 +809,48 @@ let unique_stimulus_ids stimulus_ids =
 let event_queue_reaction_evidence_epoch = "1970-01-01"
 
 type event_queue_reaction_evidence_cache =
-  { mutable cursor : Dated_jsonl.append_cursor option
-  ; tracked : (string, event_queue_reaction_evidence_accumulator) Hashtbl.t
+  { mu : Stdlib.Mutex.t
+  ; mutable cursor : Dated_jsonl.append_cursor option
+  ; stimuli : (string, event_queue_reaction_evidence_accumulator) Hashtbl.t
   }
 
 (* Keyed by the store directory, so two base paths never share an entry and a
-   test working in its own directory starts with an empty cache. *)
+   test working in its own directory starts with an empty cache. The table's
+   mutex covers only the lookup. Each Keeper's ledger is read under its own, so
+   a long first read holds up nobody asking about another Keeper. An entry is
+   never removed: a reader may be waiting on its mutex. *)
 let event_queue_reaction_evidence_caches
   : (string, event_queue_reaction_evidence_cache) Hashtbl.t
   =
   Hashtbl.create 8
 ;;
 
-let event_queue_reaction_evidence_cache_mu = Stdlib.Mutex.create ()
+let event_queue_reaction_evidence_caches_mu = Stdlib.Mutex.create ()
 
-let restart_tracked_accumulators cache =
-  let ids = Hashtbl.fold (fun id _ ids -> id :: ids) cache.tracked [] in
-  List.iter
-    (fun id ->
-       Hashtbl.replace cache.tracked id (empty_event_queue_reaction_evidence_accumulator ()))
-    ids;
+let event_queue_reaction_evidence_cache base_dir =
+  Stdlib.Mutex.protect event_queue_reaction_evidence_caches_mu (fun () ->
+    match Hashtbl.find_opt event_queue_reaction_evidence_caches base_dir with
+    | Some cache -> cache
+    | None ->
+      let cache =
+        { mu = Stdlib.Mutex.create (); cursor = None; stimuli = Hashtbl.create 8 }
+      in
+      Hashtbl.replace event_queue_reaction_evidence_caches base_dir cache;
+      cache)
+;;
+
+let forget_reaction_evidence cache =
+  Hashtbl.reset cache.stimuli;
   cache.cursor <- None
+;;
+
+let noted_stimulus cache stimulus_id =
+  match Hashtbl.find_opt cache.stimuli stimulus_id with
+  | Some accumulator -> accumulator
+  | None ->
+    let accumulator = empty_event_queue_reaction_evidence_accumulator () in
+    Hashtbl.replace cache.stimuli stimulus_id accumulator;
+    accumulator
 ;;
 
 let event_queue_reaction_evidence_batch_result
@@ -853,29 +873,8 @@ let event_queue_reaction_evidence_batch_result
       (* The incremental reader uses native channels/stat. Keep that I/O and
          waiting for the native cache mutex off the caller's Eio domain. *)
       Eio_guard.run_in_systhread ~label:"keeper-reaction-evidence" (fun () ->
-      Stdlib.Mutex.protect event_queue_reaction_evidence_cache_mu (fun () ->
-        let cache =
-          match Hashtbl.find_opt event_queue_reaction_evidence_caches base_dir with
-          | Some cache -> cache
-          | None ->
-            let cache = { cursor = None; tracked = Hashtbl.create 8 } in
-            Hashtbl.replace event_queue_reaction_evidence_caches base_dir cache;
-            cache
-        in
-        let untracked =
-          List.filter (fun id -> not (Hashtbl.mem cache.tracked id)) stimulus_ids
-        in
-        if untracked <> []
-        then begin
-          List.iter
-            (fun id ->
-               Hashtbl.replace
-                 cache.tracked
-                 id
-                 (empty_event_queue_reaction_evidence_accumulator ()))
-            untracked;
-          restart_tracked_accumulators cache
-        end;
+      let cache = event_queue_reaction_evidence_cache base_dir in
+      Stdlib.Mutex.protect cache.mu (fun () ->
         let advance () =
           Dated_jsonl.fold_range_appended_result
             store
@@ -886,10 +885,10 @@ let event_queue_reaction_evidence_batch_result
             ~f:(fun () row ->
               match string_field "stimulus_id" row with
               | Some stimulus_id ->
-                (match Hashtbl.find_opt cache.tracked stimulus_id with
-                 | Some accumulator ->
-                   note_event_queue_reaction_evidence_row ~keeper_name accumulator row
-                 | None -> ())
+                note_event_queue_reaction_evidence_row
+                  ~keeper_name
+                  (noted_stimulus cache stimulus_id)
+                  row
               | None -> ())
         in
         let refresh () =
@@ -897,7 +896,7 @@ let event_queue_reaction_evidence_batch_result
           | Error _ as error -> error
           | Ok (Dated_jsonl.Appended _ as value) -> Ok value
           | Ok Dated_jsonl.Cursor_invalidated ->
-            restart_tracked_accumulators cache;
+            forget_reaction_evidence cache;
             advance ()
         in
         match refresh () with
@@ -905,13 +904,13 @@ let event_queue_reaction_evidence_batch_result
           (* A callback/cancellation may interrupt a partially advanced mutable
              accumulator. Never retain it with the old cursor for a retry. *)
           let backtrace = Printexc.get_raw_backtrace () in
-          Hashtbl.remove event_queue_reaction_evidence_caches base_dir;
+          forget_reaction_evidence cache;
           Printexc.raise_with_backtrace exn backtrace
         | Error error ->
-          Hashtbl.remove event_queue_reaction_evidence_caches base_dir;
+          forget_reaction_evidence cache;
           Error (Evidence_read_error error)
         | Ok Dated_jsonl.Cursor_invalidated ->
-          Hashtbl.remove event_queue_reaction_evidence_caches base_dir;
+          forget_reaction_evidence cache;
           Error
             (Evidence_read_error
                (Dated_jsonl.Io_error
@@ -922,11 +921,16 @@ let event_queue_reaction_evidence_batch_result
           Ok
             (List.map
                (fun stimulus_id ->
+                  let accumulator =
+                    match Hashtbl.find_opt cache.stimuli stimulus_id with
+                    | Some accumulator -> accumulator
+                    | None -> empty_event_queue_reaction_evidence_accumulator ()
+                  in
                   ( stimulus_id
                   , event_queue_reaction_evidence_of_accumulator
                       ~keeper_name
                       ~stimulus_id
-                      (Hashtbl.find cache.tracked stimulus_id) ))
+                      accumulator ))
                stimulus_ids)))
 
 ;;

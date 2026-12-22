@@ -2575,8 +2575,7 @@ let test_repeated_evidence_reads_do_not_double_count () =
     check bool "the turn start appended after the first read is seen" true
       third.turn_started_seen;
     check int "the appended row is counted once" 2 third.matched_record_count;
-    (* A ledger asked about a second stimulus rereads from zero, and the first
-       stimulus's answer must survive that unchanged. *)
+    (* Asking about a second stimulus leaves the first one's answer as it was. *)
     let other = board_stimulus ~post_id:"post-repeat-other" () in
     let other_id = Keeper_reaction_ledger.stimulus_id_of_event_queue other in
     Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name other;
@@ -2624,6 +2623,27 @@ let with_warm_evidence f =
     let initial = require_complete_evidence "warm" (read ()) in
     check int "initial source present" 1 initial.matched_record_count;
     f ~base_path ~keeper_name ~stimulus ~path ~read)
+;;
+
+(* The row read before is blanked in place, which an append-only ledger never
+   does, so an answer that still holds it did not read the row again. *)
+let test_a_new_stimulus_reads_only_what_was_appended () =
+  with_warm_evidence (fun ~base_path ~keeper_name ~stimulus:_ ~path ~read ->
+    let length = (Unix.stat path).st_size in
+    let channel = open_out_gen [ Open_wronly; Open_binary ] 0o600 path in
+    Fun.protect ~finally:(fun () -> close_out channel) (fun () ->
+      output_string channel ("{}" ^ String.make (length - 3) ' ' ^ "\n"));
+    let other = board_stimulus ~post_id:"cursor-later" () in
+    Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name other;
+    let later =
+      require_complete_evidence "later stimulus"
+        (Keeper_reaction_ledger.event_queue_reaction_evidence_result
+           ~base_path ~keeper_name
+           ~stimulus_id:(Keeper_reaction_ledger.stimulus_id_of_event_queue other))
+    in
+    check int "the appended stimulus is found" 1 later.matched_record_count;
+    let first = require_complete_evidence "first stimulus" (read ()) in
+    check int "the earlier row was not read again" 1 first.matched_record_count)
 ;;
 
 let test_evidence_prune_invalidates_and_readmission_survives () =
@@ -2701,6 +2721,8 @@ let () =
     [ ( "ledger"
       , [ test_case "valid replay survives a damaged event identity" `Quick
             test_valid_replay_survives_damaged_event_identity
+        ; test_case "a new stimulus reads only what was appended" `Quick
+            test_a_new_stimulus_reads_only_what_was_appended
         ; test_case "pruned evidence is invalidated and can return" `Quick
             test_evidence_prune_invalidates_and_readmission_survives
         ; test_case "same-length replacement invalidates evidence" `Quick

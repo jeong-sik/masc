@@ -1376,6 +1376,7 @@ let test_patchbay_toml_round_trip () =
       authority = Patchbay_toml.Operator_authority;
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted =
         [
@@ -1588,6 +1589,7 @@ let test_patchbay_two_tier_authority () =
       authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -2353,6 +2355,7 @@ exclude_actor = false
       authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -2425,6 +2428,7 @@ wake = "now"
           authority = Patchbay_toml.Shared;
           archetype = None;
           walks = [];
+          outside_text = [];
           cover = Some "https://evil.example/x.png";
           mounted = [];
           bays = [];
@@ -2484,6 +2488,7 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
           authority = Patchbay_toml.Shared;
           archetype = None;
           walks = [];
+          outside_text = [];
           cover = None;
           mounted = [];
           bays = [];
@@ -2545,6 +2550,7 @@ let test_save_atomic_write_failure_names_the_write_step () =
           authority = Patchbay_toml.Shared;
           archetype = None;
           walks = [];
+          outside_text = [];
           cover = None;
           mounted = [];
           bays = [];
@@ -2601,6 +2607,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -2622,6 +2629,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -2643,6 +2651,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -3619,6 +3628,7 @@ let test_save_atomic_refuses_unproduced_cables () =
          else Patchbay_toml.Shared);
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -3869,6 +3879,7 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
       authority = Patchbay_toml.Shared;
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -4987,6 +4998,96 @@ let test_scanning_runs_the_walk_laws () =
 (* A walk runs a Keeper's persona and runtime (RFC §3.10), so a patch that
    declares one is written and deleted with Operator authority, as a patch
    with an in.act cable is. *)
+let guard_header = "[patch]\nname = \"Approval\"\noperator_authority = true\n"
+
+let guard_row =
+  {|
+[[outside_text]]
+keeper = "desk"
+writers = ["guest", "linked_person", "web"]
+ask = ["hands_off", "sends_to_network"]
+|}
+
+let test_writer_rules () =
+  let module T = Patchbay_toml in
+  let open Outside_text_laws in
+  let doc = must_parse_patch ~id:"p" (guard_header ^ guard_row ^ guard_row) in
+  let rows = must_parse_patch ~id:"p" (T.to_toml_string doc) in
+  let rule =
+    { rule_keeper = "desk"; rule_writers = [Guest; Linked_person; Web];
+      rule_ask = [Hands_off; Sends_to_network] }
+  in
+  Alcotest.(check bool) "both rows survive save" true (rows.outside_text = [rule; rule]);
+  Alcotest.(check bool) "protected independently of any walk" true
+    (T.needs_operator_authority doc);
+  Alcotest.(check bool) "a service cannot add the rule" true
+    (Result.is_error (authorize_write ~caller:T.Service ~existing:None ~candidate:doc));
+  Alcotest.(check bool) "a service cannot drop the rule" true
+    (Result.is_error (T.authorize_delete ~caller:T.Service ~existing:doc));
+  let reject label toml =
+    Alcotest.(check bool) label true (Result.is_error (T.parse_toml ~id:"p" toml))
+  in
+  reject "no operator authority" ("[patch]\nname = \"x\"\n" ^ guard_row);
+  reject "stray field" (guard_header ^ guard_row ^ "override = true\n");
+  let row writers ask =
+    guard_header ^ "[[outside_text]]\nkeeper=\"desk\"\nwriters=[" ^ writers ^ "]\nask=[" ^ ask ^ "]\n"
+  in
+  List.iter (fun (label, writers, ask) -> reject label (row writers ask))
+    [ "no writer", "", {|"hands_off"|};
+      "unknown writer", {|"visitor"|}, {|"hands_off"|};
+      "no task", {|"bot"|}, "";
+      "unknown effect", {|"bot"|}, {|"execute"|};
+      "local read", {|"bot"|}, {|"within"|};
+      "in place reply", {|"bot"|}, {|"answers_here"|} ];
+  List.iter (fun writer ->
+    Alcotest.(check bool) "writer name reads back" true
+      (Outside_text_vocabulary.standing_named (Outside_text_vocabulary.standing writer) = Some writer))
+    Outside_text_vocabulary.standings;
+  List.iter (fun kind ->
+    Alcotest.(check bool) "effect name reads back" true
+      (Outside_text_vocabulary.effect_named (Outside_text_vocabulary.effect_name kind) = Some kind))
+    Outside_text_vocabulary.outward_effects
+
+let test_approval_is_independent_of_a_bad_route () =
+  let module T = Patchbay_toml in
+  let open Outside_text_laws in
+  with_temp_dir (fun config_root ->
+    let rules () = T.outside_text_rules ~config_root in
+    let file = T.patch_file_path ~config_root ~id:"p" in
+    let write text = Out_channel.with_open_bin file (fun ch -> output_string ch text) in
+    let decide_for keeper writer kind =
+      decide Int.equal String.equal keeper (rules ()) (Recorded [writer])
+        (fun _ _ -> Admitted_guest) Nobody kind
+    in
+    let guest = Slack_account (Some "T1", "U1") in
+    let verdict label expected got = Alcotest.(check bool) label true (got = expected) in
+    verdict "new workspace" Run (decide_for "desk" guest Hands_off);
+    Unix.mkdir (T.patches_dir ~config_root) 0o700;
+    write (guard_header ^ guard_row);
+    verdict "matching writer and effect" Ask (decide_for "desk" guest Hands_off);
+    verdict "other Keeper" Run (decide_for "desk-2" guest Hands_off);
+    verdict "other writer" Run (decide_for "desk" Workspace Hands_off);
+    verdict "other effect" Run (decide_for "desk" guest Persists);
+    let broken = "\n[[cables]]\nfrom = \"no such jack\"\n" in
+    write (guard_header ^ guard_row ^ broken);
+    Alcotest.(check int) "graph rejected" 1 (List.length (T.scan_dir ~config_root).refused_patches);
+    verdict "bad cable preserves human approval" Ask (decide_for "desk" guest Hands_off);
+    verdict "bad cable adds no other demand" Run (decide_for "desk" guest Runs_code);
+    write (guard_header ^ "enabled = false\n" ^ guard_row ^ broken);
+    verdict "a valid switch disables it" Run (decide_for "desk" guest Hands_off);
+    write (guard_header ^ "enabled = 'false'\n" ^ guard_row);
+    verdict "not a valid switch" Rules_unread (rules ());
+    write (guard_header ^ "[[outside_text]]\nkeeper = \"desk\"\n");
+    verdict "invalid policy does not mean empty" Rules_unread (rules ());
+    verdict "no approval for an in-place answer" Run (decide_for "desk" guest Answers_here);
+    write "[";
+    verdict "invalid document" Rules_unread (rules ());
+    write (guard_header ^ broken);
+    verdict "unrelated cable typo cannot affect approval" (Rules_read []) (rules ());
+    Unix.unlink file;
+    Unix.mkdir file 0o700;
+    verdict "directory in place of a policy file" Rules_unread (rules ()))
+
 let test_a_patch_with_walks_is_an_operators () =
   let walk_doc = must_parse_patch ~id:"p" (walk_head ^ guest_walk) in
   let unflagged = { walk_doc with authority = Patchbay_toml.Shared } in
@@ -5390,6 +5491,10 @@ let () =
             test_a_guest_answer_cable_names_its_reviewer;
           Alcotest.test_case "a patch with walks is an Operator's" `Quick
             test_a_patch_with_walks_is_an_operators;
+          Alcotest.test_case "approval rules read back and require authority" `Quick
+            test_writer_rules;
+          Alcotest.test_case "a cable failure keeps its own approval policy" `Quick
+            test_approval_is_independent_of_a_bad_route;
           Alcotest.test_case "a cable as the walk law reads it" `Quick
             test_a_cable_as_the_walk_law_reads_it;
           Alcotest.test_case

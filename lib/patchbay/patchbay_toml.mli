@@ -49,6 +49,9 @@ type patch_doc = {
       (** [[[walks]]], in the order declared. A [walk:<id>] address in
           [mounted], [bays] or a cable names one of these. A patch that
           declares any walk is an Operator's ({!needs_operator_authority}). *)
+  outside_text : string Outside_text_laws.rule list;
+  (** A rule can only add an approval request. Its Keeper and effects are checked
+      before the host stores it. *)
   cables : Patchbay_signal.cable list;
 }
 
@@ -92,7 +95,7 @@ val parse_error_to_string : parse_error -> string
 
 val needs_operator_authority : patch_doc -> bool
 (** Return [true] when [doc] declares what only an Operator declares: any
-    [[[walks]]] table, or any cable into a port for which
+    [[[walks]]] or [[[outside_text]]] table, or a cable into a port for which
     {!Patchbay_first_class.requires_operator_authority_in_port} holds
     ([in.act:<action_id>], [in.deliberate] or [in.run]). *)
 
@@ -238,6 +241,11 @@ type scan_result = {
   active_patches : patch_doc list;
   refused_patches : refused_patch list;
 }
+
+val outside_text_rules : config_root:string -> string Outside_text_laws.rules_state
+(** Read enabled human approval rules, including rows in patches whose
+    graph was rejected. A broken cable cannot disable an unrelated rule.
+    An unreadable rule source is distinct from an empty list. *)
 
 val scan_dir : config_root:string -> scan_result
 (** Scan [<config_root>/patches] deterministically for [.toml] files, enforcing

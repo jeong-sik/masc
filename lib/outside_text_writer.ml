@@ -98,14 +98,7 @@ let writer facts principal identity =
 
 let writer_label = function
   | Principal -> "principal"
-  | Standing Laws.Linked_person -> "linked_person"
-  | Standing Laws.Guest -> "guest"
-  | Standing Laws.Stranger -> "stranger"
-  | Standing Laws.Bot -> "bot"
-  | Standing Laws.Web -> "web"
-  | Standing Laws.Addon_outside -> "addon_outside"
-  | Standing Laws.Workspace_file -> "workspace_file"
-  | Standing Laws.Unknown -> "unknown"
+  | Standing standing -> Outside_text_vocabulary.standing standing
 ;;
 
 let identity_to_json : identity -> Yojson.Safe.t = function

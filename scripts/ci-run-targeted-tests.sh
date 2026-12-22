@@ -15,6 +15,18 @@ fi
 log() { printf '%s\n' "$*" | tee -a "${CI_TEST_LOG_FILE}"; }
 DUNE_SOURCEROOT="${repo_root}"
 export DUNE_SOURCEROOT
+# Every test executable links the whole library closure and keeps its debug
+# sections, so a selection of hundreds of suites fills a hosted runner's disk
+# before the first one runs (runs 50943341668 and 50946428046, 2026-12-22).
+# With TARGETED_BUILD_BATCH=N the suites are built and run N at a time, and a
+# batch's executables are removed before the next batch builds. Unset is one
+# batch that removes nothing: dune still counts a removed file as built, which
+# would break a developer's own _build.
+batch_size="${TARGETED_BUILD_BATCH:-}"
+if [ -n "${batch_size}" ] && ! [[ "${batch_size}" =~ ^[1-9][0-9]*$ ]]; then
+  log "[targeted] FAIL - TARGETED_BUILD_BATCH must be a positive integer, got '${batch_size}'"
+  exit 2
+fi
 suite_tool="${repo_root}/scripts/ci/targeted_suites.py"
 # Every suite runs as a Dune alias. aliases[i] is what `dune build` runs;
 # alias_dirs[i] and alias_names[i] name the dune file and the suite the
@@ -22,8 +34,8 @@ suite_tool="${repo_root}/scripts/ci/targeted_suites.py"
 aliases=()
 alias_dirs=()
 alias_names=()
+# The OCaml executable of aliases[i], empty for a script suite.
 alias_exes=()
-alias_deps=()
 unresolved=()
 undeclared_suites=()
 undeclared_paths=()
@@ -31,6 +43,21 @@ candidate_ocaml_suites=()
 candidate_ocaml_paths=()
 prebuild_reader="${repo_root}/scripts/ci/alias_prebuild_deps.py"
 runtest_aliases="$(python3 "${suite_tool}" list-runtest-aliases --repo-root "${repo_root}")"
+# A suite named twice, or by two spellings, runs once: a second run in a later
+# batch would look for an executable its first batch removed.
+add_alias() {
+  local known
+  for known in ${aliases[@]+"${aliases[@]}"}; do
+    if [ "${known}" = "$1" ]; then
+      log "[targeted] $1 is named more than once; it runs once"
+      return 0
+    fi
+  done
+  aliases+=("$1")
+  alias_dirs+=("$2")
+  alias_names+=("$3")
+  alias_exes+=("$4")
+}
 IFS=',' read -r -a requested <<< "${TARGET_SUITES}"
 requested_count=0
 for suite in ${requested[@]+"${requested[@]}"}; do
@@ -58,14 +85,10 @@ for suite in ${requested[@]+"${requested[@]}"}; do
   # segment of a path to match one would let an OCaml suite under
   # packages/ be answered by a same-named alias under test/.
   if [ -f "test/${suite}.py" ] || [ -f "${suite}.py" ]; then
-    aliases+=("@runtest-${suite##*/}")
-    alias_dirs+=("test")
-    alias_names+=("${suite##*/}")
+    add_alias "@runtest-${suite##*/}" "test" "${suite##*/}" ""
   elif [ "${suite}" = "${suite##*/}" ] \
     && [[ $'\n'"${runtest_aliases}"$'\n' == *$'\n'"${suite}"$'\n'* ]]; then
-    aliases+=("@runtest-${suite}")
-    alias_dirs+=("test")
-    alias_names+=("${suite}")
+    add_alias "@runtest-${suite}" "test" "${suite}" ""
   else
     # The name used to be a path fragment under test/, so a suite
     # outside it was unreachable: every one of the 43 under
@@ -122,10 +145,8 @@ if [ "${#candidate_ocaml_paths[@]}" -gt 0 ]; then
         # here, and every one that was missed produced a verdict the nightly
         # lane did not agree with. The double @ keeps the alias to this
         # directory.
-        aliases+=("@@$(dirname "${suite_path}")/runtest-$(basename "${suite_path}")")
-        alias_dirs+=("$(dirname "${suite_path}")")
-        alias_names+=("$(basename "${suite_path}")")
-        alias_exes+=("${suite_path}.exe")
+        add_alias "@@$(dirname "${suite_path}")/runtest-$(basename "${suite_path}")" \
+          "$(dirname "${suite_path}")" "$(basename "${suite_path}")" "${suite_path}.exe"
         ;;
       UNDECLARED)
         undeclared_suites+=("${orig_suite}")
@@ -184,79 +205,115 @@ else
 fi
 log "[targeted] timeout=${suite_timeout_sec}s per suite"
 status="${resolution_status}"
-# Compile selected OCaml executables before starting their alias budgets.
-if [ "${#alias_exes[@]}" -gt 0 ]; then
-  log "[targeted] dune build ${alias_exes[*]} (prepare alias executables)"
-  opam exec -- dune build --root . -j "${DUNE_JOBS:-2}" "${alias_exes[@]}" \
-    2>&1 | tee -a "${CI_TEST_LOG_FILE}"
-fi
-# The loop below runs each suite by building its alias, and building the
-# alias compiles whatever its action needs inside the suite budget: a sibling
-# binary such as ../bin/main_eio.exe, or a Python rule's Cargo and OCaml
-# binaries. Measured: run 41730441832 spent 601s of a 600s budget compiling
-# and printed no "Ran N tests" line at all. Build those here, outside the
-# budget. The alias itself is not built: building it is running the suite.
-for i in "${!aliases[@]}"; do
-  alias_name="${alias_names[$i]}"
-  # The reader failing is not this dispatch's failure: the alias is still
-  # built under its own budget below, which is the behaviour before this
-  # preparation existed. Say so instead of falling back silently -- a run
-  # that quietly lost the preparation looks exactly like the 601s TIMEOUT it
-  # was meant to prevent, and nobody re-reads a log that never complained.
-  # Only the reader's stdout names build targets. What it writes to stderr
-  # is kept apart and logged, so a warning from a reader that exits 0 is not
-  # handed to dune as a target.
-  alias_dep_stderr=$(mktemp "${TMPDIR:-/tmp}/masc-targeted-alias-deps.XXXXXX")
-  if alias_dep_lines=$(python3 "${prebuild_reader}" "${alias_dirs[$i]}" "${alias_name}" 2>"${alias_dep_stderr}"); then
-    if [ -s "${alias_dep_stderr}" ]; then
-      log "[targeted] ${alias_name}: the deps reader wrote to stderr: $(cat "${alias_dep_stderr}")"
+# Build and run aliases[$1..$2). Sets status on a failure.
+run_batch() {
+  local first="$1" past="$2" i suite
+  local exes=() alias_deps=()
+  # Compile selected OCaml executables before starting their alias budgets.
+  for (( i = first; i < past; i++ )); do
+    [ -z "${alias_exes[$i]}" ] || exes+=("${alias_exes[$i]}")
+  done
+  if [ "${#exes[@]}" -gt 0 ]; then
+    log "[targeted] dune build ${exes[*]} (prepare alias executables)"
+    opam exec -- dune build --root . -j "${DUNE_JOBS:-2}" "${exes[@]}" \
+      2>&1 | tee -a "${CI_TEST_LOG_FILE}"
+  fi
+  # The loop below runs each suite by building its alias, and building the
+  # alias compiles whatever its action needs inside the suite budget: a sibling
+  # binary such as ../bin/main_eio.exe, or a Python rule's Cargo and OCaml
+  # binaries. Measured: run 41730441832 spent 601s of a 600s budget compiling
+  # and printed no "Ran N tests" line at all. Build those here, outside the
+  # budget. The alias itself is not built: building it is running the suite.
+  for (( i = first; i < past; i++ )); do
+    alias_name="${alias_names[$i]}"
+    # The reader failing is not this dispatch's failure: the alias is still
+    # built under its own budget below, which is the behaviour before this
+    # preparation existed. Say so instead of falling back silently -- a run
+    # that quietly lost the preparation looks exactly like the 601s TIMEOUT it
+    # was meant to prevent, and nobody re-reads a log that never complained.
+    # Only the reader's stdout names build targets. What it writes to stderr
+    # is kept apart and logged, so a warning from a reader that exits 0 is not
+    # handed to dune as a target.
+    alias_dep_stderr=$(mktemp "${TMPDIR:-/tmp}/masc-targeted-alias-deps.XXXXXX")
+    if alias_dep_lines=$(python3 "${prebuild_reader}" "${alias_dirs[$i]}" "${alias_name}" 2>"${alias_dep_stderr}"); then
+      if [ -s "${alias_dep_stderr}" ]; then
+        log "[targeted] ${alias_name}: the deps reader wrote to stderr: $(cat "${alias_dep_stderr}")"
+      fi
+    else
+      log "[targeted] ${alias_name}: could not read the alias deps; building the alias under its own budget instead: $(cat "${alias_dep_stderr}")"
+      alias_dep_lines=""
     fi
+    rm -f "${alias_dep_stderr}"
+    while IFS= read -r alias_dep; do
+      [ -n "${alias_dep}" ] || continue
+      alias_deps+=("${alias_dep}")
+    done <<< "${alias_dep_lines}"
+  done
+  # This build has no timeout of its own: it is the compile the suite budget
+  # must not pay for, and the job's own limit bounds it. When it fails, the run
+  # is marked failed and every alias still runs under its budget, where dune
+  # builds whatever is missing. Stopping here, as `set -e` would, left the other
+  # suites of the dispatch without a verdict.
+  if [ "${#alias_deps[@]}" -gt 0 ]; then
+    log "[targeted] dune build ${alias_deps[*]} (prepare alias dependencies)"
+    prepare_rc=0
+    opam exec -- dune build --root . -j "${DUNE_JOBS:-2}" "${alias_deps[@]}" \
+      2>&1 | tee -a "${CI_TEST_LOG_FILE}" || prepare_rc=$?
+    if [ "${prepare_rc}" -ne 0 ]; then
+      log "[targeted] FAIL - prepare alias dependencies: exit ${prepare_rc}; each alias still runs under its own budget"
+      status=1
+    fi
+  fi
+  # Stream fixture records directly to tee: buffered Dune output can
+  # truncate a successful suite mid-JSON. Keep actions serial so their
+  # evidence records cannot interleave.
+  for suite in "${aliases[@]:first:past-first}"; do
+    log "[targeted] ${suite}: start $(date -u +%Y-%m-%dT%H:%M:%SZ) (dune alias)"
+    started=$(date +%s)
+    rc=0
+    "${timeout_command}" -s TERM -k "${suite_kill_grace_sec}" "${suite_timeout_sec}" \
+      env ALCOTEST_VERBOSE=1 opam exec -- dune build --root . --force --no-buffer --verbose -j 1 "${suite}" \
+      2>&1 | tee -a "${CI_TEST_LOG_FILE}" || rc=$?
+    elapsed=$(( $(date +%s) - started ))
+    # timeout(1) exits 124 when TERM ended the command and 137
+    # when it took the KILL after the grace.
+    case "${rc}" in
+      0)   log "[targeted] ${suite}: OK in ${elapsed}s" ;;
+      124|137)
+           log "[targeted] ${suite}: TIMEOUT exit ${rc} after ${elapsed}s;" \
+               "the hung case is the one after the last [OK] line above"
+           status=1 ;;
+      *)   log "[targeted] ${suite}: FAIL exit ${rc} in ${elapsed}s"
+           status=1 ;;
+    esac
+  done
+}
+if [ -z "${batch_size}" ]; then
+  run_batch 0 "${#aliases[@]}"
+else
+  tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+  # shellcheck source=scripts/ci/test_executables.sh
+  . "${repo_root}/scripts/ci/test_executables.sh"
+  kept_executables_file="$(mktemp "${tmp}/masc-targeted-kept.XXXXXX")"
+  # An unlisted keep list turns removal off; see remove_shard_executables.
+  if dune_named_executables > "${kept_executables_file}"; then
+    keep_list_listed=yes
   else
-    log "[targeted] ${alias_name}: could not read the alias deps; building the alias under its own budget instead: $(cat "${alias_dep_stderr}")"
-    alias_dep_lines=""
+    keep_list_listed=no
   fi
-  rm -f "${alias_dep_stderr}"
-  while IFS= read -r alias_dep; do
-    [ -n "${alias_dep}" ] || continue
-    alias_deps+=("${alias_dep}")
-  done <<< "${alias_dep_lines}"
-done
-# This build has no timeout of its own: it is the compile the suite budget
-# must not pay for, and the job's own limit bounds it. When it fails, the run
-# is marked failed and every alias still runs under its budget, where dune
-# builds whatever is missing. Stopping here, as `set -e` would, left the other
-# suites of the dispatch without a verdict.
-if [ "${#alias_deps[@]}" -gt 0 ]; then
-  log "[targeted] dune build ${alias_deps[*]} (prepare alias dependencies)"
-  prepare_rc=0
-  opam exec -- dune build --root . -j "${DUNE_JOBS:-2}" "${alias_deps[@]}" \
-    2>&1 | tee -a "${CI_TEST_LOG_FILE}" || prepare_rc=$?
-  if [ "${prepare_rc}" -ne 0 ]; then
-    log "[targeted] FAIL - prepare alias dependencies: exit ${prepare_rc}; each alias still runs under its own budget"
-    status=1
-  fi
+  total="${#aliases[@]}"
+  batches=$(( (total + batch_size - 1) / batch_size ))
+  for (( batch = 0; batch < batches; batch++ )); do
+    first=$(( batch * batch_size ))
+    past=$(( first + batch_size < total ? first + batch_size : total ))
+    shard_tag="batch $(( batch + 1 ))/${batches}"
+    log "[targeted] ${shard_tag}: suites $(( first + 1 ))-${past} of ${total}"
+    run_batch "${first}" "${past}"
+    # Nothing builds after the last batch, so its executables can stay.
+    if [ "$(( batch + 1 ))" -lt "${batches}" ]; then
+      remove_shard_executables 2>&1 | tee -a "${CI_TEST_LOG_FILE}"
+    fi
+  done
+  rm -f "${kept_executables_file}"
 fi
-# Stream fixture records directly to tee: buffered Dune output can
-# truncate a successful suite mid-JSON. Keep actions serial so their
-# evidence records cannot interleave.
-for suite in "${aliases[@]}"; do
-  log "[targeted] ${suite}: start $(date -u +%Y-%m-%dT%H:%M:%SZ) (dune alias)"
-  started=$(date +%s)
-  rc=0
-  "${timeout_command}" -s TERM -k "${suite_kill_grace_sec}" "${suite_timeout_sec}" \
-    env ALCOTEST_VERBOSE=1 opam exec -- dune build --root . --force --no-buffer --verbose -j 1 "${suite}" \
-    2>&1 | tee -a "${CI_TEST_LOG_FILE}" || rc=$?
-  elapsed=$(( $(date +%s) - started ))
-  # timeout(1) exits 124 when TERM ended the command and 137
-  # when it took the KILL after the grace.
-  case "${rc}" in
-    0)   log "[targeted] ${suite}: OK in ${elapsed}s" ;;
-    124|137)
-         log "[targeted] ${suite}: TIMEOUT exit ${rc} after ${elapsed}s;" \
-             "the hung case is the one after the last [OK] line above"
-         status=1 ;;
-    *)   log "[targeted] ${suite}: FAIL exit ${rc} in ${elapsed}s"
-         status=1 ;;
-  esac
-done
 exit "${status}"

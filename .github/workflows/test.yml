@@ -248,6 +248,10 @@ jobs:
           # output here. The full-path upload step below uses this exact name.
           MASC_TEST_SUITE_LOG_ARTIFACT: test-suite-log
           TARGET_SUITES: ${{ inputs.suite }}
+          # A pull request can select hundreds of suites, and their
+          # executables together do not fit on the runner. The targeted path
+          # builds and runs this many at a time and drops them in between.
+          TARGETED_BUILD_BATCH: "200"
           SANDBOX_IMAGE: ${{ steps.sandbox.outputs.image }}
         # Run the complete root @runtest alias once. The suite wrapper keeps
         # Dune's exit status and full log; the observer emits progress and

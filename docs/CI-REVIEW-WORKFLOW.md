@@ -217,6 +217,12 @@ error that looks like "the log is unreadable" but is only the cache path. Set
 `XDG_CACHE_HOME=/tmp/ghcache gh run view RUN --log`. A review that says a log line
 could not be read should name which of the two failed: the fetch or the cache.
 
+`test.yml` sets `TARGETED_BUILD_BATCH`, so a selection larger than one batch is
+built and run a batch at a time: after each batch the runner removes the test
+executables no dune file names, as the sharded full run does. Without it a
+selection of several hundred suites fills the runner's disk while linking. A
+local run leaves the variable unset and removes nothing.
+
 The release selection covers Keeper turn interrupt, chat HTTP/delivery identity,
 MCP Task lifecycle and verification submission,
 durable chat storage, Goal verification,

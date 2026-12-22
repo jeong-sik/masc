@@ -1351,7 +1351,7 @@ let refused_file_of_addon (refused : Offered_jacks.refused_addon) : refused_file
 (* ------------------------------------------------------------------------- *)
 
 let default_has_image_generator () =
-  try Runtime_agent.image_generator_candidates () <> [] with
+  try Runtime_agent.has_image_generator () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | _ -> false
 

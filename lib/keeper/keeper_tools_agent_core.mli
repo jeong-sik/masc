@@ -102,7 +102,7 @@ type model_tool_surface = private
   }
 (** One selected materialized runtime's model view. The admission is captured
     from [Runtime_agent.runtime_accepts_image_input] and
-    [Runtime_agent.image_generator_candidates], without rereading a
+    [Runtime_agent.has_image_generator], without rereading a
     mutable runtime table. Handler, sandbox and effect state stay bundle-owned. *)
 
 val assemble_model_tool_surface :

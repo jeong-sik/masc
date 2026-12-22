@@ -405,7 +405,9 @@ let document_read_as_text ~media_type =
   | None -> Option.is_some (Text_format.of_mime media_type)
 ;;
 
-let rec required_modalities_of_content_blocks
+(* [acc] and the modalities [blocks] ask for, in the order they are first
+   asked for. *)
+let rec add_required_modalities acc
     (blocks : 'source Agent_core.Types.content_block_with list) =
   List.fold_left
     (fun acc block ->
@@ -424,12 +426,18 @@ let rec required_modalities_of_content_blocks
        | Agent_core.Types.Document _ -> add_unique_string "document" acc
        | Agent_core.Types.Audio _ -> add_unique_string "audio" acc
        | Agent_core.Types.ToolResult { content_blocks = Some blocks; _ } ->
-           List.fold_left
-             (fun acc modality -> add_unique_string modality acc)
-             acc
-             (required_modalities_of_content_blocks blocks)
+           add_required_modalities acc blocks
        | Agent_core.Types.ToolResult { content_blocks = None; _ } -> acc)
-    [] blocks
+    acc blocks
+
+let required_modalities_of_content_blocks blocks = add_required_modalities [] blocks
+
+let add_required_modalities_of_messages acc
+    (messages : 'source Agent_core.Types.message_with list) =
+  List.fold_left
+    (fun acc (message : 'source Agent_core.Types.message_with) ->
+       add_required_modalities acc message.content)
+    acc messages
 
 (* The media type of the first document the Keeper should have read into
    text, top level or inside a tool result. *)
@@ -486,17 +494,17 @@ let content_blocks_for_run
     ~goal_blocks
 
 let required_modalities_of_messages (messages : Agent_core.Types.message list) =
-  messages
-  |> content_blocks_of_messages
-  |> required_modalities_of_content_blocks
+  add_required_modalities_of_messages [] messages
 
+(* The modalities {!content_blocks_for_run_with_checkpoint} asks for, read from
+   the messages in place: a turn asks this of its whole history more than once. *)
 let required_modalities_for_run_with_checkpoint
     ~(checkpoint_messages : Agent_core.Types.message list)
     ~(initial_messages : Agent_core.Types.message list)
     ~(goal_blocks : Agent_core.Types.content_block list) =
-  content_blocks_for_run_with_checkpoint ~checkpoint_messages ~initial_messages
-    ~goal_blocks
-  |> required_modalities_of_content_blocks
+  let of_initial = add_required_modalities_of_messages [] initial_messages in
+  let of_history = add_required_modalities_of_messages of_initial checkpoint_messages in
+  add_required_modalities of_history goal_blocks
 
 let required_modalities_for_run
     ~(initial_messages : Agent_core.Types.message list)
@@ -1016,12 +1024,8 @@ let https_origin base_url =
   | Some _, _ | None, _ -> None
 ;;
 
-let same_https_origin a b =
-  Option.equal
-    (fun (host_a, port_a) (host_b, port_b) ->
-      String.equal host_a host_b && Int.equal port_a port_b)
-    a
-    b
+let same_origin (host_a, port_a) (host_b, port_b) =
+  String.equal host_a host_b && Int.equal port_a port_b
 ;;
 
 let rec trim_trailing_slashes path =
@@ -1080,55 +1084,75 @@ let row_serves_kind (row : Llm_provider.Model_catalog.provider_entry) kind =
   List.mem kind (row.kind :: row.identity_kinds)
 ;;
 
+(* An image model that a catalog provider row names as its default, with the
+   HTTPS origin that serves it. *)
+type catalog_image_model =
+  { row : Llm_provider.Model_catalog.provider_entry
+  ; origin : string * int
+  ; model_id : string
+  ; contract : Llm_provider.Capabilities.image_output_contract
+  }
+
+(* The answer is the same for every runtime, so a question about all of them
+   reads the catalog once. Parsing one base URL allocates about 20 KB (uri
+   4.4.0), and every model call asks this question. *)
+let catalog_image_models () =
+  match Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ()) with
+  | None -> []
+  | Some catalog ->
+    let open Option.Syntax in
+    List.filter_map
+      (fun (row : Llm_provider.Model_catalog.provider_entry) ->
+         let* model_id, contract = catalog_image_default ~catalog row in
+         let+ origin = https_origin row.base_url in
+         { row; origin; model_id; contract })
+      (Llm_provider.Model_catalog.provider_entries catalog)
+;;
+
 (* Image siblings come from catalog data: every catalog provider row on the
    runtime's HTTPS origin, reachable over the runtime's wire kind, whose
    default model is an image-generation model.
    The request keeps the runtime's own base URL and credentials; only the model,
    provider identity and, for an images endpoint, the request path change. *)
-let derived_sibling_image_targets_of_runtime (rt : Runtime_instance.t)
+let derived_sibling_image_targets_of_runtime ~image_models (rt : Runtime_instance.t)
   : image_generator_target list
   =
   match rt.execution with
   | Runtime_execution.Agent_core sealed ->
-    if Runtime_instance.is_local_runtime rt || Option.is_none rt.provider.credentials
+    if Option.is_none rt.provider.credentials || Runtime_instance.is_local_runtime rt
     then []
     else (
       let cfg = Runtime_account_access.api_declaration sealed in
-      let origin = https_origin cfg.base_url in
-      match
-        origin, Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())
-      with
-      | None, _ | _, None -> []
-      | Some _, Some catalog ->
-        Llm_provider.Model_catalog.provider_entries catalog
-        |> List.filter (fun (row : Llm_provider.Model_catalog.provider_entry) ->
-             same_https_origin origin (https_origin row.base_url)
-             && row_serves_kind row cfg.kind)
-        |> List.filter_map (fun (row : Llm_provider.Model_catalog.provider_entry) ->
-             Option.bind (catalog_image_default ~catalog row) (fun (model_id, contract) ->
-               let label = rt.provider.id ^ "." ^ model_id in
-               match contract with
-               | Llm_provider.Capabilities.Endpoint_images_api dialect ->
-                 Some
-                   (Derived_sibling_images_endpoint
-                      { source_runtime = rt
-                      ; model_id
-                      ; provider_id = row.id
-                      ; request_path = sibling_request_path ~runtime_base:cfg.base_url row
-                      ; dialect
-                      ; label
-                      })
-               | ( Llm_provider.Capabilities.In_turn_gemini_modalities
-                 | Llm_provider.Capabilities.In_turn_openai_responses_tool
-                 | Llm_provider.Capabilities.In_turn_openai_chat_modalities ) as contract ->
-                 Some
-                   (Derived_sibling_in_turn
-                      { source_runtime = rt; model_id; provider_id = row.id; contract; label })
-               (* A sibling is an HTTP Agent Core request; the Codex and ACP
-                  contracts live inside those hosts and cannot be borrowed. *)
-               | Llm_provider.Capabilities.In_turn_codex_item
-               | Llm_provider.Capabilities.In_turn_acp_chunk
-               | Llm_provider.Capabilities.No_image_output -> None)))
+      match https_origin cfg.base_url with
+      | None -> []
+      | Some runtime_origin ->
+        image_models
+        |> List.filter (fun { row; origin; model_id = _; contract = _ } ->
+             same_origin runtime_origin origin && row_serves_kind row cfg.kind)
+        |> List.filter_map (fun { row; origin = _; model_id; contract } ->
+             let label = rt.provider.id ^ "." ^ model_id in
+             match contract with
+             | Llm_provider.Capabilities.Endpoint_images_api dialect ->
+               Some
+                 (Derived_sibling_images_endpoint
+                    { source_runtime = rt
+                    ; model_id
+                    ; provider_id = row.id
+                    ; request_path = sibling_request_path ~runtime_base:cfg.base_url row
+                    ; dialect
+                    ; label
+                    })
+             | ( Llm_provider.Capabilities.In_turn_gemini_modalities
+               | Llm_provider.Capabilities.In_turn_openai_responses_tool
+               | Llm_provider.Capabilities.In_turn_openai_chat_modalities ) as contract ->
+               Some
+                 (Derived_sibling_in_turn
+                    { source_runtime = rt; model_id; provider_id = row.id; contract; label })
+             (* A sibling is an HTTP Agent Core request; the Codex and ACP
+                contracts live inside those hosts and cannot be borrowed. *)
+             | Llm_provider.Capabilities.In_turn_codex_item
+             | Llm_provider.Capabilities.In_turn_acp_chunk
+             | Llm_provider.Capabilities.No_image_output -> None))
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
   | Runtime_execution.Acp _ -> []
@@ -1153,6 +1177,10 @@ let image_generator_candidates_of
   : image_generator_target list
   =
   let now = Unix.gettimeofday () in
+  let image_models = lazy (catalog_image_models ()) in
+  let siblings rt =
+    derived_sibling_image_targets_of_runtime ~image_models:(Lazy.force image_models) rt
+  in
   let find_rt id =
     List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes
   in
@@ -1163,11 +1191,11 @@ let image_generator_candidates_of
      | Some rt ->
        (match direct_image_target_of_runtime rt with
         | Some t -> [ t ]
-        | None -> derived_sibling_image_targets_of_runtime rt)
+        | None -> siblings rt)
      | None ->
        (* Also match a derived sibling label: "<provider id>.<catalog image model>". *)
        runtimes
-       |> List.concat_map derived_sibling_image_targets_of_runtime
+       |> List.concat_map siblings
        |> List.filter (fun t -> String.equal (image_generator_target_label t) req_id)
        |> dedupe_image_targets)
   | Some _ | None ->
@@ -1190,15 +1218,13 @@ let image_generator_candidates_of
       List.map snd http @ List.map snd cli
     in
     let active_siblings =
-      Option.map derived_sibling_image_targets_of_runtime active_runtime
-      |> Option.value ~default:[]
+      Option.map siblings active_runtime |> Option.value ~default:[]
     in
     let healthy_siblings, demoted_siblings =
       let healthy_rts, demoted_rts =
         List.partition (runtime_is_healthy_for_media ~now) runtimes
       in
-      ( List.concat_map derived_sibling_image_targets_of_runtime healthy_rts
-      , List.concat_map derived_sibling_image_targets_of_runtime demoted_rts )
+      List.concat_map siblings healthy_rts, List.concat_map siblings demoted_rts
     in
     dedupe_image_targets
       (active_direct
@@ -1213,6 +1239,20 @@ let image_generator_candidates_of
 let image_generator_candidates ?active_runtime ?requested_runtime_id () =
   let runtimes, media = Runtime.runtimes_and_media () in
   image_generator_candidates_of ~runtimes ~media ?active_runtime ?requested_runtime_id ()
+;;
+
+let has_image_generator_of ~(runtimes : Runtime_instance.t list) ?active_runtime () =
+  let runtimes = Option.to_list active_runtime @ runtimes in
+  List.exists (fun rt -> Option.is_some (direct_image_target_of_runtime rt)) runtimes
+  || (let siblings =
+        derived_sibling_image_targets_of_runtime ~image_models:(catalog_image_models ())
+      in
+      List.exists (fun rt -> not (List.is_empty (siblings rt))) runtimes)
+;;
+
+let has_image_generator ?active_runtime () =
+  let runtimes, (_ : Runtime_schema.media_overrides) = Runtime.runtimes_and_media () in
+  has_image_generator_of ~runtimes ?active_runtime ()
 ;;
 
 (* An image turn walks the candidates that take the image, in the

@@ -412,19 +412,15 @@ let load_file ~packages ~workspace ~path =
 let inventory directory read =
   let directory = absolute directory in
   let unavailable = issue directory Unreadable in
-  let* listing = Files.list_directory directory |> Result.map_error unavailable in
+  let* listing = Files.list_directory ~suffix:Declaration_file.suffix directory |> Result.map_error unavailable in
   match listing with
   | None -> Ok ([], [], [])
-  | Some (folder, names) ->
-      let paths = names
-        |> List.filter (fun name -> Filename.check_suffix name Declaration_file.suffix)
-        |> List.sort String.compare
-        |> List.map (Filename.concat directory) in
+  | Some (folder_inputs, names) ->
+      let paths = List.map (Filename.concat directory) names in
       let inputs, results = List.fold_left (fun (inputs, results) path ->
         let item = read path in
         List.rev_append item.inputs inputs, (path, item.result) :: results)
-        ([], []) paths in
-      let inputs = folder :: inputs in
+        (folder_inputs, []) paths in
       if Files.current inputs then Ok (paths, List.rev results, inputs)
       else Error (unavailable "configuration changed while reading")
 

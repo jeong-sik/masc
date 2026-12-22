@@ -5,7 +5,8 @@ description = """
 Manage a Slack agent session thread (rename its recall title via \
 agents.sessions.rename or explicitly close it via agents.sessions.setStatus \
 closed). Works on any Slack channel or DM this Keeper's own Slack app \
-belongs to. Does not post a message and does not end the turn."""
+belongs to. A Slack invitation does not grant session controls. \
+Does not post a message and does not end the turn."""
 
 [[params]]
 name = "action"

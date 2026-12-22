@@ -148,6 +148,32 @@ let recovered_regrade ~complete state =
   end else unknown "again" replay;
   check_int "recovery appends nothing" count (log_events quiz)
 
+let torn_frame_error ~dispute state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let session = H.asked quiz [ first_quote ] in
+  let response =
+    if dispute then Q.Parts.Response.Chose [ "a" ]
+    else Q.Parts.Response.Wrote "facts" in
+  H.answer quiz session [ response ];
+  quiz.host.grade <- status "invalid_output";
+  run quiz.host quiz.flow;
+  let ask_id = ask_id quiz session in
+  let open_flow () =
+    Flow.create ~state ~prompts ~fits:(fun request ->
+      not (get "kind" request = `String "exact_output" && get "output" request = `String "grade")) in
+  let issue flow =
+    if dispute then Result.is_ok (Flow.dispute flow ~action_request_id:"case" ~ask_id ~question_id:"q1" ~note:"why")
+    else Result.is_ok (Flow.compose flow ~action_request_id:"case" ~binding ~opened_at:12. ~questions:1) in
+  let path = Flow.log_path quiz.flow in
+  Alcotest.(check bool) "original" true (issue (open_flow ()));
+  Alcotest.(check bool) "both lines" true (issue (open_flow ()));
+  let lines = In_channel.with_open_bin path In_channel.input_lines in
+  let prefix = List.take (List.length lines - 1) lines in
+  write_file path (String.concat "\n" prefix ^ "\n");
+  Alcotest.(check bool) "missing failure line" false (issue (open_flow ()));
+  check_strings "no automatic redispatch" prefix (In_channel.with_open_bin path In_channel.input_lines)
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_worker_writes"
@@ -162,6 +188,8 @@ let () =
         case "an existing body needs a durable entry" reuse_grade_body;
         case "complete regrade on compose" (recovered_regrade ~complete:true);
         case "missing regrade after a session opened" (recovered_regrade ~complete:false);
+        case "a dispute lost its oversized grade refusal" (torn_frame_error ~dispute:true);
+        case "a compose lost its oversized grade refusal" (torn_frame_error ~dispute:false);
         case "a lone dispute line" (interrupted_dispute ~retry_other:false);
         case "another question follows a torn dispute" (interrupted_dispute ~retry_other:true);
       ] ]

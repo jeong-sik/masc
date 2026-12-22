@@ -71,18 +71,33 @@ let after_grade request_id = function
                           && failed.kind = Grade_failure.Request_exceeds_frame -> rest
     | Failure _ | Grade _ | Dispute _ | Opening _ | Other -> events
 
-let rec includes_grades events = function
-  | [] -> true
+(* A grade too large to list is written together with its terminal
+   failure. Its first line alone is insufficient. A later judgment or
+   failure already consumed the request, even if the frame has changed. *)
+let check_grade store sessions (request : Event.Grade_requested.t) =
+  let waiting = List.find_map (fun session ->
+      if Session.ask_id session = Some request.ask_id then Session.outstanding_grade session request.question_id
+      else None) sessions in
+  match waiting with
+  | Some pending when String.equal pending.request_id request.request_id ->
+    let* body = Store.request_body store request.digest in
+    if Store.fits store body then Ok ()
+    else Error (`Log_error (Printf.sprintf "grade %s does not fit and has no recorded failure" request.request_id))
+  | None | Some _ -> Ok ()
+
+let rec check_grades store sessions events = function
+  | [] -> Ok ()
   | { session; posed; answer = _ } :: grades ->
     match events, following_grade events with
-    | _ :: rest, Some request ->
-      String.equal request.ask_id posed.ask_id
-      && String.equal request.question_id posed.question_id
-      && String.equal request.request_id (Bodies.grade_request_id session posed)
-      && includes_grades (after_grade request.request_id rest) grades
-    | [], Some _ | _, None -> false
+    | _ :: rest, Some request when
+        String.equal request.ask_id posed.ask_id && String.equal request.question_id posed.question_id
+        && String.equal request.request_id (Bodies.grade_request_id session posed) ->
+      let* () = check_grade store sessions request in
+      check_grades store sessions (after_grade request.request_id rest) grades
+    | _, Some _ | _, None ->
+      Error (`Log_error (Printf.sprintf "missing grade for %s/%s" posed.ask_id posed.question_id))
 
-let verify_opening ~action_request_id ~session_id ~questions events =
+let verify_opening store sessions ~action_request_id ~session_id ~questions events =
   let incomplete = Error (`Log_error (Printf.sprintf "incomplete compose action %s" action_request_id)) in
   let rec find prior = function
     | [] -> incomplete
@@ -91,8 +106,10 @@ let verify_opening ~action_request_id ~session_id ~questions events =
       | Opening first when String.equal first.action_request_id action_request_id ->
         let* before = Session.fold (List.rev prior) in
         let* grades = grades_due before in
-        if first.questions = questions && String.equal first.session_id session_id && includes_grades rest grades
-        then Ok session_id else incomplete
+        if first.questions <> questions || not (String.equal first.session_id session_id) then incomplete
+        else
+          let* () = check_grades store sessions rest grades in
+          Ok session_id
       | Opening _ | Dispute _ | Grade _ | Failure _ | Other -> find (event :: prior) rest in
   find [] events
 
@@ -101,7 +118,7 @@ let compose store ~action_request_id ~questions ~grants ~language ~opened_at =
   let* events, sessions = Store.snapshot store in
   if List.exists (fun (session : Session.t) -> String.equal session.session_id session_id) sessions then begin
     let* () = Store.confirm store in
-    verify_opening ~action_request_id ~session_id ~questions events
+    verify_opening store sessions ~action_request_id ~session_id ~questions events
   end else
     let* due = grades_due sessions in
     let* again = Addon_records.traverse (fun { session; posed; answer } ->
@@ -120,7 +137,7 @@ let written_with ~action_request_id ~ask_id ~question_id ~note =
           | Some requested
             when String.equal disputed.ask_id ask_id && String.equal disputed.question_id question_id
                  && String.equal disputed.note note && String.equal requested.ask_id ask_id
-                 && String.equal requested.question_id question_id -> Ok requested.request_id
+                 && String.equal requested.question_id question_id -> Ok requested
           | None | Some _ ->
             Error (`Log_error (Printf.sprintf "dispute %s has no matching grade request" action_request_id)))
       | Opening _ | Grade _ | Failure _ | Dispute _ | Other -> find rest
@@ -132,7 +149,9 @@ let dispute store ~action_request_id ~ask_id ~question_id ~note =
   match written_with ~action_request_id ~ask_id ~question_id ~note events with
   | Some answer ->
     let* () = Store.confirm store in
-    answer
+    let* request = answer in
+    let* () = check_grade store sessions request in
+    Ok request.request_id
   | None ->
     let refused text = Error (`Dispute_refused text) in
     let not_answered = Printf.sprintf "%s/%s is not an answered question of this package" ask_id question_id in

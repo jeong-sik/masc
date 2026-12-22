@@ -617,7 +617,7 @@ class AirBreaksMixin(StationTiming):
         if timed_only:
             return None
         recent = self._recent_notices(ch, st, now, service=service, room=capacity)
-        notice_due = (bool(st.timed_minutes) and recent is None
+        notice_due = (not pickup and bool(st.timed_minutes) and recent is None
                       and any(reel.notices(ch.id, now, tz, remaining=left, allow_cut=True)))
         # Here `pickup` means a follow-up lost its answer while the last reply still waits for the presenter.
         # Only a timed clip goes ahead of the station's music then: the proved clock gives no report there.

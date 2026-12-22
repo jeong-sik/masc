@@ -463,7 +463,7 @@ val prepare_document :
     the multipart body. No HTTP request is made. *)
 
 val post_document :
-  authorize:(unit -> bool) -> ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  authorize:authorization -> ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string -> document -> (string, error) result
 (** One JSON or multipart POST. The same request may be retried after an
     explicit rate-limit response, subject to fresh authorization. *)

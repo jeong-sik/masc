@@ -1051,7 +1051,7 @@ let test_document_json () =
   check bool "no attachment field" false (List.mem_assoc "attachments" fields);
   let _, _, next = R.build_document_request ~token:"second" post in
   check string "same payload and nonce" body next;
-  match R.post_document ~authorize:(fun () -> false) ~token:"unused" post with
+  match R.post_document ~authorize:(fun () -> Error R.Withdrawn) ~token:"unused" post with
   | Error R.Delivery_withdrawn -> ()
   | Error _ | Ok _ -> fail "a changed destination must stop the request"
 ;;

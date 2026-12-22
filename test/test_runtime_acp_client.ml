@@ -9762,12 +9762,14 @@ let test_a_stop_waits_for_an_answered_muse_prompt () =
                 ~on_prompt_sent:hold_the_worker
                 ())
        in
+       (* The worker is released when this ends in a failure too, which would
+          otherwise wait for it and never be reported. *)
        let stop_once_answered () =
-         Eio.Promise.await sent;
-         (match Runtime_acp_client.set_mode client ~session_id ~mode_id:"any" with
-          | Ok () -> ()
-          | Error err -> failf "set_mode failed: %s" (Runtime_acp_client.error_to_string err));
-         Eio.Promise.resolve stop ()
+         Fun.protect ~finally:(Eio.Promise.resolve stop) (fun () ->
+           Eio.Promise.await sent;
+           match Runtime_acp_client.set_mode client ~session_id ~mode_id:"any" with
+           | Ok () -> ()
+           | Error err -> failf "set_mode failed: %s" (Runtime_acp_client.error_to_string err))
        in
        Eio.Fiber.both
          (fun () -> Eio.Fiber.first prompt stop_once_answered)

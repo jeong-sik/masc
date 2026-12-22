@@ -239,6 +239,15 @@ let call ?on_post ?authorize ?(wait = Wait_once) ?clock ~timeout_sec ~parse requ
     parse ~status:response.status ~body:response.body
 ;;
 
+(* Read responses can carry private data. [call] already checks before each
+   request, including a retry. Withhold a result if access changed in flight. *)
+let call_read ?authorize ?clock ~timeout_sec ~parse request =
+  let result = call ?authorize ?clock ~timeout_sec ~parse request in
+  match authorize with
+  | Some allowed when not (allowed ()) -> Error Delivery_withdrawn
+  | Some _ | None -> result
+;;
+
 (* Slack fetches every link in a message an app posts unless the post says
    not to. A Keeper writes what masc posts, and a Keeper steered by a prompt
    injection can put workspace data in a URL; Slack's fetch would carry it out
@@ -579,9 +588,9 @@ let parse_emoji_list_response ~status ~body =
    | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | None ->
      Error (Other "ok=true but missing 'emoji'"))
 
-let emoji_list ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
+let emoji_list ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
   let (url, headers, body) = build_emoji_list_request ~token in
-  call ?clock ~timeout_sec ~parse:parse_emoji_list_response (url, headers, body)
+  call_read ?authorize ?clock ~timeout_sec ~parse:parse_emoji_list_response (url, headers, body)
 
 let build_files_info_request ~token ~file_id =
   let url = Slack_web_method.(url Files_info) in
@@ -605,10 +614,10 @@ let files_info ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~toke
   let (url, headers, body) = build_files_info_request ~token ~file_id in
   call ?authorize ?clock ~timeout_sec ~parse:(parse_files_info_response ~file_id) (url, headers, body)
 
-let users_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
+let users_info ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
     () =
   let (url, headers, body) = build_users_info_request ~token ~user_id in
-  call ?clock ~timeout_sec ~parse:parse_users_info_response (url, headers, body)
+  call_read ?authorize ?clock ~timeout_sec ~parse:parse_users_info_response (url, headers, body)
 
 type bots_info_ok = {
   app_id : string;
@@ -788,12 +797,12 @@ type channel_messages_ok = thread_message messages_page
 let parse_channel_messages_response ~status ~body =
   parse_messages_page ~decode:thread_message_of_item ~status ~body
 
-let channel_messages ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
+let channel_messages ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
     ?limit ?cursor () =
   let (url, headers, body) =
     build_conversations_history_request ~token ~channel_id ?limit ?cursor ()
   in
-  call ?clock ~timeout_sec ~parse:parse_channel_messages_response (url, headers, body)
+  call_read ?authorize ?clock ~timeout_sec ~parse:parse_channel_messages_response (url, headers, body)
 
 (* ---- conversations.replies ----
    https://docs.slack.dev/reference/methods/conversations.replies — one thread,
@@ -820,12 +829,12 @@ let build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cu
 let parse_conversations_replies_response ~status ~body =
   parse_messages_page ~decode:thread_message_of_item ~status ~body
 
-let conversations_replies ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let conversations_replies ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~thread_ts ?limit ?cursor () =
   let (url, headers, body) =
     build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor ()
   in
-  call ?clock ~timeout_sec ~parse:parse_conversations_replies_response (url, headers, body)
+  call_read ?authorize ?clock ~timeout_sec ~parse:parse_conversations_replies_response (url, headers, body)
 
 (* [ts] may be any message of a thread, and a message without one comes back
    alone. [oldest] and [latest] keep the rest of the thread out. *)

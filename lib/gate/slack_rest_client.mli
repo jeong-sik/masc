@@ -382,6 +382,7 @@ type custom_emoji =
   }
 
 val emoji_list :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -420,6 +421,7 @@ val parse_files_info_response :
     An answer for a different [file_id] is [Other]. *)
 
 val users_info :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -570,6 +572,7 @@ val parse_conversations_replies_response :
     a broken page, not a skippable entry. *)
 
 val conversations_replies :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -598,6 +601,7 @@ val parse_channel_messages_response :
   status:int -> body:string -> (channel_messages_ok, error) result
 
 val channel_messages :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->

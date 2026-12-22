@@ -597,6 +597,8 @@ let a_queued_operation_cannot_cross_registrations () =
     let check_route label allowed route =
       let live = Runtime_account_access.Multi_account_zone t.zone in
       let post check = check live ~keeper ~app_workspace:(Some team) route in
+      let token = get (Slack_apps.bot_token_for ~keeper_name:keeper) in
+      check bool (label ^ " tool access") allowed (A.authorize_reply ~keeper ~token route ());
       check bool (label ^ " answer") allowed (post A.may_post_reply);
       check bool (label ^ " approval") allowed (post A.may_post_approval);
       check string (label ^ " queued turn") (if allowed then "fleet" else "refused")
@@ -623,6 +625,29 @@ let a_queued_operation_cannot_cross_registrations () =
     install "AREPLACED";
     check_route "after replacement" false old;
     check_route "replacement" true (dm_route t keeper account);
+    (* A running turn still carries the same principal. The newly registered
+       app in this workspace must never supply data to that turn. *)
+    let config = Workspace.default_config t.base_path in
+    let meta = get (Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper; "trace_id", `String "previous-slack-app" ])) in
+    let refused label fields =
+      let result =
+        Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+          ~config ~meta ~continuation_channel:(Some old)
+          ~principal:(Outside_text_laws.Person t.admin_user_id)
+          ~args:(`Assoc (("surface", `String "slack") :: fields))
+      in
+      let body = Yojson.Safe.from_string result.raw_output in
+      check string ("old turn cannot read " ^ label) "precondition_failed"
+        Yojson.Safe.Util.(member "error_code" body |> to_string)
+    in
+    let mode value = "mode", `String value in
+    let channel = "channel_id", `String general in
+    refused "messages" [ mode "messages"; channel ];
+    refused "thread" [ mode "thread"; channel; "thread_ts", `String "1700000000.000100" ];
+    refused "emojis" [ mode "emojis" ];
+    refused "local history" [ mode "local" ];
+    refused "default history" [];
     install "A0OPERATOR";
     check_route "after restoring the first app" false old;
     check_route "restored" true (dm_route t keeper account))

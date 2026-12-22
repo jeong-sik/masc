@@ -423,6 +423,7 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
          ~config:ctx.config
+         ~continuation_channel:ctx.continuation_channel
          ~meta:ctx.meta
          ~principal:
            (match ctx.principal with

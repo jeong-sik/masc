@@ -1201,6 +1201,11 @@ let test_withdrawn_delivery_stops_at_the_transport () =
                       ; content_type = "text/plain"; bytes = "reply" } ] () with
      | Error (R.Staging_failed R.Delivery_withdrawn) -> true
      | Ok _ | Error _ -> false);
+  check bool "channel history" true (withdrawn (R.channel_messages ~authorize ~token ~channel_id ()));
+  check bool "thread history" true
+    (withdrawn (R.conversations_replies ~authorize ~token ~channel_id ~thread_ts ()));
+  check bool "writer" true (withdrawn (R.users_info ~authorize ~token ~user_id:"U1" ()));
+  check bool "emoji" true (withdrawn (R.emoji_list ~authorize ~token ()));
   check bool "file details" true (withdrawn (R.files_info ~authorize ~token ~file_id:"F1" ()));
   check bool "private file" true
     (withdrawn (R.download_private_file ~authorize ~token

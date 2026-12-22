@@ -718,7 +718,7 @@ let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
     (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
 ;;
 
-let replay_held_question ~config ~slack_send =
+let replay_held_question ?slack_question_edit ~config ~slack_send () =
   let module Approval = Keeper_approval_queue in
   let base_path = config.Workspace.base_path in
   let pending = match Approval.list_pending_entries_for_workspace ~base_path with
@@ -742,7 +742,7 @@ let replay_held_question ~config ~slack_send =
     |> Option.get
   in
   let result = Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
-      ~config ~meta ~continuation_channel ~gate_grant ~slack_send replay in
+      ~config ~meta ~continuation_channel ~gate_grant ~slack_send ?slack_question_edit replay in
   check bool "the exact approval reached replay" true
     (Approval.approved_resolution_state ~base_path ~id = Ok Keeper_approval_queue_result.Resolution_consumed);
   result
@@ -768,7 +768,7 @@ let test_slack_fallback_needs_the_current_owner_and_workspace () =
       let result = replay_held_question ~config
           ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
             sent := true;
-            Ok (Some "1765960001.000200")) in
+            Ok (Some "1765960001.000200")) () in
       match change, result.disposition, result.failure_effect_disposition with
       | `Unchanged, Tool_result.Completed (), _ ->
         check bool "the authorised fallback was posted" true !sent
@@ -789,18 +789,32 @@ let test_slack_fallback_needs_the_current_owner_and_workspace () =
   List.iter run [ `Unchanged; `Unlinked; `Moved ]
 ;;
 
-let test_post_history_survives_a_missing_receipt () =
+let test_post_history_survives_a_missing_receipt ~replace () =
   with_slack_owner @@ fun _clock config fixture _link ->
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
   let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(registered_thread fixture)
     ~turn_kind:Turn_record.Direct () in
   let blocked = Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper_ask/delivery" in
   Fs_compat.save_file blocked "a regular file, not a directory";
-  let posted = ref None in
+  let posted = ref None and updates = ref [] in
   let result = replay_held_question ~config
-    ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content ~blocks:_ ~mention_user_ids:_ ->
+    ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content ~blocks ~mention_user_ids:_ ->
+      check bool "the question is only sent once" true (Option.is_none !posted);
+      check bool "the original had controls" true
+        (Option.is_some (Slack_ask_choice.first_action_id (`List blocks)));
       posted := Some content;
-      Ok (Some "1765960001.000400")) in
+      if replace then
+        List.iter (fun app_id ->
+            ignore (Masc_test_rbac_fixture.register_slack_owner ~app_id fixture ~keeper:keeper_name
+                ~owner:fixture.admin_user_id ~team:"T1" ~user:"U1"))
+          [ "AREPLACED"; "AALPHA1" ];
+      Ok (Some "1765960001.000400"))
+    ~slack_question_edit:(fun ~channel_id ~ts ~text ~blocks ->
+      updates := (channel_id, ts, contains text "대시보드", Slack_ask_choice.first_action_id (`List blocks))
+        :: !updates;
+      Ok ()) () in
+  check bool "only the original registration may replace the controls with dashboard instructions" true
+    (!updates = if replace then [] else [ "D0ALPHA1", "1765960001.000400", true, None ]);
   check bool "delivery cannot be retried" true
     (result.failure_effect_disposition = Tool_result.Proven_post_effect);
   let rows = Keeper_chat_store.load ~base_dir:base_path ~keeper_name in
@@ -808,6 +822,25 @@ let test_post_history_survives_a_missing_receipt () =
     (List.exists (fun (r : Keeper_chat_store.chat_message) -> !posted = Some r.content) rows);
   check bool "dashboard can still answer" true
     (Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id = Some Open)
+;;
+
+let test_slack_control_recovery_respects_authority_and_rate_limits () =
+  let check_failure ~revoke error =
+    let allowed = ref true and sent = ref 0 and notices = ref 0 in
+    let removed =
+      Keeper_ask_slack_message.retire_controls
+        ~edit:(fun ~channel_id:_ ~ts:_ ~text:_ ~blocks:_ -> incr sent; Error error)
+        ~token:"test" ~authorize:(fun () -> !allowed)
+        ~channel_id:"D0ALPHA1" ~ts:"1765960001.000400" ~body:"question" ~notice:"status"
+        ~on_failure:(fun () -> incr notices; if revoke then allowed := false) ()
+    in
+    check bool "no confirmed removal" false removed;
+    check int "no further request" 1 !sent;
+    check int "one private notice" 1 !notices
+  in
+  check_failure ~revoke:true (Slack_rest_client.refusal_of_code "invalid_blocks");
+  check_failure ~revoke:false
+    (Slack_rest_client.Http_status { code = Slack_rest_client.http_too_many_requests; body = "" })
 ;;
 
 let test_slack_owner_submission_uses_the_posted_message () =
@@ -826,7 +859,7 @@ let test_slack_owner_submission_uses_the_posted_message () =
   let result = replay_held_question ~config
       ~slack_send:(fun ~thread_ts ~channel ~content:_ ~blocks ~mention_user_ids:_ ->
         sent := Some (channel, thread_ts, blocks);
-        Ok (Some message_id)) in
+        Ok (Some message_id)) () in
   check bool "posted with a receipt" true (result.disposition = Tool_result.Completed ());
   let channel, thread_ts, blocks = Option.get !sent in
   let row = List.nth blocks 1 in
@@ -841,29 +874,53 @@ let test_slack_owner_submission_uses_the_posted_message () =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> fail "ingress failed") () in
   let context_cache = Slack_context_cache.create ~max_entries:1 () in
   let app : Gateway.gateway_app = { keeper_name; team_id = "T1"; bot_token = "test-bot-token" } in
-  let submit ~ts selected =
+  let event ~ts selected =
     let state = `Assoc [ "values", `Assoc [ to_string block_id,
       `Assoc [ to_string (member "action_id" menu),
         `Assoc [ "type", member "type" menu; "selected_options", `List selected ] ] ] ] in
-    let event = Gw.decode_interactive (`Assoc
+    Gw.decode_interactive (`Assoc
       [ "type", `String "block_actions"; "team", `Assoc [ "id", `String app.team_id ]
       ; "user", `Assoc [ "id", `String "U1"; "team_id", `String "T1" ]
       ; "container", `Assoc [ "type", `String "message"; "channel_id", `String channel
                             ; "message_ts", `String ts ]
       ; "message", `Assoc [ "user", `String "UALPHABOT"; "ts", `String ts; "blocks", `List blocks
                           ; "thread_ts", `String (Option.get thread_ts) ]
-      ; "actions", `List [ action ]; "state", state ]) in
+      ; "actions", `List [ action ]; "state", state ])
+  in
+  let broken_ui = ref false and recovered = ref [] in
+  let submit ~ts selected =
     Gateway.For_testing.submit_event ~app ~bot_user_id:"UALPHABOT" ~context_cache
-      ~edit_message:(fun ~channel_id ~ts ~text:_ ~blocks ->
+      ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
         edits := (channel_id, ts, Slack_ask_choice.first_action_id (`List blocks)) :: !edits;
-        Ok ())
+        if !broken_ui && blocks <> [] then Error "edit unavailable"
+        else (
+          if !broken_ui then recovered := text :: !recovered;
+          Ok ()))
       ~post_ephemeral:(fun ~authorize:_ ~channel_id ~user_id ?thread_ts ~text () ->
         notices := (channel_id, user_id, thread_ts, text) :: !notices;
+        if !broken_ui then failwith "private notice unavailable";
         Ok ())
       ingress ~dispatch_for_delivery:(fun _ -> fail "the submission started a new chat")
-      ~clock ~base_dir:base_path event
+      ~clock ~base_dir:base_path (event ~ts selected)
   in
   let options = member "options" menu |> to_list in
+  let attempts = ref 0 in
+  let failed_after_ack host =
+    let after_ack = Gateway.For_testing.after_question_ack
+        ~app ~clock ~bot_user_id:(Some "UALPHABOT")
+        ~post_ephemeral:(fun ~authorize ~channel_id ~user_id ?thread_ts ~text () ->
+          if authorize () then notices := (channel_id, user_id, thread_ts, text) :: !notices;
+          Ok ())
+        (fun _ -> incr attempts; host ()) in
+    check bool "an acknowledged click cannot be requested again" true
+      (after_ack (event ~ts:message_id options) = Ok (Gw.Intentionally_ignored Gw.Observational_event));
+    check bool "only the presser receives a neutral status" true
+      (!notices = [ channel, "U1", thread_ts, Keeper_ask_interaction.notice Unconfirmed ]);
+    notices := []
+  in
+  failed_after_ack (fun () -> failwith "private host diagnostic");
+  failed_after_ack (fun () -> Error (Gw.Retryable_refusal "private diagnostic"));
+  check int "exactly one host attempt per click" 2 !attempts;
   let refused ~ts selected outcome =
     check bool "no answer committed" true
       (submit ~ts selected = Ok (Gw.Intentionally_ignored Gw.Observational_event));
@@ -875,7 +932,18 @@ let test_slack_owner_submission_uses_the_posted_message () =
   in
   refused ~ts:"1765960001.000300" options Not_this_message;
   refused ~ts:message_id [] Invalid_answer;
-  check bool "accepted" true (submit ~ts:message_id options = Ok Gw.Durable_accepted);
+  broken_ui := true;
+  check bool "a failed edit and notice cannot undo the answer" true
+    (submit ~ts:message_id options = Ok Gw.Durable_accepted);
+  check bool "one compact edit, no second notice or answer" true
+    (!edits = [ channel, message_id, None; channel, message_id, None ]
+     && !notices = [ channel, "U1", thread_ts, Keeper_ask_interaction.notice Recorded ]
+     && !recovered = [ Keeper_ask_interaction.notice Recorded ]);
+  broken_ui := false;
+  edits := [];
+  notices := [];
+  check bool "a repeated click only closes the UI" true
+    (submit ~ts:message_id options = Ok (Gw.Intentionally_ignored Gw.Observational_event));
   check bool "controls removed only from the original message" true
     (!edits = [ channel, message_id, None ] && !notices = []);
   check int "one wake" 1 (List.length (pending_asks ~base_path ~keeper_name));
@@ -1878,7 +1946,11 @@ let () =
         ; test_case "Slack owner receives private refusals and answers the original post" `Quick
             test_slack_owner_submission_uses_the_posted_message
         ; test_case "post history survives a receipt failure" `Quick
-            test_post_history_survives_a_missing_receipt
+            (test_post_history_survives_a_missing_receipt ~replace:false)
+        ; test_case "receipt recovery cannot edit a prior registration's post" `Quick
+            (test_post_history_survives_a_missing_receipt ~replace:true)
+        ; test_case "Slack controls respect revocation and rate limits on recovery" `Quick
+            test_slack_control_recovery_respects_authority_and_rate_limits
         ; test_case "a question Slack cannot show is still recorded" `Quick
             test_a_question_slack_cannot_show_is_still_recorded
         ; test_case "a question asked elsewhere is not posted" `Quick

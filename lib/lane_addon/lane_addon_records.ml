@@ -330,9 +330,9 @@ let rec read_commits ?(paths = true) ~cwd shas =
 
 (* Each commit with its record, read [commits_per_process] at a time as the
    page asks for them. A batch that cannot be read is read again half as many
-   at a time, and so are the commits after it. So a commit git cannot read, or
-   one that prints more than a capture keeps, does not take the commits read
-   with it along. *)
+   at a time, so a commit git cannot read, or one that prints more than a
+   capture keeps, does not take the commits read with it along. Each batch that
+   can be read doubles the next one. *)
 let commit_items ~cwd shas =
   let rec from ~count = function
     | [] -> Seq.empty
@@ -343,7 +343,7 @@ let commit_items ~cwd shas =
          | Ok records, _ ->
            Seq.append
              (Seq.map (fun (sha, record) -> sha, Ok (Some record)) (List.to_seq records))
-             (from ~count (List.drop count shas))
+             (from ~count:(min commits_per_process (2 * count)) (List.drop count shas))
              ()
          | Error _, _ :: _ :: _ -> from ~count:(List.length asked / 2) shas ()
          | (Error _ as unread), ([] | [ _ ]) -> Seq.return (first, unread) ())
@@ -761,11 +761,12 @@ let read_records ~base_path ~store ~grants ~github ~measure ~max_bytes ~source_i
            | Ok page -> answer_page ~store ~source_id ~start page)))
 
 (* Whether [commit] holds a file at [path]. A directory or a submodule there
-   is no file. *)
+   is no file. [ls-tree] reads [dir/] as what the directory holds and [a//b] as
+   [a/b], so the entry has to carry [path] itself. *)
 let holds_file ~cwd ~commit path =
   let* listed = git ~cwd [ "--literal-pathspecs"; "ls-tree"; "--full-tree"; "-z"; commit; "--"; path ] in
   match String.split_on_char ' ' listed with
-  | _mode :: "blob" :: _ -> Ok true
+  | _mode :: "blob" :: _ -> Ok (String.ends_with ~suffix:("\t" ^ path ^ "\000") listed)
   | _ -> Ok false
 
 let read_file ~base_path ~store ~grants ~source_id ~commit ~path =

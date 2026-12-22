@@ -1788,9 +1788,11 @@ let test_a_file_under_the_grant_is_read_at_a_commit () =
     worker.listing := [ read_file "h1" ~commit:first ~path:"changelog.d/1.md"
                       ; read_file "h2" ~commit:second ~path:"lib/x.ml"
                       ; read_file "h3" ~commit:!side ~path:"changelog.d/1.md"
-                      ; read_file "h4" ~commit:first ~path:"changelog.d/2.md" ];
+                      ; read_file "h4" ~commit:first ~path:"changelog.d/2.md"
+                      ; read_file "h5" ~commit:first ~path:"changelog.d/"
+                      ; read_file "h6" ~commit:first ~path:"changelog.d//1.md" ];
     publish_lane_change ();
-    await clock (fun () -> List.length !(worker.delivered) >= 4);
+    await clock (fun () -> List.length !(worker.delivered) >= 6);
     let file = result_of "h1" worker in
     check string "the file" "file" (text "status" file);
     check string "its bytes" "first fragment\n" (text "content" file);
@@ -1798,7 +1800,9 @@ let test_a_file_under_the_grant_is_read_at_a_commit () =
     check string "retained" (Lane_addon_store.digest "first fragment\n") (text "sha256" file);
     check string "a path outside the grant" "not_allowed" (text "status" (result_of "h2" worker));
     check string "a commit the branch does not reach" "not_allowed" (text "status" (result_of "h3" worker));
-    check string "a file that did not exist then" "not_allowed" (text "status" (result_of "h4" worker)))
+    check string "a file that did not exist then" "not_allowed" (text "status" (result_of "h4" worker));
+    check string "a directory" "not_allowed" (text "status" (result_of "h5" worker));
+    check string "a name git would tidy" "not_allowed" (text "status" (result_of "h6" worker)))
 
 let test_an_unregistered_repository_waits () =
   with_installation ~declaration:repository_granted (fun clock config worker _ _root ->

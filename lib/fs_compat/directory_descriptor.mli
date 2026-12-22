@@ -6,6 +6,11 @@ val names : Unix.file_descr -> string list
     cleanup readers. Child operations accept one name. They never follow a
     final symbolic link. The caller must close the returned descriptor. *)
 
+val directory_chain : string -> (string * Unix.stats) list
+(** Open every directory of an absolute canonical path, including the
+    directory it names. Return the observations below the filesystem
+    root in order. No component can be a link. *)
+
 val read_link : string -> (string * Unix.stats) list * string
 (** Read a link through its held physical parent. The parent path must be
     absolute and canonical. Return the directories traversed, outermost

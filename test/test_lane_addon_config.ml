@@ -1984,6 +1984,23 @@ let link_below_replaced_directory () = with_directory (fun _root packages _ ->
   | _ -> fail "link lookup followed a replaced directory"
   | exception Unix.Unix_error ((Unix.ENOTDIR | Unix.ELOOP), _, _) -> ())
 
+let directory_left_by_dotdot () = with_directory (fun _root packages _ ->
+  let path = Filename.concat packages "entry" in
+  let slot = Filename.concat packages "current" in
+  let original = Filename.concat packages "original" in
+  Unix.mkdir slot 0o700;
+  write (Filename.concat packages "value") "same file";
+  Unix.symlink "current/../value" path;
+  let file, bytes = Lane_addon_package_files.read path in
+  check bool "stable before replacement" true (Lane_addon_package_files.current [file]);
+  Unix.rename slot original;
+  Unix.mkdir slot 0o700;
+  let other, again = Lane_addon_package_files.read path in
+  check string "the final file is unchanged" bytes again;
+  check bool "replacement is independently valid" true (Lane_addon_package_files.current [other]);
+  check bool "different directories were traversed" false
+    (Lane_addon_package_files.current [file; other]))
+
 let parent_of_link_target () = with_directory (fun _root packages directory ->
   let nested = Filename.concat packages "nested" in
   Unix.mkdir nested 0o700;
@@ -2072,6 +2089,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
      test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
      test_case "a link cannot replace its previously resolved parent" `Quick link_below_replaced_directory;
+     test_case "a directory left by .. is still an input" `Quick directory_left_by_dotdot;
      test_case "dot components follow the link target" `Quick parent_of_link_target;
      test_case "operator path changes retain the caller's scope" `Quick observed_operator_path;
      test_case "schemas agree on their shared folder" `Quick (check_schema_group ~linked:false ~indirect:false);

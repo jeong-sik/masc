@@ -30,7 +30,7 @@ import {
 } from '../../core'
 import * as observer from '../../core/observer'
 import * as transport from '../../core/transport'
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { expectStoreReadDeadline } from '../../test-support/relay-deadline'
 import { currentRoute, navigate as goTo, resetRouterForTests } from '../../routes/router'
 import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
@@ -7214,7 +7214,7 @@ describe('workspaces/runtime', () => {
     expect(gqlCallCount).toBe(2)
   })
 
-  it('ToolsTab MCP clients read carries the GET timeout the transport applies to every read', async () => {
+  it('ToolsTab MCP clients read expires at the dashboard GET deadline', async () => {
     const transportGet = vi.spyOn(transport, 'apiGet')
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -7233,7 +7233,7 @@ describe('workspaces/runtime', () => {
     })
     const graphqlReads = transportGet.mock.calls.filter(([path]) => String(path).includes('ToolsTabMcpClientsQuery'))
     expect(graphqlReads).toHaveLength(1)
-    expect(graphqlReads[0]?.[1]?.timeoutMs).toBe(DEFAULT_GET_TIMEOUT_MS)
+    await expectStoreReadDeadline(mcpClientsRead)
   })
 
   function makeCacheStatsPayload(overrides?: {
@@ -7694,7 +7694,7 @@ describe('workspaces/runtime', () => {
     expect(gqlCallCount).toBe(3)
   })
 
-  it('EfficiencyTab cacheStats read carries the GET timeout the transport applies to every read', async () => {
+  it('EfficiencyTab cacheStats read expires at the dashboard GET deadline', async () => {
     const transportGet = vi.spyOn(transport, 'apiGet')
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -7712,7 +7712,7 @@ describe('workspaces/runtime', () => {
     })
     const graphqlReads = transportGet.mock.calls.filter(([path]) => String(path).includes('EfficiencyTabCacheStatsQuery'))
     expect(graphqlReads).toHaveLength(1)
-    expect(graphqlReads[0]?.[1]?.timeoutMs).toBe(DEFAULT_GET_TIMEOUT_MS)
+    await expectStoreReadDeadline(cacheStatsRead)
   })
 
   it('EfficiencyTab cacheStats marks an answer it cannot draw stale each time it is refused, so reopening reads again', async () => {

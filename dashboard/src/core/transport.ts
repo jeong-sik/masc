@@ -57,6 +57,23 @@ export interface ApiError {
   readonly cause?: unknown
 }
 
+/** A caller can run out of time at the transport or while waiting for
+ * its subscription to a shared query. Both expose the same retry contract. */
+export function requestTimeoutError(
+  timeoutMs: number,
+  phase: 'request' | 'body' = 'request',
+  cause?: unknown,
+): ApiError {
+  return {
+    kind: 'timeout',
+    status: null,
+    code: 'request_timeout',
+    message: `${phase === 'body' ? 'Response body' : 'Request'} timed out after ${timeoutMs}ms`,
+    retryable: true,
+    ...(cause === undefined ? {} : { cause }),
+  }
+}
+
 export interface ApiRequestOptions<T> {
   readonly method?: HttpMethod
   readonly path: string
@@ -658,13 +675,7 @@ async function executeRequest<T>(
         if (timeoutMs > 0) {
           timeoutTimer = setTimeout(() => {
             detachFlight(true, 'timeout')
-            resolve(err({
-              kind: 'timeout',
-              status: null,
-              code: 'request_timeout',
-              message: `Request timed out after ${timeoutMs}ms`,
-              retryable: true,
-            }))
+            resolve(err(requestTimeoutError(timeoutMs)))
           }, timeoutMs)
         }
       })
@@ -703,7 +714,7 @@ async function executeRequest<T>(
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null
     const deadlinePromise = new Promise<never>((_resolve, reject) => {
       const onAttemptAbort = () => {
-        reject(new Error(timedOut ? `Request timed out after ${timeoutMs}ms` : 'Request aborted'))
+        reject(new Error(timedOut ? requestTimeoutError(timeoutMs).message : 'Request aborted'))
       }
       attemptController.signal.addEventListener('abort', onAttemptAbort, { once: true })
       if (timeoutMs > 0) {
@@ -737,16 +748,7 @@ async function executeRequest<T>(
         if (!isEpochCurrent(startEpoch)) {
           return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: 'Session epoch changed', retryable: false, cause })
         }
-        if (timedOut) {
-          return err({
-            kind: 'timeout',
-            status: null,
-            code: 'request_timeout',
-            message: `Request timed out after ${timeoutMs}ms`,
-            retryable: true,
-            cause,
-          })
-        }
+        if (timedOut) return err(requestTimeoutError(timeoutMs, 'request', cause))
         if (attemptController.signal.aborted || controller.signal.aborted) {
           return err({ kind: 'aborted', status: null, code: null, message: 'Request aborted', retryable: false, cause })
         }
@@ -779,16 +781,7 @@ async function executeRequest<T>(
           if (!isEpochCurrent(startEpoch)) {
             return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: 'Session epoch changed', retryable: false, cause })
           }
-          if (timedOut) {
-            return err({
-              kind: 'timeout',
-              status: null,
-              code: 'request_timeout',
-              message: `Response body timed out after ${timeoutMs}ms`,
-              retryable: true,
-              cause,
-            })
-          }
+          if (timedOut) return err(requestTimeoutError(timeoutMs, 'body', cause))
           if (attemptController.signal.aborted || controller.signal.aborted) {
             return err({ kind: 'aborted', status: null, code: null, message: 'Request aborted', retryable: false, cause })
           }

@@ -529,23 +529,12 @@ no recipient falls back to plain `chat.postMessage`
 (`lib/gate/slack_chat_stream.ml`, `lib/keeper/keeper_chat_slack.ml`,
 `lib/keeper/keeper_chat_slack_cards.ml`).
 
-**Interactive tool approval buttons**: When a Slack turn pauses on
-`Tool_approval_requested`, the session moves to `suspended`. Interactive Block
-Kit Approve/Deny prompts (`lib/gate/slack_tool_approval.ml`) with **승인**
-(`primary`) and **거절** (`danger`) buttons (showing the tool name, redacted
-argument preview, and reason) are posted and accepted **only** for Operator
-Keepers when `[slack] trigger_policy = "user_only:<USER_ID>"` names an explicit
-Slack operator. Under `mention_only`, `mention_or_thread`, or `all` — or for
-Person Keepers — clickable buttons are suppressed and approval falls back to
-the Dashboard or TUI so external Slack users can never self-approve held tool
-calls. Interactive clicks are verified against the owning Slack app/channel,
-registered prompt coordinates (`message_ts`), Operator Keeper authority, and
-the configured `user_only` operator ID. Authorized clicks claim single
-`chat.update` ownership before settling `Keeper_tool_approval_registry` (so
-the Slack actor mention is preserved without duplicate updates), return the
-session to `processing`, and retain timed-out prompt coordinates for
-`Keeper_late_approval.ttl_sec` so racing late clicks remain verifiable and can
-be remembered once.
+**Interactive tool approval buttons** can appear on an operator
+Keeper's request. Only the registered owner may approve or deny the call. Each click must match the app, channel and recorded
+message. A channel's trigger policy does not confer approval authority.
+Use the Dashboard or TUI for a personal Keeper or a shared conversation.
+An accepted click can resume the session. MASC retains timed-out prompts
+for the late approval window and records a late decision at most once.
 
 **Multimodal files (`files:read` & `files:write`)**:
 - *Inbound files (`files:read`)*: the gateway answers Slack within its

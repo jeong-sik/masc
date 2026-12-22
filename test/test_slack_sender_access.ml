@@ -481,9 +481,9 @@ let dm_route ?(sender_team_id = Some team) t keeper account =
 
 (* A channel message's route. The gateway leaves [sender_team_id] out of the
    route of one that did not address the Keeper. *)
-let room_route ?sender_team_id t keeper account =
+let room_route ?sender_team_id ?(team_id = team) t keeper account =
   get
-    (Keeper_continuation_channel.slack ~sender_team_id ~team_id:(Some team)
+    (Keeper_continuation_channel.slack ~sender_team_id ~team_id:(Some team_id)
        ~channel_id:"C0ROOM" ~thread_ts:None ~user_id:account)
   |> bound_route t keeper
 ;;
@@ -696,6 +696,28 @@ let a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn () =
     check string "the owner left before it came due" "fleet" (woken asked);
     check string "the disconnected owner cannot start a direct turn" "refused"
       (turn_owner ~route:asked operator_keeper))
+;;
+
+let a_slack_tool_checks_the_writer_the_route_names () =
+  with_installation (fun t ->
+    let _, token = Option.get (Slack_apps.open_keeper_bot ~keeper_name:operator_keeper) in
+    let may ?(token = token) route = A.authorize_tool ~keeper:operator_keeper ~token route () in
+    let unaddressed = room_route t operator_keeper "U0ADMIN1" in
+    check bool "the Keeper's own turn" true (may (Some unaddressed));
+    check bool "with a token the app no longer uses" false
+      (may ~token:"earlier-token" (Some unaddressed));
+    check bool "the message came through another installation" false
+      (may (Some (room_route ~team_id:"T0OTHER" t operator_keeper "U0ADMIN1")));
+    check bool "a DM that names no writer" false
+      (may (Some (dm_route ~sender_team_id:None t operator_keeper "U0ADMIN1")));
+    check bool "a turn that did not come from Slack" true (may None);
+    check bool "someone who is not the owner asked" false
+      (may (Some (room_route ~sender_team_id:team t operator_keeper "U0STRANGER")));
+    let asked = room_route ~sender_team_id:team t operator_keeper "U0ADMIN1" in
+    check bool "the owner asked" true (may (Some asked));
+    unlink_admin t;
+    check bool "the owner left before the post" false (may (Some asked));
+    check bool "the Keeper's own turn does not depend on them" true (may (Some unaddressed)))
 ;;
 
 (* ---- who wrote: Outside_text_writer on the same zone ---- *)
@@ -1337,6 +1359,7 @@ let () =
         ; test_case "an Operator Keeper" `Quick operator_slack_turn_rechecks_owner
         ; test_case "a wake with a Slack route" `Quick
             a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn
+        ; test_case "a Slack tool" `Quick a_slack_tool_checks_the_writer_the_route_names
         ] )
     ; ( "writer"
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer

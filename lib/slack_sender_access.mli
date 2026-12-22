@@ -245,3 +245,17 @@ val authorize_reply
   -> bool
 (** Re-read the installation and the speaker's access before each attempt.
     Applies to progress marks, files and the reply itself. *)
+
+val authorize_tool
+  :  keeper:string
+  -> token:string
+  -> Keeper_continuation_channel.t option
+  -> unit
+  -> bool
+(** The same check for a Slack tool of a turn on this route, which posts as
+    the Keeper. A route that names the writer needs that person's access, as
+    a reply does. A channel message that did not address the Keeper names
+    none: the turn it woke is the Keeper's own and needs only the
+    installation the message came from. A DM without a writer's workspace is
+    refused. Off Slack, the external action gate has already decided and only
+    the app's current token is checked. *)

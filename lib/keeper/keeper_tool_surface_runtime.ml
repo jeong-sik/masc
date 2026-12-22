@@ -938,17 +938,6 @@ module Make (Gate : GATE) = struct
          then Ok (Some (token, ask.continuation))
          else Error "the approved Slack question no longer matches its text or controls")
 
-  (* Tools invoked outside Slack are authorized by the external action gate.
-     For a Slack turn the originating owner's access must also still be live. *)
-  let authorize_slack_tool ~keeper ~token ~continuation_channel () =
-    match continuation_channel with
-    | Some (Keeper_continuation_channel.Slack _ as route) ->
-      Slack_sender_access.authorize_reply ~keeper ~token route ()
-    | None
-    | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) ->
-      Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace:_ -> true)
-  ;;
-
   type discord_delivery =
     | Ordinary of string * Channel_gate_discord_state.post_attachments option
     | Presentation of Discord_rest_client.document * (string * Discord_rest_client.upload) list
@@ -1418,7 +1407,7 @@ module Make (Gate : GATE) = struct
                  in
                  question_open
                  && Channel_gate_slack_state.of_keeper ~keeper_name:meta.name = slack_reach
-                 && authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel ()
+                 && Slack_sender_access.authorize_tool ~keeper:meta.name ~token continuation_channel ()
                in
                let flight = ref false in
                let on_post = function
@@ -1688,7 +1677,7 @@ module Make (Gate : GATE) = struct
         ~code:Tool_args.Auth_required
         ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
     | Ok token ->
-      let authorize = authorize_slack_tool ~keeper ~token ~continuation_channel in
+      let authorize = Slack_sender_access.authorize_tool ~keeper ~token continuation_channel in
       let withdrawn () = slack_read_error ~what Slack_rest_client.Delivery_withdrawn in
       if not (authorize ()) then withdrawn ()
       else
@@ -2212,7 +2201,7 @@ module Make (Gate : GATE) = struct
           | Ok token ->
             (match
                Slack_rest_client.add_reaction
-                 ~authorize:(authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel)
+                 ~authorize:(Slack_sender_access.authorize_tool ~keeper:meta.name ~token continuation_channel)
                  ?clock:(Eio_context.get_clock_opt ())
                  ~token
                  ~channel_id
@@ -2532,7 +2521,7 @@ module Make (Gate : GATE) = struct
            | Some send -> send
            | None ->
              default_slack_session_exec
-               ~authorize:(authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel)
+               ~authorize:(Slack_sender_access.authorize_tool ~keeper:meta.name ~token continuation_channel)
          in
          let send () = exec ~token control in
          let result =

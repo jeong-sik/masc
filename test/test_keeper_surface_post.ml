@@ -1829,26 +1829,54 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
-       let approved =
-         match Masc.Keeper_surface_reaction.of_gate_input (Yojson.Safe.from_string (input "D777")) with
+       let approved_reaction channel_id =
+         match
+           Masc.Keeper_surface_reaction.of_gate_input (Yojson.Safe.from_string (input channel_id))
+         with
          | Ok reaction -> reaction
          | Error detail -> fail detail
        in
-       (* The app is live, but this DM has no verified sender team. Both
-          approved operations reach the transport's pre-send check. *)
-       let withdrawn label (result : Masc.Keeper_tool_execution.t) =
-         match result.disposition, result.failure_effect_disposition with
-         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
-         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
-           failf "%s was not recorded as unsent: %s" label result.raw_output
+       let approved = approved_reaction "D777" in
+       (* The app is live, so an approved call gets as far as the check
+          before sending. *)
+       let each_call ~turn ~channel_id ~stops_at:reason =
+         let module Runtime = Masc.Keeper_tool_in_process_runtime in
+         let module Replay = Masc.Keeper_connector_post_replay in
+         let thread_ts = "1712345678.000100" and content = "확인했어요." in
+         let post =
+           match
+             Replay.connector_post_replay_of_gate_input
+               (Replay.connector_post_gate_input ~connector:"slack" ~channel_id ~content
+                  ~mention_user_ids:[] ~thread_ts
+                  ~blocks:(Masc.Keeper_chat_slack.message_blocks_of_text ~mention_user_ids:[] content)
+                  ())
+           with
+           | Ok post -> post
+           | Error detail -> fail detail
+         in
+         refused "a post" ~reason
+           (Runtime.replay_connector_post_with_outcome ~config ~meta ~continuation_channel:turn post);
+         refused "a reaction" ~reason
+           (Runtime.replay_connector_reaction_with_outcome ~config ~meta ~continuation_channel:turn
+              (approved_reaction channel_id));
+         refused "a session close" ~reason
+           (Runtime.replay_connector_slack_session_with_outcome ~config ~meta
+              ~continuation_channel:turn { channel_id; thread_ts; action = Close })
        in
-       withdrawn "reaction"
-         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
-            ~config ~meta ~continuation_channel:dm_turn approved);
-       withdrawn "session close"
-         (Masc.Keeper_tool_in_process_runtime.replay_connector_slack_session_with_outcome
-            ~config ~meta ~continuation_channel:dm_turn
-            { channel_id = "D777"; thread_ts = "1712345678.000100"; action = Close });
+       (* A DM that names no writer is turned back there. *)
+       each_call ~turn:dm_turn ~channel_id:"D777" ~stops_at:"no longer authorized";
+       (* The channel message that woke the Keeper's own turn names none
+          either, and what the turn writes nobody asked for. The calls go on
+          to the connection, which this test does not have. *)
+       let woken_turn =
+         match
+           Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T123")
+             ~channel_id:"C777" ~thread_ts:(Some "1712345678.000100") ~user_id:"U1"
+         with
+         | Ok channel -> channel
+         | Error detail -> fail detail
+       in
+       each_call ~turn:woken_turn ~channel_id:"C777" ~stops_at:"connection pool";
        Slack_apps.set_keeper_apps ~folder_problems:[] [];
        refused "an approved reaction of a Keeper whose app is gone"
          ~reason:"no Slack app of its own"

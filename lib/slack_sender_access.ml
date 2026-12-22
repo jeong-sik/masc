@@ -361,3 +361,17 @@ let authorize_reply ~keeper ~token route () =
     may_post_reply (Runtime_account_access.keeper_access_environment ())
       ~keeper ~app_workspace:(Some app_workspace) route)
 ;;
+
+(* The gateway leaves the writer's workspace out of the route of a channel
+   message that did not address the Keeper. No Direct turn starts on such a
+   route, so there is no person whose access could have changed since: the
+   Keeper posts on its own, and only the installation is left to compare. *)
+let authorize_tool ~keeper ~token route () =
+  match (route : Keeper_continuation_channel.t option) with
+  | Some (Slack { sender_team_id = None; direct_messages_team_id = None; team_id; _ }) ->
+    Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
+      Option.equal String.equal team_id (Some app_workspace))
+  | Some (Slack _ as addressed) -> authorize_reply ~keeper ~token addressed ()
+  | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
+  | None -> Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace:_ -> true)
+;;

@@ -50,6 +50,7 @@ import {
   isGateConnectorNamesRead,
   isGateConnectorsRead,
 } from '../../test-support/gate-connectors-graphql'
+import { addonView } from '../lanes/addon-route'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
@@ -2107,6 +2108,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
+    await addonView().preload()
     render(
       html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
@@ -4352,7 +4354,7 @@ describe('workspaces/runtime', () => {
   })
 
   it('attaches a previewed package with the binding written in its input, starting again from no sources for each preview, and sends nothing for text that is not a JSON object (#56654)', async () => {
-    await import('./addons-tab')
+    await addonView().preload()
     const attachBodies: Record<string, unknown>[] = []
     let addonsReads = 0
     const manifestPath = '/w/.masc/packages/workspace-curator-0.1.7/lane.toml'

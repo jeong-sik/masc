@@ -290,9 +290,11 @@ let markdown_wire ?(allow_subteam = false) ~mentionable text =
     (markdown_of_text ~allow_subteam ~mentionable text)
     Slack_limits.markdown_text_chars
 
-let markdown_block_json ?(allow_subteam = false) ~mentionable text =
-  let text = markdown_wire ~allow_subteam ~mentionable text in
+let markdown_block text =
   `Assoc [ "type", `String "markdown"; "text", `String text ]
+
+let markdown_block_json ?(allow_subteam = false) ~mentionable text =
+  markdown_block (markdown_wire ~allow_subteam ~mentionable text)
 
 (* An answer that is only charts has no text to stream. *)
 let text_chunks wire =
@@ -618,12 +620,9 @@ let post_message_with_blocks_ts ?on_post ?authorize ?wait ?clock
     ?thread_ts ~token ~channel ~content ~blocks () =
   let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
   match Slack_rest_client.post_message_body ?on_post ?authorize ?wait ?clock ~timeout_sec ~token body_json with
-  | Ok (Some ts) -> Ok ts
-  | Ok None ->
-      Log.Keeper.warn "keeper_chat_slack: approval prompt ok=true missing ts";
-      Error (Other "ok=true but missing 'ts'")
+  | Ok ts -> Slack_rest_client.require_message_ts ts
   | Error error ->
-      Log.Keeper.warn "keeper_chat_slack: approval prompt %s"
+      Log.Keeper.warn "keeper_chat_slack: interactive message %s"
         (Format.asprintf "%a" pp_error error);
       Error error
 
@@ -1004,6 +1003,52 @@ let markdown_pieces text =
   cut ~start:0 ~reopen:None []
 
 let fallback_chars text = utf8_codepoint_count (escape_mrkdwn_text text)
+
+(* A guest exchange owns exactly one Slack message timestamp. Never split
+   its answer, create remote image blocks, or interpret markup as controls.
+   Only raw cells and chart data can leave the text representation. *)
+module Guest_reply = struct
+  type failure = Too_long | Send_failed of error
+
+  let send ~channel ~thread_ts ~post ~text =
+    let text = redact text in
+    let submit body =
+      Result.bind (post body) Slack_rest_client.require_message_ts
+      |> Result.map_error (fun error -> Send_failed error)
+    in
+    let document ~content ~blocks =
+      submit (build_message_body ~channel ~thread_ts ~content ~blocks ())
+    in
+    let text_only () =
+      if utf8_codepoint_count (Slack_wire_text.without_mentions text) <= Slack_limits.markdown_text_chars
+      then submit (Slack_rest_client.markdown_body ~channel_id:channel ~thread_ts ~text ())
+      else if fallback_chars text <= slack_post_text_limit
+      then document ~content:text ~blocks:[]
+      else Error Too_long
+    in
+    let drawn =
+      Keeper_chat_slack_chart.split ~block_budget:(slack_max_blocks - 1) ~open_fence:Keep text
+    in
+    match drawn.visuals with
+    | [] -> text_only ()
+    | visuals ->
+      let content =
+        if String.trim drawn.text = "" then drawn.visual_fallback
+        else drawn.text ^ "\n\n" ^ drawn.visual_fallback
+      in
+      let prose = markdown_of_text ~mentionable:[] drawn.text in
+      if utf8_codepoint_count prose > Slack_limits.markdown_text_chars
+         || fallback_chars content > slack_post_text_limit
+      then text_only ()
+      else
+        let blocks =
+          if String.trim prose = "" then visuals
+          else markdown_block prose :: visuals
+        in
+        match document ~content ~blocks with
+        | Error (Send_failed error) when Slack_rest_client.refused_blocks error -> text_only ()
+        | (Ok _ | Error (Send_failed _ | Too_long)) as result -> result
+end
 
 (* A table consumes its own cell allowance, not the Markdown allowance.
    First project the complete, redacted answer. If it needs several messages,

@@ -62,6 +62,19 @@ val effect_disposition : error -> Tool_result.failure_effect_disposition
     status and an unreadable answer are
     {!Tool_result.Effect_outcome_unknown}. *)
 
+module Guest_reply : sig
+  type failure = Too_long | Send_failed of error
+
+  val send :
+    channel:string -> thread_ts:string ->
+    post:(string -> (string option, error) result) ->
+    text:string -> (string, failure) result
+  (** One isolated answer, confirmed by its message timestamp. [post] receives
+      a chat.postMessage body and must recheck the installation and guest on
+      every attempt. Only an explicit refusal of the blocks permits a plain
+      fallback. No previews, media requests, mentions or host actions. *)
+end
+
 val post_message_with_blocks_ts :
   ?on_post:(Slack_rest_client.post_state -> unit) ->
   ?authorize:(unit -> bool) ->

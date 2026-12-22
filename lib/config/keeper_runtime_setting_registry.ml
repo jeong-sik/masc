@@ -1142,7 +1142,7 @@ let all =
       ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Keeper_chat_slack files of a Keeper's reply"
-        ; "Keeper_tool_in_process_runtime files a Keeper posts to Slack"
+        ; "Keeper_tool_surface_runtime files a Keeper posts to Slack"
         ]
       ~category:Transport
       "Seconds each request of a Slack file upload may take"

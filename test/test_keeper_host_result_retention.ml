@@ -464,13 +464,18 @@ let test_carrier_names_media_by_identity () = with_workspace (fun base_path ->
 
 let test_ambiguous_receipt_shape_is_not_shared () =
   let payload = `String (String.make 4096 'x') in
-  let rows = List.init 4 (fun index ->
-    `Assoc ["call_id",`String "first"; "call_id",`String (string_of_int index); "response",payload]) in
-  match Keeper_client_tool_outbox_encoding.encode rows with
-  | Individual json ->
-    check bool "fallback preserves ambiguous fields" true
-      (Yojson.Safe.equal (`List rows) (Yojson.Safe.from_string json))
-  | Shared _ -> fail "ambiguous identities must not use shared encoding"
+  let unshared fields =
+    let rows = List.init 4 (fun index ->
+      `Assoc (("call_id", `String (string_of_int index)) :: fields @ ["response", payload])) in
+    match Keeper_client_tool_outbox_encoding.encode rows with
+    | Individual json ->
+      check bool "fallback preserves ambiguous fields" true
+        (Yojson.Safe.equal (`List rows) (Yojson.Safe.from_string json))
+    | Shared _ -> fail "ambiguous identities must not use shared encoding"
+  in
+  unshared [ "call_id", `String "second" ];
+  unshared [ "host_invocation_index", `Int 0; "host_invocation_index", `Int 0 ];
+  unshared [ "host_invocation_index", `Null ]
 
 let test_small_shared_json_does_not_expand_context () =
   let response = `String (String.make 50 'x') in

@@ -1572,9 +1572,18 @@ let cache_hit (response : api_response) =
   let count =
     match response.telemetry with
     | Some { reported_cache_usage = Some reported; _ } -> reported.cache_read_input_tokens
-    | Some { timings = Some { cache_n; _ }; _ } ->
+    | Some _ | None ->
+      let cache_n =
+        match response.telemetry with
+        | Some { timings = Some { cache_n = Some _ as count; _ }; _ } -> count
+        | Some _ | None ->
+          (* Older typed transports provide only the inclusive usage.
+             Their zero-filled field cannot distinguish a missing count. *)
+          match response.usage with
+          | Some usage when usage.cache_read_input_tokens > 0 -> Some usage.cache_read_input_tokens
+          | Some _ | None -> None
+      in
       cache_read_from_timing ~input_tokens:(reported_tokens response).reported_input_tokens ~cache_n
-    | Some _ | None -> None
   in
   match count with
   | Some n when n >= 0 -> Some (n > 0)

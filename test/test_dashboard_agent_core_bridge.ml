@@ -329,7 +329,22 @@ let test_cache_precedence () =
       (make_response ~usage ~telemetry ())
   in
   check "bounded native timing" (Some true) (legacy 10).cache_hit;
-  check "out-of-range timing" None (legacy 11).cache_hit
+  check "out-of-range timing" None (legacy 11).cache_hit;
+  let compatible ?timings cache_read =
+    let usage = make_usage ~input:10 ~output:5 ~cache_read () in
+    let telemetry = make_telemetry ?timings () in
+    DOB.sample_of_response ~provider_id:"p" ~model_id:"m" ~status:DOB.Success
+      (make_response ~usage ~telemetry ())
+  in
+  check "positive typed cache count" (Some true) (compatible 7).cache_hit;
+  check "unmeasured compatibility zero" None (compatible 0).cache_hit;
+  check "inconsistent typed cache count" None (compatible 11).cache_hit;
+  check "timing precedes typed cache count" (Some false)
+    (compatible ~timings:(timing 0) 7).cache_hit;
+  check "an invalid timing is not repaired" None
+    (compatible ~timings:(timing 11) 7).cache_hit;
+  let usage = make_usage ~input:10 ~output:5 ~cache_read:7 () in
+  check "capture omitted cache count" None (observed_sample ~usage (Some 10) (Some 5)).cache_hit
 ;;
 
 let test_sample_of_response_uses_usage_and_native_telemetry () =

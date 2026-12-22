@@ -1111,7 +1111,9 @@ val cache_read_from_timing : input_tokens:int option -> cache_n:int option -> in
 
 (** A captured cache count is authoritative, including a measured zero
     without a compatibility usage record. Older typed responses can instead
-    supply a bounded cache timing. *)
+    supply a bounded cache timing. With neither observation, a positive
+    compatibility count within the measured input establishes a hit.
+    A compatibility zero can be a default and stays unknown. *)
 val cache_hit : api_response -> bool option
 
 val reported_cache_creation_input_tokens : api_response -> int option

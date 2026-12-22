@@ -3334,6 +3334,71 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(len(self.store.open_standby_offers(channel="main", active_at=self.now)), 1)
 
+    def break_calls(self):
+        """Every microphone call made for this channel, sent or not."""
+        return [json.loads(row["payload_json"]) for row in self.store.db.execute(
+            "SELECT payload_json FROM signals WHERE kind IN (?, ?) ORDER BY rowid",
+            (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER))
+            if json.loads(row["payload_json"])["channel"] == "main"]
+
+    async def play_out(self, segment):
+        """Tick through the rest of a segment and return what the station airs next."""
+        while self.now < segment["ends_at"]:
+            await self.air.tick()
+            self.now = min(self.now + 5, segment["ends_at"])
+        await self.air.tick()
+        return self.store.current_segment("main")
+
+    async def draft_during_auto_dj(self):
+        self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                artist="DJ", title="Autumn", seconds=181)
+        await self.air.tick()
+        self.now += self.cfg_live.station.idle_spot_delay_seconds
+        await self.air.tick()
+        playing = self.store.current_segment("main")
+        self.assertTrue(playing["is_fill"])
+        self.now += 5
+        ref = await self.draft(text="The next break.", track_id=None)
+        return ref, playing, len(self.break_calls())
+
+    async def test_station_song_on_air_at_submission_covers_the_review(self):
+        ref, playing, before = await self.draft_during_auto_dj()
+        self.retain_review(ref)
+        following = await self.play_out(playing)
+        self.assertNotEqual(following["id"], playing["id"])
+        self.assertNotIn(playing["id"], [c.get("track_segment_id") for c in self.break_calls()[before:]])
+        # The editor has had the whole song. The next one can call the host.
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual([c.get("track_segment_id") for c in self.break_calls()[before:]], [following["id"]])
+
+    async def test_song_on_air_at_a_rewrite_request_covers_the_rewrite(self):
+        ref, playing, before = await self.draft_during_auto_dj()
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        following = await self.play_out(playing)
+        self.assertNotIn(playing["id"], [c.get("track_segment_id") for c in self.break_calls()[before:]])
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual([c.get("track_segment_id") for c in self.break_calls()[before:]], [following["id"]])
+
+    async def test_withdrawing_a_rewrite_calls_the_host_during_the_same_song(self):
+        ref, playing, before = await self.draft_during_auto_dj()
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.air.tick()
+        self.assertEqual(self.break_calls()[before:], [])
+        self.now += 1
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.air.tick()
+        self.assertEqual([c["track_segment_id"] for c in self.break_calls()[before:]], [playing["id"]])
+
+    async def test_undelivered_rewrite_request_calls_the_host_during_the_same_song(self):
+        ref, playing, before = await self.draft_during_auto_dj()
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        notice, = [s for s in self.store.due_signals(self.now, limit=50) if s["kind"] == SignalKind.SCRIPT_CHANGES]
+        self.store.fail_signal(notice["id"], self.now)
+        await self.air.tick()
+        self.assertEqual([c["track_segment_id"] for c in self.break_calls()[before:]], [playing["id"]])
+
     async def test_station_credit_alone_cannot_turn_a_selected_song_into_auto_dj(self):
         ref = await self.draft(text="The next break.", track_id=None)
         track = self.store.enqueue_segment(kind=SegmentKind.TRACK, speaker="station", duration=181,
@@ -4202,6 +4267,9 @@ frequency = "FM 98.7"
         # Patchbay can retain the promoted revision before the next clock tick.
         self.retain_review(next_copy)
         await self.air.tick()
+        # The clip was already on air when this copy arrived, so it covers the review.
+        self.assertEqual(self.main_wakes(), [])
+        self.assertEqual(await self.next_station_clip(), [])
         fresh = self.host_call()
         self.assertNotEqual(fresh["id"], call["id"])
         self.store.mark_signal_delivered(fresh["id"], "webhook:next", self.now)

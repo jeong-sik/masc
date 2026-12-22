@@ -109,7 +109,9 @@ At stream lifecycle end (the existing exit path that today completes a completio
 
 ### 4.3 Percentile computation
 
-`inter_chunk_ms_p50/p95/max` use a fixed-size reservoir (default 256 samples) with deterministic sampling for reproducibility. For chunk_count ≤ reservoir size the values are exact; above that they are estimates with sampling error bounded by reservoir size. Implementation is local to `complete.ml` — no new dependency.
+Only finite, nonnegative gaps between adjacent measured dispatches contribute. The p50 and p95 ranks are the first observations whose cumulative fractions strictly exceed 50% and 95%. In particular an even population uses the upper median. Missing endpoints do not connect nonadjacent dispatches.
+
+`Telemetry_event.stream_gap_capacity` bounds the retained population. All valid gaps up to that limit are retained. Thereafter Algorithm R draws once from all positions seen so far, replacing a retained slot only for a draw inside the sample. Both percentiles use this one sample. The maximum covers all valid gaps, including discarded ones. A stream with no such gaps has no gap estimates.
 
 ### 4.4 Terminal classification
 
@@ -185,9 +187,9 @@ Phase 2 is optional: keeping the variant declared but never published is a *stri
 
 `complete.ml` has multiple exit paths (normal Done, switch cancel, exception). Mitigation: a single `published` ref + `Fun.protect`-style finalizer in the outer Eio switch; published-once invariant covered by §6.2 #3, #4.
 
-### 8.2 Risk — reservoir percentile bias on very long streams
+### 8.2 Risk of sampling error on long streams
 
-For `chunk_count >> 256`, p95 sampling error grows. Mitigation: deterministic reservoir keeps results reproducible across replays; if exact percentiles are later required, swap reservoir for HDR histogram in a follow-up RFC without changing the variant shape.
+Under uniform draws, gaps near the start and end have equal chances of inclusion. Estimated ranks can vary between runs. The production stream uses private random state on overflow. Tests can supply a replayable draw sequence. The extracted slot predicate and rank arithmetic are in `masc.sample_rank`.
 
 ### 8.3 Alternative — keep `Streaming_chunk_n` and add `Streaming_summary` alongside
 

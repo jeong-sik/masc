@@ -53,6 +53,7 @@
  (libraries
   masc.tool_dispatch_laws
   masc.reasoning_replay_laws
+  masc.sample_rank
   agent_core_strings
   base64
   yojson

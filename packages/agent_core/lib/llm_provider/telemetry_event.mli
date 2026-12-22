@@ -10,6 +10,10 @@ type timeout_type =
   | Unknown_timeout
 [@@deriving yojson, show]
 
+val stream_gap_capacity : int
+(** Maximum number of measured inter-chunk gaps retained by a stream.
+    The maximum gap is exact even when percentiles use a sample. *)
+
 type streaming_kind_breakdown =
   { thinking : int
   ; answer : int
@@ -59,7 +63,10 @@ type t =
         (** Monotonic elapsed milliseconds for the full stream. [None]
             when the monotonic latency counter was unavailable. *)
       ; inter_chunk_ms_p50 : float option
+        (** Upper median of measured gaps. Above {!stream_gap_capacity},
+            both percentiles use the same uniform sample. *)
       ; inter_chunk_ms_p95 : float option
+        (** First observation strictly above the 95% cumulative fraction. *)
       ; inter_chunk_ms_max : float option
       ; terminal : streaming_terminal
       }

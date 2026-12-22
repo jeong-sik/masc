@@ -3974,6 +3974,72 @@ let test_complete_stream_metrics route () =
   | Exit -> ()
 ;;
 
+let exercise_gap_summary ~extra check_summary () =
+  Eio_main.run @@ fun env ->
+  try
+    Eio.Switch.run @@ fun sw ->
+    let clock = Eio_mock.Clock.make () in
+    Eio_mock.Clock.set_time clock 10.;
+    let next =
+      "event: content_block_delta\n"
+      ^ {|data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"x"}}|}
+      ^ "\n\n"
+    in
+    let body =
+      anthropic_sse_response "x"
+      |> String.split_on_char '\n'
+      |> List.map (function
+           | "event: content_block_stop" as stop ->
+             String.concat "" (List.init extra (fun _ -> next)) ^ stop
+           | line -> line)
+      |> String.concat "\n"
+    in
+    let url = start_sse_server ~sw ~net:env#net body in
+    let intervals = ref [] and summaries = ref [] and events = ref 0 in
+    let metrics : Metrics.t =
+      { Metrics.noop with on_streaming_chunk =
+          (fun ~provider:_ ~model_id:_ ~chunk_index:_ ~inter_chunk_ms ->
+             intervals := inter_chunk_ms :: !intervals) }
+    in
+    let on_event = function
+      | Types.Connected -> ()
+      | _ ->
+        incr events;
+        let step = float_of_int !events /. 1048576. in
+        Eio_mock.Clock.set_time clock (Eio.Time.now clock +. step)
+    in
+    let on_telemetry = function
+      | Telemetry_event.Streaming_summary _ as event -> summaries := event :: !summaries
+      | _ -> ()
+    in
+    let outcome =
+      Complete.complete_stream ~sw ~net:env#net ~clock ~config:(make_config url)
+        ~messages ~metrics ~on_telemetry ~on_event ()
+    in
+    (match outcome.result with
+     | Ok response -> check int "all content delivered" (extra + 1)
+         (String.length (Types.text_of_response response))
+     | Error _ -> fail "stream failed");
+    (match !summaries with
+     | [event] -> check_summary (Array.of_list !intervals) event
+     | _ -> fail "expected one lifecycle summary");
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
+;;
+
+let test_exact_gap_summary =
+  exercise_gap_summary ~extra:35 (fun intervals -> function
+    | Telemetry_event.Streaming_summary s ->
+      let n = Array.length intervals in
+      check int "one observation per adjacent dispatch" (s.chunk_count - 1) n;
+      Array.sort Float.compare intervals;
+      let interval = option (float 0.) in
+      check interval "upper median" (Some intervals.(n / 2)) s.inter_chunk_ms_p50;
+      check interval "strict p95" (Some intervals.(n * 95 / 100)) s.inter_chunk_ms_p95;
+      check interval "maximum" (Some intervals.(n - 1)) s.inter_chunk_ms_max
+    | _ -> fail "wrong lifecycle event")
+;;
+
 let test_stream_clock_discontinuity scenario () =
   Eio_main.run
   @@ fun env ->
@@ -7412,6 +7478,7 @@ let () =
             "Responses opening frame keeps the first-event budget"
             `Quick
             test_complete_stream_responses_prelude_keeps_first_event_budget
+        ; test_case "gap summary matches the dispatched intervals" `Quick test_exact_gap_summary
         ; test_case "backwards gaps" `Quick (test_stream_clock_discontinuity `Backwards)
         ; test_case "gap recovery" `Quick (test_stream_clock_discontinuity `Recovery)
         ; test_case "first token with no clock" `Quick (test_stream_clock_discontinuity `Missing_first)

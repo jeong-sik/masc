@@ -12,16 +12,11 @@ let error_reason_to_string = function
 ;;
 
 module Duration = struct
-  type t = float
-  type error = Negative | Not_finite
+  type t = Measured_samples.measurement
+  type error = Measured_samples.error = Negative | Not_finite
 
-  let of_ms value : (t, error) result =
-    if not (Float.is_finite value) then Error Not_finite
-    else if value < 0. then Error Negative
-    else Ok value
-  ;;
-
-  let seconds (ms : t) = ms /. 1000.
+  let of_ms = Measured_samples.classify
+  let seconds (ms : t) = (ms :> float) /. 1000.
   let error_label = function Negative -> "negative" | Not_finite -> "not_finite"
 end
 
@@ -304,7 +299,7 @@ module Aggregating = struct
     | Ok ms ->
       with_state agg (key ~provider ~model_id) (fun state ->
         let totals = select state in
-        totals.sum_ms <- Float.min Float.max_float (totals.sum_ms +. ms);
+        totals.sum_ms <- Float.min Float.max_float (totals.sum_ms +. (ms :> float));
         totals.count <- increment totals.count)
   ;;
 

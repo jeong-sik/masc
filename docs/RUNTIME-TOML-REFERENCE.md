@@ -620,7 +620,6 @@ assignments. Unknown keys are load errors.
 | --- | --- |
 | `default` | the runtime binding id used when nothing more specific applies. May name a lane or a runtime — lanes resolve first, and a lane name enters on the lane's head (`lib/runtime/runtime.ml`) |
 | `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a guest walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
-
 | `max-context` | optional. The widest context window an order may use; an order's own `max-context` takes its place. Needs `[runtime.orders]` |
 
 ### `[runtime.orders.<name>]` — which model answers first
@@ -658,10 +657,11 @@ steps = [
 
 - A step without `effort` and `thinking` sends no reasoning control: the
   provider does what it does on its own.
-- `effort = "none"` or `thinking = false` for a model that reasons needs a wire
-  that can say it. For a model described under `[runtime.services]` that is its
-  `thinking-control-format`; without one the load is refused
-  (`Thinking_requests_inadmissible`).
+- `effort = "none"` or `thinking = false` goes out with the request or the load
+  is refused. A model described under `[runtime.services]` that reasons
+  (`thinking-support = true`) needs its `thinking-control-format`. One that does
+  not reason has to say `thinking-support = false`: a table that says neither is
+  refused, unless the catalog knows the model.
 - A step none of whose accounts is on is passed over, and the load logs which
   one. An order with no step anybody answers is refused.
 - Two steps that ask for the same thing share their runtimes, and a walk calls
@@ -672,7 +672,7 @@ steps = [
 | Key | Meaning |
 | --- | --- |
 | `accounts` | account ids in the order they answer. Needed when two or more accounts of the service are on and a step does not name its own. An empty list means no account answers for the service |
-| `start` | `"fixed"` (default): every Keeper starts at the first account. `"by_keeper"`: each Keeper starts at its own and goes round |
+| `start` | `"first"` (default): every Keeper starts at the first account. `"by_keeper"`: each Keeper starts at its own and goes round |
 | `models."<model>"` | what a model is, when the catalog does not know it |
 
 A model table takes `max-context` and `capabilities` (§3). For an HTTP service

@@ -338,53 +338,58 @@ let test_a_step_decides_whether_a_model_reasons () =
 (* The switch goes out with the request or the runtime does not load: a model
    told to stop reasoning never goes on without a word. *)
 let test_a_switch_goes_out_or_is_refused () =
-  let runtime ~capabilities step =
-    let config =
-      loaded
-        (own_account ()
-         ^ own_model ~extra:("thinking-support = true\n" ^ capabilities) ()
-         ^ order [ step ])
-    in
+  let runtime ~facts step =
+    let config = loaded (own_account () ^ own_model ~extra:facts () ^ order [ step ]) in
     match Runtime_instance.partition_bindings config config.bindings with
     | [ runtime ], [] -> runtime
     | _ -> fail "the step made something other than one runtime"
   in
-  let steps = [ own ^ {|, effort = "none"|}; own ^ ", thinking = false" ] in
-  List.iter
-    (fun step ->
-       let made = runtime ~capabilities:"" step in
-       match Runtime_config_validation.validate_runtime_thinking_requests [ made ] with
-       | Error (Thinking_requests_inadmissible [ refusal ]) ->
-         check string "a model with no way to stop is refused" made.id refusal.runtime_id
-       | Error _ | Ok () -> failf "%s loads, and nothing says how to switch it off" step)
-    steps;
-  let capabilities =
+  let answer (made : Runtime_instance.t) =
+    match Runtime_config_validation.validate_runtime_thinking_requests [ made ] with
+    | Ok () -> `Taken
+    | Error (Thinking_requests_inadmissible [ { runtime_id; reason; _ } ])
+      when String.equal runtime_id made.id -> `Refused reason
+    | Error _ -> fail "the refusal is about something else"
+  in
+  let enable_thinking (made : Runtime_instance.t) =
+    match made.execution with
+    | Agent_core sealed ->
+      let config =
+        Runtime_thinking_seed.(apply (of_model made.model))
+          (Runtime_account_access.api_declaration sealed)
+      in
+      Llm_provider.Backend_openai.build_request_assoc ~config ~messages:[] ()
+      |> Yojson.Safe.Util.(
+           fun body ->
+             path [ "chat_template_kwargs"; "enable_thinking" ] body
+             |> Fun.flip Option.bind to_bool_option)
+    | Codex_app_server _ | Claude_code _ | Acp _ -> fail "the step is answered over HTTP"
+  in
+  let reasons = "thinking-support = true\n" in
+  let control =
     "\n[runtime.services.own.models.\"big/model:1\".capabilities]\n\
      thinking-control-format = \"chat-template-kwargs\"\n"
   in
   List.iter
     (fun step ->
-       let made = runtime ~capabilities step in
-       check
-         bool
-         "a model with one is taken"
-         true
-         (Result.is_ok (Runtime_config_validation.validate_runtime_thinking_requests [ made ]));
-       match made.execution with
-       | Agent_core sealed ->
-         let config =
-           Runtime_thinking_seed.(apply (of_model made.model))
-             (Runtime_account_access.api_declaration sealed)
-         in
-         let body = Llm_provider.Backend_openai.build_request_assoc ~config ~messages:[] () in
-         check
-           (option bool)
-           "and the request says stop"
-           (Some false)
-           Yojson.Safe.Util.(
-             member "chat_template_kwargs" body |> member "enable_thinking" |> to_bool_option)
-       | Codex_app_server _ | Claude_code _ | Acp _ -> fail "the step is answered over HTTP")
-    steps
+       let refused label facts =
+         match answer (runtime ~facts step) with
+         | `Refused _ -> ()
+         | `Taken -> failf "%s: %s loads without a word" label step
+       in
+       let taken label facts ~sends =
+         let made = runtime ~facts step in
+         (match answer made with
+          | `Taken -> ()
+          | `Refused reason -> failf "%s: %s is refused: %s" label step reason);
+         check (option bool) (label ^ ": " ^ step) sends (enable_thinking made)
+       in
+       refused "a model with no way to stop" reasons;
+       refused "a model nobody says reasons" "";
+       taken "a model that does not reason" "thinking-support = false\n" ~sends:None;
+       taken "a model with a way to stop" (reasons ^ control) ~sends:(Some false);
+       taken "a way to stop, and nothing on whether it reasons" control ~sends:(Some false))
+    [ own ^ {|, effort = "none"|}; own ^ ", thinking = false" ]
 ;;
 
 let test_an_account_has_one_limit () =

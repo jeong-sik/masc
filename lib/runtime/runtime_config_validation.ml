@@ -251,6 +251,18 @@ let validate_runtime_max_context (runtimes : t list)
      | Some failure -> Error failure)
 ;;
 
+(* A model nobody describes reasons no more than its wire's defaults say, and
+   those say it does not. Admission then finds nothing to switch off, and a
+   request told to stop the reasoning goes out without the switch. *)
+let reasoning_unsaid (r : t) provider_config =
+  match r.model.thinking_support, r.has_catalog_model_row with
+  | Some _, (true | false) | None, true -> false
+  | None, false ->
+    let caps = Llm_provider.Input_budget.capabilities_of_config provider_config in
+    (not caps.supports_reasoning)
+    && caps.thinking_control_format = Llm_provider.Capabilities.No_thinking_control
+;;
+
 (* A row that decides its thinking request decides it for every turn on the
    runtime: the turn applies the same seed and meets the same admission before
    it sends anything. When admission refuses that request, the runtime loads,
@@ -268,14 +280,19 @@ let validate_runtime_thinking_requests (runtimes : t list)
         Runtime_thinking_seed.apply (Runtime_thinking_seed.of_model r.model) provider_config
       in
       (match Llm_provider.Complete_common.request_admission request with
-       | Ok () -> None
-       | Error reason ->
+       | Ok () when reasoning_unsaid r provider_config ->
          Some
-           { runtime_id = r.id
-           ; execution_model = provider_config.Llm_provider.Provider_config.model_id
-           ; declared_model = r.model.id
-           ; reason
-           })
+           "nothing says whether the model reasons, so the request would go out without \
+            the switch. State its thinking-support, or the thinking-control-format of its \
+            capabilities"
+       | Ok () -> None
+       | Error reason -> Some reason)
+      |> Option.map (fun reason ->
+        { runtime_id = r.id
+        ; execution_model = provider_config.Llm_provider.Provider_config.model_id
+        ; declared_model = r.model.id
+        ; reason
+        })
     | Runtime_execution.Agent_core _, None
     | ( ( Runtime_execution.Codex_app_server _
         | Runtime_execution.Claude_code _

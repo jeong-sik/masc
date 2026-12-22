@@ -285,6 +285,7 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
            ~min_p:model_values.min_p
        @ Runtime_toml_bindings.ollama_only_refusals ~path provider binding_values)
   in
+  let effort, switch = Schema.reasoning_of_step step in
   let spec =
     { model_values with
       id = model_id

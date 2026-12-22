@@ -469,13 +469,12 @@ sha256 = "{self.master(500)}"
 
     def shadow(self) -> None:
         class Continues(Decider):
-            async def ask(self, request: Request, timeout: float):
+            def ask(self, request: Request, timeout: float):
                 return Action.CONTINUE
 
         self.air.shadow = ClockShadow(Continues("unused"), self.home / "state")
 
-    async def last_shadow_line(self) -> dict:
-        await self.air.shadow.settled()
+    def last_shadow_line(self) -> dict:
         rows = [json.loads(text) for text in (self.home / "state" / LOG_NAME).read_text().splitlines()]
         return [row for row in rows if row.get("channel") == "cinema" and "python" in row][-1]
 
@@ -493,7 +492,7 @@ sha256 = "{self.master(500)}"
         guest = await self.at(self.store.current_segment("cinema")["ends_at"])
         self.assertTrue(guest["is_panel"])
         # The opening and the signal end at a beat under the model too (RFC #60381 §3.5).
-        last = await self.last_shadow_line()
+        last = self.last_shadow_line()
         self.assertEqual((last["python"], last["world"]["air"], "cut" in last), ("panel", "nothing", False))
 
     async def test_the_clock_shadow_keeps_a_gap_song_cut_for_a_line_on_air_for_the_model(self):
@@ -504,7 +503,7 @@ sha256 = "{self.master(500)}"
         await self.talk(ask_guest="guest-c", question="첫 음이 들렸나요?")
         self.assertEqual((await self.at(t + 4))["speaker"], "host-b")
         # The model plays a station song to its end (RFC #60381 §6.1, B6).
-        last = await self.last_shadow_line()
+        last = self.last_shadow_line()
         self.assertEqual((last["python"], last["world"]["air"], last["cut"]), ("queue", "song", song["id"]))
 
     async def test_panel_gets_the_next_beat_without_waiting_for_the_signal_to_end(self):

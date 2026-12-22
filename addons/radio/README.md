@@ -1213,20 +1213,22 @@ timed advert or campaign rests on that channel for `timed_rest_seconds`
 The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
 with `--decide <path to masc-radio-decide>` to compare the two first. Airing does
 not change. In each channel's tick, once what had to end has ended and before
-anything new starts, the worker sends the channel's state to
-`masc-radio-decide`. After the tick it appends one JSON line to
+anything new starts, the worker reads the channel's state. After the tick it
+asks `masc-radio-decide` about that state, and appends one JSON line to
 `clock-shadow.jsonl` in the state folder whenever the clock's choice or the
 model's choice changes. Consecutive `timed` matches retain the occurrence and
-the start that actually aired. The observer writes decisions, cuts and errors
-in observation order within each channel, even if the model replies out of
-order. A slow answer holds back the log for its own channel only. A segment that changed between two ticks, such as a
-`radio_control` stop, gets its own line. An answer that does not arrive within
-`decide_timeout_seconds` (default 0.2, above 0 and at most 0.2) is recorded as
-missing. The budget includes scheduling and waiting for the pipe. An interrupted
-exchange retires its pipe so another channel cannot receive the unread reply.
-A question that expires before writing or after consuming a complete answer
-does not discard the pipe. A program that names other keys on its first line
-is never asked.
+the start that actually aired. Each channel's decisions, cuts and errors keep
+the order of its ticks. A segment that changed between two ticks, such as a
+`radio_control` stop, gets its own line.
+
+The worker waits at most `decide_timeout_seconds` (default 0.2, above 0 and at
+most 0.2) for each answer, and the rest of the station waits with it. A missing
+answer is therefore the program's own delay, however long the tick takes. The
+stage that airs the model's choice will wait the same way before each start. A
+program that answers late or stops answering is replaced, because its next line
+would answer another question. While a program starts, the worker records the
+answer as missing without waiting. A program that names other keys on its first
+line is never asked.
 
 Set `STATE` to the station's state folder and use the same executable. The report
 reads the file through its length at open. It sends no requests to the station.

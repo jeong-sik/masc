@@ -210,10 +210,10 @@ version's assets, and installer fixes are recorded in the release notes with
 their source commit. The binary tag is not changed. A missing or mismatched
 checksum stops the install.
 
-`--no-wizard` skips model selection. `--provider <id>` selects a configured
-provider for automation. On a terminal, `masc setup` connects the logins and API
-keys of this computer. For a key in an environment variable it stores the
-variable's name, never its value.
+`--no-wizard` leaves the models alone. In automation, `--provider <service>`
+connects one model service with the login or key the computer has. On a terminal,
+`masc setup` connects the logins and API keys of this computer. For a key in an
+environment variable it stores the variable's name, never its value.
 
 ## First-install wizard
 
@@ -225,22 +225,24 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 | Situation | Behaviour |
 |---|---|
 | First install on a terminal | Install the workspace, then run `masc setup` if setup did not open; configure model connections and sandbox before the first conversation |
-| Piped input/automation, one usable source | Selects that source; reports a connectivity probe separately |
-| Piped input/automation, no usable source or several | Automatic mode leaves selection pending; forced `--wizard` requires `--provider` |
-| `--provider <id>` | Selects that configured provider, including in an existing workspace |
-| `--no-wizard` | Skips model selection; cannot be combined with `--provider` |
-| Regular upgrade with existing configuration | Preserves selections; use `--wizard` to choose again |
+| Without a terminal, one login or key on the computer | Connects it and asks it one short question |
+| Without a terminal, no login or key, or several | Connects none and prints what it found; with `--wizard` the install ends in an error |
+| `--provider <service>` | Connects that service without a screen. In a workspace whose Keepers already call models, it is called after them |
+| `--no-wizard` | Leaves the models alone; cannot be combined with `--provider` |
+| Regular upgrade with existing configuration | Keepers go on calling the models they called; `--wizard` opens the setup screens |
 
 ```bash
 bash /tmp/masc-install.sh --version "$TAG" \
   --base-path "$HOME/masc-workspace" --wizard
 ```
 
-`masc setup` checks the selected model before preparing the sandbox. A
-scripted install with `--provider` checks connectivity for that provider.
-`--dry-run` previews the selection, and `MASC_INSTALL_NO_PING=1` skips that
-connectivity check on a non-interactive install. `--sandbox` is used with
-`--team` to configure the new team's Keepers.
+`<service>` is a name that `masc models found` prints, such as `claude-code` or
+`deepseek`. A service that takes a key reads it from the variable its own tools
+use, such as `DEEPSEEK_API_KEY`. If it is not set, the install ends in an error
+once the files are in place; set it and run `masc setup --connect <service>`,
+which does this step alone. `--dry-run` says what would be connected, and
+`MASC_INSTALL_NO_PING=1` leaves out the question, for an install that reaches no
+model. `--sandbox` is used with `--team` to configure the new team's Keepers.
 
 ## Default installed contents
 

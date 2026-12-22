@@ -107,7 +107,6 @@ MASC_INSTALL_CURL_RETRIES=0
 PARTIAL_FILES=()
 log() { printf '%s\\n' "$*"; }
 die() { echo "$*" >&2; exit 1; }
-run_wizard() { touch "$BASE_PATH/wizard-ran"; }
 is_tty() { [ "$TEST_TERMINAL" = 1 ]; }
 verify_checksum() { :; }
 curl() {
@@ -121,9 +120,10 @@ curl() {
   esac
 }
 '''
-            script += 'maybe_run_wizard() {' + section('maybe_run_wizard() {', '\nis_tty()')
+            script += 'MODEL_STEP=none\nplan_model_step() {' + section('plan_model_step() {', '\n# Connects the service')
             script += section('# --- 4. seed minimum config', '# --- 4c. keeper team preset').split('\n', 1)[1]
             script += 'seed_team() {' + section('seed_team() {', '\nif [ -n "$TEAM" ]; then')
+            script += '\nif [ "$MODEL_STEP" != none ]; then touch "$BASE_PATH/models-asked"; fi'
             script += '\nseed_team classic\ntest "$(command -v masc)" = "$DEST"\n'
             script += '\nif [ "$TEST_LATER_FAILURE" = 1 ]; then exit 9; fi\n'
             # Execute the actual commit-to-refresh sequence. The fake binary
@@ -157,7 +157,7 @@ curl() {
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(runtime.read_text(), 'seeded\n' if reset or missing_runtime else '[runtime]\ndefault = "operator-choice"\n')
             self.assertEqual(keeper.read_text(), 'reset instructions\n' if reset else 'custom instructions\n')
-            self.assertEqual((base / 'wizard-ran').exists(), reset)
+            self.assertEqual((base / 'models-asked').exists(), reset)
             self.assertEqual((config / 'optional.toml').exists(), reset or missing_runtime,
                              'ordinary upgrade must preserve removed optional config')
             self.assertEqual(skill.read_text(), 'operator skill\n')
@@ -190,7 +190,7 @@ curl() {
         self.exercise(missing_runtime=True, later_failure=True)
         self.exercise(reset=True, later_failure=True)
 
-    def test_explicit_reset_replaces_config_and_team_and_runs_wizard(self):
+    def test_explicit_reset_replaces_config_and_team_and_asks_for_models(self):
         self.exercise(reset=True)
 
     def run_seed_team(self, base, manifest, checksums):

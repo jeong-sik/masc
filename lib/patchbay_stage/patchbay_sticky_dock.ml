@@ -294,6 +294,14 @@ let find_cable (cables : BL.cable_edge list) cable_id =
 
 let can_use_operator_ports (ctx : patch_context) = ctx.is_admin
 
+(* The dock does not know whose Keeper a card is, so a port that takes a
+   vouching patch is an operator port here: an operator's patch vouches for
+   every Keeper. *)
+let is_operator_port port =
+  match FC.port_authority port with
+  | FC.Vouching_patch | FC.Operator_patch -> true
+  | FC.Any_patch -> false
+
 (* Where a card sits on the cable its jacks are offered for. *)
 type cable_place =
   | In_a_splice
@@ -307,10 +315,10 @@ type cable_place =
    turn's answers to its own guests (RFC
    a-slack-guest-turn-passes-through-patchbay-jacks §3.1, §3.2). So a guest
    jack is offered only on a cable from a Keeper card back to the same card.
-   Both inputs are operator ports, so a patch the caller cannot give
-   operator authority has no legal cable for any of the four jacks. A guest
-   path opens no turn that a splice could pass on. Which of the four a cable
-   pairs is judged when the patch is saved. *)
+   Both inputs are operator ports here ([is_operator_port]), so a patch the
+   caller cannot give operator authority is offered none of the four jacks.
+   A guest path opens no turn that a splice could pass on. Which of the four
+   a cable pairs is judged when the patch is saved. *)
 let offers_guest_path ~(place : cable_place) (ctx : patch_context)
     (keeper_card : FC.module_addr) =
   match place with
@@ -850,7 +858,7 @@ let option_is_operator (dst_addr : FC.module_addr) (o : intake_option) =
     FC.parse_in_jack
       (Printf.sprintf "%s.in.%s" (FC.module_addr_to_string dst_addr) o.key)
   with
-  | Ok in_j -> FC.requires_operator_authority_in_port in_j.FC.port
+  | Ok in_j -> is_operator_port in_j.FC.port
   | Error _ -> false
 
 let filter_in_options_for_out ~(cables : BL.cable_edge list)
@@ -1187,7 +1195,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                             (List.map FC.jack_error_to_string errs)))
                 | Ok () ->
                     if
-                      FC.requires_operator_authority_in_port in_j.FC.port
+                      is_operator_port in_j.FC.port
                       && not (can_use_operator_ports ctx)
                     then
                       Error
@@ -1273,7 +1281,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                         (List.map FC.jack_error_to_string errs)))
             | Ok () ->
                 if
-                  FC.requires_operator_authority_in_port in_j.FC.port
+                  is_operator_port in_j.FC.port
                   && not (can_use_operator_ports ctx)
                 then
                   Error
@@ -1780,7 +1788,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
   | Drag_cable_from_jack out_j, Snap_in_jack in_j ->
       let auth_q =
         if
-          FC.requires_operator_authority_in_port in_j.FC.port
+          is_operator_port in_j.FC.port
           && not ctx.operator_authority
         then
           [
@@ -1885,7 +1893,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
       in
       let auth_q =
         if
-          FC.requires_operator_authority_in_port in_j.FC.port
+          is_operator_port in_j.FC.port
           && not ctx.operator_authority
         then
           [
@@ -2235,7 +2243,7 @@ let check_operator_promotion ~(ctx : patch_context) ~(in_j : FC.in_jack)
       (Commit_refused
          (Refuse_operator_authority_required
             "modifying an operator_authority = true patch requires admin (CanAdmin)"))
-  else if not (FC.requires_operator_authority_in_port in_j.FC.port) then
+  else if not (is_operator_port in_j.FC.port) then
     Ok ctx.operator_authority
   else if not ctx.is_admin then
     Error

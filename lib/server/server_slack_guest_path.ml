@@ -1,18 +1,25 @@
 type refusal =
-  | No_guest_path
+  | No_guest_path of string
   | Continuation_unread of string
 
 let no_guest_path_notice = "지금은 이 Keeper가 손님 말을 받지 않아요."
 
-let no_guest_path_detail =
-  "a Slack guest wrote, and no enabled patch wires this Keeper's \
-   out.guest_message; the slack-guest-path template does"
-;;
-
 let follow ~config ~keeper_name ~arrived =
   match Patchbay_runtime.follow_guest_message ~config ~keeper_name ~arrived with
   | Patchbay_runtime.Into_guest_turn -> Ok ()
-  | Patchbay_runtime.No_guest_path -> Error No_guest_path
+  | Patchbay_runtime.No_guest_path ->
+    Error
+      (No_guest_path
+         "a Slack guest wrote, and no enabled patch wires this Keeper's \
+          out.guest_message; the slack-guest-path template does")
+  | Patchbay_runtime.Guest_path_closed { patch_id; reason } ->
+    Error
+      (No_guest_path
+         (Printf.sprintf
+            "a Slack guest wrote, and patch '%s' wires this Keeper's \
+             out.guest_message but does not open it now: %s"
+            patch_id
+            (Patchbay_passage.not_delivered_to_string reason)))
 ;;
 
 let open_turn ~config ~keeper_name ~(chat_writer : Keeper_turn_principal.chat_writer)

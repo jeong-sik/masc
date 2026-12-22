@@ -153,6 +153,7 @@ let test_every_template_saves_as_a_patch () =
       with_temp_dir (fun config_root ->
           (match
              Patchbay_toml.save_atomic ~config_root
+               ~receiver:(Alcotest.failf "asked whose Keeper %s is")
                ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator")) ~existing:None
                ~group_members:(fun (_ : FC.slug) -> [])
                ~is_operator_keeper:(fun (_ : string) -> true)

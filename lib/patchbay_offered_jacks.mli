@@ -89,12 +89,12 @@ val offered_out_jack_view :
     is in. [utilities] are those of the patch the jack is in; a jack outside
     a patch names none. *)
 
-val out_jack_operator_only : Patchbay_first_class.out_jack -> bool
-(** Only a patch with operator authority saves a cable from it. The walk laws
-    let [out.guest_message] and [out.guest_answer] go only to the same
-    Keeper's [in.guest_turn] and [in.guest_reply] ({!Patchbay_walks}), and
-    only such a patch names those ports
-    ({!Patchbay_first_class.requires_operator_authority_in_port}). *)
+val out_jack_authority :
+  Patchbay_first_class.out_jack -> Patchbay_first_class.port_authority
+(** Whose patch may save a cable from it. The walk laws let
+    [out.guest_message] and [out.guest_answer] go only to the same Keeper's
+    [in.guest_turn] and [in.guest_reply] ({!Patchbay_walks}), so they ask
+    what those ports ask ({!Patchbay_first_class.val-port_authority}). *)
 
 val rings_outside_patch :
   installed:Patchbay_jack_rings.installed_addon list ->

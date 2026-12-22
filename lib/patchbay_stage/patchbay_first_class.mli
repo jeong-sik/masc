@@ -201,7 +201,20 @@ type in_port =
 val in_port_to_string : in_port -> string
 val equal_in_port : in_port -> in_port -> bool
 val compare_in_port : in_port -> in_port -> int
+
+(** Whose patch may end a cable in a port. *)
+type port_authority =
+  | Any_patch
+  | Vouching_patch
+      (** One that vouches for the Keeper's turns: an operator's patch, or a
+          patch that belongs to the Keeper's owner. *)
+  | Operator_patch
+
+val port_authority : in_port -> port_authority
+
 val requires_operator_authority_in_port : in_port -> bool
+(** The port takes an {!Operator_patch} and no other. *)
+
 val required_refs_of_in_port : in_port -> ref_requirement
 
 (** When the receiving Keeper is woken for a cable delivery. *)

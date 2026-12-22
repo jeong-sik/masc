@@ -1949,7 +1949,11 @@ let settled_draft ~caller ~existing (draft : Patchbay_toml.patch_doc) =
   match caller with
   | None -> stored_authority ()
   | Some caller -> (
-      match Patchbay_toml.authorize_write ~caller ~existing ~candidate:draft with
+      match
+        Patchbay_toml.authorize_write
+          ~receiver:Patchbay_runtime.keeper_receiver ~caller ~existing
+          ~candidate:draft
+      with
       | Ok (settled : Patchbay_toml.patch_doc) ->
           { draft with Patchbay_toml.authority = settled.authority }
       | Error (_ : Patchbay_toml.auth_error) -> stored_authority ())
@@ -3462,8 +3466,9 @@ let make_fields (type ctx)
         | Some caller ->
             let doc = doc_of source in
             Result.is_ok
-              (Patchbay_toml.authorize_write ~caller ~existing:(Some doc)
-                 ~candidate:doc))
+              (Patchbay_toml.authorize_write
+                 ~receiver:Patchbay_runtime.keeper_receiver ~caller
+                 ~existing:(Some doc) ~candidate:doc))
   in
   let authority_typ : (ctx, [ `PatchbayPatchAuthority ]) Schema.abstract_typ =
     Schema.interface "PatchbayPatchAuthority" ~fields:(fun _ ->

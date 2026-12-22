@@ -520,19 +520,6 @@ type reach =
   | Every_cable
   | Walk_cables of { patch_id : string; cable_ids : string list }
 
-(* One verdict per patch and Keeper: whether the patch's row reaches the
-   Keeper, waits for a reading, or is withheld, and whether it vouches for
-   the turn. Only an owned patch reads its owner's standing. *)
-let admission ~receiver ~owner_standing (patch : Patchbay_toml.patch_doc) name =
-  let authority : string Patchbay_loop_laws.Recipients.authority =
-    match patch.authority with
-    | Patchbay_toml.Operator_authority -> Operator
-    | Owned owner -> Owned (Patchbay_toml.Owner.to_string owner)
-    | Shared -> Shared
-  in
-  Patchbay_loop_laws.Recipients.admission String.equal owner_standing authority
-    (fun () -> receiver name)
-
 let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(receiver = fun (_ : string) -> Patchbay_loop_laws.Recipients.Open)
     ?(owner_standing = fun (_ : string) -> Patchbay_loop_laws.Recipients.Inactive)
@@ -546,7 +533,10 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
       then Roles.Listed else Roles.Absent)
     ?(goal_links = Patchbay_signal.Goal_links_read)
     (envelope : Patchbay_signal.trigger_envelope) =
-  let verdict = admission ~receiver ~owner_standing in
+  (* One verdict per patch and Keeper: whether the patch's row reaches the
+     Keeper, waits for a reading, or is withheld, and whether it vouches for
+     the turn. *)
+  let verdict = Patchbay_toml.admission ~owner_standing ~receiver in
   let can_wake patch name = Patchbay_loop_laws.Recipients.admitted (verdict patch name) in
   let awaits patch name = Patchbay_loop_laws.Recipients.awaits (verdict patch name) in
   let vouched patch name =

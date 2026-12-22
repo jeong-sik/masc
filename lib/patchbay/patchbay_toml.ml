@@ -976,8 +976,7 @@ let needs_operator_authority (doc : patch_doc) =
   declares_operator_parts ~walks:doc.walks ~cables:doc.cables
 
 let operator_parts =
-  "[[walks]] or in.act:<action_id>, in.deliberate, in.run, in.guest_turn or \
-   in.guest_reply cables"
+  "[[walks]] or in.act:<action_id>, in.deliberate or in.run cables"
 
 (* A card placed by [patch].mounted or [[bays]] for a utility or a walk the
    patch does not declare has no kind to draw and no jacks to wire. *)
@@ -1345,11 +1344,66 @@ type caller =
   | Person of Owner.t
   | Service
 
+let admission ~owner_standing ~receiver (doc : patch_doc) keeper_name =
+  let authority : string Patchbay_loop_laws.Recipients.authority =
+    match doc.authority with
+    | Operator_authority -> Operator
+    | Owned owner -> Owned (Owner.to_string owner)
+    | Shared -> Shared
+  in
+  Patchbay_loop_laws.Recipients.admission String.equal owner_standing authority
+    (fun () -> receiver keeper_name)
+
+(* A cable with a guest jack at one end only counts too. The laws refuse it
+   once the patch is on; whose Keeper it names is asked on every save. *)
+let guest_path_keepers (doc : patch_doc) =
+  let keeper_of = function
+    | Patchbay_first_class.Mod_keeper name -> [ name ]
+    | Patchbay_first_class.Mod_group _
+    | Patchbay_first_class.Mod_goal _
+    | Patchbay_first_class.Mod_tasks
+    | Patchbay_first_class.Mod_verifier
+    | Patchbay_first_class.Mod_fusion _
+    | Patchbay_first_class.Mod_board _
+    | Patchbay_first_class.Mod_schedule _
+    | Patchbay_first_class.Mod_addon _
+    | Patchbay_first_class.Mod_tool _
+    | Patchbay_first_class.Mod_utility _
+    | Patchbay_first_class.Mod_walk _ ->
+        []
+  in
+  List.concat_map
+    (fun (cable : Patchbay_signal.cable) ->
+      (if Patchbay_first_class.is_guest_source cable.from_jack.port then
+         keeper_of cable.from_jack.owner
+       else [])
+      @
+      if Patchbay_first_class.is_guest_target cable.to_jack.port then
+        keeper_of cable.to_jack.target
+      else [])
+    doc.cables
+  |> List.sort_uniq String.compare
+
+let unvouched_guest_path keeper_name =
+  Printf.sprintf
+    "keeper:%s takes guests only through a patch with operator_authority = \
+     true or, when it is a person's Keeper, a patch of that person"
+    keeper_name
+
+let parse_stored ~id content =
+  Result.bind (parse_toml ~id content) (fun (doc : patch_doc) ->
+      match (doc.authority, guest_path_keepers doc) with
+      | Shared, keeper_name :: (_ : string list) ->
+          Error (Invalid_schema (unvouched_guest_path keeper_name))
+      | Shared, [] | (Operator_authority | Owned _), (_ : string list) -> Ok doc)
+
 type auth_error =
   | Operator_authority_required of string
   | Protected_patch_immutable_by_keeper of string
   | Owned_by_another of string
   | Owner_set_by_server of string
+  | Guest_path_unvouched of string
+  | Keeper_owner_unread of string
 
 let auth_error_to_string = function
   | Operator_authority_required reason ->
@@ -1365,6 +1419,13 @@ let auth_error_to_string = function
         "owner_set_by_server: patch '%s' names an owner the server does not \
          write for this caller"
         id
+  | Guest_path_unvouched keeper_name ->
+      "guest_path_unvouched: " ^ unvouched_guest_path keeper_name
+  | Keeper_owner_unread keeper_name ->
+      Printf.sprintf
+        "keeper_owner_unread: whose Keeper keeper:%s is could not be read, so \
+         its guest path was not saved"
+        keeper_name
 
 let operator_parts_need_operator =
   Operator_authority_required
@@ -1428,7 +1489,22 @@ let settle_authority ~caller ~(existing : patch_doc option)
       | Person me -> keep_owner ~operator_flag:operator_flag_needs_operator me
       | Service -> unowned ~operator:false)
 
-let authorize_write ~caller ~existing ~(candidate : patch_doc) =
+(* A guest path opens the turns of a Keeper to people outside masc, so the
+   patch must vouch for the Keeper. The owner a save settles is the caller,
+   who is signed in. *)
+let check_guest_paths ~receiver (settled : patch_doc) =
+  let owner_standing (_ : string) = Patchbay_loop_laws.Recipients.Active in
+  let refusal keeper_name =
+    match admission ~owner_standing ~receiver settled keeper_name with
+    | Patchbay_loop_laws.Recipients.Allow true -> None
+    | Allow false | Withhold _ -> Some (Guest_path_unvouched keeper_name)
+    | Await -> Some (Keeper_owner_unread keeper_name)
+  in
+  match List.find_map refusal (guest_path_keepers settled) with
+  | None -> Ok settled
+  | Some err -> Error err
+
+let authorize_write ~receiver ~caller ~existing ~(candidate : patch_doc) =
   if Patchbay_fusion_wiring.presets ~utilities:candidate.utilities <> []
      && not (has_operator_authority candidate)
   then
@@ -1443,9 +1519,8 @@ let authorize_write ~caller ~existing ~(candidate : patch_doc) =
             "patches declaring %s must set operator_authority = true"
             operator_parts))
   else
-    Result.map
-      (fun authority -> { candidate with authority })
-      (settle_authority ~caller ~existing ~candidate)
+    Result.bind (settle_authority ~caller ~existing ~candidate)
+      (fun authority -> check_guest_paths ~receiver { candidate with authority })
 
 let authorize_delete ~caller ~(existing : patch_doc) =
   match existing.authority, caller with
@@ -1691,7 +1766,7 @@ let read_patch_dir ~config_root : (patch_dir_read, refused_patch) result =
                             { id_or_file = id; reason = Refused_io_error; detail }
                             :: !refused_ids
                       | File_contents content -> (
-                          match parse_toml ~id content with
+                          match parse_stored ~id content with
                           | Ok doc ->
                               (match before with
                               | Some v_before
@@ -1886,7 +1961,7 @@ type save_error =
   | Save_storage_failed of { step : storage_step; detail : string }
 
 let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keeper
-    (doc : patch_doc) =
+    ~receiver (doc : patch_doc) =
   match validate_patch_id doc.id with
   | Error msg -> Error (Save_rejected msg)
   | Ok valid_id -> (
@@ -1894,7 +1969,7 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
       if String.equal trimmed_name "" then
         Error (Save_rejected "[patch].name must not be blank")
       else
-        match authorize_write ~caller ~existing ~candidate:doc with
+        match authorize_write ~receiver ~caller ~existing ~candidate:doc with
         | Error err -> Error (Save_rejected (auth_error_to_string err))
         | Ok doc -> (
             match

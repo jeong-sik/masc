@@ -302,9 +302,9 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
   그래서 깨진 `group:x` 와 없는 `group:x` 를 가를 수 있다.
 - `module` 은 `Patchbay_first_class.parse_module_addr` 로 읽는다.
   모듈을 고르는 일은 `Patchbay_offered_in_jacks.jacks_at` 이 한다. `module_addr` 값을 `equal_module_addr` 로 견준다.
-- `out_jacks` 는 케이블의 `from` 에 쓰는 잭이다. 줄마다 `jack`, `produced`, `operator_only` 가 있다.
+- `out_jacks` 는 케이블의 `from` 에 쓰는 잭이다. 줄마다 `jack`, `produced`, `operator_only`, `own_keeper_only` 가 있다.
   `produced` 는 패치 밖에서 그 잭으로 무언가 보내는지다.
-  Keeper 의 `out.guest_message` 와 `out.guest_answer` 는 `operator_only` 가 참이다. 같은 Keeper 의 `in.guest_turn` 과 `in.guest_reply` 로만 가고, 그 포트는 운영자 패치만 쓴다.
+  Keeper 의 `out.guest_message` 와 `out.guest_answer` 는 `own_keeper_only` 가 참이다. 같은 Keeper 의 `in.guest_turn` 과 `in.guest_reply` 로만 가고, 사람의 패치는 그 포트를 자기 Keeper 에만 쓴다. 운영자 패치는 어느 Keeper 에나 쓴다.
 - `in_jacks` 는 모듈이 받는 잭이다. 케이블의 `to` 에 쓴다. 스냅샷에는 이 목록이 없어서 새로 만든다.
   패치 밖 모듈마다 매개변수 없는 in 포트를 문법(`validate_in_jack`)에 하나씩 묻는다. 문법이 받는 잭만 남긴다.
   유틸리티와 walk 는 패치 안에서만 선언되므로 묻지 않는다.
@@ -312,8 +312,9 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 - 꺼진 Add-on 의 잭도 목록에 나온다.
 - Add-on 의 `refresh`·`act:<action>` 은 Add-on 보기가 고른 것을 쓴다.
   Add-on 보기는 `webhook` 패키지에 `refresh` 를 내지 않는다. 문법에만 물으면 그 잭이 나온다.
-- `in_jacks` 의 줄마다 `operator_only` 가 있다. 참이면 운영자 패치만 그 잭으로 케이블을 낸다.
-  값은 `requires_operator_authority_in_port` 가 정한다.
+- `in_jacks` 의 줄마다 `operator_only` 와 `own_keeper_only` 가 있다. `operator_only` 가 참이면 운영자 패치만 그 잭으로 케이블을 낸다.
+  `own_keeper_only` 가 참이면 사람의 패치는 자기 Keeper 의 그 잭으로만 케이블을 낸다.
+  값은 `Patchbay_first_class.port_authority` 가 정한다.
 - 수를 받는 in 포트는 `in_jack_forms` 에 꼴로 준다. 지금은 `group:<id>.in.quorum:<k>` 하나다.
 - in 포트는 매개변수 없는 종류 타입 `in_port_kind` 로 고른다. 목록은 `[@@deriving enumerate]` 가 만든다.
   `kind_of_in_port` 는 `in_port` 생성자마다 갈래가 있고 와일드카드가 없다.

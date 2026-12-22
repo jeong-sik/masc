@@ -314,6 +314,8 @@ export interface PatchbayPatch {
   readonly description: string
   readonly enabled: boolean
   readonly operatorAuthority: boolean
+  /** The stored patch belongs to one person. Absent on a draft that was never saved: the server settles its owner. */
+  readonly owned?: boolean
   readonly archetype?: LaneArchetype | null
   readonly cover?: string | null
   /** `[patch].mounted`: module addresses kept on the rack. Absent means none. */
@@ -991,13 +993,19 @@ function detectTurnlessCycle(
 }
 
 /** As the server's `Patchbay_toml.needs_operator_authority`: a walk, or a cable into a port that acts for a Keeper or
- *  an Add-on. A fusion seat is the dashboard's way of writing such a cable. */
+ *  an Add-on. A fusion seat is the dashboard's way of writing such a cable. A guest path is written as an operator's
+ *  unless the patch belongs to a person: the server then asks whether the Keeper is theirs. */
 export function patchRequiresOperatorAuthority(
-  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'> & Partial<Pick<PatchbayPatch, 'utilities' | 'walks'>>,
+  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
+    & Partial<Pick<PatchbayPatch, 'owned' | 'utilities' | 'walks'>>,
 ): boolean {
   return patch.operatorAuthority || patch.utilities?.some(isFusionSeat) === true
     || (patch.walks !== undefined && patch.walks.length > 0)
-    || patch.cables.some((cable) => inPortNeedsOperatorAuthority(parseInJack(cable.toJack)?.port.kind))
+    || patch.cables.some((cable) => {
+      const port = parseInJack(cable.toJack)?.port
+      if (port === undefined) return false
+      return inPortNeedsOperatorAuthority(port.kind) || (isGuestInPort(port) && patch.owned !== true)
+    })
 }
 
 /** A jack of a Keeper's guest path (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.1). */
@@ -1024,9 +1032,8 @@ function lacksPayloadRef(port: ParsedOutPort): boolean {
 }
 
 /** As `Patchbay_first_class.requires_operator_authority_in_port`: these ports act for a Keeper or an Add-on. */
-function inPortNeedsOperatorAuthority(kind: ParsedInPort['kind'] | undefined): boolean {
+function inPortNeedsOperatorAuthority(kind: ParsedInPort['kind']): boolean {
   return kind === 'addon_act' || kind === 'fusion_deliberate' || kind === 'walk_run'
-    || kind === 'guest_turn' || kind === 'guest_reply'
 }
 
 export interface ConnectJackOptions {

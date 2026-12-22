@@ -380,11 +380,7 @@ let out_ports_of_fact = function
    reaches no cable but its own even when someone hands it to the engine. *)
 let out_port_matches_fact port fact =
   let ports = out_ports_of_fact fact in
-  let on_guest_jack =
-    List.exists
-      (fun port -> Option.is_some (FC.guest_source_of_port port))
-      ports
-  in
+  let on_guest_jack = List.exists FC.is_guest_source ports in
   List.exists (FC.equal_out_port port) ports
   || (FC.equal_out_port port FC.Out_all && not on_guest_jack)
 

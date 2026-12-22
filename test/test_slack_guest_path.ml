@@ -164,15 +164,15 @@ let ending keeper ts =
       settled ()
     | Some { state = Op.Succeeded _; _ } -> "answered"
     | Some { state = Op.Cancelled _; _ } -> "cancelled"
-    | Some { state = Op.Failed { failure = { kind; detail; _ }; _ }; _ } ->
-      Op.failure_kind_to_string kind ^ ": " ^ detail
+    | Some { state = Op.Failed { failure = { kind; _ }; _ }; _ } ->
+      Op.failure_kind_to_string kind
   in
   match Eio.Time.with_timeout keeper.real_clock 20.0 (fun () -> Ok (settled ())) with
   | Ok ended -> ended
   | Error `Timeout -> failf "the turn of message %s did not end" ts
 ;;
 
-let refused = Op.failure_kind_to_string Op.Invalid_input ^ ": " ^ Path.no_guest_path_detail
+let refused = Op.failure_kind_to_string Op.Invalid_input
 
 (* What the guest was told, oldest first. The fiber that posts it is not the
    one that ends the turn, so it gets a turn to run first. *)
@@ -193,21 +193,28 @@ let written keeper =
     else None)
 ;;
 
-let save_patch keeper ~name ?(enabled = true) ?(of_keeper = keeper_name) () =
+type vouched_by =
+  | Operator
+  | Owner of string
+
+let save_patch keeper ~name ?(enabled = true) ?(of_keeper = keeper_name) ?(by = Operator) () =
+  let vouched =
+    match by with
+    | Operator -> "operator_authority = true"
+    | Owner person -> Printf.sprintf "owner = %S" person
+  in
   let dir =
     Filename.concat
       (Config_dir_resolver.config_root_path_for_base_path ~base_path:keeper.config.base_path)
       "patches"
   in
   Fs_compat.mkdir_p dir;
-  Out_channel.with_open_bin
-    (Filename.concat dir (name ^ ".toml"))
-    (fun channel ->
-      Printf.fprintf channel
-        {|[patch]
+  let toml =
+    Printf.sprintf
+      {|[patch]
 name = "Slack guests"
 enabled = %b
-operator_authority = true
+%s
 
 [[cables]]
 id = "message-to-turn"
@@ -220,7 +227,11 @@ from = "keeper:%s.out.guest_answer"
 to = "keeper:%s.in.guest_reply"
 review = ""
 |}
-        enabled of_keeper of_keeper of_keeper of_keeper)
+      enabled vouched of_keeper of_keeper of_keeper of_keeper
+  in
+  match Fs_compat.save_file_atomic (Filename.concat dir (name ^ ".toml")) toml with
+  | Ok () -> ()
+  | Error detail -> fail ("the patch was not saved: " ^ detail)
 ;;
 
 (* The lines of the passage record under the message cable of [patch]. *)
@@ -242,6 +253,7 @@ let passages keeper patch_id =
       let row =
         match line.outcome with
         | Patchbay_passage.Delivered { row_id = Some row_id } -> row_id
+        | Patchbay_passage.Not_delivered reason -> Patchbay_passage.not_delivered_to_string reason
         | _ -> "no row"
       in
       String.concat " "
@@ -284,9 +296,7 @@ let with_a_path_the_messages_reach_the_turn () =
     send keeper first "hello";
     send keeper second "are you there?";
     start_turns keeper;
-    let ended = ending keeper first in
-    check bool ("the turn opened, and ended for another reason: " ^ ended) false
-      (String.equal refused ended);
+    let (_ : string) = ending keeper first in
     check (list string) "the guest is told nothing of a path" [] (told keeper);
     check (list string) "the conversation has both messages" [ "hello"; "are you there?" ]
       (written keeper);
@@ -299,12 +309,15 @@ let with_a_path_the_messages_reach_the_turn () =
 
 (* ---- the decision alone ---- *)
 
-let arrives keeper =
+let arrives ?(at = keeper_name) keeper =
   match
-    Patchbay_runtime.follow_guest_message ~config:keeper.config ~keeper_name ~arrived:[ "message-1" ]
+    Patchbay_runtime.follow_guest_message ~config:keeper.config ~keeper_name:at
+      ~arrived:[ "message-1" ]
   with
   | Patchbay_runtime.Into_guest_turn -> "into the turn"
   | Patchbay_runtime.No_guest_path -> "no path"
+  | Patchbay_runtime.Guest_path_closed { patch_id; reason } ->
+    Printf.sprintf "%s is closed: %s" patch_id (Patchbay_passage.not_delivered_to_string reason)
 ;;
 
 let only_an_enabled_patch_of_the_keeper_is_a_path () =
@@ -324,6 +337,35 @@ let only_an_enabled_patch_of_the_keeper_is_a_path () =
     check string "turned off again" "no path" (arrives keeper))
 ;;
 
+(* A save judged the patch, and whose Keeper it is or who the patch's owner is
+   can change after it, so each message asks again. *)
+let a_patch_opens_only_the_keepers_it_vouches_for () =
+  with_keeper (fun keeper ->
+    let person = Authz_types.User_id.to_string in
+    let owner = person keeper.fx.worker_user_id and another = person keeper.fx.admin_user_id in
+    F.create_person_keeper keeper.fx ~owner:keeper.fx.worker_user_id ~keeper_id:"nova-keeper"
+      ~engine_name:"nova";
+    let case label ~at ~by want =
+      save_patch keeper ~name:"path" ~of_keeper:at ~by ();
+      check string label want (arrives ~at keeper)
+    in
+    case "a person's Keeper, by its owner" ~at:"nova" ~by:(Owner owner) "into the turn";
+    case "by another person" ~at:"nova" ~by:(Owner another) "path is closed: owner_mismatch";
+    case "by an owner nobody knows" ~at:"nova" ~by:(Owner "nobody")
+      "path is closed: patch_owner_inactive";
+    case "by the operator" ~at:"nova" ~by:Operator "into the turn";
+    case "an operator's Keeper, by a person" ~at:keeper_name ~by:(Owner another)
+      "path is closed: operator_patch_required";
+    check (list string) "each one left its line, with why it was closed"
+      [ "guest_message message-1 -> guest turn of nova message-1"
+      ; "guest_message message-1 -> guest turn of nova owner_mismatch"
+      ; "guest_message message-1 -> guest turn of nova patch_owner_inactive"
+      ; "guest_message message-1 -> guest turn of nova message-1"
+      ; "guest_message message-1 -> guest turn of luna operator_patch_required"
+      ]
+      (passages keeper "path"))
+;;
+
 let a_turn_that_goes_on_is_asked_again_and_leaves_no_line () =
   with_keeper (fun keeper ->
     let goes_on () =
@@ -335,7 +377,7 @@ let a_turn_that_goes_on_is_asked_again_and_leaves_no_line () =
           []
       with
       | Ok () -> "opens"
-      | Error Path.No_guest_path -> "no path"
+      | Error (Path.No_guest_path (_ : string)) -> "no path"
       | Error (Path.Continuation_unread detail) -> detail
     in
     save_patch keeper ~name:"guests" ();
@@ -371,7 +413,7 @@ let another_writer_s_turn_is_asked_nothing () =
       (match unread with
        | Error (Path.Continuation_unread detail) ->
          String.equal detail "the wait's record is unreadable"
-       | Ok () | Error Path.No_guest_path -> false))
+       | Ok () | Error (Path.No_guest_path (_ : string)) -> false))
 ;;
 
 let () =
@@ -387,6 +429,8 @@ let () =
     ; ( "path"
       , [ test_case "only an enabled patch of the Keeper is a path" `Quick
             only_an_enabled_patch_of_the_keeper_is_a_path
+        ; test_case "a patch opens only the Keepers it vouches for" `Quick
+            a_patch_opens_only_the_keepers_it_vouches_for
         ; test_case "a turn that goes on is asked again and leaves no line" `Quick
             a_turn_that_goes_on_is_asked_again_and_leaves_no_line
         ; test_case "another writer's turn is asked nothing" `Quick

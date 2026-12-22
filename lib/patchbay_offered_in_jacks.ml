@@ -7,7 +7,7 @@ module Offered = Patchbay_offered_jacks
 
 type in_jack_view = {
   in_jack : F.in_jack;
-  operator_only : bool;
+  authority : F.port_authority;
 }
 
 type in_jack_form = Group_quorum of F.module_addr
@@ -83,7 +83,7 @@ let tried_ports =
 let least_quorum = F.In_group_quorum 1
 
 let in_jack_view (in_jack : F.in_jack) =
-  { in_jack; operator_only = F.requires_operator_authority_in_port in_jack.port }
+  { in_jack; authority = F.port_authority in_jack.port }
 
 let in_jacks_at target =
   List.filter_map
@@ -117,8 +117,8 @@ let in_port_form_to_string (Group_quorum (_ : F.module_addr)) = "in.quorum:<k>"
 let in_jack_form_to_string (Group_quorum target as form) =
   F.module_addr_to_string target ^ "." ^ in_port_form_to_string form
 
-let in_jack_form_operator_only (Group_quorum (_ : F.module_addr)) =
-  F.requires_operator_authority_in_port least_quorum
+let in_jack_form_authority (Group_quorum (_ : F.module_addr)) =
+  F.port_authority least_quorum
 
 (* ------------------------------------------------------------------------- *)
 (* The jacks of one module                                                   *)

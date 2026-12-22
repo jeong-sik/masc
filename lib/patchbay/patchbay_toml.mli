@@ -94,8 +94,7 @@ val needs_operator_authority : patch_doc -> bool
 (** Return [true] when [doc] declares what only an Operator declares: any
     [[[walks]]] table, or any cable into a port for which
     {!Patchbay_first_class.requires_operator_authority_in_port} holds
-    ([in.act:<action_id>], [in.deliberate], [in.run], [in.guest_turn] or
-    [in.guest_reply]). *)
+    ([in.act:<action_id>], [in.deliberate] or [in.run]). *)
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
@@ -109,7 +108,15 @@ val parse_toml : id:string -> string -> (patch_doc, parse_error) result
     - [review] on every cable from [out.guest_answer] and on no other: the id
       of the walk that reviews the answer, or [""] for no one;
     - {!needs_operator_authority} requires [operator_authority = true];
-    - static graph validity via {!Patchbay_signal.validate_graph}. *)
+    - static graph validity via {!Patchbay_signal.validate_graph}.
+
+    The document may be a draft that names no owner yet, so it is read even
+    when it is [Shared] and wires a Keeper's guest path. {!authorize_write}
+    judges that once the owner is settled. *)
+
+val parse_stored : id:string -> string -> (patch_doc, parse_error) result
+(** {!parse_toml} for a patch file. A [Shared] patch that wires a guest path
+    is [Invalid_schema]: it vouches for no Keeper, and no save writes one. *)
 
 val to_toml_string : patch_doc -> string
 (** Render a canonical TOML 1.0 document that round-trips through
@@ -122,6 +129,19 @@ type caller =
       (** A person without CanAdmin; an Admin who uses a PAT is one. *)
   | Service  (** A service account. *)
 
+val admission :
+  owner_standing:(string -> Patchbay_loop_laws.Recipients.standing) ->
+  receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
+  patch_doc ->
+  string ->
+  Patchbay_loop_laws.Recipients.verdict
+(** [admission ~owner_standing ~receiver patch keeper_name]: what the patch
+    may do to the Keeper. [Allow true] is a patch that vouches for the
+    Keeper's turns: an operator's for any Keeper, a person's for their own.
+    [receiver keeper_name] says whose Keeper it is, and [owner_standing owner]
+    whether the person the patch belongs to is active. Neither is asked about
+    an operator's patch. *)
+
 type auth_error =
   | Operator_authority_required of string
   | Protected_patch_immutable_by_keeper of string
@@ -129,6 +149,12 @@ type auth_error =
       (** The patch with this id belongs to another person. *)
   | Owner_set_by_server of string
       (** The request names an owner the server would not write. *)
+  | Guest_path_unvouched of string
+      (** The patch wires the guest path of this Keeper and does not vouch
+          for it. *)
+  | Keeper_owner_unread of string
+      (** The patch wires the guest path of this Keeper, and whose Keeper it
+          is could not be read. *)
 
 val auth_error_to_string : auth_error -> string
 
@@ -137,6 +163,7 @@ val operator_parts_need_operator : auth_error
     {!needs_operator_authority}. *)
 
 val authorize_write :
+  receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
   caller:caller ->
   existing:patch_doc option ->
   candidate:patch_doc ->
@@ -153,7 +180,10 @@ val authorize_write :
       seats or {!needs_operator_authority}, or sets
       [operator_authority = true];
     - any caller must set [operator_authority = true] when
-      {!needs_operator_authority} [candidate].
+      {!needs_operator_authority} [candidate];
+    - a patch that wires a Keeper's guest path vouches for that Keeper
+      ({!admission}; RFC a-slack-guest-turn-passes-through-patchbay-jacks
+      §3.2). [receiver] is asked about those Keepers only.
     Settling a settled patch again gives the same patch. *)
 
 val authorize_delete :
@@ -266,9 +296,11 @@ val save_atomic :
   existing:patch_doc option ->
   group_members:(Patchbay_first_class.slug -> string list) ->
   is_operator_keeper:(string -> bool) ->
+  receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
   patch_doc ->
   (unit, save_error) result
-(** Validate patch id, 2-tier authority, static graph, source-jack runtime
+(** Validate patch id, authority ({!authorize_write}, which takes
+    [receiver]), static graph, source-jack runtime
     producers via {!validate_produced_cables}, canonical TOML round-trip
     via {!parse_toml}, and — when [doc.enabled = true] — that no cross-patch
     turnless cycle runs through [doc], checked with

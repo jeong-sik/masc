@@ -917,6 +917,12 @@ let receiver_of (owner : Runtime_account_access.engine_keeper_admission) =
   | Runtime_account_access.Owner_disabled _ -> Patchbay_loop_laws.Recipients.Disabled
   | Runtime_account_access.Authz_uncertain -> Patchbay_loop_laws.Recipients.Unread
 
+let keeper_receiver keeper_name =
+  receiver_of (Runtime_account_access.engine_keeper_admission keeper_name)
+
+let keeper_receiver_in reading keeper_name =
+  receiver_of (Runtime_account_access.engine_keeper_admission_of reading keeper_name)
+
 (* A Keeper is its declaration. A failed lookup for its name settles
    absence only if the parent can still be searched. The declaration
    itself may be unreadable even though this Keeper has a durable queue. *)
@@ -972,10 +978,9 @@ type undelivered_cable = {
 let undelivered_cables ~(config : Workspace.config) ~reading
     (patch : Patchbay_toml.patch_doc) =
   let verdict =
-    Patchbay_engine.admission
-      ~receiver:(fun name ->
-        receiver_of (Runtime_account_access.engine_keeper_admission_of reading name))
-      ~owner_standing:(owner_standing_in reading) patch
+    Patchbay_toml.admission
+      ~owner_standing:(owner_standing_in reading)
+      ~receiver:(keeper_receiver_in reading) patch
   in
   let reason_at name =
     match verdict name with
@@ -2148,7 +2153,30 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
 (* A Slack guest's message                                                   *)
 (* ------------------------------------------------------------------------- *)
 
-type guest_message_path = Into_guest_turn | No_guest_path
+type guest_message_path =
+  | Into_guest_turn
+  | No_guest_path
+  | Guest_path_closed of {
+      patch_id : string;
+      reason : Patchbay_passage.not_delivered;
+    }
+
+(* Why the patch does not open the Keeper to its guests now. A save asked the
+   same, but whose Keeper it is and whether the patch's owner is active can
+   change after it. An operator's patch opens every Keeper, and the accounts
+   are not read for one. *)
+let guest_path_shut (patch : Patchbay_toml.patch_doc) ~keeper_name =
+  let reading = lazy (Runtime_account_access.read_once ()) in
+  match
+    Patchbay_toml.admission
+      ~owner_standing:(fun owner -> owner_standing_in (Lazy.force reading) owner)
+      ~receiver:(fun name -> keeper_receiver_in (Lazy.force reading) name)
+      patch keeper_name
+  with
+  | Patchbay_loop_laws.Recipients.Allow true -> None
+  | Allow false -> Some Patchbay_passage.Operator_patch_required
+  | Withhold reason -> Some (fst (withheld_because reason))
+  | Await -> Some Patchbay_passage.Keeper_owner_unread
 
 let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
   match
@@ -2157,20 +2185,25 @@ let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
   with
   | None -> No_guest_path
   | Some { patch; cable } ->
+      let shut = guest_path_shut patch ~keeper_name in
       let now = Time_compat.now () in
       let record operation_id =
         record_passage ~config ~now ~patch_id:patch.id ~cable_id:cable.id
           ~ends:(Patchbay_signal.ends_of_cable cable)
           ~envelope:(Patchbay_guest_path.message_event ~keeper_name ~operation_id)
           ~receiver:(Patchbay_passage.Guest_turn { keeper = keeper_name })
-          (Patchbay_passage.Delivered { row_id = Some operation_id })
+          (match shut with
+          | None -> Patchbay_passage.Delivered { row_id = Some operation_id }
+          | Some reason -> Patchbay_passage.Not_delivered reason)
       in
       (match arrived with
       | [] -> ()
       | _ :: _ ->
           List.iter record arrived;
           Workspace_dataset_event.announce Workspace_dataset_event.Patchbay);
-      Into_guest_turn
+      (match shut with
+      | None -> Into_guest_turn
+      | Some reason -> Guest_path_closed { patch_id = patch.id; reason })
 
 (* ------------------------------------------------------------------------- *)
 (* Lifecycle hook wiring                                                     *)

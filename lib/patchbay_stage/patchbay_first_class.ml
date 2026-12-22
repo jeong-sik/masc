@@ -527,17 +527,21 @@ let in_port_to_string = function
   | In_guest_turn -> "guest_turn"
   | In_guest_reply -> "guest_reply"
 
-let requires_operator_authority_in_port = function
+type port_authority =
+  | Any_patch
+  | Vouching_patch
+  | Operator_patch
+
+let port_authority = function
   (* A walk runs a Keeper's persona and runtime on the event, as an add-on
      action or a deliberation acts on it (RFC
-     a-patch-cable-runs-a-named-keeper-walk §3.10). A guest turn lets a
-     person outside masc open the Keeper's turn, and a guest reply speaks for
-     the Keeper to that person. A personal Keeper's guest path waits for the
-     patch owner layers (RFC a-slack-guest-turn-passes-through-patchbay-jacks
-     §5). *)
-  | In_addon_act _ | In_fusion_deliberate | In_walk_run | In_guest_turn
-  | In_guest_reply ->
-      true
+     a-patch-cable-runs-a-named-keeper-walk §3.10). *)
+  | In_addon_act _ | In_fusion_deliberate | In_walk_run -> Operator_patch
+  (* A guest turn lets a person outside masc open the Keeper's turn, and a
+     guest reply speaks for the Keeper to that person. Whose Keeper it is
+     decides both (RFC a-slack-guest-turn-passes-through-patchbay-jacks
+     §3.2). *)
+  | In_guest_turn | In_guest_reply -> Vouching_patch
   | In_keeper_inbox
   | In_group_dispatch_one
   | In_group_route_owner
@@ -545,7 +549,12 @@ let requires_operator_authority_in_port = function
   | In_group_quorum _
   | In_addon_refresh
   | In_utility_trigger ->
-      false
+      Any_patch
+
+let requires_operator_authority_in_port port =
+  match port_authority port with
+  | Operator_patch -> true
+  | Vouching_patch | Any_patch -> false
 
 let required_refs_of_in_port = function
   | In_group_route_owner -> Req_all_of [ Task_ref ]

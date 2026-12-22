@@ -89,65 +89,6 @@ val apply_trigger_policy :
     the workspace its [auth.test] named at start. *)
 type gateway_app = { keeper_name : string; team_id : string; bot_token : string }
 
-(** Whether a guest walk runner runs in this process, as the runner sets
-    it ({!Server_slack_guest_runner.start}). *)
-type guest_runner =
-  | Not_running  (** No runner started, or the one that did has stopped. *)
-  | Running of (engine_name:string -> unit)
-      (** Asks the runner to look at the inbox of the Keeper of
-          [engine_name] again. Returns at once. *)
-
-val guest_runner : guest_runner Atomic.t
-(** [Not_running] until the server's runner is made, and again once it
-    stops. The gateway writes no guest inbox row: a guest's message enters
-    the Keeper's chat queue ({!submit_event}). *)
-
-(** Why {!send_reply} did not send. *)
-type reply_failure =
-  | Reply_app_unreachable of Slack_app.token_error
-      (** No bot token of the Keeper's app now; nothing was sent. Only
-          [App_unreachable App_verifying] passes by itself: the app's
-          [hello] has not come yet after a start or a reload, or the server
-          is still reading the app files. Every other error stays until an
-          operator acts: [Slack_disabled], [Slack_config_invalid] (including
-          a gateway that failed to start), [App_unreachable No_app_file] and
-          [App_unreachable (App_not_started _)] for a Keeper without an app
-          that started, and [App_unreachable (App_closed _)] for a Keeper
-          app that closed; a closed app stays closed while the server
-          runs. *)
-  | Reply_not_sent of Slack_rest_client.error
-      (** [chat.postMessage] or [chat.postEphemeral] failed. The message may
-          still have arrived. *)
-
-val reply_failure_to_string : reply_failure -> string
-
-val send_reply :
-  keeper_name:string ->
-  clock:_ Eio.Time.clock ->
-  channel_id:string ->
-  thread_ts:string ->
-  text:string ->
-  (string, reply_failure) result
-(** Posts [text] once to the thread [thread_ts] of [channel_id] with the bot
-    token of [keeper_name]'s own app, and gives the [ts] of the posted
-    message. For a guest's answer (RFC a-keeper-answers-its-slack-guests
-    §3.6) that app received the message and is a member of that channel. *)
-
-val send_ephemeral :
-  keeper_name:string ->
-  clock:_ Eio.Time.clock ->
-  channel_id:string ->
-  user_id:string ->
-  thread_ts:string option ->
-  text:string ->
-  (unit, reply_failure) result
-(** Posts [text] once with [chat.postEphemeral], seen only by [user_id] in
-    [channel_id], in the thread [thread_ts] when given: the way the sender
-    gate tells a writer it turns away. Slack shows an ephemeral in a thread
-    only once the thread has a reply, so a notice about the message that
-    starts a thread goes without [thread_ts], as the gate's does. Like
-    {!send_reply}, only the bot token of [keeper_name]'s own app is used. *)
-
 module For_testing : sig
   val with_sender_team :
     clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

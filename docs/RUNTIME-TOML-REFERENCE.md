@@ -625,7 +625,7 @@ assignments. Unknown keys are load errors.
 | Key | Meaning |
 | --- | --- |
 | `default` | the runtime binding id used when nothing more specific applies. May name a lane or a runtime — lanes resolve first, and a lane name enters on the lane's head (`lib/runtime/runtime.ml`) |
-| `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a guest walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
+| `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a fork or patch walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
 | `max-context` | optional. The widest context window a step may use, in an order, in an internal job (§7) or in a media seat. An order's own `max-context` takes its place. Refused in a file without steps |
 
 ### `[runtime.orders.<name>]` — which model answers first

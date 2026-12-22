@@ -262,11 +262,10 @@ let fall_through ?(setup = fun (_ : F.t) -> ()) ?held ~account ~absent ~present 
   check string (label ^ ", granted") present (run ~granted:true)
 ;;
 
-(* RFC a-keeper-answers-its-slack-guests §3.1: only an account no link names
-   and a linked person the Keeper refuses become guests. A held unlink, a
-   disabled person, a held revocation of the person and a person without the
-   turn permission stay refused though a grant names them; a person the
-   Keeper answers stays theirs. *)
+(* Only an account no link names and a linked person the Keeper refuses become
+   guests. A held unlink, a disabled person, a held revocation of the person
+   and a person without the turn permission stay refused though a grant names
+   them; a person the Keeper answers stays theirs. *)
 let only_two_refusals_fall_through_to_a_guest_grant () =
   fall_through ~account:"U0STRANGER" ~absent:"guest_refused_not_a_guest" ~present:"guest"
     "not linked";
@@ -414,7 +413,6 @@ let turn_owner ?route keeper =
   | Ok (Keeper_turn_driver.Fork_walk _) -> "fork"
   | Ok (Keeper_turn_driver.Patch_walk _) -> "patch walk"
   | Ok Keeper_turn_driver.One_shot_walk -> "one-shot"
-  | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) -> "guest walk"
   | Error (_ : Agent_core.Error.t) -> "refused"
 ;;
 

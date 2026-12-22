@@ -93,13 +93,6 @@ Fusion 잭(`fusion:<프리셋>`)은 케이블이 `in.deliberate` 로 부른 심�
 - 받은 키퍼는 어느 검사가 어느 Task 에서 어떻게 끝났는지를 문장으로 읽습니다. 예: `Check page on Task task-1, started by ana, passed. Check whether there is work for you.`
 - 검사를 거쳐 넘기는 패치의 예는 [사무 시나리오 3.4](patchbay-office-scenarios.md#34-안내-페이지-04-notice-page-checktoml) 에 있습니다.
 
-### Slack 손님
-
-운영 Keeper 에는 Slack 손님용 잭이 둘 있습니다. `keeper:<이름>.out.guest_message` 는 손님이 말을 걸면 울리고,
-`keeper:<이름>.in.guest_reply` 는 검토를 통과한 답을 손님에게 보냅니다. 둘 사이에는 패치가 선언한 walk 만 둘 수 있습니다.
-대시보드에서는 아직 이 잭을 꽂을 수 없어 패치 파일에 적습니다. 예제와 규칙은
-[Slack 안내서](slack-keeper-app.ko.md#7-slack-손님-받기)에 있습니다.
-
 ### 저장 권한
 
 쓰기 권한이 있으면 Keeper·그룹으로 보내는 케이블과 Add-on 출력, 관측 새로고침

@@ -486,7 +486,6 @@ let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category 
   | Runtime_toml_namespace.Voice
   | Runtime_toml_namespace.Voice_bridge
   | Runtime_toml_namespace.Slack
-  | Runtime_toml_namespace.Slack_guests
   | Runtime_toml_namespace.Slack_socket
   | Runtime_toml_namespace.Slack_files
   | Runtime_toml_namespace.Slack_events

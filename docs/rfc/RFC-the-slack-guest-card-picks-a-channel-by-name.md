@@ -7,7 +7,7 @@ updated: 2026-12-18
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-keeper-answers-its-slack-guests", "the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels", "a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names"]
+related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels", "a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names"]
 ---
 
 # Slack 손님 카드는 Keeper 앱이 들어간 채널을 이름으로 고르게 한다

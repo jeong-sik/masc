@@ -164,8 +164,8 @@ spare = "<lane id>"
 
 - 사람 Keeper 의 턴(`Person_keeper_turn`)은 넘어가지 않는다.
   호스트 런타임은 사람의 턴을 거절한다(`lib/runtime/runtime_account_access.mli:447-450`). 사람의 턴은 배정된 런타임만 부른다(`runtime_account_access.ml:483`).
-- 손님 walk(`Guest_walk`)는 넘어가지 않는다. 사람 Keeper 가 받은 손님은 주인의 런타임에서만 돈다.
-  운영자 Keeper 가 받은 손님은 이 RFC 에서 넘기지 않는다(정한 것 3).
+- 사람 Keeper 의 손님 턴(`Person_keeper_guest_turn`)도 넘어가지 않는다. 주인의 런타임에서만 돈다.
+  운영자 Keeper 의 손님 턴은 운영자 Keeper 턴이라 넘어간다(정한 것 3).
 - one-shot walk(`One_shot_walk`), fusion 자리, Lane Add-on sampling 은 Keeper 턴이 아니다. 넘어가지 않는다.
 - exact lane(`[runtime.exact_output_lanes]`, `[runtime.addon_exact_lanes]`)은 넘어가지 않는다. exact walk 는 출력 계약이 정한 후보만 걷는다.
 
@@ -213,7 +213,7 @@ spare = "<lane id>"
 | 대기 목록(`lib/server_keeper_waiting_inventory.ml:1551`) | 붙인다. 예비 후보가 돌면 「배정을 바꾸라」고 하지 않는다 |
 | 쉼 보여 주기(`server_provider_rest_broadcast.ml:35`), 위임 후보 행(`lib/keeper/keeper_tool_surface_ops.ml:684`), run context(`lib/keeper/keeper_run_context.ml:88`), 다음 요청 예보(`lib/keeper/keeper_next_request_forecast.ml:803`) | 붙인다. walk 와 같은 목록을 보여 준다 |
 | 문맥 예산(`keeper_unified_turn_pre_dispatch.ml:82`), 첫 후보의 창(`keeper_context_runtime.ml:210`), 진입 런타임(`runtime.ml:2015`), 이미지 턴 재배치(`keeper_turn_driver.ml:2837`) | 붙이지 않는다 |
-| 사람 Keeper, 손님 walk, one-shot, fusion, Lane Add-on sampling(`lib/server/server_lane_addon_sampling.ml:43`) | 붙이지 않는다 |
+| 사람 Keeper(손님 턴 포함), one-shot, fusion, Lane Add-on sampling(`lib/server/server_lane_addon_sampling.ml:43`) | 붙이지 않는다 |
 
 `assignment_walk_order`(`keeper_turn_driver.ml:610`)는 Keeper walk 와 Lane Add-on sampling 이 같이 읽는다.
 walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
@@ -310,7 +310,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
 
 1. 예비 키는 전역 하나다. 넘어가면 안 되는 운영자 Keeper 가 생기면 그때 끄는 길을 더한다.
 2. 런타임 하나에 바로 배정한 운영자 Keeper 도 넘어간다. 바로 배정은 후보 하나인 lane 이다.
-3. 운영자 Keeper 가 받은 손님 walk 는 넘기지 않는다. 계정 확인 요청은 운영자 Keeper 턴과 같지만(`keeper_turn_driver.ml:319`), 손님 walk 는 실패 표시를 남기지 않는 따로 된 walk 다.
+3. 운영자 Keeper 의 손님 턴은 운영자 Keeper 턴이라 넘어간다. 12-21 에 손님 말을 Keeper 턴으로 옮기면서 정했다(RFC `a-slack-guest-speaks-in-the-keepers-chat-queue` §3.8).
 4. 예비 후보까지 모두 실패한 턴은 지금 알리지 않는다. 「후보를 다 썼다」는 사실이라 숫자 문턱은 없다. 7일 기록에서 몇 번인지 세어 본 뒤 다시 정한다.
 5. 결제 거절과 날짜 없는 한도 거절은 알리지 않는다. 이 둘은 관찰한 뒤 정해진 시간이 지나면 풀리고, 다음 호출이 또 거절되면 다시 생긴다. 알리면 막힘이 이어지는 동안 켜짐과 꺼짐이 그 주기마다 되풀이된다. 7일 근사에서 결제는 1번이었다.
    (2026-12-22: 이제 이 거절은 쉼이 끝나도 남는다. 켜짐과 꺼짐이 그 주기마다 되풀이된다는 이유는 없어졌다. 알릴지는 운영자가 다시 정한다. 그때까지 알리지 않는다.)
@@ -332,7 +332,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
    - 사람의 런타임은 예비 후보로 붙지 않는다.
    - 두 lane 에 같은 후보가 있으면 후보 목록에 한 번만 든다. 최소 요청 뒤 본 요청을 보내는 경우에도 같은 후보다(`keeper_scope_probe.ml:130`).
    - 재개 walk 에서 쉼과 실패 표시 조건이 같으면 직전 실패 후보는 미시도 예비 후보 뒤에 온다. 예비 후보가 모두 말한 시각까지 쉬면 그 후보를 건너뛴다.
-   - 사람 Keeper 턴, 운영자 Keeper 가 받은 손님 walk, Lane Add-on sampling 의 후보에는 예비 후보가 붙지 않는다.
+   - 사람 Keeper 턴(손님 턴 포함), Lane Add-on sampling 의 후보에는 예비 후보가 붙지 않는다.
    - 없는 lane id 나 exact lane id 는 설정을 읽을 때 거절한다.
    - lane 이름을 바꾸면 `spare` 도 따라 바뀐다.
 2. 알림 계산

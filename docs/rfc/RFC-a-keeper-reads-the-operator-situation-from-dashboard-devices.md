@@ -77,7 +77,7 @@ Keeper 는 도구 하나로 「휴대폰: 회사 안, 12:40 / 노트북: 화면 
   - person Keeper 의 턴은 바깥 사람(`External`)을 모두 그 주인으로 본다(`:40`). 확인한 사실이 아니다.
   - Fleet 턴이 아닌 walk(Fork, Patch, Guest, One-shot)의 자율 깨어남도 operator Keeper 의 것처럼 `Autonomous_wake None` 이 된다(`:43-48`).
   - 예약 틱(`Schedule_tick`)은 이 함수가 만들지 않는다.
-- walk 의 주인은 닫힌 타입이다(`lib/keeper/keeper_turn_driver.mli:305-323`). Fork walk 는 도구를 모두 끄고 돈다(`:311`). Guest walk 는 도구 없이 시작한다(`:299`). Patch walk 는 선언한 도구만 받는다.
+- walk 의 주인은 닫힌 타입이다(`lib/keeper/keeper_turn_driver.mli:305-323`). Fork walk 는 도구를 모두 끄고 돈다(`:311`). Patch walk 는 선언한 도구만 받는다.
 - 자율 깨어남 프롬프트는 답한 Ask 를 그 답한 사람과 같이 싣는다(`lib/keeper/keeper_input_speaker.mli:39-43` `answered_asks`).
   - 답한 사람의 `Owner` 는 인증한 사실이 아니라 「connector 사람도, 다른 Keeper 도, 에이전트 세션도 아님」이다(같은 파일 `:28-29`).
   - 대시보드의 Ask 답 길은 그 Keeper 에 `Private_mutate` 를 묻는다(`lib/server/server_routes_http_keeper_asks.ml:122`). operator Keeper 에서 그 권한은 Admin 세션이나, operator Keeper 를 다루라고 허락받은 Admin 의 PAT 만 가진다(`lib/keeper_access.ml:117-138`).
@@ -452,7 +452,7 @@ type context_scope =
 - 문자열을 보지 않고 닫힌 타입만 본다. 짝마다 갈래를 적고 `_ ->` 로 묶지 않는다. 새 walk 주인이나 말한 쪽을 더하면 컴파일러가 빠진 갈래를 잡는다.
 - 줄마다의 까닭:
   - person Keeper 는 지금 도구가 없다(§1.3). 도구를 받게 되면 바깥 사람을 주인으로 보는 규칙을 먼저 고치고 이 줄을 다시 정한다.
-  - Fork walk 는 도구를 모두 끄고, Guest walk 는 도구 없이 시작한다. Patch walk 는 선언한 도구만 받고, One-shot walk 는 완료 리뷰 같은 한 번짜리 일이다. 운영자의 상황을 읽을 일이 아니다.
+  - Fork walk 는 도구를 모두 끈다. Patch walk 는 선언한 도구만 받고, One-shot walk 는 완료 리뷰 같은 한 번짜리 일이다. 운영자의 상황을 읽을 일이 아니다.
   - Ask 답의 `Owner` 는 대시보드 Ask 답 길로 온 답이다. operator Keeper 에서 그 길은 Admin 세션이나 operator Keeper 를 다루는 Admin 의 PAT 만 쓴다(§1.3). 그래서 Admin 기기 전부를 읽게 둔다.
   - 예약 틱(`Schedule_tick`)은 짝에 없다. `Keeper_turn_principal` 이 만들지 않는다(§1.3).
 - 범위는 주인처럼 도구 묶음에 넘어간다(§1.3). 턴이 없는 호출(시험, 직접 dispatch)은 `Refused` 다.

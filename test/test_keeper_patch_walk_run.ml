@@ -335,11 +335,11 @@ let test_owner_and_input_pair () =
   check bool "a patch walk takes its event" true (pairs owner (Sessionless Patch_walk));
   List.iter
     (fun input -> check bool "a patch walk takes nothing else" false (pairs owner input))
-    [ Sessionless Fork_snapshot; Sessionless Slack_guest; Sessionless Completion_review;
+    [ Sessionless Fork_snapshot; Sessionless Completion_review;
       Keeper_history { trace_id = "trace-1" } ];
   check bool "a one-shot walk does not take a patch walk's event" false
     (pairs Keeper_turn_driver.One_shot_walk (Sessionless Patch_walk));
-  (* A patch walk stays on its host's own assignment, as a guest walk does. *)
+  (* A patch walk stays on its host's own assignment, as a fork walk does. *)
   match Keeper_turn_driver.spill_of_walk_owner owner with
   | Runtime.Own_assignment_only -> ()
   | Runtime.Operator_keeper_spill -> fail "a patch walk spilled into the spare lane"

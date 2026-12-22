@@ -65,8 +65,7 @@ let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
      Keeper's turn does, and a guest there is nobody to act for. *)
   | Keeper_turn_driver.Person_keeper_guest_turn _
   | Keeper_turn_driver.Fleet_keeper_turn _ | Keeper_turn_driver.Fork_walk _
-  | Keeper_turn_driver.Patch_walk _ | Keeper_turn_driver.Guest_walk _
-  | Keeper_turn_driver.One_shot_walk ->
+  | Keeper_turn_driver.Patch_walk _ | Keeper_turn_driver.One_shot_walk ->
     (match input_speaker with
      | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) ->
        Laws.Autonomous_wake None

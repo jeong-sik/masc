@@ -3,13 +3,12 @@
    ({!Slack_sender_gate_rig}): a guest's message is a turn of the Keeper's
    chat queue as the owner's is, the turn start judges the guest the gate
    admitted, no fork takes a guest's message, and a thread a guest called is
-   joined for everyone. Also the bot token an answer is posted with. *)
+   joined for everyone. *)
 
 open Alcotest
 open Masc
 module Rig = Slack_sender_gate_rig
 module Access = Slack_sender_access
-module G = Server_slack_in_process_gateway
 module Gw = Slack_gateway_state
 
 let guest = "U0GUEST1"
@@ -272,70 +271,6 @@ let a_guest_s_unmentioned_channel_message_is_not_kept () =
   check (list string) "nobody is told" [] !(rig.ephemerals)
 ;;
 
-(* ---- the bot token a guest's answer is posted with (§3.6) ---- *)
-
-let token_label = function
-  | Ok token -> "token " ^ token
-  | Error Slack_app.Slack_disabled -> "slack disabled"
-  | Error (Slack_app.Slack_config_invalid (_ : string)) -> "config invalid"
-  | Error (Slack_app.App_unreachable Slack_app.No_app_file) -> "no app file"
-  | Error (Slack_app.App_unreachable (Slack_app.App_not_started (_ : Slack_app.refusal))) ->
-    "not started"
-  | Error (Slack_app.App_unreachable Slack_app.App_verifying) -> "verifying"
-  | Error (Slack_app.App_unreachable (Slack_app.App_closed Slack_app.Gateway_unavailable)) ->
-    "closed, no gateway"
-  | Error (Slack_app.App_unreachable (Slack_app.App_closed (Slack_app.Identity _))) ->
-    "closed, identity"
-  | Error (Slack_app.App_unreachable (Slack_app.App_closed (Slack_app.Rejected _))) ->
-    "closed, rejected"
-;;
-
-let with_keeper_apps entries f =
-  Fun.protect
-    ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
-    (fun () ->
-      Slack_apps.set_keeper_apps ~folder_problems:[] entries;
-      f ())
-;;
-
-let starting = [ Rig.keeper, Slack_apps.Starting { bot_token = "xoxb-own" } ]
-
-let hello ~app_id =
-  Slack_apps.claim_keeper_hello ~keeper_name:Rig.keeper
-    ~bot:{ Slack_app.bot_user_id = "U0OWNBOT"; team_id = Rig.team; bot_app_id = "A0OWN"; bot_name = None; team_name = None }
-    ~app_id:(Some app_id)
-;;
-
-(* A Keeper's app answers with its own token once its [hello] opened it: an
-   app that closed, or a Keeper without an app file, posts nothing. *)
-let each_app_answers_with_its_own_token () =
-  Rig.with_temp_base @@ fun () ->
-  Eio_main.run @@ fun env ->
-  let token () = token_label (Slack_apps.bot_token_for ~keeper_name:Rig.keeper) in
-  let posted () =
-    match
-      G.send_reply ~keeper_name:Rig.keeper ~clock:(Eio.Stdenv.clock env) ~channel_id:Rig.channel
-        ~thread_ts:"1710000000.000001" ~text:"an answer"
-    with
-    | Error (G.Reply_app_unreachable error) -> "unreachable: " ^ token_label (Error error)
-    | Error (G.Reply_not_sent (_ : Slack_rest_client.error)) -> "sent and failed"
-    | Ok (_ : string) -> "sent"
-  in
-  with_keeper_apps starting (fun () ->
-    check string "a Keeper app before its hello" "verifying" (token ());
-    (match hello ~app_id:"A0OWN" with
-     | Ok () -> ()
-     | Error (_ : Slack_app.identity_rejection) -> fail "the hello did not open the app");
-    check string "an open Keeper app" "token xoxb-own" (token ()));
-  with_keeper_apps starting (fun () ->
-    (match hello ~app_id:"A0SOMEONE" with
-     | Error (_ : Slack_app.identity_rejection) -> ()
-     | Ok () -> fail "a hello of another app id opened the app");
-    check string "a closed Keeper app" "unreachable: closed, identity" (posted ()));
-  with_keeper_apps [] (fun () ->
-    check string "a Keeper without an app file" "unreachable: no app file" (posted ()))
-;;
-
 let cases =
   [ test_case "a direct message" `Quick a_guest_s_direct_message_is_a_turn
   ; test_case "the Messages tab" `Quick the_messages_tab_is_a_guest_s_turn
@@ -346,8 +281,4 @@ let cases =
   ; test_case "a thread the guest called" `Quick a_thread_a_guest_called_is_joined
   ; test_case "an unmentioned channel message" `Quick a_guest_s_unmentioned_channel_message_is_not_kept
   ]
-;;
-
-let reply_token_cases =
-  [ test_case "each app's own token" `Quick each_app_answers_with_its_own_token ]
 ;;

@@ -7,8 +7,7 @@
 ; approval presser is judged by their link, and an untrusted zone turns
 ; every entry into a retry. A Keeper's guests: a guest's message is a turn
 ; of the chat queue that the turn start judges a guest's, no fork takes it,
-; a thread a guest called is joined, and the bot token an answer is posted
-; with. A person's reaction on the bot's message
+; and a thread a guest called is joined. A person's reaction on the bot's message
 ; opens a turn in that message's thread. The verdict of each decision on each path
 ; is checked without the gateway. A link code sent by direct message links
 ; the writer's account to the person who took it, and a guest code sent the

@@ -44,13 +44,13 @@ type t =
           adapter runs, so no task reference or Gate session check is reached.
           The candidate that is the continuation's runtime can take it. *)
   | Guest_sessions_in_server_home
-      (** A Slack guest walk reached a client that keeps the sessions it saves
-          in the masc server's own home
-          ({!Runtime_acp_client.Server_home}), where the guest's words would
-          stay after the walk for the Keeper's owner and every later host of
-          that client. The turn driver refuses it before the runtime adapter
-          runs. A candidate whose client saves in a home of the walk's own,
-          or saves nothing, can take the walk. *)
+      (** A sessionless fork or patch walk reached a client that keeps the
+          sessions it saves in the masc server's own home
+          ({!Runtime_acp_client.Server_home}), where the walk's input would
+          stay after the walk for every later host of that client. The turn
+          driver refuses it before the runtime adapter runs. A candidate whose
+          client saves in a home of the walk's own, or saves nothing, can take
+          the walk. *)
 
 val all : t list
 (** Every constructor, in declaration order. *)

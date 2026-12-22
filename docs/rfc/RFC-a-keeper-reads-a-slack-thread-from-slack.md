@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-15
 updated: 2026-12-18
 author: vincent
-related: ["a-keeper-answers-its-slack-guests", "a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent"]
+related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent"]
 ---
 
 # RFC a-keeper-reads-a-slack-thread-from-slack: Keeper 가 Slack 스레드를 Slack 에서 읽어요
@@ -31,7 +31,7 @@ Keeper 를 스레드 중간에 부르면 앱이 들어오기 전의 글처럼 �
 | Slack 용 읽기 모드 | `local` 하나 | 같은 파일 578행 |
 | Discord 스레드 | 부모 채널이 연결돼 있고, 게이트웨이가 그 스레드를 등록했거나 대화 정보가 부모를 알려 주면 스레드 채널도 읽어요 | 같은 파일 `discord_bound_channel_of` 와 그 위 주석 |
 | 새 스레드 답글이 턴이 되는 조건 | `trigger_policy` 기본값 `mention_or_thread`: 멘션, Keeper 가 들어간 스레드의 답글 | `docs/guides/slack-keeper-app.ko.md` 「어떤 글이 턴이 되나」 |
-| 손님 대화에서 스레드 글을 읽어 넣는 일 | 하지 않는 일로 정해 둠(사용자 결정) | `RFC-a-keeper-answers-its-slack-guests` §4 |
+| 손님 말 | 주인 말과 같이 Keeper 턴이 돼요. 손님 턴도 Keeper 도구를 써요 | `RFC-a-slack-guest-speaks-in-the-keepers-chat-queue` §3.1, §3.8 |
 
 Keeper 가 부르기 전의 스레드 글을 모르는 이유는 둘이에요.
 
@@ -73,7 +73,7 @@ Keeper 가 부르기 전의 스레드 글을 모르는 이유는 둘이에요.
 
 Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종류(네트워크, 429, Slack 의 거절, 모양이 틀린 응답)만 도구 오류 코드로 옮겨요.
 
-이 모드는 Keeper 턴이 부르는 도구에만 열어요. 손님 walk(손님 말에 답하는 일회용 실행)에는 열지 않아요. 스레드 글에는 주인과 다른 손님의 말이 섞여 있어서, 읽은 글이 한 손님의 대화 맥락에 들어가면 그 손님이 쓰지 않은 말이 그 손님의 대화가 돼요. 손님 walk 에 줄 도구를 고르는 쪽(`RFC-a-patch-cable-runs-a-named-keeper-walk`, 아직 병합 전)은 이 도구를 「줄 수 없는 읽기 도구」로 분류해야 해요.
+이 모드는 Keeper 턴이 부르는 도구에 열어요. 손님 말도 Keeper 턴이 되므로(`RFC-a-slack-guest-speaks-in-the-keepers-chat-queue`) 손님 턴도 이 도구를 써요. 스레드 글에는 주인과 다른 손님의 말이 섞여 있어요. 손님 턴에 줄 도구를 거르는 일은 그 RFC 다음 RFC 가 Patchbay 에 둬요.
 
 ### 2.4 채널의 최근 글
 
@@ -83,7 +83,7 @@ Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종�
 - Slack 쪽은 `conversations.history` 를 Keeper 가 부를 때 한 쪽 읽어요. 인자와 결과는 §2.1 의 스레드 읽기와 같고 `thread_ts` 만 없어요. 글은 Slack 이 주는 대로 최신 글이 먼저예요. 파일과 반응도 스레드 글처럼 실어요. 글마다 `writer`(글쓴이가 이 턴의 주인공과 어떤 사이인지)도 스레드와 같은 판정으로 실어요. 같은 Slack 글이 읽는 모드에 따라 처지 표시가 있다 없다 하지 않게 하려는 거예요. 판정에 쓰는 자리(`place`)는 읽는 채널이에요.
 - 이어 읽기는 스레드처럼 커서로만 해요. `Slack_rest_client.channel_messages` 가 같은 메서드를 커서 규칙으로 읽어요. 폴 레인이 쓰는 `conversations_history` 의 시간 범위 판정은 그대로 둬요.
 - Slack 은 채널 기록에 스레드 답글을 넣지 않아요. 채널로도 보낸 답글만 예외예요. `thread_ts` 가 자기 `ts` 와 같은 글이 스레드를 연 글이고, Keeper 는 그 `ts` 로 `mode=thread` 를 불러 답글을 읽어요.
-- 채널 선택, 토큰, 쓴 사람의 워크스페이스 채우기, 오류 코드는 §2.2·§2.3 과 같아요. 손님 walk 에 열지 않는 까닭도 같아요.
+- 채널 선택, 토큰, 쓴 사람의 워크스페이스 채우기, 오류 코드는 §2.2·§2.3 과 같아요.
 
 ### 2.5 층
 
@@ -95,7 +95,6 @@ Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종�
 
 - 턴마다 스레드 글을 자동으로 넣는 일. 손님 RFC 의 결정을 따라 Keeper 가 골라요.
 - 스레드 전용 저장소나 주기적으로 갱신하는 캐시를 만드는 일. 기존 도구 결과가 클 때는 저장소에 보관하고 참조로 나눠 읽을 수 있어요(`lib/tool_projection/tool_projection.ml:147-166,185-193`).
-- 손님 walk 에 `thread` 모드를 주는 일. 이유는 §2.3 에 적었어요. 손님 대화 키(`keeper_slack_guest_conversation.ml` 의 `key`)는 지금 `engine_name`, `team_id`, `channel_id`, `thread` 로만 나뉘고 손님별 구분이 없어요. 손님별로 나누는 일은 손님 답변 쪽에서 따로 다루고 있어서 이 RFC 는 건드리지 않아요.
 - user 토큰과 새 scope.
 - Discord 변경. 스레드 채널은 이미 `messages` 모드의 연결 검사를 통과할 수 있어요. 실제 스레드로 읽어 본 적은 없어요.
 

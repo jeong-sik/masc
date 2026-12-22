@@ -31,7 +31,7 @@ type host_refusal =
   | Persona_unreadable of string
 
 (* The host as its own turns read it: the persisted meta with the profile
-   laid over it, as [Server_slack_guest_host.persona] reads a guest's host. *)
+   laid over it. *)
 let resolve_host ~(config : Workspace.config) name =
   match Runtime_account_access.engine_keeper_admission name with
   | Runtime_account_access.Authz_uncertain -> Error Authorization_undecided

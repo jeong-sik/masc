@@ -6,18 +6,22 @@
     ledger root own generations independently of SQLite and are retired after
     the corresponding data file disappears. Changed/cold files verify their
     prefix content in the blocking worker without locking out appenders.
-    This costs O(existing prefix bytes) on a changed ledger, including ordinary
-    appends. The prefix is hashed at most once per advance, and again only when
-    the file's inode/size/mtime/ctime changed during the scan. The observation
-    a read verified is also written beside its continuity record, without
-    fsync, so a later process skips the proof for a file that still reads
-    exactly so against exactly that continuity; a missing or stale one means
-    the prefix is read again. That post-scan check and the
+    A file that grew since this process last read it is verified from the last
+    line it scanned then, so an ordinary append costs the rows it added. A file
+    this process has not scanned, or one that changed without growing, costs
+    O(existing prefix bytes). The check runs at most once per advance, and
+    again only when the file's inode/size/mtime/ctime changed during the scan.
+    The observation a read verified is also written beside its continuity
+    record, without fsync, so a later process skips the proof for a file that
+    still reads exactly so against exactly that continuity; a missing or stale
+    one means the prefix is read again. That post-scan check and the
     unchanged-observation fast path both assume the filesystem
     reports external modification of ledger and continuity files in
     inode/size/mtime/ctime; neither is byte
-    proof against metadata-preserving raw edits. Storage ownership optimization
-    is separate.
+    proof against metadata-preserving raw edits. Nor is the check of a file
+    that grew proof against an edit that leaves the last scanned line where and
+    as it was: the ledger is append-only, and every row read back is checked
+    against its index entry. Storage ownership optimization is separate.
 
     There is no gate. Each read advances the index to the ledger's
     current end before it queries, so "is the index current" is not a

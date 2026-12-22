@@ -3546,6 +3546,156 @@ let test_frontier_restarts_a_same_inode_rewrite ~grow ~rebuild () =
     Alcotest.(check int) "the new run is read once" 0 (List.length (read second.frontier).rows))
 ;;
 
+(* The ledger is append-only, so a file that grew is checked from the last line
+   scanned and not from its first byte. An edit of an earlier line that moves
+   nothing is what tells the two apart: it is not looked for, and only the
+   appended row is new. *)
+let test_a_grown_file_is_checked_from_its_last_line () =
+  with_tmp_log (fun () ->
+    let module Index = Keeper_tool_call_index in
+    let store = log_store () in
+    let read after = match Index.rows_after ~store ~keeper_name:"alice" ~after ~project:Option.some with
+      | Ok batch -> batch | Error detail -> Alcotest.fail detail in
+    write_rows store ~keeper:"alice" ~count:3 ~base_ts:(Unix.gettimeofday ()) ~label:"aaa";
+    let first = read Index.empty_frontier in
+    Alcotest.(check int) "first read sees every row" 3 (List.length first.rows);
+    let path = match Keeper_tool_call_log.current_log_path () with
+      | Some path -> path | None -> Alcotest.fail "missing fixture ledger path" in
+    let edited = String_util.replace_substring ~needle:"alice-aaa-0" ~by:"alice-bbb-0" (Fs_compat.load_file path) in
+    let fd = Unix.openfile path [ Unix.O_WRONLY ] 0o600 in
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+      ignore (Unix.write_substring fd edited 0 (String.length edited) : int));
+    write_rows store ~keeper:"alice" ~count:1 ~base_ts:(Unix.gettimeofday ()) ~label:"new";
+    let second = read first.frontier in
+    Alcotest.(check (list string)) "only the appended row is new evidence" [ "alice-new-0" ]
+      (tool_names (List.map (fun (row : _ Index.positioned) -> row.value) second.rows)))
+;;
+
+(* A ledger line as the test below writes it. *)
+type written_line =
+  | Blank
+  | Row of
+      { name : string
+      ; pad : int
+      }
+
+let text_of_written_line = function
+  | Blank -> ""
+  | Row { name; pad } ->
+    Yojson.Safe.to_string
+      (`Assoc
+         [ "keeper", `String "alice"
+         ; "tool", `String name
+         ; "ts", `Int 1
+         ; "pad", `String (String.make pad 'x')
+         ])
+;;
+
+(* What a read hands over is the rows the file gained, or every row when a line
+   already read was cut or written over, however the file grew afterwards. A
+   process that has not read the file answers as one that has. *)
+let test_a_read_hands_over_what_the_file_gained () =
+  with_tmp_log (fun () ->
+    let module Index = Keeper_tool_call_index in
+    let state = Random.State.make [| 20261222 |] in
+    let pick n = Random.State.int state n in
+    let store = log_store () in
+    let ledger_dir = Dated_jsonl.base_dir store in
+    (* The store makes the day file. What is in it is written here. *)
+    write_rows store ~keeper:"alice" ~count:1 ~base_ts:(Unix.gettimeofday ()) ~label:"made";
+    let path = match Keeper_tool_call_log.current_log_path () with
+      | Some path -> path | None -> Alcotest.fail "missing fixture ledger path" in
+    let serial = ref 0 in
+    let new_name () = incr serial; Printf.sprintf "row-%06d" !serial in
+    let new_row () = Row { name = new_name (); pad = (if pick 20 = 0 then 70_000 else 13 * pick 20) } in
+    (* The last line is a row: a blank one reads the same in any file. *)
+    let new_lines () =
+      List.init (pick 3) (fun _ -> if pick 4 = 0 then Blank else new_row ()) @ [ new_row () ] in
+    let bytes_of lines = String.concat "" (List.map (fun line -> text_of_written_line line ^ "\n") lines) in
+    let lines = ref [] in
+    (* A row whose writer stopped half way. *)
+    let torn = ref None in
+    let halves row =
+      let text = text_of_written_line row in
+      let half = String.length text / 2 in
+      String.sub text 0 half, String.sub text half (String.length text - half) in
+    let cut_to kept =
+      Unix.truncate path (String.length (bytes_of kept));
+      lines := kept;
+      torn := None in
+    let append added =
+      cut_to !lines;
+      Test_file_fixture.append_bytes path (bytes_of added);
+      lines := !lines @ added in
+    let write_over () =
+      let over = List.map (function
+        | Blank -> Blank
+        | Row { name = _; pad } -> Row { name = new_name (); pad }) !lines in
+      let bytes = bytes_of over in
+      let fd = Unix.openfile path [ Unix.O_WRONLY ] 0o600 in
+      Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+        ignore (Unix.write_substring fd bytes 0 (String.length bytes) : int));
+      lines := over in
+    let change () =
+      match pick 6 with
+      | 0 ->
+        (match !torn with
+         | None ->
+           let row = new_row () in
+           Test_file_fixture.append_bytes path (fst (halves row));
+           torn := Some row
+         | Some row ->
+           Test_file_fixture.append_bytes path (snd (halves row) ^ "\n");
+           lines := !lines @ [ row ];
+           torn := None)
+      | 1 ->
+        let held = List.length !lines in
+        cut_to (List.take (if pick 4 = 0 then pick held else Int.max 0 (held - 1 - pick 3)) !lines);
+        append (new_lines ())
+      | 2 ->
+        write_over ();
+        if pick 2 = 0 then append (new_lines ())
+      | _ -> append (new_lines ()) in
+    (* Two changes within one tick of the file clock would read as one. *)
+    let clock = ref 1_000_000. in
+    let change () =
+      change ();
+      clock := !clock +. 1.;
+      Unix.utimes path !clock !clock in
+    let read after = match Index.rows_after ~store ~keeper_name:"alice" ~after ~project:Option.some with
+      | Ok batch -> batch | Error detail -> Alcotest.fail detail in
+    let check_rows what expected (batch : _ Index.batch) =
+      Alcotest.(check (list string)) what
+        (List.rev (List.filter_map (function Blank -> None | Row { name; pad = _ } -> Some name) expected))
+        (tool_names (List.map (fun (row : _ Index.positioned) -> row.value) batch.rows)) in
+    let rec gained ~seen now =
+      match seen, now with
+      | [], rest -> Some rest
+      | line :: seen, held :: now when line = held -> gained ~seen now
+      | _ :: _, ([] | _ :: _) -> None in
+    let rec go turn ~seen ~frontier =
+      if turn <= 200 then (
+        for _ = 0 to pick 2 do change () done;
+        (match pick 8 with
+         | 0 -> Index.forget_for_ledger ~ledger_dir
+         | 1 ->
+           Index.forget_for_ledger ~ledger_dir;
+           Unix.unlink (Index.database_path ~ledger_dir)
+         | _ -> ());
+        let batch = read frontier in
+        let gained = gained ~seen !lines in
+        check_rows (Printf.sprintf "turn %d" turn) (Option.value gained ~default:!lines) batch;
+        Alcotest.(check bool) (Printf.sprintf "turn %d keeps what was read" turn)
+          (Option.is_some gained)
+          (not (Index.equal_frontiers Index.empty_frontier batch.retained));
+        go (turn + 1) ~seen:!lines ~frontier:batch.frontier) in
+    cut_to [];
+    append (new_lines ());
+    let first = read Index.empty_frontier in
+    check_rows "the first read" !lines first;
+    go 1 ~seen:!lines ~frontier:first.frontier)
+;;
+
 (* The same rewrite, landing after the index proved the prefix and before it
    finished scanning. The scan's own reading cannot vouch for a prefix that
    changed under it, so the read that saw the change must not move the
@@ -4235,6 +4385,10 @@ let () =
             (test_frontier_restarts_a_same_inode_rewrite ~grow:true ~rebuild:false)
         ; eio_test "frontier sees larger rewrite even after index loss"
             (test_frontier_restarts_a_same_inode_rewrite ~grow:true ~rebuild:true)
+        ; eio_test "a grown file is checked from its last line"
+            test_a_grown_file_is_checked_from_its_last_line
+        ; eio_test "a read hands over what the file gained"
+            test_a_read_hands_over_what_the_file_gained
         ; eio_test "frontier restarts a rewrite during the scan"
             test_frontier_restarts_a_rewrite_during_the_scan
         ; eio_test "frontier survives index file deletion"

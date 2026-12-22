@@ -117,8 +117,9 @@ let text report =
     | Rejected (key, count) -> line "  • %s  %d" (code key) count) report.failures;
   line "\nObserved channels  /  First to last reproduced answer. Changes cannot prove uptime.";
   List.iter (fun (c : channel) ->
-    line "  %s  ·  %d answers  ·  %d unexplained  ·  %d drift"
-      c.name (reproduced c.counts) (count c.counts Unexplained) (count c.counts Drift);
+    line "  %s  ·  %d answers  ·  %d unexplained  ·  %d unexplained without an answer  ·  %d drift"
+      c.name (reproduced c.counts) (count c.counts Unexplained) (count c.counts Unexplained_unanswered)
+      (count c.counts Drift);
     Option.iter (fun s -> line "    %s  →  %s  (%s)" (timestamp s.first) (timestamp s.last) (duration s)) c.span;
     List.iter (fun (reason, count) ->
       line "    unanswered  %-16s  %d" (L.unavailable_name reason) count) (missing c.counts))

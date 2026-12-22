@@ -1233,12 +1233,13 @@ masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
 The report replays each stored request with the current Rocq-extracted clock.
 A changed choice (`drift`) fails the check even if the old model and the
 station agreed. Only reproduced answers contribute to the first and last
-answer times for each channel. A row whose answer is missing is replayed too:
-if no rule explains what aired, it counts as `unexplained_unanswered` and
-fails the check. One difference can match several rules from
-§6.1. Each such difference counts once under `explained`. The JSON output includes the
-per-channel totals, observation spans, all rule counts and the original line
-numbers for unresolved observations.
+answer times for each channel. A row whose answer did not arrive (`starting`,
+`late` or `exited`) is replayed too. If no rule explains what aired, the row
+counts as `unexplained_unanswered` instead of `unanswered` and fails the check.
+One difference can match several rules from §6.1. Each such difference counts
+once under `explained`. The JSON output includes the per-channel totals,
+observation spans, all rule counts and the original line numbers for
+unresolved observations.
 
 The command exits 0 when every known channel spans at least 72 hours and
 every difference is explained. It exits 1 for insufficient observations,

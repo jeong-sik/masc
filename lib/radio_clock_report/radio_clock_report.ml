@@ -121,7 +121,8 @@ let classify line ({ channel; at; event } : L.t) acc =
           let current = Radio_clock_wire.choice request in
           match assess current with
           | S.Unexplained -> difference Unexplained_unanswered None current
-          | S.Matched | S.Explained _ | S.Drift _ -> Unanswered why, acc)
+          | S.Drift replayed -> difference Drift None replayed
+          | S.Matched | S.Explained _ -> Unanswered why, acc)
       | L.Recorded recorded -> (
           match assess recorded with
           | S.Drift current -> difference Drift (Some recorded) current

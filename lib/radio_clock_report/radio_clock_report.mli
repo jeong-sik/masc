@@ -14,15 +14,17 @@ type status =
   | Fault
   | Between
   | Unreadable
-(** A row without an answer is replayed too. It is [Unexplained_unanswered]
-    when what aired is not the replayed choice and no rule explains it. Such
-    a row is no reproduced answer and extends no span. *)
+(** A row whose answer was [Starting], [Late] or [Exited] is replayed too. It
+    is [Unexplained_unanswered] instead of [Unanswered] when what aired is not
+    the replayed choice and no rule explains it. Such a row is no reproduced
+    answer and extends no span. *)
 
 type counts
 val count : counts -> status -> int
 val total : counts -> int
 val reproduced : counts -> int
 val missing : counts -> (Radio_clock_log.unavailable * int) list
+(** The [Unanswered] rows by reason. [Unexplained_unanswered] rows are not here. *)
 
 type span = { first : float; last : float }
 type channel = { name : string; counts : counts; span : span option }
@@ -52,8 +54,9 @@ type t = private {
   issues : (int * issue) list;
   failures : failure list;
 }
-(** [reasons] follows the extracted rule order. None means no differences
-    matched the rule. A row counts as one difference even with many rules.
+(** [reasons] follows the extracted rule order and counts reproduced answers
+    only. None means that no such difference matched the rule. A row counts as
+    one difference even with many rules.
     [issues] retains original line numbers, including gaps from blank lines.
     The stage condition holds exactly when [failures] is empty. *)
 

@@ -17,11 +17,11 @@ type error =
 val error_to_string : error -> string
 
 (** The store in the file at [path]. A file that is missing or empty becomes
-    an empty store that only the file's owner can read. *)
+    an empty store. After it only the file's owner can read the file. *)
 val open_ : path:string -> (t, error) result
 
 (** Which state of the store was read. Every committed answer makes a new
-    one, and no other store has it. *)
+    one. A copy of the file has the same one, and no other store does. *)
 type position
 
 val read : t -> (position * Keeper_knowledge.store, error) result

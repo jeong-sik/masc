@@ -400,10 +400,11 @@ let write_answer db ~number ~at ~read_to operations =
 let close db = ignore (Sql.db_close db : bool)
 let unavailable result = Result.map_error (fun detail -> Unavailable detail) result
 
-(* A write-ahead log can stay beside the file after any answer, and SQLite
-   applies it also to a new file or to a copy that was put back. A rollback
-   journal stays only after an answer that was cut off, until the next call,
-   and SQLite does not apply it to a new file. *)
+(* SQLite can apply a log or a journal that lies beside the file to whatever
+   file is there, unless that file is empty, so a copy that is put back can
+   take up other rows. A write-ahead log can stay after any answer. A
+   rollback journal stays only after an answer that was cut off, at most
+   until the next one is written. *)
 let journal = Sqlite_file.Delete
 
 let reading t f =
@@ -490,16 +491,16 @@ let answers t =
 
 (* SQLite has just made a file that was missing, and a crash can leave one
    empty. Beside an empty file SQLite deletes the journal of an earlier one
-   instead of applying it. The mode is set before the file holds a row. *)
+   instead of applying it. The mode is set before the file holds a row, and
+   on every opening, because a copy that is put back has a mode of its own. *)
 let make_if_empty db path =
   let* found = select db "PRAGMA user_version" [] (fun row -> number row.(0)) in
   let* tables = select db "SELECT count(*) FROM sqlite_schema" [] (fun row -> number row.(0)) in
-  if found = [ version ]
-  then Ok ()
-  else if found = [ 0 ] && tables = [ 0 ]
+  let made = found = [ version ] in
+  if made || (found = [ 0 ] && tables = [ 0 ])
   then (
     Unix.chmod path 0o600;
-    exec db schema)
+    if made then Ok () else exec db schema)
   else Error (Refused (Printf.sprintf "it is not version %d" version))
 ;;
 

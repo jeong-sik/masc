@@ -436,7 +436,10 @@ let an_empty_file_becomes_a_store path =
   Out_channel.with_open_bin path ignore;
   let store = ok (Store.open_ ~path) in
   same "a new store" K.empty (held store);
-  Alcotest.(check int) "its owner's alone" 0o600 (Unix.stat path).st_perm
+  Alcotest.(check int) "its owner's alone" 0o600 (Unix.stat path).st_perm;
+  Unix.chmod path 0o644;
+  same "opened again" K.empty (held (ok (Store.open_ ~path)));
+  Alcotest.(check int) "again its owner's alone" 0o600 (Unix.stat path).st_perm
 ;;
 
 let wrong_stores_are_refused () =

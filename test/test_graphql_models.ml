@@ -23,22 +23,26 @@ max-context = 300000
 display-name = "First login"
 protocol = "claude-code"
 command = "/usr/bin/true"
+account-home = "/nowhere/first"
 
 [providers.second]
 display-name = "Second login"
 protocol = "claude-code"
 command = "/usr/bin/true"
+account-home = "/nowhere/second"
 max-concurrent = 2
 
 [providers.apart]
 display-name = "Kept apart"
 protocol = "claude-code"
 command = "/usr/bin/true"
+account-home = "/nowhere/apart"
 
 [providers.resting]
 display-name = "Turned off"
 protocol = "claude-code"
 command = "/usr/bin/true"
+account-home = "/nowhere/resting"
 enabled = false
 
 [providers.own]
@@ -95,7 +99,8 @@ let with_settings ?(text = settings_text) f =
        @@ fun () ->
        let config = Workspace_utils.default_config base_path in
        ignore (Workspace.init config ~agent_name:None);
-       let config_path = Filename.concat base_path "runtime.toml" in
+       let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+       Fs_compat.mkdir_p (Filename.dirname config_path);
        write config_path text;
        (match Runtime.init_default_degraded_report ~config_path with
         | Ok Runtime.Initialized -> ()

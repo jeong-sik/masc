@@ -1799,9 +1799,51 @@ replacement_check = {read="status", scope="channel", revision="version", tools=%
      load ~mode:"ephemeral" ~invocation:"host_context" {|["send"]|};
      load ~mode:"persistent" ~invocation:"direct" {|["send"]|}])
 
+(* Both packages are valid at every instant. A directory exchange cannot
+   produce a package named one whose schema describes two. The concurrent
+   phase may catch a change or read either whole package. There is no timing
+   assertion, and both stable reads must succeed. *)
+let with_swapped_packages load = with_directory (fun root packages other ->
+  let place folder tag =
+    write (Filename.concat folder "lane.toml")
+      (package ~title:tag () ^
+       "\n[world]\nexact_protocol=1\n[world.exact_outputs.sample]\nschema=\"sample.json\"\n");
+    write (Filename.concat folder "sample.json")
+      (Printf.sprintf {|{"type":"object","properties":{"%s":{"type":"string"}},"additionalProperties":false}|} tag);
+    write (Filename.concat folder "installation.toml")
+      (Printf.sprintf "id=%S\nrun_id=\"game\"\nmanifest_path=\"lane.toml\"\n%s" tag msx_binding)
+  in
+  place packages "one";
+  place other "two";
+  let read () =
+    Result.map (fun (pkg : Lane_addon_types.package) ->
+      match pkg.exact_outputs with
+      | [output] ->
+          (match Yojson.Safe.Util.member "properties" output.schema with
+           | `Assoc [field, _] -> check string "schema and manifest" pkg.title field
+           | _ -> fail "missing schema field");
+          pkg.title
+      | _ -> fail "missing exact output") (load ~root ~packages)
+  in
+  let exchange () = Fs_compat.exchange_paths packages other in
+  check string "original package" "one" (unwrap (read ()));
+  exchange ();
+  check string "replacement package" "two" (unwrap (read ()));
+  let running = Atomic.make true in
+  let worker = Domain.spawn (fun () -> while Atomic.get running do exchange () done) in
+  Fun.protect ~finally:(fun () -> Atomic.set running false; Domain.join worker)
+    (fun () -> for _ = 1 to 100 do ignore (read ()) done);
+  ignore (unwrap (read ())))
+
+let manifest_and_schema_move_together () =
+  with_swapped_packages (fun ~root:_ ~packages ->
+    Lane_addon_manifest.load ~path:(Filename.concat packages "lane.toml")
+    |> Result.map_error Lane_addon_manifest.error_to_string)
+
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
+    [test_case "a schema belongs to the observed package" `Quick manifest_and_schema_move_together;
+     test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
      test_case "camera example names the carried package" `Quick shipped_camera_package;

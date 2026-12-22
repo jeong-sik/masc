@@ -1,4 +1,5 @@
 open Lane_addon_types
+module Files = Lane_addon_package_files
 open Result.Syntax
 type error = Invalid_manifest of string | Io_failure of string
 type execution_kind = Container_runtime of runtime | Host_runtime
@@ -83,7 +84,7 @@ let output_ports world =
    package, so it is read here and becomes part of the package value. The path is
    package-relative like world.skills.directory and must stay inside the package
    after symlinks resolve. *)
-let exact_outputs ?tracked_files ?tracked_realpaths ~directory world =
+let exact_outputs ~tracked_files ~directory world =
   (* The runtime lane key relies on this name rule, so both read it from one place. *)
   let valid_name = Runtime_schema.exact_output_name_valid in
   let read_schema name path =
@@ -97,18 +98,13 @@ let exact_outputs ?tracked_files ?tracked_realpaths ~directory world =
       | resolved -> Ok resolved
       | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR) as error, _, _) ->
           Error (label ^ ": " ^ Unix.error_message error) in
-    Option.iter (fun r -> r := (raw_path, resolved) :: !r) tracked_realpaths;
     let* () = if String.starts_with ~prefix:(directory ^ Filename.dir_sep) resolved then Ok ()
       else Error (label ^ " resolves outside the package directory") in
-    let* () = match Unix.stat resolved with
-      | { Unix.st_kind = Unix.S_REG; _ } as st ->
-          Option.iter
-            (fun r -> r := (resolved, File_version_cache.Strict.version_of_stats st) :: !r)
-            tracked_files;
-          Ok ()
-      | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
-          Error (label ^ " names something that is not a file") in
-    let* schema = try Ok (Yojson.Safe.from_file resolved)
+    let* bytes =
+      match Files.read ~resolved raw_path with
+      | input, bytes -> tracked_files := input :: !tracked_files; Ok bytes
+      | exception Sys_error detail -> Error (label ^ ": " ^ detail) in
+    let* schema = try Ok (Yojson.Safe.from_string bytes)
       with Yojson.Json_error detail -> Error (label ^ ": " ^ detail) in
     let* () = Lane_addon_action.validate_value_schema schema
       |> Result.map_error (fun detail -> label ^ ": " ^ detail) in
@@ -165,9 +161,7 @@ let check_row_actions ~action_tool (presentation : Lane_addon_presentation.t) =
   | [], (Some _ | None) | _ :: _, Some _ -> Ok ()
   | _ :: _, None -> Error "presentation actions require a world.actions.tool"
 type cached_manifest = {
-  resolved_path : string;
-  tracked_realpaths : (string * string) list;
-  tracked_files : (string * File_version_cache.Strict.version) list;
+  files : Files.t list;
   package : Lane_addon_types.package;
 }
 
@@ -175,28 +169,7 @@ let manifest_cache_max_entries = 64
 let manifest_cache_mu = Stdlib.Mutex.create ()
 let manifest_cache : (string, cached_manifest) Hashtbl.t = Hashtbl.create 16
 
-let realpaths_still_match pairs =
-  List.for_all
-    (fun (raw, expected) ->
-       match Unix.realpath raw with
-       | resolved -> String.equal resolved expected
-       | exception Unix.Unix_error _ -> false)
-    pairs
-
-let tracked_manifest_files_match files =
-  List.for_all
-    (fun (path, expected) ->
-       match File_version_cache.Strict.stat_regular path with
-       | Some current -> File_version_cache.Strict.same_version expected current
-       | None -> false)
-    files
-
-let cached_manifest_valid ~path (entry : cached_manifest) =
-  (match Unix.realpath path with
-   | resolved -> String.equal resolved entry.resolved_path
-   | exception Unix.Unix_error _ -> false)
-  && realpaths_still_match entry.tracked_realpaths
-  && tracked_manifest_files_match entry.tracked_files
+let cached_manifest_valid (entry : cached_manifest) = List.for_all Files.current entry.files
 
 let load ~path =
   let cached =
@@ -204,21 +177,16 @@ let load ~path =
       Hashtbl.find_opt manifest_cache path)
   in
   match cached with
-  | Some entry when cached_manifest_valid ~path entry -> Ok entry.package
+  | Some entry when cached_manifest_valid entry -> Ok entry.package
   | Some _ | None ->
     let tracked_files = ref [] in
-    let tracked_realpaths = ref [] in
-    let resolved_path_ref = ref None in
-    let manifest_tracked = ref false in
     let parse () =
-      let path = Unix.realpath path in
-      resolved_path_ref := Some path;
-      (match File_version_cache.Strict.stat_regular path with
-       | Some v ->
-         manifest_tracked := true;
-         tracked_files := (path, v) :: !tracked_files
-       | None -> ());
-      let document = Otoml.Parser.from_file path in
+      let resolved = Unix.realpath path in
+      let directory = Files.directory (Filename.dirname resolved) in
+      let manifest, bytes = Files.read ~resolved path in
+      tracked_files := [manifest; directory];
+      let path = resolved in
+      let document = Otoml.Parser.from_string bytes in
     let read key convert =
       try match Otoml.find_opt document convert key with
         | Some value -> Ok value
@@ -356,7 +324,7 @@ let load ~path =
     let* replacement_check = replacement_check ~tool_invocation ~worker_service ~state_storage ~exported_tools tool_fields in
     let* outputs = output_ports world in
     let* exact_outputs =
-      exact_outputs ~tracked_files ~tracked_realpaths ~directory:(Filename.dirname path) world
+      exact_outputs ~tracked_files ~directory:(Filename.dirname path) world
     in
     (* RFC server-carries-its-exact-worker-packages 3.4: a package that
        declares exact outputs is attached only when it was written for the
@@ -548,6 +516,7 @@ let load ~path =
   in
   let result =
     try Result.map_error (fun detail -> Invalid_manifest detail) (parse ()) with
+    | End_of_file -> Error (Io_failure "package changed while reading")
     | Sys_error message -> Error (Io_failure message)
     | Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR) as error, call, arg) ->
         Error (Invalid_manifest (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
@@ -556,29 +525,21 @@ let load ~path =
     | Otoml.Parse_error (_, message) -> Error (Invalid_manifest message)
     | Otoml.Duplicate_key message -> Error (Invalid_manifest message)
   in
-  (match result, !resolved_path_ref with
-   | Ok package, Some resolved_path
-     when !manifest_tracked ->
-       let entry =
-         { resolved_path
-         ; tracked_realpaths = !tracked_realpaths
-         ; tracked_files = !tracked_files
-         ; package
-         }
-       in
-       if cached_manifest_valid ~path entry then
-         Stdlib.Mutex.protect manifest_cache_mu (fun () ->
-           if not (Hashtbl.mem manifest_cache path)
-              && Hashtbl.length manifest_cache >= manifest_cache_max_entries
-           then Hashtbl.clear manifest_cache;
-           Hashtbl.replace manifest_cache path entry)
-       else
-         Stdlib.Mutex.protect manifest_cache_mu (fun () ->
-           Hashtbl.remove manifest_cache path)
-   | Ok _, (Some _ | None) | Error _, (Some _ | None) ->
-       Stdlib.Mutex.protect manifest_cache_mu (fun () ->
-         Hashtbl.remove manifest_cache path));
-  result
+  (* An inconsistent candidate must not escape to the worker, even on
+     the first load, when there is nothing to invalidate in the cache. *)
+  match result with
+  | Error _ as error -> error
+  | Ok package ->
+      let entry = { files = !tracked_files; package } in
+      if not (cached_manifest_valid entry) then
+        Error (Io_failure "package changed while reading")
+      else (
+        Stdlib.Mutex.protect manifest_cache_mu (fun () ->
+          if not (Hashtbl.mem manifest_cache path)
+             && Hashtbl.length manifest_cache >= manifest_cache_max_entries
+          then Hashtbl.clear manifest_cache;
+          Hashtbl.replace manifest_cache path entry);
+        Ok package)
 
 let resolve_in_workspace ~workspace path =
   let absolute =

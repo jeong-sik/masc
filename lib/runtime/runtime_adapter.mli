@@ -52,6 +52,9 @@ val create_construction : unit -> construction
     HTTP declarations would be forced; direct adapter callers own validation.
     Create another owner when selecting from newly published catalogs. *)
 
+val declarations : construction -> Llm_provider.Catalog_snapshot.t
+(** The catalog selection every binding of this construction reads. *)
+
 (** Why a provider's [catalog-provider] is refused. *)
 type catalog_provider_refusal =
   | Names_no_row  (** It names no AGENT_CORE catalog provider row. *)

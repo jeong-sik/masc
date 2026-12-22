@@ -1,9 +1,6 @@
-(* F941 / masc#25123 — the server's trigger-policy loading is typed and
-   fail-closed, mirroring the Slack sibling: a missing runtime.toml or a
-   missing key is "unset" (default applies); unreadable/malformed TOML, a
-   wrong field type or an invalid policy value is an explicit load error — the
-   gateway must not boot on a policy the operator did not write.
-   [discord.trigger_policy] in runtime.toml is the only configured plane. *)
+(* Missing and blank settings use the default. Unknown policies and
+   malformed TOML stop startup. Keep old nonempty user restrictions visible
+   even if the ID can never match. *)
 
 open Alcotest
 open Masc
@@ -127,7 +124,7 @@ let test_toml_invalid_policy_is_load_error () =
       | Error e -> failf "expected Trigger_policy_invalid, got: %s"
                      (G.trigger_policy_load_error_to_string e)
       | Ok _ -> failf "%s must not load" value)
-    [ "mention_ony"; "user_only:0"; "user_only:U123" ]
+    [ "mention_ony"; "user_only:" ]
 
 (* -- resolved_trigger_policy: runtime.toml > default -- *)
 
@@ -2304,10 +2301,10 @@ let with_clean_override f =
     f
 ;;
 
-let test_start_without_token_publishes_configured_policy () =
+let with_started_policy configured check_routing =
   with_temp_dir @@ fun base_path ->
   write_file (runtime_toml_in base_path)
-    "[discord]\ntrigger_policy = \"all\"\n";
+    (Printf.sprintf "[discord]\ntrigger_policy = %S\n" (ps configured));
   Masc_test_deps.with_workspace base_path @@ fun () ->
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_clean_override @@ fun () ->
@@ -2315,25 +2312,58 @@ let test_start_without_token_publishes_configured_policy () =
     ~finally:(fun () ->
       Connector_trigger_params.set_discord_configured Gw.Mention_or_thread)
     (fun () ->
-      Eio_main.run @@ fun env ->
-      Eio.Switch.run @@ fun sw ->
-      let state = Mcp_server.For_testing.create_state ~base_path in
-      List.iter (fun override ->
-        Connector_trigger_params.set_discord_configured Gw.Mention_or_thread;
-        Runtime_params.clear Connector_trigger_params.discord;
-        Option.iter set_override override;
-        G.start ~sw ~env ~clock:(Eio.Stdenv.clock env) ~state;
-        let expected = Option.value ~default:Gw.All override in
-        List.iter (fun json ->
-          check string "start without a token reports the effective policy"
-            (ps expected)
-            Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
-          [State.status_json (); State.connector_json ()];
-        check bool "transport remains disconnected" false (State.connected ());
-        Runtime_params.clear Connector_trigger_params.discord;
-        check string "clearing exposes the configuration published by start"
-          (ps Gw.All) (installed_policy ()))
-        [None; Some Gw.Mention_only])
+      let start () =
+        Eio_main.run @@ fun env ->
+        Eio.Switch.run @@ fun sw ->
+        let state = Mcp_server.For_testing.create_state ~base_path in
+        List.iter (fun override ->
+          Connector_trigger_params.set_discord_configured Gw.Mention_or_thread;
+          Runtime_params.clear Connector_trigger_params.discord;
+          Option.iter set_override override;
+          check bool "no token in the startup fixture" false
+            (Option.is_some (Env_config_discord.bot_token_opt ()));
+          G.start ~sw ~env ~clock:(Eio.Stdenv.clock env) ~state;
+          let expected = Option.value ~default:configured override in
+          List.iter (fun json ->
+            check string "startup accepted the configuration" "enabled"
+              Yojson.Safe.Util.(json |> member "config_state" |> member "state" |> to_string);
+            check string "start without a token reports the effective policy"
+              (ps expected)
+              Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
+            [State.status_json (); State.connector_json ()];
+          check bool "transport remains disconnected" false (State.connected ());
+          Runtime_params.clear Connector_trigger_params.discord;
+          check string "clearing exposes the configuration published by start"
+            (ps configured) (installed_policy ()))
+          [None; Some Gw.Mention_only]
+      in
+      start ();
+      check_routing (Runtime_params.get Connector_trigger_params.discord))
+;;
+
+let test_start_without_token_publishes_configured_policy () =
+  with_started_policy Gw.All ignore
+;;
+
+let test_start_preserves_stored_user_restrictions () =
+  let check_id id =
+    with_started_policy (Gw.User_only id) @@ fun policy ->
+    List.iter
+      (fun author_id ->
+        check bool "the stored restriction matches nobody" false
+          (Gw.message_starts_turn policy ~author_id ~author_is_bot:false
+             ~explicit_mentions_bot:true ~replies_to_bot_with_ping:true ~is_thread:true))
+      [ id; "900000000000000007" ];
+    let channel_id = "8123" in
+    let channel = Channel_gate_discord_binding.Channel channel_id in
+    let routed label = check (pair int (list string)) label (1, [ "9200" ]) in
+    routed "a binding's mention rule still works"
+      (route_plain_message ~rows:[ row ~trigger:Gw.Mention_only channel ]
+         ~reply_ping:true ~channel_id ());
+    routed "a bound DM still works"
+      (route_plain_message ~rows:[ row channel ] ~guild:false ~channel_id ())
+  in
+  List.iter check_id [ "U123"; "0" ]
 ;;
 
 let test_configured_answers_without_override () =
@@ -2926,6 +2956,8 @@ let () =
     ; ( "params_plane"
       , [ test_case "start without token publishes configuration and keeps overrides" `Quick
             test_start_without_token_publishes_configured_policy
+        ; test_case "a stored invalid ID leaves channel rules, DMs and overrides active" `Quick
+            test_start_preserves_stored_user_restrictions
         ; test_case "configured answers without an override" `Quick
             test_configured_answers_without_override
         ; test_case "override wins over configured" `Quick

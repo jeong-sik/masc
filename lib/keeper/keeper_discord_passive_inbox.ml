@@ -591,7 +591,11 @@ let active_message ~base_path ~keeper_name ~capture_owner ~conversation_id ~mess
       List.exists (fun held ->
         (Deferred.candidate held).binding.stance.unmentioned = Channel_gate_discord_binding.Passive)
         pending
-    | Error _ -> true
+    | Error detail ->
+      Log.Keeper.warn
+        "Discord passive inbox lookup failed for %s, confirming existing work only: %s"
+        keeper_name detail;
+      true
   in
   let same_lifetime = until_purged ~base_path ~keeper_name in
   let held_on_arrival = held () in

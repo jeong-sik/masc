@@ -355,12 +355,12 @@ and trigger_policy =
   | All
 
 val parse_trigger_policy : string -> (trigger_policy, string) result
-(** Decodes the configured policy or a new binding. Accepts exactly
+(** Validates new settings and bindings. Accepts exactly
     ["mention_only"], ["mention_or_thread"], ["user_only:<snowflake>"], ["all"]. Anything
     else returns [Error] — no string-classifier inference. *)
 
 val parse_stored_trigger_policy : string -> (trigger_policy, string) result
-(** Read an existing row or persisted override. Keep a nonempty [user_only]
+(** Read runtime.toml, a binding or a saved override. Keep a nonempty [user_only]
     ID verbatim even if malformed so the restriction can be seen and removed. *)
 
 val validate_trigger_policy : trigger_policy -> (unit, string) result

@@ -31,23 +31,16 @@ let default_trigger_policy () : Gw.trigger_policy =
     raise (Env_config_core.Config_error (Printf.sprintf "this build's %s: %s" key detail))
 ;;
 
-(* The TOML walk lives in [Connector_trigger_policy]: this module and the
-   Slack sibling each carried a byte-for-byte copy of it. A missing file or
-   missing key is "unset" (default applies); an unreadable file, malformed
-   TOML, wrong field type, or a value the strict grammar rejects is an explicit
-   load error and the gateway does not start — never a silent fallback onto a
-   policy the operator did not write (masc#25123 / PR #25126 recut).
-
-   Both types are re-exported by type equation rather than aliased, so this
-   module still publishes the constructor names its suite reads. *)
-
+(* An existing user restriction can predate snowflake validation. Keep
+   that restriction visible and inert just as we do for persisted overrides.
+   Unknown rules and malformed TOML still fail the load. *)
 module Policy_load = Connector_trigger_policy.Make (struct
   type policy = Gw.trigger_policy
 
   let table = Runtime_toml_namespace.(key Discord)
   (* [Gw] is the client here, not the state machine: the grammar lives with
      the state module the client re-exports its policy type from. *)
-  let parse = Discord_gateway_state.parse_trigger_policy
+  let parse = Discord_gateway_state.parse_stored_trigger_policy
   let default = default_trigger_policy
 end)
 
@@ -2272,6 +2265,12 @@ let start_for_host_if_enabled ?commit_order (host : host_runtime) =
       detail;
     Error detail
   | Ok configured ->
+    (match Discord_gateway_state.validate_trigger_policy configured with
+     | Ok () -> ()
+     | Error detail ->
+       Log.Server.warn
+         "Discord runtime.toml rule matches no author until corrected (%s)"
+         detail);
     apply_trigger_policy ?commit_order configured;
     State.clear_startup_error ();
     match Env_config_discord.connector_state () with

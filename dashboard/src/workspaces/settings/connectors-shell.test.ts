@@ -840,7 +840,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       const url = String(input)
       if (isGateConnectorsRead(url)) return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       if (isGateConnectorNamesRead(url)) {
-        const scope = String(parseGateConnectorsGraphqlRequest(input)?.vars.scope)
+        const scope = String(parseGraphqlRequest(input)?.vars.scope)
         return jsonResponse(gqlGateConnectorNamesEnvelope({
           connectorId: 'discord', scope,
           mappings: scope === 'CHANNEL' ? [{ id: '123', name: 'engineering' }] : [],

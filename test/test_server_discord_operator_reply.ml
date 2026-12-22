@@ -136,6 +136,7 @@ let test_refusal_origin () =
       Yojson.Safe.Util.(snd receipt |> member "reason" |> to_string)
   in
   check_refusal "local_request_refused" (Discord_rest_client.Request_refused "invalid upload");
+  check_refusal "local_request_refused" Discord_rest_client.Delivery_unverified;
   check_refusal "discord_rejected"
     (Discord_rest_client.Http_status { request_id = "reply"; code = 403; body_bytes = 0 })
 

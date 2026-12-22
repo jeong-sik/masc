@@ -294,7 +294,7 @@ let public_receipt operation_id { admission; outcome } =
 let outcome_of_send = function
   | Ok id when canonical_snowflake id -> Delivered id
   | Error Discord_rest_client.Delivery_withdrawn -> Refused Binding_changed
-  | Error Discord_rest_client.Delivery_unverified -> Unknown
+  | Error Discord_rest_client.Delivery_unverified -> Refused Local_request_refused
   | Error (Discord_rest_client.Request_refused _) -> Refused Local_request_refused
   | Error error when Discord_rest_client.rejected_before_effect error ->
     Refused Discord_rejected

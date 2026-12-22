@@ -176,16 +176,16 @@ let test_effect_at_destination () =
      | E.Unresolved | E.Known { effect_kind = E.Before_call _; _ } ->
        Alcotest.failf "%s did not defer the effect" tool);
     let actual =
-      Keeper_outside_text_target.kind ~config ~meta ~continuation:(Some channel)
+      Keeper_outside_text_target.resolve ~config ~meta ~continuation:(Some channel)
         ~descriptor:desc ~args
     in
     match expected, actual with
     | None, Error detail when String.trim detail <> "" -> ()
     | Some expected, Ok actual ->
       Alcotest.(check string) (tool ^ " " ^ Yojson.Safe.to_string args)
-        (kind expected) (kind actual)
+        (kind expected) (kind actual.kind)
     | _, Error detail -> Alcotest.failf "%s refused %s" tool detail
-    | None, Ok actual -> Alcotest.failf "%s accepted as %s" tool (kind actual)
+    | None, Ok actual -> Alcotest.failf "%s accepted as %s" tool (kind actual.kind)
   in
   let post to_ =
     check here "keeper_surface_post" ([ "surface", `String "slack"; "content", `String "hi" ] @ to_)
@@ -198,10 +198,10 @@ let test_effect_at_destination () =
     Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
       ~continuation_channel:here ~args ()
   in
-  (match Keeper_outside_text_target.kind ~config ~meta ~continuation:(Some here)
+  (match Keeper_outside_text_target.resolve ~config ~meta ~continuation:(Some here)
            ~descriptor:(descriptor "keeper_surface_post") ~args with
    | Error detail -> Alcotest.(check string) "same refusal" refusal.raw_output detail
-   | Ok actual -> Alcotest.failf "empty post accepted as %s" (kind actual));
+   | Ok actual -> Alcotest.failf "empty post accepted as %s" (kind actual.kind));
   let session fields = check here "keeper_surface_slack_session" fields in
   session [ "action", `String "rename"; "title", `String "Lunch" ] (Some L.Answers_here);
   session [ "action", `String "close"; "thread_ts", `String reply ] (Some L.Posts_elsewhere);
@@ -251,7 +251,26 @@ let test_effect_at_destination () =
   named "22" "there";
   to_name "#here" (Some L.Answers_here);
   to_name "there" (Some L.Posts_elsewhere);
+  let resolved () =
+    Keeper_outside_text_target.resolve ~config ~meta ~continuation:(Some dashboard)
+      ~descriptor:(descriptor "keeper_surface_post")
+      ~args:(`Assoc [ "surface", `String "discord"; "content", `String "hi"
+                   ; "channel_id", `String "there" ])
+    |> require
+  in
+  let before = resolved () in
+  Alcotest.(check bool) "stable destination" true
+    (Keeper_outside_text_target.still_applies before (Some (resolved ())));
+  Alcotest.(check bool) "losing the destination expires a decision" false
+    (Keeper_outside_text_target.still_applies before None);
   named "22" "here";
+  named "20" "there";
+  let moved = resolved () in
+  Alcotest.(check bool) "both posts leave the dashboard" true
+    (before.kind = L.Posts_elsewhere && moved.kind = L.Posts_elsewhere);
+  Alcotest.(check bool) "one name cannot transfer a decision to another channel" false
+    (Keeper_outside_text_target.still_applies before (Some moved));
+  named "20" "here";
   to_name "here" None;
   let react to_ =
     check discord "keeper_surface_react"

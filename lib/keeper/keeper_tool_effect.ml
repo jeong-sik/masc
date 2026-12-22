@@ -110,12 +110,12 @@ let of_call ~sandbox:(profile, mode) descriptor input =
   | Addressed _ -> Known { effect_kind = At_handler; writers = nothing }
 ;;
 
-let kind_with_destination ~resolve descriptor input =
+let with_destination ~fixed ~resolve descriptor input =
   (* Reading just the kind needs no sandbox facts about command output. *)
   match classify ~command_writers:(fun () -> At_handler) descriptor input with
   | Addressed destination -> resolve destination
-  | Fixed (Known { effect_kind = Before_call kind; _ }) -> Ok kind
-  | Fixed (Known { effect_kind = At_handler; _ } | Unresolved) -> Ok (L.tool_effect L.Unresolved)
+  | Fixed (Known { effect_kind = Before_call kind; _ }) -> fixed kind
+  | Fixed (Known { effect_kind = At_handler; _ } | Unresolved) -> fixed (L.tool_effect L.Unresolved)
 ;;
 
 let same_thread a b = Option.equal String.equal a b

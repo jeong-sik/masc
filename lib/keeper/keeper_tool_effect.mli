@@ -46,11 +46,12 @@ val of_call :
 
 type destination = Surface of [ `Post | `Reaction | `Slack_session ] | Question
 
-val kind_with_destination :
-  resolve:(destination -> (Outside_text_laws.effect_kind, string) result) ->
-  Keeper_tool_descriptor.t -> Yojson.Safe.t -> (Outside_text_laws.effect_kind, string) result
-(** Run the same closed descriptor classification, resolving just the
-    calls whose kind depends on the handler's destination. *)
+val with_destination :
+  fixed:(Outside_text_laws.effect_kind -> 'a) ->
+  resolve:(destination -> 'a) ->
+  Keeper_tool_descriptor.t -> Yojson.Safe.t -> 'a
+(** Resolve only calls whose effect depends on a destination. A caller can
+    keep the destination with the effect for the whole human review. *)
 
 val post_effect :
   continuation:Keeper_continuation_channel.t option ->

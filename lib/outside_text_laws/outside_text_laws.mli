@@ -131,6 +131,10 @@ val standing_eqb : standing -> standing -> bool
 
 val effect_eqb : effect_kind -> effect_kind -> bool
 
+val target_matches :
+  ('a1 -> 'a1 -> bool) -> effect_kind -> 'a1 -> (effect_kind * 'a1) option ->
+  bool
+
 val outward : effect_kind -> bool
 
 val mem_standing : standing list -> standing -> bool

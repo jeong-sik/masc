@@ -28,6 +28,7 @@ Print Assumptions nobody_owns_no_text.
 Print Assumptions nobody_sees_every_writer.
 Print Assumptions own_person_has_no_standing.
 Print Assumptions another_person_is_linked.
+Print Assumptions target_matches_exactly.
 Print Assumptions grant_holds_only_for_what_it_saw.
 Print Assumptions no_grant_without_a_record.
 Print Assumptions grant_holds_for_the_session_it_saw.

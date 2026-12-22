@@ -534,262 +534,252 @@ let check_endings : Keeper_check_ending.t list =
     Not_judged "witness-reason";
   ]
 
-let addon_port_id : FC.out_port -> string option = function
-  | FC.Out_addon_output id | FC.Out_addon_action_completed id -> Some id
-  | FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
-  | FC.Out_approval_approved | FC.Out_approval_rejected
-  | FC.Out_task_submitted
-  | FC.Out_task_created
-  | FC.Out_task_claimed | FC.Out_task_started | FC.Out_task_done
-  | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected
-  | FC.Out_verdict_stopped | FC.Out_group_all_idle
-  | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
-  | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
-  | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
-  | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
-  | FC.Out_fusion_degraded | FC.Out_board_post_published
-  | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
-  | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
-  | FC.Out_switch_branch _ | FC.Out_walk_answered | FC.Out_walk_blocked
-  | FC.Out_walk_failed | FC.Out_check_passed | FC.Out_check_failed
-  | FC.Out_check_stopped | FC.Out_check_invalid | FC.Out_guest_message ->
-      None
+(* What a module is, whatever its name. *)
+type kind =
+  | Keeper
+  | Group
+  | One_goal
+  | All_goals
+  | Tasks
+  | Verifier
+  | Fusion
+  | One_board
+  | All_boards
+  | Schedule
+  | Addon
+  | Tool
+  | Utility
+  | Walk
+[@@deriving eq]
 
-(* One end of each kind for the walk. The patch is not asked about: the
-   walk's own id stands for it. *)
-let walk_witnesses walk_id =
-  let ( let* ) made use =
-    match made with Ok value -> use value | Error (_ : string) -> []
-  in
+let kind_of : FC.module_addr -> kind = function
+  | FC.Mod_keeper (_ : string) -> Keeper
+  | FC.Mod_group (_ : FC.slug) -> Group
+  | FC.Mod_goal (FC.Specific_goal (_ : string)) -> One_goal
+  | FC.Mod_goal FC.All_goals -> All_goals
+  | FC.Mod_tasks -> Tasks
+  | FC.Mod_verifier -> Verifier
+  | FC.Mod_fusion (_ : FC.slug) -> Fusion
+  | FC.Mod_board (FC.Sub_board (_ : FC.slug)) -> One_board
+  | FC.Mod_board FC.All_boards -> All_boards
+  | FC.Mod_schedule (_ : string) -> Schedule
+  | FC.Mod_addon { run_id = _; installation_id = _ } -> Addon
+  | FC.Mod_tool (_ : string) -> Tool
+  | FC.Mod_utility (_ : FC.slug) -> Utility
+  | FC.Mod_walk (_ : FC.slug) -> Walk
+
+(* The name of every module, output and action in the events below. *)
+let witness = "witness"
+
+let ( let* ) = Result.bind
+
+(* An event of every constructor and every way it can turn out. [slug] is
+   [witness]. *)
+let witness_events slug =
   let* key =
-    Patch_walk_key.make ~patch_id:walk_id ~walk_id ~event_id:"w-walk"
+    Patch_walk_key.make ~patch_id:slug ~walk_id:slug ~event_id:witness
   in
   let* answer =
     Patch_walk_answer_store.answer_ref ~key
-      ~digest:(Patch_walk_key.sha256_hex "w-answer")
+      ~digest:(Patch_walk_key.sha256_hex witness)
   in
-  List.map
-    (fun result -> Walk_finished { key; subject_key = "task-1"; result })
-    [
-      Patch_walk_receipt_record.Answered answer;
-      Patch_walk_receipt_record.Answered_reviewed answer;
-      Patch_walk_receipt_record.Blocked Patch_walk_laws.Off_instructions;
-      Patch_walk_receipt_record.Failed Patch_walk_laws.Walk_error;
-    ]
+  let goals = Goals_linked [] in
+  let output_ref =
+    pointer FC.Addon_output_ref ~id:witness ~revision_digest:witness
+  in
+  Ok
+    (List.concat
+       [
+         List.map
+           (fun move ->
+             Task_moved
+               {
+                 event_id = witness;
+                 task_id = witness;
+                 move;
+                 goals;
+                 revision_digest = witness;
+                 actor = Some witness;
+               })
+           task_moves;
+         List.map
+           (fun (verdict, flaw_progress) ->
+             Verdict_given
+               {
+                 event_id = witness;
+                 task_id = witness;
+                 verification_id = witness;
+                 verdict;
+                 flaw_progress;
+                 goals;
+                 producer = Some witness;
+                 actor = Some witness;
+               })
+           verdicts;
+         List.map
+           (fun outcome ->
+             Tool_settled
+               {
+                 event_id = witness;
+                 tool_name = witness;
+                 outcome;
+                 actor = Some witness;
+               })
+           tool_outcomes;
+         List.map
+           (fun moment ->
+             Approval_moved
+               {
+                 approval_id = witness;
+                 keeper_name = witness;
+                 tool_name = witness;
+                 moment;
+                 task = Some (witness, goals);
+               })
+           S.all_of_approval_moment;
+         List.map
+           (fun move ->
+             Goal_recorded
+               {
+                 event_id = witness;
+                 goal_id = witness;
+                 move;
+                 revision_digest = witness;
+                 actor = Some witness;
+               })
+           goal_moves;
+         List.map
+           (fun move ->
+             Board_moved
+               {
+                 event_id = witness;
+                 board = Some slug;
+                 post_id = witness;
+                 move;
+                 actor = Some witness;
+               })
+           board_moves;
+         List.map
+           (fun ending ->
+             Fusion_finished
+               {
+                 event_id = witness;
+                 preset = slug;
+                 subject_key = witness;
+                 ending;
+                 run_id = witness;
+                 evidence_digest = witness;
+               })
+           fusion_endings;
+         List.map
+           (fun ending ->
+             Check_finished
+               {
+                 finish =
+                   {
+                     run_id = witness;
+                     group = slug;
+                     check = slug;
+                     keeper_name = witness;
+                     task_id = witness;
+                     ending;
+                     revision_digest = witness;
+                   };
+                 goals;
+               })
+           check_endings;
+         List.map
+           (fun result -> Walk_finished { key; subject_key = witness; result })
+           [
+             Patch_walk_receipt_record.Answered answer;
+             Patch_walk_receipt_record.Answered_reviewed answer;
+             Patch_walk_receipt_record.Blocked Patch_walk_laws.Off_instructions;
+             Patch_walk_receipt_record.Failed Patch_walk_laws.Walk_error;
+           ];
+         [
+           Keeper_turn_closed { event_id = witness; keeper_name = witness };
+           Group_all_idle { event_id = witness; group_id = slug };
+           Schedule_due
+             {
+               schedule_id = witness;
+               occurrence_id = witness;
+               keeper_name = witness;
+               message = "";
+             };
+           Addon_output_committed
+             {
+               event_id = witness;
+               run_id = witness;
+               installation_id = witness;
+               output_id = witness;
+               output_ref;
+             };
+           Addon_action_completed
+             {
+               event_id = witness;
+               run_id = witness;
+               installation_id = witness;
+               action_id = witness;
+               subject_key = witness;
+               output_ref;
+             };
+         ];
+       ])
 
-(* Witness envelopes spanning every constructor, instantiated with [jack]'s own
-   module names so [produces] asks the exact same [heard_at] and
-   [out_port_matches_fact] questions the engine asks. *)
-let witness_producers_for ({ owner; port } : FC.out_jack) =
-  let keeper_name =
-    match owner with
-    | FC.Mod_keeper k -> k
-    | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-    | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
-        "witness-keeper"
+(* What a module of each kind can hear, by the match the engine makes before a
+   cable's filter and gate. Every Keeper of these events is in the group they
+   name. The grammar takes [witness]; were it to refuse it, nothing would be
+   heard and the producer suite would say so for every jack. *)
+let heard : (kind * S.trigger_fact) list =
+  let heard =
+    let* slug = FC.validate_slug witness in
+    let* events = witness_events slug in
+    let groups_of_keeper (_ : string) = [ slug ] in
+    Ok
+      (List.concat_map
+         (fun event ->
+           let env = envelope event in
+           List.map
+             (fun addr -> (kind_of addr, env.fact))
+             (S.heard_at ~groups_of_keeper env))
+         events)
   in
-  let tool_name =
-    match owner with
-    | FC.Mod_tool t -> t
-    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
-    | FC.Mod_utility _ | FC.Mod_walk _ ->
-        "witness-tool"
-  in
-  let run_id, installation_id, addon_id =
-    match owner with
-    | FC.Mod_addon { run_id; installation_id } ->
-        ( run_id,
-          installation_id,
-          Option.value (addon_port_id port) ~default:installation_id )
-    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
-    | FC.Mod_utility _ | FC.Mod_walk _ ->
-        ("witness-run", "witness-addon", "witness-addon")
-  in
-  let goal_id =
-    match owner with
-    | FC.Mod_goal (FC.Specific_goal g) -> g
-    | FC.Mod_goal FC.All_goals | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
-        "witness-goal"
-  in
-  let board =
-    match owner with
-    | FC.Mod_board (FC.Sub_board slug) -> Some slug
-    | FC.Mod_board FC.All_boards | FC.Mod_keeper _ | FC.Mod_group _
-    | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _
-    | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
-        None
-  in
-  let groups_of_keeper k =
-    match owner with
-    | FC.Mod_group gid when String.equal k keeper_name -> [ gid ]
-    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
-        []
-  in
-  let check_finishes group =
-    List.map
-      (fun ending ->
-        Check_finished
-          {
-            finish =
-              {
-                run_id = "w-check";
-                group;
-                check = group;
-                keeper_name;
-                task_id = "task-1";
-                ending;
-                revision_digest = "rev-1";
-              };
-            goals = Goals_linked [];
-          })
-      check_endings
-  in
-  let witnesses =
-    List.map
-      (fun move ->
-        Task_moved
-          {
-            event_id = "w-task";
-            task_id = "task-1";
-            move;
-            goals = Goals_linked [];
-            revision_digest = "rev-1";
-            actor = Some keeper_name;
-          })
-      task_moves
-    @ List.map
-        (fun (verdict, flaw_progress) ->
-          Verdict_given
-            {
-              event_id = "w-verdict";
-              task_id = "task-1";
-              verification_id = "ver-1";
-              verdict;
-              flaw_progress;
-              goals = Goals_linked [];
-              producer = Some keeper_name;
-              actor = Some "witness-verifier";
-            })
-        verdicts
-    @ List.map
-        (fun outcome ->
-          Tool_settled
-            {
-              event_id = "w-tool";
-              tool_name;
-              outcome;
-              actor = Some keeper_name;
-            })
-        tool_outcomes
-    @ List.map
-        (fun moment ->
-          Approval_moved
-            {
-              approval_id = "w-approval";
-              keeper_name;
-              tool_name;
-              moment;
-              task = Some ("task-1", Goals_linked []);
-            })
-        S.all_of_approval_moment
-    @ [
-        Keeper_turn_closed { event_id = "w-turn"; keeper_name };
-        Addon_output_committed
-          {
-            event_id = "w-out";
-            run_id;
-            installation_id;
-            output_id = addon_id;
-            output_ref =
-              pointer FC.Addon_output_ref
-                ~id:(Printf.sprintf "%s/%s:%s" run_id installation_id addon_id)
-                ~revision_digest:"rev-1";
-          };
-        Addon_action_completed
-          {
-            event_id = "w-act";
-            run_id;
-            installation_id;
-            action_id = addon_id;
-            subject_key = "task-1";
-            output_ref =
-              pointer FC.Addon_output_ref
-                ~id:
-                  (Printf.sprintf "%s/%s:act:%s" run_id installation_id addon_id)
-                ~revision_digest:"rev-1";
-          };
-      ]
-    @ List.map
-        (fun move ->
-          Goal_recorded
-            {
-              event_id = "w-goal";
-              goal_id;
-              move;
-              revision_digest = "rev-1";
-              actor = Some keeper_name;
-            })
-        goal_moves
-    @ List.map
-        (fun move ->
-          Board_moved
-            {
-              event_id = "w-board";
-              board;
-              post_id = "witness-post";
-              move;
-              actor = Some keeper_name;
-            })
-        board_moves
-    @ (match owner with
-      | FC.Mod_group group_id ->
-          Group_all_idle { event_id = "w-group-idle"; group_id }
-          :: check_finishes group_id
-      (* A Keeper hears the checks it started, whichever group's they are. *)
-      | FC.Mod_keeper _ -> (
-          match FC.validate_slug "witness-group" with
-          | Ok group -> check_finishes group
-          | Error (_ : string) -> [])
-      | FC.Mod_fusion preset ->
-          List.map
-            (fun ending ->
-              Fusion_finished
-                {
-                  event_id = "w-fusion";
-                  preset;
-                  subject_key = "task-1";
-                  ending;
-                  run_id = "witness-fusion-run";
-                  evidence_digest = "rev-1";
-                })
-            fusion_endings
-      | FC.Mod_schedule schedule_id ->
-          [
-            Schedule_due
-              { schedule_id; occurrence_id = "w-occurrence"; keeper_name; message = "" };
-          ]
-      | FC.Mod_walk walk_id -> walk_witnesses walk_id
-      | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-      | FC.Mod_board _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
-          [])
-  in
-  (groups_of_keeper, witnesses)
+  Result.value heard ~default:[]
 
-(* The engine's match before a cable's filter and gate. *)
-let rings ~groups_of_keeper (jack : FC.out_jack) (env : S.trigger_envelope) =
-  List.exists (FC.equal_module_addr jack.owner)
-    (S.heard_at ~groups_of_keeper env)
-  && S.out_port_matches_fact jack.port env.fact
+(* An add-on's port names an output or an action of its own, and the events
+   above name [witness]. *)
+let at_witness : FC.out_port -> FC.out_port = function
+  | FC.Out_addon_output (_ : string) -> FC.Out_addon_output witness
+  | FC.Out_addon_action_completed (_ : string) ->
+      FC.Out_addon_action_completed witness
+  | ( FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
+    | FC.Out_approval_approved | FC.Out_approval_rejected
+    | FC.Out_task_submitted | FC.Out_task_created | FC.Out_task_claimed
+    | FC.Out_task_started | FC.Out_task_done | FC.Out_task_cancelled
+    | FC.Out_verdict_approved | FC.Out_verdict_rejected
+    | FC.Out_verdict_stopped | FC.Out_group_all_idle
+    | FC.Out_goal_phase_changed | FC.Out_goal_executing
+    | FC.Out_goal_verifying | FC.Out_goal_awaiting_confirmation
+    | FC.Out_goal_completed | FC.Out_goal_blocked | FC.Out_goal_paused
+    | FC.Out_goal_dropped | FC.Out_goal_criterion_reviewed
+    | FC.Out_fusion_settled | FC.Out_fusion_degraded
+    | FC.Out_board_post_published | FC.Out_board_comment_published
+    | FC.Out_board_upvoted | FC.Out_schedule_tick | FC.Out_tool_called
+    | FC.Out_tool_succeeded | FC.Out_tool_failed | FC.Out_utility_fire
+    | FC.Out_switch_branch _ | FC.Out_walk_answered | FC.Out_walk_blocked
+    | FC.Out_walk_failed | FC.Out_check_passed | FC.Out_check_failed
+    | FC.Out_check_stopped | FC.Out_check_invalid | FC.Out_guest_message ) as
+    port ->
+      port
 
-let produces ?walks jack =
+let produces ?walks ({ owner; port } as jack : FC.out_jack) =
   Result.is_ok (FC.validate_out_jack ?walks jack)
   &&
-  let groups_of_keeper, witnesses = witness_producers_for jack in
-  List.exists (fun p -> rings ~groups_of_keeper jack (envelope p)) witnesses
+  let kind = kind_of owner and port = at_witness port in
+  List.exists
+    (fun (hearer, fact) ->
+      equal_kind hearer kind && S.out_port_matches_fact port fact)
+    heard
 
 let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   Result.is_ok (FC.validate_out_jack ?utilities ?walks jack)

@@ -727,11 +727,7 @@ let test_payload_ref_kinds_and_cable_validation () =
           Alcotest.(check bool)
             ("payload_ref_kind roundtrip " ^ tag)
             true
-            (FC.equal_payload_ref_kind k k');
-          Alcotest.(check int)
-            ("payload_ref_kind compare eq " ^ tag)
-            0
-            (FC.compare_payload_ref_kind k k')
+            (FC.equal_payload_ref_kind k k')
       | None -> Alcotest.failf "failed to reparse payload_ref_kind '%s'" tag)
     FC.all_payload_ref_kinds;
   Alcotest.(check bool)

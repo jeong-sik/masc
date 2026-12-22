@@ -667,7 +667,7 @@ let reconcile_pending_mentions_unlocked ?before config =
                         |> Result.map_error (fun detail -> Committed_message_corrupt detail) in
                       message
                   | None ->
-                      Store.create_document config (message_file config marker) envelope
+                      Store.restore_receipt config marker envelope
                       |> Result.map (record_mention_commit config marker)
                       |> Result.map_error (fun detail -> Committed_message_unavailable detail))
              | Ok (Some _) | Ok None ->

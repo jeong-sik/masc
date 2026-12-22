@@ -40,10 +40,11 @@ val with_delivery_mutex : config -> (unit -> 'a) -> 'a
 (** Local admission for retention, which independently checks the marker
     and the identity and bytes of the old document before removal. *)
 
-val create_document :
-  config -> string -> Yojson.Safe.t -> (Workspace_utils_ops.write_json_commit, string) result
-(** Recreate a missing document under the delivery lock. A competing
-    document is never a replacement target. *)
+val restore_receipt :
+  config -> Masc_domain.message -> Yojson.Safe.t ->
+  (Workspace_utils_ops.write_json_commit, string) result
+(** Under the delivery lock, restore the missing receipt from its marker.
+    A competing local claim or a different mirror prevents recovery. *)
 
 val filename : string -> string
 val file : config -> string -> string

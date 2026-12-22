@@ -1995,6 +1995,74 @@ let test_unrecorded_route_survives_receipt_loss ~marker () =
       (settled.routing = Exact_keeper && settled.mention_delivery = Mention_accepted))
 ;;
 
+let with_only_route_key config ~request_id ~keep f =
+  let marker = marker_file config request_id and receipt = receipt_file config request_id in
+  let key path = Workspace_utils.key_of_path config path |> Option.get in
+  let remove, surviving = match keep with
+    | `Marker -> receipt, marker
+    | `Receipt -> marker, receipt in
+  Workspace_utils.backend_delete config ~key:(key remove) |> Result.get_ok |> ignore;
+  f ~missing:remove ~surviving ~marker ~receipt
+;;
+
+let test_split_memory_route ~keep ~local () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" ["review"];
+  with_broadcast_handler config ["alpha"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let from_agent = "sender" and content = "artifact comment: @beta" in
+  let seq = seed_unrecorded_route config ~request_id ~from_agent ~content
+      ~state:Masc_domain.Mention_pending in
+  let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "a legacy pair needs the producer" 1 (recover ()).deferred;
+  with_only_route_key config ~request_id ~keep @@ fun ~missing ~surviving ~marker ~receipt ->
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let retry () = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+      ~from_agent ~content in
+  let observed path = Workspace_utils.read_json disk path |> Yojson.Safe.Util.to_assoc in
+  let publish path fields = Workspace_utils.write_json disk path (`Assoc fields) in
+  let row_count () = count_delivery_rows ~base_path:config.Workspace.base_path
+      ~keeper_name:"alpha" ~request_id in
+  (match local with
+   | `Legacy -> ()
+   | `Interrupted ->
+       let row = Workspace_utils.read_json config surviving |> Masc_domain.message_of_yojson |> Result.get_ok in
+       let routing = Masc_domain.message_to_yojson {row with routing = Exact_keeper}
+         |> Yojson.Safe.Util.member "routing" in
+       let bound = `Assoc (("routing", routing) :: List.remove_assoc "routing" (observed surviving)) in
+       let key = Workspace_utils.key_of_path config surviving |> Option.get in
+       Workspace_utils.backend_set config ~key ~value:(Workspace_utils.encode_json_pretty bound :> string)
+       |> Result.get_ok
+   | `Extension -> publish missing (("independent_extension", `Int 0) :: observed missing)
+   | `Terminal ->
+       publish missing (("mention_delivery", Masc_domain.message_mention_delivery_to_yojson Mention_accepted)
+           :: List.remove_assoc "mention_delivery" (observed missing))
+   | `Duplicate ->
+       let other = Filename.concat (Workspace_utils.messages_dir config)
+           (Printf.sprintf "%09d_other_%s%s" (seq+1) request_id Workspace_utils.committed_message_suffix) in
+       publish other (observed receipt));
+  let documents () =
+    let contents path = In_channel.with_open_bin path In_channel.input_all in
+    contents marker, contents receipt, Workspace_utils.read_json config surviving in
+  let before = documents () in
+  let result = retry () in
+  match local with
+  | `Legacy | `Interrupted ->
+      let delivery = committed result in
+      check int "same sequence" seq delivery.seq;
+      ignore (recover ());
+      let committed = Workspace_utils.read_json disk receipt |> Masc_domain.message_of_yojson |> Result.get_ok in
+      check bool "exact disk receipt" true
+        (committed.routing = Exact_keeper && committed.mention_delivery = Mention_accepted);
+      check int "one direct intake" 1 (row_count ());
+      check bool "the matching disk marker is retired" false (Sys.file_exists marker)
+  | `Extension | `Terminal | `Duplicate ->
+      ignore (recover ());
+      check int "a competing disk claim forbids intake" 0 (row_count ());
+      check bool "keep both stores unchanged on a conflict" true (before = documents ())
+;;
+
 let test_interrupted_route_mirror ~row () =
   with_workspace @@ fun disk ->
   let config = delivery_memory disk in
@@ -2670,6 +2738,26 @@ let () =
             (test_unrecorded_route_survives_receipt_loss ~marker:`Absent)
         ; test_case "a disputed owner cannot recreate the marker" `Quick
             (test_unrecorded_route_survives_receipt_loss ~marker:`Conflicting)
+        ; test_case "resume local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Legacy)
+        ; test_case "complete interrupted local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Interrupted)
+        ; test_case "preserve a different local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Extension)
+        ; test_case "respect a terminal local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Terminal)
+        ; test_case "reject a duplicate local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Duplicate)
+        ; test_case "resume local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Legacy)
+        ; test_case "complete interrupted local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Interrupted)
+        ; test_case "preserve a different local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Extension)
+        ; test_case "respect a terminal local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Terminal)
+        ; test_case "reject a duplicate local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Duplicate)
         ; test_case "finish a route mirror after admission" `Quick
             (test_interrupted_route_mirror ~row:`Assigned)
         ; test_case "finish a route mirror before admission" `Quick

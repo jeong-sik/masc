@@ -682,9 +682,9 @@ let curl_local_operator_session_headers ~output_dir ~base_path ~port =
   ; Printf.sprintf "%s: %s" Authz_browser_request.csrf_header csrf
   ]
 
-(* These fixtures reach runtime catalog admission, rather than failing the
-   TOML parser or exercising retired profile/route syntax. The optional model
-   is deliberately absent from the embedded capability catalog. *)
+(* These fixtures reach the admission of an order's steps, rather than failing
+   the TOML parser. Neither the embedded capability catalog nor the file
+   describes [startup-uncatalogued-fixture]. *)
 let write_uncatalogued_only_runtime base_path =
   let config_root = Filename.concat base_path ".masc/config" in
   mkdir_p config_root;
@@ -694,17 +694,15 @@ let write_uncatalogued_only_runtime base_path =
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9/v1"
 
-[models.uncatalogued]
-api-name = "startup-uncatalogued-fixture"
-max-context = 8192
-
-[local.uncatalogued]
-
 [runtime]
-default = "local.uncatalogued"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "local", model = "startup-uncatalogued-fixture" }]
 |}
 
-let write_partial_catalog_runtime ~base_path ~endpoint ~default_runtime_id =
+(* [orders] has to have the default, [main]. *)
+let write_partial_catalog_runtime ~base_path ~endpoint ~orders =
   let config_root = Filename.concat base_path ".masc/config" in
   mkdir_p config_root;
   write_file
@@ -714,28 +712,20 @@ let write_partial_catalog_runtime ~base_path ~endpoint ~default_runtime_id =
 protocol = "openai-compatible-http"
 endpoint = %S
 
-[models.stable]
-api-name = "startup-catalogued-fixture"
+[runtime.services.custom.models.startup-catalogued-fixture]
 max-context = 8192
 tools-support = true
 
-[models.stable.capabilities]
+[runtime.services.custom.models.startup-catalogued-fixture.capabilities]
 max-output-tokens = 512
 thinking-control-format = "none"
 supports-system-prompt = true
 
-[models.uncatalogued]
-api-name = "startup-uncatalogued-fixture"
-max-context = 8192
-
-[custom.stable]
-
-[custom.uncatalogued]
-
 [runtime]
-default = %S
-|}
-       endpoint default_runtime_id)
+default = "main"
+
+%s|}
+       endpoint orders)
 
 (* The wait must end even when SIGTERM cannot stop the child: an unbounded
    waitpid turned one stalled shutdown into a suite-wide hang that also
@@ -6638,7 +6628,7 @@ let test_main_eio_uncatalogued_runtime_serves_setup_without_fallback () =
           in
           let _, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           check_model_setup_required model_runtime
-            ~diagnostic:"all configured runtime models are absent";
+            ~diagnostic:"the catalog does not say how large a window \"startup-uncatalogued-fixture\" has";
           let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
           check_no_dashboard_runtime_fallback dashboard))
 
@@ -6659,7 +6649,13 @@ let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
       write_partial_catalog_runtime ~base_path:dir
         ~endpoint:(Printf.sprintf "http://127.0.0.1:%d/v1" mock_port)
-        ~default_runtime_id:"custom.stable";
+        ~orders:
+          {|[runtime.orders.main]
+steps = [
+  { service = "custom", model = "startup-catalogued-fixture" },
+  { service = "custom", model = "startup-uncatalogued-fixture" },
+]
+|};
       let env =
         main_eio_env_overrides
           [
@@ -6682,21 +6678,18 @@ let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
           let session_headers =
             curl_local_operator_session_headers ~output_dir:dir ~base_path:dir ~port
           in
-          let health, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
+          let _, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           Alcotest.(check string) "catalogued default remains available" "available"
             Yojson.Safe.Util.(model_runtime |> member "status" |> to_string);
-          let degradation = Yojson.Safe.Util.member "runtime_startup_degradation" health in
-          Alcotest.(check bool) "uncatalogued optional runtime is surfaced" true
-            Yojson.Safe.Util.(degradation |> member "degraded" |> to_bool);
-          Alcotest.(check (list string)) "only uncatalogued runtime is excluded"
-            ["custom.uncatalogued"]
-            Yojson.Safe.Util.(degradation |> member "disabled_runtime_ids"
-              |> to_list |> List.map to_string);
+          Alcotest.(check bool) "the log names the uncatalogued step" true
+            (String_util.contains_substring (read_file log_file)
+               "runtime.orders.main.steps.2.model");
           let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
-          Alcotest.(check string) "dashboard retains configured default" "custom.stable"
+          Alcotest.(check string) "dashboard retains configured default"
+            "custom.startup-catalogued-fixture"
             Yojson.Safe.Util.(dashboard |> member "defaultRuntimeId" |> to_string);
           Alcotest.(check (list string)) "dashboard lists only admitted runtime"
-            ["custom.stable"]
+            ["custom.startup-catalogued-fixture"]
             Yojson.Safe.Util.(dashboard |> member "runtimes" |> to_list
               |> List.map (fun row -> row |> member "runtimeId" |> to_string))))
 
@@ -6717,7 +6710,13 @@ let test_main_eio_uncatalogued_default_never_selects_catalogued_alternative () =
       Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path:dir;
       write_partial_catalog_runtime ~base_path:dir
         ~endpoint:(Printf.sprintf "http://127.0.0.1:%d/v1" mock_port)
-        ~default_runtime_id:"custom.uncatalogued";
+        ~orders:
+          {|[runtime.orders.main]
+steps = [{ service = "custom", model = "startup-uncatalogued-fixture" }]
+
+[runtime.orders.other]
+steps = [{ service = "custom", model = "startup-catalogued-fixture" }]
+|};
       let env =
         main_eio_env_overrides
           [
@@ -6742,11 +6741,11 @@ let test_main_eio_uncatalogued_default_never_selects_catalogued_alternative () =
           in
           let _, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           check_model_setup_required model_runtime
-            ~diagnostic:"will not select a different default runtime";
-          Alcotest.(check bool) "diagnostic names the configured rejected default" true
+            ~diagnostic:"the catalog does not say how large a window \"startup-uncatalogued-fixture\" has";
+          Alcotest.(check bool) "diagnostic names the step of the configured default" true
             (String_util.contains_substring
                Yojson.Safe.Util.(model_runtime |> member "message" |> to_string)
-               "custom.uncatalogued");
+               "runtime.orders.main.steps.1.model");
           let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
           check_no_dashboard_runtime_fallback dashboard))
 

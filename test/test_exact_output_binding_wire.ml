@@ -29,12 +29,23 @@ let require_ok label = function
 ;;
 
 (* The live shape of the binding this defect was found on: the Librarian's
-   cheap HTTP slot. [stance] is how its model row answers a wire that turns
+   cheap HTTP slot. [stance] is how its step answers a wire that turns
    reasoning on by itself — the two answers such a wire accepts. *)
 (* Plan admission refuses an Exact target without a body deadline
    (Missing_deadline), so the fixture provider declares one. No request
    leaves the process, so the value only has to be positive and finite. *)
 let exact_body_timeout_s = 180.0
+
+(* What the step asks of reasoning, and the thinking control the service's
+   table states for the model. *)
+type stance =
+  { effort : string option
+  ; thinking_control_format : string
+  }
+
+let runtime_id stance =
+  String.concat "-" ("ollama_cloud.deepseek-v4.1-flash" :: Option.to_list stance.effort)
+;;
 
 let runtime_toml ~provider_headers ~protocol ~endpoint ~stance ~lane_slot =
   let provider_headers =
@@ -48,7 +59,14 @@ let runtime_toml ~provider_headers ~protocol ~endpoint ~stance ~lane_slot =
   in
   Printf.sprintf
     {|[runtime]
-default = "ollama_cloud.deepseek-flash"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "ollama_cloud", model = "deepseek-v4.1-flash"%s }]
+[runtime.services.ollama_cloud.models."deepseek-v4.1-flash"]
+tools-support = true
+thinking-support = true
+[runtime.services.ollama_cloud.models."deepseek-v4.1-flash".capabilities]
+thinking-control-format = %S
 %s
 [providers.ollama_cloud]
 protocol = %S
@@ -58,13 +76,9 @@ exact-body-timeout-s = %.1f
 [providers.ollama_cloud.credentials]
 type = "env"
 key = "OLLAMA_CLOUD_API_KEY"
-%s[models.deepseek-flash]
-api-name = "deepseek-v4.1-flash"
-tools-support = true
-thinking-support = true
-%s
-[ollama_cloud.deepseek-flash]
-|}
+%s|}
+    (Option.fold ~none:"" ~some:(Printf.sprintf ", effort = %S") stance.effort)
+    stance.thinking_control_format
     (String.concat
        "\n"
        (List.map
@@ -79,29 +93,18 @@ thinking-support = true
     endpoint
     exact_body_timeout_s
     provider_headers
-    stance
 ;;
 
 (* A named depth, plus the capability block every slot in the shipped seed
    carries — which is what makes the binding hold a capability override, the
    branch a deployment actually takes. *)
-let declared_effort =
-  {|reasoning-effort = "low"
-[models.deepseek-flash.capabilities]
-thinking-control-format = "reasoning-effort"|}
-;;
+let declared_effort = { effort = Some "low"; thinking_control_format = "reasoning-effort" }
 
-(* The other answer, and the one the rest of the seed's ollama_cloud rows
-   give: no depth named, the provider's own default carries the request. The
-   pairing is the seed's own (config/runtime.toml [models.deepseek-v4-flash]):
-   a row that states this stance also states that its request axis carries no
-   thinking control, because the effort field is the only one this wire has
-   and the row is declining to use it. *)
-let rides_provider_default =
-  {|reasoning-uncontrolled = true
-[models.deepseek-flash.capabilities]
-thinking-control-format = "none"|}
-;;
+(* The other answer: a step that names no depth, so the provider's own default
+   carries the request. The model's table then states that its request axis
+   carries no thinking control, because the effort field is the only one this
+   wire has and the step is declining to use it. *)
+let rides_provider_default = { effort = None; thinking_control_format = "none" }
 
 type publication = Boot_config | Explicit_file | Captured_observation
 
@@ -143,7 +146,7 @@ let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
                | Explicit_file | Captured_observation -> "manual-probe.toml") in
          Fs_compat.save_file path
            (runtime_toml ~provider_headers ~protocol ~endpoint ~stance
-              ~lane_slot:"ollama_cloud.deepseek-flash");
+              ~lane_slot:(runtime_id stance));
          (match publication with
           | Boot_config -> ()
           | Explicit_file | Captured_observation ->
@@ -206,7 +209,7 @@ let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
    carrying the thinking support its model row declares. *)
 let exact_view (keeper : PC.t) =
   let declared : Resolver.declared_target =
-    { target_ref = "ollama_cloud.deepseek-flash"
+    { target_ref = "ollama_cloud.deepseek-v4.1-flash"
     ; binding = { keeper with PC.enable_thinking = Some true }
     ; credential = Resolver.Credential_resolved keeper.PC.api_key
     ; body_timeout_s = Some exact_body_timeout_s
@@ -284,7 +287,7 @@ let test_openai_compatible_binding_reaches_its_own_wire () =
    the outcome the OpenAI-compatible binding above must not inherit. Every
    Keeper turn and every exact request on this binding would be refused
    before dispatch, so the configuration is refused when it is read and names
-   the binding (#48276); no slot is ever built on it. *)
+   the step (#48276); no slot is ever built on it. *)
 let test_native_binding_cannot_load_the_effort_its_wire_lacks () =
   with_fixture_root
   @@ fun root ->
@@ -296,17 +299,15 @@ let test_native_binding_cannot_load_the_effort_its_wire_lacks () =
        ~protocol:"ollama-http"
        ~endpoint:"https://ollama.com"
        ~stance:declared_effort
-       ~lane_slot:"ollama_cloud.deepseek-flash");
+       ~lane_slot:(runtime_id declared_effort));
   match Runtime.load_list ~config_path:path with
-  | Error (Runtime_config_error.Thinking_requests_inadmissible refusals) ->
-    check
-      (list string)
-      "the native binding is the refused runtime"
-      [ "ollama_cloud.deepseek-flash" ]
-      (List.map
-         (fun (refusal : Runtime_config_error.thinking_request_refusal) ->
-            refusal.runtime_id)
-         refusals)
+  | Error
+      (Runtime_config_error.Orders_refused
+        [ Runtime_config_error.Step_refused
+            { order; index; fault = Runtime_config_error.Request_refused _; step = _ }
+        ]) ->
+    check (pair string int) "the step on the native wire is the refused one" ("main", 0)
+      (order, index)
   | Error failure ->
     failf
       "refused for another reason: %s"
@@ -314,7 +315,7 @@ let test_native_binding_cannot_load_the_effort_its_wire_lacks () =
   | Ok _ -> fail "the native wire has no effort ladder, so this binding cannot load"
 ;;
 
-(* The rows that ride the provider's default instead of naming a depth. The
+(* The steps that ride the provider's default instead of naming a depth. The
    OpenAI-compatible wire turns reasoning on when a request carries no
    control, so it takes this stance as the answer — but only if the stance
    survives the trip from the binding into the exact request (#37674). *)

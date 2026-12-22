@@ -388,6 +388,8 @@ let may_act_from_turn environment ~keeper ~app_workspace route =
     may_post_reply environment ~keeper ~app_workspace route
 ;;
 
+
+
 let authorize check ~keeper ~token route () =
   Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
     check (Runtime_account_access.keeper_access_environment ())
@@ -395,3 +397,5 @@ let authorize check ~keeper ~token route () =
 ;;
 
 let authorize_read = authorize may_reach_writer
+let authorize_reply = authorize may_post_reply
+let authorize_action = authorize may_act_from_turn

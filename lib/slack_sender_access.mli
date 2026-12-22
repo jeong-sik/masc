@@ -235,3 +235,20 @@ val authorize_read
   -> bool
 (** Recheck the app token and the message's original writer before reading
     a file. An invitation must still be the one that admitted the message. *)
+
+val authorize_action
+  :  keeper:string
+  -> token:string
+  -> Keeper_continuation_channel.t
+  -> unit
+  -> bool
+(** Check gated posts, reactions and session controls on every attempt. *)
+
+val authorize_reply
+  :  keeper:string
+  -> token:string
+  -> Keeper_continuation_channel.t
+  -> unit
+  -> bool
+(** Re-read the installation and the speaker's access before each attempt.
+    Applies to progress marks, uploads and the reply itself. *)

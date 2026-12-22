@@ -269,9 +269,9 @@ val adapter_loop :
     ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
     status, a rich message alone and an error notice carry [None].
     [on_send_result] is invoked exactly once for the terminal
-    [Run_finished]/[Event_error] delivery. A successful fallback still
-    reports a failed draft deletion here. [on_visible_reply] records the
-    result of the visible fallback itself. Interim protocol diagnostics are
+    [Run_finished]/[Event_error] delivery. A successful fallback can still
+    report failure to delete the draft or close the previous stream here.
+    [on_visible_reply] records the result of the visible answer itself. Interim protocol diagnostics are
     logged server-side and reflected in task-card state rather than posted as
     plain messages in the channel, and they never settle the callback. A turn
     that finishes with no answer and no blocks to send

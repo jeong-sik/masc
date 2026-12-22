@@ -1172,10 +1172,10 @@ module Make (Gate : GATE) = struct
 
   (* Tools invoked outside Slack are authorized by the external action gate.
      For a Slack turn the originating owner's access must also still be live. *)
-  let authorize_slack_tool ~keeper ~token ~continuation_channel () =
+  let authorize_slack_tool ?(check = Slack_sender_access.authorize_action) ~keeper ~token ~continuation_channel () =
     match continuation_channel with
     | Some (Keeper_continuation_channel.Slack _ as route) ->
-      Slack_sender_access.authorize_reply ~keeper ~token route ()
+      check ~keeper ~token route ()
     | None
     | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) ->
       Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace:_ -> true)
@@ -1561,7 +1561,12 @@ module Make (Gate : GATE) = struct
                      | Ok (Some live) -> String.equal live token
                      | Error _ | Ok None -> false
                  in
-                 question_open && authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel ()
+                 let check =
+                   match ask_id with
+                   | None -> Slack_sender_access.authorize_action
+                   | Some _ -> Slack_sender_access.authorize_reply
+                 in
+                 question_open && authorize_slack_tool ~check ~keeper:meta.name ~token ~continuation_channel ()
                in
                let send_result =
                  sending ~stopped:(fun () -> observe Unconfirmed) @@ fun () ->

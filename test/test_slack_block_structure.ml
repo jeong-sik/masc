@@ -21,9 +21,13 @@ let chart = json {|{"type":"data_visualization","title":"Sales","chart":{"type":
 let table = json {|{"type":"data_table","caption":"확인","rows":[[{"type":"raw_text","text":"결과"}],
     [{"type":"raw_number","text":"1,000","value":1000}]]}|}
 
-let wire ?(text = "") blocks =
-  `Assoc ["channel", `String "C1"; "ts", `String "12.01"; "user", `String "U1";
-          "text", `String text; "blocks", `List blocks]
+let wire ?(text = "") ?bot_id blocks =
+  `Assoc (["channel", `String "C1"; "ts", `String "12.01"; "user", `String "U1";
+           "text", `String text; "blocks", `List blocks]
+          @ Option.to_list (Option.map (fun id -> "bot_id", `String id) bot_id))
+
+(* An app's own notification and body. *)
+let posted ~text blocks = wire ~text ~bot_id:"B1" blocks
 
 let notification item = Yojson.Safe.Util.(item |> member "text" |> to_string)
 
@@ -190,15 +194,21 @@ let test_styled_text () =
   ]}|} in
   let expected = "**강조** ``a`b``\n5. 하나\n  - @UBOT\n> one\n> two\n    a\n    b" in
   check (list string) "block-only rich message" [expected] (incoming "message" (wire [rich]));
-  let payload = wire ~text:"notification" [rich] in
+  let payload = posted ~text:"notification" [rich] in
   List.iter (fun read -> check (list string) "rich body distinct from notification" [expected]
     (read payload)) [incoming "message"; incoming "app_mention"; history];
+  let fields = Yojson.Safe.Util.to_assoc (wire ~text:"notification" [rich]) in
+  List.iter (fun origin ->
+    let attributed = `Assoc (origin :: fields) in
+    check (list string) "app attribution preserves a distinct rich body" [expected]
+      (history attributed))
+    ["app_id", `String "A1"; "bot_profile", `Assoc ["id", `String "B1"]];
   let mirror = json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
     {"type":"user","user_id":"UBOT"},{"type":"text","text":" A & B "},
     {"type":"text","text":"중요","style":{"bold":true}},
     {"type":"link","url":"https://example.org","text":"자료"}]}]}|} in
   let text = "<@UBOT|bot> A &amp; B *중요*<https://example.org|자료>" in
-  let payload = wire ~text [mirror; rich] in
+  let payload = posted ~text [mirror; rich] in
   check (list string) "only the actual mirror is hidden in history" [expected] (history payload);
   match Gateway.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type:"message" ~payload with
   | Ok (Gateway.Message_create m) ->
@@ -206,6 +216,44 @@ let test_styled_text () =
     check (list string) "wire mention survives" ["UBOT"] m.mentioned_user_ids;
     check (list string) "only the actual mirror is hidden on receipt" [expected] m.figures
   | Ok _ | Error _ -> fail "lost a message with an authored mention"
+
+(* The list is Slack's own event as zulip/zulip keeps it
+   (zerver/webhooks/slack/fixtures/message_with_bullet_points.json). *)
+let test_typed_message_is_read_once () =
+  let typed text elements =
+    wire ~text [`Assoc ["type", `String "rich_text"; "elements", json elements]] in
+  let readers =
+    [ "message", incoming "message"; "app mention", incoming "app_mention"; "history", history ] in
+  let once name payload =
+    List.iter (fun (reader, read) -> check (list string) (name ^ ", " ^ reader) [] (read payload))
+      readers in
+  once "a list"
+    (typed "• list three\n• list two"
+       {|[{"type":"rich_text_list","style":"bullet","indent":0,"elements":[
+           {"type":"rich_text_section","elements":[{"type":"text","text":"list three"}]},
+           {"type":"rich_text_section","elements":[{"type":"text","text":"list two"}]}]}]|});
+  once "a sentence, a code block and a quote"
+    (typed "run this\n```make```\n&gt; it said no"
+       {|[{"type":"rich_text_section","elements":[{"type":"text","text":"run this\n"}]},
+          {"type":"rich_text_preformatted","elements":[{"type":"text","text":"make"}]},
+          {"type":"rich_text_quote","elements":[{"type":"text","text":"it said no"}]}]|});
+  let sentence =
+    json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+             {"type":"text","text":"numbers"}]}]}|} in
+  check (list string) "a table is in no text field"
+    ["확인\n\n| 결과 |\n| --- |\n| 1,000 |"]
+    (incoming "message" (wire ~text:"numbers" [sentence; table]))
+
+(* The table is decoded before the message has a Keeper, so its cells reach
+   the later mask behind backslashes. *)
+let test_a_token_in_a_table_is_masked () =
+  let token = "ghp_" ^ String.make 36 'a' in
+  let cell text = `Assoc ["type", `String "raw_text"; "text", `String text] in
+  let table =
+    `Assoc ["type", `String "table"; "rows", `List [ `List [cell "key"]; `List [cell token] ]] in
+  let expected = ["| key |\n| --- |\n| \\[REDACTED\\] |"] in
+  check (list string) "a message" expected (incoming "message" (wire [table]));
+  check (list string) "history" expected (history (wire [table]))
 
 let test_media_and_controls () =
   let content = json {|{"type":"carousel","elements":[{"type":"card",
@@ -239,4 +287,6 @@ let () =
       ; test_case "plain table rows and nested error paths" `Quick test_plain_tables
       ; test_case "shared message budgets" `Quick test_cumulative_limits
       ; test_case "styled text" `Quick test_styled_text
+      ; test_case "a typed message is read once" `Quick test_typed_message_is_read_once
+      ; test_case "a token in a table" `Quick test_a_token_in_a_table_is_masked
       ; test_case "media and controls" `Quick test_media_and_controls ] ]

@@ -318,11 +318,19 @@ let comparable_wire_text text =
 let figures item =
   let authored = Option.bind (string "text" item) nonempty in
   let wire = Option.map comparable_wire_text authored in
+  (* The composer's [text] repeats [rich_text] with Slack's own spelling
+     of lists, quotes and line breaks. An app can post on behalf of a user
+     with independent notification text. Keep its distinct body. *)
+  let typed_by_a_person =
+    Option.is_some (Option.bind (string "user" item) nonempty)
+    && List.for_all (fun key -> Option.is_none (field key item)) ["bot_id"; "bot_profile"; "app_id"]
+  in
   let supplementary (block : Slack_block_structure.t) =
     match block, wire with
     | Leaf { block = rich; _ }, Some text
       when string "type" rich = Some "rich_text"
-           && (String.equal text (rich_text ~format:Slack_mrkdwn rich)
+           && (typed_by_a_person
+               || String.equal text (rich_text ~format:Slack_mrkdwn rich)
                || String.equal text (rich_text ~format:Plain rich)) -> []
     | (Leaf _ | Layout _ | Container _), _ -> parts Received block in
   let attachments = list "attachments" item |> List.concat_map (fun attachment ->

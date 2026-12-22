@@ -1418,8 +1418,6 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
         (Tool_result.is_success first);
       check Alcotest.int "first attributed call exposes no private instance" 0
         (member "instances" (Tool_result.data first) |> Yojson.Safe.Util.to_list |> List.length);
-      check Alcotest.int "first attributed call exposes no private rows" 0
-        (member "rows" (Tool_result.data first) |> Yojson.Safe.Util.to_list |> List.length);
       check bool "first call cached only an attributed name" true
         (match Client_registry_eio.get_resolved_name anonymous_session with
          | Some (name, false) -> String.equal name owner
@@ -1429,12 +1427,19 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
         (Tool_result.is_success anonymous);
       check Alcotest.int "cached attribution exposes no private instance" 0
         (member "instances" (Tool_result.data anonymous) |> Yojson.Safe.Util.to_list |> List.length);
-      check Alcotest.int "cached attribution exposes no private rows" 0
-        (member "rows" (Tool_result.data anonymous) |> Yojson.Safe.Util.to_list |> List.length);
+      check bool "cached attribution cannot read the private instance" false
+        (Tool_result.is_success (inspect anonymous_session (`Assoc ["instance_id", `String id])));
       let owned = inspect ~bearer:(Masc_test_deps.gate_principal owner) owner_session empty in
       check bool "valid Keeper credential reads its private instance" true
         (Tool_result.is_success owned);
-      let owned_rows = member "rows" (Tool_result.data owned) |> Yojson.Safe.Util.to_list in
+      check bool "a listing leaves the package and the rows to the instance's own read" true
+        (match member "instances" (Tool_result.data owned) |> Yojson.Safe.Util.to_list with
+         | [listed] -> text "instance_id" listed = id && int "rows_count" listed = 1
+             && member "package" listed = `Null && member "rows" (Tool_result.data owned) = `Null
+         | [] | _ :: _ :: _ -> false);
+      let owned_rows = inspect ~bearer:(Masc_test_deps.gate_principal owner) owner_session
+          (`Assoc ["instance_id", `String id])
+        |> Tool_result.data |> member "rows" |> Yojson.Safe.Util.to_list in
       check Alcotest.int "valid owner sees its private instance" 1
         (member "instances" (Tool_result.data owned) |> Yojson.Safe.Util.to_list |> List.length);
       check Alcotest.int "valid owner sees its private row" 1 (List.length owned_rows);

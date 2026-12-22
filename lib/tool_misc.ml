@@ -321,7 +321,10 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
   | Some Tool_schemas_misc.Misc_lane_inspect ->
-      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Inspect args with
+      let operation = match args with
+        | `Assoc [] | `Null -> Lane_addon_runtime.List_live
+        | `Assoc (_ :: _) | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Lane_addon_runtime.Inspect in
+      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation args with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
   | Some Tool_schemas_misc.Misc_lane_observe ->

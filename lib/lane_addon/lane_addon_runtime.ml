@@ -4,7 +4,7 @@ module Host_progress = Lane_host_progress_laws
 module Lifecycle = Lane_addon_lifecycle
 module String_set = Set.Make (String)
 open Result.Syntax
-type operation = Attach | Inspect | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
+type operation = Attach | List_live | Inspect | Observe | Detach | Restart | Retain | Slice | Evidence | Act | Action_status
 type error =
   | Request_rejected of string
   | Policy_rejected of string
@@ -4010,6 +4010,37 @@ let snapshot m ~access ?instance_id () =
       :: restart_request_field entry :: entry_fields entry) in
   Ok (`Assoc (("configuration", configuration_json m ~access)
     :: ("instances", `List (List.map live_json live @ past)) :: output_fields output))
+(* On 2026-12-22 one workspace kept 621 instances and 14 of them were attached:
+   the whole snapshot was 3 MB, and a reader saw the head of it. *)
+let live_listing m ~access =
+  let readable = entries m |> List.filter (fun (e : entry) -> can_read access e.visibility) in
+  let instance (e : entry) =
+    `Assoc ["instance_id", `String e.instance_id;
+      "declaration_id", Option.fold ~none:`Null ~some:(fun owner -> `String owner.id) e.configuration;
+      "title", `String e.package.title; "run_id", `String e.run_id;
+      "phase", phase_to_json (Lifecycle.project e.state); "stopping", `Bool e.stopping;
+      "rows_count", `Int (List.length e.output.rows);
+      "takes_actions", `Bool (Option.is_some e.package.action_tool)] in
+  let configuration = match m.configuration_status with
+    | None -> `Null
+    | Some reading ->
+        let operator = match access with
+          | Lane_addon_sources.Operator_configuration -> true
+          | Keeper _ | Unauthenticated -> false in
+        let visible = reads_declaration m ~access in
+        `Assoc ["directory", `String reading.directory; "complete", `Bool reading.snapshot.complete;
+          "issues", `List (reading.issues
+            |> List.filter (fun (issue : Lane_addon_config.issue) -> operator || Option.exists visible issue.id)
+            |> List.map (fun (issue : Lane_addon_config.issue) ->
+              `Assoc ["source_path", `String issue.source_path;
+                "id", Option.fold ~none:`Null ~some:(fun id -> `String id) issue.id;
+                "message", `String issue.message]));
+          "declarations", `List (reading.snapshot.declarations
+            |> List.filter (fun (d : Lane_addon_config.declaration) -> visible d.id)
+            |> List.map (fun (d : Lane_addon_config.declaration) ->
+              `Assoc ["id", `String d.id; "title", `String d.package.title; "enabled", `Bool d.enabled;
+                "run_id", `String d.run_id; "source_path", `String d.source_path]))] in
+  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration]
 (* An unreadable record has no recorded reader, so it cannot be shown to
    anyone but the operator. Every caller still learns that the reading is
    incomplete. *)
@@ -5917,6 +5948,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   let* args = request_result (object_ json) in
   let allowed = match operation with
     | Attach -> ["manifest_path"; "run_id"; "binding"; "expected_execution_revision"]
+    | List_live -> []
     | Inspect -> ["instance_id"]
     | Observe | Detach | Restart | Retain -> ["instance_id"]
     | Slice -> ["run_id"; "lane_id"; "since"; "until"]
@@ -5934,14 +5966,14 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
     | Restart, Lane_addon_sources.Operator_configuration -> Ok ()
     | Restart, (Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated) ->
         Error (Request_rejected "only the operator restarts a declared worker")
-    | (Attach | Inspect | Observe | Detach | Slice | Evidence | Act | Action_status), _ -> Ok () in
+    | (Attach | List_live | Inspect | Observe | Detach | Slice | Evidence | Act | Action_status), _ -> Ok () in
   let m = manager config in
   (* A durable delivery retry must authorize its saved caller before this
      lookup: its original source binding may already be gone. *)
   let* () =
     match
       match operation with
-      | Inspect | Slice | Attach | Evidence -> None
+      | List_live | Inspect | Slice | Attach | Evidence -> None
       | Observe | Action_status -> Some Keeper_access_scope.Private_read
       | Detach | Restart | Act -> Some Keeper_access_scope.Private_mutate
       | Retain -> Some Keeper_access_scope.Operator_admin
@@ -5957,6 +5989,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
   match operation with
   | Act -> enqueue_action ?caller m args
   | Action_status -> action_status m args
+  | List_live -> Ok (live_listing m ~access)
   | Inspect ->
       let* instance_id = match List.assoc_opt "instance_id" args with
         | None -> Ok None | Some _ -> Result.map Option.some (request_result (text args "instance_id")) in

@@ -1,12 +1,12 @@
 name = "masc_lane_inspect"
 domain = "lanes"
 description = """
-Read retained optional Lane Add-on instances and phases.
+List the Lane Add-on instances that run now, or read one instance whole.
 
-Observations and source coverage remain explicit. Does not wait for workers or alter existing activities. Pending, unknown and incomplete observations remain explicit."""
+Without `instance_id` the answer names each running instance and each declaration. With it, the answer is that instance's package, action schema, rows and coverage, also for a detached one. Observations and source coverage remain explicit. Does not wait for workers or alter existing activities. Pending, unknown and incomplete observations remain explicit."""
 defer_loading = true
 
 [[params]]
 name = "instance_id"
 type = "string"
-description = "Optional exact attached instance; omit for all instances."
+description = "The exact instance to read whole; omit to list the running instances."

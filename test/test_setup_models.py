@@ -118,7 +118,7 @@ class Screen(unittest.TestCase):
 
     def workspace(self, **said):
         (self.root / 'workspace.json').write_text(json.dumps(dict({
-            'revision': 'first', 'services': SERVICES, 'found': [], 'silent': {}, 'used_up': [],
+            'revision': 'first', 'services': SERVICES, 'found': [], 'jobs': [], 'silent': {}, 'used_up': [],
             'refusals': [], 'served': [], 'serving': {'context': 32768, 'tools': True}, 'calls': [],
             # How many answers each check gives before the server stops, and whether it is away at each look.
             'stops': [], 'away': []},
@@ -216,6 +216,14 @@ class OneStop(Screen):
                 self.workspace(found=[login('claude-code', 'claude-code'), login('codex', 'codex')], silent=silent,
                                used_up=['claude-code'])
                 self.connect('')
+
+    def test_a_job_that_nobody_connected_can_do_names_who_can(self):
+        for follows, named in ((True, self.assertIn), (False, self.assertNotIn)):
+            with self.subTest(follows=follows):
+                self.workspace(accounts=[account('codex')], default=dict(
+                    first_settings()['default'], steps=[CODEX], firstAccounts=[]), jobs=[
+                        {'name': 'verifier_exact', 'followsDefault': follows, 'lacks': 'ABLE_ACCOUNT'}])
+                named('Claude Code', self.connect(''))
 
     def test_settings_a_person_made_are_asked_and_not_replaced(self):
         made = {'order': 'work', 'contextLimit': 200000, 'steps': [CLAUDE], 'firstAccounts': []}

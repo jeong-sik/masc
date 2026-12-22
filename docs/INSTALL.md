@@ -313,6 +313,11 @@ whose limit is used up for now. An account that did not answer stays connected
 and setup says why. When no account answers, the screen stays and starts with
 what would help: a sign-in, another key, or asking again.
 
+MASC does some work itself with the same accounts, such as checking that a task
+is done. When none of them can do such a job, setup names it. Codex alone cannot
+check finished work, for example, because it does not take the tools MASC gives a
+reviewer.
+
 Setup reads how much text a model on your own server takes in one request from
 that server. For Ollama it loads the model you picked and reads the running
 context, not the architectural maximum; for a single-model llama.cpp server it

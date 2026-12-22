@@ -166,6 +166,30 @@ class Commands(unittest.TestCase):
                 self.assertEqual(refusal['refusals'], refusals)
                 self.assertEqual(self.settings.read_text(), written)
 
+    def test_found_says_which_jobs_nobody_here_can_do(self):
+        def lacks():
+            return {row['name']: row['lacks'] for row in self.found()['jobs'] if row['followsDefault']}
+
+        self.settings.write_text('''[runtime]
+default = "main"
+
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+max-concurrent = 2
+
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
+''')
+        alone = lacks()
+        self.assertEqual((alone['verifier_exact'], alone['board_attention_exact']), ('ABLE_ACCOUNT', None))
+        [glm] = [row['suggested'] for row in self.found()['services'] if row['service'] == 'glm-coding']
+        codex = self.written()['runtime']['orders']['main']['steps'][0]
+        self.connect([dict(service='glm-coding', **{'with': dict(variable='ZAI_API_KEY')})],
+                     [dict(change='set_order', order='main', max_context=None,
+                           steps=[codex, dict(service='glm-coding', model=glm['model'])])])
+        self.assertEqual(lacks()['verifier_exact'], None)
+
     def test_accounts_are_connected_ordered_and_asked(self):
         server = ModelServer()
         self.addCleanup(server.close)

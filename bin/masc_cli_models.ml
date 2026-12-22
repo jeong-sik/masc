@@ -7,6 +7,7 @@ module Refusal = Server_refusal
 module Remote = Masc_cli_runtime_config_remote
 module Routes = Server_routes_http_routes_runtime_models
 module Schema = Runtime_schema
+module View = Masc.Models_view
 module Wire = Runtime_models_wire
 open Result.Syntax
 
@@ -261,6 +262,14 @@ let service_json (row : Connect.connectable) : Yojson.Safe.t =
     ]
 ;;
 
+let job_json ((job : Schema.exact_output_lane_decl), lacks) : Yojson.Safe.t =
+  `Assoc
+    [ "name", text (Schema.exact_lane_key job.owner)
+    ; "followsDefault", `Bool (Schema.follows_default job)
+    ; ("lacks", nullable (fun lack -> text (Names.job_lack_name lack)) lacks)
+    ]
+;;
+
 let found base_path port =
   exit_code
     (with_workspace ~base_path ~port (fun ~clock ~base_path target ->
@@ -282,6 +291,7 @@ let found base_path port =
        let* default = default_order ~path config in
        let+ first = first_settings () in
        let here = Connect.load ~base_path config in
+       let jobs = View.job_lacks config ~called:(Runtime.called_by_jobs config) in
        print
          (`Assoc
              [ "revision", text revision
@@ -289,6 +299,7 @@ let found base_path port =
              ; "accounts", `List (List.map account_json config.providers)
              ; "found", `List (List.map found_json here.found)
              ; "services", `List (List.map service_json here.services)
+             ; "jobs", `List (List.map job_json jobs)
              ])))
 ;;
 

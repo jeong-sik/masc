@@ -5,5 +5,5 @@
 (test
  (name test_dos_worker_sound)
  (modules test_dos_worker_sound)
- (libraries masc.machine_checkpoint masc_test_deps masc.dos_worker masc.dos_lane masc.machine_observation_packet
+ (libraries masc.machine_worker_observation masc.machine_checkpoint masc_test_deps masc.dos_worker masc.dos_lane masc.machine_observation_packet
   mcp_protocol mcp_protocol.eio yojson unix))

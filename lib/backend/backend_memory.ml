@@ -61,6 +61,14 @@ let delete t key =
       Ok ())
     else Error (NotFound key))
 
+let delete_if_value t key ~expected =
+  with_lock t (fun () ->
+    match Hashtbl.find_opt t.data key with
+    | Some current when String.equal current expected ->
+        Hashtbl.remove t.data key;
+        true
+    | Some _ | None -> false)
+
 let list_keys t ~prefix =
   with_lock t (fun () ->
     let keys =

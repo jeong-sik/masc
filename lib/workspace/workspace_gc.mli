@@ -81,7 +81,10 @@ val archive_terminal_tasks :
        [tasks-archive.json] back into the live backlog}
     {- delete workspace messages older than [days], except messages whose
        body mentions an open task id, including an archive obligation
-       that could not be restored unambiguously}
+       that could not be restored unambiguously. Pending delivery and
+       unremoved outbox markers preserve the committed receipt. Only
+       confirmed old documents in the selected store can expire. An
+       ambiguous read, age or removal is reported separately}
     {- run the backend pubsub retention cleanup (a no-op for the filesystem
        backend)}}
 

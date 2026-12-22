@@ -333,8 +333,10 @@ let mention_outbox_quarantine_dirname = "message-mention-outbox-quarantine"
 let mention_outbox_quarantine_dir config =
   Filename.concat (masc_dir config) mention_outbox_quarantine_dirname
 
+let outbox_filename request_id = request_id ^ ".json"
+
 let mention_outbox_file config request_id =
-  Filename.concat (mention_outbox_dir config) (request_id ^ ".json")
+  Filename.concat (mention_outbox_dir config) (outbox_filename request_id)
 
 let delete_outbox_marker config request_id =
   let path = mention_outbox_file config request_id in
@@ -600,6 +602,53 @@ let empty_reconciliation_report =
   }
 
 let mention_delivery_mutex = Cross_context_mutex.create ()
+
+let expire_if_settled config ~root ~name (message : Masc_domain.message) ~remove =
+  let expire () =
+    if String.equal root (Fs_compat.realpath (masc_dir config)) && remove ()
+    then `Removed else `Unconfirmed
+  in
+  let decide () =
+    (* A terminal receipt can be newer than its outbox marker. Deleting
+       that receipt can turn an already rejected mention back into a send.
+       Observe the same physical workspace as the captured document, even
+       for the optional local mirror of a memory store. *)
+    let local () =
+      let directory = Filename.concat root mention_outbox_dirname in
+      match Workspace_document_presence.local_presence
+              (Filename.concat directory (outbox_filename message.request_id)) with
+      | Present -> `Delivery_pending
+      | Unavailable _ -> `Unconfirmed
+      | Absent -> expire ()
+    in
+    match config.backend with
+    | FileSystem _ -> local ()
+    | Memory store ->
+        match key_of_path config (mention_outbox_file config message.request_id) with
+        | None -> `Unconfirmed
+        | Some key -> if Backend.Memory.exists store key then `Delivery_pending else local ()
+  in
+  match message.mention_delivery with
+  | Mention_pending -> `Delivery_pending
+  | Mention_passive | Mention_accepted | Mention_rejected ->
+      match Workspace_request_id.of_string message.request_id with
+      | Ok _ ->
+          if not (String.equal name (Filename.basename (message_file config message)))
+          then `Unconfirmed
+          else Cross_context_mutex.with_lock mention_delivery_mutex decide
+      | Error _ ->
+          (* A legacy passive row has no current identity in either place.
+             A current filename with somebody else's body is disputed. *)
+          let stem = Filename.chop_suffix name committed_message_suffix in
+          let current =
+            match String.rindex_opt stem '_' with
+            | None -> false
+            | Some i ->
+                let id = String.sub stem (i + 1) (String.length stem - i - 1) in
+                Result.is_ok (Workspace_request_id.of_string id)
+          in
+          if message.mention_delivery = Mention_passive && not current
+          then expire () else `Unconfirmed
 
 type committed_message_failure =
   | Committed_message_unavailable of string

@@ -152,6 +152,13 @@ val broadcast_channel : Workspace_utils_backend_setup.config -> string
 val set_on_broadcast_mention :
   (broadcast_delivery -> mention_delivery) -> unit
 
+(** [expire_if_settled config ~root ~name message ~remove] runs the conditional removal
+    only when replay no longer needs the committed row. [remove] must verify
+    that the selected document has not changed, and must not send messages. *)
+val expire_if_settled :
+  Workspace_utils_backend_setup.config -> root:string -> name:string ->
+  Masc_domain.message -> remove:(unit -> bool) -> [ `Removed | `Delivery_pending | `Unconfirmed ]
+
 (** Reconcile the explicit-mention pending outbox in source sequence order.
     The authoritative backend owns enumeration, so Memory commits remain
     visible even when their optional filesystem mirror failed. *)
@@ -186,11 +193,25 @@ val validate_deferred_fleet_content : string -> (unit,broadcast_error) result
 (** Only unaddressed text can enter the deferred host's recipient journal.
     Reject malformed addresses before admitting a message that cannot commit.
     The Lane caller supplies a host-authored stored-artifact marker. *)
+
 type fleet_delivery_mode = Immediate_fleet | Deferred_fleet
 val broadcast_once :
   ?fleet_delivery:fleet_delivery_mode -> request_id:string ->
   Workspace_utils_backend_setup.config -> from_agent:string -> content:string ->
   (broadcast_delivery, broadcast_error) result
+(** Reconcile an exact producer-owned request after an unanswered call. A
+    committed authoritative message returns its receipt without another message
+    write. In [Immediate_fleet], an idle retry replays the idempotent fleet
+    projection to recover interrupted recipients; an active fanout returns its
+    receipt immediately with [Fanout_active]. Clients retain the retry identity
+    until [Fanout_finished]. [Deferred_fleet] retries only return the receipt;
+    the root-owned recipient journal performs recovery. A retry before primary
+    commit waits for row readiness, not fleet delivery; failed or cancelled
+    attempts wake it to reread. Reusing
+    an identity with different content or sender is rejected. This path always
+    declares [Fleet_conversation]; callers cannot replay a different audience.
+    [Deferred_fleet] is only for a host with durable recipient obligations:
+    it commits without synchronous projection and refuses mention-bearing text. *)
 
 type keeper_recipient =
   { keeper : Keeper_id.Keeper_name.t
@@ -225,24 +246,12 @@ val broadcast_to_keepers :
 (** Deliver one server-formatted [Fleet_conversation] body to each typed Keeper
     recipient under its own pre-minted [request_id]. One recipient's failure or
     rejection never aborts delivery to other recipients. *)
-(** Reconcile an exact producer-owned request after an unanswered call. A
-    committed authoritative message returns its receipt without another message
-    write. In [Immediate_fleet], an idle retry replays the idempotent fleet
-    projection to recover interrupted recipients; an active fanout returns its
-    receipt immediately with [Fanout_active]. Clients retain the retry identity
-    until [Fanout_finished]. [Deferred_fleet] retries only return the receipt;
-    the root-owned recipient journal performs recovery. A retry before primary
-    commit waits for row readiness, not fleet delivery; failed or cancelled
-    attempts wake it to reread. Reusing
-    an identity with different content or sender is rejected. This path always
-    declares [Fleet_conversation]; callers cannot replay a different audience.
-    [Deferred_fleet] is only for a host with durable recipient obligations:
-    it commits without synchronous projection and refuses mention-bearing text. *)
 
 module For_testing : sig
   val replace_on_exact_request_wait : (string -> unit) -> (string -> unit)
   (** Observe a retry about to wait for an active request's row readiness.
       Test isolation only; no lock is held while the observer runs. *)
+
   (** Replace the handler and return the prior one. Test isolation only. *)
   val replace_on_broadcast_mention :
     (broadcast_delivery -> mention_delivery) ->

@@ -225,20 +225,99 @@ let archive_terminal_tasks config ~days () =
   let live, _, summary = archive_task_phase config ~days () in
   live, summary
 
+module Directory = Fs_compat.Retention_directory
+
+(* Only the workspace root itself can be a link. Resolve it once, then hold
+   the messages directory while expiring rows. Each captured file must still
+   have the identity and content we used to decide its age. *)
+let with_message_copies root f =
+  let copies =
+    Directory.with_root root (fun dir ->
+      Directory.with_child dir messages_dirname (fun held -> f (Some held)))
+  in
+  match copies with
+  | Some (Some ()) -> ()
+  | None | Some None -> f None
+
+let capture_suffix = ".retiring"
+
+let load_message_copy root copies name =
+  let directory = Filename.concat root messages_dirname in
+  match copies with
+  | None ->
+      (* An absent optional mirror is fine. A link or a non-directory that
+         was refused by [with_child] does not establish absence. *)
+      (match Workspace_document_presence.local_presence directory with
+       | Absent -> Ok None
+       | Present | Unavailable _ -> Error ())
+  | Some held ->
+      let owner_uid = Unix.geteuid () in
+      let path = Filename.concat directory name in
+      Fs_compat.load_owned_regular_file_with_snapshot ~single_link:true ~owner_uid
+        ~ownership_root:root path
+      |> Result.map_error (fun _ -> ())
+      |> Result.map (Option.map (fun ({content; snapshot} : Fs_compat.owned_regular_file_contents) ->
+          content, fun () ->
+            let capture = Filename.chop_suffix name committed_message_suffix ^ capture_suffix in
+            Directory.remove_if_unchanged held name ~capture ~owner_uid
+              ~device:snapshot.device ~inode:snapshot.inode ~expected:content))
+
+let message_for_retention config root copies ~name ~path =
+  match config.backend with
+  | FileSystem _ ->
+      (match load_message_copy root copies name with
+       | Ok entry -> entry
+       | Error _ -> None)
+  | Memory store ->
+      Option.bind (key_of_path config path) (fun key ->
+        match Backend.Memory.get store key with
+        | Error _ -> None
+        | Ok expected ->
+            let remove () =
+              (* Keep the authoritative key available for retry when a
+                 matching copy could not be retired. A different local
+                 document belongs to its own store. *)
+              let ready =
+                match load_message_copy root copies name with
+                | Ok None -> true
+                | Ok (Some (content, retire)) -> not (String.equal content expected) || retire ()
+                | Error _ -> false
+              in
+              ready && Backend.Memory.delete_if_value store key ~expected
+            in
+            Some (expected, remove))
+
+let observed_message ~path ~seq bytes =
+  let ( let* ) = Option.bind in
+  (* The ordinary message decoder tolerates repeated fields. Expiry must
+     have one interpretation of the identity, time and task references.
+     Repaired text can also hide a reference in the original bytes. *)
+  let* json, repaired =
+    Safe_ops.parse_json_off_fiber_with_repair_count ~context:path bytes |> Result.to_option
+  in
+  let* () = match json with
+    | `Assoc fields when repaired = 0 ->
+        let keys = List.map fst fields in
+        if List.length keys = List.length (List.sort_uniq String.compare keys)
+        then Some () else None
+    | _ -> None
+  in
+  let* message = message_of_yojson json |> Result.to_option in
+  let* time = Masc_domain.parse_iso8601_opt message.timestamp in
+  if message.seq = seq then Some (message, time) else None
+
 (** Explicit age-based garbage collection. The caller must choose the retention
     horizon; this layer has no default retention policy. Agent lifecycle is not
     part of GC and remains an explicit operator action. *)
 let gc config ~days () =
   if days < 1 then invalid_arg "Workspace_gc.gc: days must be >= 1";
+  let root = Fs_compat.realpath (masc_dir config) in
   let live_tasks_after_gc, withheld, task_summary = archive_task_phase config ~days () in
   let results = ref [ task_summary ] in
   (* The message-retention cutoff is recomputed here rather than threaded
      through: the archive pass owns its cutoff, and the two agree to well
      within the day-granularity retention window. *)
-  let cutoff_iso =
-    let now = Time_compat.now () in
-    Masc_domain.iso8601_of_unix_seconds (now -. (float_of_int days *. 24. *. 60. *. 60.))
-  in
+  let cutoff = Time_compat.now () -. (float_of_int days *. 24. *. 60. *. 60.) in
 
   (* 2. Cleanup old messages - but preserve messages referencing open tasks *)
   let messages_path = messages_dir config in
@@ -272,36 +351,54 @@ let gc config ~days () =
         fun content -> Re.execp re content
   in
 
-  if Sys.file_exists messages_path then begin
-    Sys.readdir messages_path |> Array.iter (fun name ->
-        Eio_guard.fair_yield ();
-      if Filename.check_suffix name ".json" then begin
-        let path = Filename.concat messages_path name in
-        let json = read_json config path in
-        let ts = Json_util.get_string json "timestamp" in
-        let content = Json_util.get_string json "content"
-                      |> Option.value ~default:"" in
-        match ts with
-        | Some ts when ts < cutoff_iso ->
-            (* Preserve if message references an open task *)
-            if mentions_open_task content then
-              incr preserved_count
-            else begin
-              Sys.remove path;
-              incr old_msg_count
-            end
-        | None | Some _ -> ()
-      end
-    )
-  end;
+  let pending = ref 0 and uncertain = ref 0 in
+  let inspect copies name =
+    if not (String.contains name '/') then
+      match message_seq_of_filename name with
+      | None ->
+          if Filename.check_suffix name capture_suffix then incr uncertain
+      | Some seq ->
+          let path = Filename.concat messages_path name in
+          match message_for_retention config root copies ~name ~path with
+          | None -> incr uncertain
+          | Some (bytes, remove) ->
+              match observed_message ~path ~seq bytes with
+              | None -> incr uncertain
+              | Some (_, time) when time >= cutoff -> ()
+              | Some (msg, _) when mentions_open_task msg.content -> incr preserved_count
+              | Some (msg, _) ->
+                  match Workspace_broadcast.expire_if_settled config ~root ~name msg ~remove with
+                  | `Removed -> incr old_msg_count
+                  | `Delivery_pending -> incr pending
+                  | `Unconfirmed -> incr uncertain
+  in
+  let visit copies name =
+    Eio_guard.fair_yield ();
+    match inspect copies name with
+    | () -> ()
+    | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
+        incr uncertain;
+        Log.Workspace.warn "message retention left %S unresolved (%s)" name (Printexc.to_string exn)
+  in
+  let names =
+    match list_dir_result config messages_path with
+    | Ok names -> names
+    | Error detail -> raise (Sys_error detail)
+  in
+  if names <> [] then
+    with_message_copies root (fun copies -> List.iter (visit copies) names);
 
-  if !old_msg_count > 0 || !preserved_count > 0 then begin
-    if !old_msg_count > 0 then
-      results := Printf.sprintf "Deleted %d old message(s) (older than %d days)" !old_msg_count days :: !results;
-    if !preserved_count > 0 then
-      results := Printf.sprintf "Preserved %d message(s) referencing open tasks" !preserved_count :: !results
-  end else
-    results := Printf.sprintf "No old messages (threshold: %d days)" days :: !results;
+  let record text = results := text :: !results in
+  if !old_msg_count > 0 then
+    record (Printf.sprintf "Deleted %d old message(s) (older than %d days)" !old_msg_count days);
+  if !preserved_count > 0 then
+    record (Printf.sprintf "Preserved %d message(s) referencing open tasks" !preserved_count);
+  if !pending > 0 then
+    record (Printf.sprintf "Preserved %d message(s) needed for delivery recovery" !pending);
+  if !uncertain > 0 then
+    record (Printf.sprintf "Could not confirm retention for %d message file(s)" !uncertain);
+  if !old_msg_count + !preserved_count + !pending + !uncertain = 0 then
+    record (Printf.sprintf "No old messages (threshold: %d days)" days);
 
   (* 3. Cleanup backend pubsub - no-op for filesystem backend *)
   let pubsub_cleanup_count = ref 0 in
@@ -316,6 +413,9 @@ let gc config ~days () =
   log_event config (`Assoc [
     ("type", `String "gc");
     ("preserved", `Int !preserved_count);
+    ("delivery_pending", `Int !pending);
+    ("unconfirmed", `Int !uncertain);
+    ("expired_messages", `Int !old_msg_count);
     ("days", `Int days);
     ("ts", `String (now_iso ()));
   ]);

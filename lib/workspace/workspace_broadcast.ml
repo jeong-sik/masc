@@ -1257,33 +1257,42 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
   let key = masc_dir config, request_id in
   let own operation f =
     Fun.protect ~finally:(fun () -> finish_exact_request key operation) f in
+  let active_receipt delivery =
+    match fleet_delivery with
+    | Immediate_fleet -> delivery
+    | Deferred_fleet -> {delivery with fanout_state=Fanout_not_started}
+  in
   let rec send ~row_visible =
-    let* existing = lookup () in
-    let before_row action =
-      (* The outbox is durable before the message. While a producer is
-         still publishing, it owes the very same readiness notification
-         as an unaddressed request. Never wait for the rest of fanout. *)
-      if row_visible then
-        Error (Broadcast_dependency_unavailable "Published broadcast disappeared")
-      else
-        match admit_exact_request key with
-        | Own_request operation -> own operation (fun () -> action operation)
-        | Active_request operation ->
-            let result = await_exact_request request_id operation in
-            send ~row_visible:(result = Row_visible)
+    (* Register before reading. Otherwise the producer can finish between
+       reading its marker and registering this retry, leaving a stale
+       deferred result even after the receipt is terminal. *)
+    let read () =
+      let* existing = lookup () in
+      match existing with
+      | Some (Committed_broadcast _) -> Ok existing
+      | Some (Deferred_outbox _) | None ->
+          if row_visible then
+            Error (Broadcast_dependency_unavailable "Published broadcast disappeared")
+          else Ok existing
     in
-    match existing with
-    | Some (Deferred_outbox (_, delivery)) -> before_row (fun _ -> Ok delivery)
-    | Some (Committed_broadcast (message, delivery)) ->
-        (match fleet_delivery with
-         | Deferred_fleet -> Ok {delivery with fanout_state=Fanout_not_started}
-         | Immediate_fleet -> match admit_exact_request key with
-         | Active_request _ -> Ok delivery
-         | Own_request operation -> own operation (fun () ->
-             signal_exact_request operation Row_visible;
-             replay message delivery))
-    | None ->
-        before_row (fun operation ->
+    match admit_exact_request key with
+    | Active_request operation ->
+        let* existing = read () in
+        (match existing with
+         | Some (Committed_broadcast (_, delivery)) -> Ok (active_receipt delivery)
+         | Some (Deferred_outbox _) | None ->
+             let result = await_exact_request request_id operation in
+             send ~row_visible:(result = Row_visible))
+    | Own_request operation -> own operation (fun () ->
+        let* existing = read () in
+        match existing with
+        | Some (Deferred_outbox (_, delivery)) -> Ok delivery
+        | Some (Committed_broadcast (message, delivery)) ->
+            signal_exact_request operation Row_visible;
+            (match fleet_delivery with
+             | Deferred_fleet -> Ok (active_receipt delivery)
+             | Immediate_fleet -> replay message delivery)
+        | None ->
           (* Another process may win while we wait. The final lookup
              and the first durable write share one workspace lock.
              Release it before any idempotent replay. *)

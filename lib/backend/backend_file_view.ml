@@ -75,10 +75,17 @@ let ancestor ancestors (target : Eio.File.Stat.t) =
     | Some stat -> stat.dev = target.dev && stat.ino = target.ino
     | None -> false) ancestors
 
+type traversal = Visible_keys | Lease_records
+
 (* Prefix selection follows the same branch as a complete traversal.
    Visit only the specified ancestors. A link back to a skipped parent
    must not give a prefix a different set of keys than a full listing. *)
-let scan_root root prefix =
+let scan_root ~traversal root prefix =
+  let unusable () =
+    match traversal with
+    | Visible_keys -> None
+    | Lease_records -> raise (Sys_error "backend lease root is not a readable directory")
+  in
   let rec walk ancestors dir = function
     | [] -> None
     | [last] -> Some (ancestors, dir, last)
@@ -91,8 +98,9 @@ let scan_root root prefix =
             (match follow child with
              | Some ({ kind = `Directory; _ } as stat) when not (ancestor ancestors stat) ->
                  walk ancestors child rest
-             | _ -> None)
-        | _ -> None
+             | _ -> unusable ())
+        | `Not_found -> None
+        | _ -> unusable ()
   in
   walk [] root (String.split_on_char ':' prefix)
 
@@ -139,8 +147,16 @@ let list ~root ~prefix =
               | Inspect -> inspect acc name)
           acc entries
   in
-  match scan_root root prefix with
+  match scan_root ~traversal:Visible_keys root prefix with
   | None -> []
   | Some (ancestors, dir, last) ->
       let stem = String.sub prefix 0 (String.length prefix - String.length last) in
       List.sort_uniq String.compare (collect ~ancestors ~stem ~last dir [])
+
+let fold_leases ~root ~init ~native ~portable =
+  match scan_root ~traversal:Lease_records root Key.lease_prefix with
+  | None -> init
+  | Some (_, dir, _) ->
+      let valid name = Option.is_none (Key.component_error name) in
+      let accept ~at_root name = Key.lease_entry ~at_root name = Lease && valid name in
+      Directory_entries.fold_regular_files dir ~descend:valid ~accept ~init ~native ~portable

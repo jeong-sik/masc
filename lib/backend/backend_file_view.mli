@@ -21,3 +21,14 @@ val may_write : root:path -> key:string -> path -> bool
 val list : root:path -> prefix:string -> string list
 (** Follow links to ordinary data. Omit private entries and stop at links
     to an ancestor of the current branch. *)
+
+val fold_leases :
+  root:path ->
+  init:'a ->
+  native:('a -> Unix.file_descr -> Unix.stats -> 'a) ->
+  portable:('a -> path -> 'a) ->
+  'a
+(** Visit direct lease records in unspecified order. Respect the configured
+    lease root but skip links below it. A missing directory is empty.
+    An unusable lease root or an enumeration failure raises an I/O error.
+    [native] borrows a descriptor in a blocking worker. *)

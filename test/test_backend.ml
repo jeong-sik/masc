@@ -310,6 +310,76 @@ let test_legacy_lease_metadata () =
   | Some { owner = "a"; acquired_at = 1.5; expires_at = 2. } -> ()
   | _ -> Alcotest.fail "lost a finite legacy record"
 
+let test_lease_observation () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Filename.concat config.backend_config.base_path in
+  let counts now expected =
+    let { Store.held; expired; malformed } = require (Store.observe_leases db ~now) in
+    Alcotest.(check (triple int int int)) "held, expired, malformed"
+      expected (held, expired, malformed)
+  in
+  let write key json = Store.set db (Backend_file_key.lease key) json |> require in
+  let current = {|{"owner":"worker","acquired_at":1,"expires_at":10}|} in
+  counts 10. (0, 0, 0);
+  Alcotest.(check bool) "acquired" true
+    (require (Store.acquire_lock db ~key:"released" ~ttl_seconds:60 ~owner:"owner"));
+  Alcotest.(check bool) "released" true
+    (require (Store.release_lock db ~key:"released" ~owner:"owner"));
+  write "group:job.lock" current;
+  write "job.flock" current;
+  write "expired" {|{"owner":"old","acquired_at":1,"expires_at":9}|};
+  write "unreadable" {|{"owner":"x","owner":"y","acquired_at":1,"expires_at":20}|};
+  List.iter (fun name ->
+    Out_channel.with_open_bin (path ("locks/" ^ name)) (fun ch -> output_string ch current))
+    [ "config-patch.lock"; "private.fence"; "..slot.tmp-atomic"; "group:job.lock" ];
+  Unix.symlink "group" (path "locks/linked");
+  Unix.symlink "." (path "locks/loop");
+  Unix.symlink "group/job.lock" (path "locks/alias");
+  Unix.symlink "../" (path "locks/outside");
+  counts 9. (3, 0, 1);
+  counts 10. (2, 1, 1);
+  counts 11. (0, 3, 1);
+  Alcotest.(check string) "observation preserves malformed evidence"
+    {|{"owner":"x","owner":"y","acquired_at":1,"expires_at":20}|}
+    (require (Store.get db (Backend_file_key.lease "unreadable")));
+  Alcotest.(check (option string)) "reading did not create a fence" None
+    (let fence = require (Store.lease_fence_path db ~key:"expired") in
+     if Sys.file_exists fence then Some fence else None)
+
+let test_lease_observation_read_failure () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config db ->
+  let key = Backend_file_key.lease "unavailable" in
+  require (Store.set db key {|{"owner":"x","acquired_at":0,"expires_at":1}|});
+  let observe f =
+    let input path =
+      (* Refuse directory descriptors to exercise the portable path. *)
+      if Filename.basename path = "unavailable" then (f (); path)
+      else Filename.concat path "no-directory-descriptor"
+    in
+    let reader = Store.create ~fs:(observe_fs ~input fs) config.backend_config in
+    Store.observe_leases reader ~now:1.
+  in
+  (match observe (fun () -> raise (Sys_error "fixture read failed")) with
+   | Error (Backend.IOError _) -> ()
+   | Error error -> Alcotest.fail (Backend.show_error error)
+   | Ok _ -> Alcotest.fail "a read error was counted as an empty store");
+  let { Store.held; expired; malformed } =
+    require (observe (fun () -> require (Store.delete db key))) in
+  Alcotest.(check (triple int int int)) "a concurrent release is not corruption"
+    (0, 0, 0) (held, expired, malformed)
+
+let test_lease_observation_invalid_root () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let root = Filename.concat config.backend_config.base_path Storage_lock_path.directory_name in
+  Out_channel.with_open_bin root (fun ch -> output_string ch "not a directory");
+  match Store.observe_leases db ~now:0. with
+  | Error (Backend.IOError _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok _ -> Alcotest.fail "an invalid root was reported as an empty store"
+
 let test_lease_keys () =
   let module Store = Backend.FileSystem in
   with_eio_env @@ fun db ->
@@ -721,6 +791,9 @@ let () =
       Alcotest.test_case "invalid leases cannot publish" `Quick test_invalid_lease_cannot_publish;
       Alcotest.test_case "nonfinite deadline recovery" `Quick test_nonfinite_lease_recovery;
       Alcotest.test_case "finite legacy lease" `Quick test_legacy_lease_metadata;
+      Alcotest.test_case "stored lease observations" `Quick test_lease_observation;
+      Alcotest.test_case "lease read faults and releases" `Quick test_lease_observation_read_failure;
+      Alcotest.test_case "lease inventory root" `Quick test_lease_observation_invalid_root;
       Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
       Alcotest.test_case "linked private reads" `Quick test_linked_private_lookup;
       Alcotest.test_case "linked private listings" `Quick test_linked_private_list;

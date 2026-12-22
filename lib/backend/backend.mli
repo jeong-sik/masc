@@ -88,6 +88,17 @@ module FileSystem : sig
       that depended on it, across fibers, backend values and processes on
       the host. *)
 
+  type lease_counts = { held : int; expired : int; malformed : int }
+
+  val observe_leases : t -> now:float -> lease_counts result
+  (** Read the stored leases against one finite observation time. [held]
+      counts records that would prevent acquisition at [now], including
+      the expiry instant. An expired record can still be renewed by its
+      owner before another acquisition. A removed record is skipped and a
+      read fault returns an error. This is a read-only view across keys,
+      with no authority to acquire, renew or release one.
+      @raise Invalid_argument if [now] is not finite. *)
+
   type lease_lost = { holder : string option }
   (** The lease was not [owner]'s when checked inside the fence: [holder]
       is the owner then recorded, [None] when no lease record existed or it

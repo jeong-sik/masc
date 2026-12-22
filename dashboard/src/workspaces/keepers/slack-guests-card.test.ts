@@ -412,7 +412,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
   it('keeps only the matching pending code on connector notices and removes it after DM redemption', async () => {
     const events = watchChanges()
     const invitations: typeof pending[] = []
-    const grants: typeof PERSON[] = []
+    const grants: Array<typeof PERSON & { display_name?: string }> = []
     const { sent } = guestServer({ invitations, grants, code: () => {
       invitations.push(pending)
       return jsonResp(issued)
@@ -433,9 +433,15 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(view.queryByTestId('slack-guest-code')).toBeNull()
     expect(view.queryByTestId('slack-invitation')).toBeNull()
     expect(button(view.container, 'revoke')).toBeTruthy()
+    expect(view.queryByTestId('slack-guest-name')).toBeNull()
+    grants[0] = { ...PERSON, display_name: '김손님' }
+    await act(async () => { events.changed() })
+    expect(view.getByTestId('slack-guest-name').textContent).toBe('김손님')
+    expect(view.queryByTestId('slack-guest-code')).toBeNull()
+    expect(view.getByText(PERSON.slack_user_id)).toBeTruthy()
     view.unmount()
     await act(async () => { events.reconnect(); events.changed() })
-    expect(reads()).toBe(3)
+    expect(reads()).toBe(4)
   })
 
   it('ignores a late read that predates redemption and catches up on reconnect', async () => {

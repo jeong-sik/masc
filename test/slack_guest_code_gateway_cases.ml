@@ -50,6 +50,17 @@ let direct ~user_id ~text ~ts =
 
 let sent (rig : Rig.t) ~user_id ~text ~ts = Rig.receipt_label (rig.own_app (direct ~user_id ~text ~ts))
 
+let send_and_check_notice ~spent send =
+  let heard = ref [] in
+  Gate_connector_announce.install (fun ~connector_id -> heard := connector_id :: !heard);
+  let receipt =
+    Fun.protect ~finally:(fun () -> Gate_connector_announce.install (fun ~connector_id:_ -> ())) send
+  in
+  check (list string) "only a spent invitation refreshes the connector"
+    (if spent then [Gate_connector_announce.slack] else []) !heard;
+  receipt
+;;
+
 let guest_path_open () =
   Result.is_ok
     (Patchbay_runtime.follow_connector_message ~writer:Guest
@@ -74,7 +85,8 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig rig.fixture.admin_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
-    (sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801");
+    (send_and_check_notice ~spent:true (fun () ->
+       sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801"));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check (list string) "told they are a guest" [ welcomed ] !(rig.ephemerals);
@@ -107,7 +119,8 @@ let a_code_lets_nobody_in_while_the_path_is_shut () =
    | Error detail -> fail detail);
   let code = take_code rig rig.fixture.admin_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
-    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000809");
+    (send_and_check_notice ~spent:true (fun () ->
+       sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000809"));
   rig.drain ();
   check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
   check string "still no guest" "sender_not_linked"
@@ -237,7 +250,8 @@ let a_code_of_another_keeper_is_not_read () =
   Rig.with_rig @@ fun rig ->
   let code = take_code rig ~keeper:Rig.other_keeper rig.fixture.admin_user_id in
   check string "reserved invitation" "guest_code_sent"
-    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000803");
+    (send_and_check_notice ~spent:false (fun () ->
+       sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000803"));
   check bool "the code is live for its Keeper" true (still_live ~keeper:Rig.other_keeper code)
 ;;
 
@@ -266,7 +280,8 @@ let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
   (* Only an Admin changes the guests of the Operator Keeper. *)
   let code = take_code rig rig.fixture.player_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
-    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000804");
+    (send_and_check_notice ~spent:true (fun () ->
+       sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000804"));
   check bool "a refusal needs no grant" true (Rig.notice_check rig ());
   check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
   check bool "the code is spent" false (still_live code);

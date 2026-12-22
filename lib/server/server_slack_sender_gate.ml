@@ -339,18 +339,23 @@ let guest_by_code
     let* () = Server_slack_guest_patch.open_path ~base_path ~zone ~author engine_name in
     current ()
   in
-  Some
-    ( author
-    , match open_path () with
-      | Error refusal -> Error (Path_not_open refusal)
-      | Ok () ->
-        Authz_slack_guest.grant
-          zone
-          ~author
-          ~engine_name
-          ~subject:(Authz_slack_guest_event.By_code { owner_link; team_id; slack_user_id })
-          ~draw:(fun () -> Random_id.hex ~bytes:record_id_bytes)
-        |> Result.map_error (fun error -> Not_granted error) )
+  (* The code has been spent. Refresh after the path and grant attempts so
+     a reader sees their result, including when a refusal leaves no guest. *)
+  Fun.protect
+    ~finally:(fun () -> Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack)
+    (fun () ->
+      Some
+        ( author
+        , match open_path () with
+          | Error refusal -> Error (Path_not_open refusal)
+          | Ok () ->
+            Authz_slack_guest.grant
+              zone
+              ~author
+              ~engine_name
+              ~subject:(Authz_slack_guest_event.By_code { owner_link; team_id; slack_user_id })
+              ~draw:(fun () -> Random_id.hex ~bytes:record_id_bytes)
+            |> Result.map_error (fun error -> Not_granted error) ))
 ;;
 
 let code_sent ~tell notice reason =

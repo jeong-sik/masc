@@ -168,22 +168,16 @@ type observation = {
   package : Lane_addon_types.package;
 }
 
-let manifest_cache_max_entries = 64
-let manifest_cache_mu = Stdlib.Mutex.create ()
-let manifest_cache : (string, observation) Hashtbl.t = Hashtbl.create 16
+let manifests = Files.Cache.create ()
 
 let current entry = Files.current entry.files
 
 type refusal = {error : error; inputs : Files.t list}
 
 let inspect ~path =
-  let cached =
-    Stdlib.Mutex.protect manifest_cache_mu (fun () ->
-      Hashtbl.find_opt manifest_cache path)
-  in
-  match cached with
-  | Some entry when Files.composable entry.files -> Ok entry
-  | Some _ | None ->
+  match Files.Cache.find manifests path () with
+  | Some (files, (manifest_path, package)) -> Ok {manifest_path; package; files}
+  | None ->
     let tracked_files = ref [] in
     let parse () =
       let target, input = Files.resolve path in
@@ -526,8 +520,8 @@ let inspect ~path =
     try Result.map_error (fun detail -> Invalid_manifest detail) (parse ()) with
     | End_of_file -> Error (Io_failure "package changed while reading")
     | Sys_error message -> Error (Io_failure message)
-    | Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR) as error, call, arg) ->
-        Error (Invalid_manifest (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
+    (* A name absent at resolution is a tracked package error. A name
+       disappearing between resolution and open is an incomplete read. *)
     | Unix.Unix_error (error, call, arg) ->
         Error (Io_failure (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
     | Otoml.Parse_error (_, message) -> Error (Invalid_manifest message)
@@ -541,11 +535,8 @@ let inspect ~path =
       if not (current entry) then
         Error {error = Io_failure "package changed while reading"; inputs = entry.files}
       else (
-        Stdlib.Mutex.protect manifest_cache_mu (fun () ->
-          if not (Hashtbl.mem manifest_cache path)
-             && Hashtbl.length manifest_cache >= manifest_cache_max_entries
-          then Hashtbl.clear manifest_cache;
-          Hashtbl.replace manifest_cache path entry);
+        let owner = if String.equal path entry.manifest_path then entry.manifest_path else path in
+        Files.Cache.remember manifests owner ~inputs:entry.files (entry.manifest_path, entry.package);
         Ok entry)
 
 let observe_with ~inputs ~path =

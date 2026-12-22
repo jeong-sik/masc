@@ -150,7 +150,11 @@ let read ?resolved path =
     match Fd_read_exact.read fd ~length:before.st_size with
     | Some bytes when Version.same_version version (Version.version_of_stats (Unix.fstat fd)) ->
         let parents = List.rev_append aliases (physical_parents parents) in
-        Observed {path; resolved = Some source; version; parents}, bytes
+        (* For an absolute canonical spelling, the no-follow descriptor walk
+           already recorded every component. Only an alias needs realpath
+           again. The leaf version and all physical parents are still checked. *)
+        let resolved = if String.equal path source then None else Some source in
+        Observed {path; resolved; version; parents}, bytes
     | None | Some _ -> raise End_of_file)
 
 (* Reuse one stat per physical path for the duration of the check. A
@@ -227,7 +231,33 @@ let validate use files =
   with Unix.Unix_error _ | End_of_file -> false
 
 let current = validate Complete
-let composable = validate Combining_inputs
+
+module Cache = struct
+  module Entries = Ephemeron.K1.Make (String)
+  type 'a cache = {
+    entries : (string list * t list * 'a) Entries.t;
+    mutex : Stdlib.Mutex.t;
+  }
+
+  let create () = {entries = Entries.create 0; mutex = Stdlib.Mutex.create ()}
+
+  let lookup use cache owner ~scope =
+    match Stdlib.Mutex.protect cache.mutex (fun () -> Entries.find_opt cache.entries owner) with
+    | Some (expected, inputs, value)
+      when List.equal String.equal scope expected && validate use inputs -> Some (inputs, value)
+    | Some _ | None -> None
+
+  (* A declaration or manifest can be current on its own but carry
+     observations too old for a link introduced by a later input.
+     Treat it as a cache miss before composing the two reads. *)
+  let find cache owner ?(scope=[]) () = lookup Combining_inputs cache owner ~scope
+  let find_value cache owner ?(scope=[]) () =
+    Option.map snd (lookup Complete cache owner ~scope)
+
+  let remember cache owner ?(scope=[]) ~inputs value =
+    Stdlib.Mutex.protect cache.mutex (fun () ->
+      Entries.replace cache.entries owner (scope, inputs, value))
+end
 
 module Names = Map.Make (String)
 type entry = Folder of entry Names.t | Contents of string

@@ -162,24 +162,18 @@ let inspect folder id =
       Ok {manifest_path = Filename.concat folder (manifest_name id); inputs}
   | Ok inputs -> Error (Unverified {folder; detail = "package changed while reading"}, inputs)
 
-let installed_cache_max_entries = 16
-let installed_cache_mu = Stdlib.Mutex.create ()
-let installed_cache : (string * id, installation) Hashtbl.t = Hashtbl.create 4
+let installations =
+  List.map (fun id -> id, Files.Cache.create ()) all
 
 let observe_installed ~packages id =
-  let* folder = folder ~packages id |> Result.map_error (fun detail -> Carried_package_invalid detail, []) in
-  let key = folder, id in
-  let cached = Stdlib.Mutex.protect installed_cache_mu (fun () ->
-    Hashtbl.find_opt installed_cache key) in
-  match cached with
-  | Some entry when Files.composable entry.inputs -> Ok entry
-  | Some _ | None ->
+  let cache = List.assoc id installations in
+  match Files.Cache.find cache packages () with
+  | Some (inputs, manifest_path) -> Ok {inputs; manifest_path}
+  | None ->
+      let* folder = folder ~packages id
+        |> Result.map_error (fun detail -> Carried_package_invalid detail, []) in
       let+ verified = inspect folder id in
-      Stdlib.Mutex.protect installed_cache_mu (fun () ->
-        if not (Hashtbl.mem installed_cache key)
-           && Hashtbl.length installed_cache >= installed_cache_max_entries
-        then Hashtbl.clear installed_cache;
-        Hashtbl.replace installed_cache key verified);
+      Files.Cache.remember cache packages ~inputs:verified.inputs verified.manifest_path;
       verified
 
 let installed_manifest ~packages id =

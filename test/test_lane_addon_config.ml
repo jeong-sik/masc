@@ -2308,6 +2308,35 @@ let cached_package_under_new_parent () = with_directory (fun root packages _ ->
   check string "reused package under a new parent" "current" (read ());
   check string "stable after reloading" "current" (read ()))
 
+let cached_deployment_rechecks_workspace () =
+  with_directory (fun root packages directory ->
+    let workspace = Filename.concat root "workspace" in
+    let path = Filename.concat directory "lane.toml" in
+    let manifest = install_package packages in
+    write path (declaration msx_binding);
+    Unix.symlink root workspace;
+    let read () = Config.load ~packages ~workspace ~directory in
+    let one () = Config.load_file ~packages ~workspace ~path in
+    let first = only_declaration (read ()) in
+    check string "same revision through the editor" first.revision (unwrap (one ())).revision;
+    Unix.unlink workspace;
+    Unix.symlink directory workspace;
+    check bool "the editor observes narrower scope" true (Result.is_error (one ()));
+    let limited = read () in
+    check bool "the directory cannot keep the previous approval" true
+      (limited.complete && limited.declarations = [] && List.length limited.issues = 1);
+    Unix.unlink workspace;
+    Unix.symlink root workspace;
+    check string "restored owner" first.revision (only_declaration (read ())).revision;
+    write manifest (package ~title:"Updated" ());
+    check string "changed manifest" "Updated" (only_declaration (read ())).package.title;
+    let other = Filename.concat directory "new.toml" in
+    write other (declaration ~id:"other" msx_binding);
+    check int "an added deployment invalidates an otherwise identical snapshot" 2
+      (List.length (read ()).declarations);
+    Unix.unlink path;
+    check string "a removed declaration cannot be retained" "other" (only_declaration (read ())).id)
+
 let search_only_parent () = with_directory (fun root packages _ ->
   let path = Filename.concat packages "lane.toml" in
   write path (package ());
@@ -2319,6 +2348,7 @@ let search_only_parent () = with_directory (fun root packages _ ->
 let () = run "Lane Add-on declarative composition"
   ["configuration",
     [test_case "a replacement cannot lose a shared installation" `Quick replaced_configuration_directory;
+     test_case "cached approval follows the deployment root" `Quick cached_deployment_rechecks_workspace;
      test_case "shared installation appears" `Quick (shared_package_refusal `Installation);
      test_case "shared worker is repaired" `Quick (shared_package_refusal `Worker);
      test_case "nested schema replaces a directory" `Quick (shared_package_refusal `Directory);

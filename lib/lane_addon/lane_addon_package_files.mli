@@ -40,7 +40,20 @@ val current : t list -> bool
     links shared by the opened files. Check both before returning the
     result of a complete read and before reusing it. *)
 
-val composable : t list -> bool
-(** Recheck cached inputs before combining them with a later observation.
-    A new input may traverse a link in any of their parent directories,
-    so each parent must still have the observed version. *)
+(** Decoded values are retained while their owner (a source, workspace or
+    package root) lives. A hit still requires the exact deployment scope and
+    a fresh check of all the inputs, outside the table's mutex. *)
+module Cache : sig
+  type 'a cache
+  val create : unit -> 'a cache
+  val find : 'a cache -> string -> ?scope:string list -> unit -> (t list * 'a) option
+  (** [find] returns evidence that can be combined with more inputs.
+      A parent whose version has changed forces a fresh read, since a
+      new input could use a link in that directory. *)
+
+  val find_value : 'a cache -> string -> ?scope:string list -> unit -> 'a option
+  (** A completed snapshot needs only the checks for its own inputs.
+      Its directory observations cannot be reused for another read. *)
+
+  val remember : 'a cache -> string -> ?scope:string list -> inputs:t list -> 'a -> unit
+end

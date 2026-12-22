@@ -23,8 +23,8 @@ type drop_reason =
           is a dangling reference (an operator typo, fatal at
           {!Runtime.load_list}), while a disabled binding or provider is a choice the
           operator wrote down and [Execution_unbuildable] is an adapter
-          capability limit — both non-fatal. [Passed_over] is a step of an order
-          that a save refuses and a server that comes up goes past. *)
+          capability limit — both non-fatal. [Passed_over] is a step that a save
+          refuses and a server that comes up goes past. *)
 
 val string_of_drop_reason : drop_reason -> string
 (** Operator-facing rendering. Single source for the wording, so a reason read
@@ -83,11 +83,18 @@ type exact_lane_cli_slot_seats_undeclared =
   ; slot_id : string
   ; provider_id : string
   }
-(** One [\[runtime.exact_output_lanes.<lane>\]] [slots] entry that names an
-    official client whose binding declares no [max-concurrent]. Each call
+(** One runtime an exact lane walks, from its [slots] or its [steps], that is
+    an official client whose account declares no [max-concurrent]. Each call
     starts a client process on this machine and no provider stops an
     overflow, so an Exact lane walks a CLI slot only by its declared seats.
     An id that resolves to nothing is {!Reference_unresolved}, not this. *)
+
+val error_of_undeclared_seats :
+  exact_lane_cli_slot_seats_undeclared -> Runtime_toml.parse_error
+(** The gap at the key to add: the account's own [max-concurrent]. *)
+
+val error_of_absent_deadline : exact_slot_body_deadline_gap -> Runtime_toml.parse_error
+(** The gap at the key to add: the account's own [exact-body-timeout-s]. *)
 
 (** Why [\[runtime\].spare] names nothing an operator Keeper turn can walk.
     The spare is looked up among the declared [\[runtime.lanes\]] first, so
@@ -101,7 +108,22 @@ type spare_lane_refusal =
       (** A runtime's id. Unlike [\[runtime\].default], the spare names a lane,
           so its candidates and their order are written in one place. *)
 
-(** What a step of [\[runtime.orders\]] asks for that its service cannot do. *)
+(** What the work of an internal job or a media seat needs, and the model of
+    its step does not give. An order needs none of it. *)
+type unfit =
+  | Answer_form_unstated of string list
+    (** An internal job takes its answer in a stated form. The catalog does not
+        list the model, and the file leaves out these keys of its table. *)
+  | Service_does_no_jobs
+    (** The same for a service: no provider of the catalog says how it takes a
+        form. *)
+  | Cannot_judge of string  (** It answers, and a completion review needs more. *)
+  | Reads_no_images
+    (** The catalog, the model's table or the client says so, or an HTTP model
+        nobody describes. *)
+  | Makes_no_images  (** The same for making one. *)
+
+(** What a step asks for that its service cannot do. *)
 type step_fault =
   | Unknown_service
       (** No account answers for the service, and the catalog has no provider
@@ -118,11 +140,20 @@ type step_fault =
   | Request_refused of string
       (** Why no request can carry the thinking the step states, and the key
           that would let it. *)
+  | Unfit of unfit
+      (** The step could answer a Keeper, and does not do the work of the place
+          it stands in. *)
 
 type order_refusal =
   | Service_table_unknown of Runtime_service.t
+  | Job_unanswered of
+      { owner : Runtime_schema.exact_lane_owner
+      ; waiting : Runtime_service.t list
+      }
+      (** The job is on, and none of its steps answers. An account of the
+          [waiting] services would. *)
   | Step_refused of
-      { order : string
+      { place : Runtime_schema.step_place
       ; index : int  (** From 0. A path and a screen count from 1. *)
       ; step : Runtime_schema.order_step
       ; fault : step_fault

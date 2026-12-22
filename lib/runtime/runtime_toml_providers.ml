@@ -846,8 +846,22 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
                       raw)))
        in
        (let ( let* ) = Result.bind in
-        let* max_context =
-          positive_int_opt_field ~path ~key:Runtime_number_key.(name Max_context) tbl
+        let max_context_key = Runtime_number_key.(name Max_context) in
+        let* max_context = positive_int_opt_field ~path ~key:max_context_key tbl in
+        (* Said here, a window the client does not take is wrong with one account
+           and not with a step that others of its service answer too. *)
+        let* () =
+          match api_format with
+          | Claude_code_runtime ->
+            Option.fold
+              ~none:(Ok ())
+              ~some:(fun tokens ->
+                Runtime_claude_code.autocompact_window tokens
+                |> Result.map (fun (_ : Runtime_claude_code.autocompact_window) -> ()))
+              max_context
+            |> Result.map_error (error (path ^ "." ^ max_context_key))
+          | Codex_app_server_runtime | Acp_runtime | Messages_api | Chat_completions_api
+          | Ollama_api | Gemini_api | Vertex_gemini_api -> Ok ()
         in
         let* max_concurrent =
           positive_int_opt_field ~path ~key:Runtime_number_key.(name Max_concurrent) tbl

@@ -257,11 +257,11 @@ let test_provider_for_vision_preserves_configured_max_tokens () =
       ()
   in
   let configured =
-    Vt.provider_for_vision { base with max_tokens = Some 4096 }
+    Vt.provider_for_vision ~stated_thinking:None { base with max_tokens = Some 4096 }
   in
   assert (configured.max_tokens = Some 4096);
   let fallback =
-    Vt.provider_for_vision { base with max_tokens = None }
+    Vt.provider_for_vision ~stated_thinking:None { base with max_tokens = None }
   in
   assert (fallback.max_tokens = Some (Vt.vision_default_max_tokens ()));
   (match configured.response_format with
@@ -285,9 +285,11 @@ let test_provider_for_vision_leaves_thinking_uncontrolled () =
       ~base_url:"http://example.invalid"
       ()
   in
-  let configured = Vt.provider_for_vision base in
+  let configured = Vt.provider_for_vision ~stated_thinking:None base in
   assert (configured.enable_thinking = None);
-  assert (configured.preserve_thinking = Some false)
+  assert (configured.preserve_thinking = Some false);
+  let turned_off = Vt.provider_for_vision ~stated_thinking:(Some false) base in
+  assert (turned_off.enable_thinking = Some false)
 
 let test_max_image_bytes_reads_env_config () =
   with_env "MASC_KEEPER_VISION_MAX_IMAGE_BYTES" "128" (fun () ->
@@ -641,7 +643,9 @@ let test_provider_for_vision_uses_runtime_temperature () =
           | Runtime_execution.Acp _ ->
             failwith "selected vision runtime should be agent_core"
           | Runtime_execution.Agent_core sealed ->
-            let configured = Vt.provider_for_vision (Masc_test_deps.api_config sealed) in
+            let configured =
+              Vt.provider_for_vision ~stated_thinking:None (Masc_test_deps.api_config sealed)
+            in
             assert (configured.temperature = Some 1.0))))
 
 let test_uncapped_vision_fallback_reaches_provider () =

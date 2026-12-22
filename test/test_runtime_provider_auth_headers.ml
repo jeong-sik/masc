@@ -1436,7 +1436,7 @@ let check_vision_output_wire ~expected_wire_max_tokens config =
     in
     check bool "absent request budget remains absent despite known ceiling" true
       (Yojson.Safe.Util.member "max_tokens" body = `Null);
-    let vision = Keeper_vision_tool.provider_for_vision config in
+    let vision = Keeper_vision_tool.provider_for_vision ~stated_thinking:None config in
     check (option int) "vision requests its configured default" (Some 65536)
       vision.max_tokens;
     let body =

@@ -225,6 +225,15 @@ val resolver_rejected_target_bindings
 (** Targets dropped by [Exclude_unbound_targets] at snapshot build time, in
     declaration order; empty under [Require_all_target_bindings]. *)
 
+val missing_catalog_row
+  :  Model_catalog.t
+  -> provider_ref:string
+  -> model_id:string
+  -> resolver_binding_component option
+(** The row the catalog does not have for a target, by the lookup
+    {!load_resolver_snapshot} binds one with. A target without a model row is
+    still bound when it brings a {!Declared_model}. *)
+
 val admit_target_ref
   :  resolver_snapshot
   -> string

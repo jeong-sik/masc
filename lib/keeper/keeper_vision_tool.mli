@@ -50,9 +50,11 @@ val message_of_request
     [data:<media_type>;base64,<data>]). *)
 
 val provider_for_vision
-  :  Llm_provider.Provider_config.t
+  :  stated_thinking:bool option
   -> Llm_provider.Provider_config.t
-(** A one-shot vision config with thinking left uncontrolled,
+  -> Llm_provider.Provider_config.t
+(** A one-shot vision config that turns thinking on or off only when its step
+    says so,
     [response_format = Off]; its prompt specifies the JSON object and the
     response parser validates it, [tool_choice = None], the selected provider
     config's exact temperature

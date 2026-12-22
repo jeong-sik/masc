@@ -632,8 +632,13 @@ val exact_slot_body_deadline_gaps : unit -> exact_slot_body_deadline_gap list
     refuse the file for them; the exact-output registry leaves them out. *)
 
 val steps_passed_over : unit -> Runtime_config_error.order_refusal list
-(** The steps of [\[runtime.orders\]] the loaded file asks for and this server
-    goes past, because its catalog says they cannot run. *)
+(** What the loaded file asks for and the turns and jobs of this server go past:
+    the steps its catalog says cannot run, and the tables of services nobody
+    knows. The steps of a job that is off are not here. *)
+
+val jobs : unit -> Runtime_schema.exact_output_lane_decl list
+(** The internal jobs of the loaded file. A job does not call the runtimes of a
+    step whose model cannot do it. *)
 
 val runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
 (** Atomically consistent snapshot of configured runtimes plus optional
@@ -674,8 +679,9 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_source : (config_source_revision * Runtime_schema.config) option
       (** The configuration as the file writes it, with the revision of the
           text it was read from. [None] before one is loaded. *)
-  ; rs_steps_passed_over : Runtime_config_error.order_refusal list
-      (** {!steps_passed_over}. *)
+  ; rs_order_refusals : Runtime_config_error.order_refusal list
+      (** {!steps_passed_over}, and what would keep a job that is off from
+          running. *)
   ; rs_resolve_assignment : string ->
       [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
   }

@@ -358,9 +358,12 @@ let admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids
                 rejected_slots
                 rest))
   in
-  match lane.slot_ids with
-  | [] when lane.enabled -> Error (Empty_lane { lane_id })
-  | slot_ids -> loop 1 String_set.empty admitted_by_id [] [] slot_ids
+  match Runtime_schema.models_of_job lane with
+  | No_model when lane.enabled -> Error (Empty_lane { lane_id })
+  (* Steps no account answers come to no slot. That lane is published with
+     nothing to run, as one whose every slot is rejected is. *)
+  | No_model | Steps _ | Runtime_ids _ ->
+    loop 1 String_set.empty admitted_by_id [] [] lane.slot_ids
 ;;
 
 (* A lane's [thinking] is refused here, where the lane is published, when a

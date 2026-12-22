@@ -189,12 +189,21 @@ let sum_counted ~since_unix all =
 let next_change_of_parts ~decisions ~unreadable_written_at ~costs ~window_minutes ~after =
   let window_s = Float.of_int window_minutes *. 60.0 in
   let since_unix = after -. window_s in
-  let leaves = function
-    | Row_entry (entry : raw_entry) -> Some (Float.succ (entry.ts_unix +. window_s))
-    | Row_schema_violation { ts_unix = Some ts; _ } -> Some (Float.succ (ts +. window_s))
-    | Row_schema_violation { ts_unix = None; _ } | Row_ignored -> None
+  let leaves_window written_at = Float.succ (written_at +. window_s) in
+  let sooner earliest instant =
+    if instant <= after
+    then earliest
+    else (
+      match earliest with
+      | Some at when at <= instant -> earliest
+      | Some _ | None -> Some instant)
   in
-  let row_instants rows = List.filter_map leaves rows.readings in
+  let row earliest = function
+    | Row_entry (entry : raw_entry) -> sooner earliest (leaves_window entry.ts_unix)
+    | Row_schema_violation { ts_unix = Some ts; _ } -> sooner earliest (leaves_window ts)
+    | Row_schema_violation { ts_unix = None; _ } | Row_ignored -> earliest
+  in
+  let every_row earliest rows = List.fold_left row earliest rows.readings in
   let timeless_rows rows =
     rows.malformed_rows > 0
     || List.exists
@@ -205,54 +214,54 @@ let next_change_of_parts ~decisions ~unreadable_written_at ~costs ~window_minute
   in
   (* A decision log's rows with no time stop counting once the window's start
      passes the log's write time. *)
-  let decision_instants file =
+  let decision_log _path file earliest =
+    let earliest = every_row earliest file.rows in
     match file.written_at with
-    | Some written_at when timeless_rows file.rows ->
-      Float.succ (written_at +. window_s) :: row_instants file.rows
-    | Some _ | None -> row_instants file.rows
+    | Some written_at when timeless_rows file.rows -> sooner earliest (leaves_window written_at)
+    | Some _ | None -> earliest
   in
   (* A day file leaves the date range once the window's start passes its
      day, and its malformed rows and timeless violations stop counting. *)
-  let instants =
-    String_map.fold (fun _ file acc -> decision_instants file @ acc) decisions []
-    @ List.map (fun written_at -> Float.succ (written_at +. window_s)) unreadable_written_at
-    @ Dated_jsonl_kept_days.fold costs ~init:[] ~f:(fun acc (day : Dated_jsonl_kept_days.day) rows ->
-      let row_deadlines = row_instants rows @ acc in
-      if rows.malformed_rows > 0 || List.exists (row_in_window ~since_unix) rows.readings then
-        (day.starts_at +. Dated_jsonl_kept_days.seconds_per_day +. window_s) :: row_deadlines
-      else row_deadlines)
+  let cost_day earliest (day : Dated_jsonl_kept_days.day) rows =
+    let earliest = every_row earliest rows in
+    if rows.malformed_rows > 0 || List.exists (row_in_window ~since_unix) rows.readings
+    then sooner earliest (day.starts_at +. Dated_jsonl_kept_days.seconds_per_day +. window_s)
+    else earliest
   in
-  List.fold_left
-    (fun earliest instant ->
-      if instant <= after
-      then earliest
-      else
-        match earliest with
-        | Some at when at <= instant -> earliest
-        | Some _ | None -> Some instant)
-    None
-    instants
+  let earliest = String_map.fold decision_log decisions None in
+  let earliest =
+    List.fold_left
+      (fun earliest written_at -> sooner earliest (leaves_window written_at))
+      earliest
+      unreadable_written_at
+  in
+  Dated_jsonl_kept_days.fold costs ~init:earliest ~f:cost_day
+
+(* Between the instant it was read and its next change no kept row leaves the
+   window, so both the reading and that next change still stand. *)
+let stands_at ~window_minutes ~at cached =
+  Int.equal cached.cr_window_minutes window_minutes
+  && at >= cached.cr_observed_at
+  && (match cached.cr_next_change_at with
+      | None -> true
+      | Some change -> at < change)
 
 let next_change kept ~window_minutes ~after =
-  next_change_of_parts
-    ~decisions:kept.decisions
-    ~unreadable_written_at:kept.unreadable_written_at
-    ~costs:kept.costs
-    ~window_minutes
-    ~after
+  match kept.cached_reading with
+  | Some cached when stands_at ~window_minutes ~at:after cached -> cached.cr_next_change_at
+  | Some _ | None ->
+    next_change_of_parts
+      ~decisions:kept.decisions
+      ~unreadable_written_at:kept.unreadable_written_at
+      ~costs:kept.costs
+      ~window_minutes
+      ~after
 
 let refresh ~base_path ~now ~window_minutes kept =
   let since_unix = now -. (Float.of_int window_minutes *. 60.0) in
   let reusable_cached =
-    match kept.cached_reading with
-    | Some cr
-      when Int.equal cr.cr_window_minutes window_minutes
-           && now >= cr.cr_observed_at
-           && (match cr.cr_next_change_at with
-               | None -> true
-               | Some at -> now < at) ->
-      Some cr
-    | Some _ | None -> None
+    Option.bind kept.cached_reading (fun cached ->
+      if stands_at ~window_minutes ~at:now cached then Some cached else None)
   in
   let decisions, unreadable_written_at, files_read, decisions_unchanged =
     refresh_decisions

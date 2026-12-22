@@ -66,9 +66,76 @@ let aggregate_cache_mu = Stdlib.Mutex.create ()
 let aggregate_cache : (string * int * int, cached_aggregate) Hashtbl.t =
   Hashtbl.create 8
 
+(* Streams that wake on one write ask for the same answer at the same moment.
+   The first computes it on a pool worker; the others wait here as fibers and
+   find it in the cache. Each lane has a gate of its own because each has a
+   pool of its own: a dashboard read never waits for background work that is
+   queued on the shared pool. A caller that already holds a worker does not
+   wait, because the job it would wait for may need that worker. *)
+let read_gate = Cross_context_mutex.create ()
+let background_gate = Cross_context_mutex.create ()
+
+let one_aggregation_at_a_time f =
+  let gate =
+    match Pool_lane.current () with
+    | Pool_lane.Read -> read_gate
+    | Pool_lane.Background -> background_gate
+  in
+  if Executor_pool_ref.in_worker_context ()
+  then
+    match Cross_context_mutex.try_with_lock gate f with
+    | Some answer -> answer
+    | None -> f ()
+  else Cross_context_mutex.with_lock gate f
+;;
+
+let aggregate_and_keep ~key ~(request : request) ~now ~kept
+    (reading : Model_inference_metrics_kept.reading) =
+  let result =
+    Model_inference_metrics.aggregate_reading
+      ~window_minutes:request.window_minutes
+      ~bucket_minutes:request.bucket_minutes
+      reading
+  in
+  let cost_opt =
+    match result with
+    | Ok agg -> cost_usd_of_aggregate agg
+    | Error _ -> None
+  in
+  let retry_read = Result.is_error reading.cost_read in
+  let answer =
+    Result.map
+      (fun aggregate ->
+         let next_change_at =
+           Model_inference_metrics_kept.next_change kept
+             ~window_minutes:request.window_minutes ~after:now
+         in
+         let json_slot =
+           if retry_read
+           then None
+           else (
+             let json = Atomic.make None in
+             let entry =
+               { reading; kept; observed_at = now; aggregate; cost_opt; next_change_at; json }
+             in
+             Stdlib.Mutex.protect aggregate_cache_mu (fun () ->
+               if not (Hashtbl.mem aggregate_cache key)
+                  && Hashtbl.length aggregate_cache >= aggregate_cache_max_entries
+               then Hashtbl.clear aggregate_cache;
+               Hashtbl.replace aggregate_cache key entry);
+             Some json)
+         in
+         aggregate, next_change_at, retry_read, json_slot)
+      result
+  in
+  cost_opt, Result.map_error Model_inference_metrics.read_error_to_string answer
+;;
+
+(* An aggregation reads every inference row of the window, so it runs on a pool
+   worker, or on the caller's domain while the process has no pool. *)
 let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
   let key = base_path, request.window_minutes, request.bucket_minutes in
-  let cached =
+  let kept_answer () =
     Stdlib.Mutex.protect aggregate_cache_mu (fun () ->
       match Hashtbl.find_opt aggregate_cache key with
       | Some entry
@@ -78,62 +145,26 @@ let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
              && (match entry.next_change_at with
                  | None -> true
                  | Some at -> now < at) ->
-        Some entry
+        Some (entry.cost_opt, Ok (entry.aggregate, entry.next_change_at, false, Some entry.json))
       | Some _ | None -> None)
   in
-  match cached with
-  | Some entry ->
-    entry.cost_opt, Ok (entry.aggregate, entry.next_change_at, false, Some entry.json)
+  let compute () = aggregate_and_keep ~key ~request ~now ~kept reading in
+  let on_a_worker () = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ compute) in
+  match kept_answer () with
+  | Some answer -> answer
   | None ->
-    let result =
-      Model_inference_metrics.aggregate_reading
-        ~window_minutes:request.window_minutes
-        ~bucket_minutes:request.bucket_minutes
-        reading
-    in
-    let cost_opt =
-      match result with
-      | Ok agg -> cost_usd_of_aggregate agg
-      | Error _ -> None
-    in
-    let retry_read =
-      match reading.cost_read with
-      | Ok _ -> false
-      | Error _ -> true
-    in
-    let mapped =
-      Result.map
-        (fun aggregate ->
-           let next_change_at =
-             Model_inference_metrics_kept.next_change kept
-               ~window_minutes:request.window_minutes ~after:now
-           in
-           let json_slot =
-             if not retry_read
-             then (
-               let slot = Atomic.make None in
-               let entry =
-                 { reading
-                 ; kept
-                 ; observed_at = now
-                 ; aggregate
-                 ; cost_opt
-                 ; next_change_at
-                 ; json = slot
-                 }
-               in
-               Stdlib.Mutex.protect aggregate_cache_mu (fun () ->
-                 if not (Hashtbl.mem aggregate_cache key)
-                    && Hashtbl.length aggregate_cache >= aggregate_cache_max_entries
-                 then Hashtbl.clear aggregate_cache;
-                 Hashtbl.replace aggregate_cache key entry);
-               Some slot)
-             else None
-           in
-           aggregate, next_change_at, retry_read, json_slot)
-        result
-    in
-    cost_opt, Result.map_error Model_inference_metrics.read_error_to_string mapped
+    (match reading.decision_read with
+     | Error _ ->
+       (* The answer is the read error: there is nothing to aggregate. *)
+       compute ()
+     | Ok () ->
+       (* An answer whose cost read failed is not kept, so every caller
+          computes its own, still one at a time: a stream per open dashboard
+          would otherwise fill the shared pool at once. *)
+       one_aggregation_at_a_time (fun () ->
+         match kept_answer () with
+         | Some answer -> answer
+         | None -> on_a_worker ()))
 ;;
 
 let json_of_aggregate aggregate json_slot =

@@ -5930,6 +5930,7 @@
   yojson
   otoml
   masc.failure_progress_laws
+  masc.outside_text_laws
   masc.patchbay
   masc.patchbay_loop_laws
   masc.patchbay_stage

@@ -166,10 +166,10 @@ let unparsable_stored_patch_reason ~id ~action =
 
 (* A Keeper's draft that [Patchbay_toml.parse_toml] refuses for what only an
    Operator declares answers as an authority refusal: read from the raw TOML,
-   any [[walks]] table or any cable into an operator port
+   any [[walks]] or [[outside_text]] table or any cable into an operator port
    ([Patchbay_toml.needs_operator_authority] on the parsed patch). *)
-let pairs_declare_walks pairs =
-  match List.assoc_opt "walks" pairs with
+let pairs_declare_tables key pairs =
+  match List.assoc_opt key pairs with
   | Some (Otoml.TomlTableArray (_ :: _) | Otoml.TomlArray (_ :: _)) -> true
   | Some
       ( Otoml.TomlTableArray [] | Otoml.TomlArray [] | Otoml.TomlString _
@@ -183,7 +183,7 @@ let pairs_declare_walks pairs =
 let toml_declares_operator_parts toml =
   match Otoml.Parser.from_string_result toml with
   | Ok (Otoml.TomlTable pairs) -> (
-      pairs_declare_walks pairs
+      pairs_declare_tables "walks" pairs || pairs_declare_tables "outside_text" pairs
       ||
       match List.assoc_opt "cables" pairs with
       | Some (Otoml.TomlArray items | Otoml.TomlTableArray items) ->

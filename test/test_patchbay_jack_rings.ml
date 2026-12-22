@@ -47,6 +47,7 @@ let patch_doc ?(enabled = true) ?(operator_authority = false)
          else Patchbay_toml.Shared);
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted = [];
       bays = [];

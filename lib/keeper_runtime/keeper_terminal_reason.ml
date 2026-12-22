@@ -222,6 +222,11 @@ type provider_retry =
   | Persistent
   | Request_rejected
 
+type effect_review_reason =
+  | Provider_attempt_effect_fenced
+  | Tool_correction_lost
+  | Terminal_effect_failed
+
 type failure_class =
   | Runtime_exhausted
   | Config_invalid
@@ -229,10 +234,8 @@ type failure_class =
   | Provider_runtime_failure of provider_retry
   | Transcript_corruption
   | Official_client_session_refused of Keeper_official_client_session_refusal.t
-  | Provider_attempt_effect_fenced
-  | Tool_correction_lost
+  | Effect_review_required of effect_review_reason
   | Accept_rejected
-  | Terminal_effect_failed
   | Internal_error
   | No_failure_policy
 
@@ -264,7 +267,7 @@ let account_refusal_kind = function
 
 let failure_class_of_agent_error = function
   | Agent_core.Error.TerminalToolEffectFailed _
-  | Agent_core.Error.TerminalToolDurabilityFailed _ -> Terminal_effect_failed
+  | Agent_core.Error.TerminalToolDurabilityFailed _ -> Effect_review_required Terminal_effect_failed
   | Agent_core.Error.UnrecognizedStopReason _
   | Agent_core.Error.ToolRoundLimitExceeded _
   | Agent_core.Error.HookExecutionFailed _
@@ -336,25 +339,37 @@ let failure_class_of_provider_error = function
    have never been observed — zero rows across 189 receipt files and every
    August log — so no disposition is named for them from the constructor name
    alone. *)
-let failure_class_of_masc_internal_error error =
-  match Keeper_internal_error.wire_kind_of_masc_internal_error error with
-  | Keeper_internal_error.Wire_runtime_exhausted -> Runtime_exhausted
-  | Keeper_internal_error.Wire_incomplete_tool_transcript -> Transcript_corruption
-  | Keeper_internal_error.Wire_provider_attempt_effect_fenced ->
-    Provider_attempt_effect_fenced
-  | Keeper_internal_error.Wire_tool_correction_lost -> Tool_correction_lost
-  | Keeper_internal_error.Wire_host_stopped_turn -> Internal_error
-  | Keeper_internal_error.Wire_runtime_connection_closed ->
-    Provider_runtime_failure Persistent
-  | Keeper_internal_error.Wire_accept_rejected -> Accept_rejected
-  | Keeper_internal_error.Wire_terminal_effect_failed -> Terminal_effect_failed
-  | Keeper_internal_error.Wire_internal_unhandled_exception
-  | Keeper_internal_error.Wire_internal_bridge_exception
-  | Keeper_internal_error.Wire_internal_contract_rejected -> Internal_error
-  | Keeper_internal_error.Wire_resumable_cli_session
-  | Keeper_internal_error.Wire_receipt_persistence_failed
-  | Keeper_internal_error.Wire_gate_replay_repair_required
-  | Keeper_internal_error.Wire_provider_paths_waiting -> No_failure_policy
+let fenced_empty_without_effect ~effect_disposition ~cause =
+  match effect_disposition with
+  | Keeper_provider_attempt_effect_core.No_effect_observed ->
+    Keeper_internal_error.fenced_cause_empty_no_progress cause = Some true
+  | Effect_attempted | Observation_unavailable -> false
+;;
+
+let failure_class_of_masc_internal_error (error : Keeper_internal_error.masc_internal_error) =
+  let fenced effect_disposition cause reason =
+    if fenced_empty_without_effect ~effect_disposition ~cause
+    then Provider_runtime_failure Transient
+    else Effect_review_required reason
+  in
+  match error with
+  | Runtime_exhausted _ -> Runtime_exhausted
+  | Incomplete_tool_transcript _ -> Transcript_corruption
+  | Provider_attempt_effect_fenced { effect_disposition; cause; _ } ->
+    fenced effect_disposition cause Provider_attempt_effect_fenced
+  | Tool_correction_lost { effect_disposition; cause; _ } ->
+    fenced effect_disposition cause Tool_correction_lost
+  | Runtime_connection_closed _ -> Provider_runtime_failure Persistent
+  | Accept_rejected _ -> Accept_rejected
+  | Terminal_effect_failed _ -> Effect_review_required Terminal_effect_failed
+  | Host_stopped_turn _
+  | Internal_unhandled_exception _
+  | Internal_bridge_exception _
+  | Internal_contract_rejected _ -> Internal_error
+  | Resumable_cli_session _
+  | Receipt_persistence_failed _
+  | Gate_replay_repair_required _
+  | Provider_paths_waiting _ -> No_failure_policy
 ;;
 
 let failure_class = function

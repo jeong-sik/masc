@@ -279,24 +279,17 @@ let operator_disposition (receipt : t)
              walk had none left to call (none left, or every one left inside a
              wait its provider stated). *)
           Disp_fail_open_next_runtime, Reason_official_client_session_refused)
-     | Keeper_terminal_reason.Provider_attempt_effect_fenced ->
-       (* Same-turn replay stays forbidden, and the runtime lifecycle selects a
-          later turn, so the Keeper keeps running. Nothing proves whether the
-          attempt changed anything outside, so a person checks the effect. *)
-       Disp_effect_review_required, Reason_provider_attempt_effect_fenced
-     | Keeper_terminal_reason.Tool_correction_lost ->
-       (* Identical disposition to the fence above; only the label differs so a
-          lost correction (masc#28885) is countable apart from an ordinary
-          fenced provider failure. *)
-       Disp_effect_review_required, Reason_tool_correction_lost
-     | Keeper_terminal_reason.Terminal_effect_failed ->
-       (* Third member of the same family: the turn's closing tool may or may not
-          have put something outside the process, so the turn is never replayed
-          and the stimulus behind it is retired rather than requeued. A human
-          decides what happened, which is why this sits with its siblings ahead
-          of the retry labels — a degraded retry elsewhere in the turn must not
-          relabel an alert this one earns on its own (#29929). *)
-       Disp_effect_review_required, Reason_terminal_effect_failed
+     | Keeper_terminal_reason.Effect_review_required reason ->
+       (* An earlier retry cannot settle a later tool effect. Keep the
+          receipt actionable even as the Keeper moves on to another turn. *)
+       let cause =
+         match reason with
+         | Keeper_terminal_reason.Provider_attempt_effect_fenced ->
+           Reason_provider_attempt_effect_fenced
+         | Keeper_terminal_reason.Tool_correction_lost -> Reason_tool_correction_lost
+         | Keeper_terminal_reason.Terminal_effect_failed -> Reason_terminal_effect_failed
+       in
+       Disp_effect_review_required, cause
      | Keeper_terminal_reason.Runtime_exhausted ->
        Disp_fail_open_next_runtime, Reason_runtime_exhausted
      | Keeper_terminal_reason.Config_invalid ->

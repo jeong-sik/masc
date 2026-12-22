@@ -271,6 +271,45 @@ let test_observer_preserves_outcome () =
   | exception Not_found -> ()
   | _ -> Alcotest.fail "body failure was lost"
 
+let test_invalid_lease_cannot_publish () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  let key = "job" in
+  let attempt json =
+    require (Store.set db (Backend_file_key.lease key) json);
+    match require (Store.commit_under_lease db ~key ~owner:"a" ~ttl_seconds:60
+                     (fun () -> Alcotest.fail "ambiguous or invalid owner published")) with
+    | Error { holder = None } -> ()
+    | Error { holder = Some _ } | Ok () -> Alcotest.fail "attributed an invalid lease"
+  in
+  List.iter attempt [
+    {|{"owner":"a","owner":"b","acquired_at":1,"expires_at":12}|};
+    {|{"owner":"a","acquired_at":1,"acquired_at":2,"expires_at":12}|};
+    {|{"owner":"a","acquired_at":1,"expires_at":12,"expires_at":13}|};
+    {|{"owner":"a","acquired_at":"NaN","expires_at":12}|};
+    {|{"owner":"a","acquired_at":1,"expires_at":"-Infinity"}|};
+  ]
+
+let test_nonfinite_lease_recovery () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  let key = "job" in
+  List.iter (fun json ->
+    require (Store.set db (Backend_file_key.lease key) json);
+    Alcotest.(check bool) "a broken deadline cannot exclude another owner" true
+      (require (Store.try_acquire_lock db ~key ~owner:"b" ~ttl_seconds:60));
+    Alcotest.(check bool) "ordinary exclusion resumes" false
+      (require (Store.acquire_lock db ~key ~owner:"a" ~ttl_seconds:60)))
+    [ {|{"owner":"a","acquired_at":1,"expires_at":"Infinity"}|};
+      {|{"owner":"a","acquired_at":1,"expires_at":1e999}|} ]
+
+let test_legacy_lease_metadata () =
+  let module Store = Backend.FileSystem in
+  let json = {|{"owner":"a","acquired_at":"1.5","expires_at":2,"extension":true}|} in
+  match Store.lock_info_of_json json with
+  | Some { owner = "a"; acquired_at = 1.5; expires_at = 2. } -> ()
+  | _ -> Alcotest.fail "lost a finite legacy record"
+
 let test_lease_keys () =
   let module Store = Backend.FileSystem in
   with_eio_env @@ fun db ->
@@ -679,6 +718,9 @@ let () =
       Alcotest.test_case "partial then complete view" `Quick test_partial_view_then_all;
       Alcotest.test_case "updated records and sidecars" `Quick test_full_read_after_update;
       Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
+      Alcotest.test_case "invalid leases cannot publish" `Quick test_invalid_lease_cannot_publish;
+      Alcotest.test_case "nonfinite deadline recovery" `Quick test_nonfinite_lease_recovery;
+      Alcotest.test_case "finite legacy lease" `Quick test_legacy_lease_metadata;
       Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
       Alcotest.test_case "linked private reads" `Quick test_linked_private_lookup;
       Alcotest.test_case "linked private listings" `Quick test_linked_private_list;

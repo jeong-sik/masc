@@ -2636,7 +2636,7 @@ let test_tool_made_files_go_with_the_reply () =
        check (list string) "only the file the model made goes with the reply"
          [ "generated-0.png" ] (List.rev !uploads))
 
-let test_local_media_delivery () =
+let with_generated_image run =
   let tiny_png =
     Base64.decode_exn
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
@@ -2659,6 +2659,53 @@ let test_local_media_delivery () =
          | Ok meta -> meta
          | Error err -> fail (Attachment_store.put_error_to_string err)
        in
+       run ~base_path ~store ~tiny_png meta)
+
+let test_supplementary_file_before_refused_text () =
+  let module E = Masc.Keeper_chat_events in
+  let module R = Slack_rest_client in
+  with_generated_image @@ fun ~base_path ~store:_ ~tiny_png:_ (meta : Attachment_store.meta) ->
+  let refusal = R.refusal_of_code "invalid_blocks" in
+  let run ~upload_files ~status expected =
+    let events = E.create () in
+    List.iter (E.publish events)
+      [ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
+      ; E.Attachment_emitted
+          { attachment_id = meta.id; role = Attachment_assistant
+          ; tool_call_id = None; caption = None }
+      ; reply_details "Here is the chart."
+      ; run_finished ];
+    E.close events;
+    let reports = ref [] and receipts = ref [] and outcomes = ref [] in
+    let posts = ref 0 in
+    S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ~upload_files
+      ~on_upload:(fun (report : Masc.Connector_upload.t) ->
+        reports := (report.required, report.status) :: !reports)
+      ~send_plain:(fun ~content:_ -> fail "unexpected plain send")
+      ~send_blocks:(fun ~content:_ ~blocks:_ ->
+        incr posts;
+        check bool "supplementary file settled before the text post" true
+          (!reports = [false, status]);
+        Error refusal)
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+      ~on_send_result:(fun result -> outcomes := result :: !outcomes)
+      ();
+    check int "one text post, no preview" 1 !posts;
+    check bool "text refusal survives file settlement" true (!outcomes = [Error refusal]);
+    check bool "no answer reference, retain conversation visibility" true
+      (!receipts = [None, Error expected])
+  in
+  run ~upload_files:(fun ~on_sharing:_ _ -> Error (R.Staging_failed R.Delivery_withdrawn))
+    ~status:Connector_laws.Unshared Connector_laws.Nothing_visible;
+  run ~upload_files:(fun ~on_sharing _ ->
+      on_sharing R.In_flight;
+      Error (R.Sharing_failed (R.Other "share response lost")))
+    ~status:Connector_laws.Share_unknown Connector_laws.Possibly_visible;
+  run ~upload_files:(accept_files ignore)
+    ~status:(Connector_laws.Shared (Some ["F1"])) Connector_laws.Possibly_visible
+
+let test_local_media_delivery () =
+  with_generated_image (fun ~base_path ~store ~tiny_png (meta : Attachment_store.meta) ->
        let audio_dir =
          Filename.concat
            (Common.masc_dir_from_base_path ~base_path)
@@ -2669,7 +2716,7 @@ let test_local_media_delivery () =
        let voice_token = Voice_bridge_core.fresh_audio_token () in
        let audio_file = Filename.concat audio_dir (voice_token ^ ".mp3") in
        Fs_compat.save_file audio_file audio_bytes;
-       let run_with ?base_url ?on_visible_reply ?(send_plain = fun ~content:_ -> Ok ()) ?stream_transport ~upload_files events =
+       let run_with ?base_url ?on_upload ?on_visible_reply ?(send_plain = fun ~content:_ -> Ok ()) ?stream_transport ~upload_files events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
          let stream = Masc.Keeper_chat_events.create () in
@@ -2679,7 +2726,7 @@ let test_local_media_delivery () =
            ~send_blocks:(fun ~content:_ ~blocks ->
              sent_blocks := blocks @ !sent_blocks;
              Ok ())
-           ~base_path ~upload_files ?stream_transport ?base_url ?on_visible_reply
+           ~base_path ~upload_files ?stream_transport ?base_url ?on_upload ?on_visible_reply
            ~on_send_result:(fun r -> outcomes := r :: !outcomes)
            ();
          (!sent_blocks, List.rev !outcomes)
@@ -2735,8 +2782,24 @@ let test_local_media_delivery () =
            | Some (index, failure) when index = List.length !groups -> Error failure
            | Some _ | None -> accept_files ignore ~on_sharing files
          in
+         let reports = ref [] in
          let _, results = run_with ~upload_files
+             ~on_upload:(fun report -> reports := report :: !reports)
              ~on_visible_reply:(fun ~answer:_ r -> receipts := r :: !receipts) events in
+         let module U = Masc.Connector_upload in
+         check int "one observation per group" (List.length !groups) (List.length !reports);
+         List.iteri (fun i (report : U.t) ->
+           check bool "media-only group is required" true report.required;
+           let count = List.length (List.nth (List.rev !groups) i) in
+           let expected = match fail_at with
+             | Some (n, R.Staging_failed _) when n = i + 1 -> Connector_laws.Unshared
+             | Some (n, R.Sharing_failed _) when n = i + 1 -> Share_unknown
+             | Some _ | None ->
+               Shared (Some (List.init count (fun i -> Printf.sprintf "F%d" (i + 1))))
+           in
+           check int "receipt covers exactly that group" count report.count;
+           check bool "confirmed file ids only" true (report.status = expected))
+           (List.rev !reports);
          check bool "one aggregate receipt" true (!receipts = [expected]);
          check bool "one send result" true
            (match results, fail_at with
@@ -2747,6 +2810,45 @@ let test_local_media_delivery () =
          List.rev !groups
        in
        let grouped_events = started :: media @ media @ [media_only; run_finished] in
+       let cancel_preparation ~required =
+         let groups = ref [] and replies = ref [] in
+         let events = E.create () in
+         let prefix, body =
+           if required then [made (String.make 64 'f')], media_only
+           else [], reply_details "Here."
+         in
+         List.iter (E.publish events)
+           (started :: prefix @ media @ media @ [body; run_finished]);
+         E.close events;
+         (match Eio.Switch.run (fun sw ->
+            (* Cancel immediately before the worker takes the filename
+               snapshot. A media-only turn has no mentions, so use its
+               first unread attachment's separate receipt instead. *)
+            let cancel () = Eio.Switch.fail sw Exit in
+            S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path
+              ~extra_mentionable:(fun () -> cancel (); [])
+              ~upload_files:(fun ~on_sharing:_ _ -> fail "cancelled upload")
+              ~send_plain:(fun ~content:_ -> fail "cancelled notice")
+              ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "cancelled reply")
+              ~on_upload:(fun (group : Masc.Connector_upload.t) ->
+                Eio.Fiber.check ();
+                check bool "required depends on the reply" required group.required;
+                check bool "cancelled before dispatch" true (group.status = Connector_laws.Unshared);
+                if required && !groups = [] then cancel ();
+                groups := group.count :: !groups)
+              ~on_visible_reply:(fun ~answer result ->
+                Eio.Fiber.check ();
+                replies := (answer, result) :: !replies) ()) with
+          | () -> fail "cancellation did not propagate"
+          | exception Exit -> ());
+         let expected = [limit; limit; 1] in
+         check (list int) "one receipt per unshared group without replaying a refusal"
+           (if required then 1 :: expected else expected) (List.rev !groups);
+         check bool "one interrupted reply without an answer reference" true
+           (!replies = [None, Error Connector_laws.Nothing_visible])
+       in
+       cancel_preparation ~required:false;
+       cancel_preparation ~required:true;
        let full = check_grouped ~expected:(Ok ()) grouped_events in
        check (list int) "split at per-request bound" [limit; limit; 1] (List.map List.length full);
        check (list string) "first appearances in reply order" names (List.concat full);
@@ -2781,7 +2883,11 @@ let test_local_media_delivery () =
            (!receipts = [None, expected])
        in
        let cancel_at ?stream_transport ?(events = grouped_events) ~batch ~signals expected =
-         let attempts = ref 0 in
+         let attempts = ref 0 and groups = ref [] in
+         let on_upload (report : Masc.Connector_upload.t) =
+           Eio.Fiber.check ();
+           groups := report.status :: !groups
+         in
          interrupt (fun ~notify ~on_visible_reply ->
            let upload_files ~on_sharing files =
              incr attempts;
@@ -2791,8 +2897,18 @@ let test_local_media_delivery () =
                notify ();
                Eio.Fiber.await_cancel ())
            in
-           run_with ?stream_transport ~upload_files ~on_visible_reply events) (Error expected);
-         check int "no subsequent attempt" batch !attempts
+           run_with ?stream_transport ~upload_files ~on_upload ~on_visible_reply events) (Error expected);
+         check int "no subsequent attempt" batch !attempts;
+         let groups = List.rev !groups in
+         let pending = match List.rev signals with
+           | Slack_rest_client.In_flight :: _ -> Connector_laws.Share_unknown
+           | Rejected_429 :: _ | [] -> Unshared in
+         check bool "interrupted group" true (List.nth groups (batch - 1) = pending);
+         check bool "unattempted groups not shared" true
+           (List.for_all ((=) Connector_laws.Unshared) (List.drop batch groups));
+         check bool "completed groups remain confirmed" true
+           (List.for_all (function Connector_laws.Shared (Some _) -> true | _ -> false)
+              (List.take (batch - 1) groups))
        in
        cancel_at ~batch:1 ~signals:[] Connector_laws.Nothing_visible;
        cancel_at ~batch:1 ~signals:[In_flight] Connector_laws.Possibly_visible;
@@ -4229,6 +4345,8 @@ let () =
             test_message_body_preserves_reply_thread
         ; test_case "settled media uses file uploads and reports unavailable files" `Quick
             test_local_media_delivery
+        ; test_case "a supplementary file may remain visible after Slack refuses the answer" `Quick
+            test_supplementary_file_before_refused_text
         ; test_case "a tool's model-made files go with the reply" `Quick
             test_tool_made_files_go_with_the_reply
         ] )

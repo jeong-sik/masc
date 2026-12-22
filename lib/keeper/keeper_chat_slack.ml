@@ -1139,7 +1139,7 @@ let adapter_loop_with_transport
     ?upload_files
     ?base_url
     ?release_reply
-    ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
+    ?(on_upload = fun _ -> ()) ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
   (* Patchbay sees the complete public answer once. No draft, session
      metadata, tool prompt or progress can precede that decision. *)
   let reviewing = Option.is_some release_reply in
@@ -1319,11 +1319,17 @@ let adapter_loop_with_transport
   let remember_missing ?(evidence = Reply_media.Not_sent) error =
     files_missing := Reply_media.missing !files_missing evidence error
   in
+  let refused_files = ref 0 in
   let media_error = ref None in
   let remember_media_error error =
     if Option.is_none !media_error then media_error := Some error
   in
+  let file_unavailable detail =
+    incr refused_files;
+    remember_missing (Other detail)
+  in
   let drop_pending_media ~because =
+    refused_files := 0;
     let count = Reply_media.count !acc_media in
     if count > 0 then
       Log.Keeper.info "keeper_chat_slack: %s drops %d reply files: %s" keeper_name count because;
@@ -1335,17 +1341,17 @@ let adapter_loop_with_transport
     match Reply_media.add !acc_media item with
     | Ok batch -> acc_media := batch
     | Error Reply_media.Total_bytes ->
-      remember_missing (Other "Slack reply exceeded its total file budget")
+      file_unavailable "Slack reply exceeded its total file budget"
   in
   let resolve_file ~token load =
     protect token;
     match base_path with
-    | None -> remember_missing (Other "reply attachment store unavailable")
+    | None -> file_unavailable "reply attachment store unavailable"
     | Some base_path ->
       match load ~base_path with
       | Reply_media.Ready item -> queue_media item
       | Excluded -> ()
-      | Unavailable reason -> remember_missing (Other reason)
+      | Unavailable reason -> file_unavailable reason
   in
   let attachment ~title token =
     resolve_file ~token (fun ~base_path ->
@@ -1358,45 +1364,77 @@ let adapter_loop_with_transport
       Option.iter (fun block -> acc_blocks := add_block !acc_blocks block)
         (external_block ())
   in
-  let flush_pending_media ~items ~preview =
-    let items = Lazy.force items in
+  let flush_pending_media ~items ~required ~preview =
+    let module Upload = Connector_upload in
+    let record report =
+      pending_upload := Some preview;
+      evidence := Upload.record_visibility !evidence report;
+      on_upload report
+    in
+    for _ = 1 to !refused_files do record (Upload.refused Slack ~required) done;
+    refused_files := 0;
+    let items =
+      match Lazy.force items with
+      | ready -> ready
+      | exception exn ->
+        let backtrace = Printexc.get_raw_backtrace () in
+        Eio.Cancel.protect (fun () ->
+          Upload.unprepared_slack ~required ~count:(Reply_media.count !acc_media)
+          |> List.iter record);
+        Printexc.raise_with_backtrace exn backtrace
+    in
     acc_media := Reply_media.empty;
     let spec (item : Reply_media.item) : Slack_rest_client.upload_file_spec =
       { filename = item.filename; title = item.title
       ; content_type = item.content_type; bytes = item.bytes }
     in
-    let send = function
-      | Connector_laws.Upload_refused (_, error) ->
-        Error (Slack_rest_client.Staging_failed error)
+    let interrupted ~in_flight = function
+      | Connector_laws.Upload_refused _ -> record (Upload.refused Slack ~required)
       | Upload_batch (first, rest) ->
-        match upload_files with
-        | None -> Error (Slack_rest_client.Staging_failed (Other "upload transport unavailable"))
-        | Some share ->
-          let on_sharing = function
-            | Slack_rest_client.In_flight ->
-              pending_upload := Some (Connector_laws.combine_effect preview Uncertain)
-            | Rejected_429 -> pending_upload := Some preview
-          in
-          pending_upload := Some preview;
-          let outcome = share ~on_sharing (first :: rest) in
-          pending_upload := Some preview;
-          outcome
+        record (Upload.interrupted Slack ~required ~files:(first, rest) ~in_flight)
     in
-    let record uploaded group =
-      match send group with
-      | Ok ids -> ignore (observe_post (Ok ids)); true
-      | Error (Slack_rest_client.Staging_failed error) ->
-        remember_missing error;
-        uploaded
-      | Error (Slack_rest_client.Sharing_failed error) ->
-        ignore (observe_post (Error error));
-        let evidence = match Slack_rest_client.send_effect error with
-          | Not_sent | Refused _ -> Reply_media.Not_sent
-          | Maybe_sent -> Reply_media.Unconfirmed in
-        remember_missing ~evidence error;
-        uploaded
+    let send in_flight = function
+      | Connector_laws.Upload_refused (file, error) ->
+        (file, []), Error (Slack_rest_client.Staging_failed error)
+      | Upload_batch (first, rest) ->
+        let outcome =
+          match upload_files with
+          | None -> Error (Slack_rest_client.Staging_failed (Other "upload transport unavailable"))
+          | Some share ->
+            let on_sharing = function
+              | Slack_rest_client.In_flight -> in_flight := true
+              | Rejected_429 -> in_flight := false
+            in
+            share ~on_sharing (first :: rest)
+        in
+        (first, rest), outcome
     in
-    List.map spec items |> Slack_rest_client.upload_groups |> List.fold_left record false
+    let rec dispatch uploaded = function
+      | [] -> uploaded
+      | group :: rest ->
+        let in_flight = ref false in
+        match send in_flight group with
+        | files, outcome ->
+          record (Upload.slack ~required ~files outcome);
+          (match outcome with
+           | Ok _ -> dispatch true rest
+           | Error (Slack_rest_client.Staging_failed error) ->
+             remember_missing error;
+             dispatch uploaded rest
+           | Error (Slack_rest_client.Sharing_failed error) ->
+             let evidence = match Slack_rest_client.send_effect error with
+               | Not_sent | Refused _ -> Reply_media.Not_sent
+               | Maybe_sent -> Reply_media.Unconfirmed in
+             remember_missing ~evidence error;
+             dispatch uploaded rest)
+        | exception exn ->
+          let backtrace = Printexc.get_raw_backtrace () in
+          Eio.Cancel.protect (fun () ->
+            interrupted ~in_flight:!in_flight group;
+            List.iter (interrupted ~in_flight:false) rest);
+          Printexc.raise_with_backtrace exn backtrace
+    in
+    List.map spec items |> Slack_rest_client.upload_groups |> dispatch false
   in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
   let awaiting_approval = ref false in
@@ -2553,7 +2591,11 @@ let adapter_loop_with_transport
           let uploaded =
             match final.media with
             | Connector_laws.Omit_media -> false
-            | Include_media -> flush_pending_media ~items ~preview
+            | Include_media ->
+              let required = match projection with
+                | None | Some Keeper_chat_blocks.Connector_no_visible_reply -> true
+                | Some (Connector_text _ | Connector_status _) -> false in
+              flush_pending_media ~items ~required ~preview
           in
           (* A later answer request interrupted before returning its result
              may also be visible. Cleanup by itself never shares a file. *)
@@ -2959,7 +3001,7 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
 let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
     ?initial_session_title ?(interactive_tool_approval = fun () -> false) ~keeper_name
     ~mentionable ?(extra_mentionable = fun () -> []) ~events ?base_path
-    ?base_url ~release_reply ?on_visible_reply ?on_send_result () =
+    ?base_url ~release_reply ?on_upload ?on_visible_reply ?on_send_result () =
   let current_mentionable () =
     merge_mentionable mentionable (extra_mentionable ())
   in
@@ -3040,7 +3082,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
       ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
       ~session_closed
-      ?base_path ?upload_files ?base_url ?release_reply ?on_visible_reply ?on_send_result ())
+      ?base_path ?upload_files ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result ())
 
 module For_testing = struct
   type nonrec stream_transport = stream_transport =
@@ -3082,7 +3124,7 @@ module For_testing = struct
       ?stream_transport ~send_plain
       ~send_blocks ?post_approval ?update_approval ?approval_channel_id
       ?set_activity_status ?session_closed ?now ?base_path ?upload_files
-      ?base_url ?release_reply ?on_visible_reply ?on_send_result () =
+      ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result () =
     let approval_context =
       Option.map
         (fun channel_id -> { channel_id; thread_ts = None })
@@ -3092,5 +3134,5 @@ module For_testing = struct
       ~events ?stream_transport
       ~send_plain ~send_blocks ~post_approval:(fun () -> post_approval) ?update_approval
       ?approval_context ?set_activity_status ?session_closed ?now ?base_path
-      ?upload_files ?base_url ?release_reply ?on_visible_reply ?on_send_result ()
+      ?upload_files ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result ()
 end

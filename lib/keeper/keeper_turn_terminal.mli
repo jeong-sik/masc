@@ -59,3 +59,6 @@ val of_failure
 
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> t option
+(** Effect-review rows carry an explicit reason in addition to the
+    diagnostic code. Legacy codes alone do not establish a review.
+    An invalid or ambiguous review record returns [None]. *)

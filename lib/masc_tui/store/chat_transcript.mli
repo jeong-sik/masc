@@ -262,7 +262,9 @@ val stream_tool_groups :
   Fleet_store.active_tool_call tool_group list
 
 (** Open work of a running turn as the chat draws it: one activity, or the
-    calls agent core planned to run at once with the batch's planned size. *)
+    calls that run at once: a batch agent core planned, with its planned size,
+    or the overlapping calls of a client that sends them one by one, with how
+    many run now. *)
 type progress_piece =
   | Progress_single of Wire_fleet.turn_open_activity
   | Progress_batch of { size : int; members : Wire_fleet.turn_open_activity list }

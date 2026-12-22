@@ -23,9 +23,16 @@ type dispatch =
   ; tool_called : bool
   }
 
-type tool_call_policy =
-  | Reject_tool_calls
-  | Allow_tool_calls
+type tool_call =
+  { name : string
+  ; call_id : string
+  ; arguments : Yojson.Safe.t
+  ; answer : tool_result option -> dispatch
+  }
+
+type received =
+  | Answered of dispatch
+  | Tool_call of tool_call
 
 type phase =
   | Awaiting_initialize
@@ -211,7 +218,7 @@ let tool_result_json ~id (result : tool_result) =
         @ if is_error then [ "isError", `Bool true ] else []))
 ;;
 
-let tools_call ~id ~params ~call_tool =
+let tools_call ~id ~params =
   let stage = "MCP tools/call" in
   let* _request_id, id, call_id = request_id stage id in
   let* fields = assoc_at stage params in
@@ -222,9 +229,8 @@ let tools_call ~id ~params ~call_tool =
     | Some (`Assoc _ as arguments) -> Ok arguments
     | Some _ -> error stage "field \"arguments\" must be an object"
   in
-  match call_tool ~name ~call_id ~arguments with
-  | None ->
-    Ok
+  let answer = function
+    | None ->
       { request = Tools_call
       ; response =
           Some
@@ -234,12 +240,13 @@ let tools_call ~id ~params ~call_tool =
                (Printf.sprintf "unknown official-client tool %S" name))
       ; tool_called = false
       }
-  | Some result ->
-    Ok
+    | Some result ->
       { request = Tools_call
       ; response = Some (tool_result_json ~id result)
       ; tool_called = true
       }
+  in
+  Ok (Tool_call { name; call_id; arguments; answer })
 ;;
 
 (* TEL-OK: pure fail-closed protocol decoder; the runtime caller owns terminal
@@ -264,14 +271,8 @@ let decode_message message =
     Ok { method_name; request_id; params }
 ;;
 
-let dispatch_message
-      ~session
-      ~server_name
-      ~tool_call_policy
-      ~tool_specs
-      ~call_tool
-      message
-  =
+let receive_message ~session ~server_name ~tool_specs message_json =
+  let* message = decode_message message_json in
   match message.method_name, message.request_id with
     | "initialize", Some request_id ->
       (* [initialize] opens a handshake from any phase. Claude Code checks its
@@ -320,34 +321,29 @@ let dispatch_message
             }
       in
       Ok
-        { request = Initialize
-        ; response = Some initialize_response
-        ; tool_called = false
-        }
+        (Answered
+           { request = Initialize
+           ; response = Some initialize_response
+           ; tool_called = false
+           })
     | "tools/list", Some request_id ->
       let* () = require_phase session ~stage:"MCP tools/list" Ready in
       let id = Mcp_transport_protocol.request_id_to_yojson request_id in
       Ok
-        { request = Tools_list
-        ; response =
-            Some
-              (Mcp_transport_protocol.make_response
-                 ~id
-                 (`Assoc [ "tools", `List (tool_specs ()) ]))
-        ; tool_called = false
-        }
+        (Answered
+           { request = Tools_list
+           ; response =
+               Some
+                 (Mcp_transport_protocol.make_response
+                    ~id
+                    (`Assoc [ "tools", `List (tool_specs ()) ]))
+           ; tool_called = false
+           })
     | "tools/call", Some request_id ->
       let* () = require_phase session ~stage:"MCP tools/call" Ready in
-      (match tool_call_policy with
-       | Reject_tool_calls ->
-         error
-           "MCP tools/call"
-           "tool calls are not admitted before the owning turn is durable"
-       | Allow_tool_calls ->
-         tools_call
-           ~id:(Mcp_transport_protocol.request_id_to_yojson request_id)
-           ~params:message.params
-           ~call_tool)
+      tools_call
+        ~id:(Mcp_transport_protocol.request_id_to_yojson request_id)
+        ~params:message.params
     | "notifications/initialized", None ->
       let expected = Atomic.get session.state in
       let* () =
@@ -369,10 +365,11 @@ let dispatch_message
           ~next:{ expected with phase = Ready }
       in
       Ok
-        { request = Initialized_notification
-        ; response = None
-        ; tool_called = false
-        }
+        (Answered
+           { request = Initialized_notification
+           ; response = None
+           ; tool_called = false
+           })
     (* A notification carries no id, so there is nothing to answer and JSON-RPC
        forbids answering it. Returning a transport error here ended the session
        instead: agy sends [notifications/roots/list_changed] immediately after
@@ -383,19 +380,22 @@ let dispatch_message
        notifications are ignored; unrecognized *requests* still answer -32601
        below, because those do carry an id and do expect a reply. *)
     | _, None ->
-      Ok { request = Other_notification; response = None; tool_called = false }
+      Ok
+        (Answered
+           { request = Other_notification; response = None; tool_called = false })
     | _, Some request_id ->
       let id = Mcp_transport_protocol.request_id_to_yojson request_id in
       Ok
-        { request = Unsupported_request
-        ; response =
-            Some
-              (Mcp_transport_protocol.make_error
-                 ~id
-                 (-32601)
-                 (Printf.sprintf "MCP method %S is not supported" message.method_name))
-        ; tool_called = false
-        }
+        (Answered
+           { request = Unsupported_request
+           ; response =
+               Some
+                 (Mcp_transport_protocol.make_error
+                    ~id
+                    (-32601)
+                    (Printf.sprintf "MCP method %S is not supported" message.method_name))
+           ; tool_called = false
+           })
 ;;
 
 let is_initialize_request message_json =
@@ -404,20 +404,10 @@ let is_initialize_request message_json =
   | Ok _ | Error _ -> false
 ;;
 
-let handle_message
-      ~session
-      ~server_name
-      ~tool_call_policy
-      ~tool_specs
-      ~call_tool
-      message_json
-  =
-  let* message = decode_message message_json in
-  dispatch_message
-    ~session
-    ~server_name
-    ~tool_call_policy
-    ~tool_specs
-    ~call_tool
-    message
+let handle_message ~session ~server_name ~tool_specs ~call_tool message_json =
+  let* received = receive_message ~session ~server_name ~tool_specs message_json in
+  match received with
+  | Answered dispatch -> Ok dispatch
+  | Tool_call { name; call_id; arguments; answer } ->
+    Ok (answer (call_tool ~name ~call_id ~arguments))
 ;;

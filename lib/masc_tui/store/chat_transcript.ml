@@ -2982,21 +2982,37 @@ let stream_tool_groups ~tools_mode rows =
   consecutive_tool_groups ~tools_mode ~same rows
 
 (* RFC open-tool-carries-cohort-and-reach D4. Open work in the order the
-   server lists it; calls agent core planned to run at once are gathered
-   under one piece. Row counting and drawing both read these pieces. *)
+   server lists it; calls that run at once are gathered under one piece. Row counting and drawing both read these pieces. *)
 type progress_piece =
   | Progress_single of Wire_fleet.turn_open_activity
   | Progress_batch of { size : int; members : Wire_fleet.turn_open_activity list }
 
+type progress_group =
+  | Planned of int
+  | Unplanned
+    (* Claude Code and Codex send their calls one by one, so the host plans no
+       batch for them and each says it is a batch of one. The ones that run now
+       run together. *)
+
 let concurrent_batch_of = function
   | Wire_fleet.Open_tool { cohort = Some { Wire_fleet.concurrent = true; batch_size; batch_index }; _ }
     when batch_size > 1 ->
-      Some (batch_index, batch_size)
-  | Wire_fleet.Open_tool { cohort = Some { Wire_fleet.concurrent = true; _ }; _ }
+      Some (Planned batch_index, batch_size)
+  | Wire_fleet.Open_tool
+      { cohort = Some { Wire_fleet.concurrent = true; _ }; stage = Wire_fleet.Tool_executing; _ } ->
+      Some (Unplanned, 1)
+  | Wire_fleet.Open_tool
+      { cohort = Some { Wire_fleet.concurrent = true; _ }; stage = Wire_fleet.Tool_requested; _ }
   | Wire_fleet.Open_tool { cohort = Some { Wire_fleet.concurrent = false; _ }; _ }
   | Wire_fleet.Open_tool { cohort = None; _ }
   | Wire_fleet.Open_response _ ->
       None
+
+let same_group left right =
+  match left, right with
+  | Planned left, Planned right -> Int.equal left right
+  | Unplanned, Unplanned -> true
+  | Planned _, Unplanned | Unplanned, Planned _ -> false
 
 let progress_pieces activities =
   let rec go acc = function
@@ -3004,15 +3020,20 @@ let progress_pieces activities =
     | activity :: rest -> (
         match concurrent_batch_of activity with
         | None -> go (Progress_single activity :: acc) rest
-        | Some (index, size) ->
-            let same_batch other =
-              match concurrent_batch_of other with
-              | Some (other_index, _) -> Int.equal other_index index
-              | None -> false
+        | Some (group, size) -> (
+            let members, rest =
+              List.partition
+                (fun other ->
+                  match concurrent_batch_of other with
+                  | Some (other_group, _) -> same_group group other_group
+                  | None -> false)
+                rest
             in
-            let members = activity :: List.filter same_batch rest in
-            let rest = List.filter (fun other -> not (same_batch other)) rest in
-            go (Progress_batch { size; members } :: acc) rest)
+            match group, members with
+            | Unplanned, [] -> go (Progress_single activity :: acc) rest
+            | Planned _, _ | Unplanned, _ :: _ ->
+                let size = max size (1 + List.length members) in
+                go (Progress_batch { size; members = activity :: members } :: acc) rest))
   in
   go [] activities
 

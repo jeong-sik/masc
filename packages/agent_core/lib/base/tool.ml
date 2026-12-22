@@ -38,10 +38,20 @@ type ordinary_admission =
 
 type call_effect = Read_only | Effect_possible
 
+type effect_contract =
+  | Always of call_effect
+  | By_input of (Yojson.Safe.t -> call_effect)
+
+let effect_of contract input =
+  match contract with
+  | Always answer -> answer
+  | By_input classify -> classify input
+;;
+
 type descriptor =
   | Ordinary_descriptor of
       { admission : ordinary_admission
-      ; call_effect : Yojson.Safe.t -> call_effect
+      ; call_effect : effect_contract
       ; prepared_for : execution_env_tool_handler option
       ; max_concurrency : int option
       }
@@ -53,7 +63,7 @@ let validate_max_concurrency = function
   | Some limit -> invalid_arg (Printf.sprintf "max_concurrency must be positive (got %d)" limit)
 ;;
 
-let ordinary_descriptor ?max_concurrency ?(call_effect = fun _ -> Effect_possible) execution_mode =
+let ordinary_descriptor ?max_concurrency ?(call_effect = Always Effect_possible) execution_mode =
   let max_concurrency = validate_max_concurrency max_concurrency in
   Ordinary_descriptor
     { admission = Static execution_mode; call_effect; prepared_for = None; max_concurrency }
@@ -67,7 +77,7 @@ let ordinary_descriptor_concurrent_when ?max_concurrency proves_read_only =
     ; prepared_for = None
     ; max_concurrency
     ; call_effect =
-        (fun input -> if proves_read_only input then Read_only else Effect_possible)
+        By_input (fun input -> if proves_read_only input then Read_only else Effect_possible)
     }
 ;;
 
@@ -221,14 +231,16 @@ let max_concurrency tool =
   | Some (Terminal_descriptor _) | None -> None
 ;;
 
-let call_effect tool input =
+let effect_contract tool =
   match tool.descriptor with
   | Some (Ordinary_descriptor { admission = Resource_scoped _; call_effect; _ }) ->
-    if has_scoped_admission tool then call_effect input else Effect_possible
+    if has_scoped_admission tool then call_effect else Always Effect_possible
   | Some (Ordinary_descriptor { admission = (Static _ | Concurrent_when _); call_effect; _ }) ->
-    call_effect input
-  | Some (Terminal_descriptor _) | None -> Effect_possible
+    call_effect
+  | Some (Terminal_descriptor _) | None -> Always Effect_possible
 ;;
+
+let call_effect tool input = effect_of (effect_contract tool) input
 
 let execution_mode tool ~input =
   Option.fold
@@ -390,7 +402,11 @@ let with_defaults (defaults : (string * Yojson.Safe.t) list) (tool : t) : t =
   let descriptor =
     match tool.descriptor with
     | Some (Ordinary_descriptor ordinary) ->
-      let call_effect input = ordinary.call_effect (inject_defaults input) in
+      let call_effect =
+        match ordinary.call_effect with
+        | Always _ as contract -> contract
+        | By_input classify -> By_input (fun input -> classify (inject_defaults input))
+      in
       let admission, prepared_for = match ordinary.admission with
         | Static mode -> Static mode, ordinary.prepared_for
         | Concurrent_when proves_read_only ->

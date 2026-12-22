@@ -27817,16 +27817,23 @@ let test_wire_reads_the_open_work () =
       Wire_fleet.Tool_executing 4.0
   in
   let thinking = open_response Wire_fleet.Channel_thinking 3.0 in
-  let shape =
+  let shape activities =
     List.map
       (function
         | Chat_transcript.Progress_single _ -> "single"
         | Chat_transcript.Progress_batch { size; members } ->
             Printf.sprintf "batch %d of %d" (List.length members) size)
-      (Chat_transcript.progress_pieces [ thinking; a; lone; b ])
+      (Chat_transcript.progress_pieces activities)
   in
   Alcotest.(check (list string)) "a batch gathers its calls" [ "single"; "batch 2 of 3"; "single" ]
-    shape;
+    (shape [ thinking; a; lone; b ]);
+  let beside stage =
+    open_tool ~tool_use_id:"d" ~cohort:{ batch with batch_index = 0; batch_size = 1 } "Grep" stage 4.0
+  in
+  Alcotest.(check (list string)) "calls no batch planned are one piece while they run"
+    [ "batch 2 of 2" ] (shape [ lone; beside Wire_fleet.Tool_executing ]);
+  Alcotest.(check (list string)) "a call that has not started runs beside nothing"
+    [ "single"; "single" ] (shape [ lone; beside Wire_fleet.Tool_requested ]);
   let with_open activities = preview_reporting (Some activities) None in
   Alcotest.(check bool) "two previews with different open work are different" false
     (Wire_fleet.equal_turn_preview (with_open []) (with_open [ open_tool "Read" Wire_fleet.Tool_executing 4.0 ]));

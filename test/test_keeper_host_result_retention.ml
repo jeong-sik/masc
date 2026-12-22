@@ -591,7 +591,7 @@ let test_mcp_reused_string_id_keeps_physical_invocations () = with_workspace (fu
       (fun _ -> incr effects; returned ()) in
   let session = Mcp.create_session () in
   let dispatch message =
-    match Mcp.handle_message ~session ~server_name:"fixture" ~tool_call_policy:Mcp.Allow_tool_calls
+    match Mcp.handle_message ~session ~server_name:"fixture"
         ~tool_specs:(fun () -> [])
         ~call_tool:(fun ~name ~call_id ~arguments ->
           if name <> tool.name then None else

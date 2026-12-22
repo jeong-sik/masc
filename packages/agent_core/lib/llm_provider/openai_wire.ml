@@ -299,7 +299,7 @@ let openai_parse_failed ~raw reason = Openai_parse_failed { reason; raw }
     particular, [delta.tool_calls] is one atomic protocol batch: one malformed
     member rejects the whole chunk, so no valid sibling can be executed after a
     malformed sibling was silently discarded. *)
-let parse_openai_sse_chunk ?on_usage_json ~streaming_reasoning data_str : openai_sse_parse_result =
+let parse_openai_sse_chunk ?on_model_json ?on_usage_json ~streaming_reasoning data_str : openai_sse_parse_result =
   if String.equal data_str openai_done_sentinel
   then Openai_done
   else (
@@ -316,6 +316,7 @@ let parse_openai_sse_chunk ?on_usage_json ~streaming_reasoning data_str : openai
           | None ->
             let open Yojson.Safe.Util in
             (try
+               Option.iter (fun observe -> observe json) on_model_json;
                let chunk_id = Cli_common_json.member_str "id" json in
                let chunk_model = Cli_common_json.member_str "model" json in
                let chunk_upstream_provider =

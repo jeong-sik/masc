@@ -6957,16 +6957,14 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
   Gemini_context_cache.clear_for_tests ()
 ;;
 
-let exercise_token_usage ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
+let exercise_token_usage ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
         let url = start_mock_server ~sw ~net:env#net body in
         let config = config_of url in
         let reports = ref [] in
         let metrics =
-          { Metrics.noop with on_token_usage =
-              (fun { input_tokens; output_tokens; _ } ->
-                reports := (input_tokens, output_tokens) :: !reports) }
+          { Metrics.noop with on_token_usage = (fun reading -> reports := reading :: !reports) }
         in
         let outcome =
           if stream then
@@ -6977,7 +6975,17 @@ let exercise_token_usage ?reasoning ?compatibility ?cache ?reported_cache stream
         (match outcome.Completion_outcome.result with
          | Error _ -> failf "%s failed to complete" label
          | Ok response ->
-           check (list (pair (option int) (option int))) label expected !reports;
+           check (list (pair (option int) (option int))) label expected
+             (List.map (fun (r : Metrics.token_usage) -> r.input_tokens, r.output_tokens) !reports);
+           Option.iter (fun (observed, attributed) ->
+             match !reports with
+             | [r] ->
+               check string (label ^ " request") config.model_id r.model_id;
+               check (option bool) (label ^ " mode") (Some stream) r.request_stream;
+               check (option string) (label ^ " usage model") observed r.response_model;
+               check (option string) (label ^ " attribution model") attributed
+                 (Types.reported_model_id response)
+             | _ -> failf "%s expected one report" label) models;
            check (option int) (label ^ " reasoning") reasoning
              (Option.bind response.telemetry (fun t -> t.reasoning_tokens));
            check (option (pair int int)) (label ^ " provider total agrees") None
@@ -6995,6 +7003,116 @@ let exercise_token_usage ?reasoning ?compatibility ?cache ?reported_cache stream
                   response.usage)) cache);
         Eio.Switch.fail sw Exit)
       with Exit -> ())
+;;
+
+let test_ollama_stream_model () =
+  let config base_url =
+    Provider_config.make ~kind:Provider_config.Ollama ~model_id:"local-alias" ~base_url ()
+  in
+  let body = {|{"model":"local-release","done":false,"message":{"role":"assistant","content":"ok"}}
+{"model":"local-release","done":true,"done_reason":"stop","message":{"role":"assistant","content":""},"eval_count":3}
+|} in
+  let reported = Some "local-release" in
+  exercise_token_usage ~models:(reported, reported) true "Ollama model" config body [ None, Some 3 ]
+;;
+
+let test_chat_stream_model () =
+  let wire first second =
+    "data: {" ^ first ^ {|"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {|} ^ second ^ {|"choices":[],"usage":{"completion_tokens":3}}
+
+data: [DONE]
+
+|} in
+  let exercise config label first second observed =
+    exercise_token_usage ~models:(observed, None) true label config (wire first second)
+      [ None, Some 3 ]
+  in
+  List.iter (fun config ->
+    exercise config "late model" {|"id":"c",|} {|"model":"late",|} (Some "late");
+    exercise config "model without id" {|"model":"early",|} "" (Some "early");
+    exercise config "blank model" "" {|"model":"  ",|} None)
+    [ make_openai_config; glm_config ]
+;;
+
+let test_conflicting_stream_model () =
+  let body = {|data: {"id":"c","model":"one","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {"id":"c","model":"two","choices":[],"usage":{"completion_tokens":3}}
+
+data: {"id":"c","model":"one","choices":[],"usage":{"completion_tokens":3}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~models:(None, None) true "model disagreement" make_openai_config body
+    [ None, Some 3 ]
+;;
+
+let test_ambiguous_chat_model () =
+  let body = {|data: {"id":"c","model":"one","model":"two","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {"id":"c","choices":[],"usage":{"completion_tokens":3}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~models:(None, None) true "duplicate model" make_openai_config body
+    [ None, Some 3 ]
+;;
+
+let test_empty_choice_model () =
+  let body = {|data: {"model":"two","choices":[]}
+
+data: {"id":"c","model":"one","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {"id":"c","choices":[],"usage":{"completion_tokens":3}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~models:(None, None) true "empty choice conflict" glm_config body
+    [ None, Some 3 ]
+;;
+
+let test_ambiguous_ollama_model () =
+  let config base_url =
+    Provider_config.make ~kind:Provider_config.Ollama ~model_id:"local-alias" ~base_url ()
+  in
+  let body = {|{"model":"one","model":"two","done":false,"message":{"role":"assistant","content":"ok"}}
+{"model":"one","done":true,"done_reason":"stop","message":{"role":"assistant","content":""},"eval_count":3}
+|} in
+  exercise_token_usage ~models:(None, None) true "duplicate Ollama model" config body
+    [ None, Some 3 ]
+;;
+
+let test_terminal_response_model () =
+  let body progress = {|event: response.created
+data: {"type":"response.created","response":{"id":"resp-1","status":"in_progress"}}
+
+|} ^ progress ^ responses_sse_frame_text_delta "ok" ^
+    {|event: response.completed
+data: {"type":"response.completed","response":{"id":"resp-1","model":"terminal","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"output_tokens":3}}}
+
+|} in
+  let exercise label progress observed =
+    exercise_token_usage ~models:(observed, None) true label
+      (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+      (body progress) [ None, Some 3 ]
+  in
+  let progress status id model =
+    Printf.sprintf
+      {|event: response.%s
+data: {"type":"response.%s","response":{"id":"%s","model":"%s","status":"%s","usage":{"input_tokens":42}}}
+
+|} status status id model status
+  in
+  exercise "Responses terminal model" "" (Some "terminal");
+  exercise "progress conflict" (progress "in_progress" "resp-1" "other") None;
+  exercise "queued conflict" (progress "queued" "resp-1" "other") None;
+  exercise "matching progress" (progress "in_progress" "resp-1" "terminal") (Some "terminal");
+  exercise "unrelated progress" (progress "in_progress" "other-id" "other") (Some "terminal")
 ;;
 
 let test_split_gemini_usage () =
@@ -7521,6 +7639,13 @@ let () =
         ; test_case "backwards gaps" `Quick (test_stream_clock_discontinuity `Backwards)
         ; test_case "gap recovery" `Quick (test_stream_clock_discontinuity `Recovery)
         ; test_case "first token with no clock" `Quick (test_stream_clock_discontinuity `Missing_first)
+        ; test_case "Ollama stream model" `Quick test_ollama_stream_model
+        ; test_case "chat stream model" `Quick test_chat_stream_model
+        ; test_case "conflicting stream model" `Quick test_conflicting_stream_model
+        ; test_case "ambiguous chat model" `Quick test_ambiguous_chat_model
+        ; test_case "empty choice model" `Quick test_empty_choice_model
+        ; test_case "ambiguous Ollama model" `Quick test_ambiguous_ollama_model
+        ; test_case "Responses terminal model" `Quick test_terminal_response_model
         ; test_case "split Gemini token counters" `Quick test_split_gemini_usage
         ; test_case "Ollama terminal zero" `Quick test_replaced_ollama_usage
         ; test_case "Responses created usage" `Quick test_split_responses_usage

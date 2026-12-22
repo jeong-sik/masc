@@ -244,3 +244,44 @@ module Token_usage = struct
     | Some _ | None -> None
   ;;
 end
+
+module Stream_model = struct
+  type observation = Missing | Reported of string | Conflict
+
+  let empty = Missing
+
+  let observe current name =
+    if String.trim name = "" then current
+    else match current with
+      | Missing -> Reported name
+      | Reported prior when String.equal prior name -> current
+      | Reported _ | Conflict -> Conflict
+  ;;
+
+  let observe_response current json =
+    match Token_usage.member "model" json with
+    | Reported (`String name) -> observe current name
+    | Reported `Null | Absent -> current
+    | Reported _ | Invalid -> Conflict
+  ;;
+
+  let attach codec observation (response : Types.api_response) =
+    let set reported_model =
+      let telemetry = Option.value response.telemetry ~default:Types.default_inference_telemetry in
+      { response with telemetry = Some { telemetry with reported_model = Some reported_model } }
+    in
+    match observation, Types.reported_model_id response with
+    | Missing, _ -> response
+    | Reported name, Some prior when String.equal name prior -> response
+    | Reported _, Some _ | Conflict, _ -> set Types.Conflicting_stream_models
+    | Reported name, None ->
+      (match codec with
+       | Ollama_chat ->
+         (* Ollama identifies the model on each NDJSON row. There is no
+            message prelude to wait for, and no need to manufacture one. *)
+         { (set (Types.Provider_reported_model name)) with model = name }
+       | Openai_chat | Openai_responses | Glm_chat ->
+         set (Types.Unpaired_stream_model name)
+       | Gemini_generate_content | Anthropic_messages -> response)
+  ;;
+end

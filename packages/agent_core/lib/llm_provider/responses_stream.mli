@@ -20,7 +20,8 @@ open Types
 
 (** Documented on {!Streaming.responses_sse_to_events}. *)
 val responses_sse_to_events
-  :  ?on_usage_json:(Yojson.Safe.t -> unit)
+  :  ?on_model_json:(Yojson.Safe.t -> unit)
+  -> ?on_usage_json:(Yojson.Safe.t -> unit)
   -> ?on_terminal:(string -> unit)
   -> Openai_stream_state.openai_stream_state
   -> string option

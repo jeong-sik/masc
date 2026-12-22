@@ -100,7 +100,8 @@ type openai_sse_parse_result =
 val openai_done_sentinel : string
 
 val parse_openai_sse_chunk
-  :  ?on_usage_json:(Yojson.Safe.t -> unit)
+  :  ?on_model_json:(Yojson.Safe.t -> unit)
+  -> ?on_usage_json:(Yojson.Safe.t -> unit)
   -> streaming_reasoning:Reasoning_dialect.streaming_reasoning
   -> string
   -> openai_sse_parse_result

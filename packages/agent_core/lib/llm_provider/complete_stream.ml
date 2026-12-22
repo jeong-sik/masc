@@ -590,6 +590,11 @@ let complete_stream_http
         | None -> ()
       in
       let module Usage = Provider_http_codec.Token_usage in
+      let module Stream_model = Provider_http_codec.Stream_model in
+      let observed_model = ref Stream_model.empty in
+      let on_model_json json =
+        observed_model := Stream_model.observe_response !observed_model json
+      in
       let observed_usage = ref Usage.empty in
       let on_usage_json json =
         observed_usage := Usage.observe http_codec !observed_usage json
@@ -1044,7 +1049,10 @@ let complete_stream_http
                        ?body_timeout:body_timeout_s
                        ~reader
                        ~on_line:(fun line ->
-                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk ~on_usage:on_ollama_usage line in
+                         let parsed =
+                           Ollama_wire.parse_ollama_ndjson_chunk
+                             ~on_model_json ~on_usage:on_ollama_usage line
+                         in
                          (match parsed with
                           | Ollama_wire.Ollama_chunk chunk
                             when chunk.oll_is_done
@@ -1119,13 +1127,13 @@ let complete_stream_http
                                     ]
                                   , None ))
                              | Provider_http_codec.Openai_responses ->
-                               let events = Streaming.responses_sse_to_events ~on_usage_json
+                               let events = Streaming.responses_sse_to_events ~on_model_json ~on_usage_json
                                  ?on_terminal:on_responses_terminal (get_state ()) event_type data in
                                observe_wire_chunk data;
                                events
                              | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
                                let parsed =
-                                 Openai_wire.parse_openai_sse_chunk ~on_usage_json
+                                 Openai_wire.parse_openai_sse_chunk ~on_model_json ~on_usage_json
                                    ~streaming_reasoning
                                    data
                                in
@@ -1505,6 +1513,7 @@ let complete_stream_http
             ~response_content:resp.Types.content
             ()
         in
+        let resp = Stream_model.attach http_codec !observed_model resp in
         let resp = Usage.attach http_codec !observed_usage resp in
         Ok
           (patch_telemetry

@@ -116,11 +116,21 @@ let with_scoped_pool ~sw ~env f =
      fibers. Close these while still inside the callback, including failure. *)
   Fun.protect ~finally:(fun () -> Eio.Cancel.protect close) f
 
+(* Every fiber of the domain shares the pool, so on the root switch's own
+   domain the pool belongs to that switch, whoever asks first. Owned by a
+   Keeper turn's switch, a cancelled turn would raise [Cancelled] in requests
+   of fibers nobody cancelled until that switch is released. Another domain
+   has no root switch to fork on; its pool goes on the switch bound there. *)
+let pool_switch () =
+  match Eio_context.get_owner_root_switch_opt () with
+  | Some _ as root -> root
+  | None -> Eio_context.get_switch_opt ()
+
 let with_pool f =
   match Domain.DLS.get pool_key with
   | Some p -> f p
   | None ->
-    (match Eio_context.get_switch_opt (), Eio_context.get_env_opt () with
+    (match pool_switch (), Eio_context.get_env_opt () with
      | Some sw, Some env ->
        let p = Pool.create ~sw ~env () in
        Domain.DLS.set pool_key (Some p);

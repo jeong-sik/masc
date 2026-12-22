@@ -84,8 +84,8 @@ type server =
   { reporter : (Report.record, int) R.t
   ; fiber : F.t
   ; ticks : Eio_mock.Clock.t  (** the fiber's interval; the client's clock is the real one *)
-  ; clock : float Eio.Time.clock_ty Eio.Resource.t
   ; add : int list -> unit
+  ; post_ids : int list -> unit  (** a request of its own, from the calling fiber *)
   }
 
 let name_of_end = function
@@ -112,13 +112,15 @@ let with_server ?(prepare = Option.some) use =
         Eio_context.set_clock clock;
         Eio_context.set_mono_clock (Eio.Stdenv.mono_clock env);
         Eio_context.set_switch sw;
+        let post ~headers ~body =
+          Masc_http_client.request ~clock ~timeout_sec:post_timeout_seconds ~method_:`POST
+            ~url:hive.url ~headers ~body ()
+        in
         let reporter =
           R.create ~capacity:100 ~max_bytes:1_000_000 ~prepare ~yield:Eio.Fiber.yield
             ~read_token:(fun () -> P.Token { value = "secret"; stamp = 1 })
             ~same_stamp:Int.equal
-            ~post:(fun ~headers ~body ->
-              Masc_http_client.request ~clock ~timeout_sec:post_timeout_seconds ~method_:`POST
-                ~url:hive.url ~headers ~body ())
+            ~post
             ~request_id:(fun () -> "req")
           |> Result.get_ok
         in
@@ -129,7 +131,12 @@ let with_server ?(prepare = Option.some) use =
             reporter
         in
         let add = List.iter (fun id -> R.add reporter ~bytes:1 (record id)) in
-        use hive { reporter; fiber; ticks; clock; add };
+        let post_ids ids =
+          match post ~headers:[] ~body:(Report.body (List.map record ids)) with
+          | Ok _ -> ()
+          | Error failure -> Alcotest.fail (Masc_http_client.failure_to_string failure)
+        in
+        use hive { reporter; fiber; ticks; add; post_ids };
         raise Server_stopped)
     with
     | () -> ()
@@ -162,6 +169,39 @@ let test_last_report_after_an_interval () =
       F.send_last server.fiber)
   in
   Alcotest.(check (list ints)) "the interval's batch, then the last" [ [ 1 ]; [ 2 ] ] received;
+  Alcotest.check ended "nothing left" [ "shut down", 0 ] ends
+;;
+
+(* A Keeper turn makes the process's first request and is cancelled, but does
+   not end before the shutdown. Its connections are not the ones the last
+   report uses. *)
+let test_last_report_outlives_a_cancelled_turn () =
+  let received, ends =
+    with_server (fun hive server ->
+      let turn_cancelled, cancelled = Eio.Promise.create () in
+      let end_turn, let_turn_end = Eio.Promise.create () in
+      Eio.Fiber.both
+        (fun () ->
+          match
+            Eio.Switch.run (fun turn ->
+              Eio_context.with_turn_switch turn (fun () ->
+                server.post_ids [ 1 ];
+                Eio.Switch.fail turn Exit;
+                Eio.Cancel.protect (fun () ->
+                  Eio.Promise.resolve cancelled ();
+                  Eio.Promise.await end_turn)))
+          with
+          | () -> Alcotest.fail "the turn was cancelled"
+          | exception Exit -> ())
+        (fun () ->
+          Eio.Promise.await turn_cancelled;
+          server.add [ 2 ];
+          Fun.protect
+            ~finally:(fun () -> Eio.Promise.resolve let_turn_end ())
+            (fun () -> F.send_last server.fiber));
+      await_reports hive 2)
+  in
+  Alcotest.(check (list ints)) "the turn's request, then the last report" [ [ 1 ]; [ 2 ] ] received;
   Alcotest.check ended "nothing left" [ "shut down", 0 ] ends
 ;;
 
@@ -206,11 +246,12 @@ let test_no_answer_does_not_hold_the_shutdown () =
     with_server (fun hive server ->
       hive.answer <- fst (Eio.Promise.create ());
       server.add [ 1; 2; 3 ];
-      match
-        Eio.Time.with_timeout server.clock 0.05 (fun () -> Ok (F.send_last server.fiber))
-      with
-      | Ok () -> Alcotest.fail "there was no answer to wait for"
-      | Error `Timeout -> ())
+      (* The report arriving stands for the cleanup phase's timeout. *)
+      Eio.Fiber.first
+        (fun () ->
+          F.send_last server.fiber;
+          Alcotest.fail "there was no answer to wait for")
+        (fun () -> await_reports hive 1))
   in
   Alcotest.(check (list ints)) "Hive got the report" [ [ 1; 2; 3 ] ] received;
   Alcotest.check ended "no answer: counted as not sent" [ "shut down", 3 ] ends
@@ -238,6 +279,8 @@ let () =
             test_last_report_opens_a_connection
         ; Alcotest.test_case "goes out after an interval's report" `Quick
             test_last_report_after_an_interval
+        ; Alcotest.test_case "goes out while a cancelled turn is still ending" `Quick
+            test_last_report_outlives_a_cancelled_turn
         ; Alcotest.test_case "is one; later records count as not sent" `Quick
             test_records_after_the_last_report
         ; Alcotest.test_case "waits for the report in progress" `Quick

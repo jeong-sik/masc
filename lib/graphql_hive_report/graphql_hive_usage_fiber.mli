@@ -3,8 +3,8 @@
     and sends one more when the server asks for it on the way down.
 
     The last send runs while the server's switch is alive. The HTTP
-    connection pool belongs to that switch, so once the switch is cancelled
-    no request goes out. *)
+    connection pool belongs to that switch, whoever asked first, so once the
+    switch is cancelled no request goes out. *)
 
 type t
 

@@ -818,10 +818,9 @@ let run_turn
   @@ fun () ->
   try
   (* Turn-scoped Eio.Switch.
-     Resources opened during a turn (HTTP connections, sandbox exec
-     handles, retry sub-tasks via [Keeper_turn_driver_try_provider])
-     that read [Eio_context.get_switch_opt ()] now attach to [turn_sw],
-     not the server root_sw. When this [Eio.Switch.run] closes (turn
+     Resources opened during a turn (sandbox exec handles, retry
+     sub-tasks via [Keeper_turn_driver_try_provider]) that read
+     [Eio_context.get_switch_opt ()] now attach to [turn_sw], not the server root_sw. When this [Eio.Switch.run] closes (turn
      end, success or cancellation), those resources are released —
      bounding per-turn FD growth.
 

@@ -272,13 +272,18 @@ let openings messages = openings_from ~first_message:0 messages
 
 let openings_atom_count openings = openings.atom_count
 
-let opening_digest openings atom =
+let opening_message openings atom =
   if atom < 0 || atom >= Array.length openings.openers
   then None
-  else (
-    let (_ : int), message = openings.openers.(atom) in
-    let encoded = Yojson.Safe.to_string (Agent_core.Checkpoint.message_to_json message) in
-    Some Agent_core_sha256.(digest_string encoded |> to_hex))
+  else Some (snd openings.openers.(atom))
+;;
+
+let opening_digest openings atom =
+  Option.map
+    (fun message ->
+       let encoded = Yojson.Safe.to_string (Agent_core.Checkpoint.message_to_json message) in
+       Agent_core_sha256.(digest_string encoded |> to_hex))
+    (opening_message openings atom)
 ;;
 
 let opening_witness openings atom =

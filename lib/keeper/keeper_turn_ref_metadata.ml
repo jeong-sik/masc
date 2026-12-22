@@ -21,3 +21,10 @@ let turn_of_message message =
   | Some _ as named -> named
   | None -> nonblank_string bridged_key message
 ;;
+
+let turn_number_of_message message =
+  let open Option.Syntax in
+  let* turn = turn_of_message message in
+  let+ turn_ref = Ids.Turn_ref.of_string (Ids.Turn_id.to_string turn) in
+  Ids.Turn_ref.absolute_turn turn_ref
+;;

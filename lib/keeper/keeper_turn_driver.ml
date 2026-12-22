@@ -2845,9 +2845,9 @@ let run_named
 	           Keeper_request_start.of_request ~config ~keeper_name ~trace_id ~sends_from))
 	  in
 	  (* Codex and Claude Code cut every start from the history. *)
-	  let record_history_start front ~transmitted_bytes ~sends_from =
+	  let record_history_start front ~transmitted_bytes ~place =
 	    record_official_client_start front ~transmitted_bytes
-	      ~sends_from:(Keeper_request_start.From_message sends_from)
+	      ~sends_from:(Keeper_request_start.From_message place)
 	  in
 	  (* Audit F8: removed dead routing knobs from the signature so callers cannot
 	     pass values that would be silently ignored. *)

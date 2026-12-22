@@ -3,7 +3,8 @@
    view, turned from a count of closed messages into an atom. No digest is
    compared, so a rewritten closed message keeps the place. A [Reset] line of
    the turn log that the writer has not read starts the count again, so the
-   view names no place until it is read. *)
+   view names no place until it is read. An official client's turn closes no
+   message: its rows after the count are passed by the turn they name. *)
 
 open Alcotest
 open Masc
@@ -56,7 +57,13 @@ let place_label = function
     "unresolved: the turn log is not read: " ^ detail
 ;;
 
-let no_reset ~line:(_ : int) ~within:(_ : Librarian_log.within) = Point.No_reset
+let no_reset ~line:(_ : int) ~within:(_ : Librarian_log.within) =
+  Point.No_reset { read_through = None }
+;;
+
+let read_through turn ~line:(_ : int) ~within:(_ : Librarian_log.within) =
+  Point.No_reset { read_through = Some turn }
+;;
 
 (* A place the cheap checks decide is decided without the turn log. *)
 let not_asked ~line:(_ : int) ~within:(_ : Librarian_log.within) : Point.unread_lines =
@@ -111,6 +118,52 @@ let test_a_history_shorter_than_the_view_is_unresolved () =
     (Printf.sprintf "unresolved: %d closed messages read, %d in hand" (List.length history + 1)
        (List.length history))
     (placed ~unread_lines:not_asked history (view (List.length history + 1)))
+;;
+
+let naming key ?(trace = trace_id) ~turn role body =
+  T.make_message
+    ~metadata:[ key, `String (Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn)) ]
+    ~role
+    [ T.Text body ]
+;;
+
+(* A turn as the list carries it from each of its two stores. *)
+let bridged_turn turn =
+  let row = naming Keeper_turn_ref_metadata.bridged_key ~turn in
+  [ row T.User "Run the tests."; row T.Assistant "The tests passed." ]
+;;
+
+let canonical_turn ?trace turn =
+  let row = naming Keeper_turn_ref_metadata.canonical_key ?trace ~turn in
+  [ row T.User "Publish the patch."; row T.Assistant "The patch is published." ]
+;;
+
+let test_the_rows_of_read_turns_are_passed () =
+  let through turn messages =
+    placed ~unread_lines:(read_through turn) messages (view (List.length read_turn))
+  in
+  let first = read_turn @ bridged_turn 3 in
+  let both = first @ canonical_turn 4 in
+  check string "rows of turns the writer read" (covered_to both) (through 4 both);
+  check string "a turn past the last one read goes out" (covered_to first) (through 3 both);
+  check string "no row's turn is read" (covered_to read_turn) (through 2 both);
+  check string "a unit that closed no turn passes no row" (covered_to read_turn)
+    (placed both (view (List.length read_turn)));
+  let rotated = read_turn @ canonical_turn ~trace:"earlier-trace" 2 @ bridged_turn 3 in
+  check string "an earlier trace's turn has a lower number" (covered_to rotated)
+    (through 3 rotated)
+;;
+
+(* A turn on Agent Core that saved in its middle and closed nothing: only its
+   input names it, and the writer reads what follows once a save closes it. *)
+let test_a_turn_that_left_open_messages_is_not_passed () =
+  let input = naming Keeper_turn_ref_metadata.canonical_key ~turn:4 T.User "Publish the patch." in
+  let before = read_turn @ bridged_turn 3 in
+  let messages = before @ [ input; text T.Assistant "Publishing it now." ] @ bridged_turn 5 in
+  check string "the request starts at the turn's input" (covered_to before)
+    (placed ~unread_lines:(read_through 5) messages (view (List.length read_turn)));
+  check string "an input nothing follows was read whole" (covered_to (before @ [ input ]))
+    (placed ~unread_lines:(read_through 5) (before @ [ input ]) (view (List.length read_turn)))
 ;;
 
 (* A tool result belongs to the atom of the call. A count that ends on it
@@ -172,7 +225,7 @@ let test_the_turn_log_is_asked_at_the_views_position () =
   let asked = ref [] in
   let unread_lines ~line ~within =
     asked := (line, within) :: !asked;
-    Point.No_reset
+    Point.No_reset { read_through = None }
   in
   let through = Librarian_log.Through { line = 120; within = Librarian_log.Item (sample_item 2) } in
   ignore (placed ~unread_lines history (view ~through (List.length read_turn)) : string);
@@ -201,10 +254,10 @@ let log_mark closed_messages : Log.mark =
 
 let started = Log.Log_started { id = log_id; at = 100.0; mark = log_mark 0 }
 
-let opened baseline =
+let opened ?(turn = 1) baseline =
   Log.Opened
     { at = 101.0
-    ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:1
+    ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn
     ; runtime = "fixture"
     ; task = Log.No_task
     ; stimuli = []
@@ -244,7 +297,9 @@ let turn_log lines =
 ;;
 
 let unread_label = function
-  | Point.No_reset -> "no reset"
+  | Point.No_reset { read_through = None } -> "no reset"
+  | Point.No_reset { read_through = Some turn } ->
+    Printf.sprintf "no reset, read through turn %d" turn
   | Point.Reset_at { offset } -> Printf.sprintf "reset at %d" offset
   | Point.Not_scanned { detail = (_ : string) } -> "not scanned"
 ;;
@@ -270,6 +325,16 @@ let test_turns_after_the_read_unit_are_no_reset () =
     (scanned turns_path (nth offsets 1));
   check string "an open turn after the last unit is no reset" "no reset"
     (scanned ~after:4 turns_path (nth offsets 3))
+;;
+
+let test_the_last_turn_read_is_the_one_the_unit_closed () =
+  let turns_path, offsets = turn_log [ opened ~turn:7 0 ] in
+  let at = (Unix.stat turns_path).st_size in
+  let unit = closed ~turn:(nth offsets 0) 2 in
+  let appended = Result.get_ok (Store.append ~path:turns_path ~at_end:at (unit, [ opened ~turn:8 2 ])) in
+  check bool "a turn opened since" true (appended.last_at > at);
+  check string "the turn named by the line that opened it" "no reset, read through turn 7"
+    (scanned turns_path at)
 ;;
 
 let test_a_replaced_turn_log_is_not_the_same_unit () =
@@ -344,9 +409,11 @@ let test_partial_unit_requires_the_original_partition () =
   done;
   check bool "a cancelled replay leaves the reader usable" true
     (Librarian_unread.can_resume reader cursor);
-  check string "the partial is still resumable" "no reset" (scan within);
-  check string "the request shares that partition" "no reset" (against_request ());
-  check string "a valid legacy single store" "no reset" (scan (Item name));
+  (* The unit's own turn is not read to its end. *)
+  let resumable = "no reset, read through turn 0" in
+  check string "the partial is still resumable" resumable (scan within);
+  check string "the request shares that partition" resumable (against_request ());
+  check string "a valid legacy single store" resumable (scan (Item name));
   Unix.truncate path at;
   check int "same row length" past (append 29).new_end;
   check string "the range in the partition changed" "not scanned" (scan within);
@@ -477,6 +544,9 @@ let () =
             test_a_part_of_a_unit_ends_where_its_mark_says
         ; test_case "a count that ends on a tool result gives its atom" `Quick
             test_a_count_that_ends_on_a_tool_result_gives_its_atom
+        ; test_case "the rows of read turns are passed" `Quick test_the_rows_of_read_turns_are_passed
+        ; test_case "a turn that left open messages is not passed" `Quick
+            test_a_turn_that_left_open_messages_is_not_passed
         ; test_case "part-read units verify their stored partition" `Quick
             test_partial_unit_requires_the_original_partition
         ; test_case "same-log cut and reset" `Quick
@@ -489,6 +559,8 @@ let () =
     ; ( "turn log after the position"
       , [ test_case "turns after the read unit are no reset" `Quick
             test_turns_after_the_read_unit_are_no_reset
+        ; test_case "the last turn read is the one the unit closed" `Quick
+            test_the_last_turn_read_is_the_one_the_unit_closed
         ; test_case "each kind of reset after the read unit counts" `Quick
             test_each_kind_of_reset_after_the_read_unit_counts
         ; test_case "a reset that was read is behind the position" `Quick

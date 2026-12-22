@@ -12,7 +12,9 @@
 
     Both counts are messages of the Keeper's checkpoint history, the count
     {!Keeper_turn_log.mark} keeps. A [Reset] in the turn log starts that
-    count again, so counts taken on two sides of one cannot be compared. *)
+    count again, so counts taken on two sides of one cannot be compared. The
+    rows of official-client turns follow that history ({!Keeper_turn_rows})
+    and no mark counts them, so they are compared by turn number. *)
 
 (** Where the Keeper's turn log ended when the request went out. *)
 type log_end =
@@ -22,12 +24,22 @@ type log_end =
       request. *)
   | Unread (** The tail of the turn log could not be read. *)
 
-type start =
-  | From_message of int
+(** Where in the history a request starts. *)
+type place =
+  { message : int
   (** The request sends every message from this message number of the
       whole history on, and leaves out the one just before it
       ({!Runtime_model_input_tail_window.sends_from}). The number of the
       list's first message when it sends the whole list. *)
+  ; rows_before : Keeper_turn_rows.run option
+  (** The rows of turns that end there, which it leaves out. *)
+  }
+
+(** The place of a request that starts at atom [first_atom]. *)
+val place : Runtime_model_input_tail_window.openings -> first_atom:int -> place
+
+type start =
+  | From_message of place
   | From_handoff_list
   (** An ACP session's start sent its handoff list ({!Keeper_acp_start_list}),
       whose messages have no number in the history. *)
@@ -67,6 +79,15 @@ type unresolved =
   (** The turn log lines between the two could not be read, or one of them
       does not decode, or the file was replaced or has not started. *)
 
+(** A start and the writer's read end, once they count the same messages. *)
+type compared =
+  { start : place
+  ; read_end : int  (** The closed messages the writer has read. *)
+  ; read_through : int option
+  (** The last turn it has read to its end, as
+      {!Keeper_covered_point.unread_lines} gives it. *)
+  }
+
 type standing =
   | Unknown_until_next_request
   (** No request has started since this process did. *)
@@ -75,15 +96,12 @@ type standing =
   | No_read_end
   (** The writer has read nothing of the turn log, so no request starts past
       its read end. *)
-  | Not_behind of
-      { sends_from : int
-      ; read_end : int
-      }
-  | Behind of
-      { sends_from : int
-      ; read_end : int
-      }
-  (** W2: the messages from [read_end] to [sends_from] include one that is in
+  | Not_behind of compared
+  (** The writer has read every message the request leaves out: the start is
+      not past [read_end], or only rows of turns up to [read_through] lie
+      between the two. *)
+  | Behind of compared
+  (** W2: the messages from [read_end] to the start include one that is in
       neither Memory nor the request. *)
   | Not_comparable of unresolved
 

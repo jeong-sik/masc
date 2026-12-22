@@ -2397,17 +2397,21 @@ let reconcile_prepared_tools ?account_home ?continuation ~driver ~native_posture
    that very range. A handoff list's range is none of the history's. *)
 type sent_start =
   { openings : Runtime_model_input_tail_window.openings
-  ; sends_from : int
+  ; place : Keeper_request_start.place
   }
 
-let ledger_request ~system_prompt ~tools { openings; sends_from } =
+let ledger_request ~system_prompt ~tools { openings; place } =
   let atom_count = Runtime_model_input_tail_window.openings_atom_count openings in
   (* The host reports where the request starts as a message number
      ({!Runtime_model_input_tail_window.sends_from}) taken on these openings,
      so it falls on the list; the range's first atom is the one that message
      or the next unpinned one opens or joins. *)
   let first_atom =
-    match Runtime_model_input_tail_window.atom_at_or_after openings ~message:sends_from with
+    match
+      Runtime_model_input_tail_window.atom_at_or_after
+        openings
+        ~message:place.Keeper_request_start.message
+    with
     | Runtime_model_input_tail_window.Position atom -> atom
     | Runtime_model_input_tail_window.Before_list -> 0
     | Runtime_model_input_tail_window.Past_list -> atom_count
@@ -2947,12 +2951,12 @@ let run_without_lifecycle
         ~librarian_front
         ~turn_start
         ~on_window:on_model_input_window_observation
-        ~on_front:(fun front ~transmitted_bytes ~sends_from ->
-          sent_start := Some { openings; sends_from };
+        ~on_front:(fun front ~transmitted_bytes ~place ->
+          sent_start := Some { openings; place };
           observe_front
             front
             ~transmitted_bytes
-            ~sends_from:(Keeper_request_start.From_message sends_from))
+            ~sends_from:(Keeper_request_start.From_message place))
         messages
     | Start_list.From_handoff handoff ->
       (* The recorded fronts and the size ledger hold places in the history.
@@ -2967,7 +2971,7 @@ let run_without_lifecycle
           (Option.map
              (fun observe window -> observe (Start_list.window_observation window))
              on_model_input_window_observation)
-        ~on_front:(fun front ~transmitted_bytes ~sends_from:_ ->
+        ~on_front:(fun front ~transmitted_bytes ~place:_ ->
           (* A fit before this one may have composed the turn's list. *)
           sent_start := None;
           observe_front

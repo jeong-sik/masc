@@ -245,8 +245,19 @@ let stopped_fields (reason, snapshot_file) =
   [ "stop", `String reason; "snapshot_file", snapshot_file_json snapshot_file ]
 ;;
 
-let positions_json kind ~sends_from ~read_end =
-  `Assoc [ "kind", `String kind; "sends_from", `Int sends_from; "read_end", `Int read_end ]
+let compared_json kind ({ start; read_end; read_through } : Request_start.compared) =
+  let rows_before =
+    match start.rows_before with
+    | None -> `Null
+    | Some { from; last_turn } -> `Assoc [ "from", `Int from; "last_turn", `Int last_turn ]
+  in
+  `Assoc
+    [ "kind", `String kind
+    ; "sends_from", `Int start.message
+    ; "rows_before", rows_before
+    ; "read_end", `Int read_end
+    ; "read_through", Option.fold ~none:`Null ~some:(fun turn -> `Int turn) read_through
+    ]
 ;;
 
 (* Where the Keeper's latest request started against the read end (§11.3).
@@ -255,8 +266,8 @@ let request_json : Request_start.standing -> Yojson.Safe.t = function
   | Unknown_until_next_request -> `Assoc [ "kind", `String "unknown_until_next_request" ]
   | View_unavailable -> `Assoc [ "kind", `String "view_unavailable" ]
   | No_read_end -> `Assoc [ "kind", `String "no_read_end" ]
-  | Not_behind { sends_from; read_end } -> positions_json "not_behind" ~sends_from ~read_end
-  | Behind { sends_from; read_end } -> positions_json "behind" ~sends_from ~read_end
+  | Not_behind compared -> compared_json "not_behind" compared
+  | Behind compared -> compared_json "behind" compared
   | Not_comparable unresolved ->
     `Assoc
       [ "kind", `String "not_comparable"

@@ -778,7 +778,9 @@ let test_a_fresh_start_sends_every_turn_memory_has_not_read () =
          unread_only (List.map (sends fresh) kept)
      | prompts -> failf "expected a refused prompt and a fresh one, got %d" (List.length prompts));
     (match !starts with
-     | Keeper_request_start.From_handoff_list :: Keeper_request_start.From_message message :: _ ->
+     | Keeper_request_start.From_handoff_list
+       :: Keeper_request_start.From_message { message; rows_before = _ }
+       :: _ ->
        check int "the refused start is a place in the history" messages_read message
      | _ -> fail "the fresh start was recorded as a place in the history");
     match !windows with

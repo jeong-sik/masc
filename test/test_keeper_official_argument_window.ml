@@ -311,7 +311,7 @@ let test_a_registered_keeper_keeps_its_start_measurements () = with_base @@ fun 
   (* With unbounded capacity and no argument plan, the projection measures
      only what it sends, when it reports the carried front. *)
   let (_ : T.message list) =
-    project ~base_path:base ~on_carried_front:(fun _ ~transmitted_bytes:_ ~sends_from:_ -> ())
+    project ~base_path:base ~on_carried_front:(fun _ ~transmitted_bytes:_ ~place:_ -> ())
       raw_history
   in
   check bool "the Keeper's sizes owner holds the measurements" true (held () > empty);

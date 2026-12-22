@@ -1329,6 +1329,25 @@ let test_unstored_passive_requires_original_sender_and_parent () =
     check (list string) "the waiting receipt was settled" [] (pending ())
 ;;
 
+(* A damaged attention log takes no new row, and Discord does not send the
+   message again. What was said beside the Keeper still reaches its transcript. *)
+let test_a_passive_message_outlives_an_unreadable_log () =
+  let rows = [row ~unmentioned:Passive (Channel "8123")] in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows @@ fun ~base_dir ingress ->
+  let submit = G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn in
+  let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  write_file path "{invalid-record}\n";
+  submit (plain_message ~channel_id:"8123" ~message_id:"9300" ~content:"lunch at noon" ());
+  submit (plain_message ~channel_id:"8123" ~message_id:"9300" ~content:"lunch at noon" ());
+  fun () ->
+    check (list string) "the line is kept once" ["lunch at noon"]
+      (List.map (fun (entry : Keeper_chat_store.chat_message) -> entry.content)
+         (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"));
+    check int "it wakes nobody" 0 (queued_for_luna ~base_dir)
+;;
+
 let test_wake_retries_the_original_admission () =
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
@@ -2384,6 +2403,8 @@ let () =
             test_empty_ambient_retry_recovers_the_admitted_file
         ; test_case "an unstored passive receipt requires its original sender and parent" `Quick
             test_unstored_passive_requires_original_sender_and_parent
+        ; test_case "a passive message outlives an unreadable log" `Quick
+            test_a_passive_message_outlives_an_unreadable_log
         ; test_case "unknown attention cannot dispatch" `Quick test_uncertain_attention_cannot_dispatch
         ; test_case "an unrecorded question is answered" `Quick
             test_an_unrecorded_question_is_answered

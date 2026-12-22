@@ -1248,7 +1248,7 @@ type unmentioned_message =
   ; conversation : Keeper_external_attention.conversation_ref
   ; thread_id : string option
   ; display_name : string option
-  ; admit : content:string -> (Keeper_external_attention.item, string) result
+  ; admit : content:string -> (Keeper_external_attention.item, original_error) result
   ; confirm : unit -> (unit, string) result
   }
 
@@ -1308,9 +1308,8 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
           ~message_id ~author_id ~author_name ~display_name ~content ~text ~attachments
           ~authored_text ~mentions_bot:false ~author_is_user_message
           ~route ~urgency:Keeper_external_attention.Ambient
-        |> Result.map_error original_error_detail
       in
-      check admission
+      check admission |> Result.map_error (fun detail -> Incompatible detail)
     in
     validate { content; conversation; thread_id; display_name; admit; confirm }
   in
@@ -1366,7 +1365,7 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir ~re
             ~parent_channel_id:resolution.parent_channel_id ~thread_id
             ~reply_to_message_id:message_id ~user_id:author_id ()
         in
-        let* original = admit ~content in
+        let* original = admit ~content |> Result.map_error original_error_detail in
         let* id = Keeper_chat_delivery_identity.Request_id.of_string original.event_id in
         let delivery_key = Keeper_chat_delivery_identity.Connector_message id in
         let* appended = Keeper_chat_store.append_user_message_once
@@ -1412,10 +1411,18 @@ let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir ~re
       None
     | Ok { content; conversation; thread_id = _; display_name; admit; confirm } ->
       let record_attention (candidate : Keeper_discord_passive_inbox.message) =
-        let open Result.Syntax in
-        let* original = admit ~content:candidate.content in
-        Ok { Keeper_discord_passive_inbox.surface = original.conversation.surface
-           ; content = original.content_preview; display_name = original.actor.display_name }
+        match admit ~content:candidate.content with
+        | Ok original ->
+          Ok { Keeper_discord_passive_inbox.surface = original.conversation.surface
+             ; content = original.content_preview; display_name = original.actor.display_name }
+        | Error (Unavailable detail) ->
+          (* The log has a row it cannot read. Discord does not send the
+             message again, so the receipt keeps what was said. *)
+          Log.Server.error
+            "discord passive message kept without its attention row (channel=%s keeper=%s): %s"
+            channel_id keeper_name detail;
+          Ok candidate
+        | Error (Incompatible detail) -> Error detail
       in
       (match
          Keeper_discord_passive_inbox.retain ~base_path:base_dir ~keeper_name ~current_owner

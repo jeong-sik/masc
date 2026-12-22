@@ -38,9 +38,10 @@ val retain :
   content:string ->
   (receipt, string) result
 (** Check [current_owner] under the Keeper lifecycle and replay locks.
-    [record_attention] receives the redacted candidate and must commit or
-    restore the original message for this author and route. Only the returned
-    message can enter SQLite or its retry queue. A redelivery of an unstored
+    [record_attention] receives the redacted candidate and commits or restores
+    the original message for this author and route. It returns the candidate
+    itself when the attention log cannot be read. Only the returned message
+    can enter SQLite or its retry queue. A redelivery of an unstored
     receipt must pass [confirm_attention] under the same locks. This verifies
     the original author and route without recording the event again. *)
 

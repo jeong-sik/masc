@@ -155,15 +155,22 @@ let test_exact_output_chat_opt_out_is_unchanged () =
     Yojson.Safe.Util.(body |> member "prompt_cache_options" |> member "mode" |> to_string)
 ;;
 
-let runtime_toml effort = Printf.sprintf {|[runtime]
-default = "openrouter.probe"
+let runtime_toml effort =
+  let slot = "openrouter.z-ai-glm-5.3-flash-" ^ effort in
+  Printf.sprintf {|[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash", effort = %S }]
+[runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
+tools-support = true
+thinking-support = true
 [runtime.exact_output_lanes.librarian_exact]
-slots = ["openrouter.probe"]
+slots = [%S]
 max_output_tokens = 4096
 [runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["openrouter.probe"]
+slots = [%S]
 [runtime.exact_output_lanes.board_attention_exact]
-slots = ["openrouter.probe"]
+slots = [%S]
 max_output_tokens = 4096
 [providers.openrouter]
 protocol = "openai-compatible-http"
@@ -173,13 +180,7 @@ exact-body-timeout-s = %.1f
 [providers.openrouter.credentials]
 type = "env"
 key = "OPENROUTER_API_KEY"
-[models.probe]
-api-name = "z-ai/glm-5.3-flash"
-tools-support = true
-thinking-support = true
-reasoning-effort = %S
-[openrouter.probe]
-|} exact_body_timeout_s effort
+|} effort slot slot slot exact_body_timeout_s
 
 (* The guide's checkpoint binding (docs/guides/tinker-integration.md,
    "Hot-Swapping a Fine-Tuned Checkpoint"): a tinker:// model the catalog has
@@ -187,34 +188,39 @@ reasoning-effort = %S
    reads an exact slot needs. The Librarian lane declares the guide's budget,
    the board lane one above the stated output ceiling, and the HITL lane
    none. *)
-let tinker_checkpoint_toml effort = Printf.sprintf {|[runtime]
-default = "tinker.tinker-inkling-ckpt"
+let tinker_checkpoint_toml effort =
+  let slot = "tinker.tinker---example-train-0-sampler_weights-x-" ^ effort in
+  Printf.sprintf {|[runtime]
+default = "main"
 [runtime.exact_output_lanes.librarian_exact]
-slots = ["tinker.tinker-inkling-ckpt"]
+slots = [%S]
 max_output_tokens = 32768
 [runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["tinker.tinker-inkling-ckpt"]
+slots = [%S]
 [runtime.exact_output_lanes.board_attention_exact]
-slots = ["tinker.tinker-inkling-ckpt"]
+slots = [%S]
 max_output_tokens = 40000
+[runtime.orders.main]
+steps = [
+  { service = "tinker", model = "tinker://example:train:0/sampler_weights/x", effort = %S },
+]
 [providers.tinker]
 protocol = "openai-compatible-http"
 endpoint = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
 connect-timeout-s = 1200.0
 exact-body-timeout-s = 1200.0
+max-concurrent = 4
 [providers.tinker.credentials]
 type = "env"
 key = "TINKER_API_KEY"
 [providers.tinker.healthcheck]
 path = "/models"
-[models.tinker-inkling-ckpt]
-api-name = "tinker://example:train:0/sampler_weights/x"
+[runtime.services.tinker.models."tinker://example:train:0/sampler_weights/x"]
 max-context = 65536
 tools-support = true
 thinking-support = true
 streaming = true
-reasoning-effort = %S
-[models.tinker-inkling-ckpt.capabilities]
+[runtime.services.tinker.models."tinker://example:train:0/sampler_weights/x".capabilities]
 thinking-control-format = "reasoning-effort-default-on"
 accepted-reasoning-efforts = ["minimal", "low", "medium", "high", "xhigh"]
 reasoning-streaming-format = "delta:reasoning_content"
@@ -227,9 +233,7 @@ supports-structured-output = false
 supports-image-input = false
 supports-multimodal-inputs = false
 max-output-tokens = 32768
-[tinker.tinker-inkling-ckpt]
-max-concurrent = 4
-|} effort
+|} slot slot slot effort
 
 let with_runtime ?(toml = runtime_toml) ?(credential_env = "OPENROUTER_API_KEY") f =
   Adopted_workspace.with_adopted None @@ fun () ->
@@ -540,14 +544,16 @@ let test_lane_thinking_the_slot_cannot_carry_is_refused () =
     failf "a different publication error: %s" (Registry.publication_error_to_string error)
   | Ok _ -> fail "a lane whose slot cannot turn thinking off was published"
 
-(* A Board Attention slot on ollama.com (deepseek-v4-pro) whose runtime row
+(* A Board Attention slot on ollama.com (deepseek-v4-pro) whose model table
    declares thinking-control-format "none" and thinking-support. That wire has
    no thinking control to turn reasoning off, so a lane that asks it for
    thinking = false is refused where the registry is published -- boot names
    the lane and the slot instead of publishing a lane that the slot would
    silently ignore. *)
 let shipped_second_slot_toml = {|[runtime]
-default = "ollama_cloud.deepseek-v4-pro"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "ollama_cloud", model = "deepseek-v4-pro" }]
 [runtime.exact_output_lanes.board_attention_exact]
 slots = ["ollama_cloud.deepseek-v4-pro"]
 thinking = false
@@ -561,16 +567,13 @@ exact-body-timeout-s = 1200.0
 [providers.ollama_cloud.credentials]
 type = "env"
 key = "OLLAMA_CLOUD_API_KEY"
-[models.deepseek-v4-pro]
-reasoning-uncontrolled = true
-api-name = "deepseek-v4-pro"
+[runtime.services.ollama_cloud.models.deepseek-v4-pro]
 tools-support = true
 thinking-support = true
 streaming = true
-[models.deepseek-v4-pro.capabilities]
+[runtime.services.ollama_cloud.models.deepseek-v4-pro.capabilities]
 max-output-tokens = 384000
 thinking-control-format = "none"
-[ollama_cloud.deepseek-v4-pro]
 |}
 
 let test_shipped_board_second_slot_refuses_thinking_off () =

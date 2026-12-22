@@ -202,36 +202,50 @@ let note reason = Printf.sprintf "\n\n_Slack did not draw this chart: %s._" reas
 let table_chars = 20_000
 let max_columns = 20
 let max_body_rows = 200
+let max_page_size = 100
 
 let row_chars =
   List.fold_left (fun count cell -> count + utf_16_units (Blocks.table_cell_text cell)) 0
 ;;
 
+(* A data table shows [<@U1>] as written. Markdown shows the name. *)
+let calls_nobody text =
+  List.for_all
+    (function
+      | Slack_wire_text.Text _ -> true
+      | User_mention _ | Channel_mention _ | Usergroup_mention _ | Broadcast _ | Date _ | Link _
+      | Unknown_special _ -> false)
+    (Slack_wire_text.pieces text)
+;;
+
 let valid_table (table : Blocks.table_block) =
   let columns = List.length table.head in
-  let valid_row row =
-    List.length row = columns &&
-    List.for_all (fun cell -> String.trim (Blocks.table_cell_text cell) <> "") row
+  let valid_cell cell =
+    let text = Blocks.table_cell_text cell in
+    String.trim text <> "" && calls_nobody text
   in
+  let valid_row row = List.length row = columns && List.for_all valid_cell row in
   columns > 0 && columns <= max_columns && table.rows <> []
   && valid_row table.head && List.for_all valid_row table.rows
 ;;
 
-let data_table ~remaining (table : Blocks.table_block) =
+(* The characters of a table that one block can hold. *)
+let drawable_chars (table : Blocks.table_block) =
   if not (valid_table table) || List.compare_length_with table.rows max_body_rows > 0 then None
   else
-    let rows = table.head :: table.rows in
-    let chars = List.fold_left (fun total row -> total + row_chars row) 0 rows in
-    if chars > remaining then None
-    else
-      let cell value =
-        `Assoc [ "type", `String "raw_text"; "text", `String (Blocks.table_cell_text value) ]
-      in
-      let caption = List.map Blocks.table_cell_text table.head |> String.concat " · " in
-      Some (remaining - chars,
-        `Assoc [ "type", `String "data_table"
-               ; "caption", `String caption
-               ; "rows", `List (List.map (fun row -> `List (List.map cell row)) rows) ])
+    let chars = List.fold_left (fun total row -> total + row_chars row) 0 (table.head :: table.rows) in
+    if chars > table_chars then None else Some chars
+;;
+
+let data_table (table : Blocks.table_block) =
+  let cell value =
+    `Assoc [ "type", `String "raw_text"; "text", `String (Blocks.table_cell_text value) ]
+  in
+  let caption = List.map Blocks.table_cell_text table.head |> String.concat " · " in
+  `Assoc [ "type", `String "data_table"
+         ; "caption", `String caption
+         ; "page_size", `Int (min max_page_size (List.length table.rows))
+         ; "rows", `List (List.map (fun row -> `List (List.map cell row)) (table.head :: table.rows)) ]
 ;;
 
 (* Cmarkit tables have exactly one physical line per row. Reuse those
@@ -281,46 +295,28 @@ let preview_spans source =
   Blocks.visual_spans (if possible_row (line_start length) then source ^ "||" else source)
 ;;
 
+type part =
+  | Chart of (string * Yojson.Safe.t)
+  | Table of { table : Blocks.table_block; chars : int }
+  | Words of { note : string }
+
+(* Blocks come after the whole text. A chart carries its title there. A table
+   is only its rows, so one with text after it keeps its place as Markdown,
+   even when the caller must send it as a page of its own. *)
 let drawn ~audience ~block_budget ~open_fence source =
-  let text = Buffer.create (String.length source) in
-  let copy first stop = Buffer.add_substring text source first (stop - first) in
-  let rec past_line_breaks pos =
-    if pos < String.length source && (source.[pos] = '\n' || source.[pos] = '\r')
-    then past_line_breaks (pos + 1)
-    else pos
-  in
-  let rec walk cursor slots remaining charts rev = function
-    | [] ->
-      copy cursor (String.length source);
-      List.rev rev
+  let length = String.length source in
+  (* Where the text ends, and the parts before it from the last one back.
+     A stream ends before a part that can still change, and before a table
+     spanning messages: sending its source now would require deleting the
+     stream at settlement. *)
+  let rec parts slots charts rev = function
+    | [] -> length, slots, rev
     | Blocks.Open_chart { first } :: _ ->
-      copy cursor (match open_fence with Hold -> first | Keep -> String.length source);
-      List.rev rev
-    | Blocks.Pipe_table { first; stop; _ } :: _ when stop > String.length source ->
-      copy cursor first;
-      List.rev rev
-    | Blocks.Pipe_table { first; stop; table } :: rest ->
-      let block =
-        if slots <= 0 || audience = Notification then None
-        else Option.bind table (data_table ~remaining)
-      in
-      (match block with
-       | None when open_fence = Hold && Option.fold ~none:false ~some:valid_table table ->
-         (* A table spanning messages ends this message's preview. Sending
-            its source now would require deleting the stream at settlement. *)
-         copy cursor first;
-         List.rev rev
-       | None -> walk cursor slots remaining charts rev rest
-       | Some (remaining, block) ->
-         copy cursor first;
-         let fallback = String.sub source first (stop - first) in
-         walk (past_line_breaks stop) (slots - 1) remaining charts ((fallback, block) :: rev) rest)
-    | Blocks.Closed_chart { first; stop; _ } :: _
-      when open_fence = Hold && stop >= String.length source ->
-      copy cursor first;
-      List.rev rev
-    | Blocks.Closed_chart { chart = None; _ } :: rest ->
-      walk cursor slots remaining charts rev rest
+      (match open_fence with Hold -> first | Keep -> length), slots, rev
+    | Blocks.Closed_chart { first; stop; _ } :: _ when open_fence = Hold && stop >= length ->
+      first, slots, rev
+    | Blocks.Closed_chart { first; stop; chart = None } :: rest ->
+      parts slots charts ((first, stop, Words { note = "" }) :: rev) rest
     | Blocks.Closed_chart { first; stop; chart = Some chart } :: rest ->
       let block =
         if charts >= charts_per_message
@@ -330,16 +326,58 @@ let drawn ~audience ~block_budget ~open_fence source =
       in
       (match block with
        | Ok block ->
-         copy cursor first;
-         walk (past_line_breaks stop) (slots - 1) remaining (charts + 1)
-           ((chart.title, block) :: rev) rest
-       | Error reason ->
-         copy cursor stop;
-         Buffer.add_string text (note reason);
-         walk stop slots remaining charts rev rest)
+         parts (slots - 1) (charts + 1) ((first, stop, Chart (chart.title, block)) :: rev) rest
+       | Error reason -> parts slots charts ((first, stop, Words { note = note reason }) :: rev) rest)
+    | Blocks.Pipe_table { first; stop; _ } :: _ when stop > length -> first, slots, rev
+    | Blocks.Pipe_table { first; stop; table } :: rest ->
+      let words = Words { note = "" } in
+      (match audience, table with
+       | Notification, _ | Message, None -> parts slots charts ((first, stop, words) :: rev) rest
+       | Message, Some table ->
+         match drawable_chars table with
+         | Some chars -> parts slots charts ((first, stop, Table { table; chars }) :: rev) rest
+         | None when open_fence = Hold && valid_table table -> first, slots, rev
+         | None -> parts slots charts ((first, stop, words) :: rev) rest)
   in
   let spans = match open_fence with Hold -> preview_spans source | Keep -> Blocks.visual_spans source in
-  let visuals = walk 0 block_budget table_chars 0 [] spans in
+  let text_end, slots, rev_parts = parts block_budget 0 [] spans in
+  (* The tables that nothing but blocks follow, as many as Slack takes. *)
+  let rec last_tables from slots chars_left = function
+    | (first, stop, part) :: before when String.trim (String.sub source stop (from - stop)) = "" ->
+      (match part with
+       | Chart _ -> last_tables first slots chars_left before
+       | Table { chars; _ } when slots > 0 && chars <= chars_left ->
+         last_tables first (slots - 1) (chars_left - chars) before
+       | Table _ | Words _ -> from)
+    | _ :: _ | [] -> from
+  in
+  let last_from = last_tables text_end slots table_chars rev_parts in
+  let text = Buffer.create length in
+  let copy first stop = Buffer.add_substring text source first (stop - first) in
+  let rec past_line_breaks pos =
+    if pos < length && (source.[pos] = '\n' || source.[pos] = '\r')
+    then past_line_breaks (pos + 1)
+    else pos
+  in
+  let rec write cursor rev = function
+    | [] ->
+      copy cursor text_end;
+      List.rev rev
+    | (_, stop, Words { note }) :: rest ->
+      copy cursor stop;
+      Buffer.add_string text note;
+      write stop rev rest
+    | (first, stop, Chart visual) :: rest ->
+      copy cursor first;
+      write (past_line_breaks stop) (visual :: rev) rest
+    | (first, stop, Table { table; _ }) :: rest ->
+      if first < last_from then write cursor rev rest
+      else (
+        copy cursor first;
+        let rows = String.sub source first (stop - first) in
+        write (past_line_breaks stop) ((rows, data_table table) :: rev) rest)
+  in
+  let visuals = write 0 [] (List.rev rev_parts) in
   Buffer.contents text, visuals
 ;;
 

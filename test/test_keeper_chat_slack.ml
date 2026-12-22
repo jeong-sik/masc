@@ -94,6 +94,16 @@ let test_content_blocks_keep_only_mentions_of_mentionable_people () =
     "<@U1> &lt;@U12> &lt;@U1|one> `<@U1>` &lt;!here> &lt;@U1"
     Yojson.Safe.Util.(block |> member "text" |> to_string)
 
+let test_table_cells_use_the_same_mention_rules_as_prose () =
+  let open Yojson.Safe.Util in
+  let table = "| 담당 | 검토 |\n| --- | --- |\n| <@U1> | <@U2> |" in
+  match S.content_blocks_of_text ~mentionable:[ "U1" ] table with
+  | [ block ] ->
+    check string "mentions need Markdown" "markdown" (block |> member "type" |> to_string);
+    check string "only U1 can be mentioned" "| 담당 | 검토 |\n| --- | --- |\n| <@U1> | &lt;@U2> |"
+      (block |> member "text" |> to_string)
+  | _ -> fail "expected the original table in one Markdown block"
+
 let test_content_blocks_keep_strict_subteam_mentions () =
   let block =
     S.content_blocks_of_text ~mentionable:[ "U1" ]
@@ -972,6 +982,8 @@ let test_long_tables_reach_the_post_body_intact () =
       check bool "no rows leaked as Markdown" false (List.exists (fun b -> kind b = "markdown") blocks);
       match List.filter (fun b -> kind b = "data_table") blocks with
       | [table] ->
+        check int "page size counts body rows up to the Slack limit" (min 100 (List.length rows))
+          (table |> member "page_size" |> to_int);
         check (list string) "each page has its header and all its rows"
           ("코드" :: rows)
           (table |> member "rows" |> to_list
@@ -988,25 +1000,34 @@ let test_long_tables_reach_the_post_body_intact () =
   let escaped = List.init 100 (fun _ -> String.make 100 '&') in
   post escaped [List.take 79 escaped; List.drop 79 escaped]
 
-let test_a_table_streams_the_prose_after_it () =
+let test_a_table_streams_in_its_place () =
   let tick = ref 0. in
   let now () = tick := !tick +. 2.; !tick in
-  let values = List.init 130 (fun _ -> String.make 100 'x') in
+  let table = table_of_values [ "10" ] in
+  check (list string) "with the paragraph after it, and only feedback at the end"
+    [ "start: text 1월"; "append s1: text \n\n" ^ table ^ "\n\n2월"; "stop s1 active: text  끝 +1 blocks" ]
+    (stream_calls_of_run ~now
+       [ said 0 ("1월\n\n" ^ table ^ "\n")
+       ; said 0 "\n2월 "
+       ; said 0 "끝"
+       ; reply_details ("1월\n\n" ^ table ^ "\n\n2월 끝")
+       ; run_finished ])
+
+let test_a_long_table_precedes_the_paragraph_after_it () =
+  let tick = ref 0. in
+  let now () = tick := !tick +. 2.; !tick in
+  let values = List.init 130 (fun n -> Printf.sprintf "%03d%s" n (String.make 97 'x')) in
   let table = table_of_values values in
   let intro = "설명\n\n" in
-  let stopped = ref [] in
-  check (list string) "no partial header, deletion or restart"
-    [ "start: text 설명"; "append s1: text \n\n다음 문단"; "stop s1 active:  +2 blocks" ]
+  check (list string) "the introduction, every row in order, then the next paragraph"
+    [ "start: text 설명"; "stop s1 active: "
+    ; "send blocks: " ^ table; "send blocks: \n\n다음 문단" ]
     (stream_calls_of_run ~now
-       ~stop:(fun ~ts:_ ~chunks:_ ~blocks -> stopped := blocks; Ok ())
        [ said 0 (intro ^ "| 코드 ")
        ; said 0 (String.sub table (String.length "| 코드 ") (String.length table - String.length "| 코드 "))
        ; said 0 "\n\n다음 문단 "
        ; reply_details (intro ^ table ^ "\n\n다음 문단")
-       ; run_finished ]);
-  let open Yojson.Safe.Util in
-  let table = List.find (fun block -> block |> member "type" |> to_string = "data_table") !stopped in
-  check int "the stop includes every row" 131 (table |> member "rows" |> to_list |> List.length)
+       ; run_finished ])
 
 let test_table_pages_never_stream_as_markdown () =
   let check_pages rows first_page_rows =
@@ -1515,7 +1536,7 @@ let test_a_refused_stream_sends_the_answer_as_a_message () =
 
 let test_a_refused_table_keeps_its_accessible_text () =
   let table = table_of_values (List.init 60 (fun _ -> String.make 100 'x')) in
-  let answer = table ^ "\n\n결과" in
+  let answer = "결과\n\n" ^ table in
   List.iter (fun live ->
     check (list string) "only the refused table goes in the new notification"
       [ "start: text 결과"; "stop s1 active:  +2 blocks"; "stop s1 active (no wait): "
@@ -3533,6 +3554,8 @@ let () =
             test_content_blocks_use_native_markdown_for_plain_text
         ; test_case "keeps only mentions of mentionable people" `Quick
             test_content_blocks_keep_only_mentions_of_mentionable_people
+        ; test_case "table cells use the same mention rules as prose" `Quick
+            test_table_cells_use_the_same_mention_rules_as_prose
         ; test_case "keeps strict subteam mentions" `Quick
             test_content_blocks_keep_strict_subteam_mentions
         ; test_case "detects markdown image" `Quick
@@ -3595,8 +3618,9 @@ let () =
             test_an_answer_that_is_only_a_chart_is_posted_once
         ; test_case "long tables reach the post body with all rows" `Quick
             test_long_tables_reach_the_post_body_intact
-        ; test_case "the paragraph after a table streams immediately" `Quick
-            test_a_table_streams_the_prose_after_it
+        ; test_case "a table streams in its place" `Quick test_a_table_streams_in_its_place
+        ; test_case "a long table precedes the paragraph after it" `Quick
+            test_a_long_table_precedes_the_paragraph_after_it
         ; test_case "a paginated table never streams as Markdown" `Quick
             test_table_pages_never_stream_as_markdown
         ; test_case "a refused table keeps its accessible fallback" `Quick

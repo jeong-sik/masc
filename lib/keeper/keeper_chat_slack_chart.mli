@@ -35,8 +35,11 @@ type split =
   }
 
 val split : ?block_budget:int -> open_fence:open_fence -> string -> split
-(** Rectangular tables that meet Slack's data table limits become sortable
-    [data_table] blocks. Other tables retain their Markdown. See
+(** Blocks come after the whole text. A rectangular table at the end of it
+    that meets Slack's data table limits becomes a sortable [data_table]
+    block. A table with text after it keeps its place as Markdown so that
+    the caller can paginate the reply in order. A table that calls a person
+    in a cell stays Markdown, which shows the name. See
     https://docs.slack.dev/reference/block-kit/blocks/data-table-block/.
     One message takes two charts; a third and later stay code with a note.
     A chart fence whose JSON is not a chart stays code without a note, as

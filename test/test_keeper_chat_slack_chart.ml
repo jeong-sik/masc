@@ -137,19 +137,21 @@ let test_a_blank_axis_title_is_left_out () =
 
 let test_tables_follow_slack_limits_and_keep_notification_data () =
   let table = "| 이름 | 코드 |\n| --- | --- |\n| 한글 | 001 |" in
-  let answer = "📊\n\n" ^ fence bar ^ "\n\n" ^ table ^ "\n\n" ^ fence bar ^ "\n\n끝" in
+  let answer = "📊\n\n" ^ fence bar ^ "\n\n" ^ table ^ "\n\n" ^ fence bar in
   let split = split_keep answer in
   let field name value = Yojson.Safe.Util.member name value in
   check (list string) "chart count is independent of tables"
     [ "data_visualization"; "data_table"; "data_visualization" ]
     (List.map (fun v -> field "type" v |> Yojson.Safe.Util.to_string) split.visuals);
   let data = List.nth split.visuals 1 in
+  check int "show the body without counting the header" 1
+    (field "page_size" data |> Yojson.Safe.Util.to_int);
   check string "caption names the columns" "이름 · 코드"
     (field "caption" data |> Yojson.Safe.Util.to_string);
   check string "no inferred number"
     {|{"type":"raw_text","text":"001"}|}
     (field "rows" data |> Yojson.Safe.Util.index 1 |> Yojson.Safe.Util.index 1 |> Yojson.Safe.to_string);
-  check string "surrounding prose exactly once" "📊\n\n끝" split.text;
+  check string "the prose exactly once" "📊\n\n" split.text;
   check string "visuals posted alone keep the table and chart titles"
     ("Sales\n\n" ^ table ^ "\n\nSales") split.visual_fallback;
   check string "all values exposed to notification readers" table (Chart.fallback_text table);
@@ -160,12 +162,45 @@ let test_tables_follow_slack_limits_and_keep_notification_data () =
   let b = body (String.make 10000 'y') in
   check int "all tables use one budget" 2
     (List.length (split_keep (a ^ "\n\n" ^ a)).visuals);
-  check string "overflow retains source" b (split_keep (a ^ "\n\n" ^ b)).text;
+  let past_budget = split_keep (a ^ "\n\n" ^ b) in
+  check string "the first of two tables past the budget stays above the drawn one" (a ^ "\n\n")
+    past_budget.text;
+  check string "and the last one is drawn" b past_budget.visual_fallback;
   let blank = "| A | B |\n| - | - |\n| A | |" in
   check string "Slack rejects empty raw_text" blank (split_keep blank).text;
   check string "hold the table until it is complete" "before\n\n"
     (Chart.split ~open_fence:Hold ("before\n\n" ^ table)).text
 ;;
+
+let kinds (split : Chart.split) =
+  List.map (fun v -> Yojson.Safe.Util.(member "type" v |> to_string)) split.visuals
+
+let test_a_table_keeps_its_place_while_text_follows () =
+  let month n = Printf.sprintf "| 항목 | 값 |\n| --- | --- |\n| 합계 | %d |" n in
+  let same label answer =
+    let split = split_keep answer in
+    check string label answer split.text;
+    check (list string) label [] (kinds split)
+  in
+  let two = "## 1월\n\n" ^ month 1 ^ "\n\n## 2월\n\n" in
+  same "each table under its own heading" (two ^ month 2 ^ "\n\n결론");
+  let last = split_keep (two ^ month 2) in
+  check string "the first table stays under its heading" two last.text;
+  check string "only the last one can sort" (month 2) last.visual_fallback;
+  check (list string) "as a data table" [ "data_table" ] (kinds last);
+  let refused = fence {|{"title":"","series":[{"label":"a","values":[1]}]}|} in
+  check string "a chart Slack does not draw is text after a table"
+    (month 1 ^ "\n\n" ^ refused ^ "\n\n_Slack did not draw this chart: the title is empty._")
+    (split_keep (month 1 ^ "\n\n" ^ refused)).text;
+  let long =
+    "| 코드 |\n| --- |\n" ^ String.concat "\n" (List.init 130 (fun _ -> "| " ^ String.make 100 'x' ^ " |"))
+  in
+  same "an oversized middle table stays in place for pagination" ("설명\n\n" ^ long ^ "\n\n다음");
+  let full = List.hd (split_keep long).visuals in
+  check int "a long table shows a full page" 100 Yojson.Safe.Util.(member "page_size" full |> to_int);
+  same "a header that calls a group shows the name" "| <!subteam^S1> |\n| --- |\n| first |";
+  same "a channel reference keeps its name" "| 채널 |\n| --- |\n| <#C123> |";
+  same "a cell that calls a person shows the name" "| 담당 |\n| --- |\n| <@U123> |"
 
 (* The notification text never carries a chart's JSON. *)
 let test_the_fallback_text_has_no_chart_json () =
@@ -192,8 +227,9 @@ let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
     (preview "설명\n\n| 이름").text;
   check string "an unfinished row can change the width" "설명\n\n"
     (preview ("설명\n\n" ^ table ^ "\n| 하나 | 둘 | 셋")).text;
-  check string "a following paragraph is live" "설명\n\n다음 문단" (preview after).text;
-  check int "the preceding table is complete" 1 (List.length (preview after).visuals);
+  check string "a complete table waits for what follows it" "설명\n\n"
+    (preview ("설명\n\n" ^ table ^ "\n\n")).text;
+  check string "a following paragraph brings the table along" after (preview after).text;
   check string "a pipe in code stays code" "```text\n| 이름"
     (preview "```text\n| 이름").text;
   check string "a row cannot interrupt a paragraph" "설명\n| 이름"
@@ -240,6 +276,8 @@ let () =
             test_a_chart_past_a_slack_limit_stays_code_with_a_note
         ; test_case "table budgets, source order and notification data" `Quick
             test_tables_follow_slack_limits_and_keep_notification_data
+        ; test_case "a table keeps its place while text follows" `Quick
+            test_a_table_keeps_its_place_while_text_follows
         ; test_case "a third chart stays code" `Quick test_a_third_chart_stays_code
         ; test_case "a fence that is no chart stays code" `Quick
             test_a_fence_that_is_no_chart_stays_code

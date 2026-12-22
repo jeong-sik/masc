@@ -276,11 +276,11 @@ let cookie_set ~name answer =
    the browser back with. *)
 let started ?(body = "{}") t cookie =
   let answer = S.start t.routes (request (Some cookie)) ~body in
-  Alcotest.(check int) ("started: " ^ answer.R.body) 200 (code answer);
+  Alcotest.(check int) "Slack authorization started" 200 (code answer);
   let url =
     match Yojson.Safe.from_string answer.R.body with
     | `Assoc [ ("authorization_url", `String url) ] -> Uri.of_string url
-    | _ -> Alcotest.failf "no authorization URL in %S" answer.R.body
+    | _ -> Alcotest.fail "missing Slack authorization URL"
   in
   let param name =
     match Uri.get_query_param url name with
@@ -1039,6 +1039,42 @@ let contains ~sub text =
   at 0
 ;;
 
+let callback_operation () =
+  with_installation (fun t ->
+    let keeper = get_ok (Engine_name.of_string "luna") in
+    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator keeper);
+    let registration () = started ~body:{|{"keeper":"luna"}|} t t.admin in
+    let settings = "/dashboard#/keepers/luna/config?section=connections" in
+    let check_page ~status ~href ~heading answer =
+      Alcotest.(check int) "callback status" status (code answer);
+      Alcotest.(check string) "return to the starting screen" href (button_href answer);
+      Alcotest.(check bool) "the heading names the operation" true
+        (contains ~sub:("<h1>" ^ heading ^ "</h1>") answer.R.body)
+    in
+    let personal = came_back t (started ~body:{|{"return":"dashboard"}|} t t.admin) in
+    check_page ~status:200 ~href:dashboard ~heading:"Slack 계정을 연결했어요" personal;
+    Alcotest.(check bool) "a personal link does not register an owner" true
+      (Option.is_none (Authz_state.slack_owner (Z.snapshot t.zone).state keeper));
+    let ((cookie, state, _) as transaction) = registration () in
+    let registered = came_back t transaction in
+    check_page ~status:200 ~href:settings ~heading:"이 Keeper의 Slack 주인 등록을 확인했어요" registered;
+    let owner, _ = Option.get (Authz_state.slack_owner (Z.snapshot t.zone).state keeper) in
+    List.iter (fun sub ->
+      Alcotest.(check bool) "private values stay out of the page" false
+        (contains ~sub registered.R.body))
+      [ cookie; state; "code-1"; Slack_link_id.to_string owner.link_id
+      ; Authz_record.Hash.to_hex owner.owner_link ];
+    t.slack.slack_user <- "U0FIXTURE2";
+    let refused = came_back t (registration ()) in
+    check_page ~status:403 ~href:settings
+      ~heading:"이 Keeper의 Slack 주인 등록을 마치지 못했어요" refused;
+    Alcotest.(check bool) "owner refusal does not report a failed personal link" false
+      (contains ~sub:"Slack 계정을 연결할 수 없어요" refused.R.body);
+    check_page ~status:401 ~href:S.page_path ~heading:"Slack 계정을 연결하지 못했어요"
+      (came_back t (registration ()) ~query:[ "state", state; "code", "code-1" ]))
+;;
+
+
 (* The script's paths and members are format arguments, all strings, so an
    argument out of order compiles. The page itself is checked here. *)
 let the_page_names_each_route_in_its_place () =
@@ -1060,6 +1096,7 @@ let () =
     "slack_link_routes"
     [ ( "link"
       , [ Alcotest.test_case "owner OAuth is bound to a verified app and workspace" `Quick owner_checks_the_installation
+        ; Alcotest.test_case "the callback names the sealed operation" `Quick callback_operation
         ; Alcotest.test_case "owner OAuth in the Keeper app" `Quick owner_through_a_local_app
         ; Alcotest.test_case "no shared OAuth fallback for the owner" `Quick owner_login_requires_the_verified_app
         ; Alcotest.test_case "owner OAuth client choice is sealed" `Quick owner_login_cannot_change_clients

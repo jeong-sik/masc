@@ -404,6 +404,40 @@ let excludes_another_installer ~linked () =
     | _ -> fail "the package root must be available after cleanup")
 ;;
 
+let rejects_a_replaced_installation_root ~linked () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let first = Filename.concat base_path "original" in
+    let next = Filename.concat base_path "next" in
+    Fs_compat.mkdir_p (Filename.dirname packages);
+    if linked then (
+      Fs_compat.mkdir_p first;
+      Fs_compat.mkdir_p next;
+      Unix.symlink first packages)
+    else Fs_compat.mkdir_p packages;
+    let builder = Filename.concat base_path "builder" in
+    let quote = Filename.quote in
+    let change =
+      if linked then Printf.sprintf "unlink %s && ln -s %s %s"
+          (quote packages) (quote next) (quote packages)
+      else Printf.sprintf "mv %s %s && mkdir %s"
+          (quote packages) (quote first) (quote packages) in
+    let mark = Filename.concat base_path "changed" in
+    write builder (Printf.sprintf
+      "#!/bin/sh
+if [ \"$1\" = build ] && [ ! -f %s ]; then %s && touch %s || exit 1; fi
+exec %s \"$@\"
+"
+      (quote mark) change (quote mark) (quote docker));
+    Unix.chmod builder 0o755;
+    let outcome = Setup.run ~base_path ~docker:builder ~scope:Setup.Every_carried
+        ~host_packages:Setup.Skip_host_packages in
+    check bool "builder changed the installation root" true (Sys.file_exists mark);
+    check bool "the installation did not complete for this workspace" true
+      (match outcome with Error (Setup_unavailable _) -> true | _ -> false);
+    check int "no releases admitted into the replacement root" 0 (Array.length (Sys.readdir packages)))
+;;
+
 let refuses_a_dangling_package_root () =
   with_workspace (fun ~base_path ~docker ~state:_ ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
@@ -485,6 +519,34 @@ let retained_package_after_capture ~reoccupied () =
       check int "return the inspected directory" original (Unix.stat parent).st_ino;
       check string "original contents survive" "original" (read (file parent));
       check int "no empty staging area" 1 (Array.length (Sys.readdir packages))))
+;;
+
+let refuse_a_substituted_capture () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let original = Filename.concat packages name in
+    let moved = Filename.concat base_path "relocated" in
+    let contents path = Filename.concat path "item" in
+    Fs_compat.mkdir_p original;
+    write (contents original) "original";
+    Unix.chmod original 0o755;
+    let replaced = ref None in
+    let eligible _ =
+      if Sys.file_exists original then true
+      else (
+        let path = Filename.concat packages (Sys.readdir packages).(0) in
+        Unix.rename path moved;
+        Unix.mkdir path 0o755;
+        write (contents path) "replacement";
+        replaced := Some path;
+        false) in
+    check bool "retirement declined" false
+      (Lane_addon_package_files.retire ~packages ~name ~eligible);
+    check string "preserve the original package" "original" (read (contents moved));
+    check int "restore the original mode" 0o755 (Unix.stat moved).st_perm;
+    check bool "never publish a different package on rollback" false (Sys.file_exists original);
+    check string "never move the substitute" "replacement" (read (contents (Option.get !replaced))))
 ;;
 
 let preserve_a_replacement_after_capture () =
@@ -732,6 +794,12 @@ let () =
             (retained_package_after_capture ~reoccupied:false);
           test_case "preserve both releases on a conflicting restore" `Quick
             (retained_package_after_capture ~reoccupied:true);
+          test_case "a substituted capture cannot become an installed package" `Quick
+            refuse_a_substituted_capture;
+          test_case "stop on a retargeted package link" `Quick
+            (rejects_a_replaced_installation_root ~linked:true);
+          test_case "stop on a replaced package root" `Quick
+            (rejects_a_replaced_installation_root ~linked:false);
           test_case "isolate the released name during retirement" `Quick preserve_a_replacement_after_capture;
           test_case "exclude a second process during setup" `Quick
             (excludes_another_installer ~linked:false);

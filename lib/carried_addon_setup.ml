@@ -168,7 +168,7 @@ let bound_directories ~base_path =
   let+ paths = Lane_addon_json.traverse binding_directory records in
   List.filter_map Fun.id paths
 
-let prune_superseded_carried_packages ~base_path ~packages
+let prune_superseded_carried_packages ~base_path ~packages ~root_current
     ~(references : Lane_addon_config.package_references) reports =
   let installed = List.filter_map (fun (report : report) ->
     match report.result with
@@ -193,7 +193,7 @@ let prune_superseded_carried_packages ~base_path ~packages
                 ~manifests:references.manifests ~bindings in
             List.filter_map (fun (id, release, name) ->
               let eligible stat =
-                references.current ()
+                root_current () && references.current ()
                 && bound_directories ~base_path = Ok bindings
                 && not (protected stat)
                 && match Lane_addon_carried.installed_manifest ~packages id with
@@ -229,20 +229,36 @@ let run ~base_path ~docker ~scope ~host_packages =
       try Fs_compat.mkdir_p (Filename.dirname logical); Ok ()
       with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (io_detail exn)) in
     let* ((packages, linked) as initial) = package_root logical in
+    let changed = Error (Setup_unavailable "package root changed during installation") in
     let install_and_retire () =
       let* current = package_root logical in
-      if current <> initial then Error (Setup_unavailable "package root changed while waiting")
-      else
+      if current <> initial then changed
+      else try
+        Fs_compat.mkdir_p packages;
+        Lane_addon_package_files.with_root packages @@ fun ~current ->
+        let root_current () = current () && package_root logical = Ok initial in
         let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
         let references = Lane_addon_config.package_references
             ~directory:(Lane_addon_config.directory ~config_root) in
         let chosen, unread = selected references scope in
         let skipped, written = List.partition (not_requested ~host_packages) chosen in
-        let reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) written in
-        let pruned =
-          if linked || package_root logical <> Ok initial then []
-          else prune_superseded_carried_packages ~base_path ~packages ~references reports in
-        Ok { reports; not_requested = skipped; unread; pruned }
+        let rec publish reports remaining =
+          if not (root_current ()) then changed
+          else match remaining with
+          | id :: rest ->
+              let result = install ~docker ~packages id in
+              publish ({ package = id; result } :: reports) rest
+          | [] ->
+              let reports = List.rev reports in
+              let pruned =
+                if linked then []
+                else prune_superseded_carried_packages ~base_path ~packages ~root_current
+                       ~references reports in
+              if root_current () then Ok { reports; not_requested = skipped; unread; pruned }
+              else changed
+        in
+        publish [] written
+      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (io_detail exn))
     in
     (* Publishing a single release is atomic. Two different releases must
        also agree on which one may retire the other. Keep both actions in
@@ -258,7 +274,7 @@ let run ~base_path ~docker ~scope ~host_packages =
 
 let error_message = function
   | Base_path_not_absolute path -> "the base path is not absolute: " ^ path
-  | Setup_unavailable detail -> "cannot acquire the package writer: " ^ detail
+  | Setup_unavailable detail -> "package setup unavailable: " ^ detail
 
 (* The two installers share this command. Only the account's own installed
    executable can opt a workspace in. Do not discover commands in a

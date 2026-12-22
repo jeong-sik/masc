@@ -478,6 +478,16 @@ let with_writable_directories f =
   in
   Fun.protect ~finally:close (fun () -> f ~remember ~write)
 
+let matches path expected =
+  match Unix.lstat path with
+  | stat -> stat.st_kind = Unix.S_DIR && identity stat = identity expected
+  | exception Unix.Unix_error _ -> false
+
+let with_root path f =
+  use (Chain.open_root path) @@ fun parent ->
+  let original = Unix.fstat parent in
+  f ~current:(fun () -> matches path original)
+
 let retire ~packages ~name ~eligible =
   let run () =
     let root = Unix.realpath packages in
@@ -494,9 +504,6 @@ let retire ~packages ~name ~eligible =
     let inspect on_directory = inventory ~parent:parent_stat ~on_directory folder in
     let before = inspect (fun fd permissions ->
       if fd <> folder then remember fd permissions) in
-    let matches path expected =
-      let stat = Unix.lstat path in
-      stat.st_kind = Unix.S_DIR && identity stat = identity expected in
     if not (eligible original && matches root parent_stat
             && matches (Filename.concat root name) original) then false
     else
@@ -509,17 +516,19 @@ let retire ~packages ~name ~eligible =
       let deleting = ref false in
       let restore () =
         if not !deleting then
-          try Chain.rename_noreplace parent capture parent name
-          with Unix.Unix_error _ ->
-            Log.Misc.warn "package name unavailable while restoring %s from %s" name captured in
+          if matches root parent_stat && matches captured original then
+            try Chain.rename_noreplace parent capture parent name
+            with Unix.Unix_error _ ->
+              Log.Misc.warn "package name unavailable while restoring %s from %s" name captured
+          else Log.Misc.warn "package capture changed while restoring %s from %s" name captured in
       Fun.protect ~finally:restore (fun () ->
-        if not (matches captured original) then false
+        if not (matches root parent_stat && matches captured original) then false
         else (
           Unix.fchmod folder 0o700;
           Fun.protect ~finally:(fun () ->
             try Unix.fchmod folder original.st_perm with Unix.Unix_error _ -> ())
             (fun () ->
-              if not (eligible original && matches captured original
+              if not (eligible original && matches root parent_stat && matches captured original
                       && same_inventory before (inspect (fun _ _ -> ()))) then false
               else write (fun () ->
                 let chain = [cleanup_directory root parent_stat;

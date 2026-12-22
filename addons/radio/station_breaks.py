@@ -7,7 +7,7 @@ come from their live calls. Nothing here searches the ordinary song catalog.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property
@@ -26,7 +26,8 @@ from voice import HandoverTone, MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
 
 if TYPE_CHECKING:
-    from models import StationConfig
+    from models import ChannelConfig, StationConfig
+    from script_desk import ScriptDesk
     from store import RadioStore
 
 
@@ -43,6 +44,29 @@ class StationRoom:
     """A whole campaign or report must also leave airtime for unrecorded copy."""
     material: float | None
     notice: float | None
+
+
+class StationTiming:
+    """Both the break selector and music handoff use the engine's script and queue reservations."""
+    store: RadioStore
+    scripts: ScriptDesk
+
+    def _booking_room(self, ch: ChannelConfig, now: float, slot_end: int, *, queued: bool,
+                      skipped: Sequence[str] = (), panel_lead: float | None = None) -> StationRoom:
+        """Reserve queued airtime once before applying the independent panel limit.
+
+        The panel lead already accounts for its queue and handover. A short ID
+        can cover the recording wait. A booking or report must leave the
+        approved copy enough time to follow the queue.
+        """
+        end = slot_end if ch.shows else math.inf
+        approved = min(end, self.scripts.fill_deadline(ch.id, now))
+        reserved = self.store.reserved_seconds(ch.id, excluding=skipped) if queued and approved < math.inf else 0
+        room = approved - now - reserved
+        if panel_lead is not None:
+            return StationRoom(min(room, panel_lead), panel_lead)
+        return StationRoom(None if room == math.inf else room,
+                           None if end == math.inf else end - now - reserved)
 
 
 class StationService:

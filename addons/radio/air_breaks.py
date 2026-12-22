@@ -9,7 +9,6 @@ import re
 import secrets
 import sqlite3
 import subprocess
-from collections.abc import Sequence
 from dataclasses import replace
 from typing import assert_never
 
@@ -59,6 +58,7 @@ from station_breaks import (
     StationClip,
     StationRoom,
     StationService,
+    StationTiming,
     TimedOpening,
 )
 from voice import voice_stamp
@@ -66,7 +66,7 @@ from voice import voice_stamp
 LOG = logging.getLogger("radio.air")
 
 
-class AirBreaksMixin:
+class AirBreaksMixin(StationTiming):
     def _prepare_reading(self, ch: ChannelConfig, st: StationConfig, current: dict, now: float, key: str,
                          slot_end: int, books: tuple[Book, ...]) -> bool:
         """Choose the next recording off-queue for receivers to buffer. True when one is planned."""
@@ -583,23 +583,6 @@ class AirBreaksMixin:
             if preferred is None and use is ReportUse.OBSERVE:
                 preferred = clip
         return preferred
-
-    def _booking_room(self, ch: ChannelConfig, now: float, slot_end: int, *, queued: bool,
-                      skipped: Sequence[str] = (), panel_lead: float | None = None) -> StationRoom:
-        """Reserve queued airtime once before applying the independent panel limit.
-
-        The panel lead already accounts for its queue and handover. A short ID
-        can cover the recording wait. A booking or report must leave the
-        approved copy enough time to follow the queue.
-        """
-        end = slot_end if ch.shows else math.inf
-        approved = min(end, self.scripts.fill_deadline(ch.id, now))
-        reserved = self.store.reserved_seconds(ch.id, excluding=skipped) if queued and approved < math.inf else 0
-        room = approved - now - reserved
-        if panel_lead is not None:
-            return StationRoom(min(room, panel_lead), panel_lead)
-        return StationRoom(None if room == math.inf else room,
-                           None if end == math.inf else end - now - reserved)
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,

@@ -40,13 +40,13 @@ from programme_music import MusicKind
 from reading_clock import ReadingCue, ReadingEnd, next_cue
 from readings import Book, Readings
 from song_rotation import expand, used_in_rotation
-from station_breaks import PreparedBreak, StationClip, StationService
+from station_breaks import PreparedBreak, StationClip, StationService, StationTiming
 from voice import HandoverTone, voice_stamp
 
 LOG = logging.getLogger("radio.air")
 
 
-class AirPlayoutMixin:
+class AirPlayoutMixin(StationTiming):
     async def _tick_locked(self, now: float | None = None) -> tuple[str, dict | None] | None:
         self._next_boundary = None
         self._earlier_boundary.clear()
@@ -1648,7 +1648,7 @@ class AirPlayoutMixin:
         if (in_fill and started_fill and previous_call and previous_call[0].startswith("idle:")
                 and self.store.reading_play(cur["id"]) and not self.store.signal_pending(previous_call[1])):
             new_break = True
-        if previous_fill and previous_fill["terminal_error"] != "superseded":
+        if active_host and previous_fill and previous_fill["terminal_error"] != "superseded":
             idle_start = self._idle_since[ch.id]
             if now - idle_start >= st.idle_spot_delay_seconds and self._notice_miss.get(ch.id) != idle_start:
                 self.store.record_shift_miss(ch.id, slot_start, now, after_notice=True)
@@ -1703,7 +1703,8 @@ class AirPlayoutMixin:
                             self.store.set_meta(f"fill_roster:{ch.id}", self._fill_roster(ch.id, called_at))
                     elif notice_wait:
                         self._reminder_sent_key[ch.id] = reminder_key
-                    elif self._standby_result_ready(ch.id, active_host, key, signal_id, called_at, cur["started_at"]):
+                    elif cur is not None and self._standby_result_ready(
+                            ch.id, active_host, key, signal_id, called_at, cur["started_at"]):
                         self.store.enqueue_signal(
                             binding=binding, kind=call_kind,
                             payload={**payload, "standby_unfilled": True, "reminder_id": signal_id},

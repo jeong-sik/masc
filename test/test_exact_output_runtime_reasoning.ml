@@ -155,22 +155,26 @@ let test_exact_output_chat_opt_out_is_unchanged () =
     Yojson.Safe.Util.(body |> member "prompt_cache_options" |> member "mode" |> to_string)
 ;;
 
+(* The one step of the default order, and of every lane. *)
+let steps ~service ~model effort =
+  Printf.sprintf "steps = [{ service = %S, model = %S, effort = %S }]" service model effort
+
 let runtime_toml effort =
-  let slot = "openrouter.z-ai-glm-5.3-flash-" ^ effort in
+  let steps = steps ~service:"openrouter" ~model:"z-ai/glm-5.3-flash" effort in
   Printf.sprintf {|[runtime]
 default = "main"
 [runtime.orders.main]
-steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash", effort = %S }]
+%s
 [runtime.services.openrouter.models."z-ai/glm-5.3-flash"]
 tools-support = true
 thinking-support = true
 [runtime.exact_output_lanes.librarian_exact]
-slots = [%S]
+%s
 max_output_tokens = 4096
 [runtime.exact_output_lanes.hitl_auto_judge]
-slots = [%S]
+%s
 [runtime.exact_output_lanes.board_attention_exact]
-slots = [%S]
+%s
 max_output_tokens = 4096
 [providers.openrouter]
 protocol = "openai-compatible-http"
@@ -180,7 +184,7 @@ exact-body-timeout-s = %.1f
 [providers.openrouter.credentials]
 type = "env"
 key = "OPENROUTER_API_KEY"
-|} effort slot slot slot exact_body_timeout_s
+|} steps steps steps steps exact_body_timeout_s
 
 (* The guide's checkpoint binding (docs/guides/tinker-integration.md,
    "Hot-Swapping a Fine-Tuned Checkpoint"): a tinker:// model the catalog has
@@ -189,21 +193,21 @@ key = "OPENROUTER_API_KEY"
    the board lane one above the stated output ceiling, and the HITL lane
    none. *)
 let tinker_checkpoint_toml effort =
-  let slot = "tinker.tinker---example-train-0-sampler_weights-x-" ^ effort in
+  let steps =
+    steps ~service:"tinker" ~model:"tinker://example:train:0/sampler_weights/x" effort
+  in
   Printf.sprintf {|[runtime]
 default = "main"
 [runtime.exact_output_lanes.librarian_exact]
-slots = [%S]
+%s
 max_output_tokens = 32768
 [runtime.exact_output_lanes.hitl_auto_judge]
-slots = [%S]
+%s
 [runtime.exact_output_lanes.board_attention_exact]
-slots = [%S]
+%s
 max_output_tokens = 40000
 [runtime.orders.main]
-steps = [
-  { service = "tinker", model = "tinker://example:train:0/sampler_weights/x", effort = %S },
-]
+%s
 [providers.tinker]
 protocol = "openai-compatible-http"
 endpoint = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
@@ -233,7 +237,7 @@ supports-structured-output = false
 supports-image-input = false
 supports-multimodal-inputs = false
 max-output-tokens = 32768
-|} slot slot slot effort
+|} steps steps steps steps
 
 let with_runtime ?(toml = runtime_toml) ?(credential_env = "OPENROUTER_API_KEY") f =
   Adopted_workspace.with_adopted None @@ fun () ->

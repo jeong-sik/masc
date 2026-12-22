@@ -24,7 +24,7 @@ steps = [{ service = "openai-responses", model = "gpt-5.6-luna" }]
 |}
     (String.concat "\n"
        (List.map
-          (fun lane -> Printf.sprintf "[runtime.exact_output_lanes.%s]\nslots = [\"openai-responses.gpt-5.6-luna\"]\nmax_output_tokens = 4096" lane)
+          (fun lane -> Printf.sprintf "[runtime.exact_output_lanes.%s]\nsteps = [{ service = \"openai-responses\", model = \"gpt-5.6-luna\" }]\nmax_output_tokens = 4096" lane)
           (List.sort_uniq String.compare (lane_id :: Standalone_lane.required_ids))))
 
 (* Long enough for the daemon to wake on an idle machine; a signal that does

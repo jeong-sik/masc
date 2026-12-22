@@ -1207,26 +1207,54 @@ let test_model_with_turn_timeout_fails_to_load () =
          errors)
   | Ok _ -> fail "a model row with turn-timeout-s must fail to load"
 
+(* An account of each kind, and the models the steps of a job name. *)
+let job_accounts =
+  {|[providers.own]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+exact-body-timeout-s = 120.0
+
+[providers.client]
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 1
+
+[runtime.services.own.models.small]
+max-context = 8192
+tools-support = false
+
+[runtime.services.own.models.large]
+max-context = 8192
+tools-support = false
+
+|}
+;;
+
+let small_step = {|{ service = "own", model = "small" }|}
+let large_step = {|{ service = "own", model = "large" }|}
+let client_step = {|{ service = "claude-code", model = "opus" }|}
+let steps_line steps = Printf.sprintf "steps = [%s]\n" (String.concat ", " steps)
+
 let test_exact_lane_activity_preserves_configuration () =
   let parse lane body = Runtime_toml.parse_string
-    ("[runtime.exact_output_lanes." ^ lane ^ "]\n" ^ body) in
+    (job_accounts ^ "[runtime.exact_output_lanes." ^ lane ^ "]\n" ^ body) in
   let one body = match parse "librarian_exact" body with
     | Ok config -> (match config.Runtime_schema.exact_output_lane_decls with
       | [lane] -> lane | _ -> fail "expected one lane")
     | Error _ -> fail "lane activity did not parse" in
-  let original = one "slots=[\"slot-b\",\"cli\",\"slot-a\"]\nthinking=false\nmax_output_tokens=123\n" in
+  let configured = steps_line [ large_step; client_step; small_step ] ^ "max_output_tokens=123\n" in
+  let original = one configured in
   check bool "omission accepts existing configuration" true original.enabled;
-  let off = one "enabled=false\nslots=[\"slot-b\",\"cli\",\"slot-a\"]\nthinking=false\nmax_output_tokens=123\n" in
+  let off = one ("enabled=false\n" ^ configured) in
   check bool "disable changes only activity" true
     (Runtime_schema.equal_exact_output_lane_decl {original with enabled=false} off);
   check bool "off can be configured before selecting candidates" false (one "enabled=false\n").enabled;
   List.iter (fun (lane,body) -> match parse lane body with
     | Error _ -> () | Ok _ -> fail "invalid activity accepted")
-    ["librarian_exact", "enabled=\"false\"\nslots=[\"slot\"]\n";
+    ["librarian_exact", "enabled=\"false\"\n" ^ steps_line [ small_step ];
      "librarian_exact", "enabled=true\n";
-     "librarian_exact", "enabled=false\nslots=[\"duplicate\",\"duplicate\"]\n";
-     "board_attention_exact", "enabled=false\nslots=[\"slot\"]\n";
-     "hitl_auto_judge", "enabled=false\nslots=[\"slot\"]\n"]
+     "board_attention_exact", "enabled=false\n" ^ steps_line [ small_step ];
+     "hitl_auto_judge", "enabled=false\n" ^ steps_line [ small_step ]]
 ;;
 
 let test_exact_output_lane_config_is_ordered_and_rejects_duplicates () =
@@ -1241,12 +1269,17 @@ let test_exact_output_lane_config_is_ordered_and_rejects_duplicates () =
         check (list string) "declaration order is preserved"
           [ "slot-b"; "slot-a" ] lane.slot_ids
       | _ -> fail "exactly one exact-output lane must parse"));
-  let duplicate =
-    "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"slot-a\", \"slot-a\"]\n"
-  in
-  match Runtime_toml.parse_string duplicate with
-  | Error _ -> ()
-  | Ok _ -> fail "duplicate exact-output slots must fail config parsing"
+  List.iter
+    (fun activity ->
+       match
+         Runtime_toml.parse_string
+           (Printf.sprintf
+              "[runtime.exact_output_lanes.librarian_exact]\n%sslots = [\"slot-a\", \"slot-a\"]\n"
+              activity)
+       with
+       | Error _ -> ()
+       | Ok _ -> fail "duplicate exact-output slots must fail config parsing")
+    [ ""; "enabled = false\n" ]
 
 (* An exact lane writes every slot in one [slots] list, in walk order, and
    the parser keeps that order whatever the ids name: their kind comes from
@@ -1291,9 +1324,10 @@ let test_exact_output_lane_slots_mix_kinds_in_order () =
 
 let test_exact_output_lane_rejects_unknown_key () =
   let config =
-    "[runtime.exact_output_lanes.librarian_exact]\n\
-     slots = [\"slot-a\"]\n\
-     slost = [\"slot-b\"]\n"
+    job_accounts
+    ^ "[runtime.exact_output_lanes.librarian_exact]\n"
+    ^ steps_line [ small_step ]
+    ^ "max_output_token = 4096\n"
   in
   match Runtime_toml.parse_string config with
   | Error errors ->
@@ -1302,7 +1336,7 @@ let test_exact_output_lane_rejects_unknown_key () =
          (fun (error : Runtime_toml.parse_error) ->
             String.equal
               error.path
-              "runtime.exact_output_lanes.librarian_exact.slost")
+              "runtime.exact_output_lanes.librarian_exact.max_output_token")
          errors)
   | Ok _ -> fail "unknown exact-output lane key must fail config parsing"
 
@@ -1328,8 +1362,7 @@ let test_a_runtime_toml_with_the_slack_poll_keys_loads () =
    table under any other name published and then showed nowhere. *)
 let test_exact_output_lane_rejects_unknown_lane_id () =
   let config =
-    "[runtime.exact_output_lanes.librarain_exact]\n\
-     slots = [\"slot-a\"]\n"
+    job_accounts ^ "[runtime.exact_output_lanes.librarain_exact]\n" ^ steps_line [ small_step ]
   in
   match Runtime_toml.parse_string config with
   | Error errors ->
@@ -1348,11 +1381,16 @@ let test_exact_output_lane_rejects_unknown_lane_id () =
    and was ignored without a word. *)
 let test_addon_exact_output_lanes_load_with_builtin_rules () =
   let config =
-    "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"slot-a\"]\n\n\
-     [runtime.addon_exact_lanes.operator-quiz.author]\nslots = [\"slot-a\", \"rt.x\"]\n\
-     max_output_tokens = 8192\n\n\
-     [runtime.addon_exact_lanes.operator-quiz.grade]\nenabled = false\nslots = [\"slot-b\"]\n\n\
-     [runtime.addon_exact_lanes.\"team.quiz\".author]\nslots = [\"slot-a\"]\n"
+    job_accounts
+    ^ "[runtime.exact_output_lanes.librarian_exact]\n"
+    ^ steps_line [ small_step ]
+    ^ "[runtime.addon_exact_lanes.operator-quiz.author]\n"
+    ^ steps_line [ small_step; client_step ]
+    ^ "max_output_tokens = 8192\n"
+    ^ "[runtime.addon_exact_lanes.operator-quiz.grade]\nenabled = false\n"
+    ^ steps_line [ large_step ]
+    ^ "[runtime.addon_exact_lanes.\"team.quiz\".author]\n"
+    ^ steps_line [ small_step ]
   in
   match Runtime_toml.parse_string config with
   | Error errors ->
@@ -1369,7 +1407,7 @@ let test_addon_exact_output_lanes_load_with_builtin_rules () =
           (Runtime_schema.exact_lane_owner_of_key (key lane) = Some lane.owner))
       lanes;
     let find wanted = List.find (fun lane -> key lane = wanted) lanes in
-    check (list string) "an add-on lane keeps its slots in order" [ "slot-a"; "rt.x" ]
+    check (list string) "an add-on lane keeps its steps in order" [ "own.small"; "client.opus" ]
       (find "operator-quiz/author").slot_ids;
     check (option int) "and its output budget" (Some 8192) (find "operator-quiz/author").max_output_tokens;
     check bool "an add-on lane may be off: none is required" false (find "operator-quiz/grade").enabled;
@@ -1384,7 +1422,11 @@ let test_addon_exact_output_lanes_load_with_builtin_rules () =
         "an upper-case output", "quiz", "Author" ]
 
 let test_curator_models_belong_to_the_actual_installation () =
-  let retired = "[runtime.exact_output_lanes.workspace_curator_exact]\nslots = [\"model.http\"]\n" in
+  let retired =
+    job_accounts
+    ^ "[runtime.exact_output_lanes.workspace_curator_exact]\n"
+    ^ steps_line [ small_step ]
+  in
   (match Runtime_toml.parse_string retired with
    | Ok _ -> fail "a retained observation cannot configure a builtin model route"
    | Error errors ->
@@ -1392,8 +1434,12 @@ let test_curator_models_belong_to_the_actual_installation () =
        (List.exists (fun (error : Runtime_toml.parse_error) ->
           String.equal error.path "runtime.exact_output_lanes.workspace_curator_exact") errors));
   let source =
-    "[runtime.addon_exact_lanes.\"custom.curator\".classification]\nslots = [\"model.classify\", \"cli.classify\"]\n\n\
-     [runtime.addon_exact_lanes.\"custom.curator\".briefing]\nslots = [\"model.brief\", \"cli.brief\"]\n" in
+    job_accounts
+    ^ "[runtime.addon_exact_lanes.\"custom.curator\".classification]\n"
+    ^ steps_line [ small_step; client_step ]
+    ^ "[runtime.addon_exact_lanes.\"custom.curator\".briefing]\n"
+    ^ steps_line [ large_step; client_step ]
+  in
   match Runtime_toml.parse_string source with
   | Error _ -> fail "actual installation output routes must parse"
   | Ok config ->
@@ -1408,29 +1454,32 @@ let test_curator_models_belong_to_the_actual_installation () =
         check string "actual installation identity" "custom.curator" owner.declaration_id;
         check string "declared output identity" output owner.output
       | Runtime_schema.Builtin _ -> fail "an Addon output became a builtin route")
-      ["classification","model.classify","cli.classify"; "briefing","model.brief","cli.brief"]
+      ["classification","own.small","client.opus"; "briefing","own.large","client.opus"]
 
 let test_addon_exact_output_lane_tables_are_refused_where_wrong () =
   List.iter (fun (label, config, path) ->
-      match Runtime_toml.parse_string config with
+      match Runtime_toml.parse_string (job_accounts ^ config) with
       | Ok _ -> failf "%s loaded" label
       | Error errors ->
         check bool (label ^ " is named at its table") true
           (List.exists (fun (error : Runtime_toml.parse_error) -> String.equal error.path path) errors))
     [ ( "an unknown key"
-      , "[runtime.addon_exact_lanes.quiz.author]\nslots = [\"slot-a\"]\nslost = [\"slot-b\"]\n"
-      , "runtime.addon_exact_lanes.quiz.author.slost" )
+      , "[runtime.addon_exact_lanes.quiz.author]\n" ^ steps_line [ small_step ] ^ "max_output_token = 1\n"
+      , "runtime.addon_exact_lanes.quiz.author.max_output_token" )
     ; ( "an output name that is not one"
-      , "[runtime.addon_exact_lanes.quiz.Author]\nslots = [\"slot-a\"]\n"
+      , "[runtime.addon_exact_lanes.quiz.Author]\n" ^ steps_line [ small_step ]
       , "runtime.addon_exact_lanes.quiz.Author" )
-    ; ( "an enabled lane with no slot"
-      , "[runtime.addon_exact_lanes.quiz.author]\nslots = []\n"
+    ; ( "an enabled lane with nothing to call"
+      , "[runtime.addon_exact_lanes.quiz.author]\n"
       , "runtime.addon_exact_lanes.quiz.author" )
+    ; ( "a list of steps with none in it"
+      , "[runtime.addon_exact_lanes.quiz.author]\n" ^ steps_line []
+      , "runtime.addon_exact_lanes.quiz.author.steps" )
     ; ( "a declaration with no output"
       , "[runtime.addon_exact_lanes.quiz]\n"
       , "runtime.addon_exact_lanes.quiz" )
     ; ( "an output that is not a table"
-      , "[runtime.addon_exact_lanes.quiz]\nauthor = \"slot-a\"\n"
+      , "[runtime.addon_exact_lanes.quiz]\nauthor = \"own.small\"\n"
       , "runtime.addon_exact_lanes.quiz.author" )
     ; ( "a scalar in place of the tables"
       , "[runtime]\naddon_exact_lanes = 1\n"
@@ -2889,7 +2938,7 @@ let test_runtime_toml_parses_optional_media_table () =
      tools-support = false\n\
      \n\
      [runtime.media]\n\
-     vision_reader = \"local.sample\"\n"
+     vision_reader = { service = \"local\", model = \"sample\" }\n"
   in
   match Runtime_toml.parse_string content with
   | Error errs ->
@@ -4783,9 +4832,10 @@ let exact_deadline_body_timeout_s = 120.0
 
 let exact_deadline_runtime_toml ~body_timeout ~lane =
   Printf.sprintf
-    "[providers.local]\n\
+    "[providers.openai-responses]\n\
      protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
+     endpoint = \"http://127.0.0.1:1\"\n\
+     credentials = { type = \"inline\", value = \"synthetic-no-network\" }\n\
      connect-timeout-s = 30.0\n\
      %s\n\
      [providers.subscription]\n\
@@ -4797,14 +4847,7 @@ let exact_deadline_runtime_toml ~body_timeout ~lane =
      default = \"main\"\n\
      \n\
      [runtime.orders.main]\n\
-     steps = [{ service = \"local\", model = \"sample\" }]\n\
-     \n\
-     [runtime.orders.seeded]\n\
-     steps = [{ service = \"claude-code\", model = \"seeded\" }]\n\
-     \n\
-     [runtime.services.local.models.sample]\n\
-     max-context = 1024\n\
-     tools-support = false\n\
+     steps = [{ service = \"openai-responses\", model = \"gpt-5.6-luna\" }]\n\
      \n\
      [runtime.services.claude-code.models.seeded]\n\
      max-context = 200000\n\
@@ -4817,16 +4860,18 @@ let exact_deadline_runtime_toml ~body_timeout ~lane =
     lane
 ;;
 
-let http_slot_lane =
-  "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"local.sample\"]\n"
+let http_lane lane_id =
+  Printf.sprintf
+    "[runtime.exact_output_lanes.%s]\n\
+     steps = [{ service = \"openai-responses\", model = \"gpt-5.6-luna\" }]\n"
+    lane_id
 ;;
+
+let http_slot_lane = http_lane "librarian_exact"
 
 (* Two lanes on the same deadline-less provider, so a report that stops at
    the first slot shows up as one entry where two are owed. *)
-let two_http_slot_lanes =
-  http_slot_lane
-  ^ "\n[runtime.exact_output_lanes.hitl_auto_judge]\nslots = [\"local.sample\"]\n"
-;;
+let two_http_slot_lanes = http_slot_lane ^ "\n" ^ http_lane "hitl_auto_judge"
 
 (* Load the file the way boot does and hand back the degraded record it left,
    with the runtime state restored afterwards. *)
@@ -4857,7 +4902,9 @@ let test_exact_slot_without_body_deadline_loads_degraded () =
       (exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes)
   in
   check (list string) "every offending lane, slot and provider is recorded"
-    [ "librarian_exact/local.sample/local"; "hitl_auto_judge/local.sample/local" ]
+    [ "librarian_exact/openai-responses.gpt-5.6-luna/openai-responses"
+    ; "hitl_auto_judge/openai-responses.gpt-5.6-luna/openai-responses"
+    ]
     (gap_triples gaps);
   let open Yojson.Safe.Util in
   check string "the startup report is degraded" "degraded"
@@ -4884,9 +4931,9 @@ let test_exact_slot_with_body_deadline_loads () =
     Yojson.Safe.Util.(report |> member "status" |> to_string)
 ;;
 
-(* Official clients are not HTTP targets: the rule reads the HTTP runtimes
-   among [slots] only, so the same provider without the key records nothing
-   when the lane walks an official client. *)
+(* Official clients are not HTTP targets: the rule reads the HTTP runtimes of a
+   lane only, so the same provider without the key records nothing when the lane
+   walks an official client. *)
 let test_exact_cli_slots_carry_no_body_deadline_rule () =
   let gaps, _report =
     gaps_after_boot_load
@@ -4894,13 +4941,12 @@ let test_exact_cli_slots_carry_no_body_deadline_rule () =
          ~body_timeout:None
          ~lane:
            "[runtime.exact_output_lanes.librarian_exact]\n\
-            slots = [\"subscription.seeded\"]\n")
+            steps = [{ service = \"claude-code\", model = \"seeded\" }]\n")
   in
   check (list string) "CLI slots carry no body deadline rule" [] (gap_triples gaps)
 ;;
 
 let test_saving_an_exact_slot_without_body_deadline_is_refused () =
-  with_config_save_model_catalog @@ fun () ->
   let baseline =
     exact_deadline_runtime_toml
       ~body_timeout:(Some exact_deadline_body_timeout_s)
@@ -4927,11 +4973,10 @@ let test_saving_an_exact_slot_without_body_deadline_is_refused () =
 ;;
 
 let test_saving_off_lane_without_body_deadline_preserves_candidates () =
-  with_config_save_model_catalog @@ fun () ->
   let baseline = exact_deadline_runtime_toml
     ~body_timeout:(Some exact_deadline_body_timeout_s) ~lane:"" in
   let dormant = exact_deadline_runtime_toml ~body_timeout:None
-    ~lane:"[runtime.exact_output_lanes.librarian_exact]\nenabled = false\nslots = [\"local.sample\"]\n" in
+    ~lane:(http_slot_lane ^ "enabled = false\n") in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) @@ fun () ->
   with_temp_runtime_toml baseline (fun path ->
@@ -4955,7 +5000,6 @@ let save_over_on_disk ~on_disk text =
 let gap_on_disk = exact_deadline_runtime_toml ~body_timeout:None ~lane:http_slot_lane
 
 let test_an_existing_gap_does_not_block_an_unrelated_save () =
-  with_config_save_model_catalog @@ fun () ->
   let assigned = gap_on_disk ^ "\n[runtime.assignments]\nkeeper_a = \"main\"\n" in
   match save_over_on_disk ~on_disk:gap_on_disk assigned with
   | Ok _receipt, written -> check string "the assignment is written" assigned written
@@ -4963,7 +5007,6 @@ let test_an_existing_gap_does_not_block_an_unrelated_save () =
 ;;
 
 let test_a_save_adding_a_gap_names_only_the_added_one () =
-  with_config_save_model_catalog @@ fun () ->
   let added = exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes in
   match save_over_on_disk ~on_disk:gap_on_disk added with
   | Ok _, _ -> fail "a save adding a gap must be refused"
@@ -5296,11 +5339,12 @@ let test_every_routing_field_names_itself_in_its_diagnostic () =
     (String_util.contains_substring assignment "[runtime.assignments].keeper_a = \"local.typo\"");
   let media =
     load_error_of_runtime_toml
-      ~what:"a [runtime.media].vision_reader naming an unknown runtime"
-      (routing_reference_base ^ "\n[runtime.media]\nvision_reader = \"local.typo\"\n")
+      ~what:"a [runtime.media].vision_reader nobody answers"
+      (routing_reference_base
+       ^ "\n[runtime.media]\nvision_reader = { service = \"typo\", model = \"good\" }\n")
   in
   check bool "media override diagnostic names the field" true
-    (String_util.contains_substring media "[runtime.media].vision_reader = \"local.typo\"")
+    (String_util.contains_substring media "runtime.media.vision_reader")
 
 let test_routing_reference_domains_stay_distinct () =
   let order =
@@ -5313,13 +5357,18 @@ let test_routing_reference_domains_stay_distinct () =
        | Ok (_runtimes, _default, assignments, _media, _lanes) ->
          check (option string) "assignment keeps its order target" (Some "safe")
            (List.assoc_opt "keeper_a" assignments));
-  let media =
-    load_error_of_runtime_toml
-      ~what:"a [runtime.media].vision_reader naming an order"
-      (routing_reference_base ^ order ^ "\n[runtime.media]\nvision_reader = \"safe\"\n")
-  in
-  check bool "media override refuses an order's name" true
-    (String_util.contains_substring media "[runtime.media].vision_reader = \"safe\"")
+  List.iter
+    (fun (what, id) ->
+       let media =
+         load_error_of_runtime_toml
+           ~what:("a [runtime.media].vision_reader naming " ^ what)
+           (routing_reference_base ^ order
+            ^ Printf.sprintf "\n[runtime.media]\nvision_reader = %S\n" id)
+       in
+       check bool ("media override refuses " ^ what) true
+         (String_util.contains_substring media
+            (Printf.sprintf "[runtime.media].vision_reader = %S" id)))
+    [ "an order's name", "safe"; "a runtime nobody made", "local.typo" ]
 
 let test_strict_init_rejects_assigned_runtime_absent_from_agent_core_catalog () =
   let catalog =

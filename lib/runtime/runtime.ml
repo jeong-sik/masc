@@ -1548,6 +1548,15 @@ let steps_passed_over () =
   gone_past ~jobs:state.jobs state.order_refusals
 ;;
 
+let startup_report_to_yojson () =
+  let state = runtime_state () in
+  startup_degradation_to_yojson
+    ~exact_slots:state.exact_slots
+    ~exact_registry_stale:(exact_output_registry_stale ())
+    ~passed_over:(gone_past ~jobs:state.jobs state.order_refusals)
+    state.startup_degradation
+;;
+
 let jobs () = (runtime_state ()).jobs
 
 let default_runtime_id_or_fail () =

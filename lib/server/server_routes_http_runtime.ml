@@ -346,11 +346,7 @@ let make_health_probe_fields ?timing ?(listener = default_listener) ?full_health
       ("sse_clients", `Int (Sse.client_count ()));
       ("startup", Server_startup_state.to_yojson ());
       ("schedule_runner", schedule_runner_status_json ());
-      ("runtime_startup_degradation",
-       Runtime.startup_degradation_to_yojson
-         ~exact_slots:(Runtime.exact_slot_degradation ())
-         ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-         (Runtime.startup_degradation ()));
+      ("runtime_startup_degradation", Runtime.startup_report_to_yojson ());
       ("dashboard_surface",
        measure_health_phase timing Server_timing.Health_dashboard_surface
          cached_dashboard_surface_status_json);
@@ -613,12 +609,7 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
         (Web_dashboard.load_dashboard_asset
            Server_dashboard_bundle_health.page))
   in
-  let runtime_startup_degradation_json =
-    Runtime.startup_degradation_to_yojson
-         ~exact_slots:(Runtime.exact_slot_degradation ())
-         ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-         (Runtime.startup_degradation ())
-  in
+  let runtime_startup_degradation_json = Runtime.startup_report_to_yojson () in
   let keeper_config_operator_action_required = keeper_config_schema_blocking in
   (* The Memory writers' rows (RFC librarian-call-only-proposes §12.3), read
      from what each writer holds when the full health snapshot is refreshed. *)

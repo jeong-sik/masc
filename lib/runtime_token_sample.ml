@@ -212,9 +212,7 @@ let run ~sw ~net ~emit { request; catalogue_revision; owner } =
     ; "catalogue_revision", `Int catalogue_revision
     ; "admission_owner", `String admission_owner
     ; "runtime_instance_id", `String identity.runtime_instance_id
-    ; "startup_degradation", Runtime.startup_degradation_to_yojson
-        ~exact_slots:(Runtime.exact_slot_degradation ())
-        ~exact_registry_stale:(Runtime.exact_output_registry_stale ()) (Runtime.startup_degradation ())
+    ; "startup_degradation", Runtime.startup_report_to_yojson ()
     ; "runtime_ids", `List (List.map (fun id -> `String id) runtime_ids)
     ; "system_prompt", `String scenario.system_prompt
     ; "prompts", `List (List.map (fun prompt -> `String prompt) scenario.prompts)

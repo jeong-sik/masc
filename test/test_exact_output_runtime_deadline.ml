@@ -774,12 +774,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
   (* Health says the kept registry no longer matches the file, and that the
      next boot will publish none, until a commit replaces it. *)
   let open Yojson.Safe.Util in
-  let health () =
-    Runtime.startup_degradation_to_yojson
-      ~exact_slots:(Runtime.exact_slot_degradation ())
-      ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-      (Runtime.startup_degradation ())
-  in
+  let health = Runtime.startup_report_to_yojson in
   let kept = health () in
   check string "a kept registry makes health degraded" "degraded"
     (kept |> member "status" |> to_string);
@@ -804,10 +799,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
     (fixed |> member "exact_output_registry_stale" = `Null)
 
 let degradation_status () =
-  Runtime.startup_degradation_to_yojson
-    ~exact_slots:(Runtime.exact_slot_degradation ())
-    ~exact_registry_stale:(Runtime.exact_output_registry_stale ())
-    (Runtime.startup_degradation ())
+  Runtime.startup_report_to_yojson ()
   |> Yojson.Safe.Util.member "status"
   |> Yojson.Safe.Util.to_string
 

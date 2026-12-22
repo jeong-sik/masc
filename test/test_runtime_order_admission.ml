@@ -531,6 +531,34 @@ let passed_over () =
   |> List.sort String.compare
 ;;
 
+(* The health of the server is degraded for this alone, and names these. *)
+let check_health cause paths =
+  let open Yojson.Safe.Util in
+  let report = Runtime.startup_report_to_yojson () in
+  check
+    (list string)
+    "why the server says it is degraded"
+    [ cause ]
+    (report |> member "status_reasons" |> to_list |> List.map to_string);
+  check
+    (list string)
+    "what it names"
+    paths
+    (report |> member cause |> to_list
+     |> List.map (fun named -> named |> member "path" |> to_string)
+     |> List.sort String.compare)
+;;
+
+let test_the_health_of_a_table_nobody_reads () =
+  with_file (fun ~path ~write ->
+    write ("[runtime.services.claude_code]\nstart = \"by_keeper\"\n" ^ config [ roomy ]);
+    match Runtime.init_default_degraded_report ~config_path:path with
+    | Error error ->
+      failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
+    | Ok (Runtime.Initialized | Initialized_degraded _) ->
+      check_health "service_tables_unread" [ "runtime.services.claude_code" ])
+;;
+
 (* The server walks past the step as long as the order has another. *)
 let test_a_server_comes_up_past_a_refused_step () =
   with_file (fun ~path ~write ->
@@ -554,7 +582,8 @@ let test_a_server_comes_up_past_a_refused_step () =
          (list string)
          "and the server can say which step it goes past"
          [ step_path 1 ".model" ]
-         (passed_over ()));
+         (passed_over ());
+       check_health "steps_passed_over" (passed_over ()));
     match come_up [ gone ] with
     | Ok (Runtime.Initialized | Initialized_degraded _) ->
       fail "an order with nobody to answer came up"
@@ -901,6 +930,7 @@ let () =
         ; case "a binding keeps to the client's window" test_a_binding_keeps_to_the_client's_window
         ; case "a window the client does not take" test_a_window_the_client_does_not_take
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
+        ; case "the health of a table nobody reads" test_the_health_of_a_table_nobody_reads
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
         ; case "a server comes up without a job" test_a_server_comes_up_without_a_job
         ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds

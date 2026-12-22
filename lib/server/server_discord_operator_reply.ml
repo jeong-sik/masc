@@ -157,7 +157,7 @@ let observe_origin ~(config : Workspace.config) (request : request) =
 (* [guild_id] is the observed row's server, so a server binding answers. The
    receipt does not keep it: only a fresh observation is checked and sent. *)
 let binding_allows ~(config : Workspace.config) ~keeper_name ~guild_id origin =
-  Channel_gate_discord_state.current_recipient ~base_path:config.base_path ~keeper_name
+  Channel_gate_discord_state.check_recipient ~base_path:config.base_path ~keeper_name
     ~channel_id:origin.channel_id ~parent_channel_id:origin.parent_channel_id ~guild_id
 
 let field name value = name, `String value
@@ -292,6 +292,7 @@ let public_receipt operation_id { admission; outcome } =
 let outcome_of_send = function
   | Ok id when canonical_snowflake id -> Delivered id
   | Error Discord_rest_client.Delivery_withdrawn -> Refused Binding_changed
+  | Error Discord_rest_client.Delivery_unverified -> Unknown
   | Error error when Discord_rest_client.rejected_before_effect error ->
     Refused Discord_rejected
   | Ok _
@@ -437,12 +438,14 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
     | Error _ -> storage_error
     | Ok (Some receipt) -> existing receipt
     | Ok None ->
-      (match resolve_origin request with
+      let check ((origin, guild_id, _) as where) =
+        is_current ~keeper_name:request.keeper_name ~guild_id origin, where in
+      (match Result.map check (resolve_origin request) with
        | Error detail -> error `Conflict detail
-       | Ok (origin, guild_id, _)
-         when not (is_current ~keeper_name:request.keeper_name ~guild_id origin) ->
+       | Ok (Error Discord_rest_client.Unverifiable, _) -> storage_error
+       | Ok (Error Withdrawn, _) ->
          error `Conflict "The original Discord conversation is no longer bound to this Keeper"
-       | Ok (origin, guild_id, place) ->
+       | Ok (Ok (), (origin, guild_id, place)) ->
          (* A file that cannot be sent is refused here, so nothing is recorded
             and the operation ID can be sent again. A known operation never
             reaches this: its files are not read twice. *)
@@ -496,9 +499,10 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
              | Ok None ->
                if dispatch ~sw ~root ~base_path ~path ~operation_id:request.operation_id ~guild_id
                     ~place ~sent admission (fun () ->
-                    if is_current ~keeper_name:request.keeper_name ~guild_id origin
-                    then send ~content:wire_content ~attachments:wire_attachments origin
-                    else Refused Binding_changed)
+                    match is_current ~keeper_name:request.keeper_name ~guild_id origin with
+                    | Ok () -> send ~content:wire_content ~attachments:wire_attachments origin
+                    | Error Withdrawn -> Refused Binding_changed
+                    | Error Unverifiable -> outcome_of_send (Error Discord_rest_client.Delivery_unverified))
                then `Accepted, public_receipt request.operation_id receipt
                else (
                  ignore (settle ~root ~path admission.worker Unknown);
@@ -605,7 +609,7 @@ module For_testing = struct
         { channel_id; message_id; parent_channel_id }, None, { surface; conversation_id })
     in
     let is_current ~keeper_name ~guild_id:_ origin =
-      binding_allows ~keeper_name ~channel_id:origin.channel_id
+      Discord_rest_client.permission (binding_allows ~keeper_name ~channel_id:origin.channel_id)
     in
     let send ~content ~attachments origin =
       send ~channel_id:origin.channel_id ~message_id:origin.message_id ~content ~attachments

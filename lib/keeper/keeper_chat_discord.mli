@@ -153,7 +153,7 @@ module For_testing : sig
       are rendered into embeds for richer Discord delivery. *)
 
   val adapter_loop :
-    ?authorize:(unit -> bool) ->
+    ?authorize:Discord_rest_client.authorization ->
     ?reply_to_message_id:string ->
     events:Keeper_chat_events.t ->
     post_message:

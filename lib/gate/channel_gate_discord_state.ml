@@ -40,8 +40,11 @@ let read_recent_audit ~limit = Store.read_recent_audit binding_store ~limit
 
 type binding_lookup_error =
   | Binding_store_read_failed of Store.binding_store_error
+  | Workspace_read_failed of Unix.error
 
 let pp_binding_lookup_error formatter = function
+  | Workspace_read_failed code ->
+    Format.fprintf formatter "Discord workspace lookup failed: %s" (Unix.error_message code)
   | Binding_store_read_failed detail ->
     Format.fprintf
       formatter
@@ -561,24 +564,44 @@ let resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id ~g
   | Some _ | None -> resolve_keeper_binding ~channel_id ~parent_channel_id ~guild_id
 
 let same_workspace ~base_path =
-  try String.equal (Unix.realpath base_path) (Unix.realpath (Env_config_core.base_path ()))
-  with Unix.Unix_error _ -> false
+  try Ok (String.equal (Unix.realpath base_path) (Unix.realpath (Env_config_core.base_path ())))
+  with Unix.Unix_error (code, _, _) -> Error (Workspace_read_failed code)
 
 let current_token token = Option.equal String.equal (bot_token_opt ()) (Some token)
 
 let current_installation ~base_path ~token =
-  same_workspace ~base_path && current_token token
+  same_workspace ~base_path = Ok true && current_token token
+
+let current_binding ~base_path ~channel_id ~parent_channel_id ~guild_id =
+  match same_workspace ~base_path with
+  | Ok true -> resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id ~guild_id
+  | Ok false -> Ok None
+  | Error _ as failure -> failure
+
+let check_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id =
+  match current_binding ~base_path ~channel_id ~parent_channel_id ~guild_id with
+  | Ok (Some binding) -> Discord_rest_client.permission (String.equal binding.keeper_name keeper_name)
+  | Ok None -> Error Discord_rest_client.Withdrawn
+  | Error error ->
+    Log.Gate.warn "Discord recipient check: %s" (binding_lookup_error_to_string error);
+    Error Discord_rest_client.Unverifiable
 
 let current_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id =
-  same_workspace ~base_path
-  && match resolve_keeper_for_recorded_channel_result ~channel_id ~parent_channel_id ~guild_id with
-     | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
-     | Ok None | Error _ -> false
+  Result.is_ok (check_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id)
 
-let current_post_target ~base_path ~keeper_name ~channel_id =
+type post_location = {
+  guild_id : string option;
+  parent_channel_id : string option;
+}
+
+let check_post_location ~base_path ~keeper_name ~channel_id =
   let parent_channel_id = current_thread_parent ~channel_id in
   let guild_id = known_guild ~channel_id ~parent_channel_id in
-  current_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id
+  check_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id
+  |> Result.map (fun () -> { guild_id; parent_channel_id })
+
+let current_post_target ~base_path ~keeper_name ~channel_id =
+  Result.is_ok (check_post_location ~base_path ~keeper_name ~channel_id)
 
 let keeper_for_channel_result ~channel_id =
   resolve_keeper_for_channel_result ~channel_id ~guild_id:None
@@ -720,7 +743,8 @@ let message_chunks_with_mentions ~limit ~content ~mention_user_ids =
          |> List.map (fun content -> { content; allowed_user_mentions = [] }))
 
 (* A route or approval lookup may wait. Test the token after that wait. *)
-let check_post token authorize () = authorize () && current_token token
+let check_post token authorize () =
+  Result.bind (authorize ()) (fun () -> Discord_rest_client.permission (current_token token))
 
 let rest_chunk ~authorize ?clock ~token ~channel_id ?reply_to_message_id
     (message : outbound_message) =

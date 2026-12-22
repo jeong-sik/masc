@@ -33,10 +33,15 @@ val truncate_to_limit : string -> string
 (** Typed error from Discord REST. Response bodies never cross this
     boundary; failures retain only request correlation, status/code,
     reason, and body byte count. *)
+type denial = Withdrawn | Unverifiable
+type authorization = unit -> (unit, denial) result
+
 type error =
   | Delivery_withdrawn
-    (** The originating app or channel no longer authorizes the next write.
-        No HTTP request was attempted for this part. *)
+    (** A confirmed change to the route or grant prevented this write. *)
+  | Delivery_unverified
+    (** The required evidence could not be read. No request was attempted.
+        Private diagnostic details stay with the component that read it. *)
   | Network of string
     (** Transport-level failure (DNS, TLS, timeout, body cap). *)
   | Http_status of { request_id : string; code : int; body_bytes : int }
@@ -90,12 +95,16 @@ val rejected_before_effect : error -> bool
 (** [true] for a withdrawn write, a 429 or any other 4xx except 408. A transport failure, a 408 or a 5xx leaves the
     outcome unknown. *)
 
+val permission : bool -> (unit, denial) result
+(** A definite change of recipient or token is a withdrawal. Failed
+    evidence reads return [Error Unverifiable] instead. Neither sends. *)
+
 val if_authorized :
-  authorize:(unit -> bool) -> (unit -> ('a, error) result) -> ('a, error) result
+  authorize:authorization -> (unit -> ('a, error) result) -> ('a, error) result
 (** Recheck the live destination immediately before a transport request. *)
 
 val with_rate_limit_wait :
-  ?authorize:(unit -> bool) ->
+  ?authorize:authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   (unit -> ('a, error) result) ->
   ('a, error) result
@@ -136,13 +145,13 @@ val send_message :
     @raise nothing — failures are surfaced as typed {!error}. *)
 
 val post_question :
-  authorize:(unit -> bool) ->
+  authorize:authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string -> channel_id:string -> ?reply_to_message_id:string ->
   Discord_question.t -> (string, error) result
 
 val settle_question :
-  authorize:(unit -> bool) ->
+  authorize:authorization ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> token:string ->
   channel_id:string -> message_id:string -> body:string -> notice:string ->
   (unit, error) result

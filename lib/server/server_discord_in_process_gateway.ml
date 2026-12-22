@@ -360,6 +360,7 @@ let classify_directory_rest_failure = function
   | Discord_rest_client.Discord_api { code = 50001 | 50013; _ } ->
     Directory_permission_denied
   | Discord_rest_client.Delivery_withdrawn
+  | Discord_rest_client.Delivery_unverified
   | Discord_rest_client.Network _
   | Discord_rest_client.Http_status _
   | Discord_rest_client.Discord_api _
@@ -992,7 +993,7 @@ let react_with_receipt ~authorize ~channel_id ~message_id =
   let* channel_id = Discord_rest_client.snowflake_of_string channel_id in
   let* message_id = Discord_rest_client.snowflake_of_string message_id in
   let* emoji = receipt_emoji in
-  State.add_reaction ~authorize ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~message_id
+  State.add_reaction ~authorize:(fun () -> Discord_rest_client.permission (authorize ())) ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~message_id
     ~emoji ()
   |> Result.map_error (Format.asprintf "%a" State.pp_send_error)
 ;;
@@ -1010,7 +1011,7 @@ type reply_purpose = Ordinary_turn | Model_control of (string -> unit)
 type model_control = Plain | Claimed | Reserved of model_routing
 
 let post_reply ~authorize ~channel_id ~reply_to_message_id ~content =
-  State.send_message ~authorize ?clock:(Eio_context.get_clock_opt ()) ~channel_id
+  State.send_message ~authorize:(fun () -> Discord_rest_client.permission (authorize ())) ?clock:(Eio_context.get_clock_opt ()) ~channel_id
     ~content ~reply_to_message_id ()
 ;;
 
@@ -2027,7 +2028,7 @@ let respond_to_interaction ~clock ~token ~base_path interaction =
       then Log.Discord.warn "Discord question notice failed"
     in
     if Answer.closed outcome then (
-      match Discord_rest_client.settle_question ~authorize ~clock ~token ~channel_id
+      match Discord_rest_client.settle_question ~authorize:(fun () -> Discord_rest_client.permission (authorize ())) ~clock ~token ~channel_id
               ~message_id:submission.message_id ~body:submission.body ~notice with
       | Ok () ->
         if not (Discord_question.notice_fits ~body:submission.body ~notice) then notify ()

@@ -150,26 +150,32 @@ let discord_workspace base_path =
   in
   let attempt journal =
     let check ~binding = Result.bind (binding ()) journal in
-    let authorize = Channel.authorize_discord ~base_path ~keeper ~parent:None room ~check in
-    Rest.with_rate_limit_wait ~authorize (fun () -> Ok "posted")
+    let check = Channel.authorize_discord ~base_path ~keeper ~parent:None room ~check in
+    Channel.send_discord ~check (fun ~authorize ->
+      Rest.with_rate_limit_wait ~authorize (fun () -> Ok "posted")
+      |> Result.map_error (fun error -> State.Rest_error error))
   in
   Masc_test_deps.with_workspace base_path @@ fun () ->
   install ();
   check "the reservation and channel still agree" (attempt (fun () -> Ok ()) = Ok "posted");
-  check "a stopped reservation cannot send"
-    (attempt (fun () -> Error "stopped") = Error Rest.Delivery_withdrawn);
+  check "a stopped reservation retains its reason"
+    (attempt (fun () -> Error (Rest.Withdrawn, "stopped")) = Error (Runner.Not_applied "stopped"));
+  check "a journal read failure is distinct from a changed route"
+    (attempt (fun () -> Error (Rest.Unverifiable, "journal unreadable"))
+       = Error (Runner.Not_applied "journal unreadable"));
+  let withdrawn = Error (Runner.Not_applied "the Discord channel no longer belongs to this Keeper") in
   let other = Filename.concat base_path "other" in
   Fs_compat.mkdir_p other;
   Masc_test_deps.with_workspace other (fun () ->
     install ();
     check "another workspace with the same Keeper and channel cannot send for this fork"
-      (attempt (fun () -> Ok ()) = Error Rest.Delivery_withdrawn));
+      (attempt (fun () -> Ok ()) = withdrawn));
   let withdraw () =
     State.unbind ~channel_id ~actor_name |> Result.get_ok |> ignore;
     Ok ()
   in
   check "the channel was withdrawn during the journal read"
-    (attempt withdraw = Error Rest.Delivery_withdrawn)
+    (attempt withdraw = withdrawn)
 ;;
 
 let failures () =
@@ -196,7 +202,7 @@ let failures () =
   let discord error = nothing_posted (Channel.discord_failure error) in
   check "no Discord token" (discord Channel_gate_discord_state.Missing_token);
   List.iter (fun error -> check "Discord refused the post" (discord (Rest_error error)))
-    Discord_rest_client.[ Delivery_withdrawn; Discord_api {request_id="r"; http_status=403; code=50013}
+    Discord_rest_client.[ Delivery_withdrawn; Delivery_unverified; Discord_api {request_id="r"; http_status=403; code=50013}
                         ; Rate_limited {request_id="r"; retry_after_sec=1.} ];
   List.iter (fun error -> check "Discord may have posted" (not (discord (Rest_error error))))
     Discord_rest_client.[ Network "reset"; Http_status {request_id="r"; code=500; body_bytes=0}

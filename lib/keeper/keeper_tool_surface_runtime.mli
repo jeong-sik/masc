@@ -216,7 +216,7 @@ module Make (_ : GATE) : sig
       ?continuation_channel:Keeper_continuation_channel.t ->
       ?gate_context:(unit -> Keeper_gate.causal_context) ->
       ?gate_grant:Keeper_gate.cycle_grant ->
-      discord_react:(authorize:(unit -> bool) ->
+      discord_react:(authorize:Discord_rest_client.authorization ->
                      channel_id:Discord_rest_client.snowflake ->
                      message_id:Discord_rest_client.snowflake ->
                      emoji:Discord_rest_client.reaction_emoji ->

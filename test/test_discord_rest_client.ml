@@ -491,7 +491,7 @@ let test_rate_limited_request_is_sent_once_more () =
   check int "sent once" 1 !calls;
   calls := 0;
   let live = ref true in
-  let authorize () = !live in
+  let authorize () = R.permission !live in
   let limited () = live := false; limited_once () in
   (match R.with_rate_limit_wait ~authorize ~clock limited with
    | Error R.Delivery_withdrawn -> ()
@@ -500,6 +500,14 @@ let test_rate_limited_request_is_sent_once_more () =
   (match R.with_rate_limit_wait ~authorize ~clock limited_once with
    | Error R.Delivery_withdrawn -> ()
    | Error _ | Ok _ -> fail "the first send also checks authority");
+  calls := 0;
+  let unreadable () = if !calls = 0 then Ok () else Error R.Unverifiable in
+  (match R.with_rate_limit_wait ~authorize:unreadable ~clock limited_once with
+   | Error R.Delivery_unverified -> ()
+   | Ok _ | Error _ -> fail "the binding could not be read after waiting");
+  check bool "no request on failed verification" true (R.rejected_before_effect R.Delivery_unverified);
+  check string "public error excludes private evidence"
+    "Discord delivery authorization could not be verified" (Format.asprintf "%a" R.pp_error R.Delivery_unverified);
   check int "no new sends until the binding is verified" 1 !calls
 
 (* ---------------------------------------------------------------- *)

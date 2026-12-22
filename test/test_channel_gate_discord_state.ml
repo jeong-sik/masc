@@ -104,7 +104,7 @@ let test_rotated_transport_refuses_a_pending_send () =
   with_env "DISCORD_BOT_TOKEN" (Some "prior") @@ fun () ->
   let current () = Discord_state.current_installation ~base_path:dir ~token:"prior" in
   check bool "the original transport is current" true (current ());
-  let authorize () = Unix.putenv "DISCORD_BOT_TOKEN" "replacement"; true in
+  let authorize () = Unix.putenv "DISCORD_BOT_TOKEN" "replacement"; Ok () in
   (match Discord_state.send_message ~authorize ~channel_id:"123" ~content:"held" () with
    | Error (Discord_state.Rest_error Discord_rest_client.Delivery_withdrawn) -> ()
    | Error _ | Ok _ -> fail "the token changed while checking the binding");
@@ -688,6 +688,20 @@ let test_recorded_thread_without_registry () =
     let recipient ~base_path keeper_name =
       Discord_state.current_recipient ~base_path ~keeper_name ~channel_id:thread
         ~parent_channel_id:(Some "recorded-parent") ~guild_id:None in
+    let check_route () =
+      Discord_state.check_recipient ~base_path:dir ~keeper_name:"parent-keeper"
+        ~channel_id:thread ~parent_channel_id:(Some "5010") ~guild_id:None
+    in
+    let saved = Fs_compat.load_file (bindings_file dir) in
+    Fun.protect ~finally:(fun () ->
+      Out_channel.with_open_bin (bindings_file dir) (fun ch -> output_string ch saved))
+      (fun () ->
+        Out_channel.with_open_bin (bindings_file dir) (fun ch -> output_string ch "{private");
+        check bool "a parse failure does not prove withdrawal" true
+          (check_route () = Error Discord_rest_client.Unverifiable);
+        check bool "a new post requires readable evidence too" true
+          (Discord_state.check_post_location ~base_path:dir ~keeper_name:"parent-keeper"
+             ~channel_id:thread = Error Discord_rest_client.Unverifiable));
     check bool "archived thread retains its original parent" true
       (recipient ~base_path:dir "parent-keeper");
     check bool "a different workspace cannot write through this thread" false
@@ -699,6 +713,8 @@ let test_recorded_thread_without_registry () =
         ~actor_name:"operator"));
     check (option string) "exact channel overrides the recorded parent"
       (Some "thread-keeper") (Result.get_ok (current_keeper ()));
+    check bool "a confirmed change withdraws the reply" true
+      (check_route () = Error Discord_rest_client.Withdrawn);
     check bool "a new exact binding retires the previous reply" false
       (recipient ~base_path:dir "parent-keeper");
     check bool "a fresh post uses the current recipient" true

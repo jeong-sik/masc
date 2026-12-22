@@ -35,10 +35,17 @@ module For_testing : sig
   val authorize_discord :
     base_path:string -> keeper:string -> parent:string option ->
     Keeper_fork_dialogue.address ->
-    check:(binding:(unit -> (unit, string) result) -> (unit, string) result) ->
-    unit -> bool
+    check:(binding:(unit -> (unit, Discord_rest_client.denial * string) result) ->
+      (unit, Discord_rest_client.denial * string) result) ->
+    unit -> (unit, Discord_rest_client.denial * string) result
   (** The Discord attempt with [check] standing in for the supervisor's
       profile, binding and journal checks. *)
+
+  val send_discord :
+    check:(unit -> (unit, Discord_rest_client.denial * string) result) ->
+    (authorize:Discord_rest_client.authorization ->
+       (string, Channel_gate_discord_state.send_error) result) ->
+    (string, Keeper_fork_runner.effect_result) result
 
   val reply :
     base_path:string ->

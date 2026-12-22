@@ -4,8 +4,12 @@
    build_request and parse_response helpers so the wire-format
    contract can be unit-tested without a network round trip. *)
 
+type denial = Withdrawn | Unverifiable
+type authorization = unit -> (unit, denial) result
+
 type error =
   | Delivery_withdrawn
+  | Delivery_unverified
   | Network of string
   | Http_status of { request_id : string; code : int; body_bytes : int }
   | Discord_api of { request_id : string; http_status : int; code : int }
@@ -14,6 +18,7 @@ type error =
 
 let pp_error fmt = function
   | Delivery_withdrawn -> Format.pp_print_string fmt "Discord delivery no longer authorized"
+  | Delivery_unverified -> Format.pp_print_string fmt "Discord delivery authorization could not be verified"
   | Network msg -> Format.fprintf fmt "network: %s" msg
   | Http_status { request_id; code; body_bytes } ->
       Format.fprintf fmt "http request=%s status=%d body_bytes=%d"
@@ -32,15 +37,20 @@ let http_too_many_requests = 429
 let http_request_timeout = 408
 
 let rejected_before_effect = function
-  | Delivery_withdrawn | Rate_limited _ -> true
+  | Delivery_withdrawn | Delivery_unverified | Rate_limited _ -> true
   | Http_status { code = status; _ } | Discord_api { http_status = status; _ } ->
     status >= 400 && status < 500 && status <> http_request_timeout
   | Network _ | Other _ -> false
 
-let if_authorized ~authorize send =
-  if authorize () then send () else Error Delivery_withdrawn
+let permission allowed = if allowed then Ok () else Error Withdrawn
 
-let with_rate_limit_wait ?(authorize = fun () -> true) ?clock request =
+let if_authorized ~authorize send =
+  match authorize () with
+  | Ok () -> send ()
+  | Error Withdrawn -> Error Delivery_withdrawn
+  | Error Unverifiable -> Error Delivery_unverified
+
+let with_rate_limit_wait ?(authorize = fun () -> Ok ()) ?clock request =
   let send () = if_authorized ~authorize request in
   match send () with
   | Ok value -> Ok value
@@ -52,7 +62,7 @@ let with_rate_limit_wait ?(authorize = fun () -> true) ?clock request =
        Eio.Time.sleep clock retry_after_sec;
        send ()
      | Some _ | None -> Error limited)
-  | Error ((Delivery_withdrawn | Network _ | Http_status _ | Discord_api _ | Other _) as error) -> Error error
+  | Error ((Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _) as error) -> Error error
 
 let request_sequence = Atomic.make 0
 
@@ -482,7 +492,7 @@ let with_retry_after ~request_id ~status ~headers result =
       let retry_after_sec =
         match error with
         | Rate_limited { retry_after_sec; _ } -> max seconds retry_after_sec
-        | Delivery_withdrawn | Network _ | Http_status _ | Discord_api _ | Other _ -> seconds
+        | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ -> seconds
       in
       Error (Rate_limited { request_id; retry_after_sec })
 ;;

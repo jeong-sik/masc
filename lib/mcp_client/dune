@@ -11,10 +11,11 @@
 (library
  (name masc_mcp_client)
  (public_name masc.mcp_client)
- (modules mcp_client mcp_client_input mcp_client_listen mcp_client_offer mcp_output_contract)
+ (private_modules mcp_client_schema)
+ (modules mcp_client mcp_client_schema mcp_client_input mcp_client_listen mcp_client_offer mcp_output_contract)
  (wrapped false)
  (flags
   (:standard -w +4 -w +33 -w +37))
  (libraries eio yojson masc.build_version masc.http_client masc.monotonic_deadline
   masc.mcp_transport_protocol mcp_protocol masc.secret_patterns masc.sse_wire
-  masc.string_util))
+  masc.shared_types masc.string_util))

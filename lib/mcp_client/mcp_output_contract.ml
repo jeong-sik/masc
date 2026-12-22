@@ -53,7 +53,9 @@ let of_tool = function
           | Some _, _ -> resource nested
           | None, value -> resource value in
         (match schema with
-         | Some (`Assoc _ | `Bool _) | None -> Some { schema; app_resource }
+         | Some (`Assoc _ as value) when Mcp_client_schema.unambiguous value ->
+           Some { schema; app_resource }
+         | Some (`Bool _) | None -> Some { schema; app_resource }
          | Some _ -> None)
   | _ -> None
 

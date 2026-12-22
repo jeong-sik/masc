@@ -215,8 +215,8 @@ let registry_failure_reason_of_internal_error ~detail = function
      [None] like before and keep the fallback wire reading. *)
   | (Keeper_internal_error.Provider_attempt_effect_fenced { effect_disposition; cause; _ }
     | Keeper_internal_error.Tool_correction_lost { effect_disposition; cause; _ }) as err ->
-    (match effect_disposition, Keeper_internal_error.fenced_cause_empty_no_progress cause with
-     | Keeper_provider_attempt_effect_core.No_effect_observed, Some true ->
+    if Keeper_terminal_reason.fenced_empty_without_effect ~effect_disposition ~cause
+    then
        Some
          (Keeper_registry.Provider_runtime_error
             { code = Keeper_internal_error.kind_of_masc_internal_error err
@@ -227,10 +227,7 @@ let registry_failure_reason_of_internal_error ~detail = function
             ; fenced_empty_turn_runtime =
                 Some (Keeper_internal_error.runtime_id_of_masc_internal_error err)
             })
-     | ( Keeper_provider_attempt_effect_core.No_effect_observed
-       | Keeper_provider_attempt_effect_core.Effect_attempted
-       | Keeper_provider_attempt_effect_core.Observation_unavailable ),
-       (Some true | Some false | None) -> None)
+    else None
   | Keeper_internal_error.Resumable_cli_session _
       | Keeper_internal_error.Accept_rejected _
       (* Typed [Internal_*] variants are not runtime-exhaustion reasons; they
@@ -392,6 +389,7 @@ let registry_failure_reason_of_terminal_reason
   | Some _ as reason -> reason
   | None ->
   match terminal_reason.disposition with
+  | Keeper_turn_disposition.Effect_review_required { code = c; _ }
   | Keeper_turn_disposition.Provider_error c ->
     Some
       (Keeper_registry.Provider_runtime_error

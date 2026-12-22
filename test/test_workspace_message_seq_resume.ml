@@ -166,6 +166,99 @@ let test_no_reset_after_a_failed_listing () =
     | exception Sys_error _ -> ()
     | _ -> fail "an unreadable message inventory is not an empty inventory")
 
+let test_refused_boot_publication () =
+  with_workspace (fun config messages ->
+    file_a_message messages 97;
+    let path = write_state_with config 3 in
+    let stage = path ^ ".tmp-atomic" in
+    Unix.mkdir stage 0o700;
+    (match Workspace_init.init config ~agent_name:None with
+     | exception Workspace_init.Initialization_failed _ -> ()
+     | _ -> fail "boot acknowledged a counter that was never committed");
+    check int "original counter survives" 3 (recorded_seq config path);
+    Unix.rmdir stage;
+    ignore (Workspace_init.init config ~agent_name:None);
+    check int "boot retries after repair" 97 (recorded_seq config path))
+
+let test_refused_reservation () =
+  with_workspace (fun config messages ->
+    ignore (Workspace_init.init config ~agent_name:None);
+    let path = write_state_with config 23 in
+    let stage = path ^ ".tmp-atomic" in
+    Unix.mkdir stage 0o700;
+    let broadcast content =
+      Workspace_broadcast.broadcast ~audience:Workspace_broadcast.System_record config
+        ~from_agent:"claude" ~content in
+    let outcome text =
+      match broadcast text with
+      | Error (Workspace_broadcast.Broadcast_not_persisted _) -> None
+      | Error err -> fail (Workspace_broadcast.broadcast_error_to_string err)
+      | Ok delivery -> Some delivery.seq
+    in
+    let first = outcome "one" in
+    let second = outcome "@gemini two" in
+    check (pair (option int) (option int)) "no receipt for an uncommitted number"
+      (None, None) (first, second);
+    check int "no messages" 0 (Array.length (Sys.readdir messages));
+    let outbox = Filename.concat (Paths.masc_dir config) Workspace_broadcast.mention_outbox_dirname in
+    check bool "no pending acceptance" true
+      (not (Sys.file_exists outbox) || Sys.readdir outbox = [||]);
+    check int "counter untouched" 23 (recorded_seq config path);
+    Unix.rmdir stage;
+    check (option int) "the first available number" (Some 24) (outcome "three"))
+
+let test_unreadable_state_cannot_be_overwritten () =
+  with_workspace (fun config messages ->
+    file_a_message messages 5;
+    let path = write_state_with config 100 in
+    (* A broken link is an unreadable entry even under a privileged test
+       user. The failed read may not authorize replacing the name. *)
+    let original = path ^ ".original" in
+    Unix.rename path original;
+    Unix.symlink "unavailable" path;
+    (match Workspace_state.next_seq config with
+     | exception Sys_error _ -> ()
+     | seq -> failf "issued %d from an unreadable document" seq);
+    check string "the name has not been replaced" "unavailable" (Unix.readlink path);
+    Unix.unlink path;
+    Unix.rename original path;
+    check int "counter after recovery" 101 (Workspace_state.next_seq config))
+
+let test_counter_bounds () =
+  with_workspace (fun config messages ->
+    let path = write_state_with config max_int in
+    (match Workspace_state.next_seq config with
+     | exception Sys_error _ -> ()
+     | seq -> failf "wrapped the counter to %d" seq);
+    check int "exhausted counter survives" max_int (recorded_seq config path);
+    file_a_message messages 5;
+    ignore (write_state_with config (-4));
+    check int "negative counters recover from filed numbers" 6 (Workspace_state.next_seq config))
+
+let test_repeated_counter_stays_available_for_repair () =
+  with_workspace (fun config messages ->
+    file_a_message messages 7;
+    let path = write_state_with config 30 in
+    let fields = match Workspace_utils_ops.read_json config path with
+      | `Assoc fields -> fields
+      | _ -> fail "expected state object" in
+    Workspace_utils_ops.write_json config path (`Assoc (("message_seq", `Int 8) :: fields));
+    let raw () = In_channel.with_open_bin path In_channel.input_all in
+    let before = raw () in
+    (match Workspace_state.next_seq config with
+     | exception Sys_error _ -> ()
+     | seq -> failf "issued %d from two counters" seq);
+    check string "original data retained" before (raw ()))
+
+let test_mirror_failure_keeps_the_issued_number () =
+  with_memory (fun config _ _ ->
+    let path = write_state_with config 12 in
+    Unix.unlink path;
+    Unix.mkdir path 0o700;
+    check int "committed despite mirror failure" 13 (Workspace_state.next_seq config);
+    check int "never repeated" 14 (Workspace_state.next_seq config);
+    check int "state in the authoritative store" 14 (recorded_seq config path))
+
 let test_boot_lifts_a_counter_that_fell_behind () =
   with_workspace (fun config messages ->
     List.iter (file_a_message messages) [ 1; 84; 2604 ];
@@ -293,7 +386,13 @@ let () =
             test_a_stray_file_does_not_lift_the_counter
         ] )
     ; ( "boot"
-      , [ test_case "boot lifts a counter that fell behind" `Quick
+      , [ test_case "boot repair has to commit" `Quick test_refused_boot_publication
+        ; test_case "refused reservation is not published" `Quick test_refused_reservation
+        ; test_case "unreadable state stays intact" `Quick test_unreadable_state_cannot_be_overwritten
+        ; test_case "counter bounds" `Quick test_counter_bounds
+        ; test_case "repeated counter is never overwritten" `Quick test_repeated_counter_stays_available_for_repair
+        ; test_case "failed mirror keeps the issued number" `Quick test_mirror_failure_keeps_the_issued_number
+        ; test_case "boot lifts a counter that fell behind" `Quick
             test_boot_lifts_a_counter_that_fell_behind
         ; test_case "boot leaves a counter that is ahead" `Quick
             test_boot_leaves_a_counter_that_is_ahead

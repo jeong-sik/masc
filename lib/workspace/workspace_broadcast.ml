@@ -807,7 +807,14 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
   in
   ensure_initialized config;
 
-  let seq = Workspace_state.next_seq config in
+  (* The counter is committed before either the outbox or the message.
+     A failed reservation has made no publication. *)
+  let open Result.Syntax in
+  let* seq =
+    match Workspace_state.next_seq config with
+    | seq -> Ok seq
+    | exception Sys_error detail -> Error (Broadcast_not_persisted detail)
+  in
   let request_id = match request_id with
     | Some request_id -> request_id
     | None -> Workspace_request_id.create () |> Workspace_request_id.to_string in

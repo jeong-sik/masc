@@ -75,16 +75,11 @@ let reconcile_message_seq config path =
   let filed = resume_message_seq config in
   if filed > 0 then
     with_file_lock config path @@ fun () ->
-    match read_json config path with
-    (* Let the caller's cancellation interrupt reconciliation. Only an
-       unreadable file should defer the repair to the state writer. *)
-    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception _ ->
-      (* Unreadable state is [Workspace_state.update_state]'s to replace; it
-         has the typed recovery and this does not. *)
-      ()
-    | `Assoc fields as json ->
-      (match workspace_state_of_yojson json with
+    match read_json_doc config path with
+    | Error (Json_doc_unreadable detail) -> raise (Sys_error detail)
+    | Error (Json_doc_unparsable _ | Json_doc_blank) | Ok None -> ()
+    | Ok (Some (`Assoc fields as json)) ->
+      (match Workspace_state_document.decode json with
        | Error _ -> () (* Leave malformed state for the strict recovery path. *)
        | Ok state when state.message_seq < filed ->
          Log.Misc.warn
@@ -92,15 +87,12 @@ let reconcile_message_seq config path =
             resuming above it"
            state.message_seq
            filed;
-         write_json
-           config
-           path
+         Workspace_state_document.commit config path
            (`Assoc
              (List.remove_assoc "message_seq" fields
-              @ [ "message_seq", `Int filed ]));
-         note_workspace_state_written ()
+              @ [ "message_seq", `Int filed ]))
        | Ok _ -> ())
-    | _ -> ()
+    | Ok (Some _) -> ()
 ;;
 
 (* The backlog a workspace starts with. *)

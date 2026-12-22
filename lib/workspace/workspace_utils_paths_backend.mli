@@ -134,7 +134,8 @@ val strip_prefix : string -> string -> string
     when it is shorter than [prefix]. *)
 
 val list_dir_result : config -> string -> (string list, string) result
-(** A missing local directory has no entries. Backend failures, an unreadable
+(** Immediate names only. A missing local directory has no entries.
+    Backend failures, an unreadable
     directory and an existing non-directory remain errors. *)
 
 (** List directory entries either via [Sys.readdir] (when the

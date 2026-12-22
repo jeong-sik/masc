@@ -48,13 +48,10 @@ let extract_mode_of_string raw =
 
 let default_extract_mode = Markdown
 
-let extract_title html =
-  let title =
-    Markup_document.parse_html html
-    |> Markup_document.first_element_named "title"
-    |> Option.map Markup_document.text_content
-  in
-  Option.bind title String_util.trim_nonempty
+let title_of document =
+  Markup_document.first_element_named "title" document
+  |> Option.map Markup_document.text_content
+  |> String_util.option_trim
 
 let meta_content nodes attribute value =
   Markup_document.elements_named "meta" nodes
@@ -70,11 +67,10 @@ let meta_content nodes attribute value =
            String_util.trim_nonempty content
          | _ -> None)
 
-let extract_description html =
-  let nodes = Markup_document.parse_html html in
-  match meta_content nodes "property" "og:description" with
+let description_of document =
+  match meta_content document "property" "og:description" with
   | Some _ as description -> description
-  | None -> meta_content nodes "name" "description"
+  | None -> meta_content document "name" "description"
 
 (** URL validation *)
 let valid_url url =
@@ -174,9 +170,6 @@ let blocked_destination_reason url =
                   Some "numeric host is not a canonical IP literal"
                 else None (* DNS name; admitted by its resolved addresses *)))
 
-let horizontal_space_re = Re.Pcre.re "[ \t\r]+" |> Re.compile
-let blank_lines_re = Re.Pcre.re "\n{3,}" |> Re.compile
-
 let longest_nonempty nodes =
   List.fold_left
     (fun best node ->
@@ -206,8 +199,7 @@ let rec prune_node = function
         (Markup_document.Element
            { element with children = List.filter_map prune_node element.children })
 
-let select_readable_nodes html =
-  let document = Markup_document.parse_html html in
+let select_readable_nodes document =
   let selected, source =
     match longest_nonempty (Markup_document.elements_named "article" document) with
     | Some (article, _) -> [ article ], Article
@@ -221,67 +213,182 @@ let select_readable_nodes html =
   in
   List.filter_map prune_node selected, source
 
-let normalize_markdown text =
+(* One line of what a page says. Its marks -- the [#] of a heading, the fence of
+   a block of code -- are written last ({!written}), so a heading or a link that
+   holds one reads as words. *)
+type line =
+  | Prose of string
+  | Heading of { level : int; title : string }
+  | Row of string
+  | Code of string
+
+(* A page read so far, newest first. [mark] waits for the words it stands
+   before, because a list item often keeps its text in a [p]. *)
+type reading =
+  { lines : line list
+  ; mark : string
+  ; words : string list
+  }
+
+let nothing_read = { lines = []; mark = ""; words = [] }
+let add_words words reading = { reading with words = words :: reading.words }
+
+(* A line break inside words is one space, as in HTML: only the elements of a
+   page end its lines. *)
+let end_line reading =
+  match String.concat "" (List.rev reading.words) |> String_util.collapse_whitespace with
+  | "" -> { reading with words = [] }
+  | words -> { nothing_read with lines = Prose (reading.mark ^ words) :: reading.lines }
+
+let add_line line reading = { nothing_read with lines = line :: (end_line reading).lines }
+
+(* In a block of code the words are what was written there. *)
+let end_code reading =
+  let code = String.concat "" (List.rev reading.words) in
+  if String_util.is_blank code then { reading with words = [] }
+  else { nothing_read with lines = Code code :: reading.lines }
+
+let start_code_line reading =
+  match reading.words with
+  | [] -> reading
+  | newest :: _ when String.ends_with ~suffix:"\n" newest -> reading
+  | _ :: _ -> add_words "\n" reading
+
+let shortest_fence = 3
+
+(* The fence is longer than any run of backticks inside, as CommonMark asks. It
+   is a line of its own, so the blank lines next to it say nothing. *)
+let fenced code =
+  let _, longest_run =
+    String.fold_left
+      (fun (run, longest) byte ->
+         let run = if Char.equal byte '`' then run + 1 else 0 in
+         run, max longest run)
+      (0, 0)
+      code
+  in
+  let fence = String.make (max shortest_fence (longest_run + 1)) '`' in
   let lines =
-    text
-    |> Re.replace_string horizontal_space_re ~by:" "
-    |> String.split_on_char '\n'
-    |> List.map String.trim
+    code
+    |> String.drop_first_while (Char.equal '\n')
+    |> String.drop_last_while Char.Ascii.is_white
   in
-  let buf = Buffer.create (String.length text) in
-  let previous_blank = ref true in
-  List.iter
-    (fun line ->
-      if String.equal line "" then (
-        if not !previous_blank then (
-          Buffer.add_char buf '\n';
-          previous_blank := true))
-      else (
-        if Buffer.length buf > 0 && not !previous_blank then Buffer.add_char buf '\n';
-        Buffer.add_string buf line;
-        previous_blank := false))
-    lines;
-  Buffer.contents buf |> Re.replace_string blank_lines_re ~by:"\n\n" |> String.trim
+  String.concat "\n" [ fence; lines; fence ]
 
-let rec render_markdown_node = function
-  | Markup_document.Text value -> value
-  | Markup_document.Element element ->
-    let content =
-      element.children |> List.map render_markdown_node |> String.concat ""
-    in
-    (match element.name with
-     | "a" ->
-       let label = Tool_misc_web_search.clean_search_text content in
-       (match List.assoc_opt ("", "href") element.attributes with
-        | Some href when valid_url href && not (String.equal label "") ->
-          Printf.sprintf "[%s](%s)" label href
-        | _ -> label)
-     | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" ->
-       let level = Char.code element.name.[1] - Char.code '0' in
-       let label = Tool_misc_web_search.clean_search_text content in
-       if String.equal label "" then "\n"
-       else "\n" ^ String.make level '#' ^ " " ^ label ^ "\n"
-     | "br" -> "\n"
-     | "li" -> "\n- " ^ content ^ "\n"
-     | "p" | "div" | "section" | "tr" | "table" | "ul" | "ol" ->
-       "\n" ^ content ^ "\n"
-     | _ -> content)
+let written = function
+  | Prose text | Row text -> text
+  | Heading { level; title } -> String.make level '#' ^ " " ^ title
+  | Code code -> fenced code
 
-let render_markdown nodes =
-  nodes |> List.map render_markdown_node |> String.concat "" |> normalize_markdown
+let words_of_line = function
+  | Prose text | Row text -> text
+  | Heading { level = _; title } -> title
+  | Code code -> String_util.collapse_whitespace code
 
-let render_extracted_text ~extract_mode html =
-  let readable, source = select_readable_nodes html in
-  let text =
-    match extract_mode with
-    | Markdown -> render_markdown readable
-    | Text ->
-      readable
-      |> List.map Markup_document.text_content
-      |> String.concat ""
-      |> Tool_misc_web_search.clean_search_text
+let lines_read reading = List.rev (end_line reading).lines
+let on_one_line reading = String.concat " " (List.map words_of_line (lines_read reading))
+
+(* What a cell says, when it adds no more than one line of prose. *)
+let cell_prose ~before ~after =
+  match after.lines with
+  | lines when lines == before.lines -> Some ""
+  | Prose text :: earlier when earlier == before.lines -> Some text
+  | [] | (Prose _ | Heading _ | Row _ | Code _) :: _ -> None
+
+(* What an element does to the lines of a page. *)
+type element_kind =
+  | Inline
+  | Line_break
+  | Link
+  | Block
+  | Heading_block of int
+  | List_item
+  | Table_row
+  | Preformatted
+
+let kind_of_element = function
+  | "br" -> Line_break
+  | "a" -> Link
+  | "h1" -> Heading_block 1
+  | "h2" -> Heading_block 2
+  | "h3" -> Heading_block 3
+  | "h4" -> Heading_block 4
+  | "h5" -> Heading_block 5
+  | "h6" -> Heading_block 6
+  | "li" -> List_item
+  | "tr" -> Table_row
+  | "listing" | "plaintext" | "pre" | "textarea" -> Preformatted
+  | "address" | "article" | "blockquote" | "body" | "caption" | "center" | "dd" | "details"
+  | "dialog" | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "header" | "hgroup"
+  | "hr" | "legend" | "main" | "menu" | "ol" | "optgroup" | "option" | "p" | "search" | "section"
+  | "summary" | "table" | "tbody" | "td" | "tfoot" | "th" | "thead" | "ul" -> Block
+  | _ -> Inline
+
+(* The parser has decoded the text of a node already. Reading it as HTML once
+   more would drop the [<int>] of a heading [List<int>]. *)
+let rec read mode reading = function
+  | Markup_document.Text text -> add_words text reading
+  | Markup_document.Element { name; attributes; children; _ } ->
+    let inside reading = List.fold_left (read mode) reading children in
+    let block reading = end_line (inside (end_line reading)) in
+    (match mode, kind_of_element name with
+     | (Markdown | Text), Inline | Text, Link -> inside reading
+     | (Markdown | Text), Line_break -> end_line reading
+     | (Markdown | Text), Block
+     | Text, (Heading_block _ | List_item | Table_row | Preformatted) -> block reading
+     | Markdown, Link ->
+       (match List.assoc_opt ("", "href") attributes with
+        | Some href when valid_url href ->
+          (match on_one_line (List.fold_left (read Text) nothing_read children) with
+           | "" -> add_words " " reading
+           | label -> add_words (Printf.sprintf "[%s](%s)" label href) reading)
+        | Some _ | None -> inside reading)
+     | Markdown, Heading_block level ->
+       (match on_one_line (inside nothing_read) with
+        | "" -> end_line reading
+        | title -> add_line (Heading { level; title }) reading)
+     | Markdown, List_item -> { (block { (end_line reading) with mark = "- " }) with mark = "" }
+     | Markdown, Table_row -> read_row { (end_line reading) with mark = "" } children
+     | Markdown, Preformatted -> end_code (List.fold_left read_code (end_line reading) children))
+
+(* A block element in code starts a line, as it does on the page. A heading
+   there is a heading: an RFC keeps its section titles in a [pre]. *)
+and read_code reading = function
+  | Markup_document.Text text -> add_words text reading
+  | Markup_document.Element { name; children; _ } as node ->
+    let inside reading = List.fold_left read_code reading children in
+    (match kind_of_element name with
+     | Inline | Link -> inside reading
+     | Line_break -> add_words "\n" reading
+     | Heading_block _ -> read Markdown (end_code reading) node
+     | Block | List_item | Table_row | Preformatted ->
+       start_code_line (inside (start_code_line reading)))
+
+(* A row whose cells say no more than a line each is one line. Any other row
+   lays out the page, and what its cells say follows in order. *)
+and read_row before children =
+  let is_cell = function
+    | Markup_document.Text text -> not (String_util.is_blank text)
+    | Markup_document.Element _ -> true
   in
-  text, source
+  let read_cell before cell =
+    let after = end_line (read Markdown before cell) in
+    after, cell_prose ~before ~after
+  in
+  let after, cells = List.fold_left_map read_cell before (List.filter is_cell children) in
+  if List.exists Option.is_none cells then after
+  else
+    match List.filter_map Fun.id cells with
+    | cells when List.for_all (String.equal "") cells -> before
+    | cells ->
+      let after_bar = function "" -> "|" | cell -> "| " ^ cell in
+      add_line (Row (String.concat " " (List.map after_bar cells))) before
+
+let render mode nodes =
+  let reading = List.fold_left (read mode) nothing_read nodes in
+  match mode with
+  | Markdown -> String.concat "\n" (List.map written (lines_read reading))
+  | Text -> on_one_line reading
 
 let content_type_base raw =
   match String.split_on_char ';' raw with
@@ -311,14 +418,32 @@ let content_kind_of_content_type = function
       else if String.starts_with ~prefix:"text/" base then Ok Plain_text
       else Error raw
 
-let normalize_raw_text text =
-  text |> Re.replace_string horizontal_space_re ~by:" " |> normalize_markdown
+(* What a fetched body says. *)
+type page =
+  { title : string option
+  ; description : string option
+  ; text : string
+  ; source : extraction_source
+  }
 
-let render_payload ~extract_mode ~content_kind payload =
+let read_page ~extract_mode ~content_kind body =
   match content_kind with
-  | Html -> render_extracted_text ~extract_mode payload
-  | Plain_text -> (normalize_raw_text payload, Raw_text)
-  | Json_text | Xml_text -> (String.trim payload, Raw_text)
+  | Html ->
+    let document = Markup_document.parse_html body in
+    let readable, source = select_readable_nodes document in
+    { title = title_of document
+    ; description = description_of document
+    ; text = render extract_mode readable
+    ; source
+    }
+  | Plain_text | Json_text | Xml_text ->
+    (* Indentation and blank lines are part of a source file. Only its line
+       ends are made alike. *)
+    let text =
+      String_util.replace_substring ~needle:"\r\n" ~by:"\n" body
+      |> String.drop_last_while Char.Ascii.is_white
+    in
+    { title = None; description = None; text; source = Raw_text }
 
 (* Deterministic truncation, following the head/tail window Hermes uses
    for web extracts: keep the opening three quarters and the closing
@@ -439,11 +564,10 @@ let outline_max_entries = 32
 (* Byte-offset map of the extraction's markdown ATX headings, in order.
    Offsets index the offloaded artifact, so every entry doubles as a
    read address for keeper_artifact_read(sha256, offset, max_bytes) —
-   the keeper picks a section instead of paging blindly. A one-bit
-   fence toggle keeps `#` lines inside ``` blocks out of the map;
-   imperfect fencing costs map precision, never correctness. Collection
-   stops at [outline_max_entries] while the total keeps counting, so
-   the marker can say how much of the document the map covers. *)
+   the keeper picks a section instead of paging blindly. A `#` line inside
+   a block of code is not a heading. Collection stops at
+   [outline_max_entries] while the total keeps counting, so the marker can
+   say how much of the document the map covers. *)
 let document_outline text =
   let total = String.length text in
   let line_end offset =
@@ -451,21 +575,31 @@ let document_outline text =
     | Some idx -> idx
     | None -> total
   in
-  let rec walk offset in_fence collected collected_count heading_total =
+  (* How many times [mark] opens the line, and what follows it. *)
+  let leading mark line =
+    let rest = String.drop_first_while (Char.equal mark) line in
+    String.length line - String.length rest, rest
+  in
+  (* [fence] is the length of the fence that opened the block of code the line
+     is in, 0 outside one. As in CommonMark, a line closes the block only with
+     at least as many backticks and nothing after them: {!fenced} opens with
+     more than the code itself has. *)
+  let rec walk offset fence collected collected_count heading_total =
     if offset >= total then List.rev collected, heading_total
     else
       let stop = line_end offset in
       let line = String.sub text offset (stop - offset) in
-      let line_len = String.length line in
-      let fence_line = String.starts_with ~prefix:"```" line in
       let heading =
-        (not in_fence) && (not fence_line)
+        fence = 0
         &&
-        let rec hashes i =
-          if i < line_len && Char.equal line.[i] '#' then hashes (i + 1) else i
-        in
-        let count = hashes 0 in
-        count >= 1 && count <= 6 && count < line_len && Char.equal line.[count] ' '
+        let level, rest = leading '#' line in
+        level >= 1 && level <= 6 && String.starts_with ~prefix:" " rest
+      in
+      let fence =
+        let ticks, rest = leading '`' line in
+        if fence = 0 then if ticks >= shortest_fence then ticks else 0
+        else if ticks >= fence && String_util.is_blank rest then 0
+        else fence
       in
       let collected, collected_count =
         if heading && collected_count < outline_max_entries then
@@ -473,10 +607,9 @@ let document_outline text =
         else collected, collected_count
       in
       let heading_total = if heading then heading_total + 1 else heading_total in
-      let in_fence = if fence_line then not in_fence else in_fence in
-      walk (stop + 1) in_fence collected collected_count heading_total
+      walk (stop + 1) fence collected collected_count heading_total
   in
-  walk 0 false [] 0 0
+  walk 0 0 [] 0 0
 
 let outline_block text =
   match document_outline text with
@@ -844,41 +977,25 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
           match content_kind_of_content_type response.content_type with
           | Error content_type -> Error (Unsupported_content_type content_type)
           | Ok content_kind ->
-              (* Parsing the document, the regex passes over it and the
-                 markdown rendering are pure CPU over [response.body]. On the
+              (* Parsing and rendering are pure CPU over [response.body]. On the
                  calling fiber they held the main domain 430-625 ms per fetch
-                 (2026-09-06 trace, label [tool masc_web_fetch]; the stack
-                 sample there was Markup's encoder and [extract_description]).
-                 The three run as one job on the domain pool when one is
-                 installed, and inline otherwise. [truncate_text] stays on the
-                 fiber: it offloads the full text to a file. *)
-              let title, description, (rendered, extraction_source) =
+                 (2026-09-06 trace, label [tool masc_web_fetch]), so they run
+                 as one job on the domain pool when one is installed.
+                 [truncate_text] stays on the fiber: it offloads the full text
+                 to a file. *)
+              let page =
                 Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-                  let title =
-                    match content_kind with
-                    | Html -> extract_title response.body
-                    | Plain_text | Json_text | Xml_text -> None
-                  in
-                  let description =
-                    match content_kind with
-                    | Html -> extract_description response.body
-                    | Plain_text | Json_text | Xml_text -> None
-                  in
-                  ( title
-                  , description
-                  , render_payload ~extract_mode ~content_kind response.body ))
+                  read_page ~extract_mode ~content_kind response.body)
               in
               let text, truncated, full_text_sha256 =
-                truncate_text ?base_path ~max_chars ~source_url:response.final_url ~title
-                  ~fetched_at_unix rendered
+                truncate_text ?base_path ~max_chars ~source_url:response.final_url ~title:page.title
+                  ~fetched_at_unix page.text
               in
               Ok
                 ( response
                 , status
                 , content_kind
-                , extraction_source
-                , title
-                , description
+                , page
                 , text
                 , truncated
                 , full_text_sha256 ))
@@ -944,9 +1061,7 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                         ( response
                         , http_status
                         , content_kind
-                        , extraction_source
-                        , title
-                        , description
+                        , page
                         , text
                         , truncated
                         , full_text_sha256 ) ->
@@ -959,7 +1074,7 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                             ("extract_mode", `String extract_mode_label);
                             ("content_kind", `String (content_kind_to_string content_kind));
                             ( "extraction_source",
-                              `String (extraction_source_to_string extraction_source) );
+                              `String (extraction_source_to_string page.source) );
                             ("text", `String text);
                             ("content_chars", `Int (String.length text));
                             ("truncated", `Bool truncated);
@@ -977,11 +1092,11 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                           | Some value -> [ ("downloaded_bytes", `Int value) ]
                           | None -> [])
                           @
-                          (match title with
+                          (match page.title with
                           | Some t -> [ ("title", `String t) ]
                           | None -> [])
                           @
-                          (match description with
+                          (match page.description with
                           | Some d -> [ ("description", `String d) ]
                           | None -> [])
                         in

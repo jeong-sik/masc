@@ -62,18 +62,8 @@ let with_cache_state preview cache_state =
   | `Assoc fields -> `Assoc (assoc_upsert fields "cache_state" (`String (Server_dashboard_surface.cache_state_to_string cache_state)))
   | _ -> preview
 
-(* Static whitespace-collapse PCRE, hoisted out of the per-call hot
-   path that runs once per normalised meta value. *)
-let whitespace_collapse_re =
-  Re.Pcre.re "[ \t\r\n]+" |> Re.compile
-
-let collapse_whitespace value =
-  value
-  |> Re.replace_string whitespace_collapse_re ~all:true ~by:" "
-  |> String.trim
-
 let normalize_text value =
-  value |> collapse_whitespace |> String_util.trim_nonempty
+  value |> String_util.collapse_whitespace |> String_util.trim_nonempty
 
 let preview_id url = Agent_core_sha256.(to_hex (digest_string url))
 

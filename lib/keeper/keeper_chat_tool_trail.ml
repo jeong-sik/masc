@@ -178,24 +178,6 @@ let rec value_text (json : Yojson.Safe.t) =
   | `Null -> None
 ;;
 
-let collapse_whitespace s =
-  let buf = Buffer.create (String.length s) in
-  let pending_space = ref false in
-  String.iter
-    (fun c ->
-      match c with
-      | ' ' | '\t' | '\n' | '\r' -> if Buffer.length buf > 0 then pending_space := true
-      | c ->
-        if !pending_space
-        then begin
-          Buffer.add_char buf ' ';
-          pending_space := false
-        end;
-        Buffer.add_char buf c)
-    s;
-  Buffer.contents buf
-;;
-
 (* A path is identified by its tail as much as its head, and '/' is always a
    UTF-8 boundary, so segments are the safe cut points. *)
 let keep_path_tail s =
@@ -212,7 +194,7 @@ let keep_path_tail s =
 ;;
 
 let shorten s =
-  let flat = collapse_whitespace s in
+  let flat = String_util.collapse_whitespace s in
   if String.length flat <= subject_max_bytes
   then flat
   else (

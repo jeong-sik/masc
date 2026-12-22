@@ -1,8 +1,8 @@
 (** Tool_misc_web_fetch — Fetch a URL and return cleaned text content.
 
-    Uses [curl] via [Tool_local_runtime_http] for HTTP GET, then applies
-    the shared HTML cleaning pipeline from [Tool_misc_web_search] to
-    strip tags, decode entities, and normalize whitespace.
+    Uses [curl] via [Tool_local_runtime_http] for HTTP GET. An HTML page is
+    parsed once ({!Markup_document}) and read into headings, links, list items,
+    table rows and code, or into plain words.
 
     Provides separate cache + rate-limit state (same env config keys as
     web_search) and optional [<title>] / [<meta name="description">]

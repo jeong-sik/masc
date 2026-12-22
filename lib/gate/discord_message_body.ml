@@ -109,7 +109,8 @@ let rec component parent slot node =
 ;;
 
 let embed node =
-  (* A website preview is fetched by Discord, not written by the author. *)
+  (* Even a rich embed can be a link preview. Its type tells us what to
+     display, never who wrote it. *)
   match Wire.string "type" node with
   | Some "rich" ->
     let rows = List.filter_map (fun field ->
@@ -230,7 +231,7 @@ let covered ids =
   | n -> [ Printf.sprintf "[스포일러로 가린 파일 %d개는 읽지 않았습니다]" n ]
 ;;
 
-let read message =
+let read_parts message =
   let listed = items "attachments" message in
   let body, attachments, unread =
     match flags message with
@@ -248,5 +249,25 @@ let read message =
       List.filter_map visible_file listed, unread
     | None -> [], [], Ids.empty
   in
-  body @ List.filter_map Attachment.description attachments @ covered unread, attachments
+  body @ List.filter_map Attachment.description attachments, attachments, covered unread
+;;
+
+let read message =
+  let display, attachments, notes = read_parts message in
+  (match notes with [] -> display | _ :: _ -> display @ notes), attachments
+;;
+
+let read_quote message =
+  let display, attachments, notes = read_parts message in
+  (* A forwarded snapshot omits the original author. Do not descend into
+     the snapshot or use its messages, mentions or attachment references. *)
+  let omitted key notice =
+    match items key message with [] -> [] | _ :: _ -> [ notice ]
+  in
+  let notes =
+    notes
+    @ omitted "sticker_items" "[stickers omitted from this quote]"
+    @ omitted "message_snapshots" "[forwarded messages omitted from this quote]"
+  in
+  display, attachments, notes
 ;;

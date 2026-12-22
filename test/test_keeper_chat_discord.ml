@@ -1681,6 +1681,35 @@ let test_draft_and_rich_messages_share_backoff () =
   | [ Error (Discord_rest_client.Rate_limited { retry_after_sec = 3.; _ }) ] -> ()
   | _ -> fail "referenced reply must retain the first rich delivery failure"
 
+let test_image_limit_cannot_leave_the_answer_as_a_draft () =
+  let pause = Masc_http_client.default_request_timeout_sec +. 1. in
+  let now = ref 0. and writes = ref [] and receipts = ref [] in
+  let note kind = writes := (kind, !now) :: !writes in
+  let result =
+    run_adapter ~now:(fun () -> !now) ~sleep:(fun seconds -> now := !now +. seconds)
+      ~post_message:(fun ~nonce:_ ~content:_ -> note "draft"; Ok "901")
+      ~edit_message:(fun ~message_id ~content ->
+        check string "PATCH targets the draft" "901" message_id;
+        check string "PATCH carries the settled answer" "answer" content;
+        note "answer"; Ok ())
+      ~send_message:(fun ~content:_ -> fail "the answer must reuse the draft")
+      ~send_embed:(fun ~reply_to_message_id:_ _ -> note "image"; limited_for pause)
+      ~on_visible_reply:(fun ~answer result ->
+        receipts := (Option.is_some answer, Result.is_ok result) :: !receipts)
+      [ reply_started; reply_text "draft "
+      ; Masc.Keeper_chat_events.Image_block
+          { url = "https://example.com/image.png"; caption = None }
+      ; reply_details "answer"; reply_finished ]
+  in
+  check (list (pair string (float 0.0001))) "the answer lands before the image waits and retries"
+    [ "draft", 0.; "answer", 0.; "image", 0.; "image", pause ] (List.rev !writes);
+  check (list (pair bool bool)) "the answer has one successful receipt" [ true, true ] !receipts;
+  match result with
+  | [ Error (Discord_rest_client.Rate_limited { retry_after_sec; _ }) ] ->
+    check (float 0.) "the failed image still reports its pause" pause retry_after_sec
+  | _ -> fail "the image refusal must remain visible to the caller"
+;;
+
 (* Discord paused the preview for longer than one request may take. The
    answer is what the reader waits for, so it waits all of that pause; only
    the preview's removal does not. *)
@@ -2770,6 +2799,8 @@ let () =
             test_rebinding_after_first_part_preserves_the_receipt
         ; test_case "draft and rich message POSTs share backoff" `Quick
             test_draft_and_rich_messages_share_backoff
+        ; test_case "an image 429 cannot leave the answer as a draft" `Quick
+            test_image_limit_cannot_leave_the_answer_as_a_draft
         ; test_case "the answer waits out a long pause" `Quick
             test_the_answer_waits_out_a_long_pause
         ; test_case "a fresh 429 on the final edit and upload" `Quick

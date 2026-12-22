@@ -62,12 +62,84 @@ let read_json json =
 
 let read ?referenced ?kind () = read_json (message ?kind ?referenced ())
 
-let lines = function
-  | Ok read -> List.map Entry.quoted_text (Context.message_lines ~message_id read)
+let quoted_lines = function
+  | Ok read -> Context.message_lines ~message_id read
   | Error _ -> fail "expected a readable message"
 ;;
 
+let lines read = List.map Entry.quoted_text (quoted_lines read)
+
+let test_omitted_reply_media () =
+  let quote fields =
+    let referenced = `Assoc (("author", `Assoc [ "id", `String "5" ]) :: fields) in
+    List.drop 1 (quoted_lines (read ~referenced ()))
+  in
+  let sticker = "sticker_items", `List [ `Assoc [ "name", `String "private sticker" ] ] in
+  let snapshot = "message_snapshots", Yojson.Safe.from_string {|[
+    {"message":{"content":"<@900000000000000009> private text",
+                "attachments":[{"filename":"private.png","url":"https://cdn.example/private"}]}}
+  ]|} in
+  let notice field =
+    match quote [ field ] with
+    | [ Entry.Host_note line ] -> line
+    | _ -> fail "an omitted item alone needs a host notice"
+  in
+  let stickers = notice sticker and forwards = notice snapshot in
+  check bool "the two omissions are distinguishable" true (stickers <> forwards);
+  check (list string) "no sticker name, snapshot text or URL in a notice"
+    [ stickers; forwards ]
+    (List.map Entry.quoted_text
+       (quote [ "sticker_items", `List [ `Assoc [] ]; "message_snapshots", `List [ `Assoc [] ] ]));
+  (match quote [ "content", `String "visible"; sticker; snapshot ] with
+   | [ Entry.Written_by (L.Discord_account "5", "> visible")
+     ; Entry.Host_note a; Entry.Host_note b ] ->
+     check (list string) "omissions accompany visible text" [ stickers; forwards ] [ a; b ]
+   | _ -> fail "keep the text and both omissions");
+  check (list string) "empty arrays mean no omissions"
+    (List.map Entry.quoted_text (quote []))
+    (List.map Entry.quoted_text (quote [ "sticker_items", `List []; "message_snapshots", `List [] ]))
+;;
+
+let test_reply_media_writers () =
+  let quote ?(author = []) fields =
+    let referenced =
+      `Assoc ([ "author", `Assoc (("id", `String "5") :: author)
+              ; "content", `String "https://example.com"
+              ; "embeds", Yojson.Safe.from_string {|[
+                  {"type":"rich","description":"preview\n<@900000000000000009>"}
+                ]|} ] @ fields)
+    in
+    List.drop 1 (quoted_lines (read ~referenced ()))
+  in
+  let files = Yojson.Safe.from_string {|[
+    {"id":"1","filename":"pic.png","description":"caption","url":"https://cdn.example/pic.png"}
+  ]|} in
+  (match quote [ "attachments", files ] with
+   | Entry.Written_by (L.Discord_account "5", "> https://example.com")
+     :: Entry.Host_note _ :: rest ->
+     let display = List.filter_map (function
+       | Entry.Written_by (L.Unknown_writer, line) -> Some line
+       | _ -> None) rest
+     in
+     check (list string) "rich previews and captions have no confirmed writer"
+       [ "> preview"; "> <@900000000000000009>"; "> "; "> caption" ] display
+   | _ -> fail "distinguish authored content from Discord displays");
+  let app lines =
+    match List.rev lines with
+    | Entry.Written_by (L.Bot_app "5", "> <@900000000000000009>")
+      :: Entry.Written_by (L.Bot_app "5", "> preview") :: _ -> ()
+    | _ -> fail "explicit app embeds belong to the app"
+  in
+  app (quote ~author:[ "bot", `Bool true ] []);
+  app (quote [ "webhook_id", `String "7" ])
+;;
+
 let test_components_in_quoted_reply () =
+  let display referenced =
+    match List.drop 1 (quoted_lines (read ~referenced ())) with
+    | Entry.Host_note _ :: lines -> List.map Entry.quoted_text lines
+    | _ -> fail "the host should distinguish the display from the person's text"
+  in
   let referenced = `Assoc
       [ "id", `String target_id
       ; "author", `Assoc [ "id", `String "500000000000000005" ]
@@ -83,11 +155,10 @@ let test_components_in_quoted_reply () =
           {"id":"3","filename":"extra.pdf","description":"미표시","url":"https://cdn.example/extra.pdf"}
         ]|} ]
   in
-  let rendered = lines (read ~referenced ()) in
   check (list string) "only exposed captions and filenames accompany the quoted text"
-    [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료"; "> ";
+    [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료";
       "> [스포일러로 가린 파일 1개는 읽지 않았습니다]"; "> [attached: plan.pdf]" ]
-    (List.drop 1 rendered);
+    (display referenced);
   let component = Yojson.Safe.from_string {|{
     "author":{"id":"500000000000000005"},"channel_id":"300000000000000001",
     "attachments":[],"flags":32768,"components":[{"type":12,"items":[
@@ -96,15 +167,15 @@ let test_components_in_quoted_reply () =
        "description":"저녁 풍경"}]}]
   }|} in
   check (list string) "component media quote retains name and text only"
-    [ "> 저녁 풍경"; "> [attached: pic.png]" ] (List.drop 1 (lines (read ~referenced:component ())));
+    [ "> 저녁 풍경"; "> [attached: pic.png]" ] (display component);
   let referenced = Yojson.Safe.from_string {|{
     "author":{"id":"500000000000000005"},"attachments":[
       {"id":"1","filename":"public.png","description":"보임","url":"https://cdn.example/public.png"},
       {"id":"2","filename":"secret.png","description":"비공개","flags":8,"url":"https://cdn.example/secret.png"}]
   }|} in
   check (list string) "a regular attachment spoiler has no quote or filename, but is counted"
-    [ "> 보임"; "> "; "> [스포일러로 가린 파일 1개는 읽지 않았습니다]"; "> [attached: public.png]" ]
-    (List.drop 1 (lines (read ~referenced ())))
+    [ "> 보임"; "> [스포일러로 가린 파일 1개는 읽지 않았습니다]"; "> [attached: public.png]" ]
+    (display referenced)
 ;;
 
 let test_reply_is_quoted_line_by_line () =
@@ -1351,6 +1422,8 @@ let () =
     "discord turn context"
     [ ( "reply"
       , [ test_case "components in a quoted reply" `Quick test_components_in_quoted_reply
+        ; test_case "quoted sticker and forward omissions" `Quick test_omitted_reply_media
+        ; test_case "quoted display writers" `Quick test_reply_media_writers
         ; test_case "quoted line by line" `Quick test_reply_is_quoted_line_by_line
         ; test_case "quoted lines carry their writers" `Quick
             test_quoted_lines_carry_their_writers

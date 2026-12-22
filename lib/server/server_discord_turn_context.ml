@@ -9,14 +9,18 @@ type unread =
   | Original_untyped
   | Deadline_exceeded
 
+type poster = This_bot | App | Account
+
 type reply =
   | Not_a_reply
   | Reply of
       { message_id : string
       ; author_id : string
       ; author_name : string option
-      ; from_this_bot : bool option
+      ; poster : poster
       ; content : string
+      ; display : Discord_message_body.t
+      ; notes : string list
       ; attachment_names : string list
       }
   | Reply_target_unnamed
@@ -117,12 +121,19 @@ let reply_of_referenced ~recall ~referenced ~message_id ~bot_user_id ~keeper_nam
          | Some (`String content) -> content
          | _ -> ""
        in
-       let rich_content, files = Discord_message_body.read referenced in
+       let poster =
+         if bot_user_id = Some author_id then This_bot
+         else if field "bot" author = Some (`Bool true)
+                 || Option.is_some (string_field "webhook_id" referenced)
+         then App
+         else Account
+       in
+       let display, files, notes = Discord_message_body.read_quote referenced in
        Reply
          { message_id
          ; author_id
          ; author_name = Discord_gateway_state.user_display_name author
-         ; from_this_bot = Option.map (String.equal author_id) bot_user_id
+         ; poster
          ; content =
              Discord_gateway_state.render_content
                ~self
@@ -131,7 +142,8 @@ let reply_of_referenced ~recall ~referenced ~message_id ~bot_user_id ~keeper_nam
                     ~recall
                     (Discord_gateway_state.resolved_mentions_of_message referenced))
                raw_content
-             |> (fun content -> Discord_message_body.append ~content rich_content)
+         ; display
+         ; notes
          ; attachment_names = List.map (fun file -> (Discord_attachment.metadata file).ia_filename) files
          })
 ;;
@@ -211,21 +223,20 @@ let one_line value =
 
 let reply_lines ~message_id:replying = function
   | Not_a_reply -> []
-  | Reply { message_id; author_id; author_name; from_this_bot; content; attachment_names } ->
-    (* The bot account's own post is an app's text, whoever it spoke for. *)
+  | Reply { message_id; author_id; author_name; poster; content; display; notes; attachment_names } ->
     let writer =
-      match from_this_bot with
-      | Some true -> Outside_text_laws.Bot_app author_id
-      | Some false | None -> Outside_text_laws.Discord_account author_id
+      match poster with
+      | This_bot | App -> Outside_text_laws.Bot_app author_id
+      | Account -> Outside_text_laws.Discord_account author_id
     in
     let author =
-      match from_this_bot with
-      | Some true ->
+      match poster with
+      | This_bot ->
         (* One bot account posts for every Keeper bound to it, for operator
            replies and for notices. *)
         "a message this bot account posted (it may be yours, an operator's or another \
          Keeper's)"
-      | Some false | None ->
+      | App | Account ->
         Printf.sprintf
           "a message by %s (user_id %s)"
           (match author_name with
@@ -233,26 +244,40 @@ let reply_lines ~message_id:replying = function
            | None -> author_id)
           author_id
     in
-    let body = if String.trim content = "" then [] else quoted content in
+    let written line = Keeper_input_entry.Written_by (writer, line) in
+    let note line = Keeper_input_entry.Host_note ("> " ^ line) in
+    let body text =
+      if String.trim text = "" then [] else List.map written (quoted text)
+    in
+    let body =
+      match poster with
+      | This_bot | App -> body (Discord_message_body.append ~content display)
+      | Account when Discord_message_body.is_empty display -> body content
+      | Account ->
+        let extra = Discord_message_body.append ~content:"" display in
+        body content
+        @ [ note "[Discord preview or media, writer unknown]" ]
+        @ List.map
+            (fun line -> Keeper_input_entry.Written_by (Outside_text_laws.Unknown_writer, line))
+            (quoted extra)
+    in
     let attached =
       match attachment_names with
       | [] -> []
-      | names -> [ "> [attached: " ^ one_line (String.concat ", " names) ^ "]" ]
+      | names -> [ written ("> [attached: " ^ one_line (String.concat ", " names) ^ "]") ]
     in
     let body =
-      match body @ attached with
-      | [] ->
-        [ "> (no visible text or attachment to quote)" ]
+      match body @ List.map note notes @ attached with
+      | [] -> [ note "(no visible text or attachment to quote)" ]
       | lines -> lines
     in
-    List.map
-      (fun line -> Keeper_input_entry.Written_by (writer, line))
+    written
       (Printf.sprintf
          "[message_id %s replies to %s, message_id %s]"
          replying
          author
-         message_id
-       :: body)
+         message_id)
+    :: body
   | Reply_target_unnamed ->
     [ Keeper_input_entry.Host_note
         (Printf.sprintf

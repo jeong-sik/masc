@@ -130,13 +130,11 @@ let test_preset_detail_live_roundtrip () =
     ; instructions = [ ("alpha.toml", "Focus on tests.") ]
     ; assignments = [ ("alpha", "default-runtime") ]
     ; lanes =
-        [ { owner =
-              Prompt_preset.Current_lane
-                (Runtime_schema.Builtin Standalone_lane.Librarian)
+        [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian
           ; enabled = true
-          ; slots = [ "slot-a" ]
-          ; max_output_tokens = Prompt_preset.Recorded (Some 2048)
-          ; thinking = Prompt_preset.Recorded None
+          ; steps = None
+          ; max_output_tokens = Some 2048
+          ; names_runtimes = false
           }
         ]
     }

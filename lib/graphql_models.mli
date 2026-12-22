@@ -15,10 +15,22 @@ type 'ctx types =
   ; connections : ('ctx, Models_connect_view.t option) Gql_field_error.Schema.typ
   }
 
+val request_value :
+  unit -> ('ctx, (string * Runtime_schema.request_value) option) Gql_field_error.Schema.typ
+
+val asked_fields :
+  request_value:
+    ('ctx, (string * Runtime_schema.request_value) option) Gql_field_error.Schema.typ ->
+  ('src -> Runtime_schema.order_step) ->
+  ('ctx, 'src) Gql_field_error.Schema.field list
+(** What a step asks for, for a type of whatever holds one. *)
+
 val types :
   standing:('ctx, Runtime_standing.standing option) Gql_field_error.Schema.typ ->
   failed_attempt:
     ('ctx, Runtime_candidate_backpressure.failed_attempt option) Gql_field_error.Schema.typ ->
+  request_value:
+    ('ctx, (string * Runtime_schema.request_value) option) Gql_field_error.Schema.typ ->
   'ctx types
 (** A type of one name is one value in a schema: those that both answer are
-    made once, and the two that other fields answer too are given. *)
+    made once, and the three that other fields answer too are given. *)

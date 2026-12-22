@@ -74,10 +74,6 @@ function gqlPresetsListing(names: readonly string[], unreadable: readonly unknow
 
 function gqlPresetDetail(raw: ReturnType<typeof show>) {
   const rest = decodePresetShow(raw)
-  const mapOptInt = (v: number | null | undefined) =>
-    v === undefined ? { state: 'UNRECORDED', value: null } : v === null ? { state: 'CLEARED', value: null } : { state: 'VALUE', value: v }
-  const mapOptBool = (v: boolean | null | undefined) =>
-    v === undefined ? { state: 'UNRECORDED', value: null } : v === null ? { state: 'CLEARED', value: null } : { state: 'VALUE', value: v }
   return {
     __typename: 'PresetDetailFound',
     directory: rest.directory,
@@ -85,8 +81,6 @@ function gqlPresetDetail(raw: ReturnType<typeof show>) {
       name: rest.preset.name,
       description: rest.preset.description,
       createdAt: rest.preset.created_at,
-      preservedLaneSettings: rest.preset.preserved_lane_settings,
-      skippedLanes: rest.preset.skipped_lanes,
       promptOverrides: rest.preset.prompt_overrides.map(o => ({
         key: o.key,
         value: o.value,
@@ -100,12 +94,17 @@ function gqlPresetDetail(raw: ReturnType<typeof show>) {
       })),
       assignments: rest.preset.assignments,
       lanes: rest.preset.lanes.map(l => ({
-        laneId: l.id,
-        available: l.available,
+        laneId: l.job,
         enabled: l.enabled,
-        slots: l.slots,
-        maxOutputTokens: mapOptInt(l.max_output_tokens),
-        thinking: mapOptBool(l.thinking),
+        steps: l.steps?.map(step => ({
+          service: step.service,
+          model: step.model,
+          effort: step.effort ?? null,
+          thinking: step.thinking ?? null,
+          ownAccounts: step.accounts ?? null,
+          request: Object.entries(step.request ?? {}).map(([key, value]) => ({ key, valueJson: JSON.stringify(value) })),
+        })) ?? null,
+        maxOutputTokens: l.max_output_tokens,
       })),
     },
     savedSettings: rest.saved_settings.status === 'unavailable'
@@ -262,8 +261,11 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(clears).toContain('judge.board')
     expect(clears).not.toContain('keeper.worldview')
     expect(text()).toContain('지금 설정과 다름')
-    expect(text()).toContain('max_output_tokens: 4096 · thinking: 지금 값 유지')
-    expect(text()).toContain('max_output_tokens: 지움 · thinking: 지움')
+    expect(Array.from(container.querySelectorAll('[data-testid="preset-job"] li'), step => step.textContent)).toEqual([
+      'claude-opus-5-6 high · claude-code · 계정 second',
+      'glm-5.3-flash 생각 끔 · zai · temperature 0.2',
+    ])
+    expect(text()).toContain('기본 순서를 따릅니다')
   })
 
   it('says why when the preset on the list is absent or cannot be read', async () => {
@@ -513,7 +515,6 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(runtimeTomlSourceGeneration.peek()).toBe(generation)
     const report = container.querySelector('[data-testid="preset-restore-report"]')!.textContent!
     expect(report).toContain('keeper TOML not found')
-    expect(report).toContain('capability catalog')
     expect(report).toContain('일부만 복원했습니다')
     expect(shellToasts.value.at(-1)?.tone).toBe('warning')
     await vi.waitFor(() => expect(server.reads('/api/v1/prompts')).toBe(catalogReads + 1))

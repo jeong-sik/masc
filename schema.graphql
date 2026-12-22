@@ -6305,11 +6305,6 @@ type PresetAssignment {
   runtime: String!
 }
 
-type PresetBoolSetting {
-  state: PresetSavedSettingState!
-  value: Boolean
-}
-
 type PresetDefaultPromptChange {
   key: String!
   savedSha256: String
@@ -6352,18 +6347,11 @@ type PresetInstruction {
   text: String!
 }
 
-type PresetIntSetting {
-  state: PresetSavedSettingState!
-  value: Int
-}
-
 type PresetLane {
   laneId: String!
-  available: Boolean!
   enabled: Boolean!
-  slots: [String!]!
-  maxOutputTokens: PresetIntSetting!
-  thinking: PresetBoolSetting!
+  steps: [PresetStep!]
+  maxOutputTokens: Int
 }
 
 type PresetManifest {
@@ -6375,11 +6363,6 @@ type PresetManifest {
   keepers: [String!]!
   assignmentCount: Int!
   laneCount: Int!
-}
-
-type PresetPreservedLaneSetting {
-  lane: String!
-  setting: String!
 }
 
 type PresetPromptFile {
@@ -6396,12 +6379,6 @@ type PresetPromptOverride {
   templateVariables: [String!]!
 }
 
-enum PresetSavedSettingState {
-  UNRECORDED
-  CLEARED
-  VALUE
-}
-
 type PresetSavedSettings {
   status: PresetSavedSettingsStatus!
   reason: String
@@ -6413,21 +6390,23 @@ enum PresetSavedSettingsStatus {
   UNAVAILABLE
 }
 
-type PresetSkippedLane {
-  lane: String!
-  reason: String!
-}
-
 type PresetSnapshot {
   name: String!
   description: String!
   createdAt: String!
-  preservedLaneSettings: [PresetPreservedLaneSetting!]!
-  skippedLanes: [PresetSkippedLane!]!
   promptOverrides: [PresetPromptOverride!]!
   instructions: [PresetInstruction!]!
   assignments: [PresetAssignment!]!
   lanes: [PresetLane!]!
+}
+
+type PresetStep {
+  service: String!
+  model: String!
+  effort: String
+  thinking: Boolean
+  ownAccounts: [String!]
+  request: [ModelRequestValue!]!
 }
 
 type PresetUnreadable {

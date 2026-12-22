@@ -3,8 +3,8 @@ import { restoreSummary } from './preset-restore-report'
 import { decodePresetRestored, type RestoreReport } from './presets-wire'
 import { committedRuntime, restored } from './presets-wire.test-fixture'
 
-// The fixture's report skips one keeper and one assignment; these start from
-// a report with nothing skipped and change one thing at a time.
+// The fixture's report skips one keeper; these start from a report with
+// nothing skipped and change one thing at a time.
 function report(runtime: unknown): RestoreReport {
   const base = restored('default', runtime)
   return decodePresetRestored({
@@ -12,7 +12,6 @@ function report(runtime: unknown): RestoreReport {
     report: {
       ...base.report,
       instructions: { ...base.report.instructions, skipped: [] },
-      skipped_assignments: [],
     },
   }).report
 }

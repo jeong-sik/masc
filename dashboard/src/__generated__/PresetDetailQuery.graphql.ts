@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<858cc054e03dfec491a353e96969174f>>
- * @relayHash 3075200e6c5e3a41cfce64cedbb5367e
+ * @generated SignedSource<<9c86b4d62d1660978311260af12d27d9>>
+ * @relayHash eb4c748dfbb2d9946a16c75423ef942a
  * @lightSyntaxTransform
  */
 
@@ -8,11 +8,10 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID a962bfd7b56d9d701cbab0bcff5684b477f3b7446731a093b89112f945447857
+// @relayRequestID b7a6eee9a0fe8dbef11592121b50d599374a55e0561c8252791ee3f0d43016de
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PresetDefaultPromptsStatus = "DIFFERS" | "MATCHES" | "UNKNOWN" | "%future added value";
-export type PresetSavedSettingState = "CLEARED" | "UNRECORDED" | "VALUE" | "%future added value";
 export type PresetSavedSettingsStatus = "DIFFERS" | "MATCHES" | "UNAVAILABLE" | "%future added value";
 export type PresetDetailQuery$variables = {
   name: string;
@@ -42,33 +41,27 @@ export type PresetDetailQuery$data = {
         readonly text: string;
       }>;
       readonly lanes: ReadonlyArray<{
-        readonly available: boolean;
         readonly enabled: boolean;
         readonly laneId: string;
-        readonly maxOutputTokens: {
-          readonly state: PresetSavedSettingState;
-          readonly value: number | null | undefined;
-        };
-        readonly slots: ReadonlyArray<string>;
-        readonly thinking: {
-          readonly state: PresetSavedSettingState;
-          readonly value: boolean | null | undefined;
-        };
+        readonly maxOutputTokens: number | null | undefined;
+        readonly steps: ReadonlyArray<{
+          readonly effort: string | null | undefined;
+          readonly model: string;
+          readonly ownAccounts: ReadonlyArray<string> | null | undefined;
+          readonly request: ReadonlyArray<{
+            readonly key: string;
+            readonly valueJson: string;
+          }>;
+          readonly service: string;
+          readonly thinking: boolean | null | undefined;
+        }> | null | undefined;
       }>;
       readonly name: string;
-      readonly preservedLaneSettings: ReadonlyArray<{
-        readonly lane: string;
-        readonly setting: string;
-      }>;
       readonly promptOverrides: ReadonlyArray<{
         readonly bytes: number;
         readonly key: string;
         readonly templateVariables: ReadonlyArray<string>;
         readonly value: string;
-      }>;
-      readonly skippedLanes: ReadonlyArray<{
-        readonly lane: string;
-        readonly reason: string;
       }>;
     };
     readonly savedSettings: {
@@ -112,55 +105,31 @@ v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "lane",
+  "name": "key",
   "storageKey": null
 },
 v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "reason",
+  "name": "bytes",
   "storageKey": null
 },
 v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "key",
+  "name": "status",
   "storageKey": null
 },
 v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "value",
+  "name": "reason",
   "storageKey": null
 },
-v6 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "bytes",
-  "storageKey": null
-},
-v7 = [
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "state",
-    "storageKey": null
-  },
-  (v5/*:: as any*/)
-],
-v8 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "status",
-  "storageKey": null
-},
-v9 = [
+v6 = [
   {
     "alias": null,
     "args": [
@@ -218,9 +187,9 @@ v9 = [
               {
                 "alias": null,
                 "args": null,
-                "concreteType": "PresetPreservedLaneSetting",
+                "concreteType": "PresetPromptOverride",
                 "kind": "LinkedField",
-                "name": "preservedLaneSettings",
+                "name": "promptOverrides",
                 "plural": true,
                 "selections": [
                   (v2/*:: as any*/),
@@ -228,36 +197,10 @@ v9 = [
                     "alias": null,
                     "args": null,
                     "kind": "ScalarField",
-                    "name": "setting",
+                    "name": "value",
                     "storageKey": null
-                  }
-                ],
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "concreteType": "PresetSkippedLane",
-                "kind": "LinkedField",
-                "name": "skippedLanes",
-                "plural": true,
-                "selections": [
-                  (v2/*:: as any*/),
-                  (v3/*:: as any*/)
-                ],
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "concreteType": "PresetPromptOverride",
-                "kind": "LinkedField",
-                "name": "promptOverrides",
-                "plural": true,
-                "selections": [
-                  (v4/*:: as any*/),
-                  (v5/*:: as any*/),
-                  (v6/*:: as any*/),
+                  },
+                  (v3/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -283,7 +226,7 @@ v9 = [
                     "name": "keeperFile",
                     "storageKey": null
                   },
-                  (v6/*:: as any*/),
+                  (v3/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -338,41 +281,79 @@ v9 = [
                     "alias": null,
                     "args": null,
                     "kind": "ScalarField",
-                    "name": "available",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
                     "name": "enabled",
                     "storageKey": null
                   },
                   {
                     "alias": null,
                     "args": null,
+                    "concreteType": "PresetStep",
+                    "kind": "LinkedField",
+                    "name": "steps",
+                    "plural": true,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "service",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "model",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "effort",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "thinking",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "ownAccounts",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "ModelRequestValue",
+                        "kind": "LinkedField",
+                        "name": "request",
+                        "plural": true,
+                        "selections": [
+                          (v2/*:: as any*/),
+                          {
+                            "alias": null,
+                            "args": null,
+                            "kind": "ScalarField",
+                            "name": "valueJson",
+                            "storageKey": null
+                          }
+                        ],
+                        "storageKey": null
+                      }
+                    ],
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
                     "kind": "ScalarField",
-                    "name": "slots",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": "PresetIntSetting",
-                    "kind": "LinkedField",
                     "name": "maxOutputTokens",
-                    "plural": false,
-                    "selections": (v7/*:: as any*/),
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": "PresetBoolSetting",
-                    "kind": "LinkedField",
-                    "name": "thinking",
-                    "plural": false,
-                    "selections": (v7/*:: as any*/),
                     "storageKey": null
                   }
                 ],
@@ -389,8 +370,8 @@ v9 = [
             "name": "savedSettings",
             "plural": false,
             "selections": [
-              (v8/*:: as any*/),
-              (v3/*:: as any*/)
+              (v4/*:: as any*/),
+              (v5/*:: as any*/)
             ],
             "storageKey": null
           },
@@ -402,7 +383,7 @@ v9 = [
             "name": "defaultPrompts",
             "plural": false,
             "selections": [
-              (v8/*:: as any*/),
+              (v4/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -411,7 +392,7 @@ v9 = [
                 "name": "changes",
                 "plural": true,
                 "selections": [
-                  (v4/*:: as any*/),
+                  (v2/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -448,7 +429,7 @@ v9 = [
         "kind": "InlineFragment",
         "selections": [
           (v1/*:: as any*/),
-          (v3/*:: as any*/)
+          (v5/*:: as any*/)
         ],
         "type": "PresetDetailUnavailable",
         "abstractKey": null
@@ -463,7 +444,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "PresetDetailQuery",
-    "selections": (v9/*:: as any*/),
+    "selections": (v6/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -472,19 +453,19 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "PresetDetailQuery",
-    "selections": (v9/*:: as any*/)
+    "selections": (v6/*:: as any*/)
   },
   "params": {
-    "cacheID": "3075200e6c5e3a41cfce64cedbb5367e",
-    "id": "a962bfd7b56d9d701cbab0bcff5684b477f3b7446731a093b89112f945447857",
+    "cacheID": "eb4c748dfbb2d9946a16c75423ef942a",
+    "id": "b7a6eee9a0fe8dbef11592121b50d599374a55e0561c8252791ee3f0d43016de",
     "metadata": {},
     "name": "PresetDetailQuery",
     "operationKind": "query",
-    "text": "query PresetDetailQuery(\n  $name: String!\n) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      directory\n      preset {\n        name\n        description\n        createdAt\n        preservedLaneSettings {\n          lane\n          setting\n        }\n        skippedLanes {\n          lane\n          reason\n        }\n        promptOverrides {\n          key\n          value\n          bytes\n          templateVariables\n        }\n        instructions {\n          keeperFile\n          bytes\n          text\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n          available\n          enabled\n          slots\n          maxOutputTokens {\n            state\n            value\n          }\n          thinking {\n            state\n            value\n          }\n        }\n      }\n      savedSettings {\n        status\n        reason\n      }\n      defaultPrompts {\n        status\n        changes {\n          key\n          savedSha256\n          currentSha256\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
+    "text": "query PresetDetailQuery(\n  $name: String!\n) {\n  preset(name: $name) {\n    __typename\n    ... on PresetDetailFound {\n      directory\n      preset {\n        name\n        description\n        createdAt\n        promptOverrides {\n          key\n          value\n          bytes\n          templateVariables\n        }\n        instructions {\n          keeperFile\n          bytes\n          text\n        }\n        assignments {\n          keeper\n          runtime\n        }\n        lanes {\n          laneId\n          enabled\n          steps {\n            service\n            model\n            effort\n            thinking\n            ownAccounts\n            request {\n              key\n              valueJson\n            }\n          }\n          maxOutputTokens\n        }\n      }\n      savedSettings {\n        status\n        reason\n      }\n      defaultPrompts {\n        status\n        changes {\n          key\n          savedSha256\n          currentSha256\n        }\n      }\n    }\n    ... on PresetDetailNotFound {\n      name\n    }\n    ... on PresetDetailUnavailable {\n      name\n      reason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "0870d472c016805a50d8cbf4639de0ba";
+(node as any).hash = "4e02faee3ab3176cb0d8685b6002868b";
 
 export default node;

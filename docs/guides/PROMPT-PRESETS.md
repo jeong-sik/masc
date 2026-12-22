@@ -1,7 +1,7 @@
 # Prompt Presets
 
 A saved preset groups prompt overrides, Keeper instructions, Runtime assignments
-and exact-output lane declarations. It does not replace the managed default
+and the settings of the internal jobs. It does not replace the managed default
 prompt files. Presets live under `<base-path>/.masc/presets/<name>/`.
 
 The Keeper instructions are those of the operator's registered Keepers. Everyone
@@ -34,8 +34,9 @@ A workspace or credential change invalidates the old selection and confirmation.
 ## TUI
 
 Open Config and use `p` to select the presets section. Use `n` to save the current
-settings, `u` twice to confirm restoration, and `r` to reread. The selected saved
-snapshot's details and the result explain preserved settings and skipped lanes.
+settings, `u` twice to confirm restoration, and `r` to reread. The result counts
+what was applied and skipped, and says why `runtime.toml` was not changed when
+it was refused.
 The chat commands also support `/preset`, `/preset show <name>`,
 `/preset save <name> [description]` and `/preset restore <name>`.
 Press `?` in the TUI for the keys that navigate and delete presets.
@@ -44,25 +45,29 @@ The existing TUI/API save can replace a preset of the same name. Use a new name
 when retaining an earlier snapshot. The web create-only save has different
 replacement semantics.
 
-## Earlier saved snapshots and partial results
+## What a restore writes to runtime.toml
 
-A lane request setting absent from the snapshot was not recorded and leaves the
-current declaration unchanged. Explicit JSON `null` removes the declaration;
-a recorded value restores that value. A lane unavailable in the current runtime
-stays visible in the saved contents but is excluded from runtime writes. Neither
-inspection nor restoration rewrites the original saved snapshot.
+A preset holds the assignments of `runtime.toml` and what the file says of each
+internal job: the steps the job lists, that it is off, and its output limit. A
+job without steps follows the default order, and the preset says so.
 
-An assignment unavailable under the current capability catalog, or an assignment
-or complete lane declaration the current Runtime writer refuses, keeps its
-current value. This includes saved Runtime IDs that are no longer configured.
-Other accepted settings can still restore. Review the
-reported exclusions: no replacement model is selected and lane candidate lists
-are not shortened to make them pass. A restore with exclusions is partial.
+All of it is one save of the model settings, judged as a save from the models
+screen is. When one part is refused, `runtime.toml` stays as it was and the
+result gives the reason. An assignment to an order the file no longer has is
+refused, and so is a job none of whose steps an account answers. No other model
+is put in its place.
 
-If the final Runtime write itself fails, its part is reported as failed. Prompt
-overrides and Keeper instructions have their own application results; inspect
-all of them.
-Overrides apply immediately, Keeper instructions take effect at the next up/turn,
-and the Runtime commit receipt separately describes file durability and running
-lane publication. Restoring `_autosave` applies the settings it captured, subject
-to the same per-surface report and the limitations described above.
+A Keeper the preset does not assign loses its assignment. A job the preset does
+not hold keeps what the file says of it.
+
+Prompt overrides and Keeper instructions have their own application results;
+inspect all of them. Overrides apply immediately, Keeper instructions take
+effect at the next up/turn, and the Runtime commit receipt separately describes
+file durability and running lane publication. Restoring `_autosave` applies the
+settings it captured, subject to the same per-surface report.
+
+## Presets of an earlier version
+
+A preset saved before jobs listed steps is not read. It is listed as unreadable
+with the version it has, and can still be deleted. Save the current settings
+under a new name.

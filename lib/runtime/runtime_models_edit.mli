@@ -6,6 +6,24 @@
     A request is a list of changes, each made on what the ones before it left.
     All of them come to one text or none does. *)
 
+(** What the file says of an internal job. *)
+type job =
+  { owner : Runtime_schema.exact_lane_owner
+  ; enabled : bool
+  ; max_output_tokens : int option
+  ; steps : Runtime_schema.order_step list option
+    (** [None] follows the default order. *)
+  ; names_runtimes : bool
+    (** It lists runtime ids, or says how all of them think. No change writes
+        either. *)
+  }
+
+val equal_job : job -> job -> bool
+
+val stated_jobs : Runtime_schema.config -> job list
+(** The jobs the file says something of. A job of MASC that is not here is on,
+    without an output limit of its own, and follows the default order. *)
+
 type order =
   { id : string
   ; steps : Runtime_schema.order_step list
@@ -95,6 +113,10 @@ type change =
         would be left without a step. No change writes an account back: its
         login or key is not something a request holds. *)
   | Set_context_cap of int option
+
+val stating : job -> change
+(** The [Set_job] that makes the file say this of the job. It does not write
+    what [names_runtimes] stands for. *)
 
 (** A step for the end of an order that is to call the new account. *)
 type call =

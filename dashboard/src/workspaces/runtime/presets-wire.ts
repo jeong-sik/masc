@@ -2,8 +2,8 @@
  * Prompt presets as the server sends them (`Prompt_preset`, #32777).
  *
  * A preset is a named snapshot of the prompt overrides, the keeper
- * instructions and the runtime.toml routing (keeper assignments and the
- * exact-output lanes), kept under `<base>/.masc/presets/<name>/`.
+ * instructions and what runtime.toml says of the keeper assignments and the
+ * internal jobs, kept under `<base>/.masc/presets/<name>/`.
  *
  * - `GET /api/v1/presets` counts what each preset holds, and names the
  *   directories it could not read.
@@ -53,8 +53,15 @@ const PresetListingSchema = Schema.Struct({
   unreadable: Schema.Array(Schema.Struct({ name: Schema.String, reason: Schema.String })),
 })
 
-const LaneSettingSchema = Schema.Struct({ lane: Schema.String, setting: Schema.String })
-const SkippedLaneSchema = Schema.Struct({ lane: Schema.String, reason: Schema.String })
+/** A step as a save of the model settings spells it: what it does not set is left out. */
+const StepSchema = Schema.Struct({
+  service: Schema.String,
+  model: Schema.String,
+  effort: Schema.optional(Schema.String),
+  thinking: Schema.optional(Schema.Boolean),
+  accounts: Schema.optional(Schema.Array(Schema.String)),
+  request: Schema.optional(Schema.Record({ key: Schema.String, value: Schema.Unknown })),
+})
 
 const DefaultPromptsSchema = Schema.Union(
   Schema.Struct({ status: Schema.Literal('unknown', 'matches') }),
@@ -72,8 +79,6 @@ const SnapshotSchema = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
   created_at: Schema.String,
-  preserved_lane_settings: Schema.Array(LaneSettingSchema),
-  skipped_lanes: Schema.Array(SkippedLaneSchema),
   prompt_overrides: Schema.Array(Schema.Struct({
     key: Schema.String,
     value: Schema.String,
@@ -87,14 +92,11 @@ const SnapshotSchema = Schema.Struct({
   })),
   assignments: Schema.Array(Schema.Struct({ keeper: Schema.String, runtime: Schema.String })),
   lanes: Schema.Array(Schema.Struct({
-    id: Schema.String,
-    available: Schema.Boolean,
+    job: Schema.String,
     enabled: Schema.Boolean,
-    slots: Schema.Array(Schema.String),
-    // Absent: the preset did not record it and a restore keeps the current
-    // declaration. Null: the preset removes it.
-    max_output_tokens: Schema.optional(Schema.NullOr(Schema.Int)),
-    thinking: Schema.optional(Schema.NullOr(Schema.Boolean)),
+    // Null: the job follows the default order.
+    steps: Schema.NullOr(Schema.Array(StepSchema)),
+    max_output_tokens: Schema.NullOr(Schema.Int),
   })),
 })
 
@@ -136,9 +138,6 @@ const RestoreReportSchema = Schema.Struct({
   instructions: PartResultSchema,
   runtime: RuntimeOutcomeSchema,
   default_prompts: DefaultPromptsSchema,
-  preserved_lane_settings: Schema.Array(LaneSettingSchema),
-  skipped_lanes: Schema.Array(SkippedLaneSchema),
-  skipped_assignments: Schema.Array(Schema.Struct({ keeper: Schema.String, reason: Schema.String })),
 })
 
 const PresetRestoredSchema = Schema.Struct({ ok: Schema.Literal(true), report: RestoreReportSchema })

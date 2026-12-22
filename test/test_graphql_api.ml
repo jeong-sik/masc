@@ -12435,18 +12435,14 @@ let test_preset_detail_query_union_and_cache () =
               name
               description
               createdAt
-              preservedLaneSettings { lane setting }
-              skippedLanes { lane reason }
               promptOverrides { key value bytes authoredAgainst templateVariables }
               instructions { keeperFile bytes text }
               assignments { keeper runtime }
               lanes {
                 laneId
-                available
                 enabled
-                slots
-                maxOutputTokens { state value }
-                thinking { state value }
+                steps { service model effort thinking ownAccounts request { key valueJson } }
+                maxOutputTokens
               }
             }
           }
@@ -12493,7 +12489,7 @@ let test_preset_detail_query_union_and_cache () =
     (unavail |> member "__typename" |> to_string);
   Alcotest.(check bool) "corrupt preset has non-empty reason" true
     (String.length (unavail |> member "reason" |> to_string) > 0);
-  (* 3. Valid saved preset exercising tri-state saved_setting and cache invalidation *)
+  (* 3. Valid saved preset and cache invalidation *)
   let make_snapshot description : Masc.Prompt_preset.snapshot =
     { name = "night-shift"
     ; description
@@ -12509,17 +12505,26 @@ let test_preset_detail_query_union_and_cache () =
     ; instructions = [ ("alpha.toml", "Focus on tests.") ]
     ; assignments = [ ("alpha", "default-runtime") ]
     ; lanes =
-        [ { owner = Masc.Prompt_preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian)
+        [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian
           ; enabled = true
-          ; slots = [ "slot-a" ]
-          ; max_output_tokens = Masc.Prompt_preset.Recorded (Some 2048)
-          ; thinking = Masc.Prompt_preset.Recorded None
+          ; steps =
+              Some
+                [ { service = Runtime_service.of_name "claude-code"
+                  ; model = "claude-opus-5-6"
+                  ; effort = None
+                  ; thinking = Some true
+                  ; accounts = Some [ "second" ]
+                  ; request = []
+                  }
+                ]
+          ; max_output_tokens = Some 2048
+          ; names_runtimes = false
           }
-        ; { owner = Masc.Prompt_preset.Unavailable_lane "retired_lane"
+        ; { owner = Runtime_schema.Builtin Standalone_lane.Verifier
           ; enabled = false
-          ; slots = []
-          ; max_output_tokens = Masc.Prompt_preset.Unrecorded
-          ; thinking = Masc.Prompt_preset.Unrecorded
+          ; steps = None
+          ; max_output_tokens = None
+          ; names_runtimes = false
           }
         ]
     }
@@ -12536,24 +12541,16 @@ let test_preset_detail_query_union_and_cache () =
   Alcotest.(check string) "v1 description" "v1 description"
     (snap_v1 |> member "description" |> to_string);
   let lanes = snap_v1 |> member "lanes" |> to_list in
-  Alcotest.(check int) "2 lanes" 2 (List.length lanes);
-  let l0 = List.nth lanes 0 in
-  let l1 = List.nth lanes 1 in
-  Alcotest.(check bool) "l0 available" true (l0 |> member "available" |> to_bool);
-  Alcotest.(check string) "l0 maxOutputTokens state" "VALUE"
-    (l0 |> member "maxOutputTokens" |> member "state" |> to_string);
-  Alcotest.(check int) "l0 maxOutputTokens value" 2048
-    (l0 |> member "maxOutputTokens" |> member "value" |> to_int);
-  Alcotest.(check string) "l0 thinking state" "CLEARED"
-    (l0 |> member "thinking" |> member "state" |> to_string);
-  Alcotest.(check bool) "l1 available" false (l1 |> member "available" |> to_bool);
-  Alcotest.(check string) "l1 laneId" "retired_lane" (l1 |> member "laneId" |> to_string);
-  Alcotest.(check string) "l1 maxOutputTokens state" "UNRECORDED"
-    (l1 |> member "maxOutputTokens" |> member "state" |> to_string);
-  Alcotest.(check int) "skippedLanes count" 1
-    (List.length (snap_v1 |> member "skippedLanes" |> to_list));
-  Alcotest.(check int) "preservedLaneSettings count" 2
-    (List.length (snap_v1 |> member "preservedLaneSettings" |> to_list));
+  Alcotest.(check (list string)) "the jobs" [ "librarian_exact"; "verifier_exact" ]
+    (List.map (fun lane -> lane |> member "laneId" |> to_string) lanes);
+  let own = List.nth lanes 0 in
+  let following = List.nth lanes 1 in
+  Alcotest.(check (list string)) "the models of a job that lists steps" [ "claude-opus-5-6" ]
+    (own |> member "steps" |> to_list
+     |> List.map (fun step -> step |> member "model" |> to_string));
+  Alcotest.(check int) "its output limit" 2048 (own |> member "maxOutputTokens" |> to_int);
+  Alcotest.(check bool) "a job that follows the default order has no steps" true
+    (Yojson.Safe.equal (following |> member "steps") `Null);
   (* Overwriting preset invalidates detail cache *)
   ok_or_fail "save preset v2"
     (Masc.Prompt_preset.save ~base_path (make_snapshot "v2 updated"));

@@ -2,7 +2,7 @@
 // `Prompt_preset.*_to_json` write them, extra fields included.
 
 export const manifest = (name: string, extra: Record<string, unknown> = {}) => ({
-  schema_version: 2,
+  schema_version: 3,
   name,
   description: `${name} description`,
   created_at: '2026-10-07T02:15:46Z',
@@ -10,7 +10,7 @@ export const manifest = (name: string, extra: Record<string, unknown> = {}) => (
   override_keys: ['keeper.worldview'],
   keepers: ['code-reviewer', 'muse'],
   assignment_count: 2,
-  lane_count: 1,
+  lane_count: 2,
   ...extra,
 })
 
@@ -21,13 +21,11 @@ export const listing = (names: readonly string[], unreadable: readonly unknown[]
 })
 
 export const snapshot = (name: string) => ({
-  schema_version: 2,
+  schema_version: 3,
   name,
   description: `${name} description`,
   created_at: '2026-10-07T02:15:46Z',
   default_revisions: null,
-  preserved_lane_settings: [{ lane: 'verifier_exact', setting: 'thinking' }],
-  skipped_lanes: [{ lane: 'retired_exact', reason: 'lane is unavailable in this runtime; no declaration is changed' }],
   prompt_overrides: [{
     key: 'keeper.worldview',
     value: '<world>\n잘한 일은 증거로 남긴 일이다.\n</world>',
@@ -44,8 +42,16 @@ export const snapshot = (name: string) => ({
     { keeper: 'muse', runtime: 'glm-coding.glm-5.3' },
   ],
   lanes: [
-    { id: 'verifier_exact', available: true, enabled: true, slots: ['glm-coding.glm-5.3-flash'], max_output_tokens: 4096 },
-    { id: 'retired_exact', available: false, enabled: false, slots: [], max_output_tokens: null, thinking: null },
+    {
+      job: 'verifier_exact',
+      steps: [
+        { service: 'claude-code', model: 'claude-opus-5-6', effort: 'high', accounts: ['second'] },
+        { service: 'zai', model: 'glm-5.3-flash', thinking: false, request: { temperature: 0.2 } },
+      ],
+      enabled: true,
+      max_output_tokens: 4096,
+    },
+    { job: 'librarian_exact', steps: null, enabled: false, max_output_tokens: null },
   ],
 })
 
@@ -72,9 +78,6 @@ export const restored = (name: string, runtime: unknown = { effect: 'runtime_com
     },
     runtime,
     default_prompts: { status: 'matches', changes: [] },
-    preserved_lane_settings: [],
-    skipped_lanes: [],
-    skipped_assignments: [{ keeper: 'muse', reason: 'runtime glm-coding.glm-5.3 is not in the capability catalog' }],
   },
 })
 

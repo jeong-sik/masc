@@ -10166,14 +10166,13 @@ let test_wave4_layer3_wire_codecs () =
                 "autosave": "_autosave",
                 "prompt_overrides": { "applied": ["a"], "skipped": [] },
                 "instructions": { "applied": ["alpha"], "skipped": [] },
-                "runtime": { "status": "committed" },
-                "skipped_lanes": [],
-                "skipped_assignments": []
+                "runtime": { "status": "failed", "error": "no order is called \"gone\"" }
               }
             }|}))
   in
-  Alcotest.(check string) "preset restore runtime_status" "committed"
-    prep.runtime_status;
+  Alcotest.(check bool) "preset restore says why the file was left" true
+    (prep.runtime_outcome
+    = Wire_runtime.Preset_runtime_failed "no order is called \"gone\"");
   (* 6. Runtime params *)
   let params =
     expect_ok "decode_runtime_params"

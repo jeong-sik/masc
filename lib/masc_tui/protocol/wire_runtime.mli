@@ -1720,10 +1720,15 @@ type preset_detail = {
   lane_ids : string list;
 }
 
+type preset_runtime_outcome =
+  | Preset_runtime_unchanged
+  | Preset_runtime_committed
+  | Preset_runtime_failed of string  (** Why the file stands as it was. *)
+
 type preset_restore_report = {
   restored : string;
   autosave : string;
-  runtime_status : string;
+  runtime_outcome : preset_runtime_outcome;
   overrides_applied_count : int;
   instructions_applied_count : int;
   skipped_count : int;

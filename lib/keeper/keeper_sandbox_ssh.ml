@@ -162,7 +162,12 @@ let own_endpoint_claim ~base_path ~keeper_name =
      | None ->
        (match List.find_map unread others with
         | Some (keeper, unread) -> Endpoint_maybe_named_by { endpoint; keeper; unread }
-        | None -> Endpoint_named_alone endpoint))
+        | None ->
+          (match Keeper_types_profile.snapshot_invalid_file_names snapshot with
+           | keeper :: _ ->
+             Endpoint_maybe_named_by
+               { endpoint; keeper; unread = "invalid Keeper declaration filename" }
+           | [] -> Endpoint_named_alone endpoint)))
 ;;
 
 type credential_kept =

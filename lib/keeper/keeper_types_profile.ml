@@ -214,9 +214,23 @@ let load_keeper_declaration_for_base_path ~base_path name =
   let keeper_toml_path =
     Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name
   in
-  if not (Env_config_core.existing_file keeper_toml_path)
-  then declaration_not_found ~expected_path:keeper_toml_path name
-  else
+  let exact_file =
+    if not (Env_config_core.existing_file keeper_toml_path)
+    then Ok false
+    else
+      Safe_ops.list_dir_safe (Filename.dirname keeper_toml_path)
+      |> Result.map (List.exists (String.equal (Filename.basename keeper_toml_path)))
+  in
+  match exact_file with
+  | Ok false -> declaration_not_found ~expected_path:keeper_toml_path name
+  | Error detail ->
+    Error
+      { keeper_path = keeper_toml_path
+      ; failing_path = keeper_toml_path
+      ; kind = Read_error
+      ; detail
+      }
+  | Ok true ->
     match load_keeper_toml keeper_toml_path with
     | Error _ as error -> error
     | Ok (loaded_name, defaults) ->
@@ -304,6 +318,11 @@ let index_keeper_profile_declarations declarations =
 
 let snapshot_configured_keeper_names snapshot = snapshot.configured_names
 let snapshot_declarations snapshot = snapshot.declarations.rows
+let snapshot_invalid_file_names snapshot =
+  File_names.elements snapshot.file_names
+  |> List.filter (fun name -> Result.is_error (Keeper_id.Keeper_name.of_string name))
+;;
+
 let snapshot_has_file snapshot name = File_names.mem name snapshot.file_names
 let snapshot_keeper_declaration snapshot name =
   match Hashtbl.find_opt snapshot.declarations.by_name name with

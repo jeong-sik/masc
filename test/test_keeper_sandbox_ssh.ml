@@ -885,7 +885,17 @@ let test_the_endpoint_a_keeper_alone_names () =
   check string "a Keeper known to name it is reported first" "solo-box also named by keeper-c"
     (claim ~keeper_name:"keeper-b");
   check string "a Keeper whose own declaration does not read" "own declaration unread"
-    (claim ~keeper_name:"keeper-d")
+    (claim ~keeper_name:"keeper-d");
+  Unix.unlink (Filename.concat base_path ".masc/config/keepers/keeper-d.toml");
+  save
+    (Filename.concat base_path ".masc/config/keepers/Alpha.toml")
+    "[keeper]\nname = \"alpha\"\n";
+  (match Keeper_types_profile.load_keeper_declaration_for_base_path ~base_path "alpha" with
+   | Error { kind = Declaration_not_found _; _ } -> ()
+   | Error error -> fail (Keeper_types_profile.keeper_toml_load_error_to_string error)
+   | Ok _ -> fail "a differently cased file cannot declare alpha");
+  check string "an omitted declaration blocks deletion of a possibly shared endpoint"
+    "build-box maybe named by Alpha" (claim ~keeper_name:"keeper-a")
 ;;
 
 (* The files bootstrap writes for an entry go with the entry only when they

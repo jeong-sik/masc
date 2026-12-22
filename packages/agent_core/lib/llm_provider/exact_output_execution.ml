@@ -241,6 +241,7 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
            [Provider_registry.provider_name_of_config] gives it elsewhere. *)
         Complete_common.emit_token_usage_metrics
           (Metrics.get_global ())
+          ~request_stream:false
           ~provider:
             (Provider_config.string_of_provider_kind
                (Exact_output_plan.provider_kind plan))

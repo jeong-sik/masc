@@ -85,7 +85,7 @@ let metrics_of_probe probe =
   ; on_http_status =
       (fun ~provider:_ ~model_id:_ ~status -> probe.statuses <- status :: probe.statuses)
   ; on_token_usage =
-      (fun ~provider:_ ~model_id:_ ~input_tokens ~output_tokens ->
+      (fun { input_tokens; output_tokens; _ } ->
         probe.token_usage <- (input_tokens, output_tokens) :: probe.token_usage)
   ; on_tool_calls =
       (fun ~provider:_ ~model_id:_ ~count ->
@@ -641,7 +641,7 @@ let test_metric_delivery ~stream () =
     ; on_error = (fun ~provider:_ ~model_id:_ ~message:_ ~reason:_ -> reject "error")
     ; on_tool_calls = (fun ~provider:_ ~model_id:_ ~count:_ -> reject "tools")
     ; on_token_usage =
-        (fun ~provider:_ ~model_id:_ ~input_tokens:_ ~output_tokens:_ -> reject "tokens")
+        (fun _ -> reject "tokens")
     }
   in
   let content =

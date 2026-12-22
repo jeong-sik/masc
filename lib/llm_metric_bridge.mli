@@ -45,6 +45,7 @@ val emit_usage_details
   -> ?cache_read_input_tokens:int
   -> ?reasoning_output_tokens:int
   -> ?request_stream:bool
+  -> ?response_model:string
   -> ?finish_reason:string
   -> provider:string
   -> model_id:string

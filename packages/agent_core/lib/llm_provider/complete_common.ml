@@ -345,6 +345,7 @@ let emit_tool_call_metrics (metrics : Metrics.t) ~provider ~model_id resp =
 
 let emit_token_usage_metrics
       (metrics : Metrics.t)
+      ~request_stream
       ~provider
       ~model_id
       (resp : Types.api_response)
@@ -364,8 +365,14 @@ let emit_token_usage_metrics
   match valid input_tokens, valid output_tokens with
   | None, None -> ()
   | input_tokens, output_tokens ->
-    Metrics.deliver (fun () ->
-      metrics.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens)
+    Metrics.report_token_usage
+      ?response_model:(Types.reported_model_id resp)
+      ~request_stream
+      metrics
+      ~provider
+      ~model_id
+      ~input_tokens
+      ~output_tokens
 ;;
 
 (* The provider-kind sum currently contains only HTTP-backed transports. Keep

@@ -6965,7 +6965,7 @@ let exercise_token_usage ?reasoning ?compatibility ?cache ?reported_cache stream
         let reports = ref [] in
         let metrics =
           { Metrics.noop with on_token_usage =
-              (fun ~provider:_ ~model_id:_ ~input_tokens ~output_tokens ->
+              (fun { input_tokens; output_tokens; _ } ->
                 reports := (input_tokens, output_tokens) :: !reports) }
         in
         let outcome =

@@ -160,6 +160,16 @@ val board_reactions_lookup :
   Board.reaction_summary list option
 (** Preserve unavailable rows through the optional dashboard serializer fields. *)
 
+val board_current_vote_lookup :
+  reader:Masc_board_handlers.Board_access.reader ->
+  voter:string option ->
+  targets:(Board.reaction_target_type * string) list ->
+  Board.reaction_target_type * string ->
+  Board.vote_direction option option
+(** {!board_current_vote_for_post} and {!board_current_vote_for_comment} for
+    many targets from one reading of the Board, made when [targets] is given. A
+    target that was not in [targets] has no known vote. *)
+
 (** {1 Dashboard helpers} *)
 
 val board_comment_dashboard_json :

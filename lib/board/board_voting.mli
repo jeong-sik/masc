@@ -33,11 +33,19 @@ type receipt = private {
 
 val current_for_reader :
   store -> reader:Board_access.reader -> voter:string ->
-  target_type:reaction_target_type -> target_id:string ->
+  target:reaction_target_type * string ->
   (vote_direction option, board_error) Result.t
 (** Read the parent, its audience and the vote in one observation. A
     non-reader gets the same miss as an absent target. Reader callbacks run
     outside the store locks, before any vote or voter error is exposed. *)
+
+val current_for_reader_batch :
+  store -> reader:Board_access.reader -> voter:string ->
+  targets:(reaction_target_type * string) list ->
+  (vote_direction option, board_error) Result.t list
+(** {!current_for_reader} for each target, in the order given, from one
+    observation: the store's locks are taken once however many targets there
+    are. *)
 
 val public_after_hooks : store -> receipt -> bool
 (** Only a vote published on a public parent can have a detailed stream

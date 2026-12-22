@@ -137,12 +137,20 @@ let dashboard_board_payload
       in
       let karma_map = Board_dispatch.get_all_karma ~reader () in
       let get_karma author = Option.value ~default:0 (List.assoc_opt author karma_map) in
+      let current_vote_for =
+        board_current_vote_lookup ~reader ~voter
+          ~targets:
+            (List.map
+               (fun (post : Board.post) ->
+                  (Board.Reaction_post, Board.Post_id.to_string post.id))
+               paged)
+      in
       let posts_json =
         List.map
           (fun (post : Board.post) ->
              let author = Board.Agent_id.to_string post.author in
              let post_id = Board.Post_id.to_string post.id in
-             let current_vote = board_current_vote_for_post ~reader ~voter ~post_id in
+             let current_vote = current_vote_for (Board.Reaction_post, post_id) in
              board_post_dashboard_json
                ?current_vote
                ~author_karma:(get_karma author)

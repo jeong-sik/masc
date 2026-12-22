@@ -69,20 +69,21 @@ let trail_of name = Some ("```\n\xe2\x94\x94 " ^ name ^ "\n```")
 
 let test_final_split_preserves_overflow () =
   let input = String.concat "" (List.init 420 (fun _ -> "word ")) in
-  match D.final_messages ~text:input ~trail:None with
-  | [ head; overflow ] ->
+  match D.final_parts ~text:input ~trail:None with
+  | [ head; overflow ], None ->
       check int "head capped at Discord limit" 2000 (String.length head);
       check int "overflow preserves tail" (String.length input - 2000)
         (String.length overflow);
       check string "reconstructed final text" input (head ^ overflow)
-  | messages -> failf "expected two messages, got %d" (List.length messages)
+  | _ -> fail "expected two answer chunks without a supplementary message"
 
 let test_final_split_redacts_before_chunking () =
   let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz" in
-  let full =
-    String.concat ""
-      (D.final_messages ~text:("prefix " ^ secret ^ " suffix") ~trail:None)
+  let chunks, activity =
+    D.final_parts ~text:("prefix " ^ secret ^ " suffix") ~trail:None
   in
+  check (option string) "no supplementary message" None activity;
+  let full = String.concat "" chunks in
   check bool "redaction marker present" true (contains full "[REDACTED]");
   check bool "raw secret removed" false (contains full secret)
 
@@ -101,7 +102,12 @@ let test_final_split_keeps_the_trail_whole () =
   List.iter
     (fun text_len ->
       let text = String.make text_len 'x' in
-      let messages = D.final_messages ~text ~trail in
+      let chunks, activity = D.final_parts ~text ~trail in
+      let last_length = 1 + ((text_len - 1) mod 2000) in
+      check (option string) "only overflowing activity is supplementary"
+        (if last_length + 1 + String_util.utf8_length block > 2000 then trail else None)
+        activity;
+      let messages = chunks @ Option.to_list activity in
       check bool (Printf.sprintf "%d: the trail block is whole" text_len) true
         (whole_trail_in messages);
       List.iter
@@ -259,12 +265,12 @@ let test_runtime_attempt_discards_unfinished_text_and_keeps_tool_trail () =
       check bool "prior tool evidence is retained" true (contains content "Read")
   | posts -> failf "expected one final POST, got %d" (List.length posts)
 
-let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply =
+let reply_details ?terminal_stream_scope ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply =
   Masc.Keeper_chat_events.Reply_details
     { reply
     ; turn_outcome
     ; turn_ref = Ids.Turn_ref.make ~trace_id:"discord-reply" ~absolute_turn:1
-    ; terminal_stream_scope = None
+    ; terminal_stream_scope
     }
 
 let test_streamed_response_owner_survives_retry () =
@@ -763,7 +769,7 @@ let test_checkpoint_outcome_delivers_its_status () =
    attempt created, and a PATCH writes the intended text over the partial text
    that message may hold. The fixture answers the create-message requests
    with [post_results] in order and fails a reply posted as a fresh message. *)
-let run_reply_with_unanswered_posts ?reply_to_message_id ?note_target ?delete_message
+let run_reply_with_unanswered_posts ?now ?reply_to_message_id ?note_target ?delete_message
     ~post_results events =
   let nonces_made = ref 0 in
   let fresh_nonce () =
@@ -778,7 +784,7 @@ let run_reply_with_unanswered_posts ?reply_to_message_id ?note_target ?delete_me
   let posts = ref [] in
   let edits = ref [] in
   let outcomes =
-    run_adapter ~fresh_nonce ?reply_to_message_id ?note_target ?delete_message
+    run_adapter ~fresh_nonce ?now ?reply_to_message_id ?note_target ?delete_message
       ~post_message:(fun ~nonce ~content ->
         posts := (Discord_rest_client.nonce_to_string nonce, content) :: !posts;
         match !post_results with
@@ -1005,8 +1011,9 @@ let test_combined_figure_lengths () =
       ~available_bytes:(Attachment_store.max_video_bytes ()) source in
     check (list string) "uploaded in source order" expected
       (List.map Rest.upload_media_type projected.files);
-    check (list string) "no split within an aligned table" [ projected.content ]
-      (D.final_messages ~text:projected.content ~trail:None);
+    check (pair (list string) (option string)) "no split within an aligned table"
+      ([ projected.content ], None)
+      (D.final_parts ~text:projected.content ~trail:None);
     projected.content
   in
   let together = check_message (expanding_table ^ "\n\n" ^ expanding_table) [ "text/plain" ] in
@@ -1048,7 +1055,8 @@ let test_table_upload_is_part_of_answer () =
     match !receipts with
     | [ (has_answer, outcome) ] ->
       check bool "only the full answer names the turn" expected_answer has_answer;
-      check bool "the visible receipt follows the table upload" true (outcome = upload)
+      check bool "the visible receipt follows the table upload" true
+        (outcome = Result.map_error (fun _ -> Connector_laws.Possibly_visible) upload)
     | _ -> fail "expected one visible reply receipt"
   in
   let lost = Error (Rest.Network "private upload detail") in
@@ -1364,12 +1372,12 @@ let test_answered_retry_writes_its_text_over_the_returned_message () =
 (* #57193: the channel keeps the turn's answer. These runs use the tags the
    stream bridge gives one runtime attempt: each provider response is its own
    scope, and a tool call starts inside the response that asked for it. *)
-let said scope text =
+let said ?(generation = 1) scope text =
   Masc.Keeper_chat_events.Text_delta
     { text
     ; response =
         Masc.Keeper_chat_events.Observed_response
-          { response_generation = 1; response_scope = scope }
+          { response_generation = generation; response_scope = scope }
     }
 
 let tool_occurrence scope : Masc.Keeper_chat_events.tool_stream_occurrence =
@@ -1387,6 +1395,174 @@ let tool_ended scope name =
     { occurrence = tool_occurrence scope; tool_call_id = Some (name ^ "-call") }
 
 let run_finished = Masc.Keeper_chat_events.Run_finished { run_id = "run-answer" }
+
+let refused_write =
+  Error (Discord_rest_client.Http_status { request_id = "refused"; code = 403; body_bytes = 0 })
+
+let check_receipt ~expected ~answer ?now ?(post = fun ~nonce:_ ~content:_ -> fail "unexpected preview")
+    ?(patch = fun ~message_id:_ ~content:_ -> fail "unexpected edit")
+    ?(delete = fun ~message_id:_ -> fail "unexpected delete")
+    ?(send = fun ~content:_ -> fail "unexpected message")
+    ?(embed = fun ~reply_to_message_id:_ _ -> fail "unexpected embed") events =
+  let receipts = ref [] in
+  let results =
+    run_adapter ?now ~post_message:post ~edit_message:patch ~delete_message:delete
+      ~send_message:send ~send_embed:embed
+      ~on_visible_reply:(fun ~answer result ->
+        receipts := (Option.is_some answer, result) :: !receipts)
+      (reply_started :: events @ [ reply_finished ])
+  in
+  check bool "the operator sees a delivery problem" true
+    (match results with [Error _] -> true | _ -> false);
+  check bool "visible receipt and answer reference match" true
+    (!receipts = List.map (fun outcome -> answer, outcome) expected)
+
+let test_receipt_distinguishes_refusal_from_lost_confirmations () =
+  let open Connector_laws in
+  let only ~expected result =
+    check_receipt ~answer:false ~expected:[Error expected]
+      ~send:(fun ~content:_ -> result) [reply_details "Ready."]
+  in
+  only ~expected:Nothing_visible refused_write;
+  only ~expected:Nothing_visible
+    (Error (Discord_rest_client.Rate_limited { request_id = "wait"; retry_after_sec = 1. }));
+  only ~expected:Possibly_visible lost_post;
+  only ~expected:Possibly_visible
+    (Error (Discord_rest_client.Http_status { request_id = "timeout"; code = 408; body_bytes = 0 }));
+  let parts = ref 0 in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible]
+    ~send:(fun ~content:_ ->
+      incr parts;
+      if !parts = 1 then Ok () else refused_write)
+    [reply_details (String.make (Discord_rest_client.message_content_limit + 1) 'x')];
+  check int "exactly the two required parts" 2 !parts
+
+let test_receipt_preserves_nonce_and_draft_evidence () =
+  let open Connector_laws in
+  let post ~nonce:_ ~content:_ = Ok "draft" in
+  let patch ~message_id:_ ~content:_ = refused_write in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible] ~post ~patch
+    [reply_text "same "];
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~post ~patch
+    [reply_text "earlier "; reply_details "Final."];
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~post ~patch
+    [reply_text "earlier "; Masc.Keeper_chat_events.event_error "stopped"];
+  let attempts = ref 0 in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible] ~patch
+    ~post:(fun ~nonce:_ ~content:_ -> incr attempts; if !attempts = 1 then lost_post else Ok "draft")
+    [reply_text "preview "; reply_details "Done."];
+  check int "one nonce recovery" 2 !attempts;
+  let again = ref false in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible]
+    ~post:(fun ~nonce:_ ~content:_ ->
+      if !again then refused_write else (again := true; lost_post))
+    [reply_text "same "]
+
+let advancing_clock () =
+  let time = ref 0. in
+  fun () -> time := !time +. 10.; !time
+
+let test_refused_preview_stops_until_settlement () =
+  let open Connector_laws in
+  let events first =
+    [ first; said 1 "is "; said 1 "still "; said 1 "pending. "
+    ; reply_details ~terminal_stream_scope:1 "Answer is still pending." ]
+  in
+  let posts = ref [] and sent = ref [] in
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~now:(advancing_clock ())
+    ~post:(fun ~nonce:_ ~content -> posts := content :: !posts; refused_write)
+    ~send:(fun ~content -> sent := content :: !sent; refused_write)
+    (events (said 1 "Answer "));
+  check (list string) "no later previews after the first refusal" ["Answer "] !posts;
+  check (list string) "settlement still sends the full reply" ["Answer is still pending."] !sent;
+  let lost_then_refused first expected retry =
+    let attempts = ref [] in
+    check_receipt ~answer:false ~expected:[Error expected] ~now:(advancing_clock ())
+      ~post:(fun ~nonce ~content ->
+        attempts := (Discord_rest_client.nonce_to_string nonce, content) :: !attempts;
+        match !attempts with [_] -> lost_post | _ -> refused_write)
+      (events first);
+    check_one_reply_nonce "only settlement follows a refused retry"
+      ["Answer "; retry; "Answer is still pending."] (List.rev !attempts)
+  in
+  lost_then_refused (said 1 "Answer ") Possibly_visible "Answer is ";
+  lost_then_refused (said 0 "Answer ") Nothing_visible "is "
+
+let test_rate_limit_preserves_preview_retry () =
+  let outcomes, posts, edits =
+    run_reply_with_unanswered_posts ~now:(advancing_clock ())
+      ~post_results:[lost_post; limited_for 3.; Ok "recovered"]
+      [ reply_started; reply_text "a "; reply_text "b "; reply_text "c "; reply_finished ]
+  in
+  check_single_ok "rate limited retry recovers" outcomes;
+  check_one_reply_nonce "retry after the pause still uses the original nonce"
+    ["a "; "a b "; "a b c "] posts;
+  check (list (pair string string)) "recovered draft and terminal edit"
+    ["recovered", "a b c "; "recovered", "a b c "] edits
+
+let test_selected_response_prefix_receipt () =
+  let open Connector_laws in
+  let post ~nonce:_ ~content:_ = Ok "draft" in
+  let patch ~message_id:_ ~content:_ = refused_write in
+  let answer = reply_details ~terminal_stream_scope:1 "Answer is pending." in
+  let prefix = said 1 "Answer is pending." in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible] ~post ~patch
+    [prefix; answer];
+  let attempts = ref [] in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible]
+    ~post:(fun ~nonce ~content ->
+      attempts := (Discord_rest_client.nonce_to_string nonce, content) :: !attempts;
+      match !attempts with [_] -> lost_post | _ -> refused_write)
+    [prefix; answer];
+  check_one_reply_nonce "a lost prefix can survive a refused final POST"
+    ["Answer is "; "Answer is pending."] (List.rev !attempts);
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~post ~patch
+    [said 0 "Answer is "; answer];
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] ~post ~patch
+    [prefix; said ~generation:2 1 "pending."; answer];
+  let with_trail selected expected =
+    check_receipt ~answer:false ~expected:[Error expected] ~now:(advancing_clock ()) ~post
+      ~patch:(fun ~message_id:_ ~content ->
+        if String.equal content ("Answer is pending.\n" ^ Option.get (trail_of "Read"))
+        then refused_write else Ok ())
+      [ said 0 "Checking. "; tool_started 0 "Read"; tool_ended 0 "Read"; selected; answer ]
+  in
+  with_trail (said 1 "Answer is pending. ") Possibly_visible;
+  with_trail (said 1 "pending.") Nothing_visible
+
+let test_media_only_and_cleanup_receipts () =
+  let open Connector_laws in
+  let empty = reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply "" in
+  let photo path = Masc.Keeper_chat_events.Image_block
+    { url = "https://example.com/" ^ path ^ ".png"; caption = None } in
+  let post ~nonce:_ ~content:_ = Ok "draft" in
+  let delete ~message_id:_ = refused_write in
+  check_receipt ~answer:false ~expected:[] ~post ~delete
+    [reply_text "earlier "; empty];
+  check_receipt ~answer:false ~expected:[Ok ()] ~post ~delete
+    ~embed:(fun ~reply_to_message_id:_ _ -> Ok ())
+    [reply_text "earlier "; photo "new"; empty];
+  check_receipt ~answer:false ~expected:[Error Nothing_visible]
+    ~embed:(fun ~reply_to_message_id:_ _ -> refused_write)
+    [photo "new"; empty];
+  let writes = ref 0 in
+  check_receipt ~answer:false ~expected:[Error Possibly_visible]
+    ~embed:(fun ~reply_to_message_id:_ _ ->
+      incr writes;
+      if !writes = 1 then refused_write else Ok ())
+    [photo "a"; photo "b"; empty];
+  let audio = Masc.Keeper_chat_events.Audio_block
+    { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
+    ; message_text = "absent"; duration_sec = None } in
+  check_receipt ~answer:false ~expected:[Error Nothing_visible] [audio; empty]
+
+let test_trail_failure_keeps_complete_receipt () =
+  let writes = ref 0 in
+  check_receipt ~answer:true ~expected:[Ok ()]
+    ~send:(fun ~content:_ -> incr writes; if !writes = 1 then Ok () else refused_write)
+    [tool_started 0 "Read"; tool_ended 0 "Read";
+     reply_details (String.make Discord_rest_client.message_content_limit 'x')];
+  check int "the trail is a separate message" 2 !writes
 
 type discord_call =
   | Posted of string
@@ -2139,7 +2315,14 @@ let () =
             test_streaming_single_word_waits_for_final_send
         ] )
     ; ( "final-delivery"
-      , [ test_case "preserves overflow" `Quick
+      , [ test_case "typed multipart receipts" `Quick test_receipt_distinguishes_refusal_from_lost_confirmations
+        ; test_case "draft and nonce evidence" `Quick test_receipt_preserves_nonce_and_draft_evidence
+        ; test_case "refused preview stops until settlement" `Quick test_refused_preview_stops_until_settlement
+        ; test_case "rate limit preserves the retry" `Quick test_rate_limit_preserves_preview_retry
+        ; test_case "only the selected response supplies partial evidence" `Quick test_selected_response_prefix_receipt
+        ; test_case "media receipts do not depend on cleanup" `Quick test_media_only_and_cleanup_receipts
+        ; test_case "separate trail failure leaves the answer complete" `Quick test_trail_failure_keeps_complete_receipt
+        ; test_case "preserves overflow" `Quick
             test_final_split_preserves_overflow
         ; test_case "redacts before chunking" `Quick
             test_final_split_redacts_before_chunking

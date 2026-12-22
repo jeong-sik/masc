@@ -9,10 +9,13 @@ type preview =
       ; stable_rev : string list
       }
 
-type t =
-  { preview : preview
-  ; settled : (Keeper_chat_blocks.connector_projection * Ids.Turn_ref.t) option
+type settlement =
+  { projection : Keeper_chat_blocks.connector_projection
+  ; turn : Ids.Turn_ref.t
+  ; selected : Keeper_chat_events.text_response option
   }
+
+type t = { preview : preview; settled : settlement option }
 
 let empty = { preview = Nothing_open; settled = None }
 
@@ -57,15 +60,6 @@ let tool_call_started t = { t with preview = Nothing_open }
 
 let attempt_restarted t = { t with preview = Nothing_open }
 
-let settle t (details : Keeper_chat_events.reply_details) =
-  { t with
-    settled =
-      Some
-        ( Keeper_chat_blocks.connector_projection
-            ~turn_outcome:details.turn_outcome ~reply:(Some details.reply)
-        , details.turn_ref )
-  }
-
 (* A token extends the draft in constant time. Only materialize the
    response when the connector can publish a preview or a final reply. *)
 let text_of_parts = function
@@ -83,9 +77,39 @@ let stable_preview t =
   | Nothing_open -> ""
   | Writing { stable_rev; _ } -> text_of_parts stable_rev
 
+let preview_response t =
+  match t.preview with
+  | Nothing_open -> None
+  | Writing { response; _ } -> Some response
+
+let settle t (details : Keeper_chat_events.reply_details) =
+  let projection =
+    Keeper_chat_blocks.connector_projection
+      ~turn_outcome:details.turn_outcome ~reply:(Some details.reply)
+  in
+  let selected =
+    match projection with
+    | Keeper_chat_blocks.Connector_status _ | Connector_no_visible_reply -> None
+    | Connector_text text ->
+      match preview_response t, details.terminal_stream_scope with
+      | Some (Observed_response owner as response), Some scope
+        when Int.equal owner.response_scope scope -> Some response
+      (* The server can replay its canonical answer in chunks without a
+         provider scope. Only the complete replay identifies that answer. *)
+      | Some Server_text, None when String.equal (preview t) text -> Some Server_text
+      | (Some (Observed_response _ | Server_text) | None), (Some _ | None) -> None
+  in
+  { t with settled = Some { projection; turn = details.turn_ref; selected } }
+
+let selected_response t =
+  match t.settled, t.preview with
+  | Some { selected; _ }, (Nothing_open | Writing _) -> selected
+  | None, Writing { response = Server_text; _ } -> Some Server_text
+  | None, (Nothing_open | Writing { response = Observed_response _; _ }) -> None
+
 let final t =
   match t.settled, t.preview with
-  | Some (projection, _), (Nothing_open | Writing _) -> Some projection
+  | Some { projection; _ }, (Nothing_open | Writing _) -> Some projection
   | None, Writing { response = Keeper_chat_events.Server_text; parts_rev; _ } ->
       let text = text_of_parts parts_rev in
       if String.equal (String.trim text) "" then None
@@ -96,11 +120,8 @@ let final t =
 
 let answer_turn t =
   match t.settled with
-  | Some (Keeper_chat_blocks.Connector_text _, turn) -> Some turn
-  | Some
-      ( ( Keeper_chat_blocks.Connector_status _
-        | Keeper_chat_blocks.Connector_no_visible_reply ),
-        _ )
+  | Some { projection = Keeper_chat_blocks.Connector_text _; turn; _ } -> Some turn
+  | Some { projection = (Connector_status _ | Connector_no_visible_reply); _ }
   | None ->
       None
 

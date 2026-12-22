@@ -52,6 +52,13 @@ val create_with_config :
 val config : t -> config
 (** Resolved cache configuration. *)
 
+val user_info_for_display :
+  t -> user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result option
+(** Like {!display_label}, but keeps the profile so a caller can check the
+    account and workspace before using a name. [Some (Error _)] reports a
+    fresh failure once. [None] means an empty ID or a failure still inside
+    this directory's failure TTL. *)
+
 val display_label : t -> user_id:string -> string option
 (** The user's display label by Slack's documented precedence
     ([profile.display_name], then [profile.real_name], then the legacy

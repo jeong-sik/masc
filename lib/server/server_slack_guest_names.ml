@@ -27,11 +27,31 @@ let key (guest : Guests.guest) (bot : Slack_app.bot_identity) =
 
 (* A name is optional even after authorization has committed. Transport errors
    and exceptions can carry request or response material. Keep it out of logs. *)
+let warn (guest : Guests.guest) kind =
+  Log.Server.warn ~keeper_name:guest.keeper_name "Slack guest name unavailable error=%s" kind
+;;
+
+let error_kind (error : Slack_rest_client.error) =
+  match error with
+  | Network (Request_failed (Timed_out _ | Idle_timed_out _)) -> "timeout"
+  | Network (Pool_unavailable | Request_failed
+      (Connect_failed _ | Connect_held_back _ | Body_limit_exceeded _
+      | Exchange_failed _ | Invalid_request _)) -> "network"
+  | Http_status { code; _ } -> Printf.sprintf "http_%d" code
+  | Slack_api { error; _ } ->
+    (match Slack_app.slack_api_error_of_string error with
+     | Missing_scope -> "missing_scope"
+     | Auth_rejected _ -> "auth_rejected"
+     | Transient _ -> "transient"
+     | Unknown _ -> "slack_api")
+  | Other _ -> "other"
+;;
+
 let best_effort (guest : Guests.guest) f =
   try f () with
   | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
   | _ ->
-    Log.Server.warn "Slack guest name unavailable keeper=%s" guest.keeper_name;
+    warn guest "exception";
     None
 ;;
 
@@ -57,7 +77,10 @@ let checked_name (guest : Guests.guest) = function
     when String.equal info.user_id guest.user_id
          && Option.exists (String.equal guest.sender_team_id) info.team_id ->
     Slack_user_directory.label_of_user_info info
-  | Ok _ | Error _ -> None
+  | Ok _ -> None
+  | Error error ->
+    warn guest (error_kind error);
+    None
 ;;
 
 let observe ~base_path ~authorize ~resolve (guest : Guests.guest) =
@@ -96,7 +119,9 @@ let from_socket ~base_path ~team_id ~bot_token ~authorize ~directory ~name (gues
     match name, directory with
     | Some _, _ | None, None -> name
     | None, Some directory ->
-      checked_name guest (Slack_user_directory.user_info directory ~user_id:guest.user_id)
+      Option.bind
+        (Slack_user_directory.user_info_for_display directory ~user_id:guest.user_id)
+        (checked_name guest)
   in
   observe ~base_path ~authorize ~resolve guest
 ;;

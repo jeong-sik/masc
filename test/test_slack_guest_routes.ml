@@ -496,6 +496,73 @@ let named ?(user_id = "U0GUEST1") ?(team_id = Some "T0TEAM1") display_name () =
      ; team_id; is_bot = Some false }
 ;;
 
+let check_name_warnings keeper_name kinds f =
+  let open Log.Ring in
+  let since_seq = match recent ~limit:1 () with [] -> -1 | entry :: _ -> entry.seq in
+  let value = f () in
+  let warnings =
+    recent ~since_seq ~module_filter:"Server" ~min_level:(Log.level_to_int Log.Warn)
+      ~order:`Oldest_first ()
+    |> List.map (fun entry ->
+      Alcotest.(check bool) "warning" true (entry.level = Log.Warn);
+      Alcotest.(check bool) "no request or response details" true (entry.details = `Null);
+      entry.keeper_name, entry.message)
+  in
+  Alcotest.(check (list (pair (option string) string))) "only Keeper and error kind"
+    (List.map (fun kind -> Some keeper_name, "Slack guest name unavailable error=" ^ kind) kinds)
+    warnings;
+  value
+;;
+
+let check_socket_lookups keeper_name lookup =
+  let now = ref 0. and calls = ref 0 in
+  let directory error =
+    Slack_user_directory.create ~success_ttl_sec:100. ~failure_ttl_sec:5.
+      ~now:(fun () -> !now)
+      ~fetch:(fun ~user_id:_ -> incr calls; Error error) ()
+  in
+  let failed = directory (Slack_rest_client.refusal_of_code ~messages:[ "private" ] "missing_scope") in
+  let twice () = lookup failed; lookup failed in
+  check_name_warnings keeper_name [ "missing_scope" ] twice;
+  Alcotest.(check int) "one call across messages" 1 !calls;
+  now := 5.;
+  check_name_warnings keeper_name [ "missing_scope" ] twice;
+  Alcotest.(check int) "one retry when the failure expires" 2 !calls;
+  List.iter (fun (kind, error) ->
+    check_name_warnings keeper_name [ kind ] (fun () -> lookup (directory error)))
+    [ "slack_api", Slack_rest_client.refusal_of_code "unknown private detail"
+    ; "http_503", Slack_rest_client.Http_status { code = 503; body = "private response" }
+    ; "timeout", Slack_rest_client.Network
+        (Masc_http_client.Request_failed (Masc_http_client.Pool.Timed_out { after_seconds = 5. }))
+    ; "other", Slack_rest_client.Other "private detail"
+    ]
+;;
+
+let name_failures_leave_the_grant_live () =
+  with_routes (fun t routes ->
+    Fun.protect ~finally:close_apps @@ fun () ->
+    open_app ();
+    let users_info ~token:_ ~user_id:_ =
+      Error (Slack_rest_client.refusal_of_code ~messages:[ "private" ] "missing_scope")
+    in
+    let base_path = t.F.base_path in
+    let naming =
+      { routes with G.learn_guest_name = Server_slack_guest_names.learn ~base_path ~users_info }
+    in
+    let grant_id =
+      check_name_warnings person_keeper [ "missing_scope" ] (fun () ->
+        granted naming t.F.worker_session (person_body ()))
+    in
+    let sender = guest grant_id in
+    check_socket_lookups person_keeper (fun directory ->
+      Alcotest.(check (option string)) "no name" None
+        (Server_slack_guest_names.from_socket ~base_path ~team_id:"T0TEAM1"
+           ~bot_token:"xoxb-fixture" ~authorize:(fun () -> true) ~directory:(Some directory)
+           ~name:None sender));
+    Alcotest.(check (list string)) "the invitation remains live"
+      [ person_entry grant_id sender.user_id ] (listed routes t.F.worker_session person_keeper))
+;;
+
 let a_person_guest_is_listed_with_the_name_seen () =
   with_routes (fun t routes ->
     let seen = granted routes t.worker_session (person_body ()) in
@@ -639,6 +706,8 @@ let () =
     ; ( "names"
       , [ Alcotest.test_case "a person guest is listed with the name seen" `Quick
             a_person_guest_is_listed_with_the_name_seen
+        ; Alcotest.test_case "failed name lookups leave the grant live" `Quick
+            name_failures_leave_the_grant_live
         ; Alcotest.test_case "a granted person's name is asked for once" `Quick
             a_granted_person_s_name_is_asked_for_once
         ; Alcotest.test_case "a name is learned through the Keeper's own app" `Quick

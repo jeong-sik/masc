@@ -337,6 +337,11 @@ type slice_view =
   ; slv_coverage : Lane_addon_types.coverage list
   }
 
+type 'ctx bundle =
+  { query_fields : ('ctx, unit) Schema.field list
+  ; ask_typ : ('ctx, ask_row_view option) Schema.typ
+  }
+
 type request =
   { config : Workspace.config
   ; inspect_all_cache :
@@ -1278,7 +1283,18 @@ let make_types () =
   let ask_typ =
     Schema.obj "LaneAddonAsk"
       ~fields:
-        [ Schema.field "declarationId"
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.guid)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : ask_row_view) ->
+              Graphql_node_ref.(
+                encode
+                  (Lane_addon
+                     (Ask
+                        { declaration_id = r.arv_declaration_id
+                        ; ask_id = r.arv_ask_id
+                        }))))
+        ; Schema.field "declarationId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.arv_declaration_id)
@@ -1817,6 +1833,7 @@ let make_types () =
   ( addons_result_typ
   , addons_as_snapshot
   , addons_as_unavailable
+  , ask_typ
   , asks_result_typ
   , asks_as_list
   , asks_as_mismatch
@@ -2011,7 +2028,38 @@ let run_package_preview ~config ~manifest_path =
 (* Field constructor                                                         *)
 (* ------------------------------------------------------------------------- *)
 
-let make_fields ?(receipt_readers = fun _ ->
+(* [laneAddonAsks] and the [LaneAddonAsk] Node read the same questions, so a
+   damaged log fails both. *)
+let read_installation_questions (auth : authorized) =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Lane_addon_runtime.installation_questions ~config:auth.request.config)
+
+let ask_row_view ~declaration_id ask_id
+    ((ask : Lane_addon_asks.ask), resolution) =
+  { arv_declaration_id = declaration_id
+  ; arv_title = ask.title
+  ; arv_ask_id = ask_id
+  ; arv_asked_at = ask.asked_at
+  ; arv_context = ask.context
+  ; arv_questions = ask.questions
+  ; arv_resolution = resolution
+  }
+
+let load_ask auth
+    ({ declaration_id; ask_id } : Graphql_node_ref.lane_addon_ask) =
+  match read_installation_questions auth with
+  | Error detail -> Graphql_node_ref.Failed detail
+  | Ok grouped -> (
+      match
+        Option.bind
+          (List.assoc_opt declaration_id grouped)
+          (List.assoc_opt ask_id)
+      with
+      | None -> Graphql_node_ref.Hidden
+      | Some row ->
+          Graphql_node_ref.Found (ask_row_view ~declaration_id ask_id row))
+
+let make_bundle ?(receipt_readers = fun _ ->
     Error (Gql_field_error.Forbidden "Webhook receipt authority unavailable")) ~authorize () =
   let receipt_typ = Schema.obj "LaneAddonWebhookReceipt" ~fields:
     [ Schema.field "observedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
@@ -2026,6 +2074,7 @@ let make_fields ?(receipt_readers = fun _ ->
   let ( addons_result_typ
       , addons_as_snapshot
       , addons_as_unavailable
+      , ask_typ
       , asks_result_typ
       , asks_as_list
       , asks_as_mismatch
@@ -2048,6 +2097,7 @@ let make_fields ?(receipt_readers = fun _ ->
       , action_as_unavailable ) =
     make_types ()
   in
+  let query_fields =
   [ Schema.io_field "laneAddonWebhookReceipts"
       ~typ:(Schema.list (Schema.non_null receipt_typ))
       ~args:Arg.[ arg "installationId" ~typ:(non_null string);
@@ -2161,10 +2211,7 @@ let make_fields ?(receipt_readers = fun _ ->
             | Error (`Mismatch detail) -> Ok (asks_as_mismatch detail)
             | Ok () -> (
                 let include_resolved = Option.value ~default:false include_resolved in
-                match
-                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                    (fun () -> Lane_addon_runtime.installation_questions ~config)
-                with
+                match read_installation_questions auth with
                 | Error detail -> Ok (asks_as_unavailable detail)
                 | Ok grouped ->
                     let asks =
@@ -2175,19 +2222,8 @@ let make_fields ?(receipt_readers = fun _ ->
                                  include_resolved
                                  || Keeper_ask_operator_projection.ask_row_is_open
                                       resolution)
-                          |> List.map
-                               (fun
-                                 ( ask_id
-                                 , ((ask : Lane_addon_asks.ask), resolution) )
-                               ->
-                                 { arv_declaration_id = declaration_id
-                                 ; arv_title = ask.title
-                                 ; arv_ask_id = ask_id
-                                 ; arv_asked_at = ask.asked_at
-                                 ; arv_context = ask.context
-                                 ; arv_questions = ask.questions
-                                 ; arv_resolution = resolution
-                                 }))
+                          |> List.map (fun (ask_id, row) ->
+                                 ask_row_view ~declaration_id ask_id row))
                         grouped
                     in
                     Ok (asks_as_list asks))))
@@ -2347,6 +2383,8 @@ let make_fields ?(receipt_readers = fun _ ->
                     | Ok receipt -> Ok (action_as_receipt receipt)
                     | Error msg -> Error (Gql_field_error.Failed msg)))))
   ]
+  in
+  { query_fields; ask_typ }
 
 module For_testing = struct
   let with_image_inspector inspector f =

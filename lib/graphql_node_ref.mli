@@ -3,7 +3,8 @@
     A global id is the padded standard-alphabet Base64 text of
     ["<TypeName>:<field>"]. [<TypeName>] is the GraphQL type name of the object
     [node(id:)] returns for the id. [<field>] is that object's domain id,
-    written as it is. *)
+    written as it is. A domain id of two columns is ["<column>/<column>"], each
+    column percent-encoded as one RFC 3986 path segment. *)
 
 (** The object types that implement [Node]: {!node_ref} without its value.
     Tests walk every Node type with it, and {!type_name} names each one. *)
@@ -19,6 +20,8 @@ type node_type =
   | Board_post_node
   | Board_comment_node
   | Board_sub_board_node
+  | Keeper_ask_node
+  | Lane_addon_ask_node
 [@@deriving enumerate]
 
 val type_name : node_type -> string
@@ -49,6 +52,17 @@ type board =
   | Comment of Board_types.Comment_id.t
   | Sub_board of Board_types.Sub_board_id.t
 
+(** A question a Keeper asked. [ask_id] names it among that Keeper's questions.
+    Both columns are what the Keeper's question log records. *)
+type keeper_ask = { keeper_name : string; ask_id : string }
+
+(** A question an installed Lane Add-on asked. [ask_id] is the request id the
+    package gave, unique within its declaration. *)
+type lane_addon_ask = { declaration_id : string; ask_id : string }
+
+(** One Lane Add-on object that implements [Node]. *)
+type lane_addon = Ask of lane_addon_ask
+
 (** One object that implements [Node]: its type and its domain id.
     [node(id:)] matches on this type, so a new constructor needs its refetch
     branch before it compiles. *)
@@ -62,12 +76,14 @@ type node_ref =
   | Keeper_tool_approval of string
   | Wiki_page of string
   | Board of board
+  | Keeper_ask of keeper_ask
+  | Lane_addon of lane_addon
 
 val type_of_ref : node_ref -> node_type
 
 val encode : node_ref -> string
-(** The object's global id. An empty domain id, or [Named ""], gives an id
-    that {!decode} refuses. *)
+(** The object's global id. An empty domain id, an empty column or [Named ""]
+    gives an id that {!decode} refuses. *)
 
 val decode : string -> node_ref option
 (** [decode id] is [Some r] only when [encode r] is [id] byte for byte.
@@ -75,12 +91,16 @@ val decode : string -> node_ref option
     The text decodes as Base64 to ["<TypeName>:<field>"]. [<TypeName>] is the
     text before the first [':'] and must be one {!type_name} gives. [<field>]
     is everything after that [':']: it may hold [':'] and ['/'], and nothing in
-    it is unescaped. An empty field is refused. A [KeeperGroup] field is
+    it is unescaped but the columns of a [KeeperAsk] or a [LaneAddonAsk]. An
+    empty field is refused. A [KeeperGroup] field is
     ["ungrouped"] or ["named:<name>"] with a non-empty name; any other field
     is refused. The field of a Board object is an id the parser of its type
     accepts ({!Board_types.Post_id}, {!Board_types.Comment_id},
-    {!Board_types.Sub_board_id}). An id whose Base64 is not the one {!encode}
-    writes, such as unused padding bits that are set, is refused. *)
+    {!Board_types.Sub_board_id}). The field of a [KeeperAsk] or a
+    [LaneAddonAsk] is two columns that are not empty: the Keeper name or the
+    declaration id, then the question's id. An id {!encode} does not write is
+    refused, such as one with unused Base64 padding bits set, or one that
+    escapes a character a column holds as it is. *)
 
 (** What a Node type's [load] answers for one domain id, after the type's
     [authorize] admitted the caller. [node(id:)] answers [Found] with the

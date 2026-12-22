@@ -163,7 +163,7 @@ let test_inspect_unavailable_is_request_scoped () =
        ; access = Lane_addon_sources.Operator_configuration
        }
   in
-  let schema = Schema.schema (Graphql_lane_addons.make_fields ~authorize ()) in
+  let schema = Schema.schema (Graphql_lane_addons.make_bundle ~authorize ()).query_fields in
   let doc =
     match Graphql_parser.parse
       "{ a: laneAddons { __typename } b: laneAddons { __typename } }"
@@ -300,6 +300,184 @@ let test_lane_addon_asks_lifecycle_and_workspace_precondition () =
   Alcotest.(check string)
     "half precondition invalid" "LaneAddonAsksInvalidWorkspace"
     (data |> member "half" |> member "__typename" |> to_string)
+
+(* Every field of a LaneAddonAsk, so the list and the Node are compared
+   whole. *)
+let ask_selection =
+  {|__typename id declarationId title askId askedAt context
+    questions {
+      questionId header prompt mode
+      freeText { allowed hint }
+      choices { choiceId label description }
+    }
+    resolution {
+      __typename
+      ... on LaneAddonAskOpen { open }
+      ... on LaneAddonAskAnswered { answeredAt answersJson responderJson }
+      ... on LaneAddonAskWithdrawn { withdrawnAt reason }
+    }|}
+
+let read_ask_node ~config id =
+  exec_ok ~config
+    ~variables_json:(`Assoc [ ("id", `String id) ])
+    (Printf.sprintf
+       "query Q($id: ID!) { node(id: $id) { ... on LaneAddonAsk { %s } } }"
+       ask_selection)
+
+let node_of json =
+  let open Yojson.Safe.Util in
+  json |> member "data" |> member "node"
+
+let messages json =
+  let open Yojson.Safe.Util in
+  List.map (fun e -> e |> member "message" |> to_string) (error_list json)
+
+let check_json label expected actual =
+  Alcotest.(check string) label
+    (Yojson.Safe.pretty_to_string expected)
+    (Yojson.Safe.pretty_to_string actual)
+
+let test_lane_addon_ask_node_is_the_listed_question () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let store = Lane_addon_store.of_config config in
+  let ok label = function
+    | Ok value -> value
+    | Error detail -> Alcotest.failf "%s: %s" label detail
+  in
+  let choice =
+    match
+      Keeper_ask.choice ~choice_id:"yes" ~label:"Yes" ~description:"now" ()
+    with
+    | Ok choice -> choice
+    | Error _ -> Alcotest.fail "choice"
+  in
+  let question =
+    match
+      Keeper_ask.question ~question_id:"q1" ~header:"Confirm"
+        ~prompt:"Proceed?" ~choices:[ choice ] ~mode:Keeper_ask.Single
+        ~free_text:Keeper_ask.Choices_only
+    with
+    | Ok question -> question
+    | Error _ -> Alcotest.fail "question"
+  in
+  (* Two declarations use one request id. One declaration id and one request id
+     hold the character that separates the two columns. *)
+  let asks =
+    [ "decl-1", "shared", 1700000001.0
+    ; "decl-1", "req/2", 1700000002.0
+    ; "decl-1", "withdrawn", 1700000003.0
+    ; "decl/2", "shared", 1700000004.0
+    ]
+  in
+  List.iter
+    (fun (declaration_id, ask_id, asked_at) ->
+      let ask =
+        ok "ask"
+          (Lane_addon_asks.ask ~ask_id ~declaration_id ~title:"Demo Addon"
+             ~questions:[ question ] ~context:("about " ^ ask_id) ~asked_at ())
+      in
+      match ok "record" (Lane_addon_asks.record store ask) with
+      | Lane_addon_asks.Recorded -> ()
+      | Lane_addon_asks.Already_recorded | Lane_addon_asks.Id_reused ->
+          Alcotest.failf "%s/%s was recorded before" declaration_id ask_id)
+    asks;
+  (match
+     Lane_addon_asks.answer store ~declaration_id:"decl-1" ~ask_id:"req/2"
+       ~submissions:[ "q1", Keeper_ask.Chose { choice_ids = [ "yes" ] } ]
+       ~responder:
+         { Keeper_ask.surface = Surface_ref.Dashboard { session_id = None }
+         ; actor_id = Some "op-1"
+         ; display_name = Some "Op"
+         }
+       ~now:1700000010.0
+   with
+   | Ok _ -> ()
+   | Error failure ->
+       Alcotest.fail (Lane_addon_asks.answer_failure_to_string failure));
+  (match
+     ok "withdraw"
+       (Lane_addon_asks.withdraw store ~declaration_id:"decl-1"
+          ~ask_id:"withdrawn" ~reason:"superseded" ~now:1700000011.0)
+   with
+   | Lane_addon_asks.Withdrawn -> ()
+   | Lane_addon_asks.Was_answered | Lane_addon_asks.Was_withdrawn
+   | Lane_addon_asks.Not_asked ->
+       Alcotest.fail "the open question was not withdrawn");
+  let rows =
+    exec_ok ~config
+      (Printf.sprintf
+         "{ laneAddonAsks(includeResolved: true) { ... on LaneAddonAsksList { \
+          asks { %s } } } }"
+         ask_selection)
+    |> member "data" |> member "laneAddonAsks" |> member "asks" |> to_list
+  in
+  Alcotest.(check (list (triple string string string)))
+    "the list holds the four questions"
+    [ "decl-1", "shared", "LaneAddonAskOpen"
+    ; "decl-1", "req/2", "LaneAddonAskAnswered"
+    ; "decl-1", "withdrawn", "LaneAddonAskWithdrawn"
+    ; "decl/2", "shared", "LaneAddonAskOpen"
+    ]
+    (List.map
+       (fun row ->
+         ( row |> member "declarationId" |> to_string
+         , row |> member "askId" |> to_string
+         , row |> member "resolution" |> member "__typename" |> to_string ))
+       rows);
+  let ids = List.map (fun row -> row |> member "id" |> to_string) rows in
+  Alcotest.(check int) "each question has its own id" (List.length ids)
+    (List.length (List.sort_uniq String.compare ids));
+  List.iter2
+    (fun row id ->
+      let answer = read_ask_node ~config id in
+      Alcotest.(check (list string)) "no error" [] (messages answer);
+      check_json "the Node is the listed question" row (node_of answer))
+    rows ids;
+  let id_of ~declaration_id ~ask_id =
+    Graphql_node_ref.(
+      encode (Lane_addon (Ask { declaration_id; ask_id })))
+  in
+  List.iter
+    (fun (label, id) ->
+      let answer = read_ask_node ~config id in
+      Alcotest.(check (list string)) (label ^ " has no error") []
+        (messages answer);
+      check_json (label ^ " is null") `Null (node_of answer))
+    [ ( "a question that was not asked"
+      , id_of ~declaration_id:"decl-1" ~ask_id:"never-asked" )
+    ; ( "a declaration that asked nothing"
+      , id_of ~declaration_id:"decl-3" ~ask_id:"shared" )
+    ]
+
+(* A damaged log makes the root [LaneAddonAsksUnavailable]. The Node of every
+   question then fails with the same detail. *)
+let test_lane_addon_ask_node_fails_with_its_root () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let asks_dir =
+    Filename.concat
+      (Lane_addon_store.root (Lane_addon_store.of_config config))
+      Lane_addon_asks.dirname
+  in
+  mkdir_p asks_dir;
+  write_file
+    (Filename.concat asks_dir "damaged.jsonl")
+    "{broken-json\n{broken-final-row\n";
+  let detail =
+    exec_ok ~config
+      "{ laneAddonAsks { ... on LaneAddonAsksUnavailable { detail } } }"
+    |> member "data" |> member "laneAddonAsks" |> member "detail" |> to_string
+  in
+  let answer =
+    read_ask_node ~config
+      Graphql_node_ref.(
+        encode
+          (Lane_addon (Ask { declaration_id = "decl-1"; ask_id = "ask-1" })))
+  in
+  Alcotest.(check (list string)) "the Node fails with the root's detail"
+    [ detail ] (messages answer);
+  check_json "the Node is null" `Null (node_of answer)
 
 let test_package_catalog_and_preview_with_image_inspector () =
   with_workspace @@ fun ~base_path ~config ->
@@ -442,7 +620,8 @@ identity = { kind = "installation" }
           decl_path (fun out -> output_string out "\n# changed after inspection\n");
       Ok [External_activity.Installation] in
     let schema =
-      Schema.schema (Graphql_lane_addons.make_fields ~authorize ~receipt_readers ()) in
+      Schema.schema
+        (Graphql_lane_addons.make_bundle ~authorize ~receipt_readers ()).query_fields in
     let doc = match Graphql_parser.parse {|
       { laneAddonWebhookReceipts(installationId: "console", runId: "dispatch") {
         observedAt direction status httpStatus
@@ -575,6 +754,10 @@ let () =
             test_inspect_unavailable_is_request_scoped
         ; Alcotest.test_case "laneAddonAsks lifecycle and workspace precondition"
             `Quick test_lane_addon_asks_lifecycle_and_workspace_precondition
+        ; Alcotest.test_case "a LaneAddonAsk Node is the listed question" `Quick
+            test_lane_addon_ask_node_is_the_listed_question
+        ; Alcotest.test_case "a LaneAddonAsk Node fails with its root" `Quick
+            test_lane_addon_ask_node_fails_with_its_root
         ; Alcotest.test_case "package catalog and preview with image inspector"
             `Quick test_package_catalog_and_preview_with_image_inspector
         ; Alcotest.test_case "declaration, slice, action status, and authz"

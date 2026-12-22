@@ -59,26 +59,24 @@ let keeper_toml instructions =
   Printf.sprintf "[keeper]\nname = \"alpha\"\ninstructions = \"%s\"\n" instructions
 ;;
 
-let server_and_orders =
-  {|[providers.own]
-display-name = "Own server"
-protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"
-exact-body-timeout-s = 120.0
+let account_and_orders =
+  {|[providers.desk]
+display-name = "Desk"
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 2
 
-[runtime.services.own.models.large]
-max-context = 128000
-tools-support = true
+[runtime.services.claude-code.models.claude-opus-5-6]
+max-context = 1000000
 
-[runtime.services.own.models.small]
-max-context = 64000
-tools-support = true
+[runtime.services.claude-code.models.claude-haiku-5-5]
+max-context = 200000
 
 [runtime.orders.main]
-steps = [{ service = "own", model = "large" }]
+steps = [{ service = "claude-code", model = "claude-opus-5-6" }]
 
 [runtime.orders.light]
-steps = [{ service = "own", model = "small" }]
+steps = [{ service = "claude-code", model = "claude-haiku-5-5" }]
 |}
 ;;
 
@@ -87,8 +85,8 @@ steps = [{ service = "own", model = "small" }]
 let jobs_table =
   {|[runtime.exact_output_lanes.librarian_exact]
 steps = [
-  { service = "own", model = "small", provider-only = ["one-host"] },
-  { service = "own", model = "large" },
+  { service = "claude-code", model = "claude-opus-5-6", effort = "low", accounts = ["desk"] },
+  { service = "claude-code", model = "claude-haiku-5-5" },
 ]
 
 [runtime.exact_output_lanes.verifier_exact]
@@ -98,17 +96,17 @@ enabled = false
 max_output_tokens = 4096
 
 [runtime.addon_exact_lanes."team.quiz".author]
-steps = [{ service = "own", model = "large" }]
+steps = [{ service = "claude-code", model = "claude-opus-5-6" }]
 |}
 ;;
 
-let step ?(request = []) service model : Runtime_schema.order_step =
+let step ?effort ?accounts service model : Runtime_schema.order_step =
   { service = Runtime_service.of_name service
   ; model
-  ; effort = None
+  ; effort
   ; thinking = None
-  ; accounts = None
-  ; request
+  ; accounts
+  ; request = []
   }
 ;;
 
@@ -122,10 +120,12 @@ let jobs =
   [ job
       (Builtin Librarian)
       ~steps:
-        [ step "own" "small" ~request:[ "provider-only", Texts [ "one-host" ] ]; step "own" "large" ]
+        [ step "claude-code" "claude-opus-5-6" ~effort:Low ~accounts:[ "desk" ]
+        ; step "claude-code" "claude-haiku-5-5"
+        ]
   ; job (Builtin Verifier) ~enabled:false
   ; job (Builtin Hitl_auto_judge) ~max_output_tokens:4096
-  ; job (Addon (Result.get_ok author)) ~steps:[ step "own" "large" ]
+  ; job (Addon (Result.get_ok author)) ~steps:[ step "claude-code" "claude-opus-5-6" ]
   ]
 ;;
 
@@ -144,7 +144,7 @@ let runtime_toml ?(jobs = jobs_table) assignments =
     ; "[runtime]"
     ; "default = \"main\""
     ; assignments
-    ; server_and_orders
+    ; account_and_orders
     ; jobs
     ]
 ;;
@@ -872,7 +872,7 @@ let test_restore_brings_back_what_the_file_said_of_its_jobs () =
 enabled = false
 
 [runtime.exact_output_lanes.verifier_exact]
-steps = [{ service = "own", model = "small" }]
+steps = [{ service = "claude-code", model = "claude-haiku-5-5" }]
 max_output_tokens = 2048
 |}
          "assignments = { routingtest = \"light\", budgettest = \"light\" }\n");

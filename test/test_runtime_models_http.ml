@@ -194,7 +194,7 @@ let with_route use =
         | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
         | Error error ->
           failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error));
-       Server_runtime_bootstrap.publish_exact_output_registry_from_file ~config_path:config;
+       Server_runtime_bootstrap.publish_exact_output_registry ();
        let router =
          Server_routes_http_routes_dashboard.add_routes
            ~sw

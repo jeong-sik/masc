@@ -420,7 +420,7 @@ let test_a_mandatory_lane_nobody_answers_is_excused () =
   publishes_without ~emptied ~keyed;
   Server_runtime_bootstrap.check_exact_output_registry ();
   match save (text ^ "# an unrelated edit\n") with
-  | Ok { Runtime.exact_output_registry = Exact_output_registry_replaced _; _ } ->
+  | Ok { Runtime.exact_output_registry = Exact_output_registry_replaced; _ } ->
     let registry = Registry.current () |> require_ok "registry after the save" in
     check bool "the lane is unavailable after the save too" true
       (lane_unavailable registry emptied)

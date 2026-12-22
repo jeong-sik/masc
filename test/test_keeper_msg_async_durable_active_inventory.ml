@@ -57,8 +57,22 @@ let test_reads_disk_only_entry () =
     @@ fun sw ->
     let started, resolve_started = Eio.Promise.create () in
     let release, resolve_release = Eio.Promise.create () in
+    let module Channel = Keeper_continuation_channel in
+    let route =
+      Channel.slack ~sender_team_id:(Some "T") ~team_id:(Some "T")
+        ~channel_id:"C" ~thread_ts:None ~user_id:"U"
+      |> Result.get_ok
+      |> fun channel ->
+      Channel.with_slack_registration channel (String.make 64 'a') |> Result.get_ok
+    in
+    let arguments = `Assoc [ "registration", `String "user data" ] in
+    let request_context =
+      [ "execute_background",
+        `Assoc [ "arguments", arguments; "origin", Channel.to_yojson route ] ]
+    in
     let request_id =
       Async.submit
+        ~request_context
         ~background_sw:sw
         ~base_path
         ~caller
@@ -73,6 +87,18 @@ let test_reads_disk_only_entry () =
     Eio.Promise.await started;
     let exact = Server_async_request_observability.project_request ~base_path ~submitted_by:caller ~request_id in
     let member = Yojson.Safe.Util.member in
+    let check_public row =
+      let context = row |> member "request_context" |> member "execute_background" in
+      check bool "public background origin" true
+        (Yojson.Safe.equal (Channel.public_yojson route) (member "origin" context));
+      check bool "unrelated argument is untouched" true
+        (Yojson.Safe.equal arguments (member "arguments" context))
+    in
+    check_public (member "request" exact);
+    (match Server_async_request_observability.project ~base_path
+           |> member "requests" |> Yojson.Safe.Util.to_list with
+     | [ row ] -> check_public row
+     | _ -> fail "expected the one submitted request");
     check string "exact read uses original submitter rather than target Keeper" "observed"
       (member "status" exact |> Yojson.Safe.Util.to_string);
     check string "exact read preserves the different target Keeper" "inventory-keeper"
@@ -92,6 +118,13 @@ let test_reads_disk_only_entry () =
     Async.For_testing.forget ~base_path ~caller ~request_id;
     (match Async.read_durable_active_inventory ~base_path with
      | Ok { entries = [ entry ]; record_errors = [] } ->
+       let stored =
+         `Assoc (Option.get entry.request_context)
+         |> member "execute_background" |> member "origin"
+         |> Channel.of_yojson |> Result.get_ok
+       in
+       check bool "private record preserves the registered route" true
+         (Channel.same_route route stored);
        check string "exact request id" request_id entry.request_id;
        check string "exact keeper" "inventory-keeper" entry.keeper_name;
        check bool "exact running status" true

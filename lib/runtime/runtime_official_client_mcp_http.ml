@@ -481,7 +481,6 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
                Runtime_official_client_mcp.handle_message
                  ~session:target_session
                  ~server_name:t.server_name
-                 ~tool_call_policy:Allow_tool_calls
                  ~tool_specs:guarded_tool_specs
                  ~call_tool:guarded_call_tool
                  message

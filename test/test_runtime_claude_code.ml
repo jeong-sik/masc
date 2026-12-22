@@ -86,7 +86,10 @@ type fixture_step =
   | Emit of string
   | Emit_and_read of string
   | Emit_and_expect_request_id of string * string
+  | Expect_answer_to of string
+    (* Read one line of stdin: the control response to that request id. *)
   | Emit_after_closing_input of string
+  | Exit
   | Bind_input_uuid
   | Expect_user_message_contains of string
     (* Assert against the user message the CLI actually received on stdin. The
@@ -118,6 +121,13 @@ let fixture_script
         (Printf.sprintf
            "printf '%%s' \"$control_response\" | grep -F '\"request_id\":\"%s\"' >/dev/null || exit 96\n"
            request_id)
+    | Expect_answer_to request_id ->
+      output_string output "IFS= read -r control_response\n";
+      output_string output
+        (Printf.sprintf
+           "printf '%%s' \"$control_response\" | grep -F '\"request_id\":\"%s\"' >/dev/null || exit 96\n"
+           request_id)
+    | Exit -> output_string output "exit 0\n"
     | Emit_after_closing_input line ->
       output_string output "exec 0<&-\n";
       output_string output ("emit " ^ shell_quote line ^ "\n")
@@ -2227,6 +2237,189 @@ let test_a_withdrawn_control_request_does_not_fail_the_turn () =
          check int "withdrawn tool call ran once" 1 !call_count)
 ;;
 
+(* The frames of one message with several MASC tool calls. Claude Code 2.1.354
+   sends the read-only ones without waiting for the first answer. *)
+let mcp_handshake =
+  [ Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification ]
+;;
+
+let mcp_call_as ~request_id ~call_id =
+  Printf.sprintf
+    {|{"type":"control_request","request_id":"%s","request":{"subtype":"mcp_message","server_name":"masc","message":{"jsonrpc":"2.0","id":"%s","method":"tools/call","params":{"name":"masc_probe","arguments":{}}}}}|}
+    request_id
+    call_id
+;;
+
+let first_call = mcp_call_as ~request_id:"request-1" ~call_id:"call-1"
+let second_call = mcp_call_as ~request_id:"request-2" ~call_id:"call-2"
+
+let probe_with execution_mode call : Runtime_claude_code.dynamic_tool =
+  { (probe_tool (ref 0)) with
+    execution_mode = (fun _ -> execution_mode)
+  ; call = (fun ~call_id _ -> call call_id)
+  }
+;;
+
+let probe_result : Runtime_claude_code.dynamic_tool_result =
+  { success = true; content = "MASC_TOOL_RESULT"; content_blocks = None; abort_turn = None
+  ; on_response_sent = None }
+;;
+
+(* Resolves when the host has read the assistant frame, and so every frame the
+   client sent before it. *)
+let when_the_assistant_frame_is_read () =
+  let read, tell = Eio.Promise.create () in
+  let on_stream_event = function
+    | Runtime_claude_code.Turn_started _ -> Eio.Promise.resolve tell ()
+    | _ -> ()
+  in
+  read, on_stream_event
+;;
+
+(* Waits for what only a host that reads on while a call runs can bring. The
+   wait has an end, so a host that stops reading fails the case and does not
+   hang it. *)
+let await_while_the_host_reads promise =
+  Eio.Fiber.first
+    (fun () -> Eio.Promise.await promise)
+    (fun () ->
+       Eio_unix.sleep window_outlasting_process_start_s;
+       failwith "the host read nothing while the call ran")
+;;
+
+(* The first call ends only after the second has run. A host that answers one
+   call before it reads the next request never gets there. *)
+let test_calls_sent_together_run_together () =
+  let second_ran, tell = Eio.Promise.create () in
+  let tool =
+    probe_with Agent_core.Tool_contract.Concurrent (fun call_id ->
+      if String.equal call_id "call-1"
+      then await_while_the_host_reads second_ran
+      else Eio.Promise.resolve tell ();
+      probe_result)
+  in
+  with_fixture ~before_initialize_response:mcp_handshake
+    [ Emit first_call; Emit second_call; Expect_answer_to "request-2"
+    ; Expect_answer_to "request-1"; Emit assistant; Emit result ]
+    (fun path ->
+       match run_fixture ~dynamic_tools:[ tool ] path with
+       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Ok turn -> check int "both calls are counted" 2 turn.dynamic_tool_calls)
+;;
+
+(* The call has started, so it finishes. Its answer is not written: the
+   delivery mark that follows a write would let the host drop the copy it keeps
+   for the next turn. *)
+let test_a_withdrawn_running_call_is_not_marked_delivered () =
+  let withdrawal_read, on_stream_event = when_the_assistant_frame_is_read () in
+  let finished = ref 0 and delivered = ref 0 in
+  let tool =
+    probe_with Agent_core.Tool_contract.Serial (fun _ ->
+      await_while_the_host_reads withdrawal_read;
+      incr finished;
+      { probe_result with on_response_sent = Some (fun () -> incr delivered) })
+  in
+  with_fixture ~before_initialize_response:mcp_handshake
+    [ Emit first_call; Emit (control_cancel_request "request-1"); Emit assistant; Emit result ]
+    (fun path ->
+       match run_fixture ~dynamic_tools:[ tool ] ~on_stream_event path with
+       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Ok turn ->
+         check int "the call finished" 1 !finished;
+         check int "its result is not marked delivered" 0 !delivered;
+         check int "it counts as a call of the turn" 1 turn.dynamic_tool_calls)
+;;
+
+let test_a_withdrawn_waiting_call_does_not_start () =
+  let withdrawal_read, on_stream_event = when_the_assistant_frame_is_read () in
+  let started = ref [] in
+  let tool =
+    probe_with Agent_core.Tool_contract.Serial (fun call_id ->
+      started := call_id :: !started;
+      await_while_the_host_reads withdrawal_read;
+      probe_result)
+  in
+  with_fixture ~before_initialize_response:mcp_handshake
+    [ Emit first_call; Emit second_call; Emit (control_cancel_request "request-2")
+    ; Emit assistant; Expect_answer_to "request-1"; Emit result ]
+    (fun path ->
+       match run_fixture ~dynamic_tools:[ tool ] ~on_stream_event path with
+       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Ok turn ->
+         check (list string) "only the call the client still waits for ran" [ "call-1" ] !started;
+         check int "and only it is counted" 1 turn.dynamic_tool_calls)
+;;
+
+let test_no_call_starts_after_the_host_stops_the_turn () =
+  let both_read, on_stream_event = when_the_assistant_frame_is_read () in
+  let stop : Runtime_claude_code.host_stop =
+    Terminal_tool_boundary { tool_name = "masc_probe"; outcome = Terminal_completed }
+  in
+  let started = ref [] and delivered = ref 0 in
+  let tool =
+    probe_with Agent_core.Tool_contract.Serial (fun call_id ->
+      started := call_id :: !started;
+      await_while_the_host_reads both_read;
+      { probe_result with
+        abort_turn = Some stop
+      ; on_response_sent = Some (fun () -> incr delivered)
+      })
+  in
+  with_fixture ~before_initialize_response:mcp_handshake
+    [ Emit first_call; Emit second_call; Emit assistant; Expect_answer_to "request-1" ]
+    (fun path ->
+       match run_fixture ~dynamic_tools:[ tool ] ~on_stream_event path with
+       | Error (Runtime_claude_code.Stopped_by_host actual) ->
+         check bool "the stop the tool returned" true (actual.stop = stop);
+         check (list string) "the waiting call never ran" [ "call-1" ] !started;
+         check int "the stopping call was answered first" 1 !delivered
+       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Ok _ -> fail "a terminal tool did not stop the turn")
+;;
+
+(* The client leaves while a call runs. What the call does is under way, so the
+   turn ends after it, not in the middle of it. *)
+let test_a_client_exit_waits_for_a_running_call () =
+  let finished = ref false in
+  let tool =
+    probe_with Agent_core.Tool_contract.Serial (fun _ ->
+      Eio_unix.sleep 0.3;
+      finished := true;
+      probe_result)
+  in
+  with_fixture ~before_initialize_response:mcp_handshake [ Emit first_call; Exit ]
+    (fun path ->
+       match run_fixture ~dynamic_tools:[ tool ] path with
+       | Error (Runtime_claude_code.Process_exited _ | Turn_transport_interrupted _) ->
+         check bool "the call finished before the turn ended" true !finished
+       | Error error -> fail (Runtime_claude_code.error_to_string error)
+       | Ok _ -> fail "a client that left completed the turn")
+;;
+
+(* Claude Code waits for each call of a tool that has no hint, and the hint
+   says the tool changes nothing: a declaration that depends on the input does
+   not say that. *)
+let test_read_only_hint_follows_the_declaration () =
+  let with_effect call_effect = { (probe_tool (ref 0)) with call_effect } in
+  let annotations tool =
+    match Runtime_claude_code.dynamic_tool_spec tool with
+    | `Assoc fields -> List.assoc_opt "annotations" fields
+    | _ -> None
+  in
+  let hint = `Assoc [ "readOnlyHint", `Bool true ] in
+  let read_only = with_effect Agent_core.Tool.(Always Read_only) in
+  let changing = with_effect Agent_core.Tool.(Always Effect_possible) in
+  check bool "every call reads" true (annotations read_only = Some hint);
+  check bool "a call can change something" true (annotations changing = None);
+  check bool "it depends on the input" true
+    (annotations (with_effect (Agent_core.Tool.By_input (fun _ -> Agent_core.Tool.Read_only)))
+     = None);
+  check int "the hint is counted in the surface size"
+    (String.length (Yojson.Safe.to_string hint))
+    (Runtime_claude_code.dynamic_tool_bytes [ read_only ]
+     - Runtime_claude_code.dynamic_tool_bytes [ changing ])
+;;
+
 let test_a_withdrawal_without_its_request_id_fails_closed () =
   with_fixture
     [ Emit {|{"type":"control_cancel_request"}|}; Emit assistant; Emit result ]
@@ -3354,7 +3547,6 @@ let test_a_client_reconnect_handshakes_again_on_the_same_session () =
     Runtime_official_client_mcp.handle_message
       ~session
       ~server_name:"masc"
-      ~tool_call_policy:Runtime_official_client_mcp.Allow_tool_calls
       ~tool_specs:(fun () -> [])
       ~call_tool:(fun ~name:_ ~call_id:_ ~arguments:_ -> None)
       (`Assoc
@@ -3420,7 +3612,6 @@ let test_shared_mcp_bridge_owns_exact_dispatch () =
     Runtime_official_client_mcp.handle_message
       ~session
       ~server_name:"masc"
-      ~tool_call_policy:Runtime_official_client_mcp.Allow_tool_calls
       ~tool_specs
       ~call_tool
       json
@@ -3437,7 +3628,6 @@ let test_shared_mcp_bridge_owns_exact_dispatch () =
       Runtime_official_client_mcp.handle_message
         ~session:fresh_session
         ~server_name:"masc"
-        ~tool_call_policy:Runtime_official_client_mcp.Allow_tool_calls
         ~tool_specs
         ~call_tool:guarded_call_tool
         message
@@ -3471,7 +3661,6 @@ let test_shared_mcp_bridge_owns_exact_dispatch () =
     Runtime_official_client_mcp.handle_message
       ~session:fresh_session
       ~server_name:"masc"
-      ~tool_call_policy:Runtime_official_client_mcp.Allow_tool_calls
       ~tool_specs
       ~call_tool:guarded_call_tool
       (`Assoc
@@ -3568,7 +3757,6 @@ let test_shared_mcp_bridge_owns_exact_dispatch () =
      Runtime_official_client_mcp.handle_message
        ~session
        ~server_name:"masc"
-       ~tool_call_policy:Runtime_official_client_mcp.Allow_tool_calls
        ~tool_specs
        ~call_tool
        (`Assoc
@@ -3585,7 +3773,6 @@ let test_shared_mcp_bridge_owns_exact_dispatch () =
       Runtime_official_client_mcp.handle_message
         ~session
         ~server_name:"masc"
-        ~tool_call_policy:Runtime_official_client_mcp.Allow_tool_calls
         ~tool_specs
         ~call_tool
         message
@@ -3658,7 +3845,6 @@ let test_shared_mcp_protocol_is_negotiated () =
     Runtime_official_client_mcp.handle_message
       ~session:(Runtime_official_client_mcp.create_session ())
       ~server_name:"masc"
-      ~tool_call_policy:Runtime_official_client_mcp.Allow_tool_calls
       ~tool_specs
       ~call_tool
       message
@@ -5753,6 +5939,18 @@ let () =
             test_a_withdrawn_control_request_does_not_fail_the_turn
         ; test_case "a withdrawal without its request id fails closed" `Quick
             test_a_withdrawal_without_its_request_id_fails_closed
+        ; test_case "calls sent together run together" `Quick
+            test_calls_sent_together_run_together
+        ; test_case "a withdrawn running call is not marked delivered" `Quick
+            test_a_withdrawn_running_call_is_not_marked_delivered
+        ; test_case "a withdrawn waiting call does not start" `Quick
+            test_a_withdrawn_waiting_call_does_not_start
+        ; test_case "no call starts after the host stops the turn" `Quick
+            test_no_call_starts_after_the_host_stops_the_turn
+        ; test_case "a client exit waits for a running call" `Quick
+            test_a_client_exit_waits_for_a_running_call
+        ; test_case "the read-only hint follows the declaration" `Quick
+            test_read_only_hint_follows_the_declaration
         ; test_case "unknown frame types fail closed in both phases" `Quick
             test_unknown_frame_types_fail_closed_in_both_phases
         ; test_case "a known frame out of phase is named by its own tag" `Quick

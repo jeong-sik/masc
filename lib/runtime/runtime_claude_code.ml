@@ -994,31 +994,52 @@ let dynamic_tool_meta (tool : dynamic_tool) =
   | meta -> Some (`Assoc meta)
 ;;
 
+(* Claude Code sends the calls of a tool with [readOnlyHint] beside other
+   read-only calls. For any other tool it sends the next call of the same
+   message only after it has the answer to this one
+   (code.claude.com/docs/en/mcp). Measured on 2.1.354 with three calls in one
+   message, each answered after 3 s: without the hint the second request came
+   after the first answer, and with it all three came within 10 ms.
+
+   The hint says that the tool changes nothing, so it is written only for a
+   tool whose producer declares that of every call. *)
+let dynamic_tool_annotations (tool : dynamic_tool) =
+  match tool.call_effect with
+  | Agent_core.Tool.Always Read_only -> Some (`Assoc [ "readOnlyHint", `Bool true ])
+  | Always Effect_possible | By_input _ -> None
+;;
+
+(* What a tools/list entry carries beside the name, description and schema. *)
+let dynamic_tool_client_members tool =
+  List.filter_map
+    (fun (name, value) -> Option.map (fun value -> name, value) value)
+    [ "annotations", dynamic_tool_annotations tool; "_meta", dynamic_tool_meta tool ]
+;;
+
 let dynamic_tool_spec (tool : dynamic_tool) =
-  let fields =
-    [ "name", `String tool.name
-    ; "description", `String tool.description
-    ; "inputSchema", tool.input_schema
-    ]
-  in
-  match dynamic_tool_meta tool with
-  | None -> `Assoc fields
-  | Some meta -> `Assoc (fields @ [ "_meta", meta ])
+  `Assoc
+    ([ "name", `String tool.name
+     ; "description", `String tool.description
+     ; "inputSchema", tool.input_schema
+     ]
+     @ dynamic_tool_client_members tool)
 ;;
 
 (* The name, description and schema sum is shared with Codex. Claude Code also
-   carries a per-tool [_meta] object that only some tools have, so its bytes
-   are added here: a surface size that leaves out part of what is sent cannot
-   be checked against the request window (#27427). *)
+   gets members that only some tools have, so their bytes are added here: a
+   surface size that leaves out part of what is sent cannot be checked against
+   the request window (#27427). *)
 let dynamic_tool_bytes tools =
-  Runtime_official_client_tool.dynamic_tool_bytes tools
-  + List.fold_left
-      (fun acc tool ->
-         match dynamic_tool_meta tool with
-         | None -> acc
-         | Some meta -> acc + String.length (Yojson.Safe.to_string meta))
+  let client_member_bytes tool =
+    List.fold_left
+      (fun acc (_, value) -> acc + String.length (Yojson.Safe.to_string value))
       0
-      tools
+      (dynamic_tool_client_members tool)
+  in
+  List.fold_left
+    (fun acc tool -> acc + client_member_bytes tool)
+    (Runtime_official_client_tool.dynamic_tool_bytes tools)
+    tools
 ;;
 
 let find_dynamic_tool tools name =
@@ -1058,9 +1079,33 @@ let send_control_error io ~request_id detail =
        ])
 ;;
 
+(* One MASC tool call, from the frame that asks for it until its answer is
+   taken. *)
+type tool_call =
+  { control_request_id : string
+  ; call : Runtime_official_client_mcp.tool_call
+  ; mutable withdrawn : bool
+  }
+
+type finished_tool_call =
+  | Not_started
+  | Returned of dynamic_tool_result
+
+type turn_tools =
+  { overlap : (Yojson.Safe.t, error, tool_call * finished_tool_call) Runtime_tool_overlap.t
+  ; unanswered : (string, tool_call) Hashtbl.t
+  ; on_stream_event : (stream_event -> unit) option
+  ; mutable returned : int
+  ; mutable stop : host_stop option
+  ; mutable client_listening : bool
+    (* [false] once the client's turn is over: no call starts and no answer is
+       written after that. *)
+  }
+
+(* Tool calls need a turn to run in, so only an admitted turn has them. *)
 type control_phase =
   | Before_turn_admission
-  | Turn_admitted
+  | Turn_admitted of turn_tools
 
 let send_control_response
       io
@@ -1081,7 +1126,7 @@ let send_control_response
     let detail = Printexc.to_string exn in
     (match control_phase with
      | Before_turn_admission -> protocol_error stage detail
-     | Turn_admitted ->
+     | Turn_admitted _ ->
        Error
          (Turn_transport_interrupted
             { stage; tool_effect_attempted; detail }))
@@ -1089,7 +1134,7 @@ let send_control_response
 
 let control_phase_label = function
   | Before_turn_admission -> "before_turn_admission"
-  | Turn_admitted -> "turn_admitted"
+  | Turn_admitted _ -> "turn_admitted"
 ;;
 
 (* Claude Code reconnects its SDK MCP server on the first message of a turn and
@@ -1148,15 +1193,165 @@ let log_prompt_written ~session_id ~written_at_ms ~reading_from_ms =
     (reading_from_ms - written_at_ms)
 ;;
 
+(* The control channel and the MCP payload have different reply rules and the
+   two must not be conflated. An MCP notification carries no id and so produces
+   no JSON-RPC response, but the client wraps *every* MCP message in a
+   control_request that carries a [request_id] and blocks until that id is
+   answered. Returning without sending anything therefore parks the client
+   forever: it waits for the control_response, MASC waits for the next message,
+   and the turn ends only when its owner cancels it.
+
+   Measured against the real client (2.1.226): with the notification unanswered
+   the turn stops after `notifications/initialized` and never reaches a result;
+   answering it with an empty payload lets the same turn run tools/list -> init
+   -> result in 5.2s. Every other variable held. *)
+let send_mcp_answer io ~control_phase ~request_id (dispatch : Runtime_official_client_mcp.dispatch) =
+  let control_payload =
+    match dispatch.response with
+    | Some mcp_response -> `Assoc [ "mcp_response", mcp_response ]
+    | None -> `Assoc []
+  in
+  send_control_response
+    io
+    ~control_phase
+    ~stage:"control success response"
+    ~tool_effect_attempted:dispatch.tool_called
+    (fun () -> send_control_success io ~request_id control_payload)
+;;
+
+(* Claude Code sends the read-only calls of one message without waiting for the
+   first answer ([dynamic_tool_annotations]). Each call therefore runs in its
+   own fiber while the frames are still read, in the order the tools declare. *)
+let start_tool_call turn (tool : dynamic_tool) call =
+  Hashtbl.replace turn.unanswered call.control_request_id call;
+  let { Runtime_official_client_mcp.name; call_id; arguments; answer = _ } = call.call in
+  Runtime_tool_overlap.admit turn.overlap (tool.execution_mode arguments) (fun () ->
+    if call.withdrawn || Option.is_some turn.stop || not turn.client_listening
+    then call, Not_started
+    else (
+      emit_stream_event
+        turn.on_stream_event
+        (Dynamic_tool_started { call_id; tool_name = name; arguments });
+      let result =
+        try tool.call ~call_id arguments with
+        | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn ->
+          Log.Runtime_agent.warn
+            "Claude Code MCP tool handler raised (tool=%s error=%s)"
+            name
+            (Printexc.to_string exn);
+          { success = false
+          ; content = "MASC tool handler raised"
+          ; content_blocks = None; abort_turn = None; on_response_sent = None
+          }
+      in
+      (* Set here and not where the answer is taken: the calls that wait for
+         this one start as soon as it returns. *)
+      Option.iter
+        (fun stop ->
+           turn.stop
+           <- Some
+                (match turn.stop with
+                 | None -> stop
+                 | Some previous ->
+                   Runtime_official_client_tool.prefer_host_stop ~previous stop))
+        result.abort_turn;
+      emit_stream_event turn.on_stream_event (Dynamic_tool_finished { call_id });
+      call, Returned result))
+;;
+
+(* Only the fiber that reads the client's frames gets here, so one answer is
+   written at a time. An answer nobody waits for is not written: writing it
+   would mark the result as delivered, and the host would then drop the copy it
+   keeps for the next turn. *)
+let settle_tool_call io turn (call, finished) =
+  Hashtbl.remove turn.unanswered call.control_request_id;
+  match finished with
+  | Not_started -> Ok ()
+  | Returned (result : dynamic_tool_result) ->
+    turn.returned <- turn.returned + 1;
+    if call.withdrawn || not turn.client_listening
+    then Ok ()
+    else
+      let* () =
+        send_mcp_answer
+          io
+          ~control_phase:(Turn_admitted turn)
+          ~request_id:call.control_request_id
+          (call.call.answer
+             (Some
+                { Runtime_official_client_mcp.success = result.success
+                ; content = result.content
+                ; content_blocks = result.content_blocks
+                }))
+      in
+      Runtime_official_client_tool.notify_response_sent
+        (Runtime_official_client_tool.response_observer Mcp result);
+      Ok ()
+;;
+
+let rec settle_tool_calls io turn =
+  match Runtime_tool_overlap.next_answer turn.overlap with
+  | None -> Ok ()
+  | Some finished ->
+    let* () = settle_tool_call io turn finished in
+    settle_tool_calls io turn
+;;
+
+(* [Error Stopped_by_host] when a call asked the host to end the turn. Every
+   call that started has finished by then. *)
+let settle_turn_tools io turn ~assistant_usage =
+  let* () = settle_tool_calls io turn in
+  match turn.stop with
+  | None -> Ok ()
+  | Some stop ->
+    Error (Stopped_by_host { stop; latest_request_input = assistant_usage.newest_input })
+;;
+
+(* The next frame of the admitted turn. The answers of calls that finish
+   meanwhile are written on the way, and a stop ends the turn. *)
+let rec receive_turn_frame io turn ~assistant_usage =
+  let* () =
+    match turn.stop with
+    | None -> Ok ()
+    | Some _ -> settle_turn_tools io turn ~assistant_usage
+  in
+  match Runtime_tool_overlap.next turn.overlap with
+  | Runtime_tool_overlap.Frame frame -> Ok frame
+  | Reading_ended error -> Error error
+  | Answer finished ->
+    let* () = settle_tool_call io turn finished in
+    receive_turn_frame io turn ~assistant_usage
+;;
+
+let with_turn_tools io ~assistant_usage ~on_stream_event run =
+  Eio.Switch.run (fun sw ->
+    let turn =
+      { overlap = Runtime_tool_overlap.create ~sw ~read:io.receive
+      ; unanswered = Hashtbl.create 8
+      ; on_stream_event
+      ; returned = 0
+      ; stop = None
+      ; client_listening = true
+      }
+    in
+    let result =
+      run { io with receive = (fun () -> receive_turn_frame io turn ~assistant_usage) } turn
+    in
+    (* The client can exit or break the protocol while calls run. Their effects
+       are already under way, so they finish before the turn is given up. *)
+    turn.client_listening <- false;
+    let* () = settle_tool_calls io turn in
+    result)
+;;
+
 let handle_control_request
       io
       ~session_id
       ~control_phase
       ~mcp_session
       ~tools
-      ~tool_call_count
-      ~assistant_usage
-      ~on_stream_event
       fields
   =
   let read_at_ms = Time_compat.now_ms () in
@@ -1182,92 +1377,38 @@ let handle_control_request
       Error (Unsupported_control_request subtype)
     else
       let* message = required_member stage "message" request_fields in
-      let tool_specs () = List.map dynamic_tool_spec tools in
-      let abort_turn = ref None in
-      let on_response_sent = ref None in
-      let call_tool ~name ~call_id ~arguments =
-        match find_dynamic_tool tools name with
-        | None -> None
-        | Some tool ->
-          emit_stream_event
-            on_stream_event
-            (Dynamic_tool_started { call_id; tool_name = name; arguments });
-          let result =
-            try tool.call ~call_id arguments with
-            | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
-            | Eio.Cancel.Cancelled _ as exn -> raise exn
-            | exn ->
-              Log.Runtime_agent.warn
-                "Claude Code MCP tool handler raised (tool=%s error=%s)"
-                name
-                (Printexc.to_string exn);
-              { success = false
-              ; content = "MASC tool handler raised"
-              ; content_blocks = None; abort_turn = None; on_response_sent = None
-              }
-          in
-          abort_turn := result.abort_turn;
-          on_response_sent := Runtime_official_client_tool.response_observer Mcp result;
-          emit_stream_event on_stream_event (Dynamic_tool_finished { call_id });
-          Some
-            { Runtime_official_client_mcp.success = result.success
-            ; content = result.content
-            ; content_blocks = result.content_blocks
-            }
-      in
-      let* dispatch =
-        Runtime_official_client_mcp.handle_message
+      let* received =
+        Runtime_official_client_mcp.receive_message
           ~session:mcp_session
           ~server_name:mcp_server_name
-          ~tool_call_policy:
-            (match control_phase with
-             | Before_turn_admission ->
-               Runtime_official_client_mcp.Reject_tool_calls
-             | Turn_admitted -> Runtime_official_client_mcp.Allow_tool_calls)
-          ~tool_specs
-          ~call_tool
+          ~tool_specs:(fun () -> List.map dynamic_tool_spec tools)
           message
         |> Result.map_error (fun { Runtime_official_client_mcp.stage; detail } ->
           Protocol_error { stage; detail })
       in
-      if dispatch.tool_called then incr tool_call_count;
-      (* The control channel and the MCP payload have different reply rules and
-         the two must not be conflated. An MCP notification carries no id and so
-         produces no JSON-RPC response, but the client wraps *every* MCP message
-         in a control_request that carries a [request_id] and blocks until that
-         id is answered. Returning without sending anything therefore parks the
-         client forever: it waits for the control_response, MASC waits for the
-         next message, and the turn ends only when its owner cancels it.
-
-         Measured against the real client (2.1.226): with the notification
-         unanswered the turn stops after `notifications/initialized` and never
-         reaches a result; answering it with an empty payload lets the same turn
-         run tools/list -> init -> result in 5.2s. Every other variable held. *)
-      let control_payload =
-        match dispatch.response with
-        | Some mcp_response -> `Assoc [ "mcp_response", mcp_response ]
-        | None -> `Assoc []
-      in
-      let* () =
-        send_control_response
-          io
-          ~control_phase
-          ~stage:"control success response"
-          ~tool_effect_attempted:dispatch.tool_called
-          (fun () -> send_control_success io ~request_id control_payload)
-      in
-      log_handshake_step
-        ~session_id
-        ~control_phase
-        ~request:dispatch.request
-        ~read_at_ms
-        ~answered_at_ms:(Time_compat.now_ms ());
-      Runtime_official_client_tool.notify_response_sent !on_response_sent;
-      (match !abort_turn with
-       | None -> Ok ()
-       | Some stop -> Error
-           (Stopped_by_host
-              { stop; latest_request_input = assistant_usage.newest_input }))
+      (match received, control_phase with
+       | Runtime_official_client_mcp.Answered dispatch, (Before_turn_admission | Turn_admitted _) ->
+         let* () = send_mcp_answer io ~control_phase ~request_id dispatch in
+         log_handshake_step
+           ~session_id
+           ~control_phase
+           ~request:dispatch.request
+           ~read_at_ms
+           ~answered_at_ms:(Time_compat.now_ms ());
+         Ok ()
+       | Tool_call _, Before_turn_admission ->
+         protocol_error
+           "MCP tools/call"
+           "tool calls are not admitted before the owning turn is durable"
+       | Tool_call call, Turn_admitted turn ->
+         (match find_dynamic_tool tools call.name with
+          | None -> send_mcp_answer io ~control_phase ~request_id (call.answer None)
+          | Some tool ->
+            start_tool_call
+              turn
+              tool
+              { control_request_id = request_id; call; withdrawn = false };
+            Ok ()))
   | unsupported ->
     let* () =
       send_control_response
@@ -1285,18 +1426,30 @@ let handle_control_request
 ;;
 
 (* Claude Code withdraws a control request it sent when the call behind it is
-   aborted, for example an MCP tool call it stopped waiting for. Every
-   [handle_control_request] branch that lets the turn go on has already written
-   its control response, and the loops read the next frame only after it
-   returns, so the request named here was answered and nothing is left to
-   cancel. Like the official SDK host, MASC writes nothing back for it. *)
-let observe_control_cancel_request fields =
+   aborted, for example an MCP tool call it stopped waiting for. Like the
+   official SDK host, MASC writes nothing back for it. A withdrawn call that
+   has not started does not start. One that is running finishes, because its
+   effect may already be under way, and its answer is not written. *)
+let observe_control_cancel_request ~control_phase fields =
   let* request_id =
     required_string "control cancel request" "request_id" fields
   in
-  Log.Runtime_agent.info
-    "Claude Code withdrew control request %s after MASC answered it"
-    request_id;
+  let unanswered =
+    match control_phase with
+    | Before_turn_admission -> None
+    | Turn_admitted turn -> Hashtbl.find_opt turn.unanswered request_id
+  in
+  (match unanswered with
+   | None ->
+     Log.Runtime_agent.info
+       "Claude Code withdrew control request %s after MASC answered it"
+       request_id
+   | Some call ->
+     call.withdrawn <- true;
+     Log.Runtime_agent.info
+       "Claude Code withdrew control request %s before MASC answered it (tool=%s)"
+       request_id
+       call.call.name);
   Ok ()
 ;;
 
@@ -2649,8 +2802,7 @@ let parse_result_body ~phase ~header ~rate_limits ~api_error_cause
    so the frame reports no tool effect, no response and no diagnostic cause;
    rate-limit evidence starts empty, as it does once the turn is admitted.
    A result that reports success is not part of the start-up. *)
-let rec await_initialize io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~session_mode
-    ~session_id ~request_id ~on_stream_event =
+let rec await_initialize io ~mcp_session ~tools ~session_mode ~session_id ~request_id =
   let* json = io.receive () in
   let* kind, fields = wire_fields json in
   let out_of_phase () =
@@ -2671,34 +2823,20 @@ let rec await_initialize io ~mcp_session ~tools ~tool_call_count ~assistant_usag
         ~control_phase:Before_turn_admission
         ~mcp_session
         ~tools
-        ~tool_call_count
-        ~assistant_usage
-        ~on_stream_event
         fields
     in
-    await_initialize
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~session_mode ~session_id
-      ~request_id ~on_stream_event
+    await_initialize io ~mcp_session ~tools ~session_mode ~session_id ~request_id
   | Frame_control_cancel_request ->
-    let* () = observe_control_cancel_request fields in
-    await_initialize
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~session_mode ~session_id
-      ~request_id ~on_stream_event
+    let* () =
+      observe_control_cancel_request ~control_phase:Before_turn_admission fields
+    in
+    await_initialize io ~mcp_session ~tools ~session_mode ~session_id ~request_id
   | Frame_system | Frame_rate_limit_event | Frame_command_lifecycle ->
     (* Informational frames before the control response. The admission
        deadline bounds a client that never answers; a count of these frames
        does not change what
        the client is doing. *)
-    await_initialize
-      io
-      ~mcp_session
-      ~tools
-      ~tool_call_count
-      ~assistant_usage
-      ~session_mode
-      ~session_id
-      ~request_id
-      ~on_stream_event
+    await_initialize io ~mcp_session ~tools ~session_mode ~session_id ~request_id
   | Frame_result ->
     let* turn_id, header =
       startup_result_identity ~session_mode ~expected_session_id:session_id fields
@@ -2987,7 +3125,7 @@ let observe_partial_input observer ~session_id fields =
   | (Ok Root_response | Ok (Child_response _) | Error _), None -> ()
 ;;
 
-let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
+let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
     ~expected_session_id
     ~subscription ~resumed ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts
     ~native_tool_calls ~native_tool_attempted ~on_terminal_received ~on_turn_started ~on_stream_event
@@ -3000,24 +3138,23 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
       handle_control_request
         io
         ~session_id:expected_session_id
-        ~control_phase:Turn_admitted
+        ~control_phase:(Turn_admitted turn_tools)
         ~mcp_session
         ~tools
-        ~tool_call_count
-        ~assistant_usage
-        ~on_stream_event
         fields
     in
     await_terminal
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~expected_session_id
+      io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
       ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
       ~response_emitted
   | Frame_control_cancel_request ->
-    let* () = observe_control_cancel_request fields in
+    let* () =
+      observe_control_cancel_request ~control_phase:(Turn_admitted turn_tools) fields
+    in
     await_terminal
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~expected_session_id
+      io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
       ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
@@ -3032,7 +3169,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
             ~on_stream_event partial_stream fields
       | Child_response _ -> child_partial_stream_event ~expected_session_id fields in
     observe_partial_input input_observer ~session_id:expected_session_id fields;
-    await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
+    await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       ~expected_session_id ~subscription ~resumed ~rate_limits ~api_error_cause ~assistant_model
       ~assistant_texts ~native_tool_calls ~native_tool_attempted ~on_terminal_received ~on_turn_started
       ~on_stream_event ~input_observer ~partial_stream ~stream_started ~response_emitted
@@ -3113,7 +3250,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
     let texts = List.rev !texts_rev in
     if List.exists (fun text -> String.length text > 0) texts then response_emitted := true;
     await_terminal
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~expected_session_id
+      io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model
       ~assistant_texts:(assistant_texts @ texts)
@@ -3132,7 +3269,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
          "Claude Code rate_limit_event usage windows not read: %s"
          (Runtime_provider_usage_window.decode_error_to_string error));
     await_terminal
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~expected_session_id
+      io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits:(Turn_rate_limits.note_rate_limit rate_limit rate_limits) ~api_error_cause ~assistant_model ~assistant_texts
       ~native_tool_calls ~native_tool_attempted ~on_terminal_received ~on_turn_started ~on_stream_event
@@ -3148,6 +3285,9 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
        whereas a pre-model refusal carrying all-zero usage spent nothing. *)
     let* turn_id = result_turn_id ~expected_session_id fields in
     on_terminal_received ();
+    (* The client can end its turn while a call it withdrew still runs. *)
+    turn_tools.client_listening <- false;
+    let* () = settle_turn_tools io turn_tools ~assistant_usage in
     let usage = turn_usage_of_fields fields in
     let has_nonzero_usage (u : turn_usage) =
       u.input_tokens > 0
@@ -3178,7 +3318,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
         ~header
         ~rate_limits
         ~api_error_cause
-        ~tool_effect_attempted:(!tool_call_count > 0 || !native_tool_attempted)
+        ~tool_effect_attempted:(turn_tools.returned > 0 || !native_tool_attempted)
         ~response_emitted:!response_emitted
         ~turn_id
         ~usage
@@ -3246,7 +3386,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
       ; turn_id
       ; model
       ; text
-      ; dynamic_tool_calls = !tool_call_count
+      ; dynamic_tool_calls = turn_tools.returned
       ; subscription
       ; resumed
       ; usage
@@ -3259,7 +3399,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
         emit_stream_event on_stream_event (Native_tool_finished {observation; completion}))
         (finish_native_call native_tool_calls ~scope call_id)) finished;
     await_terminal
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~expected_session_id
+      io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~native_tool_calls
       ~native_tool_attempted ~on_terminal_received ~on_turn_started ~on_stream_event ~input_observer ~partial_stream ~stream_started
@@ -3283,7 +3423,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
            (project_native_task native_tool_calls ~expected_session_id fields)
      | Some _ | None -> ());
     await_terminal
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~expected_session_id
+      io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
       ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
@@ -3303,7 +3443,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
            {identity;progress=Runtime_native_tools.Retry_observed retry})
      | Retry_ignored -> ());
     await_terminal
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~expected_session_id
+      io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
       ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
@@ -3315,7 +3455,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
        after the result frame, so no decision here may depend on it: the
        turn still ends with its own result frame. *)
     await_terminal
-      io ~mcp_session ~tools ~tool_call_count ~assistant_usage ~expected_session_id
+      io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
       ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
@@ -3524,8 +3664,6 @@ let terminate_spawned_process ~sw ~clock proc stdin_w =
 let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~session_id
     ~prompt ~images ~on_session_ready ~on_turn_starting ~on_terminal_received ~on_turn_started ~on_prompt_sent
     ~on_stream_event ~on_input_observation ~turn_admitted =
-  let tool_call_count = ref 0 in
-  let assistant_usage = new_assistant_usage () in
   let mcp_session = Runtime_official_client_mcp.create_session () in
   let initialize_id = Random_id.prefixed ~prefix:"masc-init-" ~bytes:12 in
   io.send (initialize_request initialize_id);
@@ -3534,12 +3672,9 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
       io
       ~mcp_session
       ~tools:dynamic_tools
-      ~tool_call_count
-      ~assistant_usage
       ~session_mode
       ~session_id
       ~request_id:initialize_id
-      ~on_stream_event
   in
   let* () =
     invoke_state_callback ~stage:"session ready callback" (fun () ->
@@ -3594,33 +3729,35 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
     ~session_id
     ~written_at_ms:prompt_written_at_ms
     ~reading_from_ms:(Time_compat.now_ms ());
-  await_terminal
-    io
-    ~mcp_session
-    ~tools:dynamic_tools
-    ~tool_call_count
-    ~assistant_usage
-    ~expected_session_id:session_id
-    ~subscription
-    ~resumed:
-      (match session_mode with
-       | Start | Start_unsaved -> false
-       | Resume _ -> true)
-    ~rate_limits:Turn_rate_limits.empty
-    ~api_error_cause:None
-    ~assistant_model:None
-    ~assistant_texts:[]
-    ~native_tool_calls:{invocation=Input_attribution.ticket input_observer.input_state;
-      calls=Hashtbl.create 8;progress_uuids=Hashtbl.create 8;
-      retry_bindings=Hashtbl.create 8;task_runs=Hashtbl.create 8;native_posture}
-    ~native_tool_attempted:(ref false)
-    ~on_terminal_received
-    ~on_turn_started
-    ~on_stream_event
-    ~input_observer
-    ~partial_stream:{message_id=None; blocks=[]; completed_envelopes=Hashtbl.create 8}
-    ~stream_started:(ref false)
-    ~response_emitted:(ref false)
+  let assistant_usage = new_assistant_usage () in
+  with_turn_tools io ~assistant_usage ~on_stream_event (fun io turn_tools ->
+    await_terminal
+      io
+      ~mcp_session
+      ~tools:dynamic_tools
+      ~turn_tools
+      ~assistant_usage
+      ~expected_session_id:session_id
+      ~subscription
+      ~resumed:
+        (match session_mode with
+         | Start | Start_unsaved -> false
+         | Resume _ -> true)
+      ~rate_limits:Turn_rate_limits.empty
+      ~api_error_cause:None
+      ~assistant_model:None
+      ~assistant_texts:[]
+      ~native_tool_calls:{invocation=Input_attribution.ticket input_observer.input_state;
+        calls=Hashtbl.create 8;progress_uuids=Hashtbl.create 8;
+        retry_bindings=Hashtbl.create 8;task_runs=Hashtbl.create 8;native_posture}
+      ~native_tool_attempted:(ref false)
+      ~on_terminal_received
+      ~on_turn_started
+      ~on_stream_event
+      ~input_observer
+      ~partial_stream:{message_id=None; blocks=[]; completed_envelopes=Hashtbl.create 8}
+      ~stream_started:(ref false)
+      ~response_emitted:(ref false))
 ;;
 
 (* The replacement System channel supports files in print mode. Keep complete

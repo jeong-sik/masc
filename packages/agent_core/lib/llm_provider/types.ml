@@ -1794,9 +1794,28 @@ let undeclared_reasoning_member_reason ~declared ~member =
 ;;
 
 let sse_event_starts_answer = function
-  | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _ -> false
-  | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
-  | MessageDelta _ | InlineContentReplay _ | ResponsesOutputItems _ | MessageStop
+  | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _
+  (* Token counts, which some providers repeat with every chunk. *)
+  | MessageDelta { stop_reason = None; _ }
+  | ContentBlockStart
+      { content_type = "thinking" | "redacted_thinking" | "reasoning_details"; _ }
+  | ContentBlockDelta
+      { delta =
+          ( ThinkingDelta _ | ThinkingSnapshot _ | ThinkingSignatureDelta _
+          | RedactedThinkingSnapshot _ | ReasoningDetailsDelta _ )
+      ; _
+      }
+  (* It ends a block whose start or deltas were judged above. *)
+  | ContentBlockStop _ -> false
+  | ContentBlockStart _
+  | ContentBlockDelta
+      { delta =
+          ( TextDelta _ | TextSnapshot _ | InputJsonDelta _ | InputJsonSnapshot _
+          | MediaDelta _ )
+      ; _
+      }
+  | MessageDelta { stop_reason = Some _; _ }
+  | InlineContentReplay _ | ResponsesOutputItems _ | MessageStop
   | SSEError _ | NDJSONError _ | SSEParseFailed _ | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _
   | SSEUnknownEventType _ | SSEUnsupportedPart _ | SSEUnsupportedResponse _
   | StreamIncomplete _ -> true

@@ -1346,9 +1346,10 @@ val undeclared_reasoning_member_reason : declared:string -> member:string -> str
 val sse_event_starts_answer : sse_event -> bool
 (** Whether the provider has begun to answer the request with this event, be it
     with an error. A request whose connection is lost before then can be sent
-    again without repeating output. The response headers ([Connected]), [Ping],
-    [MessageStart] and [PromptProgress] come before the answer; [Timeout] is
-    our own deadline. *)
+    again without repeating text, a tool call or media. The response headers
+    ([Connected]), [Ping], [MessageStart], [PromptProgress], token counts and
+    the model's thinking come before the answer; [Timeout] is our own
+    deadline. *)
 
 (** Terminal error captured while accumulating a streaming response. The accumulator
     stores this typed value (not a flattened string). Provider-owned error

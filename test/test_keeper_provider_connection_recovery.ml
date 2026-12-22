@@ -143,6 +143,10 @@ let delta text =
 let role_only =
   "data: {\"id\":\"a\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n"
 
+(* Some providers count tokens in every chunk. *)
+let thinking =
+  "data: {\"id\":\"a\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"half a thought\"},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3,\"total_tokens\":12}}\n\n"
+
 let whole_answer =
   delta "recovered"
   ^ "data: {\"id\":\"a\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
@@ -219,6 +223,7 @@ base = "openai_chat"
 max_context_tokens = 200000
 max_output_tokens = 4096
 supports_native_streaming = true
+reasoning_streaming_format = "delta:reasoning_content"
 |};
   (match Llm_provider.Model_catalog.load_file catalog_path with
    | Ok models ->
@@ -268,16 +273,19 @@ streaming = true
 let is_connected = function Agent_core.Types.Connected -> true | _ -> false
 
 let test_a_request_lost_before_its_answer_goes_out_again () =
-  let turn, requests, events = run_losing_the_first_request ~first:role_only in
-  (match turn with
-   | Ok answered ->
-     check string "the new connection's answer" "recovered"
-       (Agent_core.Types.text_of_response answered.Masc.Keeper_turn_driver.run_result.response)
-   | Error error -> fail (Agent_core.Error.to_string error));
-  (match requests with
-   | [ again; lost ] -> check string "the same request" lost again
-   | requests -> failf "%d requests" (List.length requests));
-  check int "headers of both connections" 2 (List.length (List.filter is_connected events))
+  List.iter (fun first ->
+    let turn, requests, events = run_losing_the_first_request ~first in
+    (match turn with
+     | Ok answered ->
+       check bool "only the new connection's answer" true
+         (answered.Masc.Keeper_turn_driver.run_result.response.content
+          = [ Agent_core.Types.Text "recovered" ])
+     | Error error -> fail (Agent_core.Error.to_string error));
+    (match requests with
+     | [ again; lost ] -> check string "the same request" lost again
+     | requests -> failf "%d requests" (List.length requests));
+    check int "headers of both connections" 2 (List.length (List.filter is_connected events)))
+    [ role_only; role_only ^ thinking ]
 ;;
 
 let test_a_request_lost_inside_its_answer_does_not () =

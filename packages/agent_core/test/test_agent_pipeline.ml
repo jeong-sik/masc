@@ -77,6 +77,7 @@ let make_agent
       ?serialization_executor
       ?project_input
       ?(native_streaming = false)
+      ?(streaming_capabilities = Provider_mock.native_streaming_capabilities)
       ?first_event_timeout_s
       ?stream_idle_timeout_s
       ?transport
@@ -93,7 +94,7 @@ let make_agent
      sends. *)
   let model_id, model_capabilities_override =
     if native_streaming
-    then agent_model, Some Provider_mock.native_streaming_capabilities
+    then agent_model, Some streaming_capabilities
     else model_id, None
   in
   let provider_config =
@@ -402,8 +403,11 @@ let cache_with_idle_connections ~sw ~net ~mono_clock ~base_url count =
   cache
 ;;
 
-let test_model_round_retry ?(partial = false) ?(failover = false)
+(* [cut_inside] is what the second response streams before it goes silent. *)
+let test_model_round_retry ?cut_inside ?(failover = false)
       ?(decline_alternate = false) ?lost_to ?idle_connections ~allowed () =
+  let partial = Option.is_some cut_inside in
+  let answer_begun = cut_inside = Some `Text in
   Eio_main.run @@ fun env ->
   try
     Eio.Switch.run @@ fun sw ->
@@ -431,8 +435,11 @@ let test_model_round_retry ?(partial = false) ?(failover = false)
       paths := Cohttp.Request.resource req :: !paths;
       if List.length !bodies = 2 then Eio.Promise.resolve set_delivered ();
       if partial && List.length !bodies = 2 then
+        let member = if answer_begun then "content" else "reasoning_content" in
         let prefix = Eio.Flow.string_source
-          "data: {\"id\":\"partial\",\"model\":\"mock\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"published\"},\"finish_reason\":null}]}\n\n"
+          (Printf.sprintf
+             "data: {\"id\":\"partial\",\"model\":\"mock\",\"choices\":[{\"index\":0,\"delta\":{%S:\"published\"},\"finish_reason\":null}]}\n\n"
+             member)
         in
         let module Source = struct
           type t = unit
@@ -499,7 +506,10 @@ data: [DONE]
            Llm_provider.Complete.make_http_transport ~clock:env#clock ~connection_cache ~sw ~net ())
         cache
     in
-    let agent = make_agent ~net ~tools:[tool] ~native_streaming:true ~project_input
+    let streaming_capabilities =
+      { Provider_mock.native_streaming_capabilities with
+        reasoning_streaming_format = Delta_reasoning_field "reasoning_content" } in
+    let agent = make_agent ~net ~tools:[tool] ~native_streaming:true ~streaming_capabilities ~project_input
         ~first_event_timeout_s ~stream_idle_timeout_s:0.25 ?transport base_url in
     let selected = ref None in
     let retry_attempts = ref 0 in
@@ -514,7 +524,7 @@ data: [DONE]
     let approvals = ref 0 in
     let partial_seen = ref false in
     let on_event = function
-      | Types.ContentBlockDelta { delta = TextDelta "published"; _ } ->
+      | Types.ContentBlockDelta { delta = TextDelta "published" | ThinkingDelta "published"; _ } ->
         partial_seen := true
       | _ -> ()
     in
@@ -527,29 +537,31 @@ data: [DONE]
         ?model_retry_failover
         ~on_model_retry_attempt:(fun () -> incr retry_attempts)
         agent [Types.Text "read the value"] with
-     | Ok (Agent.Advanced.Completed {response; _}) when allowed && not decline_alternate ->
-       check string "final response" "recovered" (extract_text response)
+     | Ok (Agent.Advanced.Completed {response; _})
+       when allowed && not decline_alternate && not answer_begun ->
+       check bool "only the last response is kept" true
+         (response.content = [Llm_provider.Types.Text "recovered"])
      | Error (Error.Provider (Llm_provider.Error.Timeout
-         {timeout_phase = Some (Stream_idle _); _})) when partial -> ()
+         {timeout_phase = Some (Stream_idle _); _})) when answer_begun -> ()
      | Error (Error.Provider (Llm_provider.Error.Timeout
          {timeout_phase = Some First_token; _})) when not allowed || decline_alternate -> ()
      | Ok _ -> fail "unexpected completion"
      | Error error -> fail (Error.to_string error));
-    check bool "partial text observed by stream consumer" partial !partial_seen;
+    check bool "partial output observed by stream consumer" partial !partial_seen;
     let switched = failover && not decline_alternate in
     check int "alternate attempts opened" (if switched then 1 else 0) !retry_attempts;
     check bool "only a successful alternate stays selected" switched (Option.is_some !selected);
     check int "tool execution count" (if switched then 2 else 1) !executions;
-    check int "retry approval count" (if partial then 0 else if failover then 2 else 1) !approvals;
+    check int "retry approval count" (if answer_begun then 0 else if failover then 2 else 1) !approvals;
     (match List.rev !bodies with
      | [_; failed; replay; fallback; _] when switched ->
        check string "first replay" failed replay;
        check string "fallback request" failed fallback;
        check (list string) "fallback endpoint" ["/v1/chat/completions"; "/v1/chat/completions";
          "/v1/chat/completions"; "/fallback"; "/fallback"] (List.rev !paths)
-     | [_; failed; replay] when allowed ->
+     | [_; failed; replay] when allowed && not answer_begun ->
        check string "tool result request replayed byte for byte" failed replay
-     | [_; _] when partial || not allowed -> ()
+     | [_; _] when answer_begun || not allowed -> ()
      | requests -> failf "unexpected HTTP request count: %d" (List.length requests));
     (match idle_connections, cache with
      | Some idle, Some cache ->
@@ -1318,7 +1330,9 @@ let () =
         ; test_case "model round retry stops when checkpoint is refused" `Quick
             (test_model_round_retry ~allowed:false)
         ; test_case "model round retry stops after published text" `Quick
-            (test_model_round_retry ~partial:true ~allowed:true)
+            (test_model_round_retry ~cut_inside:`Text ~allowed:true)
+        ; test_case "model round retry follows a response cut while thinking" `Quick
+            (test_model_round_retry ~cut_inside:`Thinking ~allowed:true)
         ; test_case "model round retry sends frozen input to next host candidate" `Quick
             (test_model_round_retry ~failover:true ~allowed:true)
         ; test_case "the next host candidate passes over an idle connection too" `Quick

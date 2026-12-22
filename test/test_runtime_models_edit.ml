@@ -234,7 +234,10 @@ let settings text =
       (fun (job : Schema.exact_output_lane_decl) ->
          ( Schema.exact_lane_key job.owner
          , (job.enabled, job.max_output_tokens)
-         , (written job.steps, job.slot_ids) ))
+         , ( (match job.steps with
+              | Own steps -> None, written steps
+              | Follows_default order -> Some order.id, written order.steps)
+           , job.slot_ids ) ))
       config.exact_output_lane_decls
   in
   ( (accounts, services)
@@ -331,6 +334,9 @@ let one_of_each : (string * Edit.change list) list =
                ])
           ~max_output_tokens:(Some 8000)
       ] )
+  ; "a job that follows the default, turned off", [ set_job "candle_appraiser" ~enabled:false ]
+  ; ( "a limit for a job that follows the default"
+    , [ set_job "librarian_exact" ~max_output_tokens:(Some 4000) ] )
   ; ( "a job of an add-on, not on yet"
     , [ set_job "operator-quiz/author" ~steps:(Some [ step "own" "small" ]) ~enabled:false ] )
   ; ( "a model for a media seat"
@@ -411,7 +417,94 @@ let test_a_change_is_taken_back () =
     (made_and_taken_back file_with_a_runtime)
     [ "a Keeper that called one runtime", [ assign [ "keeper-z" ] (Some "main") ]
     ; "a default that calls one runtime", [ Set_default "own.qwen" ]
+    ];
+  List.iter
+    (made_and_taken_back file_with_jobs)
+    [ "a job that follows the default again", [ set_job "librarian_exact" ~steps:None ]
+    ; ( "one that leaves nothing to say"
+      , [ set_job "verifier_exact" ~steps:None ~enabled:true ] )
     ]
+;;
+
+(* A job of an add-on is in the file by its table alone, so a change that
+   leaves nothing in the table leaves the table. *)
+let test_a_job_of_an_add_on_outlives_its_last_word () =
+  Eio_main.run
+  @@ fun _ ->
+  let grade = "quiz/grade" in
+  let follows text =
+    match
+      List.find_opt
+        (fun (job : Schema.exact_output_lane_decl) ->
+           String.equal (Schema.exact_lane_key job.owner) grade)
+        (loaded text).exact_output_lane_decls
+    with
+    | Some job -> job.enabled && Schema.follows_default job
+    | None -> false
+  in
+  List.iter
+    (fun (label, said, change) ->
+       let text = String.concat "\n" [ file; "[runtime.addon_exact_lanes.quiz.grade]"; said; "" ] in
+       with_file text (fun ~path ~write:_ ~read ->
+         let made = saved ~path ~read label [ change ] in
+         check bool (label ^ ", and the job follows the default order") true (follows (read ()));
+         let (_ : Runtime.models_edit) =
+           saved ~path ~read (label ^ ", taken back") (Option.get made.undo)
+         in
+         check bool (label ^ " is taken back") true (settings (read ()) = settings text)))
+    [ ( "its models go"
+      , {|steps = [{ service = "own", model = "small" }]|}
+      , set_job grade ~steps:None )
+    ; "it is turned on", "enabled = false", set_job grade ~enabled:true
+    ; "its limit goes", "max_output_tokens = 4000", set_job grade ~max_output_tokens:None
+    ];
+  let empty = file ^ "\n[runtime.addon_exact_lanes.quiz.grade]\n" in
+  with_file empty (fun ~path ~write:_ ~read ->
+    let off = saved ~path ~read "it is turned off" [ set_job grade ~enabled:false ] in
+    check bool "it is off" false (follows (read ()));
+    let (_ : Runtime.models_edit) = saved ~path ~read "and back on" (Option.get off.undo) in
+    check bool "and follows the default order as before" true (follows (read ())))
+;;
+
+(* What cannot run with nothing said of it is not left so. *)
+let test_a_job_keeps_what_it_cannot_run_without () =
+  let refusals label text change =
+    match Edit.plan ~content:text (loaded text) [ change ] with
+    | Error refusals -> refusals
+    | Ok _ -> failf "%s was accepted" label
+  in
+  let needs_its_limit label text change =
+    match refusals label text change with
+    | [ Limit_missing Librarian_memory ] -> ()
+    | others -> failf "%s: refused otherwise: %s" label (refusals_text others)
+  in
+  let memory = "librarian_memory" in
+  let with_table key said text = Printf.sprintf "%s\n[runtime.exact_output_lanes.%s]\n%s\n" text key said in
+  needs_its_limit
+    "the limit of a job that needs one"
+    (with_table memory "max_output_tokens = 8192" file)
+    (set_job memory ~max_output_tokens:None);
+  needs_its_limit
+    "turning it on without one"
+    (with_table memory "enabled = false" file)
+    (set_job memory ~enabled:true);
+  needs_its_limit
+    "giving it a model before a limit"
+    file
+    (set_job memory ~steps:(Some [ step "own" "small" ]));
+  let label = "turning a job on where there is no order to follow" in
+  match
+    refusals
+      label
+      (with_table
+         "librarian_exact"
+         "enabled = false"
+         (with_part {|default = "main"|} {|default = "own.qwen"|} file_with_a_runtime))
+      (set_job "librarian_exact" ~enabled:true)
+  with
+  | [ Invalid { path; message = (_ : string) } ] ->
+    check string label "runtime.exact_output_lanes.librarian_exact" path
+  | others -> failf "%s: refused otherwise: %s" label (refusals_text others)
 ;;
 
 let test_a_job_and_a_seat_go_back_to_the_same_text () =
@@ -1202,7 +1295,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
       match edit ~on:file narrow with
       | Ok { receipt; undo; comments_lost; unapplied } ->
         check bool "no comment is lost" false comments_lost;
-        check (list string) "nothing waits outside the file" [] unapplied;
+        check int "a process that serves no internal job says so" 1 (List.length unapplied);
         check
           string
           "the receipt names the text on disk"
@@ -1320,9 +1413,19 @@ let test_a_job_needs_the_seats_of_its_clients () =
   Eio_main.run
   @@ fun _ ->
   with_file file (fun ~path ~write:_ ~read ->
-    let opus = step "claude-code" "claude-opus-5-6" in
-    let reads = set_job "librarian_exact" ~steps:(Some [ opus; { opus with effort = Some High } ]) in
-    (match save ~path ~on:file [ reads ] with
+    let reads ?accounts () =
+      let opus = step "claude-code" "claude-opus-5-6" ?accounts in
+      set_job "librarian_exact" ~steps:(Some [ opus; { opus with effort = Some High } ])
+    in
+    let called () =
+      List.concat_map
+        (fun (job : Schema.exact_output_lane_decl) ->
+           match job.steps with
+           | Own (_ :: _) -> job.slot_ids
+           | Own [] | Follows_default _ -> [])
+        (loaded (read ())).exact_output_lane_decls
+    in
+    (match save ~path ~on:file [ reads ~accounts:[ "first" ] () ] with
      | Error
          (Models_refused
            [ Count_missing { owner = Builtin Librarian; provider_id = "first"; slot_id = _ } ]) ->
@@ -1334,19 +1437,22 @@ let test_a_job_needs_the_seats_of_its_clients () =
     let seats =
       Edit.Set_account { account = "first"; enabled = None; label = None; max_concurrent = Some (Some 2) }
     in
-    let (_ : Runtime.models_edit) = saved ~path ~read "the job with the seats" [ seats; reads ] in
+    let (_ : Runtime.models_edit) = saved ~path ~read "the job by its models" [ reads () ] in
     check
-      (list (list string))
-      "the job is in the file"
-      [ [ "first.claude-opus-5-6"
-        ; "second.claude-opus-5-6"
-        ; "first.claude-opus-5-6-high"
-        ; "second.claude-opus-5-6-high"
-        ]
+      (list string)
+      "whoever names no account gets the one with seats"
+      [ "second.claude-opus-5-6"; "second.claude-opus-5-6-high" ]
+      (called ());
+    let (_ : Runtime.models_edit) = saved ~path ~read "seats for the other" [ seats ] in
+    check
+      (list string)
+      "and both once both have them"
+      [ "first.claude-opus-5-6"
+      ; "second.claude-opus-5-6"
+      ; "first.claude-opus-5-6-high"
+      ; "second.claude-opus-5-6-high"
       ]
-      (List.map
-         (fun (job : Schema.exact_output_lane_decl) -> job.slot_ids)
-         (loaded (read ())).exact_output_lane_decls))
+      (called ()))
 ;;
 
 let () =
@@ -1358,6 +1464,14 @@ let () =
             "a job and a seat go back to the same text"
             `Quick
             (with_catalog test_a_job_and_a_seat_go_back_to_the_same_text)
+        ; test_case
+            "a job of an add-on outlives its last word"
+            `Quick
+            (with_catalog test_a_job_of_an_add_on_outlives_its_last_word)
+        ; test_case
+            "a job keeps what it cannot run without"
+            `Quick
+            test_a_job_keeps_what_it_cannot_run_without
         ; test_case
             "steps take the place of runtime ids"
             `Quick

@@ -757,19 +757,30 @@ type step_place =
   | Seat of media_seat
 [@@deriving show, eq]
 
+(** Whose steps a job goes by. *)
+type job_steps =
+  | Own of answered_step list
+        (** [steps] of its table, as an order lists its own. Empty when the
+            table lists [slots]. *)
+  | Follows_default of order
+        (** The table names no model, or MASC has a job the file has no table
+            for: it goes by the order [\[runtime\].default] names. *)
+[@@deriving show, eq]
+
 type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool
         (** Whether new work may acquire this lane. Omitting [enabled] in TOML
             means true. False preserves its candidates and request settings;
             already acquired immutable run snapshots are unaffected. *)
-  ; steps : answered_step list
-        (** [steps] — the models that do the job, as an order lists its own.
-            Empty when the table lists [slots]. *)
+  ; steps : job_steps
   ; slot_ids : string list
         (** [slots], or the calls of [steps] — the ids the lane walks, in walk
             order. An id names a runtime of either kind
-            ({!exact_slot_kind_of_api_format}). *)
+            ({!exact_slot_kind_of_api_format}). A call to an account that is off
+            or takes no job is left out when nobody named the account for the
+            job: in the default order it follows, and in a step of its own that
+            names none while another account of the service takes jobs. *)
   ; max_output_tokens : int option
         (** [max_output_tokens] — the output budget the lane's requests
             declare as [max_tokens]. [None] means the declaration named no
@@ -786,6 +797,10 @@ type exact_output_lane_decl =
   }
 [@@deriving show, eq]
 
+val unstated_job : Standalone_lane.t -> exact_output_lane_decl
+(** A job of MASC as a file without a word on it leaves it: on, and with no
+    model named. *)
+
 (** What the file names to answer a job or a media seat. Steps come to runtime
     ids as well, so the ids alone do not say which of the two it lists. *)
 type named_models =
@@ -794,8 +809,11 @@ type named_models =
   | No_model
 
 val models_of_job : exact_output_lane_decl -> named_models
-(** What a job without a step comes to is decided here alone: [No_model], and
-    the job does not run. *)
+(** [Steps] are its own, or those of the default order it follows
+    ({!follows_default}). What a job without a step comes to is decided here
+    alone: [No_model], and the job does not run. *)
+
+val follows_default : exact_output_lane_decl -> bool
 
 (** {1 Top-level config} *)
 
@@ -954,7 +972,7 @@ val same_question : order_step -> order_step -> bool
 
 val steps_by_place : config -> (step_place * answered_step list) list
 (** Every step of the file, by the place that lists it. A job that lists
-    [slots] has none. *)
+    [slots] or follows the default order has none of its own. *)
 
 val provider_of_id : config -> string -> provider option
 val model_of_id : config -> string -> model_spec option

@@ -59,10 +59,12 @@ type passed =
     (** What the steps ask for that no place can call. What is only wrong for
         the work of its own place is not here, since another may call it. *)
   ; jobs : Runtime_schema.exact_output_lane_decl list
-    (** The jobs of the file, each without the calls that do not do its work. *)
+    (** The jobs of the file, each without the calls that do not do its work: a
+        step of its own with a refusal, and what the default order it follows
+        has for others. *)
   }
 
-val nothing_passed : Runtime_schema.config -> passed
+val nothing_passed : Runtime_schema.config -> Runtime_instance.t list -> passed
 
 val pass_over :
   Runtime_schema.config ->

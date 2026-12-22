@@ -437,19 +437,34 @@ let remove text ~id =
     }
   in
   let expected_exact (lane : S.exact_output_lane_decl) =
+    let without_its_calls =
+      List.map (fun (answered : S.answered_step) ->
+        { answered with
+          calls =
+            List.filter
+              (fun (call : S.step_call) -> not (String.equal call.account id))
+              answered.calls
+        })
+    in
     { lane with
       slot_ids = others lane.slot_ids
     ; steps =
-        List.map
-          (fun (answered : S.answered_step) ->
-             { answered with
-               calls =
-                 List.filter
-                   (fun (call : S.step_call) -> not (String.equal call.account id))
-                   answered.calls
-             })
-          lane.steps
+        (match lane.steps with
+         | Own steps -> Own (without_its_calls steps)
+         | Follows_default order ->
+           Follows_default { order with steps = without_its_calls order.steps })
     }
+  in
+  (* A job that is off and has lost its last runtime id names no model, and one
+     of those follows the default order where there is one. *)
+  let is_expected (expected : S.exact_output_lane_decl) (found : S.exact_output_lane_decl) =
+    let found =
+      match S.models_of_job expected, found.steps with
+      | No_model, Follows_default _ ->
+        { found with steps = expected.steps; slot_ids = expected.slot_ids }
+      | (No_model | Steps _ | Runtime_ids _), (Own _ | Follows_default _) -> found
+    in
+    S.equal_exact_output_lane_decl expected found
   in
   let expected_media =
     let kept seat runtime =
@@ -475,7 +490,7 @@ let remove text ~id =
     && Option.equal String.equal after.spare_lane_id config.spare_lane_id
     && List.equal S.equal_lane_decl (List.map expected_lane config.lane_decls) after.lane_decls
     && List.equal
-         S.equal_exact_output_lane_decl
+         is_expected
          (List.map expected_exact config.exact_output_lane_decls)
          after.exact_output_lane_decls
     && S.equal_media_overrides after.media expected_media

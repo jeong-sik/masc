@@ -50,12 +50,27 @@ type order =
         go on into: a model there has a narrower window than those here. *)
   }
 
+(** What a job that is on goes without. No account coming back brings it. *)
+type job_lack =
+  | Output_limit  (** It runs only with an output limit of its own. *)
+  | Model  (** Nobody chose one, and the default is no order to follow. *)
+  | Able_account
+    (** No account of its steps does this job: it is off, it does not say how
+        many calls it takes at once or how long an answer may take, or its
+        model cannot do the job. *)
+[@@deriving enumerate]
+
 type job =
   { name : string  (** As {!Runtime_schema.exact_lane_key}. *)
   ; required : bool  (** MASC does not run without it. *)
   ; enabled : bool
   ; max_output_tokens : int option
+  ; follows_default : bool
+    (** The file names no model for it, and [steps] are those of the default
+        order. *)
   ; steps : step list  (** Empty when nobody chose a model: the job does not run. *)
+  ; lacks : job_lack option
+    (** [None] for a job that is off, and while MASC cannot say who does it. *)
   ; answers_now : position option
     (** Where the job is answered when it runs now. It passes over the accounts
         that cannot do the job. A failure does not put one last, unlike in an

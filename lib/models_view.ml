@@ -35,12 +35,20 @@ type order =
   ; spare_unreached : int list
   }
 
+type job_lack =
+  | Output_limit
+  | Model
+  | Able_account
+[@@deriving enumerate]
+
 type job =
   { name : string
   ; required : bool
   ; enabled : bool
   ; max_output_tokens : int option
+  ; follows_default : bool
   ; steps : step list
+  ; lacks : job_lack option
   ; answers_now : position option
   ; resumes_at : float option
   }
@@ -390,20 +398,47 @@ let steps_shown (models : Runtime_schema.named_models) =
   | Runtime_ids _ -> None
 ;;
 
+let waits_for_a_limit (job : Runtime_schema.exact_output_lane_decl) =
+  match job.owner with
+  | Builtin lane -> Standalone_lane.states_output_limit lane && Option.is_none job.max_output_tokens
+  | Addon (_ : Runtime_schema.addon_lane) -> false
+;;
+
+(* [called] is [None] while MASC cannot say whom the job calls. *)
+let lack_of (job : Runtime_schema.exact_output_lane_decl) ~steps ~called =
+  if not job.enabled
+  then None
+  else if waits_for_a_limit job
+  then Some Output_limit
+  else (
+    match steps, called with
+    | [], (Some (_ : string list) | None) -> Some Model
+    | _ :: _, Some [] -> Some Able_account
+    | _ :: _, (Some (_ :: _) | None) -> None)
+;;
+
 let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_lane_decl) steps =
   let name = Runtime_schema.exact_lane_key job.owner in
-  let steps = List.mapi (step_of ~place:(Runtime_schema.Job job.owner)) steps in
-  let called = Option.value (List.assoc_opt name called) ~default:[] in
+  let place : Runtime_schema.step_place =
+    match job.steps with
+    | Own _ -> Job job.owner
+    | Follows_default order -> Order order.id
+  in
+  let steps = List.mapi (step_of ~place) steps in
+  let called = List.assoc_opt name called in
   let answers_now, resumes_at =
     positions_of steps
-    |> List.filter (fun (position : position) -> List.mem position.runtime_id called)
+    |> List.filter (fun (position : position) ->
+      Option.fold called ~none:false ~some:(List.mem position.runtime_id))
     |> answer_of ~now readings ~walk:(fun ~now -> walk_of_a_job ~now readings job.owner)
   in
   { name
   ; required = is_required job.owner
   ; enabled = job.enabled
   ; max_output_tokens = job.max_output_tokens
+  ; follows_default = Runtime_schema.follows_default job
   ; steps
+  ; lacks = lack_of job ~steps ~called
   ; answers_now
   ; resumes_at
   }
@@ -413,23 +448,12 @@ let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_l
    the add-ons. *)
 let jobs_of (settings : Runtime_schema.config) =
   let declared = settings.exact_output_lane_decls in
-  let builtin lane : Runtime_schema.exact_output_lane_decl =
-    let owner = Runtime_schema.Builtin lane in
-    match
-      List.find_opt
-        (fun (job : Runtime_schema.exact_output_lane_decl) ->
-           Runtime_schema.equal_exact_lane_owner job.owner owner)
-        declared
-    with
-    | Some job -> job
-    | None ->
-      { owner
-      ; enabled = true
-      ; steps = []
-      ; slot_ids = []
-      ; max_output_tokens = None
-      ; thinking = None
-      }
+  let builtin lane =
+    List.find_opt
+      (fun (job : Runtime_schema.exact_output_lane_decl) ->
+         Runtime_schema.equal_exact_lane_owner job.owner (Builtin lane))
+      declared
+    |> Option.value ~default:(Runtime_schema.unstated_job lane)
   in
   let is_of_an_addon (job : Runtime_schema.exact_output_lane_decl) =
     match job.owner with

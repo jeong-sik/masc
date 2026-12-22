@@ -547,7 +547,7 @@ let test_a_cli_slot_written_first_answers_before_an_http_slot () =
        ~lanes:
          [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
            ; enabled = true
-           ; steps = []
+           ; steps = Own []
            ; slot_ids = [ Fixture.cli_primary_runtime; http_id ]
            ; max_output_tokens = Some Fixture.fixture_max_output_tokens
            ; thinking = None

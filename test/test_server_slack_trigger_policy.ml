@@ -1342,12 +1342,12 @@ let test_app_files_decide_which_apps_start () =
 (* RFC a-keeper-has-its-own-slack-app §3.5. A person's channel thread reply
    without a mention is a turn only in a thread the Keeper joined: one this
    bot opened, or one where the Keeper took a turn. Elsewhere it is ambient,
-   which still reaches the Keeper's queue. *)
-let thread_reply ?parent_user_id ~thread_ts ts : Gw.slack_event =
+   which still reaches an operator Keeper's queue. *)
+let thread_reply ?parent_user_id ?sender_team_id ~thread_ts ts : Gw.slack_event =
   Gw.Message_create { channel_id = "C123"; thread_ts = Some thread_ts; user_id = "U123"
     ; user_name = Some "operator"; text = "이어서 볼게요"; figures = []; ts; parent_user_id
     ; mentioned_user_ids = []; mentions_bot = false; bot_id = None
-    ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = [] }
+    ; files = []; conversation = None; team_id = None; sender_team_id; context_entities = [] }
 
 let thread_lanes env sw base ~dispatched =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
@@ -1364,6 +1364,29 @@ let thread_lanes env sw base ~dispatched =
     G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~deliver:(fun () -> ()) ~team_id:"T123" ~bot_user_id:"UBOT"
       ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base event in
   reply, mention
+
+let test_personal_keeper_records_ambient_without_waking () =
+  with_luna_app @@ fun env sw base ->
+  let module Fixture = Masc_test_rbac_fixture in
+  Fixture.with_fixture @@ fun fixture ->
+  let owner = fixture.worker_user_id and keeper_name = luna_app.keeper_name in
+  Fixture.create_person_keeper fixture ~owner ~keeper_id:"keeper-w" ~engine_name:keeper_name;
+  ignore (Fixture.register_slack_owner fixture ~keeper:keeper_name ~owner ~team:"T123" ~user:"U123");
+  let dispatched = ref 0 in
+  let reply, mention = thread_lanes env sw base ~dispatched in
+  let event = thread_reply ~sender_team_id:"T123" ~thread_ts:"1710000300.000001" "1710000300.000002" in
+  expect_ingress (reply event);
+  expect_ingress (reply event);
+  check int "one durable observation after redelivery" 1
+    (List.length (Keeper_external_attention.load_events ~base_path:base ~keeper_name));
+  (match Keeper_chat_store.load_all ~base_dir:base ~keeper_name with
+   | [row] -> check (option string) "transcript keeps the verified workspace" (Some "T123")
+       row.sender_workspace_id
+   | _ -> fail "expected one ambient transcript line");
+  check int "no ambient operation" 0 !dispatched;
+  check int "no autonomous wake" 0 (List.length (pending_queue base));
+  expect_ingress (mention (slack_message ~sender_team_id:"T123" ~ts:"1710000302.000001" ()));
+  check int "explicit owner mention still starts a turn" 1 !dispatched
 
 let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
   with_luna_app @@ fun env sw base ->
@@ -3306,6 +3329,8 @@ let () =
         ; test_case "transport refusal and exception withhold ACK" `Quick test_transport_refusal_and_exception_withhold_ack
         ; test_case "a reaction being read holds up no message" `Quick test_a_reaction_being_read_holds_up_no_message
         ; test_case "a reaction's failed ACK leaves the gateway running" `Quick test_a_reactions_failed_ack_leaves_the_gateway_running
+        ; test_case "a personal Keeper records ambient messages without waking" `Quick
+            test_personal_keeper_records_ambient_without_waking
         ; test_case "ambient original survives lost ACK and consumption" `Quick test_ambient_original_survives_lost_ack_and_consumption
         ; test_case "ambient mentions read by names seen before" `Quick test_ambient_mentions_read_by_names_seen_before
         ; test_case "partial ambient failure keeps original without ACK" `Quick test_partial_ambient_failure_retains_original_without_ack

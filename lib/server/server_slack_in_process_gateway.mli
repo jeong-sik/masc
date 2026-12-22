@@ -21,11 +21,11 @@
        Keeper in that thread; every other writer's reply there stays
        ambient, and only a guest's reply reads the guest inbox.
 
-    Ambient parity with the Discord gateway: a human message that
-    fails the trigger policy is persisted as durable external attention plus a
-    single chat-store user line, committed as a durable [Connector_attention]
-    stimulus, and followed by a best-effort wake hint for the app's Keeper,
-    once its writer passes the same sender gate.
+    An admitted ambient message leaves a durable external attention item
+    and one transcript line. Only a registered operator Keeper also gets a
+    [Connector_attention] stimulus and a best-effort wake. A personal Keeper
+    retains the observation without waking. If the authorization state cannot
+    be read, the gateway withholds the ACK so the same event can be retried.
 
     A person's reaction on a message the app's bot wrote is a turn, answered
     in that message's thread ({!Server_slack_reaction_turn}, RFC

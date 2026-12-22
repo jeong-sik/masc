@@ -52,7 +52,7 @@ def _deadline_key(world: World, bound: Deadline, choice: Action) -> bool:
 
     The report replays the actual seconds from each retained row.
     """
-    length = world.song if choice is Action.SONG else world.part if choice is Action.READ else None
+    length = {Action.REPORT: world.report, Action.SONG: world.song, Action.READ: world.part}.get(choice)
     return bound is Deadline.TIMED_MINUTE and length is not None and length > world.left
 
 

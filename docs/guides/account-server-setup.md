@@ -389,10 +389,9 @@ signed in: its Invites, Allowlist and Members tabs
 ## 6. Declare what people connect
 
 - `<base>/.masc/config/runtime.toml` declares what people may connect: a
-  provider for each client, with the models of each. It is the file you
-  copied from `config/runtime.toml` of this release and wrote the address
-  into before `masc auth bootstrap` (step 2). The command does not write
-  it.
+  provider for each client. It is the file you copied from
+  `config/runtime.toml` of this release and wrote the address into before
+  `masc auth bootstrap` (step 2). The command does not write it.
 - Edit the file to change what people connect. The server reads it at each
   request, so an edit needs no restart, and the
   [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md) lists its rows.
@@ -416,20 +415,20 @@ signed in: its Invites, Allowlist and Members tabs
   an absolute directory answers the sign-in of a person with 503 and makes
   no directory for it.
 - `GET /api/v1/auth/integrations` tells a signed-in person which
-  subscriptions and models they may connect. A multi-account process calls
-  the models of Claude Code. It refuses those of Codex for its
-  native tools. It leaves out a model whose runtime.toml row declares no
-  tool calling, and names it under `withheld` with the reason.
-- A subscription that is left with no model has none to check, so no new
-  Runtime is made on it, and the console does not name it among the
-  subscriptions to connect now for a Keeper. For a provider whose models are
-  called, the console says so, with the reason, where the subscription is
-  picked and on the card of an account of it, and the account server writes
-  the same to its log once at its start, as `masc auth preview` prints it.
-  A provider whose models are refused says that refusal instead. The reasons
-  are that runtime.toml binds no model to the provider
-  (`[<provider>."<model>"]`), that the bound model has no row, and that its
-  row does not set `tools-support = true`.
+  subscriptions they may connect and which models to offer for each. A
+  multi-account process calls the models of Claude Code. It refuses those of
+  Codex for its native tools.
+- The models are the ones the catalog lists for the service of the provider,
+  and the ones the table of that service describes
+  (`[runtime.services.<service>.models."<model>"]`). One that calls no
+  tools, or whose context window neither states, is left out. The orders of
+  the operator do not change this list.
+- A check that passes records the model the person asked for, with its
+  effort, as a Runtime of theirs. That Runtime keeps its model when the
+  operator edits an order.
+- When a provider whose models are called has none to offer, the account
+  server writes that to its log once at its start, as `masc auth preview`
+  prints it.
 - The person makes Keepers on their own Runtimes, from the console or from
   an MCP client. See [The MCP endpoint of a person](account-server-mcp.md).
 - Account → 제공자 계정 (`/dashboard#/account/providers`) lists the

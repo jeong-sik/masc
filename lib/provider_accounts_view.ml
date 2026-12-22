@@ -26,11 +26,7 @@ type account =
 type unread =
   | Unread_configuration_unavailable
   | Unread_template_not_declared
-  | Unread_model_not_bound
-  | Unread_runtime_not_bound
   | Unread_not_materialized
-  | Unread_key_missing
-  | Unread_key_unreadable
 
 type model =
   | Model of string
@@ -58,11 +54,7 @@ let all_blocked =
 let all_unread =
   [ Unread_configuration_unavailable
   ; Unread_template_not_declared
-  ; Unread_model_not_bound
-  ; Unread_runtime_not_bound
   ; Unread_not_materialized
-  ; Unread_key_missing
-  ; Unread_key_unreadable
   ]
 ;;
 

@@ -104,11 +104,6 @@ let describe
     | None -> Option.bind listed of_listed
   in
   let { Thinking.efforts; switch } = thinking ~model:spec.api_name in
-  let is_http =
-    match service.name with
-    | Http _ -> true
-    | Claude_code | Codex | Acp _ -> false
-  in
   { model = spec.api_name
   ; window =
       (match or_listed spec.max_context (fun offer -> offer.window) with
@@ -119,8 +114,13 @@ let describe
        | Unsaid, Some offer -> offer.efforts
        | Unsaid, None | (Takes _ | Unasked _), (Some _ | None) -> efforts)
   ; thinking_switch = switch
-    (* An official client hands its tools to the model itself. *)
-  ; takes_tools = (not is_http) || spec.tools_support
+    (* An official client hands its tools to the model itself, and an HTTP turn
+       reads the catalog's row of a model that has one. *)
+  ; takes_tools =
+      (match service.name, listed with
+       | (Claude_code | Codex | Acp _), (Some _ | None) -> true
+       | Http _, Some offer -> offer.takes_tools
+       | Http _, None -> spec.tools_support)
   ; takes_images =
       or_listed (stated (fun capabilities -> capabilities.supports_image_input)) (fun offer ->
         offer.takes_images)

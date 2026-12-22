@@ -41,7 +41,7 @@ type http_request =
     holds no credential. *)
 
 val http_request :
-  ?declarations:Llm_provider.Catalog_snapshot.t ->
+  declarations:Llm_provider.Catalog_snapshot.t ->
   Runtime_schema.provider ->
   Runtime_schema.model_spec ->
   (http_request, string) result
@@ -51,10 +51,6 @@ val http_request :
     like) are not here: nothing that judges the thinking reads them. No
     credential is read: a model can be asked about before an account calls
     it. *)
-
-val http_model_declares_tools : Runtime_schema.provider -> Runtime_schema.model_spec -> (bool, string) result
-(** Whether [spec] on HTTP [provider] resolves [supports_tools = true] through
-    the AGENT_CORE catalog and TOML capabilities without reading credentials. *)
 
 (** Capture a fresh named-provider selection from admitted current declarations. *)
 val materialize_credentials : provider_id:string -> credential:Runtime_schema.credential option ->
@@ -198,15 +194,6 @@ val materialize_provider_binding
     Returns [Error reason] (no silent fallback) when the provider or model id
     is unresolved, or when the provider transport/kind cannot be mapped to a
     concrete provider config. *)
-
-val validate_official_subscription_declaration
-  :  Runtime_schema.provider
-  -> Runtime_schema.model_spec
-  -> Runtime_schema.binding
-  -> (unit, string) result
-(** The static Claude Code and Codex subscription checks used during runtime
-    materialization. The provider's credentials are replaced at verification.
-    This check does not look up a client executable or read an account home. *)
 
 val materialize_execution
   :  construction:construction

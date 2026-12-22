@@ -2486,7 +2486,6 @@ let test_person_integrations_query () =
   let query =
     {|{ personIntegrations {
           integrationId displayName connect models
-          withheld { model reason }
           calls { __typename }
         } }|}
   in
@@ -2510,8 +2509,6 @@ let test_person_integrations_query () =
   Alcotest.(check (list string)) "models"
     expected.Masc.Person_integrations_view.models
     (row |> member "models" |> to_list |> List.map to_string);
-  Alcotest.(check int) "withheld count" (List.length expected.Masc.Person_integrations_view.withheld)
-    (row |> member "withheld" |> to_list |> List.length);
   Alcotest.(check string) "calls names the member of the union"
     (match expected.Masc.Person_integrations_view.calls with
      | Masc.Person_integrations_view.Allowed -> "PersonIntegrationCallsAllowed"

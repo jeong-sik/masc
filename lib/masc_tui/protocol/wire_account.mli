@@ -55,11 +55,7 @@ type provider_account = {
 type runtime_unread_reason =
   | Unread_configuration_unavailable
   | Unread_template_not_declared
-  | Unread_model_not_bound
-  | Unread_runtime_not_bound
   | Unread_not_materialized
-  | Unread_key_missing
-  | Unread_key_unreadable
 
 val runtime_unread_reason_to_string : runtime_unread_reason -> string
 
@@ -90,27 +86,6 @@ type connect_method =
 val equal_connect_method : connect_method -> connect_method -> bool
 val connect_method_to_string : connect_method -> string
 
-(** Why a model of an integration is withheld. [withheld_reason_to_string] is
-    the lower-case word the Accounts overlay prints. *)
-type withheld_reason =
-  | Withheld_model_undeclared
-  | Withheld_runtime_declaration_invalid
-  | Withheld_missing_credential
-  | Withheld_invalid_credential
-  | Withheld_unsupported_runtime
-  | Withheld_tools_not_declared
-  | Withheld_invalid_configuration
-  | Withheld_client_not_authenticated
-  | Withheld_client_not_started
-  | Withheld_account_not_authorized
-
-val withheld_reason_to_string : withheld_reason -> string
-
-type withheld_model = {
-  model : string;
-  reason : withheld_reason;
-}
-
 type integration_refusal =
   | Refusal_native_unpublished
   | Refusal_native_tools_reach_other_homes
@@ -128,7 +103,6 @@ type person_integration = {
   display_name : string;
   connect : connect_method list;
   models : string list;
-  withheld : withheld_model list;
   calls : integration_calls;
 }
 

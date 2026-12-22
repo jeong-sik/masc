@@ -477,7 +477,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
         })
       }
       if (operation === 'IntegrationsReadQuery') {
-        // Every binding of the provider is withheld: the server lists no model.
+        // The server knows no model of the provider, so it lists none.
         return jsonResponse({
           data: {
             personIntegrations: [{

@@ -34,13 +34,11 @@ type account =
 
 (** Why the account of a Runtime cannot be asked for its model now. *)
 type unread =
-  | Unread_configuration_unavailable
+  | Unread_configuration_unavailable  (** The runtime.toml could not be read. *)
   | Unread_template_not_declared
-  | Unread_model_not_bound
-  | Unread_runtime_not_bound
+      (** It no longer declares the integration of the account. *)
   | Unread_not_materialized
-  | Unread_key_missing
-  | Unread_key_unreadable
+      (** {!Runtime_person_template.question} refuses what the record says. *)
 
 type model =
   | Model of string

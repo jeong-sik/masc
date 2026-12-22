@@ -648,7 +648,7 @@ assignments. Unknown keys are load errors.
 | --- | --- |
 | `default` | the runtime binding id used when nothing more specific applies. May name a lane or a runtime — lanes resolve first, and a lane name enters on the lane's head (`lib/runtime/runtime.ml`) |
 | `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a fork or patch walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
-| `max-context` | optional. The widest context window a step may use, in an order, in an internal job (§7) or in a media seat. An order's own `max-context` takes its place. Refused in a file without steps |
+| `max-context` | optional. The widest context window a step may use, in an order, in an internal job (§7) or in a media seat, and a Runtime on a person's own account. An order's own `max-context` takes its place. Refused in a file without steps |
 
 ### `[runtime.orders.<name>]` — which model answers first
 
@@ -709,7 +709,7 @@ steps = [
 | --- | --- |
 | `accounts` | account ids in the order they answer. Needed when two or more accounts of the service are on and a step does not name its own. An empty list means no account answers for the service |
 | `start` | `"first"` (default): every Keeper starts at the first account. `"by_keeper"`: each Keeper starts at its own and goes round |
-| `models."<model>"` | what a model is, when the catalog does not know it. A step that names such a model needs its `max-context` here |
+| `models."<model>"` | what a model is, when the catalog does not know it. A step that names such a model needs its `max-context` here. People are offered it for their own accounts too |
 
 A model table takes `max-context` and `capabilities` (§3). For an HTTP service
 it also takes `tools-support` (required), `thinking-support`, `streaming`,

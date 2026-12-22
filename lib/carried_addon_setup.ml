@@ -205,23 +205,45 @@ let prune_superseded_carried_packages ~base_path ~packages
             |> List.sort String.compare
   with Unix.Unix_error _ | Sys_error _ | End_of_file -> []
 
+(* A sidecar is named after the physical root. Appending its suffix to
+   a link name would admit two writers for one installation. Only a truly
+   absent final entry can use the physical parent as its initial location. *)
+let package_root path =
+  try
+    match Unix.lstat path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+        let parent = Unix.realpath (Filename.dirname path) in
+        Ok (Filename.concat parent (Filename.basename path), false)
+    | stat ->
+        let root = Unix.realpath path in
+        if (Unix.lstat root).st_kind <> Unix.S_DIR then
+          Error (Setup_unavailable (path ^ " is not a package directory"))
+        else Ok (root, stat.st_kind = Unix.S_LNK)
+  with Unix.Unix_error _ as exn -> Error (Setup_unavailable (io_detail exn))
+
 let run ~base_path ~docker ~scope ~host_packages =
-  let packages = Config_dir_resolver.packages_dir ~base_path in
-  let install_and_retire () =
-    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-    let references = Lane_addon_config.package_references
-        ~directory:(Lane_addon_config.directory ~config_root) in
-    let chosen, unread = selected references scope in
-    let skipped, written = List.partition (not_requested ~host_packages) chosen in
-    let reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) written in
-    let pruned = prune_superseded_carried_packages ~base_path ~packages ~references reports in
-    { reports; not_requested = skipped; unread; pruned }
-  in
   if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)
   else
+    let logical = Config_dir_resolver.packages_dir ~base_path in
     let* () =
-      try Fs_compat.mkdir_p (Filename.dirname packages); Ok ()
+      try Fs_compat.mkdir_p (Filename.dirname logical); Ok ()
       with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (io_detail exn)) in
+    let* ((packages, linked) as initial) = package_root logical in
+    let install_and_retire () =
+      let* current = package_root logical in
+      if current <> initial then Error (Setup_unavailable "package root changed while waiting")
+      else
+        let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+        let references = Lane_addon_config.package_references
+            ~directory:(Lane_addon_config.directory ~config_root) in
+        let chosen, unread = selected references scope in
+        let skipped, written = List.partition (not_requested ~host_packages) chosen in
+        let reports = List.map (fun id -> { package = id; result = install ~docker ~packages id }) written in
+        let pruned =
+          if linked || package_root logical <> Ok initial then []
+          else prune_superseded_carried_packages ~base_path ~packages ~references reports in
+        Ok { reports; not_requested = skipped; unread; pruned }
+    in
     (* Publishing a single release is atomic. Two different releases must
        also agree on which one may retire the other. Keep both actions in
        the same transaction even when building the image takes time. *)
@@ -232,7 +254,7 @@ let run ~base_path ~docker ~scope ~host_packages =
     | Body_completed {value; release_error} ->
         Option.iter (fun error -> Log.Misc.warn "carried package setup lock release failed: %s"
             (File_lock_eio.durable_lock_error_to_string error)) release_error;
-        Ok value
+        value
 
 let error_message = function
   | Base_path_not_absolute path -> "the base path is not absolute: " ^ path

@@ -80,7 +80,9 @@ val run :
 (** [docker] is the Docker command. A name without [/] is looked up on
     [PATH]. Setup holds the package root writer from declaration selection
     through retirement, including image builds. If it cannot acquire the
-    writer, no packages are published or removed. *)
+    writer, no packages are published or removed. Resolve the physical
+    package root for the writer. A linked package root is installable, but
+    the referring workspace cannot authorize pruning through that link. *)
 
 val error_message : error -> string
 

@@ -24,64 +24,61 @@ type t =
   ; after_rejection : after_rejection
   }
 
-let median_percent = 50
-let tail_percent = 90
-let percent_scale = 100
+module Times = Measured_samples
 
-(* Nearest rank: the smallest sample with at least [percent] of the samples at
-   or below it. [sorted] is ascending and not empty. *)
-let nearest_rank ~percent sorted =
-  let count = Array.length sorted in
-  let rank = ((percent * count) + percent_scale - 1) / percent_scale in
-  sorted.(Int.max 0 (rank - 1))
-;;
-
-let durations_of = function
-  | [] -> None
-  | samples ->
-    let sorted = Array.of_list samples in
-    Array.sort Float.compare sorted;
-    Some
-      { samples = Array.length sorted
-      ; p50_s = nearest_rank ~percent:median_percent sorted
-      ; p90_s = nearest_rank ~percent:tail_percent sorted
-      }
+let durations_of times =
+  match Times.summary_in_place Nearest_rank ~tail:P90 times with
+  | None -> None
+  | Some s -> Some { samples = Times.length times; p50_s = s.median; p90_s = s.tail }
 ;;
 
 let recorded_at = function
   | Workspace_task_loop_event.Transition { at; _ } | Verdict { at; _ } -> at
 ;;
 
-(* What the events have said so far about one Task. *)
-type task_state =
-  { submitted_at : float option  (** A submission no verdict has answered yet. *)
-  ; rejected_at : float option  (** A rejection its Task has not moved on from. *)
-  }
-
-let no_state = { submitted_at = None; rejected_at = None }
-
-(* The move a transition makes after a rejection. A rejected Task is in
-   progress again; a transition that leaves it in progress or claimed is not a
-   move away from the rejection. *)
-type move =
-  | Resubmitted
-  | Released
-  | Cancelled_after
-  | Completed
-  | Not_a_move
-
-let move_of_status : Masc_domain.Task_status_tag.t -> move = function
-  | Awaiting_verification -> Resubmitted
-  | Todo -> Released
-  | Cancelled -> Cancelled_after
-  | Done -> Completed
-  | Claimed | In_progress -> Not_a_move
+(* Preserve input order at equal timestamps. The log normally arrives in
+   order, so check that invariant before sorting. The array is private and
+   stays immutable after preparation, including when windows share it. *)
+let timeline events =
+  let usable event = Float.is_finite (recorded_at event) in
+  let valid = if List.for_all usable events then events else List.filter usable events in
+  let rows = Array.of_list valid in
+  let rec ordered i =
+    i >= Array.length rows
+    || (recorded_at rows.(i - 1) <= recorded_at rows.(i) && ordered (i + 1))
+  in
+  if not (ordered 1) then
+    Array.stable_sort (fun a b -> Float.compare (recorded_at a) (recorded_at b)) rows;
+  rows
 ;;
 
-let of_events ~window_start ~window_end events =
-  let in_window at = Float.compare at window_start >= 0 && Float.compare at window_end <= 0 in
-  let states : (string, task_state) Hashtbl.t = Hashtbl.create 256 in
-  let state_of task_id = Option.value ~default:no_state (Hashtbl.find_opt states task_id) in
+type bounds = { first : int; stop : int }
+
+(* A window includes both endpoint times. It is completely identified on a
+   given timeline by two cuts, including when several events share a time. *)
+let bounds events ~window_start ~window_end =
+  let cut before =
+    let rec search lo hi =
+      if lo = hi then lo
+      else
+        let middle = lo + ((hi - lo) / 2) in
+        if before (recorded_at events.(middle))
+        then search (middle + 1) hi
+        else search lo middle
+    in
+    search 0 (Array.length events)
+  in
+  { first = cut (fun at -> at < window_start)
+  ; stop = cut (fun at -> at <= window_end)
+  }
+;;
+
+(* A submission consumes a pending rejection. A verdict consumes a
+   pending submission. Only rejections in the window need following. *)
+type pending = Submitted_at of float | Rejected_at of float
+
+let measure ~window_start ~window_end events { first; stop } =
+  let pending : (string, pending) Hashtbl.t = Hashtbl.create 0 in
   let approved = ref 0
   and rejected = ref 0
   and verdicts_without_submission = ref 0
@@ -89,81 +86,66 @@ let of_events ~window_start ~window_end events =
   and released = ref 0
   and cancelled = ref 0
   and completed = ref 0 in
-  let submit_to_verdict = ref []
-  and rejection_to_next_move = ref []
-  and rejection_to_resubmission = ref [] in
-  let on_event = function
-    | Workspace_task_loop_event.Transition { task_id; at; to_status; from_status = _ } ->
-      let state = state_of task_id in
-      let move = move_of_status to_status in
-      let rejected_at =
-        match state.rejected_at, move with
-        | None, (Resubmitted | Released | Cancelled_after | Completed | Not_a_move) -> None
-        | Some _ as still_open, Not_a_move -> still_open
-        | Some rejected_at, ((Resubmitted | Released | Cancelled_after | Completed) as moved) ->
-          if in_window rejected_at
-          then (
-            let waited = at -. rejected_at in
-            rejection_to_next_move := waited :: !rejection_to_next_move;
-            match moved with
-            | Resubmitted ->
-              incr resubmitted;
-              rejection_to_resubmission := waited :: !rejection_to_resubmission
-            | Released -> incr released
-            | Cancelled_after -> incr cancelled
-            | Completed -> incr completed
-            | Not_a_move -> ());
-          None
-      in
-      let submitted_at =
-        match move with
-        | Resubmitted -> Some at
-        | Released | Cancelled_after | Completed | Not_a_move -> state.submitted_at
-      in
-      Hashtbl.replace states task_id { submitted_at; rejected_at }
-    | Workspace_task_loop_event.Verdict { task_id; at; verdict } ->
-      let state = state_of task_id in
-      if in_window at
-      then (
-        (match verdict with
-         | Approved -> incr approved
-         | Rejected -> incr rejected);
-        match state.submitted_at with
-        | Some submitted_at -> submit_to_verdict := (at -. submitted_at) :: !submit_to_verdict
-        | None -> incr verdicts_without_submission);
-      let rejected_at =
-        match verdict with
-        | Approved -> None
-        | Rejected -> Some at
-      in
-      Hashtbl.replace states task_id { submitted_at = None; rejected_at }
+  let submit_to_verdict = Times.create ()
+  and rejection_to_next_move = Times.create ()
+  and rejection_to_resubmission = Times.create () in
+  let on_transition task_id at (status : Masc_domain.Task_status_tag.t) =
+    let on_move count =
+      match Hashtbl.find_opt pending task_id with
+      | Some (Rejected_at rejected_at) ->
+        incr count;
+        Hashtbl.remove pending task_id;
+        (match Times.of_float (at -. rejected_at) with
+         | None -> ()
+         | Some elapsed ->
+           Times.add_measured rejection_to_next_move elapsed;
+           if status = Awaiting_verification
+           then Times.add_measured rejection_to_resubmission elapsed)
+      | None | Some (Submitted_at _) -> ()
+    in
+    match status with
+    | Awaiting_verification ->
+      on_move resubmitted;
+      Hashtbl.replace pending task_id (Submitted_at at)
+    | Todo -> on_move released
+    | Cancelled -> on_move cancelled
+    | Done -> on_move completed
+    | Claimed | In_progress -> ()
   in
-  (* What was recorded after the window's end is not this window's: a day
-     file holds the rest of its day, and a move made then would otherwise
-     answer a rejection the window ended with. *)
-  let by_window_end event = Float.compare (recorded_at event) window_end <= 0 in
-  List.iter
-    on_event
-    (List.stable_sort
-       (fun a b -> Float.compare (recorded_at a) (recorded_at b))
-       (List.filter by_window_end events));
+  (* Walk the prefix too. An earlier submission may explain an in-window
+     verdict, but a later move cannot answer a rejection in this window. *)
+  for i = 0 to stop - 1 do
+    match events.(i) with
+    | Workspace_task_loop_event.Transition { task_id; at; to_status; from_status = _ } ->
+      on_transition task_id at to_status
+    | Workspace_task_loop_event.Verdict { task_id; at; verdict } ->
+      if i < first then Hashtbl.remove pending task_id
+      else (
+        (match Hashtbl.find_opt pending task_id with
+         | Some (Submitted_at start) -> Times.add submit_to_verdict (at -. start)
+         | None | Some (Rejected_at _) -> incr verdicts_without_submission);
+        match verdict with
+        | Approved ->
+          incr approved;
+          Hashtbl.remove pending task_id
+        | Rejected ->
+          incr rejected;
+          Hashtbl.replace pending task_id (Rejected_at at))
+  done;
   let unanswered =
     Hashtbl.fold
       (fun _ state count ->
-         match state.rejected_at with
-         | Some rejected_at when in_window rejected_at -> count + 1
-         | Some _ | None -> count)
-      states
-      0
+        match state with Rejected_at _ -> count + 1 | Submitted_at _ -> count)
+      pending 0
   in
   { window_start
   ; window_end
   ; approved = !approved
   ; rejected = !rejected
-  ; submit_to_verdict = durations_of !submit_to_verdict
+  ; submit_to_verdict = durations_of submit_to_verdict
   ; verdicts_without_submission = !verdicts_without_submission
-  ; rejection_to_next_move = durations_of !rejection_to_next_move
-  ; rejection_to_resubmission = durations_of !rejection_to_resubmission
+  ; rejection_to_next_move = durations_of rejection_to_next_move
+  ; rejection_to_resubmission = durations_of rejection_to_resubmission
   ; after_rejection =
       { resubmitted = !resubmitted
       ; released = !released
@@ -172,6 +154,11 @@ let of_events ~window_start ~window_end events =
       ; unanswered
       }
   }
+;;
+
+let of_events ~window_start ~window_end events =
+  let events = timeline events in
+  measure ~window_start ~window_end events (bounds events ~window_start ~window_end)
 ;;
 
 let durations_json = function
@@ -366,9 +353,10 @@ let fold_day_entry data = function
 let collect_kept_data kept =
   let chunks_rev, unreadable_rows =
     Dated_jsonl_kept_days.fold kept ~init:([], 0) ~f:(fun (chunks, unreadable) _day data ->
-      List.rev data.events_rev :: chunks, unreadable + data.unreadable_rows)
+      data.events_rev :: chunks, unreadable + data.unreadable_rows)
   in
-  List.concat (List.rev chunks_rev), unreadable_rows
+  timeline (List.fold_left (fun acc rows -> List.rev_append rows acc) [] chunks_rev),
+  unreadable_rows
 ;;
 
 type store_stamps =
@@ -378,21 +366,17 @@ type store_stamps =
   }
 
 type cached_reading =
-  { cr_kept : day_loop_data Dated_jsonl_kept_days.t
-  ; cr_max_below_start : float
-  ; cr_min_ge_start : float
-  ; cr_max_le_end : float
-  ; cr_min_gt_end : float
-  ; cr_reading : reading
+  { bounds : bounds
+  ; reading : reading
   }
 
 type cached_store =
   { days_dates : string list
   ; kept : day_loop_data Dated_jsonl_kept_days.t
-  ; events : Workspace_task_loop_event.t list
+  ; events : Workspace_task_loop_event.t array
   ; unreadable_rows : int
   ; stamps : store_stamps option
-  ; last_reading : cached_reading option
+  ; last_reading : cached_reading
   }
 
 let task_loop_cache_max_stores = 16
@@ -440,69 +424,9 @@ let capture_dir_observations ~now paths =
   loop [] paths
 ;;
 
-let compute_reading_with_bounds ~kept ~events ~unreadable_rows ~window_start ~window_end =
-  let loop = of_events ~window_start ~window_end events in
-  let reading = { loop; unreadable_rows } in
-  if Float.is_finite window_start
-     && Float.is_finite window_end
-     && Float.compare window_start window_end <= 0
-  then (
-    let max_below_start = ref Float.neg_infinity in
-    let min_ge_start = ref Float.infinity in
-    let max_le_end = ref Float.neg_infinity in
-    let min_gt_end = ref Float.infinity in
-    let all_finite = ref true in
-    List.iter
-      (fun event ->
-        let at = recorded_at event in
-        if not (Float.is_finite at)
-        then all_finite := false
-        else (
-          if Float.compare at window_start < 0
-          then (if Float.compare at !max_below_start > 0 then max_below_start := at)
-          else if Float.compare at !min_ge_start < 0
-          then min_ge_start := at;
-          if Float.compare at window_end <= 0
-          then (if Float.compare at !max_le_end > 0 then max_le_end := at)
-          else if Float.compare at !min_gt_end < 0
-          then min_gt_end := at))
-      events;
-    let cached =
-      if !all_finite
-      then
-        Some
-          { cr_kept = kept
-          ; cr_max_below_start = !max_below_start
-          ; cr_min_ge_start = !min_ge_start
-          ; cr_max_le_end = !max_le_end
-          ; cr_min_gt_end = !min_gt_end
-          ; cr_reading = reading
-          }
-      else None
-    in
-    reading, cached)
-  else reading, None
-;;
-
-let try_cached_reading cached ~window_start ~window_end =
-  if not
-       (Float.is_finite window_start
-        && Float.is_finite window_end
-        && Float.compare window_start window_end <= 0)
-  then None
-  else (
-    match cached.last_reading with
-    | Some cr
-      when cr.cr_kept == cached.kept
-           && Float.compare window_start cr.cr_max_below_start > 0
-           && Float.compare window_start cr.cr_min_ge_start <= 0
-           && Float.compare window_end cr.cr_max_le_end >= 0
-           && Float.compare window_end cr.cr_min_gt_end < 0 ->
-      Some
-        { cr.cr_reading with
-          loop = { cr.cr_reading.loop with window_start; window_end }
-        }
-    | Some _ | None -> None)
+let reading_for events ~unreadable_rows ~window_start ~window_end bounds =
+  let loop = measure ~window_start ~window_end events bounds in
+  { bounds; reading = { loop; unreadable_rows } }
 ;;
 
 let store_cached_entry base_dir entry =
@@ -589,19 +513,17 @@ let read config ~window_start ~window_end =
       in
       match warm_hit with
       | Some cached ->
-        (match try_cached_reading cached ~window_start ~window_end with
-         | Some reading -> Ok reading
-         | None ->
-           let reading, last_reading =
-             compute_reading_with_bounds
-               ~kept:cached.kept
-               ~events:cached.events
-               ~unreadable_rows:cached.unreadable_rows
-               ~window_start
-               ~window_end
-           in
-           update_cached_reading base_dir ~expected:cached last_reading;
-           Ok reading)
+        let current = bounds cached.events ~window_start ~window_end in
+        if cached.last_reading.bounds = current then (
+          let reading = cached.last_reading.reading in
+          Ok { reading with loop = { reading.loop with window_start; window_end } })
+        else (
+          let last_reading =
+            reading_for cached.events ~unreadable_rows:cached.unreadable_rows
+              ~window_start ~window_end current
+          in
+          update_cached_reading base_dir ~expected:cached last_reading;
+          Ok last_reading.reading)
       | None ->
         let month_dirs = month_dirs_for ~base_dir days in
         let root_before = observe_dir base_dir in
@@ -621,13 +543,9 @@ let read config ~window_start ~window_end =
          with
          | Ok kept ->
            let events, unreadable_rows = collect_kept_data kept in
-           let reading, last_reading =
-             compute_reading_with_bounds
-               ~kept
-               ~events
-               ~unreadable_rows
-               ~window_start
-               ~window_end
+           let last_reading =
+             reading_for events ~unreadable_rows ~window_start ~window_end
+               (bounds events ~window_start ~window_end)
            in
            let now_after = Unix.gettimeofday () in
            let stamps =
@@ -683,7 +601,7 @@ let read config ~window_start ~window_end =
            store_cached_entry
              base_dir
              { days_dates; kept; events; unreadable_rows; stamps; last_reading };
-           Ok reading
+           Ok last_reading.reading
          | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Read_file; _ }) ->
            Stdlib.Mutex.protect task_loop_cache_mu (fun () ->
              Hashtbl.remove task_loop_cache base_dir);

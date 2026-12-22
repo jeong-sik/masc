@@ -9,6 +9,7 @@ import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourceFro
 import { newProject } from '../sequencer-project.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { applySourceEdits, fileSounds, newPartSound, partSoundAt, performanceMidi, trackSoundAt } from '../studio-performance.mjs'
+import { mergedSong } from '../studio-web/song-merge.mjs'
 
 async function setup(t) {
   const root = await mkdtemp(join(tmpdir(), 'masc-studio-test-'))
@@ -277,6 +278,19 @@ test('native phrases retain stored sound and edit through the common revisioned 
   assert.deepEqual(saved.sound, project.sound)
   await assert.rejects(run({ op: 'open', id: 'native-' + Buffer.from('outside.json').toString('base64url') }))
   await assert.rejects(run({ op: 'open', id: 'native-' + Buffer.from('../other.json').toString('base64url') }))
+})
+
+test('a volume taken back by undo is gone from a phrase file, and one a Keeper sets meanwhile stays', async t => {
+  const { root, run } = await setup(t)
+  await writeFile(join(root, 'phrase.json'), JSON.stringify(newProject()))
+  const work = await run({ op: 'open', id: 'native-' + Buffer.from('phrase.json').toString('base64url') })
+  // The page keeps a part as it added it. The file writes down every value.
+  const bass = { id: 'bass', name: 'Bass', channel: 8, program: 33, notes: [] }, mine = { tracks: [], parts: [...work.parts, bass] }
+  const softer = await run({ op: 'save', id: work.id, revision: work.revision, parts: [...work.parts, { ...bass, level: 70 }] })
+  const { parts } = await run({ op: 'save', id: work.id, revision: softer.revision, parts: mine.parts })
+  assert.equal(parts.at(-1).level, 100)
+  const theirs = { tracks: [], parts: parts.with(-1, { ...parts.at(-1), level: 40 }) }
+  assert.equal(mergedSong(work, { tracks: [], parts }, mine, theirs), theirs)
 })
 
 test('native phrase save and reopen preserve accepted IDs in the part namespace', async t => {

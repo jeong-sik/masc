@@ -8,7 +8,7 @@ import { saveProject, projectMidi } from './sequencer-files.mjs'
 import { validateProject } from './sequencer-project.mjs'
 import { validateSound } from './project-sound.mjs'
 import { editMidiSourceMeters, editMidiSourceTempos, midiSourceFromEvents, midiSourceInfo } from './midi-source.mjs'
-import { applySourceEdits, describePerformance, normalizeParts, normalizeSounds, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
+import { applySourceEdits, describePerformance, neutralSound, normalizeParts, normalizeSounds, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
 
 const nativeId = name => 'native-' + Buffer.from(name).toString('base64url')
 function nativeName(id) {
@@ -36,8 +36,9 @@ function draftParts(project) {
 function phraseWithParts(project, parts) {
   const tracks = parts.map(part => {
     const base = project.tracks.find(track => partId(track.id) === part.id)
+    // A sound that is not set is none, not the stored one: undo takes a setting back.
     return { ...base, id: base?.id ?? trackId(part.id), name: part.name, channel: part.channel,
-      program: part.program ?? base?.program ?? 0, level: part.level ?? base?.level ?? 100, pan: part.pan ?? base?.pan ?? 64,
+      program: part.program ?? 0, level: part.level ?? neutralSound.level, pan: part.pan ?? neutralSound.pan,
       solo: part.solo ?? base?.solo ?? false, muted: part.muted ?? base?.muted ?? false,
       notes: part.notes.map(({ id, pitch, tick, duration, velocity }) => ({ id: id ?? randomUUID(), pitch, start: tick, duration, velocity })) }
   })

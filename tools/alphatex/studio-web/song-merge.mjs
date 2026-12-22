@@ -2,19 +2,29 @@
 // file and the added parts. Tracks, parts and notes keep their IDs through a save,
 // so what one editor changed can be put on what the other one saved. The tracks of
 // the file are the same ones, in one order, in every state.
-import { validatePartRoutes } from '../studio-performance.mjs'
+import { lacksChannel, neutralSound, validatePartRoutes } from '../studio-performance.mjs'
 import { editOverlaps } from './note-edits.mjs'
 
 const noteFields = ['tick', 'duration', 'pitch', 'velocity']
 const soundFields = ['program', 'level', 'pan']
 
 const byId = items => new Map(items.map(item => [item.id, item]))
-const isSame = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b)
+// A volume or pan that is not set is the neutral one, which a phrase file writes down.
+const sameFields = (a, b, names) => names.every(name => (a[name] ?? neutralSound[name]) === (b[name] ?? neutralSound[name]))
+// Whether two states of a track or part hold the same. A save makes new objects of
+// everything, and can put notes in another order.
+function isSame(a, b) {
+  if (a === b) return true
+  if (!sameFields(a, b, ['id', 'name', 'channel', ...soundFields]) || !sameFields(a.sound ?? {}, b.sound ?? {}, soundFields)
+    || a.notes.length !== b.notes.length) return false
+  const notes = byId(b.notes)
+  return a.notes.every(note => notes.has(note.id) && sameFields(note, notes.get(note.id), noteFields))
+}
 const without = (item, names) => Object.fromEntries(Object.entries(item).filter(([name]) => !names.includes(name)))
 
 // The fields of `saved`, with those that differ between `was` and `now` as they are now.
 function mergedFields(was, now, saved, names) {
-  const changed = names.filter(name => now[name] !== was[name] && now[name] !== saved[name])
+  const changed = names.filter(name => !sameFields(now, was, [name]) && !sameFields(now, saved, [name]))
   if (!changed.length) return saved
   return { ...without(saved, changed), ...Object.fromEntries(changed.filter(name => now[name] !== undefined).map(name => [name, now[name]])) }
 }
@@ -43,14 +53,15 @@ function mergedItems(base, mine, theirs, merged) {
   const before = byId(base), here = byId(mine), there = byId(theirs), result = []
   for (const saved of theirs) {
     const was = before.get(saved.id), now = here.get(saved.id)
-    if (!was) result.push(now ?? saved)
+    // One that was added here is there too after a save whose answer was lost.
+    if (!was) result.push(now ? merged({ ...saved, notes: [] }, now, saved) : saved)
     else if (now) result.push(now === was ? saved : merged(was, now, saved))
     else if (!isSame(was, saved)) return undefined
   }
   for (const now of mine) {
     if (there.has(now.id)) continue
     if (!before.has(now.id)) result.push(now)
-    else if (now !== before.get(now.id)) return undefined
+    else if (!isSame(before.get(now.id), now)) return undefined
   }
   return result
 }
@@ -68,13 +79,16 @@ function clashes(tracks, parts, saved) {
 }
 
 // What another editor saved, with what was changed here since `base` on top, or
-// `theirs` itself where it has all of that. Undefined where the two do not go together.
-export function mergedSong(base, mine, theirs) {
+// `theirs` itself where it has all of that. Undefined where the two do not go together,
+// as with two new parts on one channel of a phrase file.
+export function mergedSong(song, base, mine, theirs) {
   const tracks = mergedItems(base.tracks, mine.tracks, theirs.tracks, mergedTrack)
   const parts = mergedItems(base.parts, mine.parts, theirs.parts, mergedPart)
   if (!tracks || !parts || clashes(tracks, parts, theirs.tracks)) return undefined
+  if (parts.some((part, index) => lacksChannel(song, parts.slice(0, index), part))) return undefined
   try { validatePartRoutes(parts, tracks) } catch { return undefined }
-  return isSame([tracks, parts], [theirs.tracks, theirs.parts]) ? theirs : { tracks, parts }
+  const areSame = (items, saved) => items.length === saved.length && items.every((item, index) => isSame(item, saved[index]))
+  return areSame(tracks, theirs.tracks) && areSame(parts, theirs.parts) ? theirs : { tracks, parts }
 }
 
 // Earlier states of the song, to go back to after a save turned `base` into
@@ -98,5 +112,5 @@ export function restorable(states, base, saved) {
 // The tracks and parts that two states of a song do not have alike.
 export function changedTracks(base, theirs) {
   const before = byId([...base.tracks, ...base.parts]), after = [...theirs.tracks, ...theirs.parts], there = byId(after)
-  return [...after.filter(track => !isSame(track, before.get(track.id))), ...[...before.values()].filter(({ id }) => !there.has(id))]
+  return [...after.filter(track => !before.has(track.id) || !isSame(track, before.get(track.id))), ...[...before.values()].filter(({ id }) => !there.has(id))]
 }

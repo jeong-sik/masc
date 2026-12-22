@@ -394,7 +394,7 @@ export function mountStudio(host, bridge) {
   async function previewNote(n) {
     stopTake()
     endPreview()
-    if (!n || mute.has(selectedTrack) || (solo.size && !solo.has(selectedTrack))) return
+    if (!n || !audibleTrackIds().includes(selectedTrack)) return
     const token = previewOwner,
       t = track(),
       timing = { ppq: song.ppq, tempos: song.tempos, tick: n.tick ?? insertionPoint().tick, duration: n.duration ?? step() }
@@ -529,9 +529,12 @@ export function mountStudio(host, bridge) {
       }
     }
   }
+  // When a soloed track is taken away, the others are heard again.
+  const soloed = () => new Set(all().map((t) => t.id).filter((id) => solo.has(id)))
   function audibleTrackIds() {
+    const alone = soloed()
     return all()
-      .filter((t) => !mute.has(t.id) && (!solo.size || solo.has(t.id)))
+      .filter((t) => !mute.has(t.id) && (!alone.size || alone.has(t.id)))
       .map((t) => t.id)
   }
   async function prepareMidi() {
@@ -1003,7 +1006,7 @@ export function mountStudio(host, bridge) {
       range,
       tracks: all(),
       selected: selectedTrack,
-      solo,
+      solo: soloed(),
       mute,
       length,
       marks,
@@ -1036,7 +1039,10 @@ export function mountStudio(host, bridge) {
       waveEditor.render(draft.audioEdit, busy, past.length > 0, future.length > 0)
       return
     }
-    if (!track()) selectedTrack = all()[0]?.id
+    if (!track()) {
+      selectedTrack = all()[0]?.id
+      entry = null
+    }
     keepPicked()
     write(ui.trackName, track()?.name ?? '')
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
@@ -1093,6 +1099,7 @@ export function mountStudio(host, bridge) {
     draft = baseline
     past = []
     future = []
+    refused = undefined
     picked = []
     first = 0
     high = 78
@@ -1275,7 +1282,9 @@ export function mountStudio(host, bridge) {
       if (active() && id === owner) {
         if (isConflict(e)) {
           told = missed = true
-          message(apartMessage)
+          // What was changed since can go together with it.
+          refused = undefined
+          message('다른 곳에서 이 곡을 먼저 저장해서 하던 일을 마치지 못했습니다. 곡을 확인하고 다시 하세요.')
         } else fail(e)
       }
     } finally {
@@ -1294,7 +1303,7 @@ export function mountStudio(host, bridge) {
   // this page has shown. Where the two do not go together it says so and changes nothing.
   function takeIn(saved) {
     const whole = song.kind === 'audio' || saved.source?.data !== song.source?.data
-    const before = baseline, theirs = initialDraft(saved), next = !dirty() ? theirs : whole ? undefined : mergedSong(before, draft, theirs)
+    const before = baseline, theirs = initialDraft(saved), next = !dirty() ? theirs : whole ? undefined : mergedSong(song, before, draft, theirs)
     if (!next) {
       refused = saved.revision
       message(apartMessage)
@@ -1307,17 +1316,18 @@ export function mountStudio(host, bridge) {
       remember()
       return []
     }
-    // A value that is typed and not applied yet stays in its field.
-    const field = host.ownerDocument.activeElement, typed = field?.value
+    // Values that are typed and not applied yet stay in their fields.
+    const shown = () => fields.map((name) => ui[name].value), typed = shown()
     drawRoll()
-    const typing = field?.value !== typed
+    const drawn = shown()
     past = restorable([...past, draft], before, theirs)
-    future = []
+    // What was undone here can be done again on top of the save.
+    future = future.flatMap((state) => mergedSong(song, before, state, theirs) ?? [])
     song = saved
     baseline = theirs
     draft = next
     render()
-    if (typing) field.value = typed
+    fields.forEach((name, i) => { if (typed[i] !== drawn[i]) ui[name].value = typed[i] })
     refreshSound()
     remember()
     return changedTracks(before, theirs)
@@ -1340,8 +1350,11 @@ export function mountStudio(host, bridge) {
   host.addEventListener('pointerdown', press, true)
   window.addEventListener('pointerup', release, true)
   window.addEventListener('pointercancel', release, true)
+  // A menu of the system that opens under a press takes the release with it.
+  const move = (e) => { if (!e.buttons && held.has(e.pointerId)) release(e) }
+  window.addEventListener('pointermove', move, true)
   // Another editor, such as a Keeper, can save the song that is open here.
-  let looking = false, missed = false, refused
+  let looking = false, missed = false, refused, doubt
   // `told`: the page already says that the song was saved elsewhere, and what to do.
   async function catchUp(told = false) {
     missed = true
@@ -1352,6 +1365,7 @@ export function mountStudio(host, bridge) {
         missed = false
         const { id, revision } = song
         const latest = await bridge.command({ op: 'revision', id })
+        if (ui.message.textContent === doubt) message('')
         if ([revision, refused].includes(latest.revision)) continue
         const saved = await bridge.command({ op: 'open', id })
         while (held.size) await new Promise((resolve) => { handsOff = resolve })
@@ -1362,10 +1376,10 @@ export function mountStudio(host, bridge) {
           continue
         }
         const changed = takeIn(saved)
-        if (changed) tellTaken(changed)
+        if (changed && !told) tellTaken(changed)
       }
     } catch (e) {
-      if (!told) message('다른 곳에서 저장한 것이 있는지 확인하지 못했습니다. ' + e.message)
+      if (!told) message(doubt = '다른 곳에서 저장한 것이 있는지 확인하지 못했습니다. ' + e.message)
     } finally {
       looking = false
     }
@@ -1692,6 +1706,11 @@ export function mountStudio(host, bridge) {
       draft = from.pop()
       render()
       if (song.kind !== 'audio') refreshSound()
+      // A save that did not go together with the edits here comes in once they are gone.
+      if (refused && !dirty()) {
+        refused = undefined
+        void catchUp()
+      }
     }
   }
   listen(ui.undo, () => undo(past, future))
@@ -1754,6 +1773,7 @@ export function mountStudio(host, bridge) {
     host.removeEventListener('pointerdown', press, true)
     window.removeEventListener('pointerup', release, true)
     window.removeEventListener('pointercancel', release, true)
+    window.removeEventListener('pointermove', move, true)
     cancelInitialOpen()
     libraryRequest?.abort()
     selectAccess?.(undefined)

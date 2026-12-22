@@ -562,7 +562,7 @@ it('preserves the CPR error and save conflict when Lane diagnostics cannot be wr
   clickNote(68)
   key('ArrowUp')
   field('save').click()
-  await vi.waitFor(() => expect(field('message').textContent).toContain('다른 곳에서 이 곡을 저장했는데'))
+  await vi.waitFor(() => expect(field('message').textContent).toContain('다른 곳에서 이 곡을 먼저 저장해서'))
   expect(field('save').disabled).toBe(false)
   const input = field('file')
   Object.defineProperty(input, 'files', { configurable: true, value: [new File(['NOT-CPR!'], 'secret.cpr')] })

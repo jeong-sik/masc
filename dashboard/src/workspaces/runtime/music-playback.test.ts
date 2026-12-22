@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 // @ts-expect-error The Music Studio add-on ships as browser ES modules.
 import { mountStudio } from '../../../../tools/alphatex/studio-web/studio.mjs'
 // @ts-expect-error The page and the host share these plain ES modules.
-import { applySourceEdits, describePerformance } from '../../../../tools/alphatex/studio-performance.mjs'
+import { applySourceEdits, describePerformance, normalizeParts } from '../../../../tools/alphatex/studio-performance.mjs'
 // @ts-expect-error The page and the host share these plain ES modules.
 import { importMidiSource, midiSourceFromTracks, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
 
@@ -85,11 +85,11 @@ async function studio(song: { id: string }, firstTrack: string, reply?: (request
 }
 
 type Edit = { kind: string; id: string } & Partial<Record<'track' | 'channel' | 'tick' | 'duration' | 'pitch' | 'velocity', number>>
-type Notes = { notes: { id?: string; tick: number; pitch: number }[] }
+type Notes = { channel?: number; notes: { id?: string; tick: number; pitch: number }[] }
 /** A song as the host keeps it: a save must name the revision it was made from. */
-function savedSong(midi: object, parts: Notes[] = []) {
+function savedSong(midi: object, parts: Notes[] = [], song = { id: 'song', kind: 'midi' }) {
   let saved = { midi, parts, revision: 1 }
-  const open = () => ({ id: 'song', title: 'Song', kind: 'midi', source: null, revision: 'r' + saved.revision, parts: saved.parts, midi: saved.midi,
+  const open = () => ({ ...song, title: 'Song', source: null, revision: 'r' + saved.revision, parts: normalizeParts(saved.parts) as Notes[], midi: saved.midi,
     ...describePerformance({ kind: 'midi' }, saved.midi) as { tracks: { notes: { id: string; tick: number; pitch: number }[] }[] } })
   function save(edits: Edit[], revision = 'r' + saved.revision, parts = saved.parts) {
     if (revision !== 'r' + saved.revision) throw Object.assign(new Error('Saved by another editor'), { code: 'conflict', studioSaveDisposition: 'rejected' })
@@ -117,7 +117,7 @@ function notesOf(field: (id: string) => HTMLInputElement) {
   vi.spyOn(roll, 'getContext').mockReturnValue(null)
   Object.defineProperty(roll, 'setPointerCapture', { value() {} })
   return { roll, pointer: (type: string, clientX: number, clientY: number) =>
-    roll.dispatchEvent(new PointerEvent(type, { button: 0, pointerId: 1, clientX, clientY })) }
+    roll.dispatchEvent(new PointerEvent(type, { button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, clientX, clientY })) }
 }
 
 it('plays, mutes and edits an opened song without asking the host again', async () => {
@@ -259,6 +259,7 @@ it('leaves a drag and a typed value alone when a save comes in', async () => {
   await vi.waitFor(() => expect(field('message').textContent).toContain(': Keys.'))
   expect(field('pitch').value).toBe('62')
 
+  field('duration').value = '1'
   field('velocity').focus()
   field('velocity').value = '33'
   field('message').textContent = ''
@@ -267,7 +268,75 @@ it('leaves a drag and a typed value alone when a save comes in', async () => {
   field('apply').click()
   field('save').click()
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 62]], [[0, 76]]]))
-  expect(command).toHaveBeenCalledWith(expect.objectContaining({ op: 'save', edits: [expect.objectContaining({ pitch: 62, velocity: 33 })] }))
+  expect(command).toHaveBeenCalledWith(expect.objectContaining({ op: 'save', edits: [expect.objectContaining({ pitch: 62, duration: 480, velocity: 33 })] }))
+
+  // A menu of the system takes the release of the press that opened it.
+  await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
+  pointer('pointerdown', 300, 150)
+  keeperSays(77)
+  await new Promise(resolve => setTimeout(resolve))
+  window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1 }))
+  await vi.waitFor(() => expect(field('message').textContent).toContain(': Keys.'))
+})
+
+it('puts a save under what was undone here, and redo on top of it', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 }))
+  const { field, heard, announce } = await studio(kept.open(), 'Bass', kept.reply)
+  kept.save([{ kind: 'change', id: kept.open().tracks[1]!.notes[0]!.id, pitch: 76 }])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain(': Keys.'))
+  // Undone to hear how it was, while the Keeper goes on.
+  field('undo').click()
+  field('play').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 72]))
+  kept.save([{ kind: 'insert', id: 'new:keeper', track: 0, channel: 0, tick: 480, duration: 240, pitch: 62, velocity: 90 }])
+  announce()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 72, 62]))
+  field('redo').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 76, 62]))
+  expect(field('saved').textContent).toBe('저장됨')
+})
+
+const lead = { id: 'lead', name: 'Lead', channel: 1, program: 80, notes: [{ id: 'high', tick: 0, duration: 240, pitch: 84, velocity: 90 }] }
+
+it('lets a part go that was taken away elsewhere, and plays the others if it was soloed', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 }), [lead])
+  const { host, field, heard, announce } = await studio(kept.open(), 'Bass', kept.reply)
+  const choose = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.ms-track-row button')].find(row => row.textContent === name)!.click()
+  choose('Lead')
+  field('level').value = '70'
+  field('level').dispatchEvent(new Event('change'))
+  choose('Bass')
+  const { roll, pointer } = notesOf(field)
+  pointer('pointerdown', 68, 150)
+  pointer('pointerup', 68, 150)
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
+  // Back behind the save with the bass, while the part is as it was saved.
+  field('undo').click()
+  host.querySelector<HTMLButtonElement>('[aria-label="Lead 솔로"]')!.click()
+  field('play').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([84]))
+  kept.save([], undefined, [])
+  announce()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60]))
+  expect(field('message').textContent).toContain(': Lead.')
+})
+
+it('keeps a phrase file as it is here while two new parts would share a channel', async () => {
+  const kept = savedSong(midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 }), [], { id: 'native-riff', kind: 'phrase' })
+  const { field, announce } = await studio(kept.open(), '', kept.reply)
+  field('instrument').value = 'bass'
+  field('addTrack').click()
+  kept.save([], undefined, [{ ...lead, channel: 0 }])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  expect(field('trackName').textContent).toBe('Bass')
+  // Once the part added here is gone, the other one comes in.
+  field('undo').click()
+  await vi.waitFor(() => expect(field('trackName').textContent).toBe('Lead'))
+  expect(field('saved').textContent).toBe('저장됨')
 })
 
 it('opens a song that has unsaved edits as it was saved meanwhile, with the edits on top', async () => {

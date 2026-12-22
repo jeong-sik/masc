@@ -3,7 +3,7 @@ rfc: "every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs"
 title: "Add-on 워커는 모두 OCaml 로 돌고, Rocq 가 뽑은 함수를 직접 부른다"
 status: Draft
 created: 2026-12-18
-updated: 2026-12-19
+updated: 2026-12-22
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -14,13 +14,15 @@ related: ["an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worke
 
 ## 0. 요약
 
+- 랙에서 도는 Add-on 의 판단은 Rocq 에서 뽑은 함수만 한다. 손으로 쓴 판단도, 대신할 구현도 두지 않는다(§2.1).
 - Python 으로 쓴 Add-on 20개 가운데 9개를 OCaml 로 옮기고, 11개는 옮기지 않고 지운다(§7).
 - Add-on 에 남는 Python 은 radio 의 음성 합성 여섯 파일과 그 시험 하나다(§7). `say_live` `weather_voice` `voice_server` `voice_meari` `voice_voxtream` 과 `local_voice` 의 서버 쪽이다.
 - TRPG Add-on(`trpg-table`)과 radio 는 Rocq 에서 뽑은 함수를 직접 부른다. Python 은 그 함수를 못 불러 규칙을 다시 썼다.
 - act 워커는 호스트와 같은 답 코덱을 쓴다. 답 문자열을 손으로 적는 곳이 없어진다.
 - 층 하나가 PR 하나다. 그 층의 Python 코드와 시험을 같이 지운다. radio 만 radio RFC §6 의 층을 따르고, 그동안 두 벌이 있다.
 - 병합만으로는 운영이 바뀌지 않는다. 운영자가 선언 한 줄을 바꿀 때 넘어가므로, 여러 층의 넘기기를 한 번에 모아 할 수 있다(§5).
-- 새 Gate·허용 목록·설정 키·상태·증명을 만들지 않는다.
+- 이미 OCaml 로 도는 워커도 판단은 손으로 썼다. 9~14층이 그 판단을 증명한 함수로 바꾼다(§4).
+- 새 Gate·허용 목록·설정 키·상태를 만들지 않는다.
 
 ## 1. 지금
 
@@ -39,7 +41,9 @@ related: ["an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worke
 | 공용 `protocol` `records` `exact_worker` `fusion_*` | 2,283 |
 | `addons/tests` 시험 89파일 | 72,267 |
 
-Node 로 쓴 dos-world 와 브라우저 파일(`.js` `.mjs`)은 이 RFC 밖이다. 저장소 밖에서 만든 패키지도 이 RFC 밖이다. 호스트는 언어를 가리지 않는다.
+브라우저 파일(`.js` `.mjs`)은 옮기지 않는다. 그리기만 하고 판단하지 않는다(§2.1). 저장소 밖에서 만든 패키지는 이 RFC 밖이다. 호스트는 언어를 가리지 않는다.
+
+dos-world 는 Node 로 쓴 워커가 직접 판단한다. 운영 설정에 선언이 없다. 지울지 옮길지는 정하지 않았다(§7).
 
 Python 이 뽑은 함수를 못 불러서 생긴 일이 둘 있다.
 
@@ -69,8 +73,57 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 |---|---|
 | act 답은 세 상태 가운데 하나다(타입) | 워커가 말한 상태가 실제로 한 일과 같다 |
 | 룰셋 판정이 법칙을 지킨다 | 룰셋 파일을 레코드로 읽는 일. 여섯 전제는 `kept_assumptions` 가 확인한다 |
-| 채널의 다음 할 일을 고른다 | DB·시각으로 채널 상태를 만드는 일 |
+| 채널의 다음 할 일을 고른다 | DB 를 읽고 시각을 재는 일. 그 사실로 채널 상태를 만드는 일은 radio RFC 3층부터 뽑은 함수가 맡는다 |
 | — | 상태 파일 I/O, MCP 틀, HTTP, 음성 합성 |
+
+### 2.1 판단은 뽑은 함수만 한다
+
+2026-12-22 에 사용자가 정했다. 랙에서 도는 Add-on 은 Rocq 의 닫힌 구현만으로 동작한다.
+
+닫힌 구현은 공리와 빈 증명 없이 끝난 묶음에서 뽑은 함수다. CI 는 묶음의 선언마다 `Closed under the global context` 를 확인하고, 커밋한 `.ml` 이 새로 뽑은 것과 같은지 본다(`proofs/README.md`).
+
+우리가 답을 고르면 판단이다. 형식이나 바깥 세계가 답을 정해 두면 판단이 아니다.
+
+| 판단이다 | 판단이 아니다 |
+|---|---|
+| 다음에 할 일을 고른다 | 파일·DB·HTTP 를 읽고 쓴다 |
+| 요청을 받거나 거절한다 | JSON·TOML·시각을 형식대로 읽는다 |
+| 같은 것인지, 끝났는지 정한다 | MCP 메시지를 주고받는다 |
+| 무슨 일이 일어났다고 답할지 정한다 | 화면을 그린다 |
+| 곡 제목의 「(MR)」을 반주로 본다 | 에뮬레이터와 음성 모델을 돌린다 |
+
+규칙은 넷이다.
+
+1. **판단은 뽑은 함수만 한다.** 손으로 쓴 코드는 사실을 모아 넘기고, 받은 답대로 움직인다.
+2. **대신할 구현을 두지 않는다.** 같은 판단을 다른 파일이나 다른 언어에 다시 쓰지 않는다. radio 처럼 판단하는 프로그램이 따로 돌면 답이 없을 수 있다. 그때는 아무것도 하지 않고 오류를 남긴다.
+3. **잰 사실을 넘긴다.** 「때가 됐다」가 아니라 지금 시각과 정한 시각을 넘긴다. 이미 판단한 값을 넘기면 증명이 그 판단을 보지 못한다.
+4. **화면은 판단하지 않는다.** 버튼을 누를 수 있는지는 워커가 정해 보낸다.
+
+정리는 사용자가 겪는 일로 적는다. 예: 「랙의 요청만으로는 카메라가 켜지지 않는다.」
+
+손으로 쓴 코드에 판단이 남았는지는 CI 가 모른다. 그래서 §2.2 의 표로 센다. 리뷰에서 표에 없는 판단을 찾으면 줄을 더한다.
+
+### 2.2 손으로 쓴 판단
+
+2026-12-22 에 `origin/main` `d1847a04846` 을 읽고 적었다. 지금 뽑은 함수가 정하는 것은 radio 의 음원 고르기뿐이다.
+
+| Add-on | 손으로 쓴 판단 | 증명할 것 | 층 |
+|---|---|---|---|
+| act 워커 모두 | 무슨 일이 일어났다고 답할지 | 보내거나 쓴 뒤에 실패하면 「모름」이다. 보낸 것도 쓴 것도 없을 때만 「아무 일 없음」이다 | 9 |
+| camera | 카메라를 켜도 되는지, 누구의 말을 믿는지 | 랙의 요청만으로는 켜지지 않는다. 답이 끊긴 카메라를 「꺼짐」이라고 하지 않는다 | 10 |
+| dos-machine | 자동 저장을 덮을지, 다시 켤 때 무엇을 이을지, 누가 누를 수 있는지 | 묻지 않고 마지막 저장을 덮지 않는다. 빼낸 게임은 돌아오지 않는다. 조종권을 쥔 사람의 키만 들어간다 | 11 |
+| browser-ego | 어느 작업 공간을 여는지, 눌린 것을 놓았는지, 실패를 어떻게 말할지 | 운영자의 공간은 설치가 이름을 적었을 때만 연다. 누른 것마다 놓았다는 증거가 있어야 「놓음」이다 | 12 |
+| operator-quiz | 채점, 이의, 다음에 읽을 기록 | 고른 답이 정답과 같으면 순서와 상관없이 맞다. 답은 모두 채점되거나, 기다리거나, 실패했다고 보인다 | 13 |
+| msx-machine | 어느 저장을 고르고 지울지, 디스크를 바꾸기 전 백업, 키 묶음 | 이름을 대지 않으면 저장을 지우지 않는다. 키 묶음은 모두 들어가거나 하나도 안 들어간다 | 14 |
+| trpg-table | 규칙과 캠페인 진행(증명한 함수의 사본), 차례, 라운드 닫기 | 「네 차례」가 보이면 선언을 받는다. 쓰러진 사람을 기다리지 않는다 | 4 |
+| signal-triggers 의 브리지 | 예약한 분, 노크, 소리, MQTT 주제, 보낼 수 있는 주소 | 맞는 분마다 한 번만 울린다. 토큰은 다른 주소로 따라가지 않는다 | 6 |
+| candle-appraiser | 같은 요청에 다시 답할지 | 요청 하나의 판정은 하나다 | 7 |
+| music-studio | 누가 곡을 여는지, 편곡 요청의 상태 | 고르지 않은 구절은 저장하지 않는다 | 7 |
+| radio | 상태 만들기, 곡과 음원 고르기, 제목 읽기, 대본과 대기열 | radio RFC 가 정한다 | 8 |
+
+- webhook, signal-triggers 의 랙 워커, vst-phrase 는 판단하지 않는다.
+- signal-triggers 의 브리지는 masc 밖에서 돈다. 6층에서 `masc-addon-worker` 의 하위 명령이 되므로 같은 규칙을 따른다.
+- 증명을 새로 쓰는 층은 판단을 하나씩 PR 본문에 적는다. 위 표는 묶음의 이름표다.
 
 ## 3. 워커 모양
 
@@ -98,7 +151,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
   - 지금은 큰 `masc` 라이브러리 안이다(`lib/lane_addon/` 에 `dune` 이 없다). 그대로면 워커가 서버 전체를 링크한다.
   - 장부 RFC §6 은 「고칠 `dune` 이 없다」며 이 자리를 골랐다. 부르는 쪽이 `masc` 하나일 때만 맞는 이유다.
   - 장부 RFC 4층과 같은 파일을 만지니 그 층과 순서를 맞춘다.
-- `trpg_rules` 의 대상을 `proofs/trpg_rules` 에서 `lib/trpg_rules_laws` 로 옮긴다.
+- `trpg_rules` 의 대상을 `proofs/trpg_rules` 에서 `lib/trpg_rules_laws` 로 옮긴다. `trpg_campaigns` 도 `lib/trpg_campaigns_laws` 로 옮긴다.
   - 루트 `dune` 은 `proofs` 를 빌드하지 않는다(`dune:28`). 대상은 `lib/…` 이거나 묶음 폴더다(`proofs/proof_inventory.py:134`).
   - TRPG RFC §4.4 의 첫 이유는 「`lib/` 에 두면 TRPG 를 아는 코드가 코어에 생긴다」다. `lib/trpg_rules_laws` 는 `masc` 가 링크하지 않는 자기 라이브러리이고, 부르는 쪽은 워커 하나다. 그래서 코어에는 TRPG 를 아는 코드가 생기지 않는다.
 
@@ -129,6 +182,23 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
   - 시험 줄 칸을 더하면 71,278 이다. 따로 적은 시험 849줄(shared-folders 47, operator-lesson 802)과 8층에 남는 시험 140줄을 더하면 §1 의 72,267 이다.
 - act 답은 2~6층의 다섯 Add-on 이 코덱으로 낸다. 2층 webhook 이 처음이다. webhook 은 늘 `failed_before_effect` 로 답한다(`addons/webhook/server.py:63~71`). 3층 camera 가 `confirmed` 를 처음 낸다.
   - 옮기는 Add-on 가운데 act 에 `outcome_unknown` 으로 답하는 것은 없다. operator-quiz 는 호스트가 준 결과의 `outcome_unknown` 을 읽기만 한다(`addons/operator-quiz/quiz_flow.py:592`, `:735`).
+
+- 4·6·7·8층은 Python 의 판단을 OCaml 로 옮겨 쓰지 않는다. 바로 묶음으로 쓰고 뽑는다.
+
+9~14층은 이미 OCaml 로 도는 워커다. 언어는 그대로 두고 손으로 쓴 판단만 바꾼다. 0~8층을 기다리지 않는다.
+
+| 층 | 묶음 | 같이 지우는 것 |
+|---|---|---|
+| 9 | `lane_action` 에 act 답을 고르는 함수를 더한다. 입력은 보낸 것이 있는지, 쓴 것이 있는지, 답을 받았는지다 | 워커마다 적은 상태 고르기 |
+| 10 | camera 의 허락과 화면 상태 | `lib/camera_worker` 의 판단 |
+| 11 | dos-machine 의 저장과 조종권 | `lib/dos_lane` `lib/dos_tools` 의 판단 |
+| 12 | browser-ego 의 작업 공간, 눌린 입력, 실패의 뜻 | `lib/browser_ego_*` 의 판단 |
+| 13 | operator-quiz 의 채점과 진행 | `lib/operator_quiz` 의 판단 |
+| 14 | msx-machine 의 저장과 키 | `lib/msx_lane` `lib/msx_tools` 의 판단 |
+
+- 9층이 먼저다. act 워커가 모두 쓰고, 지금 두 곳이 틀리게 답할 수 있다. 기록 한 줄을 쓴 뒤 디스크에 맞추는 일만 실패해도 「아무 일 없음」이라고 답한다(`lib/operator_quiz_worker/operator_quiz_worker_state.ml:123~136`, `addons/trpg-table/server.py:342~346`). 코드를 읽어 찾았고 재현하지는 않았다.
+- 그다음은 틀리면 되돌릴 수 없는 것부터다. 카메라가 켜지고, 마지막 저장이 덮이고, 끝난 클릭이 되풀이된다.
+- 호스트와 DOS·MSX 가 함께 쓰는 판단은 묶음 하나로 쓴다. 조종권의 절반은 호스트에 있다(`lib/machine_addon_host.ml:11~34`).
 
 ### 1층: 9개 지우기
 
@@ -270,6 +340,7 @@ container 에서 host_process 로(operator-quiz, candle-appraiser, vst-phrase):
 - 내부 모듈을 import 하는 시험은 이렇게 못 돌린다. 그 동작이 같다는 확인은 없다.
 - OCaml 시험은 남는 동작 가운데 P0~P2 에만 쓴다. 예: 끝이 끊긴 마지막 줄은 다음 쓰기가 잘라 낸다(`addons/records.py:9~14`).
 - act 답 코덱은 호스트와 워커가 같은 함수를 쓰므로 둘이 어긋날 수 없다. 코덱이 세 상태를 왕복하는지는 0층에서 시험한다.
+- 판단을 옮길 때는 손으로 쓴 판단의 시험 입력을 뽑은 함수에 모두 넣어 답을 견준다. 결과를 PR 본문에 적는다. 손으로 쓴 판단과 그 시험은 같은 PR 에서 지운다.
 
 ## 7. 정한 것과 남는 Python
 
@@ -289,6 +360,12 @@ container 에서 host_process 로(operator-quiz, candle-appraiser, vst-phrase):
 4. 운영 설정에 선언이 없는 11개는 옮기지 않고 지운다(§4 1·2·5층). 다시 필요하면 지운 커밋에서 꺼내 OCaml 로 옮긴다.
 5. signal-triggers 는 운영 선언이 없지만 대시보드의 신호 트리거 기능이 쓰므로 옮긴다. 운영자 브리지도 같이 옮긴다(§4 6층).
 
+2026-12-22 에 정했다.
+
+6. 랙에서 도는 Add-on 은 Rocq 의 닫힌 구현만으로 동작한다(§2.1).
+
+정하지 않은 것이 하나 있다. dos-world 를 지울지, 판단을 묶음으로 옮길지다. 운영 선언이 없고 시험과 안내서가 예제로 쓴다.
+
 Add-on 에 남는 Python 은 radio 의 음성 합성 여섯 파일과 그 시험 하나다.
 
 - `addons/radio/` 의 `say_live.py`, `weather_voice.py`, `voice_server.py`, `voice_meari.py`, `voice_voxtream.py`, `local_voice.py` 의 서버 쪽.
@@ -303,4 +380,7 @@ Add-on 에 남는 Python 은 radio 의 음성 합성 여섯 파일과 그 시험
 - 컨테이너에서 나오는 셋은 네트워크·파일시스템·capability 격리와 자원 한도를 잃는다(§5).
 - Docker 검사의 일감이 시험 전용 OCaml 워커로 바뀐다(§4 1층).
 - `package` 로 candle-appraiser 를 선언한 설치는 7층을 넘길 때 새 masc 가 뜰 때까지 멈춘다.
+- 판단 하나를 고치려면 정의와 정리를 같이 고친다. 증명은 CI 에서만 확인하므로 고칠 때마다 CI 를 한 번 더 기다린다.
+- 증명은 뽑은 함수가 정리를 지킨다는 것만 보인다. 정리가 사용자의 뜻과 다르면 잡지 못한다.
+- 판단하는 프로그램이 멈추면 그 일도 멈춘다. radio 는 `masc-radio-recording` 이 답하지 않으면 유튜브 곡을 다른 서비스의 음원과 잇지 않는다.
 - 실행 파일 크기와 빌드 시간이 얼마나 느는지는 재지 않았다.

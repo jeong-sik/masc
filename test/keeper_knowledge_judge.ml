@@ -178,7 +178,9 @@ let with_judge ~contract f =
 
 (* Copy the previous answers before asking anything. Checkpoint each attempt
    before invoking the judge, then replace that row with the returned answer.
-   The header names the previous file (RFC §5.1). *)
+   The file appears whole under a free name, so a run cut at any point leaves
+   either no file or one that lost no answer. The header names the previous
+   file (RFC §5.1). *)
 let ask_all ~process_mgr ~contract ~schema ~made_from ~left_open ~previous ~out statements =
   let* previous =
     match previous with
@@ -209,7 +211,10 @@ let ask_all ~process_mgr ~contract ~schema ~made_from ~left_open ~previous ~out 
   in
   with_judge ~contract
   @@ fun judge ->
-  let* () = write_private out (fun channel -> output_string channel (snapshot ()); Ok ()) in
+  let* () =
+    Fs_compat.create_file_atomic_staged out (snapshot ())
+    |> Result.map_error Fs_compat.atomic_replace_failure_to_string
+  in
   let rec decide decided = function
     | [] -> Ok (List.rev decided)
     | statement :: rest ->

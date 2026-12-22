@@ -52,7 +52,7 @@ $E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.j
 - Both keep the file, and so does a run that a signal ended. The same command
   with `--previous FILE` and a new `--out` goes on from it: `calibrate` asks the
   pairs Codex gave no answer to, `judge` the statements that are not settled.
-  The call a signal cut off is not in the count of times asked.
+  The call a signal cut off is in the count of times asked.
 - Starting a calibration or a judgement over from the beginning, or going on
   twice from one previous file, is another measurement. The pull request
   reports the numbers of every one. For a judgement given up before it was

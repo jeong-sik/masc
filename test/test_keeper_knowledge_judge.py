@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -259,6 +260,17 @@ class Judge(unittest.TestCase):
         _, first, secret, _ = rows(self.dir / 'verdicts.jsonl')
         self.assertEqual(first['asked'], 3)
         self.assertEqual(secret, dict(statement='p2/knowledge', asked=1, **leak))
+
+    def test_a_judgement_makes_a_private_file_and_writes_over_none(self):
+        self.calibrated()
+        verdicts = self.dir / 'verdicts.jsonl'
+        verdicts.write_text('an earlier judgement\n')
+        done, calls = self.judge()
+        self.assertEqual((done.returncode, calls), (1, []), done.stdout)
+        self.assertEqual(verdicts.read_text(), 'an earlier judgement\n')
+        done, _ = self.judge('second.jsonl')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(stat.S_IMODE((self.dir / 'second.jsonl').stat().st_mode), 0o600)
 
     def test_the_judge_gets_the_login_and_nothing_else_of_the_operators(self):
         account = self.home / '.codex'

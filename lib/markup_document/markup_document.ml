@@ -97,10 +97,14 @@ let parse_xml source =
     |> Markup.signals |> trees ~element:node_of_element in
   match !first_error with None -> Ok document | Some detail -> Error detail
 
-let rec text_content = function
-  | Text value -> value
-  | Element { children; _ } ->
-    children |> List.map text_content |> String.concat ""
+let text_content node =
+  let text = Buffer.create 256 in
+  let rec add = function
+    | Text value -> Buffer.add_string text value
+    | Element { children; _ } -> List.iter add children
+  in
+  add node;
+  Buffer.contents text
 
 let attribute key = function
   | Text _ -> None

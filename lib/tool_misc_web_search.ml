@@ -86,15 +86,11 @@ type simulated_provider_outcome =
   | `Ollama_body of string
   ]
 
-let whitespace_re = Re.Pcre.re "[ \t\r\n]+" |> Re.compile
-let normalize_spaces text =
-  text |> Re.replace_string whitespace_re ~by:" " |> String.trim
-
 let clean_search_text text =
   Markup_document.parse_html text
   |> List.map Markup_document.text_content
   |> String.concat ""
-  |> normalize_spaces
+  |> String_util.collapse_whitespace
 
 
 let valid_search_result_url url =
@@ -350,7 +346,7 @@ let provider_plan () =
   provider_order () |> List.map provider_to_string
 
 let validate_query query =
-  let normalized = normalize_spaces query in
+  let normalized = String_util.collapse_whitespace query in
   if String.equal normalized "" then
     Error "query is required"
   else

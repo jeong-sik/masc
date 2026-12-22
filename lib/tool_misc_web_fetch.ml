@@ -48,13 +48,10 @@ let extract_mode_of_string raw =
 
 let default_extract_mode = Markdown
 
-let extract_title html =
-  let title =
-    Markup_document.parse_html html
-    |> Markup_document.first_element_named "title"
-    |> Option.map Markup_document.text_content
-  in
-  Option.bind title String_util.trim_nonempty
+let title_of document =
+  Markup_document.first_element_named "title" document
+  |> Option.map Markup_document.text_content
+  |> String_util.option_trim
 
 let meta_content nodes attribute value =
   Markup_document.elements_named "meta" nodes
@@ -70,11 +67,10 @@ let meta_content nodes attribute value =
            String_util.trim_nonempty content
          | _ -> None)
 
-let extract_description html =
-  let nodes = Markup_document.parse_html html in
-  match meta_content nodes "property" "og:description" with
+let description_of document =
+  match meta_content document "property" "og:description" with
   | Some _ as description -> description
-  | None -> meta_content nodes "name" "description"
+  | None -> meta_content document "name" "description"
 
 (** URL validation *)
 let valid_url url =
@@ -174,9 +170,6 @@ let blocked_destination_reason url =
                   Some "numeric host is not a canonical IP literal"
                 else None (* DNS name; admitted by its resolved addresses *)))
 
-let horizontal_space_re = Re.Pcre.re "[ \t\r]+" |> Re.compile
-let blank_lines_re = Re.Pcre.re "\n{3,}" |> Re.compile
-
 let longest_nonempty nodes =
   List.fold_left
     (fun best node ->
@@ -206,8 +199,7 @@ let rec prune_node = function
         (Markup_document.Element
            { element with children = List.filter_map prune_node element.children })
 
-let select_readable_nodes html =
-  let document = Markup_document.parse_html html in
+let select_readable_nodes document =
   let selected, source =
     match longest_nonempty (Markup_document.elements_named "article" document) with
     | Some (article, _) -> [ article ], Article
@@ -221,67 +213,121 @@ let select_readable_nodes html =
   in
   List.filter_map prune_node selected, source
 
-let normalize_markdown text =
-  let lines =
-    text
-    |> Re.replace_string horizontal_space_re ~by:" "
-    |> String.split_on_char '\n'
-    |> List.map String.trim
+(* One line of what a page says. A table row and a block of code are not prose:
+   neither becomes part of the row around it. *)
+type line =
+  | Prose of string
+  | Row of string
+  | Code of string
+
+(* A page read so far, newest first. [mark] waits for the words it stands
+   before, because a list item often keeps its text in a [p]. *)
+type reading =
+  { lines : line list
+  ; mark : string
+  ; words : string list
+  }
+
+let nothing_read = { lines = []; mark = ""; words = [] }
+let add_words words reading = { reading with words = words :: reading.words }
+
+(* A line break inside words is one space, as in HTML: only the elements of a
+   page end its lines. *)
+let end_line reading =
+  match String.concat "" (List.rev reading.words) |> String_util.collapse_whitespace with
+  | "" -> { reading with words = [] }
+  | words -> { nothing_read with lines = Prose (reading.mark ^ words) :: reading.lines }
+
+let add_line line reading = { nothing_read with lines = line :: (end_line reading).lines }
+
+let texts reading =
+  List.rev_map (fun (Prose text | Row text | Code text) -> text) (end_line reading).lines
+
+(* The fence is longer than any run of backticks inside, as CommonMark asks. *)
+let fenced code =
+  let _, longest_run =
+    String.fold_left
+      (fun (run, longest) byte ->
+         let run = if Char.equal byte '`' then run + 1 else 0 in
+         run, max longest run)
+      (0, 0)
+      code
   in
-  let buf = Buffer.create (String.length text) in
-  let previous_blank = ref true in
-  List.iter
-    (fun line ->
-      if String.equal line "" then (
-        if not !previous_blank then (
-          Buffer.add_char buf '\n';
-          previous_blank := true))
-      else (
-        if Buffer.length buf > 0 && not !previous_blank then Buffer.add_char buf '\n';
-        Buffer.add_string buf line;
-        previous_blank := false))
-    lines;
-  Buffer.contents buf |> Re.replace_string blank_lines_re ~by:"\n\n" |> String.trim
+  let fence = String.make (max 3 (longest_run + 1)) '`' in
+  String.concat "\n" [ fence; String.drop_last_while (Char.equal '\n') code; fence ]
 
-let rec render_markdown_node = function
-  | Markup_document.Text value -> value
-  | Markup_document.Element element ->
-    let content =
-      element.children |> List.map render_markdown_node |> String.concat ""
-    in
-    (match element.name with
-     | "a" ->
-       let label = Tool_misc_web_search.clean_search_text content in
-       (match List.assoc_opt ("", "href") element.attributes with
-        | Some href when valid_url href && not (String.equal label "") ->
-          Printf.sprintf "[%s](%s)" label href
-        | _ -> label)
-     | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" ->
-       let level = Char.code element.name.[1] - Char.code '0' in
-       let label = Tool_misc_web_search.clean_search_text content in
-       if String.equal label "" then "\n"
-       else "\n" ^ String.make level '#' ^ " " ^ label ^ "\n"
-     | "br" -> "\n"
-     | "li" -> "\n- " ^ content ^ "\n"
-     | "p" | "div" | "section" | "tr" | "table" | "ul" | "ol" ->
-       "\n" ^ content ^ "\n"
-     | _ -> content)
+let rec preformatted_text = function
+  | Markup_document.Text text -> text
+  | Markup_document.Element { name = "br"; _ } -> "\n"
+  | Markup_document.Element { children; _ } -> String.concat "" (List.map preformatted_text children)
 
-let render_markdown nodes =
-  nodes |> List.map render_markdown_node |> String.concat "" |> normalize_markdown
+(* What a cell says, when it adds no more than one line of prose. *)
+let cell_prose ~before ~after =
+  match after.lines with
+  | lines when lines == before.lines -> Some ""
+  | Prose text :: earlier when earlier == before.lines -> Some text
+  | [] | (Prose _ | Row _ | Code _) :: _ -> None
 
-let render_extracted_text ~extract_mode html =
-  let readable, source = select_readable_nodes html in
-  let text =
-    match extract_mode with
-    | Markdown -> render_markdown readable
-    | Text ->
-      readable
-      |> List.map Markup_document.text_content
-      |> String.concat ""
-      |> Tool_misc_web_search.clean_search_text
+(* The parser has decoded the text of [node] already. Reading it as HTML once
+   more would drop the [<int>] of a heading [List<int>]. *)
+let rec read mode reading node =
+  match node with
+  | Markup_document.Text text -> add_words text reading
+  | Markup_document.Element { name; attributes; children; _ } ->
+    let inside reading = List.fold_left (read mode) reading children in
+    let block reading = end_line (inside (end_line reading)) in
+    (match mode, name with
+     | (Markdown | Text), "br" -> end_line reading
+     | Markdown, "a" ->
+       (match List.assoc_opt ("", "href") attributes with
+        | Some href when valid_url href ->
+          (match List.fold_left (read Text) nothing_read children |> texts |> String.concat " " with
+           | "" -> add_words " " reading
+           | label -> add_words (Printf.sprintf "[%s](%s)" label href) reading)
+        | Some _ | None -> inside reading)
+     | Markdown, ("h1" | "h2" | "h3" | "h4" | "h5" | "h6") ->
+       (match inside nothing_read |> texts |> String.concat " " with
+        | "" -> end_line reading
+        | title ->
+          let level = Char.code name.[1] - Char.code '0' in
+          add_line (Prose (String.make level '#' ^ " " ^ title)) reading)
+     | Markdown, "li" -> { (block { (end_line reading) with mark = "- " }) with mark = "" }
+     | Markdown, "pre" ->
+       let code = preformatted_text node in
+       if String_util.is_blank code then end_line reading else add_line (Code (fenced code)) reading
+     | Markdown, "tr" -> read_row { (end_line reading) with mark = "" } children
+     | ( (Markdown | Text)
+       , ( "address" | "article" | "blockquote" | "body" | "caption" | "center" | "dd" | "details"
+         | "dialog" | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "h1" | "h2" | "h3"
+         | "h4" | "h5" | "h6" | "header" | "hgroup" | "hr" | "legend" | "li" | "main" | "menu" | "ol"
+         | "optgroup" | "option" | "p" | "pre" | "search" | "section" | "summary" | "table" | "tbody"
+         | "td" | "tfoot" | "th" | "thead" | "tr" | "ul" ) ) ->
+       block reading
+     | (Markdown | Text), _ -> inside reading)
+
+(* A row whose cells say no more than a line each is one line. Any other row
+   lays out the page, and what its cells say follows in order. *)
+and read_row before children =
+  let is_cell = function
+    | Markup_document.Text text -> not (String_util.is_blank text)
+    | Markup_document.Element _ -> true
   in
-  text, source
+  let read_cell before cell =
+    let after = end_line (read Markdown before cell) in
+    after, cell_prose ~before ~after
+  in
+  let after, cells = List.fold_left_map read_cell before (List.filter is_cell children) in
+  if List.exists Option.is_none cells then after
+  else
+    match List.filter_map Fun.id cells with
+    | cells when List.for_all (String.equal "") cells -> before
+    | cells ->
+      let after_bar = function "" -> "|" | cell -> "| " ^ cell in
+      add_line (Row (String.concat " " (List.map after_bar cells))) before
+
+let render mode nodes =
+  let between_lines = match mode with Markdown -> "\n" | Text -> " " in
+  List.fold_left (read mode) nothing_read nodes |> texts |> String.concat between_lines
 
 let content_type_base raw =
   match String.split_on_char ';' raw with
@@ -311,14 +357,32 @@ let content_kind_of_content_type = function
       else if String.starts_with ~prefix:"text/" base then Ok Plain_text
       else Error raw
 
-let normalize_raw_text text =
-  text |> Re.replace_string horizontal_space_re ~by:" " |> normalize_markdown
+(* What a fetched body says. *)
+type page =
+  { title : string option
+  ; description : string option
+  ; text : string
+  ; source : extraction_source
+  }
 
-let render_payload ~extract_mode ~content_kind payload =
+let read_page ~extract_mode ~content_kind body =
   match content_kind with
-  | Html -> render_extracted_text ~extract_mode payload
-  | Plain_text -> (normalize_raw_text payload, Raw_text)
-  | Json_text | Xml_text -> (String.trim payload, Raw_text)
+  | Html ->
+    let document = Markup_document.parse_html body in
+    let readable, source = select_readable_nodes document in
+    { title = title_of document
+    ; description = description_of document
+    ; text = render extract_mode readable
+    ; source
+    }
+  | Plain_text | Json_text | Xml_text ->
+    (* Indentation and blank lines are part of a source file. Only its line
+       ends are made alike. *)
+    let text =
+      String_util.replace_substring ~needle:"\r\n" ~by:"\n" body
+      |> String.drop_last_while Char.Ascii.is_white
+    in
+    { title = None; description = None; text; source = Raw_text }
 
 (* Deterministic truncation, following the head/tail window Hermes uses
    for web extracts: keep the opening three quarters and the closing
@@ -844,41 +908,25 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
           match content_kind_of_content_type response.content_type with
           | Error content_type -> Error (Unsupported_content_type content_type)
           | Ok content_kind ->
-              (* Parsing the document, the regex passes over it and the
-                 markdown rendering are pure CPU over [response.body]. On the
+              (* Parsing and rendering are pure CPU over [response.body]. On the
                  calling fiber they held the main domain 430-625 ms per fetch
-                 (2026-09-06 trace, label [tool masc_web_fetch]; the stack
-                 sample there was Markup's encoder and [extract_description]).
-                 The three run as one job on the domain pool when one is
-                 installed, and inline otherwise. [truncate_text] stays on the
-                 fiber: it offloads the full text to a file. *)
-              let title, description, (rendered, extraction_source) =
+                 (2026-09-06 trace, label [tool masc_web_fetch]), so they run
+                 as one job on the domain pool when one is installed.
+                 [truncate_text] stays on the fiber: it offloads the full text
+                 to a file. *)
+              let page =
                 Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-                  let title =
-                    match content_kind with
-                    | Html -> extract_title response.body
-                    | Plain_text | Json_text | Xml_text -> None
-                  in
-                  let description =
-                    match content_kind with
-                    | Html -> extract_description response.body
-                    | Plain_text | Json_text | Xml_text -> None
-                  in
-                  ( title
-                  , description
-                  , render_payload ~extract_mode ~content_kind response.body ))
+                  read_page ~extract_mode ~content_kind response.body)
               in
               let text, truncated, full_text_sha256 =
-                truncate_text ?base_path ~max_chars ~source_url:response.final_url ~title
-                  ~fetched_at_unix rendered
+                truncate_text ?base_path ~max_chars ~source_url:response.final_url ~title:page.title
+                  ~fetched_at_unix page.text
               in
               Ok
                 ( response
                 , status
                 , content_kind
-                , extraction_source
-                , title
-                , description
+                , page
                 , text
                 , truncated
                 , full_text_sha256 ))
@@ -944,9 +992,7 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                         ( response
                         , http_status
                         , content_kind
-                        , extraction_source
-                        , title
-                        , description
+                        , page
                         , text
                         , truncated
                         , full_text_sha256 ) ->
@@ -959,7 +1005,7 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                             ("extract_mode", `String extract_mode_label);
                             ("content_kind", `String (content_kind_to_string content_kind));
                             ( "extraction_source",
-                              `String (extraction_source_to_string extraction_source) );
+                              `String (extraction_source_to_string page.source) );
                             ("text", `String text);
                             ("content_chars", `Int (String.length text));
                             ("truncated", `Bool truncated);
@@ -977,11 +1023,11 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                           | Some value -> [ ("downloaded_bytes", `Int value) ]
                           | None -> [])
                           @
-                          (match title with
+                          (match page.title with
                           | Some t -> [ ("title", `String t) ]
                           | None -> [])
                           @
-                          (match description with
+                          (match page.description with
                           | Some d -> [ ("description", `String d) ]
                           | None -> [])
                         in

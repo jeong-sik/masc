@@ -399,6 +399,19 @@ let rec blank_from value index =
 
 let is_blank value = blank_from value 0
 
+let collapse_whitespace value =
+  let words = Buffer.create (String.length value) in
+  let between_words = ref false in
+  String.iter
+    (function
+      | ' ' | '\012' | '\n' | '\r' | '\t' -> between_words := Buffer.length words > 0
+      | byte ->
+        if !between_words then Buffer.add_char words ' ';
+        between_words := false;
+        Buffer.add_char words byte)
+    value;
+  Buffer.contents words
+
 let trim_nonempty value =
   let v = String.trim value in
   if v = "" then None else Some v

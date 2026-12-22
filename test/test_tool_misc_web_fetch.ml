@@ -162,6 +162,77 @@ let test_plain_text_preserves_angle_brackets () =
       check bool "literal brackets preserved" true
         (String_util.contains_substring text "<literal>"))
 
+let fetched_text ?extract_mode ~content_type url body =
+  Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+    (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
+      Ok
+        { Masc.Tool_misc_web_fetch.http_status = Some 200
+        ; final_url = url
+        ; redirect_count = 0
+        ; content_type = Some content_type
+        ; downloaded_bytes = Some (String.length body)
+        ; body
+        })
+    (fun () ->
+      success_json (handle ?extract_mode url)
+      |> Yojson.Safe.Util.member "text"
+      |> Yojson.Safe.Util.to_string)
+
+let test_a_page_reads_as_it_is_shown () =
+  let html =
+    {|<article>
+<h1>&lt;div&gt;: the
+    element</h1>
+<p>Write a &amp;lt; b, or see
+<a href="https://example.com/map"><b>List&lt;int&gt;</b>.map</a>.</p>
+<ul><li><p>first</p></li><li>second</li><li></li></ul>
+<pre><code>def f(x):
+    if x:
+
+        return 1
+</code></pre>
+<table>
+  <tr><th>Name</th> <th>Size</th></tr>
+  <tr><td><p>int</p></td> <td>
+    8 bytes</td></tr>
+  <tr><td></td><td></td></tr>
+  <tr><td>a cell<br>of two lines</td><td>beside it</td></tr>
+</table>
+<dl><dt>Term</dt><dd>Meaning</dd></dl>
+</article>|}
+  in
+  let read extract_mode =
+    fetched_text ~extract_mode ~content_type:"text/html" "https://example.com/shown" html
+  in
+  check string "markdown"
+    {|# <div>: the element
+Write a &lt; b, or see [List<int>.map](https://example.com/map).
+- first
+- second
+```
+def f(x):
+    if x:
+
+        return 1
+```
+| Name | Size
+| int | 8 bytes
+a cell
+of two lines
+beside it
+Term
+Meaning|}
+    (read "markdown");
+  check string "text"
+    "<div>: the element Write a &lt; b, or see List<int>.map. first second def f(x): if x: \
+     return 1 Name Size int 8 bytes a cell of two lines beside it Term Meaning"
+    (read "text")
+
+let test_a_source_file_keeps_its_lines () =
+  check string "indentation and blank lines" "jobs:\n  build:\n\n    steps: 1"
+    (fetched_text ~content_type:"text/plain" "https://example.com/ci.yml"
+       "jobs:\r\n  build:\r\n\r\n    steps: 1\r\n")
+
 let test_invalid_redirect_is_workflow_rejection () =
   Masc.Tool_misc_web_fetch.with_http_fetch_for_test
     (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
@@ -606,6 +677,10 @@ let () =
             test_html_metadata_and_article_extraction;
           test_case "plain text preserves angle brackets" `Quick
             test_plain_text_preserves_angle_brackets;
+          test_case "a page reads as it is shown" `Quick
+            test_a_page_reads_as_it_is_shown;
+          test_case "a source file keeps its lines" `Quick
+            test_a_source_file_keeps_its_lines;
           test_case "extraction matches on the pool" `Quick
             (test_extraction_matches_on_the_pool ~env);
           test_case "invalid redirect class" `Quick

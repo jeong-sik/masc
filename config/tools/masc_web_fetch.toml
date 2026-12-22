@@ -29,8 +29,8 @@ name = "extractMode"
 type = "string"
 enum = ["markdown", "text"]
 description = """
-Output extraction mode. markdown (default) preserves headings/lists/links; \
-text returns flattened plain text."""
+Output extraction mode. markdown (default) keeps headings, lists, links, \
+table rows and code blocks; text returns flattened plain text."""
 default = "markdown"
 
 [[params]]

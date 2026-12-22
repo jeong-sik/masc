@@ -444,6 +444,27 @@ let test_quarantine_removes_the_literal_leaf () =
     let again = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
     Alcotest.(check int) "no second quarantine" 0 again.corrupt_rows)
 
+let test_retry_reconciles_existing_intake_only () =
+  with_test_env (fun config ->
+    let module B = Workspace_broadcast in
+    let request_id = Workspace_request_id.(create () |> to_string) in
+    let attempts = ref 0 and repairs = ref 0 in
+    let prior = B.For_testing.replace_on_broadcast_mention (fun delivery ->
+      match delivery.mention_delivery with
+      | Pending -> incr attempts; B.Accepted
+      | Already_accepted -> incr repairs; B.Deferred Target_state_unavailable
+      | Rejected _ | Deferred _ | Passive | Accepted -> B.Deferred Handler_unavailable) in
+    Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention prior) (fun () ->
+      let send () = B.broadcast_once ~request_id config ~from_agent:"sender"
+          ~content:"@review evaluate" |> Result.get_ok in
+      let first = send () in
+      let retry = send () in
+      Alcotest.(check int) "a single new intake" 1 !attempts;
+      Alcotest.(check int) "one attempt to restore an existing intake" 1 !repairs;
+      Alcotest.(check int) "same number" first.seq retry.seq;
+      Alcotest.(check bool) "a failed wake cannot reverse an acceptance" true
+        (retry.mention_delivery = B.Already_accepted)))
+
 let test_delivery_requires_a_workspace_writer () =
   with_test_env (fun config ->
     let module B = Workspace_broadcast in
@@ -1084,6 +1105,7 @@ let () =
         test_accepted_outbox_reserves_its_sequence;
       Alcotest.test_case "durable outbox defers failed message commit" `Quick
         test_durable_outbox_defers_failed_message_commit;
+      Alcotest.test_case "accepted replay is repair only" `Quick test_retry_reconciles_existing_intake_only;
       Alcotest.test_case "unavailable delivery writer" `Quick test_delivery_requires_a_workspace_writer;
       Alcotest.test_case "literal outbox leaves" `Quick test_quarantine_removes_the_literal_leaf;
       Alcotest.test_case "replacement during acceptance" `Quick test_terminal_delivery_cannot_remove_a_replacement;

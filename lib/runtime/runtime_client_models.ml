@@ -126,7 +126,19 @@ let models_for_snapshot client declarations =
   | None -> Error "The selected catalog has no model declarations."
 ;;
 
-let context_in_snapshot ?client ?provider declarations model =
+let accepted_efforts entries =
+  List.map
+    (fun (entry : Catalog.model_entry) ->
+       Option.map
+         (List.filter_map Llm_provider.Reasoning_effort.of_string)
+         entry.accepted_reasoning_efforts)
+    entries
+  |> agreed (Option.equal (List.equal Llm_provider.Reasoning_effort.equal))
+  |> Option.join
+;;
+
+(* The rows that describe one exact model. *)
+let rows_in_snapshot ?client ?provider declarations model =
   let module Snapshot = Llm_provider.Catalog_snapshot in
   let for_client rows = match client with
     | None -> rows
@@ -136,21 +148,29 @@ let context_in_snapshot ?client ?provider declarations model =
     List.filter (fun row -> List.exists (Model_id.equal requested) (names row)) (for_client rows)
   in
   match Model_id.of_string model with
-  | Error _ -> None
+  | Error _ -> []
   | Ok requested ->
     match provider with
     | None ->
-      Option.bind (Snapshot.models declarations) (fun catalog ->
-        context (matching requested (Catalog.model_entries catalog)))
+      (match Snapshot.models declarations with
+       | None -> []
+       | Some catalog -> matching requested (Catalog.model_entries catalog))
     | Some id ->
       let provider = Catalog.Declared_provider id in
       match Snapshot.find declarations id, Snapshot.model_catalog_for_provider declarations provider with
-      | None, _ | Some _, None -> None
+      | None, _ | Some _, None -> []
       | Some _, Some catalog ->
         (* The same exact row owns lookup and listing. Only an absent row
            allows another model's explicit supported name to supply a fact. *)
         (match Catalog.lookup_model_for_provider catalog ~provider ~model_id:requested with
-         | Some row -> context (for_client [row])
-         | None ->
-           context (matching requested (Catalog.model_entries_for_provider catalog ~provider)))
+         | Some row -> for_client [row]
+         | None -> matching requested (Catalog.model_entries_for_provider catalog ~provider))
+;;
+
+let context_in_snapshot ?client ?provider declarations model =
+  context (rows_in_snapshot ?client ?provider declarations model)
+;;
+
+let efforts_in_snapshot ?client ?provider declarations model =
+  accepted_efforts (rows_in_snapshot ?client ?provider declarations model)
 ;;

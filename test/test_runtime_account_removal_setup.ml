@@ -145,6 +145,38 @@ let test_a_refused_removal_is_a_preview_not_an_error () =
     check bool "with the reason" true (String.length (string_at "reason" json) > 0))
 ;;
 
+(* The removal takes the account out of the lane, and only the save knows that
+   the account left there is turned off. The preview asks the same question, so
+   it does not call an account removable that the save then keeps. *)
+let test_a_preview_answers_what_the_save_answers () =
+  let left_with_one_turned_off =
+    {|
+[runtime.lanes.night]
+candidates = ["codex_acct1.gpt-5.6", "codex_off.gpt-5.6"]
+
+[providers.codex_off]
+display-name = "Codex off"
+protocol = "codex-app-server"
+command = "codex"
+enabled = false
+
+[codex_off."gpt-5.6"]
+|}
+  in
+  with_config (fun path ->
+    let written = fixture ^ left_with_one_turned_off in
+    write_file path written;
+    let json = preview path "codex_acct1" in
+    check string "refused" "refused" (string_at "state" json);
+    let reason = string_at "reason" json in
+    check bool ("it names the lane: " ^ reason) true (contains ~sub:"night" reason);
+    (match remove path "codex_acct1" (string_at "revision" json) with
+     | Error (S.Save_rejected detail) -> check string "the save says the same" reason detail
+     | Error e -> failf "the wrong refusal: %s" (S.error_message e)
+     | Ok _ -> fail "the lane was left with an account that is off");
+    check string "the file is untouched" written (read path))
+;;
+
 let test_the_removal_commits_what_the_preview_listed () =
   with_config (fun path ->
     let revision = string_at "revision" (preview path "codex_acct1") in
@@ -205,6 +237,8 @@ let () =
             test_the_preview_names_what_the_removal_changes
         ; test_case "a refused removal is a preview, not an error" `Quick
             test_a_refused_removal_is_a_preview_not_an_error
+        ; test_case "a preview answers what the save answers" `Quick
+            test_a_preview_answers_what_the_save_answers
         ; test_case "the removal commits what the preview listed" `Quick
             test_the_removal_commits_what_the_preview_listed
         ; test_case "a file changed since the preview is left alone" `Quick

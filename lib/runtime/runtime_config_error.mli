@@ -17,12 +17,14 @@ type drop_reason =
           [*_not_declared] pair. A provider no enabled binding names is not
           checked, as an unused [providers.x] row is not. *)
   | Execution_unbuildable of string
+  | Passed_over
       (** Why a binding did not become a runtime. Closed so consumers decide per
           case instead of matching the rendered text: the [*_not_declared] pair
           is a dangling reference (an operator typo, fatal at
           {!Runtime.load_list}), while a disabled binding or provider is a choice the
           operator wrote down and [Execution_unbuildable] is an adapter
-          capability limit — both non-fatal. *)
+          capability limit — both non-fatal. [Passed_over] is a step of an order
+          that a save refuses and a server that comes up goes past. *)
 
 val string_of_drop_reason : drop_reason -> string
 (** Operator-facing rendering. Single source for the wording, so a reason read
@@ -99,9 +101,40 @@ type spare_lane_refusal =
       (** A runtime's id. Unlike [\[runtime\].default], the spare names a lane,
           so its candidates and their order are written in one place. *)
 
+(** What a step of [\[runtime.orders\]] asks for that its service cannot do. *)
+type step_fault =
+  | Unknown_service
+      (** No account answers for the service, and the catalog has no provider
+          of that name. *)
+  | Unknown_window
+      (** Neither the catalog nor the service's own table says how many tokens
+          the model takes. *)
+  | Effort_not_taken of Llm_provider.Reasoning_effort.t list
+      (** The efforts the model takes there. *)
+  | Window_below_client_floor of
+      { window : int
+      ; floor : int
+      }
+  | Request_refused of string
+      (** Why no request can carry the thinking the step states, and the key
+          that would let it. *)
+
+type order_refusal =
+  | Service_table_unknown of Runtime_service.t
+  | Step_refused of
+      { order : string
+      ; index : int  (** From 0. A path and a screen count from 1. *)
+      ; step : Runtime_schema.order_step
+      ; fault : step_fault
+      }
+
+val error_of_order_refusal : order_refusal -> Runtime_toml.parse_error
+(** The refusal at the key to repair. *)
+
 type load_failure =
   | Toml_unparsable of Runtime_toml.parse_error list
   | Undeclared_bindings of (string * drop_reason) list
+  | Orders_refused of order_refusal list
   | Default_runtime_absent
   | Default_runtime_unresolved of resolution_failure
   | Spare_lane_refused of

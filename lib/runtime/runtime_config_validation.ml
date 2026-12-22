@@ -104,13 +104,14 @@ let media_override_references (media : Runtime_schema.media_overrides) =
   @ of_opt "image_generator" media.image_generator
 ;;
 
-(* Whether the operator turned a candidate's binding or provider off. That is a
-   choice written down in runtime.toml, so a lane walks on without the
-   candidate, as an exact-output lane does with such a slot. Every other reason
-   a binding has no runtime is a typo or a declaration the loader refuses. *)
-let turned_off ~(dropped_bindings : (string * drop_reason) list) id =
+(* Whether a lane walks on without the candidate, as an exact-output lane does
+   with such a slot. The operator turned its binding or provider off, a choice
+   written down in runtime.toml, or this server came up past the step that asks
+   for it. Every other reason a binding has no runtime is a typo or a
+   declaration the loader refuses. *)
+let walked_past ~(dropped_bindings : (string * drop_reason) list) id =
   match List.assoc_opt id dropped_bindings with
-  | Some (Binding_disabled | Provider_disabled _) -> true
+  | Some (Binding_disabled | Provider_disabled _ | Passed_over) -> true
   | Some
       ( Provider_not_declared _ | Model_not_declared _ | Catalog_provider_refused _
       | Execution_unbuildable _ )
@@ -119,9 +120,9 @@ let turned_off ~(dropped_bindings : (string * drop_reason) list) id =
 
 (* [runtime.lanes.<id>] candidate ids must resolve to configured runtimes.
    Empty candidate lists are rejected at parse time; here we reject unknown ids
-   as operator typos (mirrors [runtime].default validation). A candidate the
-   operator turned off is left out; a lane left with no candidate is refused,
-   naming its first candidate. *)
+   as operator typos (mirrors [runtime].default validation). A candidate a walk
+   goes past is left out; a lane left with no candidate is refused, naming its
+   first candidate. *)
 let validate_lanes
     ~(dropped_bindings : (string * drop_reason) list) (runtimes : t list)
     (lane_decls : Runtime_schema.lane_decl list)
@@ -130,7 +131,7 @@ let validate_lanes
   let runtime_exists id =
     List.exists (fun (r : t) -> String.equal r.id id) runtimes
   in
-  let unresolved id = not (runtime_exists id || turned_off ~dropped_bindings id) in
+  let unresolved id = not (runtime_exists id || walked_past ~dropped_bindings id) in
   let rec first_refused = function
     | [] -> None
     | ({ Runtime_schema.id = lane_id; _ } as lane : Runtime_schema.lane_decl) :: rest ->
@@ -153,12 +154,18 @@ let validate_lanes
          })
 ;;
 
-let turned_off_lane_candidates ~dropped_bindings (lane_decls : Runtime_schema.lane_decl list) =
+let candidates_walked_past ~dropped_bindings (lane_decls : Runtime_schema.lane_decl list) =
   List.filter_map
     (fun (lane : Runtime_schema.lane_decl) ->
-       match List.filter (turned_off ~dropped_bindings) (Runtime_schema.lane_runtime_ids lane) with
+       let named = Runtime_schema.lane_runtime_ids lane in
+       match
+         List.filter
+           (fun (id, (_ : drop_reason)) ->
+              List.mem id named && walked_past ~dropped_bindings id)
+           dropped_bindings
+       with
        | [] -> None
-       | turned -> Some (lane.id, turned))
+       | _ :: _ as past -> Some (lane.id, past))
     lane_decls
 ;;
 
@@ -203,7 +210,7 @@ let lanes_of_decls
 (* A client that counts its own window takes the resolved one as the point
    it compacts at. A window below the least point it takes would hold only
    on paper, and every turn would fail on it, so it is refused here. *)
-let client_compact_window_refusal (r : t) =
+let window_below_client_floor (r : t) =
   match r.execution with
   | Runtime_execution.Claude_code _ ->
     (match resolve_max_context_of_runtime r with
@@ -211,16 +218,21 @@ let client_compact_window_refusal (r : t) =
      | Some (tokens, (_ : max_context_source)) ->
        (match Runtime_claude_code.autocompact_window tokens with
         | Ok (_ : Runtime_claude_code.autocompact_window) -> None
-        | Error (_ : string) ->
-          Some
-            (Client_compact_window_below_floor
-               { runtime_id = r.id
-               ; declared_window = tokens
-               ; client_floor = Runtime_claude_code.autocompact_window_floor_tokens
-               })))
+        | Error (_ : string) -> Some tokens))
   | Runtime_execution.Agent_core _
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Acp _ -> None
+;;
+
+let client_compact_window_refusal (r : t) =
+  Option.map
+    (fun declared_window ->
+       Client_compact_window_below_floor
+         { runtime_id = r.id
+         ; declared_window
+         ; client_floor = Runtime_claude_code.autocompact_window_floor_tokens
+         })
+    (window_below_client_floor r)
 ;;
 
 (* Every materialized runtime must resolve a positive context window from the
@@ -263,6 +275,39 @@ let reasoning_unsaid (r : t) provider_config =
     && caps.thinking_control_format = Llm_provider.Capabilities.No_thinking_control
 ;;
 
+type request_refusal =
+  | Levels_unsaid of string
+  | Control_unsaid of string
+  | Reasoning_unsaid
+  | Not_taken of string
+
+(* The request a turn on [r] sends carries the row's seed, so admission is asked
+   about that request. Its first question is whether the model takes the effort. *)
+let request_refusal (r : t) =
+  let module Provider = Llm_provider.Provider_config in
+  match r.execution with
+  | Runtime_execution.Agent_core sealed ->
+    let provider_config = Runtime_account_access.api_declaration sealed in
+    let request =
+      Runtime_thinking_seed.apply (Runtime_thinking_seed.of_model r.model) provider_config
+    in
+    (match
+       ( Provider.validate_reasoning_effort_request request
+       , Llm_provider.Complete_common.request_admission request
+       , Runtime_schema.thinking_request r.model )
+     with
+     | Error reason, (Ok () | Error _), (Some _ | None) -> Some (Levels_unsaid reason)
+     | Ok (), Error reason, (Some _ | None) ->
+       (match request.kind with
+        | Anthropic | Gemini -> Some (Not_taken reason)
+        | Kimi | OpenAI_compat | Ollama | Glm -> Some (Control_unsaid reason))
+     | Ok (), Ok (), Some _ when reasoning_unsaid r provider_config -> Some Reasoning_unsaid
+     | Ok (), Ok (), (Some _ | None) -> None)
+  | Runtime_execution.Codex_app_server _
+  | Runtime_execution.Claude_code _
+  | Runtime_execution.Acp _ -> None
+;;
+
 (* A row that decides its thinking request decides it for every turn on the
    runtime: the turn applies the same seed and meets the same admission before
    it sends anything. When admission refuses that request, the runtime loads,
@@ -273,31 +318,23 @@ let validate_runtime_thinking_requests (runtimes : t list)
   : (unit, load_failure) result
   =
   let refusal (r : t) : thinking_request_refusal option =
-    match r.execution, Runtime_schema.thinking_request r.model with
-    | Runtime_execution.Agent_core sealed, Some _ ->
-      let provider_config = Runtime_account_access.api_declaration sealed in
-      let request =
-        Runtime_thinking_seed.apply (Runtime_thinking_seed.of_model r.model) provider_config
-      in
-      (match Llm_provider.Complete_common.request_admission request with
-       | Ok () when reasoning_unsaid r provider_config ->
-         Some
-           "nothing says whether the model reasons, so the request would go out without \
-            the switch. State its thinking-support, or the thinking-control-format of its \
-            capabilities"
-       | Ok () -> None
-       | Error reason -> Some reason)
-      |> Option.map (fun reason ->
-        { runtime_id = r.id
-        ; execution_model = provider_config.Llm_provider.Provider_config.model_id
-        ; declared_model = r.model.id
-        ; reason
-        })
-    | Runtime_execution.Agent_core _, None
-    | ( ( Runtime_execution.Codex_app_server _
-        | Runtime_execution.Claude_code _
-        | Runtime_execution.Acp _ )
-      , (Some _ | None) ) -> None
+    match Runtime_schema.thinking_request r.model with
+    | None -> None
+    | Some (_ : bool) ->
+      Option.map
+        (fun refusal ->
+           { runtime_id = r.id
+           ; execution_model = r.model.api_name
+           ; declared_model = r.model.id
+           ; reason =
+               (match refusal with
+                | Levels_unsaid reason | Control_unsaid reason | Not_taken reason -> reason
+                | Reasoning_unsaid ->
+                  "nothing says whether the model reasons, so the request would go out \
+                   without the switch. State its thinking-support, or the \
+                   thinking-control-format of its capabilities")
+           })
+        (request_refusal r)
   in
   match List.filter_map refusal runtimes with
   | [] -> Ok ()

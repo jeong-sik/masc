@@ -25,6 +25,7 @@ type t =
   ; has_catalog_model_row : bool
     (** [true] only when an exact catalog [Model_row] answered for this
         HTTP [Agent_core] binding at materialization. *)
+  ; client_window : int option
   ; media_capabilities : Llm_provider.Capabilities.media_capabilities
   }
 
@@ -169,89 +170,6 @@ let official_native_vision_input =
     }
 ;;
 
-let strip_prefix_opt ~prefix s =
-  if String.starts_with ~prefix s
-  then Some (String.sub s (String.length prefix) (String.length s - String.length prefix))
-  else None
-;;
-
-let strip_suffix_opt ~suffix s =
-  if String.ends_with ~suffix s && String.length s > String.length suffix
-  then Some (String.sub s 0 (String.length s - String.length suffix))
-  else None
-;;
-
-let normalized_official_model_candidates (raw : string) : string list =
-  let trimmed = String.trim raw in
-  if trimmed = "" then []
-  else
-    let add_unique acc s =
-      let s = String.trim s in
-      if s = "" || List.exists (String.equal s) acc then acc else acc @ [ s ]
-    in
-    let prefixes =
-      [ "kimi-code/"; "google/"; "anthropic/"; "openai/"; "mistral/"; "opencode_go/" ]
-    in
-    let suffixes =
-      [ "-thinking"; "-highspeed"; "-xhigh"; "-high"; "-medium"; "-low"; "-max"; "-256k" ]
-    in
-    let base_forms =
-      List.fold_left
-        (fun acc prefix ->
-           match strip_prefix_opt ~prefix trimmed with
-           | Some stripped -> add_unique acc stripped
-           | None -> acc)
-        [ trimmed ]
-        prefixes
-    in
-    let strip_all_suffixes form =
-      let rec loop acc cur =
-        match List.find_map (fun suffix -> strip_suffix_opt ~suffix cur) suffixes with
-        | Some next -> loop (add_unique acc next) next
-        | None -> acc
-      in
-      loop [ form ] form
-    in
-    List.fold_left
-      (fun acc form -> List.fold_left add_unique acc (strip_all_suffixes form))
-      []
-      base_forms
-;;
-
-let lookup_official_catalog_caps
-    ~(providers : (Llm_provider.Provider_kind.t * string) list)
-    (model_name : string)
-  : Llm_provider.Capabilities.capabilities option
-  =
-  let candidates = normalized_official_model_candidates model_name in
-  (* Match only concrete [Model_row] entries from scoped provider catalogs;
-     a [Provider_preset] fallback describes the wire family rather than this
-     specific model and must neither masquerade as a catalogued model nor
-     shadow an exact [for_model_id] row (e.g. a non-vision model routed over
-     an ACP driver whose provider preset supports vision). *)
-  let from_provider_row =
-    List.find_map
-      (fun (wire, provider_id) ->
-         List.find_map
-           (fun model_id ->
-              let policy =
-                Llm_provider.Capabilities.resolve_request_policy
-                  ~wire
-                  ~provider:(Llm_provider.Model_catalog.Declared_provider provider_id)
-                  ~model_id
-              in
-              match Llm_provider.Capabilities.request_policy_catalog_answer policy with
-              | Llm_provider.Capabilities.Model_row caps -> Some caps
-              | Llm_provider.Capabilities.Provider_preset _
-              | Llm_provider.Capabilities.No_catalog_answer -> None)
-           candidates)
-      providers
-  in
-  match from_provider_row with
-  | Some _ as hit -> hit
-  | None -> List.find_map Llm_provider.Capabilities.for_model_id candidates
-;;
-
 let resolve_media_capabilities
     ~(has_catalog_model_row : bool)
     ~(model : model_spec)
@@ -333,11 +251,7 @@ let resolve_media_capabilities
     in
     { media with image_output }
   | Runtime_execution.Claude_code _ ->
-    let catalog =
-      lookup_official_catalog_caps
-        ~providers:[ Llm_provider.Provider_kind.Anthropic, "anthropic" ]
-        model.api_name
-    in
+    let catalog = Runtime_service_catalog.client_row Claude_code ~model:model.api_name in
     let base_image_input =
       match catalog with
       | Some c -> c.supports_image_input
@@ -350,14 +264,7 @@ let resolve_media_capabilities
     ; image_output = No_image_output
     }
   | Runtime_execution.Codex_app_server _ ->
-    let catalog =
-      lookup_official_catalog_caps
-        ~providers:
-          [ Llm_provider.Provider_kind.OpenAI_compat, "openai-responses"
-          ; Llm_provider.Provider_kind.OpenAI_compat, "openai"
-          ]
-        model.api_name
-    in
+    let catalog = Runtime_service_catalog.client_row Codex ~model:model.api_name in
     let base_image_input =
       match catalog with
       | Some c -> c.supports_image_input
@@ -375,25 +282,7 @@ let resolve_media_capabilities
     ; image_output
     }
   | Runtime_execution.Acp acp ->
-    let providers =
-      match acp.driver with
-      | Runtime_acp_client.Antigravity ->
-        [ Llm_provider.Provider_kind.Gemini, "gemini"
-        ; Llm_provider.Provider_kind.Anthropic, "anthropic"
-        ]
-      | Runtime_acp_client.Kimi_code ->
-        [ Llm_provider.Provider_kind.Kimi, "kimi_coding"
-        ; Llm_provider.Provider_kind.Kimi, "kimi"
-        ]
-      | Runtime_acp_client.Mistral_vibe ->
-        [ Llm_provider.Provider_kind.OpenAI_compat, "mistral" ]
-      | Runtime_acp_client.Muse_code ->
-        [ Llm_provider.Provider_kind.OpenAI_compat, "opencode_go"
-        ; Llm_provider.Provider_kind.Anthropic, "anthropic"
-        ]
-      | Runtime_acp_client.Grok_build -> [ Llm_provider.Provider_kind.OpenAI_compat, "xai" ]
-    in
-    let catalog = lookup_official_catalog_caps ~providers model.api_name in
+    let catalog = Runtime_service_catalog.client_row (Acp acp.driver) ~model:model.api_name in
     let live_probe =
       Runtime_acp_client.observed_image_prompt
         ~driver:acp.driver
@@ -478,6 +367,17 @@ let materialize_binding_with
          let execution = selected.Runtime_adapter.execution in
          let credential_admission = selected.credential_admission in
          let model = Runtime_binding_effort.apply b model in
+         let client_window =
+           match execution with
+           | Runtime_execution.Agent_core _ -> None
+           | Runtime_execution.Codex_app_server _
+           | Runtime_execution.Claude_code _
+           | Runtime_execution.Acp _ ->
+             Runtime_service_catalog.max_context
+               (Runtime_adapter.declarations construction)
+               (service_of_provider provider)
+               ~model:model.api_name
+         in
          let media_capabilities =
            resolve_media_capabilities
              ~has_catalog_model_row:selected.has_catalog_model_row
@@ -495,6 +395,7 @@ let materialize_binding_with
                Runtime_candidate_backpressure.create_candidate ~binding:(candidate_binding b execution)
            ; quota_scope
            ; has_catalog_model_row = selected.has_catalog_model_row
+           ; client_window
            ; media_capabilities
            })
            (quota_scope_of_materialized ~provider ~execution ~credential_admission)
@@ -581,13 +482,19 @@ type max_context_source = Runtime_context_laws.source =
 
 let max_context_source_to_string = Runtime_context_window.source_name
 
-(* The declaration and the independent runtime capability are observed
-   separately. Client-managed executions have no Agent Core capability. *)
+(* The declaration and what the catalog says the model takes are observed
+   separately. An HTTP runtime carries the second in its request policy, and
+   an official client in [client_window]. *)
 let resolve_max_context_of_runtime (rt : t) : (int * max_context_source) option =
   let selected =
     Runtime_context_window.declared ~binding:rt.binding ~provider:rt.provider ~model:rt.model
   in
-  Runtime_context_window.effective selected (capabilities_for_runtime rt)
+  let limit =
+    match capabilities_for_runtime rt with
+    | Some capabilities -> capabilities.Llm_provider.Capabilities.max_context_tokens
+    | None -> rt.client_window
+  in
+  Runtime_context_laws.effective selected limit
 ;;
 
 let max_context_of_runtime (rt : t) : int =

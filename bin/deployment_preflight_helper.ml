@@ -1143,9 +1143,9 @@ let validate_stores_cmd =
      because that file is this text;
    - the [\[fusion\]] table as every Fusion run loads it;
    - boot's runtime initialisation, refused when it would disable a runtime
-     the catalog does not carry, leave a Keeper without its runtime, or leave
-     an exact-output slot out for a missing body deadline, the states /health
-     reports as degraded;
+     the catalog does not carry, leave a Keeper without its runtime, leave an
+     exact-output slot out for a missing body deadline, the states /health
+     reports as degraded, or go past a step of an order;
    - boot's exact-output registry step, without publishing.
    Initialisation fills this process's runtime state. The helper exits after
    its verdict, so nothing else reads that state. *)
@@ -1250,6 +1250,13 @@ let judge_runtime_config ~base_path ~config_root path =
         match degradation.Runtime_config_error.gaps with
         | [] -> Ok ()
         | _ :: _ -> Error (exact_slot_degradation_to_string degradation)
+      in
+      let* () =
+        match Runtime.steps_passed_over () with
+        | [] -> Ok ()
+        | _ :: _ as refusals ->
+          Error
+            (Runtime_config_error.to_diagnostic_text ~config_path:path (Orders_refused refusals))
       in
       Server_runtime_bootstrap.check_exact_output_registry ~config_root ();
       Ok ()

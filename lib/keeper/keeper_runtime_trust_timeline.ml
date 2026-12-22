@@ -496,34 +496,54 @@ let pending_approval_json_with_reader
 let sort_timeline_events ?(completed_turn = []) ?(tool_calls = []) events =
   let trace = Keeper_row_facts.trace_id in
   let number = Keeper_row_facts.turn_number "keeper_turn_id" in
-  let after_calls event at =
+  let calls = List.rev tool_calls in
+  (* The receipt writer records whole seconds. Its own last call in
+     that second bounds completion from below. Keep the ledger position
+     as well as time: a later turn may have the very same timestamp.
+     Derive one key per event so comparison stays transitive. *)
+  let completion_key event at =
     match trace event, number event with
     | Some id, Some n ->
-      List.fold_left (fun bound row ->
-        match json_float_opt_member "ts" row with
-        | Some ts when Float.equal at (Float.floor ts)
-                    && trace row = Some id && number row = Some n -> Float.max bound ts
-        | _ -> bound) at tool_calls
-    | _ -> at
+      let rec locate position before = function
+        | [] -> at, before
+        | row :: rest ->
+          match trace row, number row, json_float_opt_member "ts" row with
+          | Some other, Some turn, Some ts when String.equal id other ->
+            if n = turn && (Float.equal at ts || Float.equal at (Float.floor ts))
+            then ts, position
+            else
+              let before =
+                if turn > n && Float.equal at ts then position + 1 else before
+              in
+              locate (position + 1) before rest
+          | _ -> locate (position + 1) before rest
+      in
+      locate 0 0 calls
+    | _ -> at, 0
   in
-  (* A receipt ends the turn. Its whole-second timestamp is a lower
-     bound. A call from precisely that turn in the same second supplies
-     a tighter bound. Use a sort key, never a pairwise exception to the
-     timestamp comparison (which would not be transitive). *)
-  let key ~completed event =
+  let key rank event =
     let only = Option.value ~default:false (json_bool_opt_member "observation_only" event) in
     let at = Option.value ~default:0. (json_float_opt_member "ts_unix" event) in
-    let at = if completed then after_calls event at else at in
-    only, at, event
+    let at, position = rank event at in
+    only, at, position, event
   in
-  let compare (only_a, a, _) (only_b, b, _) =
+  let by_order position _ at = at, position in
+  let compare (only_a, a, i, _) (only_b, b, j, _) =
     match Bool.compare only_a only_b with
-    | 0 -> Float.compare b a
+    | 0 ->
+      (match Float.compare b a with
+       | 0 -> Int.compare i j
+       | by_time -> by_time)
     | by_kind -> by_kind
   in
-  List.map (key ~completed:true) completed_turn @ List.map (key ~completed:false) events
+  let call_events =
+    List.mapi (fun i row -> Option.map (key (by_order i)) (tool_call_timeline_event row)) calls
+    |> List.filter_map Fun.id
+  in
+  List.map (key completion_key) completed_turn
+  @ call_events @ List.map (key (by_order (List.length calls))) events
   |> List.stable_sort compare
-  |> List.map (fun (_, _, event) -> event)
+  |> List.map (fun (_, _, _, event) -> event)
 ;;
 
 let latest_causal_from_timeline = function

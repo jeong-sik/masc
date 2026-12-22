@@ -80,8 +80,9 @@ val sort_timeline_events :
   ?tool_calls:Yojson.Safe.t list ->
   Yojson.Safe.t list ->
   Yojson.Safe.t list
-(** Put terminal events before the call they completed, even when
-    recorded at whole-second precision. Calls must be ledger rows
-    with the same explicit trace and Keeper turn. Preserve event times. *)
+(** Merge the completed turn, raw ledger calls (oldest first) and
+    other events. A terminal event precedes the last call it completed
+    in descending order. Only explicit trace and Keeper turn numbers
+    can establish this relation. Preserve every event's timestamp. *)
 
 val latest_causal_from_timeline : Yojson.Safe.t -> Yojson.Safe.t

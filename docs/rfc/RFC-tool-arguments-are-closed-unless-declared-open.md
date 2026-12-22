@@ -246,7 +246,7 @@ schema 밖 키는 그 경로가 검사에 쓰는 schema 로 가렸다. 선언의
 
 - `masc_batch_add_tasks` 의 `tasks[]` 원소 안에서 `_` 로 시작하는 키다. 지금은 `unknown_args` 가 건너뛴다 (`lib/task/tool_task_args.ml:91-98`, `lib/task/tool_task_handlers.ml:360`). 닫힌 schema 는 거절한다. `Host_tool` 이 `_` 키를 떼는 곳은 맨 위뿐이다 (`lib/tool_input_contract/tool_input_contract.ml:12-18`).
 - 달라지는 시점은 손 검사를 지우는 4층이 아니라 원소 schema 가 닫히는 3층이다.
-- 원소에 `_` 키를 넣는 코드는 찾지 못했다. 두 MCP 문은 `_agent_name` 을 맨 위에만 쓴다 (`lib/mcp_actor_injection.ml:5-11`). 이 도구를 부르는 저장소 스크립트 둘은 선언된 키만 싣는다 (`scripts/harness/perf/server_artifact_session.py:228`, `scripts/harness/contract/public_tool_live_sweep.sh:190`).
+- 원소에 `_` 키를 넣는 코드는 찾지 못했다. 두 MCP 문은 `_agent_name` 을 맨 위에만 쓴다 (`lib/mcp_actor_injection.ml:5-11`). 이 도구를 부르는 저장소 스크립트는 선언된 키만 싣는다 (`scripts/harness/contract/public_tool_live_sweep.sh:190`).
 - Keeper ledger 전체에 이 도구 호출은 0건이다. audit 에는 21건이 있지만 원소의 키는 남지 않는다.
 - 그래서 원소 안의 `_` 키는 따로 받지 않는다. 거절한다.
 

@@ -507,13 +507,18 @@ let pending_approval_json_with_reader
                   (Safe_ops.json_float ~default:0.0 "requested_at" right)
                   (Safe_ops.json_float ~default:0.0 "requested_at" left)))
 
-let sort_timeline_events ?(completed_turn = []) ?latest_tool_call events =
+let sort_timeline_events ?(completed_turn = []) ?(tool_calls = []) events =
   let trace = Keeper_row_facts.trace_id in
   let number = Keeper_row_facts.turn_number "keeper_turn_id" in
-  let latest = Option.bind latest_tool_call (fun row ->
-    match trace row, number row, json_float_opt_member "ts" row with
-    | Some id, Some n, Some ts when Float.is_finite ts -> Some (id, n, ts)
-    | _ -> None)
+  let after_calls event at =
+    match trace event, number event with
+    | Some id, Some n ->
+      List.fold_left (fun bound row ->
+        match json_float_opt_member "ts" row with
+        | Some ts when Float.equal at (Float.floor ts)
+                    && trace row = Some id && number row = Some n -> Float.max bound ts
+        | _ -> bound) at tool_calls
+    | _ -> at
   in
   (* A receipt ends the turn. Its whole-second timestamp is a lower
      bound. A call from precisely that turn in the same second supplies
@@ -522,12 +527,7 @@ let sort_timeline_events ?(completed_turn = []) ?latest_tool_call events =
   let key ~completed event =
     let only = Option.value ~default:false (json_bool_opt_member "observation_only" event) in
     let at = Option.value ~default:0. (json_float_opt_member "ts_unix" event) in
-    let at =
-      match latest with
-      | Some (id, n, ts) when completed && Float.equal at (Float.floor ts)
-                               && trace event = Some id && number event = Some n -> ts
-      | _ -> at
-    in
+    let at = if completed then after_calls event at else at in
     only, at, event
   in
   let compare (only_a, a, _) (only_b, b, _) =

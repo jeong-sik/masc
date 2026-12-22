@@ -613,7 +613,19 @@ let test_tool_then_receipt () =
       Alcotest.(check (option string)) "receipt precision cannot undo the accepted turn order"
         (if terminal then Some "review_effect_before_retry" else None)
         (event |> member "next_human_action" |> to_string_option))
-      [summary; full]
+      [summary; full];
+    let open Yojson.Safe.Util in
+    let order =
+      full |> member "causal_timeline" |> to_list
+      |> List.filter_map (fun event ->
+        match member "kind" event with
+        | `String "execution_receipt" -> Some "closed"
+        | `String "tool_call" -> to_string_option (member "task_id" event)
+        | _ -> None)
+    in
+    let position id = Option.get (List.find_index (String.equal id) order) in
+    Alcotest.(check bool) "later turns do not invert a completed turn's history" true
+      (position "closed" < position (string_of_float 0.125))
   in
   check (turn 3) 0.125 true;
   check (turn 4) 0.250 false;

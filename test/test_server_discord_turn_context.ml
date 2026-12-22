@@ -85,7 +85,9 @@ let test_components_in_quoted_reply () =
   in
   let rendered = lines (read ~referenced ()) in
   check (list string) "only exposed captions and filenames accompany the quoted text"
-    [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료"; "> [attached: plan.pdf]" ] (List.drop 1 rendered);
+    [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료"; "> ";
+      "> [스포일러로 가린 파일 1개는 읽지 않았습니다]"; "> [attached: plan.pdf]" ]
+    (List.drop 1 rendered);
   let component = Yojson.Safe.from_string {|{
     "author":{"id":"500000000000000005"},"channel_id":"300000000000000001",
     "attachments":[],"flags":32768,"components":[{"type":12,"items":[
@@ -100,8 +102,9 @@ let test_components_in_quoted_reply () =
       {"id":"1","filename":"public.png","description":"보임","url":"https://cdn.example/public.png"},
       {"id":"2","filename":"secret.png","description":"비공개","flags":8,"url":"https://cdn.example/secret.png"}]
   }|} in
-  check (list string) "a regular attachment spoiler has no quote or filename"
-    [ "> 보임"; "> [attached: public.png]" ] (List.drop 1 (lines (read ~referenced ())))
+  check (list string) "a regular attachment spoiler has no quote or filename, but is counted"
+    [ "> 보임"; "> "; "> [스포일러로 가린 파일 1개는 읽지 않았습니다]"; "> [attached: public.png]" ]
+    (List.drop 1 (lines (read ~referenced ())))
 ;;
 
 let test_reply_is_quoted_line_by_line () =

@@ -1005,7 +1005,12 @@ type model_routing =
       (string, State.send_error) result
   }
 
-type reply_purpose = Ordinary_turn | Model_control of (string -> unit)
+type reply_purpose =
+  | Ordinary_turn
+  | Unconfirmed_question
+    (* This delivery cannot start a turn. The log cannot tell us whether
+       an earlier delivery of the same question already started one. *)
+  | Model_control of (string -> unit)
 
 type model_control = Plain | Claimed | Reserved of model_routing
 
@@ -1149,7 +1154,14 @@ let accept_message_create
               ~message_id ~author_id ~author_name ~display_name ~content ~text ~rich_omitted
               ~authored_text:(Some authored_text) ~attachments ~mentions_bot ~author_is_user_message
               ~route ~urgency with
-      | Error detail -> Some (Error (Channel_gate.Internal (original_error_detail detail)), purpose)
+      | Error error ->
+        let purpose =
+          match purpose, error with
+          | Ordinary_turn, Unavailable _ when author_is_user_message -> Unconfirmed_question
+          | (Ordinary_turn | Unconfirmed_question | Model_control _),
+            (Unavailable _ | Incompatible _) -> purpose
+        in
+        Some (Error (Channel_gate.Internal (original_error_detail error)), purpose)
       | Ok admission -> dispatch_original purpose ~dispatch admission
     in
     let ordinary () =
@@ -1222,7 +1234,7 @@ let accept_message_create
     | None -> None
     | Some (outcome, purpose) -> Some (fun () ->
      let posted id = match purpose with
-       | Ordinary_turn -> ()
+       | Ordinary_turn | Unconfirmed_question -> ()
        | Model_control receipt -> receipt id
      in
      match outcome with
@@ -1250,7 +1262,7 @@ let accept_message_create
           | Ordinary_turn, _ | Model_control _, Dispatch_unavailable -> ()
           | Model_control _, Validation _ ->
             notify "질문을 접수하지 못했어요. 내용을 확인하고 `/모델`로 다시 시작하세요."
-          | Model_control _, (Keeper_error _ | Internal _) ->
+          | Unconfirmed_question, _ | Model_control _, (Keeper_error _ | Internal _) ->
             notify "질문이 접수됐는지 확인할 수 없어요. 중복 실행을 피하려면 다시 보내기 전에 운영자에게 이 답글을 보여 주세요.")
      | Ok { message_request = Some request; _ } ->
        (* The queue took the message and [content] only says so; the turn posts

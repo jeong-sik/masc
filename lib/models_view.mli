@@ -38,10 +38,12 @@ type order =
     (** Where a turn that starts now is answered, for a Keeper that starts at
         the first account. An account on a rest that no provider dated is
         called, last, so it can be this one. [None] when every account waits
-        for a time its provider stated or for a person. *)
+        for a time its provider stated or for a person, and when the turn ends
+        at an account that needs a key and names none. *)
   ; resumes_at : float option
     (** When [answers_now] is [None], the first of the times the providers
-        stated. [None] too when every account waits for a person. *)
+        stated at which a turn is answered. [None] too when that takes a
+        person. *)
   ; fusion_seats : string list
   ; spare_unreached : int list
     (** The steps of the spare order, from 0, that a turn of this one does not
@@ -78,7 +80,9 @@ type turn_start =
     (** Where a new turn is answered, in the spare order when nobody of its own
         can be called. As {!order.answers_now}. *)
   ; resumes_at : float option  (** As {!order.resumes_at}. *)
-  ; skipped : skip list  (** What it passes over to get to [next]. *)
+  ; skipped : skip list
+    (** What it passes over to get to [next]. An account that names no key and
+        ends the turn is the last of them. *)
   }
 
 type keeper =

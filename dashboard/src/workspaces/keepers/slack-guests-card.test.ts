@@ -98,15 +98,29 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     ['workspace_changed', false],
     ['disconnected', false],
   ] as const)('keeps removal controls and blocks new invitations when %s', async (state, register) => {
-    const { sent } = guestServer({ owner: { ...OWNER, state }, grants: [PERSON] })
+    const { sent } = guestServer({ owner: { ...OWNER, state }, grants: [PERSON], invitations: [pending] })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
-    await waitFor(() => expect(button(view.container, 'revoke')).toBeTruthy())
+    await waitFor(() => expect(button(view.container, 'withdraw')).toBeTruthy())
     expect(Boolean(button(view.container, 'register-owner'))).toBe(register)
     expect(button(view.container, 'take-code')).toBeNull()
     fireEvent.click(button(view.container, 'revoke')!)
     fireEvent.click(button(view.container, 'confirm-revoke')!)
     await waitFor(() => expect(sent.some(r => r.method === 'DELETE' && r.url.includes(PERSON.grant_id))).toBe(true))
     expect(sent.filter(r => r.method === 'POST')).toHaveLength(0)
+  })
+
+  it('refreshes the owner when an installation changes during code issue', async () => {
+    const owner = { ...OWNER }
+    const { sent } = guestServer({ owner, code: () => {
+      owner.state = 'app_changed'
+      return jsonResp({ code: 'slack_owner_installation_changed', error: '주인 인증을 확인해 주세요.' }, 503)
+    } })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-code')!)
+    await waitFor(() => expect(button(view.container, 'register-owner')).toBeTruthy())
+    expect(button(view.container, 'take-code')).toBeNull()
+    expect(sent.filter(r => r.method === 'GET' && r.url === LIST)).toHaveLength(2)
   })
 
   it.each([

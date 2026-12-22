@@ -121,7 +121,8 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       }
     } else {
       mutationFailed('code', res.error)
-      if (res.error.kind === 'forbidden') void reload()
+      if (res.error.kind === 'forbidden'
+        || (res.error.kind === 'server' && res.error.code === 'slack_owner_installation_changed')) void reload()
     }
   }
 
@@ -248,10 +249,10 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
 
       ${owner?.state === 'another' && html`<p>이 앱은 이미 다른 관리자가 등록했습니다.</p>`}
       ${owner?.state === 'disconnected' && html`
-        <p role="status">Slack 앱 연결을 확인할 수 없습니다. 앱을 다시 연결하고 새로 읽기를 눌러 주세요. 기존 손님의 접근 권한은 취소할 수 있습니다.</p>
+        <p role="status">Slack 앱 연결을 확인할 수 없습니다. 앱을 다시 연결하고 새로 읽기를 눌러 주세요. 기존 초대와 손님은 취소할 수 있습니다.</p>
       `}
       ${owner?.state === 'workspace_changed' && html`
-        <p role="status">주인을 등록한 워크스페이스(${owner.teamId})에 설치한 앱을 연결해 주세요. 기존 손님의 접근 권한은 취소할 수 있습니다.</p>
+        <p role="status">주인을 등록한 워크스페이스(${owner.teamId})에 설치한 앱을 연결해 주세요. 기존 초대와 손님은 취소할 수 있습니다.</p>
       `}
       ${(owner?.state === 'unregistered' || owner?.state === 'suspended' || owner?.state === 'app_changed') && html`
         <div className="ap-inline-panel">
@@ -291,11 +292,11 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
           </div>
         `}
       </div>
+      `}
       ${guests && guests.invitations.length > 0 && html`
         <h4>${words.invitations} (${guests.invitations.length})</h4>
         <ul className="ap-acct-list">${guests.invitations.map(invitationRow)}</ul>
-        <h4>${words.activeGuests}</h4>
-      `}
+        <h4>${owner?.state === 'active' ? words.activeGuests : '기존 손님'}</h4>
       `}
 
       ${banner !== null && html`

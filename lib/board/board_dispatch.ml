@@ -952,11 +952,14 @@ let add_comment ~reader ~post_id ~author ~content ?parent_id ?ttl_hours ?attachm
 
 let current_vote_for_post ~reader ~voter ~post_id =
   Board_voting.current_for_reader (backend ()) ~reader ~voter
-    ~target_type:Board.Reaction_post ~target_id:post_id
+    ~target:(Board.Reaction_post, post_id)
 
 let current_vote_for_comment ~reader ~voter ~comment_id =
   Board_voting.current_for_reader (backend ()) ~reader ~voter
-    ~target_type:Board.Reaction_comment ~target_id:comment_id
+    ~target:(Board.Reaction_comment, comment_id)
+
+let current_votes ~reader ~voter ~targets =
+  Board_voting.current_for_reader_batch (backend ()) ~reader ~voter ~targets
 
 (* A vote is thread activity the voted-on author can act on, so it travels
    the same hook as comments and reactions. The signal's [author] is the

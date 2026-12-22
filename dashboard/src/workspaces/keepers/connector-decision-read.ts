@@ -16,16 +16,20 @@ import { approvalRow, askRow, inputRow, decisionPage, gatePage, settlementPage, 
 import { readTimelineAsks } from './connector-questions'
 
 type ReadSource = DecisionSource | 'history'
-const topics = {
+const topics: Readonly<Record<ReadSource, readonly string[]>> = {
   inputs: [inputTopic],
-  history: ['tool_approval', 'keeper_tool_approval_waits_changed'],
+  history: [],
   asks: ['ask', 'keeper_ask', 'keeper_asks_changed'],
-  approvals: ['tool_approval', 'keeper_tool_approval_waits_changed', 'keeper_waiting_inventory_changed'],
+  approvals: [],
   gate: ['approval:pending', 'approval:resolved', 'approval:summary_updated'],
 }
-/** The server reads a source follows by the notices that name them. The Gate list is the Gate queue. */
+/**
+ * The server reads a source follows by the notices that name them. The Gate list is the Gate queue. The server
+ * sends `tool_approval_waits` when a wait changes and again once its decision is recorded, so the waits and the
+ * decision history both follow it. The alias `tool_approval` also comes with every change of a Keeper's queue.
+ */
 const followedReads: Readonly<Record<ReadSource, readonly ServerRead[]>> = {
-  inputs: [], history: [], asks: [], approvals: [], gate: ['gate_queue'],
+  inputs: [], history: ['tool_approvals'], asks: [], approvals: ['tool_approvals'], gate: ['gate_queue'],
 }
 const labels = { inputs: 'MCP 입력', history: '도구 결정', asks: 'AskUser', approvals: '도구 승인', gate: 'Gate' }
 

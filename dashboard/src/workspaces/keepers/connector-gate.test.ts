@@ -1,7 +1,8 @@
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { resetObserverStateForTests } from '../../core/observer'
+import { resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
@@ -100,6 +101,49 @@ describe('connector timeline Gate decisions', () => {
     expect(preview.textContent).toBe(input)
     fireEvent.click(card.getByRole('button', { name: '민감값 숨기기' }))
     expect(view.container.textContent).not.toContain('sensitive')
+  })
+
+  it('reads the tool approvals and the decisions again for their own notice only', async () => {
+    const view = mountCards({})
+    const reads = () => ({
+      approvals: view.paths.filter(path => path.includes('KeeperToolApprovalsQuery')).length,
+      decisions: view.paths.filter(path => path.includes('/external-activity/decisions')).length,
+    })
+    await waitFor(() => expect(view.getByRole<HTMLButtonElement>('button', { name: '다시 읽기' }).disabled).toBe(false))
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
+    const observer = startObserverStream({
+      autoReconnect: false,
+      fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+    })
+    const send = async (frames: readonly Record<string, unknown>[]) => {
+      const delivered = new Promise<void>((resolve) => {
+        let left = frames.length
+        const off = subscribeObserverFrames(() => { if (--left === 0) { off(); resolve() } })
+      })
+      events.enqueue(new TextEncoder().encode(frames.map(frame =>
+        `event: ${String(frame.type)}\ndata: ${JSON.stringify(frame)}\n\n`).join('')))
+      await delivered
+    }
+    try {
+      // Opening the stream reads every source once more.
+      await waitFor(() => expect(reads()).toEqual({ approvals: 2, decisions: 2 }))
+      const before = reads()
+      // Every message queued for a Keeper sends the first one.
+      await send([
+        { type: 'keeper_waiting_inventory_changed', keeper_name: 'studio', queue_kind: 'event_queue' },
+        { type: 'keeper_tool_approval_mode_changed', name: 'studio' },
+      ])
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(reads()).toEqual(before)
+      await send([{
+        type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'tool_approval_waits', scope: ['keeper', 'studio'],
+      }])
+      await waitFor(() => expect(reads()).toEqual({ approvals: before.approvals + 1, decisions: before.decisions + 1 }))
+    } finally {
+      events.close()
+      await observer
+    }
   })
 
   const operation = {

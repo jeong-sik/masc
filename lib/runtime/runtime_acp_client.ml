@@ -3952,6 +3952,9 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
           | Error `Timeout -> Child_not_reaped)
     in
     let spawned_promise, resolve_spawned = Eio.Promise.create () in
+    (* [fork_daemon] starts nothing on a switch cancelled while the host was
+       being prepared, and then nobody would answer the promise below. *)
+    Eio.Switch.check sw;
     Eio.Fiber.fork_daemon ~sw (fun () ->
       on_host_event Host_began;
       (* What the host itself raised goes on first; the removal's exception

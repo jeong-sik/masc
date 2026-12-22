@@ -6221,6 +6221,42 @@ let test_muse_host_given_no_home_leaves_only_what_muse_unpacked () =
     [ None; None ] unpacked
 ;;
 
+(* A switch cancelled while the host's HOME is prepared forks no host, so there
+   is none to wait for. The wait for a host to be reaped is longer than
+   [no_wait_seconds]. *)
+let test_a_start_on_a_cancelled_switch_waits_for_no_host () =
+  let no_wait_seconds = 5.0 in
+  let config_home = Filename.temp_dir "masc-muse-config-" "" in
+  let cwd = Filename.temp_dir "masc-muse-cancelled-" "" in
+  Fun.protect ~finally:(fun () -> List.iter Fs_compat.remove_tree [ config_home; cwd ])
+  @@ fun () ->
+  with_variable "XDG_CONFIG_HOME" config_home @@ fun () ->
+  let config =
+    { (Runtime_acp_client.default_config ~driver:Muse_code ~cwd) with
+      cli_path = muse_stand_in_host ~dir:cwd
+    ; args = [ Filename.concat cwd "argv" ]
+    }
+  in
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+  let host_events = ref 0 in
+  let asked_at = Eio.Time.now clock in
+  (match
+     Eio.Switch.run @@ fun sw ->
+     Eio.Fiber.both
+       (fun () ->
+          ignore
+            (Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+               ~on_host_event:(fun _ -> incr host_events) ()))
+       (fun () -> Eio.Switch.fail sw Exit)
+   with
+   | () -> fail "a start on a cancelled switch must not return"
+   | exception Exit -> ());
+  check int "no host began" 0 !host_events;
+  check bool "and none was waited for" true (Eio.Time.now clock -. asked_at < no_wait_seconds)
+;;
+
 let test_muse_host_starts_where_nothing_can_be_shared () =
   let config_home = Filename.temp_dir "masc-muse-config-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree config_home) @@ fun () ->
@@ -9869,6 +9905,8 @@ let () =
             test_muse_host_starts_in_the_home_it_is_given
         ; test_case "Muse host given no HOME" `Quick
             test_muse_host_given_no_home_leaves_only_what_muse_unpacked
+        ; test_case "a start on a cancelled switch waits for no host" `Quick
+            test_a_start_on_a_cancelled_switch_waits_for_no_host
         ; test_case "Muse host starts where nothing can be shared" `Quick
             test_muse_host_starts_where_nothing_can_be_shared
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment

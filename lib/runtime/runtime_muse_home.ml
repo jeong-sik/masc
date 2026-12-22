@@ -256,9 +256,9 @@ let prepare ~home sign_in =
 
 (* What muse unpacks from its own binary into a data folder that lacks it, as
    (path under the host's HOME, name in the shared folder). muse 1.5.0
-   unpacked 6,455 files, 79 MB, on every start with an empty HOME, and MASC
-   deleted them with that HOME: 4.3 starts a minute on 2026-12-22. On the same
-   busy machine the session opened after 14.0 s with an empty HOME and after
+   unpacked 6,455 files and folders, 79 MB, on every start with an empty HOME,
+   and MASC deleted them with that HOME: 4.3 starts a minute on 2026-12-22. On
+   the same busy machine the session opened after 14.0 s with an empty HOME and after
    4.3 to 5.4 s with these two folders shared. *)
 let unpacked_folders =
   let data = Filename.concat (Filename.concat ".local" "share") muse_folder in

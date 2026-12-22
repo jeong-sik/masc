@@ -36,10 +36,59 @@ let test_staging_is_owned () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
   let stage = Filename.concat config.backend_config.base_path "entry.tmp-atomic" in
-  Out_channel.with_open_bin stage (fun channel -> output_string channel "other writer");
-  Store.set db "entry" "value" |> require;
-  Alcotest.(check string) "unrelated stage left alone" "other writer"
+  Out_channel.with_open_bin stage (fun channel ->
+    Alcotest.(check bool) "another writer holds the stage" true
+      (Fs_compat.try_lock_stage_fd_for_testing (Unix.descr_of_out_channel channel));
+    output_string channel "other writer";
+    flush channel;
+    Store.set db "entry" "value" |> require;
+    Alcotest.(check string) "live stage untouched" "other writer"
+      (In_channel.with_open_bin stage In_channel.input_all));
+  (* The open file description died without a rename or unlink. *)
+  Store.set db "entry" "replacement" |> require;
+  Alcotest.(check bool) "abandoned sibling recovered" false (Sys.file_exists stage);
+  Alcotest.(check string) "complete replacement" "replacement" (Store.get db "entry" |> require)
+
+let test_versioned_stage_recovery () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config _ ->
+  let root = config.backend_config.base_path in
+  let stage = ref None in
+  let writing name = stage := Some (Filename.concat root (Filename.basename name)) in
+  let db = Store.create ~fs:(observe_fs ~writing fs) config.backend_config in
+  ignore (Store.set_with_file_version db "entry" "first" |> require);
+  let abandoned = Option.get !stage in
+  Out_channel.with_open_bin abandoned (fun c -> output_string c "partial");
+  ignore (Store.set_with_file_version db "entry" "second" |> require);
+  Alcotest.(check bool) "reclaim compact stage" false (Sys.file_exists abandoned);
+  Alcotest.(check string) "no abandoned tail" "second" (Store.get db "entry" |> require)
+
+let test_shared_inode_is_not_an_orphan () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let root = config.backend_config.base_path in
+  let shared = Filename.concat root "shared" in
+  let stage = Filename.concat root "entry.tmp-atomic" in
+  Out_channel.with_open_bin shared (fun c -> output_string c "untouched");
+  Unix.link shared stage;
+  Store.set db "entry" "replacement" |> require;
+  Alcotest.(check int) "shared stage still linked" 2 (Unix.stat shared).st_nlink;
+  Alcotest.(check string) "retains other contents" "untouched"
     (In_channel.with_open_bin stage In_channel.input_all)
+
+let test_publication_holds_lock () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config _ ->
+  let root = config.backend_config.base_path in
+  let stage = ref None and locked = ref false in
+  let writing name = stage := Some (Filename.concat root (Filename.basename name)) in
+  let publishing _ =
+    In_channel.with_open_bin (Option.get !stage) (fun channel ->
+      locked := not (Fs_compat.try_lock_stage_fd_for_testing (Unix.descr_of_in_channel channel)))
+  in
+  let db = Store.create ~fs:(observe_fs ~writing ~publishing fs) config.backend_config in
+  Store.set db "entry" "complete" |> require;
+  Alcotest.(check bool) "stage remains locked through publication" true !locked
 
 let test_create_cannot_overwrite () =
   let module Store = Backend.FileSystem in
@@ -248,7 +297,10 @@ let cases =
     Alcotest.test_case "failure preserves absence" `Quick test_failed_transform_keeps_absence;
     Alcotest.test_case "empty is not absent" `Quick test_empty_transform_input;
     Alcotest.test_case "open readers keep the previous value" `Quick test_update_preserves_open_reader;
-    Alcotest.test_case "do not overwrite another stage" `Quick test_staging_is_owned;
+    Alcotest.test_case "recover only released stages" `Quick test_staging_is_owned;
+    Alcotest.test_case "hard links are not abandoned stages" `Quick test_shared_inode_is_not_an_orphan;
+    Alcotest.test_case "recover versioned stage" `Quick test_versioned_stage_recovery;
+    Alcotest.test_case "writer owns stage until rename" `Quick test_publication_holds_lock;
     Alcotest.test_case "first update loses to a concurrent creator" `Quick test_first_update_respects_creator;
     Alcotest.test_case "detect replacement during transform" `Quick test_existing_update_detects_replacement;
     Alcotest.test_case "check ownership before publication" `Quick (test_stage_replaced ~fail_rename:false);

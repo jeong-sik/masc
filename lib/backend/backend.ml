@@ -222,8 +222,6 @@ module FileSystem = struct
              with Unix.Unix_error _ -> None)
           else None))
 
-  let next_replacement = Atomic.make 0
-
   let is_legacy_file path =
     let stat = Eio.Path.stat ~follow:false path in
     stat.kind = `Regular_file && stat.nlink = 1L
@@ -266,9 +264,15 @@ module FileSystem = struct
 
   type publication = Replace | Create
 
-  let private_stage () =
-    Printf.sprintf ".%d-%d%s" (Unix.getpid ())
-      (Atomic.fetch_and_add next_replacement 1) Key.staging_suffix
+  (* Compact slots are stable across restarts. The hash only distributes
+     unrelated leaves. Exclusive creation and the stage lock own each slot. *)
+  type stage_slot = Sibling | Compact of int
+
+  let stage_name leaf = function
+    | Sibling -> leaf ^ Key.staging_suffix
+    | Compact n -> Printf.sprintf ".%x-%x%s" (Hashtbl.hash leaf) n Key.staging_suffix
+
+  let next_slot = function Sibling -> Compact 0 | Compact n -> Compact (n + 1)
 
   let checked_leaf name =
     match Fs_compat_internal.Capability_leaf.of_string name with
@@ -290,14 +294,31 @@ module FileSystem = struct
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn -> Log.Backend.warn "backend: cannot remove stage: %s" (Printexc.to_string exn))
 
-  (* The per-handle mutex cannot exclude other handles or processes.
-     Every write owns its staging inode exclusively. The usual sibling
-     remains the ordinary staging location. If another writer already
-     owns it, choose a fresh sibling. Never follow a stage link or replace
-     a directory. Cooperating writers leave each other's reserved names
-     alone. The final identity check detects a changed name up to that
-     check. It cannot bind a subsequent rename or unlink to an inode if
-     an outside writer changes the entry inside the system call. *)
+  module Stage_lock = Fs_compat_internal.Stage_flock
+
+  let claim_stage flow stage =
+    match Eio_unix.Resource.fd_opt flow with
+    | None -> true
+    | Some descriptor ->
+      Eio_unix.Fd.use_exn "backend-stage-claim" descriptor (fun fd ->
+        match Stage_lock.lock_exclusive_fd fd ~path:stage with
+        | () -> true
+        | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> false)
+
+  let recover_stage parent stage =
+    Eio.Path.with_open_in Eio.Path.(parent / ".") (fun directory ->
+      match Eio_unix.Resource.fd_opt directory with
+      | None -> false
+      | Some descriptor ->
+        Systhread_host.run ~label:"backend-reclaim-stage" (fun () ->
+          Eio_unix.Fd.use_exn "backend-reclaim-stage" descriptor (fun directory ->
+            Stage_lock.reclaim_sibling ~directory ~leaf:(checked_leaf stage))))
+
+  (* Writers own their stage from the first byte through publication. A
+     contender can acquire the lock between exclusive open and claim. Never
+     start a payload on that unlinked inode. A retry reuses the value, never
+     the transform. As with publish, the final identity check excludes
+     cooperating writers, not a foreign rename inside the unlink syscall. *)
   let publish ?input ~mode ~capture_version ~key ~parent ~leaf value =
     let path = Eio.Path.(parent / leaf) in
     let commit stage tmp version =
@@ -311,12 +332,11 @@ module FileSystem = struct
           | () -> Ok version
           | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Error (AlreadyExists key)
     in
-    let rec attempt ~short =
-      let stage = if short then private_stage () else leaf ^ Key.staging_suffix in
+    let rec attempt slot =
+      let stage = stage_name leaf slot in
       let tmp = Eio.Path.(parent / stage) in
       let opened = ref false in
-      let write flow =
-        opened := true;
+      let write_claimed flow =
         (* Keep the descriptor open through publication or cleanup. A moved
            file cannot give its inode to the new occupant of the name. *)
         let committed = ref false in
@@ -334,21 +354,29 @@ module FileSystem = struct
               committed := true;
               Ok version)
       in
+      let write flow =
+        opened := true;
+        if not (claim_stage flow stage) then `Busy
+        else if (Eio.File.stat flow).nlink = 0L then `Retry
+        else `Done (write_claimed flow)
+      in
       match Eio.Path.with_open_out ~create:(`Exclusive 0o600) tmp write with
-      | result -> result
+      | `Done result -> result
+      | `Busy -> attempt (next_slot slot)
+      | `Retry -> attempt slot
       | exception Eio.Io (Eio.Fs.E (Eio.Fs.Already_exists _), _) when not !opened ->
           (match Eio.Path.kind ~follow:false tmp with
-           | `Regular_file | `Not_found -> attempt ~short:true
+           | `Not_found -> attempt slot
+           | `Regular_file ->
+               if recover_stage parent stage then attempt slot else attempt (next_slot slot)
            | _ -> Error (IOError "reserved staging path is not a regular file"))
       | exception exn
-        when not !opened && not short &&
+        when not !opened && slot = Sibling &&
           System_error_class.errno_of_exn exn =
             Some (System_error_class.errno_of_unix_error Unix.ENAMETOOLONG) ->
-          (* A legal leaf plus its sidecar can fit where the staging
-             suffix does not. Retry only the open, never the transform. *)
-          attempt ~short:true
+          attempt (Compact 0)
     in
-    attempt ~short:capture_version
+    attempt (if capture_version then Compact 0 else Sibling)
 
   let open_parent ~sw parent =
     match Eio.Path.open_dir ~sw parent with

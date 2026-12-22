@@ -238,29 +238,37 @@ let member key json =
 let unique_member key json =
   match json with
   | `Assoc fields ->
-    (match List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) fields with
-     | [] -> Ok None
-     | [ value ] -> Ok (Some value)
-     | _ :: _ :: _ -> Error (malformed ("the response repeats " ^ key)))
+    (match String_assoc.find key fields with
+     | Missing -> Ok None
+     | One value -> Ok (Some value)
+     | Duplicate -> Error (malformed ("the response repeats " ^ key)))
   | _ -> Error (malformed "the result is not an object")
 
-let result_of_rpc ~id json =
-  let* version = unique_member "jsonrpc" json in
-  let* response_id = unique_member "id" json in
-  let* result = unique_member "result" json in
-  let* error = unique_member "error" json in
-  match version, response_id, result, error with
-  | Some (`String "2.0"), Some (`Int actual), Some (`Assoc _ as result), None
-    when actual = id -> Ok result
-  | Some (`String "2.0"), Some (`Int actual), None, Some error when actual = id ->
-    let* code = unique_member "code" error in
-    let* message = unique_member "message" error in
-    let* data = unique_member "data" error in
+(* The wire selector has matched the JSON-RPC envelope and its request id.
+   A malformed reply to this request carries different evidence from silence. *)
+type rpc_failure = Failed of error | Conflicting of error
+
+let selected_result ~refused ~status ~success response =
+  match member "result" response, member "error" response with
+  | Some (`Assoc _ as result), None -> if success then Ok result else refused ()
+  | None, Some error ->
+    let field key =
+      unique_member key error |> Result.map_error (fun error -> Conflicting error)
+    in
+    let* code = field "code" in
+    let* message = field "message" in
+    let* data = field "data" in
     (match code, message with
      | Some (`Int code), Some (`String message) ->
-       Error (Rpc { code; message = Server_text.of_string message; data; http_status = None })
-     | _ -> Error (malformed "the JSON-RPC error has no valid code or message"))
-  | _ -> Error (malformed "the JSON-RPC response does not match the request")
+       if success || (status = 400 && List.mem code
+             [ -32700; -32600; -32601; -32602; -32603; -32020; -32021; -32022 ])
+          || (status = 404 && code = -32601)
+       then
+         let http_status = if success then None else Some status in
+         Error (Failed (Rpc { code; message = Server_text.of_string message; data; http_status }))
+       else refused ()
+     | _ -> Error (Conflicting (malformed "the JSON-RPC error has no valid code or message")))
+  | _ -> Error (Conflicting (malformed "the JSON-RPC result is not an object"))
 
 let headers_for t ~include_protocol_version ~method_ ~name ~extra_headers =
   [ "Content-Type", "application/json"
@@ -410,7 +418,7 @@ let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event t =
     in
     Feed.run ~transport ~max_frame_bytes ~url:t.url ~headers ~body ~id ~requested ~on_closing ~on_event:deliver
 
-let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
+let rpc_attempt ?discovery_version ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
   let name =
     match method_ with
     | "tools/call" | "prompts/get" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
@@ -420,34 +428,32 @@ let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_pr
   let body = rpc_body t ~capabilities ~id ~method_ ~params in
   let* response =
     send_request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body
+    |> Result.map_error (fun error -> Failed error)
   in
-  if answered response
-  then
-    let* json =
-      Mcp_transport_protocol.decode_http_response ~id:(`Int id)
-        ~headers:response.Masc_http_client.headers response.body
-      |> Result.map_error (fun detail -> malformed detail)
-    in
-    let* result = result_of_rpc ~id json in
-    Ok (response, result)
+  let status = response.Masc_http_client.status in
+  let success = answered response in
+  let refused () = Error (Failed (refusal response)) in
+  if not success && not (t.era = Modern && (status = 400 || status = 404)) then refused ()
   else
-    (* A 400 or 404 can carry a JSON-RPC error. It is read from the whole
-       body, before [refusal] cuts it. *)
-    match response.Masc_http_client.status, t.era with
-    | ((400 | 404) as status), Modern ->
-      (match Yojson.Safe.from_string response.Masc_http_client.body with
-       | json ->
-         (match result_of_rpc ~id json with
-          | Error (Rpc { code; message; data; _ })
-            when (status = 400 && List.mem code
-                    [ -32700; -32600; -32601; -32602; -32603; -32020; -32021; -32022 ])
-                 || (status = 404 && code = -32601) ->
-            Error (Rpc { code; message; data; http_status = Some status })
-          | Ok _ | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
-                          | Input_required _ | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) ->
-            Error (refusal response))
-       | exception Yojson.Json_error _ -> Error (refusal response))
-    | _, (Legacy | Modern) -> Error (refusal response)
+    let module Wire = Mcp_transport_protocol in
+    (* Earlier peers can return a JSON-RPC refusal without a media type.
+       Read the whole reply before [refusal] truncates an HTTP diagnostic. *)
+    let headers =
+      if success || Wire.Http_negotiation.response_media response.headers <> None
+      then response.headers
+      else [ "content-type", "application/json" ]
+    in
+    let discovery_version = if status = 400 then discovery_version else None in
+    match Wire.select_http_reply ?discovery_version ~id:(`Int id) ~headers response.body with
+    | No_reply detail -> if success then Error (Failed (malformed detail)) else refused ()
+    | Conflicting_reply detail -> Error (Conflicting (malformed detail))
+    | Selected json ->
+      let* result = selected_result ~refused ~status ~success json in
+      Ok (response, result)
+
+let rpc ?deadline ?capabilities ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
+  rpc_attempt ?deadline ?capabilities ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params
+  |> Result.map_error (function Failed error | Conflicting error -> error)
 
 let notify ~post t ~method_ =
   let body =
@@ -515,7 +521,8 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
      this build does not know is refused here rather than being talked to in
      a dialect neither side agreed on. *)
   let* protocol_version =
-    match member "protocolVersion" result with
+    let* version = unique_member "protocolVersion" result in
+    match version with
     | Some (`String version) when accepts_initialize_answer version -> Ok version
     | Some (`String version) ->
       Error
@@ -534,57 +541,80 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
   let* () = notify ~post connected ~method_:"notifications/initialized" in
   Ok connected
 
+let preferred_modern_version available =
+  List.find_opt
+    (fun version ->
+       Mcp_transport_protocol.is_stateless_protocol_version version && available version)
+    Mcp_transport_protocol.supported_protocol_versions
+
+type negotiation = Stateless of string | Initialize | No_match | Invalid_versions
+
+(* Discovery and a version refusal express the same choice. Only a refusal
+   excludes modern versions we have already tried. *)
+let select_protocol ~tried versions =
+  let rec collect available = function
+    | `String version :: rest -> collect (version :: available) rest
+    | _ :: _ -> Invalid_versions
+    | [] ->
+      (match preferred_modern_version (fun v -> List.mem v available && not (List.mem v tried)) with
+       | Some version -> Stateless version
+       | None when List.exists accepts_initialize_answer available -> Initialize
+       | None -> No_match)
+  in
+  collect [] versions
+
 let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
   let fallback () = Ok None in
   let ambiguous error = if legacy_fallback then fallback () else Error error in
-  let modern_version =
-    List.find_opt Mcp_transport_protocol.is_stateless_protocol_version
-      Mcp_transport_protocol.supported_protocol_versions
-  in
-  match modern_version with
+  match preferred_modern_version (fun _ -> true) with
   | None -> fallback ()
   | Some initial_version ->
     let rec probe version tried =
     let opening = { url; authorization; session = None; protocol_version = version; era = Modern; client_info; user_agent; tools = Atomic.make (Atomic.make None); request_ids = request_ids (); changes = Mcp_client_listen.none; offers = Mcp_client_offer.no_features } in
-    match rpc ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
+    match rpc_attempt ~discovery_version:version ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
-      (match member "supportedVersions" result with
+      let* supported = unique_member "supportedVersions" result in
+      (match supported with
        | Some (`List versions) ->
-         let* () =
-           match member "resultType" result, member "capabilities" result with
-           | Some (`String "complete"), Some (`Assoc _) -> Ok ()
-           | _ -> Error (malformed "server/discover returned an invalid result")
-         in
-         let versions = List.filter_map (function `String v -> Some v | _ -> None) versions in
-         (match List.find_opt
-                  (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
-                            && List.mem v versions)
-                  Mcp_transport_protocol.supported_protocol_versions with
-          | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result; offers = Mcp_client_offer.features_of_result result })
-          | None when List.exists accepts_initialize_answer versions -> fallback ()
-          | None -> Error (malformed "the server offers no supported MCP version"))
-       | Some _ | None -> ambiguous (malformed "server/discover returned no supportedVersions"))
-    | Error (Rpc { code = -32022; data; _ } as error) ->
-      (match Option.bind data (member "supported") with
-       | Some (`List versions) ->
-         let versions = List.filter_map (function `String v -> Some v | _ -> None) versions in
-         (match List.find_opt
-                  (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
-                            && List.mem v versions && not (List.mem v tried))
-                  Mcp_transport_protocol.supported_protocol_versions with
-          | Some next -> probe next (next :: tried)
-          | None when List.exists accepts_initialize_answer versions -> fallback ()
-          | None -> Error error)
-       | Some _ | None -> Error error)
-    | Error (Rpc { code = (-32020 | -32021); _ } as error) -> Error error
-    | Error (Rpc { code = -32601; http_status = Some 404; _ } as error) -> Error error
-    | Error (Rpc { code = -32601; _ }) -> fallback ()
-    | Error ((Http { status = (400 | 404); _ } | Rpc _ | Malformed _) as error) -> ambiguous error
-    (* An unsent probe is not a refusal of the probe: asking again in the
-       older handshake would meet the same endpoint failure. *)
-    | Error ((Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Input_required _
-             | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _) as error) -> Error error
+         let* result_type = unique_member "resultType" result in
+         let* capabilities = unique_member "capabilities" result in
+         (match result_type, capabilities with
+          | Some (`String "complete"), Some (`Assoc _) ->
+            (match select_protocol ~tried:[] versions with
+             | Stateless protocol_version ->
+               Ok (Some { opening with protocol_version
+                         ; changes = Mcp_client_listen.offered result
+                         ; offers = Mcp_client_offer.features_of_result result })
+             | Initialize -> fallback ()
+             | No_match -> Error (malformed "the server offers no supported MCP version")
+             | Invalid_versions -> Error (malformed "server/discover has a non-string version"))
+          | _ -> Error (malformed "server/discover returned an invalid result"))
+       | Some _ -> Error (malformed "server/discover has a non-list supportedVersions")
+       | None -> ambiguous (malformed "server/discover returned no supportedVersions"))
+    | Error (Conflicting error) -> Error error
+    | Error (Failed error) ->
+      match error with
+      | Rpc { code = -32022; data = Some (`Assoc fields); _ } ->
+        let requested =
+          match String_assoc.find "requested" fields with
+          | Missing -> true
+          | One (`String requested) -> String.equal requested version
+          | Duplicate | One _ -> false
+        in
+        (match String_assoc.unique "supported" fields with
+         | Some (`List versions) when requested ->
+           (match select_protocol ~tried versions with
+            | Stateless next -> probe next (next :: tried)
+            | Initialize -> fallback ()
+            | No_match | Invalid_versions -> Error error)
+         | Some _ | None -> Error error)
+      | Rpc { code = (-32020 | -32021 | -32022); _ }
+      | Rpc { code = -32601; http_status = Some 404; _ } -> Error error
+      | Rpc { code = -32601; _ } -> fallback ()
+      | Http { status = (400 | 404); _ } | Rpc _ | Malformed _ -> ambiguous error
+      | Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Input_required _
+      | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ -> Error error
     in
     probe initial_version [ initial_version ]
 

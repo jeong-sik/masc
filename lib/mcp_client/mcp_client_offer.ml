@@ -36,10 +36,10 @@ let ( let* ) = Result.bind
 (* A member named twice is not an answer to read one way or the other. *)
 let member key = function
   | `Assoc fields ->
-    (match List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) fields with
-     | [] -> Ok None
-     | [ value ] -> Ok (Some value)
-     | _ :: _ :: _ -> Error (Printf.sprintf "%S appears more than once" key))
+    (match String_assoc.find key fields with
+     | Missing -> Ok None
+     | One value -> Ok (Some value)
+     | Duplicate -> Error (Printf.sprintf "%S appears more than once" key))
   | _ -> Error "not an object"
 
 let required_string key json =

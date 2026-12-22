@@ -196,12 +196,31 @@ Definition admit_control (who : role) (live same_team : bool) : bool :=
   | Isolated_reply | Decline => false
   end.
 
+(** A writer can withdraw their own conversation request. The reference
+    is tied to a live owner registration or an individual invitation. *)
+Definition admit_own_stop (who : role) (bound : bool) : bool :=
+  match route_for who Conversation with
+  | Owner_turn | Isolated_reply => bound
+  | Decline => false
+  end.
+
 Definition stop_target (same_actor same_thread not_later : bool) : bool :=
   same_actor && same_thread && not_later.
 
 Theorem control_iff p a w :
   admit_control p a w = true <-> p = Owner /\ a = true /\ w = true.
 Proof. destruct p, a, w; simpl; intuition discriminate. Qed.
+
+Theorem own_stop_iff p bound a t before :
+  andb (admit_own_stop p bound) (stop_target a t before) = true <->
+    (p = Owner \/ p = Code_guest) /\ bound = true /\
+    a = true /\ t = true /\ before = true.
+Proof. destruct p, bound, a, t, before; simpl; intuition discriminate. Qed.
+
+Theorem stopping_grants_no_controls bound live team :
+  admit_own_stop Code_guest bound = true ->
+  admit_control Code_guest live team = false.
+Proof. intros _. reflexivity. Qed.
 
 Theorem stop_iff u t before :
   stop_target u t before = true <-> u = true /\ t = true /\ before = true.

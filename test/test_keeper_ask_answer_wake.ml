@@ -826,6 +826,7 @@ let test_slack_owner_submission_uses_the_posted_message () =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> fail "ingress failed") () in
   let context_cache = Slack_context_cache.create ~max_entries:1 () in
   let app : Gateway.gateway_app = { keeper_name; team_id = "T1"; bot_token = "test-bot-token" } in
+  let last_notice_authority = ref None in
   let submit ~ts selected =
     let state = `Assoc [ "values", `Assoc [ to_string block_id,
       `Assoc [ to_string (member "action_id" menu),
@@ -842,8 +843,9 @@ let test_slack_owner_submission_uses_the_posted_message () =
       ~edit_message:(fun ~channel_id ~ts ~text:_ ~blocks ->
         edits := (channel_id, ts, Slack_ask_choice.first_action_id (`List blocks)) :: !edits;
         Ok ())
-      ~post_ephemeral:(fun ~authorize:_ ~channel_id ~user_id ?thread_ts ~text () ->
-        notices := (channel_id, user_id, thread_ts, text) :: !notices;
+      ~post_ephemeral:(fun ~authorize ~channel_id ~user_id ?thread_ts ~text () ->
+        last_notice_authority := Some authorize;
+        if authorize () then notices := (channel_id, user_id, thread_ts, text) :: !notices;
         Ok ())
       ingress ~dispatch_for_delivery:(fun _ -> fail "the submission started a new chat")
       ~clock ~base_dir:base_path event
@@ -860,15 +862,26 @@ let test_slack_owner_submission_uses_the_posted_message () =
   in
   refused ~ts:"1765960001.000300" options Not_this_message;
   refused ~ts:message_id [] Invalid_answer;
+  (* The socket already acknowledged the click. During an account outage
+     only the presser should learn that this attempt saved no answer. *)
+  let retry_authority =
+    Masc_test_rbac_fixture.with_unreadable_zone (fun () ->
+      refused ~ts:message_id options Retry;
+      check int "a retry leaves the question open" 1
+        (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
+      Option.get !last_notice_authority)
+  in
   check bool "accepted" true (submit ~ts:message_id options = Ok Gw.Durable_accepted);
   check bool "controls removed only from the original message" true
     (!edits = [ channel, message_id, None ] && !notices = []);
   check int "one wake" 1 (List.length (pending_asks ~base_path ~keeper_name));
-  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  (match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
   | Some (Answered_by { answers = [ { response = Chose { choice_ids }; _ } ]; responder; _ }) ->
     check (list string) "both choices" [ "c1"; "c2" ] choice_ids;
     check (option string) "the registered owner" (Some "U1") responder.actor_id
-  | _ -> fail "the answer was not persisted"
+  | _ -> fail "the answer was not persisted");
+  with_slack_app ~team_id:"T2" ~keeper_name (fun () ->
+    check bool "a new installation cannot send the old retry" false (retry_authority ()))
 ;;
 
 let test_a_question_slack_cannot_show_is_still_recorded () =

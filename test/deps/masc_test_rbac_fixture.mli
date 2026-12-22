@@ -44,6 +44,13 @@ val with_fixture
   -> (t -> 'a)
   -> 'a
 
+(** Attempts to grant this installation's worker the administrator role. *)
+val grant_worker_admin : t -> (Authz_zone.committed, Authz_zone.error) result
+
+(** Publish a temporary zone whose log has stopped. Restore the caller's
+    installation when [f] returns or raises. *)
+val with_unreadable_zone : (unit -> 'a) -> 'a
+
 (** Convenience wrapper around {!with_fixture} that starts its own [Eio_main.run]
     loop (restoring [Sys.sigchld] afterwards so blocking subprocess tests stay
     unaffected). *)

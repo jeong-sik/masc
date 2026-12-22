@@ -198,6 +198,14 @@ let admit_control who live same_team =
   | Isolated_reply -> false
   | Decline -> false
 
+(** val admit_own_stop : role -> bool -> bool **)
+
+let admit_own_stop who bound =
+  match route_for who Conversation with
+  | Owner_turn -> bound
+  | Isolated_reply -> bound
+  | Decline -> false
+
 (** val stop_target : bool -> bool -> bool -> bool **)
 
 let stop_target same_actor same_thread not_later =

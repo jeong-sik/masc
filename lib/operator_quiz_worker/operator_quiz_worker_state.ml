@@ -2,8 +2,11 @@ module Reply = Operator_quiz_worker_reply
 module Flow = Operator_quiz.Flow
 module Projection = Operator_quiz.Projection
 module Json = Addon_records.Json
-module Blobs = Addon_records.Blobs
-module Sizes = Map.Make (String)
+module Store = Operator_quiz.Store
+module Sizes = Map.Make (struct
+  type t = string * string * string
+  let compare = Stdlib.compare
+end)
 
 type t = {
   flow : Flow.t;
@@ -67,10 +70,10 @@ let reason = function
    a restored file can have the same name and length as a broken one. *)
 let grade_size worker next requested =
   let* body = Flow.load_grade worker.flow requested in
-  let fingerprint = Blobs.fingerprint body in
+  let fingerprint = Store.identity body in
   let* size = match Sizes.find_opt fingerprint worker.grade_sizes with
     | Some size -> Ok size
-    | None -> Result.map Reply.listing_bytes (Blobs.decode body) in
+    | None -> Result.map Reply.listing_bytes (Store.verified_body body) in
   next := Sizes.add fingerprint size !next;
   Ok size
 

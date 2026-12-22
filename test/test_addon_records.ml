@@ -387,6 +387,19 @@ let a_body_file_is_what_python_writes dir =
     (Result.map_error Json.describe (Json.digest (ok "read" (R.Blobs.read blobs digest))));
   Alcotest.(check string) "a digest is hex" "'../x' is not a digest" (refused "path" (R.Blobs.path blobs "../x"))
 
+let another_serialization_of_a_body_is_reused dir =
+  let blobs = R.Blobs.create dir in
+  let body = `Assoc [ "a", `Int 1; "b", `String "two" ] in
+  let digest = ok "digest" (Result.map_error (fun _ -> `Log_error "digest") (Json.digest body)) in
+  let file = ok "path" (R.Blobs.path blobs digest) in
+  let other = {|{"b":"two","a":1}|} in
+  Out_channel.with_open_bin file (fun channel -> output_string channel other);
+  ok "reuses the same value" (R.Blobs.write blobs digest body);
+  Alcotest.(check string) "preserved the bytes" other (read_file file);
+  Alcotest.(check bool) "different value is refused" true
+    (Result.is_error (R.Blobs.write blobs digest (`Assoc [])));
+  Alcotest.(check string) "preserved after refusal" other (read_file file)
+
 (* A body over the 64 KiB one write call takes goes out whole, through its
    temporary file, which the rename leaves behind no trace of. *)
 let a_large_body_is_written_whole dir =
@@ -829,6 +842,8 @@ let () =
           Alcotest.test_case "pieces are assembled by summaries" `Quick (with_dir pieces_are_assembled_by_summaries) ] );
       ( "python bytes",
         [ Alcotest.test_case "digest equals Python's" `Quick digest_equals_python;
+          Alcotest.test_case "body reuse checks its canonical value" `Quick
+            (with_dir another_serialization_of_a_body_is_reused);
           Alcotest.test_case "a body file is what Python writes" `Quick (with_dir a_body_file_is_what_python_writes);
           Alcotest.test_case "a large body is written whole" `Quick (with_dir a_large_body_is_written_whole);
           Alcotest.test_case "a body directory is owner-only" `Quick (with_dir a_body_directory_is_owner_only) ] ) ]

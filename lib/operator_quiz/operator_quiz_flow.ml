@@ -22,7 +22,7 @@ let with_writes = Store.with_writes
 let log_path = Store.log_path
 let sessions = Store.sessions
 let listing = Listing.listing
-let load_grade = Listing.load_grade
+let load_grade = Store.load_grade
 
 let invalid_binding text = Error (`Invalid_binding text)
 
@@ -170,8 +170,8 @@ let deliver_ask store (session : Session.t) ~ask_id fields status =
 let deliver store ~request_id result =
   let* fields, status = Results.status result in
   let* sessions = sessions store in
-  let* listed = Listing.listed store sessions in
-  match List.find_opt (fun listed -> String.equal (Listing.request_id listed) request_id) listed with
+  let* found = Listing.find store sessions ~request_id in
+  match found with
   | None -> Ok false
   | Some found ->
     let* () = match found with

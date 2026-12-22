@@ -39,7 +39,7 @@ val sessions : t -> (Operator_quiz_session.t list, [> error ]) result
 (** The fold of the log, redone only when the log grew. *)
 
 val load_grade :
-  t -> Operator_quiz_event.Grade_requested.t -> (Addon_records.Blobs.encoded, [> error ]) result
+  t -> Operator_quiz_event.Grade_requested.t -> (Operator_quiz_store.retained, [> error ]) result
 (** The retained body of a grade request. Uses the same read as the host
     listing, without reconstructing a prompt or consuming the request. *)
 
@@ -83,10 +83,13 @@ val listing : t -> (Yojson.Safe.t list, [> error ]) result
 (** The writing session's request first (its next read, or its author
     request), then the grade requests of answered questions, then every
     open ask. An ask waits on the operator with no end, so nothing waits
-    behind one. *)
+    behind one. A retained request whose body cannot be verified stays
+    pending. Independent requests can still run. If only broken requests
+    remain, the listing returns the first error. *)
 
 val deliver : t -> request_id:string -> Yojson.Safe.t -> (bool, [> error ]) result
 (** Consumes one delivered result; [Ok true] once what it comes to is in
     the log. [Ok false] when no request of the current listing has that
-    id, as for a superseded session. A result this package cannot consume
+    id, as for a superseded session. A matching request with an unreadable
+    or mismatched body returns an error and stays pending. A result this package cannot consume
     is an [`Invalid_result] and nothing is written. *)

@@ -65,10 +65,43 @@ let keep store body blobs =
   Ok key
 
 let keep_page store entry = keep store entry store.pages
-let load_request store key = Blobs.load store.requests key
-let request_body store key =
-  let* body = load_request store key in
-  Blobs.decode body
+
+type retained = {
+  request_id : string;
+  output : Exact_output.t;
+  key : string;
+  encoded : Blobs.encoded;
+}
+
+let load_request store request_id output key =
+  let* encoded = Blobs.load store.requests key in
+  Ok { request_id; output; key; encoded }
+
+let load_grade store (requested : Event.Grade_requested.t) =
+  load_request store requested.request_id Exact_output.Grade requested.digest
+
+let identity retained =
+  retained.key, retained.request_id, Blobs.fingerprint retained.encoded
+
+let verified_body retained =
+  let* body = Blobs.decode retained.encoded in
+  let* actual = digest body in
+  let matches = match body with
+    | `Assoc fields ->
+      List.assoc_opt "kind" fields = Some (`String "exact_output")
+      && List.assoc_opt "request_id" fields = Some (`String retained.request_id)
+      && List.assoc_opt "output" fields = Some (`String (Exact_output.to_string retained.output))
+    | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false in
+  if String.equal retained.key actual && matches then Ok body
+  else Error (`Log_error ("retained body does not match request " ^ retained.request_id))
+
+let read_author store (requested : Event.Exact_requested.t) =
+  match requested.output with
+  | Exact_output.Author ->
+    let* retained = load_request store requested.request_id requested.output requested.digest in
+    verified_body retained
+  | Exact_output.Grade ->
+    Error (`Log_error ("expected an author request for " ^ requested.request_id))
 
 let digests (session : Session.t) = List.map (fun (read : Event.Material_read.t) -> read.digest) session.material
 let reads store (session : Session.t) = Pages.summaries store.reads (digests session) session.grants

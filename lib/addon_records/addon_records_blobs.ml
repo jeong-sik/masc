@@ -20,16 +20,33 @@ let write_file ~fsync path text =
     ~missing:(fun () -> Error (Disk.io "open" path Unix.ENOENT))
     (fun descriptor -> Disk.write_all descriptor text; Ok (fsync descriptor))
 
+(* The file's first [limit] bytes, or all of them; a negative limit reads
+   all, as Python's read(-1) does. *)
+let with_contents ?limit file ~missing use =
+  Disk.using file [ Unix.O_RDONLY ] 0 ~missing (fun descriptor ->
+    (* A retained body is installed by rename. Read the opened file's
+       extent once, including for an unlimited read. *)
+    let length = match limit with Some n when n >= 0 -> n | Some _ | None -> max_int in
+    use (Disk.read_at descriptor 0 length))
+
+let contents ?limit digest file =
+  with_contents ?limit file ~missing:(fun () -> Error (not_kept digest)) Result.ok
+
+let encode value =
+  match Json.dumps ~sort_keys:true ~separators:Json.Spaced ~allow_nan:false value with
+  | Ok text -> Ok text
+  | Error problem -> Error (`Log_error ("a body that cannot be kept: " ^ Json.describe problem))
+
+let same_body text previous =
+  String.equal text previous ||
+  match Json.of_string previous with
+  | Error _ -> false
+  | Ok body -> (match encode body with Ok other -> String.equal text other | Error _ -> false)
+
 let write ?writes blobs digest value =
   let* target = path blobs digest in
-  if Sys.file_exists target then
-    (* Rename follows file sync. It can survive a failed directory sync
-       and leave the entry visible to this worker or its successor. *)
-    Addon_records_writes.perform writes (fun ~fsync -> Disk.sync_entry ~fsync blobs.directory)
-  else begin
-    let* text = match Json.dumps ~sort_keys:true ~separators:Json.Spaced ~allow_nan:false value with
-      | Ok text -> Ok text
-      | Error problem -> Error (`Log_error ("a body that cannot be kept: " ^ Json.describe problem)) in
+  let* text = encode value in
+  let create () =
     let temporary = Filename.concat blobs.directory (digest ^ ".tmp") in
     Addon_records_writes.perform writes (fun ~fsync ->
       let* () = Disk.make_directory ~fsync blobs.directory in
@@ -37,17 +54,14 @@ let write ?writes blobs digest value =
       let* () = match Unix.rename temporary target with
         | () -> Ok ()
         | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "rename" temporary error) in
-      Disk.sync_entry ~fsync blobs.directory)
-  end
-
-(* The file's first [limit] bytes, or all of them; a negative limit reads
-   all, as Python's read(-1) does. *)
-let contents ?limit digest file =
-  Disk.using file [ Unix.O_RDONLY ] 0 ~missing:(fun () -> Error (not_kept digest)) (fun descriptor ->
-    (* A retained body is installed by rename. Read the opened file's
-       extent once, including for an unlimited read. *)
-    let length = match limit with Some n when n >= 0 -> n | Some _ | None -> max_int in
-    Ok (Disk.read_at descriptor 0 length))
+      Disk.sync_entry ~fsync blobs.directory) in
+  with_contents target ~missing:create (fun previous ->
+    if not (same_body text previous) then
+      Error (`Log_error ("a different body is already kept under " ^ digest))
+    else
+      (* Rename follows file sync. A visible entry can still be waiting
+         for directory sync after an earlier failed write. *)
+      Addon_records_writes.perform writes (fun ~fsync -> Disk.sync_entry ~fsync blobs.directory))
 
 type encoded = { digest : string; text : string }
 

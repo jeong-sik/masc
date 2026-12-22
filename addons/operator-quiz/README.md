@@ -30,6 +30,13 @@ a diagnostic never dispatches a grade or changes the log. If the extra detail
 would overflow the observation, the worker returns the original rows. Action
 receipts and exports remain independent of these live checks.
 
+A grade or author request with a missing or mismatched body stays pending.
+The worker checks the canonical digest, request ID and output before listing
+or accepting its result. It continues to list readable requests and returns
+an error if only broken bodies remain. A result for a broken request is
+refused explicitly so the host can retry after the original body is restored.
+A retry never overwrites a different body found at the same key.
+
 Author history scope is retained as domain context alongside its request, rather
 than reconstructed from the request message wire. Missing recorded context is
 reported as unavailable; original questions, answers and request blobs stay intact.

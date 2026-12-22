@@ -102,6 +102,30 @@ let reuse_grade_body state =
   check_string "published after recovery" "confirmed" (str (get "status" (appeal ready "next" ask)));
   ignore (one "one grade" (requests ready))
 
+let changed_orphan_body state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let session = H.asked quiz [ first_quote ] in
+  H.answer quiz session [ Q.Parts.Response.Chose [ "a" ] ];
+  let ask = ask_id quiz session in
+  let initial = log_events quiz in
+  let directory = Addon_records.Blobs.directory (Q.Log.blobs state Q.Log.Requests) in
+  let before = Sys.readdir directory in
+  with_fault Parent state (fun worker -> unknown "first" (appeal worker "first" ask));
+  let added = Array.to_list (Sys.readdir directory) |> List.filter (fun f -> not (Array.mem f before)) in
+  let file = Filename.concat directory (one "orphaned grade" added) in
+  let retained = H.read_file file in
+  H.write_file file "{}";
+  let ready = start state in
+  ignore (observe ready);
+  let refused = appeal ready "retry" ask in
+  check_string "no write started" "failed_before_effect" (str (get "status" refused));
+  check_int "no reference to the wrong body" initial (log_events quiz);
+  check_string "do not overwrite existing bytes" "{}" (H.read_file file);
+  H.write_file file retained;
+  check_string "retry after repair" "confirmed" (str (get "status" (appeal ready "retry" ask)));
+  ignore (one "one recovered request" (requests ready))
+
 let interrupted_dispute ~retry_other state =
   let module H = Operator_quiz_fake_host in
   let quiz = H.quiz state in
@@ -238,6 +262,68 @@ let pending_grade_delivery state =
     (Yojson.Safe.equal issue (grading (observe smaller)));
   check_int "observations never revise the log" count (log_events quiz)
 
+let independent_grades ~copy_other state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let session = H.asked quiz ~questions:2 [ first_quote; (fun p -> draft (material p 1) "keepers") ] in
+  H.answer quiz session Q.Parts.Response.[ Wrote "facts"; Wrote "they choose" ];
+  let left, right = match H.listing quiz with
+    | [left; right] -> left, right
+    | _ -> Alcotest.fail "two grades expected" in
+  let saved = H.session quiz session in
+  let path question_id =
+    let pending = match Q.Session.outstanding_grade saved question_id with
+      | Some grade -> grade
+      | None -> Alcotest.fail "no grade" in
+    H.ok "path" (Addon_records.Blobs.path (Q.Log.blobs state Q.Log.Requests) pending.digest) in
+  let worker = start state in
+  ignore (observe worker);
+  let file = path "q1" in
+  let backup = file ^ ".held" in
+  let result = `Assoc [ "status", `String "invalid_output"; "detail", `String "x" ] in
+  let count = log_events quiz in
+  Sys.rename file backup;
+  Fun.protect ~finally:(fun () -> Sys.rename backup file) (fun () ->
+    if copy_other then H.write_file file (H.read_file (path "q2"));
+    let available = one "the independent pending grade" (requests worker) in
+    Alcotest.(check bool) "the surviving grade keeps its own body" true (Yojson.Safe.equal available right);
+    let grades = List.map (fun row -> get "grading" (get "fields" row)) (rows (observe worker) "quiz/questions") in
+    let blocked = List.filter (fun grade -> get "delivery" grade <> `Null) grades in
+    let issue = one "only the bad body" blocked in
+    Alcotest.(check bool) "a copy must not reuse the other grade's measurement" true
+      (get "request_id" issue = get "request_id" left);
+    Alcotest.(check bool) "not a superseded result" true (Result.is_error (H.deliver quiz left result));
+    check_int "nothing consumed on corruption" count (log_events quiz);
+    Alcotest.(check bool) "another result can finish" true (H.ok "healthy" (H.deliver quiz right result));
+    Alcotest.(check bool) "only an unreadable request is an error" true (Result.is_error (Q.Flow.listing quiz.flow)));
+  Alcotest.(check bool) "the original request recovers" true
+    (Yojson.Safe.equal left (one "restored" (requests (start state))));
+  Alcotest.(check bool) "retry" true (H.ok "restored" (H.deliver quiz left result));
+  check_int "each grade recorded once" (count + 2) (log_events quiz)
+
+let changed_author_body state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let first = H.asked quiz [ H.first_quote ] in
+  H.answer quiz first [ Q.Parts.Response.Wrote "facts" ];
+  quiz.host.board <- quiz.host.board @ [ H.post 4 "another ledger entry" ];
+  quiz.host.author <- (fun _ -> None);
+  let second = H.compose ~action:"second" quiz in
+  H.run quiz.host quiz.flow;
+  let author, grade = match H.listing quiz with
+    | [author; grade] -> author, grade
+    | _ -> Alcotest.fail "author and grade expected" in
+  let requested = one "author event" (H.session quiz second).requests in
+  let file = H.ok "author path" (Addon_records.Blobs.path (Q.Log.blobs state Q.Log.Requests) requested.digest) in
+  let retained = H.read_file file in
+  let result = `Assoc ["status", `String "invalid_output"] in
+  Fun.protect ~finally:(fun () -> H.write_file file retained) (fun () ->
+    H.write_file file (Yojson.Safe.to_string (H.merge author ["system", `String "a different prompt"]));
+    Alcotest.(check bool) "same request ID but different content" true (Result.is_error (H.deliver quiz author result));
+    Alcotest.(check bool) "grade still visible" true (Yojson.Safe.equal grade (one "grade" (H.listing quiz)));
+    Alcotest.(check bool) "grade still deliverable" true (H.ok "deliver grade" (H.deliver quiz grade result)));
+  Alcotest.(check bool) "author recovers" true (Yojson.Safe.equal author (one "author" (H.listing quiz)))
+
 let torn_frame_error ~dispute state =
   let module H = Operator_quiz_fake_host in
   let quiz = H.quiz state in
@@ -276,9 +362,13 @@ let () =
         case "reopened log directory still refuses sync" recovered_log_entry;
         case "a visible session may still be unsynced" recovered_session;
         case "an existing body needs a durable entry" reuse_grade_body;
+        case "a changed orphan cannot be published" changed_orphan_body;
         case "complete regrade on compose" (recovered_regrade ~complete:true);
         case "recover a grade at the previous frame limit" grade_on_the_previous_frame_boundary;
         case "pending grade delivery after a limit change" pending_grade_delivery;
+        case "independent grades with one missing body" (independent_grades ~copy_other:false);
+        case "independent grades with one copied body" (independent_grades ~copy_other:true);
+        case "a changed author cannot hold up an earlier grade" changed_author_body;
         case "missing regrade after a session opened" (recovered_regrade ~complete:false);
         case "a dispute lost its oversized grade refusal" (torn_frame_error ~dispute:true);
         case "a compose lost its oversized grade refusal" (torn_frame_error ~dispute:false);

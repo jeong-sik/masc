@@ -1135,15 +1135,30 @@ val connect_account :
     with. The account is made from the settings read under the lock, so its
     name is free there. *)
 
+type asked_step =
+  { account : string  (** The account the step calls first. *)
+  ; runtime : t  (** Of that call alone, to ask it once. *)
+  ; in_orders : t list
+    (** The loaded runtimes by which the orders of the file call the account
+        for the same step. An order with a window of its own calls it by
+        another id than the step alone has, and keeps its own mark of what the
+        account last did. *)
+  }
+
+type unasked_step =
+  | Cannot_be_asked of Runtime_models_edit.refusal list
+  | Key_unreadable of
+      { account : string
+      ; reason : string
+      }  (** The file that holds the key of the account cannot be read. *)
+
 val runtime_of_step :
   content:string ->
   Runtime_schema.config ->
   Runtime_schema.order_step ->
-  (string * t, Runtime_models_edit.refusal list) result
-(** The account a step calls first and the runtime of that call, to ask it
-    once. The file, [content] and what the loader reads of it, need not hold
-    the step; nothing is written or published. A call of this runtime counts as
-    one of the server's own when the server runs the same one. *)
+  (asked_step, unasked_step) result
+(** What it takes to ask a step. The file, [content] and what the loader reads
+    of it, need not hold the step; nothing is written or published. *)
 
 val set_api_concurrency_if_revision :
   ?runtime_config_path:string ->

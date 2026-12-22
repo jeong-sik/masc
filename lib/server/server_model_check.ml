@@ -47,7 +47,14 @@ let note_answered ~started_at (runtime : Runtime_instance.t) =
     (Answered { started_at = Some started_at })
 ;;
 
-let ask ~env (runtime : Runtime_instance.t) =
+let silence_of failure =
+  { code = Verification.failure_code failure
+  ; message = Verification.failure_message failure
+  ; detail = Verification.failure_detail failure
+  }
+;;
+
+let ask ~env ({ runtime; in_orders; account = _ } : Runtime.asked_step) =
   (* macOS TMPDIR sits under the /var -> /private/var symlink, and a runtime
      root must be its own realpath, as the runtime-verify command has it. *)
   match Filename.temp_dir "masc-model-check-" "" |> Unix.realpath with
@@ -75,15 +82,13 @@ let ask ~env (runtime : Runtime_instance.t) =
         result, seconds_since counter)
     in
     (* The account answered, whatever its answer is worth as a check. *)
-    if result.response then note_answered ~started_at runtime;
+    if result.response then List.iter (note_answered ~started_at) (runtime :: in_orders);
     (match result.failure with
      | None -> Ok { model = result.observed_model; seconds }
-     | Some failure ->
-       Error
-         { code = Verification.failure_code failure
-         ; message = Verification.failure_message failure
-         ; detail = Verification.failure_detail failure
-         })
+     (* A service need not say which model answered. *)
+     | Some failure when result.tool_called && failure = Verification.Model_unreported ->
+       Ok { model = None; seconds }
+     | Some failure -> Error (silence_of failure))
 ;;
 
 let text_or_null = Option.fold ~none:`Null ~some:(fun text -> `String text)
@@ -113,16 +118,24 @@ let run ~env ~say { content; config } steps =
        between them. *)
     Eio.Fiber.yield ();
     match Runtime.runtime_of_step ~content config wanted with
-    | Ok (account, runtime) -> Either.Right (account, (step, runtime))
-    | Error refusals -> Either.Left (step, refusals)
+    | Ok asked -> Either.Right (step, asked)
+    | Error (Cannot_be_asked refusals) -> Either.Left (not_asked ~step refusals)
+    | Error (Key_unreadable { account; reason }) ->
+      Either.Left
+        (answered
+           ~step
+           ~account
+           (Error (silence_of (Verification.Unavailable (Invalid_credential reason)))))
   in
-  let refused, asked = List.partition_map Fun.id (List.mapi runtime_of steps) in
-  List.iter (fun (step, refusals) -> say (not_asked ~step refusals)) refused;
+  let unasked, asked = List.partition_map Fun.id (List.mapi runtime_of steps) in
+  List.iter say unasked;
+  let account_of (_, (asked : Runtime.asked_step)) = asked.account in
   let ask_account account =
     List.iter
-      (fun (called, (step, runtime)) ->
-         if String.equal called account then say (answered ~step ~account (ask ~env runtime)))
+      (fun ((step, asked) as call) ->
+         if String.equal (account_of call) account
+         then say (answered ~step ~account (ask ~env asked)))
       asked
   in
-  Eio.Fiber.List.iter ask_account (List.sort_uniq String.compare (List.map fst asked))
+  Eio.Fiber.List.iter ask_account (List.sort_uniq String.compare (List.map account_of asked))
 ;;

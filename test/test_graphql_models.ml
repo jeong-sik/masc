@@ -127,7 +127,7 @@ let query =
             failedAttempt { failure recordedBy } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
-        accounts { name label place enabled billing login sameLoginAs maxConcurrent
+        accounts { name label place enabled billing login sameLoginAs maxConcurrent listsModels
           standing { state } usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts thinkingSwitch takesTools takesImages makesImages described } }
       keepers { name order followsDefault resumesAt
@@ -469,6 +469,14 @@ let test_what_the_file_says_of_accounts_and_models () =
     (parsed
        {|[{"model":"big/model:1","window":524288,"efforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
     (member "offers" own_service);
+  check
+    (list bool)
+    "a server can be asked which models it has, and an official client cannot"
+    [ true; false ]
+    (List.map
+       (fun service ->
+          service |> member "accounts" |> index 0 |> member "listsModels" |> to_bool)
+       [ own_service; claude ]);
   let backup = settings |> member "orders" |> named "backup" in
   check
     json

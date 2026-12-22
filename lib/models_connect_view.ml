@@ -195,6 +195,13 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) =
   }
 ;;
 
+(* The services file leaves out some of the services the catalog knows. *)
+let is_known (service : Runtime_service.t) =
+  match service with
+  | Claude_code | Codex | Acp _ -> true
+  | Http name -> Option.is_some (Agent_core.Provider_runtime_binding.find name)
+;;
+
 let own_server config =
   { service = None
   ; label = "A server of your own"
@@ -202,7 +209,7 @@ let own_server config =
   ; by = Address
   ; installed = None
   ; page = None
-  ; connected = accounts_of config (fun service -> Option.is_none (Services.find service))
+  ; connected = accounts_of config (fun service -> not (is_known service))
   ; suggested = None
   ; offers = []
   }

@@ -48,8 +48,8 @@ let same_place (left : Schema.provider) (right : Schema.provider) =
   match left.transport, right.transport with
   | Http left, Http right ->
     String.equal
-      (Host_address.trim_trailing_slashes left)
-      (Host_address.trim_trailing_slashes right)
+      (Host_address.normalize_loopback_base_url left)
+      (Host_address.normalize_loopback_base_url right)
   | Http _, Cli _ | Cli _, Http _ -> false
   | Cli _, Cli _ ->
     let service = Schema.service_of_provider left in

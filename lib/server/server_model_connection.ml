@@ -248,8 +248,8 @@ let versioned address =
 let wants_a_key = function
   | Discovery.Http_error status ->
     List.exists (fun known -> Httpun.Status.to_code known = status) [ `Unauthorized; `Forbidden ]
+  | Discovery.Credential_unavailable -> true
   | Discovery.Invalid_connection
-  | Discovery.Credential_unavailable
   | Discovery.Request_failed
   | Discovery.Invalid_response
   | Discovery.Repeated_page -> false

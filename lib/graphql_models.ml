@@ -227,6 +227,7 @@ let types ~standing ~failed_attempt =
         ; field "standing" standing (fun (account : Accounts.account) -> account.standing)
         ; field "usage" (all usage_type) (fun (account : Accounts.account) -> account.usage)
         ; field "maxConcurrent" int (fun (account : Accounts.account) -> account.max_concurrent)
+        ; field "listsModels" (req bool) (fun (account : Accounts.account) -> account.lists_models)
         ]
   in
   let offer_type =

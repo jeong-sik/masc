@@ -43,6 +43,9 @@ type account =
     (** [None] when no order calls it. *)
   ; usage : usage list
   ; max_concurrent : int option
+  ; lists_models : bool
+    (** Whether it can be asked which models it has. No official client can,
+        nor an HTTP service whose listing masc does not read. *)
   }
 
 type t =

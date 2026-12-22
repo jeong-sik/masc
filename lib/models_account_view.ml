@@ -34,6 +34,7 @@ type account =
   ; standing : Runtime_standing.standing option
   ; usage : usage list
   ; max_concurrent : int option
+  ; lists_models : bool
   }
 
 type t =
@@ -201,6 +202,7 @@ let load ~now (config : Runtime_schema.config) =
         Option.fold read ~none:[] ~some:(fun (account : Runtime_accounts_view.account) ->
           usage_of ~now account.usage)
     ; max_concurrent = provider.max_concurrent
+    ; lists_models = Result.is_ok (Runtime_model_discovery.connection_of_provider provider)
     }
   in
   List.map

@@ -532,6 +532,8 @@ let model path body =
 ;;
 
 let test_a_step_is_asked_before_it_is_used () =
+  with_variable "MASC_TEST_A_KEY_NOBODY_TAKES" "not-a-real-key"
+  @@ fun () ->
   with_route (fun { fx; events; write; serve; _ } ->
     let text =
       file_at (serve model ^ "/v1")
@@ -541,8 +543,19 @@ let test_a_step_is_asked_before_it_is_used () =
 display-name = "Shut"
 protocol = "openai-compatible-http"
 endpoint = "%s/v1"
+credentials = { type = "env", key = "MASC_TEST_A_KEY_NOBODY_TAKES" }
+
+[providers.lost]
+display-name = "Lost its key"
+protocol = "openai-compatible-http"
+endpoint = "https://example.invalid/v1"
+credentials = { type = "file", path = "/nowhere/masc-test-key" }
 
 [runtime.services.shut.models.small]
+max-context = 32768
+tools-support = true
+
+[runtime.services.lost.models.small]
 max-context = 32768
 tools-support = true
 |}
@@ -563,7 +576,7 @@ tools-support = true
       | Error _ -> fail "the settings do not load"
       | Ok config ->
         (match Runtime.runtime_of_step ~content:text config step with
-         | Ok (_, runtime) -> Runtime_instance.quota_scope_of_runtime runtime
+         | Ok { runtime; _ } -> Runtime_instance.quota_scope_of_runtime runtime
          | Error _ -> fail "the step comes to no runtime")
     in
     Runtime_credential_refusal.note_refused
@@ -578,7 +591,8 @@ tools-support = true
             {"service":"own","model":"small"},
             {"service":"claude-code","model":"claude-opus-5-6","effort":"minimal"},
             {"service":"codex","model":"gpt-6.2-sol"},
-            {"service":"shut","model":"small"}]}|}
+            {"service":"shut","model":"small"},
+            {"service":"lost","model":"small"}]}|}
     in
     let answer step =
       match List.filter (fun answer -> Json.member "step" answer = `Int step) answers with
@@ -604,7 +618,55 @@ tools-support = true
     check (list string) "a step that cannot be asked says why" [ "effort_not_taken" ] (refusals 1);
     says 2 [ "null"; "false"; "null"; "null" ];
     check (list string) "nor can one without an account" [ "nobody_answers" ] (refusals 2);
-    says 3 [ {|"shut"|}; "false"; "null"; {|"provider_auth_refused"|} ])
+    says 3 [ {|"shut"|}; "false"; "null"; {|"key_refused"|} ];
+    says 4 [ {|"lost"|}; "false"; "null"; {|"invalid_credential"|} ])
+;;
+
+(* An order with a window of its own calls the account by another id, and that
+   id has a mark of its own. *)
+let test_an_answer_lifts_the_mark_in_every_order () =
+  with_route (fun { fx; post; events; write; serve; _ } ->
+    let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+    let text =
+      file_at (serve model ^ "/v1")
+      ^ {|
+[runtime.orders.narrow]
+max-context = 16384
+steps = [{ service = "own", model = "small" }]
+|}
+    in
+    write text;
+    let status, loaded = post ~headers (request ~on:text (`List [])) in
+    check int (Yojson.Safe.to_string loaded) 200 status;
+    let called = [ "own.small"; "own.small-max-context-16384" ] in
+    let candidate id =
+      match Runtime.get_runtime_by_id id with
+      | Some runtime -> runtime.Runtime_instance.candidate_backpressure
+      | None -> failf "%s is not loaded" id
+    in
+    let failed id =
+      Option.is_some
+        (Option.bind
+           (Runtime_candidate_backpressure.candidate_backpressure
+              ~now:(Unix.gettimeofday ())
+              ~candidate:(candidate id))
+           (fun evidence -> evidence.failed_attempt))
+    in
+    List.iter
+      (fun id ->
+         Runtime_candidate_backpressure.note_failed_attempt
+           ~candidate:(candidate id)
+           ~failure:Server_error
+           ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"somebody"))
+      called;
+    check (list bool) "both orders saw it fail" [ true; true ] (List.map failed called);
+    let answers = events ~path:asks ~headers {|{"steps":[{"service":"own","model":"small"}]}|} in
+    check
+      (list string)
+      "the account answers"
+      [ "true" ]
+      (List.map (fun answer -> Yojson.Safe.to_string (Json.member "answered" answer)) answers);
+    check (list bool) "and neither has it blocked" [ false; false ] (List.map failed called))
 ;;
 
 let test_an_account_lists_its_models () =
@@ -660,6 +722,10 @@ let () =
             "a step is asked before it is used"
             `Quick
             test_a_step_is_asked_before_it_is_used
+        ; test_case
+            "an answer lifts the mark in every order"
+            `Quick
+            test_an_answer_lifts_the_mark_in_every_order
         ; test_case "an account lists its models" `Quick test_an_account_lists_its_models
         ] )
     ]

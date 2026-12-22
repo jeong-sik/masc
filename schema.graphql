@@ -5175,6 +5175,7 @@ type ModelAccount {
   standing: RuntimeStanding
   usage: [ModelUsage!]!
   maxConcurrent: Int
+  listsModels: Boolean!
 }
 
 enum ModelBilling {

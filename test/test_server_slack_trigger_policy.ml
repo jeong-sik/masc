@@ -1520,13 +1520,13 @@ let test_own_bot_mention_reads_as_its_keeper () =
     match Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type ~payload with
     | Ok event -> event
     | Error detail -> fail detail in
-  let expected = {|<summary>
+  let expected = {wire|<summary>
 
 <@U999>
 
 | A |
 | --- |
-| \<test\> |} in
+| \<test\> ||wire} in
   List.iter (fun (event_type, ts) ->
     triggered ~bot_user_id:"UBOT" (with_table ~event_type ~ts);
     check string "wire rendering leaves table data intact" expected (List.hd !delivered))

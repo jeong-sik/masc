@@ -268,10 +268,53 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         record, = await self.lines()
         self.assertEqual(record["model"], "queue")
 
+    async def test_one_channel_records_the_cut_between_two_reversed_replies(self):
+        shadow = self.air.shadow
+        st = self.air.config.station
+        ch = next(ch for ch in st.channels if ch.id == "main")
+        first, second, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def reversed_answers(request, timeout):
+            if not first.is_set():
+                first.set()
+                await release.wait()
+                return Action.QUEUE
+            second.set()
+            return Action.SILENCE
+
+        segment = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=30, now=self.now)
+        with patch.object(shadow.decider, "ask", reversed_answers):
+            try:
+                shadow.before(self.air, ch, st, self.now, None)
+                self.store.start_segment(segment["id"], self.now)
+                shadow.after(self.air, ch.id, self.now)
+                await first.wait()
+                self.store.finish_segment(segment["id"], now=self.now + 1)
+                shadow.between(self.air, ch.id, self.now + 1)
+                shadow.before(self.air, ch, st, self.now + 2, None)
+                shadow.after(self.air, ch.id, self.now + 2)
+                await second.wait()
+                shadow._error(self.now + 3, "main", "read", ValueError("gap"))
+                shadow._error(self.now + 3, "cinema", "read", OSError("remote channel"))
+                # An unresolved main answer must not delay the other station.
+                other = [json.loads(line) for line in shadow.path.read_text().splitlines()]
+                self.assertTrue(any(row.get("state_error") == "OSError" for row in other))
+            finally:
+                release.set()
+        rows = await self.lines()
+        self.assertEqual([row["at"] for row in rows], [self.now + i for i in range(4)])
+        self.assertEqual(rows[0]["model"], "queue")
+        self.assertEqual(rows[1]["between_ticks"]["was"], segment["id"])
+        self.assertEqual(rows[2]["model"], "silence")
+        self.assertEqual(rows[3]["state_error"], "ValueError")
+
     async def test_a_pair_is_recorded_once_until_it_changes(self):
         await self.air.speak(actor="host-a", channel="main", text="잠깐 이야기하고 갈게요.", consent=True)
         await self.air.tick()
         for _ in range(3):
+            # Settle the real helper before advancing the simulated clock.
+            # A timeout is a different pair and has its own process tests.
+            await self.air.shadow.settled()
             self.now += 1
             await self.air.tick()
         self.assertEqual([(row["python"], row["model"]) for row in (await self.lines())],

@@ -10,9 +10,11 @@ A tool's cut or start between ticks gets a separate line.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Iterator
 import contextlib
 from dataclasses import dataclass
+from functools import partial
 import logging
 import os
 from pathlib import Path
@@ -42,6 +44,28 @@ class Asked:
     answer: asyncio.Task[Action | Refusal | Unanswered]
 
 
+@dataclass(frozen=True, slots=True)
+class Decision:
+    at: float
+    request: Request
+    observation: Observation
+    answer: asyncio.Task[Action | Refusal | Unanswered]
+
+
+@dataclass(frozen=True, slots=True)
+class BetweenTicks:
+    at: float
+    change: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class Fault:
+    at: float
+    step: str
+    reason: str
+
+
+type Entry = Decision | BetweenTicks | Fault
 type Evidence = tuple[int, Observation, dict[str, object], bool]
 type Change = tuple[Action, Action | Refusal | Unanswered, Evidence | None]
 
@@ -80,7 +104,7 @@ class ClockShadow:
 
     The shadow only observes. A fault in it is recorded once and never stops the tick,
     so each call catches every exception. The tick never waits for the decider:
-    `after` leaves the answer to a task that writes the line when it arrives.
+    each channel publishes its ready prefix when an answer arrives.
     """
 
     def __init__(self, decider: Decider, state_dir: Path) -> None:
@@ -97,6 +121,7 @@ class ClockShadow:
         self._first_end: dict[str, tuple[str, float | None]] = {}
         self._asked: dict[str, Asked] = {}
         self._records: set[asyncio.Task[object]] = set()
+        self._pending: dict[str, deque[Entry]] = {}
 
     def _discard(self, asked: Asked | None) -> None:
         """An answer without an observation cannot be attributed to a later tick."""
@@ -160,13 +185,55 @@ class ClockShadow:
             self._last[channel] = key
 
     def _error(self, now: float, channel: str, step: str, exc: Exception | asyncio.CancelledError) -> None:
-        key = f"error:{step}:{type(exc).__name__}"
+        self._enqueue(channel, Fault(now, step, type(exc).__name__))
+
+    def _publish_fault(self, channel: str, fault: Fault) -> None:
+        key = f"error:{fault.step}:{fault.reason}"
         if self._last.get(channel) != key and channel not in self._gaps:
-            LOG.warning("Clock shadow could not %s on %s (%s)", step, channel, type(exc).__name__)
-            line: dict[str, object] = {"at": now, "channel": channel, "state_error": type(exc).__name__, "step": step}
+            LOG.warning("Clock shadow could not %s on %s (%s)", fault.step, channel, fault.reason)
+            line: dict[str, object] = {"at": fault.at, "channel": channel,
+                                       "state_error": fault.reason, "step": fault.step}
             self._gaps[channel] = (key, line)
         with contextlib.suppress(OSError):
             self._flush_gaps()
+
+    def _enqueue(self, channel: str, entry: Entry) -> None:
+        # An answer may arrive after a later answer, cut or fault. Append in
+        # tick order and keep the answers concurrent. No other channel waits.
+        queue = self._pending.get(channel)
+        if queue is None:
+            self._pending[channel] = queue = deque()
+        queue.append(entry)
+        if isinstance(entry, Decision):
+            self._records.add(entry.answer)
+            entry.answer.add_done_callback(partial(self._answered, channel))
+        else:
+            self._publish_ready(channel)
+
+    def _answered(self, channel: str, answer: asyncio.Task[object]) -> None:
+        self._retired(answer)
+        self._publish_ready(channel)
+
+    def _publish_ready(self, channel: str) -> None:
+        queue = self._pending.get(channel)
+        while queue:
+            entry = queue[0]
+            if isinstance(entry, Decision) and not entry.answer.done():
+                return
+            queue.popleft()
+            if isinstance(entry, Fault):
+                self._publish_fault(channel, entry)
+                continue
+            try:
+                self._flush_gaps()
+                if isinstance(entry, BetweenTicks):
+                    self._write({"at": entry.at, "channel": channel, "between_ticks": entry.change})
+                else:
+                    self._record(channel, entry)
+            except (Exception, asyncio.CancelledError) as exc:
+                step = "between" if isinstance(entry, BetweenTicks) else "record"
+                self._publish_fault(channel, Fault(entry.at, step, type(exc).__name__))
+        self._pending.pop(channel, None)
 
     def _see(self, channel: str, segment: dict | None) -> None:
         if segment is not None and self._first_end.get(channel, ("", None))[0] != segment["id"]:
@@ -193,8 +260,8 @@ class ClockShadow:
             now_id = current["id"] if current else None
             seen = self._after.get(channel, now_id)
             if now_id != seen:
-                self._write({"at": now, "channel": channel, "between_ticks": {
-                    "was": seen, "now": now_id, "air": playing(air, current).air.value if current else None}})
+                self._enqueue(channel, BetweenTicks(now, {
+                    "was": seen, "now": now_id, "air": playing(air, current).air.value if current else None}))
         except Exception as exc:  # noqa: BLE001
             self._error(now, channel, "between", exc)
 
@@ -213,7 +280,7 @@ class ClockShadow:
             self._error(now, ch.id, "read", exc)
 
     def after(self, air: AirEngine, channel: str, now: float) -> None:
-        """At the end of the tick: read what the clock did and leave the answer to a recording task."""
+        """Capture what aired at this cut. Its answer can still be in flight."""
         asked = self._asked.pop(channel, None)
         try:
             current = air.store.current_segment(channel)
@@ -232,31 +299,25 @@ class ClockShadow:
             self._discard(asked)
             self._error(now, channel, "record", exc)
             return
-        task = asyncio.create_task(self._record(channel, asked, observation, now))
-        self._records.add(task)
-        task.add_done_callback(self._records.discard)
+        self._enqueue(channel, Decision(now, asked.request, observation, asked.answer))
 
-    async def _record(self, channel: str, asked: Asked, observation: Observation, now: float) -> None:
-        try:
-            model = await asked.answer
-            self._flush_gaps()
-            # Retain the countdown only where a change can alter §6.1's verdict.
-            evidence = None
-            request = asked.request
-            # Two starts can both say "timed" and still disagree on the
-            # booking. Preserve the occurrence, served slot and actual start.
-            if model is not observation.choice or model is Action.TIMED:
-                state = request.world.as_json()
-                del state["left"]
-                evidence = (request.served, observation, state,
-                            _deadline_key(request.world, observation.bound, observation.choice))
-            key = (observation.choice, model, evidence)
-            if self._last.get(channel) == key:
-                return
-            self._write(observation.record(request, model, at=now, channel=channel))
-            self._last[channel] = key
-        except Exception as exc:  # noqa: BLE001
-            self._error(now, channel, "record", exc)
+    def _record(self, channel: str, entry: Decision) -> None:
+        request, observation = entry.request, entry.observation
+        model = entry.answer.result()
+        # Retain the countdown only where a change can alter §6.1's verdict.
+        evidence = None
+        # Two starts can both say "timed" and still disagree on the
+        # booking. Preserve the occurrence, served slot and actual start.
+        if model is not observation.choice or model is Action.TIMED:
+            state = request.world.as_json()
+            del state["left"]
+            evidence = (request.served, observation, state,
+                        _deadline_key(request.world, observation.bound, observation.choice))
+        key = (observation.choice, model, evidence)
+        if self._last.get(channel) == key:
+            return
+        self._write(observation.record(request, model, at=entry.at, channel=channel))
+        self._last[channel] = key
 
     async def settled(self) -> None:
         """Wait until every answer already asked for is written."""
@@ -265,6 +326,9 @@ class ClockShadow:
             # task can still have its removal callback waiting for a turn.
             done, _ = await asyncio.wait(self._records)
             self._records.difference_update(done)
+        # Completion callbacks can still be queued for already finished answers.
+        for channel in tuple(self._pending):
+            self._publish_ready(channel)
 
     async def close(self) -> None:
         for asked in self._asked.values():

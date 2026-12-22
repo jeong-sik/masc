@@ -1,0 +1,108 @@
+/* Message data shares the width of its event. A graph, table or gallery
+   can also live in one of the narrow comparison columns. */
+.ct-document {
+  grid-column: 2;
+  container-type: inline-size;
+  min-width: 0;
+  max-width: 56rem;
+  padding-block-end: var(--sp-3);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ct-document > div[hidden], .ct-conversation-history[hidden] { display: none; }
+.ct-document-head, .ct-data-tools, .ct-plot-tools, .ct-conversation-toggle,
+.ct-plot-tools button, .ct-picture button, .ct-source {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.ct-document-head { flex-wrap: wrap; justify-content: space-between; }
+.ct-document-head:empty { display: none; }
+.ct-document strong, .ct-document h4 { font-weight: 600; }
+.ct-document p, .ct-document h4 { margin: var(--sp-1) 0 0; white-space: pre-wrap; }
+.ct-document-head button, .ct-source, .ct-picture button, .ct-picture a, .ct-conversation-toggle {
+  color: var(--info-fg);
+  cursor: pointer;
+  font-size: var(--fs-13);
+  padding-block: var(--sp-1);
+}
+.ct-source, .ct-picture a { width: fit-content; max-width: 100%; }
+.ct-source svg, .ct-picture svg { flex: none; }
+.ct-picture img {
+  display: block;
+  max-width: 100%;
+  max-height: 24rem;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+.ct-document .att-gallery, .ct-document .chat-block-chart { min-width: 0; max-width: 100%; }
+.ct-data, .ct-plot {
+  min-width: 0;
+  margin: var(--sp-2) 0;
+  border: 1px solid var(--ct-rule);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+}
+/* These tables compare columns, even on phones. Keep the sortable
+   headers and scroll within this table instead of folding rows into cards. */
+.ct-data .connector-grid { container-name: connector-grid; border: none; }
+.ct-data .dtable :is(th, td) { min-inline-size: 6rem; max-inline-size: 30rem; }
+.ct-data .dtable th { white-space: normal; }
+.ct-data .dtable-sort-label { text-align: start; overflow-wrap: anywhere; }
+.ct-data .dtable td { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ct-data-tools, .ct-plot-tools { padding: var(--sp-2) var(--sp-3); }
+.ct-data-tools { flex-wrap: wrap; justify-content: space-between; }
+.ct-data-tools span {
+  font: 500 var(--fs-12)/1.4 var(--font-mono, monospace);
+  color: var(--ct-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ct-data-tools input {
+  background: var(--bg-2);
+  color: inherit;
+  min-width: 0;
+  width: min(100%, 12rem);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ct-rule);
+  font-size: var(--fs-13);
+}
+.ct-data .dtable-wrap { max-width: 100%; border: 0; }
+.ct-data .dtable :is(th, td) { max-width: 34ch; min-width: 6ch; }
+.ct-data .dtable td bdi { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ct-plot { padding: 0 var(--sp-2) var(--sp-2); }
+.ct-plot .chat-block-chart { margin: 0; background: transparent; }
+.ct-plot figcaption { padding: 0 var(--sp-2); font-weight: 600; }
+.ct-plot-tools { justify-content: end; padding-inline: 0; }
+.ct-plot-tools button {
+  color: var(--ct-muted);
+  font-size: var(--fs-12);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.ct-plot-tools button[aria-pressed="true"] { background: var(--bg-2); color: var(--ct-ink); font-weight: 600; }
+.ct-view .ct-conversation { border-top: 1px solid var(--ct-rule); }
+.ct-conversation-toggle { flex-wrap: wrap; margin-inline-start: 5.8rem; padding: var(--sp-1) 0 var(--sp-3); }
+.ct-conversation-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.ct-conversation-history {
+  margin: 0 0 var(--sp-3) var(--sp-2);
+  border-inline-start: 2px solid var(--ct-rule);
+  padding-inline-start: var(--sp-2);
+}
+.ct-document :is(button, a, input, summary):focus-visible, .ct-conversation-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.ct-record-files { grid-column: 2; min-width: 0; font-size: var(--fs-13); }
+.ct-record-files summary, .ct-document summary { color: var(--ct-muted); padding-bottom: var(--sp-2); cursor: pointer; }
+.ct-cell :is(.ct-document, .ct-record-files),
+.ap-shell[data-mobile="true"] :is(.ct-document, .ct-record-files) { grid-column: 1 / -1; }
+.ap-shell[data-mobile="true"] :is(.ct-conversation-toggle, .ct-document button, .ct-data-tools input) { min-height: 44px; }
+.ap-shell[data-mobile="true"] .ct-conversation-toggle { margin-inline-start: 0; }
+@container (max-width: 22rem) {
+  .ct-data-tools input { flex: 1; }
+  .ct-data-tools, .ct-plot-tools { padding: var(--sp-1); }
+  .ct-plot { padding-inline: var(--sp-1); }
+}

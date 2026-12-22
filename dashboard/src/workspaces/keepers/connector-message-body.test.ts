@@ -1,0 +1,243 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import * as clipboard from '../../components/common/copyable-code'
+import { html } from '../../lib/html'
+import { decodeActivity, type ChatMessage } from './external-activity'
+import { MessageBody } from './connector-message-body'
+import { ConnectorTimeline } from './connector-timeline'
+import { receiptRow } from './connector-timeline-model'
+import { streamItems } from './connector-timeline-turns'
+
+const item = (id: number, context: string, fields: Record<string, unknown> = {}) => ({
+  id: id.toString(16).padStart(64, '0'), keeper: 'atelier', ts: 1000 - id,
+  kind: 'reply', service: 'slack', state: 'confirmed', label: '분석',
+  http_status: null, installation: null, tenant_id: 'T123',
+  message: {
+    status: 'shown', writer: 'keeper', author: null, author_id: null,
+    text: '요약 ' + id, truncated: false,
+    context: { kind: 'thread', id: context.repeat(64) }, ...fields,
+  },
+})
+const rows = (...entries: unknown[]) =>
+  decodeActivity({ schema: 'masc.external_activity.v1', entries, next: null }).entries.map(receiptRow)
+function shown(fields: Record<string, unknown>) {
+  const row = rows(item(1, 'a', fields))[0]!.receipt
+  if (row.service === 'webhook' || row.message?.status !== 'shown') throw new Error('missing message')
+  return row.message
+}
+const chart = {
+  t: 'chart', type: 'bar', title: '회수율', xLabel: '분기', labels: ['1분기', '2분기'],
+  series: [{ label: '완료', values: [12, 34], color: '#2266cc' }],
+}
+const table = { t: 'table', head: ['거점', '코드'], rows: [['서울', '001'], ['부산', '002']] }
+function body(message: Extract<ChatMessage, { status: 'shown' }>) {
+  return render(html`<${MessageBody} message=${message} author="atelier" compact=${false} />`)
+}
+
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+describe('Connector message documents', () => {
+  it('keeps unavailable attachments visible as text without offering a stale link', () => {
+    const message = shown({
+      unavailable_media: [
+        { name: '회의록.pdf', status: 'read_failed', id: 'private-id', url: 'https://example.org/private' },
+        { name: '사진.png', status: 'unavailable' },
+        { name: 'not a public status', status: 'raw-store-error' },
+        null,
+      ],
+    })
+    const page = body(message)
+    expect(page.container.textContent).toContain('회의록.pdf')
+    expect(page.container.textContent).toContain('지금 읽을 수 없음')
+    expect(page.container.textContent).toContain('사진.png')
+    expect(page.container.textContent).toContain('파일을 열 수 없음')
+    expect(page.container.textContent).not.toContain('not a public status')
+    expect(page.container.innerHTML).not.toContain('private-id')
+    expect(page.container.querySelector('a, img, audio, video')).toBeNull()
+  })
+
+  it('copies tab-indented code and TSV without hidden controls or lost line breaks', () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(false)
+    const page = body(shown({ blocks: [
+      { t: 'code', text: 'run:\r\n\tmake\u0000 build\r\n' },
+      { t: 'code', text: 'a\tb\tc\n1\t\t\u202e3\u007f\n' },
+    ] }))
+    for (const button of page.getAllByTestId('rich-code-copy-btn')) fireEvent.click(button)
+    expect(copy.mock.calls).toEqual([['run:\n\tmake build\n'], ['a\tb\tc\n1\t\t3\n']])
+  })
+
+  it('retains the summary when some blocks are malformed and the rest describe different content', () => {
+    const blocks = [chart, { t: 'p', text: null }, table, { ...table, rows: [['incomplete']] }]
+    const feed = rows(item(1, 'a', { text: '결산 요약', truncated: true, blocks }))
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    fireEvent.click(page.getByRole('button', { name: '목록' }))
+    expect(page.getByText('결산 요약…').closest('.ct-message')).toBeTruthy()
+    expect(page.queryByRole('figure')).toBeNull()
+    fireEvent.click(page.getByRole('button', { name: '차트 · 표 보기' }))
+    fireEvent.click(page.getByText('메시지 미리보기'))
+    expect(page.getByText('결산 요약…').closest('details')?.open).toBe(true)
+    expect(page.getByRole('figure', { name: '회수율' })).toBeTruthy()
+    expect(page.getByRole('table', { name: '메시지 표' })).toBeTruthy()
+    expect(page.queryByText('incomplete')).toBeNull()
+  })
+
+  it('keeps native playback keys with focused controls while a conversation has the timeline cursor', () => {
+    const feed = rows(item(1, 'a'), item(2, 'a'), item(3, 'b'))
+    const controls = html`<div><audio controls tabIndex=${0} /><video controls tabIndex=${0} /></div>`
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady
+      notice=${controls} renderResult=${() => null} />`)
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ' })
+    fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' })
+    const toggle = page.getByRole('button', { name: '스레드 접기' })
+    for (const control of [page.container.querySelector('audio')!, page.container.querySelector('video')!, toggle]) {
+      control.focus()
+      const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter'].map(key => ({ key, code: key }))
+      for (const event of [...keys, { key: ' ', code: 'Space' }, { key: 'j', code: 'KeyJ' }, { key: 'k', code: 'KeyK' },
+        { key: 'f', code: 'KeyF' }, { key: 'ArrowDown', code: 'ArrowDown', altKey: true }]) {
+        expect(fireEvent.keyDown(control, event)).toBe(true)
+      }
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(toggle.closest('[data-kbd-cursor="true"]')).toBeTruthy()
+    }
+    toggle.blur()
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('keeps visible data searchable even outside the preview and offers a keyboard-readable chart table', () => {
+    const blocks = [{ t: 'p', text: '&lt;개요&gt; &amp;lt;' }, chart, table]
+    const row = rows(item(1, 'a', { blocks }))[0]!
+    expect(row.search).toContain('회수율')
+    expect(row.search).toContain('부산')
+    const page = body(shown({ blocks }))
+    expect(page.getByText('<개요> &lt;')).toBeTruthy()
+    const plot = within(page.getByRole('figure', { name: '회수율' }))
+    expect(plot.getByTestId('structured-chart').getAttribute('data-chart-type')).toBe('bar')
+    fireEvent.click(plot.getByRole('button', { name: '원본 값' }))
+    expect(plot.getByRole('table', { name: '회수율 원본 값' })).toBeTruthy()
+    expect(plot.getByText('34')).toBeTruthy()
+    fireEvent.input(page.getByRole('searchbox', { name: '메시지 표에서 찾기' }), { target: { value: '부산' } })
+    const data = within(page.getByRole('table', { name: '메시지 표' }))
+    expect(data.getByText('002')).toBeTruthy()
+    expect(data.queryByText('001')).toBeNull()
+  })
+
+  it('reconstructs only local media, never redirects through an address provided with the record', () => {
+    const id = 'att_' + 'f'.repeat(64)
+    const file = { id, media_type: 'audio/mpeg', bytes: 8192, name: '답변.mp3' }
+    const message = shown({ media: [{ ...file, url: 'https://private.invalid/secret' }, { ...file, id: 'bad' }] })
+    expect(message.media).toHaveLength(1)
+    expect(message.media![0]).toMatchObject({ url: '/api/v1/attachments/' + id, kind: 'audio', filename: '답변.mp3' })
+    const old = shown({ blocks: [
+      { t: 'image', url: 'https://example.org/secret?token=private' },
+      { t: 'link', url: 'javascript:alert(1)' }, { t: 'trace', args: 'hidden' },
+      { ...chart, series: [{ label: 'A', values: [1, null, 2] }] },
+    ] })
+    expect(old.blocks).toBeUndefined()
+    expect(old.text).toBe('요약 1')
+  })
+
+  it('keeps negative and extreme bars finite when the vertical maximum is explicit', () => {
+    const blocks = [{ ...chart, yMax: -1, series: [
+      { label: 'A', values: [-5, -7] },
+      { label: 'B', values: [-Number.MAX_VALUE, Number.MAX_VALUE] },
+    ] }]
+    const page = body(shown({ blocks }))
+    const graph = page.getByTestId('structured-chart')
+    expect(graph.innerHTML).not.toMatch(/NaN|Infinity/)
+    expect(graph.querySelectorAll('.chat-block-chart-dot')).toHaveLength(2)
+  })
+
+  it('reads missing chart cells only in the table and keeps them after numeric values in both sort orders', () => {
+    const missing = vi.fn()
+    const values = new Proxy([12, -7, 0], {
+      get(target, key, receiver) {
+        if (key === '3') missing()
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    const blocks = [{ ...chart, series: [{ label: '완료', values }, { label: '전체', values: [1, 2, 3, 4] }] }]
+    const page = body(shown({ blocks }))
+    expect(missing).not.toHaveBeenCalled()
+    fireEvent.click(page.getByRole('button', { name: '원본 값' }))
+    const grid = within(page.getByRole('table'))
+    const button = grid.getByRole('button', { name: '완료' })
+    const column = () => grid.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[1]?.textContent)
+    expect(column()).toEqual(['12', '-7', '0', ''])
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(button)
+      const descending = button.closest('th')?.getAttribute('aria-sort') === 'descending'
+      expect(column()).toEqual(descending ? ['12', '0', '-7', ''] : ['-7', '0', '12', ''])
+    }
+    fireEvent.input(page.getByRole('searchbox'), { target: { value: '0' } })
+    expect(column()).toEqual(['0'])
+  })
+
+  it('rerenders independent bar series with identical labels without leaving stale bars', () => {
+    const errors = vi.spyOn(console, 'error')
+    const bars = (labels: string[]) => {
+      const series = labels.map((label, index) => ({ label, values: [index + 1] }))
+      const message = shown({ blocks: [{ ...chart, series }] })
+      return html`<${MessageBody} message=${message} author="atelier" compact=${false} />`
+    }
+    const page = render(bars(['완료', '완료']))
+    const titles = () => Array.from(page.container.querySelectorAll('rect title'), node => node.textContent)
+    expect(titles()).toEqual(['완료 (1분기): 1', '완료 (1분기): 2'])
+    page.rerender(bars(['대기']))
+    expect(titles()).toEqual(['대기 (1분기): 1'])
+    expect(errors).not.toHaveBeenCalled()
+  })
+
+  it('keeps same-size uploads distinct from the receipts with matching metadata', () => {
+    const file = { media_type: 'audio/wav', bytes: 123, name: 'memo.wav' }
+    const feed = rows(item(1, 'a', { media: [{ ...file, id: 'att_' + 'f'.repeat(64) }], attachments: [file, file] }))
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    fireEvent.click(page.getByText('전송 기록의 첨부 파일 2개'))
+    expect(page.container.querySelectorAll('.ct-record-files .ct-file')).toHaveLength(2)
+  })
+
+  it('loads external pictures only after a deliberate choice', () => {
+    const page = body(shown({ blocks: [{ t: 'image', label: '지도', url: 'https://example.org/map.png' }] }))
+    expect(page.queryByRole('img')).toBeNull()
+    fireEvent.click(page.getByRole('button', { name: /외부 이미지 보기/ }))
+    expect(page.getByRole('img', { name: '지도' }).getAttribute('referrerpolicy')).toBe('no-referrer')
+  })
+
+  it('groups an actual thread, preserving other channels, identities and receipt links', () => {
+    const feed = rows(item(1, 'a'), item(2, 'b'), item(3, 'a'),
+      { ...item(4, 'a'), keeper: 'other' }, { ...item(5, 'a'), tenant_id: 'T456' })
+    expect(streamItems(feed).map(x => x.kind)).toEqual(['chat', 'row', 'row', 'row'])
+    expect(streamItems(feed, false)).toHaveLength(5)
+    const view = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    expect(view.getByText('요약 1')).toBeTruthy()
+    expect(view.queryByText('요약 3')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: /이 스레드의 다른 메시지 1건/ }))
+    expect(view.getByText('요약 3')).toBeTruthy()
+  })
+
+  it('exposes hidden send problems and follows the selected sort order in both directions', () => {
+    const feed = rows(
+      { ...item(1, 'a', { writer: 'sender' }), kind: 'message', state: 'received' },
+      { ...item(2, 'a'), state: 'unconfirmed' }, { ...item(3, 'a'), state: 'not_sent' },
+    )
+    const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
+    const messages = () => page.getAllByText(/^요약 \d$/).map(node => node.textContent)
+    expect(messages()).toEqual(['요약 1'])
+    fireEvent.click(page.getByRole('button', { name: /다른 메시지 2건.*전송 미확인 1건.*발신 안 됨 1건/ }))
+    expect(messages()).toEqual(['요약 1', '요약 2', '요약 3'])
+    fireEvent.click(page.getByRole('button', { name: '스레드 접기' }))
+    fireEvent.click(page.getByRole('button', { name: '최신순' }))
+    expect(messages()).toEqual(['요약 3'])
+    fireEvent.click(page.getByRole('button', { name: '이 스레드의 다른 메시지 2건 전송 미확인 1건' }))
+    expect(messages()).toEqual(['요약 3', '요약 2', '요약 1'])
+  })
+
+  it('keeps a channel in order across other conversations and does not group missing records', () => {
+    const channel = { context: { id: 'a'.repeat(64), kind: 'conversation' } }
+    const feed = rows(item(1, 'a', channel), item(2, 'a', channel), item(3, 'a', { status: 'withheld' }), item(4, 'a', channel))
+    const grouped = streamItems(feed)
+    expect(grouped.map(x => x.kind)).toEqual(['chat', 'row', 'row'])
+    expect(grouped[0]?.kind === 'chat' && grouped[0].rows.length).toBe(2)
+  })
+})

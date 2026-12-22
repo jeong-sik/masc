@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { ChevronRight, Repeat2 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { clock, ServiceMark } from './connector-timeline-event'
-import type { TimelineCall } from './connector-timeline-model'
-import type { TurnGroup } from './connector-timeline-turns'
+import { receiptStatus, type TimelineCall, type TimelineReceipt } from './connector-timeline-model'
+import type { ChatGroup, TurnGroup } from './connector-timeline-turns'
 import './connector-timeline-turn.css'
 
 interface Operation {
@@ -71,4 +71,32 @@ export function TurnRow({ group, names, repeats, open, toggle, children }: {
     </div>
     ${open && html`<div id=${callsId} className="ct-turn-calls">${children}</div>`}
   </div>`
+}
+
+// Keep the first message in the selected sort order visible. Expanding never makes a reader leave
+// this stream, and does not issue a second read of a private channel.
+export function ConversationRow({ group, open, toggle, render }: {
+  group: ChatGroup; open: boolean; toggle: () => void; render: (row: TimelineReceipt) => ReactNode
+}) {
+  const id = useId()
+  const [current, ...others] = group.rows
+  const unconfirmed = others.filter(row => row.receipt.state === 'unconfirmed').length
+  const notSent = others.filter(row => row.receipt.state === 'not_sent').length
+  const scope = group.scope === 'thread' ? '스레드' : '대화'
+  const label = open ? scope + ' 접기' : '이 ' + scope + '의 다른 메시지 ' + others.length + '건'
+  const uncertain = !open && unconfirmed > 0 ? receiptStatus.unconfirmed + ' ' + unconfirmed + '건' : null
+  const failed = !open && notSent > 0 ? receiptStatus.not_sent + ' ' + notSent + '건' : null
+  return html`<section className="ct-conversation" aria-label=${scope + ' ' + group.rows.length + '건'}>
+    ${render(current)}
+    <button type="button" className="ct-conversation-toggle" aria-controls=${id} aria-expanded=${open}
+      aria-label=${[label, uncertain, failed].filter(Boolean).join(' ')} onClick=${toggle}>
+      <${ChevronRight} size=${14} aria-hidden="true" />
+      ${label}
+      ${uncertain && html`<span className="ct-outcome" data-state="unsettled">${uncertain}</span>`}
+      ${failed && html`<span className="ct-outcome" data-state="failed">${failed}</span>`}
+    </button>
+    <div className="ct-conversation-history" hidden=${!open} id=${id}>
+      ${open && others.map(row => render(row))}
+    </div>
+  </section>`
 }

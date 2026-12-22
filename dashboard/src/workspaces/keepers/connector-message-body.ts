@@ -1,0 +1,154 @@
+import { useId, useMemo, useState } from 'react'
+import { ArrowUpRight, ChartNoAxesCombined, Image as ImageIcon, Table2 } from 'lucide-react'
+import { html } from '../../lib/html'
+import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
+import { StructuredChartView } from '../../components/common/structured-chart'
+import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
+import { Clamped } from './connector-clamp'
+import { ConnectorCode } from './connector-prose'
+import type { ReceiptBlock, ReceiptTable } from './connector-message-data'
+import type { ChatMessage } from './external-activity'
+import type { ChatChartBlock } from '../../types/core'
+import './connector-message-body.css'
+
+type Row = { readonly index: number }
+interface Column extends DataTableColumn<Row> {
+  readonly accessor: (row: Row) => string | number | undefined
+}
+
+function column(id: number, header: string, numeric: boolean, accessor: Column['accessor']): Column {
+  return {
+    id: String(id), header, sortable: true, numeric, accessor,
+    cell: row => html`<bdi>${accessor(row)}</bdi>`,
+    ...(numeric && { sortUndefined: 'last', sortValue: (row: Row) => {
+      const value = accessor(row)
+      if (typeof value !== 'string') return value
+      if (!value.trim()) return undefined
+      const n = Number(value)
+      return Number.isFinite(n) ? n : undefined
+    } }),
+  }
+}
+
+// A short series stays short. Only the table's visible rows need cells.
+function tableData(block: ChatChartBlock | ReceiptTable) {
+  const count = block.t === 'table' ? block.rows.length
+    : block.series.reduce((n, series) => Math.max(n, series.values.length), 0)
+  const rows = Array.from({ length: count }, (_, index) => ({ index }))
+  const columns = block.t === 'table'
+    ? block.head.map((header, i) => column(i, header, count > 0 && block.rows.every(row => row[i]?.numeric),
+        row => block.rows[row.index]?.[i]?.value))
+    : [
+        column(0, block.xLabel || '항목', false, row => block.labels?.[row.index] ?? `#${row.index + 1}`),
+        ...block.series.map((s, i) => column(i + 1, s.label, true, row => s.values[row.index])),
+      ]
+  return { rows, columns }
+}
+
+function Table({ block, title }: { block: ReceiptTable | ChatChartBlock; title: string }) {
+  const [query, setQuery] = useState('')
+  const { rows, columns } = useMemo(() => tableData(block), [block])
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return needle ? rows.filter(row => columns.some(col => String(col.accessor(row) ?? '').toLowerCase().includes(needle))) : rows
+  }, [rows, columns, query])
+  return html`<section className="ct-data" aria-label=${title}>
+    <div className="ct-data-tools">
+      <span aria-live="polite">${query.trim() && visible.length + ' / '}${rows.length}행 · ${columns.length}열</span>
+      <input type="search" aria-label=${title + '에서 찾기'} placeholder="표에서 찾기" value=${query}
+        onInput=${(e: { currentTarget: HTMLInputElement }) => setQuery(e.currentTarget.value)} />
+    </div>
+    <${DataTable} data=${visible} columns=${columns} caption=${title}
+      className="connector-grid" maxHeight="min(45dvh, 25rem)" emptyLabel="일치하는 행이 없습니다" />
+  </section>`
+}
+
+function Plot({ block }: { block: ChatChartBlock }) {
+  const [table, setTable] = useState(false)
+  const title = block.title || '차트'
+  return html`<figure className="ct-plot" aria-label=${title}>
+    <div className="ct-plot-tools" role="group" aria-label=${title + ' 표시'}>
+      <button type="button" aria-pressed=${!table} onClick=${() => setTable(false)}>
+        <${ChartNoAxesCombined} size=${14} aria-hidden="true" /> 그래프
+      </button>
+      <button type="button" aria-pressed=${table} onClick=${() => setTable(true)}>
+        <${Table2} size=${14} aria-hidden="true" /> 원본 값
+      </button>
+    </div>
+    ${table ? html`<figcaption>${title}</figcaption><${Table} block=${block} title=${title + ' 원본 값'} />`
+      : html`<${StructuredChartView} block=${block} />`}
+  </figure>`
+}
+
+function Picture({ url, label }: { url: string; label: string }) {
+  const [visible, setVisible] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const target = useId()
+  const host = new URL(url).hostname
+  return html`<div className="ct-picture">
+    <button type="button" onClick=${() => setVisible(v => !v)} aria-expanded=${visible} aria-controls=${target}>
+      <${ImageIcon} size=${14} aria-hidden="true" />
+      ${visible ? '이미지 접기' : '외부 이미지 보기'} · <bdi>${host}</bdi>
+    </button>
+    <div id=${target}>
+      ${visible && !failed && html`<img referrerPolicy="no-referrer" loading="lazy" src=${url} alt=${label}
+        onError=${() => setFailed(true)} />`}
+      ${visible && failed && html`<span role="status">이미지를 불러오지 못했습니다.</span>`}
+    </div>
+    <a href=${url} target="_blank" rel="noreferrer noopener"><bdi>${label}</bdi> ↗</a>
+  </div>`
+}
+
+function Display({ block }: { block: ReceiptBlock }) {
+  switch (block.t) {
+    case 'chart': return html`<${Plot} block=${block} />`
+    case 'table': return html`<${Table} block=${block} title="메시지 표" />`
+    case 'link': return html`<a className="ct-source" href=${block.url} target="_blank" rel="noopener noreferrer">
+      <bdi>${block.label}</bdi> <${ArrowUpRight} size=${14} aria-hidden="true" /></a>`
+    case 'image': return html`<${Picture} url=${block.url} label=${block.label} />`
+    case 'h4': return html`<h4 dir="auto">${block.text}</h4>`
+    case 'p': return html`<p dir="auto">${block.text}</p>`
+    case 'code': return html`<${ConnectorCode} source=${block.text} language=${block.label} />`
+  }
+}
+
+type Shown = Extract<ChatMessage, { status: 'shown' }>
+
+export function MessageBody({ message, author, compact, open, toggle }: {
+  message: Shown; author: string | null; compact: boolean; open: boolean; toggle: () => void
+}) {
+  const target = useId()
+  const visible = !compact || open
+  const preview = html`<bdi>${message.text}${message.truncated && '…'}</bdi>`
+  const hasFiles = message.media?.length || message.unavailableMedia?.length
+  const counts = [message.blocks?.some(b => b.t === 'chart') && '차트',
+    message.blocks?.some(b => b.t === 'table') && '표', hasFiles && '첨부']
+    .filter(Boolean).join(' · ')
+  return html`<div className="ct-document">
+    <div className="ct-document-head">
+      ${author && html`<strong title=${message.authorId ?? undefined}><bdi>${author}</bdi></strong>`}
+      ${compact && html`<button type="button" aria-expanded=${open} aria-controls=${target} onClick=${toggle}>
+        ${counts || '메시지'} ${open ? '접기' : '보기'}
+      </button>`}
+    </div>
+    ${message.text && (!visible
+      ? html`<${Clamped} as="p" className="ct-message">${preview}<//>`
+      : message.blocks?.length
+        ? html`<details><summary>메시지 미리보기</summary><p>${preview}</p></details>`
+        : html`<p>${preview}</p>`)}
+    ${!!message.unavailableMedia?.length && html`
+      <ul className="ct-files" aria-label="열 수 없는 첨부 파일">
+        ${message.unavailableMedia.map((file, index) => html`
+          <li key=${index} className="ct-file">
+            <bdi>${file.name || '이름 없는 파일'}</bdi>
+            <small>${file.status === 'read_failed' ? '지금 읽을 수 없음' : '파일을 열 수 없음'}</small>
+          </li>`)}
+      </ul>`}
+    <div id=${target} hidden=${!visible}>
+      ${visible && message.blocks?.map((b, index) =>
+        html`<${Display} key=${index} block=${b} />`)}
+      ${visible && !!message.media?.length &&
+        html`<${AttachmentGallery} compact attachments=${message.media} />`}
+    </div>
+  </div>`
+}

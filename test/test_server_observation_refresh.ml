@@ -211,12 +211,13 @@ let with_execution_workspace f =
         let oc = open_out path in
         Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
           output_string oc (String.concat "\n" [
-            "version = 1"; "[runtime]"; "default = \"test_provider.test_model\"";
+            "version = 1"; "[runtime]"; "default = \"main\"";
             "[providers.test_provider]"; "display-name = \"Isolated metadata fixture\"";
             "protocol = \"openai-compatible-http\""; "endpoint = \"http://127.0.0.1:1\"";
-            "[models.test_model]"; "api-name = \"test-model\""; "max-context = 8192";
-            "tools-support = true"; "streaming = true"; "[test_provider.test_model]";
-            "max-concurrent = 1"; ""]));
+            "max-concurrent = 1";
+            "[runtime.orders.main]"; "steps = [{ service = \"test_provider\", model = \"test-model\" }]";
+            "[runtime.services.test_provider.models.test-model]"; "max-context = 8192";
+            "tools-support = true"; ""]));
         (match Runtime.init_default ~config_path:path with
          | Ok () -> () | Error error -> fail error);
         ignore (Workspace.init config ~agent_name:None);

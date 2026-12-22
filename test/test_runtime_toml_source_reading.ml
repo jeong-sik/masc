@@ -15,10 +15,11 @@ endpoint = "%s"
 type = "file"
 path = "~/provider-key"
 
-[models.m]
-
 [runtime]
-default = "p.m"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "p", model = "m" }]
 |}
     endpoint
 ;;

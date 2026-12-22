@@ -1551,7 +1551,7 @@ let runtime_default_set_cmd_exit base_path port runtime_id setup_lanes fallback_
     let route =
       Masc_cli_runtime_config_remote.with_client (fun ~clock ->
         match
-          Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port
+          Masc_cli_runtime_config_remote.find_to_save ~clock ~base_path:real_base_path ~port
         with
         | Error message -> `Refused message
         | Ok Masc_cli_runtime_config_remote.No_server -> `Local
@@ -3149,71 +3149,6 @@ let runtime_serving_context_cmd =
   Cmd.v (Cmd.info "runtime-serving-context" ~doc:"Observe a selected Ollama or llama.cpp serving window with its protected credential.")
     Term.(const run $ spec $ model $ load)
 
-(* Whether the runtime answers for its account, saying why when it does not. *)
-let setup_runtime_answers (runtime : Runtime_instance.t) =
-  Printf.printf "Model connection: %s / %s\n%!" runtime.provider.display_name runtime.model.api_name;
-  if not (Runtime_tool_support.declares_tools runtime) then (
-    prerr_endline "This model has tool calling disabled, and a Keeper needs it.";
-    false)
-  else
-    let result = verify_runtime_execution runtime runtime_verification_timeout_s in
-    match result.failure with
-    | None when Runtime_verification.exit_code result = 0 ->
-      print_endline (Masc_cli_setup.ok_line "Model response and harmless tool roundtrip verified.");
-      true
-    | Some failure when Runtime_setup_batch.usage_limit failure ->
-      (* The same rule as the setup save: the provider answered for the
-         account and declined for its usage, so the connection stands.
-         The detail carries the retry hint or the usage window's reopen
-         time. *)
-      Printf.eprintf "%s: the provider declined the check for the account's usage, so the model's response and tool path were not measured.\n%!"
-        (Runtime_verification.failure_code failure);
-      Option.iter (Printf.eprintf "  %s\n%!") (Runtime_verification.failure_detail failure);
-      true
-    | None | Some _ ->
-      (match result.failure, runtime.provider.credentials with
-       | Some (Runtime_verification.Unavailable (Missing_credential _)), Some (Runtime_schema.Env key) ->
-         Printf.eprintf "Missing model credential: %s. Set this variable in the shell that starts MASC.\n" key
-       | (Some (Runtime_verification.Unavailable (Runtime_verification.Missing_credential _)), Some (Runtime_schema.File _ | Runtime_schema.Inline _))
-       | (Some (Runtime_verification.Unavailable (Runtime_verification.Missing_credential _)), None)
-       | (Some (Runtime_verification.Unavailable (Runtime_verification.Unsupported_runtime | (Runtime_verification.Tools_not_declared | (Runtime_verification.Invalid_credential _ | (Runtime_verification.Invalid_configuration _ | (Runtime_verification.Client_not_authenticated _ | (Runtime_verification.Client_not_started _ | Runtime_verification.Account_not_authorized _))))))), _)
-       | (Some (Runtime_verification.Timed_out | (Runtime_verification.Tool_not_called | (Runtime_verification.Tool_result_not_consumed | (Runtime_verification.Empty_response | (Runtime_verification.Model_unreported | (Runtime_verification.Rate_limited _ | (Runtime_verification.Quota_exhausted _ | (Runtime_verification.Provider_overloaded _ | (Runtime_verification.Provider_auth_refused _ | (Runtime_verification.Key_refused _ | (Runtime_verification.Provider_unreachable _ | (Runtime_verification.Model_not_found _ | Runtime_verification.Provider_rejected _)))))))))))), _)
-       | (None, _) -> ());
-      (* Name the cause: a refused key needs a new one, a missing model
-         another choice. *)
-      Option.iter
-        (fun failure ->
-           Printf.eprintf "%s: %s\n%!"
-             (Runtime_verification.failure_code failure)
-             (Runtime_verification.failure_message failure);
-           Option.iter
-             (Printf.eprintf "  %s\n%!")
-             (Runtime_verification.failure_detail failure))
-        result.failure;
-      false
-
-(* A turn goes on to the next call when one does not answer, so one answer is
-   enough here too. *)
-let setup_validate_runtime base_path =
-  let config_path = runtime_config_path_for_base_path base_path in
-  let failed detail =
-    prerr_endline detail;
-    1
-  in
-  match Runtime_model_catalog_boot.load_standalone_list ~config_path with
-  | Error message -> failed (Server_runtime_bootstrap.config_load_failure_diagnostic ~detail:message)
-  | Ok (runtimes, default, (_ : (string * string) list), _, lanes) ->
-    let called =
-      Runtime_verification.default_runtime_ids ~default_runtime_id:default.id ~lanes
-      |> List.filter_map (fun id ->
-        List.find_opt (fun (runtime : Runtime_instance.t) -> String.equal runtime.id id) runtimes)
-    in
-    match Masc_cli_models.ready_to_ask ~base_path with
-    | Error reasons -> failed (account_access_refused ^ " " ^ String.concat "; " reasons)
-    | Ok () ->
-      if List.exists setup_runtime_answers called then 0
-      else failed "No model Keepers would call answered. Run masc setup to connect another."
-
 let ensure_local_operator_login ~base_path ~port =
   Masc_cli_owner_upgrade.with_http (fun _sw clock ->
     Masc_cli_owner_upgrade.ensure_local_operator_login ~clock ~base_path ~port)
@@ -3226,7 +3161,7 @@ let setup_cmd_exit base_path port ~open_browser sandbox =
        default. *)
     ~initialize:(fun () ->
       Masc_cli_init.init_for_setup ~base_path ~record_default:(stdio_is_a_terminal ()))
-    ~validate_runtime:(fun () -> setup_validate_runtime base_path)
+    ~validate_runtime:(fun () -> Masc_cli_models.last_check ~base_path ~port)
     ~prepare_image:(fun ~backend ~config_root ->
       Masc_cli_sandbox_image.sandbox_image_ensure_exit ~config_root
         (Masc.Sandbox_readiness.microvm_backend backend))

@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""`masc` as the model screen of setup sees it, for tests that have no binary.
+
+The workspace is the JSON file beside this program, and `masc models` answers
+from it under the names of the real one. What a save does to a real file is
+tested with the real executable (test_models_cli). Every call is written down
+with what came on its standard input.
+"""
+import json
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+WORKSPACE = HERE / 'workspace.json'
+
+
+def say(answer):
+    print(json.dumps(answer), flush=True)
+
+
+def refuse(why, *refusals):
+    say({'error': why, 'code': 'model_settings_refused', 'refusals': refusals})
+    return 1
+
+
+def found(workspace):
+    if workspace['away'] and workspace['away'].pop(0):
+        return refuse('the server is starting')
+    default = workspace['default']
+    if default is not None:
+        default = dict(default, calls=[
+            dict(step, accounts=[account['name']]) for step in default['steps'] for account in workspace['accounts']
+            if account['service'] == step['service'] and account['name'] in step.get('accounts', [account['name']])])
+    say(dict({key: workspace[key] for key in ('accounts', 'found', 'services')},
+             revision=workspace['revision'], default=default))
+    return 0
+
+
+def connect(workspace, request):
+    if workspace['refusals']:
+        return refuse('not saved', workspace['refusals'].pop(0))
+    assert request['expected_revision'] == workspace['revision'], 'an old revision'
+    made = []
+    for wanted in request['accounts']:
+        way, service = wanted['with'], wanted.get('service')
+        for account in workspace['accounts']:
+            if account['address'] is not None and account['address'] == way.get('address'):
+                return refuse('not saved', {'code': 'already_connected', 'account': account['name']})
+        name = service or 'own-server'
+        label = wanted.get('label') or next(row['label'] for row in workspace['services'] if row['service'] == service)
+        if any(account['name'] == name for account in workspace['accounts']):
+            name, label = name + '-2', wanted.get('label') or label + ' 2'
+        workspace['accounts'].append({'name': name, 'label': label, 'service': service or name, 'home': None,
+                                      'address': way.get('address')})
+        made.append({'account': name, 'orders': [], 'jobs': [], 'seats': [],
+                     'models': workspace['served'] if 'address' in way else None})
+        for row in workspace['found']:
+            if row['service'] == service and 'key' not in way:
+                row['account'] = name
+    for change in request['changes']:
+        if change['change'] == 'set_order':
+            workspace['default'] = {'order': change['order'], 'contextLimit': change['max_context'],
+                                    'steps': change['steps'], 'firstAccounts': []}
+        elif change['change'] == 'set_service':
+            workspace['default']['firstAccounts'] = []
+        elif change['change'] == 'disconnect_account':
+            workspace['accounts'] = [row for row in workspace['accounts'] if row['name'] != change['account']]
+    workspace['revision'] += '+'
+    say({'ok': True, 'revision': workspace['revision'], 'undo': None, 'warnings': [], 'accounts': made})
+    return 0
+
+
+def check(workspace, request):
+    steps = list(enumerate(request['steps']))
+    heard = workspace['stops'].pop(0) if workspace['stops'] else len(steps)
+    for index, step in steps[:-heard - 1:-1]:
+        [account] = step['accounts']
+        silent = workspace['silent'].get(account)
+        say(dict({'step': index, 'account': account, 'answered': silent is None,
+                  'usable': silent is None or account in workspace['used_up']},
+                 **({'model': step['model'], 'seconds': 1.8} if silent is None
+                    else {'code': silent, 'message': 'the words of the binary', 'detail': None})))
+    return 0 if heard == len(steps) else refuse('the server stopped')
+
+
+def signed_in(workspace, service):
+    for account in workspace['accounts']:
+        if account['service'] == service:
+            workspace['silent'].pop(account['name'], None)
+
+
+def main():
+    arguments, typed = sys.argv[1:], '' if sys.argv[1] in ('signed-in', 'prerequisite-actions') else sys.stdin.read()
+    workspace = json.loads(WORKSPACE.read_text())
+    workspace['calls'].append([arguments, typed])
+    command, code = arguments[:2], 0
+    if command == ['models', 'found']:
+        code = found(workspace)
+    elif command == ['models', 'connect']:
+        code = connect(workspace, json.loads(typed))
+    elif command == ['models', 'listed']:
+        say({'models': workspace['served']})
+    elif command == ['models', 'check']:
+        code = check(workspace, json.loads(typed))
+    elif command[0] == 'signed-in':
+        signed_in(workspace, command[1])
+    elif command[0] == 'runtime-client-path':
+        client = arguments[arguments.index('--client') + 1]
+        say({'schema': 'masc.runtime_client_path.v1', 'client': client, 'command': client,
+             'path': str(HERE / client), 'login_args': ['login']})
+    elif command[0] == 'runtime-serving-context':
+        say(dict(workspace['serving'], model=arguments[arguments.index('--model') + 1]))
+    elif command[0] == 'prerequisite-actions' and '--execute' in arguments:
+        say({'schema': 'masc.prerequisite_action_result.v1', 'readiness': 'not_checked',
+             'status': 'commands_completed_recheck_required'})
+    elif command[0] == 'prerequisite-actions':
+        say({'schema': 'masc.prerequisite_actions.v1', 'actions': [
+            {'id': 'native', 'detail': 'its official installer', 'effect': {'kind': 'official_cli_install'}}]})
+    else:
+        raise SystemExit('the stand-in has no ' + ' '.join(arguments))
+    WORKSPACE.write_text(json.dumps(workspace))
+    raise SystemExit(code)
+
+
+if __name__ == '__main__':
+    main()

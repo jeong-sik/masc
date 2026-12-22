@@ -1927,7 +1927,7 @@ class ScriptDesk:
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             self._reviewed_origin(row, submitted, actor, now)
             note = plain(feedback, 600) if feedback is not None else None
-            self._check_panel_feedback(submitted, note)
+            self._check_panel_feedback(submitted, note or row["feedback"])
             expected = submitted.get("excerpt_id") if verdict == Verdict.APPROVE else None
             if verified_excerpt_id != expected:
                 raise ValueError("Confirm the reviewed excerpt ID only when approving its exact script")
@@ -1961,13 +1961,12 @@ class ScriptDesk:
         if verdict in (Verdict.REVISE, Verdict.RESELECT):
             mark_effect()
             return result
+        approval = Approval(script_id, revision, actor, grant, note)
         if self._awaiting_recording(row):
             # Approving again asks for the next attempt now. The pause may have grown long.
-            again = Approval(script_id, revision, actor, grant, note or row["feedback"])
-            self._keep_approval(again).due = 0.0
+            self._keep_approval(approval).due = 0.0
             mark_effect()
             return self._summary(self._get(script_id))
-        approval = Approval(script_id, revision, actor, grant, note)
         try:
             await self._record(row, approval, mark_effect)
         except SpeechUnavailable as exc:
@@ -2029,18 +2028,17 @@ class ScriptDesk:
         now = float(self.air.clock())
         with self.store.transaction():
             row = self.check_approval(approval, now)
-            self._save_approval(approval, row["copy_json"], now)
+            self._save_approval(approval, now)
         return self._retakes.setdefault(row["channel"], {}).setdefault(
             (approval.script_id, approval.revision), _Retake())
 
-    def _save_approval(self, approval: Approval, copy_json: str, now: float) -> None:
-        # Recording an earlier decision keeps the time the editor made it.
+    def _save_approval(self, approval: Approval, now: float) -> None:
+        # Approving again keeps the time of the decision, and its feedback unless there is new feedback.
         self.db.execute(
             """UPDATE radio_script_versions
-               SET reviewer=?, decision=?, feedback=?, reviewed_at=COALESCE(reviewed_at, ?), copy_json=?
+               SET reviewer=?, decision=?, feedback=COALESCE(?, feedback), reviewed_at=COALESCE(reviewed_at, ?)
                WHERE script_id=? AND revision=?""",
-            (approval.reviewer, Verdict.APPROVE, approval.feedback, now, copy_json,
-             approval.script_id, approval.revision),
+            (approval.reviewer, Verdict.APPROVE, approval.feedback, now, approval.script_id, approval.revision),
         )
 
     def _postpone(self, retake: _Retake) -> None:
@@ -2051,7 +2049,7 @@ class ScriptDesk:
     def _unrecorded(self, channel: str) -> list[Row]:
         """Approved copies that have no audio yet, oldest first."""
         return self.db.execute(
-            """SELECT s.*, v.copy_json, v.review_event_id, v.reviewer, v.feedback
+            """SELECT s.*, v.copy_json, v.review_event_id, v.reviewer
                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state=? AND v.decision=? ORDER BY s.rowid""",
             (channel, State.REVIEW, Verdict.APPROVE),
@@ -2078,7 +2076,7 @@ class ScriptDesk:
         """One attempt beside the presenter. Slow engines must not hold the microphone."""
         key = row["script_id"], row["revision"]
         try:
-            await self._record(row, Approval(*key, row["reviewer"], row["review_event_id"], row["feedback"]),
+            await self._record(row, Approval(*key, row["reviewer"], row["review_event_id"], feedback=None),
                                turn=self.air._side_turn(row["channel"]))
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
             self._refuse_retake(row, retake, exc)
@@ -2116,7 +2114,7 @@ class ScriptDesk:
             raise ValueError("The programme, recording or approved copy changed")
         copy = json.loads(row["copy_json"])
         # The station can enable review while the presenter is recording.
-        self._check_panel_feedback(copy, approval.feedback)
+        self._check_panel_feedback(copy, approval.feedback or row["feedback"])
         row["music_offer"] = self._reviewed_origin(row, copy, approval.reviewer, now)
         return row
 
@@ -2127,7 +2125,8 @@ class ScriptDesk:
         # approval, including both later cuts. Keep the spoken copy unchanged.
         if row["music_offer"] != copy.get("music_offer"):
             copy["music_offer"] = row["music_offer"]
-            row["copy_json"] = json.dumps(copy, ensure_ascii=False)
+            self.db.execute("UPDATE radio_script_versions SET copy_json=? WHERE script_id=? AND revision=?",
+                            (json.dumps(copy, ensure_ascii=False), approval.script_id, approval.revision))
         if (voice["speaker"] != row["author"] or voice["channel"] != row["channel"]
                 or voice["text"] != copy["text"] or _recording(track["track"] if track else None) != copy["recording"]
                 or (track["text"] if track else None) != copy["listen_for"]):
@@ -2142,7 +2141,8 @@ class ScriptDesk:
             raise NoAirtime("There is no room for the introduction and handoff in this programme.", too_long=True)
         if copy["request_id"]:
             self._check_request(copy["request_id"])
-        self._save_approval(approval, row["copy_json"], now)
+        if not self._awaiting_recording(row):  # The station records a decision that is already stored.
+            self._save_approval(approval, now)
         self.db.execute(
             "UPDATE radio_scripts SET state=?, voice_segment_id=?, track_segment_id=? WHERE script_id=?",
             (State.QUEUED, voice["id"], track["id"] if track else None, approval.script_id),

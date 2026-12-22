@@ -10472,37 +10472,48 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def approve_again(self, ref, *, first, second, meanwhile=lambda: None):
         """No engine answers the first approval or one more attempt. The same editor approves once more."""
-        grant, _ = self.retain_review(ref)
         self.engine, self.voice.synthesize = self.voice.synthesize, AsyncMock(return_value=(None, 0.0))
-        decide = dict(who=EDITOR, tool="radio_script_review", grant=grant, **ref, decision="approve")
-        await self.call(**decide, **first)
+        await self.review(EDITOR, **ref, decision="approve", **first)
         meanwhile()
         await self.next_recording()
         self.voice.synthesize = self.engine
         await self.air.tick()
         self.assertFalse(self.air.scripts.recordings)  # The pause has grown to a minute.
-        self.assertTrue((await self.call(**decide, **second))["awaiting_recording"])
+        self.assertTrue((await self.review(EDITOR, **ref, decision="approve", **second))["awaiting_recording"])
         await self.air.tick()
         await asyncio.gather(*self.air.scripts.recordings.values())
         return await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
 
-    async def test_approving_again_asks_for_the_next_recording_at_once(self):
-        done = await self.approve_again(await self.draft(), first={"feedback": "편지를 쓰던 순간이 잘 들려요."}, second={})
-        self.assertEqual((done["state"], done["history"][0]["feedback"]), ("queued", "편지를 쓰던 순간이 잘 들려요."))
-
-    async def test_approving_again_can_add_the_feedback_that_a_new_rule_asks_for(self):
+    async def question_for_a_guest(self):
         self.air.prepare_panel = True
         self.air.wired_outputs.add("mic-host-a")
         await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"])  # Time for the guest.
-        ref = await self.draft(track_id=None, text="같은 북소리가 왜 다르게 들릴까요?", ask_guest="guest-c")
+        return await self.draft(track_id=None, text="같은 북소리가 왜 다르게 들릴까요?", ask_guest="guest-c")
 
-        def review_answers_too():
-            self.cfg.write_text(STATION.replace("[station]", "[station]\nreview_prepared_replies = true"))
-            self.cfg_live.reload_strict()
+    def review_answers_too(self):
+        """From now on approving a question for a guest needs feedback."""
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nreview_prepared_replies = true"))
+        self.cfg_live.reload_strict()
 
-        done = await self.approve_again(ref, first={}, second={"feedback": "듣는 법을 묻습니다."},
-                                        meanwhile=review_answers_too)
+    async def test_approving_again_records_at_once_and_keeps_the_feedback(self):
+        self.review_answers_too()
+        done = await self.approve_again(await self.question_for_a_guest(), first={"feedback": "듣는 법을 묻습니다."}, second={})
         self.assertEqual((done["state"], done["history"][0]["feedback"]), ("queued", "듣는 법을 묻습니다."))
+
+    async def test_approving_again_can_add_the_feedback_that_a_new_rule_asks_for(self):
+        done = await self.approve_again(await self.question_for_a_guest(), first={},
+                                        second={"feedback": "듣는 법을 묻습니다."}, meanwhile=self.review_answers_too)
+        self.assertEqual((done["state"], done["history"][0]["feedback"]), ("queued", "듣는 법을 묻습니다."))
+
+    async def test_an_attempt_under_way_does_not_undo_a_later_approval(self):
+        ref = await self.draft()
+        answer = await self.hang_recording(ref)
+        await self.review("editor-c", **ref, decision="approve", feedback="숨소리를 남긴 게 좋아요.")
+        answer.set()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        done = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((done["state"], len(self.voice.calls)), ("queued", 1))
+        self.assertEqual([done["history"][0][k] for k in ("reviewer", "feedback")], ["editor-c", "숨소리를 남긴 게 좋아요."])
 
     async def test_an_attempt_that_fails_to_set_its_next_time_does_not_block_that_attempt(self):
         ref = await self.draft()

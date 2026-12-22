@@ -27,6 +27,7 @@ export type ScoreProfileChoice = 'score-tab' | 'tab' | 'score'
 const MIN_SCORE_WIDTH_PX = 560
 const RESIZE_DEBOUNCE_MS = 140
 const SYNTH_BUFFER_MS = 320
+const SYNTH_SAMPLE_RATE = 44_100
 const AUDIO_CHUNK_FRAMES = 4096
 const AUDIO_SCHEDULE_AHEAD_SEC = 0.25
 const AUDIO_PUMP_INTERVAL_MS = 45
@@ -649,11 +650,11 @@ class SimpleEmitterOfT<T> {
   }
 }
 
-function resolveAudioContextCtor(): (new () => AudioContext) | null {
+function resolveAudioContextCtor(): (new (options: AudioContextOptions) => AudioContext) | null {
   if (typeof window === 'undefined') return null
   const w = window as unknown as {
-    AudioContext?: new () => AudioContext
-    webkitAudioContext?: new () => AudioContext
+    AudioContext?: new (options: AudioContextOptions) => AudioContext
+    webkitAudioContext?: new (options: AudioContextOptions) => AudioContext
   }
   return w.AudioContext ?? w.webkitAudioContext ?? null
 }
@@ -676,11 +677,10 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
   private nextScheduleTime = 0
   private pumpTimer: number | null = null
   private activeSources = new Set<AudioBufferSourceNode>()
-  private targetBufferFrames = 44100 * 0.35
+  private targetBufferFrames = SYNTH_SAMPLE_RATE * 0.35
 
-  get sampleRate(): number {
-    return this.ctx?.sampleRate ?? 44100
-  }
+  // The synth takes this rate when it is made, before there is a context.
+  readonly sampleRate = SYNTH_SAMPLE_RATE
 
   open(bufferTimeInMilliseconds: number): void {
     const AudioCtx = resolveAudioContextCtor()
@@ -688,7 +688,8 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
       throw new Error('이 환경에서는 Web Audio API(AudioContext)를 사용할 수 없습니다.')
     }
     if (!this.ctx) {
-      this.ctx = new AudioCtx()
+      // Speakers often run at another rate. The browser converts to it.
+      this.ctx = new AudioCtx({ sampleRate: this.sampleRate })
     }
     this.targetBufferFrames = Math.max(
       AUDIO_CHUNK_FRAMES * 2,

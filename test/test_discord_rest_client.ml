@@ -372,23 +372,23 @@ let test_build_edit_request_short_content_not_truncated () =
 
 let test_parse_response_2xx_with_id_returns_ok () =
   let body =
-    {|{"id":"MSG123","channel_id":"CH","content":"hi","author":{"id":"BOT"}}|}
+    {|{"id":"123456789012345678","channel_id":"42","content":"hi","author":{"id":"31"}}|}
   in
   match R.parse_response ~status:200 ~body () with
-  | Ok "MSG123" -> ()
-  | Ok other -> failf "expected MSG123, got %s" other
+  | Ok id -> check string "created message id" "123456789012345678" id
   | Error e ->
       failf "expected Ok, got %s"
         (Format.asprintf "%a" R.pp_error e)
 
-let test_parse_response_2xx_without_id_is_other () =
-  let body = {|{"foo":"bar"}|} in
-  match R.parse_response ~status:201 ~body () with
-  | Error (R.Other _) -> ()
-  | Ok _ -> fail "expected Error Other for 2xx without id"
-  | Error e ->
-      failf "expected Other, got %s"
-        (Format.asprintf "%a" R.pp_error e)
+let test_parse_response_2xx_without_snowflake_is_other () =
+  List.iter (fun body ->
+    match R.parse_response ~status:201 ~body () with
+    | Error (R.Other _ as error) ->
+      check bool "missing delivery evidence leaves the outcome unknown" false
+        (R.rejected_before_effect error)
+    | Ok _ -> fail "accepted a response without a valid message id"
+    | Error e -> failf "expected Other, got %a" R.pp_error e)
+    [ {|{}|}; {|{"id":123}|}; {|{"id":""}|}; {|{"id":"123x"}|} ]
 
 let test_parse_response_rejects_duplicate_id () =
   let body = {|{"id":"first","id":"second"}|} in
@@ -1134,9 +1134,72 @@ let test_document_request_size () =
   | Ok _ -> fail "accepted one extra byte across three uploads"
 ;;
 
+let test_files_invalid_utf8 () =
+  let file = test_upload ~filename:"a.bin" ~media_type:"application/octet-stream" "\xff" in
+  let content = "caption\xe2\x82" in
+  check bool "invalid caption refused by metadata preflight" true
+    (Result.is_error (R.preflight_files ~content ~files:(R.metadata_of_upload file, []) ()));
+  check bool "invalid caption refused before assembly" true
+    (Result.is_error (R.prepare_files ~channel_id:"123" ~content ~files:(file, []) ()))
+;;
+
+let test_files_request_size () =
+  let ok = function Ok value -> value | Error detail -> fail detail in
+  let filename = "자료.txt" and media_type = "text/plain" in
+  let content = "분기별\n금액 \"원\"" in
+  let prepare file =
+    R.prepare_files ~channel_id:"123" ~reply_to_message_id:"444"
+      ~allowed_user_mentions:["21"] ~content ~files:(file, []) ()
+  in
+  let file bytes = test_upload ~filename ~media_type bytes in
+  let wire request =
+    let _, _, body = R.build_document_request ~token:"unused" request in
+    body in
+  let overhead = String.length (wire (ok (prepare (file "")))) in
+  let n = R.max_message_request_bytes - overhead in
+  let preflight size =
+    let meta = ok (R.upload_metadata ~filename ~media_type size) in
+    R.preflight_files ~reply_to_message_id:"444" ~allowed_user_mentions:["21"]
+      ~content ~files:(meta, []) ()
+  in
+  ok (preflight n);
+  check bool "one byte beyond limit" true (Result.is_error (preflight (n + 1)));
+  let actual = ok (prepare (file (String.make n 'a'))) in
+  check int "wire and metadata agree" R.max_message_request_bytes (String.length (wire actual));
+  check bool "multipart boundary and nonce are stable" true (wire actual = wire actual);
+  let over = file (String.make (n + 1) 'a') in
+  (match prepare over with
+   | Error detail -> check bool "nothing posted" true (R.rejected_before_effect (R.Request_refused detail))
+   | Ok _ -> fail "expected a local refusal");
+  let tiny = file "1" in
+  check bool "upload count checked before delivery" true
+    (Result.is_error (R.prepare_files ~channel_id:"123"
+       ~files:(tiny, List.init R.max_files_per_message (fun _ -> tiny)) ()))
+;;
+
+let test_chunk_walk () =
+  List.iter (fun unit ->
+    List.iter (fun count ->
+      let body = String.concat "" (List.init count (fun _ -> unit)) in
+      List.iter (fun limit ->
+        let chunks = R.chunks body ~limit |> List.of_seq in
+        check string "lossless" body (String.concat "" chunks);
+        check bool "within limit and whole scalars" true
+          (List.for_all (fun text ->
+            text <> "" && String.is_valid_utf_8 text
+            && (limit <= 0 || count_codepoints text <= limit)) chunks))
+        [0; 1; 7; 2000])
+      [0; 1; 2; 1999; 2000; 2001; 4000])
+    ["a";"한";"🌿";"a\n한🌿"]
+;;
+
 let () =
   run "discord_rest_client"
-    [ ( "component documents"
+    [ ( "delivery"
+      , [ test_case "sizing files before delivery" `Quick test_files_request_size
+        ; test_case "file captions must be valid UTF-8" `Quick test_files_invalid_utf8
+        ; test_case "UTF-8 chunk traversal" `Quick test_chunk_walk ] )
+    ; ( "component documents"
       , [ test_case "JSON, reply, mentions, nonce and withdrawal" `Quick test_document_json
         ; test_case "multipart gallery and audio" `Quick test_document_files
         ; test_case "complete multipart request size" `Quick test_document_request_size ] )
@@ -1249,8 +1312,8 @@ let () =
     ; ( "parse_response"
       , [ test_case "2xx with id => Ok id" `Quick
             test_parse_response_2xx_with_id_returns_ok
-        ; test_case "2xx without id => Other" `Quick
-            test_parse_response_2xx_without_id_is_other
+        ; test_case "2xx without a valid snowflake => Other" `Quick
+            test_parse_response_2xx_without_snowflake_is_other
         ; test_case "duplicate response id => Other" `Quick
             test_parse_response_rejects_duplicate_id
         ; test_case "2xx non-JSON => Other" `Quick

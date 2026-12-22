@@ -126,6 +126,7 @@ module Make (Gate : GATE) = struct
   let discord_rest_error (error : Discord_rest_client.error) =
     let code =
       match error with
+      | Request_refused _ -> Tool_args.Validation_error
       | Delivery_withdrawn -> Tool_args.Permission_denied
       | Delivery_unverified -> Tool_args.Internal_error
       | Network _ -> Tool_args.External_service_unavailable
@@ -1224,9 +1225,9 @@ module Make (Gate : GATE) = struct
       let* request, uploads = Keeper_discord_post_files.prepare_document
         ~base_path ~channel_id ?reply_to_message_id document in
       Ok (Presentation (request, uploads))
-    | Replay_discord_post { document = None; _ } ->
+    | Replay_discord_post { document = None; mention_user_ids; _ } ->
       let* attachments = Keeper_discord_post_files.prepare ~base_path files in
-      let text, attachments = Keeper_discord_post_files.with_figures ~content attachments in
+      let text, attachments = Keeper_discord_post_files.with_figures ?reply_to_message_id ~mention_user_ids ~content attachments in
       Ok (Ordinary (text, attachments))
     | Replay_discord_ask_post _ -> Ok (Ordinary (content, None))
     | Replay_slack_post _ | Replay_native_post _ -> Error "not a Discord post"
@@ -2866,6 +2867,13 @@ module Make (Gate : GATE) = struct
         ~class_:Tool_result.Policy_rejection
         ~effect_disposition:Tool_result.Proven_pre_effect
         (Keeper_surface_post.error_json "content is required and must be non-empty.")
+    else if Keeper_continuation_channel.kind_of_channel_word surface
+            = Keeper_continuation_channel.Kind_discord
+            && not (String.is_valid_utf_8 content) then
+      fail
+        ~class_:Tool_result.Policy_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        (Keeper_surface_post.error_json "Discord content must be valid UTF-8")
     else match Keeper_surface_post.user_mentions_of_args ~surface args with
     | Error message ->
       fail
@@ -3182,9 +3190,14 @@ module Make (Gate : GATE) = struct
            | Keeper_surface_post.To_discord { channel_id } ->
         (match
           let open Result.Syntax in
-          let* () = Option.fold ~none:(Ok ())
-            ~some:(Keeper_discord_post_files.validate_document ~base_path ~channel_id
-                     ?reply_to_message_id) document in
+          let* () = match document with
+            | Some doc ->
+              Keeper_discord_post_files.validate_document ~base_path ~channel_id
+                ?reply_to_message_id doc
+            | None ->
+              Keeper_discord_post_files.validate_uploads ~base_path ~content:safe_content
+                ?reply_to_message_id ~mention_user_ids discord_files
+          in
           Keeper_discord_post_files.promoted ~base_path discord_files
         with
         | Error message ->

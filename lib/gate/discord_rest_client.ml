@@ -8,6 +8,7 @@ type denial = Withdrawn | Unverifiable
 type authorization = unit -> (unit, denial) result
 
 type error =
+  | Request_refused of string
   | Delivery_withdrawn
   | Delivery_unverified
   | Network of string
@@ -17,6 +18,7 @@ type error =
   | Other of { request_id : string; reason : string; body_bytes : int }
 
 let pp_error fmt = function
+  | Request_refused detail -> Format.pp_print_string fmt detail
   | Delivery_withdrawn -> Format.pp_print_string fmt "Discord delivery no longer authorized"
   | Delivery_unverified -> Format.pp_print_string fmt "Discord delivery authorization could not be verified"
   | Network msg -> Format.fprintf fmt "network: %s" msg
@@ -37,7 +39,7 @@ let http_too_many_requests = 429
 let http_request_timeout = 408
 
 let rejected_before_effect = function
-  | Delivery_withdrawn | Delivery_unverified | Rate_limited _ -> true
+  | Request_refused _ | Delivery_withdrawn | Delivery_unverified | Rate_limited _ -> true
   | Http_status { code = status; _ } | Discord_api { http_status = status; _ } ->
     status >= 400 && status < 500 && status <> http_request_timeout
   | Network _ | Other _ -> false
@@ -62,7 +64,7 @@ let with_rate_limit_wait ?(authorize = fun () -> Ok ()) ?clock request =
        Eio.Time.sleep clock retry_after_sec;
        send ()
      | Some _ | None -> Error limited)
-  | Error ((Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _) as error) -> Error error
+  | Error ((Request_refused _ | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _) as error) -> Error error
 
 let request_sequence = Atomic.make 0
 
@@ -439,12 +441,12 @@ let parse_response ?request_id ~status ~body () =
              })
     | Ok json ->
         (match Gate_rest_json.string_field "id" json with
-         | Some id -> Ok id
-         | None ->
+         | Some id when Result.is_ok (snowflake_of_string id) -> Ok id
+         | Some _ | None ->
            Error
              (Other
                 { request_id
-                ; reason = "2xx response missing 'id' string"
+                ; reason = "2xx response missing a valid Discord 'id' snowflake"
                 ; body_bytes = String.length body
                 }))
   else
@@ -493,7 +495,7 @@ let with_retry_after ~request_id ~status ~headers result =
       let retry_after_sec =
         match error with
         | Rate_limited { retry_after_sec; _ } -> max seconds retry_after_sec
-        | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ -> seconds
+        | Request_refused _ | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ -> seconds
       in
       Error (Rate_limited { request_id; retry_after_sec })
 ;;
@@ -579,36 +581,39 @@ let send_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout
          request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body
            ~request_id:(next_request_id "send") parse_response)
 
-(* Byte length of the UTF-8 sequence whose lead byte is [c]. An invalid
-   lead byte counts as 1 so iteration always makes progress. *)
-let utf8_lead_len c =
-  if c land 0x80 = 0 then 1
-  else if c land 0xE0 = 0xC0 then 2
-  else if c land 0xF0 = 0xE0 then 3
-  else if c land 0xF8 = 0xF0 then 4
-  else 1
+(* Scan a UTF-8 string by index so cutting a long response never makes
+   a copy of everything after the cut. *)
+let chunk_end text ~start ~limit =
+  let size = String.length text in
+  let rec walk pos remaining =
+    if pos >= size || remaining = 0 then pos
+    else
+      let width = String.get_utf_8_uchar text pos |> Uchar.utf_decode_length in
+      walk (pos + width) (remaining - 1)
+  in
+  if limit <= 0 || size - start <= limit then size else walk start limit
+;;
 
-(* Split [s] at the byte offset following its first [limit] Unicode
-   scalar values. Returns [(head, tail)] where [head] is a valid-UTF-8
-   prefix of at most [limit] codepoints and [tail] is the remainder ([""]
-   when [s] already fits). Discord measures message length in Unicode
-   scalar units, so cutting on codepoint (not byte) boundaries avoids both
-   the 400 rejection a mid-codepoint byte cut produces and the needless
-   over-chunking of multi-byte text (e.g. Korean, 3 bytes/char). *)
-let split_at_codepoint s ~limit =
-  let n = String.length s in
-  if limit <= 0 || n = 0 then (s, "")
-  else begin
-    let rec walk pos cps =
-      if pos >= n then (s, "")
-      else if cps >= limit then
-        (String.sub s 0 pos, String.sub s pos (n - pos))
-      else
-        let step = min (utf8_lead_len (Char.code s.[pos])) (n - pos) in
-        walk (pos + step) (cps + 1)
-    in
-    walk 0 0
-  end
+let split_at_codepoint text ~limit =
+  let size = String.length text in
+  let cut = chunk_end text ~start:0 ~limit in
+  if cut = size then text, ""
+  else String.sub text 0 cut, String.sub text cut (size - cut)
+;;
+
+let chunks text ~limit =
+  let size = String.length text in
+  let next start =
+    if start >= size then None
+    else
+      let stop = chunk_end text ~start ~limit in
+      let part =
+        if start = 0 && stop = size then text else String.sub text start (stop - start)
+      in
+      Some (part, stop)
+  in
+  Seq.unfold next 0
+;;
 
 (* Truncate content to Discord's message_content_limit for PATCH edits,
    on a codepoint boundary so the result is valid UTF-8.
@@ -1048,6 +1053,10 @@ let upload_metadata ~filename ~media_type ?description byte_size =
   if byte_size < 0 then Error "Discord upload byte count cannot be negative"
   else checked_upload ~filename ~media_type ?description byte_size
 
+let metadata_of_upload file =
+  { file with upload_bytes = String.length file.upload_bytes }
+;;
+
 let upload_filename upload = upload.upload_filename
 let upload_media_type upload = upload.upload_media_type
 let upload_byte_size upload = String.length upload.upload_bytes
@@ -1172,17 +1181,6 @@ let build_upload_request ~token ~channel_id ~boundary ?content
   in
   multipart_message_request ~token ~channel_id ~boundary ~payload files
 
-(* A minted boundary occurs in a part with probability about bytes / 16^48;
-   a fresh one is drawn until none does. *)
-let rec encode_with_fresh_boundary build =
-  match build (fresh_boundary ()) with
-  | Error Boundary_in_payload -> encode_with_fresh_boundary build
-  | Ok encoded -> encoded
-
-let post_multipart ?clock ~timeout_sec ~request_kind (url, headers, body) =
-  request ?clock ~timeout_sec ~url ~headers ~body ~method_:`POST
-    ~request_id:(next_request_id request_kind) parse_response
-
 type document =
   { destination : snowflake
   ; body : message_body }
@@ -1197,61 +1195,83 @@ let check_message_size ~length parts =
   in
   check max_message_request_bytes parts
 
-(* Nonces and boundaries are fixed-width hex so their byte counts survive
-   a fresh draw after approval, including a boundary collision retry. *)
-let checked_document ~literal ~length ~channel_id ~reply_to_message_id ~uploads presentation =
+(* All Create Message variants share these checks. Metadata and bytes
+   traverse identical fields. The two encoders differ only in what a
+   fragment holds. Nonces and boundaries are fixed-width hex. *)
+let reply_to = function
+  | None -> Ok None
+  | Some id -> Result.map Option.some (snowflake_of_string id)
+;;
+
+let message_payload ~message_fields ~reply_to_message_id ~allowed_user_mentions
+    ~nonce files =
   let open Result.Syntax in
-  let* destination = snowflake_of_string channel_id in
-  let* reply_to_message_id = match reply_to_message_id with
-    | None -> Ok None
-    | Some id -> Result.map Option.some (snowflake_of_string id)
-  in
+  let* reply_to_message_id = reply_to reply_to_message_id in
   let* allowed_user_mentions =
     List.fold_right (fun user result ->
       let* id = snowflake_of_string user in
       let* rest = result in
-      Ok (id :: rest)) (Discord_document.mention_user_ids presentation) (Ok [])
+      Ok (id :: rest)) allowed_user_mentions (Ok [])
   in
-  let* () = if List.compare_length_with uploads max_files_per_message > 0
+  let* () = if List.compare_length_with files max_files_per_message > 0
     then Error "too many attachments for one Discord message" else Ok () in
+  Ok (post_payload_json ~message_fields ~reply_to_message_id ~allowed_user_mentions
+    ~nonce:(Some nonce) files)
+;;
+
+let checked_parts ~literal ~length ~payload files =
+  let open Result.Syntax in
+  match files with
+  | [] ->
+    let* () = check_message_size ~length [literal payload] in
+    Ok None
+  | _ :: _ ->
+    let boundary = fresh_boundary () in
+    let parts = multipart_parts ~literal boundary ~payload files in
+    let* () = check_message_size ~length parts in
+    Ok (Some (boundary, parts))
+;;
+
+let preflight ~payload files =
+  Result.map (fun _ -> ())
+    (checked_parts ~literal:String.length ~length:Fun.id ~payload files)
+;;
+
+let rec assemble destination ~payload files =
+  let open Result.Syntax in
+  let* multipart = checked_parts ~literal:Fun.id ~length:String.length ~payload files in
+  match multipart with
+  | None -> Ok { destination; body = Json payload }
+  | Some (boundary, parts) ->
+    if boundary_in_payload boundary ~payload files then assemble destination ~payload files
+    else Ok { destination; body = Multipart (boundary, String.concat "" parts) }
+;;
+
+let document_payload ~reply_to_message_id ~uploads presentation =
+  let open Result.Syntax in
   let* message_fields = Discord_document.fields presentation
     ~uploads:(List.map (fun (id, file) ->
       id, upload_filename file, upload_media_type file) uploads)
   in
   let files = List.map snd uploads in
-  let payload = post_payload_json ~message_fields ~reply_to_message_id
-    ~allowed_user_mentions ~nonce:(Some (fresh_nonce ())) files in
-  let* multipart =
-    match files with
-    | [] ->
-      let* () = check_message_size ~length [literal payload] in
-      Ok None
-    | _ :: _ ->
-      let boundary = fresh_boundary () in
-      let parts = multipart_parts ~literal boundary ~payload files in
-      let* () = check_message_size ~length parts in
-      Ok (Some (boundary, parts))
-  in
-  Ok (destination, payload, multipart)
+  let* payload = message_payload ~message_fields ~reply_to_message_id
+    ~allowed_user_mentions:(Discord_document.mention_user_ids presentation)
+    ~nonce:(fresh_nonce ()) files in
+  Ok (payload, files)
 ;;
 
 let preflight_document ~channel_id ?reply_to_message_id ~uploads presentation =
-  Result.map (fun _ -> ())
-    (checked_document ~literal:String.length ~length:Fun.id
-       ~channel_id ~reply_to_message_id ~uploads presentation)
+  let open Result.Syntax in
+  let* _destination = snowflake_of_string channel_id in
+  let* payload, files = document_payload ~reply_to_message_id ~uploads presentation in
+  preflight ~payload files
 ;;
 
-let rec prepare_document ~channel_id ?reply_to_message_id ~uploads presentation =
+let prepare_document ~channel_id ?reply_to_message_id ~uploads presentation =
   let open Result.Syntax in
-  let* destination, payload, multipart =
-    checked_document ~literal:Fun.id ~length:String.length
-      ~channel_id ~reply_to_message_id ~uploads presentation in
-  match multipart with
-  | None -> Ok { destination; body = Json payload }
-  | Some (boundary, parts) ->
-    if boundary_in_payload boundary ~payload (List.map snd uploads) then
-      prepare_document ~channel_id ?reply_to_message_id ~uploads presentation
-    else Ok { destination; body = Multipart (boundary, String.concat "" parts) }
+  let* destination = snowflake_of_string channel_id in
+  let* payload, files = document_payload ~reply_to_message_id ~uploads presentation in
+  assemble destination ~payload files
 ;;
 
 let build_document_request ~token { destination; body } =
@@ -1266,31 +1286,52 @@ let post_document ~authorize ?clock ~token document =
       ~request_id:(next_request_id "document") parse_response)
 ;;
 
-let parse_rest_snowflake id =
-  snowflake_of_string id |> Result.map_error (fun message -> Network message)
+let file_payload ~content ~reply_to_message_id ~allowed_user_mentions ~nonce
+    ~files:(first, rest) =
+  let open Result.Syntax in
+  let files = first :: rest in
+  let* message_fields = match content with
+    | None -> Ok []
+    | Some text when not (String.is_valid_utf_8 text) ->
+      Error "Discord content must be valid UTF-8"
+    | Some text when String_util.utf8_length text <= message_content_limit ->
+      Ok [ "content", `String text ]
+    | Some _ -> Error "content exceeds the Discord message limit"
+  in
+  let* payload = message_payload ~message_fields ~reply_to_message_id ~allowed_user_mentions
+    ~nonce files in
+  Ok (payload, files)
+;;
 
-let parse_reply_to = function
-  | None -> Ok None
-  | Some id -> parse_rest_snowflake id |> Result.map Option.some
+let preflight_files ?content ?reply_to_message_id ?(allowed_user_mentions = []) ~files () =
+  let open Result.Syntax in
+  let* payload, files = file_payload ~content ~reply_to_message_id ~allowed_user_mentions
+    ~nonce:(fresh_nonce ()) ~files in
+  preflight ~payload files
+;;
+
+let prepare_files ~channel_id ?content ?reply_to_message_id ?(allowed_user_mentions = [])
+    ?(nonce = fresh_nonce ()) ~files () =
+  let open Result.Syntax in
+  let* destination = snowflake_of_string channel_id in
+  let* payload, files = file_payload ~content ~reply_to_message_id ~allowed_user_mentions
+    ~nonce ~files in
+  assemble destination ~payload files
+;;
+
+let post_upload ?clock ~timeout_sec ~token ~request_kind = function
+  | Error detail -> Error (Request_refused detail)
+  | Ok document ->
+    let url, headers, body = build_document_request ~token document in
+    request ?clock ~timeout_sec ~url ~headers ~body ~method_:`POST
+      ~request_id:(next_request_id request_kind) parse_response
+;;
 
 let send_files ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel_id ?content ?reply_to_message_id
-    ?(allowed_user_mentions = []) ?nonce ~files () =
-  let open Result.Syntax in
-  let* channel_id = parse_rest_snowflake channel_id in
-  let* allowed_user_mentions =
-    List.fold_right
-      (fun id acc ->
-         let* acc = acc in
-         let* id = parse_rest_snowflake id in
-         Ok (id :: acc))
-      allowed_user_mentions (Ok [])
-  in
-  let* reply_to_message_id = parse_reply_to reply_to_message_id in
-  encode_with_fresh_boundary (fun boundary ->
-    build_upload_request ~token ~channel_id ~boundary ?content
-      ?reply_to_message_id ~allowed_user_mentions ?nonce ~files ())
-  |> post_multipart ?clock ~timeout_sec ~request_kind:"upload"
+    ?allowed_user_mentions ?nonce ~files () =
+  prepare_files ~channel_id ?content ?reply_to_message_id ?allowed_user_mentions ?nonce ~files ()
+  |> post_upload ?clock ~timeout_sec ~token ~request_kind:"upload"
 
 (* ── Voice message ───────────────────────────────────────────────── *)
 
@@ -1362,13 +1403,23 @@ let build_voice_message_request ~token ~channel_id ~boundary
   multipart_message_request ~token ~channel_id ~boundary ~payload
     [ voice_clip_upload clip ]
 
+let preflight_voice_message ?reply_to_message_id clip =
+  let open Result.Syntax in
+  let* reply_to_message_id = reply_to reply_to_message_id in
+  let payload = voice_message_payload_json ~reply_to_message_id clip in
+  preflight ~payload [metadata_of_upload (voice_clip_upload clip)]
+;;
+
+let prepare_voice_message ~channel_id ?reply_to_message_id clip =
+  let open Result.Syntax in
+  let* destination = snowflake_of_string channel_id in
+  let* reply_to_message_id = reply_to reply_to_message_id in
+  let payload = voice_message_payload_json ~reply_to_message_id clip in
+  assemble destination ~payload [voice_clip_upload clip]
+;;
+
 let send_voice_message ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec) ~token
     ~channel_id ?reply_to_message_id ~clip () =
-  let open Result.Syntax in
-  let* channel_id = parse_rest_snowflake channel_id in
-  let* reply_to_message_id = parse_reply_to reply_to_message_id in
-  encode_with_fresh_boundary (fun boundary ->
-    build_voice_message_request ~token ~channel_id ~boundary
-      ?reply_to_message_id ~clip ())
-  |> post_multipart ?clock ~timeout_sec ~request_kind:"voice"
+  prepare_voice_message ~channel_id ?reply_to_message_id clip
+  |> post_upload ?clock ~timeout_sec ~token ~request_kind:"voice"

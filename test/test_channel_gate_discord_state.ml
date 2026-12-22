@@ -1076,6 +1076,70 @@ let test_thread_registry_round_trip () =
     (Discord_state.is_known_thread ~channel_id:thread_id);
   check int "count restored" before (Discord_state.registered_thread_count ())
 
+let test_multibyte_mention_post () =
+  let content = String.concat "" (List.init 1994 (fun _ -> "한")) in
+  let chunks = Discord_state.For_testing.message_chunks_with_mentions ~limit:2000
+    ~content ~mention_user_ids:["21"] in
+  match chunks with
+  | [message] ->
+    check string "mention uses six characters including newline"
+      ("<@21>\n" ^ content) message.content;
+    check (list string) "only the supplied ID" ["21"] message.allowed_user_mentions
+  | _ -> fail "a Korean message fitting the character limit was split"
+;;
+
+let test_no_prefix_for_unpostable_upload () =
+  let module R = Discord_rest_client in
+  let ok = function Ok x -> x | Error message -> fail message in
+  let pair f = f "one.bin", [f "two.bin"] in
+  let half = String.make (R.max_message_request_bytes / 2) 'x' in
+  let media_type = "application/octet-stream" in
+  let info filename = ok (R.upload_metadata ~filename ~media_type (String.length half)) in
+  let content = String.make (R.message_content_limit + 10) 't' in
+  check bool "the prefix is not a receipt for a too-large last chunk" true
+    (Result.is_error (Discord_state.preflight_files ~content ~mention_user_ids:[]
+      ~files:(pair info) ()));
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir @@ fun () ->
+  with_env "DISCORD_BOT_TOKEN" (Some "test") @@ fun () ->
+  let attempts = ref 0 in
+  let authorize () = incr attempts; Error Discord_rest_client.Withdrawn in
+  let files = pair (fun filename -> ok (R.upload ~filename ~media_type half)) in
+  (match Discord_state.send_files ~authorize ~channel_id:"123" ~content ~files () with
+   | Error (Discord_state.Rest_error (R.Request_refused _)) -> ()
+   | Error _ | Ok _ -> fail "the invalid upload reached the first text write");
+  let clip = ok (R.voice_clip ~duration_secs:1. ~waveform:"\001" ("OggS" ^ half ^ half)) in
+  (match Discord_state.send_voice_message ~authorize ~channel_id:"123" ~content ~clip () with
+   | Error (Discord_state.Send_failed (Discord_state.Rest_error (R.Request_refused _))) -> ()
+   | Error _ | Ok _ -> fail "the invalid voice message reached the caption");
+  check int "neither the prefix nor the caption started" 0 !attempts
+;;
+
+let test_invalid_caption_sends_nothing () =
+  let module R = Discord_rest_client in
+  let ok = function Ok x -> x | Error message -> fail message in
+  let file = ok (R.upload ~filename:"a.png" ~media_type:"image/png" "pixels") in
+  let clip = ok (R.voice_clip ~duration_secs:1. ~waveform:"\001" "OggS") in
+  let chunk = String.make R.message_content_limit 'a' in
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir @@ fun () ->
+  with_env "DISCORD_BOT_TOKEN" (Some "test") @@ fun () ->
+  let attempts = ref 0 in
+  let authorize () = incr attempts; Error Discord_rest_client.Withdrawn in
+  List.iter (fun content ->
+    check bool "invalid caption refused before the file chunk is selected" true
+      (Result.is_error (Discord_state.preflight_files ~content ~mention_user_ids:[]
+        ~files:(R.metadata_of_upload file, []) ()));
+    (match Discord_state.send_files ~authorize ~channel_id:"123" ~content ~files:(file, []) () with
+     | Error (Discord_state.Rest_error (R.Request_refused _)) -> ()
+     | Error _ | Ok _ -> fail "invalid file caption reached dispatch");
+    match Discord_state.send_voice_message ~authorize ~channel_id:"123" ~content ~clip () with
+    | Error (Discord_state.Send_failed (Discord_state.Rest_error (R.Request_refused _))) -> ()
+    | Error _ | Ok _ -> fail "invalid voice caption reached dispatch")
+    [ "\xff" ^ chunk; chunk ^ "\xe2\x82" ];
+  check int "no caption prefix or attachment reached authorization" 0 !attempts
+;;
+
 let test_large_mention_allowlist_keeps_tokens_whole () =
   let user_ids =
     List.init 100 (fun index -> Printf.sprintf "12345678901234%04d" index)
@@ -1219,6 +1283,12 @@ let () =
         ] );
       ( "message_chunks",
         [
+          test_case "Korean text with a mention in a single message" `Quick
+            test_multibyte_mention_post;
+          test_case "unpostable upload has no prefix" `Quick
+            test_no_prefix_for_unpostable_upload;
+          test_case "invalid file and voice captions send no prefix" `Quick
+            test_invalid_caption_sends_nothing;
           test_case "large mention allowlist keeps tokens whole" `Quick
             test_large_mention_allowlist_keeps_tokens_whole;
         ] );

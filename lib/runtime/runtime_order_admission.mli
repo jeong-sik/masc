@@ -1,7 +1,8 @@
-(** What the loader can say about [\[runtime.orders\]] once the catalog and
-    the runtimes of the steps are at hand: whether each step names a service
-    that exists, a model whose window somebody states, and thinking the model
-    takes. Every step at fault is named, not the first. *)
+(** What the loader can say about the steps of the file once the catalog and
+    their runtimes are at hand: whether each step names a service that exists,
+    a model whose window somebody states, and thinking the model takes. Every
+    step at fault is named, not the first, and one of a job that is off is
+    judged like any other. *)
 
 val check :
   Runtime_schema.config ->

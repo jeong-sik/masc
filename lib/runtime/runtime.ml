@@ -109,7 +109,7 @@ let exact_slot_kind_of_runtime (r : t) =
   Runtime_schema.exact_slot_kind_of_api_format r.provider.Runtime_schema.api_format
 ;;
 
-(* A CLI slot must declare [max-concurrent] on its binding: every call starts
+(* The account of a CLI slot must declare [max-concurrent]: every call starts
    a client process here and no provider stops an overflow, so the lane counts
    its seats (RFC exact-request-waits-only-for-a-seat §3.2). An HTTP slot
    without one is always free, as before. An id that names no runtime is
@@ -478,7 +478,7 @@ let degrade_loaded_for_missing_catalog
     check_media_slot "image_generator" media.image_generator
   in
   let kept_media : Runtime_schema.media_overrides =
-    { vision_reader = kept_vision_reader; image_generator = kept_image_generator }
+    { media with vision_reader = kept_vision_reader; image_generator = kept_image_generator }
   in
   let dropped_media_overrides = dropped_vr @ dropped_ig in
   let has_routing_references =
@@ -559,7 +559,7 @@ let materialize_config
     (fun (step, service) ->
        Log.Server.warn "%s is passed over: no account that is on answers for %S" step
          (Runtime_service.name service))
-    (steps_nobody_answers cfg.orders);
+    (steps_nobody_answers cfg);
   (* The default is two facts, not one. [default_route] is what the file says,
      and it is what a keeper with no assignment is routed by -- the same string
      an assignment holds, resolved the same way. [rt] is the runtime that route
@@ -4445,20 +4445,29 @@ type models_edit_error =
    its path, or a step with its fault. The commit judges the rest. *)
 let admitted_config text =
   let refused refusals = Models_refused refusals in
-  let* config =
-    Runtime_toml.parse_string text
-    |> Result.map_error (fun errors ->
-      refused
-        (List.map
-           (fun ({ path; message } : Runtime_toml.parse_error) ->
-              Runtime_models_edit.Invalid { path; message })
-           errors))
+  let refused_at errors =
+    refused
+      (List.map
+         (fun ({ path; message } : Runtime_toml.parse_error) ->
+            Runtime_models_edit.Invalid { path; message })
+         errors)
   in
+  let* config = Runtime_toml.parse_string text |> Result.map_error refused_at in
   let runtimes, _ = partition_bindings config config.bindings in
-  Runtime_order_admission.check config runtimes
-  |> Result.map (fun () -> config)
-  |> Result.map_error (fun refusals ->
-    refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
+  let* () =
+    Runtime_order_admission.check config runtimes
+    |> Result.map_error (fun refusals ->
+      refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
+  in
+  match
+    List.filter (fun (job : Runtime_schema.exact_output_lane_decl) -> job.enabled)
+      config.exact_output_lane_decls
+    |> exact_lane_cli_slot_seat_gaps ~runtimes
+  with
+  | [] -> Ok config
+  | gaps ->
+    (* A job may call several models of one account. *)
+    Error (refused_at (List.sort_uniq compare (List.map error_of_undeclared_seats gaps)))
 ;;
 
 let edit_models ?runtime_config_path ~expected_source_revision changes =

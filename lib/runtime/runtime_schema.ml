@@ -840,9 +840,30 @@ let exact_lane_table_name owner =
 
 let exact_lane_slots_key = "slots"
 
+(** What [\[runtime.media\]] names a model for. *)
+type media_seat =
+  | Reads_images
+  | Makes_images
+[@@deriving show, eq, enumerate]
+
+let media_table_path = [ Runtime_toml_namespace.(key Runtime); "media" ]
+
+let media_seat_key = function
+  | Reads_images -> "vision_reader"
+  | Makes_images -> "image_generator"
+;;
+
+(** Where the file writes steps. A media seat holds one step. *)
+type step_place =
+  | Order of string
+  | Job of exact_lane_owner
+  | Seat of media_seat
+[@@deriving show, eq]
+
 type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool
+  ; steps : answered_step list
   ; slot_ids : string list
   ; max_output_tokens : int option
   ; thinking : bool option
@@ -913,13 +934,24 @@ type media_reader_decl =
 type media_overrides =
   { vision_reader : string option
   ; image_generator : string option
+  ; steps : (media_seat * answered_step) list
   }
 [@@deriving show, eq]
 
 let empty_media_overrides =
   { vision_reader = None
   ; image_generator = None
+  ; steps = []
   }
+;;
+
+let media_runtime media = function
+  | Reads_images -> media.vision_reader
+  | Makes_images -> media.image_generator
+;;
+
+let media_step (media : media_overrides) seat =
+  List.find_map (fun (known, step) -> if equal_media_seat known seat then Some step else None) media.steps
 ;;
 
 type config =
@@ -989,6 +1021,14 @@ type config =
 [@@deriving show, eq]
 
 (** {1 Lookups} *)
+
+let steps_by_place (cfg : config) =
+  List.map (fun (order : order) -> Order order.id, order.steps) cfg.orders.declared
+  @ List.map
+      (fun (job : exact_output_lane_decl) -> Job job.owner, job.steps)
+      cfg.exact_output_lane_decls
+  @ List.map (fun (seat, step) -> Seat seat, [ step ]) cfg.media.steps
+;;
 
 let provider_of_id (cfg : config) (id : string) : provider option =
   List.find_opt (fun (p : provider) -> String.equal p.id id) cfg.providers

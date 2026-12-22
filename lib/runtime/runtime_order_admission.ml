@@ -60,12 +60,12 @@ let check (config : config) (runtimes : Runtime_instance.t list) =
          (fun provider -> Runtime_service.equal (service_of_provider provider) service)
          config.providers
   in
-  let { declared; services; context_cap = _ } = config.orders in
+  let services = config.orders.services in
   let described (step : order_step) =
     List.find_opt (fun (service : service) -> Runtime_service.equal service.name step.service) services
     |> Fun.flip Option.bind (fun service -> described_model service step.model)
   in
-  let of_step (order : order) index { step; calls; start = _ } =
+  let of_step place index { step; calls; start = _ } =
     let made =
       List.filter
         (fun (runtime : Runtime_instance.t) ->
@@ -73,14 +73,16 @@ let check (config : config) (runtimes : Runtime_instance.t list) =
         runtimes
     in
     step_faults ~snapshot ~knows ~described:(described step) ~made step
-    |> List.map (fun fault -> Refusal.Step_refused { order = order.id; index; step; fault })
+    |> List.map (fun fault -> Refusal.Step_refused { place; index; step; fault })
   in
   let refusals =
     List.filter_map
       (fun (service : service) ->
          if knows service.name then None else Some (Refusal.Service_table_unknown service.name))
       services
-    @ List.concat_map (fun order -> List.concat (List.mapi (of_step order) order.steps)) declared
+    @ List.concat_map
+        (fun (place, steps) -> List.concat (List.mapi (of_step place) steps))
+        (steps_by_place config)
   in
   match refusals with
   | [] -> Ok ()

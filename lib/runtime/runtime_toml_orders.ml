@@ -11,10 +11,19 @@ let max_context_key = Number.(name Max_context)
 let orders_path = Ns.(path Runtime) orders_key
 
 let steps_key = "steps"
-let order_path id = dotted [ orders_path; Toml_line_editor.render_key id ]
+
+let place_path : Schema.step_place -> string = function
+  | Order id -> dotted [ orders_path; Toml_line_editor.render_key id ]
+  | Job owner -> Schema.exact_lane_table_name owner
+  | Seat seat -> dotted (Schema.media_table_path @ [ Schema.media_seat_key seat ])
+;;
 
 (* Steps are counted from 1, as the screen numbers them. *)
-let step_path ~order index = dotted [ order_path order; steps_key; Int.to_string (index + 1) ]
+let step_path (place : Schema.step_place) index =
+  match place with
+  | Order _ | Job _ -> dotted [ place_path place; steps_key; Int.to_string (index + 1) ]
+  | Seat _ -> place_path place
+;;
 
 let max_context_of ~path tbl =
   Runtime_toml_providers.positive_int_opt_field ~path ~key:max_context_key tbl
@@ -199,33 +208,35 @@ let row_of_step (step : Schema.order_step) : (string * Toml_line_editor.value) l
   @ List.map (fun (key, value) -> key, value_of_request value) step.request
 ;;
 
+let parse_steps ~providers place table =
+  let path = place_path place in
+  let* steps = typed_find "an array of tables" path table steps_key (Otoml.get_array Fun.id) in
+  match steps with
+  | None | Some [] -> Error (error (dotted [ path; steps_key ]) "list the steps, one at least")
+  | Some (_ :: _ as steps) ->
+    partition_results
+      (List.mapi (fun index step -> parse_step ~providers ~path:(step_path place index) step) steps)
+;;
+
 (* --- Orders --- *)
 
 type stated_order =
   { id : string
-  ; path : string
   ; steps : stated list
   ; max_context : int option
   }
 
 let parse_order ~providers (id, value) =
-  let path = order_path id in
+  let place = Schema.Order id in
+  let path = place_path place in
   let* () =
     if String.equal (String.trim id) "" then Error (error path "an order needs a name") else Ok ()
   in
   let* fields = table_fields ~path ~what:"an order" value in
   let* () = only_keys ~path [ steps_key; max_context_key ] fields in
   let* max_context = max_context_of ~path value in
-  let steps_path = dotted [ path; steps_key ] in
-  let* steps = typed_find "an array of tables" path value steps_key (Otoml.get_array Fun.id) in
-  match steps with
-  | None | Some [] -> Error (error steps_path "an order lists its steps, one at least")
-  | Some (_ :: _ as steps) ->
-    let* steps =
-      partition_results
-        (List.mapi (fun index step -> parse_step ~providers ~path:(step_path ~order:id index) step) steps)
-    in
-    Ok { id; path; steps; max_context }
+  let* steps = parse_steps ~providers place value in
+  Ok { id; steps; max_context }
 ;;
 
 let parse_orders ~providers toml =
@@ -234,6 +245,32 @@ let parse_orders ~providers toml =
   | Some value ->
     let* fields = table_fields ~path:orders_path ~what:"[runtime.orders]" value in
     partition_results (List.map (parse_order ~providers) fields)
+;;
+
+(* --- Internal jobs and media seats --- *)
+
+(* A job that lists [slots] states no step. *)
+let parse_job ~providers toml (job : Schema.exact_output_lane_decl) =
+  match Otoml.find_opt toml Fun.id (Schema.exact_lane_table_path job.owner) with
+  | Some table when Option.is_some (Otoml.find_opt table Fun.id [ steps_key ]) ->
+    Result.map (fun steps -> job, steps) (parse_steps ~providers (Job job.owner) table)
+  | Some _ | None -> Ok (job, [])
+;;
+
+(* A seat may name a runtime instead. *)
+let parse_seat ~providers toml seat =
+  match
+    Otoml.find_opt toml Fun.id (Schema.media_table_path @ [ Schema.media_seat_key seat ])
+  with
+  | Some ((TomlTable _ | TomlInlineTable _) as step) ->
+    Some
+      (Result.map
+         (fun step -> seat, step)
+         (parse_step ~providers ~path:(place_path (Seat seat)) step))
+  | Some
+      ( TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _
+      | TomlLocalDateTime _ | TomlLocalDate _ | TomlLocalTime _ | TomlArray _ | TomlTableArray _ )
+  | None -> None
 ;;
 
 (* --- Runtimes --- *)
@@ -444,39 +481,97 @@ let rec in_turn step state done_ = function
     in_turn step state (made :: done_) rest
 ;;
 
-let expand_order ~expand_step ~context_cap made { id; path; steps; max_context } =
+(* The steps of one place. [window] is the one an order states for itself. *)
+let expand_steps ~expand_step ~context_cap ~window made steps =
   let cap =
-    match max_context with
+    match window with
     | Some _ as own -> own
     | None -> context_cap
   in
-  let* (made, _), steps =
-    in_turn (expand_step ~window:max_context ~cap) (made, Names.empty) [] steps
+  let* (made, _), steps = in_turn (expand_step ~window ~cap) (made, Names.empty) [] steps in
+  Ok (made, steps)
+;;
+
+(* The first call to an account that is on. A list may name one that is off. *)
+let first_call ~providers place steps =
+  let is_on (call : Schema.step_call) =
+    List.exists
+      (fun (provider : Schema.provider) -> provider.enabled && String.equal provider.id call.account)
+      providers
   in
-  if List.for_all (fun (answered : Schema.answered_step) -> List.is_empty answered.calls) steps
-  then
-    Error
-      (error
-         path
-         (Printf.sprintf
-            "no account that is on answers any step; connect or turn on one of %s"
-            (List.map
-               (fun (answered : Schema.answered_step) -> Runtime_service.name answered.step.service)
-               steps
-             |> List.sort_uniq String.compare
-             |> String.concat ", ")))
-  else Ok (made, { Schema.id; steps; max_context })
+  List.find_map (fun (answered : Schema.answered_step) -> List.find_opt is_on answered.calls) steps
+  |> Option.to_result
+       ~none:
+         (error
+            (place_path place)
+            (Printf.sprintf
+               "no account that is on answers any step; connect or turn on one of %s"
+               (List.map
+                  (fun (answered : Schema.answered_step) -> Runtime_service.name answered.step.service)
+                  steps
+                |> List.sort_uniq String.compare
+                |> String.concat ", ")))
+;;
+
+let expand_order ~providers ~expand_steps made { id; steps; max_context } =
+  let* made, steps = expand_steps ~window:max_context made steps in
+  let* (_ : Schema.step_call) = first_call ~providers (Order id) steps in
+  Ok (made, { Schema.id; steps; max_context })
+;;
+
+let expand_job ~providers ~expand_steps made ((job : Schema.exact_output_lane_decl), steps) =
+  match steps with
+  | [] -> Ok (made, job)
+  | _ :: _ ->
+    let* made, steps = expand_steps ~window:None made steps in
+    let* () =
+      if job.enabled
+      then Result.map ignore (first_call ~providers (Job job.owner) steps)
+      else Ok ()
+    in
+    let slot_ids =
+      List.concat_map
+        (fun (answered : Schema.answered_step) ->
+           List.map (fun (call : Schema.step_call) -> call.runtime_id) answered.calls)
+        steps
+    in
+    Ok (made, { job with steps; slot_ids })
+;;
+
+let expand_seat ~providers ~expand_steps made (seat, step) =
+  let* made, steps = expand_steps ~window:None made [ step ] in
+  let* call = first_call ~providers (Seat seat) steps in
+  Ok (made, (seat, steps, call))
+;;
+
+let with_seat (media : Schema.media_overrides) (seat, steps, (call : Schema.step_call)) =
+  let media = { media with steps = media.steps @ List.map (fun step -> seat, step) steps } in
+  match (seat : Schema.media_seat) with
+  | Reads_images -> { media with vision_reader = Some call.runtime_id }
+  | Makes_images -> { media with image_generator = Some call.runtime_id }
 ;;
 
 type expansion =
   { orders : Schema.orders
+  ; jobs : Schema.exact_output_lane_decl list
+  ; media : Schema.media_overrides
   ; bindings : Schema.binding list
   }
 
-let expand ~providers ~declared_bindings toml =
-  let runtime_has key = Option.is_some (Otoml.find_opt toml Fun.id [ Ns.(key Runtime); key ]) in
+let expand ~providers ~declared_bindings ~jobs ~media toml =
+  let orders = parse_orders ~providers toml in
+  let jobs = partition_results (List.map (parse_job ~providers toml) jobs) in
+  let seats =
+    partition_results (List.filter_map (parse_seat ~providers toml) Schema.all_of_media_seat)
+  in
+  let has_steps =
+    match orders, jobs, seats with
+    | Ok [], Ok jobs, Ok [] -> List.exists (fun (_, steps) -> not (List.is_empty steps)) jobs
+    | (Ok _ | Error _), (Ok _ | Error _), (Ok _ | Error _) -> true
+  in
   let* () =
-    if runtime_has orders_key || runtime_has Services.services_key
+    if has_steps
+       || Option.is_some (Otoml.find_opt toml Fun.id [ Ns.(key Runtime); Services.services_key ])
     then no_errors (Services.client_name_refusals ~providers)
     else Ok ()
   in
@@ -486,26 +581,41 @@ let expand ~providers ~declared_bindings toml =
     | None -> Ok None
     | Some table -> max_context_of ~path:(Ns.key Ns.Runtime) table
   in
-  let* stated = parse_orders ~providers toml in
+  let* orders = orders in
+  let* jobs = jobs in
+  let* seats = seats in
   let* () =
-    match context_cap, stated with
-    | Some _, [] ->
+    if Option.is_some context_cap && not has_steps
+    then
       Error
         (error
            (Ns.(path Runtime) max_context_key)
-           "caps the window of [runtime.orders], and the file has none")
-    | Some _, _ :: _ | None, _ -> Ok ()
+           "caps the window of the steps of [runtime.orders], of internal jobs and of \
+            [runtime.media], and the file has none")
+    else Ok ()
   in
-  let declared_ids = Names.of_list (List.map Schema.binding_key declared_bindings) in
+  let expand_steps =
+    expand_steps
+      ~expand_step:
+        (expand_step
+           ~providers
+           ~services
+           ~declared_ids:(Names.of_list (List.map Schema.binding_key declared_bindings)))
+      ~context_cap
+  in
   let* made, declared =
     in_turn
-      (expand_order ~expand_step:(expand_step ~providers ~services ~declared_ids) ~context_cap)
+      (expand_order ~providers ~expand_steps)
       { rev_bindings = []; by_id = Runtimes.empty }
       []
-      stated
+      orders
   in
+  let* made, jobs = in_turn (expand_job ~providers ~expand_steps) made [] jobs in
+  let* made, seats = in_turn (expand_seat ~providers ~expand_steps) made [] seats in
   Ok
     { orders = { declared; services; context_cap }
+    ; jobs
+    ; media = List.fold_left with_seat media seats
     ; bindings = List.rev made.rev_bindings
     }
 ;;

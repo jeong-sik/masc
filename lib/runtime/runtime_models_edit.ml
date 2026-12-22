@@ -60,6 +60,16 @@ type change =
       ; label : string option
       ; max_concurrent : int option option
       }
+  | Set_job of
+      { job : Runtime_schema.exact_lane_owner
+      ; steps : Runtime_schema.order_step list option option
+      ; enabled : bool option
+      ; max_output_tokens : int option option
+      }
+  | Set_media of
+      { seat : Runtime_schema.media_seat
+      ; step : Runtime_schema.order_step option
+      }
   | Set_context_cap of int option
 
 type refusal =
@@ -72,14 +82,14 @@ type refusal =
   | Model_in_use of
       { service : Runtime_service.t
       ; model : string
-      ; orders : string list
+      ; places : Runtime_schema.step_place list
       }
   | Accounts_undecided of
       { service : Runtime_service.t
       ; accounts : string list
       }
   | Nobody_answers of
-      { order : string
+      { place : Runtime_schema.step_place
       ; step : int option
       }
   | Step_at_fault of Runtime_config_error.order_refusal
@@ -93,14 +103,27 @@ type plan =
   ; undo : change list option
   }
 
+(* A job the file has a table for. *)
+type job =
+  { owner : Schema.exact_lane_owner
+  ; enabled : bool
+  ; max_output_tokens : int option
+  ; steps : Schema.order_step list
+  ; names_runtimes : bool
+    (* It lists runtime ids, or says how all of them think. No change writes
+       either. *)
+  }
+
 (* What the changes made so far come to. [config] holds the accounts, the
-   services and the routes as they stand; the orders are kept apart, as the
-   file states them. *)
+   services and the routes as they stand; the steps are kept apart, as the file
+   states them. *)
 type state =
   { text : string
   ; config : Schema.config
   ; orders : order list
-  ; undo : change list option
+  ; jobs : job list
+  ; seats : (Schema.media_seat * Schema.order_step option) list
+    (* [None] for a seat that names a runtime id, which no change writes. *)
   }
 
 let invalid path message = [ Invalid { path; message } ]
@@ -115,14 +138,14 @@ let toml_of state = Text.lane_edit_toml state.text |> Result.map_error (invalid 
 
 (* --- Orders --- *)
 
-let find_order state id = List.find_opt (fun order -> String.equal order.id id) state.orders
+let find_order state id = List.find_opt (fun (order : order) -> String.equal order.id id) state.orders
 
 let existing_order state id =
   Option.to_result ~none:[ Order_absent id ] (find_order state id)
 ;;
 
 let write_order text { id; steps; max_context } =
-  let path = Orders.order_path id in
+  let path = Orders.place_path (Order id) in
   refused
     path
     (let* text =
@@ -139,13 +162,15 @@ let write_order text { id; steps; max_context } =
        ~value:(Option.map (fun window -> Editor.Int window) max_context))
 ;;
 
-let set_order order state =
+let set_order (order : order) state =
   let+ text = write_order state.text order in
   match find_order state order.id with
   | None -> { state with text; orders = state.orders @ [ order ] }, Some [ Remove_order order.id ]
   | Some before ->
     let orders =
-      List.map (fun known -> if String.equal known.id order.id then order else known) state.orders
+      List.map
+        (fun (known : order) -> if String.equal known.id order.id then order else known)
+        state.orders
     in
     { state with text; orders }, Some [ Set_order before ]
 ;;
@@ -221,7 +246,7 @@ let references state order =
 ;;
 
 let rename_order ~order ~name state =
-  let path = Orders.order_path order in
+  let path = Orders.place_path (Order order) in
   let* renamed = existing_order state order in
   if String.equal order name
   then Ok (state, Some [])
@@ -230,7 +255,7 @@ let rename_order ~order ~name state =
   else
     let* toml, references = references state order in
     let* text =
-      match Editor.rename_table state.text ~path ~to_path:(Orders.order_path name) with
+      match Editor.rename_table state.text ~path ~to_path:(Orders.place_path (Order name)) with
       | Table_renamed text -> Ok text
       | Table_rename_conflict -> Error [ Order_exists name ]
       | Table_rename_refused refusal -> Error (invalid path (Editor.refusal_message refusal))
@@ -243,7 +268,8 @@ let rename_order ~order ~name state =
     in
     let orders =
       List.map
-        (fun known -> if String.equal known.id order then { renamed with id = name } else known)
+        (fun (known : order) ->
+           if String.equal known.id order then { renamed with id = name } else known)
         state.orders
     in
     let+ state = set_routes references (Some name) { state with text; orders } in
@@ -251,7 +277,7 @@ let rename_order ~order ~name state =
 ;;
 
 let remove_order order state =
-  let path = Orders.order_path order in
+  let path = Orders.place_path (Order order) in
   let* removed = existing_order state order in
   let* _, references = references state order in
   match references with
@@ -259,14 +285,130 @@ let remove_order order state =
   | [] ->
     (match Editor.remove_table state.text ~path with
      | Table_removed text ->
-       let orders = List.filter (fun known -> not (String.equal known.id order)) state.orders in
+       let orders =
+         List.filter (fun (known : order) -> not (String.equal known.id order)) state.orders
+       in
        Ok ({ state with text; orders }, Some [ Set_order removed ])
      | Table_removal_refused refusal -> Error (invalid path (Editor.refusal_message refusal))
      | Table_absent ->
        Error (invalid path "the order has no table header of its own, so it is removed in the file"))
 ;;
 
+(* --- Internal jobs and media seats --- *)
+
+let write_job text ~path ~steps ~enabled ~max_output_tokens =
+  let set key value text = Editor.edit_table_value text ~path ~key ~value in
+  let if_stated change write text =
+    match change with
+    | None -> Ok text
+    | Some value -> write value text
+  in
+  let write_steps steps text =
+    match steps with
+    | None -> set Orders.steps_key None text
+    | Some steps ->
+      (* Steps take the place of the runtime ids, and of the job's word on how
+         those think. *)
+      let* text = set Schema.exact_lane_slots_key None text in
+      let* text = set "thinking" None text in
+      Editor.edit_table_rows
+        text
+        ~path
+        ~key:Orders.steps_key
+        ~rows:(List.map Orders.row_of_step steps)
+  in
+  let* text = if_stated steps write_steps text in
+  (* A job is on unless the file says otherwise. *)
+  let* text =
+    if_stated enabled (fun on -> set "enabled" (if on then None else Some (Editor.Bool false))) text
+  in
+  if_stated
+    max_output_tokens
+    (fun limit -> set "max_output_tokens" (Option.map (fun limit -> Editor.Int limit) limit))
+    text
+;;
+
+let set_job ~job ~steps ~enabled ~max_output_tokens state =
+  let path = Orders.place_path (Job job) in
+  let is_job (known : job) = Schema.equal_exact_lane_owner known.owner job in
+  let before = List.find_opt is_job state.jobs in
+  let known =
+    Option.value
+      before
+      ~default:
+        { owner = job; enabled = true; max_output_tokens = None; steps = []; names_runtimes = false }
+  in
+  let gives_steps = Option.is_some (Option.join steps) in
+  let after =
+    { known with
+      enabled = Option.value enabled ~default:known.enabled
+    ; max_output_tokens = Option.value max_output_tokens ~default:known.max_output_tokens
+    ; steps = Option.fold steps ~none:known.steps ~some:(Option.value ~default:[])
+    ; names_runtimes = known.names_runtimes && not gives_steps
+    }
+  in
+  let* text = refused path (write_job state.text ~path ~steps ~enabled ~max_output_tokens) in
+  let others = List.filter (fun known -> not (is_job known)) state.jobs in
+  let+ state =
+    match steps, after with
+    | Some None, { enabled = true; max_output_tokens = None; names_runtimes = false; _ } ->
+      (* Nothing is left to say of the job. *)
+      (match Editor.remove_table text ~path with
+       | Table_removed text -> Ok { state with text; jobs = others }
+       | Table_absent -> Ok { state with text; jobs = others }
+       | Table_removal_refused refusal -> Error (invalid path (Editor.refusal_message refusal)))
+    | (None | Some (Some _) | Some None), _ -> Ok { state with text; jobs = others @ [ after ] }
+  in
+  let back =
+    match before with
+    | None ->
+      Some
+        [ Set_job { job; steps = Some None; enabled = Some true; max_output_tokens = Some None } ]
+    | Some { names_runtimes = true; _ } when gives_steps -> None
+    | Some before ->
+      let written = if List.is_empty before.steps then None else Some before.steps in
+      Some
+        [ Set_job
+            { job
+            ; steps = Option.map (fun _ -> written) steps
+            ; enabled = Option.map (fun _ -> before.enabled) enabled
+            ; max_output_tokens = Option.map (fun _ -> before.max_output_tokens) max_output_tokens
+            }
+        ]
+  in
+  state, back
+;;
+
+let set_media ~seat ~step state =
+  let is_seat (known, _) = Schema.equal_media_seat known seat in
+  let+ text =
+    refused
+      (Orders.place_path (Seat seat))
+      (Editor.edit_table_row
+         state.text
+         ~path:(Editor.render_path Schema.media_table_path)
+         ~key:(Schema.media_seat_key seat)
+         ~row:(Option.map Orders.row_of_step step))
+  in
+  let others = List.filter (fun known -> not (is_seat known)) state.seats in
+  let written = Option.map (fun step -> seat, Some step) step in
+  ( { state with text; seats = others @ Option.to_list written }
+  , match List.find_opt is_seat state.seats with
+    | Some (_, None) -> None
+    | Some (_, (Some _ as before)) -> Some [ Set_media { seat; step = before } ]
+    | None -> Some [ Set_media { seat; step = None } ] )
+;;
+
 (* --- Models --- *)
+
+(* Every list of steps, by the place that states it. *)
+let steps_by_place ~jobs state =
+  List.map (fun (order : order) -> Schema.Order order.id, order.steps) state.orders
+  @ List.map (fun (job : job) -> Schema.Job job.owner, job.steps) jobs
+  @ List.filter_map
+      (fun (seat, step) -> Option.map (fun step -> Schema.Seat seat, [ step ]) step)
+      state.seats
+;;
 
 let calls ~service ~model (step : Schema.order_step) =
   Runtime_service.equal step.service service && String.equal step.model model
@@ -293,30 +435,36 @@ let each_once steps =
   |> List.rev
 ;;
 
-let replace_model ~service ~model ~effort ~by state =
+(* The change that writes each list of steps anew where one gives way. *)
+let replacements ~service ~model ~effort ~by state =
   let gives_way (step : Schema.order_step) =
     calls ~service ~model step
     && (Option.is_none effort || Option.equal Effort.equal effort step.effort)
   in
-  match List.filter (fun order -> List.exists gives_way order.steps) state.orders with
-  | [] ->
-    Error
-      (invalid
-         Runtime_toml_orders.orders_key
-         (Printf.sprintf "no step calls %s of %s" model (Runtime_service.name service)))
-  | orders ->
-    List.fold_left
-      (fun result order ->
-         let* state, back = result in
-         let steps =
-           each_once
-             (List.map (fun step -> if gives_way step then replaced by step else step) order.steps)
-         in
-         let+ state, _ = set_order { order with steps } state in
-         state, Set_order order :: back)
-      (Ok (state, []))
-      orders
-    |> Result.map (fun (state, back) -> state, Some back)
+  let anew steps change =
+    if List.exists gives_way steps
+    then
+      Some
+        (change
+           (each_once
+              (List.map (fun step -> if gives_way step then replaced by step else step) steps)))
+    else None
+  in
+  List.filter_map
+    (fun (order : order) -> anew order.steps (fun steps -> Set_order { order with steps }))
+    state.orders
+  @ List.filter_map
+      (fun (job : job) ->
+         anew job.steps (fun steps ->
+           Set_job
+             { job = job.owner; steps = Some (Some steps); enabled = None; max_output_tokens = None }))
+      state.jobs
+  @ List.filter_map
+      (fun (seat, step) ->
+         match step with
+         | Some step when gives_way step -> Some (Set_media { seat; step = Some (replaced by step) })
+         | Some _ | None -> None)
+      state.seats
 ;;
 
 (* What the file says of a model of a service, key by key. The loader has read
@@ -362,12 +510,12 @@ let forget_model ~service ~model state =
   let path = Services.model_path service model in
   let* facts = described_facts state ~service ~model in
   let calling =
-    List.filter (fun order -> List.exists (calls ~service ~model) order.steps) state.orders
+    List.filter (fun (_, steps) -> List.exists (calls ~service ~model) steps)
+      (steps_by_place ~jobs:state.jobs state)
   in
   match facts, calling with
   | None, _ -> Error (invalid path "the file does not describe this model")
-  | Some _, _ :: _ ->
-    Error [ Model_in_use { service; model; orders = List.map (fun order -> order.id) calling } ]
+  | Some _, _ :: _ -> Error [ Model_in_use { service; model; places = List.map fst calling } ]
   | Some facts, [] ->
     (match Editor.remove_table state.text ~path with
      | Table_removed text ->
@@ -502,7 +650,7 @@ let set_context_cap cap state =
 
 (* --- The whole request --- *)
 
-let make state = function
+let rec make state = function
   | Set_order order -> set_order order state
   | Rename_order { order; name } -> rename_order ~order ~name state
   | Remove_order order -> remove_order order state
@@ -515,25 +663,37 @@ let make state = function
     let+ state = set_routes [ Text.Spare_lane ] order state in
     state, Some [ back ]
   | Assign { keepers; order } -> assign keepers order state
-  | Replace_model { service; model; effort; by } -> replace_model ~service ~model ~effort ~by state
+  | Replace_model { service; model; effort; by } ->
+    (match replacements ~service ~model ~effort ~by state with
+     | [] ->
+       Error
+         (invalid
+            (Ns.key Ns.Runtime)
+            (Printf.sprintf "no step calls %s of %s" model (Runtime_service.name service)))
+     | changes -> make_all state changes)
   | Set_service { service; accounts; start } -> set_service ~service ~accounts ~start state
   | Describe_model { service; model; max_context; tools_support } ->
     describe_model ~service ~model ~max_context ~tools_support state
   | Forget_model { service; model } -> forget_model ~service ~model state
   | Set_account { account; enabled; label; max_concurrent } ->
     set_account ~account ~enabled ~label ~max_concurrent state
+  | Set_job { job; steps; enabled; max_output_tokens } ->
+    set_job ~job ~steps ~enabled ~max_output_tokens state
+  | Set_media { seat; step } -> set_media ~seat ~step state
   | Set_context_cap cap -> set_context_cap cap state
-;;
 
 (* The last change is taken back first. *)
-let make_next state change =
-  let+ next, back = make state change in
-  let undo =
-    match back, state.undo with
-    | Some back, Some later -> Some (back @ later)
-    | None, (Some _ | None) | Some _, None -> None
-  in
-  { next with undo }
+and make_all state changes =
+  List.fold_left
+    (fun made change ->
+       let* state, undo = made in
+       let+ state, back = make state change in
+       ( state
+       , match back, undo with
+         | Some back, Some later -> Some (back @ later)
+         | None, (Some _ | None) | Some _, None -> None ))
+    (Ok (state, Some []))
+    changes
 ;;
 
 (* The accounts that are on and answer the step. *)
@@ -552,25 +712,33 @@ let answering state (step : Schema.order_step) =
 
 (* A step the file already had may wait for an account; one this request writes
    has to have somebody to call. *)
-let unanswered ~known state order =
-  let answers = List.map (answering state) order.steps in
+let unanswered ~known state (place, steps) =
+  let answers = List.map (answering state) steps in
   let silent = function
     | Ok [] -> true
     | Ok (_ :: _) | Error _ -> false
   in
   if List.for_all silent answers
-  then [ Nobody_answers { order = order.id; step = None } ]
+  then [ Nobody_answers { place; step = None } ]
   else
-    List.combine order.steps answers
+    List.combine steps answers
     |> List.mapi (fun index (step, answer) ->
       if silent answer && not (List.exists (Schema.equal_order_step step) known)
-      then Some (Nobody_answers { order = order.id; step = Some index })
+      then Some (Nobody_answers { place; step = Some index })
       else None)
     |> List.filter_map Fun.id
 ;;
 
+(* A job that is off calls nobody, and one that names runtimes has no step to
+   judge. *)
+let walked state =
+  steps_by_place
+    ~jobs:(List.filter (fun job -> job.enabled && not job.names_runtimes) state.jobs)
+    state
+;;
+
 let undecided state =
-  List.concat_map (fun order -> order.steps) state.orders
+  List.concat_map snd (steps_by_place ~jobs:state.jobs state)
   |> List.fold_left
        (fun found step ->
           match answering state step with
@@ -582,23 +750,41 @@ let undecided state =
   |> List.rev_map (fun (service, accounts) -> Accounts_undecided { service; accounts })
 ;;
 
-let stated_order (order : Schema.order) =
-  { id = order.id
-  ; steps = List.map (fun (answered : Schema.answered_step) -> answered.step) order.steps
-  ; max_context = order.max_context
+let stated_steps = List.map (fun (answered : Schema.answered_step) -> answered.step)
+
+let stated_order (order : Schema.order) : order =
+  { id = order.id; steps = stated_steps order.steps; max_context = order.max_context }
+;;
+
+let stated_job (job : Schema.exact_output_lane_decl) : job =
+  { owner = job.owner
+  ; enabled = job.enabled
+  ; max_output_tokens = job.max_output_tokens
+  ; steps = stated_steps job.steps
+  ; names_runtimes =
+      Option.is_some job.thinking || (List.is_empty job.steps && not (List.is_empty job.slot_ids))
   }
 ;;
 
+let stated_seat media seat =
+  match Schema.media_step media seat, Schema.media_runtime media seat with
+  | Some answered, (Some _ | None) -> Some (seat, Some answered.step)
+  | None, Some _ -> Some (seat, None)
+  | None, None -> None
+;;
+
 let plan ~content (config : Schema.config) changes =
-  let orders = List.map stated_order config.orders.declared in
-  let* state =
-    List.fold_left
-      (fun state change -> Result.bind state (fun state -> make_next state change))
-      (Ok { text = content; config; orders; undo = Some [] })
-      changes
+  let before =
+    { text = content
+    ; config
+    ; orders = List.map stated_order config.orders.declared
+    ; jobs = List.map stated_job config.exact_output_lane_decls
+    ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
+    }
   in
-  let known = List.concat_map (fun order -> order.steps) orders in
-  match undecided state @ List.concat_map (unanswered ~known state) state.orders with
-  | [] -> Ok { text = state.text; undo = state.undo }
+  let* state, undo = make_all before changes in
+  let known = List.concat_map snd (steps_by_place ~jobs:before.jobs before) in
+  match undecided state @ List.concat_map (unanswered ~known state) (walked state) with
+  | [] -> Ok { text = state.text; undo }
   | refusals -> Error refusals
 ;;

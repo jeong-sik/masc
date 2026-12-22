@@ -1445,6 +1445,10 @@ let edit_table_rows content ~path ~key ~rows =
   edit_table_elements content ~path ~key (List.map row_text rows)
 ;;
 
+let edit_table_row content ~path ~key ~row =
+  edit_table_text content ~path ~key ~value:(Option.map row_text row)
+;;
+
 (* ── array-of-tables entries ───────────────────────────────────────────── *)
 
 (* Endpoint lists are array-of-tables: [\[\[voice.tts.endpoints\]\]] repeated,

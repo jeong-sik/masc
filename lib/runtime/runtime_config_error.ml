@@ -60,7 +60,7 @@ type thinking_request_refusal =
   ; reason : string
   }
 
-(* One declared [slots] entry that names an official client whose binding
+(* One runtime an exact lane walks that is an official client whose account
    declares no seats. [Keeper_lane_cli_oneshot.run] starts one client process
    per call and no provider stops an overflow, so the lane walks a CLI slot
    only by its declared seats. A load-time gap of the same shape as
@@ -78,7 +78,7 @@ type spare_lane_refusal =
   | Spare_names_exact_lane
   | Spare_names_runtime
 
-(* What a step of an order asks for that its service cannot do. *)
+(* What a step asks for that its service cannot do. *)
 type step_fault =
   | Unknown_service
   | Unknown_window
@@ -92,7 +92,7 @@ type step_fault =
 type order_refusal =
   | Service_table_unknown of Runtime_service.t
   | Step_refused of
-      { order : string
+      { place : Runtime_schema.step_place
       ; index : int
       ; step : Runtime_schema.order_step
       ; fault : step_fault
@@ -205,13 +205,29 @@ let exact_slot_body_deadline_gap_to_yojson (gap : exact_slot_body_deadline_gap) 
 
 let max_concurrent_key = Runtime_number_key.(name Max_concurrent)
 
+let error_of_undeclared_seats
+    ({ owner; slot_id = _; provider_id } : exact_lane_cli_slot_seats_undeclared)
+  : Runtime_toml.parse_error
+  =
+  { path =
+      Runtime_toml_base.dotted
+        [ Runtime_toml_namespace.(path Providers) provider_id; max_concurrent_key ]
+  ; message =
+      Printf.sprintf
+        "[%s] starts a client of this account for each call, and no provider stops too many at \
+         once; state %s = <seats>"
+        (Runtime_schema.exact_lane_table_name owner)
+        max_concurrent_key
+  }
+;;
+
 let error_of_order_refusal refusal : Runtime_toml.parse_error =
   let nobody = "no account answers for it, and the catalog has no provider of that name" in
   match refusal with
   | Service_table_unknown service ->
     { path = Runtime_toml_services.service_path service; message = nobody }
-  | Step_refused { order; index; step; fault } ->
-    let path = Runtime_toml_orders.step_path ~order index in
+  | Step_refused { place; index; step; fault } ->
+    let path = Runtime_toml_orders.step_path place index in
     let key name = Runtime_toml_base.dotted [ path; name ] in
     let service = Runtime_service.name step.service in
     (match fault with
@@ -288,7 +304,7 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (String.concat "\n" dangling)
   | Orders_refused refusals ->
     Printf.sprintf
-      "%s: [runtime.orders] asks for what cannot answer:\n%s"
+      "%s: a step asks for what cannot answer:\n%s"
       config_path
       (lines_of_errors (List.map error_of_order_refusal refusals))
   | Default_runtime_absent ->
@@ -438,20 +454,9 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       (gaps
        |> List.map (fun gap -> "  " ^ exact_slot_body_deadline_gap_to_string gap)
        |> String.concat "\n")
-  | Exact_lane_cli_slot_seats_undeclared { owner; slot_id; provider_id } ->
-    Printf.sprintf
-      "%s: [%s].slots entry %S is an official client of provider %S \
-       whose binding declares no %s. Each call starts a client process on \
-       this machine and nothing stops an overflow, so an Exact lane runs a \
-       CLI slot only within its declared seats: add %s = <seats> to the \
-       binding table of runtime %S"
-      config_path
-      (Runtime_schema.exact_lane_table_name owner)
-      slot_id
-      provider_id
-      max_concurrent_key
-      max_concurrent_key
-      slot_id
+  | Exact_lane_cli_slot_seats_undeclared undeclared ->
+    let { Runtime_toml.path; message } = error_of_undeclared_seats undeclared in
+    Printf.sprintf "%s: %s: %s" config_path path message
 ;;
 
 (* The same account, minus the one part this repository did not write. A parse

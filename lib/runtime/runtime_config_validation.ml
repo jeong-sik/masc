@@ -164,22 +164,28 @@ let turned_off_lane_candidates ~dropped_bindings (lane_decls : Runtime_schema.la
 
 (* A step nobody is there to answer: its service has no account that is on, or
    no account has a service of that name. A walk goes past it. *)
-let steps_nobody_answers (orders : Runtime_schema.orders) =
+let steps_nobody_answers (config : Runtime_schema.config) =
   let silent (step : Runtime_schema.order_step) =
-    match Runtime_schema.accounts_of_step ~services:orders.services step with
+    match Runtime_schema.accounts_of_step ~services:config.orders.services step with
     | Nobody | In_order [] -> true
     | In_order (_ :: _) | Only _ | Undecided _ -> false
   in
-  let of_order (order : Runtime_schema.order) =
+  let is_off place =
+    List.exists
+      (fun (job : Runtime_schema.exact_output_lane_decl) ->
+         (not job.enabled) && Runtime_schema.equal_step_place place (Job job.owner))
+      config.exact_output_lane_decls
+  in
+  let of_place (place, steps) =
     List.mapi
       (fun index ({ step; _ } : Runtime_schema.answered_step) ->
-         if silent step
-         then Some (Runtime_toml_orders.step_path ~order:order.id index, step.service)
-         else None)
-      order.steps
+         if silent step then Some (Runtime_toml_orders.step_path place index, step.service) else None)
+      steps
     |> List.filter_map Fun.id
   in
-  List.concat_map of_order orders.declared
+  Runtime_schema.steps_by_place config
+  |> List.filter (fun (place, _) -> not (is_off place))
+  |> List.concat_map of_place
 ;;
 
 (* A lane is exactly the candidates it declares that run: a keeper reaches

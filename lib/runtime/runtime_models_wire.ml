@@ -81,9 +81,11 @@ let step json : (Schema.order_step, string) result =
   }
 ;;
 
-let steps_field json =
-  let* items = Fields.required_list_field json "steps" in
-  Fields.decode_list "steps" step items
+let step_field json key = Result.bind (Fields.required_object_field json key) step
+
+let steps_field json key =
+  let* items = Fields.required_list_field json key in
+  Fields.decode_list key step items
 ;;
 
 let replacement_field json : (replacement, string) result =
@@ -105,6 +107,24 @@ let start_field json =
   |> Option.to_result ~none:(Printf.sprintf "start: %S is neither first nor by_keeper" raw)
 ;;
 
+let job_field json =
+  let* raw = nonempty json "job" in
+  Option.to_result
+    ~none:(Printf.sprintf "job: %S is no internal job" raw)
+    (Schema.exact_lane_owner_of_key raw)
+;;
+
+let seat_name : Schema.media_seat -> string = function
+  | Reads_images -> "reads_images"
+  | Makes_images -> "makes_images"
+;;
+
+let seat_field json =
+  let* raw = nonempty json "seat" in
+  List.find_opt (fun seat -> String.equal raw (seat_name seat)) Schema.all_of_media_seat
+  |> Option.to_result ~none:(Printf.sprintf "seat: %S is neither reads_images nor makes_images" raw)
+;;
+
 let change json =
   let* kind = nonempty json "change" in
   let only keys = fields ~context:kind ("change" :: keys) json in
@@ -112,7 +132,7 @@ let change json =
   | "set_order" ->
     let* _ = only [ "order"; "steps"; "max_context" ] in
     let* id = nonempty json "order" in
-    let* steps = steps_field json in
+    let* steps = steps_field json "steps" in
     let+ max_context = Fields.optional_int_field json "max_context" in
     Set_order { id; steps; max_context }
   | "rename_order" ->
@@ -169,6 +189,19 @@ let change json =
     let* label = Fields.optional_string json "label" in
     let+ max_concurrent = stated fields json "max_concurrent" Fields.required_int_field in
     Set_account { account; enabled; label; max_concurrent }
+  | "set_job" ->
+    let* fields = only [ "job"; "steps"; "enabled"; "max_output_tokens" ] in
+    let* job = job_field json in
+    let* steps = stated fields json "steps" steps_field in
+    let* enabled = Fields.optional_bool_field json "enabled" in
+    let+ max_output_tokens = stated fields json "max_output_tokens" Fields.required_int_field in
+    Set_job { job; steps; enabled; max_output_tokens }
+  | "set_media" ->
+    let* fields = only [ "seat"; "step" ] in
+    let* seat = seat_field json in
+    let* step = stated fields json "step" step_field in
+    let+ step = Option.to_result ~none:"step: state one, or null for none" step in
+    Set_media { seat; step }
   | "set_context_cap" ->
     let* _ = only [ "tokens" ] in
     let+ tokens = Fields.required_nullable_int_field json "tokens" in
@@ -227,11 +260,13 @@ let step_json (step : Schema.order_step) : Yojson.Safe.t =
      | _ :: _ as request -> [ "request", request_json request ])
 ;;
 
+let steps_json steps : Yojson.Safe.t = `List (List.map step_json steps)
+
 let change_fields : change -> string * json_fields = function
   | Set_order { id; steps; max_context } ->
     ( "set_order"
     , [ "order", text id
-      ; "steps", `List (List.map step_json steps)
+      ; "steps", steps_json steps
       ; "max_context", nullable whole max_context
       ] )
   | Rename_order { order; name } -> "rename_order", [ "order", text order; "to", text name ]
@@ -269,6 +304,14 @@ let change_fields : change -> string * json_fields = function
       @ said "enabled" flag enabled
       @ said "label" text label
       @ said "max_concurrent" (nullable whole) max_concurrent )
+  | Set_job { job; steps; enabled; max_output_tokens } ->
+    ( "set_job"
+    , [ "job", text (Schema.exact_lane_key job) ]
+      @ said "steps" (nullable steps_json) steps
+      @ said "enabled" flag enabled
+      @ said "max_output_tokens" (nullable whole) max_output_tokens )
+  | Set_media { seat; step } ->
+    "set_media", [ "seat", text (seat_name seat); "step", nullable step_json step ]
   | Set_context_cap tokens -> "set_context_cap", [ "tokens", nullable whole tokens ]
 ;;
 
@@ -298,6 +341,31 @@ let reference_fields references : json_fields =
   ]
 ;;
 
+(* A seat holds one step, so it has no number to tell. *)
+let place_fields (place : Schema.step_place) ~step : json_fields =
+  match place with
+  | Order order -> ("order", text order) :: said "step" whole step
+  | Job job -> ("job", text (Schema.exact_lane_key job)) :: said "step" whole step
+  | Seat seat -> [ "seat", text (seat_name seat) ]
+;;
+
+let places_fields places : json_fields =
+  let named read = texts (List.filter_map read places) in
+  [ ( "orders"
+    , named (function
+        | Schema.Order order -> Some order
+        | Job _ | Seat _ -> None) )
+  ; ( "jobs"
+    , named (function
+        | Schema.Job job -> Some (Schema.exact_lane_key job)
+        | Order _ | Seat _ -> None) )
+  ; ( "seats"
+    , named (function
+        | Schema.Seat seat -> Some (seat_name seat)
+        | Order _ | Job _ -> None) )
+  ]
+;;
+
 let fault_fields : Runtime_config_error.step_fault -> string * json_fields = function
   | Unknown_service -> "unknown_service", []
   | Unknown_window -> "unknown_window", []
@@ -312,23 +380,19 @@ let refusal_fields : refusal -> string * json_fields = function
   | Order_exists order -> "order_exists", [ "order", text order ]
   | Order_in_use { order; references } ->
     "order_in_use", ("order", text order) :: reference_fields references
-  | Model_in_use { service; model; orders } ->
+  | Model_in_use { service; model; places } ->
     ( "model_in_use"
-    , [ "service", service_json service; "model", text model; "orders", texts orders ] )
+    , [ "service", service_json service; "model", text model ] @ places_fields places )
   | Accounts_undecided { service; accounts } ->
     "accounts_undecided", [ "service", service_json service; "accounts", texts accounts ]
-  | Nobody_answers { order; step } ->
-    "nobody_answers", ("order", text order) :: said "step" whole step
+  | Nobody_answers { place; step } -> "nobody_answers", place_fields place ~step
   | Step_at_fault (Service_table_unknown service) ->
     "unknown_service", [ "service", service_json service ]
-  | Step_at_fault (Step_refused { order; index; step; fault }) ->
+  | Step_at_fault (Step_refused { place; index; step; fault }) ->
     let code, fields = fault_fields fault in
     ( code
-    , [ "order", text order
-      ; "step", whole index
-      ; "service", service_json step.service
-      ; "model", text step.model
-      ]
+    , place_fields place ~step:(Some index)
+      @ [ "service", service_json step.service; "model", text step.model ]
       @ fields )
   | Invalid { path; message } -> "invalid", [ "path", text path; "message", text message ]
 ;;
@@ -346,21 +410,23 @@ let refusal_text : refusal -> string = function
       "order %S is in use by %s"
       order
       (String.concat ", " (List.map Text.route_reference_to_string references))
-  | Model_in_use { service; model; orders } ->
+  | Model_in_use { service; model; places } ->
     Printf.sprintf
       "%s of %s is called by %s"
       model
       (Runtime_service.name service)
-      (String.concat ", " orders)
+      (String.concat ", " (List.map Runtime_toml_orders.place_path places))
   | Accounts_undecided { service; accounts } ->
     Printf.sprintf
       "accounts %s all answer for %S; say which of them answer, in order"
       (String.concat ", " accounts)
       (Runtime_service.name service)
-  | Nobody_answers { order; step = None } ->
-    Printf.sprintf "no account that is on answers any step of %S" order
-  | Nobody_answers { order; step = Some index } ->
-    Printf.sprintf "no account that is on answers %s" (Runtime_toml_orders.step_path ~order index)
+  | Nobody_answers { place; step } ->
+    Printf.sprintf
+      "no account that is on answers %s"
+      (match step with
+       | None -> Runtime_toml_orders.place_path place
+       | Some index -> Runtime_toml_orders.step_path place index)
   | Step_at_fault refusal ->
     let { Runtime_toml.path; message } = Runtime_config_error.error_of_order_refusal refusal in
     path ^ ": " ^ message

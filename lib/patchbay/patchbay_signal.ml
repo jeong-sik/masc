@@ -295,9 +295,14 @@ type cable_ends = { from_end : FC.out_jack; to_end : FC.in_jack }
 let ends_of_cable (cable : cable) =
   { from_end = cable.from_jack; to_end = cable.to_jack }
 
+(* A passage line keeps its ends as jacks are written, without an answer
+   cable's reviewer (Patchbay_passage.to_yojson), so the ends are compared as
+   written: a reviewed cable still owns the lines it wrote. *)
 let equal_cable_ends (a : cable_ends) (b : cable_ends) =
   FC.equal_module_addr a.from_end.owner b.from_end.owner
-  && FC.equal_out_port a.from_end.port b.from_end.port
+  && FC.equal_out_port
+       (FC.port_as_written a.from_end.port)
+       (FC.port_as_written b.from_end.port)
   && FC.equal_module_addr a.to_end.target b.to_end.target
   && FC.equal_in_port a.to_end.port b.to_end.port
 
@@ -711,12 +716,13 @@ let validate_tool_filter (cable : cable) =
       | Filter_has_ref _ ) ) ->
       []
 
-(* The guest inbox reads which walk a guest cable names, not whether a
-   condition on it holds, so a condition written there would be ignored. *)
+(* The host follows a guest path's cables for each message and answer
+   without reading a condition on them, so a condition written there would
+   be ignored (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.2). *)
 let validate_guest_cable (cable : cable) =
   let carries_guest =
-    FC.equal_out_port cable.from_jack.port FC.Out_guest_message
-    || FC.equal_in_port cable.to_jack.port FC.In_guest_reply
+    FC.is_guest_source cable.from_jack.port
+    || FC.is_guest_target cable.to_jack.port
   in
   let conditional =
     match (cable.filter, cable.gate) with

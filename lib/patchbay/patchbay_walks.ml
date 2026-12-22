@@ -318,7 +318,8 @@ let walk_end_of_port = function
   | FC.Out_tool_failed
   | FC.Out_utility_fire
   | FC.Out_switch_branch _
-  | FC.Out_guest_message ->
+  | FC.Out_guest_message
+  | FC.Out_guest_answer _ ->
       None
 
 (* A walk port on another module, or another port on a walk, is refused by
@@ -329,10 +330,15 @@ let law_source ~patch_id (jack : FC.out_jack) : (law_walk, guest_keeper) Laws.ca
       match walk_end_of_port jack.port with
       | Some walk_end -> Laws.From_walk ((patch_id, walk_id), walk_end)
       | None -> Laws.From_other)
-  | FC.Mod_keeper keeper ->
-      if FC.equal_out_port jack.port FC.Out_guest_message then
-        Laws.From_guest_message { guests_of = keeper; patch_id }
-      else Laws.From_other
+  | FC.Mod_keeper keeper -> (
+      let guests = { guests_of = keeper; patch_id } in
+      match FC.guest_source_of_port jack.port with
+      | Some FC.Guest_message_source -> Laws.From_guest_message guests
+      | Some (FC.Guest_answer_source review) ->
+          (* The reviewer is a walk of this patch, as every walk address is. *)
+          Laws.From_guest_answer
+            (guests, Option.map (fun walk_id -> (patch_id, walk_id)) review)
+      | None -> Laws.From_other)
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
   | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
@@ -364,13 +370,14 @@ let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
       | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
       | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
       | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_utility_trigger
-      | FC.In_guest_reply ->
+      | FC.In_guest_turn | FC.In_guest_reply ->
           Laws.To_other)
   | FC.Mod_keeper keeper -> (
       match jack.port with
       | FC.In_keeper_inbox ->
           if leaves_walk_hosted_by ~walks ~keeper source then Laws.To_host_inbox
           else Laws.To_other
+      | FC.In_guest_turn -> Laws.To_guest_turn { guests_of = keeper; patch_id }
       | FC.In_guest_reply -> Laws.To_guest_reply { guests_of = keeper; patch_id }
       | FC.In_group_dispatch_one | FC.In_group_route_owner | FC.In_group_broadcast
       | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh

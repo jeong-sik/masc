@@ -94,7 +94,8 @@ val needs_operator_authority : patch_doc -> bool
 (** Return [true] when [doc] declares what only an Operator declares: any
     [[[walks]]] table, or any cable into a port for which
     {!Patchbay_first_class.requires_operator_authority_in_port} holds
-    ([in.act:<action_id>], [in.deliberate], [in.run] or [in.guest_reply]). *)
+    ([in.act:<action_id>], [in.deliberate], [in.run], [in.guest_turn] or
+    [in.guest_reply]). *)
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
@@ -105,6 +106,8 @@ val parse_toml : id:string -> string -> (patch_doc, parse_error) result
       placed [walk:<id>] card only for a walk the patch declares;
     - jack strings as {!Patchbay_first_class.parse_out_jack} and
       {!Patchbay_first_class.parse_in_jack} read them;
+    - [review] on every cable from [out.guest_answer] and on no other: the id
+      of the walk that reviews the answer, or [""] for no one;
     - {!needs_operator_authority} requires [operator_authority = true];
     - static graph validity via {!Patchbay_signal.validate_graph}. *)
 

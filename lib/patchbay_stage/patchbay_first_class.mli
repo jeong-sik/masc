@@ -76,9 +76,15 @@ type out_port =
   | Out_all
   | Out_turn_closed
   | Out_guest_message
-      (** A Slack guest wrote to this Keeper. The guest inbox reads the cable
-          and runs the walk it names; no event is routed for it (RFC
-          a-patch-cable-runs-a-named-keeper-walk §3.9). *)
+      (** A Slack guest's message in this Keeper's chat queue. The host
+          follows its cable to {!In_guest_turn} once for each message; no
+          event is routed for it (RFC
+          a-slack-guest-turn-passes-through-patchbay-jacks §3.1). *)
+  | Out_guest_answer of { review : slug option }
+      (** The answer this Keeper's turn gives a guest conversation. The host
+          follows its cable to {!In_guest_reply}, through the [review] walk
+          when the cable names one (§3.5, §3.6). Only this source has a
+          place for a reviewer. *)
   | Out_approval_requested
   | Out_approval_approved
   | Out_approval_rejected
@@ -185,9 +191,12 @@ type in_port =
   | In_addon_act of string
   | In_utility_trigger
   | In_walk_run
+  | In_guest_turn
+      (** A guest's message that reaches it is the input of this Keeper's
+          guest turn (RFC a-slack-guest-turn-passes-through-patchbay-jacks
+          §3.3). *)
   | In_guest_reply
-      (** The answer of the walk this Keeper's guest messages run, sent to
-          the guest's thread by the guest inbox. *)
+      (** An answer that reaches it goes to the guest conversation (§3.7). *)
 
 val in_port_to_string : in_port -> string
 val equal_in_port : in_port -> in_port -> bool
@@ -260,6 +269,36 @@ val validate_in_jack :
 val requires_keeper_inbox : out_jack -> bool
 (** Both schedule outputs require a direct Keeper inbox. The running schedule
     supplies the recipient name when it emits an occurrence. *)
+
+(** The jack of a guest path a source is (RFC
+    a-slack-guest-turn-passes-through-patchbay-jacks §3.1). *)
+type guest_source =
+  | Guest_message_source  (** [out.guest_message]: a guest wrote. *)
+  | Guest_answer_source of slug option
+      (** [out.guest_answer], with the reviewer its cable names. *)
+
+val guest_source_of_port : out_port -> guest_source option
+(** [None] for a source outside a guest path. *)
+
+val port_as_written : out_port -> out_port
+(** [port] as {!out_jack_to_string} writes it. An [out.guest_answer] cable's
+    reviewer is written on the cable, not in the jack, so it is dropped. *)
+
+val guest_review : out_jack -> slug option
+(** The reviewer an [out.guest_answer] cable names. [None] for an answer cable
+    without one and for every other source. *)
+
+val is_guest_source : out_port -> bool
+(** [out.guest_message] or [out.guest_answer]: a jack of a guest path. *)
+
+val is_guest_target : in_port -> bool
+(** [in.guest_turn] or [in.guest_reply]: a jack of a guest path. *)
+
+val with_guest_review : out_jack -> slug -> (out_jack, string) result
+(** [source] with the reviewer a cable's [review] line names. Only
+    [out.guest_answer] has a place for one (RFC
+    a-slack-guest-turn-passes-through-patchbay-jacks §3.6); any other source,
+    or one that already names a reviewer, is an error. *)
 
 val validate_cable_payload_refs :
   out_jack -> in_jack -> (unit, jack_error) result

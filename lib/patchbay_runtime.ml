@@ -408,6 +408,7 @@ let routes_by_owner (patches : Patchbay_toml.patch_doc list) =
           | Patchbay_first_class.In_addon_act _
           | Patchbay_first_class.In_utility_trigger
           | Patchbay_first_class.In_walk_run
+          | Patchbay_first_class.In_guest_turn
           | Patchbay_first_class.In_guest_reply ->
               false)
         patch.cables)
@@ -1008,6 +1009,7 @@ let undelivered_cables ~(config : Workspace.config) ~reading
           | Patchbay_first_class.In_addon_act _
           | Patchbay_first_class.In_utility_trigger
           | Patchbay_first_class.In_walk_run
+          | Patchbay_first_class.In_guest_turn
           | Patchbay_first_class.In_guest_reply ),
           (_ : Patchbay_first_class.module_addr) ) ->
           None)

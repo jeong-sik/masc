@@ -89,6 +89,7 @@ type out_port_kind =
   | Out_check_stopped
   | Out_check_invalid
   | Out_guest_message
+  | Out_guest_answer
 [@@deriving enumerate]
 
 val out_port_kind_name : out_port_kind -> string
@@ -109,6 +110,7 @@ type in_port_kind =
   | In_addon_act
   | In_utility_trigger
   | In_walk_run
+  | In_guest_turn
   | In_guest_reply
 [@@deriving enumerate]
 

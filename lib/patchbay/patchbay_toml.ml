@@ -789,7 +789,7 @@ let parse_utility idx entries =
 
 let parse_cable idx entries =
   let ctx = Printf.sprintf "[[cables]][%d]" idx in
-  let rec walk cid from_s to_s wake_s when_s excl gate_s = function
+  let rec walk cid from_s to_s wake_s when_s excl gate_s review_s = function
     | [] -> (
         match (cid, from_s, to_s) with
         | None, _, _ -> Error (Invalid_schema (ctx ^ ": missing required 'id'"))
@@ -797,8 +797,50 @@ let parse_cable idx entries =
             Error (Invalid_schema (ctx ^ ": missing required 'from'"))
         | _, _, None -> Error (Invalid_schema (ctx ^ ": missing required 'to'"))
         | Some id, Some f_raw, Some t_raw ->
+            (* An answer cable says who reviews it, [""] for no one. A page
+               that does not know the key leaves it out, and the cable without
+               its reviewer is a legal straight one: read as "no one", that
+               save would send reviewed answers unreviewed. *)
+            let reviewed (from_jack : Patchbay_first_class.out_jack) =
+              match
+                ( Patchbay_first_class.guest_source_of_port from_jack.port,
+                  review_s )
+              with
+              | ( Some
+                    (Patchbay_first_class.Guest_answer_source
+                      (_ : Patchbay_first_class.slug option)),
+                  None ) ->
+                  Error
+                    (Invalid_schema
+                       (ctx
+                      ^ ": a cable from out.guest_answer must say who reviews \
+                         the answer: 'review' is a walk id of this patch, or \
+                         \"\" for no one"))
+              | ( Some
+                    (Patchbay_first_class.Guest_answer_source
+                      (_ : Patchbay_first_class.slug option)),
+                  Some "" )
+              | (Some Patchbay_first_class.Guest_message_source | None), None ->
+                  Ok from_jack
+              | ( ( Some
+                      ( Patchbay_first_class.Guest_answer_source
+                          (_ : Patchbay_first_class.slug option)
+                      | Patchbay_first_class.Guest_message_source )
+                  | None ),
+                  Some r_raw ) ->
+                  Result.bind
+                    (map_schema_err ~ctx:(ctx ^ ".review")
+                       (Patchbay_first_class.validate_slug r_raw))
+                    (fun review ->
+                      map_schema_err ~ctx:(ctx ^ ".review")
+                        (Patchbay_first_class.with_guest_review from_jack
+                           review))
+            in
             Result.bind
-              (map_jack_err ~ctx:(ctx ^ ".from") (Patchbay_first_class.parse_out_jack f_raw))
+              (Result.bind
+                 (map_jack_err ~ctx:(ctx ^ ".from")
+                    (Patchbay_first_class.parse_out_jack f_raw))
+                 reviewed)
               (fun from_jack ->
                 Result.bind
                   (map_jack_err ~ctx:(ctx ^ ".to") (Patchbay_first_class.parse_in_jack t_raw))
@@ -851,50 +893,56 @@ let parse_cable idx entries =
               Error (Invalid_schema (ctx ^ ": duplicate key 'id'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".id") value) (fun v ->
-                  walk (Some v) from_s to_s wake_s when_s excl gate_s rest)
+                  walk (Some v) from_s to_s wake_s when_s excl gate_s review_s rest)
         | "from" ->
             if Option.is_some from_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'from'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".from") value) (fun v ->
-                  walk cid (Some v) to_s wake_s when_s excl gate_s rest)
+                  walk cid (Some v) to_s wake_s when_s excl gate_s review_s rest)
         | "to" ->
             if Option.is_some to_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'to'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".to") value) (fun v ->
-                  walk cid from_s (Some v) wake_s when_s excl gate_s rest)
+                  walk cid from_s (Some v) wake_s when_s excl gate_s review_s rest)
         | "wake" ->
             if Option.is_some wake_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'wake'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".wake") value) (fun v ->
-                  walk cid from_s to_s (Some v) when_s excl gate_s rest)
+                  walk cid from_s to_s (Some v) when_s excl gate_s review_s rest)
         | "when" ->
             if Option.is_some when_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'when'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".when") value) (fun v ->
-                  walk cid from_s to_s wake_s (Some v) excl gate_s rest)
+                  walk cid from_s to_s wake_s (Some v) excl gate_s review_s rest)
         | "exclude_actor" ->
             if Option.is_some excl then
               Error (Invalid_schema (ctx ^ ": duplicate key 'exclude_actor'"))
             else
               Result.bind (expect_bool ~ctx:(ctx ^ ".exclude_actor") value)
                 (fun v ->
-                  walk cid from_s to_s wake_s when_s (Some v) gate_s rest)
+                  walk cid from_s to_s wake_s when_s (Some v) gate_s review_s rest)
         | "gate" ->
             if Option.is_some gate_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'gate'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".gate") value) (fun v ->
-                  walk cid from_s to_s wake_s when_s excl (Some v) rest)
+                  walk cid from_s to_s wake_s when_s excl (Some v) review_s rest)
+        | "review" ->
+            if Option.is_some review_s then
+              Error (Invalid_schema (ctx ^ ": duplicate key 'review'"))
+            else
+              Result.bind (expect_string ~ctx:(ctx ^ ".review") value) (fun v ->
+                  walk cid from_s to_s wake_s when_s excl gate_s (Some v) rest)
         | unknown ->
             Error
               (Invalid_schema
                  (Printf.sprintf "%s: unknown key '%s'" ctx unknown)))
   in
-  walk None None None None None None None entries
+  walk None None None None None None None None entries
 
 let parse_walk idx entries =
   Result.map_error
@@ -928,7 +976,8 @@ let needs_operator_authority (doc : patch_doc) =
   declares_operator_parts ~walks:doc.walks ~cables:doc.cables
 
 let operator_parts =
-  "[[walks]] or in.act:<action_id>, in.deliberate, in.run or in.guest_reply cables"
+  "[[walks]] or in.act:<action_id>, in.deliberate, in.run, in.guest_turn or \
+   in.guest_reply cables"
 
 (* A card placed by [patch].mounted or [[bays]] for a utility or a walk the
    patch does not declare has no kind to draw and no jacks to wire. *)
@@ -1272,6 +1321,16 @@ let to_toml_string (doc : patch_doc) =
            (quote_toml_string (Patchbay_first_class.wake_mode_to_string cable.wake))
            (quote_toml_string (filter_to_string cable.filter))
            cable.exclude_actor);
+      (match
+         Patchbay_first_class.guest_source_of_port cable.from_jack.port
+       with
+      | Some (Patchbay_first_class.Guest_answer_source review) ->
+          Buffer.add_string buf
+            (Printf.sprintf "review = %s\n"
+               (quote_toml_string
+                  (Option.fold ~none:""
+                     ~some:Patchbay_first_class.slug_to_string review)))
+      | Some Patchbay_first_class.Guest_message_source | None -> ());
       match cable.gate with
       | None -> ()
       | Some cond ->

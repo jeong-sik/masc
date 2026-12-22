@@ -83,13 +83,16 @@ let offered_out_jack_view ?utilities ~rings owner port =
         }
   | Error _ -> None
 
-(* [Guest_inbox] is the source of [out.guest_message] alone. The walk laws
-   ([Patchbay_walks]) let it go only to a walk's [in.run]. *)
+(* The walk laws ([Patchbay_walks]) let [out.guest_message] go only to the
+   same Keeper's [in.guest_turn], and [out.guest_answer] only to its
+   [in.guest_reply]. A patch holds both cables or neither. *)
 let out_jack_operator_only jack =
   match Patchbay_jack_rings.source jack with
-  | Patchbay_jack_rings.Guest_inbox ->
+  | Patchbay_jack_rings.Guest_path ->
       Patchbay_first_class.requires_operator_authority_in_port
-        Patchbay_first_class.In_walk_run
+        Patchbay_first_class.In_guest_turn
+      || Patchbay_first_class.requires_operator_authority_in_port
+           Patchbay_first_class.In_guest_reply
   | Patchbay_jack_rings.Observer
   | Patchbay_jack_rings.Utility_output
   | Patchbay_jack_rings.Addon_output (_ : string)
@@ -122,6 +125,7 @@ let static_out_ports =
     Patchbay_first_class.Out_check_stopped;
     Patchbay_first_class.Out_check_invalid;
     Patchbay_first_class.Out_guest_message;
+    Patchbay_first_class.Out_guest_answer { review = None };
     Patchbay_first_class.Out_goal_phase_changed;
     Patchbay_first_class.Out_goal_executing;
     Patchbay_first_class.Out_goal_verifying;

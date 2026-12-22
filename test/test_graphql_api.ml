@@ -11244,8 +11244,12 @@ let test_patchbay_out_jacks_produced () =
       (jacks_at address).In_jacks.in_jacks
   in
   Alcotest.(check (list (pair string bool)))
-    "a Keeper takes an event from anyone, and a guest reply only from the operator"
-    [ ("keeper:alice.in.inbox", false); ("keeper:alice.in.guest_reply", true) ]
+    "a Keeper takes an event from anyone, and its guest path only from the operator"
+    [
+      ("keeper:alice.in.inbox", false);
+      ("keeper:alice.in.guest_turn", true);
+      ("keeper:alice.in.guest_reply", true);
+    ]
     (in_jacks "keeper:alice");
   Alcotest.(check (option bool))
     "a group's dispatch is an in jack" (Some false)

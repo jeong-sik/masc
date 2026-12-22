@@ -140,17 +140,22 @@ let test_every_template_reads () =
     "this build ships a template" true (shipped_patches <> [])
 
 (* Saving runs the checks a patch gets before it lands: id, name, authority,
-   graph and a canonical round trip. The saved file reads back as the
-   template. *)
+   graph, walk laws and a canonical round trip. The saved file reads back as
+   the template. A template is installed off, and a patch that is off skips
+   the graph checks and the walk laws, so each one is saved switched on, alone
+   in its folder. A walk is lent only by an operator Keeper (RFC
+   a-patch-cable-runs-a-named-keeper-walk §3.1), so a template's Keeper seats
+   stand for operator Keepers. *)
 let test_every_template_saves_as_a_patch () =
   List.iter
-    (fun (template : Patchbay_toml.patch_doc) ->
+    (fun (installed : Patchbay_toml.patch_doc) ->
+      let template = { installed with enabled = true } in
       with_temp_dir (fun config_root ->
           (match
              Patchbay_toml.save_atomic ~config_root
                ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator")) ~existing:None
                ~group_members:(fun (_ : FC.slug) -> [])
-               ~is_operator_keeper:(fun (_ : string) -> false)
+               ~is_operator_keeper:(fun (_ : string) -> true)
                template
            with
           | Ok () -> ()
@@ -189,6 +194,10 @@ let test_every_cable_starts_from_a_ringing_jack () =
                (FC.out_jack_to_string cable.from_jack))
             true
             (P.produces cable.from_jack
+             (* The host follows a guest path's cables itself, for each
+                guest message and answer (RFC
+                a-slack-guest-turn-passes-through-patchbay-jacks §3.1). *)
+             || FC.is_guest_source cable.from_jack.port
              || List.exists (fun (id, _) ->
                   FC.equal_module_addr cable.from_jack.owner (FC.Mod_utility id))
                   template.utilities))

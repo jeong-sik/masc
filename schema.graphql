@@ -5559,6 +5559,7 @@ type PatchbayCable {
   whenFilter: String!
   excludeActor: Boolean!
   gate: String
+  review: String
   lastSubjectKey: String
   lastFiredAt: Float
   passage: PatchbayCablePassage
@@ -5883,6 +5884,7 @@ enum PatchbayInPort {
   ADDON_ACT
   UTILITY_TRIGGER
   WALK_RUN
+  GUEST_TURN
   GUEST_REPLY
 }
 
@@ -6003,6 +6005,7 @@ enum PatchbayOutPort {
   CHECK_STOPPED
   CHECK_INVALID
   GUEST_MESSAGE
+  GUEST_ANSWER
 }
 
 type PatchbayOwnedPatch implements PatchbayPatchAuthority {

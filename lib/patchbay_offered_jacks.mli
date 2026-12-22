@@ -91,8 +91,9 @@ val offered_out_jack_view :
 
 val out_jack_operator_only : Patchbay_first_class.out_jack -> bool
 (** Only a patch with operator authority saves a cable from it. The walk laws
-    let [out.guest_message] go only to a walk's [in.run]
-    ({!Patchbay_walks}), and only such a patch names that port
+    let [out.guest_message] and [out.guest_answer] go only to the same
+    Keeper's [in.guest_turn] and [in.guest_reply] ({!Patchbay_walks}), and
+    only such a patch names those ports
     ({!Patchbay_first_class.requires_operator_authority_in_port}). *)
 
 val rings_outside_patch :

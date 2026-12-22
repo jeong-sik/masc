@@ -122,11 +122,11 @@ val law_cable :
     reads it.
     - From [walk:<w>.out.answered], [out.blocked] or [out.failed]:
       [From_walk ((patch_id, w), _)]. From [keeper:<k>.out.guest_message]:
-      [From_guest_message k]. Every other source: [From_other]. No jack is
-      read as [To_guest_turn] or [From_guest_answer] yet, so the laws refuse
-      every cable from [out.guest_message] and every cable into
-      [in.guest_reply].
+      [From_guest_message k]. From [keeper:<k>.out.guest_answer]:
+      [From_guest_answer (k, r)], where [r] is the walk its [review] line
+      names in this patch. Every other source: [From_other].
     - To [walk:<w>.in.run]: [To_walk_run (patch_id, w)].
+    - To [keeper:<k>.in.guest_turn]: [To_guest_turn k].
     - To [keeper:<k>.in.guest_reply]: [To_guest_reply k].
     - To [keeper:<k>.in.inbox] from a walk of [walks] whose [keeper] is
       [k]: [To_host_inbox]. The inbox of any other Keeper, and every other

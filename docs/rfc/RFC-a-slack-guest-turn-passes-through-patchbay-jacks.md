@@ -3,7 +3,7 @@ rfc: "a-slack-guest-turn-passes-through-patchbay-jacks"
 title: "Slack 손님의 말과 답은 Patchbay 잭을 지난다"
 status: Draft
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 author: claude
 related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "a-patch-cable-runs-a-named-keeper-walk", "a-turn-that-read-others-text-asks-before-acting-outward"]
 ---
@@ -192,7 +192,8 @@ related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "a-patch-cable-runs-
 
 ### 3.6 검토
 
-- 답 케이블에 `review = "<walk id>"` 를 둘 수 있다. 검토자는 같은 패치의 `[[walks]]` 하나이고, `keeper` 는 그 손님의 Keeper 다(§3.2).
+- 답 케이블은 `review` 를 꼭 적는다. `review = "<walk id>"` 이면 그 walk 가 답을 먼저 보고, `review = ""` 이면 답이 바로 간다. 이 줄이 없는 케이블은 읽지 않는다. 이 줄을 모르는 옛 화면이 저장하면 줄이 빠지는데, 빠진 것을 「바로 보낸다」로 읽으면 운영자가 둔 검토가 말없이 사라진다.
+- 검토자는 같은 패치의 `[[walks]]` 하나이고, `keeper` 는 그 손님의 Keeper 다(§3.2).
 - 검토자는 패치 케이블 RFC §3.7 의 검토자 그대로다. 판정 도구 `patch_walk_verdict`, 판정 `Pass | Block of block_reason`, 닫힌 사유 다섯, 답을 고쳐 쓰지 않음.
   - 받는 글: 그 턴의 손님 말과 보낼 답. 붙은 파일은 이름, 종류, 크기만 받는다. 파일 내용은 검토하지 않는다(§3.11).
   - `Keeper_patch_walk_run` 이 「사건과 초안을 받아 검토만 하는」 입구를 밖에 낸다. 판정을 세는 법(`after_review`)은 그대로 쓴다.

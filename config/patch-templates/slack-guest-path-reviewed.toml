@@ -1,0 +1,41 @@
+# Slack 손님 길 (답 검토)
+#
+# 한 Keeper 가 Slack 손님의 말을 받아 답하는 길이에요.
+# 손님에게 가는 답마다 검토 walk 가 먼저 판정해요. 통과한 답만 손님에게 가요.
+# 막힌 답은 손님에게 가지 않고, 주인에게 막힌 사유만 알려요.
+# 답마다 모델 호출이 하나 더 들어요. 검토 walk 는 host Keeper 의 런타임으로 돌아요.
+#
+# 모듈 이름은 역할 자리예요. 실제 이름으로 바꾼 뒤 켜요.
+#   keeper:host  손님을 맞는 Keeper. 검토 walk 의 keeper 도 같은 Keeper 로 바꿔요.
+# 역할 이름 그대로는 아무도 깨우지 않게 꺼진 채로 나가요.
+#
+# 손님 길의 케이블에는 조건(when)과 gate 를 두지 않아요.
+# 손님 말과 답을 나르는 쪽은 엔진이 아니라 masc 라서, 적힌 조건이 지켜지지 않아요.
+
+[patch]
+name = "Slack 손님 길 (답 검토)"
+description = "host Keeper 가 Slack 손님의 말을 손님 턴으로 받고, 그 턴의 답은 검토 walk 가 통과시킨 것만 손님에게 보내요. host 는 손님을 맞는 Keeper 자리예요. 실제 이름으로 바꾼 뒤 켜요."
+enabled = false
+operator_authority = true
+
+# 검토자예요. 손님에게 갈 답을 읽고 판정 도구로 통과나 막힘을 내요.
+# 답을 고쳐 쓰지 않아요.
+[[walks]]
+id = "guest-answer-check"
+keeper = "host"
+tools = []
+memory = "digest"
+instructions = """
+손님에게 갈 답이 사적 기록, 다른 사람 이야기, 비밀값, 내부 id 를 담거나 이 Keeper 의 안내를 벗어나면 막는다. 판정 도구로 답한다.
+"""
+
+[[cables]]
+id = "guest-message-to-turn"
+from = "keeper:host.out.guest_message"
+to = "keeper:host.in.guest_turn"
+
+[[cables]]
+id = "guest-answer-to-reply"
+from = "keeper:host.out.guest_answer"
+to = "keeper:host.in.guest_reply"
+review = "guest-answer-check"

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c2c85214113d2b73db71b0d19fb81d51>>
+ * @generated SignedSource<<20e338e9ba6637b8274979277753b03f>>
  * @lightSyntaxTransform
  */
 
@@ -43,6 +43,7 @@ export type PatchbayRelayPatch_patch$data = {
         readonly rowCount: number;
       } | null | undefined;
     } | null | undefined;
+    readonly review: string | null | undefined;
     readonly toJack: string;
     readonly wake: PatchbayWakeMode;
     readonly whenFilter: string;
@@ -111,6 +112,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayPatch_patch"
 };
 
-(node as any).hash = "eb2bec46f92fd30e11bd96eaf9a9b7fc";
+(node as any).hash = "b5bd5a6b7c01ff64c94fc81735bb2672";
 
 export default node;

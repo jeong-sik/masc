@@ -40,10 +40,7 @@ type utility_decl = {
   gate_expr : string option;
 }
 
-type walk_decl = {
-  walk_id : FC.slug;
-  host_keeper : string;
-}
+type walk_decl = { walk_id : FC.slug }
 
 type addon_catalog_entry = {
   run_id : string;
@@ -283,13 +280,6 @@ let walk_ids_of (walks : walk_decl list) =
 let declares_walk (ctx : patch_context) (wid : FC.slug) =
   List.exists (fun (w : walk_decl) -> FC.equal_slug w.walk_id wid) ctx.walks
 
-(* A Keeper's guest jacks carry a guest's words to a walk of that Keeper and
-   the walk's answer back (RFC a-patch-cable-runs-a-named-keeper-walk §3.9).
-   A patch that declares no walk of the Keeper has no legal cable for them,
-   so its Keeper card does not offer them. *)
-let hosts_walk (ctx : patch_context) (keeper : string) =
-  List.exists (fun (w : walk_decl) -> String.equal w.host_keeper keeper) ctx.walks
-
 let find_addon_entry (ctx : patch_context) ~run_id ~installation_id =
   List.find_opt
     (fun (e : addon_catalog_entry) ->
@@ -304,6 +294,30 @@ let find_cable (cables : BL.cable_edge list) cable_id =
 
 let can_use_operator_ports (ctx : patch_context) = ctx.is_admin
 
+(* Where a card sits on the cable its jacks are offered for. *)
+type cable_place =
+  | In_a_splice
+      (** The card is put into a cable it neither starts nor ends: the cable
+          wakes it, and it passes on the end of that turn. *)
+  | At_an_end_facing of FC.module_addr
+      (** A cable is drawn between the card and this module, the one at the
+          cable's other end. *)
+
+(* A Keeper's guest path: its guest messages to its own guest turn, and the
+   turn's answers to its own guests (RFC
+   a-slack-guest-turn-passes-through-patchbay-jacks §3.1, §3.2). So a guest
+   jack is offered only on a cable from a Keeper card back to the same card.
+   Both inputs are operator ports, so a patch the caller cannot give
+   operator authority has no legal cable for any of the four jacks. A guest
+   path opens no turn that a splice could pass on. Which of the four a cable
+   pairs is judged when the patch is saved. *)
+let offers_guest_path ~(place : cable_place) (ctx : patch_context)
+    (keeper_card : FC.module_addr) =
+  match place with
+  | In_a_splice -> false
+  | At_an_end_facing other ->
+      FC.equal_module_addr other keeper_card && can_use_operator_ports ctx
+
 let default_wake_of_in_port = function
   | FC.In_group_broadcast -> FC.Wake_at_tick
   | FC.In_keeper_inbox
@@ -315,7 +329,7 @@ let default_wake_of_in_port = function
   | FC.In_addon_act _
   | FC.In_utility_trigger
   | FC.In_walk_run
-  | FC.In_guest_reply ->
+  | FC.In_guest_turn | FC.In_guest_reply ->
       FC.Wake_now
 
 let default_exclude_of_in_port ~is_feedback = function
@@ -329,7 +343,7 @@ let default_exclude_of_in_port ~is_feedback = function
   | FC.In_addon_act _
   | FC.In_utility_trigger
   | FC.In_walk_run
-  | FC.In_guest_reply ->
+  | FC.In_guest_turn | FC.In_guest_reply ->
       is_feedback
 
 let is_undeclared_switch_branch = function
@@ -407,12 +421,17 @@ let has_directed_path ~(cables : BL.cable_edge list) ~start ~goal =
     done;
     !found
 
+(* A drawn cable names no reviewer, so the ports are compared as written: a
+   reviewed answer cable is already the cable between its two jacks. *)
 let cable_exists (cables : BL.cable_edge list) (from_j : FC.out_jack)
     (to_j : FC.in_jack) =
+  let from_port = FC.port_as_written from_j.FC.port in
   List.exists
     (fun (c : BL.cable_edge) ->
       FC.equal_module_addr c.BL.from_jack.FC.owner from_j.FC.owner
-      && FC.equal_out_port c.BL.from_jack.FC.port from_j.FC.port
+      && FC.equal_out_port
+           (FC.port_as_written c.BL.from_jack.FC.port)
+           from_port
       && FC.equal_module_addr c.BL.to_jack.FC.target to_j.FC.target
       && FC.equal_in_port c.BL.to_jack.FC.port to_j.FC.port)
     cables
@@ -451,14 +470,14 @@ let legacy_output ({ owner; port } : FC.out_jack) =
   | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_utility _ | FC.Mod_walk _ -> false
 
-let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
+let candidate_out_options ~(place : cable_place) (ctx : patch_context)
     (addr : FC.module_addr) : intake_option list =
   let opt p label = { key = FC.out_port_to_string p; label } in
   match addr with
-  | FC.Mod_keeper keeper ->
-      if for_splice then
-        [ opt FC.Out_turn_closed "턴 종료 (turn_closed)" ]
-      else
+  | FC.Mod_keeper (_ : string) -> (
+      match place with
+      | In_a_splice -> [ opt FC.Out_turn_closed "턴 종료 (turn_closed)" ]
+      | At_an_end_facing (_ : FC.module_addr) ->
         [
           opt FC.Out_turn_closed "턴 종료 (turn_closed)";
           opt FC.Out_task_submitted "작업 제출 (task_submitted)";
@@ -474,9 +493,12 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
         (* Last, so the output a Keeper card offers first stays the end of
            its turn. *)
         @
-        if hosts_walk ctx keeper then
-          [ opt FC.Out_guest_message "손님 메시지 (guest_message)" ]
-        else []
+        if offers_guest_path ~place ctx addr then
+          [
+            opt FC.Out_guest_message "손님 메시지 (guest_message)";
+            opt (FC.Out_guest_answer { review = None }) "손님 답 (guest_answer)";
+          ]
+        else [])
   | FC.Mod_group _ -> group_out_options
   | FC.Mod_goal _ ->
       [
@@ -505,14 +527,14 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
         opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
         opt FC.Out_verdict_stopped "결함이 줄지 않은 반려 (verdict_stopped)";
       ]
-  | FC.Mod_fusion _ ->
-      if for_splice then
-        [ opt FC.Out_fusion_settled "심의 확정 (settled)" ]
-      else
+  | FC.Mod_fusion _ -> (
+      match place with
+      | In_a_splice -> [ opt FC.Out_fusion_settled "심의 확정 (settled)" ]
+      | At_an_end_facing (_ : FC.module_addr) ->
         [
           opt FC.Out_fusion_settled "심의 확정 (settled)";
           opt FC.Out_fusion_degraded "심의 저하 (degraded)";
-        ]
+        ])
   | FC.Mod_board _ ->
       [
         opt FC.Out_board_post_published "게시글 발행 (post_published)";
@@ -563,13 +585,6 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
         ]
       else []
 
-(* The answer jack is an operator port, like a walk's [in.run]. A Keeper
-   spliced into a cable is woken by it and passes on the end of that turn
-   ([candidate_out_options ~for_splice]); an answer to its guests starts no
-   turn, so a splice takes the inbox only. *)
-let takes_guest_reply ~(for_splice : bool) (ctx : patch_context)
-    (keeper : string) =
-  (not for_splice) && hosts_walk ctx keeper && can_use_operator_ports ctx
 
 type in_candidates_result =
   | In_output_only
@@ -582,21 +597,24 @@ type in_candidates_result =
       is_group : bool;
     }
 
-let candidate_in_options ~(for_splice : bool) (ctx : patch_context)
+let candidate_in_options ~(place : cable_place) (ctx : patch_context)
     (addr : FC.module_addr) =
   let in_opt p label = { key = FC.in_port_to_string p; label } in
   match addr with
-  | FC.Mod_keeper keeper ->
-      let guest_reply =
-        if takes_guest_reply ~for_splice ctx keeper then
-          [ in_opt FC.In_guest_reply "손님에게 답장 (guest_reply)" ]
+  | FC.Mod_keeper (_ : string) ->
+      let guest_path =
+        if offers_guest_path ~place ctx addr then
+          [
+            in_opt FC.In_guest_turn "손님 턴 (guest_turn)";
+            in_opt FC.In_guest_reply "손님에게 답장 (guest_reply)";
+          ]
         else []
       in
       In_available
         {
-          options = { key = "inbox"; label = "받은함 (inbox)" } :: guest_reply;
+          options = { key = "inbox"; label = "받은함 (inbox)" } :: guest_path;
           default_key = Some "inbox";
-          has_operator_option = not (List.is_empty guest_reply);
+          has_operator_option = not (List.is_empty guest_path);
           is_group = false;
         }
   | FC.Mod_group _ ->
@@ -695,9 +713,9 @@ let candidate_in_options ~(for_splice : bool) (ctx : patch_context)
 let baseline_layout (ctx : patch_context) =
   BL.compute ~mounted:ctx.mounted ~bays:ctx.bays ~cables:ctx.cables ()
 
-let concrete_out_jacks ~(for_splice : bool) (ctx : patch_context)
+let concrete_out_jacks ~(place : cable_place) (ctx : patch_context)
     (src_addr : FC.module_addr) : FC.out_jack list =
-  candidate_out_options ~for_splice ctx src_addr
+  candidate_out_options ~place ctx src_addr
   |> List.filter_map (fun (o : intake_option) ->
          match
            FC.parse_out_jack
@@ -712,18 +730,21 @@ type card_in_jacks =
   | Card_in_polyphonic_group
   | Card_in_finite of FC.in_jack list
 
-let concrete_card_in_jacks ~(for_splice : bool) (ctx : patch_context)
+let concrete_card_in_jacks ~(place : cable_place) (ctx : patch_context)
     (dst_addr : FC.module_addr) : card_in_jacks =
   match dst_addr with
   | FC.Mod_group _ -> Card_in_polyphonic_group
-  | FC.Mod_keeper keeper ->
-      let guest_reply =
-        if takes_guest_reply ~for_splice ctx keeper then
-          [ { FC.target = dst_addr; FC.port = FC.In_guest_reply } ]
+  | FC.Mod_keeper (_ : string) ->
+      let guest_path =
+        if offers_guest_path ~place ctx dst_addr then
+          [
+            { FC.target = dst_addr; FC.port = FC.In_guest_turn };
+            { FC.target = dst_addr; FC.port = FC.In_guest_reply };
+          ]
         else []
       in
       Card_in_finite
-        ({ FC.target = dst_addr; FC.port = FC.In_keeper_inbox } :: guest_reply)
+        ({ FC.target = dst_addr; FC.port = FC.In_keeper_inbox } :: guest_path)
   | FC.Mod_fusion _ ->
       if can_use_operator_ports ctx then
         Card_in_finite
@@ -997,7 +1018,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                      (Printf.sprintf "%s cannot splice onto a cable (no In jack)"
                         (FC.module_addr_to_string addr)))
               else (
-                match candidate_in_options ~for_splice:true ctx addr with
+                match candidate_in_options ~place:In_a_splice ctx addr with
                 | In_output_only ->
                     Error
                       (Refuse_output_only_target (FC.module_addr_to_string addr))
@@ -1011,7 +1032,7 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                       (Refuse_no_compatible_ports
                          (FC.module_addr_to_string addr))
                 | In_available _ -> (
-                    match candidate_out_options ~for_splice:true ctx addr with
+                    match candidate_out_options ~place:In_a_splice ctx addr with
                     | [] ->
                         Error
                           (Refuse_no_compatible_ports
@@ -1024,10 +1045,10 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                             ctx.cables
                         in
                         let card_ins =
-                          concrete_card_in_jacks ~for_splice:true ctx addr
+                          concrete_card_in_jacks ~place:In_a_splice ctx addr
                         in
                         let splice_outs =
-                          concrete_out_jacks ~for_splice:true ctx addr
+                          concrete_out_jacks ~place:In_a_splice ctx addr
                         in
                         Result.bind
                           (check_candidate_cable_pairs ~cables:kept
@@ -1188,7 +1209,10 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                           in
                           check_cycles_with_edges ctx edges)
           | Snap_in_card dst_addr -> (
-              match candidate_in_options ~for_splice:false ctx dst_addr with
+              match
+                candidate_in_options
+                  ~place:(At_an_end_facing out_j.FC.owner) ctx dst_addr
+              with
               | In_output_only ->
                   Error
                     (Refuse_output_only_target
@@ -1206,7 +1230,8 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                     check_candidate_cable_pairs ~cables:ctx.cables
                       ~out_jacks:[ out_j ]
                       ~card_ins:
-                        (concrete_card_in_jacks ~for_splice:false ctx dst_addr)
+                        (concrete_card_in_jacks
+                           ~place:(At_an_end_facing out_j.FC.owner) ctx dst_addr)
                   with
                   | Error reason -> Error reason
                   | Ok () ->
@@ -1220,80 +1245,89 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                 (Refuse_invalid_subject_target_pair
                    "cable drag must target an In jack or module card")))
   | Drag_cable_from_card src_addr -> (
-      match candidate_out_options ~for_splice:false ctx src_addr with
-      | [] ->
-          Error
-            (Refuse_no_compatible_ports (FC.module_addr_to_string src_addr))
-      | _ :: _ -> (
-          let src_out_jacks = concrete_out_jacks ~for_splice:false ctx src_addr in
-          match target with
-          | Snap_in_jack in_j -> (
-              if FC.is_output_only_addr in_j.FC.target then
+      (* What a card offers depends on the module the cable is drawn to. *)
+      let drawn_toward facing on_outputs =
+        let place = At_an_end_facing facing in
+        match candidate_out_options ~place ctx src_addr with
+        | [] ->
+            Error
+              (Refuse_no_compatible_ports (FC.module_addr_to_string src_addr))
+        | _ :: _ -> on_outputs (concrete_out_jacks ~place ctx src_addr)
+      in
+      match target with
+      | Snap_in_jack in_j -> (
+          drawn_toward in_j.FC.target @@ fun src_out_jacks ->
+          if FC.is_output_only_addr in_j.FC.target then
+            Error
+              (Refuse_output_only_target
+                 (FC.module_addr_to_string in_j.FC.target))
+          else
+            match
+              FC.validate_in_jack ~utilities:util_pairs ~walks:walk_ids
+                in_j
+            with
+            | Error errs ->
                 Error
-                  (Refuse_output_only_target
-                     (FC.module_addr_to_string in_j.FC.target))
-              else
-                match
-                  FC.validate_in_jack ~utilities:util_pairs ~walks:walk_ids
-                    in_j
-                with
-                | Error errs ->
-                    Error
-                      (Refuse_no_compatible_ports
-                         (String.concat "; "
-                            (List.map FC.jack_error_to_string errs)))
-                | Ok () ->
-                    if
-                      FC.requires_operator_authority_in_port in_j.FC.port
-                      && not (can_use_operator_ports ctx)
-                    then
-                      Error
-                        (Refuse_operator_authority_required
-                           (FC.in_jack_to_string in_j))
-                    else
-                      match
-                        check_candidate_cable_pairs ~cables:ctx.cables
-                          ~out_jacks:src_out_jacks
-                          ~card_ins:(Card_in_finite [ in_j ])
-                      with
-                      | Error reason -> Error reason
-                      | Ok () ->
-                          let edges =
-                            (src_addr, in_j.FC.target)
-                            :: module_edges_of_cables ctx.cables
-                          in
-                          check_cycles_with_edges ctx edges)
-          | Snap_in_card dst_addr -> (
-              match candidate_in_options ~for_splice:false ctx dst_addr with
-              | In_output_only ->
-                  Error
-                    (Refuse_output_only_target
-                       (FC.module_addr_to_string dst_addr))
-              | In_blocked_by_authority ->
+                  (Refuse_no_compatible_ports
+                     (String.concat "; "
+                        (List.map FC.jack_error_to_string errs)))
+            | Ok () ->
+                if
+                  FC.requires_operator_authority_in_port in_j.FC.port
+                  && not (can_use_operator_ports ctx)
+                then
                   Error
                     (Refuse_operator_authority_required
-                       (FC.module_addr_to_string dst_addr))
-              | In_empty ->
-                  Error
-                    (Refuse_no_compatible_ports
-                       (FC.module_addr_to_string dst_addr))
-              | In_available _ -> (
+                       (FC.in_jack_to_string in_j))
+                else
                   match
                     check_candidate_cable_pairs ~cables:ctx.cables
                       ~out_jacks:src_out_jacks
-                      ~card_ins:
-                        (concrete_card_in_jacks ~for_splice:false ctx dst_addr)
+                      ~card_ins:(Card_in_finite [ in_j ])
                   with
                   | Error reason -> Error reason
                   | Ok () ->
                       let edges =
-                        (src_addr, dst_addr) :: module_edges_of_cables ctx.cables
+                        (src_addr, in_j.FC.target)
+                        :: module_edges_of_cables ctx.cables
                       in
-                      check_cycles_with_edges ctx edges))
-          | Snap_bay_gap _ | Snap_bay_slot _ | Snap_cable_splice _ ->
+                      check_cycles_with_edges ctx edges)
+      | Snap_in_card dst_addr -> (
+          drawn_toward dst_addr @@ fun src_out_jacks ->
+          match
+            candidate_in_options ~place:(At_an_end_facing src_addr) ctx
+              dst_addr
+          with
+          | In_output_only ->
               Error
-                (Refuse_invalid_subject_target_pair
-                   "cable drag must target an In jack or module card")))
+                (Refuse_output_only_target
+                   (FC.module_addr_to_string dst_addr))
+          | In_blocked_by_authority ->
+              Error
+                (Refuse_operator_authority_required
+                   (FC.module_addr_to_string dst_addr))
+          | In_empty ->
+              Error
+                (Refuse_no_compatible_ports
+                   (FC.module_addr_to_string dst_addr))
+          | In_available _ -> (
+              match
+                check_candidate_cable_pairs ~cables:ctx.cables
+                  ~out_jacks:src_out_jacks
+                  ~card_ins:
+                    (concrete_card_in_jacks
+                       ~place:(At_an_end_facing src_addr) ctx dst_addr)
+              with
+              | Error reason -> Error reason
+              | Ok () ->
+                  let edges =
+                    (src_addr, dst_addr) :: module_edges_of_cables ctx.cables
+                  in
+                  check_cycles_with_edges ctx edges))
+      | Snap_bay_gap _ | Snap_bay_slot _ | Snap_cable_splice _ ->
+          Error
+            (Refuse_invalid_subject_target_pair
+               "cable drag must target an In jack or module card"))
 
 let resolve_pointer_snap ~(ctx : patch_context) ~(thresholds : snap_thresholds)
     ~(subject : drag_subject) ~(current_latch : sticky_latch option)
@@ -1539,7 +1573,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
           ctx.cables
       in
       let in_qs =
-        match candidate_in_options ~for_splice:true ctx addr with
+        match candidate_in_options ~place:In_a_splice ctx addr with
         | In_available { options; default_key; has_operator_option; is_group } ->
             let options, default_key, has_op =
               match orig_opt with
@@ -1590,7 +1624,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
             port_q @ quorum_q @ auth_q
         | In_output_only | In_blocked_by_authority | In_empty -> []
       in
-      let raw_out_opts = candidate_out_options ~for_splice:true ctx addr in
+      let raw_out_opts = candidate_out_options ~place:In_a_splice ctx addr in
       let out_opts =
         match orig_opt with
         | None -> raw_out_opts
@@ -1769,7 +1803,10 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
       auth_q @ fb_qs
   | Drag_cable_from_jack out_j, Snap_in_card dst_addr ->
       let in_qs =
-        match candidate_in_options ~for_splice:false ctx dst_addr with
+        match
+          candidate_in_options ~place:(At_an_end_facing out_j.FC.owner) ctx
+            dst_addr
+        with
         | In_available { options; default_key; has_operator_option = _; is_group } ->
             let options, default_key =
               filter_in_options_for_out ~cables:ctx.cables out_j dst_addr options
@@ -1827,7 +1864,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
       in_qs @ fb_qs
   | Drag_cable_from_card src_addr, Snap_in_jack in_j ->
       let opts =
-        candidate_out_options ~for_splice:false ctx src_addr
+        candidate_out_options ~place:(At_an_end_facing in_j.FC.target) ctx src_addr
         |> filter_out_options_for_in ~cables:ctx.cables src_addr in_j
       in
       let out_qs =
@@ -1870,7 +1907,9 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
       in
       out_qs @ auth_q @ fb_qs
   | Drag_cable_from_card src_addr, Snap_in_card dst_addr ->
-      let opts = candidate_out_options ~for_splice:false ctx src_addr in
+      let opts =
+        candidate_out_options ~place:(At_an_end_facing dst_addr) ctx src_addr
+      in
       let out_qs =
         if List.length opts >= 2 then
           let default_key =
@@ -1888,7 +1927,9 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
           []
       in
       let in_qs =
-        match candidate_in_options ~for_splice:false ctx dst_addr with
+        match
+          candidate_in_options ~place:(At_an_end_facing src_addr) ctx dst_addr
+        with
         | In_available { options; default_key; has_operator_option; is_group } ->
             let port_q =
               if List.length options >= 2 then
@@ -2432,7 +2473,7 @@ let commit_splice ~(ctx : patch_context) ~(asked_fields : string list)
         Result.bind resolved (fun (addr, next_utils) ->
             let ctx' = { ctx with utilities = next_utils } in
             let in_res =
-              match candidate_in_options ~for_splice:true ctx' addr with
+              match candidate_in_options ~place:In_a_splice ctx' addr with
               | In_available { options; default_key; _ } ->
                   if optional_in_port_default then
                     Result.bind
@@ -2485,7 +2526,7 @@ let commit_splice ~(ctx : patch_context) ~(asked_fields : string list)
                       (fun port_key -> resolve_out_port_choice addr ~port_key)
                   else
                     let out_opts =
-                      candidate_out_options ~for_splice:true ctx' addr
+                      candidate_out_options ~place:In_a_splice ctx' addr
                       |> filter_out_options_for_in ~cables:kept addr
                            orig.BL.to_jack
                     in
@@ -2839,12 +2880,17 @@ let commit_drop ~(ctx : patch_context) ~(asked_fields : string list)
             ~optional_in_port_default ~resolved ~answers
       | Drag_cable_from_jack from_j, Snap_in_jack to_j ->
           outcome_of_result (commit_direct_cable ~ctx ~from_j ~to_j ~answers)
-      | (Drag_cable_from_jack _ | Drag_cable_from_card _),
-        (Snap_in_jack _ | Snap_in_card _) ->
+      | ( ( Drag_cable_from_jack { FC.owner = src_module; FC.port = _ }
+          | Drag_cable_from_card src_module ),
+          ( Snap_in_jack { FC.target = dst_module; FC.port = _ }
+          | Snap_in_card dst_module ) ) ->
           let resolve_src = function
             | Drag_cable_from_jack j -> Ok j
             | Drag_cable_from_card a -> (
-                let raw_opts = candidate_out_options ~for_splice:false ctx a in
+                let raw_opts =
+                  candidate_out_options ~place:(At_an_end_facing dst_module) ctx
+                    a
+                in
                 let opts =
                   match target with
                   | Snap_in_jack in_j ->
@@ -2876,7 +2922,10 @@ let commit_drop ~(ctx : patch_context) ~(asked_fields : string list)
           let resolve_dst = function
             | Snap_in_jack j -> Ok j
             | Snap_in_card a -> (
-                match candidate_in_options ~for_splice:false ctx a with
+                match
+                  candidate_in_options ~place:(At_an_end_facing src_module) ctx
+                    a
+                with
                 | In_available { options; default_key; _ } -> (
                     let filtered =
                       match subject with

@@ -67,8 +67,8 @@ export const KEEPER_DEFAULT_OUT_PORTS: readonly string[] = [
 /** How a walk ends: with an answer, with its reviewer's refusal, or without either. */
 export const WALK_OUT_PORTS: readonly string[] = ['answered', 'blocked', 'failed']
 
-/** A Keeper sends this when a Slack guest writes to it. A Keeper lists it once a cable plugs either of its guest jacks. */
-export const GUEST_MESSAGE_PORT = 'guest_message'
+/** A Keeper's guest path out of it: a Slack guest wrote to it, and its guest turn answered. */
+export const GUEST_OUT_PORTS: readonly string[] = ['guest_message', 'guest_answer']
 
 /** A check's endings. Only a group with check definitions, and its members, list these: a run starts nowhere else. */
 export const CHECK_OUT_PORTS: readonly string[] = ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']

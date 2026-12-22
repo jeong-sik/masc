@@ -592,12 +592,16 @@ let complete_stream_http
       let module Usage = Provider_http_codec.Token_usage in
       let module Stream_model = Provider_http_codec.Stream_model in
       let observed_model = ref Stream_model.empty in
-      let observe_model name = observed_model := Stream_model.observe !observed_model name in
+      let on_model_json json =
+        observed_model := Stream_model.observe_response !observed_model json
+      in
       let observed_usage = ref Usage.empty in
       let on_usage_json json =
-        if http_codec = Provider_http_codec.openai_responses then
-          observed_model := Stream_model.observe_response !observed_model json;
         observed_usage := Usage.observe http_codec !observed_usage json
+      in
+      let on_responses_json json =
+        on_model_json json;
+        on_usage_json json
       in
       let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
       let ollama_reading = ref (None, None) in
@@ -1049,7 +1053,10 @@ let complete_stream_http
                        ?body_timeout:body_timeout_s
                        ~reader
                        ~on_line:(fun line ->
-                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk ~on_usage:on_ollama_usage line in
+                         let parsed =
+                           Ollama_wire.parse_ollama_ndjson_chunk
+                             ~on_model_json ~on_usage:on_ollama_usage line
+                         in
                          (match parsed with
                           | Ollama_wire.Ollama_chunk chunk
                             when chunk.oll_is_done
@@ -1070,7 +1077,6 @@ let complete_stream_http
                              dispatch
                                ([ Types.NDJSONError { message; error_type; raw } ], None)
                            | Ollama_wire.Ollama_chunk chunk ->
-                             observe_model chunk.oll_model;
                              (match chunk.oll_timings with
                               | Some _ as t -> stream_timings := t
                               | None -> ());
@@ -1125,19 +1131,18 @@ let complete_stream_http
                                     ]
                                   , None ))
                              | Provider_http_codec.Openai_responses ->
-                               let events = Streaming.responses_sse_to_events ~on_usage_json
+                               let events = Streaming.responses_sse_to_events ~on_usage_json:on_responses_json
                                  ?on_terminal:on_responses_terminal (get_state ()) event_type data in
                                observe_wire_chunk data;
                                events
                              | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
                                let parsed =
-                                 Openai_wire.parse_openai_sse_chunk ~on_usage_json
+                                 Openai_wire.parse_openai_sse_chunk ~on_model_json ~on_usage_json
                                    ~streaming_reasoning
                                    data
                                in
                                (match parsed with
                                 | Openai_wire.Openai_chunk chunk ->
-                                  observe_model chunk.chunk_model;
                                   (match chunk.chunk_timings with
                                    | Some _ as t -> stream_timings := t
                                    | None -> ());

@@ -100,6 +100,7 @@ val response_measurements : Yojson.Safe.t -> Types.api_usage option * Types.infe
     compatible usage and reported cache count from that same payload. A
     frame containing only a duration does not replace the last reading. *)
 val parse_ollama_ndjson_chunk
-  :  ?on_usage:(Yojson.Safe.t -> usage:Types.api_usage option -> cache_read:int option -> unit)
+  :  ?on_model_json:(Yojson.Safe.t -> unit)
+  -> ?on_usage:(Yojson.Safe.t -> usage:Types.api_usage option -> cache_read:int option -> unit)
   -> string
   -> ollama_ndjson_parse_result

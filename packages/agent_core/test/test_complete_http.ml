@@ -7050,6 +7050,43 @@ data: [DONE]
     [ None, Some 3 ]
 ;;
 
+let test_ambiguous_chat_model () =
+  let body = {|data: {"id":"c","model":"one","model":"two","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {"id":"c","choices":[],"usage":{"completion_tokens":3}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~models:(None, None) true "duplicate model" make_openai_config body
+    [ None, Some 3 ]
+;;
+
+let test_empty_choice_model () =
+  let body = {|data: {"model":"two","choices":[]}
+
+data: {"id":"c","model":"one","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {"id":"c","choices":[],"usage":{"completion_tokens":3}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~models:(None, None) true "empty choice conflict" glm_config body
+    [ None, Some 3 ]
+;;
+
+let test_ambiguous_ollama_model () =
+  let config base_url =
+    Provider_config.make ~kind:Provider_config.Ollama ~model_id:"local-alias" ~base_url ()
+  in
+  let body = {|{"model":"one","model":"two","done":false,"message":{"role":"assistant","content":"ok"}}
+{"model":"one","done":true,"done_reason":"stop","message":{"role":"assistant","content":""},"eval_count":3}
+|} in
+  exercise_token_usage ~models:(None, None) true "duplicate Ollama model" config body
+    [ None, Some 3 ]
+;;
+
 let test_terminal_response_model () =
   let body = {|event: response.created
 data: {"type":"response.created","response":{"id":"resp-1","status":"in_progress"}}
@@ -7591,6 +7628,9 @@ let () =
         ; test_case "Ollama stream model" `Quick test_ollama_stream_model
         ; test_case "chat stream model" `Quick test_chat_stream_model
         ; test_case "conflicting stream model" `Quick test_conflicting_stream_model
+        ; test_case "ambiguous chat model" `Quick test_ambiguous_chat_model
+        ; test_case "empty choice model" `Quick test_empty_choice_model
+        ; test_case "ambiguous Ollama model" `Quick test_ambiguous_ollama_model
         ; test_case "Responses terminal model" `Quick test_terminal_response_model
         ; test_case "split Gemini token counters" `Quick test_split_gemini_usage
         ; test_case "Ollama terminal zero" `Quick test_replaced_ollama_usage

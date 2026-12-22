@@ -222,7 +222,7 @@ let ollama_line_shape json =
     Ollama_malformed_fields "ollama_ndjson_error_field_type"
 ;;
 
-let parse_ollama_ndjson_chunk ?on_usage data_str : ollama_ndjson_parse_result =
+let parse_ollama_ndjson_chunk ?on_model_json ?on_usage data_str : ollama_ndjson_parse_result =
   let open Yojson.Safe.Util in
   try
     let json = Json_util.from_string_bounded_exn data_str in
@@ -231,6 +231,7 @@ let parse_ollama_ndjson_chunk ?on_usage data_str : ollama_ndjson_parse_result =
       Ollama_provider_error { message; error_type; raw = data_str }
     | Ollama_malformed_fields reason -> Ollama_parse_failed { reason; raw = data_str }
     | Ollama_data_fields (oll_model, oll_is_done) ->
+      Option.iter (fun observe -> observe json) on_model_json;
       let oll_done_reason = json |> member "done_reason" |> to_string_option in
       let message = json |> member "message" in
       let oll_delta_content =

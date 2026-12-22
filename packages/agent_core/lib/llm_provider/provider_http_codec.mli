@@ -70,7 +70,6 @@ module Stream_model : sig
   type observation
 
   val empty : observation
-  val observe : observation -> string -> observation
   val observe_response : observation -> Yojson.Safe.t -> observation
   val attach : t -> observation -> Types.api_response -> Types.api_response
 end

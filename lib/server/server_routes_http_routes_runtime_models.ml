@@ -215,6 +215,13 @@ let connect state agent_name body =
     Error (refused state agent_name ~operation ~body (not_connected failure))
 ;;
 
+let remove_login state agent_name body =
+  let* client, account_id = Result.map_error unread (Connection.kept_login_of_body body) in
+  Server_setup_unused_accounts.remove_login state ~actor:agent_name client ~account_id
+  |> Result.map (fun () -> [ "ok", `Bool true ])
+  |> Result.map_error (fun (status, message) -> Refusal.message_only ~status message)
+;;
+
 let models_listed state _agent_name body =
   let* account =
     Result.map_error unread
@@ -285,6 +292,7 @@ let add_routes ~sw ~clock router =
   router
   |> post "/api/v1/runtime/models" save
   |> post "/api/v1/runtime/models/accounts" connect
+  |> post "/api/v1/runtime/models/logins/remove" remove_login
   |> post "/api/v1/runtime/models/listed" models_listed
   |> Server_route.post
        (Server_route.Token_permission Masc_domain.CanAdmin)

@@ -74,8 +74,9 @@ val emit :
 
     One job on a system thread takes the store's file lock,
     bumps the [seq] counter and appends the JSONL line, so
-    concurrent emits serialize and the caller waits once. A
-    caller cancelled while it runs still gets its event.
+    concurrent emits serialize and the caller waits once.
+    Cancelling the caller does not stop a job that has begun:
+    its line is written.
     Push failures are logged via [Log.Misc.warn] and the
     failing client id is unregistered — emission never
     raises on a single dead client. *)

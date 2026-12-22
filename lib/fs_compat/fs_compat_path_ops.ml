@@ -361,8 +361,16 @@ let mkdir_p (path : string) : unit =
     (fun _fs ->
        (* One job. [Eio.Path.mkdirs] makes three for a directory that is
           already there, the usual case: a store makes its directory before
-          each write. *)
-       match on_systhread ~label:(labelled "fs-compat-mkdir" path) (fun () -> mkdir_p_unix path) with
+          each write.
+
+          No cancellation check follows the job, unlike [on_systhread]. A
+          caller that registers the removal of the directory it made has to
+          reach that line once the directory is there. *)
+       match
+         Fs_compat_internal.Systhread_host.run
+           ~label:(labelled "fs-compat-mkdir" path)
+           (fun () -> mkdir_p_unix path)
+       with
        | () -> ()
        | exception Unix.Unix_error (error, call, at) ->
          raise (Sys_error (Printf.sprintf "%s: %s %s: %s" path call at (Unix.error_message error))))

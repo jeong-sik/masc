@@ -1371,7 +1371,19 @@ let test_personal_keeper_records_ambient_without_waking () =
   Fixture.with_fixture @@ fun fixture ->
   let owner = fixture.worker_user_id and keeper_name = luna_app.keeper_name in
   Fixture.create_person_keeper fixture ~owner ~keeper_id:"keeper-w" ~engine_name:keeper_name;
-  ignore (Fixture.register_slack_owner fixture ~keeper:keeper_name ~owner ~team:"T123" ~user:"U123");
+  ignore (Fixture.register_slack_owner fixture ~app_id:"ALUNA" ~keeper:keeper_name ~owner ~team:"T123" ~user:"U123");
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous) @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  let bot : Slack_app.bot_identity =
+    { bot_app_id = "ALUNA"; team_id = luna_app.team_id; bot_user_id = "UBOT"
+    ; bot_name = None; team_name = None }
+  in
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper_name, Starting { bot_token = luna_app.bot_token } ];
+  Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) |> Result.get_ok;
   let dispatched = ref 0 in
   let reply, mention = thread_lanes env sw base ~dispatched in
   let event = thread_reply ~sender_team_id:"T123" ~thread_ts:"1710000300.000001" "1710000300.000002" in

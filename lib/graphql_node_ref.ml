@@ -10,6 +10,8 @@ type node_type =
   | Board_post_node
   | Board_comment_node
   | Board_sub_board_node
+  | Keeper_ask_node
+  | Lane_addon_ask_node
 [@@deriving enumerate]
 
 let type_name = function
@@ -24,6 +26,8 @@ let type_name = function
   | Board_post_node -> "BoardPost"
   | Board_comment_node -> "BoardComment"
   | Board_sub_board_node -> "BoardSubBoard"
+  | Keeper_ask_node -> "KeeperAsk"
+  | Lane_addon_ask_node -> "LaneAddonAsk"
 
 module Keeper_group_ref = struct
   type t =
@@ -56,6 +60,10 @@ type board =
   | Comment of Board_types.Comment_id.t
   | Sub_board of Board_types.Sub_board_id.t
 
+type keeper_ask = { keeper_name : string; ask_id : string }
+type lane_addon_ask = { declaration_id : string; ask_id : string }
+type lane_addon = Ask of lane_addon_ask
+
 type node_ref =
   | Goal of string
   | Mcp_client of string
@@ -66,6 +74,8 @@ type node_ref =
   | Keeper_tool_approval of string
   | Wiki_page of string
   | Board of board
+  | Keeper_ask of keeper_ask
+  | Lane_addon of lane_addon
 
 let type_of_ref = function
   | Goal _ -> Goal_node
@@ -79,6 +89,22 @@ let type_of_ref = function
   | Board (Post _) -> Board_post_node
   | Board (Comment _) -> Board_comment_node
   | Board (Sub_board _) -> Board_sub_board_node
+  | Keeper_ask _ -> Keeper_ask_node
+  | Lane_addon (Ask _) -> Lane_addon_ask_node
+
+(* A field of two columns. Each column is written as one RFC 3986 path segment,
+   which holds no ['/'], so the ['/'] between them is the only one. *)
+let column_separator = '/'
+
+let field_of_columns left right =
+  let segment = Uri.pct_encode ~component:`Path in
+  segment left ^ String.make 1 column_separator ^ segment right
+
+let columns_of_field field =
+  match String.split_on_char column_separator field with
+  | [ left; right ] when left <> "" && right <> "" ->
+      Some (Uri.pct_decode left, Uri.pct_decode right)
+  | [ _; _ ] | [] | [ _ ] | _ :: _ :: _ :: _ -> None
 
 let field_of_ref = function
   | Goal id
@@ -92,6 +118,9 @@ let field_of_ref = function
   | Board (Post id) -> Board_types.Post_id.to_string id
   | Board (Comment id) -> Board_types.Comment_id.to_string id
   | Board (Sub_board id) -> Board_types.Sub_board_id.to_string id
+  | Keeper_ask { keeper_name; ask_id } -> field_of_columns keeper_name ask_id
+  | Lane_addon (Ask { declaration_id; ask_id }) ->
+      field_of_columns declaration_id ask_id
 
 let separator = ':'
 
@@ -123,6 +152,15 @@ let ref_of_field node_type field =
   | Board_sub_board_node ->
       Option.map (fun id -> Board (Sub_board id))
         (Result.to_option (Board_types.Sub_board_id.of_string field))
+  | Keeper_ask_node ->
+      Option.map
+        (fun (keeper_name, ask_id) -> Keeper_ask { keeper_name; ask_id })
+        (columns_of_field field)
+  | Lane_addon_ask_node ->
+      Option.map
+        (fun (declaration_id, ask_id) ->
+          Lane_addon (Ask { declaration_id; ask_id }))
+        (columns_of_field field)
 
 let node_type_of_name name =
   List.find_opt

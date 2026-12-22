@@ -8,7 +8,7 @@ import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type
 import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
-import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, receiptActions, receiptStatus, type Receipt } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, receiptActions, receiptLabel, receiptStatus, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
 export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownership'> {
@@ -168,7 +168,7 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
     githubEvent && 'GitHub', githubEvent, keeper ?? '공용 워크스페이스', label, operation, message?.author,
     message?.writer === 'operator' ? '운영자 operator' : undefined, message?.text,
     ...(message?.files ?? []).map(file => file.name),
-    receiptStatus[state], detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
+    receiptLabel(receipt), detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
     service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]
   return {
     id: 'receipt:' + receipt.id, receipt, ts, flow: direction, instant, day: calendarDay(instant),

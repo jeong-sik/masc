@@ -18,6 +18,10 @@ type error =
           the current authority. *)
   | Execution_pending of string
   | Execution_repair_required of string
+  | Attempt_closed
+      (** The attempt is over without a verdict, and this call asked no
+          reviewer: it was refused before, or the run that dispatched it ended
+          and this call recorded that. The next attempt asks. *)
   | Persistence_unavailable of string
 
 type pending_diagnosis =
@@ -36,7 +40,9 @@ val diagnose_pending :
     (including corrupt or conflicting execution reference bindings on the
     progress log) so callers neither mistake an unobservable live or
     verdict-settled run for a repair-required one nor wedge permanently
-    corrupt reference bindings behind transient unavailability. Writes nothing
+    corrupt reference bindings behind transient unavailability. An attempt
+    whose run ended before it reached a reviewer has no verdict either
+    ([Pending_no_verdict]). Writes nothing
     and dispatches no model. *)
 
 val run_attempt :
@@ -58,7 +64,9 @@ val run_attempt :
     changed producer or submitted snapshot is [Question_changed]. Then the
     route is checked again. A moved lookup authority or answer format records
     a before-dispatch refusal holding only what moved and returns
-    [Authority_changed]; restoring that refusal returns the same. Execute the
+    [Authority_changed]; restoring that refusal returns the same. A refused
+    review answers only the call that ran it: a later call returns
+    [Attempt_closed]. Execute the
     stored prompt and images; callers supply neither another question nor a
     lookup dispatch closure. [prepare_notes] belongs to
     the host and renders its captured evidence metadata before the judgment

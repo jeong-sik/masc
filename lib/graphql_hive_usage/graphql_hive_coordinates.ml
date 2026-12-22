@@ -56,6 +56,8 @@ let variables bindings =
   |> String_map.filter (fun _ set -> set)
   |> String_map.to_seq |> Seq.map fst |> String_set.of_seq
 
+let set_names variables = String_set.elements variables
+
 type error =
   | No_parent_type of string
   | Unknown_field of { parent : string; field : string }

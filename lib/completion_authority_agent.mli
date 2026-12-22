@@ -18,8 +18,10 @@ val with_review_slot : (unit -> 'a) -> 'a
 val request_active_sweep : unit -> bool
 (** Wake the running completion authority for a [Whole_backlog] sweep (for
     example after a runtime.toml commit or operator CLI login repairs a
-    [verifier_exact] slot). Returns [true] when an active runtime received the
-    wake, [false] otherwise. *)
+    [verifier_exact] slot). The sweep asks every awaiting review that has no
+    verdict again, a refused one included; a review that runs now is looked at
+    again when it ends without a verdict. Returns [true] when an active runtime
+    received the wake, [false] otherwise. *)
 
 val verifier_lane_blocked_slots : unit -> string list option
 (** [Some slot_ids] when the most recent [verifier_exact] completion review
@@ -54,8 +56,9 @@ val reconcile_verification_original_r
   -> reason:string
   -> unit
   -> operator_reconciliation_result Masc_domain.masc_result
-(** Explicitly reconcile one repair-required [Dispatch_pending] verifier review
-    original for an [AwaitingVerification] Task. Requires an authoritative
+(** Explicitly reconcile one [Dispatch_pending] verifier review original that
+    requires repair, or that ended without a verdict and was left open, for an
+    [AwaitingVerification] Task. Requires an authoritative
     backlog read matching [expected_version], [expected_assignee] and
     [expected_verification_id] (re-verified under the backlog lock around the
     owner advance so no concurrent Task transition can race), refuses
@@ -196,20 +199,33 @@ module For_testing : sig
     | Retry_not_requested
     | Retry_admitted of retry_admission
 
-  (** Why a review stopped without a verdict. The registry row and the WARN
-      line are both read off this sum. Only
-      [Not_reviewed] can request a retry: the evaluator's typed candidate
-      failures are the only automatic-retry authority, so no other stop can
-      ask for one. [retryable_runtimes] names the candidates whose failure
-      passes with time (a transient error, or a provider rest whose end is
-      known); a non-empty list is the request, and their recorded path rests
-      date it. *)
+  (** What the error behind a stop says about the same step taken again as it
+      is. [Passes_with_time]: a lock another writer held, or a store or a Task
+      that could not be read or written. A record file that does not decode
+      comes as the same store error, so it is looked at until somebody repairs
+      it. [Not_known_to_pass]: the step is refused the same way again, or the
+      error is text that does not say. *)
+  type outlook =
+    | Passes_with_time
+    | Not_known_to_pass
+
+  (** Why a review stopped without a verdict, or with one that did not reach
+      its Task. The registry row and the WARN line are both read off this sum.
+      Only typed evidence requests a retry. For [Not_reviewed] it is
+      [retryable_runtimes], the candidates whose failure passes with time (a
+      transient error, or a provider rest whose end is known): a non-empty
+      list is the request, and their recorded path rests date it. For
+      [Infrastructure_unavailable] and [Commit_failed] it is [outlook]. *)
   type stop_cause =
     | Infrastructure_unavailable of
         { stage : Verification_run_registry.infrastructure_stage
         ; detail : string
+        ; outlook : outlook
         }
-    | Commit_failed of { detail : string }
+    | Commit_failed of
+        { detail : string
+        ; outlook : outlook
+        }
     | Not_reviewed of
         { gate : string
         ; detail : string
@@ -231,11 +247,12 @@ module For_testing : sig
     | Superseded_by of { authority : string }
     | Stalled of stop_cause
 
-  val process_active_task :
-    task:Masc_domain.task -> assignee:string -> verification_id:string -> bool
-  (** Synchronously exercise the actual active runtime's review and outcome
-      consumer. [false] means no runtime is active. Tests suppress the submit
-      wake before using this entrypoint, so the same review cannot race it. *)
+  val process_active_task : task_id:string -> verification_id:string -> bool
+  (** Puts the verification in the active runtime's line and takes its turn at
+      once, without a review slot: the actual Task read, review and outcome
+      consumer. [false] means no runtime is active, or a look at the
+      verification was outstanding. Tests suppress the submit wake before using
+      this entrypoint, so the same review cannot race it. *)
 
   val retry_pending : task_id:string -> verification_id:string -> bool
   (** Observe whether the active runtime's shared retry batch names this
@@ -246,11 +263,20 @@ module For_testing : sig
       evaluator's gate, its fallback reason (the gate name when it gave
       none), its terminal runtime and its per-candidate outcomes. *)
 
+  val commit_failed_of_worker_error : Verifier_review_worker.error -> stop_cause
+  (** The stop of a commit the worker bridge did not carry out. The record
+      store, and a commit left pending on its Task, pass with time. *)
+
+  val commit_failed_of_apply_error : commit_apply_error -> stop_cause
+  (** The stop of a commit the Task refused. {!Masc_domain.is_retryable} says
+      which refusals pass with time. *)
+
   val retry_request_of_stop_cause : stop_cause -> retry_request
-  (** [Retry_requested] for a [Not_reviewed] that names at least one
-      candidate whose failure passes with time; [No_retry_requested] for an
-      empty list and for every other constructor, preserving the
-      producer/operator contract. *)
+  (** [Retry_requested] for a [Not_reviewed] that names at least one candidate
+      whose failure passes with time, and for an [Infrastructure_unavailable]
+      or a [Commit_failed] that passes with time. [Observe_original_requested]
+      for [Execution_pending]. [No_retry_requested] for every other stop,
+      preserving the producer/operator contract. *)
 
   val retry_delay_sec : retry_interval_sec:float -> now:float -> stop_cause -> float
   (** How long the retry a stop requests waits: for [Not_reviewed],
@@ -296,16 +322,17 @@ module For_testing : sig
     :  scope:scan_scope
     -> (review_key * 'a) list
     -> (review_key * 'a) list
-  (** The awaiting entries one wake is allowed to review. The submission hook
-      receives [task], [assignee] and [verification_id]; forwarding that identity
-      as [Targets] is what keeps one submission from re-reviewing every other
-      awaiting Task. The level read over the whole backlog re-ran a settled
+  (** The entries one wake is allowed to review, each verification once: one
+      that is awaited and also holds an uncommitted judgment is one look. The
+      submission hook receives [task], [assignee] and [verification_id];
+      forwarding that identity as [Targets] is what keeps one submission from
+      re-reviewing every other awaiting Task. The level read over the whole backlog re-ran a settled
       review on identical input until a producer acted (task-443, 2026-08-23: 45
       attempts in 5h against the same 1,012,551-byte atom).
 
-      [Whole_backlog] stays for boot recovery and for a failed backlog read,
-      which have no key to name. Pure, so the scope rule is checkable without a
-      backlog or an Eio runtime. *)
+      [Whole_backlog] stays for boot recovery and for a change of the
+      reviewers, which have no key to name. Pure, so the scope rule is checkable
+      without a backlog or an Eio runtime. *)
 
   val make_retry_scheduler
     :  sw:Eio.Switch.t

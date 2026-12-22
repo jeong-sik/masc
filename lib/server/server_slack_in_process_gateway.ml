@@ -960,45 +960,6 @@ let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ -> ev
 
-(* Text rendering (issues #28376, #28401): Slack's wire text becomes what a
-   person reads in Slack before it reaches keeper prompts and durable
-   transcripts: [<@U…>] becomes [@label], links become Markdown links, and
-   [&lt;] becomes [<] ({!Slack_wire_text.render}). The bot's own mention is
-   written as the name of the Keeper whose app it is. Runs after
-   [decode_event], so [mentions_bot] was already detected on the raw wire
-   text. Without a directory a mention is named only by the label Slack
-   wrote into it. *)
-let render_text ~(app : gateway_app) ?user_directory ?bot_user_id text =
-  let keeper_name = app.keeper_name in
-  (* A channel mention Slack left unlabelled is named by the channels this
-     app's bot is in, never another app's (RFC
-     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4). *)
-  let channel ~channel_id = Keeper_slack_channel_names.recall ~keeper_name ~channel_id in
-  match user_directory with
-  | None -> Slack_wire_text.render ~user:(fun ~user_id:_ ~label -> label) ~channel text
-  | Some directory ->
-    let self : Slack_user_directory.self =
-      match bot_user_id with
-      | None -> Slack_user_directory.Bot_user_id_unknown
-      | Some bot_user_id ->
-        Slack_user_directory.Bound_keeper { bot_user_id; keeper_name }
-    in
-    Slack_user_directory.render_text directory ~self
-      ~known_keeper_of_bot:(fun user_id ->
-        Slack_apps.keeper_name_of_bot_user_id ~user_id)
-      ~channel text
-
-let render_event_text ~app ?user_directory ?bot_user_id (ev : Gw.slack_event) =
-  let rewrite = render_text ~app ?user_directory ?bot_user_id in
-  match ev with
-  | Gw.Message_create ({ text; _ } as message) ->
-    Gw.Message_create { message with text = rewrite text }
-  | Gw.App_mention ({ text; _ } as mention) ->
-    Gw.App_mention { mention with text = rewrite text }
-  | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
-  | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
-  | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ev
-
 (* What the directory found, written down, and what it did not find, read back.
 
    [Slack_user_directory] caches in memory: an hour for a name, five minutes
@@ -1019,6 +980,57 @@ let remembered_user_name ~base_dir ~user_id user_name =
   | None ->
     Keeper_connector_names.recall ~base_dir ~connector:State.channel
       ~scope:Keeper_connector_names.Person ~id:user_id
+
+(* Text rendering (issues #28376, #28401): Slack's wire text becomes what a
+   person reads in Slack before it reaches keeper prompts and durable
+   transcripts: [<@U…>] becomes [@label], links become Markdown links, and
+   [&lt;] becomes [<] ({!Slack_wire_text.render}). The bot's own mention is
+   written as the name of the Keeper whose app it is. Runs after
+   [decode_event], so [mentions_bot] was already detected on the raw wire
+   text. A mention [users.info] does not name reads by the name seen before,
+   as the author's does, because what is written here is what the transcript
+   keeps. Without a directory a mention is named by the label Slack wrote
+   into it or by that stored name. *)
+let render_text ~(app : gateway_app) ~base_dir ?user_directory ?bot_user_id text =
+  let keeper_name = app.keeper_name in
+  (* A channel mention Slack left unlabelled is named by the channels this
+     app's bot is in, never another app's (RFC
+     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4). *)
+  let channel ~channel_id = Keeper_slack_channel_names.recall ~keeper_name ~channel_id in
+  let usergroup ~usergroup_id =
+    Keeper_slack_usergroup_names.recall ~base_dir ~usergroup_id
+  in
+  let remembered = remembered_user_name ~base_dir in
+  match user_directory with
+  | None ->
+    let user ~user_id ~label =
+      match label with
+      | Some _ -> label
+      | None -> remembered ~user_id None
+    in
+    Slack_wire_text.render ~user ~channel ~usergroup text
+  | Some directory ->
+    let self : Slack_user_directory.self =
+      match bot_user_id with
+      | None -> Slack_user_directory.Bot_user_id_unknown
+      | Some bot_user_id ->
+        Slack_user_directory.Bound_keeper { bot_user_id; keeper_name }
+    in
+    Slack_user_directory.render_text directory ~self
+      ~known_keeper_of_bot:(fun user_id ->
+        Slack_apps.keeper_name_of_bot_user_id ~user_id)
+      ~remembered ~usergroup ~channel text
+
+let render_event_text ~app ~base_dir ?user_directory ?bot_user_id (ev : Gw.slack_event) =
+  let rewrite = render_text ~app ~base_dir ?user_directory ?bot_user_id in
+  match ev with
+  | Gw.Message_create ({ text; _ } as message) ->
+    Gw.Message_create { message with text = rewrite text }
+  | Gw.App_mention ({ text; _ } as mention) ->
+    Gw.App_mention { mention with text = rewrite text }
+  | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
+  | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ev
 
 let remember_resolved_names ~base_dir (ev : Gw.slack_event) =
   match ev with
@@ -1475,7 +1487,7 @@ let receive_guest ~app ~base_dir ~tell ~user_directory ~bot_user_id ~keeper_name
     ~sender_team_id ~text =
   let tell notice = tell (Server_slack_guest_notice.text notice) in
   let grant = Authz_types.Slack_guest_grant_id.to_string grant_id in
-  let text = render_text ~app ?user_directory ?bot_user_id text in
+  let text = render_text ~app ~base_dir ?user_directory ?bot_user_id text in
   (* The walk makes its user message with [turn], which refuses a blank
      text; such a message would only ever fail there. *)
   match Keeper_slack_guest_conversation.turn ~text ~ts with
@@ -1826,7 +1838,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
   let submit ~channel_id ~conversation ~event_team_id ~event_id ~user_id ~thread_ts
       ~sender_team_id ~text =
     let admit () =
-      let ev = render_event_text ~app ?user_directory ?bot_user_id (named ev) in
+      let ev = render_event_text ~app ~base_dir ?user_directory ?bot_user_id (named ev) in
       match
         accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock ~base_dir ~team_id ev
       with
@@ -2063,7 +2075,7 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
        remembered_user_name ~base_dir ~user_id
          (resolved_user_name ?user_directory ~user_id user_name)
      in
-     let written_text = render_text ~app ?user_directory ?bot_user_id text in
+     let written_text = render_text ~app ~base_dir ?user_directory ?bot_user_id text in
      let text = Gw.text_with_files ~text:written_text ~files in
      if String.equal (String.trim text) "" then begin
        Slack_observability.record_ambient Slack_observability.Ambient_dropped_empty;
@@ -2279,6 +2291,19 @@ let learn_channel_names ~sw ~clock ~keeper_name ~bot_token =
       Log.Server.warn "slack: the app of keeper=%s stopped reading its channel names: %s"
         keeper_name (Printexc.to_string exn))
 
+(* The workspace's user groups, read once when the app opens, in a fiber of
+   its own for the same reasons as the channel names. *)
+let learn_usergroup_names ~sw ~clock ~base_dir ~keeper_name ~bot_token =
+  Eio.Fiber.fork ~sw (fun () ->
+    try
+      Keeper_slack_usergroup_names.learn ~base_dir ~keeper_name ~fetch:(fun () ->
+        Slack_rest_client.usergroups_list ~clock ~token:bot_token ())
+    with
+    | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
+    | exn ->
+      Log.Server.warn "slack: the app of keeper=%s stopped reading its user groups: %s"
+        keeper_name (Printexc.to_string exn))
+
 (* How long a Slack app waits before it opens again, from [slack_socket] in
    runtime.toml. *)
 let reconnect_waits () : Gw.reconnect_waits =
@@ -2490,6 +2515,8 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
       if not (is_stopped ()) then begin
         Slack_apps.set_workspace_id ~keeper_name (Some bot.team_id);
         learn_channel_names ~sw ~clock ~keeper_name ~bot_token:tokens.bot_token;
+        learn_usergroup_names ~sw ~clock ~base_dir:gateway_base_path ~keeper_name
+          ~bot_token:tokens.bot_token;
         run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
           ~app:{ keeper_name; team_id = bot.team_id; bot_token = tokens.bot_token }
           ~identity:{ Slack_socket_client.keeper_name; bot }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { decodeActivity, decodeLatest } from './external-activity'
+import { eventStatus } from './connector-timeline-event'
 import { receiptRow, timelineOptions } from './connector-timeline-model'
 
 const incoming = {
@@ -136,6 +137,18 @@ describe('External activity contract', () => {
     ]) expect(() => decode([invalid])).toThrow()
     expect(() => decode([{ ...webhook, state: 'not_sent', http_status: null }])).not.toThrow()
     expect(() => decode([{ ...webhook, kind: 'webhook_in', state: 'received', http_status: null }])).not.toThrow()
+  })
+
+  it('tells an arrival that rang no cable from one that was handed on', () => {
+    const arrival = { ...webhook, kind: 'webhook_in', state: 'received', http_status: null }
+    const rows = decode([{ ...arrival, kept: true }, { ...arrival, id: 'c'.repeat(64), ts: 330 }]).entries.map(receiptRow)
+    expect(rows.map(eventStatus)).toEqual(['넘기지 않음', '수신됨'])
+    // It arrived as it should: not a failure, and still an inbound row.
+    expect(rows.map(row => [row.flow, row.outcome])).toEqual([['in', 'succeeded'], ['in', 'succeeded']])
+    expect(timelineOptions(rows, { query: '넘기지 않음' }).results).toEqual([rows[0]])
+    for (const invalid of [{ ...arrival, kept: false }, { ...webhook, kept: true }, { ...incoming, kept: true }]) {
+      expect(() => decode([invalid])).toThrow()
+    }
   })
 
   it('rejects duplicate rows, oversized pages, and cursors that cannot continue this response', () => {

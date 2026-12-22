@@ -82,6 +82,18 @@ Keep the existing IDs through retries and require a durable verdict before
 claiming completion. Do not copy general Keeper candidates into HTTP slots:
 subscription clients must use the configured official-client channel.
 
+A review that every slot refused asks again by itself only when a slot serves
+again with time: a provider that said when it accepts requests again, or a
+transient failure. For the others, repair a slot and then save the runtime
+configuration, sign in to the account through MASC, or restart the server. Each
+of these asks every awaiting review without a verdict again. MASC does not see
+credit added at the provider's own site or a key file edited by hand, so one of
+the three is still needed after either.
+
+Any save through the running server counts, whatever it changed: from the
+dashboard or with `masc config set`. An edit of `runtime.toml` in an editor does
+not.
+
 ## Follow-up boundaries
 
 This configuration change makes an alternative route available; it does not

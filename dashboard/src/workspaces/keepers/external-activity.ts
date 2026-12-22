@@ -36,6 +36,12 @@ export function isTenantChannel(service: unknown) {
   return service === 'slack' || service === 'discord'
 }
 
+/** The status a row shows. A kept arrival was received, and its connection's
+ * condition did not hold, so no cable rang. */
+export function receiptLabel(receipt: Receipt): string {
+  return receipt.kind === 'webhook_in' && receipt.kept ? '넘기지 않음' : receiptStatus[receipt.state]
+}
+
 type Inbound = { readonly kind: 'message' | 'ambient' | 'webhook_in'; readonly state: 'received' }
 type Outbound = { readonly kind: 'post' | 'reply' | 'webhook_out'; readonly state: 'confirmed' | 'not_sent' | 'unconfirmed' }
 
@@ -84,7 +90,7 @@ export type Receipt = Common & (
   | { readonly service: 'webhook'; readonly installation: string; readonly keeper: string | null
       readonly http: number | null; readonly receiptId: string | null; readonly detail: ActivityDetailCode | null }
     & (
-      | (Inbound & { kind: 'webhook_in'; readonly delivery?: WebhookDelivery })
+      | (Inbound & { kind: 'webhook_in'; readonly delivery?: WebhookDelivery; readonly kept?: true })
       | { readonly kind: 'webhook_rejected'; readonly state: 'rejected'; readonly http: number }
       | (Outbound & { kind: 'webhook_out' })
     )
@@ -257,6 +263,7 @@ function decodeReceipt(value: unknown): Receipt {
   const { ts, service, kind, keeper, state, installation, http_status: http } = value
   if (typeof ts !== 'number' || seconds(ts) <= 0) return invalid()
   if (value.delivery !== undefined && (service !== 'webhook' || kind !== 'webhook_in')) return invalid()
+  if (value.kept !== undefined && (value.kept !== true || kind !== 'webhook_in')) return invalid()
   if (keeper !== null && (typeof keeper !== 'string' || !keeper.trim())) return invalid()
   const base = { id: id(value.id), ts, label: value.label === null ? null : label(value.label) }
   if (value.tenant_id != null && !isTenantChannel(service)) return invalid()
@@ -270,10 +277,11 @@ function decodeReceipt(value: unknown): Receipt {
     const detail = decodeDetail(value.detail)
     const port = { ...base, service, keeper, installation: label(installation) ?? invalid(), detail } as const
     if (kind === 'webhook_in' && state === 'received' && http === null) {
-      if (value.delivery === undefined) return { ...port, kind, state, http, receiptId }
+      const inbound = { ...port, kind, state, http, receiptId, ...(value.kept === true && ({ kept: true } as const)) } as const
+      if (value.delivery === undefined) return inbound
       const delivery = decodeDelivery(value.delivery)
       if (!receiptId || delivery.firstAt !== ts) return invalid()
-      return { ...port, kind, state, http, receiptId, delivery }
+      return { ...inbound, delivery }
     }
     if (receiptId !== null) return invalid()
     if (kind === 'webhook_rejected' && state === 'rejected') {

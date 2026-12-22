@@ -33,7 +33,7 @@ let request : AR.review_request =
 let question : AR.verdict_question =
   {completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""; confirmation = None}
 
-let with_workspace_runtime f =
+let with_workspace_env f =
   let base_path = Filename.temp_dir "verifier-worker-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.clear_fs ();Fs_compat.remove_tree base_path;
     Config_dir_resolver.reset ()) (fun () ->
@@ -42,7 +42,10 @@ let with_workspace_runtime f =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let config = Workspace_core.default_config base_path in
       let store = Masc.Lane_addon_store.create ~root:(Filename.concat (Workspace_core.masc_dir config) "lane-addons") in
-      f config store (Eio.Stdenv.clock env))))
+      f env config store)))
+
+let with_workspace_runtime f =
+  with_workspace_env (fun env config store -> f config store (Eio.Stdenv.clock env))
 
 let with_workspace f = with_workspace_runtime (fun config store _clock -> f config store)
 
@@ -414,39 +417,65 @@ let test_an_answer_without_a_report_opens_a_linked_retry () = with_workspace (fu
      | Ok _ | Error _ -> Alcotest.fail "the linked retry did not reach the slot again");
     Alcotest.(check int) "the same slot was asked twice" 2 !calls))
 
-let test_unknown_and_cancelled_never_redispatch () = with_workspace (fun config store ->
+(* The walk records a call before its request goes out. A walk without an owner
+   records nothing. *)
+let record_call ~execution_owner ~runtime_id execution =
+  Option.iter (fun owner -> get (owner.AR.on_execution_ready ~runtime_id ~execution)) execution_owner
+
+(* An official client goes away in the middle of its review. Its session reports
+   to nobody any more, so there is nothing to wait for. *)
+let with_lost_client ~slots f = with_workspace (fun config store ->
+  let a=authority config in retain store (original a 0);
+  let calls=ref [] in
+  with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner ~evaluator_runtime ~candidate_kind:_ ~prompt:_
+      ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error () ->
+    calls:=evaluator_runtime :: !calls;
+    record_call ~execution_owner ~runtime_id:evaluator_runtime Types_core.Official_session;
+    if String.equal evaluator_runtime "lost-client" then (
+      let error=Masc.Keeper_turn_driver.core_error_of_masc_internal_error
+        (Runtime_connection_closed {runtime_id=evaluator_runtime;detail="stdout closed";turn_accepted=true}) in
+      on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0
+        ~dispatch:Runtime_attempt_dispatch.Dispatched error;
+      Error error)
+    else Ok {AR.selected_runtime_id=evaluator_runtime;evaluator_execution=None;
+      verdict=Some (AR.Approve "checked by the next slot")}) (fun () ->
+      Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn
+        (fun () -> Ok (List.map (fun slot -> slot,Types_core.Cli_slot) slots));
+      f a store calls))
+
+let test_a_lost_client_hands_over_to_the_next_slot () =
+  with_lost_client ~slots:["lost-client";"next-client"] (fun a store calls ->
+    (match run store a 0 with
+     | Ok {AR.verdict=Some (Approve "checked by the next slot");evaluator_runtime="next-client";_} -> ()
+     | Ok _ | Error _ -> Alcotest.fail "the next slot did not answer the review the client left");
+    Alcotest.(check (list string)) "both slots are asked once, in one attempt"
+      ["lost-client";"next-client"] (List.rev !calls))
+
+let test_a_lone_lost_client_is_named_for_a_retry () =
+  with_lost_client ~slots:["lost-client"] (fun a store calls ->
+    (match run store a 0 with
+     | Ok {AR.verdict=None;retryable_runtimes=["lost-client"];_} -> ()
+     | Ok _ | Error _ -> Alcotest.fail "no retry follows a client that went away");
+    (match run store a 0 with Error W.Attempt_closed -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a closed attempt answered a later wake");
+    Alcotest.(check int) "the later wake asks no reviewer for the closed attempt" 1 (List.length !calls);
+    Alcotest.(check int) "the next attempt asks" 1
+      (loaded (next_attempt ~lookup:(fun () -> Ok (V.lookup_of_authority a)) store)))
+
+let test_a_cancelled_review_is_closed_by_the_next_wake () = with_workspace (fun config store ->
   let a=authority config in retain store (original a 0);
   let calls=ref 0 in
   with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
-      ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error () ->
+      ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
     incr calls;
-    let error=Agent_core.Error.Api (Agent_core.Error.Retry.NetworkError {message="reply lost";kind=Llm_provider.Http_client.Connection_reset}) in
-    on_runtime_attempt_error ~runtime_id:"fixture-reviewer" ~attempt:0
-      ~dispatch:Runtime_attempt_dispatch.Dispatched error;
-    Error error) (fun () ->
-      let slots=Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
-      Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn slots) (fun () ->
-        Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn
-          (fun () -> Ok ["fixture-reviewer",Types_core.Catalog_slot;"must-not-run",Types_core.Catalog_slot]);
-        (match run store a 0 with Error (W.Execution_repair_required _) -> ()
-         | Ok _ | Error _ -> Alcotest.fail "lost response was treated as known completion");
-        let restored=loaded (next_attempt store) in
-        Alcotest.(check int) "unknown keeps original identity" 0 restored;
-        (match run store a restored with Error (W.Execution_repair_required _) -> ()
-         | Ok _ | Error _ -> Alcotest.fail "unknown original replayed");
-        Alcotest.(check int) "neither fallback nor restart dispatches" 1 !calls)));
-  with_workspace (fun config store ->
-    let a=authority config in retain store (original a 0);
-    let calls=ref 0 in
-    with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
-        ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
-      incr calls;
-      raise (Eio.Cancel.Cancelled Exit)) (fun () ->
-        (try ignore (run store a 0);Alcotest.fail "cancellation swallowed"
-         with Eio.Cancel.Cancelled _ -> ());
-        (match run store a 0 with Error (W.Execution_repair_required _) -> ()
-         | Ok _ | Error _ -> Alcotest.fail "cancelled original replayed");
-        Alcotest.(check int) "cancelled provider called once" 1 !calls))
+    raise (Eio.Cancel.Cancelled Exit)) (fun () ->
+      (try ignore (run store a 0);Alcotest.fail "cancellation swallowed"
+       with Eio.Cancel.Cancelled _ -> ());
+      (match run store a 0 with Error W.Attempt_closed -> ()
+       | Ok _ | Error _ -> Alcotest.fail "a cancelled attempt answered a later wake");
+      Alcotest.(check int) "closing the attempt asks no reviewer" 1 !calls;
+      Alcotest.(check int) "the next attempt asks" 1
+        (loaded (next_attempt ~lookup:(fun () -> Ok (V.lookup_of_authority a)) store))))
 
 let task_in_backlog config =
   let backlog=get (Workspace_backlog.read_backlog_r config) in
@@ -757,7 +786,7 @@ let test_actual_inner_walk_respects_retained_disposition () =
   let exercise retained_request = with_workspace (fun config store ->
     let a=authority config in let first=original a 0 in retain store first;
     let calls=ref [] in
-    with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
+    with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner ~evaluator_runtime ~candidate_kind:_ ~prompt:_
         ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
         ~attempt_continuation ~on_runtime_attempt_error () ->
       Masc.Keeper_turn_driver.For_testing.attempt_runtime_candidates
@@ -770,6 +799,7 @@ let test_actual_inner_walk_respects_retained_disposition () =
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx ~runtime_id _candidate ->
           calls:=runtime_id::!calls;
+          record_call ~execution_owner ~runtime_id (Types_core.Native_execution {call_id="call-" ^ runtime_id});
           let result=if idx=0 then Error (Agent_core.Error.Api (Agent_core.Error.Retry.NetworkError
             {message="lost after dispatch";kind=Llm_provider.Http_client.Connection_reset}))
           else Ok {AR.selected_runtime_id=runtime_id;evaluator_execution=None;verdict=Some (AR.Approve "checked")} in
@@ -777,13 +807,16 @@ let test_actual_inner_walk_respects_retained_disposition () =
           Masc.Keeper_attempt_dispatch.Dispatched)
         ["first-provider";"second-provider"]) (fun () ->
       if retained_request then (
-        (match run store a 0 with Error (W.Execution_repair_required _) -> ()
-         | Ok _ | Error _ -> Alcotest.fail "retained actual inner walk lost uncertainty");
+        (* This fixture runs no execution store, so the recorded call cannot be
+           read yet: its reply may still be there. *)
+        let check_kept label = match run store a 0 with
+          | Error (W.Persistence_unavailable _) -> ()
+          | Ok _ | Error _ -> Alcotest.fail label in
+        check_kept "the retained walk did not wait for the recorded call";
         Alcotest.(check (list string)) "actual inner admission blocks the second provider"
           ["first-provider"] (List.rev !calls);
-        (match run store a 0 with Error (W.Execution_repair_required _) -> ()
-         | Ok _ | Error _ -> Alcotest.fail "retained inner unknown redispatched on restart");
-        Alcotest.(check int) "restart does not enter any provider" 1 (List.length !calls))
+        check_kept "a later wake did not wait for the recorded call";
+        Alcotest.(check int) "a later wake enters no provider for it" 1 (List.length !calls))
       else (
         let result=AR.review ~question ~lookup:(A.task_review_lookup a) ~lookup_root:(A.task_review_root a)
           ~provider_rest:(fun _ -> AR.No_stated_rest) ~base_path:config.Workspace_core.base_path request in
@@ -878,7 +911,7 @@ let test_rejected_before_dispatch_keeps_retained_review_rotating () =
       let first = original a 0 in
       retain store first;
       let calls = ref [] in
-      with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_
+      with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner ~evaluator_runtime ~candidate_kind:_
           ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
           ~attempt_continuation ~on_runtime_attempt_error () ->
         Masc.Keeper_turn_driver.For_testing.attempt_runtime_candidates
@@ -892,6 +925,8 @@ let test_rejected_before_dispatch_keeps_retained_review_rotating () =
           ~composed_request_of:(fun ~attempt:_ -> Masc.Keeper_turn_driver.Not_composed)
           ~run_attempt:(fun ~idx ~runtime_id _candidate ->
             calls := runtime_id :: !calls;
+            record_call ~execution_owner ~runtime_id
+              (Types_core.Native_execution { call_id = "call-" ^ runtime_id });
             let result, dispatch =
               if idx = 0 then (Error timeout, first_dispatch)
               else
@@ -1501,8 +1536,12 @@ let test_missing_observer_refuses_before_domain_mutation () =
     [`Judged;`Committing;`Commit_unknown]
 
 let test_operator_reconciliation_unblocks_repair_required_task () =
-  with_workspace_runtime (fun config store clock ->
+  with_workspace_env (fun env config store ->
+    let clock = Eio.Stdenv.clock env in
     Eio.Switch.run (fun sw ->
+      get (Runtime_agent_execution_runtime.initialize ~sw
+             ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~domain_count:1
+           |> Result.map_error Runtime_agent_execution_runtime.initialization_error_to_string);
       let task = prepare_domain config in
       let output =
         `Assoc
@@ -1527,8 +1566,10 @@ let test_operator_reconciliation_unblocks_repair_required_task () =
           incr attempt0_calls;
           (match execution_owner with
            | Some owner ->
-             get (owner.AR.on_execution_ready
-               ~runtime_id:"fixture-official" ~execution:Types_core.Official_session)
+             (* The execution is recorded and its journal is gone, so nobody
+                can say what the reviewer reported. *)
+             get (owner.AR.on_execution_ready ~runtime_id:"fixture-native"
+               ~execution:(Types_core.Native_execution {call_id="lost-journal"}))
            | None -> Alcotest.fail "attempt 0 missing execution_owner");
           raise (Eio.Cancel.Cancelled Exit))
         (fun () ->
@@ -1546,10 +1587,8 @@ let test_operator_reconciliation_unblocks_repair_required_task () =
         (fun () ->
           match Host.process_original_once ~registry ~config ~sw ~clock ~task
                   ~assignee:producer ~verification_id with
-          | Error detail ->
-            Alcotest.(check string) "stuck original reports repair required"
-              "original official-client session requires operator reconciliation" detail
-          | Ok () -> Alcotest.fail "stuck official session unexpectedly committed");
+          | Error _ -> ()
+          | Ok () -> Alcotest.fail "a review without its journal unexpectedly committed");
       (match R.get (R.replay path) ~verification_id with
        | Some { status = R.Completed { outcome = R.Execution_repair_required _; _ }; _ } -> ()
        | Some _ | None -> Alcotest.fail "registry did not record Execution_repair_required");
@@ -1692,8 +1731,8 @@ let test_operator_reconciliation_refuses_unavailable_observer_and_lock_contentio
      | Captured | Admission_wait _ | Judged _ | Committing _ | Commit_unknown _
      | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ ->
        Alcotest.fail "unavailable observer refusal unexpectedly mutated attempt phase"));
-  (* 2. Active completion authority holding [claim_review]: reconciliation
-     returns [LockContention] while the review is in flight. *)
+  (* 2. Active completion authority running the review: reconciliation returns
+     [LockContention] while it runs. *)
   with_workspace_runtime (fun config _store clock ->
     ignore (prepare_domain config);
     let output =
@@ -1817,7 +1856,9 @@ let () =
     Alcotest.test_case "retry asks the same question again" `Quick test_known_retry_asks_the_same_question_again;
     Alcotest.test_case "bound scope plus definite pre-dispatch failure can retry safely" `Quick test_bound_scope_before_dispatch_failure_has_safe_retry;
     Alcotest.test_case "an answer without a report opens a linked retry" `Quick test_an_answer_without_a_report_opens_a_linked_retry;
-    Alcotest.test_case "unknown and cancellation never redispatch" `Quick test_unknown_and_cancelled_never_redispatch;
+    Alcotest.test_case "a lost client hands over to the next slot" `Quick test_a_lost_client_hands_over_to_the_next_slot;
+    Alcotest.test_case "a lone lost client is named for a retry" `Quick test_a_lone_lost_client_is_named_for_a_retry;
+    Alcotest.test_case "a cancelled review is closed by the next wake" `Quick test_a_cancelled_review_is_closed_by_the_next_wake;
     Alcotest.test_case "wrapped cancellation closes the actual host run" `Quick
       test_wrapped_cancellation_closes_actual_host_run;
     Alcotest.test_case "the review site asks to confirm the Task's flaws" `Quick

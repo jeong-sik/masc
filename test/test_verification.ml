@@ -442,22 +442,24 @@ let test_system_llm_retry_disposition_is_typed () =
    keep. The line is now chosen by the disposition the scheduler answered
    with, so it says which of the two things happens next, and a stop names
    its constructor. *)
-let root_unreadable_stop =
+let preparation_stop outlook =
   CA.For_testing.Infrastructure_unavailable
     { stage = Masc.Verification_run_registry.Review_preparation
     ; detail = "verification root unreadable: Not_found"
+    ; outlook
     }
 ;;
-
-let commit_failed_stop = CA.For_testing.Commit_failed { detail = "cas mismatch" }
 
 let raised_stop = CA.For_testing.Raised { detail = "Failure(\"boom\")" }
 let retryable_stop = not_reviewed_stop ~retryable_runtimes:[ "ollama_cloud.deepseek" ]
 
 (* Every constructor once, each with the label its line must carry. *)
 let stop_causes_with_labels =
-  [ root_unreadable_stop, "Infrastructure_unavailable{stage=review_preparation}"
-  ; commit_failed_stop, "Commit_failed"
+  [ ( preparation_stop CA.For_testing.Not_known_to_pass
+    , "Infrastructure_unavailable{stage=review_preparation}" )
+  ; ( CA.For_testing.Commit_failed
+        { detail = "cas mismatch"; outlook = CA.For_testing.Not_known_to_pass }
+    , "Commit_failed" )
   ; ( not_reviewed_stop ~retryable_runtimes:[]
     , "Not_reviewed{gate=evaluator_unavailable,slot=ollama_cloud.deepseek}" )
   ; raised_stop, "Raised"
@@ -467,20 +469,50 @@ let stop_causes_with_labels =
 let full_interval = VP.Retry_scheduled { delay = VP.Full_interval { seconds = 60.0 } }
 let shared_timer = VP.Retry_scheduled { delay = VP.Shared_timer }
 
-(* Only the evaluator's typed error can ask for a retry; every other stop
-   requests nothing, by the shape of the sum rather than by a check. *)
-let test_only_a_reviewed_stop_can_request_a_retry () =
-  (match CA.For_testing.retry_request_of_stop_cause retryable_stop with
-   | CA.For_testing.Retry_requested -> ()
-   | CA.For_testing.Observe_original_requested | CA.For_testing.No_retry_requested ->
-     Alcotest.fail "a retryable reviewed stop must carry its request");
+(* A stop comes back by itself only when typed evidence says that time can
+   clear it: a reviewer that may serve again, a store that did not answer, a
+   lock another writer held. *)
+let test_only_a_stop_that_time_can_clear_requests_a_retry () =
+  let refused_by_task error =
+    CA.For_testing.commit_failed_of_apply_error (CA.For_testing.Workspace_commit_refused error)
+  in
+  let refused_by_worker = CA.For_testing.commit_failed_of_worker_error in
   List.iter
-    (fun (cause, label) ->
+    (fun (label, cause) ->
+       match CA.For_testing.retry_request_of_stop_cause cause with
+       | CA.For_testing.Retry_requested -> ()
+       | CA.For_testing.Observe_original_requested | CA.For_testing.No_retry_requested ->
+         Alcotest.failf "%s must request a retry" label)
+    [ "a reviewer that may serve again", retryable_stop
+    ; "a preparation that passes with time", preparation_stop CA.For_testing.Passes_with_time
+    ; ( "a verdict that met a held Task lock"
+      , refused_by_task
+          (Masc_domain.System
+             (Masc_domain.System_error.LockContention { key = "tasks:.backlog"; attempts = 50 })) )
+    ; ( "a verdict whose Task could not be read"
+      , refused_by_task (Masc_domain.System (Masc_domain.System_error.IoError "unreadable backlog")) )
+    ; ( "a verdict whose record store did not answer"
+      , refused_by_worker (Masc.Verifier_review_worker.Persistence_unavailable "store closed") )
+    ; ( "a verdict whose commit nobody confirmed"
+      , refused_by_worker (Masc.Verifier_review_worker.Execution_pending "commit observation unavailable") )
+    ];
+  List.iter
+    (fun (label, cause) ->
        match CA.For_testing.retry_request_of_stop_cause cause with
        | CA.For_testing.No_retry_requested -> ()
        | CA.For_testing.Observe_original_requested | CA.For_testing.Retry_requested ->
          Alcotest.failf "%s must not request a retry" label)
-    stop_causes_with_labels
+    (List.map (fun (cause, label) -> label, cause) stop_causes_with_labels
+     @ [ ( "a verdict the Task's state refuses"
+         , refused_by_task (Masc_domain.Task (Masc_domain.Task_error.InvalidState "already done")) )
+       ; ( "a verdict on a replaced submission"
+         , refused_by_task
+             (Masc_domain.Task
+                (Masc_domain.Task_error.VerificationSuperseded
+                   { task_id = "task-1"; requested = "vrf-1"; current = "vrf-2" })) )
+       ; ( "a verdict whose record is corrupt"
+         , refused_by_worker (Masc.Verifier_review_worker.Original_corrupt "digest mismatch") )
+       ])
 ;;
 
 (* [since_seq] is exclusive and the ring's first entry carries seq 0, so an
@@ -558,6 +590,17 @@ let test_scan_scope_limits_a_submission_to_its_own_verification () =
     "boot recovery still reads everything"
     [ "task-443/vrf-1"; "task-465/vrf-9" ]
     (names (For_testing.entries_in_scope ~scope:For_testing.Whole_backlog entries));
+  (* An awaited verification whose judgment has no confirmed commit is found
+     twice, and is one review. *)
+  let found_twice = entries @ [ stuck, "producer-a" ] in
+  Alcotest.(check (list string))
+    "a sweep reviews each verification once"
+    [ "task-443/vrf-1"; "task-465/vrf-9" ]
+    (names (For_testing.entries_in_scope ~scope:For_testing.Whole_backlog found_twice));
+  Alcotest.(check (list string))
+    "a named target is reviewed once"
+    [ "task-443/vrf-1" ]
+    (names (For_testing.entries_in_scope ~scope:(For_testing.Targets [ stuck; stuck ]) found_twice));
   (* A re-submission carries a new verification_id, so it is a different key and
      is admitted; the stale key matches nothing and drops out on its own. *)
   Alcotest.(check (list string))
@@ -572,6 +615,35 @@ let test_scan_scope_limits_a_submission_to_its_own_verification () =
     []
     (names (For_testing.entries_in_scope ~scope:(For_testing.Targets []) entries))
 
+
+module Line = Masc.Completion_review_line
+
+let line_key : Line.Key.t = { task_id = "task-443"; verification_id = "vrf-1" }
+
+(* A verification waits in line once, and a wake that comes while it runs is
+   handed back when the run ends. *)
+let test_a_wake_during_a_review_is_kept () =
+  let line = Line.create () in
+  Alcotest.(check bool) "a wake stands in line" true (Line.enter line line_key);
+  Alcotest.(check bool) "a second wake takes no second place" false (Line.enter line line_key);
+  Alcotest.(check bool) "its turn comes" true (Line.begin_turn line line_key);
+  Alcotest.(check bool) "a wake during the run takes no place" false (Line.enter line line_key);
+  Alcotest.(check bool) "the run hands the wake back" true (Line.finish line line_key);
+  Alcotest.(check bool) "the wake stands in line" true (Line.enter line line_key);
+  Alcotest.(check bool) "its turn comes again" true (Line.begin_turn line line_key);
+  Alcotest.(check bool) "a run nobody woke hands nothing back" false (Line.finish line line_key)
+
+(* The operator settles a verification without standing in line. A place it had
+   there is not lost: the claim hands it back as a wake. *)
+let test_a_claim_keeps_the_place_it_takes () =
+  let line = Line.create () in
+  Alcotest.(check bool) "a wake stands in line" true (Line.enter line line_key);
+  Alcotest.(check bool) "a claim takes it over" true (Line.claim line line_key);
+  Alcotest.(check bool) "nobody else claims it meanwhile" false (Line.claim line line_key);
+  Alcotest.(check bool) "the place in line is gone" false (Line.begin_turn line line_key);
+  Alcotest.(check bool) "the claim hands the wake back" true (Line.finish line line_key);
+  Alcotest.(check bool) "a claim on an idle verification is free" true (Line.claim line line_key);
+  Alcotest.(check bool) "and hands nothing back" false (Line.finish line line_key)
 
 (* Release each real retry fiber explicitly, so simultaneous deferrals and
    arrivals during dispatch are exercised without a wall-clock delay. *)
@@ -702,7 +774,7 @@ let test_retry_batch_keeps_backlog_read_recovery () =
         let release = Eio.Stream.take timers in
         Alcotest.(check int) "read recovery and named retries share one timer" 1 !waits;
         Eio.Promise.resolve release ();
-        Alcotest.(check bool) "backlog read failure retains a whole-backlog retry" true
+        Alcotest.(check bool) "a failed whole-backlog read is read whole again" true
           (Eio.Stream.take delivered = Whole_backlog)))
     [ [ Targets [ a ]; Whole_backlog; Targets [ b ] ]
     ; [ Whole_backlog; Targets [ a ]; Targets [ b ] ]
@@ -5130,8 +5202,8 @@ let () =
         test_system_llm_retry_disposition_is_typed;
       Alcotest.test_case "a retry waits out a resting slot" `Quick
         test_retry_waits_out_a_resting_slot;
-      Alcotest.test_case "only a reviewed stop can request a retry" `Quick
-        test_only_a_reviewed_stop_can_request_a_retry;
+      Alcotest.test_case "only a stop that time can clear requests a retry" `Quick
+        test_only_a_stop_that_time_can_clear_requests_a_retry;
       Alcotest.test_case "announce_stall logs one WARN per stop cause and for the retry" `Quick
         test_announce_stall_logs_one_warn_per_stop_cause_and_for_the_retry;
       Alcotest.test_case "joining a running retry timer posts no interval" `Quick
@@ -5148,6 +5220,10 @@ let () =
         test_admission_reads_the_status;
       Alcotest.test_case "scan scope limits a submission to its own verification" `Quick
         test_scan_scope_limits_a_submission_to_its_own_verification;
+      Alcotest.test_case "a wake during a review is kept" `Quick
+        test_a_wake_during_a_review_is_kept;
+      Alcotest.test_case "a claim keeps the place it takes" `Quick
+        test_a_claim_keeps_the_place_it_takes;
       Alcotest.test_case "system LLM notes keep metadata only" `Quick
         test_system_llm_review_notes_are_metadata_only;
       Alcotest.test_case "unreadable evidence uses structured current contract" `Quick

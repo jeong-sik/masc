@@ -778,7 +778,7 @@ let test_late_verdict_respects_actual_terminal_authority () =
             Atomic.set AR.run_llm_reviewer_fn racing_reviewer;
             check bool "actual review and outcome consumer returned" true
               (Masc.Completion_authority_agent.For_testing.process_active_task
-                ~task ~assignee:meta.name ~verification_id));
+                ~task_id:task.id ~verification_id));
           let is_terminal = terminal <> `Rejected in
           let row = match Masc.Verification_run_registry.get (Masc.Verification_run_registry.global ()) ~verification_id with
             | Some row -> row | None -> fail "actual system review did not publish its run" in
@@ -817,83 +817,321 @@ module O = Masc.Verifier_review_owner
 module P = Masc.Lane_addon_request_progress
 module Change = Masc.Verifier_review_authority_change
 
+let host_installation = "masc.completion-authority"
+let host_package = "masc.completion-authority.review"
+
+let awaiting_submission ?(task_id = "task-001") config =
+  match find_task config task_id with
+  | Some { task_status = Masc_domain.AwaitingVerification { verification_id; _ }; _ } -> verification_id
+  | Some _ | None -> fail "fixture never reached AwaitingVerification"
+
+let check_done ?(task_id = "task-001") config =
+  match find_task config task_id with
+  | Some { task_status = Masc_domain.Done _; _ } -> ()
+  | Some task ->
+    fail ("expected Done, got " ^ Masc_domain.task_status_to_string task.task_status)
+  | None -> fail (task_id ^ " missing after review")
+
+(* Submits without waking the daemon, so the case itself takes the review's
+   turn or sends the wake. *)
+let with_unreviewed_submissions name fn =
+  with_ws name
+    (fun ~sw:_ ~net:_ ~clock ~config ~meta ~publication_recovery ~ctx_work ->
+      let wake = Atomic.get Workspace_hooks.verification_submitted_fn in
+      Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.verification_submitted_fn wake)
+        (fun () ->
+          Atomic.set Workspace_hooks.verification_submitted_fn (fun _ ~task:_ ~assignee:_ ~verification_id:_ -> ());
+          let claim task_id =
+            ignore (Workspace.add_task config ~title:"retained review" ~priority:1
+              ~description:"An earlier run left an attempt of this review.");
+            ignore (claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work ~task_id) in
+          let submit ?(task_id = "task-001") result =
+            let submitted = attempt_done ~config ~meta ~publication_recovery ~ctx_work
+              ~task_id ~result () in
+            check string "submission is accepted" "success" (outcome_label submitted.KTE.disposition);
+            awaiting_submission ~task_id config in
+          fn ~clock ~config ~meta ~wake ~claim ~submit))
+
+let with_unreviewed_submission name fn =
+  with_unreviewed_submissions name (fun ~clock ~config ~meta ~wake:_ ~claim ~submit ->
+    claim "task-001";
+    fn ~clock ~config ~meta ~submit:(fun result -> submit result))
+
+(* Attempt 0 of [verification_id] as an earlier run retained it, under the
+   lookup authority [authority_of] derives from the current one. The host's own
+   preparation gives the current one, so the question digest is the one the
+   processing computes. *)
+let retain_first_attempt ?(authority_of = fun current -> current.V.authority_digest)
+    ~config ~meta ~verification_id () =
+  let task = match find_task config "task-001" with
+    | Some task -> task
+    | None -> fail "fixture task is missing" in
+  let current =
+    let evidence_access = Workspace_verification_store.inspect_submitted_evidence_for_authority
+      ~base_path:config.Workspace.base_path ~request_id:verification_id ~task_id:task.id
+      ~task_worker:meta.Masc.Keeper_meta_contract.name
+      ~authority:Masc.Verifier_review_publication.authority in
+    match Masc.Verification_authority_tools.create_task_review ~config ~verification_id
+      ~task_id:task.id ~producer:meta.name ~evidence_access with
+    | Ok authority -> V.lookup_of_authority authority
+    | Error detail -> fail ("current authority fixture failed: " ^ detail) in
+  let original = match V.prepare ~generator_runtime:None ~verification_id ~attempt:0
+      ~question:{AR.completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""; confirmation = None}
+      ~lookup:{current with V.authority_digest=authority_of current}
+      {AR.task_title=task.title;task_description=task.description;
+       completion_notes="retained by an earlier run";
+       agent_name=meta.name;task_id=task.id;evidence_refs=[];evidence_images=[]} with
+    | Ok original -> original
+    | Error detail -> fail ("retained original fixture failed: " ^ detail) in
+  let store = Masc.Lane_addon_store.create
+    ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
+  (match O.retain ~store ~verification_id ~attempt:0 ~installation_id:host_installation
+     ~package_id:host_package original with
+   | Ok () -> ()
+   | Error _ -> fail "original fixture was not retained");
+  store, current, original
+
+let load_attempt ~store ~verification_id attempt =
+  match O.load_retained ~store ~verification_id ~attempt ~installation_id:host_installation
+    ~package_id:host_package with
+  | Ok retained -> retained
+  | Error _ -> fail "retained attempt is unreadable"
+
+let take_turn ?(task_id = "task-001") ~verification_id () =
+  check bool "the review took its turn" true
+    (Masc.Completion_authority_agent.For_testing.process_active_task
+      ~task_id ~verification_id)
+
 (* An attempt retained for the same question before a lookup tool description
    changed. One processing refuses it before dispatch and asks the question
    again with the authority it prepared. *)
 let test_moved_authority_is_asked_again_in_the_same_processing () =
-  with_ws "completion_moved_authority"
-    (fun ~sw:_ ~net:_ ~clock:_ ~config ~meta ~publication_recovery ~ctx_work ->
-      reviewer_response := Reviewer_verdict (AR.Approve "asked again with the current authority");
-      ignore (Workspace.add_task config ~title:"moved lookup authority" ~priority:1
-        ~description:"A lookup tool description changed after the first attempt was retained.");
-      ignore (claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work ~task_id:"task-001");
-      let old_hook = Atomic.get Workspace_hooks.verification_submitted_fn in
-      Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.verification_submitted_fn old_hook)
-        (fun () ->
-          (* The stale attempt must be retained before any review of this
-             submission starts, so the submit wake is suppressed. *)
-          Atomic.set Workspace_hooks.verification_submitted_fn (fun _ ~task:_ ~assignee:_ ~verification_id:_ -> ());
-          let submitted = attempt_done ~config ~meta ~publication_recovery ~ctx_work
-            ~task_id:"task-001" ~result:"ready for review under a moved authority" () in
-          check string "submission is accepted" "success" (outcome_label submitted.KTE.disposition);
-          let task, verification_id = match find_task config "task-001" with
-            | Some ({task_status=Masc_domain.AwaitingVerification {verification_id;_}; _} as task) -> task,verification_id
-            | Some _ | None -> fail "fixture never reached AwaitingVerification" in
-          (* The host's own preparation path, so the question digest is the one
-             the processing computes. *)
-          let current =
-            let evidence_access = Workspace_verification_store.inspect_submitted_evidence_for_authority
-              ~base_path:config.Workspace.base_path ~request_id:verification_id ~task_id:task.id
-              ~task_worker:meta.name ~authority:Masc.Verifier_review_publication.authority in
-            match Masc.Verification_authority_tools.create_task_review ~config ~verification_id
-              ~task_id:task.id ~producer:meta.name ~evidence_access with
-            | Ok authority -> V.lookup_of_authority authority
-            | Error detail -> fail ("current authority fixture failed: " ^ detail) in
-          let stale_digest = String.make 64 'b' in
-          let stale = match V.prepare ~generator_runtime:None ~verification_id ~attempt:0
-              ~question:{AR.completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""; confirmation = None}
-              ~lookup:{current with V.authority_digest=stale_digest}
-              {AR.task_title=task.title;task_description=task.description;
-               completion_notes="retained before the tool description changed";
-               agent_name=meta.name;task_id=task.id;evidence_refs=[];evidence_images=[]} with
-            | Ok original -> original
-            | Error detail -> fail ("stale original fixture failed: " ^ detail) in
-          let store = Masc.Lane_addon_store.create
-            ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
-          let installation_id = "masc.completion-authority"
-          and package_id = "masc.completion-authority.review" in
-          (match O.retain ~store ~verification_id ~attempt:0 ~installation_id ~package_id stale with
-           | Ok () -> ()
-           | Error _ -> fail "stale original fixture was not retained");
-          check bool "actual review and outcome consumer returned" true
-            (Masc.Completion_authority_agent.For_testing.process_active_task
-              ~task ~assignee:meta.name ~verification_id);
-          check int "only the next attempt reaches a reviewer" 1 (List.length !reviewer_calls);
-          let load attempt = match O.load_retained ~store ~verification_id ~attempt ~installation_id ~package_id with
-            | Ok retained -> retained
-            | Error _ -> fail "retained attempt is unreadable" in
-          (match P.phase (O.progress (load 0)) with
-           | Subdivided ({stage=P.Before_dispatch;evidence},_) ->
-             let format = V.output_contract stale in
-             check bool "the refusal names the moved authority" true
-               (Result.map Option.some (Change.of_json evidence)
-                = Change.between ~retained_authority:stale_digest
-                    ~current_authority:current.V.authority_digest
-                    ~retained_format:format ~current_format:format)
-           | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-           | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _
-           | Subdivided ({stage=P.Execution;_},_) ->
-             fail "the stale attempt was not refused before dispatch and linked");
-          let next = O.original (load 1) in
-          check bool "the next attempt asks the retained question" true (V.is_successor_of ~parent:stale next);
-          check string "the next attempt holds the current authority"
-            current.V.authority_digest (V.authority_binding next);
-          match find_task config "task-001" with
-          | Some {task_status=Masc_domain.Done _; _} -> ()
-          | Some task ->
-            fail ("expected Done after the next attempt, got "
-                  ^ Masc_domain.task_status_to_string task.task_status)
-          | None -> fail "task-001 missing after review"))
+  with_unreviewed_submission "completion_moved_authority" (fun ~clock:_ ~config ~meta ~submit ->
+    reviewer_response := Reviewer_verdict (AR.Approve "asked again with the current authority");
+    let verification_id = submit "ready for review under a moved authority" in
+    let stale_digest = String.make 64 'b' in
+    let store, current, stale =
+      retain_first_attempt ~authority_of:(fun _ -> stale_digest) ~config ~meta ~verification_id () in
+    take_turn ~verification_id ();
+    check int "only the next attempt reaches a reviewer" 1 (List.length !reviewer_calls);
+    (match P.phase (O.progress (load_attempt ~store ~verification_id 0)) with
+     | Subdivided ({stage=P.Before_dispatch;evidence},_) ->
+       let format = V.output_contract stale in
+       check bool "the refusal names the moved authority" true
+         (Result.map Option.some (Change.of_json evidence)
+          = Change.between ~retained_authority:stale_digest
+              ~current_authority:current.V.authority_digest
+              ~retained_format:format ~current_format:format)
+     | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
+     | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _
+     | Subdivided ({stage=P.Execution;_},_) ->
+       fail "the stale attempt was not refused before dispatch and linked");
+    let next = O.original (load_attempt ~store ~verification_id 1) in
+    check bool "the next attempt asks the retained question" true (V.is_successor_of ~parent:stale next);
+    check string "the next attempt holds the current authority"
+      current.V.authority_digest (V.authority_binding next);
+    check_done config)
+
+(* The run that dispatched attempt 0 ended: inside an official client's
+   session, or before it recorded any execution. One processing closes that
+   attempt and asks the question again. *)
+let test_an_attempt_left_by_an_ended_run_is_asked_again_in_the_same_processing () =
+  let exercise name ~left ~closed =
+    with_unreviewed_submission name (fun ~clock:_ ~config ~meta ~submit ->
+      reviewer_response := Reviewer_verdict (AR.Approve "asked again after the run ended");
+      let verification_id = submit "ready for a review whose run ends" in
+      let store, _, original = retain_first_attempt ~config ~meta ~verification_id () in
+      let _ : O.retained =
+        List.fold_left (fun retained event ->
+          match O.advance ~store retained event with
+          | Ok retained -> retained
+          | Error _ -> fail "the ended run's record was refused")
+          (load_attempt ~store ~verification_id 0) (P.Dispatch_intended :: left original) in
+      take_turn ~verification_id ();
+      check int "the question reaches a reviewer once" 1 (List.length !reviewer_calls);
+      (match P.phase (O.progress (load_attempt ~store ~verification_id 0)) with
+       | Subdivided ({stage=P.Execution;evidence},_) ->
+         (match O.execution_refusal_of_json evidence with
+          | Ok refusal -> check bool "the closed attempt says how it ended" true (closed refusal)
+          | Error detail -> fail detail)
+       | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
+       | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _
+       | Subdivided ({stage=P.Before_dispatch;_},_) ->
+         fail "the attempt the run left was not closed and linked");
+      check bool "the next attempt asks the retained question" true
+        (V.is_successor_of ~parent:original (O.original (load_attempt ~store ~verification_id 1)));
+      check_done config) in
+  exercise "completion_cut_official_session"
+    ~left:(fun original ->
+      match Masc.Verifier_review_execution.capture ~original ~runtime_id:"test-evaluator-runtime"
+        ~execution:Types_core.Official_session with
+      | Ok session -> [P.Execution_observed (P.Waiting session)]
+      | Error detail -> fail detail)
+    ~closed:(function
+      | O.Reviewer_refusal {AR.retryable_runtimes=["test-evaluator-runtime"];_} -> true
+      | O.Reviewer_refusal _ | Operator_reconciled _ | No_reviewer_reached -> false);
+  exercise "completion_cut_before_any_execution" ~left:(fun _ -> [])
+    ~closed:(function
+      | O.No_reviewer_reached -> true
+      | O.Reviewer_refusal _ | Operator_reconciled _ -> false)
+
+(* The producer submits again before the first submission's turn comes. *)
+let test_a_replaced_submission_is_not_reviewed () =
+  with_unreviewed_submission "completion_replaced_submission" (fun ~clock:_ ~config ~meta:_ ~submit ->
+    reviewer_response := Reviewer_verdict (AR.Approve "the submission the Task holds");
+    let replaced = submit "first claim" in
+    let current = submit "second claim" in
+    check bool "a new submission is a new review" false (String.equal replaced current);
+    take_turn ~verification_id:replaced ();
+    check int "the replaced submission reaches no reviewer" 0 (List.length !reviewer_calls);
+    check bool "and records no run" true
+      (Option.is_none
+         (Masc.Verification_run_registry.get
+            (Masc.Verification_run_registry.global ()) ~verification_id:replaced));
+    take_turn ~verification_id:current ();
+    check int "the submission the Task holds is reviewed" 1 (List.length !reviewer_calls);
+    check_done config)
+
+(* The provider refuses for want of credit, which time alone does not change.
+   The review is asked again by the sweep that follows a repaired reviewer. *)
+let no_credit ~evaluator_runtime ~on_runtime_attempt_error =
+  let error = Agent_core.Error.Api
+    (Llm_provider.Retry.PaymentRequired {status=402;retry_after=None;message="credit is too low"}) in
+  on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0
+    ~dispatch:Runtime_attempt_dispatch.Dispatched error;
+  Error error
+
+(* Runs [fn] with a reviewer that answers its first call with [first] and
+   approves from the second call on. [fn] receives the number of calls. *)
+let with_first_answer first fn =
+  let calls = ref 0 in
+  let previous = Atomic.get AR.run_llm_reviewer_fn in
+  let answering ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_
+      ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+      ~attempt_continuation:_ ~on_runtime_attempt_error () =
+    incr calls;
+    if !calls = 1 then first ~evaluator_runtime ~on_runtime_attempt_error
+    else Ok {AR.selected_runtime_id=evaluator_runtime;evaluator_execution=None;
+      verdict=Some (AR.Approve "asked again")} in
+  Fun.protect ~finally:(fun () -> Atomic.set AR.run_llm_reviewer_fn previous) (fun () ->
+    Atomic.set AR.run_llm_reviewer_fn answering;
+    fn calls)
+
+let retry_pending ~task_id ~verification_id =
+  Masc.Completion_authority_agent.For_testing.retry_pending ~task_id ~verification_id
+
+let sweep () =
+  check bool "the daemon receives the sweep" true
+    (Masc.Completion_authority_agent.request_active_sweep ())
+
+let test_a_refused_review_is_asked_again_by_a_sweep () =
+  with_unreviewed_submission "completion_refused_review" (fun ~clock ~config ~meta:_ ~submit ->
+    with_first_answer no_credit (fun calls ->
+      let verification_id = submit "ready for a reviewer that refuses first" in
+      take_turn ~verification_id ();
+      check bool "no timer asks a refusal that time does not change" false
+        (retry_pending ~task_id:"task-001" ~verification_id);
+      sweep ();
+      ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+      check_done config;
+      check int "the sweep asked a reviewer again" 2 !calls))
+
+(* The second Task shows when the sweep has passed the first one: a sweep looks
+   at the Tasks in backlog order, and only the sweep asks about the second. *)
+let test_a_sweep_during_a_review_is_kept () =
+  with_unreviewed_submissions "completion_sweep_during_review"
+    (fun ~clock ~config ~meta:_ ~wake:_ ~claim ~submit ->
+      let asked, signal_asked = Eio.Promise.create () in
+      let answer, release_answer = Eio.Promise.create () in
+      with_first_answer (fun ~evaluator_runtime ~on_runtime_attempt_error ->
+        Eio.Promise.resolve signal_asked ();
+        Eio.Promise.await answer;
+        no_credit ~evaluator_runtime ~on_runtime_attempt_error) (fun calls ->
+        claim "task-001";
+        let verification_id = submit "ready for a reviewer that refuses first" in
+        claim "task-002";
+        let _ : string = submit ~task_id:"task-002" "ready for the sweep" in
+        Eio.Fiber.both
+          (fun () -> take_turn ~verification_id ())
+          (fun () ->
+            Eio.Promise.await asked;
+            sweep ();
+            ignore (await_authority_verdict ~clock config "task-002" : Masc_domain.task option);
+            Eio.Promise.resolve release_answer ());
+        ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+        check_done config;
+        check int "the refusal did not end the review" 3 !calls))
+
+(* Runs [fn] with a daemon that waits one second, the shortest pulse, before it
+   looks again. *)
+let with_shortest_pulse fn =
+  Masc_test_deps.with_process_env
+    Env_config_runtime_services.Timeouts.maintenance_pulse_interval_env (Some "1") fn
+
+(* Leaves a backlog nobody can read. The function it returns puts it back. *)
+let break_backlog config =
+  let path = Workspace_backlog.backlog_path config in
+  let readable = In_channel.with_open_bin path In_channel.input_all in
+  let write body = Out_channel.with_open_bin path (fun out -> output_string out body) in
+  write "{unreadable backlog";
+  fun () -> write readable
+
+let with_unreadable_backlog config fn = Fun.protect ~finally:(break_backlog config) fn
+
+let test_a_turn_that_cannot_read_its_task_comes_back () =
+  with_shortest_pulse (fun () ->
+    with_unreviewed_submission "completion_unreadable_task" (fun ~clock ~config ~meta:_ ~submit ->
+      reviewer_response := Reviewer_verdict (AR.Approve "read on the next look");
+      let verification_id = submit "ready while the backlog cannot be read" in
+      with_unreadable_backlog config (fun () ->
+        take_turn ~verification_id ();
+        check int "no reviewer is asked about a Task nobody read" 0 (List.length !reviewer_calls);
+        check bool "the review is looked at again" true (retry_pending ~task_id:"task-001" ~verification_id));
+      ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+      check_done config))
+
+(* The backlog breaks while the reviewer answers, so its verdict cannot reach
+   the Task. The next look brings that verdict and asks no reviewer. *)
+let test_a_verdict_that_could_not_be_saved_is_saved_later () =
+  with_shortest_pulse (fun () ->
+    with_unreviewed_submission "completion_unsaved_verdict" (fun ~clock ~config ~meta:_ ~submit ->
+      let restore = ref Fun.id in
+      with_first_answer (fun ~evaluator_runtime ~on_runtime_attempt_error:_ ->
+        restore := break_backlog config;
+        Ok {AR.selected_runtime_id=evaluator_runtime;evaluator_execution=None;
+          verdict=Some (AR.Approve "decided while the backlog could not be read")}) (fun calls ->
+        let verification_id = submit "ready while the backlog cannot be read" in
+        Fun.protect ~finally:(fun () -> !restore ()) (fun () ->
+          take_turn ~verification_id ();
+          check bool "the review is looked at again" true (retry_pending ~task_id:"task-001" ~verification_id));
+        ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+        check_done config;
+        check int "one reviewer gave the verdict" 1 !calls)))
+
+(* A wake that names one review meets a backlog it cannot read. The next read
+   looks at that review only; the refused one beside it stays refused. *)
+let test_a_failed_backlog_read_keeps_what_it_was_asked_for () =
+  with_shortest_pulse (fun () ->
+    with_unreviewed_submissions "completion_unreadable_backlog"
+      (fun ~clock ~config ~meta ~wake ~claim ~submit ->
+        with_first_answer no_credit (fun calls ->
+          claim "task-001";
+          let refused = submit "ready for a reviewer that refuses first" in
+          take_turn ~verification_id:refused ();
+          claim "task-002";
+          let verification_id = submit ~task_id:"task-002" "ready while the backlog cannot be read" in
+          let task = match find_task config "task-002" with
+            | Some task -> task
+            | None -> fail "fixture task is missing" in
+          with_unreadable_backlog config (fun () ->
+            wake config ~task ~assignee:meta.Masc.Keeper_meta_contract.name ~verification_id;
+            await_condition ~clock "the next read" (fun () -> retry_pending ~task_id:"task-002" ~verification_id);
+            check bool "the next read does not look at the refused review" false
+              (retry_pending ~task_id:"task-001" ~verification_id:refused));
+          ignore (await_authority_verdict ~clock config "task-002" : Masc_domain.task option);
+          check_done ~task_id:"task-002" config;
+          check int "the refused review was not asked again" 2 !calls;
+          check string "and still waits" refused (awaiting_submission config))))
 
 let () =
   let prompt_dir = Masc_test_deps.source_path "config/prompts" in
@@ -929,5 +1167,19 @@ let () =
             test_late_verdict_respects_actual_terminal_authority
         ; test_case "a moved authority is asked again in the same processing" `Quick
             test_moved_authority_is_asked_again_in_the_same_processing
+        ; test_case "an attempt left by an ended run is asked again in the same processing" `Quick
+            test_an_attempt_left_by_an_ended_run_is_asked_again_in_the_same_processing
+        ; test_case "a replaced submission is not reviewed" `Quick
+            test_a_replaced_submission_is_not_reviewed
+        ; test_case "a refused review is asked again by a sweep" `Quick
+            test_a_refused_review_is_asked_again_by_a_sweep
+        ; test_case "a sweep during a review is kept" `Quick
+            test_a_sweep_during_a_review_is_kept
+        ; test_case "a turn that cannot read its Task comes back" `Quick
+            test_a_turn_that_cannot_read_its_task_comes_back
+        ; test_case "a verdict that could not be saved is saved later" `Quick
+            test_a_verdict_that_could_not_be_saved_is_saved_later
+        ; test_case "a failed backlog read keeps what it was asked for" `Quick
+            test_a_failed_backlog_read_keeps_what_it_was_asked_for
         ] )
     ]

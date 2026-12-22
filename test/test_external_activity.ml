@@ -55,6 +55,31 @@ let webhook_run_scope () =
   Unix.chmod path 0o644;
   check bool "unsafe store fails closed" true (read "reports" "desk" = Error A.Unavailable)
 
+let kept_webhooks_are_marked () =
+  in_workspace @@ fun base_path directory ->
+  let readers = [A.Installation] in
+  let put key at delivery = A.observe ~base_path ~owner:Installation ~key ~at (webhook delivery) in
+  let marks () = entries (read ~base_path ~readers None)
+    |> List.map (Yojson.Safe.Util.member "kept") in
+  put "offered" 1. Received;
+  check bool "a store without a kept arrival reads" true (marks () = [`Null]);
+  put "refused" 2. Kept;
+  put "refused" 3. Received;
+  put "offered" 4. Kept;
+  check bool "the first arrival's decision stays" true (marks () = [`Bool true; `Null]);
+  check (list string) "both were received" ["received"; "received"]
+    (List.map (field "state") (entries (read ~base_path ~readers None)));
+  (match A.prune ~base_path ~retention_days:1 with
+   | Ok removed -> check int "old rows go" 2 removed
+   | Error _ -> fail "prune failed");
+  let db = Sqlite3.db_open (Filename.concat directory "external-activity.sqlite3") in
+  let left = ref "" in
+  let rc = Sqlite3.exec db "SELECT count(*) FROM webhook_kept"
+    ~cb:(fun row _ -> left := Option.value ~default:"" row.(0)) in
+  ignore (Sqlite3.db_close db : bool);
+  check bool "the count is read" true (Sqlite3.Rc.is_success rc);
+  check string "a mark goes with its row" "0" !left
+
 let latest ~base_path readers =
   match A.latest ~base_path ~readers with
   | Error _ -> fail "could not read latest receipts"
@@ -915,6 +940,7 @@ let () =
                  test_case "tool decision history" `Quick decision_history;
                  test_case "scoped receipts" `Quick reception_and_dispatch;
                  test_case "host receipts require an exact run and owner" `Quick webhook_run_scope;
+                 test_case "an arrival that was not offered is marked" `Quick kept_webhooks_are_marked;
                  test_case "link to an older chat" `Quick linked_history;
                  test_case "link to an older Webhook" `Quick linked_port;
                  test_case "Webhook visibility before pagination" `Quick webhook_visibility;

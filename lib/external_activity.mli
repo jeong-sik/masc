@@ -30,6 +30,7 @@ type detail_code =
 val detail_code_to_string : detail_code -> string
 type webhook =
   | Received
+  | Kept  (** Received, and never offered: the connection's condition did not hold. *)
   | Rejected of int
   | Acknowledged of int
   | Not_dispatched
@@ -64,7 +65,9 @@ val observe :
     for a reply that a turn answered, and [Posted_message] for a post or for
     a reply whose text has its own conversation row, such as a fork's answer.
     Any other source is logged and left out, and the row is still recorded.
-    A source is stored only with a new row, so a retry never rebinds it. *)
+    A source is stored only with a new row, so a retry never rebinds it.
+    A [Kept] arrival is a received row that a page marks ["kept": true]. The
+    mark too is stored only with a new row. *)
 
 type error = Invalid_cursor | Unavailable
 type webhook_visibility = All | Problems | Hidden

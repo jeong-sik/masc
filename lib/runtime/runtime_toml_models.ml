@@ -4,6 +4,7 @@ open Runtime_toml_providers
 (* --- Layer 2: Models --- *)
 
 let thinking_control_format_key = "thinking-control-format"
+let accepted_reasoning_efforts_key = "accepted-reasoning-efforts"
 let thinking_control_token_key = "thinking-control-token"
 
 let exact_non_empty_string_opt_field ~(path : string) (tbl : Otoml.t) (key : string)
@@ -85,7 +86,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
     ; thinking_control_format_key
     ; thinking_control_token_key
     ; "anthropic-thinking-control"
-    ; "accepted-reasoning-efforts"
+    ; accepted_reasoning_efforts_key
     ; "reasoning-streaming-format"
     ; "supports-tool-choice"
     ; "supports-required-tool-choice"
@@ -214,7 +215,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
      know an operator's gateway: without this key the refusal has no
      operator-side answer (2026-11-04, opencode_go deepseek-v4.1-flash). *)
   let accepted_reasoning_efforts_result =
-    match Otoml.find_opt tbl Fun.id [ "accepted-reasoning-efforts" ] with
+    match Otoml.find_opt tbl Fun.id [ accepted_reasoning_efforts_key ] with
     | None -> Ok None
     | Some (Otoml.TomlArray entries) ->
       let efforts, errs =

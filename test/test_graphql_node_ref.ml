@@ -33,6 +33,9 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Board (Post id) -> Board_types.Post_id.to_string id
     | Board (Comment id) -> Board_types.Comment_id.to_string id
     | Board (Sub_board id) -> Board_types.Sub_board_id.to_string id
+    | Keeper_ask { keeper_name; ask_id } -> keeper_name ^ " | " ^ ask_id
+    | Lane_addon (Ask { declaration_id; ask_id }) ->
+        declaration_id ^ " | " ^ ask_id
   in
   Printf.sprintf "%s %S" (type_name (type_of_ref node_ref)) field
 
@@ -58,6 +61,10 @@ let written_ids : (Graphql_node_ref.node_ref * string) list =
     ; ( Board (Comment (comment_id a_comment_id))
       , "BoardComment:" ^ a_comment_id )
     ; (Board (Sub_board (sub_board_id "sb-1")), "BoardSubBoard:sb-1")
+    ; ( Keeper_ask { keeper_name = "alpha"; ask_id = "ask_01" }
+      , "KeeperAsk:alpha/ask_01" )
+    ; ( Lane_addon (Ask { declaration_id = "radio"; ask_id = "req-1" })
+      , "LaneAddonAsk:radio/req-1" )
     ]
 
 let test_samples_cover_every_node_type () =
@@ -99,6 +106,7 @@ let test_encode_writes_the_existing_format () =
 
 let test_decode_reads_back_every_constructor () =
   let values = [ "plain"; "with:colon"; "a/b"; "50%25"; "ungrouped" ] in
+  let columns = [ "a"; "a/b"; "/"; "50%25"; "%2F"; "a b"; "\xea\xb0\x80" ] in
   let refs =
     List.map fst written_ids
     @ List.concat_map
@@ -121,6 +129,16 @@ let test_decode_reads_back_every_constructor () =
             ; Board (Sub_board (sub_board_id value))
             ])
         [ "plain"; "a-b_C"; String.make 64 'a' ]
+    @ List.concat_map
+        (fun left ->
+          List.concat_map
+            (fun right ->
+              Graphql_node_ref.
+                [ Keeper_ask { keeper_name = left; ask_id = right }
+                ; Lane_addon (Ask { declaration_id = left; ask_id = right })
+                ])
+            columns)
+        columns
   in
   List.iter
     (fun r ->
@@ -142,6 +160,23 @@ let test_decode_keeps_the_field_as_written () =
       ; ( "KeeperGroup:named:named:x"
         , Keeper_group (Keeper_group_ref.Named "named:x") )
       ]
+
+(* A column is one RFC 3986 path segment: the characters a segment may hold
+   stay, every other byte is [%] and two capital hex digits. *)
+let test_two_columns_are_path_segments () =
+  List.iter
+    (fun (keeper_name, ask_id, text) ->
+      Alcotest.(check string) text (Base64.encode_string text)
+        Graphql_node_ref.(encode (Keeper_ask { keeper_name; ask_id })))
+    [ ("a", "b", "KeeperAsk:a/b")
+    ; ("a/b", "c", "KeeperAsk:a%2Fb/c")
+    ; ("a", "b/c", "KeeperAsk:a/b%2Fc")
+    ; ("a", "50%", "KeeperAsk:a/50%25")
+    ; ("a", "x:y@z", "KeeperAsk:a/x:y@z")
+    ; ("a", "-._~!$&'()*+,;=", "KeeperAsk:a/-._~!$&'()*+,;=")
+    ; ("a", "b c?#", "KeeperAsk:a/b%20c%3F%23")
+    ; ("a", "\xea\xb0\x80", "KeeperAsk:a/%EA%B0%80")
+    ]
 
 let test_decode_refuses_other_text () =
   List.iter
@@ -177,6 +212,19 @@ let test_decode_refuses_other_text () =
       , Base64.encode_string "BoardSubBoard: sb-1" )
     ; ( "BoardSubBoard with a longer id than the store takes"
       , Base64.encode_string ("BoardSubBoard:" ^ String.make 65 'a') )
+    ; ("KeeperAsk with one column", Base64.encode_string "KeeperAsk:alpha")
+    ; ("KeeperAsk with three columns", Base64.encode_string "KeeperAsk:a/b/c")
+    ; ("KeeperAsk with an empty Keeper", Base64.encode_string "KeeperAsk:/b")
+    ; ("KeeperAsk with an empty ask", Base64.encode_string "KeeperAsk:a/")
+    ; ( "KeeperAsk with an escaped letter"
+      , Base64.encode_string "KeeperAsk:%61/b" )
+    ; ( "KeeperAsk with lowercase hex digits"
+      , Base64.encode_string "KeeperAsk:a/b%2fc" )
+    ; ( "KeeperAsk with a percent sign that starts no escape"
+      , Base64.encode_string "KeeperAsk:a/50%" )
+    ; ( "KeeperAsk with a space that is not escaped"
+      , Base64.encode_string "KeeperAsk:a/b c" )
+    ; ("LaneAddonAsk with one column", Base64.encode_string "LaneAddonAsk:radio")
     ]
 
 let test_keeper_group_field_is_the_group_id () =
@@ -251,6 +299,8 @@ let () =
             test_decode_reads_back_every_constructor
         ; Alcotest.test_case "decode keeps the field as written" `Quick
             test_decode_keeps_the_field_as_written
+        ; Alcotest.test_case "two columns are path segments" `Quick
+            test_two_columns_are_path_segments
         ; Alcotest.test_case "decode refuses other text" `Quick
             test_decode_refuses_other_text
         ; Alcotest.test_case "the KeeperGroup field is its groupId" `Quick

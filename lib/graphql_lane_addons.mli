@@ -35,11 +35,26 @@ type authorized =
   ; access : Lane_addon_sources.access
   }
 
-val make_fields :
+type ask_row_view
+(** One question an installation asked, with how it was settled. *)
+
+type 'ctx bundle =
+  { query_fields : ('ctx, unit) Gql_field_error.Schema.field list
+  ; ask_typ : ('ctx, ask_row_view option) Gql_field_error.Schema.typ
+  }
+
+val load_ask :
+  authorized -> Graphql_node_ref.lane_addon_ask -> ask_row_view Graphql_node_ref.loaded
+(** The question [laneAddonAsks(includeResolved: true)] lists under this
+    declaration and id. [Hidden] when the list has none, [Failed] with the
+    root's detail when the questions cannot be read. *)
+
+val make_bundle :
   ?receipt_readers:('ctx -> (External_activity.owner list, Gql_field_error.t) result) ->
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
-  unit -> ('ctx, unit) Gql_field_error.Schema.field list
-(** [make_fields ~authorize] returns:
+  unit -> 'ctx bundle
+(** [make_bundle ~authorize ()] builds the [LaneAddonAsk] type and these root
+    fields once, when constructing the schema:
     - [Query.laneAddons(instanceId: String, includeRetained: Boolean)] ([CanReadState])
     - [Query.laneAddonAsks(expectedBasePath: String, expectedMascRoot: String, includeResolved: Boolean)] ([CanReadState])
     - [Query.laneAddonPackageCatalog(checkImages: Boolean)] ([CanReadState])

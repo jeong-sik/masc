@@ -1646,7 +1646,7 @@ module Make (Gate : GATE) = struct
      so a thread of many writers adds at most that much to the read; a writer
      asked after it runs out, or whose lookup fails, keeps no workspace and no
      link can find them. [unfilled] lists those writers with the reason. *)
-  let slack_writer_team_lookup ~token =
+  let slack_writer_team_lookup ~base_dir ~token =
     let clock = Eio_context.get_clock_opt () in
     let deadline =
       Option.map
@@ -1701,9 +1701,21 @@ module Make (Gate : GATE) = struct
       let user_id = String.trim user_id in
       if not (Keeper_surface_post.valid_slack_user_id user_id) then None
       else
-        match lookup_user_info ~user_id with
-        | Error _ -> None
-        | Ok info -> Slack_user_directory.label_of_user_info info
+        let connector = Channel_gate_slack_state.channel in
+        let scope = Keeper_connector_names.Person in
+        let live =
+          match lookup_user_info ~user_id with
+          | Ok info -> Slack_user_directory.label_of_user_info info
+          | Error _ -> None
+        in
+        match live with
+        | Some name ->
+          Keeper_connector_names.remember ~base_dir ~connector ~scope ~id:user_id
+            ~name ();
+          live
+        | None ->
+          (* The name seen before stands in where this lookup names no one. *)
+          Keeper_connector_names.recall ~base_dir ~connector ~scope ~id:user_id
     in
     team_of, user_name_of, fun () -> List.rev !missed
   ;;
@@ -1714,7 +1726,7 @@ module Make (Gate : GATE) = struct
      each writer's standing to the turn's [principal], and [fields] of the page.
      [what] names the read in the log and in the error; [scope] adds what the
      log line needs beyond the channel. *)
-  let slack_page_read ~(meta : keeper_meta) ~principal ~what ~scope ~requested_channel
+  let slack_page_read ~base_dir ~(meta : keeper_meta) ~principal ~what ~scope ~requested_channel
       ~limit ~fetch ~fields =
     match slack_reaction_channel ~meta requested_channel with
     | Error selection_error -> channel_selection_failure selection_error
@@ -1742,7 +1754,9 @@ module Make (Gate : GATE) = struct
               (Format.asprintf "%a" Slack_rest_client.pp_error error);
             slack_read_error ~what error
           | Ok page ->
-            let team_of, user_name_of, unfilled = slack_writer_team_lookup ~token in
+            let team_of, user_name_of, unfilled =
+              slack_writer_team_lookup ~base_dir ~token
+            in
             let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
             let read_writers = Keeper_slack_thread_read.page_writers ~team_of page in
             Keeper_surface_post.record_observed_slack_channel_users
@@ -1793,6 +1807,8 @@ module Make (Gate : GATE) = struct
                        ~channel_id
                        ~writer
                        ~user_name:user_name_of
+                       ~usergroup:(fun ~usergroup_id ->
+                         Keeper_slack_usergroup_names.recall ~base_dir ~usergroup_id)
                        ~channel:(fun ~channel_id ->
                          Keeper_slack_channel_names.recall ~keeper_name:meta.name ~channel_id)
                        page)))
@@ -1820,7 +1836,7 @@ module Make (Gate : GATE) = struct
       else Ok (channel_id, limit, cursor)
   ;;
 
-  let handle_slack_thread_read ~(meta : keeper_meta) ~principal ~args =
+  let handle_slack_thread_read ~base_dir ~(meta : keeper_meta) ~principal ~args =
     match slack_read_args ~mode:"thread" args, strict_string_opt "thread_ts" args with
     | Error message, _ | _, Error message ->
       discord_tool_error ~code:Tool_args.Validation_error message
@@ -1835,6 +1851,7 @@ module Make (Gate : GATE) = struct
        | Some (Ok thread_ts) ->
          let thread_ts_raw = Slack_ts.to_string thread_ts in
          slack_page_read
+           ~base_dir
            ~meta
            ~principal
            ~what:"thread"
@@ -1850,20 +1867,21 @@ module Make (Gate : GATE) = struct
                ~limit
                ?cursor
                ())
-           ~fields:(fun ~channel_id ~writer ~user_name ~channel page ->
+           ~fields:(fun ~channel_id ~writer ~user_name ~usergroup ~channel page ->
              Keeper_slack_thread_read.result_fields ~channel_id ~thread_ts ~writer
-               ~user_name ~channel page))
+               ~user_name ~usergroup ~channel page))
   ;;
 
   (* [keeper_surface_read] with mode "messages" on Slack: a channel's recent
      messages, newest first, read from Slack when the Keeper asks, as a
      thread is. A thread's replies stay out of a channel's page; the Keeper
      reads them with mode "thread". *)
-  let handle_slack_channel_read ~(meta : keeper_meta) ~principal ~args =
+  let handle_slack_channel_read ~base_dir ~(meta : keeper_meta) ~principal ~args =
     match slack_read_args ~mode:"messages" args with
     | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
     | Ok (requested_channel, limit, cursor) ->
       slack_page_read
+        ~base_dir
         ~meta
         ~principal
         ~what:"channel"
@@ -1878,9 +1896,9 @@ module Make (Gate : GATE) = struct
             ~limit
             ?cursor
             ())
-        ~fields:(fun ~channel_id ~writer ~user_name ~channel page ->
+        ~fields:(fun ~channel_id ~writer ~user_name ~usergroup ~channel page ->
           Keeper_slack_thread_read.channel_result_fields ~channel_id ~writer
-            ~user_name ~channel page)
+            ~user_name ~usergroup ~channel page)
   ;;
 
   (* The emoji are the workspace's, so no channel is chosen: a Keeper reads
@@ -1940,12 +1958,14 @@ module Make (Gate : GATE) = struct
       (match surface_read_mode_of_args args with
        | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
        | Ok Emojis when asks_slack args -> handle_slack_emoji_read ~meta ~args
-       | Ok Messages when asks_slack args -> handle_slack_channel_read ~meta ~principal ~args
+       | Ok Messages when asks_slack args ->
+         handle_slack_channel_read ~base_dir:config.Workspace.base_path ~meta ~principal ~args
        | Ok
            (( Discord_channel | Messages | Discord_members | Discord_member
             | Emojis | Discord_roles | Discord_channels ) as mode) ->
          handle_discord_surface_read ~meta ~args ~mode
-       | Ok Slack_thread -> handle_slack_thread_read ~meta ~principal ~args
+       | Ok Slack_thread ->
+         handle_slack_thread_read ~base_dir:config.Workspace.base_path ~meta ~principal ~args
        | Ok Local_lane ->
          let cursor =
            if Option.is_some (Json_util.assoc_member_opt "before" args) then

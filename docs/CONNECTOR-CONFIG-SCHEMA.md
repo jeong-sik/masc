@@ -430,7 +430,7 @@ Slack-specific setup, once for each Keeper's app (`features.agent_view`):
    `app_mentions:read`, `im:history`, `im:read`, `channels:history`,
    `channels:read`, `groups:history`, `groups:read`, `mpim:history`,
    `mpim:read`, `reactions:read`,
-   `reactions:write`, `emoji:read`, `users:read`, `files:read`, `files:write` → install →
+   `reactions:write`, `emoji:read`, `users:read`, `usergroups:read`, `files:read`, `files:write` → install →
    `xoxb-…`. Omit `chat:write.public` unless the bot should post to public
    channels it was not invited to; add `im:write` only if the Keeper should open
    new DMs. `reactions:read` authorizes the `reaction_added` bot event: a
@@ -446,6 +446,10 @@ Slack-specific setup, once for each Keeper's app (`features.agent_view`):
    `emoji:read` lets `keeper_surface_read` with `mode='emojis'` list the
    emoji the workspace added. An app installed without it answers that read
    with `missing_scope`; nothing else needs it.
+   `usergroups:read` lets the gateway read the workspace's user groups when
+   the app opens, so a group mention reads as `@handle`. The handles are
+   shared by the apps of one base path: a group that none of them has read
+   stays as Slack wrote it.
    `users:read` lets the gateway call `bots.info` (app ID verification) and
    `users.info` (`Slack_user_directory`), which names a
    writer and says whether whoever reacted is a person and from which

@@ -35,6 +35,7 @@ let render ~keeper_name text =
   Slack_wire_text.render
     ~user:(fun ~user_id:_ ~label -> label)
     ~channel:(fun ~channel_id -> Keeper_slack_channel_names.recall ~keeper_name ~channel_id)
+    ~usergroup:(fun ~usergroup_id:_ -> None)
     text
 
 let test_an_app_learns_its_channel_names_and_only_it_reads_them () =

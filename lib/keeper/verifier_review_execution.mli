@@ -12,6 +12,17 @@ val capture : original:Verifier_review_original.t -> runtime_id:string -> execut
 val references : original:Verifier_review_original.t -> Lane_addon_request_progress.t ->
   (reference list, string) result
 
+val report_may_remain : base_path:string -> original:Verifier_review_original.t ->
+  Lane_addon_request_progress.t -> runtime_id:string -> bool
+(** Whether a call to this runtime that returned with an unknown outcome may
+    still have its report read by {!observe}. [true] when the record of a native
+    execution holds a settled report, has not ended, leaves an effect open or
+    cannot be read. [false] when that record ended without a report: it closes
+    before its call returns, so no report comes later. [false] for an official
+    client's session: it reports only to the walk that opened it. [false] too
+    when nothing is recorded for the runtime: an execution is recorded before
+    its request goes out, so no request did. *)
+
 type no_verdict_cause =
   | No_settled_report
       (** No recorded execution settled a report invocation. A report that
@@ -24,6 +35,9 @@ type no_verdict_cause =
 type observation =
   | Awaiting
   | Repair_required of string
+  | No_execution
+      (** The attempt recorded no execution. A reviewer's execution is recorded
+          before its request is sent, so this attempt sent none. *)
   | No_verdict of
       { first : string * Verifier_review_ending.t
       ; later : (string * Verifier_review_ending.t) list
@@ -40,24 +54,31 @@ type observation =
 
 val observe : base_path:string -> original:Verifier_review_original.t ->
   Lane_addon_request_progress.t -> (observation, string) result
-(** Validate all recorded call bindings and read their exact root journals.
-    An execution's ending and its report calls are read apart, and the report
-    calls are counted over every recorded execution: the settled report
-    invocations, and the report calls the recorded provider responses asked
-    for. One settled report that is the only one asked for, admitted and
+(** What an attempt left behind. The caller holds the review's claim and the
+    walk that ran the attempt is over: a native journal shows a writer that
+    still runs, an official client's session keeps nothing that would.
+    Validate all recorded call bindings and read their exact root journals.
+    An execution's ending and its report calls are read apart. The settled
+    report invocations are counted over every recorded execution, and the
+    report calls the provider responses asked for over the executions that
+    settled one. One settled report that is the only one its execution asked
+    for, admitted and
     settled successfully, supplies the verdict whatever ended its execution
     afterwards: the handler had already recorded it. A report that was asked
     for and holds no result never reached its handler, whether or not its
-    invocation was opened. With no settled report it leaves the attempt
-    without a verdict; beside a settled one it shows the reviewer asked to
+    invocation was opened. In an execution that settled no report it recorded
+    nothing, and the walk went on to the next slot; beside a settled one of
+    the same execution it shows the reviewer asked to
     report more than once. Under the current answer format, that, any other
     settled report history (a report
     the pre-execution gate refused is settled without an attempt), an
     admitted Tool attempt without a settled result other than a root-run
     read-only lookup tool granted to this original
-    ({!Verification_authority_tools.of_tool_name}), an official-client
-    session and a missing historical locator are [Repair_required]; none of
-    them authorizes execution. An interrupted read-only lookup tool granted to
+    ({!Verification_authority_tools.of_tool_name}) and a journal that is
+    missing or damaged are [Repair_required]; none of them authorizes
+    execution. An official client's session is an ended execution
+    ([Verifier_review_ending.Unrecorded]): it runs inside its walk, reports
+    only to that walk and holds no tool that leaves an effect. An interrupted read-only lookup tool granted to
     the original mutates no domain state and settles no report, so when every
     unsettled attempt in the tree is such a root lookup, the ended execution is
     read as ended without requiring manual repair.
@@ -75,8 +96,8 @@ val observe : base_path:string -> original:Verifier_review_original.t ->
     with [Answer_format_moved] whatever reports they settled: none is taken as
     a verdict. Each journal's report history is still read, and one that
     cannot be read stays an error. A live writer still makes the attempt
-    [Awaiting], and an execution that needs repair or a missing locator still
-    makes it [Repair_required]. *)
+    [Awaiting], and an execution that needs repair still makes it
+    [Repair_required]. *)
 
 val succeeded : Agent_core.Agent.Execution_projection.settled_tool_invocation -> bool
 (** Whether a settled call ran its tool and the tool answered successfully. A

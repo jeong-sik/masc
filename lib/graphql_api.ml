@@ -1782,6 +1782,8 @@ let node_root_field = function
   | Graphql_node_ref.Board_post_node | Graphql_node_ref.Board_comment_node ->
       "boardPost"
   | Graphql_node_ref.Board_sub_board_node -> "boardSubBoards"
+  | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
+  | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)
@@ -15590,15 +15592,28 @@ let board_sub_board_node =
   make_board_node_entry Graphql_node_ref.Board_sub_board_node
     ~load:Graphql_board.load_sub_board board_bundle.sub_board_typ
 
-let gate_query_fields =
-  Graphql_gate.make_fields ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_gate.config = live.workspace_config
-          ; reads_keeper = live.reads_keeper
-          })
+let authorize_gate ctx ~parent ~field =
+  match authorize_entry ctx ~parent ~field with
+  | Error msg -> Error msg
+  | Ok live ->
+      Ok
+        { Graphql_gate.config = live.workspace_config
+        ; reads_keeper = live.reads_keeper
+        }
+
+let gate_bundle = Graphql_gate.make_bundle ~authorize:authorize_gate
+
+let keeper_ask_node =
+  {
+    typ = gate_bundle.keeper_ask_typ;
+    as_node = Schema.add_type node_typ gate_bundle.keeper_ask_typ;
+    authorize =
+      (fun ctx ->
+        authorize_gate ctx ~parent:"Query"
+          ~field:(node_root_field Graphql_node_ref.Keeper_ask_node));
+    load = Graphql_gate.load_keeper_ask;
+  }
+
 let published_artifacts_query_fields =
   Graphql_published_artifacts.make_fields ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
@@ -15686,8 +15701,18 @@ let ops_core_query_fields =
             })
     ~goal_typ ~task_typ ~goal_store_unavailable_typ
 
-let lane_addons_query_fields =
-  Graphql_lane_addons.make_fields
+let authorize_lane_addons ctx ~parent ~field =
+  match authorize_entry ctx ~parent ~field with
+  | Error msg -> Error msg
+  | Ok live ->
+      Ok
+        { Graphql_lane_addons.request = live.lane_addons_request
+        ; caller = live.caller
+        ; access = patchbay_read_access_of_live live
+        }
+
+let lane_addons_bundle =
+  Graphql_lane_addons.make_bundle
     ~receipt_readers:(fun ctx ->
       match authorize_entry ctx ~parent:"Query" ~field:"laneAddonWebhookReceipts" with
       | Error err -> Error err
@@ -15695,15 +15720,18 @@ let lane_addons_query_fields =
           Graphql_merged_activity.webhook_receipt_readers
             { config = live.workspace_config; caller = live.caller
             ; reads_keeper = live.reads_keeper; authz_state = live.authz_state })
-    ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        Ok
-          { Graphql_lane_addons.request = live.lane_addons_request
-          ; caller = live.caller
-          ; access = patchbay_read_access_of_live live
-          }) ()
+    ~authorize:authorize_lane_addons ()
+
+let lane_addon_ask_node =
+  {
+    typ = lane_addons_bundle.ask_typ;
+    as_node = Schema.add_type node_typ lane_addons_bundle.ask_typ;
+    authorize =
+      (fun ctx ->
+        authorize_lane_addons ctx ~parent:"Query"
+          ~field:(node_root_field Graphql_node_ref.Lane_addon_ask_node));
+    load = Graphql_lane_addons.load_ask;
+  }
 
 let merged_activity_query_fields =
   Graphql_merged_activity.make_fields ~page_info_typ ~authorize:(fun ctx ~parent ~field ->
@@ -15781,6 +15809,9 @@ let refetch_node ctx = function
       answer_node ctx board_comment_node comment_id
   | Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board_id) ->
       answer_node ctx board_sub_board_node sub_board_id
+  | Graphql_node_ref.Keeper_ask ask -> answer_node ctx keeper_ask_node ask
+  | Graphql_node_ref.Lane_addon (Graphql_node_ref.Ask ask) ->
+      answer_node ctx lane_addon_ask_node ask
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -17362,7 +17393,7 @@ let execution =
       ]
     @ storage_candidate_fields
     @ board_bundle.query_fields
-    @ gate_query_fields
+    @ gate_bundle.query_fields
     @ published_artifacts_query_fields
     @ dashboard_gate_fields
     @ sandboxes_query_fields
@@ -17371,7 +17402,7 @@ let execution =
     @ runtime_tools_usage_query_fields
     @ logs_and_keeper_memory_query_fields
     @ ops_core_query_fields
-    @ lane_addons_query_fields
+    @ lane_addons_bundle.query_fields
     @ merged_activity_query_fields
     @ web_push_query_fields)
 
@@ -17577,6 +17608,9 @@ type validated_document = {
   document : Graphql_parser.document;
   operation : Graphql_parser.operation;
   plan : ctx Graphql_execution.plan;
+  source : string;
+      (* The document text. A cached document keeps the cache key's copy,
+         so requests with the same text share one string. *)
 }
 
 type validated_doc_entry = { vdc_seq : int; validated : validated_document }
@@ -17649,7 +17683,7 @@ let parse_and_validate_cached ~allow_mutations ?operation_name query =
           | Error err -> Error err
           | Ok op ->
               let plan = prepare_operation ~cacheable doc op in
-              let validated = { document = doc; operation = op; plan } in
+              let validated = { document = doc; operation = op; plan; source = query } in
               if cacheable then cache_validated_doc key validated;
               Ok validated))
 
@@ -17954,17 +17988,112 @@ let error_http_response status message : http_response =
     has_errors = true;
   }
 
+(* RFC the-registry-knows-who-reads-each-field §3.4: layer 3 usage. The
+   server installs a sink only when layer 3 is on; without one a request does
+   no usage work. A request only hands over what it already holds; the
+   sending fiber parses the text and counts coordinates later through
+   [usage_record]. The parsed document stays out: a long one is not in the
+   validation cache, and its AST takes many times the bytes of its text, so
+   the buffer's byte bound would not hold. *)
+type usage_observation = {
+  usage_query : string;
+  usage_operation_name : string option;
+  usage_variables : Graphql_hive_coordinates.variables;
+  usage_timestamp_ms : int;
+  usage_duration_ns : int;
+  usage_errors_total : int;
+}
+
+let usage_query observation = observation.usage_query
+
+let usage_weight observation =
+  List.fold_left
+    (fun sum text -> sum + String.length text)
+    0
+    (observation.usage_query
+     :: (Option.to_list observation.usage_operation_name
+        @ Graphql_hive_coordinates.set_names observation.usage_variables))
+
+let usage_sink : (usage_observation -> unit) option Atomic.t = Atomic.make None
+let install_usage_sink add = Atomic.set usage_sink (Some add)
+let remove_usage_sink () = Atomic.set usage_sink None
+
+(* The entry cache takes the document validation cache's bounds, as the RFC
+   fixes them. A problem is logged when it is computed, not on each hit. *)
+let usage_entries () =
+  Graphql_hive_usage_entries.create
+    ~max_entries:validated_doc_cache_max_entries
+    ~max_query_bytes:validated_doc_cache_max_query_bytes
+    ~parse:parse_query_safe
+    ~on_problem:(fun problem ->
+      Log.Server.warn "graphql_hive: usage not recorded: %s"
+        (Graphql_hive_usage_entries.problem_to_string problem))
+    (Graphql_schema_meta.coordinate_schema schema_meta)
+
+let usage_record entries observation =
+  match
+    Graphql_hive_usage_entries.entry entries ~query:observation.usage_query
+      ~operation_name:observation.usage_operation_name
+      ~variables:observation.usage_variables
+  with
+  | Ok entry ->
+      Some
+        (Graphql_hive_usage_report.record entry
+           ~timestamp_ms:observation.usage_timestamp_ms
+           ~duration_ns:observation.usage_duration_ns
+           ~errors_total:observation.usage_errors_total ~client:None)
+  | Error
+      ( Graphql_hive_usage_entries.Unparsable _
+      | Graphql_hive_usage_entries.Collect_failed _
+      | Graphql_hive_usage_entries.No_coordinates ) ->
+      None
+
+(* [has_errors] decides; the count comes from the body when it has a list. *)
+let response_errors_total (response : http_response) =
+  if not response.has_errors then 0
+  else
+    match response.http_payload with
+    | Response_json (`Assoc fields) -> (
+        match List.assoc_opt "errors" fields with
+        | Some (`List (_ :: _ as errors)) -> List.length errors
+        | Some (`List [] | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Null | `String _)
+        | None ->
+            1)
+    | Response_json (`Bool _ | `Float _ | `Int _ | `List _ | `Null | `String _)
+    | Response_preencoded _ | Response_error_body _ ->
+        1
+
+let ms_per_second = 1000.
+
+let observe_usage ~started ~query ~operation_name ~raw_vars response =
+  match Atomic.get usage_sink with
+  | None -> ()
+  | Some add ->
+      add
+        {
+          usage_query = query;
+          usage_operation_name = operation_name;
+          usage_variables = Graphql_hive_coordinates.variables raw_vars;
+          usage_timestamp_ms = Float.to_int (Time_compat.now () *. ms_per_second);
+          usage_duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started));
+          usage_errors_total = response_errors_total response;
+        }
+
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
     ?board_reader ?authz_state ?observer_instance_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
+  let started = Mtime_clock.counter () in
   let operation_name = normalize_operation_name operation_name in
   match parse_raw_variables variables_json with
   | Error msg -> error_http_response `Bad_request msg
   | Ok raw_vars ->
       (match parse_and_validate_cached ~allow_mutations ?operation_name query with
        | Error err -> error_http_response `Bad_request err
-       | Ok { document = doc; operation = op; plan } ->
+       | Ok { document = doc; operation = op; plan; source } ->
+           (* Counted: every request past parsing and validation, whatever
+              body follows (RFC §3.4 "세는 것"). *)
+           let response =
            (match
               Graphql_schema_meta.validate_variables schema_meta op
                 raw_vars
@@ -18072,7 +18201,10 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                             http_payload = Response_json err_json;
                             has_data;
                             has_errors = true;
-                          }))))
+                          })))
+           in
+           observe_usage ~started ~query:source ~operation_name ~raw_vars response;
+           response)
 
 let response_of_http (r : http_response) : response =
   let body =

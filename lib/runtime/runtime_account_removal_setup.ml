@@ -69,21 +69,31 @@ let preview ~runtime_config_path body =
       (fun detail -> Configuration_unavailable detail)
       (Runtime.load_config_observation ~runtime_config_path ())
   in
-  let head = [ "integration_id", `String id; "revision", `String (revision_of observation) ] in
-  match R.remove observation.source_text ~id with
-  | Ok removed ->
+  let answer state fields =
     Ok
       (`Assoc
-          (head
-           @ [ "state", `String "removable"
-             ; "changes", `List (List.map change_json removed.changes)
-             ; ( "login_store"
-               , match removed.login_store with
-                 | Some path -> `String path
-                 | None -> `Null )
-             ]))
-  | Error e ->
-    Ok (`Assoc (head @ [ "state", `String "refused"; "reason", `String (R.error_message e) ]))
+          (("integration_id", `String id)
+           :: ("revision", `String (revision_of observation))
+           :: ("state", `String state)
+           :: fields))
+  in
+  let refused reason = answer "refused" [ "reason", `String reason ] in
+  match R.remove observation.source_text ~id with
+  | Error e -> refused (R.error_message e)
+  | Ok removed ->
+    (* The save reads what is left as a whole, and an account can be all that
+       gives a service its name. *)
+    (match Runtime.validate_config_text ~runtime_config_path removed.text with
+     | Error detail -> refused detail
+     | Ok () ->
+       answer
+         "removable"
+         [ "changes", `List (List.map change_json removed.changes)
+         ; ( "login_store"
+           , match removed.login_store with
+             | Some path -> `String path
+             | None -> `Null )
+         ])
 ;;
 
 let remove ~runtime_config_path body =

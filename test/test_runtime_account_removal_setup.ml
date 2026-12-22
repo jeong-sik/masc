@@ -145,6 +145,33 @@ let test_a_refused_removal_is_a_preview_not_an_error () =
     check bool "with the reason" true (String.length (string_at "reason" json) > 0))
 ;;
 
+(* An account the catalog does not know is all that gives its service a name.
+   The table and the steps of the service would stay behind, so the save refuses
+   the removal, and the preview has to say so first. *)
+let test_a_preview_answers_what_the_save_answers () =
+  let own =
+    {|
+[providers.own]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+
+[runtime.services.own.models.local]
+max-context = 65536
+tools-support = true
+|}
+  in
+  with_config (fun path ->
+    write_file path (fixture ^ own);
+    let json = preview path "own" in
+    check string "refused" "refused" (string_at "state" json);
+    let reason = string_at "reason" json in
+    check bool ("it names the table: " ^ reason) true (contains ~sub:"runtime.services.own" reason);
+    match remove path "own" (string_at "revision" json) with
+    | Error (S.Save_rejected detail) -> check string "the save says the same" reason detail
+    | Error e -> failf "the wrong refusal: %s" (S.error_message e)
+    | Ok _ -> fail "the account was removed from under its service")
+;;
+
 let test_the_removal_commits_what_the_preview_listed () =
   with_config (fun path ->
     let revision = string_at "revision" (preview path "codex_acct1") in
@@ -205,6 +232,8 @@ let () =
             test_the_preview_names_what_the_removal_changes
         ; test_case "a refused removal is a preview, not an error" `Quick
             test_a_refused_removal_is_a_preview_not_an_error
+        ; test_case "a preview answers what the save answers" `Quick
+            test_a_preview_answers_what_the_save_answers
         ; test_case "the removal commits what the preview listed" `Quick
             test_the_removal_commits_what_the_preview_listed
         ; test_case "a file changed since the preview is left alone" `Quick

@@ -591,6 +591,34 @@ let test_negative_attempt_is_a_wrong_key_for_every_entry () =
     (O.load_retained ~store ~verification_id:"vrf-neg" ~attempt:(-1)
        ~installation_id:"i" ~package_id:"p")
 
+let test_a_refused_save_is_not_a_store_that_may_come_back () =
+  (* The store refuses the same progress on the same record again, so no caller
+     may wait for it. A record that moved on and a store that did not answer
+     can read differently the next time. *)
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  let original = make_original ~verification_id:"vrf-refused-save" ~attempt:0 in
+  (match O.retain ~store ~verification_id:"vrf-refused-save" ~attempt:0 ~installation_id:"i" ~package_id:"p" original with
+   | Ok () -> ()
+   | Error err -> failwith (string_of_retain_error err));
+  let retained = loaded_or_fail
+    (O.load_retained ~store ~verification_id:"vrf-refused-save" ~attempt:0 ~installation_id:"i" ~package_id:"p") in
+  let save_refused_with error =
+    O.For_testing.advance_events ~publish:(fun ~store:_ ~expected:_ ~events:_ -> Error error)
+      ~store retained [Progress.Dispatch_intended] in
+  let wrong_original name = function
+    | Error (O.Corrupt_original _) -> ()
+    | Ok _ -> failwith (name ^ ": a refused save was confirmed")
+    | Error err -> failwith (name ^ ": reads as a store to wait for: " ^ string_of_load_error err) in
+  let may_come_back name = function
+    | Error (O.Load_store_unavailable _) -> ()
+    | Ok _ -> failwith (name ^ ": a refused save was confirmed")
+    | Error err -> failwith (name ^ ": reads as a wrong original: " ^ string_of_load_error err) in
+  wrong_original "transition" (save_refused_with (Raw_owner.Invalid_transition "fixture"));
+  wrong_original "input" (save_refused_with (Raw_owner.Ownership_error (Raw_owner.Invalid_request "fixture")));
+  may_come_back "record that moved on" (save_refused_with Raw_owner.State_conflict);
+  may_come_back "store" (save_refused_with (Raw_owner.Ownership_error (Raw_owner.Store_unavailable "fixture")))
+
 (* A review wake that names verifications recovers by name. *)
 let named store verification_ids =
   O.named_commits ~terminal_pending:(fun _ -> Ok false) ~store ~verification_ids
@@ -768,6 +796,7 @@ let () =
   test_retry_is_new_attempt ();
   test_load_not_found ();
   test_negative_attempt_is_a_wrong_key_for_every_entry ();
+  test_a_refused_save_is_not_a_store_that_may_come_back ();
   test_verification_selection_preserves_unsupported_foreign_original ();
   test_foreign_routing_requires_independent_key_header_and_body ();
   test_target_corruption_and_unreadable_foreign_body_are_not_absence ();

@@ -7,8 +7,10 @@
     registry_url = "https://app.graphql-hive.com/graphql"
     publish_retry_seconds = 300
     publish_timeout_seconds = 55
+    usage_url = "https://app.graphql-hive.com/usage"
     usage_interval_seconds = 60
     usage_buffer_records = 50000
+    usage_buffer_bytes = 67108864
     usage_timeout_seconds = 10
     cdn_timeout_seconds = 5
     cdn_found_entries = 256
@@ -55,8 +57,10 @@ type key =
   | Registry_url
   | Publish_retry_seconds
   | Publish_timeout_seconds
+  | Usage_url
   | Usage_interval_seconds
   | Usage_buffer_records
+  | Usage_buffer_bytes
   | Usage_timeout_seconds
   | Cdn_timeout_seconds
   | Cdn_found_entries
@@ -92,10 +96,17 @@ type publish =
   ; timeout_seconds : int
   }
 
-(** Layer 3: usage reports. *)
+(** Layer 3: usage reports. The report goes to [usage_url] with the target
+    appended as one more path segment. *)
 type usage =
-  { interval_seconds : int
+  { usage_url : Http_url.t
+  ; interval_seconds : int
   ; buffer_records : int
+  ; buffer_bytes : int
+      (** The most bytes of text the usage buffer holds. A request counts the
+          length of its document, operation name and set variable names; once
+          it is made into a record, the size of its operation and map entry.
+          Records that share an entry each count it. *)
   ; send_timeout_seconds : int
   }
 

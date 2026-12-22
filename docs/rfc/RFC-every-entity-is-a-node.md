@@ -181,8 +181,8 @@ val decode : string -> node_ref option
 | Attachment | `att_` + sha256 (작업공간, 내용 주소) | `get_meta` (`attachment_store.ml:1058`) | 지금 REST 규칙(`server_routes_http_routes_attachments.ml:639-654`)을 옮긴다 | Keeper 대화와 저장소를 같이 써서 이름은 `BoardAttachment` 가 아니라 `Attachment` 다 |
 | PublishedArtifact | `artifactId` (작업공간) | `read` (`published_artifact_store.ml:82`) | `publishedArtifact` | ② 뒤 |
 | Repository | `id` (작업공간) | `find` (`repo_store.ml:356`) | `repositories` | §3.6 |
-| KeeperAsk | `askId` (Keeper 마다) | `find_row` 가 Keeper 로그를 훑는다 (`keeper_ask_store.ml:271`) | `keeperAsks` 와 `reads_keeper` | 칸: Keeper 이름, ask id |
-| LaneAddonAsk | 요청 id (declaration 마다) | `find` (`lane_addon_asks.ml:227`) | `laneAddonAsks` | 칸: declaration id, ask id. KeeperAsk 와 저장소가 다른 별개 실체 |
+| KeeperAsk | `askId` (Keeper 마다) | `rows_result` 가 읽은 Keeper 로그에서 고른다 (`keeper_ask_store.ml:193`) | `keeperAsks` 와 `reads_keeper` | 칸: Keeper 이름, ask id |
+| LaneAddonAsk | 요청 id (declaration 마다) | `installation_questions` 가 읽은 declaration 전부의 로그에서 고른다 (`lane_addon_runtime.ml:6875`). 하나라도 깨지면 루트처럼 오류다 | `laneAddonAsks` | 칸: declaration id, ask id. KeeperAsk 와 저장소가 다른 별개 실체 |
 | AsyncRequest | `requestId` (작업공간) | `load_record` (`keeper_msg_async_store.ml:356`) | 루트는 `CanAdmin`, 저장소 독자는 제출자만 허용한다. 하나를 고른다(§6 의 6번) | |
 
 **Patchbay·Lane·예약·저장소**

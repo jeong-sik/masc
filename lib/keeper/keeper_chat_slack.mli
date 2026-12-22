@@ -254,9 +254,9 @@ val adapter_loop :
 
     [base_url] identifies the local server for attachment URLs. The default
     is {!Env_config_core.masc_http_base_url}. Failed uploads and missing
-    files never post a local URL. If the text arrived, one notice reports
-    missing or unconfirmed attachments. A missing file fails a media-only
-    reply and any reply where this notice fails.
+    files never post a local URL. After a text that arrived, one message
+    reports the number of missing files ({!Keeper_chat_left_out}). A missing
+    file fails a media-only reply and any reply where this notice fails.
 
     With [Some release] as [release_reply], the channel receives only the
     settled public answer and its selected attachments, once [release]

@@ -3095,6 +3095,17 @@ let test_supplementary_file_before_refused_text () =
   run ~upload_files:(accept_files ignore)
     ~status:(Connector_laws.Shared (Some ["F1"])) Connector_laws.Possibly_visible
 
+let test_the_notice_of_missing_files () =
+  let module L = Masc.Keeper_chat_left_out in
+  let sent = L.files L.empty (Connector_laws.Shared ()) ~count:4 in
+  check (option string) "shared files need no notice" None (L.notice sent);
+  let lost = L.files sent Connector_laws.Unshared ~count:2 in
+  let unclear = L.files lost Connector_laws.Share_unknown ~count:1 in
+  check (option string) "distinguish a refused batch, an unknown share and an unread file"
+    (Some ("파일 2개를 올리지 못했습니다.\n파일 1개가 올라갔는지 확인하지 못했습니다."
+           ^ "\n파일 1개를 읽지 못해 올리지 못했습니다."))
+    (L.notice (L.unread unclear))
+
 let test_local_media_delivery () =
   with_generated_image (fun ~base_path ~store ~tiny_png (meta : Attachment_store.meta) ->
        let audio_dir =
@@ -3107,7 +3118,8 @@ let test_local_media_delivery () =
        let voice_token = Voice_bridge_core.fresh_audio_token () in
        let audio_file = Filename.concat audio_dir (voice_token ^ ".mp3") in
        Fs_compat.save_file audio_file audio_bytes;
-       let run_with ?base_url ?on_upload ?on_visible_reply ?(send_plain = fun ~content:_ -> Ok ()) ?stream_transport ~upload_files events =
+       let run_with ?base_url ?on_upload ?on_visible_reply ?stream_transport
+           ?(send_plain = fun ~content:_ -> Ok ()) ~upload_files events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
          let stream = Masc.Keeper_chat_events.create () in
@@ -3425,10 +3437,14 @@ let test_local_media_delivery () =
        let unanswered = Slack_rest_client.Network
            (Masc_http_client.Request_failed
               (Masc_http_client.Pool.Exchange_failed "connection reset")) in
-       List.iter (fun failure ->
+       let untold ~content:_ = Error (Slack_rest_client.Other "notice refused") in
+       List.iter (fun (failure, told, notice) ->
          let attempted = ref [] and notices = ref [] in
          let blocks, results =
-           run_with ~base_url ~send_plain:(fun ~content -> notices := content :: !notices; Ok ())
+           run_with ~base_url
+             ~send_plain:(fun ~content ->
+               notices := content :: !notices;
+               if told then Ok () else untold ~content)
              ~upload_files:(fun ~on_sharing:_ files ->
                attempted := List.map (fun (file : Slack_rest_client.upload_file_spec) ->
                  file.filename) files :: !attempted;
@@ -3441,18 +3457,19 @@ let test_local_media_delivery () =
              ; reply_details ("![chart](" ^ base_url ^ local_url ^ ")")
              ; run_finished ]
          in
-         check bool "text and explicit omission settle together" true (results = [Ok ()]);
-         let notice = if failure = refusal then "전송되지 않은 첨부 파일이 있습니다."
-           else "전송 여부를 확인하지 못한 첨부 파일이 있습니다." in
-         check (list string) "one safe notice distinguishes a lost response" [notice] !notices;
+         check (list string) "the channel sees only the count and result" [notice] !notices;
+         check bool "a missing file that nobody was told of fails the delivery" true
+           (results = [if told then Ok () else Error failure]);
          check (list (list string)) "one share attempt" [["chart.png"; "voice.mp3"]] (List.rev !attempted);
          check bool "no private image block or public playback token" false
            (List.exists (fun block ->
               let json = json_string block in
               contains json "\"image_url\"" || contains json voice_token) blocks))
-         [refusal; unanswered];
+         (List.concat_map (fun (failure, notice) -> [failure, true, notice; failure, false, notice])
+            [ refusal, "파일 2개를 올리지 못했습니다."
+            ; unanswered, "파일 2개가 올라갔는지 확인하지 못했습니다." ]);
        let rel_fallback_blocks, rel_fallback_outcomes =
-         run_with ~send_plain:(fun ~content:_ -> Error unanswered)
+         run_with ~send_plain:untold
            ~upload_files:(fun ~on_sharing:_ _ ->
              Error Slack_rest_client.(Sharing_failed (refusal_of_code "missing_scope")))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2b"; thread_id = "t2b" }
@@ -3488,9 +3505,10 @@ let test_local_media_delivery () =
        (* 3. External URL (including matching path on a foreign host) stays a URL
           block without reading the local attachment store or calling upload_files,
           and audio traversal tokens never resolve outside the audio directory. *)
-       let ext_uploads = ref 0 in
+       let ext_uploads = ref 0 and ext_notices = ref [] in
        let ext_blocks, ext_outcomes =
          run_with ~base_url:"https://masc.example.com"
+           ~send_plain:(fun ~content -> ext_notices := content :: !ext_notices; Ok ())
            ~upload_files:(accept_files (fun _ -> incr ext_uploads))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r3"; thread_id = "t3" }
            ; Masc.Keeper_chat_events.Image_block
@@ -3509,8 +3527,9 @@ let test_local_media_delivery () =
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r3" }
            ]
        in
-       check bool "a malformed clip is reported alongside the delivered text" true
-         (ext_outcomes = [Ok ()]);
+       check bool "the answer arrived without its malformed clip" true (ext_outcomes = [Ok ()]);
+       check (list string) "the channel hears of the clip"
+         ["파일 1개를 읽지 못해 올리지 못했습니다."] !ext_notices;
        check int "external URLs and traversal tokens never call upload_files" 0
          !ext_uploads;
        check bool "external image stays URL block" true
@@ -3524,7 +3543,7 @@ let test_local_media_delivery () =
        (* Attachment_emitted and Image_block name one file, even on failure. *)
        let merged_titles = ref [] in
        let merged_blocks, merged_outcomes =
-         run_with ~base_url:"https://masc.example.com"
+         run_with ~base_url:"https://masc.example.com" ~send_plain:untold
            ~upload_files:(fun ~on_sharing:_ files ->
              List.iter (fun (file : Slack_rest_client.upload_file_spec) ->
                merged_titles := file.title :: !merged_titles) files;
@@ -3843,16 +3862,21 @@ let test_local_media_delivery () =
          (!groups = [false, 1, Connector_laws.Unshared; false, 1, Unshared]);
        List.iter (fun event ->
          List.iter (fun (details, body) ->
-           let receipts = ref [] in
+           let receipts = ref [] and notices = ref [] in
            let blocks, outcomes =
              run_with ~base_url ~upload_files:no_upload
+               ~send_plain:(fun ~content -> notices := content :: !notices; Ok ())
                ~on_visible_reply:(fun ~answer result ->
                  receipts := (Option.is_some answer, Result.is_ok result) :: !receipts)
                [started; event; details; run_finished]
            in
-           check bool "a missing file needs a delivered body and a notice" true
-             (if body then outcomes = [Ok ()]
-              else match outcomes with [Error (Slack_rest_client.Other _)] -> true | _ -> false);
+           check (list string) "the channel hears of the file"
+             ["파일 1개를 읽지 못해 올리지 못했습니다."] !notices;
+           check bool "a file that is gone fails only a reply of files" true
+             (match outcomes with
+              | [Error (Slack_rest_client.Other _)] -> not body
+              | [Ok ()] -> body
+              | _ -> false);
            check (list (pair bool bool)) "only a delivered body has an answer receipt"
              [body, body] !receipts;
            check bool "no broken local URLs" false
@@ -4898,6 +4922,7 @@ let () =
             test_cancelled_file_notice_keeps_the_answer_receipt
         ; test_case "a supplementary file may remain visible after Slack refuses the answer" `Quick
             test_supplementary_file_before_refused_text
+        ; test_case "the notice of missing files" `Quick test_the_notice_of_missing_files
         ; test_case "a tool's model-made files go with the reply" `Quick
             test_tool_made_files_go_with_the_reply
         ] )

@@ -1,7 +1,7 @@
 module B = Keeper_chat_blocks
 module Rest = Discord_rest_client
 
-type coverage = Complete_text | Table_in_upload
+type coverage = Complete_text | Table_in_upload of string
 
 type 'file projection =
   { content : string
@@ -119,7 +119,7 @@ let render ~target ~filenames ~available_bytes source =
       if size > plan.remaining then plan
       else
         let start = match coverage with
-          | Complete_text -> plan.next_chart | Table_in_upload -> plan.next_table in
+          | Complete_text -> plan.next_chart | Table_in_upload _ -> plan.next_table in
         let filename, next = next_name plan.names ~start ~prefix ~extension in
         let description, _ = Rest.split_at_codepoint summary ~limit:Rest.upload_description_limit in
         let standalone upload =
@@ -136,8 +136,8 @@ let render ~target ~filenames ~available_bytes source =
           { edits = { first; stop; replacement = summary; file = Some (coverage, upload) } :: plan.edits
           ; names = Names.add filename plan.names
           ; file_count = plan.file_count + 1
-          ; next_chart = (match coverage with Complete_text -> next | Table_in_upload -> plan.next_chart)
-          ; next_table = (match coverage with Table_in_upload -> next | Complete_text -> plan.next_table)
+          ; next_chart = (match coverage with Complete_text -> next | Table_in_upload _ -> plan.next_chart)
+          ; next_table = (match coverage with Table_in_upload _ -> next | Complete_text -> plan.next_table)
           ; remaining = plan.remaining - size
           ; characters = projected ~first ~stop summary }
     in
@@ -162,8 +162,9 @@ let render ~target ~filenames ~available_bytes source =
       | Some _ | None when capacity ->
         let heading = List.map B.table_cell_text table.head |> String.concat " · " in
         let summary = Printf.sprintf "%s (%d)" heading (List.length table.rows) in
+        let table = String.sub source first (stop-first) in
         attach ~first ~stop ~prefix:"table" ~extension:"txt" ~media_type:"text/plain"
-          ~summary ~coverage:Table_in_upload (String.sub source first (stop-first))
+          ~summary ~coverage:(Table_in_upload table) table
       | Some _ | None -> plan
   in
   let initial =

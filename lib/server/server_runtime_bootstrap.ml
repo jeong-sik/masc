@@ -569,7 +569,11 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
              Graphql_api.remove_usage_sink ();
              match ended with
              | Graphql_hive_usage_fiber.Shut_down ->
-               Log.Server.info "graphql_hive: usage: %d records not sent at shutdown" not_sent
+               Log.Server.info
+                 "graphql_hive: usage: %d records not sent at shutdown (%s)"
+                 not_sent
+                 (Graphql_hive_usage_reporter.mode_to_string
+                    (Graphql_hive_usage_reporter.mode reporter))
              | Graphql_hive_usage_fiber.Raised exn ->
                Log.Server.error
                  "graphql_hive: usage reporting ended, requests no longer queue usage, %d \

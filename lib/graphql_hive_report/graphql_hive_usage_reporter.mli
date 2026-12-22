@@ -99,7 +99,8 @@ val create :
   (('item, 'stamp) t, string) result
 (** Reads the token once: without a [hive_usage] record there is no buffer,
     and the error says why. [capacity] bounds the buffer in items and
-    [max_bytes] in the bytes {!add} gives; past either the oldest goes and
+    [max_bytes] in bytes: what {!add} gives for an item, and the size of its
+    operation and map entry once it is a record. Past either the oldest goes and
     counts as "buffer full". The batch being sent and the items being
     prepared are outside both. [prepare] gives [None] for an item that
     makes no record; [yield] runs before each item is prepared. *)

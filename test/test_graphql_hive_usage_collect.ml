@@ -59,10 +59,10 @@ let test_which_requests_count () =
        Graphql_api.install_usage_sink (fun observation ->
          observations := observation :: !observations);
        let entries = Graphql_api.usage_entries () in
-       let ask ?variables_json query =
+       let ask ?variables_json ?operation_name query =
          ignore
            (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false ?variables_json
-              ~query ())
+              ?operation_name ~query ())
        in
        (* The sink only queues; records are made later, as the sending fiber
           does. *)
@@ -91,9 +91,9 @@ let test_which_requests_count () =
        (match taken () with
         | [ (_, errors) ] -> Alcotest.(check int) "a coercion failure counts with its error" 1 errors
         | got -> Alcotest.failf "one record for the coercion failure, got %d" (List.length got));
-       ask ~variables_json:(`Assoc [ "n", `String "Query" ]) typed;
-       Alcotest.(check (list int)) "weight: the text and the set variable's name"
-         [ String.length typed + String.length "n" ]
+       ask ~variables_json:(`Assoc [ "n", `String "Query" ]) ~operation_name:"Q" typed;
+       Alcotest.(check (list int)) "weight: the text, the operation name and the set variable's name"
+         [ String.length typed + String.length "Q" + String.length "n" ]
          (List.map Graphql_api.usage_weight !observations);
        (match taken () with
         | [ (fields, 0) ] ->

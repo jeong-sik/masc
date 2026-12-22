@@ -227,12 +227,18 @@ let add t ~bytes item =
       drop_overflow t))
 ;;
 
+(* What a record holds: its operation and its map entry. Records of one shape
+   share the entry, and each still counts it, so the bound is never passed. *)
+let record_bytes record = Report.operation_bytes record + Report.entry_bytes record
+
 (* Turns what requests added into records, outside the lock, yielding
    between items so other fibers run. Items added meanwhile stay in [raw],
    newer than these. If the fiber is cancelled at a yield, or [prepare]
    raises, the records made so far join [ready] and the rest, the item being
    prepared included, go back to the front of [raw] before the exception
-   goes on. *)
+   goes on. A record weighs what it holds, not what its item held: the
+   coordinates make it larger than the text. One over the whole bound is
+   dropped alone, as in [add]. *)
 let prepare_added t =
   let items =
     locked t (fun () ->
@@ -243,9 +249,12 @@ let prepare_added t =
   in
   let settle made remaining =
     locked t (fun () ->
-      let made = List.rev made in
+      let made, over =
+        List.partition (fun { weight; value = _ } -> weight <= t.max_bytes) (List.rev made)
+      in
       List.iter (fun record -> Queue.push record t.ready) made;
       count_in t made;
+      t.counts <- { t.counts with buffer_full = t.counts.buffer_full + List.length over };
       let raw = Queue.of_seq (List.to_seq remaining) in
       Queue.transfer t.raw raw;
       t.raw <- raw;
@@ -254,14 +263,15 @@ let prepare_added t =
   in
   let rec go made = function
     | [] -> settle made []
-    | ({ weight; value } :: rest) as remaining ->
+    | ({ weight = _; value } :: rest) as remaining ->
       (match
          t.yield ();
          t.prepare value
        with
        | prepared ->
          let made =
-           Option.fold prepared ~none:made ~some:(fun record -> { weight; value = record } :: made)
+           Option.fold prepared ~none:made ~some:(fun record ->
+             { weight = record_bytes record; value = record } :: made)
          in
          go made rest
        | exception exn ->
@@ -454,11 +464,11 @@ let stop_to_string = function
 let mode_to_string = function
   | Sending -> "sending"
   | Retrying (No_response failure) ->
-    "no answer, the batch goes again next interval: " ^ Masc_http_client.failure_to_string failure
-  | Retrying (Server_error status) -> Printf.sprintf "HTTP %d, the batch goes again next interval" status
-  | Rate_limited -> "HTTP 429: the batch waits one interval"
+    "no answer to the last batch: " ^ Masc_http_client.failure_to_string failure
+  | Retrying (Server_error status) -> Printf.sprintf "HTTP %d to the last batch" status
+  | Rate_limited -> "HTTP 429 to the last batch"
   | Waiting_for_token reason -> "waiting for the hive_usage record: " ^ reason
   | Stopped_until_new_record { stop; stamp = _ } ->
-    "stopped until the hive_usage record changes: " ^ stop_to_string stop
+    "stopped until the hive_usage record changes or the server restarts: " ^ stop_to_string stop
   | Stopped_until_restart stop -> "stopped until restart: " ^ stop_to_string stop
 ;;

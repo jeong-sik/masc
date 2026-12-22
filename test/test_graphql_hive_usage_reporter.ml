@@ -317,7 +317,7 @@ let test_shutdown () =
    buffer, and the reason says which record. *)
 let test_no_record_no_buffer () =
   match
-    R.create ~capacity:10 ~max_bytes:10 ~prepare:Option.some ~yield:ignore
+    R.create ~capacity:10 ~max_bytes:1_000_000 ~prepare:Option.some ~yield:ignore
       ~read_token:(fun () -> P.No_token "hive_usage is not configured in the store")
       ~same_stamp:Int.equal
       ~post:(fun ~headers:_ ~body:_ -> Alcotest.fail "no request")
@@ -414,16 +414,43 @@ let test_client_failures () =
 (* The buffer is bounded in document bytes as well as in records: past the
    bytes the oldest goes. One item over the whole bound goes alone and
    pushes out nothing. *)
+let record_bytes record = Report.operation_bytes record + Report.entry_bytes record
+
 let test_byte_bound_drops_oldest () =
-  let hive, reporter = make ~max_bytes:10 () in
-  add_ids ~bytes:4 reporter [ 1; 2; 3 ];
+  let one = record_bytes (record 1) in
+  let hive, reporter = make ~max_bytes:(2 * one) () in
+  add_ids ~bytes:one reporter [ 1; 2; 3 ];
   Alcotest.(check int) "one dropped for bytes" 1 (R.counts reporter).buffer_full;
-  add_ids ~bytes:11 reporter [ 4 ];
+  add_ids ~bytes:((2 * one) + 1) reporter [ 4 ];
   Alcotest.(check int) "an item over the bound goes alone" 2 (R.counts reporter).buffer_full;
   Alcotest.(check int) "older records stay" 2 (R.buffered reporter);
   tick reporter;
   Alcotest.check ints "2 and 3 sent" [ 2; 3 ] (last_sent hive);
   check_conserved reporter ~added:4
+;;
+
+(* A record is larger than the text it came from. Prepared records count with
+   their own size: the oldest go, and one over the whole bound goes alone. *)
+let test_byte_bound_counts_prepared_records () =
+  let one = record_bytes (record 1) in
+  let hive, reporter = make ~max_bytes:(2 * one) () in
+  add_ids ~bytes:1 reporter [ 1; 2; 3; 4 ];
+  Alcotest.(check int) "as text all fit" 4 (R.buffered reporter);
+  tick reporter;
+  Alcotest.check ints "as records two fit" [ 3; 4 ] (last_sent hive);
+  Alcotest.(check int) "the others are counted" 2 (R.counts reporter).buffer_full;
+  let hive, reporter = make ~max_bytes:one () in
+  let entry =
+    some
+      (Report.entry ~request_operation_name:None ~document
+         ~coordinates:[ "Query." ^ String.make one 'x' ])
+  in
+  add_ids ~bytes:1 reporter [ 1 ];
+  R.add reporter ~bytes:1
+    (Report.record entry ~timestamp_ms:2 ~duration_ns:1 ~errors_total:0 ~client:None);
+  tick reporter;
+  Alcotest.check ints "the older record stays" [ 1 ] (last_sent hive);
+  Alcotest.(check int) "the large one goes alone" 1 (R.counts reporter).buffer_full
 ;;
 
 (* A cancel at a yield while preparing loses nothing and keeps the order. *)
@@ -453,7 +480,7 @@ let test_raising_preparation_keeps_items () =
   let raise_on = ref (Some 2) in
   let sent = ref [] in
   match
-    R.create ~capacity:10 ~max_bytes:10 ~yield:ignore
+    R.create ~capacity:10 ~max_bytes:1_000_000 ~yield:ignore
       ~prepare:(fun id ->
         if Option.equal Int.equal !raise_on (Some id) then failwith "prepare" else Some (record id))
       ~read_token:(fun () -> P.Token { value = "secret"; stamp = 1 })
@@ -481,7 +508,7 @@ let test_raising_preparation_keeps_items () =
 (* A map entry counts once per batch: 30 records sharing a 1 MB entry fit
    one report. *)
 let test_shared_entry_counts_once () =
-  let hive, reporter = make () in
+  let hive, reporter = make ~max_bytes:max_int () in
   let entry =
     match
       Report.entry ~request_operation_name:None ~document
@@ -504,7 +531,7 @@ let test_shared_entry_counts_once () =
 let test_prepare_none () =
   let sent = ref 0 in
   match
-    R.create ~capacity:10 ~max_bytes:10 ~yield:ignore
+    R.create ~capacity:10 ~max_bytes:1_000_000 ~yield:ignore
       ~prepare:(fun id -> if id = 2 then None else Some (record id))
       ~read_token:(fun () -> P.Token { value = "secret"; stamp = 1 })
       ~same_stamp:Int.equal
@@ -524,7 +551,7 @@ let test_prepare_none () =
 (* A batch stays under Hive's 15 MB: the sender cuts it before it would
    need a 413. Each record here has its own map entry of about 1 MB. *)
 let test_batch_stays_under_the_report_limit () =
-  let hive, reporter = make () in
+  let hive, reporter = make ~max_bytes:max_int () in
   let big id =
     some
       (Option.map
@@ -814,6 +841,8 @@ let () =
         ; Alcotest.test_case "a raising preparation keeps the items" `Quick
             test_raising_preparation_keeps_items
         ; Alcotest.test_case "the byte bound drops the oldest" `Quick test_byte_bound_drops_oldest
+        ; Alcotest.test_case "the byte bound counts prepared records" `Quick
+            test_byte_bound_counts_prepared_records
         ; Alcotest.test_case "a cancelled preparation keeps the items" `Quick
             test_cancelled_preparation_keeps_items
         ; Alcotest.test_case "shutdown sends once unless stopped or after 429" `Quick test_shutdown

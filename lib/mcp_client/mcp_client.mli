@@ -260,7 +260,9 @@ val cached_tools : t -> tool list option
 val list_tools : post:post -> t -> (tool list, error) result
 (** Read every page, treating cursors as opaque, including empty strings. A
     single deadline covers the entire enumeration. Expiry returns [Transport]
-    without caching a partial catalog; there is no page-count limit. *)
+    without caching a partial catalog. Ambiguous tool declarations, including
+    repeated schema fields and conflicting read-only hints, cannot enter the
+    catalog. Header paths and name lookups belong to this catalog generation. *)
 
 val offers : t -> Mcp_client_offer.features
 (** Which of resources and prompts the server declared when the session

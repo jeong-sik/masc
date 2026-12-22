@@ -878,6 +878,10 @@ let test_modern_schema_headers_and_invalid_tools () =
    | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
    | Error error -> Alcotest.failf "wrong error: %s" (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "unsafe integer was sent");
+  (match Mcp_client.call_tool ~post client ~name:"valid"
+           ~arguments:(`Assoc [ "count", `Int 1; "count", `Int 2 ]) with
+   | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
+   | _ -> Alcotest.fail "a repeated argument selected a header");
   check Alcotest.int "invalid value does not send a call" before (List.length !sent)
 
 let test_state_only_continuation_binds_the_original_call () =
@@ -1128,6 +1132,59 @@ let test_modern_results_require_result_type_and_object_tool_schema () =
    | Error (Mcp_client.Malformed _) -> ()
    | Error error -> Alcotest.failf "wrong call error: %s" (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "modern tools/call accepted absent resultType")
+
+let test_tool_contract_ambiguity () =
+  let post, _, answer = recording () in
+  let client = connect_or_fail post answer in
+  answer := (fun body ->
+    response (Printf.sprintf
+      {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[
+        {"name":"a","inputSchema":{},"inputSchema":{"type":"object"}},
+        {"name":"b","annotations":{"readOnlyHint":true},"annotations":{}},
+        {"name":"c","annotations":{"readOnlyHint":true,"readOnlyHint":false}},
+        {"name":"d","inputSchema":{"properties":{"x":{"type":"integer","type":"integer"}}}},
+        {"name":"e","inputSchema":{"default":[{"v":1,"v":2}]}},
+        {"name":"f","inputSchema":{"minimum":1e999}},
+        {"name":"g","outputSchema":{"items":{"type":"string","type":"integer"}}},
+        {"name":"usable","annotations":{"readOnlyHint":false}},
+        {"name":"omitted"}
+      ]}}|} (request_id body)));
+  match Mcp_client.list_tools ~post client with
+  | Ok tools ->
+    check (Alcotest.list (Alcotest.pair str (Alcotest.option Alcotest.bool)))
+      "only unambiguous declarations survive in wire order"
+      ["usable",Some false; "omitted",None]
+      (List.map (fun (tool:Mcp_client.tool) -> tool.name,tool.read_only) tools)
+  | Error e -> Alcotest.fail (Mcp_client.error_to_string e)
+
+let test_schema_identity () =
+  let post, sent, answer = recording () in
+  let client = connect_or_fail post answer in
+  answer := (fun body ->
+    let id = request_id body in
+    match method_of body with
+    | "tools/list" ->
+      response (Printf.sprintf
+        {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"numbers","inputSchema":{"enum":[1,2],"minimum":9007199254740993,"properties":{"k":{"type":"string"}}}}]}}|} id)
+    | "tools/call" ->
+      response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"content":[]}}|} id)
+    | _ -> Alcotest.fail "unexpected method");
+  let invoke raw =
+    let input_schema = Yojson.Safe.from_string raw in
+    let catalog_authority = Mcp_client.Bound (Some {input_schema;read_only=None}) in
+    Mcp_client.call_tool ~post ~catalog_authority client ~name:"numbers" ~arguments:(`Assoc [])
+  in
+  check Alcotest.bool "object order and equivalent safe integers" true
+    (Result.is_ok (invoke {|{"properties":{"k":{"type":"string"}},"enum":[1.0,2],"minimum":9007199254740993}|}));
+  let before = List.length !sent in
+  List.iter (fun raw ->
+      match invoke raw with
+      | Error (Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed) -> ()
+      | _ -> Alcotest.fail "a changed or duplicate schema matched")
+    [ {|{"enum":[2,1],"minimum":9007199254740993,"properties":{"k":{"type":"string"}}}|}
+    ; {|{"enum":[1,2],"minimum":9007199254740992.0,"properties":{"k":{"type":"string"}}}|}
+    ; {|{"enum":[1,2],"minimum":9007199254740993,"properties":{"k":{"type":"string","type":"string"}}}|} ];
+  check Alcotest.int "no invocation on mismatch" before (List.length !sent)
 
 let test_legacy_bound_call_checks_the_live_catalog () =
   let post, sent, answer = recording () in
@@ -1525,6 +1582,8 @@ let () =
             test_concurrent_continuation_has_one_sender;
           Alcotest.test_case "cancelled continuation cannot be resent" `Quick
             test_cancelled_continuation_cannot_be_sent_again;
+          Alcotest.test_case "unambiguous tool declarations" `Quick test_tool_contract_ambiguity;
+          Alcotest.test_case "object, array and number identity" `Quick test_schema_identity;
           Alcotest.test_case "legacy bound calls check live catalog" `Quick
             test_legacy_bound_call_checks_the_live_catalog;
         ] );

@@ -17,7 +17,7 @@ import events as e  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
 from endings import Broken, Cause, PartyDown, StoppedByOperator, Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
-from projection import CAMPAIGNS, campaign_rows  # noqa: E402
+from projection import CAMPAIGNS, campaign_view  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
 from records import LogError  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
@@ -157,19 +157,19 @@ class Tallies(unittest.TestCase):
     def test_a_campaign_row_changes_when_it_opens_or_ends_and_not_each_round(self):
         self.open()
         self.narrate(OPENING, 2.0)
-        opened = campaign_rows(self.flow.tallies())
+        opened = campaign_view(self.flow.tallies()).rows
         # A declaration, the round it closes and the next scene move the table, not the campaign's row.
         for seat in ("brin", "kiri"):
             self.write(self.flow.declare(seat, 2, "숨는다", 3.0))
-            self.assertEqual(campaign_rows(self.flow.tallies()), opened)
+            self.assertEqual(campaign_view(self.flow.tallies()).rows, opened)
         self.narrate({**OPENING, "narration": "복도"}, 4.0)
-        self.assertEqual((self.flow.tallies()[0].rounds, campaign_rows(self.flow.tallies())), (1, opened))
+        self.assertEqual((self.flow.tallies()[0].rounds, campaign_view(self.flow.tallies()).rows), (1, opened))
         row, = opened
         fields = row["fields"]
         assert isinstance(fields, dict)
         self.assertEqual((row["lane_id"], fields["result"], fields["then"]), (CAMPAIGNS, None, "next"))
         self.write((e.Ended(StoppedByOperator(), 9.0),))
-        ended, = campaign_rows(self.flow.tallies())
+        ended, = campaign_view(self.flow.tallies()).rows
         self.assertEqual(ended["id"], row["id"])
         self.assertEqual(ended["fields"], tally_to_json(self.flow.tallies()[0]))
 

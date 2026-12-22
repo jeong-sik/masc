@@ -12,7 +12,7 @@ from rules import Character, Check
 from rulesets import DEFAULT_NAME, RULESETS, Difficulty, difficulty_to_json
 from themes import DEFAULT_THEME, THEMES
 from table import Declaration, Result, Scene, Table
-from tally import SHOWN, Tally, tally_to_json, tracks_of, tracks_to_json
+from tally import SHOWN, tracks_of, tracks_to_json
 
 OPEN, TABLE, TURN, RESOLVE = "trpg_open", "trpg_table", "trpg_turn", "trpg_resolve"
 DESIGN, NOTE = "trpg_design", "trpg_design_note"
@@ -172,13 +172,6 @@ def result_of(result: Result) -> dict[str, object]:
     return {"round": result.round_no, "goal": result.goal, "danger": result.danger,
             "lost": [{"seat": seat, "hp": hp} for seat, hp in result.lost],
             "found": [{"seat": seat, "item": item} for seat, item in result.found]}
-
-
-def campaigns_of(tallies: tuple[Tally, ...], opens: bool) -> dict[str, object]:
-    """The campaigns trpg_table shows, the last first, and whether the game
-    master opens the next one: only once the last campaign ended, asked for
-    the next and did not break."""
-    return {"campaigns": [tally_to_json(tally) for tally in tallies], "opens_next": opens}
 
 
 def proposal_of(proposal: Proposed) -> dict[str, object]:

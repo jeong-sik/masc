@@ -40,7 +40,7 @@ from frames import Frames  # noqa: E402
 from narrate import template_of  # noqa: E402
 from pictures import schema_file_problem  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id, validate_json  # noqa: E402
-from projection import WIDEST_TIME, campaign_rows, design_rows, rows  # noqa: E402
+from projection import WIDEST_TIME, campaign_view, design_rows, rows  # noqa: E402
 from records import AppendUnconfirmed, InvalidResult, LogError  # noqa: E402
 from replies import (COMPLETED, MIN_ERROR, MIN_UNCONFIRMED_FAILURE, NOT_ATTEMPTED, STARTED, WIDEST_ID,  # noqa: E402
                      Frame, Outcomes, act_result, delivery_result, failed, keeper_reply, listing_result,
@@ -49,7 +49,6 @@ from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Act
                      problem_of)
 from strict import integer, named  # noqa: E402
 from table import Table  # noqa: E402
-from tally import Tally  # noqa: E402
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, Difficulty, difficulty_of  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
 import exports  # noqa: E402
@@ -60,9 +59,6 @@ SEAT_MOST = 128
 SEAT = re.compile(rf"[a-z0-9._-]{{1,{SEAT_MOST}}}")
 # A Keeper not seated at the table with the longest name SEAT takes: trpg_table answers it widest.
 WIDEST_UNSEATED = "-" * SEAT_MOST
-# The longest text a time takes in a reply. A write is measured with the ends that may follow it,
-# whose time is not known yet, so each time such an end writes is counted this long.
-TIME_TEXT_MOST = len(json.dumps(WIDEST_TIME))
 _T = TypeVar("_T")
 
 
@@ -186,15 +182,9 @@ class Worker:
         self.context: dict[str, object] | None = None
         self.screen = screen
 
-    def shown(self, table: Table | None, tallies: tuple[Tally, ...], designs: Designs | str,
-              number: int, screen: dict[str, object]) -> list[dict[str, object]]:
-        """The table's rows, a row for each campaign shown, the rows of the
-        designs for campaign [number], the next to open, and [screen], the
-        row that says where its screen is."""
-        return [*rows(table), *campaign_rows(tallies), *design_rows(designs, number), screen]
-
     def served(self, lines: tuple[e.Event, ...], designs: Designs | str,
-               screen: dict[str, object]) -> tuple[Table | None, list[dict[str, object]], dict[str, object]]:
+               screen: dict[str, object], *, latest_seconds: float | None = None,
+               ) -> tuple[Table | None, list[dict[str, object]], dict[str, object]]:
         """Everything a reply serves once [lines] are written to the campaign
         and the design log holds [designs]: the table, its rows with the
         screen's row [screen], and what trpg_table adds to the table as a
@@ -207,8 +197,11 @@ class Worker:
             after, tallies = self.flow.table(), self.flow.tallies()
             opens, designing = self.flow.opens_next(), self.flow.designs_next()
         number = self.flow.next_after(lines)
-        added = {**exports.campaigns_of(tallies, opens), "design": exports.design_of(designs, number, designing)}
-        return after, self.shown(after, tallies, designs, number, screen), added
+        campaigns = campaign_view(tallies, latest_seconds=latest_seconds)
+        added = {"campaigns": campaigns.summaries, "opens_next": opens,
+                 "design": exports.design_of(designs, number, designing)}
+        shown = [*rows(after), *campaigns.rows, *design_rows(designs, number), screen]
+        return after, shown, added
 
     def fits(self, request: dict[str, object]) -> bool:
         return self.listing_bytes([request]) <= self.max_reply_bytes
@@ -319,24 +312,21 @@ class Worker:
         except (InvalidInput, LogError, OSError) as error:
             return self.unanswered(request_id, str(error), frame)
 
-    def overflow(self, lines: tuple[e.Event, ...], times: int, designs: Designs | str,
-                 receipt: tuple[e.Event, ...]) -> str | None:
+    def overflow(self, lines: tuple[e.Event, ...], designs: Designs | str,
+                 receipt: tuple[e.Event, ...], *, latest_seconds: float | None = None) -> str | None:
         """Which reply outgrows max_reply_bytes once [lines] are written and
         the design log holds [designs], or None: the reply to the write of
         [receipt] with the table's rows and the screen's row at its widest,
         trpg_table as a Keeper then reads it, every seat at the table and one
-        not seated under the longest name, or a request the host then lists.
-        [times] is how much longer than written each time of the end may be:
-        one in each row and two in the last campaign's result, which
-        trpg_table carries twice, as text and as structured content."""
-        after, rows, added = self.served(lines, designs, dict(WIDEST_ROW))
-        size = len(reply(WIDEST_ID, act_result(confirmed(receipt, rows))))
-        if size + times * (len(rows) + 2) > self.max_reply_bytes:
+        not seated under the longest name, or a request the host then lists."""
+        after, rows, added = self.served(lines, designs, dict(WIDEST_ROW), latest_seconds=latest_seconds)
+        frame = Frame(WIDEST_ID, self.max_reply_bytes)
+        if not frame.fits(act_result(confirmed(receipt, rows))):
             return "the table's rows"
         seats = () if after is None else tuple(member.seat for member in after.characters)
         for caller in (WIDEST_UNSEATED, *seats):
             read = {**exports.view(after, caller), **added}
-            if len(reply(WIDEST_ID, keeper_reply(read))) + times * 4 > self.max_reply_bytes:
+            if not frame.fits(keeper_reply(read)):
                 return "trpg_table"
         if any(not self.fits(request) for request in self.flow.listing_of(after)):
             return "a host request"
@@ -349,7 +339,7 @@ class Worker:
         follow it on its own (ESCAPES): the operator's, and each broken one,
         or the end once it is decided. So whichever of them comes next fits,
         and leaves a table the next write can be measured against."""
-        written = self.overflow(lines, 0, designs, lines)
+        written = self.overflow(lines, designs, lines)
         if written is not None:
             return f"{written} would exceed max_reply_bytes"
         after = self.flow.table_after(lines) if lines else self.flow.table()
@@ -357,8 +347,11 @@ class Worker:
             return None
         for end in dict.fromkeys(ending(after, escape) for escape in ESCAPES):
             # The end is written on its own, so its reply's receipt names it alone.
-            ended = e.Ended(end, after.at)
-            then = self.overflow((*lines, ended), TIME_TEXT_MOST, designs, (ended,))
+            # Project the widest end time and duration independently.
+            # Subtraction can shorten a wide timestamp. Neither synthetic
+            # value enters the log or the table returned to the caller.
+            ended = e.Ended(end, WIDEST_TIME)
+            then = self.overflow((*lines, ended), designs, (ended,), latest_seconds=WIDEST_TIME)
             if then is not None:
                 return f"{then} would exceed max_reply_bytes once the campaign ends"
         return None

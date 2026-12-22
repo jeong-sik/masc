@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from typing import NamedTuple
 
 from designs import Designs
 from endings import decision_name, ending_to_json
@@ -100,14 +101,22 @@ def rows(table: Table | None) -> list[dict[str, object]]:
     return out
 
 
-def campaign_rows(tallies: tuple[Tally, ...]) -> list[dict[str, object]]:
+class CampaignView(NamedTuple):
+    rows: list[dict[str, object]]
+    summaries: list[dict[str, object]]
+
+
+def campaign_view(tallies: tuple[Tally, ...], *, latest_seconds: float | None = None) -> CampaignView:
     """One row for each campaign shown. A campaign being played holds only
     what it opened with and what follows it, so its row changes when a
     campaign opens or ends or its then changes, not each round: the rounds,
     the checks and the tracks move on the table's status row. Its result
     and rounds are null until it ends."""
     out: list[dict[str, object]] = []
-    for tally in tallies:
+    summaries: list[dict[str, object]] = []
+    for i, tally in enumerate(tallies):
+        summary = tally_to_json(tally, seconds=latest_seconds if i == 0 else None)
+        summaries.append(summary)
         if tally.finished is None:
             fields: dict[str, object] = {"number": tally.number, "campaign": tally.campaign_id,
                                          "premise": tally.premise, "goal": tally.goal, "ruleset": tally.ruleset,
@@ -115,10 +124,9 @@ def campaign_rows(tallies: tuple[Tally, ...]) -> list[dict[str, object]]:
                                          "then": tally.then.value, "rounds": None, "result": None}
             at = tally.opened_at
         else:
-            fields, at = tally_to_json(tally), tally.finished.at
+            fields, at = summary, tally.finished.at
         out.append(row(CAMPAIGNS, f"campaign/{tally.number}", f"Campaign {tally.number}", at, fields))
-    return out
-
+    return CampaignView(out, summaries)
 
 
 def design_rows(designs: Designs | str, number: int) -> list[dict[str, object]]:

@@ -48,6 +48,12 @@ let capture_keeper ~base_path ~keeper_name =
       | Error _ -> false
 ;;
 
+type message =
+  { surface : Surface_ref.t
+  ; display_name : string option
+  ; content : string
+  }
+
 type payload =
   { surface : Surface_ref.t
   ; author_id : string
@@ -548,7 +554,7 @@ let store_or_remember
   outcome
 ;;
 
-let retain_payload ~base_path ~keeper_name ~current_owner ~record_attention
+let retain_payload ~base_path ~keeper_name ~current_owner ~attention
       ~conversation_id ~message_id payload =
   let* () = check_keeper keeper_name in
   let* () = check_coordinates ~conversation_id ~message_id payload.surface in
@@ -565,29 +571,50 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~record_attention
         else
           let key = base_path, keeper_name, conversation_id, message_id, identity in
           match waiting key with
-          | Some encoded -> store_or_remember key encoded
-          | None ->
-            let content =
-              Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name
-              |> fun redaction -> Keeper_secret_redaction.redact_text redaction payload.content
+          | Some encoded ->
+            (* A message key omits its speaker and thread parent. A delivery
+               with different coordinates cannot settle the first receipt. *)
+            let* () =
+              match attention with
+              | None -> Ok ()
+              | Some (_, confirm) -> confirm ()
             in
-            let encoded = Yojson.Safe.to_string (payload_to_json { payload with content }) in
-            let result = store_or_remember key encoded in
-            (match result with
-             | Ok Already_pending -> ()
-             | Ok Retained | Error _ -> record_attention ~content);
-            result))
+            store_or_remember key encoded
+          | None ->
+            let redact =
+              Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name
+              |> Keeper_secret_redaction.redact_text
+            in
+            (* Commit attention first. If the receipt write is interrupted,
+               its route and first payload still govern redelivery. *)
+            let candidate : message =
+              { surface = payload.surface; display_name = payload.display_name
+              ; content = payload.content }
+            in
+            let* original =
+              match attention with
+              | None -> Ok candidate
+              | Some (record, _) -> record { candidate with content = redact candidate.content }
+            in
+            let* () = check_coordinates ~conversation_id ~message_id original.surface in
+            (* An older original can predate the current redaction policy. *)
+            let payload =
+              { payload with surface = original.surface; display_name = original.display_name
+              ; content = redact original.content }
+            in
+            store_or_remember key (Yojson.Safe.to_string (payload_to_json payload))))
 ;;
 
-let retain ~base_path ~keeper_name ~current_owner ~record_attention ~conversation_id ~message_id
-      ~surface ~author_id ~display_name ~content =
-  retain_payload ~base_path ~keeper_name ~current_owner ~record_attention ~conversation_id
+let retain ~base_path ~keeper_name ~current_owner ~record_attention ~confirm_attention
+      ~conversation_id ~message_id ~surface ~author_id ~display_name ~content =
+  retain_payload ~base_path ~keeper_name ~current_owner
+    ~attention:(Some (record_attention, confirm_attention)) ~conversation_id
     ~message_id { surface; author_id; display_name; content; reaction_emoji = None }
 ;;
 
 let retain_reaction ~base_path ~keeper_name ~current_owner ~conversation_id ~message_id
       ~surface ~user_id ~display_name ~emoji ~content =
-  retain_payload ~base_path ~keeper_name ~current_owner ~record_attention:(fun ~content:_ -> ())
+  retain_payload ~base_path ~keeper_name ~current_owner ~attention:None
     ~conversation_id ~message_id
     { surface; author_id = user_id; display_name; content; reaction_emoji = Some emoji }
 ;;
@@ -732,16 +759,8 @@ let project ~base_path ~keeper_name { conversation_id; message_id; identity; pay
       ~delivery_key ~content:payload.content ~surface:payload.surface ~conversation_id
       ?external_message_id ~speaker ~mention_policy:Passive_context ~disposition ()
   in
-  match result with
-  | Keeper_chat_store.Appended _ -> Ok ()
-  | Already_present _ ->
-    let* found =
-      Keeper_chat_store_message_append.confirm_accepted_user_row ~base_dir:base_path ~keeper_name
-        ~delivery_key
-    in
-    (match found with
-     | Some _ -> Ok ()
-     | None -> Error "passive transcript slot disappeared before confirmation")
+  Keeper_chat_store.confirm_user_append
+    ~base_dir:base_path ~keeper_name ~delivery_key result
 ;;
 
 let finish_step f =

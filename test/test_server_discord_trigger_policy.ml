@@ -827,7 +827,7 @@ let route_plain_message ~rows ?guild ?reply_ping ~channel_id () =
     fun () -> recorded := recorded_message_ids ~base_dir);
   !turns, !recorded
 
-let test_model_control_admission () =
+let model_control_fixture () =
   let channel_id = "710" and guild_id = "720" and user_id = "730" in
   let event ?reply ?(ping=true) id text =
     let bot = `Assoc [ "id", `String discord_bot_id; "bot", `Bool true ] in
@@ -849,23 +849,58 @@ let test_model_control_admission () =
     | Ok event -> event
     | Error detail -> fail detail
   in
+  let menu = Server_discord_model_menu.create ~now:(fun () -> 2.)
+      ~capture:(fun ~keeper_name:_ () -> true)
+      ~available:(fun ~keeper_name ->
+        Keeper_model_choice.For_testing.options ~keeper_name ~name_of:Option.some
+          (Runtime_lane.make ~id:"writing" ["red"; "blue"])) in
+  channel_id, user_id, event, menu
+;;
+
+let test_interrupted_model_control_lookup () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  let channel_id, _, event, menu = model_control_fixture () in
+  let rows = [row ~trigger:Mention_only (Channel channel_id)] in
+  with_bound_luna ~rows @@ fun ~base_dir ingress ->
+  let replies = ref [] in
+  let post ~channel_id:_ ~reply_to_message_id ~content =
+    check bool "a posted reply has a body" true (String.trim content <> "");
+    replies := reply_to_message_id :: !replies;
+    Ok ("8" ^ reply_to_message_id)
+  in
+  let select ~model_choice:_ ~delivery:_ = fail "an uncertain selection started a turn" in
+  let models : G.model_routing = { menu; select; post } in
+  let submit = G.For_testing.submit_triggered_event ~models ingress ~base_dir
+      ~dispatch_for_delivery:no_turn in
+  submit (event "1201" "/model sky");
+  drain_luna ingress;
+  check (list string) "the menu was posted" ["1201"] !replies;
+  let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
+  write_file path "{";
+  let selection = event ~reply:"81201" "1202" "/choose 2" in
+  submit selection;
+  submit selection;
+  drain_luna ingress;
+  check (list string) "one uncertainty notice for the selection" ["1202"; "1201"] !replies;
+  check string "the interrupted row was not changed" "{" (Fs_compat.load_file path);
+  write_file path "";
+  submit selection;
+  submit (event "1202" "changed body");
+  submit (event ~reply:"81202" "1203" "2");
+  fun () ->
+    check (list string) "the notice is still a control and the selection stays claimed"
+      ["1203"; "1202"; "1201"] !replies;
+    check (list string) "no admission before or after repair" [] (recorded_message_ids ~base_dir)
+;;
+
+let test_model_control_admission () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   let test ~reject unmentioned =
+    let channel_id, user_id, event, menu = model_control_fixture () in
     let rows = [row ~trigger:Mention_only ~unmentioned (Channel channel_id)] in
     with_bound_luna ~rows @@ fun ~base_dir ingress ->
     let turns = ref [] and receipts = ref [] in
-    let drain () =
-      let done_, resolve = Eio.Promise.create () in
-      match Connector_ingress_lane.submit ingress ~lane:(Keeper_lane "luna")
-              ~event_id:{ source="test"; opaque_id="menu" }
-              (fun () -> Eio.Promise.resolve resolve ()) with
-      | Ok () -> Eio.Promise.await done_
-      | Error e -> fail (Connector_ingress_lane.submit_error_to_string e)
-    in
-    let menu = Server_discord_model_menu.create ~now:(fun () -> 2.)
-        ~capture:(fun ~keeper_name:_ () -> true)
-        ~available:(fun ~keeper_name ->
-          Keeper_model_choice.For_testing.options ~keeper_name ~name_of:Option.some
-            (Runtime_lane.make ~id:"writing" ["red"; "blue"])) in
+    let drain () = drain_luna ingress in
     let post ~channel_id:_ ~reply_to_message_id ~content =
       if reply_to_message_id = "1104" then (
         check bool "send an admission notice" true (String.trim content <> "");
@@ -898,6 +933,11 @@ let test_model_control_admission () =
     let oversized = event "1110" ("/모델 " ^ String.make (Channel_gate.max_content_length ()) 'a') in
     triggered oversized;
     triggered oversized;
+    List.iter
+      (fun id ->
+        triggered (event id "edited into an ordinary question");
+        ambient (event ~ping:false id "edited into an ambient message"))
+      ["1101"; "1110"];
     ambient (event ~reply ~ping:false "1102" "/선택 취소");
     triggered (event ~reply ~ping:false "1103" "/선택 1");
     drain ();
@@ -906,6 +946,7 @@ let test_model_control_admission () =
        A repeated delivery and a bare reply to the spent menu cannot run. *)
     ambient (event ~reply "1104" "/선택 3");
     triggered (event ~reply "1104" "/선택 3");
+    triggered (event "1104" "edited to look like an ordinary question");
     ambient (event ~reply ~ping:false "1105" "3");
     triggered (event ~reply "1106" "3");
     drain ();
@@ -1098,6 +1139,182 @@ let test_deferred_message_restart () =
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   exercise Channel_gate_discord_binding.Passive 0;
   exercise Channel_gate_discord_binding.Wake 1
+;;
+
+let image : Discord_gateway_state.inbound_attachment =
+  { ia_id = "9509"; ia_filename = "diagram.png"; ia_size = 7; ia_content_type = Some "image/png" }
+;;
+
+let file_message ~message_id ~content attachments =
+  match plain_message ~channel_id:"C123" ~message_id ~content () with
+  | Discord_gateway_client.Message_create message ->
+    Discord_gateway_client.Message_create { message with attachments }
+  | _ -> fail "expected a Discord message"
+;;
+
+let test_triggered_retries_with_model_routing () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let models : G.model_routing =
+    { menu = Server_discord_model_menu.create ~now:(fun () -> 2.)
+        ~capture:(fun ~keeper_name:_ () -> true)
+        ~available:(fun ~keeper_name:_ -> fail "a retry opened a menu")
+    ; select = (fun ~model_choice:_ ~delivery:_ -> fail "a retry selected a model")
+    ; post = (fun ~channel_id:_ ~reply_to_message_id:_ ~content:_ -> fail "unexpected reply")
+    }
+  in
+  let retry ~first ~again ~body ~files ~fork =
+    let attempts = ref 0 in
+    let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery)
+          ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+          ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
+      check string "original body" body content;
+      check bool "original files" true (delivery.attachments = files);
+      check bool "original fork eligibility" fork (Option.is_some delivery.fork_candidate);
+      incr attempts;
+      if !attempts = 1 then Gate_protocol.Keeper_error_result "owner unavailable"
+      else Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
+    in
+    let submit = G.For_testing.submit_triggered_event ~models ~deliver:ignore
+        ingress ~dispatch_for_delivery ~base_dir in
+    submit first;
+    let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
+    let original = Fs_compat.load_file path in
+    write_file path (original ^ "{");
+    submit again;
+    check int "an uncertain lookup cannot redispatch" 1 !attempts;
+    write_file path original;
+    submit again;
+    check int "a control claim cannot hide the recovered ordinary admission" 2 !attempts
+  in
+  let photo = file_message ~message_id:"9501" ~content:"" in
+  retry ~first:(photo [image]) ~again:(photo []) ~body:"[file] diagram.png · 7 bytes · image/png"
+    ~files:(Keeper_chat_operation_payload.discord_files ["9509"]) ~fork:false;
+  let plain = file_message ~message_id:"9502" in
+  retry ~first:(plain ~content:"plain question" [])
+    ~again:(plain ~content:"/model different question" [image])
+    ~body:"plain question" ~files:[] ~fork:true;
+  G.For_testing.submit_triggered_event ~models ~deliver:ignore ingress
+    ~dispatch_for_delivery:no_turn ~base_dir (file_message ~message_id:"9503" ~content:"" []);
+  fun () ->
+    check (list string) "fresh empty input has no admission" ["9501"; "9502"]
+      (recorded_message_ids ~base_dir)
+;;
+
+let test_previously_ambiguous_question_stays_history () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
+  let event = plain_message ~channel_id:"C123" ~message_id:"9504" () in
+  let dispatch_for_delivery _delivery ~channel:_ ~channel_user_id:_
+      ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
+      ~idempotency_key:_ ~metadata:_ ~content:_ =
+    Gate_protocol.Keeper_error_result "interrupted after admission"
+  in
+  let submit = G.For_testing.submit_triggered_event ~deliver:ignore ingress ~base_dir in
+  submit ~dispatch_for_delivery event;
+  drain_luna ingress;
+  let keeper_name = "luna" in
+  let module A = Keeper_external_attention in
+  let old =
+    match A.load_events_result ~base_path:base_dir ~keeper_name with
+    | Ok [A.Recorded original] ->
+      A.Recorded { original with
+        metadata = ("route", "triggered") :: List.remove_assoc "route" original.metadata }
+    | _ -> fail "expected one original"
+  in
+  write_file (A.attention_path ~base_path:base_dir ~keeper_name)
+    (Yojson.Safe.to_string (A.event_to_json old) ^ "\n");
+  submit ~dispatch_for_delivery:no_turn event;
+  fun () ->
+    check (list string) "the old question remains once without redispatch"
+      ["9504"] (recorded_message_ids ~base_dir)
+;;
+
+let test_empty_ambient_retry_recovers_the_admitted_file () =
+  let exercise unmentioned ~queued =
+    with_bound_luna ~rows:[row ~unmentioned (Channel "C123")] @@ fun ~base_dir ingress ->
+    let submit = G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn in
+    let message = file_message ~message_id:"9501" ~content:"" in
+    let transcript = Keeper_chat_store.chat_path ~base_dir ~keeper_name:"luna" in
+    Fs_compat.mkdir_p transcript;
+    submit (message [image]);
+    drain_luna ingress;
+    check (list string) "admitted before writing the transcript" ["9501"]
+      (recorded_message_ids ~base_dir);
+    (* Leave just the original attention, as after an interruption between
+       committing attention and writing the passive receipt. *)
+    (match unmentioned with
+     | Channel_gate_discord_binding.Passive ->
+       let path = Keeper_discord_passive_inbox.For_testing.path ~base_path:base_dir in
+       Unix.rename path (path ^ ".saved")
+     | Wake -> ()
+     | Ignore -> fail "this binding should admit the message");
+    Unix.rmdir transcript;
+    (match message [] with
+     | Discord_gateway_client.Message_create created ->
+       submit (Discord_gateway_client.Message_create { created with author_is_user_message = false })
+     | _ -> fail "expected a Discord message");
+    G.For_testing.submit_triggered_event ~deliver:ignore ingress ~dispatch_for_delivery:no_turn
+      ~base_dir (message [image]);
+    drain_luna ingress;
+    check int "wrong actor type or route cannot finish the admission" 0
+      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"));
+    check int "no stimulus before recovery" 0 (queued_for_luna ~base_dir);
+    submit (message []);
+    fun () ->
+      check (list string) "recovered the original file once" ["[file] diagram.png · 7 bytes · image/png"]
+        (List.map (fun (row : Keeper_chat_store.chat_message) -> row.content)
+           (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"));
+      check int "only a wake creates a stimulus" queued (queued_for_luna ~base_dir)
+  in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  exercise Channel_gate_discord_binding.Wake ~queued:1;
+  exercise Channel_gate_discord_binding.Passive ~queued:0
+;;
+
+let test_unstored_passive_requires_original_sender_and_parent () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  let thread_id = "630000000000000001" and message_id = "9505" in
+  let rows = [row ~unmentioned:Passive (Channel thread_id)] in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows ~thread_id @@ fun ~base_dir ingress ->
+  let submit = G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn in
+  let message content = plain_message ~channel_id:thread_id ~message_id ~content () in
+  let path = Inbox.For_testing.path ~base_path:base_dir in
+  let pending () =
+    match Inbox.pending_keepers ~base_path:base_dir with
+    | Ok keepers -> keepers
+    | Error detail -> fail detail
+  in
+  let transcript () = Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna" in
+  Fs_compat.mkdir_p path;
+  submit (message "first body");
+  drain_luna ingress;
+  Unix.rmdir path;
+  check (list string) "SQLite refused the admitted message" ["luna"] (pending ());
+  check (list string) "one original attention before retry" [message_id]
+    (recorded_message_ids ~base_dir);
+  let retry = message "different body" in
+  (match retry with
+   | Discord_gateway_client.Message_create created ->
+     submit (Discord_gateway_client.Message_create { created with author_id = discord_bob_id });
+     submit (Discord_gateway_client.Message_create { created with author_is_user_message = false })
+   | _ -> fail "expected a Discord message");
+  State.register_thread ~thread_id ~parent_channel_id:"C456";
+  submit retry;
+  drain_luna ingress;
+  check int "a changed speaker, account type or parent cannot project the receipt" 0
+    (List.length (transcript ()));
+  check bool "mismatched retries cannot write the waiting receipt" false (Sys.file_exists path);
+  check (list string) "the original is still available for recovery" ["luna"] (pending ());
+  State.register_thread ~thread_id ~parent_channel_id:"C123";
+  submit retry;
+  fun () ->
+    check (list string) "matching retry projects only the first body" ["first body"]
+      (List.map (fun (entry : Keeper_chat_store.chat_message) -> entry.content) (transcript ()));
+    check (list string) "the retry did not record attention again" [message_id]
+      (recorded_message_ids ~base_dir);
+    check (list string) "the waiting receipt was settled" [] (pending ())
 ;;
 
 let test_wake_retries_the_original_admission () =
@@ -1986,11 +2203,21 @@ let () =
         ; test_case "wake retries finish the first admission exactly once" `Quick
             test_wake_retries_the_original_admission
         ; test_case "deferred admissions survive a cold replay" `Quick test_deferred_message_restart
+        ; test_case "model routing replays original files and fork eligibility" `Quick
+            test_triggered_retries_with_model_routing
+        ; test_case "ambiguous legacy model choices stay in history" `Quick
+            test_previously_ambiguous_question_stays_history
+        ; test_case "wake and passive recover an image from an empty retry" `Quick
+            test_empty_ambient_retry_recovers_the_admitted_file
+        ; test_case "an unstored passive receipt requires its original sender and parent" `Quick
+            test_unstored_passive_requires_original_sender_and_parent
         ; test_case "unknown attention cannot dispatch" `Quick test_uncertain_attention_cannot_dispatch
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
         ; test_case "Discord menu controls never wake a Keeper" `Quick
             test_model_control_admission
+        ; test_case "an interrupted lookup warns once and never submits the selection" `Quick
+            test_interrupted_model_control_lookup
         ; test_case "a passive row records the message and queues nothing" `Quick
             test_passive_row_records_and_queues_nothing
         ; test_case "a turn quotes a passive row while the lane is held" `Quick

@@ -631,6 +631,10 @@ connectivity are separate observations.
 ### Reading a long Slack or Discord message
 
 The timeline holds a masked preview and the reference to the original record.
+Both the preview and the full text hide HTTP query strings and fragments.
+In plain text, words touching the end of such a URL can be hidden with it.
+Leave a space after the URL to keep the following words visible.
+
 On **원문 전체 보기** the dashboard reads `GET /api/v1/external-activity?message_for=<activity-id>`
 or the personal `/api/v1/external-activity/mine` with the same query. Use the
 activity ID, never a provider message ID. This selector takes no pagination

@@ -158,16 +158,17 @@ let menu settings row =
 
 (* One that follows the default order leaves it before it takes a model more,
    and one that waits for the length of its answers has that set first. *)
-let takes_models (settings : Wire_models.t) name =
-  let is_ready (j : job) =
-    match j.steps with
-    | Own _ -> true
-    | Followed _ -> false
-    | No_steps -> Option.is_none settings.default_order
-  in
-  List.exists
-    (fun (j : job) -> String.equal j.name name && j.enabled && is_ready j)
-    settings.jobs
+let job settings row (job : job) =
+  let owner = In_job job.name in
+  match job.enabled, job.steps, job.lacks with
+  | true, No_steps, (Some (Model | Able_account) | None) ->
+      [
+        on ~key:Enter "Enter" ~ko:"모델 고르기" ~en:"Choose a model"
+          (open_model settings (Add owner));
+      ]
+  | true, Own _, _ -> menu settings row @ add settings owner
+  | true, Followed _, _ | true, No_steps, Some Output_limit | false, _, _ ->
+      menu settings row
 
 let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
@@ -199,8 +200,9 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
   | Off_services ->
       [ folds store (fun f -> { f with off = not f.off }) ~is_open:store.folds.off ]
   | Job name ->
-      menu settings row
-      @ if takes_models settings name then add settings (In_job name) else []
+      List.concat_map
+        (fun (j : job) -> if String.equal j.name name then job settings row j else [])
+        settings.jobs
   | Follows_default job ->
       [
         on ~key:Enter "Enter" ~ko:"모델 따로 정하기" ~en:"Give it its own models"

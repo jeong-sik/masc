@@ -187,9 +187,13 @@ type job_steps =
           are the steps of that order. An account among their calls that cannot do
           the job is not called for it. *)
   | No_steps
-      (** There is no model to call and the job does not run. While there is a
-          default order, the job waits only for the length of its answers to be
-          set, and follows that order from then on. *)
+
+type job_lack =
+  | Output_limit
+      (** The length of its answers. Once that is set it follows the default
+          order. *)
+  | Model  (** It has none, and there is no default order to follow. *)
+  | Able_account  (** Nobody its steps call can do the job. *)
 
 type job = {
   name : string;
@@ -197,6 +201,9 @@ type job = {
   enabled : bool;
   max_output_tokens : int option;
   steps : job_steps;
+  lacks : job_lack option;
+      (** Why it does not run although it is on. A person has to change
+          something: waiting does not help. *)
   answers_now : position option;
   resumes_at : float option;
 }

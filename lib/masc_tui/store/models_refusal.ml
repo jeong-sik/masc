@@ -98,7 +98,17 @@ let refusal settings = function
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 아직 부르는 곳이 있습니다: %s" model places.ko)
         ~en:(Printf.sprintf "%s is still called by %s." model places.en)
-  | Invalid { message; _ } -> Say.literal message
+  | Invalid { path; message } -> (
+      match Models_rows.without_count settings ~path with
+      | None -> Say.literal message
+      | Some (service, account) ->
+          Say.make
+            ~ko:
+              (Printf.sprintf "%s 「%s」 계정의 「한 번에 부르는 수」를 먼저 정해 주세요."
+                 service.label account.label)
+            ~en:
+              (Printf.sprintf "Set “Calls at once” of the %s account “%s” first."
+                 service.label account.label))
 
 let obstacle settings : Models_edit.obstacle -> Say.t = function
   | Order_missing order -> refusal settings (Order_absent { order })

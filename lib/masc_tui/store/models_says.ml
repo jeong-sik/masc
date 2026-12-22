@@ -104,10 +104,20 @@ let setting settings = function
       Say.make
         ~ko:(Printf.sprintf "순서 이름을 바꿨습니다. 새 이름은 「%s」 입니다." name)
         ~en:(Printf.sprintf "Renamed the order to “%s”." name)
-  | Set_default { order } ->
-      Say.make
-        ~ko:(Printf.sprintf "따로 정하지 않은 Keeper는 이제 「%s」 순서를 씁니다." order)
-        ~en:(Printf.sprintf "“%s” is now the default order." order)
+  | Set_default { order } -> (
+      let following = List.filter (fun (k : keeper) -> k.follows_default) settings.keepers in
+      match
+        Models_reach.users ~walkers:(List.length following)
+          ~followers:(List.length (Models_rows.go_by_default settings))
+      with
+      | None ->
+          Say.make
+            ~ko:(Printf.sprintf "따로 정하지 않은 Keeper는 이제 「%s」 순서를 씁니다." order)
+            ~en:(Printf.sprintf "“%s” is now the default order." order)
+      | Some who ->
+          Say.make
+            ~ko:(Printf.sprintf "%s 이제 「%s」 순서를 씁니다." who.ko order)
+            ~en:(Printf.sprintf "“%s” is now the default order, for %s." order who.en))
   | Set_spare { order = Some order } ->
       Say.make
         ~ko:(Printf.sprintf "모든 순서가 막히면 「%s」 순서로 답합니다." order)
@@ -183,10 +193,17 @@ let saved settings : Models_edit.t -> Say.t = function
         ~ko:(Printf.sprintf "「%s」 순서를 지웠습니다." order)
         ~en:(Printf.sprintf "Removed “%s”." order)
   | Put_keepers { keepers; order } -> keepers_moved keepers order
-  | For_everybody order ->
-      Say.make
-        ~ko:(Printf.sprintf "모든 Keeper가 「%s」 순서를 씁니다." order)
-        ~en:(Printf.sprintf "Every Keeper now uses “%s”." order)
+  | For_everybody order -> (
+      match List.length (Models_rows.go_by_default settings) with
+      | 0 ->
+          Say.make
+            ~ko:(Printf.sprintf "모든 Keeper가 「%s」 순서를 씁니다." order)
+            ~en:(Printf.sprintf "Every Keeper now uses “%s”." order)
+      | count ->
+          let what = Models_reach.jobs count in
+          Say.make
+            ~ko:(Printf.sprintf "모든 Keeper와 %s가 「%s」 순서를 씁니다." what.ko order)
+            ~en:(Printf.sprintf "Every Keeper and %s now use “%s”." what.en order))
   | Replace_model { model; with_; _ } ->
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 %s 모델로 모두 바꿨습니다." model with_.model)

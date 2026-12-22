@@ -258,6 +258,20 @@ let test_a_refusal_of_a_whole_order_lands_on_its_name () =
   let store, _ = Models_store.answered (Ok (Refused [ Nobody_answers { place } ])) store in
   Alcotest.(check bool) "the refusal names no step" true (store.row = Some (Order "spare"))
 
+(* An internal job calls only an account that says how many calls it takes. *)
+let test_a_missing_number_lands_on_its_account () =
+  let line_of path =
+    let leave = Models_edit.Leave_default "workspace_memory_curator" in
+    let store, _ = Models_store.ask (Change leave) (opened Fixture.settings) in
+    let refusal = Wire_models_answer.Invalid { path; message = "state it" } in
+    (fst (Models_store.answered (Ok (Refused [ refusal ])) store)).row
+  in
+  Alcotest.(check bool) "it can be set there" true
+    (line_of "providers.codex-home.max-concurrent"
+     = Some (Account { service = "codex"; account = "codex-home" }));
+  Alcotest.(check bool) "another key of the file has no line here" true
+    (line_of "providers.codex-home.exact-body-timeout-s" = (opened Fixture.settings).row)
+
 let test_an_unknown_window_is_asked_for () =
   let settings = Fixture.settings in
   let choice = Models_choice.start settings (Change (at settings "main" 2)) in
@@ -338,6 +352,8 @@ let () =
             test_a_refusal_lands_on_its_line_with_the_choice;
           Alcotest.test_case "of a whole order" `Quick
             test_a_refusal_of_a_whole_order_lands_on_its_name;
+          Alcotest.test_case "of a missing number" `Quick
+            test_a_missing_number_lands_on_its_account;
           Alcotest.test_case "asks for the window" `Quick
             test_an_unknown_window_is_asked_for;
         ] );

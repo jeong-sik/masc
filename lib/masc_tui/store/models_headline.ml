@@ -172,33 +172,62 @@ let stuck ~clock settings (order : order) =
       in
       Some (Say.concat ~sep:" " [ nobody; then_ ])
 
-let left_out ~clock (settings : Wire_models.t) (job : job) =
-  let is_default (o : order) =
-    Option.equal String.equal settings.default_order (Some o.name)
+let nobody_now ~clock (job : job) =
+  let nobody =
+    Say.make ~ko:"지금은 이 일을 할 수 있는 계정이 없습니다."
+      ~en:"No account can do this job right now."
   in
-  let answers (o : order) = Option.is_some o.answers_now in
-  match job.steps, job.answers_now with
-  | Followed _, None when List.exists (fun o -> is_default o && answers o) settings.orders ->
-      let nobody =
-        Say.make ~ko:"지금은 이 순서에 이 작업을 할 수 있는 계정이 없습니다."
-          ~en:"No account of that order can do this job right now."
-      in
-      let then_ =
-        match job.resumes_at with
-        | Some at -> Models_standing.back ~clock at
-        | None -> Say.make ~ko:"이 작업에 쓸 모델을 고르세요." ~en:"Choose a model for it."
-      in
-      Some (Say.concat ~sep:" " [ nobody; then_ ])
-  | (Followed _ | Own _ | No_steps), (None | Some _) -> None
+  let back = Option.map (Models_standing.back ~clock) job.resumes_at in
+  Say.concat ~sep:" " (nobody :: Option.to_list back)
 
-let not_running (settings : Wire_models.t) =
-  match settings.default_order with
-  | Some _ ->
-      Say.make ~ko:"답 길이를 정하지 않아 돌지 않습니다."
-        ~en:"It does not run until its answer length is set."
-  | None ->
-      Say.make ~ko:"부를 모델이 없어 돌지 않습니다."
-        ~en:"It does not run until it has a model."
+let idle ~clock (settings : Wire_models.t) (job : job) =
+  let default_answers =
+    List.exists
+      (fun (o : order) ->
+        Option.equal String.equal settings.default_order (Some o.name)
+        && Option.is_some o.answers_now)
+      settings.orders
+  in
+  match job.lacks, job.steps, job.answers_now with
+  (* The server takes no limit for a job that has no model to go by. *)
+  | Some Output_limit, _, _ when Option.is_none settings.default_order ->
+      Some
+        (Say.make ~ko:"따로 정하지 않은 Keeper가 쓸 순서를 먼저 정하세요."
+           ~en:"Make one of the orders the default first.")
+  | Some Output_limit, _, _ ->
+      Some
+        (Say.make ~ko:"답 길이 한도를 적으면 돕니다."
+           ~en:"It runs once its answers have a limit.")
+  | Some Model, _, _ ->
+      Some (Say.make ~ko:"모델을 정하면 돕니다." ~en:"It runs once it has a model.")
+  | Some Able_account, Followed _, _ ->
+      Some
+        (Say.make ~ko:"이 순서에는 이 일을 할 수 있는 모델이 없습니다."
+           ~en:"No model in this order can do this job.")
+  | Some Able_account, (Own _ | No_steps), _ ->
+      Some
+        (Say.make ~ko:"이 일을 할 수 있는 모델이 없습니다. 다른 모델을 더하세요."
+           ~en:"None of these models can do this job. Add another one.")
+  | None, Own _, None -> Some (nobody_now ~clock job)
+  | None, Followed _, None when default_answers -> Some (nobody_now ~clock job)
+  | None, (Own _ | Followed _), (Some _ | None) | None, No_steps, _ -> None
+
+let waiting (jobs : job list) =
+  match List.length jobs with
+  | 0 -> None
+  | count ->
+      Some
+        (Say.make
+           ~ko:
+             (Printf.sprintf
+                "작업 %d개는 모델이 없어 아직 돌지 않습니다. 모든 Keeper가 쓰는 순서를 만들면 \
+                 그 순서를 따릅니다."
+                count)
+           ~en:
+             (Printf.sprintf
+                "Without a model, %d %s cannot run yet. Make an order for every Keeper, and it \
+                 serves %s too."
+                count (plural count "job" "jobs") (plural count "the job" "them")))
 
 let cut_off (settings : Wire_models.t) =
   let is_left (o : order) =

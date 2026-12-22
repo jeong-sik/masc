@@ -63,11 +63,11 @@ let answer =
         "thinking": null, "ownAccounts": null, "request": [], "window": 262144,
         "calls": [], "refusal": null }
     ],
-    "answersNow": null, "resumesAt": null
+    "lacks": null, "answersNow": null, "resumesAt": null
   }, {
     "name": "librarian_memory", "required": false, "enabled": true,
     "maxOutputTokens": null, "followsDefault": false, "steps": [],
-    "answersNow": null, "resumesAt": null
+    "lacks": "OUTPUT_LIMIT", "answersNow": null, "resumesAt": null
   }],
   "media": [{ "seat": "READS_IMAGES", "step": null }, { "seat": "MAKES_IMAGES", "step": null }]
 }}}|}
@@ -146,7 +146,11 @@ let test_what_is_not_said_stays_unsaid () =
          { runtime_id = "gone.model-high"; model = None; effort = None; at = 1797912600.0 });
   Alcotest.(check bool) "a job is told from the order whose steps it goes by" true
     (match settings.jobs with
-     | [ { steps = Followed [ _ ]; _ }; { steps = No_steps; _ } ] -> true
+     | [
+      { steps = Followed [ _ ]; lacks = None; _ };
+      { steps = No_steps; lacks = Some Output_limit; _ };
+     ] ->
+         true
      | _ -> false);
   Alcotest.(check bool) "a service that names no efforts is not one without" true
     ((List.hd service.offers).efforts = None);
@@ -167,6 +171,7 @@ let test_an_unknown_value_names_its_field () =
   refuses "a state" {|"DEFERRED"|} {|"PAUSED"|}
     "orders[0].steps[0].calls[0].standing.state";
   refuses "a start" {|"BY_KEEPER"|} {|"RANDOM"|} "services[0].start";
+  refuses "what a job lacks" {|"OUTPUT_LIMIT"|} {|"PATIENCE"|} "jobs[1].lacks";
   refuses "minutes without a number" {|"minutes": 180|} {|"minutes": null|}
     "services[0].accounts[0].usage[0].minutes"
 

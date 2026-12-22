@@ -91,8 +91,8 @@ let stale ~clock (store : Models_store.t) : Models_sentence.t list =
 
 type placed = Everything | Not_beside_a_line
 
-let line_of rows refusal =
-  Option.bind (Models_rows.of_refusal refusal) (Models_rows.nearest rows)
+let line_of settings rows refusal =
+  Option.bind (Models_rows.of_refusal settings refusal) (Models_rows.nearest rows)
 
 let beside (store : Models_store.t) =
   match Observed.to_option store.settings, store.save.progress with
@@ -102,7 +102,7 @@ let beside (store : Models_store.t) =
         (fun refusal ->
           Option.map
             (fun row -> (row, Models_refusal.refusal settings refusal))
-            (line_of rows refusal))
+            (line_of settings rows refusal))
         refusals
   | ( (Some _ | None)
     , ( Stopped
@@ -114,14 +114,15 @@ let beside (store : Models_store.t) =
       []
 
 let of_store ~clock placed (store : Models_store.t) : Models_sentence.t list =
-  let says_refusal refusal =
-    match placed with
-    | Everything -> true
-    | Not_beside_a_line -> Option.is_none (line_of (Models_store.rows store) refusal)
-  in
   match Observed.to_option store.settings with
   | None -> []
   | Some settings -> (
+      let says_refusal refusal =
+        match placed with
+        | Everything -> true
+        | Not_beside_a_line ->
+            Option.is_none (line_of settings (Models_store.rows store) refusal)
+      in
       match store.told, store.save.progress with
       | Some told, _ -> [ { urgent = true; says = told } ]
       | None, Stopped { action; why } -> stopped settings action ~says_refusal why

@@ -235,8 +235,12 @@ let keeper path (k : G.keeper) : (keeper, string) result =
           k.last_answered;
     }
 
+let job_lacks =
+  [ (Output_limit, "OUTPUT_LIMIT"); (Model, "MODEL"); (Able_account, "ABLE_ACCOUNT") ]
+
 let job path (j : G.job) : (job, string) result =
   let* steps = each (path ^ ".steps") step j.steps in
+  let* lacks = optional (closed job_lacks (path ^ ".lacks")) j.lacks in
   Ok
     {
       name = j.name;
@@ -248,6 +252,7 @@ let job path (j : G.job) : (job, string) result =
          | true, _ -> Followed steps
          | false, [] -> No_steps
          | false, _ :: _ -> Own steps);
+      lacks;
       answers_now = Option.map position j.answers_now;
       resumes_at = j.resumes_at;
     }

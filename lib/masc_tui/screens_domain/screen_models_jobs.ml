@@ -16,6 +16,11 @@ let named view ?row ?right ({ name; about } : Models_words.named) =
   in
   match row with None -> [ { row = None; text } ] | Some row -> selectable view row text
 
+let said view says =
+  List.map
+    (fun words -> { row = None; text = T.line [ T.gap margin; T.text Soft words ] })
+    (T.wrap ~width:(view.width - margin - 1) (Say.resolve view.lang says))
+
 (* Its steps are those of an order that is on the screen already. *)
 let follows view (job : job) =
   let settings = view.settings in
@@ -27,22 +32,25 @@ let follows view (job : job) =
   let words = say view ~ko:"기본 순서를 따릅니다" ~en:"Follows the default order" in
   selectable view (Follows_default job.name)
     (T.line ([ T.gap indent; T.text Soft words ] @ order))
-  @ List.concat_map (note view)
-      (Option.to_list (Models_headline.left_out ~clock:view.clock settings job))
 
 let job view columns (job : job) =
   let right =
     if job.enabled then []
     else [ T.text Soft (say view ~ko:"꺼 두었습니다" ~en:"Turned off") ]
   in
+  let idle =
+    Option.fold ~none:[] ~some:(note view)
+      (Models_headline.idle ~clock:view.clock view.settings job)
+  in
   let models =
     match job with
     | { enabled = false; _ } -> []
-    | { steps = No_steps; _ } -> note view (Models_headline.not_running view.settings)
-    | { steps = Followed _; _ } -> follows view job
+    | { steps = No_steps; _ } -> idle
+    | { steps = Followed _; _ } -> follows view job @ idle
     | { steps = Own steps; answers_now; _ } ->
-        Screen_models_steps.steps view columns (In_job job.name) ~answers_now ~is_awaited:false
-          steps
+        idle
+        @ Screen_models_steps.steps view columns (In_job job.name) ~answers_now
+            ~is_awaited:false steps
   in
   named view ~row:(Job job.name) ~right (Models_words.job job.name) @ models
 
@@ -70,7 +78,16 @@ let lines view =
           ("Keeper의 답과는 따로입니다.", "It is apart from the answers of your Keepers.");
         ]
   in
-  let ({ jobs; media; _ } : Wire_models.t) = view.settings in
-  match List.map (job view columns) jobs @ List.map (seat view columns) media with
+  let { Models_rows.waiting; shown } = Models_rows.jobs view.settings in
+  let waiting =
+    match Models_headline.waiting waiting with
+    | None -> []
+    | Some says -> [ said view says ]
+  in
+  match
+    waiting
+    @ List.map (job view columns) shown
+    @ List.map (seat view columns) view.settings.media
+  with
   | [] -> []
   | _ :: _ as works -> (head :: between view) @ spaced view works

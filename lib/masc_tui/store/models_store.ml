@@ -105,9 +105,9 @@ let types_text t =
 (* {1 Saving} *)
 
 (* The line a refusal names, and the panel it was chosen in, as it was. *)
-let refused refusals t =
+let refused settings refusals t =
   let t =
-    match List.find_map Models_rows.of_refusal refusals with
+    match List.find_map (Models_rows.of_refusal settings) refusals with
     | None -> t
     | Some row -> stand_on row t
   in
@@ -129,11 +129,11 @@ let refused refusals t =
   in
   { t with panel = (match t.panel with Some _ -> t.panel | None -> reopened) }
 
-let with_save (save, requests) t =
+let with_save settings (save, requests) t =
   let t = { t with save } in
   let t =
     match save.Models_save.progress with
-    | Stopped { why = Refused refusals; _ } -> refused refusals t
+    | Stopped { why = Refused refusals; _ } -> refused settings refusals t
     | Stopped
         { why = Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _; _ }
     | Quiet | Sending _ | Rereading _ | Settling _ ->
@@ -144,7 +144,7 @@ let with_save (save, requests) t =
 let on_settings t act =
   match Observed.to_option t.settings with
   | None -> (t, [])
-  | Some settings -> with_save (act settings t.save) t
+  | Some settings -> with_save settings (act settings t.save) t
 
 let answered answer t =
   on_settings t (fun settings -> Models_save.answered settings answer)

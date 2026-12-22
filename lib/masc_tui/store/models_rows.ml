@@ -46,10 +46,29 @@ let without_order (settings : Wire_models.t) =
 let follows_default (j : job) =
   match j.steps with Followed _ -> true | Own _ | No_steps -> false
 
+let goes_by_default (j : job) =
+  match j.steps, j.lacks with
+  | Followed _, _ | No_steps, Some Model -> j.enabled
+  | Own _, _ | No_steps, (Some (Output_limit | Able_account) | None) -> false
+
+let go_by_default (settings : Wire_models.t) = List.filter goes_by_default settings.jobs
+
 let followers (settings : Wire_models.t) name =
   if Option.equal String.equal settings.default_order (Some name) then
-    List.filter (fun (j : job) -> j.enabled && follows_default j) settings.jobs
+    go_by_default settings
   else []
+
+type jobs = { waiting : job list; shown : job list }
+
+let jobs (settings : Wire_models.t) =
+  let waits (j : job) =
+    match j.steps with No_steps -> j.enabled | Own _ | Followed _ -> false
+  in
+  match settings.orders with
+  | [] ->
+      let waiting, shown = List.partition waits settings.jobs in
+      { waiting; shown }
+  | _ :: _ -> { waiting = []; shown = settings.jobs }
 
 let orders (settings : Wire_models.t) =
   let named which (o : order) = Option.equal String.equal which (Some o.name) in
@@ -115,7 +134,7 @@ let every { unused; off } (settings : Wire_models.t) =
       fold Unused_orders ~is_open:unused of_order orders.unused;
       List.concat_map of_service services;
       fold Off_services ~is_open:off of_service services_off;
-      List.concat_map of_job settings.jobs;
+      List.concat_map of_job (jobs settings).shown;
       List.map of_seat settings.media;
     ]
 
@@ -134,7 +153,15 @@ let of_place : place -> t option = function
   | { owner = Some (In_job name); step = None } -> Some (Job name)
   | { owner = Some (In_seat _ as owner); step = None } -> Some (Step { owner; step = 0 })
 
-let of_refusal = function
+let without_count (settings : Wire_models.t) ~path =
+  let asks (a : account) =
+    String.equal path (Printf.sprintf "providers.%s.max-concurrent" a.name)
+  in
+  List.find_map
+    (fun (s : service) -> Option.map (fun a -> (s, a)) (List.find_opt asks s.accounts))
+    settings.services
+
+let of_refusal settings = function
   | Unknown_service { place; _ }
   | Unknown_window { place; _ }
   | Effort_not_taken { place; _ }
@@ -146,7 +173,10 @@ let of_refusal = function
   | Order_in_use { order; _ } | Order_exists { order } | Order_absent { order } ->
       Some (Order order)
   | Model_in_use { service; model; _ } -> Some (Described { service; model })
-  | Invalid _ -> None
+  | Invalid { path; _ } ->
+      Option.map
+        (fun ((s : service), (a : account)) -> Account { service = s.name; account = a.name })
+        (without_count settings ~path)
 
 let of_edit settings : Models_edit.t -> t option = function
   | Add_step { owner; _ } -> (

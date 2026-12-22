@@ -78,12 +78,14 @@ let followers settings name =
   match List.length (Models_rows.followers settings name) with
   | 0 -> []
   | count ->
+      let what = Models_reach.jobs count in
+      let also_ko, also_en =
+        if Models_rows.walkers settings name = [] then ("가", "") else ("도", " too")
+      in
       [
         Say.make
-          ~ko:(Printf.sprintf "내부 작업 %d개가 이 순서를 따릅니다." count)
-          ~en:
-            (if count = 1 then "1 internal job follows it."
-             else Printf.sprintf "%d internal jobs follow it." count);
+          ~ko:(Printf.sprintf "%s%s 이 순서를 따릅니다." what.ko also_ko)
+          ~en:(Printf.sprintf "%s %s it%s." what.en (if count = 1 then "follows" else "follow") also_en);
       ]
 
 let order settings name =

@@ -146,13 +146,15 @@ let order_menu (settings : Wire_models.t) order =
 let job_menu (settings : Wire_models.t) (job : job) =
   let turn enabled = Save (Set (Enable_job { job = job.name; enabled })) in
   let length ~ko ~en = value settings ~ko ~en (Answer_of_job job.name) in
-  match job, settings.default_order with
-  | { enabled = false; _ }, _ -> [ item ~ko:"켜기" ~en:"Turn on" (turn true) ]
-  | { steps = No_steps; _ }, Some _ ->
+  match job.steps, job.enabled, settings.default_order with
+  (* With no model to go by, the server neither turns it on nor takes a limit. *)
+  | No_steps, false, _ | No_steps, true, None -> []
+  | No_steps, true, Some _ ->
       [ length ~ko:"답 길이 정하기" ~en:"Set its answer length" ]
-  | { steps = (Own _ | Followed _ | No_steps) as steps; required; _ }, default ->
+  | (Own _ | Followed _), false, _ -> [ item ~ko:"켜기" ~en:"Turn on" (turn true) ]
+  | (Own _ | Followed _), true, default ->
       let follow =
-        match steps, default with
+        match job.steps, default with
         | Own _, Some _ ->
             [
               item ~ko:"기본 순서로 되돌리기" ~en:"Follow the default order"
@@ -164,7 +166,7 @@ let job_menu (settings : Wire_models.t) (job : job) =
         [
           [ length ~ko:"답 길이" ~en:"Answer length" ];
           follow;
-          (if required then [] else [ item ~ko:"끄기" ~en:"Turn off" (turn false) ]);
+          (if job.required then [] else [ item ~ko:"끄기" ~en:"Turn off" (turn false) ]);
         ]
 
 let account_menu settings (service : service) (account : account) =

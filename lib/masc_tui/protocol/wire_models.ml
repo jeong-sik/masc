@@ -127,6 +127,7 @@ type keeper = {
 }
 
 type job_steps = Own of step list | Followed of step list | No_steps
+type job_lack = Output_limit | Model | Able_account
 
 type job = {
   name : string;
@@ -134,6 +135,7 @@ type job = {
   enabled : bool;
   max_output_tokens : int option;
   steps : job_steps;
+  lacks : job_lack option;
   answers_now : position option;
   resumes_at : float option;
 }

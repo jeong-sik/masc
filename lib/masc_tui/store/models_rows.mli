@@ -64,9 +64,22 @@ val walkers : Wire_models.t -> string -> keeper list
 
 val follows_default : job -> bool
 
+val go_by_default : Wire_models.t -> job list
+(** The jobs that are on and have no steps of their own. Whichever order is the
+    default serves them, or will once there is one. *)
+
 val followers : Wire_models.t -> string -> job list
-(** The jobs an order answers because it is the default: those that are on and
-    have no steps of their own. *)
+(** Those jobs, when this order is the default. *)
+
+type jobs = {
+  waiting : job list;
+      (** Before there is any order: the jobs without a model. The first order
+          brings it, and there is nothing else to do about them, so nobody can
+          stand on them. *)
+  shown : job list;
+}
+
+val jobs : Wire_models.t -> jobs
 
 val without_order : Wire_models.t -> keeper list
 (** The Keepers that use something else than an order. *)
@@ -75,7 +88,12 @@ val is_off : service -> bool
 
 val of_service : service -> t list
 
-val of_refusal : refusal -> t option
+val without_count : Wire_models.t -> path:string -> (service * account) option
+(** The account that has to say how many calls it takes at once, when that is the
+    key the server names in an [Invalid] refusal. An internal job calls only an
+    account that says it. *)
+
+val of_refusal : Wire_models.t -> refusal -> t option
 (** The line a refusal is about. [None] when the server names none. *)
 
 val of_edit : Wire_models.t -> Models_edit.t -> t option

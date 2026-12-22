@@ -8,6 +8,23 @@ let keepers count =
     ~ko:(Printf.sprintf "Keeper %d명" count)
     ~en:(if count = 1 then "1 Keeper" else Printf.sprintf "%d Keepers" count)
 
+let jobs count =
+  Say.make
+    ~ko:(Printf.sprintf "내부 작업 %d개" count)
+    ~en:(if count = 1 then "1 internal job" else Printf.sprintf "%d internal jobs" count)
+
+let users ~walkers ~followers =
+  let who = keepers walkers and what = jobs followers in
+  match walkers, followers with
+  | 0, 0 -> None
+  | _, 0 -> Some (Say.make ~ko:(who.ko ^ "이") ~en:who.en)
+  | 0, _ -> Some (Say.make ~ko:(what.ko ^ "가") ~en:what.en)
+  | _, _ ->
+      Some
+        (Say.make
+           ~ko:(Printf.sprintf "%s과 %s가" who.ko what.ko)
+           ~en:(Printf.sprintf "%s and %s" who.en what.en))
+
 let calls count = if count = 1 then "calls" else "call"
 
 let step (settings : Wire_models.t) owner step =
@@ -91,19 +108,18 @@ let settles (service : service) =
 
 (* The jobs that go by one of these because it is the default order. *)
 let followers settings owners =
-  let jobs = function
+  let of_owner = function
     | In_order name -> Models_rows.followers settings name
     | In_job _ | In_seat _ -> []
   in
-  match List.length (List.concat_map jobs owners) with
+  match List.length (List.concat_map of_owner owners) with
   | 0 -> []
   | count ->
+      let what = jobs count in
       [
-        Say.make
-          ~ko:(Printf.sprintf "내부 작업 %d개도 함께 바뀝니다." count)
+        Say.make ~ko:(what.ko ^ "도 함께 바뀝니다.")
           ~en:
-            (if count = 1 then "1 internal job changes with it."
-             else Printf.sprintf "%d internal jobs change with it." count);
+            (Printf.sprintf "%s %s with it." what.en (if count = 1 then "changes" else "change"));
       ]
 
 let replaced settings ~service ~model line =

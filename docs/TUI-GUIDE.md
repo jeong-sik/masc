@@ -542,8 +542,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      without models of its own follows the default order. `Enter` on that line
      copies the models of the order into the job, `+` gives it one model
      instead, and the settings of the job make it follow the order again. A job
-     that needs an answer length before it can run says so, and `Enter` asks
-     for it.
+     that does not run says what it lacks: a limit on its answers, a model, or an
+     account that can do the job.
 
    The last lines of the screen name the keys that work on the selected line:
 

@@ -311,6 +311,7 @@ let job ?(required = false) ?(enabled = true) ?max_output_tokens ?answers_now ?r
     enabled;
     max_output_tokens;
     steps;
+    lacks = None;
     answers_now;
     resumes_at;
   }

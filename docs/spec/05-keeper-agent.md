@@ -305,9 +305,6 @@ agent core Agent.run의 hook lifecycle에 keeper 동작을 주입:
 
 - **Deferred tool loading (`keeper_tool_search`)**: 지연 로드 대상 도구를 검색해
   현재 턴/세션의 모델 가시 도구 표면에 추가.
-- **Keeper-owned isolated job tools (`keeper_job_start`, `keeper_job_status`,
-  `keeper_job_result`, `keeper_job_cancel`)**: Keeper 소유의
-  장기 실행 격리 Docker 잡 제어.
 - **Group check tools (`keeper_check_start`, `keeper_check_status`,
   `keeper_check_cancel`)**: 그룹 구성원이 그룹이 정한 검사를 그 검사의 검사 상자에서
   돌리고, 시작한 Keeper 가 실행을 읽거나 끊는다. 같은 Task·정의·경로의 실행은 한 번에

@@ -3263,17 +3263,6 @@ status: reference
   본문을 읽었다는 사실은 그 절차를 실행했거나 성공했다는 증거가 아니다.
   선택적으로 제공되는 JEV 적용 가능성 의견도 권한·실행·성공의 증거가 아니다.
 
-**Isolated Job (격리 Job)**
-: `keeper_job_start`가 argv를 Docker 안에서 따로 돌리는 작업. 작업은 전용 작업 공간을 쓰고
-  네트워크·자격증명·Keeper 신원·호스트 작업 공간 마운트가 없다. 복사되는 것은 체크섬을
-  확인한 입력 artifact뿐이다. 시작하면 내구성 있는 `job_id`를 돌려주며, 이 핸들은 Keeper 턴과
-  서버 재시작을 넘어 남는다. 이후 도구는 그 정확한 `job_id`를 받는다 —
-  `keeper_job_status`(백엔드 상태를 대조하며 종결 증거를 저장할 수 있다)·`keeper_job_cancel`·
-  `keeper_job_result`(저장된 결과만 읽고 백엔드를 건드리지 않는다. 확정 전에는 `Deferred`).
-  시작이 확정되지 않았다고 같은 명령을 새로 시작하지 않는다 — 원래 핸들을 조회한다.
-  → [Keeper_owned_job_store](../../lib/keeper/keeper_owned_job_store.mli) ·
-  [도구 정의](../../lib/tool_schemas/tool_schemas_owned_job.mli)
-
 **Group Check (그룹 검사)**
 : 그룹 파일의 `[check.<이름>]` 이 정한 검사. 구성원 Keeper 가 `keeper_check_start` 에
   검사 이름, Task, `artifact:<경로>` 목록을 주면 masc 가 그 파일들을 `deliverable.tar` 로

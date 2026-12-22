@@ -133,6 +133,31 @@ for line in sys.stdin:
   Unix.chmod command 0o700;
   command, capture
 
+(* The fixture's runtime: a step's effort is part of its id. *)
+let codex_runtime_id ?(model = "context-fixture") reasoning_effort =
+  "codex." ^ model
+  ^ (match reasoning_effort with
+     | None -> ""
+     | Some effort -> "-" ^ Llm_provider.Reasoning_effort.to_string effort)
+
+let codex_toml ?(model = "context-fixture") ~command ~max_context reasoning_effort =
+  Printf.sprintf {|
+[providers.codex]
+protocol = "codex-app-server"
+command = %S
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "codex", model = %S%s }]
+[runtime.services.codex.models.%s]
+max-context = %d
+|} command model
+    (match reasoning_effort with
+     | None -> ""
+     | Some effort ->
+       Printf.sprintf ", effort = %S" (Llm_provider.Reasoning_effort.to_string effort))
+    model max_context
+
 let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_resume = false) ?overflow_over_injected_bytes ?(hold_first_resume = false) ?(compact_resume = false) ?(compact_item = false) ?(checkpoint_tool = false) ?catalog_context_window
     ?(reasoning_effort = None) ?catalog_inference
     ?(remove_runtime = false) ?(usage_frame = No_usage_frame)
@@ -164,34 +189,17 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
   Eio.Switch.on_release sw (fun () -> Runtime.For_testing.restore saved; Fs_compat.remove_tree root);
   let command, capture = fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~usage_frame in
   let config_path = Filename.concat root "runtime.toml" in
-  let write_catalog ~model_id max_context reasoning_effort =
-    let inference =
-      match reasoning_effort with
-      | None -> ""
-      | Some effort -> Printf.sprintf "reasoning-effort = %S\n"
-          (Llm_provider.Reasoning_effort.to_string effort)
-    in
-    write config_path (Printf.sprintf {|
-[providers.codex]
-protocol = "codex-app-server"
-command = %S
-[models.%s]
-api-name = "context-fixture"
-max-context = %d
-%s[codex.%s]
-[runtime]
-default = "codex.%s"
-|} command model_id max_context inference model_id model_id) in
-  write_catalog ~model_id:"context" 400000 reasoning_effort;
+  write config_path (codex_toml ~command ~max_context:400000 reasoning_effort);
   Runtime.init_default ~config_path |> require;
-  let runtime = Runtime.get_runtime_by_id "codex.context" |> Option.get in
+  let runtime = Runtime.get_runtime_by_id (codex_runtime_id reasoning_effort) |> Option.get in
   let config = match runtime.execution with
     | Runtime_execution.Codex_app_server config -> config
     | _ -> fail "fixture runtime missing" in
   if Option.is_some catalog_context_window || Option.is_some catalog_inference || remove_runtime then (
     let effort = Option.value catalog_inference ~default:reasoning_effort in
-    write_catalog ~model_id:(if remove_runtime then "replacement" else "context")
-      (Option.value catalog_context_window ~default:400000) effort;
+    write config_path
+      (codex_toml ?model:(if remove_runtime then Some "replacement" else None) ~command
+         ~max_context:(Option.value catalog_context_window ~default:400000) effort);
     Runtime.init_default ~config_path |> require);
   let reports = ref [] in
   let run ?argument_source ?official_task_reference ?model_input_projection ?prompt_blocks
@@ -238,7 +246,7 @@ default = "codex.%s"
       ~configured_reasoning_effort:runtime.model.reasoning_effort
       ~composed_context:(fun () -> !composed_context)
         ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
-          ~runtime) ~runtime_id:"codex.context" ~keeper_name:"context-fixture"
+          ~runtime) ~runtime_id:runtime.id ~keeper_name:"context-fixture"
       ~turn_start ~history_front:Keeper_turn_history.starts_whole
       ?carried_front_seed ?librarian_front
       ?on_model_input_window_observation
@@ -271,7 +279,7 @@ let successful attempt = match attempt.Keeper_codex_runtime.outcome.result with
 let test_captured_context_window_survives_catalog_reload () =
   with_fixture ~catalog_context_window:800000 @@ fun ~run ~capture ~reports:_ ->
   check (option int) "catalog was reloaded" (Some 800000)
-    (Runtime.get_runtime_by_id "codex.context"
+    (Runtime.get_runtime_by_id "codex.context-fixture"
      |> Option.map Runtime_instance.max_context_of_runtime);
   successful (run ~instructions:"Follow the current context." ~world:"First turn" ());
   successful (run ~instructions:"Follow the current context." ~world:"Next turn" ());
@@ -367,12 +375,17 @@ let test_selected_reasoning_survives_catalog_reload
   with_fixture ~reasoning_effort:selected ~catalog_inference:replacement
     ~remove_runtime ~accepted_efforts @@ fun ~run ~capture ~reports:_ ->
   let wire = Option.map Llm_provider.Reasoning_effort.to_string in
-  check (option string) "the live catalog really changed"
-    (if remove_runtime then None else wire replacement)
-    (wire (Runtime.reasoning_effort_of_runtime_id "codex.context"));
-  if remove_runtime then
-    check bool "selected runtime is absent from the new catalog" true
-      (Option.is_none (Runtime.get_runtime_by_id "codex.context"));
+  let selected_id = codex_runtime_id selected in
+  let replacement_id =
+    codex_runtime_id ?model:(if remove_runtime then Some "replacement" else None) replacement in
+  check bool "the live catalog has the replacement" true
+    (Option.is_some (Runtime.get_runtime_by_id replacement_id));
+  check (option string) "the live catalog really changed" (wire replacement)
+    (wire (Runtime.reasoning_effort_of_runtime_id replacement_id));
+  (* An effort is part of the runtime's id, so another effort is another runtime. *)
+  check bool "selected runtime is absent from the new catalog"
+    (not (String.equal selected_id replacement_id))
+    (Option.is_none (Runtime.get_runtime_by_id selected_id));
   let turn_requests () = read_requests capture |> List.filter_map (fun request ->
     if member "method" request = `String "turn/start" then Some (member "params" request)
     else None) in
@@ -404,26 +417,19 @@ let test_routed_codex_uses_the_selected_model_after_attempt_callback () =
   with_fixture ~reasoning_effort:(Some High) @@ fun ~run:_ ~capture ~reports:_ ->
   let base_path = Filename.dirname capture in
   let replacement_path = Filename.concat base_path "replacement.toml" in
-  write replacement_path (Printf.sprintf {|
-[providers.codex]
-protocol = "codex-app-server"
-command = %S
-[models.context]
-api-name = "context-fixture"
-max-context = 400000
-reasoning-effort = "low"
-[codex.context]
-[runtime]
-default = "codex.context"
-|} (Filename.concat base_path "codex-fixture"));
+  write replacement_path
+    (codex_toml ~command:(Filename.concat base_path "codex-fixture") ~max_context:400000
+       (Some Low));
+  let selected_id = codex_runtime_id (Some High) in
   let attempts = ref 0 in
   let on_runtime_attempt (attempt : Keeper_turn_driver.runtime_attempt) =
     incr attempts;
     check string "the callback follows selection of this runtime"
-      "codex.context" attempt.runtime_id;
+      selected_id attempt.runtime_id;
     Runtime.init_default ~config_path:replacement_path |> require;
     check bool "the callback installed a conflicting live declaration" true
-      (Runtime.reasoning_effort_of_runtime_id "codex.context" = Some Low)
+      (Runtime.reasoning_effort_of_runtime_id (codex_runtime_id (Some Low)) = Some Low
+       && Option.is_none (Runtime.get_runtime_by_id selected_id))
   in
   let env = match Eio_context.get_env_opt () with
     | Some env -> env | None -> fail "fixture Eio environment is missing" in
@@ -431,7 +437,7 @@ default = "codex.context"
     Keeper_turn_driver.run_named
       ~input_source:(Keeper_request_source.Keeper_history {trace_id="context-fixture"})
       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
-      ~runtime_id:"codex.context" ~keeper_name:"context-fixture" ~base_path
+      ~runtime_id:(Runtime.get_default_route ()) ~keeper_name:"context-fixture" ~base_path
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal:"Return the fixture marker." ~system_prompt:"Keep the selected Codex intent."
       ~tools:[] ~agent_core_tools:[]
@@ -751,7 +757,7 @@ let test_rejected_system_snapshot_is_not_settled () =
     | Ok expected -> expected
     | Error error -> fail (Store.read_error_to_string error) in
   let plan = match Store.plan_claim ~expected ~client_kind:Store.Codex
-      ~runtime_id:"codex.context" with
+      ~runtime_id:"codex.context-fixture" with
     | Ok plan -> plan
     | Error error -> fail (Agent_core.Error.to_string (Store.core_error_of_claim_error error)) in
   let held = Store.held_context_for_resume plan ~expected in
@@ -1199,7 +1205,7 @@ let carried ?carried_front_seed ?librarian_front
   match
     Keeper_codex_runtime.For_testing.carried_projection ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "context-fixture" })
       ~capacity_bytes ?carried_front_seed ?librarian_front ~turn_start
-      ~keeper_name:"context-fixture" ~runtime_id:"codex.context" large_history
+      ~keeper_name:"context-fixture" ~runtime_id:"codex.context-fixture" large_history
   with
   | Ok messages -> carried_indices messages
   | Error error -> fail (Agent_core.Error.to_string error)
@@ -1633,7 +1639,7 @@ let test_a_codex_start_superseding_a_size_refusal_carries_the_address_form () =
   let now = Time_compat.now () in
   let claimed =
     Store.claim ~base_path ~keeper_name ~expected:None ~client_kind:Store.Codex
-      ~owner_epoch:(Store.process_epoch ()) ~runtime_id:"codex.context"
+      ~owner_epoch:(Store.process_epoch ()) ~runtime_id:"codex.context-fixture"
       ~tool_surface_sha256:Agent_core_sha256.(to_hex (digest_string "fenced-surface"))
       ~updated_at:now
     |> require in
@@ -1767,7 +1773,7 @@ let test_p0_7_codex_post_claim_exception_settles_session () =
   check bool "post-claim Eio.Time.Timeout propagated" true !raised;
   (match
      Keeper_official_client_session_store.load_for_runtime
-       ~base_path ~keeper_name ~client_kind:Codex ~runtime_id:"codex.context"
+       ~base_path ~keeper_name ~client_kind:Codex ~runtime_id:"codex.context-fixture"
    with
    | Ok
        (Some

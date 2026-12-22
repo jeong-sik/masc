@@ -128,6 +128,15 @@ let effect_reason = function
   | Terminal_effect_failed -> Reason_terminal_effect_failed
 ;;
 
+type intervention =
+  | Review_effect of Keeper_terminal_reason.effect_review_reason
+  | Repair_configuration
+
+let intervention_disposition = function
+  | Review_effect reason -> Disp_effect_review_required, effect_reason reason
+  | Repair_configuration -> Disp_operator_action_required, Reason_config_invalid
+;;
+
 let effect_review_of_disposition (kind, reason) =
   if kind = Disp_effect_review_required
   then List.find_opt (fun cause -> effect_reason cause = reason) all_of_effect_review_reason
@@ -304,7 +313,7 @@ let operator_disposition (receipt : t)
      | Keeper_terminal_reason.Effect_review_required reason ->
        (* An earlier retry cannot settle a later tool effect. Keep the
           receipt actionable even as the Keeper moves on to another turn. *)
-       Disp_effect_review_required, effect_reason reason
+       intervention_disposition (Review_effect reason)
      | Keeper_terminal_reason.Runtime_exhausted ->
        Disp_fail_open_next_runtime, Reason_runtime_exhausted
      | Keeper_terminal_reason.Config_invalid ->
@@ -313,7 +322,7 @@ let operator_disposition (receipt : t)
          if degraded_retry_on_the_receipt
          then Disp_fail_open_next_runtime, Reason_degraded_retry
          else Disp_retry_later, Reason_provider_runtime_error)
-       else Disp_operator_action_required, Reason_config_invalid
+       else intervention_disposition Repair_configuration
      | Keeper_terminal_reason.Authorization_refused ->
        (* The error says the provider refused under authorization and nothing
           more. In September every one of these 852 turns was a usage limit

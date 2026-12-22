@@ -83,6 +83,8 @@ type ready = {
     (Keeper_execution_receipt.operator_disposition_kind
     * Keeper_execution_receipt.operator_disposition_reason)
     option;
+      (** The intervention the registry establishes, otherwise the disposition
+          on the newest receipt. [runtime_lane] always keeps its own turn. *)
   failing_since : Finite_float.t option;
   turn_failure_streak : failure_streak option;
   recent_turns : turn_pulse option;

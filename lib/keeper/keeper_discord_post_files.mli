@@ -1,6 +1,19 @@
 (** The stored attachments a Discord post carries. The Keeper's post tool and
     the operator's reply both read them here, so both accept the same files. *)
 
+val validate_document :
+  base_path:string -> channel_id:string -> ?reply_to_message_id:string ->
+  Discord_document.t -> (unit, string) result
+(** Check placement and encoded size from stored metadata before making
+    attachments durable. The caller checks that the Keeper may read them. *)
+
+val prepare_document :
+  base_path:string -> channel_id:string -> ?reply_to_message_id:string ->
+  Discord_document.t ->
+  (Discord_rest_client.document * (string * Discord_rest_client.upload) list, string) result
+(** Re-read files in approved order after the gate. Return the complete V2
+    request and the visible ID/upload pairs for local history. *)
+
 val prepare :
   base_path:string ->
   Keeper_surface_post.discord_files ->

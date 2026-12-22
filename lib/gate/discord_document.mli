@@ -25,6 +25,10 @@ val text : t -> string
 val attachment_ids : t -> string list
 val mention_user_ids : t -> string list
 
+val visible_uploads : t -> (string * 'a) list -> (string * 'a) list
+(** Keep uploads appearing at least once outside spoilers, including
+    implicit File displays. Preserve the approved order for history. *)
+
 val fields :
   t -> uploads:(string * string * string) list -> ((string * Yojson.Safe.t) list, string) result
 (** Associate each approved attachment, in order, with its ID, wire filename

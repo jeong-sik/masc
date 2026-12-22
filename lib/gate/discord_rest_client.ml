@@ -1025,19 +1025,28 @@ let parse_upload_description = function
            upload_description_limit)
     else Ok (Some description)
 
-type upload =
+type 'a upload_parts =
   { upload_filename : string
   ; upload_media_type : string
   ; upload_description : string option
-  ; upload_bytes : string
+  ; upload_bytes : 'a
   }
 
-let upload ~filename ~media_type ?description bytes =
+type upload = string upload_parts
+type upload_metadata = int upload_parts
+
+let checked_upload ~filename ~media_type ?description bytes =
   let open Result.Syntax in
   let* upload_filename = parse_upload_filename filename in
   let* upload_media_type = parse_media_type media_type in
   let* upload_description = parse_upload_description description in
   Ok { upload_filename; upload_media_type; upload_description; upload_bytes = bytes }
+
+let upload = checked_upload
+
+let upload_metadata ~filename ~media_type ?description byte_size =
+  if byte_size < 0 then Error "Discord upload byte count cannot be negative"
+  else checked_upload ~filename ~media_type ?description byte_size
 
 let upload_filename upload = upload.upload_filename
 let upload_media_type upload = upload.upload_media_type
@@ -1107,13 +1116,13 @@ let boundary_in_payload (Boundary boundary) ~payload files =
        (fun file -> String_util.contains_substring file.upload_bytes delimiter)
        files
 
-(* Keep the exact wire fragments separate until the document size is known.
-   File data and filenames are referenced without copying. *)
-let multipart_parts (Boundary boundary) ~payload files =
+(* Encode the same framing as strings for sending or as byte counts for
+   preflight. Each file already carries its data in the matching form. *)
+let multipart_parts ~literal (Boundary boundary) ~payload files =
   let delimiter = "--" ^ boundary in
   let crlf = "\r\n" in
   let payload_part =
-    [ delimiter; crlf
+    List.map literal [ delimiter; crlf
     ; "Content-Disposition: form-data; name=\"payload_json\""; crlf
     ; "Content-Type: application/json"; crlf
     ; crlf
@@ -1121,17 +1130,16 @@ let multipart_parts (Boundary boundary) ~payload files =
     ]
   in
   let file_part index file =
-    [ delimiter; crlf
+    List.map literal [ delimiter; crlf
     ; Printf.sprintf
         "Content-Disposition: form-data; name=\"files[%d]\"; filename=\""
         index
     ; file.upload_filename; "\""; crlf
     ; "Content-Type: "; file.upload_media_type; crlf
-    ; crlf
-    ; file.upload_bytes; crlf
-    ]
+    ; crlf ]
+    @ [ file.upload_bytes; literal crlf ]
   in
-  payload_part @ List.concat (List.mapi file_part files) @ [ delimiter; "--"; crlf ]
+  payload_part @ List.concat (List.mapi file_part files) @ List.map literal [ delimiter; "--"; crlf ]
 
 type message_body = Json of string | Multipart of boundary * string
 
@@ -1147,7 +1155,7 @@ let message_request ~token ~channel_id body =
 let multipart_message_request ~token ~channel_id ~boundary ~payload files =
   if boundary_in_payload boundary ~payload files then Error Boundary_in_payload
   else
-    let body = String.concat "" (multipart_parts boundary ~payload files) in
+    let body = String.concat "" (multipart_parts ~literal:Fun.id boundary ~payload files) in
     Ok (message_request ~token ~channel_id (Multipart (boundary, body)))
 
 let build_upload_request ~token ~channel_id ~boundary ?content
@@ -1179,30 +1187,19 @@ type document =
   { destination : snowflake
   ; body : message_body }
 
-let check_message_size parts =
+let check_message_size ~length parts =
   let rec check remaining = function
     | [] -> Ok ()
     | part :: rest ->
-      let bytes = String.length part in
+      let bytes = length part in
       if bytes > remaining then Error "Discord Create Message request exceeds 25 MiB"
       else check (remaining - bytes) rest
   in
   check max_message_request_bytes parts
 
-let rec document_body ~payload files =
-  let open Result.Syntax in
-  match files with
-  | [] ->
-    let* () = check_message_size [payload] in
-    Ok (Json payload)
-  | _ :: _ ->
-    let boundary = fresh_boundary () in
-    let parts = multipart_parts boundary ~payload files in
-    let* () = check_message_size parts in
-    if boundary_in_payload boundary ~payload files then document_body ~payload files
-    else Ok (Multipart (boundary, String.concat "" parts))
-
-let prepare_document ~channel_id ?reply_to_message_id ~uploads presentation =
+(* Nonces and boundaries are fixed-width hex so their byte counts survive
+   a fresh draw after approval, including a boundary collision retry. *)
+let checked_document ~literal ~length ~channel_id ~reply_to_message_id ~uploads presentation =
   let open Result.Syntax in
   let* destination = snowflake_of_string channel_id in
   let* reply_to_message_id = match reply_to_message_id with
@@ -1224,8 +1221,37 @@ let prepare_document ~channel_id ?reply_to_message_id ~uploads presentation =
   let files = List.map snd uploads in
   let payload = post_payload_json ~message_fields ~reply_to_message_id
     ~allowed_user_mentions ~nonce:(Some (fresh_nonce ())) files in
-  let* body = document_body ~payload files in
-  Ok { destination; body }
+  let* multipart =
+    match files with
+    | [] ->
+      let* () = check_message_size ~length [literal payload] in
+      Ok None
+    | _ :: _ ->
+      let boundary = fresh_boundary () in
+      let parts = multipart_parts ~literal boundary ~payload files in
+      let* () = check_message_size ~length parts in
+      Ok (Some (boundary, parts))
+  in
+  Ok (destination, payload, multipart)
+;;
+
+let preflight_document ~channel_id ?reply_to_message_id ~uploads presentation =
+  Result.map (fun _ -> ())
+    (checked_document ~literal:String.length ~length:Fun.id
+       ~channel_id ~reply_to_message_id ~uploads presentation)
+;;
+
+let rec prepare_document ~channel_id ?reply_to_message_id ~uploads presentation =
+  let open Result.Syntax in
+  let* destination, payload, multipart =
+    checked_document ~literal:Fun.id ~length:String.length
+      ~channel_id ~reply_to_message_id ~uploads presentation in
+  match multipart with
+  | None -> Ok { destination; body = Json payload }
+  | Some (boundary, parts) ->
+    if boundary_in_payload boundary ~payload (List.map snd uploads) then
+      prepare_document ~channel_id ?reply_to_message_id ~uploads presentation
+    else Ok { destination; body = Multipart (boundary, String.concat "" parts) }
 ;;
 
 let build_document_request ~token { destination; body } =

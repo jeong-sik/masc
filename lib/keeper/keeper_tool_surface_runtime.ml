@@ -10,6 +10,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; channel_id : string
       ; content : string
       ; mention_user_ids : string list
+      ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
       ; reply_to_message_id : string option
       }
@@ -1211,6 +1212,26 @@ module Make (Gate : GATE) = struct
       Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace:_ -> true)
   ;;
 
+  type discord_delivery =
+    | Ordinary of string * Channel_gate_discord_state.post_attachments option
+    | Presentation of Discord_rest_client.document * (string * Discord_rest_client.upload) list
+
+  let prepare_discord_delivery ~base_path ~channel_id ~reply_to_message_id
+      ~content ~files replay =
+    let open Result.Syntax in
+    match replay with
+    | Replay_discord_post { document = Some document; _ } ->
+      let* request, uploads = Keeper_discord_post_files.prepare_document
+        ~base_path ~channel_id ?reply_to_message_id document in
+      Ok (Presentation (request, uploads))
+    | Replay_discord_post { document = None; _ } ->
+      let* attachments = Keeper_discord_post_files.prepare ~base_path files in
+      let text, attachments = Keeper_discord_post_files.with_figures ~content attachments in
+      Ok (Ordinary (text, attachments))
+    | Replay_discord_ask_post _ -> Ok (Ordinary (content, None))
+    | Replay_slack_post _ | Replay_native_post _ -> Error "not a Discord post"
+  ;;
+
   let replay_connector_post_with_senders
         ~config
         ~(meta : keeper_meta)
@@ -1218,6 +1239,7 @@ module Make (Gate : GATE) = struct
         ?continuation_channel
         ?gate_context
         ?gate_grant
+        ?discord_document_send
         ?discord_send
         ?slack_send
         ?slack_files_send
@@ -1344,20 +1366,13 @@ module Make (Gate : GATE) = struct
       (* Read after approval: the bytes sent are the bytes stored now. A
          missing or unreadable file, or audio that does not transcode, stops
          the post before anything is sent. *)
-      (match Keeper_discord_post_files.prepare ~base_path:config.Workspace.base_path files with
+      (match prepare_discord_delivery ~base_path:config.Workspace.base_path
+         ~channel_id ~reply_to_message_id ~content ~files replay with
       | Error detail ->
         observe Not_sent;
         fail Keeper_surface_post.discord_label
           ~effect_disposition:Tool_result.Proven_pre_effect detail
-      | Ok attachments ->
-      (* Derive the projection from the approved source after approval. The
-         local history keeps the source, or actual fragments on partial sends. *)
-      let wire_content, wire_attachments =
-        match replay with
-        | Replay_discord_post _ -> Keeper_discord_post_files.with_figures ~content attachments
-        | Replay_discord_ask_post _ | Replay_slack_post _ | Replay_native_post _ ->
-          content, attachments
-      in
+      | Ok delivery ->
       (* The text in the channel goes into the Keeper's conversation, with the
          files when the whole message went out. *)
       let record_posted_text ?blocks content =
@@ -1388,7 +1403,6 @@ module Make (Gate : GATE) = struct
       let send_result =
         sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
         @@ fun () ->
-        let content = wire_content and attachments = wire_attachments in
         let authorize =
           match replay with
           | Replay_discord_post _ ->
@@ -1398,26 +1412,28 @@ module Make (Gate : GATE) = struct
             (fun () -> still_wanted () |> Result.map ignore |> Result.map_error fst)
           | Replay_slack_post _ | Replay_native_post _ -> (fun () -> Error Discord_rest_client.Withdrawn)
         in
-        match discord_send, attachments, question with
-        | Some send, _, _ ->
+        let module Channel = Channel_gate_discord_state in
+        let clock = Eio_context.get_clock_opt () in
+        let single result = Result.map_error (fun e -> Channel.Send_failed e) result in
+        match delivery, discord_send with
+        | Presentation (request, _), _ ->
+          single (match discord_document_send with
+            | Some send -> send request
+            | None -> Channel.send_document ~authorize ?clock request)
+        | Ordinary (content, attachments), Some send ->
           send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments ~on_posted
-        | None, None, Some (_, question) ->
-          Channel_gate_discord_state.send_question ~authorize ?clock:(Eio_context.get_clock_opt ())
-            ~channel_id ?reply_to_message_id question
-          |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
-        | None, None, None ->
-          Channel_gate_discord_state.send_message ~authorize
-            ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
-            ?reply_to_message_id ~mention_user_ids ~on_posted ()
-          |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
-        | None, Some (Channel_gate_discord_state.Uploads (first, rest)), _ ->
-          Channel_gate_discord_state.send_files ~authorize
-            ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
-            ?reply_to_message_id ~mention_user_ids ~on_posted ~files:(first, rest) ()
-          |> Result.map_error (fun error -> Channel_gate_discord_state.Send_failed error)
-        | None, Some (Channel_gate_discord_state.Voice clip), _ ->
-          Channel_gate_discord_state.send_voice_message ~authorize
-            ?clock:(Eio_context.get_clock_opt ()) ~channel_id ~content
+        | Ordinary (content, None), None ->
+          single (match question with
+            | Some (_, question) ->
+              Channel.send_question ~authorize ?clock ~channel_id ?reply_to_message_id question
+            | None ->
+              Channel.send_message ~authorize ?clock ~channel_id ~content
+                ?reply_to_message_id ~mention_user_ids ~on_posted ())
+        | Ordinary (content, Some (Channel.Uploads (first, rest))), None ->
+          Channel.send_files ~authorize ?clock ~channel_id ~content
+            ?reply_to_message_id ~mention_user_ids ~on_posted ~files:(first, rest) () |> single
+        | Ordinary (content, Some (Channel.Voice clip)), None ->
+          Channel.send_voice_message ~authorize ?clock ~channel_id ~content
             ?reply_to_message_id ~mention_user_ids ~on_posted ~clip ()
       in
       (match send_result with
@@ -1460,9 +1476,14 @@ module Make (Gate : GATE) = struct
               (detail ^ "; local chat persistence of the text also failed: " ^ persist_detail)
           | Ok () -> fail_partial Keeper_surface_post.discord_label detail)
        | Ok message_id ->
+         let attachment_ids, uploads = match delivery with
+           | Presentation (_, visible) -> List.split visible
+           | Ordinary (_, attachments) ->
+             Keeper_discord_post_files.attachment_ids files,
+             Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments
+         in
          let sent =
-           Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files wire_attachments
-           |> List.map (fun upload ->
+           uploads |> List.map (fun upload ->
              Keeper_chat_blocks.sent_file
                ~name:(Discord_rest_client.upload_filename upload)
                ~mime_type:(Discord_rest_client.upload_media_type upload)
@@ -1472,8 +1493,7 @@ module Make (Gate : GATE) = struct
             record_post ~ask_id:(Option.map fst question) ~message_id:(Some message_id)
               ~observe (fun () ->
               record_posted_text
-                ?blocks:(Keeper_chat_blocks.with_sent_files
-                  ~attachment_ids:(Keeper_discord_post_files.attachment_ids files) content sent) content)
+                ?blocks:(Keeper_chat_blocks.with_sent_files ~attachment_ids content sent) content)
           with
           | Error detail ->
             fail_after_effect Keeper_surface_post.discord_label detail
@@ -1527,7 +1547,8 @@ module Make (Gate : GATE) = struct
                  ("message sent, but local chat persistence failed: " ^ detail)
              | Ok () -> succeed connector ())
     | Replay_discord_post
-        { input; channel_id; content; mention_user_ids; files; reply_to_message_id } ->
+        { input; channel_id; content; document; mention_user_ids; files; reply_to_message_id } ->
+      let content = Option.fold ~none:content ~some:Discord_document.text document in
       discord_post ~still_wanted:(fun () -> Ok None) ~input ~channel_id ~content ~mention_user_ids
         ~files ~reply_to_message_id
     (* A question post goes out as a Keeper's Discord post does, with no one
@@ -2908,23 +2929,24 @@ module Make (Gate : GATE) = struct
           ~effect_disposition:Tool_result.Proven_pre_effect
           (Keeper_surface_post.error_json message)
       | Ok reply_to_message_id ->
-      (* Checked before approval so a post naming a file that is not there, or
-         a voice message that is not audio, fails here, not after an operator
-         approved it. *)
+      (* Check permissions and document layout before approval or promotion.
+         Projection never reads files not explicitly named by this post. *)
+      let base_path = config.Workspace.base_path in
       match
-        Result.bind
-          (Keeper_discord_post_files.held ~base_path:config.Workspace.base_path
-             ~keeper:meta.name discord_files)
-          (fun () ->
-             slack_files_held ~base_path:config.Workspace.base_path
-               ~keeper:meta.name slack_files)
+        let open Result.Syntax in
+        let* document = discord_document_of_args ~surface ~content:safe_content
+          ~mention_user_ids ~files:discord_files ~question:(Option.is_some ask)
+          ~redact:(Keeper_secret_redaction.redact_json redaction) args in
+        let* () = Keeper_discord_post_files.held ~base_path ~keeper:meta.name discord_files in
+        let* () = slack_files_held ~base_path ~keeper:meta.name slack_files in
+        Ok document
       with
       | Error message ->
         fail
           ~class_:Tool_result.Policy_rejection
           ~effect_disposition:Tool_result.Proven_pre_effect
           (Keeper_surface_post.error_json message)
-      | Ok () ->
+      | Ok document ->
       match
         (if (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_discord) then
            Channel_gate_discord_state.bound_targets_result ~keeper_name:meta.name
@@ -3159,7 +3181,11 @@ module Make (Gate : GATE) = struct
                (Keeper_surface_post.ok_json ~surface ()))
            | Keeper_surface_post.To_discord { channel_id } ->
         (match
-          Keeper_discord_post_files.promoted ~base_path:config.Workspace.base_path discord_files
+          let open Result.Syntax in
+          let* () = Option.fold ~none:(Ok ())
+            ~some:(Keeper_discord_post_files.validate_document ~base_path ~channel_id
+                     ?reply_to_message_id) document in
+          Keeper_discord_post_files.promoted ~base_path discord_files
         with
         | Error message ->
           fail
@@ -3192,10 +3218,12 @@ module Make (Gate : GATE) = struct
                     ~mention_user_ids
                     ?reply_to_message_id
                     ~discord_files
+                    ?document
                     ()
               ; channel_id
               ; content = safe_content
               ; mention_user_ids
+              ; document
               ; files = discord_files
               ; reply_to_message_id
               }
@@ -3312,6 +3340,7 @@ module Make (Gate : GATE) = struct
           ?turn_ref
           ?continuation_channel
           ?gate_grant
+          ?discord_document_send
           ?discord_send
           ?slack_send
           ?slack_files_send
@@ -3323,6 +3352,7 @@ module Make (Gate : GATE) = struct
         ?turn_ref
         ?continuation_channel
         ?gate_grant
+        ?discord_document_send
         ?discord_send
         ?slack_send
         ?slack_files_send

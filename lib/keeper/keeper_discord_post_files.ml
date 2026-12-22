@@ -191,3 +191,45 @@ let promoted ~base_path files =
   | Keeper_surface_post.Files (first, rest) ->
     each_attachment (attachment_promoted store) (first :: rest)
   | Keeper_surface_post.Voice_message id -> attachment_promoted store id
+
+(* A component references a filename. Only the approved ID's position and
+   format determine the wire name. The stored filename can change after
+   approval and must not appear in the name or description. *)
+let document_uploads ~base_path document f =
+  let store = Attachment_store.create ~base_path in
+  let open Result.Syntax in
+  let rec loop index acc = function
+    | [] -> Ok (List.rev acc)
+    | id :: rest ->
+      let* meta = match Attachment_store.get_meta store ~id with
+        | Error detail -> Error (attachment_store_error id detail)
+        | Ok None -> Error (attachment_not_held id)
+        | Ok (Some meta) -> Ok meta
+      in
+      let extension = Attachment_store.mime_of_string meta.mime_type
+        |> Option.fold ~none:".bin" ~some:Attachment_store.extension_of_mime in
+      let filename = Printf.sprintf "file-%d%s" index extension in
+      let* item = f ~store ~id ~filename ~media_type:meta.mime_type ~byte_size:meta.bytes in
+      loop (index + 1) ((id, item) :: acc) rest
+  in
+  loop 1 [] (Discord_document.attachment_ids document)
+;;
+
+let validate_document ~base_path ~channel_id ?reply_to_message_id document =
+  let open Result.Syntax in
+  let* uploads = document_uploads ~base_path document
+    (fun ~store:_ ~id:_ ~filename ~media_type ~byte_size ->
+      Discord_rest_client.upload_metadata ~filename ~media_type byte_size) in
+  Discord_rest_client.preflight_document ~channel_id ?reply_to_message_id ~uploads document
+;;
+
+let prepare_document ~base_path ~channel_id ?reply_to_message_id document =
+  let open Result.Syntax in
+  let* uploads = document_uploads ~base_path document
+    (fun ~store ~id ~filename ~media_type ~byte_size:_ ->
+      let* bytes = stored_bytes store id in
+      Discord_rest_client.upload ~filename ~media_type bytes) in
+  let* request =
+    Discord_rest_client.prepare_document ~channel_id ?reply_to_message_id ~uploads document in
+  Ok (request, Discord_document.visible_uploads document uploads)
+;;

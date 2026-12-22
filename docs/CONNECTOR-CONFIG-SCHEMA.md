@@ -218,6 +218,28 @@ installation and channel binding. A specific thread binding takes precedence
 over its parent and the server. The delivery record distinguishes
 the text already posted from files or follow-up messages that failed.
 
+#### Explicit Discord layouts
+
+The `components` field of `keeper_surface_post` accepts a presentation on the
+Discord surface. Its first Text Display contains the approved mentions and
+`content`. Additional Text Displays, Sections, Thumbnails, Media Galleries,
+Files, Separators, Containers and Collapsibles can share a single message.
+Action Rows and Section accessories can hold HTTPS links and link menus.
+Only the host's `masc_ask` path can receive selections or written answers.
+Expanding a disclosure changes the reader's view locally.
+
+Use `attachment://<attachment_id>` inside a component and list the ID in
+`attachment_ids`. MASC resolves these references in upload order and displays
+the remaining files at the end. The wire names are `file-1.png`,
+`file-2.ogg` and so on, using each format's extension. Include captions in
+the approved layout. Stored filenames do not become captions.
+Keep a native voice message separate.
+An explicit document keeps the supplied layout and does not apply the
+automatic chart and table conversion. See the [layout examples](../skills/discord-keeper/SKILL.md).
+The one-message budget includes the first display and any implicit files.
+The [Create Message limit](https://docs.discord.com/developers/resources/message#create-message)
+of 25 MiB includes the JSON and multipart overhead.
+
 ### Discord file output
 
 A Keeper attaches files to a Discord post with `keeper_surface_post`'s
@@ -225,9 +247,9 @@ A Keeper attaches files to a Discord post with `keeper_surface_post`'s
 `attachment_id` that `keeper_generate_image` returns. The list is part of the
 approved input. Before approval MASC checks that each id is in the attachment
 store; after approval it reads the bytes and uploads them in one
-`multipart/form-data` Create Message request, under the stored file name (or
-the digest and the extension the bytes prove). When the text needs more than
-one Discord message, the files ride on the last one. Discord shows images
+`multipart/form-data` Create Message request. A post without `components`
+uses the stored file name, or the digest and the extension the bytes prove.
+When the text needs more than one Discord message, the files ride on the last one. Discord shows images
 inline and plays audio in place; MIDI, PDF and other files appear as
 downloads. The per-file size limit depends on the server's boost tier, so
 Discord decides it: an oversized file comes back as a send failure.

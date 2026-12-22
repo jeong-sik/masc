@@ -115,9 +115,9 @@ val tick : ('item, 'stamp) t -> 'stamp mode option
     a stop came back after a new record: one log line per change, not per
     retry. *)
 
-val shutdown : ('item, 'stamp) t -> int
-(** Sends one batch unless stopped, after a 429 or without a token, and
-    returns how many records were not sent. *)
+val shutdown : ('item, 'stamp) t -> unit
+(** The last send: one batch, unless stopped, after a 429 or without a token.
+    {!buffered} is then how many records were not sent. *)
 
 val mode : ('item, 'stamp) t -> 'stamp mode
 val counts : ('item, 'stamp) t -> counts

@@ -430,13 +430,12 @@ let tick t =
 
 let shutdown t =
   prepare_added t;
-  (match mode t, t.read_token () with
-   | (Sending | Retrying _ | Waiting_for_token _), Graphql_hive_publisher.Token { value; stamp } ->
-     send_one t ~token:value ~stamp
-   | (Sending | Retrying _ | Waiting_for_token _), Graphql_hive_publisher.No_token _
-   | ( (Rate_limited | Stopped_until_new_record _ | Stopped_until_restart _)
-     , (Graphql_hive_publisher.Token _ | Graphql_hive_publisher.No_token _) ) -> ());
-  locked t (fun () -> t.length + List.length t.held)
+  match mode t, t.read_token () with
+  | (Sending | Retrying _ | Waiting_for_token _), Graphql_hive_publisher.Token { value; stamp } ->
+    send_one t ~token:value ~stamp
+  | (Sending | Retrying _ | Waiting_for_token _), Graphql_hive_publisher.No_token _
+  | ( (Rate_limited | Stopped_until_new_record _ | Stopped_until_restart _)
+    , (Graphql_hive_publisher.Token _ | Graphql_hive_publisher.No_token _) ) -> ()
 ;;
 
 let counts t = locked t (fun () -> t.counts)

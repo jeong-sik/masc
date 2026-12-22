@@ -293,20 +293,23 @@ let test_send_that_raises_returns_the_batch () =
 let test_shutdown () =
   let hive, reporter = make () in
   add_ids reporter [ 1; 2 ];
-  Alcotest.(check int) "sends once, nothing left" 0 (R.shutdown reporter);
+  R.shutdown reporter;
+  Alcotest.(check int) "sends once, nothing left" 0 (R.buffered reporter);
   Alcotest.check ints "sent" [ 1; 2 ] (last_sent hive);
   let hive, reporter = make () in
   add_ids reporter [ 1 ];
   hive.answer <- (fun _ -> response 429 "");
   tick reporter;
   add_ids reporter [ 2 ];
-  Alcotest.(check int) "after 429: no send, two left" 2 (R.shutdown reporter);
+  R.shutdown reporter;
+  Alcotest.(check int) "after 429: no send, two left" 2 (R.buffered reporter);
   Alcotest.(check int) "one request" 1 (List.length hive.sent);
   let hive, reporter = make () in
   add_ids reporter [ 1 ];
   hive.answer <- (fun _ -> response 401 "");
   tick reporter;
-  Alcotest.(check int) "stopped: no send" 1 (R.shutdown reporter);
+  R.shutdown reporter;
+  Alcotest.(check int) "stopped: no send" 1 (R.buffered reporter);
   Alcotest.(check int) "one request (stopped)" 1 (List.length hive.sent)
 ;;
 

@@ -370,7 +370,8 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     if head is Head.NONE and _chime_follows(air, ch, ended, host, slot_start, slot_end, now):
         head = Head.CONTINUES
     if panel is Panel.NONE:
-        if air._has_live_question(ch.id, now) and air._panel_blocks_programming(ch.id):
+        # The conversation stays open until the answer or its timeout, also once the question's chime has ended.
+        if air._has_live_question(ch.id, now):
             panel = Panel.WAITING
         elif key is not None and air.pickup_holds_floor(ch.id, key, now):
             panel = Panel.PICKUP

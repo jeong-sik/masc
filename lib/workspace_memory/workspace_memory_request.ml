@@ -63,13 +63,6 @@ let path_json = function
 let claim_sha256 = function
   | Ledger.Ordinary { claim_sha256; _ } | Ledger.Source_bound { claim_sha256; _ } -> claim_sha256
 
-let rec traverse f = function
-  | [] -> Ok []
-  | x :: xs ->
-    let* y = f x in
-    let* ys = traverse f xs in
-    Ok (y :: ys)
-
 (* A local id names one fact, claim or conflict inside one request. Facts are
    numbered by first appearance: every selected fact in row order, then each
    neighbor the first time a row names it. The model reads each text once and
@@ -135,16 +128,16 @@ let build ~ledger rows =
       List.fold_left (fun claims claim_id -> snd (entry "c" claims claim_id)) claims row.previous_claims)
       claims rows in
   let table field known entries =
-    traverse (fun (local, id) -> match String_map.find_opt id known with
+    Masc_result_list.map (fun (local, id) -> match String_map.find_opt id known with
       | Some text -> Ok (`Assoc ["id", `String local; field, `String text])
       | None -> Error "the captured ledger names an absent claim or conflict")
       (List.rev entries.listed) in
   let* claim_rows = table "claim" (texts (Ledger.claims ledger)) claims in
   let* conflict_rows = table "description" (texts (Ledger.conflicts ledger)) conflicts in
-  let* new_facts = traverse (fun row ->
+  let* new_facts = Masc_result_list.map (fun row ->
       let* id = local numbering row.fact in
-      let* neighbors = traverse (local numbering) row.neighbors in
-      let* previous = traverse (fun claim_id -> match String_map.find_opt claim_id claims.by_id with
+      let* neighbors = Masc_result_list.map (local numbering) row.neighbors in
+      let* previous = Masc_result_list.map (fun claim_id -> match String_map.find_opt claim_id claims.by_id with
         | Some local -> Ok local
         | None -> Error "a previous claim is outside the claim table") row.previous_claims in
       Ok ((id, row.fact),
@@ -175,7 +168,7 @@ let check_rows rows =
         else loop (Fact_map.add neighbor.fact () seen) rest in
     loop Fact_map.empty row.neighbors in
   let* () = selected Fact_map.empty rows in
-  let* _ = traverse neighbors rows in
+  let* () = Masc_result_list.iter neighbors rows in
   Ok ()
 
 (* The model reads the input as [build] lays it out. A restore builds it again
@@ -222,7 +215,7 @@ let snapshot_text = function
   | `String value when String.trim value <> "" -> Ok value
   | _ -> Error "batch snapshot expects nonblank text"
 let snapshot_array decode = function
-  | `List rows -> traverse decode rows
+  | `List rows -> Masc_result_list.map decode rows
   | _ -> Error "batch snapshot expects an array"
 let snapshot_pairs field decode json =
   snapshot_array (fun row ->

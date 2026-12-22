@@ -370,39 +370,68 @@ let resolve_runtime_and_posture ~keeper_name ~declared =
 (* A quota change or a model choice can put a spare at the front of a
    later turn. The first client alone describes the current surface, but
    the approval rule must hold for every client able to take that turn. *)
-let lane_approval_posture ~first ~project remaining =
+type approval_surface =
+  { strongest_posture : Runtime_native_tools.posture
+  ; direct_mcp : bool
+  }
+
+let lane_approval_surface ~declared_servers ~first ~project remaining =
   let open Runtime_native_tools in
-  let rec check effective ids =
-    match effective, ids with
-    | Native_full, _ | (Native_none | Native_read), [] -> effective
-    | (Native_none | Native_read), id :: rest ->
-        (match project id with
-         | Some Native_full -> Native_full
-         | Some Native_read -> check Native_read rest
-         | None | Some Native_none -> check effective rest)
+  let add { strongest_posture; direct_mcp } (posture, direct) =
+    let strongest_posture =
+      match strongest_posture, posture with
+      | Native_full, _ | _, Some Native_full -> Native_full
+      | Native_read, _ | _, Some Native_read -> Native_read
+      | Native_none, (None | Some Native_none) -> Native_none
+    in
+    { strongest_posture; direct_mcp = direct_mcp || (declared_servers && direct) }
   in
-  check (Option.value first ~default:Native_none) remaining
+  let rec check surface = function
+    | [] -> surface
+    | _ when surface.strongest_posture = Native_full
+             && (not declared_servers || surface.direct_mcp) -> surface
+    | id :: rest -> check (add surface (project id)) rest
+  in
+  check (add { strongest_posture = Native_none; direct_mcp = false } first) remaining
 ;;
 
-let approval_posture ~base_path ~keeper_name =
+let approval_surface ~base_path ~keeper_name =
   let ( let* ) = Result.bind in
   let* profile =
     Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name
     |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
   in
   let declared = profile.native_tool_posture in
-  let* _, _, first, remaining =
+  let* _, runtime, first, remaining =
     resolve_runtime_and_posture ~keeper_name ~declared |> Result.map_error snd
   in
+  let declared_servers =
+    not (List.is_empty profile.mcp_servers)
+    && Keeper_masc_tools.is_full
+         (Keeper_meta_contract.masc_tools_for ~keeper_name
+            ~masc_tools_enabled:profile.masc_tools_enabled)
+  in
+  let client (runtime : Runtime_instance.t) posture =
+    posture,
+    (declared_servers
+     && Keeper_native_posture.supports_direct_mcp runtime.execution
+     && Runtime_tool_support.declares_tools runtime)
+  in
   let project runtime_id =
-    Option.bind (Runtime.get_runtime_by_id runtime_id) (fun runtime ->
+    match Runtime.get_runtime_by_id runtime_id with
+    | None -> None, false
+    | Some runtime ->
       (* A spare rejected by the account or client checks cannot run now.
          Inspecting another candidate never authorizes a turn. *)
       match Keeper_native_posture.surface ~keeper_name ~runtime_id ~declared runtime.execution with
-      | Ok posture -> posture
-      | Error _ -> None)
+      | Ok posture -> client runtime posture
+      | Error _ -> None, false
   in
-  Ok (lane_approval_posture ~first ~project remaining)
+  Ok (lane_approval_surface ~declared_servers ~first:(client runtime first) ~project remaining)
+;;
+
+let approval_posture ~base_path ~keeper_name =
+  approval_surface ~base_path ~keeper_name |> Result.map (fun surface -> surface.strongest_posture)
 ;;
 
 let runtime_tool_delivery (runtime : Runtime_instance.t) =
@@ -619,7 +648,7 @@ let to_yojson = function
 
 module For_testing = struct
   let candidate_ids = candidate_ids
-  let lane_approval_posture = lane_approval_posture
+  let lane_approval_surface = lane_approval_surface
 
   let project_with_masc_tools ~masc_tools =
     project ~masc_tools ~lane_addon_conflicts:[] ~lane_addon_unready:[] ~lane_addon_exports:[]

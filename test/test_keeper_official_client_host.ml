@@ -2049,6 +2049,76 @@ ask = ["hands_off"]
   check_launch "the operator released the policy" Native_full
 ;;
 
+let test_approval_holds_declared_servers () =
+  let keeper_name = "approval-and-mcp" in
+  with_declared_keepers [keeper_name] @@ fun ~base_path ->
+  let modes = Keeper_tool_approval_mode.shared () in
+  let set mode =
+    match Keeper_tool_approval_mode.set modes ~base_path ~keeper_name ~actor:"fixture" mode with
+    | Ok _ -> () | Error detail -> fail detail
+  in
+  let previous = Keeper_tool_approval_mode.resolve modes ~keeper_name in
+  Fun.protect ~finally:(fun () -> set previous) @@ fun () ->
+  set Keeper_tool_approval_mode.Yolo;
+  let declaration = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name in
+  let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+  let path = Patchbay_toml.patch_file_path ~config_root ~id:"review" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let patch ~enabled keeper =
+    Out_channel.with_open_text path (fun out ->
+      Printf.fprintf out {|[patch]
+name = "review"
+operator_authority = true
+enabled = %b
+[[outside_text]]
+keeper = %S
+writers = ["guest"]
+ask = ["posts_elsewhere"]
+|} enabled keeper)
+  in
+  let resolve client =
+    match Keeper_native_posture.resolve ~base_path ~keeper_name
+            ~posture_source:Runtime_native_tools.Declared_on_disk client with
+    | Ok value -> value
+    | Error error -> fail (Agent_core.Error.to_string error)
+  in
+  let client = Keeper_native_posture.claude_code claude in
+  check bool "Claude Code has a direct MCP path" true
+    (Keeper_native_posture.supports_direct_mcp (Runtime_execution.Claude_code claude));
+  check bool "Codex does not launch profile servers" false
+    (Keeper_native_posture.supports_direct_mcp (Runtime_execution.Codex_app_server codex));
+  List.iter (fun native ->
+    Out_channel.with_open_text declaration (fun out ->
+      Printf.fprintf out {|[keeper]
+instructions = "fixture"
+[keeper.tools]
+native = %S
+[keeper.tools.mcp_servers]
+docs = "https://example.org/mcp"
+|} (Runtime_native_tools.to_string native));
+    let expect label posture servers =
+      let launch = resolve client in
+      check bool label true (launch.posture = posture);
+      check int label servers (List.length launch.mcp_servers)
+    in
+    let reviewed = match native with
+      | Runtime_native_tools.Native_full -> Runtime_native_tools.Native_read
+      | Native_read | Native_none -> native
+    in
+    expect "no patch" native 1;
+    patch ~enabled:false keeper_name;
+    expect "disabled" native 1;
+    patch ~enabled:true "another";
+    expect "other Keeper" native 1;
+    patch ~enabled:true keeper_name;
+    expect "direct MCP calls cannot be reviewed by the host" reviewed 0;
+    Out_channel.with_open_text path (fun out -> output_string out "[[outside_text]\n");
+    expect "unreadable rules cannot open the direct connection" reviewed 0;
+    Sys.remove path;
+    expect "connection returns when the policy is removed" native 1)
+    [Runtime_native_tools.Native_none; Native_read; Native_full]
+;;
+
 let test_turn_uses_one_native_profile () =
   let keeper_name = "native-settings" in
   with_declared_keepers [keeper_name] @@ fun ~base_path ->
@@ -4179,6 +4249,8 @@ let () =
             test_native_surface_and_run_agree
         ; test_case "a patch still holds after a profile change" `Quick
             test_patch_survives_a_native_posture_change
+        ; test_case "direct MCP follows the active Keeper review policy" `Quick
+            test_approval_holds_declared_servers
         ; test_case "one declaration for native posture, sandbox and MCP" `Quick
             test_turn_uses_one_native_profile
         ; test_case

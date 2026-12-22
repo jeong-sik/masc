@@ -1082,6 +1082,68 @@ let an_id_another_patch_holds_keeps_nobody_out () =
       (List.filter (fun patch -> List.mem patch held) (stored keeper)))
 ;;
 
+let replacing_approval_rules ~broken_cable () =
+  with_keeper (fun keeper ->
+    let module Store = Patchbay_patch_store in
+    let module T = Patchbay_toml in
+    let config = keeper.config and id = "approval-edit" in
+    let config_root = Store.config_root_of config in
+    let path = T.patch_file_path ~config_root ~id in
+    let owner id = T.Owner.of_string (Authz_types.User_id.to_string id) in
+    let save ?(caller = T.Operator (owner keeper.fx.admin_user_id)) replaces toml =
+      Store.save ~config ~caller ~replaces ~id ~toml
+    in
+    let saved = function
+      | Store.Saved doc -> doc
+      | _ -> fail "expected a saved patch"
+    in
+    let header =
+      {|[patch]
+name = "Review"
+operator_authority = true
+enabled = true
+|}
+    in
+    let rule =
+      Printf.sprintf
+        "\n[[outside_text]]\nkeeper = %S\nwriters = [\"guest\"]\nask = [\"hands_off\"]\n"
+        keeper_name
+    in
+    let guarded = header ^ rule in
+    let original = saved (save Store.Nothing guarded) in
+    let revision = Store.Revision (Store.revision original) in
+    if broken_cable then
+      Fs_compat.save_file_atomic path (guarded ^ "\n[[cables]]\nfrom = \"no such jack\"\n")
+      |> require Fun.id;
+    let before = Fs_compat.load_file path in
+    let legacy = header ^ "description = \"outside_text = []\"\n# [[outside_text]]\n" in
+    let clear = "outside_text = []\n" ^ legacy in
+    let omitted replaces =
+      let result = save replaces legacy in
+      check string "no write when the rule section is missing" before (Fs_compat.load_file path);
+      match result with
+      | Store.Save_validation_failure _ -> ()
+      | _ -> fail "a replacement must account for the existing rules"
+    in
+    if not broken_cable then omitted revision;
+    omitted Store.Whatever_is_stored;
+    (match save ~caller:(T.Person (owner keeper.fx.worker_user_id)) Store.Whatever_is_stored clear with
+     | Store.Save_authority_denied _ -> ()
+     | _ -> fail "only an operator may clear these rules");
+    if not broken_cable then
+      (match save (Store.Revision "stale") clear with
+       | Store.Save_revision_conflict _ -> ()
+       | _ -> fail "explicit removal cannot bypass the stored revision");
+    check string "failed writes preserve the file" before (Fs_compat.load_file path);
+    let revised = saved (save Store.Whatever_is_stored (legacy ^ rule)) in
+    check int "editing keeps the rule" 1 (List.length revised.outside_text);
+    let cleared = saved (save (Store.Revision (Store.revision revised)) clear) in
+    check int "explicitly cleared" 0 (List.length cleared.outside_text);
+    check string "clear is durable" (T.to_toml_string cleared) (Fs_compat.load_file path);
+    let ordinary = saved (save (Store.Revision (Store.revision cleared)) legacy) in
+    check int "a patch without rules needs no declaration" 0 (List.length ordinary.outside_text))
+;;
+
 let a_path_that_cannot_be_made_leaves_nothing () =
   with_keeper (fun keeper ->
     let admin = keeper.fx.admin_user_id in
@@ -1158,6 +1220,10 @@ let () =
         ; test_case "a path turned off stays off" `Quick a_path_turned_off_stays_off
         ; test_case "an id another patch holds keeps nobody out" `Quick
             an_id_another_patch_holds_keeps_nobody_out
+        ; test_case "a replacement cannot silently drop approval rules" `Quick
+            (replacing_approval_rules ~broken_cable:false)
+        ; test_case "a broken cable cannot hide approval rules during replacement" `Quick
+            (replacing_approval_rules ~broken_cable:true)
         ; test_case "a path that cannot be made leaves nothing" `Quick
             a_path_that_cannot_be_made_leaves_nothing
         ] )

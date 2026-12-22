@@ -357,6 +357,18 @@ export interface PatchbayPatch {
   /** `[[walks]]` as stored, in the order declared. */
   readonly walks: readonly PatchbayWalk[]
   readonly outsideText?: readonly PatchbayOutsideTextRule[]
+  /** The rules this local edit started from. Never inferred from a refresh. */
+  readonly outsideTextEdit?: {
+    /** The draft and its descendants share the last successful receipt,
+     *  including while Rack is unmounted. Each draft's edits stay immutable. */
+    readonly source: {
+      readonly id: string
+      rules: readonly PatchbayOutsideTextRule[]
+      started: number
+      accepted: number
+    }
+    readonly cleared: boolean
+  }
   readonly cables: readonly PatchbayCable[]
 }
 
@@ -1385,6 +1397,15 @@ function renderTomlStringArray(items: readonly string[]): string {
   return `[${items.map(quoteTomlString).join(', ')}]`
 }
 
+function sameApprovalRules(a: readonly PatchbayOutsideTextRule[], b: readonly PatchbayOutsideTextRule[]): boolean {
+  const sameNames = (left: readonly string[], right: readonly string[]) =>
+    left.length === right.length && left.every((name, i) => name === right[i])
+  return a.length === b.length && a.every((rule, i) => {
+    const other = b[i]!
+    return rule.keeper === other.keeper && sameNames(rule.writers, other.writers) && sameNames(rule.ask, other.ask)
+  })
+}
+
 /**
  * Render canonical TOML 1.0 accepted by `Patchbay_toml.parse_toml ~id`.
  *
@@ -1393,11 +1414,16 @@ function renderTomlStringArray(items: readonly string[]): string {
  * - Forces `operator_authority = true` whenever any cable targets `addon:...in.act:<action>`.
  * - Emits strictly allowed keys per utility kind (`gate` -> `gate`, `switch` -> `branches`).
  */
-export function renderPatchToml(patch: PatchbayPatch): string {
+export function renderPatchToml(patch: PatchbayPatch, stored?: PatchbayPatch | null): string {
+  const edit = patch.outsideTextEdit
+  const clear = edit?.cleared && patch.outsideText?.length === 0 && edit.source.id === patch.id
+    && stored?.id === patch.id && edit.source.rules.length > 0
+    && sameApprovalRules(edit.source.rules, stored.outsideText ?? [])
   const effectiveAuthority = patchRequiresOperatorAuthority(patch)
   const archetype = parseLaneArchetype(patch.archetype ?? null)
   const cover = normalizeLaneCover(patch.cover ?? null)
   const lines: string[] = [
+    ...(clear ? ['outside_text = []', ''] : []),
     '[patch]',
     `name = ${quoteTomlString(patch.name.trim() || patch.id)}`,
     `description = ${quoteTomlString(patch.description)}`,

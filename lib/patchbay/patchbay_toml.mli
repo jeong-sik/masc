@@ -102,7 +102,7 @@ val needs_operator_authority : patch_doc -> bool
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
-    - only [[patch]], [[[utilities]]], [[[walks]]], [[[cables]]] and
+    - only [[patch]], [[[utilities]]], [[[walks]]], [[[outside_text]]], [[[cables]]] and
       [[[bays]]] top-level keys;
     - no unknown keys inside any table and no embedded [id] in [[patch]];
     - each [[[walks]]] table as {!Patchbay_walks.parse_walk} reads it, and a
@@ -117,6 +117,13 @@ val parse_toml : id:string -> string -> (patch_doc, parse_error) result
     The document may be a draft that names no owner yet, so it is read even
     when it is [Shared] and wires a Keeper's connector path. {!authorize_write}
     judges that once the owner is settled. *)
+
+type rule_input = Rules_omitted | Rules_declared
+
+val parse_submission : id:string -> string -> (patch_doc * rule_input, parse_error) result
+(** Like {!parse_toml}, keeping the distinction between an omitted rule
+    section and an explicit top-level [outside_text = []]. Only the
+    latter can clear existing rules when replacing a patch. *)
 
 val parse_stored : id:string -> string -> (patch_doc, parse_error) result
 (** {!parse_toml} for a patch file. A [Shared] patch that wires a connector path

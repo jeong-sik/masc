@@ -6229,6 +6229,17 @@ type presets_listing = {
   unreadable : preset_unreadable list;
 }
 
+type preset_job_by_default = Preset_detail_graphql_t.preset_job_by_default =
+  | Runs
+  | Runs_again
+  | Does_not_run
+
+type preset_job_back_to_default =
+      Preset_detail_graphql_t.preset_job_back_to_default = {
+  job : string;
+  by_default : preset_job_by_default;
+}
+
 type preset_detail = {
   name : string;
   description : string;
@@ -6242,7 +6253,7 @@ type preset_detail = {
   keeper_files : string list;
   assignments : (string * string) list;
   lane_ids : string list;
-  jobs_back_to_default : string list option;
+  jobs_back_to_default : preset_job_back_to_default list option;
 }
 
 type preset_runtime_outcome =

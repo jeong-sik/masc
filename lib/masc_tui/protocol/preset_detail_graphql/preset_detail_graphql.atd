@@ -63,11 +63,22 @@ type preset_snapshot = {
   lanes : preset_lane list;
 }
 
+type preset_job_by_default = [
+  | Runs <json name="RUNS">
+  | Runs_again <json name="RUNS_AGAIN">
+  | Does_not_run <json name="DOES_NOT_RUN">
+] <ocaml repr="classic">
+
+type preset_job_back_to_default = {
+  job : string;
+  by_default <json name="byDefault"> : preset_job_by_default;
+}
+
 type preset_detail_found = {
   preset : preset_snapshot;
   directory : string;
   saved_settings <json name="savedSettings"> : preset_saved_settings;
-  jobs_back_to_default <json name="jobsBackToDefault"> : string list nullable;
+  jobs_back_to_default <json name="jobsBackToDefault"> : preset_job_back_to_default list nullable;
   default_prompts <json name="defaultPrompts"> : preset_default_prompts;
 }
 

@@ -158,8 +158,8 @@ let test_preset_detail_live_roundtrip () =
     [ ("alpha", "default-runtime") ] detail.assignments;
   Alcotest.(check (list string)) "lane_ids" [ "librarian_exact" ]
     detail.lane_ids;
-  Alcotest.(check (option (list string))) "a restore sets no job back"
-    (Some []) detail.jobs_back_to_default;
+  Alcotest.(check bool) "a restore sets no job back" true
+    (detail.jobs_back_to_default = Some []);
   (* 4. Player denied CanReadState -> GraphQL error *)
   let denied_json =
     exec_get_path ~config ~caller:(player_caller ())

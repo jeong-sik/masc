@@ -136,7 +136,7 @@ let add_routes router =
                       | Ok false -> `Assoc ["status", `String "differs"]
                       | Error message -> `Assoc ["status", `String "unavailable"; "reason", `String message] in
                     let back_to_default = match Prompt_preset.jobs_back_to_default ~base_path snapshot with
-                      | Ok jobs -> `List (List.map (fun job -> `String job) jobs)
+                      | Ok jobs -> `List (List.map Prompt_preset.back_to_default_to_json jobs)
                       | Error (_ : string) -> `Null in
                     let files = List.map (fun (entry : Prompt_override_persistence.entry) ->
                         let resolved = Prompt_registry.resolve_prompt entry.key in

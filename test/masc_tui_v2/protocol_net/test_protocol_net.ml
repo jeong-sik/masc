@@ -10146,7 +10146,9 @@ let test_wave4_layer3_wire_codecs () =
                   },
                   "directory": "/tmp/.masc/presets/baseline",
                   "savedSettings": { "status": "DIFFERS", "reason": null },
-                  "jobsBackToDefault": ["librarian_exact"],
+                  "jobsBackToDefault": [
+                    { "job": "librarian_exact", "byDefault": "RUNS_AGAIN" }
+                  ],
                   "defaultPrompts": { "status": "MATCHES", "changes": [] }
                 }
               }
@@ -10156,8 +10158,13 @@ let test_wave4_layer3_wire_codecs () =
     pdet.saved_settings_status;
   Alcotest.(check (list string)) "preset detail lane_ids" [ "verifier_exact" ]
     pdet.lane_ids;
-  Alcotest.(check (option (list string))) "the jobs a restore sets back"
-    (Some [ "librarian_exact" ]) pdet.jobs_back_to_default;
+  Alcotest.(check bool) "the job a restore turns on again" true
+    (pdet.jobs_back_to_default
+    = Some
+        [ { Wire_runtime.job = "librarian_exact"
+          ; by_default = Wire_runtime.Runs_again
+          }
+        ]);
   let prep =
     expect_ok "decode_preset_restore_report"
       (Wire_runtime.decode_preset_restore_report

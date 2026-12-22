@@ -202,9 +202,27 @@ val matches_saved_settings : base_path:string -> snapshot -> (bool, string) resu
     Keepers {!capture} takes. An unreadable
     input makes the comparison unavailable. Does not change the live registry. *)
 
-val jobs_back_to_default : base_path:string -> snapshot -> (string list, string) result
+(** What a job of MASC does once runtime.toml says nothing of it. *)
+type by_default =
+  | Runs  (** In the default order. It is on now too. *)
+  | Runs_again  (** In the default order. It is off now. *)
+  | Does_not_run
+    (** It runs only with an output limit of its own
+        ({!Standalone_lane.states_output_limit}), and then it has none. *)
+[@@deriving enumerate]
+
+val by_default_name : by_default -> string
+
+type back_to_default =
+  { job : Standalone_lane.t
+  ; by_default : by_default
+  }
+
+val back_to_default_to_json : back_to_default -> Yojson.Safe.t
+
+val jobs_back_to_default : base_path:string -> snapshot -> (back_to_default list, string) result
 (** The jobs of MASC that runtime.toml says something of and the snapshot does
-    not hold, by name. Restoring it takes their tables out of the file. *)
+    not hold. Restoring it takes their tables out of the file. *)
 
 val presets_dirname : string
 (** The preset directory below [<base>/.masc]. *)

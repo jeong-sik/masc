@@ -110,7 +110,10 @@ function gqlPresetDetail(raw: ReturnType<typeof show>) {
     savedSettings: rest.saved_settings.status === 'unavailable'
       ? { status: 'UNAVAILABLE', reason: rest.saved_settings.reason }
       : { status: rest.saved_settings.status.toUpperCase(), reason: null },
-    jobsBackToDefault: rest.jobs_back_to_default,
+    jobsBackToDefault: rest.jobs_back_to_default?.map(({ job, by_default }) => ({
+      job,
+      byDefault: by_default.toUpperCase(),
+    })) ?? null,
     defaultPrompts: rest.default_prompts.status === 'differs'
       ? {
           status: 'DIFFERS',
@@ -507,7 +510,12 @@ describe('Runtime → Prompts → 프리셋', () => {
     click('[data-testid="preset-restore"]')
     await flushUi()
     expect(container.querySelector('[data-testid="preset-restore-confirm"]')?.textContent).toContain('_autosave')
-    expect(container.querySelector('[data-testid="preset-jobs-back-to-default"]')?.textContent).toContain('hitl_auto_judge')
+    const jobs = [...container.querySelectorAll('[data-testid="preset-jobs-back-to-default"] li')].map(li => li.textContent?.trim())
+    expect(jobs).toEqual([
+      'hitl_auto_judge: 기본 순서를 따릅니다.',
+      'candle_appraiser: 지금 꺼져 있고, 복원하면 다시 켜집니다.',
+      'librarian_memory: 답 길이 한도가 없어 돌지 않습니다.',
+    ])
     expect(server.posts).toEqual([])
     const catalogReads = server.reads('/api/v1/prompts')
     const showReads = server.reads(SHOW_DEFAULT)

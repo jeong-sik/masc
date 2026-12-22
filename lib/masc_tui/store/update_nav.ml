@@ -7045,13 +7045,37 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
               (match d.jobs_back_to_default with
               | Some [] -> ()
               | Some (_ :: _ as jobs) ->
-                  let jobs = String.concat ", " jobs in
                   push_all
                     (wrap_lines ~width:w
                        (Say.resolve lang
                           (Say.make
-                             ~ko:("  복원하면 설정을 지우고 기본으로 돌아갑니다: " ^ jobs)
-                             ~en:("  back to the default on a restore: " ^ jobs))))
+                             ~ko:"  복원하면 이 프리셋에 없는 작업의 설정을 지웁니다:"
+                             ~en:"  a restore takes out the settings of the jobs the preset does not hold:")));
+                  List.iter
+                    (fun ({ job; by_default } :
+                           Wire_runtime.preset_job_back_to_default) ->
+                      let tone, words =
+                        match by_default with
+                        | Wire_runtime.Runs ->
+                            ( Line_plain
+                            , Say.make ~ko:"기본 순서를 따릅니다"
+                                ~en:"follows the default order" )
+                        | Wire_runtime.Runs_again ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:"지금 꺼져 있고, 복원하면 다시 켜집니다"
+                                ~en:"is off now and runs again" )
+                        | Wire_runtime.Does_not_run ->
+                            ( Line_warn
+                            , Say.make
+                                ~ko:"답 길이 한도가 없어 돌지 않습니다"
+                                ~en:"has no output limit then, so it does not run" )
+                      in
+                      push_all ~tone
+                        (wrap_lines ~width:w
+                           (Printf.sprintf "    %s: %s" job
+                              (Say.resolve lang words))))
+                    jobs
               | None ->
                   push_all
                     (wrap_lines ~width:w

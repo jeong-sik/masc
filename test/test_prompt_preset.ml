@@ -81,7 +81,8 @@ steps = [{ service = "claude-code", model = "claude-haiku-5-5" }]
 ;;
 
 (* What a file can say of a job: its steps, that it is off, its output limit
-   alone. The last is a job of an add-on. *)
+   alone, which [librarian_memory] runs only with. The last is a job of an
+   add-on. *)
 let jobs_table =
   {|[runtime.exact_output_lanes.librarian_exact]
 steps = [
@@ -93,6 +94,9 @@ steps = [
 enabled = false
 
 [runtime.exact_output_lanes.hitl_auto_judge]
+max_output_tokens = 4096
+
+[runtime.exact_output_lanes.librarian_memory]
 max_output_tokens = 4096
 
 [runtime.addon_exact_lanes."team.quiz".author]
@@ -125,6 +129,7 @@ let jobs =
         ]
   ; job (Builtin Verifier) ~enabled:false
   ; job (Builtin Hitl_auto_judge) ~max_output_tokens:4096
+  ; job (Builtin Librarian_memory) ~max_output_tokens:4096
   ; job (Addon (Result.get_ok author)) ~steps:[ step "claude-code" "claude-opus-5-6" ]
   ]
 ;;
@@ -899,9 +904,15 @@ let test_the_autosave_takes_back_the_jobs_a_restore_wrote () =
          "assignments = { routingtest = \"light\", budgettest = \"light\" }\n");
     let (_ : Preset.restore_report) = or_fail (Preset.restore ~base_path "jobs") in
     let autosave = or_fail (Preset.load ~base_path Preset.autosave_name) in
-    Alcotest.(check (list string)) "the jobs named before the undo"
-      [ "hitl_auto_judge"; "verifier_exact" ]
-      (List.sort String.compare (or_fail (Preset.jobs_back_to_default ~base_path autosave)));
+    Alcotest.(check (list (pair string string))) "what the undo leaves of each job it takes out"
+      [ "hitl_auto_judge", "runs"
+      ; "librarian_memory", "does_not_run"
+      ; "verifier_exact", "runs_again"
+      ]
+      (or_fail (Preset.jobs_back_to_default ~base_path autosave)
+       |> List.map (fun ({ job; by_default } : Preset.back_to_default) ->
+         Standalone_lane.to_id job, Preset.by_default_name by_default)
+       |> List.sort compare);
     let undo = or_fail (Preset.restore ~base_path Preset.autosave_name) in
     (match undo.runtime_result with
      | Preset.Runtime_committed _ -> ()

@@ -1705,6 +1705,19 @@ type presets_listing = {
   unreadable : preset_unreadable list;
 }
 
+(** What a job does once runtime.toml says nothing of it. *)
+type preset_job_by_default = Preset_detail_graphql_t.preset_job_by_default =
+  | Runs  (** In the default order. It is on now too. *)
+  | Runs_again  (** In the default order. It is off now. *)
+  | Does_not_run
+      (** It runs only with an output limit of its own, and then it has none. *)
+
+type preset_job_back_to_default =
+      Preset_detail_graphql_t.preset_job_back_to_default = {
+  job : string;
+  by_default : preset_job_by_default;
+}
+
 type preset_detail = {
   name : string;
   description : string;
@@ -1718,7 +1731,7 @@ type preset_detail = {
   keeper_files : string list;
   assignments : (string * string) list;
   lane_ids : string list;
-  jobs_back_to_default : string list option;
+  jobs_back_to_default : preset_job_back_to_default list option;
     (** The jobs whose settings a restore takes away. [None] when the server
         could not read runtime.toml. *)
 }

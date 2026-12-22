@@ -40,7 +40,7 @@ const sounds = ({ notes, events }: Performance) => notes.map(({ id, port, channe
 
 /** The page with one opened song, the songs it played and the pitches of each. */
 async function studio(song: { id: string }, firstTrack: string) {
-  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = [], players: { tickPosition?: number }[] = []
+  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = [], players: { tickPosition: number }[] = []
   let moved: (event: { currentTick: number }) => void = () => {}
   const host = document.createElement('main')
   document.body.append(host)
@@ -65,7 +65,7 @@ async function studio(song: { id: string }, firstTrack: string) {
       const player = {
         positionChanged: { on(listener: typeof moved) { moved = listener } }, finished: { on() {} },
         stateChanged: { on(listener: typeof changed) { changed = listener } },
-        loadSoundFont() {}, stop() {}, destroy() {}, pause() { changed({ state: paused }) },
+        tickPosition: 0, loadSoundFont() {}, stop() {}, destroy() {}, pause() { changed({ state: paused }) },
         loadMidiFile(file: Performance) {
           if (!file.notes.length) return
           files.push(file)
@@ -188,7 +188,7 @@ it('repeats a range to its end when the notes before it stop earlier', async () 
 })
 
 // The player finishes only by playing the last tick. Started after it, it waits in silence.
-it('starts over where nothing is left to play', async () => {
+it('starts where the page stands, and over again where nothing is left to play', async () => {
   const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
   const { field, players } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
     ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
@@ -211,6 +211,20 @@ it('starts over where nothing is left to play', async () => {
   field('play').click()
   expect(field('play').textContent).toBe('일시정지')
   expect(players[0]!.tickPosition).toBe(480)
+
+  // After the range in the pause, which is then taken off.
+  field('play').click()
+  goTo('1200')
+  expect(players[0]!.tickPosition).toBe(959)
+  field('loop').click()
+  field('play').click()
+  expect(players[0]!.tickPosition).toBe(1200)
+
+  field('stop').click()
+  field('play').click()
+  goTo('1920')
+  await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
+  expect(players[1]!.tickPosition).toBe(1919)
 })
 
 // Beside a band's score each of these has Chrome lay the page out again for 30 ms,

@@ -398,10 +398,11 @@ export function mountStudio(host, bridge) {
   }
   // What plays: the range that repeats, or the whole song.
   const played = () => loop ?? { startTick: 0, endTick: maxTick }
+  // The player finishes by playing the last tick. After it, it would wait for sound that never comes.
+  const standAt = (synth, value) => { synth.tickPosition = Math.min(value, played().endTick - 1) }
   function seek(value) {
     entry = null
-    // The player finishes by playing the last tick. After it, it would wait for sound that never comes.
-    if (transport) transport.tickPosition = Math.min(value, played().endTick - 1)
+    if (transport) standAt(transport, value)
     updateTime(value, true)
     if (selected < 0) drawRoll()
   }
@@ -462,8 +463,10 @@ export function mountStudio(host, bridge) {
     // With nothing left to play it starts over.
     if (tick >= endTick) seek(startTick)
     if (transport) {
-      if (mode === 'playing') transport.pause()
-      else if (!transport.play()) throw new Error('재생을 시작할 수 없습니다.')
+      if (mode === 'playing') return transport.pause()
+      // The page can stand where the song or its range had ended before a change in the pause.
+      if (transport.tickPosition !== tick) standAt(transport, tick)
+      if (!transport.play()) throw new Error('재생을 시작할 수 없습니다.')
       return
     }
     endPreview()
@@ -492,7 +495,7 @@ export function mountStudio(host, bridge) {
       synth.loadSoundFont(font, false)
       synth.loadMidiFile(midi)
       setLoop(loop)
-      synth.tickPosition = start
+      standAt(synth, start)
       if (!synth.play()) throw new Error('현재 프로젝트를 재생할 수 없습니다.')
       if (version !== editVersion) refreshSound()
     } catch (error) {

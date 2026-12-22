@@ -174,7 +174,9 @@ let manifest_cache : (string, observation) Hashtbl.t = Hashtbl.create 16
 
 let current entry = Files.current entry.files
 
-let observe ~path =
+type refusal = {error : error; inputs : Files.t list}
+
+let inspect ~path =
   let cached =
     Stdlib.Mutex.protect manifest_cache_mu (fun () ->
       Hashtbl.find_opt manifest_cache path)
@@ -531,10 +533,10 @@ let observe ~path =
   (* An inconsistent candidate must not escape to the worker, even on
      the first load, when there is nothing to invalidate in the cache. *)
   match result with
-  | Error _ as error -> error
+  | Error error -> Error {error; inputs = !tracked_files}
   | Ok entry ->
       if not (current entry) then
-        Error (Io_failure "package changed while reading")
+        Error {error = Io_failure "package changed while reading"; inputs = entry.files}
       else (
         Stdlib.Mutex.protect manifest_cache_mu (fun () ->
           if not (Hashtbl.mem manifest_cache path)
@@ -544,13 +546,19 @@ let observe ~path =
         Ok entry)
 
 let observe_with ~inputs ~path =
-  let* entry = observe ~path in
-  match inputs with
-  | [] -> Ok entry
-  | _ :: _ ->
-      let combined = {entry with files = List.rev_append inputs entry.files} in
-      if current combined then Ok combined
-      else Error (Io_failure "package changed while reading")
+  let observed = inspect ~path in
+  let files = match observed with
+    | Ok entry -> entry.files
+    | Error failure -> failure.inputs in
+  let files = List.rev_append inputs files in
+  match observed, inputs with
+  | Ok _, [] -> observed (* Already checked by [inspect]. *)
+  | _ when not (Files.current files) ->
+      Error {error = Io_failure "package changed while reading"; inputs = files}
+  | Error failure, _ -> Error {failure with inputs = files}
+  | Ok entry, _ -> Ok {entry with files}
+
+let observe ~path = observe_with ~inputs:[] ~path |> Result.map_error (fun failure -> failure.error)
 
 let load ~path = Result.map (fun entry -> entry.package) (observe ~path)
 

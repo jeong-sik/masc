@@ -176,17 +176,28 @@ let within ~workspace path =
 
 let resolve_manifest ~packages = function
   | Installed carried -> Lane_addon_carried.observe_manifest ~packages carried
-  | Operator_path path -> Lane_addon_manifest.observe ~path
+  | Operator_path path -> Lane_addon_manifest.observe_with ~inputs:[] ~path
   | Confined {workspace; path} ->
       let* approved = within ~workspace path
-        |> Result.map_error (fun detail -> Lane_addon_manifest.Invalid_manifest detail) in
+        |> Result.map_error (fun detail ->
+          {Lane_addon_manifest.error = Invalid_manifest detail; inputs = []}) in
       let inputs = if String.equal path approved then []
         else [Files.alias ~path ~resolved:approved] in
       let* observed = Lane_addon_manifest.observe_with ~inputs ~path:approved in
       if String.equal observed.manifest_path approved then Ok observed
-      else Error (Lane_addon_manifest.Io_failure "manifest path changed while reading")
+      else Error {Lane_addon_manifest.error = Io_failure "manifest path changed while reading";
+                  inputs = observed.files}
 
-let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
+type specification = {
+  reference : reference;
+  enabled : bool;
+  max_exact_in_flight : exact_in_flight;
+  authority : authority;
+  run_id : string;
+  package_source : package_source;
+}
+
+let specification ~manifest_scope ~source_path fields =
   let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
     "max_exact_in_flight"; "operator_authority"; "webhooks"] in
   let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
@@ -226,12 +237,12 @@ let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
         | Within_workspace workspace, (Operator_marked | Unmarked) ->
             Confined {workspace; path}
   in
-  let* observed =
-    match resolve_manifest ~packages reference with
-    | Ok observed -> Ok observed
-    | Error (Invalid_manifest detail) -> Error detail
-    | Error (Io_failure detail) -> raise (Sys_error detail)
-  in
+  Ok {reference; enabled; max_exact_in_flight; authority; run_id; package_source}
+
+let bind_package ~source_path ~source_revision ~id fields
+    {reference; enabled; max_exact_in_flight; authority; run_id; package_source}
+    (observed : Lane_addon_manifest.observation) =
+  let directory = Filename.dirname source_path in
   let manifest_path = observed.manifest_path and files = observed.files in
   let package = observed.package in
   (* The worker of a carried package is the one this server's install
@@ -317,7 +328,7 @@ let toml_table bytes =
        | Otoml.TomlTableArray _ ) -> Error "declaration requires a TOML table"
   | exception Otoml.Duplicate_key message -> Error message
 
-let valid_with check_inputs entry =
+let valid_with check_inputs (entry : resolved) =
   let admitted = match entry.reference with
     | Operator_path _ | Installed _ -> true
     | Confined {workspace; path} ->
@@ -326,25 +337,32 @@ let valid_with check_inputs entry =
         | Error _ -> false in
   admitted && check_inputs entry.files
 
+(* Rejection is an input to reconciliation too. Keep every dependency even
+   if the failure occurs inside a schema, or while binding a declaration to
+   an otherwise valid package. Only a validated deployment enters the cache. *)
 let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
-  let failure ?id kind message = Error {source_path; id; kind; message} in
-  let invalid msg = {source_path; id = None; kind = Invalid_declaration; message = msg} in
+  let issue ?id ?(inputs=[]) kind message = {source_path; id; kind; message}, inputs in
+  let invalid detail = issue Invalid_declaration detail in
   let* fields = toml_table bytes |> Result.map_error invalid in
   let* id = text fields "id" |> Result.map_error invalid in
+  let* spec = specification ~manifest_scope ~source_path fields
+    |> Result.map_error (issue ~id Invalid_declaration) in
   try
+    let* observed = resolve_manifest ~packages spec.reference
+      |> Result.map_error (fun ({error; inputs} : Lane_addon_manifest.refusal) ->
+        match error with
+        | Invalid_manifest detail -> issue ~id ~inputs Invalid_declaration detail
+        | Io_failure detail -> issue ~id ~inputs Unreadable detail) in
     let source_revision = Agent_core_sha256.(to_hex (digest_string bytes)) in
-    match decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields with
-    | Error detail -> failure ~id Invalid_declaration detail
-    | Ok entry ->
-        (* Return only a declaration assembled from compatible inputs.
-           A change during the read leaves reconciliation incomplete. *)
-        let entry = match source with
-          | None -> entry
-          | Some file -> {entry with files = file :: entry.files} in
-        if valid_with Files.current entry then Ok entry
-        else failure ~id Unreadable "declaration or package changed while reading"
+    let* entry = bind_package ~source_path ~source_revision ~id fields spec observed
+      |> Result.map_error (issue ~id ~inputs:observed.files Invalid_declaration) in
+    let entry = match source with
+      | None -> entry
+      | Some file -> {entry with files = file :: entry.files} in
+    if valid_with Files.current entry then Ok entry
+    else Error (issue ~id ~inputs:observed.files Unreadable "declaration or package changed while reading")
   with (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
-    failure ~id Unreadable (io_message exn)
+    Error (issue ~id Unreadable (io_message exn))
 
 let declaration_cache_max_entries = 64
 let declaration_cache_mu = Stdlib.Mutex.create ()
@@ -353,7 +371,7 @@ let declaration_cache : (string * string * string, resolved) Hashtbl.t = Hashtbl
 let load_source ~packages ~manifest_scope ~source_path ~source_text =
   parse_declaration ~packages ~manifest_scope ~source_path:(absolute source_path) source_text
   |> Result.map (fun entry -> entry.declaration)
-  |> Result.map_error (fun issue -> issue.message)
+  |> Result.map_error (fun (issue, _) -> issue.message)
 
 type 'a reading = {
   inputs : Files.t list;
@@ -367,7 +385,7 @@ let read_input path parse =
   | Error detail -> {inputs = []; result = Error (issue path Unreadable detail)}
   | Ok (source, bytes) ->
       match parse source bytes with
-      | Error detail -> {inputs = [source]; result = Error detail}
+      | Error (detail, inputs) -> {inputs = source :: inputs; result = Error detail}
       | Ok (inputs, value) -> {inputs; result = Ok value}
 
 let read_declaration ~packages ~workspace source_path =
@@ -445,7 +463,7 @@ let declared_carried ~directory =
   let read path = read_input path (fun file bytes ->
     let+ choice =
       Result.bind (toml_table bytes) package_source_of_fields
-      |> Result.map_error (issue path Invalid_declaration) in
+      |> Result.map_error (fun detail -> issue path Invalid_declaration detail, []) in
     [file], choice) in
   match inventory directory read with
   | Error problem -> [], [problem]

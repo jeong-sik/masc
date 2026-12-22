@@ -18,10 +18,12 @@ val observe : path:string -> (observation, error) result
     the package. A reader composing a larger transaction can check the full
     set again before returning it, independently of cache residency. *)
 
+type refusal = { error : error; inputs : Lane_addon_package_files.t list }
+
 val observe_with :
-  inputs:Lane_addon_package_files.t list -> path:string -> (observation, error) result
-(** Require the additional inputs to agree with the manifest and its
-    schemas. The returned observation includes the entire dependency set. *)
+  inputs:Lane_addon_package_files.t list -> path:string -> (observation, refusal) result
+(** A rejection can change which worker is stopped. Preserve the manifest,
+    schemas and caller's inputs on either outcome for a larger observation. *)
 
 val load : path:string -> (Lane_addon_types.package, error) result
 (** A package is runtime data. Its canonical manifest directory owns relative

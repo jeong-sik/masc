@@ -255,6 +255,19 @@ let broken_directory_link_is_not_empty () = with_directory (fun _root _packages 
   let _, errors = Config.declared_carried ~directory in
   check int "installation observes the same problem" 1 (List.length errors))
 
+let missing_below_a_link () = with_directory (fun root _packages declared ->
+  let parent = Filename.concat root "config" in
+  Unix.symlink declared parent;
+  let directory = Filename.concat (Filename.concat parent "operator") "lane-addons" in
+  let read () = (load_declarations ~directory).complete in
+  check bool "healthy link, never configured" true (read ());
+  Unix.rename declared (declared ^ ".old");
+  check bool "lost the configuration root" false (read ());
+  let _, errors = Config.declared_carried ~directory in
+  check int "setup reports the unavailable root" 1 (List.length errors);
+  Unix.unlink parent;
+  check bool "several absent components" true (read ()))
+
 let directory_and_read_failures () = with_directory (fun root _packages directory ->
   let absent = load_declarations ~directory:(Filename.concat root "absent") in
   check bool "missing declaration directory is a complete empty configuration" true absent.complete;
@@ -1909,11 +1922,11 @@ replacement_check = {read="status", scope="channel", revision="version", tools=%
 (* Both versions are valid at every instant. During replacement a reader
    may detect a change or read either whole version. Check stable reads at
    both ends independently, without making an assertion about scheduling. *)
-let check_exchange left right read =
+let check_exchange ?(before="one") ?(after="two") left right read =
   let exchange () = Fs_compat.exchange_paths left right in
-  check string "original package" "one" (unwrap (read ()));
+  check string "original package" before (unwrap (read ()));
   exchange ();
-  check string "replacement package" "two" (unwrap (read ()));
+  check string "replacement package" after (unwrap (read ()));
   let running = Atomic.make true in
   let worker = Domain.spawn (fun () -> while Atomic.get running do exchange () done) in
   Fun.protect ~finally:(fun () -> Atomic.set running false; Domain.join worker)
@@ -1922,6 +1935,28 @@ let check_exchange left right read =
 
 let output_file path tag =
   write path (Printf.sprintf {|{"type":"object","properties":{"%s":{"type":"string"}},"additionalProperties":false}|} tag)
+
+let shared_package_refusal change () =
+  with_directory (fun workspace packages directory ->
+    let manifest = Filename.concat packages "lane.toml" in
+    let schema = Filename.concat packages "plan.json" in
+    let other = Filename.concat packages "next" in
+    write manifest (package () ^ "\n[world]\nexact_protocol=1\n[world.exact_outputs.plan]\nschema=\"plan.json\"\n");
+    output_file schema "result";
+    List.iter (fun id -> write (Filename.concat directory (id ^ ".toml"))
+      (declaration ~id ~extra:{|exact_outputs = ["plan"]|} msx_binding)) ["left"; "right"];
+    let original, replacement = match change with
+      | `Selection -> manifest, package ()
+      | `Manifest -> manifest, "unclosed = ["
+      | `Schema -> schema, "{" in
+    write other replacement;
+    check_exchange ~before:"accepted" ~after:"rejected" original other (fun () ->
+      let s = Config.load ~packages ~workspace ~directory in
+      if not s.complete then Error "changed inputs" else
+      match s.declarations, s.issues with
+      | [_; _], [] -> Ok "accepted"
+      | [], [{kind = Invalid_declaration; _}; {kind = Invalid_declaration; _}] -> Ok "rejected"
+      | _ -> fail "the same shared package produced incompatible deployment decisions"))
 
 let output_tag (output : Lane_addon_types.exact_output) =
   match Yojson.Safe.Util.member "properties" output.schema with
@@ -2266,6 +2301,10 @@ let search_only_parent () = with_directory (fun root packages _ ->
 let () = run "Lane Add-on declarative composition"
   ["configuration",
     [test_case "a replacement cannot lose a shared installation" `Quick replaced_configuration_directory;
+     test_case "shared selection changes" `Quick (shared_package_refusal `Selection);
+     test_case "shared manifest becomes invalid" `Quick (shared_package_refusal `Manifest);
+     test_case "shared schema becomes invalid" `Quick (shared_package_refusal `Schema);
+     test_case "missing child of an unavailable root" `Quick missing_below_a_link;
      test_case "broken directory link is not empty" `Quick broken_directory_link_is_not_empty;
      test_case "indirect link and folder cannot share a name" `Quick
        (check_schema_group ~linked:true ~mixed:true ~indirect:true);

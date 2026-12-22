@@ -85,7 +85,7 @@ type installation_error =
       (** This binary's own copy has no usable revision. *)
 
 val observe_manifest :
-  packages:string -> id -> (Lane_addon_manifest.observation, Lane_addon_manifest.error) result
+  packages:string -> id -> (Lane_addon_manifest.observation, Lane_addon_manifest.refusal) result
 (** Check the entire installed worker and load its manifest as one package.
     Setup and declarations share this validation. *)
 

@@ -5,6 +5,10 @@ val directory : string -> t
 (** Record the containing directory before reading a set of related files.
     A whole-directory replacement need not alter any member file. *)
 
+val lstat_opt : string -> Unix.stats option
+(** Only a path missing below an available parent is absent. A broken
+    ancestor link raises [Unix.Unix_error] even if the leaf is missing. *)
+
 val list_directory : string -> ((t * string list) option, string) result
 (** List names through the observed directory handle. [Ok None] means
     the entry is absent. A broken link is an unavailable directory. *)

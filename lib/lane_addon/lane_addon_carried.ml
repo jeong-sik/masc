@@ -150,12 +150,12 @@ let io_detail = function
   | exn -> raise exn
 
 let inspect folder id =
-  match Unix.lstat folder with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Not_installed {folder})
+  match Files.lstat_opt folder with
+  | None -> Error (Not_installed {folder})
   | exception (Unix.Unix_error _ as exn) -> Error (Unverified {folder; detail = io_detail exn})
-  | stat when stat.st_kind <> Unix.S_DIR ->
+  | Some stat when stat.st_kind <> Unix.S_DIR ->
       Error (Differs {folder; detail = folder ^ " is not a directory"})
-  | _ ->
+  | Some _ ->
       let expected = List.map (fun file -> file.path, file.contents) (package_files id) in
       let* inputs = Files.verify_tree ~path:folder expected
         |> Result.map_error (function
@@ -211,10 +211,11 @@ let observe_manifest ~packages id =
   let* installed = observe_installed ~packages id
     |> Result.map_error (fun error ->
         let detail = installation_error_to_string id error in
-        match error with
-        | Unverified _ -> Lane_addon_manifest.Io_failure detail
-        | Not_installed _ | Differs _ | Carried_package_invalid _ ->
-            Lane_addon_manifest.Invalid_manifest detail) in
+        let error = match error with
+          | Unverified _ -> Lane_addon_manifest.Io_failure detail
+          | Not_installed _ | Differs _ | Carried_package_invalid _ ->
+              Lane_addon_manifest.Invalid_manifest detail in
+        {Lane_addon_manifest.error; inputs = []}) in
   Lane_addon_manifest.observe_with ~inputs:installed.inputs ~path:installed.manifest_path
 
 type folder_outcome = Written | Already_installed

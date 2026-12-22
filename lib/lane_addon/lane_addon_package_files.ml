@@ -76,11 +76,28 @@ let aliases path resolved =
 let names fd =
   Chain.names fd |> List.filter (fun name -> name <> "." && name <> "..")
 
-let list_directory path =
+let lstat_opt path =
+  let rec available parent =
+    match Unix.lstat parent with
+    | stat when stat.st_kind = Unix.S_DIR -> ()
+    | _ ->
+        if (Unix.stat parent).st_kind <> Unix.S_DIR then
+          raise (Unix.Unix_error (Unix.ENOTDIR, "stat", parent))
+    | exception (Unix.Unix_error (Unix.ENOENT, _, _) as missing) ->
+        let next = Filename.dirname parent in
+        if String.equal parent next then raise missing;
+        available next in
   match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+  | stat -> Some stat
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+      available (Filename.dirname path);
+      None
+
+let list_directory path =
+  match lstat_opt path with
+  | None -> Ok None
   | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
-  | _ ->
+  | Some _ ->
       try
         let resolved = Unix.realpath path in
         let parents = aliases path resolved in

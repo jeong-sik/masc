@@ -617,10 +617,12 @@ type retry_scheduling =
     is. *)
 type outlook =
   | Passes_with_time
-      (** A store that did not answer, or a lock another writer held. *)
+      (** A lock another writer held, or a store or a Task that could not be
+          read or written. A record file that does not decode comes as the same
+          store error, so it is looked at until somebody repairs it. *)
   | Not_known_to_pass
-      (** The step meets the same error again, or the error is text that says
-          neither. *)
+      (** The step is refused the same way again, or the error is text that
+          does not say. *)
 
 (** Why a review stopped without a verdict, or with one that did not reach its
     Task. One constructor per way the Task is left waiting on a producer, an
@@ -2280,9 +2282,8 @@ let reconcile_verification_original_r
                   (Masc_domain.Task_error.InvalidState
                      "original verification execution settled a verdict; wait for completion authority commit"))
            | Pending_no_verdict ->
-             (* The next turn at this review would close the attempt the same
-                way, but a review that could not save its result arms no timer,
-                so none may be coming. *)
+             (* The next turn at this review closes the attempt the same way.
+                The operator need not wait for it. *)
              Ok "the execution ended without a verdict and left no unsettled effect"
          in
          let evaluator_runtime =

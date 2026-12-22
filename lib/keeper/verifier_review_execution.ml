@@ -331,13 +331,15 @@ let observe ~base_path ~original progress =
       if not (String.equal (V.output_contract original) (V.canonical_output_contract ()))
       then Ok (No_verdict {first=ending first;later=List.map ending later;cause=Answer_format_moved})
       else
-      (* Report calls are counted over the whole attempt. A requested report
-         that was never settled recorded nothing: with no settled report it
-         leaves the attempt without a verdict, and beside a settled one it
-         shows the reviewer asked to report more than once. *)
+      (* A requested report that was never settled recorded nothing, and the
+         walk asked the next slot after a call that settled none. So report
+         calls are counted in the calls that settled one: there, another
+         request shows the reviewer asked to report more than once. *)
+      let reporting = List.filter (fun call ->
+        match call.reports with [] -> false | _ :: _ -> true) ended in
       let settled = List.concat_map (fun call ->
-        List.map (fun report -> call.reference,report) call.reports) ended in
-      let requested = List.fold_left (fun total call -> total + call.requested_reports) 0 ended in
+        List.map (fun report -> call.reference,report) call.reports) reporting in
+      let requested = List.fold_left (fun total call -> total + call.requested_reports) 0 reporting in
       match settled,requested with
       | [],_ -> Ok (No_verdict {first=ending first;later=List.map ending later;cause=No_settled_report})
       | [reference,report],1 ->

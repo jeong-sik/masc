@@ -58,15 +58,17 @@ val observe : base_path:string -> original:Verifier_review_original.t ->
     walk that ran the attempt is over: a native journal shows a writer that
     still runs, an official client's session keeps nothing that would.
     Validate all recorded call bindings and read their exact root journals.
-    An execution's ending and its report calls are read apart, and the report
-    calls are counted over every recorded execution: the settled report
-    invocations, and the report calls the recorded provider responses asked
-    for. One settled report that is the only one asked for, admitted and
+    An execution's ending and its report calls are read apart. The settled
+    report invocations are counted over every recorded execution, and the
+    report calls the provider responses asked for over the executions that
+    settled one. One settled report that is the only one its execution asked
+    for, admitted and
     settled successfully, supplies the verdict whatever ended its execution
     afterwards: the handler had already recorded it. A report that was asked
     for and holds no result never reached its handler, whether or not its
-    invocation was opened. With no settled report it leaves the attempt
-    without a verdict; beside a settled one it shows the reviewer asked to
+    invocation was opened. In an execution that settled no report it recorded
+    nothing, and the walk went on to the next slot; beside a settled one of
+    the same execution it shows the reviewer asked to
     report more than once. Under the current answer format, that, any other
     settled report history (a report
     the pre-execution gate refused is settled without an attempt), an

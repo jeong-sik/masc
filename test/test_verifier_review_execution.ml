@@ -505,6 +505,21 @@ let test_report_beside_one_that_never_started_is_not_a_verdict () = with_fixture
   | Awaiting | No_execution | No_verdict _ | Verdict _ ->
     Alcotest.fail "a report beside a second, never started report supplied a verdict or a retry")
 
+(* The first slot asked for its report and was cut before that call started, so
+   the walk asked the next slot, which reported. *)
+let test_report_that_never_started_leaves_a_later_slots_verdict () = with_fixture (fun env sw base_path store original current ->
+  Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds (fun () ->
+    Alcotest.(check (pair int int)) "the first slot's report was requested and never ran" (1,0)
+      (run_native ~cancel_at:Before_report_starts env sw ~base_path ~store ~original ~current
+        [tool_call "unstarted-report" valid]));
+  Alcotest.(check (pair int int)) "the next slot settled its report" (2,1)
+    (run_native env sw ~base_path ~store ~original ~current [tool_call "settled-report" valid]);
+  match X.observe ~base_path ~original (O.progress !current) |> get with
+  | Verdict {AR.verdict=Some (Approve reason);_} ->
+    Alcotest.(check string) "the settled report is the verdict" "checked exact evidence" reason
+  | Verdict _ | Awaiting | Repair_required _ | No_execution | No_verdict _ ->
+    Alcotest.fail "a report that never started hid the next slot's verdict")
+
 let test_report_refused_by_the_gate_is_not_a_verdict () = with_fixture (fun env sw base_path store original current ->
   let providers,handlers=run_native ~block_report:true env sw ~base_path ~store ~original ~current
     [tool_call "refused-report" valid] in
@@ -1403,6 +1418,7 @@ let () =
     Alcotest.test_case "reviewer cancelled after its report keeps the verdict" `Quick test_reviewer_cancelled_after_its_report_keeps_the_verdict;
     Alcotest.test_case "reviewer failing after its report keeps the verdict" `Quick test_reviewer_failing_after_its_report_keeps_the_verdict;
     Alcotest.test_case "report beside one that never started is not a verdict" `Quick test_report_beside_one_that_never_started_is_not_a_verdict;
+    Alcotest.test_case "report that never started leaves a later slot's verdict" `Quick test_report_that_never_started_leaves_a_later_slots_verdict;
     Alcotest.test_case "report refused by the gate is not a verdict" `Quick test_report_refused_by_the_gate_is_not_a_verdict;
     Alcotest.test_case "reports from two executions cannot recover" `Quick test_reports_from_two_executions_cannot_recover;
     Alcotest.test_case "reviewer process ending before any report ends without a verdict" `Quick test_reviewer_process_ending_before_any_report_ends_without_a_verdict;

@@ -46,6 +46,23 @@ type load_error =
 
 type verification_scope = All_verifications | Verification of string
 
+(* [Load_store_unavailable] is a store that may come back. A binding, a key or
+   an input the store refuses is refused again the next time, so it is the
+   original that is wrong. A record file that does not decode still comes from
+   the store as [Store_unavailable]. *)
+let load_error_of_owner (error : Owner.error) =
+  match error with
+  | Owner.Store_unavailable _ -> Load_store_unavailable (Owner.error_to_string error)
+  | Owner.Binding_conflict | Owner.Invalid_identity _ | Owner.Invalid_request _ ->
+    Corrupt_original (Owner.error_to_string error)
+
+let load_error_of_update (error : Owner.update_error) =
+  match error with
+  | Owner.Ownership_error error -> load_error_of_owner error
+  (* The record moved on: the next look reads what it holds by then. *)
+  | Owner.State_conflict -> Load_store_unavailable (Owner.update_error_to_string error)
+  | Owner.Invalid_transition _ -> Corrupt_original (Owner.update_error_to_string error)
+
 let map_retain_error ~request_id (err : Owner.error) : retain_error =
   match err with
   | Owner.Binding_conflict -> Already_retained request_id
@@ -109,12 +126,7 @@ let load ~store ~verification_id ~attempt =
     |> Result.map_error (fun detail -> Corrupt_original detail)
   in
   let* existing =
-    Owner.load ~store ~scope ~request_id
-    |> Result.map_error (function
-      | Owner.Store_unavailable detail -> Load_store_unavailable detail
-      | Owner.Binding_conflict -> Load_store_unavailable "verifier review owner binding conflict"
-      | Owner.Invalid_identity detail -> Load_store_unavailable detail
-      | Owner.Invalid_request detail -> Load_store_unavailable detail)
+    Owner.load ~store ~scope ~request_id |> Result.map_error load_error_of_owner
   in
   match existing with
   | None -> Error Not_found
@@ -149,7 +161,7 @@ let load_for_destination ~store ~verification_id ~attempt ~installation_id ~pack
   let* request_id = attempt_request_id ~verification_id ~attempt
     |> Result.map_error (fun detail -> Corrupt_original detail) in
   let* existing = Owner.load ~store ~scope ~request_id
-    |> Result.map_error (fun error -> Load_store_unavailable (Owner.error_to_string error)) in
+    |> Result.map_error load_error_of_owner in
   match existing with
   | None -> Error Not_found
   | Some record ->
@@ -178,7 +190,7 @@ let load_retained ~store ~verification_id ~attempt ~installation_id ~package_id 
   let* request_id = attempt_request_id ~verification_id ~attempt
     |> Result.map_error (fun d -> Corrupt_original d) in
   let* record = Owner.load ~store ~scope ~request_id
-    |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e)) in
+    |> Result.map_error load_error_of_owner in
   match record with
   | None -> Error Not_found
   | Some record ->
@@ -188,7 +200,7 @@ let load_retained ~store ~verification_id ~attempt ~installation_id ~package_id 
 
 let advance_events_with ~publish ~store retained events =
   match publish ~store ~expected:retained.record ~events with
-  | Error error -> Error (Load_store_unavailable (Owner.update_error_to_string error))
+  | Error error -> Error (load_error_of_update error)
   | Ok (Owner.Unconfirmed detail) -> Error (Load_store_unavailable
       ("verifier progress publication unconfirmed; restore original before any effect: " ^ detail))
   | Ok (Owner.Already_stored _) when List.exists (function Progress.Dispatch_intended -> true
@@ -549,7 +561,7 @@ let selected_records ~store ~selection =
   match selection with
   | All_verifications ->
     Owner.load_scope ~store ~scope
-    |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e))
+    |> Result.map_error load_error_of_owner
   | Verification verification_id when String.trim verification_id = "" ->
     Error (Corrupt_original "verifier selection requires a non-blank verification_id")
   | Verification verification_id ->
@@ -588,7 +600,7 @@ let selected_records ~store ~selection =
     in
     let* loaded =
       Owner.load_scope_matching ~store ~scope ~keep ~verify_skipped
-      |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e))
+      |> Result.map_error load_error_of_owner
     in
     let* records = loaded in
     let* selected = List.fold_left (fun acc record ->
@@ -657,7 +669,7 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
     let* request_id=attempt_request_id ~verification_id ~attempt:(V.attempt child)
       |> Result.map_error corrupt in
     let* successor=Owner.prepare_successor ~store ~scope ~request_id ~request:(V.to_json child)
-      |> Result.map_error (fun e -> Load (Load_store_unavailable (Owner.error_to_string e))) in
+      |> Result.map_error (fun error -> Load (load_error_of_owner error)) in
     let* parent=advance ~store parent (Progress.Successor_intended successor) |> loaded in
     let* child=retain_child parent successor child |> loaded in Ok (V.attempt child.original) in
   let rec walk parent rest =
@@ -667,7 +679,7 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
       let* child = loaded (match rest with
         | child::_ -> Ok child.original
         | [] -> let* json = Owner.load_successor_request ~store ~scope successor
-            |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e)) in
+            |> Result.map_error load_error_of_owner in
           V.of_json json |> Result.map_error (fun d -> Corrupt_original d)) in
       let* expected_key=attempt_request_id ~verification_id ~attempt:(V.attempt child)
         |> Result.map_error corrupt in

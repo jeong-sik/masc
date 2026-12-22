@@ -95,33 +95,6 @@ val binding_for_provider
     the wizard will not guess. The installer and the seed-config guard read
     the same rule from here. *)
 
-val provider_model_rows :
-  ?defaults:Runtime_schema.config -> ?declarations:Llm_provider.Catalog_snapshot.t ->
-  string -> (Yojson.Safe.t, string) result
-(** Catalog rows served by one named provider, for the setup wizard's named
-    catalog sources: id, [model_key] for rendering, label, declared context,
-    accepted reasoning efforts and capabilities resolved against the provider's own
-    wire kind. A default effort requires an unambiguous, supported declaration
-    for that exact provider and wire model in [defaults] (the binary's
-    runtime.toml by default). Image input carries only an explicit row or inherited base
-    declaration; absent metadata stays null. Scoped rows shadow permitted bare rows with the same whole id.
-    Bare rows require the provider's [serves_bare_models] declaration.
-    Rows without a positive declared context are omitted — the
-    wizard cannot pin a runtime entry for them. An unknown provider id is an
-    [Error] naming the available providers. [declarations] selects an admitted
-    catalog, with the installed catalog used only when omitted. *)
-
 val account_groups_json : Runtime_schema.config -> Yojson.Safe.t
 (** Groups resolved in the server environment from this exact parsed configuration,
     using the runtime credential-location scope. No credential paths are exposed. *)
-
-val acp_model_rows :
-  client:Runtime_official_cli_install.client -> Runtime_schema.config -> Yojson.Safe.t
-(** Enabled bindings for one supported ACP driver with a declared context
-    and an explicit model. The client's dynamic default is omitted.
-    [id] identifies the binding, [api_name] is sent to the client. Two windows
-    for one API model remain independently selectable. No credentials are read. *)
-
-val installed_acp_model_rows :
-  client:Runtime_official_cli_install.client -> (Yojson.Safe.t, string) result
-(** {!acp_model_rows} from the runtime.toml embedded in this binary. *)

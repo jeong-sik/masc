@@ -2,8 +2,8 @@
     catalog suggests for Codex or Claude Code. A row is a suggestion, not proof
     that an account may use the model; nothing here asks the client.
 
-    [runtime-model-list], [runtime-model-info] and the setup routes that
-    declare an account read the same rule from here. *)
+    The list of a service on the models screens and the setup routes that
+    declare an account read the rule from here. *)
 
 type client =
   | Claude_code

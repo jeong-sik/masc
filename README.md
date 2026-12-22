@@ -396,7 +396,7 @@ has joined.
 
 | Location under `<base-path>/.masc/` | Purpose |
 |---|---|
-| `config/runtime.toml` | Providers, model assignments, runtime lanes and TUI settings |
+| `config/runtime.toml` | Model accounts, the orders they are called in, internal jobs and TUI settings |
 | `config/keepers/<name>.toml` | Keeper instructions, optional `group`, activation, sandbox and tool settings |
 | `config/sandbox-image-builds.toml` | Promoted sandbox builds on this host, managed by `masc sandbox-image` |
 | `config/repositories.toml` | Repositories shown in **Infra → Repos & Changes** |

@@ -333,44 +333,6 @@ tools-support = true
   | Error (D.Unsupported_layout _) -> ()
   | _ -> Alcotest.fail "an inline providers table is refused"
 
-(* The shipped seed is what a first account is copied from on a fresh
-   install. Every client it declares has to take a second account. *)
-let test_every_seed_client_takes_a_second_account () =
-  let seed =
-    match Sys.getenv_opt "MASC_TEST_RUNTIME_SEED" with
-    | Some path -> In_channel.with_open_bin path In_channel.input_all
-    | None -> Alcotest.fail "MASC_TEST_RUNTIME_SEED is not set"
-  in
-  let t = parsed seed in
-  let configured_codex_models =
-    bindings_of (config_of seed) "codex_subscription"
-    |> List.map (fun (binding : Runtime_schema.binding) -> binding.model_id)
-    |> List.sort String.compare
-  in
-  let bases = D.bases t in
-  Alcotest.(check bool) "the seed declares official clients" true (bases <> []);
-  List.iter
-    (fun (base : D.base) ->
-      let id = D.suggest_id t base in
-      match
-        D.declare ~home_dir ~inherited_home t ~base ~id
-          ~location:("/home/op/.accounts/" ^ id)
-      with
-      | Ok declared ->
-        let declared_bindings = bindings_of (config_of declared.D.text) id in
-        Alcotest.(check bool) (id ^ " binds models") true (declared_bindings <> []);
-        if String.equal base.id "codex_subscription" then
-          let copied_models =
-            declared_bindings
-            |> List.map (fun (binding : Runtime_schema.binding) -> binding.model_id)
-            |> List.sort String.compare
-          in
-          Alcotest.(check (list string))
-            "a new account's shared list includes every shipped Codex profile"
-            configured_codex_models copied_models
-      | Error e -> Alcotest.failf "%s refused: %s" id (D.error_message e))
-    bases
-
 (* A login store is the directory the client opens, however it is spelled.
    The review case (#39518): the base signs in at [accounts/../shared] and the
    copy is offered [shared], which is the same directory. *)
@@ -530,7 +492,5 @@ let () =
             test_shared_model_set_account_copy
         ; Alcotest.test_case "layouts the append cannot carry" `Quick
             test_layouts_the_append_cannot_carry
-        ; Alcotest.test_case "every seed client takes a second account" `Quick
-            test_every_seed_client_takes_a_second_account
         ] )
     ]

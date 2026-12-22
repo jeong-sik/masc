@@ -38,21 +38,6 @@ class NativeDiscovery(unittest.TestCase):
                 result = self.invoke()
                 self.assertNotEqual(result.returncode, 0)
 
-    def test_provider_catalog_carries_exact_model_image_capability(self):
-        result = subprocess.run([BINARY, 'runtime-model-list', '--provider', 'glm-coding'],
-                                capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        models = {row['id']: row for row in json.loads(result.stdout)['models']}
-        self.assertIs(models['glm-5.3-flash'].get('supports_image_input'), True)
-        self.assertIsNone(models['glm-5.3'].get('supports_image_input'))
-
-    def test_provider_catalog_preserves_explicit_inherited_image_declaration(self):
-        result = subprocess.run([BINARY, 'runtime-model-list', '--provider', 'claude'],
-                                capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        models = {row['id']: row for row in json.loads(result.stdout)['models']}
-        self.assertIs(models['claude-sonnet-5-5'].get('supports_image_input'), True)
-
     def test_named_provider_discovery_joins_only_its_exact_catalog_model(self):
         self.respond = lambda path: (200, {}, {'data': [
             dict(id='glm-5.3-flash'), dict(id='glm-5.3-flash-unknown'), dict(id='glm-5.3')]})

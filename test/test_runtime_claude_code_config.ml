@@ -201,6 +201,70 @@ let test_below_floor_window_rejects_the_whole_file () =
   check bool "no default runtime is published" true (Option.is_none after_default)
 ;;
 
+(* The old tables state the window on the model's row, and a binding below the
+   floor has a refusal of its own. *)
+let test_below_floor_binding_rejects_the_whole_file () =
+  let floor = Runtime_claude_code.autocompact_window_floor_tokens in
+  let binding_tables sonnet_window =
+    Printf.sprintf
+      "[providers.claude_code]\n\
+       protocol = \"claude-code\"\n\
+       command = \"claude\"\n\
+       \n\
+       [models.claude-code-valid]\n\
+       api-name = \"claude-opus-4-5\"\n\
+       max-context = %d\n\
+       \n\
+       [models.claude-code-sonnet]\n\
+       api-name = \"claude-sonnet-4-5\"\n\
+       max-context = %d\n\
+       \n\
+       [claude_code.claude-code-valid]\n\
+       \n\
+       [claude_code.claude-code-sonnet]\n\
+       \n\
+       [runtime]\n\
+       default = \"claude_code.claude-code-valid\"\n"
+      floor
+      sonnet_window
+  in
+  (let path, loaded = load_typed (binding_tables floor) in
+   match loaded with
+   | Error failure ->
+     failf
+       "multi-binding config at the floor must load: %s"
+       (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+   | Ok (runtimes, default, _, _, _) ->
+     check int "both bindings load at the floor" 2 (List.length runtimes);
+     check string "default is the valid sibling" "claude_code.claude-code-valid" default.id);
+  List.iter
+    (fun window ->
+       let path, loaded = load_typed (binding_tables window) in
+       match loaded with
+       | Error
+           (Runtime_config_error.Client_compact_window_below_floor
+              { runtime_id; declared_window; client_floor }) ->
+         check string "rejected runtime id" "claude_code.claude-code-sonnet" runtime_id;
+         check int "declared window" window declared_window;
+         check int "client floor matches constant" floor client_floor
+       | Error failure ->
+         failf
+           "expected Client_compact_window_below_floor, got: %s"
+           (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+       | Ok (runtimes, _, _, _, _) ->
+         failf
+           "below-floor claude_code window (%d) must reject the whole file, but loaded %d binding(s)"
+           window
+           (List.length runtimes))
+    [ 8192; floor - 1 ];
+  let _, init_result, after_ids, after_default =
+    init_default_isolated (binding_tables 8192)
+  in
+  check bool "init_default refuses the whole file" true (Result.is_error init_result);
+  check (list string) "no bindings are loaded after refusal" [] after_ids;
+  check bool "no default runtime is published" true (Option.is_none after_default)
+;;
+
 let test_window_floor_boundary_accepts_floor_and_rejects_one_below () =
   let floor = Runtime_claude_code.autocompact_window_floor_tokens in
   (let path, loaded = load_typed (runtime_toml ~max_context:floor ()) in
@@ -238,6 +302,10 @@ let () =
             "below-floor window (8192) rejects the whole file"
             `Quick
             test_below_floor_window_rejects_the_whole_file
+        ; test_case
+            "a binding below the floor rejects the whole file"
+            `Quick
+            test_below_floor_binding_rejects_the_whole_file
         ; test_case
             "window floor boundary accepts floor and rejects floor - 1"
             `Quick

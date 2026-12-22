@@ -3,6 +3,7 @@ module Text = Runtime_config_text
 module Editor = Toml_line_editor
 module Orders = Runtime_toml_orders
 module Services = Runtime_toml_services
+module New_account = Runtime_new_account
 module Admission = Runtime_order_admission
 module Effort = Llm_provider.Reasoning_effort
 module Keeper_name = Keeper_id.Keeper_name
@@ -75,9 +76,25 @@ type change =
       { seat : Runtime_schema.media_seat
       ; step : Runtime_schema.order_step option
       }
+  | Disconnect_account of
+      { account : string
+      ; with_steps : bool
+      }
   | Set_context_cap of int option
 
+type call =
+  { order : string
+  ; model : string
+  ; effort : Llm_provider.Reasoning_effort.t option
+  }
+
+type connection =
+  { account : Runtime_new_account.t
+  ; call : call option
+  }
+
 type refusal =
+  | Already_connected of string
   | Order_absent of string
   | Order_exists of string
   | Order_in_use of
@@ -148,15 +165,17 @@ let that_say_something = List.filter (fun job -> not (says_nothing job))
 
 (* What the changes made so far come to. [config] holds the accounts, the
    services and the routes as they stand, and the lanes the file writes by
-   hand; the steps are kept apart, as the file states them. [names] are the
-   orders the file already had and that are still there, each with its name then
-   and now. *)
+   hand; the steps are kept apart, as the file states them. [known] are the
+   steps the file already had, with the place each stood in: they may wait for
+   an account, and one the request writes may not. [names] are the orders the
+   file already had and that are still there, each with its name then and now. *)
 type state =
   { text : string
   ; config : Schema.config
   ; orders : order list
   ; jobs : job list
   ; seats : seat list
+  ; known : (Schema.step_place * Schema.order_step) list
   ; names : (string * string) list
   }
 
@@ -585,42 +604,42 @@ let each_once steps =
   |> List.rev
 ;;
 
-(* The change that writes each list of steps anew where one gives way. *)
+(* The changes that write each list of steps [anew] gives another for. A job
+   left without a step follows the default order, and MASC fills a seat left
+   without one. *)
+let rewritten anew state =
+  List.filter_map
+    (fun (order : order) ->
+       Option.map (fun steps -> Set_order { order with steps }) (anew order.steps))
+    state.orders
+  @ List.filter_map
+      (fun (job : job) ->
+         Option.bind job.steps anew
+         |> Option.map (fun steps ->
+           Set_job
+             { job = job.owner
+             ; steps = Some (if List.is_empty steps then None else Some steps)
+             ; enabled = None
+             ; max_output_tokens = None
+             }))
+      state.jobs
+  @ List.filter_map
+      (fun (seat, step) ->
+         Option.bind step (fun step -> anew [ step ])
+         |> Option.map (fun steps -> Set_media { seat; step = List.nth_opt steps 0 }))
+      state.seats
+;;
+
 let replacements ~service ~model ~effort ~by state =
   let gives_way (step : Schema.order_step) =
     calls ~service ~model step
     && (Option.is_none effort || Option.equal Effort.equal effort step.effort)
   in
-  let anew steps change =
-    if List.exists gives_way steps
-    then
-      Some
-        (change
-           (each_once
-              (List.map (fun step -> if gives_way step then replaced by step else step) steps)))
-    else None
-  in
-  List.filter_map
-    (fun (order : order) -> anew order.steps (fun steps -> Set_order { order with steps }))
-    state.orders
-  @ List.filter_map
-      (fun (job : job) ->
-         Option.bind job.steps (fun steps ->
-           anew steps (fun steps ->
-             Set_job
-               { job = job.owner
-               ; steps = Some (Some steps)
-               ; enabled = None
-               ; max_output_tokens = None
-               })))
-      state.jobs
-  @ List.filter_map
-      (fun (seat, step) ->
-         match step with
-         | Some step when gives_way step ->
-           Some (Set_media { seat; step = Some (replaced by step) })
-         | Some _ | None -> None)
-      state.seats
+  let replace step = if gives_way step then replaced by step else step in
+  rewritten
+    (fun steps ->
+       if List.exists gives_way steps then Some (each_once (List.map replace steps)) else None)
+    state
 ;;
 
 (* What the file says of a model of a service, key by key. The loader has read
@@ -762,13 +781,29 @@ let set_service ~service ~accounts ~start state =
       ] )
 ;;
 
-let set_account ~account ~enabled ~label ~max_concurrent state =
-  let table = [ Ns.(key Providers); account ] in
-  let path = Editor.render_path table in
-  let* before =
-    List.find_opt (fun (known : Schema.provider) -> String.equal known.id account) state.config.providers
-    |> Option.to_result ~none:(invalid path "no account has this name")
+let account_segments account = [ Ns.(key Providers); account ]
+
+let find_account state account =
+  List.find_opt (fun (known : Schema.provider) -> String.equal known.id account) state.config.providers
+  |> Option.to_result
+       ~none:(invalid (Editor.render_path (account_segments account)) "no account has this name")
+;;
+
+(* A service whose file names no account answers with those that are on. *)
+let with_accounts (config : Schema.config) providers =
+  let settle (service : Schema.service) =
+    match service.accounts with
+    | In_order _ -> service
+    | Only _ | Nobody | Undecided _ ->
+      { service with accounts = Services.unstated_accounts ~providers service.name }
   in
+  with_services { config with providers } (List.map settle config.orders.services)
+;;
+
+let set_account ~account ~enabled ~label ~max_concurrent state =
+  let table = account_segments account in
+  let path = Editor.render_path table in
+  let* before = find_account state account in
   let enabled = changed Bool.equal before.enabled enabled in
   let label = changed String.equal before.display_name label in
   let max_concurrent = changed (Option.equal Int.equal) before.max_concurrent max_concurrent in
@@ -800,16 +835,7 @@ let set_account ~account ~enabled ~label ~max_concurrent state =
       (fun (known : Schema.provider) -> if String.equal known.id account then after else known)
       state.config.providers
   in
-  let settle (service : Schema.service) =
-    match service.accounts with
-    | In_order _ -> service
-    | Only _ | Nobody | Undecided _ ->
-      { service with accounts = Services.unstated_accounts ~providers service.name }
-  in
-  let config =
-    with_services { state.config with providers } (List.map settle state.config.orders.services)
-  in
-  ( { state with text; config }
+  ( { state with text; config = with_accounts state.config providers }
   , Some
       [ Set_account
           { account
@@ -818,6 +844,191 @@ let set_account ~account ~enabled ~label ~max_concurrent state =
           ; max_concurrent = Option.map (fun _ -> before.max_concurrent) max_concurrent
           }
       ] )
+;;
+
+let both undo later =
+  match undo, later with
+  | Some undo, Some later -> Some (undo @ later)
+  | None, (Some _ | None) | Some _, None -> None
+;;
+
+(* Its table goes to the end of the file, and it answers last. A service whose
+   one account the file did not name gets both named: of two the loader asks
+   which comes first. *)
+let connect_account { account; call } state =
+  let provider = New_account.provider account in
+  let service = Schema.service_of_provider provider in
+  let* () =
+    match New_account.connected_already state.config account with
+    | Some known -> Error [ Already_connected known.id ]
+    | None -> Ok ()
+  in
+  let before = find_service state service in
+  let services =
+    match before with
+    | Some _ -> state.config.orders.services
+    | None ->
+      { Schema.name = service; accounts = Nobody; start = Runtime_lane.Fixed; models = [] }
+      :: state.config.orders.services
+  in
+  let text =
+    if String.equal state.text "" || String.ends_with ~suffix:"\n" state.text
+    then state.text
+    else state.text ^ "\n"
+  in
+  let state =
+    { state with
+      text = text ^ "\n" ^ New_account.table account
+    ; config =
+        with_accounts
+          (with_services state.config services)
+          (state.config.providers @ [ provider ])
+    }
+  in
+  let* state, back =
+    match before with
+    | None | Some { accounts = Nobody; _ } -> Ok (state, Some [])
+    | Some { accounts = Only first; start; _ } ->
+      set_service ~service ~accounts:(Some [ first; provider.id ]) ~start state
+    | Some { accounts = In_order known | Undecided known; start; _ } ->
+      set_service ~service ~accounts:(Some (known @ [ provider.id ])) ~start state
+  in
+  let+ state, called_back =
+    match call with
+    | None -> Ok (state, Some [])
+    | Some { order; model; effort } ->
+      let* order = existing_order state order in
+      let step : Schema.order_step =
+        { service; model; effort; thinking = None; accounts = None; request = [] }
+      in
+      set_order { order with steps = order.steps @ [ step ] } state
+  in
+  ( state
+  , both
+      called_back
+      (both back (Some [ Disconnect_account { account = provider.id; with_steps = false } ])) )
+;;
+
+(* The table and every table under it, wherever each stands. *)
+let without_tables text segments =
+  let is_under = List_util.is_prefix ~equal:String.equal segments in
+  let rec without text =
+    match List.find_opt is_under (Editor.table_paths text) with
+    | None -> Ok text
+    | Some path ->
+      let* text = remove_section text ~path:(Editor.render_path path) in
+      without text
+  in
+  let* text = without text in
+  let* toml = toml_of text in
+  if Option.is_none (Otoml.find_opt toml Fun.id segments)
+  then Ok text
+  else Error (no_section (Editor.render_path segments) "removed")
+;;
+
+(* The accounts that are on and answer the step. *)
+let answering state (step : Schema.order_step) =
+  let is_on account =
+    List.exists
+      (fun (known : Schema.provider) -> known.enabled && String.equal known.id account)
+      state.config.providers
+  in
+  match Schema.accounts_of_step ~services:state.config.orders.services step with
+  | In_order accounts -> Ok (List.filter is_on accounts)
+  | Only account -> Ok [ account ]
+  | Nobody -> Ok []
+  | Undecided accounts -> Error (step.service, accounts)
+;;
+
+let is_silent state step =
+  match answering state step with
+  | Ok [] -> true
+  | Ok (_ :: _) | Error _ -> false
+;;
+
+(* What the file says of a service that no account answers for any more. The
+   loader refuses a table under a name neither an account nor the catalog
+   has. *)
+let without_service service state =
+  if Admission.knows_service state.config service
+  then
+    Result.map fst (set_service ~service ~accounts:None ~start:Runtime_lane.Fixed state)
+  else (
+    let+ text = without_tables state.text (Services.table_segments service) in
+    let others =
+      List.filter
+        (fun (known : Schema.service) -> not (Runtime_service.equal known.name service))
+        state.config.orders.services
+    in
+    { state with text; config = with_services state.config others })
+;;
+
+(* The state without the account, and the changes that take it out of the steps.
+   No order may be left without a step. *)
+let without_account ~account ~with_steps before =
+  let* gone = find_account before account in
+  let service = Schema.service_of_provider gone in
+  let without = List.filter (fun name -> not (String.equal name account)) in
+  let step_without (step : Schema.order_step) =
+    { step with accounts = Option.map without step.accounts }
+  in
+  let* text = without_tables before.text (account_segments account) in
+  let providers =
+    List.filter
+      (fun (known : Schema.provider) -> not (String.equal known.id account))
+      before.config.providers
+  in
+  let state =
+    { before with
+      text
+    ; config = with_accounts before.config providers
+    ; known = List.map (fun (place, step) -> place, step_without step) before.known
+    }
+  in
+  let is_of_service known = Runtime_service.equal (Schema.service_of_provider known) service in
+  let* state =
+    if not (List.exists is_of_service providers)
+    then without_service service state
+    else (
+      match find_service state service with
+      | Some { accounts = In_order known; start; _ } when List.mem account known ->
+        Result.map fst (set_service ~service ~accounts:(Some (without known)) ~start state)
+      | Some { accounts = In_order _ | Only _ | Nobody | Undecided _; _ } | None -> Ok state)
+  in
+  let is_unknown_now = not (Admission.knows_service state.config service) in
+  (* A step that waited for an account before goes on waiting, while its service
+     is still one the loader takes. *)
+  let is_lost (step : Schema.order_step) =
+    let after = step_without step in
+    match after.accounts with
+    | Some [] -> true
+    | Some (_ :: _) | None ->
+      (is_unknown_now && Runtime_service.equal step.service service)
+      || ((not (is_silent before step)) && is_silent state after)
+  in
+  let refusals ((place : Schema.step_place), steps) =
+    let lost =
+      List.mapi (fun index step -> index, step) steps
+      |> List.filter (fun (_, step) -> is_lost step)
+    in
+    let nobody step = Nobody_answers { place; step } in
+    let is_emptied =
+      match place with
+      | Order _ -> List.compare_lengths lost steps = 0
+      | Job _ | Seat _ -> false
+    in
+    (if with_steps then [] else List.map (fun (index, _) -> nobody (Some index)) lost)
+    @ if is_emptied then [ nobody None ] else []
+  in
+  let left steps =
+    let left =
+      List.filter (fun step -> not (is_lost step)) steps |> List.map step_without |> each_once
+    in
+    if List.equal Schema.equal_order_step left steps then None else Some left
+  in
+  match List.concat_map refusals (steps_by_place before) with
+  | _ :: _ as refusals -> Error refusals
+  | [] -> Ok (state, rewritten left before)
 ;;
 
 let set_context_cap cap state =
@@ -866,6 +1077,10 @@ let rec make state = function
     set_job ~job ~steps ~enabled ~max_output_tokens state
   | Forget_job job -> forget_job job state
   | Set_media { seat; step } -> set_media ~seat ~step state
+  | Disconnect_account { account; with_steps } ->
+    let* state, changes = without_account ~account ~with_steps state in
+    let+ state, (_ : change list option) = make_all state changes in
+    state, None
   | Set_context_cap cap -> set_context_cap cap state
 
 (* The last change is taken back first. One that left the text as it was has
@@ -876,32 +1091,9 @@ and make_all state changes =
        let* state, undo = made in
        let+ next, back = make state change in
        let back = if String.equal next.text state.text then Some [] else back in
-       ( next
-       , match back, undo with
-         | Some back, Some later -> Some (back @ later)
-         | None, (Some _ | None) | Some _, None -> None ))
+       next, both back undo)
     (Ok (state, Some []))
     changes
-;;
-
-(* The accounts that are on and answer the step. *)
-let answering state (step : Schema.order_step) =
-  let is_on account =
-    List.exists
-      (fun (known : Schema.provider) -> known.enabled && String.equal known.id account)
-      state.config.providers
-  in
-  match Schema.accounts_of_step ~services:state.config.orders.services step with
-  | In_order accounts -> Ok (List.filter is_on accounts)
-  | Only account -> Ok [ account ]
-  | Nobody -> Ok []
-  | Undecided accounts -> Error (step.service, accounts)
-;;
-
-let is_silent state step =
-  match answering state step with
-  | Ok [] -> true
-  | Ok (_ :: _) | Error _ -> false
 ;;
 
 (* A step that names no account, or one its service does not have. *)
@@ -921,17 +1113,14 @@ let misnames_accounts state (step : Schema.order_step) =
 
 (* The steps this request writes: the ones the file did not have, wherever it
    had them. *)
-let written_steps ~before state =
-  let numbered state =
-    List.concat_map
-      (fun (place, steps) -> List.mapi (fun index step -> place, index, step) steps)
-      (steps_by_place state)
-  in
-  Admission.unmatched
-    ~here:(fun (left, _, _) (right, _, _) -> Schema.equal_step_place left right)
-    ~alike:(fun (_, _, left) (_, _, right) -> Schema.equal_order_step left right)
-    (numbered before)
-    (numbered state)
+let written_steps state =
+  List.concat_map
+    (fun (place, steps) -> List.mapi (fun index step -> place, index, step) steps)
+    (steps_by_place state)
+  |> Admission.unmatched
+       ~here:(fun (place, _, _) (known, _) -> Schema.equal_step_place place known)
+       ~alike:(fun (_, _, step) (_, known) -> Schema.equal_order_step step known)
+       state.known
 ;;
 
 (* A job that is off calls nobody. *)
@@ -943,7 +1132,7 @@ let walked state =
    has to have somebody to call. A place nobody answered before, as a job in the
    file can be, may go on so. *)
 let unanswered ~before state =
-  let written = written_steps ~before state in
+  let written = written_steps state in
   let waited place =
     List.exists
       (fun (known, steps) ->
@@ -1046,13 +1235,22 @@ let without_order_lanes (config : Schema.config) =
 ;;
 
 let state_of ~text (config : Schema.config) =
-  { text
-  ; config = without_order_lanes config
-  ; orders = List.map stated_order config.orders.declared
-  ; jobs = that_say_something (List.map stated_job config.exact_output_lane_decls)
-  ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
-  ; names = List.map (fun (order : Schema.order) -> order.id, order.id) config.orders.declared
-  }
+  let state =
+    { text
+    ; config = without_order_lanes config
+    ; orders = List.map stated_order config.orders.declared
+    ; jobs = that_say_something (List.map stated_job config.exact_output_lane_decls)
+    ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
+    ; known = []
+    ; names = List.map (fun (order : Schema.order) -> order.id, order.id) config.orders.declared
+    }
+  in
+  let known =
+    List.concat_map
+      (fun (place, steps) -> List.map (fun step -> place, step) steps)
+      (steps_by_place state)
+  in
+  { state with known }
 ;;
 
 (* The text as the loader reads it. A person may write the steps of a place apart
@@ -1087,17 +1285,26 @@ let read_back state =
            }))
 ;;
 
-let plan ~content (config : Schema.config) changes =
-  let before = state_of ~text:content config in
-  let* state, undo = make_all before changes in
+(* What no single change can judge, since a later one may mend it. *)
+let planned ~before (state, undo) =
   match undecided state @ unanswered ~before state @ without_a_limit state with
   | [] ->
     let+ config = read_back state in
     { text = state.text
     ; config
     ; undo
-    ; comments_lost = Editor.comment_count state.text < Editor.comment_count content
+    ; comments_lost = Editor.comment_count state.text < Editor.comment_count before.text
     ; order_names = state.names
     }
   | _ :: _ as refusals -> Error refusals
+;;
+
+let plan ~content config changes =
+  let before = state_of ~text:content config in
+  Result.bind (make_all before changes) (planned ~before)
+;;
+
+let connect ~content config connection =
+  let before = state_of ~text:content config in
+  Result.bind (connect_account connection before) (planned ~before)
 ;;

@@ -54,6 +54,10 @@ val login_arguments : Runtime_official_cli_install.client -> string list
 val of_choice : Runtime_setup_spec.choice -> client option
 (** The supported sign-in adapter for a setup choice. *)
 
+val of_service : Runtime_service.t -> client option
+(** The client masc signs in to for the service. [None] for one a person signs
+    in to at a terminal, and for a service that takes a key. *)
+
 type operator_refusal = Inherited_home | Unsupported_connection
 
 val operator_account :

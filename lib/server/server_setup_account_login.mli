@@ -46,8 +46,9 @@ val sign_in_browser : owner -> (Runtime_setup_login_client.browser, string) resu
 
 val start : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
-(** Starts the account login stream. The body is [integration_id] and an
-    optional [terminal_size]. [auth_hints=1] in the start request opts into
+(** Starts the account login stream. The body is [integration_id], or for the
+    operator the [service] a new account is of ({!subject}), and an optional
+    [terminal_size]. [auth_hints=1] in the start request opts into
     [auth_url] and [device_code] events. The default stream retains the
     original set of events for existing clients. *)
 
@@ -172,18 +173,27 @@ val key_account_home_kind_at
   -> integration_id:Authz_types.Integration_id.t
   -> Runtime_key_account_files.home_kind
 
+(** Whom a login signs in. *)
+type subject =
+  | Row of { integration_id : string; expected_scope_id : string option }
+    (** The account a row of the setup inventory stands for. *)
+  | New_account of Runtime_service.t
+    (** An account of a model service that no provider declares yet, whatever
+        the names the declared ones have. Its receipt has the name of the
+        service as [integration_id]. *)
+
 module For_testing : sig
   val account_of
     :  owner
     -> Runtime_schema.config
-    -> integration_id:string
+    -> subject
     -> Runtime_setup_login_client.client
     -> (Runtime_setup_login_client.account, string) result
 
   val note_signed_in
     :  owner
     -> Runtime_schema.config
-    -> integration_id:string
+    -> subject
     -> asked_at:float
     -> Runtime_setup_login_client.observation
     -> unit

@@ -603,9 +603,10 @@ let validate_ollama_only_binding_fields
 (* [admission-priority-run-limit] orders the queue for an account's permits.
    Only an HTTP request admitted through [max-concurrent] waits in that
    queue: official-client runtimes run outside it, and a binding without
-   [max-concurrent] is not admitted. A provider whose bindings cannot use
-   the limit would carry a declaration that orders nothing, so it is refused
-   here, naming the provider. *)
+   [max-concurrent] is not admitted. The provider's own [max-concurrent] is
+   every binding's, also of the bindings an order brings later. A provider
+   nothing of which can use the limit would carry a declaration that orders
+   nothing, so it is refused here, naming the provider. *)
 let validate_priority_run_limit_providers
       (providers : Runtime_schema.provider list)
       (bindings : Runtime_schema.binding list)
@@ -643,13 +644,14 @@ let validate_priority_run_limit_providers
           | Runtime_schema.Vertex_gemini_api
           | Runtime_schema.Ollama_api ->
             if
-              List.exists
-                (fun (binding : Runtime_schema.binding) ->
-                   String.equal binding.provider_id provider.id
-                   && Option.is_some binding.max_concurrent)
-                bindings
+              Option.is_some provider.max_concurrent
+              || List.exists
+                   (fun (binding : Runtime_schema.binding) ->
+                      String.equal binding.provider_id provider.id
+                      && Option.is_some binding.max_concurrent)
+                   bindings
             then []
-            else refuse "none of its bindings declares max-concurrent"))
+            else refuse "neither it nor any of its bindings declares max-concurrent"))
     providers
 ;;
 

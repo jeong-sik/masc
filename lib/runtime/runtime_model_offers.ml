@@ -59,6 +59,24 @@ let of_client snapshot (service : Runtime_service.t) client =
     |> List.rev
 ;;
 
+let of_acp_client snapshot (service : Runtime_service.t) =
+  List.map
+    (fun ({ id = model; efforts; max_context = _ } : Runtime_model_services.client_model) ->
+       { model
+       ; window = Catalog.max_context snapshot service ~model
+       ; efforts
+       ; thinking_switch = false
+       ; takes_tools = true
+       ; takes_images =
+           Option.map
+             (fun (row : Llm_provider.Capabilities.capabilities) -> row.supports_image_input)
+             (Catalog.client_row service ~model)
+       ; makes_images = None
+       ; described = false
+       })
+    (Catalog.client_models service)
+;;
+
 let of_provider snapshot (service : Runtime_service.t) name =
   if not (Catalog.knows snapshot service)
   then []
@@ -97,11 +115,13 @@ let describe
     | None -> Option.bind listed of_listed
   in
   let efforts =
-    Catalog.efforts
-      snapshot
-      service.name
-      ~model:spec.api_name
-      ~stated:(stated (fun capabilities -> capabilities.accepted_reasoning_efforts))
+    or_listed
+      (Catalog.efforts
+         snapshot
+         service.name
+         ~model:spec.api_name
+         ~stated:(stated (fun capabilities -> capabilities.accepted_reasoning_efforts)))
+      (fun offer -> offer.efforts)
   in
   let is_http =
     match service.name with
@@ -137,7 +157,7 @@ let of_service snapshot (service : Runtime_schema.service) =
     | Claude_code -> of_client snapshot service.name Client.Claude_code
     | Codex -> of_client snapshot service.name Client.Codex
     | Http name -> of_provider snapshot service.name name
-    | Acp _ -> []
+    | Acp _ -> of_acp_client snapshot service.name
   in
   let offer_of (model : Runtime_schema.service_model) =
     List.find_opt (fun offer -> String.equal offer.model model.spec.api_name) listed

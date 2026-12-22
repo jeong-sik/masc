@@ -38,6 +38,9 @@ val client_row_of_config : Runtime_schema.config -> Runtime_setup_login_client.n
     none. *)
 val resolve_login_target : Runtime_setup_login_client.client -> command:string ->
   (login_target, error) result
+val login_target_of_service : Runtime_service.t -> (login_target, error) result
+(** The client a new account of the service signs in with, under the name it
+    installs as. [Unsupported_connection] when masc runs no sign-in of it. *)
 
 val config_path : base_path:string -> string
 (** The runtime.toml {!config} reads, [<base_path>/.masc/config/runtime.toml].

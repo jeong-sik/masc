@@ -331,11 +331,9 @@ jobs:
       - name: Build the stored-result filter
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/tmp/cargo \
+            docker run --rm --user "$(id -u):$(id -g)" \
               -v "$PWD/tools/result-filter:/src" -w /src rust:1.92-bullseye \
-              sh -c 'export RUSTUP_HOME=/tmp/rustup PATH="/usr/local/cargo/bin:$PATH" &&
-                rustup toolchain install 1.92.0 --profile minimal --target wasm32-unknown-unknown &&
-                cargo +1.92.0 build --release --locked'
+              sh -c 'rustup toolchain install && cargo build --release --locked'
           else
             cd tools/result-filter
             rustup toolchain install

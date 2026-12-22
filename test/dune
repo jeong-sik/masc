@@ -426,6 +426,7 @@
 (include stanzas/test_graphql_hive_settings.inc)
 (include stanzas/test_graphql_hive_publish.inc)
 (include stanzas/test_graphql_hive_status.inc)
+(include stanzas/test_graphql_models.inc)
 (include stanzas/test_graphql_hive_usage.inc)
 (include stanzas/test_graphql_hive_usage_reporter.inc)
 (include stanzas/test_graphql_hive_usage_fiber.inc)

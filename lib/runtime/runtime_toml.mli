@@ -79,6 +79,9 @@ val parse_string : string -> (Runtime_schema.config, parse_error list) result
 val parse_file : string -> (Runtime_schema.config, parse_error list) result
 (** Parse a TOML file into a Runtime config. *)
 
+val read_file : string -> (string * Runtime_schema.config, parse_error list) result
+(** {!parse_file} with the text it parsed. *)
+
 val parse_typesafeai :
   shipped:(unit -> (Otoml.t, string) result)
   -> Otoml.t

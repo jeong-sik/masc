@@ -50,6 +50,12 @@ val read_source : login_source -> (t, missing) result
 (** Read and interpret that selected source once, with the existing regular-file
     restriction and IO/error/cancellation boundary. No process cache is used. *)
 
+type login
+(** Whom the client signs in as, for telling that two homes hold one login and
+    so share its limits. The ids in it are compared and never shown. *)
+
+val same_login : login -> login -> bool
+
 type account = {
   email : t;
   plan : string list;
@@ -59,6 +65,10 @@ type account = {
           [oauthAccount.organizationType], [organizationRateLimitTier],
           [userRateLimitTier] (key names read on 2026-11-25). Antigravity: none.
           The labels describe the account for display. *)
+  login : login option;
+      (** Codex: the ID token's [chatgpt_account_id] and [chatgpt_user_id].
+          Claude Code: [oauthAccount.organizationUuid] and [accountUuid].
+          Antigravity: the email. [None] when an id is missing. *)
 }
 
 val read_account : login_source -> (account, missing) result

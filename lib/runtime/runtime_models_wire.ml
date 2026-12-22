@@ -221,18 +221,16 @@ let service_json service = text (Runtime_service.name service)
 (* A key only when there is something to say. *)
 let said key write = Option.fold ~none:[] ~some:(fun value -> [ key, write value ])
 
+let request_value_to_yojson : Schema.request_value -> Yojson.Safe.t = function
+  | Text value -> text value
+  | Whole number -> whole number
+  | Fraction number -> `Float number
+  | Flag value -> flag value
+  | Texts values -> texts values
+;;
+
 let request_json request : Yojson.Safe.t =
-  `Assoc
-    (List.map
-       (fun (key, (value : Schema.request_value)) ->
-          ( key
-          , match value with
-            | Text value -> text value
-            | Whole number -> whole number
-            | Fraction number -> `Float number
-            | Flag value -> flag value
-            | Texts values -> texts values ))
-       request)
+  `Assoc (List.map (fun (key, value) -> key, request_value_to_yojson value) request)
 ;;
 
 let step_json (step : Schema.order_step) : Yojson.Safe.t =
@@ -305,22 +303,18 @@ let change_to_yojson change : Yojson.Safe.t =
 
 (* --- Refusals --- *)
 
-let seat_text ~preset ~seat = preset ^ "." ^ Fusion_policy.seat_kind_key seat
-
 let reference_fields references : json_fields =
-  let named read = List.filter_map read references in
-  [ ( "keepers"
-    , texts
-        (named (function
-           | Text.Keeper_assignment keeper -> Some keeper
-           | Default_runtime | Spare_lane | Fusion_seat _ -> None)) )
+  let keepers =
+    List.filter_map
+      (function
+        | Text.Keeper_assignment keeper -> Some keeper
+        | Default_runtime | Spare_lane | Fusion_seat _ -> None)
+      references
+  in
+  [ "keepers", texts keepers
   ; "default", flag (List.mem Text.Default_runtime references)
   ; "spare", flag (List.mem Text.Spare_lane references)
-  ; ( "fusion_seats"
-    , texts
-        (named (function
-           | Text.Fusion_seat { preset; seat } -> Some (seat_text ~preset ~seat)
-           | Keeper_assignment _ | Default_runtime | Spare_lane -> None)) )
+  ; "fusion_seats", texts (Text.fusion_seats references)
   ]
 ;;
 

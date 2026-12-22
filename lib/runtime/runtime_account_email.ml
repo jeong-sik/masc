@@ -89,9 +89,42 @@ let plan_at paths json =
     | Ok (Some (`String text)) -> Option.map to_string (of_string text)
     | Ok (None | Some _) | Error _ -> None) paths
 
-type account = { email : t; plan : string list }
+type login =
+  | Codex_login of
+      { workspace : string
+      ; user : string
+      }
+  | Claude_login of
+      { organization : string
+      ; person : string
+      }
+  | Google_login of string
 
-let codex_plan_paths = [ [ "https://api.openai.com/auth"; "chatgpt_plan_type" ] ]
+let same_login left right =
+  match left, right with
+  | Codex_login left, Codex_login right ->
+    String.equal left.workspace right.workspace && String.equal left.user right.user
+  | Claude_login left, Claude_login right ->
+    String.equal left.organization right.organization && String.equal left.person right.person
+  | Google_login left, Google_login right -> String.equal left right
+  | (Codex_login _ | Claude_login _ | Google_login _), _ -> false
+
+type account = { email : t; plan : string list; login : login option }
+
+(* Both ids or nothing: one of them alone is shared by logins with limits of
+   their own, as two people of one workspace have. *)
+let ids_at first second json ~login =
+  let id path =
+    match at path json with
+    | Ok (Some (`String id)) when String.trim id <> "" -> Some id
+    | Ok (None | Some _) | Error _ -> None
+  in
+  match id first, id second with
+  | Some first, Some second -> Some (login first second)
+  | Some _, None | None, (Some _ | None) -> None
+
+let codex_claim key = [ "https://api.openai.com/auth"; key ]
+let codex_plan_paths = [ codex_claim "chatgpt_plan_type" ]
 
 let claude_plan_paths =
   List.map (fun key -> [ "oauthAccount"; key ])
@@ -105,12 +138,30 @@ let codex_account bytes =
   | Some token ->
     let* claims = id_token_claims token in
     let* email = email_at [ "email" ] claims in
-    Ok { email; plan = plan_at codex_plan_paths claims }
+    Ok
+      { email
+      ; plan = plan_at codex_plan_paths claims
+      ; login =
+          ids_at
+            (codex_claim "chatgpt_account_id")
+            (codex_claim "chatgpt_user_id")
+            claims
+            ~login:(fun workspace user -> Codex_login { workspace; user })
+      }
 
 let claude_account bytes =
   let* json = parse bytes in
   let* email = email_at [ "oauthAccount"; "emailAddress" ] json in
-  Ok { email; plan = plan_at claude_plan_paths json }
+  Ok
+    { email
+    ; plan = plan_at claude_plan_paths json
+    ; login =
+        ids_at
+          [ "oauthAccount"; "organizationUuid" ]
+          [ "oauthAccount"; "accountUuid" ]
+          json
+          ~login:(fun organization person -> Claude_login { organization; person })
+    }
 
 let of_codex_auth bytes =
   let* json = parse bytes in
@@ -306,7 +357,10 @@ let read_account = function
       ~cache:account_login_cache
       ~tag:"google_acct"
       path
-      (fun bytes -> Result.map (fun email -> { email; plan = [] }) (of_google_oauth bytes))
+      (fun bytes ->
+         Result.map
+           (fun email -> { email; plan = []; login = Some (Google_login (to_string email)) })
+           (of_google_oauth bytes))
 
 let read_home client ~account_home = Result.bind (home_source client ~account_home) read_account
 
@@ -345,7 +399,7 @@ let observe_providers ~read providers =
   List.rev observations
 
 let account_fields = function
-  | Ok { email; plan } ->
+  | Ok { email; plan; login = _ } ->
     [ "state", `String "read"; "email", `String (to_string email)
     ; "plan", `List (List.map (fun label -> `String label) plan) ]
   | Error missing -> [ "state", `String "not_read"; "cause", `String (missing_to_wire missing) ]

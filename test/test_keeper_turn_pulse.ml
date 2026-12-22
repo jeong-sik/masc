@@ -266,6 +266,53 @@ let test_seed_reads_what_the_logs_can_tell () =
            (seeded config "looped-primary" = None)))
 ;;
 
+let last_answer = function
+  | Some { Pulse.last_answer = Some { at; runtime_id }; _ } -> Some (runtime_id, at)
+  | Some { Pulse.last_answer = None; _ } | None -> None
+;;
+
+let answer = Alcotest.(option (pair string (float 0.001)))
+
+(* The models screen names what answered a keeper last, before and after a
+   restart. *)
+let test_the_last_answer_is_the_latest_one () =
+  let line ~slot ~outcome ~runtime =
+    Printf.sprintf
+      {|{"event":"turn","ts_unix":%.1f,"outcome":"%s","execution_path":"autonomous_cycle","provider_context":{"executed_runtime_id":%s}}|}
+      (at_slot slot)
+      outcome
+      runtime
+  in
+  with_workspace (fun config log_path ->
+    write_lines
+      (log_path "answered")
+      [ line ~slot:90 ~outcome:"success" ~runtime:{|"a.first"|}
+      ; line ~slot:91 ~outcome:"success" ~runtime:{|"b.second"|}
+      ; line ~slot:92 ~outcome:"error" ~runtime:{|"c.third"|}
+      ; line ~slot:93 ~outcome:"success" ~runtime:"null"
+      ; line ~slot:94 ~outcome:"input_required" ~runtime:{|"c.third"|}
+      ];
+    Alcotest.check
+      answer
+      "turns that failed, that name no runtime or that ended asking for input are read past"
+      (Some ("b.second", at_slot 91))
+      (last_answer (seeded config "answered"));
+    let base_path = config.Masc.Workspace.base_path in
+    let note slot runtime_id =
+      Pulse.note_answer ~base_path ~keeper_name:"answered" ~at:(at_slot slot) ~runtime_id;
+      last_answer (Pulse.get ~base_path ~keeper_name:"answered")
+    in
+    Alcotest.check answer "a later answer takes its place" (Some ("d.fourth", at_slot 95)) (note 95 "d.fourth");
+    Alcotest.check answer "an earlier one does not" (Some ("d.fourth", at_slot 95)) (note 94 "a.first");
+    Alcotest.(check int)
+      "an answer is not a turn"
+      5
+      (List.fold_left
+         (fun sum ({ tally = { ok; rested; failed }; _ } : Pulse.slot) -> sum + ok + rested + failed)
+         0
+         (get_exn ~base_path ~keeper_name:"answered").slots))
+;;
+
 let slot_count = function
   | Some (pulse : Pulse.pulse) -> List.length pulse.slots
   | None -> Alcotest.fail "expected a seeded pulse"
@@ -526,6 +573,8 @@ let () =
             test_seed_drops_turns_stamped_after_now
         ; Alcotest.test_case "seed knows a long log from its oldest read turn" `Quick
             test_seed_knows_a_long_log_from_its_oldest_read_turn
+        ; Alcotest.test_case "the last answer is the latest one" `Quick
+            test_the_last_answer_is_the_latest_one
         ; Alcotest.test_case "seed leaves a recorded keeper alone" `Quick
             test_seed_leaves_a_recorded_keeper_alone
         ] )

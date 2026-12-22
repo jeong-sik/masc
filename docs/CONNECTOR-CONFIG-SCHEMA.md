@@ -805,11 +805,17 @@ are never rendered as live controls.
 
 #### File delivery on replies and approved posts
 
-Settings shows the most recent receipt per service, operation and message
-state. A confirmed message can also be the latest problem if any of its
-files are missing or unconfirmed. Both links open the same scoped timeline
-entry. The timeline retains older file outcomes when a newer receipt of
-the same kind and state replaces the summary.
+Within the reader's workspace or personal scope, `GET /api/v1/external-activity/latest`
+or `GET /api/v1/external-activity/mine/latest` returns the newest receipt for
+each combination of service, kind and message state. Settings selects the
+latest inbound message, ambient observation (if any), confirmed outbound
+message and problem for each service from those receipts.
+
+A confirmed message with missing or unconfirmed files can fill both the
+outbound and problem slots. In that case both links open the same timeline
+entry in the selected scope. A newer receipt with the same service, kind
+and message state replaces it in the summary. The timeline retains the
+older file outcomes.
 
 Slack and Discord replies, approved file posts and Discord operator replies
 can include `uploads`, an ordered list of file groups. The reader must have access to the activity, even if that row has

@@ -257,34 +257,19 @@ connectivity check on a non-interactive install. `--sandbox` is used with
 | `<prefix>/masc-deployment-preflight-helper` | Helper binary for the execution-environment preflight |
 | `<prefix>/masc-check-runtime-deployment-preflight` | Script that runs the preflight |
 | `<prefix>/.masc-releases/<receipt-hash>/` | Dashboard from the same commit as the server, the server executable, and the verification receipt |
-| `<base-path>/.masc/config/` | Runtime configuration and the default configuration seed. The model catalog, tools, and prompts used in operation come from embedded assets; `AGENT_CORE_MODEL_CATALOG` can explicitly replace the whole model catalog (see below) |
+| `<base-path>/.masc/config/` | Runtime configuration and the default configuration seed. The model catalog, tools, and prompts used in operation come from embedded assets |
 | `<base-path>/.masc/microvm/shim/` | exec shim for Linux guests and its SHA256 sidecar. Can be skipped with `--no-guest-shim` |
 
-### Replacing the model catalog
+### The model catalog
 
-`AGENT_CORE_MODEL_CATALOG` points at a file that replaces the embedded catalog
-whole. A replacement is not a patch: nothing from the embedded catalog is kept,
-and nothing is derived from `runtime.toml` to fill a gap.
+The model catalog is built into the binary. List a provider's models and
+context limits with `masc runtime-model-list --provider <id>` and
+`masc runtime-model-info <model> --provider <id>`. ACP choices come from the
+client bindings in the built-in `runtime.toml`. Listing a model does not verify
+account access.
 
-Set the same file for the server and the shell that runs setup. Inspect
-a provider's models and context limits with `masc runtime-model-list --provider <id>`
-and `masc runtime-model-info <model> --provider <id>`. Codex and Claude Code
-suggestions also come from this file. ACP choices come from the client
-bindings in the built-in `runtime.toml`. If the selected catalog cannot be
-read, `runtime-setup-render`, `runtime-setup-inventory` and `runtime-setup-batch`
-report its path before any write. Listing a model does not verify account access.
-
-With the embedded catalog the
-server builds one exact-output target per runtime binding it finds in
-`runtime.toml`; with a replacement file it builds none, and the lanes named in
-`[runtime.exact_output_lanes.*]` resolve to nothing. The mandatory lanes then
-fail to publish and the server exits with `exact-output resolver-and-lane
-registry`.
-
-A replacement file therefore has to declare its own `[[targets]]` rows, one per
-slot any lane names. `packages/agent_core/models.toml` in the source tree has
-none -- it is the provider and model half of the catalog -- so a copy of it is
-not a working replacement on its own.
+Declare a model the catalog does not have in `runtime.toml`, under
+`[models.<id>]` and `[models.<id>.capabilities]`.
 
 The **installed binary** provisions the built-in skills (including `browser-lanes`)
 and no Keeper: create the first one on the Patchbay once a model and an

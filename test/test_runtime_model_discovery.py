@@ -81,43 +81,6 @@ class NativeDiscovery(unittest.TestCase):
         self.assertIsNone(models['gpt-6.1-sol'])
         self.assertIsNone(models['unreported-model'])
 
-    def test_discovery_uses_the_selected_catalog_for_missing_endpoint_metadata(self):
-        catalog = Path(self.home.name, 'replacement.toml')
-        catalog.write_text("""
-[[providers]]
-id = "glm-coding"
-kind = "openai_compat"
-base_url = "https://example.invalid/v1"
-request_path = "/chat/completions"
-auth = "api-key"
-capabilities_base = "openai_chat"
-
-[[models]]
-model_id = "glm-5.3-flash"
-provider_name = "glm-coding"
-base = "openai_chat"
-supports_image_input = false
-max_context_tokens = 8192
-""")
-        self.respond = lambda path: (200, {}, {'data': [dict(id='glm-5.3-flash')]})
-        result = self.invoke_catalog_fixture(provider_id='glm-coding', catalog=catalog)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIs(json.loads(result.stdout)['models'][0]['supports_image_input'], False)
-
-    def test_unreadable_catalog_prevents_discovery_and_preload(self):
-        missing = Path(self.home.name, 'missing.toml')
-        result = self.invoke('ollama', catalog=missing)
-        spec = Path(self.home.name, 'connection.json')
-        load = subprocess.run([BINARY, 'runtime-serving-context', '--spec', str(spec),
-                               '--model', 'fixture', '--load'],
-                              env=dict(os.environ, AGENT_CORE_MODEL_CATALOG=str(missing)),
-                              capture_output=True, text=True, timeout=30)
-        self.assertEqual(self.calls, [])
-        self.assertEqual(self.posts, [])
-        for run in (result, load):
-            self.assertNotEqual(run.returncode, 0)
-            self.assertIn(str(missing), run.stderr)
-
     def test_explicit_endpoint_image_disable_survives_catalog_join(self):
         self.respond = lambda path: (200, {}, {'data': [
             dict(id='glm-5.3-flash', supports_image_input=False)]})
@@ -169,15 +132,13 @@ max_context_tokens = 8192
         self.respond = lambda path: (200, {}, {'data': []})
         self.respond_post = lambda path, body: (200, {})
 
-    def invoke(self, choice: str = 'openai_compatible', catalog=None, **fields):
+    def invoke(self, choice: str = 'openai_compatible', **fields):
         spec = Path(self.home.name, 'connection.json')
         spec.write_text(json.dumps(dict(choice=choice, endpoint=self.endpoint, **fields)))
         env = dict(os.environ, HOME=self.home.name, XDG_CONFIG_HOME=self.home.name + '/config')
         for key in list(env):
             if key.startswith('MASC_') or key.startswith('AGENT_CORE_') or key in ('OPENAI_API_KEY', 'OLLAMA_CLOUD_API_KEY', 'OLLAMA_API_KEY'):
                 env.pop(key)
-        if catalog is not None:
-            env['AGENT_CORE_MODEL_CATALOG'] = str(catalog)
         return subprocess.run([BINARY, 'runtime-discover-models', '--spec', str(spec)],
                               capture_output=True, text=True, env=env, timeout=30)
 

@@ -242,29 +242,17 @@ bash /tmp/masc-install.sh --version "$TAG" \
 | `<prefix>/masc-deployment-preflight-helper` | 실행 환경 사전점검 보조 바이너리 |
 | `<prefix>/masc-check-runtime-deployment-preflight` | 사전점검 실행 스크립트 |
 | `<prefix>/.masc-releases/<receipt-hash>/` | 서버와 같은 커밋의 대시보드, 서버 실행 파일, 검증 receipt |
-| `<base-path>/.masc/config/` | runtime 설정 및 기본 설정 seed. 운영 중 모델 카탈로그·도구·프롬프트는 내장 자산을 사용하며, `AGENT_CORE_MODEL_CATALOG`로 모델 카탈로그 전체를 명시적으로 교체할 수 있음(아래 참고) |
+| `<base-path>/.masc/config/` | runtime 설정 및 기본 설정 seed. 운영 중 모델 카탈로그·도구·프롬프트는 내장 자산을 사용함 |
 | `<base-path>/.masc/microvm/shim/` | Linux guest용 exec shim과 SHA256 sidecar. `--no-guest-shim`으로 생략 가능 |
 
-### 모델 카탈로그를 통째로 바꿀 때
+### 모델 카탈로그
 
-`AGENT_CORE_MODEL_CATALOG` 가 가리키는 파일은 내장 카탈로그를 **통째로** 대신합니다.
-일부만 덮는 게 아니라서, 내장 카탈로그에서 남는 것도 없고 `runtime.toml` 에서 채워 주는 것도 없습니다.
+모델 카탈로그는 바이너리에 들어 있습니다. `masc runtime-model-list --provider <id>` 와
+`masc runtime-model-info <model> --provider <id>` 로 공급자가 쓰는 모델과 컨텍스트를 확인할 수 있습니다.
+ACP의 모델 이름과 창 크기는 내장 `runtime.toml` 에 선언된 클라이언트 바인딩에서 읽습니다.
+모델 목록만으로 계정의 사용 가능 여부는 알 수 없습니다.
 
-서버를 띄우는 환경과 설치 명령을 실행하는 환경에 같은 파일을 지정하세요.
-`masc runtime-model-list --provider <id>` 와 `masc runtime-model-info <model> --provider <id>` 로
-공급자가 쓰는 모델과 컨텍스트를 확인할 수 있습니다. Codex와 Claude Code의 제안 목록도 이 파일을
-따릅니다. ACP의 모델 이름과 창 크기는 내장 `runtime.toml` 에 선언된 클라이언트 바인딩에서 읽습니다.
-`runtime-setup-render`, `runtime-setup-inventory`, `runtime-setup-batch` 는 지정한 파일을
-읽을 수 없으면 저장 전에 그 경로를 알려 줍니다. 모델 목록만으로 계정의 사용 가능 여부는 알 수 없습니다.
-
-내장 카탈로그를 쓸 때는 서버가 `runtime.toml` 의 바인딩마다
-exact-output target 을 하나씩 만들어 줍니다. 교체 파일을 쓰면 하나도 안 만들어서,
-`[runtime.exact_output_lanes.*]` 가 부르는 슬롯이 아무것도 안 잡힙니다.
-그러면 필수 레인이 등록에 실패하고 서버는 `exact-output resolver-and-lane registry` 로 멈춥니다.
-
-그래서 교체 파일은 레인이 부르는 슬롯마다 `[[targets]]` 행을 자기 안에 적어야 합니다.
-소스 트리의 `packages/agent_core/models.toml` 에는 그 행이 없습니다 — provider 와 model 쪽만 담은 파일이라,
-그대로 복사해서 쓰면 교체 파일로는 모자랍니다.
+카탈로그에 없는 모델은 `runtime.toml` 의 `[models.<id>]` 와 `[models.<id>.capabilities]` 에 적습니다.
 
 **설치된 바이너리**는 내장 스킬(`browser-lanes` 포함)을 준비하고 Keeper는 만들지 않습니다.
 모델과 실행 환경을 준비한 뒤 패치베이에서 첫 Keeper를 만듭니다.

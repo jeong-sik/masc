@@ -46,8 +46,6 @@
 #   MASC_PRESETS_BASE_URL  Override where --team fetches presets/<PRESET>/ from
 #                  (mirror or air-gapped install). Defaults to
 #                  https://raw.githubusercontent.com/<repo>/<version>/presets
-#   AGENT_CORE_MODEL_CATALOG  Explicit full model catalog override, owning every
-#                  row. When unset, AGENT_CORE's embedded catalog is the only one.
 #   MASC_RUNTIME_EVENTS=0/1  Override OCaml Runtime_events. When unset, the
 #                  generated server command keeps the binary's default.
 #   MASC_WIZARD=0/1  Same as --no-wizard / --wizard
@@ -552,9 +550,6 @@ print_workspace_command() {
   printf ' %q' "MASC_ASSETS_DIR=$DASHBOARD_ASSETS_DIR"
   if [ "${MASC_RUNTIME_EVENTS+x}" = x ]; then
     printf ' %q' "MASC_RUNTIME_EVENTS=$MASC_RUNTIME_EVENTS"
-  fi
-  if [ -n "${AGENT_CORE_MODEL_CATALOG:-}" ]; then
-    printf ' %q' "AGENT_CORE_MODEL_CATALOG=$AGENT_CORE_MODEL_CATALOG"
   fi
   printf ' %q' "$DEST" "$@" --base-path "$BASE_PATH" --port "$MASC_PORT"
   printf '\n'
@@ -1295,25 +1290,8 @@ ADDON_LAUNCHER_DEST="$PREFIX/masc-native-addon-launcher"
 BROWSER_ADDON_WORKER_DEST="$PREFIX/masc-browser-addon-worker"
 ADDON_WORKER_DEST="$PREFIX/masc-addon-worker"
 
-model_catalog_env_value() {
-  if [ -n "${AGENT_CORE_MODEL_CATALOG:-}" ]; then
-    echo "$AGENT_CORE_MODEL_CATALOG"
-  else
-    echo ""
-  fi
-}
-
 run_masc_with_install_env() {
-  local catalog
-  catalog=$(model_catalog_env_value)
-  if [ -n "$catalog" ]; then
-    AGENT_CORE_MODEL_CATALOG="$catalog" \
-      MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" \
-      "$@"
-  else
-    MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" \
-      "$@"
-  fi
+  MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" "$@"
 }
 
 masc_responds_to_version() {

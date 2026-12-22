@@ -282,7 +282,6 @@ let with_fixture ?on_request ~reply f =
   let net = Eio.Stdenv.net stdenv in
   let clock = Eio.Stdenv.clock stdenv in
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-loopback") @@ fun () ->
   let root = Filename.temp_dir "librarian-writer-asks-" "" in
   let previous_runtime = Runtime.For_testing.snapshot () in

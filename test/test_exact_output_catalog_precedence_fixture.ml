@@ -54,10 +54,30 @@ let with_temp_dir prefix f =
 
 let deployment_target = "deployment-only-target"
 let replacement_target = "replacement-only-target"
-let replacement_runtime_target = "replacement_provider.replacement"
-let replacement_secondary_runtime_target = "replacement_provider.secondary"
 let replacement_secondary_target = "replacement-secondary-target"
-let unbound_target = "unbound-target"
+
+(* Slots of the runtime.toml fixtures. The registry builds its targets from the
+   bindings, so each one names a binding. [unlisted_slot]'s provider has no row
+   in the model catalog: the file loads and the registry leaves the slot out. *)
+let binding_slot = "openai-responses.primary"
+let secondary_binding_slot = "openai-responses.secondary"
+let unlisted_slot = "unlisted.model"
+
+let with_openai_key f =
+  Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") f
+;;
+
+let openai_provider_toml =
+  {|[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+exact-body-timeout-s = 120.0
+
+[providers.openai-responses.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+|}
+;;
 
 let catalog_toml
       ?(requires_api_key = false)
@@ -127,21 +147,11 @@ let deployment_catalog =
 let replacement_catalog =
   catalog_toml
     ~additional_target_ids:
-      [ replacement_runtime_target
-      ; replacement_secondary_runtime_target
-      ; replacement_secondary_target
-      ]
+      [ replacement_secondary_target ]
     ~provider_id:"replacement_provider"
     ~model_id:"replacement-model"
     ~target_id:replacement_target
     ()
-;;
-
-let replacement_catalog_with_unbound_target =
-  replacement_catalog
-  ^ Printf.sprintf
-      "\n[[targets]]\nid = %S\nprovider_ref = \"replacement_provider\"\nmodel_id = \"missing-model\"\n"
-      unbound_target
 ;;
 
 let runtime_toml
@@ -181,36 +191,35 @@ let runtime_toml
   in
   let base =
     let auxiliary_slots = Option.value ~default:[ lane_target ] auxiliary_slots in
-    (Printf.sprintf
-       {|[providers.replacement_provider]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-# Lanes below may name this provider's runtimes as slots; without a body
-# deadline such a slot is left out under the embedded catalog (#38779).
-exact-body-timeout-s = 120.0
-
-[models.replacement]
-api-name = "replacement-model"
-max-context = 8192
-
-[models.replacement.capabilities]
-supports-response-format-json = true
-supports-structured-output = true
+    openai_provider_toml
+    ^ (Printf.sprintf
+       {|
+[models.primary]
+api-name = "gpt-5.6-luna"
 
 [models.secondary]
-api-name = "replacement-model"
+api-name = "gpt-5.6-luna"
+
+[openai-responses.primary]
+
+[openai-responses.secondary]
+
+[providers.unlisted]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+exact-body-timeout-s = 120.0
+
+[models.model]
+api-name = "unlisted-model"
 max-context = 8192
 
-[models.secondary.capabilities]
+[models.model.capabilities]
 supports-response-format-json = true
-supports-structured-output = true
 
-[replacement_provider.replacement]
-
-[replacement_provider.secondary]
+[unlisted.model]
 
 [runtime]
-default = "replacement_provider.replacement"
+default = "openai-responses.primary"
 
 [runtime.exact_output_lanes.librarian_exact]
 slots = [%s]
@@ -225,18 +234,15 @@ max_output_tokens = 4096
 ;;
 
 let failed_runtime_toml =
-  {|[providers.replacement_provider]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-
+  openai_provider_toml
+  ^ {|
 [models.alternate]
-api-name = "replacement-model"
-max-context = 8192
+api-name = "gpt-5.6-luna"
 
-[replacement_provider.alternate]
+[openai-responses.alternate]
 
 [runtime]
-default = "replacement_provider.alternate"
+default = "openai-responses.alternate"
 |}
 ;;
 
@@ -253,14 +259,6 @@ let require_admitted snapshot target_id =
   match Exact_output.admit_target_ref snapshot target_id with
   | Ok _ -> ()
   | Error _ -> Alcotest.failf "AGENT_CORE control target %S must be admitted" target_id
-;;
-
-let require_not_admitted snapshot target_id =
-  match Exact_output.admit_target_ref snapshot target_id with
-  | Error (Exact_output.Target_not_in_catalog actual) ->
-    Alcotest.(check string) "excluded target identity" target_id actual
-  | Error _ -> Alcotest.failf "target %S returned the wrong exclusion" target_id
-  | Ok _ -> Alcotest.failf "target %S survived full replacement" target_id
 ;;
 
 let require_registry_unpublished label =
@@ -320,16 +318,14 @@ let require_transaction_lane label ~lane_id registry =
 ;;
 
 let transaction_runtime_toml ~runtime_name ~lane_id =
-  Printf.sprintf
-    {|[providers.replacement_provider]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-
+  let slot = "openai-responses." ^ runtime_name in
+  openai_provider_toml
+  ^ Printf.sprintf
+      {|
 [models.%s]
-api-name = "replacement-model"
-max-context = 8192
+api-name = "gpt-5.6-luna"
 
-[replacement_provider.%s]
+[openai-responses.%s]
 
 [runtime]
 default = %S
@@ -338,22 +334,11 @@ default = %S
 slots = [%S]
 max_output_tokens = 4096
 |}
-    runtime_name
-    runtime_name
-    ("replacement_provider." ^ runtime_name)
-    lane_id
-    replacement_target
-;;
-
-(* A config commit rebuilds the exact-output resolver snapshot from what the
-   process reads: the full replacement [AGENT_CORE_MODEL_CATALOG] names, or
-   the bindings in the committed text. A registry a case publishes by hand
-   from [replacement_catalog] therefore needs that catalog on disk and named,
-   or the commit rebuilds against a catalog the case never meant. *)
-let with_replacement_catalog_file root f =
-  let path = Filename.concat root "replacement-models.toml" in
-  write_file path replacement_catalog;
-  Masc_test_deps.with_process_env Runtime.agent_core_model_catalog_env_var_name (Some path) f
+      runtime_name
+      runtime_name
+      slot
+      lane_id
+      slot
 ;;
 
 let current_registry label =
@@ -495,9 +480,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
     ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
     (fun () ->
        with_temp_dir "exact-output-offline-runtime-save" @@ fun root ->
-       (* The saved lanes name [replacement_target], a catalog target and no
-          runtime: only a replacement catalog lets such a slot load (Q4). *)
-       with_replacement_catalog_file root @@ fun () ->
+       with_openai_key @@ fun () ->
        let path = Filename.concat root "runtime.toml" in
        let config_a =
          transaction_runtime_toml
@@ -519,7 +502,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
          (Fs_compat.load_file path);
        Alcotest.(check string)
          "offline durable cache converges to A"
-         "replacement_provider.replacement"
+         "openai-responses.replacement"
          (Runtime.get_default_runtime_id ());
        require_registry_unpublished "offline durable save";
        let parent_sync_observed_unpublished = ref false in
@@ -551,7 +534,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
          (Fs_compat.load_file path);
        Alcotest.(check string)
          "offline after-rename cache converges to B"
-         "replacement_provider.alternate"
+         "openai-responses.alternate"
          (Runtime.get_default_runtime_id ());
        require_registry_unpublished "offline after-rename save";
        let failed_path = Filename.concat root "before-rename-directory" in
@@ -561,7 +544,7 @@ let test_offline_runtime_save_converges_by_write_stage () =
         | Ok _receipt -> Alcotest.fail "offline before-rename failure returned success");
        Alcotest.(check string)
          "offline before-rename preserves cache B"
-         "replacement_provider.alternate"
+         "openai-responses.alternate"
          (Runtime.get_default_runtime_id ());
        require_registry_unpublished "offline before-rename failure")
 ;;
@@ -572,7 +555,7 @@ let test_runtime_after_rename_converges_state () =
     ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
     (fun () ->
        with_temp_dir "exact-output-runtime-after-rename" @@ fun root ->
-       with_replacement_catalog_file root @@ fun () ->
+       with_openai_key @@ fun () ->
        let path = Filename.concat root "runtime.toml" in
        let snapshot =
          load_control_snapshot
@@ -603,7 +586,7 @@ let test_runtime_after_rename_converges_state () =
        let baseline = current_registry "runtime baseline registry unavailable" in
        Alcotest.(check string)
          "runtime baseline cache"
-         "replacement_provider.replacement"
+         "openai-responses.replacement"
          (Runtime.get_default_runtime_id ());
        let parent_sync_observed_registry_fence = ref false in
        (match
@@ -634,15 +617,21 @@ let test_runtime_after_rename_converges_state () =
          (Fs_compat.load_file path);
        Alcotest.(check string)
          "after-rename runtime cache converges to B"
-         "replacement_provider.alternate"
+         "openai-responses.alternate"
          (Runtime.get_default_runtime_id ());
        let converged = current_registry "after-rename transaction fence leaked" in
        Alcotest.(check bool)
          "after-rename registry replaces the published one"
          true
          (not (baseline == converged));
-       require_transaction_lane
-         "after-rename registry converges to B"
-         ~lane_id:"candle_appraiser"
-         converged)
+       match Registry.resolve_lane converged ~lane_id:"candle_appraiser" with
+       | Error error ->
+         Alcotest.failf
+           "after-rename registry converges to B: %s"
+           (Registry.lane_resolution_error_to_string error)
+       | Ok resolved ->
+         Alcotest.(check (list string))
+           "after-rename registry converges to B"
+           [ "openai-responses.alternate" ]
+           (Registry.slot_ids resolved))
 ;;

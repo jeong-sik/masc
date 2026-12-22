@@ -103,7 +103,6 @@ let published_target () =
 
 let with_runtime_fixture f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "exact-runtime-deadline-" "" in
   Masc_test_deps.with_workspace root @@ fun () ->
@@ -424,7 +423,7 @@ let test_a_mandatory_lane_of_turned_off_slots_alone_is_excused () =
   Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ()
 
 (* Plan admission still refuses a target that reaches it without a body
-   deadline -- through a replacement catalog row, or a binding built outside
+   deadline -- through a catalog document, or a binding built outside
    runtime.toml. That line is what an operator reads, so it names the
    provider, the key to set and why the connect deadline was not enough;
    "missing_deadline" stays in it as the kind a search finds (#38779). *)
@@ -464,10 +463,7 @@ let test_saved_body_deadline_reaches_published_target () =
     match save saved with
     | Ok receipt ->
       (match receipt.Runtime.exact_output_registry with
-       | Runtime.Exact_output_registry_replaced
-           { origin = Runtime.Runtime_binding_targets } -> ()
-       | Runtime.Exact_output_registry_replaced
-           { origin = Runtime.Replacement_catalog_targets _ }
+       | Runtime.Exact_output_registry_replaced -> ()
        | Runtime.Exact_output_registry_unpublished
        | Runtime.Exact_output_registry_kept _ ->
          failf "%s: the receipt does not name a registry rebuilt from the bindings" label)
@@ -696,7 +692,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
       | Runtime.Exact_output_registry_kept { reason } ->
         failf "kept for an unexpected reason: %s"
           (Registry.publication_error_to_string reason)
-      | Runtime.Exact_output_registry_replaced _
+      | Runtime.Exact_output_registry_replaced
       | Runtime.Exact_output_registry_unpublished ->
         fail "the receipt claims a registry the text does not rebuild")
    | Error detail -> failf "a save over an already broken file was refused: %s" detail);
@@ -727,7 +723,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
    with
    | Ok receipt ->
      (match receipt.Runtime.exact_output_registry with
-      | Runtime.Exact_output_registry_replaced _ -> ()
+      | Runtime.Exact_output_registry_replaced -> ()
       | Runtime.Exact_output_registry_unpublished | Runtime.Exact_output_registry_kept _ ->
         fail "the fixing save did not replace the registry")
    | Error detail -> failf "the fixing save was refused: %s" detail);
@@ -757,8 +753,7 @@ let first_mandatory_lane () =
 
 let require_replaced label (receipt : Runtime.config_commit_receipt) =
   match receipt.exact_output_registry with
-  | Runtime.Exact_output_registry_replaced { origin = Runtime.Runtime_binding_targets } -> ()
-  | Runtime.Exact_output_registry_replaced { origin = Runtime.Replacement_catalog_targets _ }
+  | Runtime.Exact_output_registry_replaced -> ()
   | Runtime.Exact_output_registry_unpublished
   | Runtime.Exact_output_registry_kept _ ->
     failf "%s: the receipt does not name a registry rebuilt from the bindings" label
@@ -835,9 +830,8 @@ supports-structured-output = true
     trailer
 
 (* The save refusal and the runtime listing read one predicate: a configured
-   HTTP runtime whose provider declares no exact-body-timeout-s is a gap under
-   binding targets, a keyed one is not, and a replacement catalog makes the
-   bindings say nothing about it. *)
+   HTTP runtime whose provider declares no exact-body-timeout-s is a gap, and
+   a keyed one is not. *)
 let test_listing_and_refusal_share_the_gap_predicate () =
   with_runtime_fixture @@ fun ~path:_ ~boot ~save:_ ->
   boot (gap_beside_keyed_toml ());
@@ -850,15 +844,9 @@ let test_listing_and_refusal_share_the_gap_predicate () =
     | Some r -> r
     | None -> Alcotest.failf "runtime %s is not loaded" id
   in
-  let lacks ?(target_source = Runtime.Runtime_binding_targets) id =
-    Runtime.exact_slot_lacks_body_deadline ~target_source (runtime id)
-  in
+  let lacks id = Runtime.exact_slot_lacks_body_deadline (runtime id) in
   check bool "the provider without a body deadline is a gap" true (lacks "nokey.other");
   check bool "the keyed provider is not" false (lacks "openai-responses.probe");
-  check bool "a replacement catalog decides targets elsewhere" false
-    (lacks
-       ~target_source:(Runtime.Replacement_catalog_targets { path = "/catalog.toml" })
-       "nokey.other");
   check (list string) "the same predicate drives the recorded gap" [ "nokey.other" ]
     (List.map
        (fun (gap : Runtime_config_error.exact_slot_body_deadline_gap) -> gap.slot_id)

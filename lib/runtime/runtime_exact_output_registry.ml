@@ -815,8 +815,6 @@ let endpoint_error_to_string = function
 ;;
 
 let resolver_snapshot_error_to_string = function
-  | Exact_output.Catalog_read_failed { path; detail } ->
-    Printf.sprintf "catalog read failed (%s): %s" path detail
   | Exact_output.Catalog_parse_failed { source; detail } ->
     Printf.sprintf "%s catalog parse failed: %s" (catalog_source_to_string source) detail
   | Exact_output.Target_catalog_invalid { source; detail } ->

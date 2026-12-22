@@ -22,18 +22,8 @@ type config_commit_error =
   | Config_commit_refused of string
   | Config_commit_write_failed of Fs_compat.atomic_replace_failure
 
-(* Where the exact-output registry reads its targets. The server builds them
-   from runtime.toml's HTTP bindings, unless [AGENT_CORE_MODEL_CATALOG] names a
-   full replacement catalog, whose [[targets]] rows are then the whole set and
-   carry their own [body_timeout_s] ([Runtime.exact_output_resolver_catalog] reads
-   this same answer for boot and every config commit). An empty or blank
-   value names no file, as it always has for this variable. *)
-type exact_output_target_source =
-  | Runtime_binding_targets
-  | Replacement_catalog_targets of { path : string }
-
 type exact_output_registry_application =
-  | Exact_output_registry_replaced of { origin : exact_output_target_source }
+  | Exact_output_registry_replaced
   | Exact_output_registry_unpublished
   | Exact_output_registry_kept of
       { reason : Runtime_exact_output_registry.publication_error }
@@ -317,16 +307,8 @@ let exact_output_registry_application_to_yojson
       (application : exact_output_registry_application)
   =
   match application with
-  | Exact_output_registry_replaced { origin } ->
-    `Assoc
-      [ "status", `String "applied"
-      ; "requires_restart", `Bool false
-      ; ( "targets"
-        , `String
-            (match origin with
-             | Runtime_binding_targets -> "runtime_bindings"
-             | Replacement_catalog_targets _ -> "replacement_catalog") )
-      ]
+  | Exact_output_registry_replaced ->
+    `Assoc [ "status", `String "applied"; "requires_restart", `Bool false ]
   | Exact_output_registry_unpublished ->
     `Assoc [ "status", `String "unpublished"; "requires_restart", `Bool true ]
   | Exact_output_registry_kept { reason } ->

@@ -19,20 +19,17 @@ let existing_file path =
     None
 
 let warn_ignored_config_root_full_catalogs
-      ?env
       ~config_root
       ()
   =
-  if Option.is_none (Runtime_model_catalog_boot.replacement_catalog_path ?env ())
-  then
-    [ "models.toml"; "agent-core-models.toml" ]
-    |> List.iter (fun filename ->
-      let path = Filename.concat config_root filename in
-      if Option.is_some (existing_file path)
-      then
-        Log.Misc.warn
-          "model_catalog: ignoring retired config-root full catalog %s; the AGENT_CORE embedded catalog is the only place a provider or model fact is written (set AGENT_CORE_MODEL_CATALOG explicitly only for a deliberate full replacement)"
-          path)
+  [ "models.toml"; "agent-core-models.toml" ]
+  |> List.iter (fun filename ->
+    let path = Filename.concat config_root filename in
+    if Option.is_some (existing_file path)
+    then
+      Log.Misc.warn
+        "model_catalog: ignoring retired config-root full catalog %s; the AGENT_CORE embedded catalog is the only place a provider or model fact is written"
+        path)
 
 (* A config-load failure (runtime.toml) must not be reported
    as a model connection problem: the model was never reached. The diagnostic
@@ -187,8 +184,7 @@ let publish_exact_output_catalog (lanes, catalog, runtimes) =
   let resolver_snapshot = exact_output_resolver_snapshot catalog in
   match
     Runtime.publish_exact_output_registry
-      ~runtime_observations:(Runtime.exact_output_runtime_observations
-        ~origin:catalog.Runtime.catalog_origin runtimes)
+      ~runtime_observations:(Runtime.exact_output_runtime_observations runtimes)
       ~required_lane_ids:Standalone_lane.required_ids
       ~excused_lane_ids:(exact_output_excused_lane_ids catalog)
       ~cli_runtime_ids:(Runtime.exact_output_cli_runtime_ids runtimes)
@@ -640,9 +636,9 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_slack_connector_config.configure ~config_root;
   Server_connector_credentials.configure_all ~base_path ~config_root;
   warn_ignored_config_root_full_catalogs ~config_root ();
-  let (_ : string option) =
-    Runtime_model_catalog_boot.configure_agent_core_model_catalog_env ()
-  in
+  (match Runtime_model_catalog_boot.select_standalone () with
+   | Ok (_ : Llm_provider.Catalog_snapshot.t) -> ()
+   | Error detail -> raise (Env_config_core.Config_error detail));
   apply_runtime_toml ~base_path;
   apply_gc_space_overhead ();
   Keeper_runtime_resolved.init ();

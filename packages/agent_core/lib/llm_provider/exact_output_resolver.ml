@@ -51,7 +51,6 @@ type resolver_catalog_input =
   | Embedded_default
   | Embedded_with_targets of declared_target list
   | Full_replacement of catalog_document
-  | Full_replacement_file of string
 
 type target_ref_error =
   | Empty_target_ref
@@ -89,10 +88,6 @@ type resolver_endpoint_error = Binding.endpoint_error =
   | Invalid_gemini_model_path
 
 type resolver_snapshot_error =
-  | Catalog_read_failed of
-      { path : string
-      ; detail : string
-      }
   | Catalog_parse_failed of
       { source : resolver_catalog_source
       ; detail : string
@@ -601,19 +596,6 @@ let canonical_catalog_evidence catalog model_entries target_declarations =
   ("agent_core-exact-output-catalog-evidence-v5" :: providers) @ models @ targets
 ;;
 
-let read_full_replacement_file path =
-  let path = String.trim path in
-  if String.equal path ""
-  then Error (Catalog_read_failed { path; detail = "catalog path is empty" })
-  else (
-    try
-      Ok { source = path; contents = In_channel.with_open_bin path In_channel.input_all }
-    with
-    | exn ->
-      Reserved_exn.reraise_if_reserved exn;
-      Error (Catalog_read_failed { path; detail = Printexc.to_string exn }))
-;;
-
 let load_resolver_snapshot
       ?(target_binding_policy = Require_all_target_bindings)
       ?(catalog = Embedded_default)
@@ -707,9 +689,6 @@ let load_resolver_snapshot
       in
       Ok (Embedded_catalog, embedded_document, targets)
     | Full_replacement document -> Ok (Full_replacement_catalog, document, [])
-    | Full_replacement_file path ->
-      let* document = read_full_replacement_file path in
-      Ok (Full_replacement_catalog, document, [])
   in
   let* base =
     parse_model_catalog

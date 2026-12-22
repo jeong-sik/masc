@@ -72,7 +72,6 @@ type resolver_catalog_input =
           caller declares. The embedded catalog carries no [[targets]] of its
           own, so these are the whole target set. *)
   | Full_replacement of catalog_document
-  | Full_replacement_file of string
 (** Which catalog bytes [load_resolver_snapshot] starts from. Embedded inputs
     use the packaged provider/model catalog and may add the complete set of
     runtime target bindings; a full replacement supplies the whole catalog,
@@ -115,10 +114,6 @@ type resolver_endpoint_error =
   | Invalid_gemini_model_path
 
 type resolver_snapshot_error =
-  | Catalog_read_failed of
-      { path : string
-      ; detail : string
-      }
   | Catalog_parse_failed of
       { source : resolver_catalog_source
       ; detail : string
@@ -220,7 +215,7 @@ val load_resolver_snapshot
     {!Target_binding_missing} when a component is unbound, while
     [Exclude_unbound_targets] drops it and reports it via
     {!resolver_rejected_target_bindings}. The failure constructors
-    {!Catalog_read_failed}, {!Catalog_parse_failed}, {!Target_catalog_invalid},
+    {!Catalog_parse_failed}, {!Target_catalog_invalid},
     {!Catalog_collision}, {!Target_binding_missing}, and
     {!Target_endpoint_invalid} partition everything this can reject. *)
 

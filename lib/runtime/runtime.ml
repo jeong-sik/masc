@@ -59,49 +59,24 @@ let exact_lane_reference ~owner ~key id =
 (* An exact-output lane writes every slot in one [slots] list, and each
    slot's kind comes from the runtime its id names
    ({!Runtime_schema.exact_slot_kind_of_api_format}): an Agent Core runtime is
-   an HTTP slot, an official client a CLI slot. Under the runtime bindings the
-   registry's targets are those bindings, so an id that names no runtime
-   would be admitted nowhere: it is refused here by name instead of vanishing
-   as a dropped slot (RFC exact-lane-walks-one-slot-list Q4).
-
-   Under a replacement catalog an id that names no runtime is a catalog
-   target the registry admits or drops at publish. Two lanes read their ids
-   as runtimes even then. [verifier_exact] admits each one through
-   [verifier_exact_slot_admission], which takes a configured runtime and
-   dispatches that id alone: on 2026-09-02 a slot that satisfied only the
-   catalog sent judgements to such an id 113 times, one failure each.
-   [librarian_memory] takes every slot's window from its runtime binding
-   (RFC librarian-call-only-proposes §9, §18.1).
+   an HTTP slot, an official client a CLI slot. The registry's targets are the
+   runtime bindings, so an id that names no runtime would be admitted nowhere:
+   it is refused here by name instead of vanishing as a dropped slot (RFC
+   exact-lane-walks-one-slot-list Q4).
 
    A slot whose binding or provider the operator turned off is left out and
    shown as dropped, whatever its kind (Q5): turning one provider off must
    not refuse the whole file. *)
-let slots_name_runtimes ~target_source (owner : Runtime_schema.exact_lane_owner) =
-  match target_source, owner with
-  | Runtime_binding_targets, (Runtime_schema.Builtin _ | Runtime_schema.Addon _) -> true
-  | Replacement_catalog_targets { path = _ }, Runtime_schema.Builtin (Verifier | Librarian_memory)
-    -> true
-  | ( Replacement_catalog_targets { path = _ }
-    , ( Runtime_schema.Builtin
-          ( Librarian | Hitl_auto_judge | Board_attention | Candle_appraiser
-          | Workspace_memory_curator )
-      | Runtime_schema.Addon _ ) ) -> false
-;;
-
 let exact_lane_slot_references
-    ~target_source
     ~dropped_bindings
     (decls : Runtime_schema.exact_output_lane_decl list)
   =
   List.concat_map
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-       if slots_name_runtimes ~target_source lane.owner
-       then
-         lane.slot_ids
-         |> List.filter (fun id -> not (walked_past ~dropped_bindings id))
-         |> List.map
-              (exact_lane_reference ~owner:lane.owner ~key:Runtime_schema.exact_lane_slots_key)
-       else [])
+       lane.slot_ids
+       |> List.filter (fun id -> not (walked_past ~dropped_bindings id))
+       |> List.map
+            (exact_lane_reference ~owner:lane.owner ~key:Runtime_schema.exact_lane_slots_key))
     decls
 ;;
 
@@ -113,7 +88,7 @@ let exact_slot_kind_of_runtime (r : t) =
    a client process here and no provider stops an overflow, so the lane counts
    its seats (RFC exact-request-waits-only-for-a-seat §3.2). An HTTP slot
    without one is always free, as before. An id that names no runtime is
-   [Reference_unresolved] above, or a catalog target, never this. *)
+   [Reference_unresolved] above, never this. *)
 let exact_lane_cli_slot_seat_gaps
       ~(runtimes : t list)
       (decls : Runtime_schema.exact_output_lane_decl list)
@@ -143,28 +118,17 @@ let validate_exact_lane_cli_slot_seats ~runtimes decls : (unit, load_failure) re
   | gap :: _ -> Error (Exact_lane_cli_slot_seats_undeclared gap)
 ;;
 
-let agent_core_model_catalog_env_var_name = "AGENT_CORE_MODEL_CATALOG"
-
-let exact_output_target_source ?(env = Env_config_core.raw_value_opt) () =
-  match Env_config_core.trim_opt (env agent_core_model_catalog_env_var_name) with
-  | None -> Runtime_binding_targets
-  | Some path -> Replacement_catalog_targets { path }
-;;
-
 (* Whether [r], named as an HTTP slot of an exact-output lane, is a rule-3
    gap. This one predicate decides both the save refusal below and the
    runtime listing editors read, so a picker can refuse the candidate before
    anything is sent instead of learning it from the write's 400. *)
-let exact_slot_lacks_body_deadline ~(target_source : exact_output_target_source) (r : t) =
-  match target_source with
-  | Replacement_catalog_targets { path = _ } -> false
-  | Runtime_binding_targets ->
-    (match r.execution, r.provider.Runtime_schema.exact_body_timeout_s with
-     | Runtime_execution.Agent_core _, None -> true
-     | Runtime_execution.Agent_core _, Some (_ : float) -> false
-     | ( Runtime_execution.Codex_app_server _
-       | Runtime_execution.Claude_code _
-       | Runtime_execution.Acp _ ), (Some _ | None) -> false)
+let exact_slot_lacks_body_deadline (r : t) =
+  match r.execution, r.provider.Runtime_schema.exact_body_timeout_s with
+  | Runtime_execution.Agent_core _, None -> true
+  | Runtime_execution.Agent_core _, Some (_ : float) -> false
+  | ( Runtime_execution.Codex_app_server _
+    | Runtime_execution.Claude_code _
+    | Runtime_execution.Acp _ ), (Some _ | None) -> false
 ;;
 
 (* An HTTP slot of an exact-output lane is
@@ -177,12 +141,9 @@ let exact_slot_lacks_body_deadline ~(target_source : exact_output_target_source)
    at the response headers.
 
    Only a slot that names a configured HTTP runtime carries the rule. A slot
-   naming no runtime is a catalog id: the registry resolves or drops it, and
-   [exact_lane_slot_references] refuses one unless a replacement catalog
-   supplies it.
+   naming no runtime is refused by [exact_lane_slot_references].
    An official-client runtime is a CLI slot, not an HTTP target, so it never
-   carries the rule. Under a replacement catalog the bindings are not the
-   targets, so this file's providers say nothing about the deadline.
+   carries the rule.
 
    Every offending slot is returned, not the first: an operator fixing one
    provider per save or per restart is the round trip this report exists to
@@ -191,26 +152,22 @@ let exact_slot_lacks_body_deadline ~(target_source : exact_output_target_source)
    degraded state ([set_loaded]) and the exact-output registry leaves those
    slots out. *)
 let exact_slot_body_deadline_gaps_of
-    ~(target_source : exact_output_target_source)
     (runtimes : t list)
     (decls : Runtime_schema.exact_output_lane_decl list)
   : exact_slot_body_deadline_gap list
   =
   let gap_of (lane : Runtime_schema.exact_output_lane_decl) slot_id =
     match List.find_opt (fun (r : t) -> String.equal r.id slot_id) runtimes with
-    | Some r when exact_slot_lacks_body_deadline ~target_source r ->
+    | Some r when exact_slot_lacks_body_deadline r ->
       Some
         ({ owner = lane.owner; slot_id; provider_id = r.provider.Runtime_schema.id }
          : exact_slot_body_deadline_gap)
     | Some _ | None -> None
   in
-  match target_source with
-  | Replacement_catalog_targets { path = _ } -> []
-  | Runtime_binding_targets ->
-    List.concat_map
-      (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-         if lane.enabled then List.filter_map (gap_of lane) lane.slot_ids else [])
-      decls
+  List.concat_map
+    (fun (lane : Runtime_schema.exact_output_lane_decl) ->
+       if lane.enabled then List.filter_map (gap_of lane) lane.slot_ids else [])
+    decls
 ;;
 
 let same_exact_slot_body_deadline_gap
@@ -257,8 +214,8 @@ let exact_lanes_left_empty
    [exact_output_resolver_catalog] builds the registry's targets and excused
    lanes from it, so what health reports and what the registry leaves out
    are one answer. *)
-let exact_slot_degradation_of ~target_source ~turned_off_ids runtimes decls =
-  let gaps = exact_slot_body_deadline_gaps_of ~target_source runtimes decls in
+let exact_slot_degradation_of ~turned_off_ids runtimes decls =
+  let gaps = exact_slot_body_deadline_gaps_of runtimes decls in
   { gaps; emptied_lane_ids = exact_lanes_left_empty ~turned_off_ids decls gaps }
 ;;
 
@@ -697,7 +654,6 @@ let materialize_config
   let* () =
     validate_runtime_references ~dropped_bindings runtimes lanes
       (exact_lane_slot_references
-         ~target_source:(exact_output_target_source ())
          ~dropped_bindings
          active_exact_output_lanes)
   in
@@ -1208,7 +1164,6 @@ let set_loaded
     ; startup_degradation
     ; exact_slots =
         exact_slot_degradation_of
-          ~target_source:(exact_output_target_source ())
           ~turned_off_ids:loaded.turned_off_ids
           runtimes
           exact_output_lane_decls
@@ -1319,7 +1274,6 @@ let exact_output_targets runtimes =
 
 type exact_output_catalog =
   { catalog_input : Agent_core.Exact_output.resolver_catalog_input
-  ; catalog_origin : exact_output_target_source
   ; catalog_description : string
   ; catalog_exact_slots : exact_slot_degradation
   ; catalog_turned_off_ids : string list
@@ -1327,55 +1281,36 @@ type exact_output_catalog =
 
 (* The one place a registry build decides what rule 3 leaves out: boot, every
    config commit, the save preview and the on-disk rebuild check call this
-   with the runtimes and lanes they are about to publish. Under the runtime
-   bindings, a gap slot (its provider declares no [exact-body-timeout-s]) is
-   not handed to the resolver, so the registry leaves it out and the lane
-   keeps its other slots, CLI ones included; a lane left empty (every slot a
-   gap or in [turned_off_ids]) is excused from the required lanes
+   with the runtimes and lanes they are about to publish. A gap slot (its
+   provider declares no [exact-body-timeout-s]) is not handed to the resolver,
+   so the registry leaves it out and the lane keeps its other slots, CLI ones
+   included; a lane left empty (every slot a gap or in [turned_off_ids]) is excused from the required lanes
    ([catalog_exact_slots.emptied_lane_ids]), so it alone is unavailable. *)
 let exact_output_resolver_catalog ~turned_off_ids ~exact_output_lane_decls runtimes =
-  let target_source = exact_output_target_source () in
   let exact_slots =
-    exact_slot_degradation_of ~target_source ~turned_off_ids runtimes exact_output_lane_decls
+    exact_slot_degradation_of ~turned_off_ids runtimes exact_output_lane_decls
   in
-  match target_source with
-  | Replacement_catalog_targets { path } ->
-    (* A full replacement catalog carries its own
-       providers with the credentials its operator declared, an account of the
-       host, and the registry sends with them (plan D4b). *)
-    Result.map
-      (fun (_ : Runtime_account_access.host_account) ->
-         { catalog_input = Agent_core.Exact_output.Full_replacement_file path
-         ; catalog_origin = target_source
-         ; catalog_description = " from full replacement " ^ path
-         ; catalog_exact_slots = exact_slots
-         ; catalog_turned_off_ids = turned_off_ids
-         })
-      (Runtime_account_access.authorize_host_without_request
-         Runtime_account_access.Replacement_catalog)
-  | Runtime_binding_targets ->
-    Result.map
-      (fun targets ->
-        let targets =
-          List.filter
-            (fun (target : Agent_core.Exact_output.declared_target) ->
-               not
-                 (List.exists
-                    (fun (gap : exact_slot_body_deadline_gap) ->
-                       String.equal gap.slot_id target.target_ref)
-                    exact_slots.gaps))
-            targets
-        in
-        { catalog_input = Agent_core.Exact_output.Embedded_with_targets targets
-        ; catalog_origin = target_source
-        ; catalog_description =
-            Printf.sprintf
-              " from AGENT_CORE embedded catalog with %d runtime binding(s) as targets"
-              (List.length targets)
-        ; catalog_exact_slots = exact_slots
-        ; catalog_turned_off_ids = turned_off_ids
-        })
-      (exact_output_targets runtimes)
+  Result.map
+    (fun targets ->
+      let targets =
+        List.filter
+          (fun (target : Agent_core.Exact_output.declared_target) ->
+             not
+               (List.exists
+                  (fun (gap : exact_slot_body_deadline_gap) ->
+                     String.equal gap.slot_id target.target_ref)
+                  exact_slots.gaps))
+          targets
+      in
+      { catalog_input = Agent_core.Exact_output.Embedded_with_targets targets
+      ; catalog_description =
+          Printf.sprintf
+            " from AGENT_CORE embedded catalog with %d runtime binding(s) as targets"
+            (List.length targets)
+      ; catalog_exact_slots = exact_slots
+      ; catalog_turned_off_ids = turned_off_ids
+      })
+    (exact_output_targets runtimes)
 ;;
 
 (* The configured runtimes an exact lane calls as CLI slots: the registry
@@ -1418,17 +1353,13 @@ let binding_observations ~include_http runtimes =
       in
       observe window
     | Codex_app_server _ | Claude_code _ | Acp _ ->
-      (* A CLI slot always names a materialized runtime, including when
-         an external catalog replaces the HTTP targets. *)
+      (* A CLI slot always names a materialized runtime. *)
       observe (Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime)))
     runtimes
 ;;
 
-let exact_output_runtime_observations ~origin runtimes =
-  let include_http =
-    match origin with Runtime_binding_targets -> true | Replacement_catalog_targets _ -> false
-  in
-  binding_observations ~include_http runtimes
+let exact_output_runtime_observations runtimes =
+  binding_observations ~include_http:true runtimes
 ;;
 
 let publish_exact_output_registry ?runtime_observations ?required_lane_ids ?excused_lane_ids ~cli_runtime_ids ~lanes resolver_snapshot =
@@ -1556,8 +1487,8 @@ let exact_slot_kind_of_id id =
     in
     (match Option.bind state.source_config declared_kind with
      | Some kind -> kind
-     (* An id no binding carries is a replacement catalog's target: load
-        refuses one under the runtime table's own targets. *)
+     (* Load refuses a slot whose id no binding carries, so a loaded table
+        never asks for one. *)
      | None -> Runtime_schema.Exact_http)
 ;;
 
@@ -2766,10 +2697,7 @@ let validate_fusion_seats ~config_path ~validated content =
 let exact_slot_body_deadline_gaps_of_validated
     ((loaded : materialized_config), exact_output_lane_decls, _)
   =
-  exact_slot_body_deadline_gaps_of
-    ~target_source:(exact_output_target_source ())
-    loaded.runtimes
-    exact_output_lane_decls
+  exact_slot_body_deadline_gaps_of loaded.runtimes exact_output_lane_decls
 ;;
 
 (* Rule 3 at save judges the change, as [validate_fusion_change] does: a gap
@@ -2918,10 +2846,7 @@ let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot
      provider it has a row for, is left out by the resolver ([Target_model])
      while runtime.toml leaves one of the five reads [Runtime_exact_reads]
      names unstated. The diagnosis would call it a binding that
-     resolved to no catalog row; it is named with the keys to write instead.
-     Only runtime bindings are targets; under a full replacement catalog none
-     is. *)
-  let target_source = exact_output_target_source () in
+     resolved to no catalog row; it is named with the keys to write instead. *)
   let model_row_missing =
     List.filter_map
       (fun (binding : Agent_core.Exact_output.rejected_target_binding) ->
@@ -2931,14 +2856,13 @@ let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot
       (Agent_core.Exact_output.resolver_rejected_target_bindings resolver_snapshot)
   in
   let unstated_reads_of (slot : Runtime_exact_output_registry.rejected_slot) =
-    match target_source with
-    | Replacement_catalog_targets { path = _ } -> None
-    | Runtime_binding_targets when List.mem slot.slot_id model_row_missing ->
+    if List.mem slot.slot_id model_row_missing
+    then
       Option.bind (runtime_of_slot slot.slot_id) (fun (rt : t) ->
         match Runtime_exact_reads.parse rt with
         | Ok (_ : Runtime_exact_reads.stated) -> None
         | Error unstated -> Some (Model_reads_unstated { runtime = rt; unstated }))
-    | Runtime_binding_targets -> None
+    else None
   in
   let configured_runtime slot_id =
     Option.map
@@ -3205,14 +3129,14 @@ let prepare_exact_output_replacement ~runtimes ~turned_off_ids ~lanes =
        | Error error -> Error error)
   in
   Runtime_exact_output_registry.prepare_replacement
-    ~runtime_observations:(exact_output_runtime_observations ~origin:catalog.catalog_origin runtimes)
+    ~runtime_observations:(exact_output_runtime_observations runtimes)
     ~cli_runtime_ids:(exact_output_cli_runtime_ids runtimes)
     ~lanes
     ~excused_lane_ids:catalog.catalog_exact_slots.emptied_lane_ids
     ~load_resolver_snapshot:(fun () ->
       load_exact_output_resolver_snapshot catalog.catalog_input)
   |> Result.map (fun prepared ->
-    prepared, catalog.catalog_origin, catalog.catalog_exact_slots.gaps)
+    prepared, catalog.catalog_exact_slots.gaps)
 ;;
 
 (* Whether the text on disk -- the one this commit replaces -- rebuilds the
@@ -3235,8 +3159,8 @@ let on_disk_text_rebuilds_exact_output_registry ~config_path =
 
    A text the registry cannot be rebuilt from is refused only when the text it
    replaces can be: then the fault is this text's. When the file on disk
-   cannot be rebuilt either -- the replacement catalog moved, a hand-edited
-   binding the resolver refuses -- the fault predates this commit, and
+   cannot be rebuilt either -- a hand-edited binding the resolver refuses --
+   the fault predates this commit, and
    refusing would stop every keeper assignment and credential save until
    someone edits the file by hand, the way [validate_fusion_change] leaves a
    broken [fusion] alone. That commit goes through and keeps the published
@@ -3246,10 +3170,10 @@ let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
   match prepare_exact_output_replacement ~runtimes ~turned_off_ids ~lanes with
   | Error Runtime_exact_output_registry.Registry_not_published ->
     Ok Commit_without_registry
-  | Ok (prepared, origin, gaps) ->
+  | Ok (prepared, gaps) ->
     let application =
       match Runtime_exact_output_registry.replacement_outcome prepared with
-      | Runtime_exact_output_registry.Registry_replaced -> Exact_output_registry_replaced { origin }
+      | Runtime_exact_output_registry.Registry_replaced -> Exact_output_registry_replaced
       | Runtime_exact_output_registry.Registry_unpublished -> Exact_output_registry_unpublished
     in
     Ok (Commit_with_registry { prepared; application; gaps })
@@ -3281,13 +3205,7 @@ let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
 ;;
 
 let exact_output_registry_application_to_string = function
-  | Exact_output_registry_replaced { origin = Runtime_binding_targets } ->
-    "replaced; targets are the runtime bindings"
-  | Exact_output_registry_replaced { origin = Replacement_catalog_targets { path } } ->
-    Printf.sprintf
-      "replaced; targets come from the full replacement catalog %s, so binding \
-       fields such as exact-body-timeout-s do not reach them"
-      path
+  | Exact_output_registry_replaced -> "replaced; targets are the runtime bindings"
   | Exact_output_registry_unpublished ->
     "unpublished; exact lanes stay unavailable until a restart publishes one"
   | Exact_output_registry_kept { reason } ->
@@ -3347,7 +3265,7 @@ let report_kept_registry ~path =
 
 let report_exact_output_commit ~path ~runtimes ~turned_off_ids application =
   match application with
-  | Exact_output_registry_replaced _ ->
+  | Exact_output_registry_replaced ->
     report_published_after_commit ~path ~runtimes ~turned_off_ids
   | Exact_output_registry_unpublished ->
     (* Boot already warned that no registry is published; a commit does not
@@ -3417,7 +3335,7 @@ let record_exact_output_commit ~path ~runtimes ~turned_off_ids ~previous_view (r
          | None -> receipt.order
        in
        Some { stale_reason = reason; stale_since_commit }
-     | Exact_output_registry_replaced _ | Exact_output_registry_unpublished -> None);
+     | Exact_output_registry_replaced | Exact_output_registry_unpublished -> None);
   if exact_output_report_view () <> previous_view
   then report_exact_output_commit ~path ~runtimes ~turned_off_ids application
   else
@@ -3717,7 +3635,7 @@ let validate_config_text ?runtime_config_path content =
    has nothing in it to apply. *)
 let unapplied_exact_lanes ~lanes application =
   match application, lanes with
-  | Exact_output_registry_replaced _, _ | Exact_output_registry_unpublished, [] -> []
+  | Exact_output_registry_replaced, _ | Exact_output_registry_unpublished, [] -> []
   | Exact_output_registry_unpublished, _ :: _ ->
     [ "Exact-output registry is unavailable, so a save does not apply these lanes." ]
   | Exact_output_registry_kept _, _ ->
@@ -3732,7 +3650,7 @@ let preview_config_text ?runtime_config_path content =
   in
   let warnings =
     match plan with
-    | Commit_with_registry { prepared; application = Exact_output_registry_replaced _; gaps } ->
+    | Commit_with_registry { prepared; application = Exact_output_registry_replaced; gaps } ->
       (match Runtime_exact_output_registry.replacement_candidate prepared with
        | None -> []
        | Some registry ->
@@ -4322,20 +4240,18 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ~runtime_id content =
     let* next =
       match
         runtime.execution,
-        runtime.provider.Runtime_schema.exact_body_timeout_s,
-        exact_output_target_source ()
+        runtime.provider.Runtime_schema.exact_body_timeout_s
       with
-      | Runtime_execution.Agent_core _, None, Runtime_binding_targets ->
+      | Runtime_execution.Agent_core _, None ->
         Toml_line_editor.edit_table_float next
           ~path:(table_path_under providers_table runtime.provider.Runtime_schema.id)
           ~key:Runtime_schema.exact_body_timeout_s_key
           ~value:Runtime_setup_spec.setup_exact_body_timeout_s
         |> closed_edit
-      | Runtime_execution.Agent_core _, Some (_ : float), (Runtime_binding_targets | Replacement_catalog_targets _)
-      | Runtime_execution.Agent_core _, None, Replacement_catalog_targets _
+      | Runtime_execution.Agent_core _, Some (_ : float)
       | ( Runtime_execution.Codex_app_server _
         | Runtime_execution.Claude_code _
-        | Runtime_execution.Acp _ ), (Some _ | None), (Runtime_binding_targets | Replacement_catalog_targets _) -> Ok next
+        | Runtime_execution.Acp _ ), (Some _ | None) -> Ok next
     in
     let* next =
       Toml_line_editor.edit_table_multiline_array next

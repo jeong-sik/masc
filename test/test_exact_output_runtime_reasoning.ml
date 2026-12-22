@@ -233,7 +233,6 @@ max-concurrent = 4
 
 let with_runtime ?(toml = runtime_toml) ?(credential_env = "OPENROUTER_API_KEY") f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env credential_env (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "exact-runtime-reasoning-" "" in
   let previous_runtime = Runtime.For_testing.snapshot () in
@@ -576,7 +575,6 @@ thinking-control-format = "none"
 
 let test_shipped_board_second_slot_refuses_thinking_off () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OLLAMA_CLOUD_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "exact-shipped-thinking-" "" in
   let previous_runtime = Runtime.For_testing.snapshot () in

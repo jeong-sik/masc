@@ -113,10 +113,7 @@ slots = [
 | 공식 클라이언트 runtime(Claude Code, Codex, ACP host) | CLI slot. ACP host 는 출력 스키마를 받는 통로가 없다. 스키마 안내문을 프롬프트 끝에 붙이고 답의 JSON 을 엄격하게 읽는다(Q11) |
 | Agent Core runtime(Messages, Chat Completions, Ollama, Gemini, Vertex) | HTTP slot. 기한 설정이 빠졌으면 지금처럼 degraded 로 보인다 |
 | 선언은 됐지만 꺼진 binding·provider | 받지 않고 `dropped` 로 보인다. 사유는 "disabled" (Q5) |
-| 아무것도 가리키지 않음, 기본 catalog | 로드 오류 (Q4) |
-| 아무것도 가리키지 않음, `AGENT_CORE_MODEL_CATALOG` 교체 catalog | HTTP target 으로 본다. publish 때 registry 가 받거나 `dropped` 로 뺀다 |
-
-마지막 줄이 Q4 의 한계다. 로드는 교체 catalog 파일을 읽지 않는다. 그래서 그 배포에서는 오타가 publish 진단으로 드러난다.
+| 아무것도 가리키지 않음 | 로드 오류 (Q4) |
 
 ### 3.3 walker 하나, 걸음 하나에 slot 하나
 

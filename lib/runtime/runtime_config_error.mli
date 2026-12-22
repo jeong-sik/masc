@@ -53,7 +53,7 @@ type exact_slot_body_deadline_gap =
   }
 (** One [\[runtime.exact_output_lanes.<lane>\]] [slots] entry that names an
     HTTP runtime whose provider declares no [exact-body-timeout-s] (rule 3,
-    #38779). Not collected under {!Runtime.Replacement_catalog_targets}. *)
+    #38779). *)
 
 type exact_slot_degradation =
   { gaps : exact_slot_body_deadline_gap list

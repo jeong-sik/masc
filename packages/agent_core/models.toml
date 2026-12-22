@@ -28,13 +28,6 @@
 # with [providers.<id>] kind. Neither declaration can meet a row in this file,
 # so neither is a second copy; a provider this file does have a row for is
 # refused outright if it states the same facts.
-#
-# AGENT_CORE_MODEL_CATALOG replaces this file wholesale for a deployment that
-# must not edit it, and then owns every row. That is a substitution, not a
-# second copy: exactly one catalog answers either way, and the deployment
-# that substitutes carries the cost of staying current knowingly. No
-# deployment sets this variable today; the installer forwards it when an
-# operator does.
 
 # Anthropic Models
 # Assistant-prefill exclusions verified 2026-10-09 against primary guides:

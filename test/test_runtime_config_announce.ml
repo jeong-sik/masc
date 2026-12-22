@@ -37,7 +37,6 @@ let quiet_wait_s = 0.3
 
 let test_committed_text_announces_and_publications_do_not () =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "runtime-config-announce-" "" in
   let config_root = Config_dir_resolver.base_path_config_root ~cwd:root root in

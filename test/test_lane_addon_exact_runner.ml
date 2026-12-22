@@ -680,12 +680,8 @@ antigravity-quota-pool = "3p"
       | Error detail -> fail detail
     in
     let publish_lane () =
-      let origin =
-        if edit_pool then Runtime.Runtime_binding_targets
-        else Runtime.Replacement_catalog_targets { path = config_path }
-      in
       let runtime_observations =
-        Runtime.exact_output_runtime_observations ~origin (Runtime.get_runtimes ()) in
+        Runtime.exact_output_runtime_observations (Runtime.get_runtimes ()) in
       let lane key runtime : Runtime_schema.exact_output_lane_decl =
         { owner = Option.get (Runtime_schema.exact_lane_owner_of_key key)
         ; enabled = true

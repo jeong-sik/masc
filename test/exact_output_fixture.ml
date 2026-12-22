@@ -281,11 +281,8 @@ let target_fixture_toml
     enable_thinking_line
 ;;
 
-(* The replacement catalog text the fixture targets are declared in. A case
-   that needs the server's own build to see these targets -- a config commit
-   rebuilds the registry from [AGENT_CORE_MODEL_CATALOG] -- writes this text
-   to that file ([replacement_catalog_file]) instead of publishing a snapshot
-   no commit could rebuild. *)
+(* The catalog text the fixture targets are declared in. A config commit
+   rebuilds the registry from the runtime bindings, so it forgets them. *)
 let catalog_document
       ?supports_image_input
       ?(connect_timeouts = [])
@@ -331,11 +328,6 @@ let catalog_document
           fixture)
       |> String.concat "\n"
   }
-;;
-
-let replacement_catalog_file ~path fixtures =
-  Out_channel.with_open_bin path (fun channel ->
-    output_string channel (catalog_document ~source:path fixtures).contents)
 ;;
 
 let resolver_snapshot

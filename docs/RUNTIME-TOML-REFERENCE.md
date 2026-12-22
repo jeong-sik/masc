@@ -761,8 +761,7 @@ list:
 | an official-client runtime (`claude-code`, `codex-app-server`, `acp`) | CLI slot: one client run per call |
 | an Agent Core runtime (Messages, Chat Completions, Ollama, Gemini, Vertex) | HTTP slot. One whose provider declares no `exact-body-timeout-s` stays degraded (Deadline rule below) |
 | a declared binding or provider switched off with `enabled = false` | not admitted, whatever its kind: the projection lists it in `dropped_slots` and boot logs it as turned off. Neither boot nor the install preflight refuses it |
-| nothing, with the default catalog | load error naming the id |
-| nothing, with an `AGENT_CORE_MODEL_CATALOG` replacement catalog | an HTTP target; the registry admits or drops it when it publishes |
+| nothing | load error naming the id |
 
 An ACP client (`protocol = "acp"`) has no output-schema channel. It is a CLI
 slot like the other official clients: the runner puts the answer's JSON

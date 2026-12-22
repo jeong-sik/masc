@@ -28,12 +28,8 @@ let runtime_model_list_cmd =
   let run client provider =
     let open Result.Syntax in
     let read () =
-      let* declarations, replacement = Runtime_model_catalog_boot.select_standalone () in
-      let catalog_source = match replacement with
-        | None -> "installed MASC model catalog"
-        | Some _ -> "configured MASC model catalog"
-      in
-      let from_catalog rows = Result.map (fun rows -> catalog_source, rows) rows in
+      let* declarations = Runtime_model_catalog_boot.select_standalone () in
+      let from_catalog rows = Result.map (fun rows -> "installed MASC model catalog", rows) rows in
       match client, provider with
       | Some _, Some _ | None, None -> Error usage
       | Some Runtime_official_cli_install.Claude, None -> from_catalog (native_model_rows declarations Claude_code)
@@ -64,11 +60,11 @@ let runtime_model_info_cmd =
   let run model client provider =
     match Runtime_model_catalog_boot.select_standalone () with
     | Error message -> prerr_endline message; 1
-    | Ok (declarations, _) ->
+    | Ok declarations ->
       match Runtime_client_models.context_in_snapshot ?client ?provider declarations model with
       | Some context ->
         print_endline (Yojson.Safe.to_string (`Assoc ["model", `String model; "max_context", `Int context])); 0
       | None -> 1
   in
-  Cmd.v (Cmd.info "runtime-model-info" ~doc:"Read an exact model's declared context size from the selected catalog.")
+  Cmd.v (Cmd.info "runtime-model-info" ~doc:"Read an exact model's declared context size from the installed catalog.")
     Term.(const run $ model $ client $ provider)

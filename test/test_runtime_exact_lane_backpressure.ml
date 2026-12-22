@@ -43,7 +43,6 @@ let candidate runtime_id =
 
 let with_lane_config ?(runtime_text = runtime_toml) f =
   Adopted_workspace.with_adopted None @@ fun () ->
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-no-network") @@ fun () ->
   let root = Filename.temp_dir "exact-lane-backpressure-" "" in
   let previous_runtime = Runtime.For_testing.snapshot () in
@@ -252,11 +251,7 @@ let test_unchanged_save_shares_pressure_cell () =
     | Some (_ : Runtime_instance.t) | None -> fail "the primary runtime is not an HTTP one"
   in
   check (option int) "the slot's window is the one its requests are admitted against" admitted
-    observation.window;
-  check int "full replacement catalog cannot inherit runtime cells" 0
-    (List.length (Runtime.exact_output_runtime_observations
-      ~origin:(Runtime.Replacement_catalog_targets { path = "fixture" })
-      (Runtime.get_runtimes ())))
+    observation.window
 
 let test_rebound_account_observation env ~rate_limited () =
   let module Exact = Agent_core.Exact_output in

@@ -741,8 +741,7 @@ type exact_output_lane_decl =
             already acquired immutable run snapshots are unaffected. *)
   ; slot_ids : string list
         (** [slots] — the ids the lane walks, in walk order. An id names a
-            runtime of either kind ({!exact_slot_kind_of_api_format}) or,
-            under a replacement catalog, a catalog target. *)
+            runtime of either kind ({!exact_slot_kind_of_api_format}). *)
   ; max_output_tokens : int option
         (** [max_output_tokens] — the output budget the lane's requests
             declare as [max_tokens]. [None] means the declaration named no

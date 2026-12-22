@@ -216,8 +216,6 @@ let declares_tools runtime_id =
 ;;
 
 let with_embedded_catalog f =
-  Masc_test_deps.with_process_env "AGENT_CORE_MODEL_CATALOG" None
-  @@ fun () ->
   Masc_test_deps.with_process_env "OPENROUTER_API_KEY" (Some "synthetic-no-network")
   @@ fun () ->
   let previous_catalog = Llm_provider.Catalog_snapshot.current () in

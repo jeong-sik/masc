@@ -1,61 +1,17 @@
-(* Whether AGENT_CORE_MODEL_CATALOG names a full replacement is one answer,
-   [Runtime.exact_output_target_source]: installing the catalog, warning
-   about retired config-root catalogs, choosing where the exact targets come
-   from, and whether rule 3 applies to runtime.toml all read it there. *)
-let replacement_catalog_path ?env () =
-  match Runtime.exact_output_target_source ?env () with
-  | Runtime.Replacement_catalog_targets { path } -> Some path
-  | Runtime.Runtime_binding_targets -> None
-
-let install_runtime_model_catalog_override ~load_catalog ~publish_catalog path =
-  let refuse detail =
-    raise (Env_config_core.Config_error (Printf.sprintf "catalog %s: %s" path detail)) in
-  match load_catalog path with
-  | Error detail -> refuse detail
-  | Ok catalog ->
-    (match Llm_provider.Catalog_snapshot.of_catalogs
-        ~models:(Some catalog) ~providers:None with
-     | Ok snapshot -> publish_catalog snapshot
-     | Error error -> refuse (Llm_provider.Catalog_snapshot.error_to_string error))
-
-let configure_agent_core_model_catalog_env
-      ?env
-      ?(agent_core_catalog = fun () ->
-        Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ()))
-      ?(load_catalog = Llm_provider.Model_catalog.load_file)
-      ?(publish_catalog = Llm_provider.Catalog_snapshot.publish)
-      ()
-  =
-  match replacement_catalog_path ?env () with
-  | Some path ->
-    install_runtime_model_catalog_override ~load_catalog ~publish_catalog path;
-    Log.Misc.info
-      "model_catalog: AGENT_CORE_MODEL_CATALOG=%s already configured and loaded"
-      path;
-    Some path
-  | None ->
-    (match agent_core_catalog () with
-     | Some _ ->
-       Log.Misc.info
-         "model_catalog: no explicit catalog path resolved; using agent_core ambient \
-          model catalog"
-     | None ->
-       raise (Env_config_core.Config_error "model_catalog: AGENT_CORE embedded model catalog is unavailable"));
-    None
+let select_standalone () =
+  let snapshot = Llm_provider.Catalog_snapshot.current () in
+  match Llm_provider.Catalog_snapshot.models snapshot with
+  | Some (_ : Llm_provider.Model_catalog.t) -> Ok snapshot
+  | None -> Error "model_catalog: AGENT_CORE embedded model catalog is unavailable"
 
 type standalone_gate =
   | Routing_only
   | Catalog_required
 
-let select_standalone () =
-  match configure_agent_core_model_catalog_env () with
-  | path -> Ok (Llm_provider.Catalog_snapshot.current (), path)
-  | exception Env_config_core.Config_error detail -> Error detail
-
 let after_catalog_selection read =
   match select_standalone () with
   | Error _ as error -> error
-  | Ok _ ->
+  | Ok (_ : Llm_provider.Catalog_snapshot.t) ->
     (try read () with Env_config_core.Config_error detail -> Error detail)
 
 let init_standalone ~gate ~config_path =

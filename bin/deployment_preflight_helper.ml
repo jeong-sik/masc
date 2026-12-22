@@ -1133,9 +1133,8 @@ let validate_stores_cmd =
    live file kept the old value, and the restarted server refused the whole
    Skill table: every Keeper ran without Skills for about five hours (#39311).
 
-   The model catalog is installed first, as boot does, because an
-   [AGENT_CORE_MODEL_CATALOG] replacement changes which runtimes load. Then, in
-   order, the first refusal wins:
+   The model catalog is checked first, as boot does. Then, in order, the first
+   refusal wins:
    - the Keeper setting schema, which the save checks and which boot refuses to
      start on ([Server_runtime_bootstrap.apply_runtime_toml]);
    - [Runtime.validate_config_text], the rest of the save check. Its checks

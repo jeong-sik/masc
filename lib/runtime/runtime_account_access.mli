@@ -103,10 +103,6 @@ type host_client =
   | Files_api
       (** The provider Files API of the [masc_file_*] tools, called with
           [DEEPSEEK_API_KEY] (plan D4b). *)
-  | Replacement_catalog
-      (** The exact-output targets of the full replacement catalog
-          [AGENT_CORE_MODEL_CATALOG] names, which carries its own providers
-          and their credentials (plan D4b). *)
   | Web_search
       (** A provider of [masc_web_search] that needs a key: Brave, Tavily,
           Exa, Ollama or Z.AI (plan D4d). SearXNG needs none. *)
@@ -494,9 +490,7 @@ val authorize_host_for : request -> host_client -> (host_account, refusal) resul
     {!No_operator_keeper}. *)
 val keeper_tool_request : keeper_name:string -> request
 
-(** Authorizes a host client for a call that names no request. Two kinds
-    remain: the full replacement catalog the exact-output registry is built
-    from, which every caller of the process shares at once, and an official
+(** Authorizes a host client for a call that names no request: an official
     client run that does not carry who started it (a fusion panelist and its
     web search, an image read, an image generation). Succeeds in a host-tool or
     test-operator process; a multi-account process refuses it with

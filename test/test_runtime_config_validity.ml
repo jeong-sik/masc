@@ -4664,27 +4664,6 @@ let test_verifier_exact_slot_must_name_a_configured_route () =
            (String_util.contains_substring msg "local.absent"))
 ;;
 
-(* Under a replacement catalog the sibling lanes dispatch through the
-   registry alone, so a catalog-only target id is correct for them. Load must
-   not reject it; the registry admits or drops it at publish. The load reads
-   only the variable, not the file it names. *)
-let test_sibling_exact_lanes_keep_catalog_only_slots () =
-  Masc_test_deps.with_process_env
-    Runtime.agent_core_model_catalog_env_var_name
-    (Some "/nonexistent/replacement-catalog.toml")
-  @@ fun () ->
-  List.iter
-    (fun lane ->
-       with_temp_runtime_toml
-         (exact_lane_runtime_toml ~lane ~slot:"local.absent")
-         (fun path ->
-            match load_list_text ~config_path:path with
-            | Ok _ -> ()
-            | Error msg ->
-              failf "%s must accept a catalog-only slot id, got: %s" lane msg))
-    [ "hitl_auto_judge"; "librarian_exact"; "board_attention_exact" ]
-;;
-
 (* (#38779) An exact slot on an HTTP
    provider without [exact-body-timeout-s] used to load as valid and then be
    refused on every request, falling to the next slot with one WARN per request
@@ -4733,12 +4712,6 @@ let http_slot_lane =
   "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"local.sample\"]\n"
 ;;
 
-(* Pinned so a replacement catalog left in the environment by the caller
-   cannot switch the rule off under these tests. *)
-let with_runtime_binding_targets f =
-  Masc_test_deps.with_process_env Runtime.agent_core_model_catalog_env_var_name None f
-;;
-
 (* Two lanes on the same deadline-less provider, so a report that stops at
    the first slot shows up as one entry where two are owed. *)
 let two_http_slot_lanes =
@@ -4773,7 +4746,6 @@ let gap_triples gaps =
    and every offending slot is kept as a degraded record the startup report
    names, with the key to add. *)
 let test_exact_slot_without_body_deadline_loads_degraded () =
-  with_runtime_binding_targets @@ fun () ->
   let gaps, report =
     gaps_after_boot_load
       (exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes)
@@ -4795,7 +4767,6 @@ let test_exact_slot_without_body_deadline_loads_degraded () =
 ;;
 
 let test_exact_slot_with_body_deadline_loads () =
-  with_runtime_binding_targets @@ fun () ->
   let gaps, report =
     gaps_after_boot_load
       (exact_deadline_runtime_toml
@@ -4811,7 +4782,6 @@ let test_exact_slot_with_body_deadline_loads () =
    among [slots] only, so the same provider without the key records nothing
    when the lane walks an official client. *)
 let test_exact_cli_slots_carry_no_body_deadline_rule () =
-  with_runtime_binding_targets @@ fun () ->
   let gaps, _report =
     gaps_after_boot_load
       (exact_deadline_runtime_toml
@@ -4823,24 +4793,7 @@ let test_exact_cli_slots_carry_no_body_deadline_rule () =
   check (list string) "CLI slots carry no body deadline rule" [] (gap_triples gaps)
 ;;
 
-(* Under a replacement catalog the exact targets are its [[targets]] rows,
-   which carry their own body_timeout_s; this file's providers are not the
-   targets, so recording them would report a value nothing reads. The path is
-   never opened by the load. *)
-let test_replacement_catalog_targets_skip_the_body_deadline_rule () =
-  Masc_test_deps.with_process_env
-    Runtime.agent_core_model_catalog_env_var_name
-    (Some "/nonexistent/replacement-catalog.toml")
-  @@ fun () ->
-  let gaps, _report =
-    gaps_after_boot_load
-      (exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes)
-  in
-  check (list string) "a replacement catalog owns the target deadlines" [] (gap_triples gaps)
-;;
-
 let test_saving_an_exact_slot_without_body_deadline_is_refused () =
-  with_runtime_binding_targets @@ fun () ->
   with_config_save_model_catalog @@ fun () ->
   let baseline =
     exact_deadline_runtime_toml
@@ -4868,7 +4821,6 @@ let test_saving_an_exact_slot_without_body_deadline_is_refused () =
 ;;
 
 let test_saving_off_lane_without_body_deadline_preserves_candidates () =
-  with_runtime_binding_targets @@ fun () ->
   with_config_save_model_catalog @@ fun () ->
   let baseline = exact_deadline_runtime_toml
     ~body_timeout:(Some exact_deadline_body_timeout_s) ~lane:"" in
@@ -4897,7 +4849,6 @@ let save_over_on_disk ~on_disk text =
 let gap_on_disk = exact_deadline_runtime_toml ~body_timeout:None ~lane:http_slot_lane
 
 let test_an_existing_gap_does_not_block_an_unrelated_save () =
-  with_runtime_binding_targets @@ fun () ->
   with_config_save_model_catalog @@ fun () ->
   let assigned = gap_on_disk ^ "\n[runtime.assignments]\nkeeper_a = \"local.sample\"\n" in
   match save_over_on_disk ~on_disk:gap_on_disk assigned with
@@ -4906,7 +4857,6 @@ let test_an_existing_gap_does_not_block_an_unrelated_save () =
 ;;
 
 let test_a_save_adding_a_gap_names_only_the_added_one () =
-  with_runtime_binding_targets @@ fun () ->
   with_config_save_model_catalog @@ fun () ->
   let added = exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes in
   match save_over_on_disk ~on_disk:gap_on_disk added with
@@ -5969,55 +5919,56 @@ let test_structured_judge_runtime_key_is_rejected () =
          errors)
 
 let test_save_config_text_commits_exact_registry_with_runtime_state () =
-  let catalog_row id = Printf.sprintf
-    "[[models]]\nmodel_id = %S\nprovider_name = \"local\"\nbase = \"ollama\"\nmax_context_tokens = 1024\n" id in
-  with_model_catalog_content (catalog_row "chat" ^ catalog_row "libr") @@ fun () ->
+  Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
+  (* A commit rebuilds the registry from the bindings of the text it writes.
+     This one only has to be published first, so that a commit replaces it. *)
   let targets : Exact_output_fixture.target_fixture list =
-    [ { id = "slot-a"; base_url = "http://127.0.0.1:9" }
-    ; { id = "slot-b"; base_url = "http://127.0.0.1:10" }
-    ; { id = "local.chat"; base_url = "http://127.0.0.1:11" }
-    ; { id = "local.libr"; base_url = "http://127.0.0.1:12" }
-    ]
-  in
-  (* The slots are catalog targets, not runtime.toml bindings. A config commit
-     rebuilds the registry from the catalog the process reads, so the
-     targets must live in the replacement catalog [AGENT_CORE_MODEL_CATALOG]
-     names; a snapshot published by hand would be forgotten by the first
-     commit (#38779). *)
-  let catalog_path = Filename.temp_file "exact-raw-save-catalog-" ".toml" in
-  Fun.protect ~finally:(fun () -> Sys.remove catalog_path) @@ fun () ->
-  Exact_output_fixture.replacement_catalog_file ~path:catalog_path targets;
-  Masc_test_deps.with_process_env
-    Runtime.agent_core_model_catalog_env_var_name
-    (Some catalog_path)
-  @@ fun () ->
-  let snapshot =
-    Exact_output_fixture.resolver_snapshot
-      ~source:"runtime raw-save exact replacement"
-      targets
+    [ { id = "slot-a"; base_url = "http://127.0.0.1:9" } ]
   in
   ignore
     (Exact_output_fixture.publish_registry
        ~lane_id:"librarian_exact"
        ~slot_ids:[ "slot-a" ]
-       snapshot
+       (Exact_output_fixture.resolver_snapshot
+          ~source:"runtime raw-save exact replacement"
+          targets)
       : Runtime_exact_output_registry.t);
+  (* [unlisted.model] is a binding of a provider the model catalog has no row
+     for, so the registry leaves its slot out. *)
   let content ~default slot =
     Printf.sprintf
-      "[providers.local]\n\
-       display-name = \"Local\"\n\
-       protocol = \"ollama-http\"\n\
-       endpoint = \"http://localhost:11434\"\n\
+      "[providers.openai-responses]\n\
+       protocol = \"openai-compatible-http\"\n\
+       endpoint = \"https://api.openai.com\"\n\
+       exact-body-timeout-s = 120.0\n\
+       \n\
+       [providers.openai-responses.credentials]\n\
+       type = \"env\"\n\
+       key = \"OPENAI_API_KEY\"\n\
+       \n\
+       [providers.unlisted]\n\
+       protocol = \"openai-compatible-http\"\n\
+       endpoint = \"http://127.0.0.1:9/v1\"\n\
+       exact-body-timeout-s = 120.0\n\
        \n\
        [models.chat]\n\
-       max-context = 1024\n\
+       api-name = \"gpt-5.6-luna\"\n\
        \n\
        [models.libr]\n\
-       max-context = 1024\n\
+       api-name = \"gpt-5.6-luna\"\n\
        \n\
-       [local.chat]\n\
+       [models.model]\n\
+       api-name = \"unlisted-model\"\n\
+       max-context = 8192\n\
        \n\
-       [local.libr]\n\
+       [models.model.capabilities]\n\
+       supports-response-format-json = true\n\
+       \n\
+       [openai-responses.chat]\n\
+       \n\
+       [openai-responses.libr]\n\
+       \n\
+       [unlisted.model]\n\
        \n\
        [runtime]\n\
        default = \"%s\"\n\
@@ -6063,19 +6014,19 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
       String.equal lane_id actual_lane_id
     | Error _ | Ok _ -> false
   in
-  let baseline = content ~default:"local.chat" "slot-a" in
+  let baseline = content ~default:"openai-responses.chat" "openai-responses.chat" in
   with_temp_runtime_toml baseline (fun path ->
     (match Runtime.save_config_text ~runtime_config_path:path baseline with
      | Error detail -> failf "baseline exact save failed: %s" detail
      | Ok _receipt -> ());
     let stable_registry = registry_exn () in
-    let degraded = content ~default:"local.libr" "missing-slot" in
+    let degraded = content ~default:"openai-responses.libr" "unlisted.model" in
     (match Runtime.save_config_text ~runtime_config_path:path degraded with
      | Error detail ->
        failf "optional unbound exact target must not reject raw save: %s" detail
      | Ok _receipt -> ());
     check string "degraded save commits file" degraded (Fs_compat.load_file path);
-    check string "degraded save commits runtime cache" "local.libr"
+    check string "degraded save commits runtime cache" "openai-responses.libr"
       (Runtime.get_default_runtime_id ());
     let after_degraded = registry_exn () in
     check bool "degraded save republishes the registry" true
@@ -6086,7 +6037,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
          after_degraded);
     check bool "degraded save does not synthesize HITL lane" true
       (lane_is_unconfigured ~lane_id:"hitl_auto_judge" after_degraded);
-    let replacement = content ~default:"local.chat" "slot-b" in
+    let replacement = content ~default:"openai-responses.chat" "openai-responses.libr" in
     let original_revision =
       Runtime.config_source_revision_to_string
         (Runtime.config_observation ~path baseline).source_revision
@@ -6104,7 +6055,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
      | Error (Runtime.Config_edit_failed detail) -> failf "expected source conflict: %s" detail
      | Ok _ -> fail "a stale editor must not overwrite the intervening commit");
     check string "source conflict preserves file" degraded (Fs_compat.load_file path);
-    check string "source conflict preserves runtime cache" "local.libr"
+    check string "source conflict preserves runtime cache" "openai-responses.libr"
       (Runtime.get_default_runtime_id ());
     check bool "source conflict preserves registry identity" true
       (registry_exn () == after_degraded);
@@ -6128,7 +6079,7 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
           | Error detail ->
             check bool "write failure is surfaced" true
               (String_util.contains_substring detail "save_file_atomic"));
-         check string "write failure preserves runtime cache" "local.libr"
+         check string "write failure preserves runtime cache" "openai-responses.libr"
            (Runtime.get_default_runtime_id ());
          let after_write_failure = registry_exn () in
          check bool "write failure preserves the published registry" true
@@ -6149,12 +6100,12 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
      | Error (Runtime.Config_source_conflict _) -> fail "fresh revision must commit"
      | Ok _receipt -> ());
     check string "valid save commits file" replacement (Fs_compat.load_file path);
-    check string "valid save commits runtime cache" "local.chat"
+    check string "valid save commits runtime cache" "openai-responses.chat"
       (Runtime.get_default_runtime_id ());
     let replaced = registry_exn () in
     check bool "valid save republishes the registry" true
       (not (replaced == after_degraded));
-    check (list string) "valid save commits registry slots" [ "slot-b" ]
+    check (list string) "valid save commits registry slots" [ "openai-responses.libr" ]
       (slots_exn ~lane_id:"librarian_exact" replaced);
     check bool "valid save does not synthesize HITL lane" true
       (lane_is_unconfigured ~lane_id:"hitl_auto_judge" replaced))
@@ -7537,7 +7488,6 @@ let test_context_scope_survives_config_edit () =
 ;;
 
 let test_api_concurrency_save_updates_shared_allowance () =
-  with_runtime_binding_targets @@ fun () ->
   with_config_save_model_catalog @@ fun () ->
   let original = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore original) @@ fun () ->
@@ -7611,7 +7561,6 @@ let test_runtime_save_refuses_invalid_stream_timeouts () =
 ;;
 
 let test_browser_config_publication_follows_visible_file () =
-  with_runtime_binding_targets @@ fun () ->
   with_config_save_model_catalog @@ fun () ->
   let saved_state = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved_state) @@ fun () ->
@@ -8271,16 +8220,12 @@ let () =
             test_runtime_binding_disable_excludes_only_that_binding;
           test_case "verifier_exact slot must name a configured route" `Quick
             test_verifier_exact_slot_must_name_a_configured_route;
-          test_case "sibling exact lanes keep catalog-only slots" `Quick
-            test_sibling_exact_lanes_keep_catalog_only_slots;
           test_case "exact slot without a body deadline loads degraded" `Quick
             test_exact_slot_without_body_deadline_loads_degraded;
           test_case "exact slot with a body deadline loads" `Quick
             test_exact_slot_with_body_deadline_loads;
           test_case "exact CLI slots carry no body deadline rule" `Quick
             test_exact_cli_slots_carry_no_body_deadline_rule;
-          test_case "replacement catalog targets skip the body deadline rule" `Quick
-            test_replacement_catalog_targets_skip_the_body_deadline_rule;
           test_case "saving an off lane without a body deadline retains candidates" `Quick
             test_saving_off_lane_without_body_deadline_preserves_candidates;
           test_case "saving an exact slot without a body deadline is refused" `Quick

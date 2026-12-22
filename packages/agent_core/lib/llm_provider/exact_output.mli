@@ -112,7 +112,6 @@ type resolver_catalog_input =
           caller declares. The embedded catalog carries no [[targets]] rows of
           its own, so these are the whole target set. *)
   | Full_replacement of catalog_document
-  | Full_replacement_file of string
 
 type target_ref_error =
   | Empty_target_ref
@@ -150,10 +149,6 @@ type resolver_endpoint_error =
   | Invalid_gemini_model_path
 
 type resolver_snapshot_error =
-  | Catalog_read_failed of
-      { path : string
-      ; detail : string
-      }
   | Catalog_parse_failed of
       { source : resolver_catalog_source
       ; detail : string

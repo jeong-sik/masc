@@ -2419,15 +2419,11 @@ status: reference
     (`token-count measurement`)은 별개 외부 호출이며 생성 발송 사실로 계수하지
     않는다(#38525).
   - **Exact-output registry와 설정 저장**: exact 요청이 쓰는 target 목록
-    (`Runtime_exact_output_registry`). target 출처는 둘이다(`exact_output_target_source`) —
-    `Runtime_binding_targets`(이 파일의 HTTP 바인딩에서 만들고, 슬롯의 전체 기한은 그
-    provider의 `exact-body-timeout-s`), `Replacement_catalog_targets`
-    (`AGENT_CORE_MODEL_CATALOG`가 교체 카탈로그를 가리키면 그 `[[targets]]` 행이 target
-    전부이고 각자 `body_timeout_s`를 가진다. runtime.toml의 바인딩 필드는 닿지 않는다).
+    (`Runtime_exact_output_registry`). target은 이 파일의 HTTP 바인딩에서 만들고, 슬롯의
+    전체 기한은 그 provider의 `exact-body-timeout-s`다.
     registry는 부팅 때 만들고, 서버를 거친 설정 저장마다 같은 커밋에서 다시 만든다
     (#38850). 저장 응답의 `application.exact_output_registry`는 셋 가운데 하나다 —
-    `applied`(`Exact_output_registry_replaced`, `targets`는 `runtime_bindings`·
-    `replacement_catalog`), `unpublished`(돌고 있는 registry가 없고 저장은 첫 registry를
+    `applied`(`Exact_output_registry_replaced`), `unpublished`(돌고 있는 registry가 없고 저장은 첫 registry를
     만들지 않는다. 재시작이 필요하다), `kept`(저장한 글도, 그 글이 대신한 파일도 registry를
     만들지 못한다. 옛 registry가 계속 쓰이지만 파일과 맞지 않고, 다음 부팅은 registry를
     만들지 않는다. startup report에 `exact_output_registry_stale`로 남는다). 저장한 글이
@@ -2440,7 +2436,7 @@ status: reference
     HTTP 슬롯이 모두 빠진 lane은 남은 CLI 슬롯으로 걷고, 아무것도 남지 않은 lane만 unavailable
     (`exact_lanes_emptied_by_body_deadline_gaps`)이며 다른 lane은 그대로 뜬다. 저장이 새
     빈칸을 더하면 쓰기 전에 거절하고(`Exact_slot_body_deadlines_absent`), 파일에 이미 있던
-    빈칸은 막지 않는다. CLI 슬롯과 `Replacement_catalog_targets`에는 해당하지 않는다
+    빈칸은 막지 않는다. CLI 슬롯에는 해당하지 않는다
     (#38849).
   → [Exact_output](../../packages/agent_core/lib/llm_provider/exact_output.mli),
   [Exact_lane_run_registry](../../lib/exact_lane_run_registry.mli),

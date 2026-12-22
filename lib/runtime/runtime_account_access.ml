@@ -119,7 +119,6 @@ type host_client =
   | Acp_client of Runtime_acp_client.driver
   | Api_provider
   | Files_api
-  | Replacement_catalog
   | Web_search
   | Systemone_cloud
   | Voice_endpoint
@@ -130,7 +129,6 @@ let host_client_name = function
   | Acp_client driver -> "ACP (" ^ Runtime_acp_client.driver_to_string driver ^ ")"
   | Api_provider -> "An API provider of the runtime table"
   | Files_api -> "The Files API of masc_file_*"
-  | Replacement_catalog -> "A target of the replacement catalog AGENT_CORE_MODEL_CATALOG names"
   | Web_search -> "A web search provider that masc_web_search calls with its key"
   | Systemone_cloud -> "The cloud backend of SystemOne"
   | Voice_endpoint -> "A voice endpoint that names a key"
@@ -369,7 +367,6 @@ let refusal_to_string = function
   | Host_account
       (( Api_provider
        | Files_api
-       | Replacement_catalog
        | Web_search
        | Systemone_cloud
        | Voice_endpoint ) as client) ->

@@ -75,6 +75,18 @@ val current_frontier :
 (** The current committed append positions, without reading row bodies.
     Pending appends must be flushed by the caller before recording a boundary. *)
 
+val latest_by_keeper :
+  store:Dated_jsonl.t ->
+  keeper_names:string list ->
+  project:(Yojson.Safe.t -> 'a option) ->
+  ((keeper_name:string -> 'a option), string) result
+(** Read the newest row of each requested Keeper under one ledger
+    observation, in the order used by [recent_rows]. The returned lookup
+    is immutable. It only holds the projected values. [project] must be
+    pure and non-blocking, runs in the index worker and may run again on
+    retry. Returning [None] omits the value, without substituting an older
+    row. A read failure applies to the whole observation. *)
+
 val recent_rows :
   store:Dated_jsonl.t ->
   ?keeper_name:string ->
@@ -213,6 +225,7 @@ val forget_for_ledger : ledger_dir:string -> unit
 module For_testing : sig
   val select_execution_sql : string
   (** Exact query used by the batch reader, for query-plan regression checks. *)
+
   val recent_rows :
     ?after_scan:(path:string -> unit) ->
     before_scan:(path:string -> unit) ->

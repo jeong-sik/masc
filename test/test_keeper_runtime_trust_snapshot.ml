@@ -614,11 +614,11 @@ let with_tool_rows f =
               ; "mcp_view", `String "not-in-model-status"
               ; "mcp_images", `List [ `String "not-in-model-status" ] ]))
   in
-  f name trace append receipt observe
+  f config name trace append receipt observe
 ;;
 
 let test_tool_then_receipt () =
-  with_tool_rows @@ fun name trace append receipt observe ->
+  with_tool_rows @@ fun _ name trace append receipt observe ->
   let ended_at = "2026-06-01T00:00:07Z" in
   let second = Option.get (Masc_domain.parse_iso8601_opt ended_at) in
   let turn n = [ "keeper_turn_id", `Int n ] in
@@ -655,7 +655,7 @@ let test_tool_then_receipt () =
 ;;
 
 let test_calls_tie_across_turns fraction () =
-  with_tool_rows @@ fun name trace append receipt observe ->
+  with_tool_rows @@ fun _ name trace append receipt observe ->
   let ended_at = "2026-06-01T00:00:07Z" in
   let ts = Option.get (Masc_domain.parse_iso8601_opt ended_at) +. fraction in
   let call turn id = append ~ids:[ "keeper_turn_id", `Int turn ] name id ts in
@@ -682,7 +682,7 @@ let test_calls_tie_across_turns fraction () =
 ;;
 
 let test_tools_in_one_second () =
-  with_tool_rows @@ fun name _ append _ observe ->
+  with_tool_rows @@ fun _ name _ append _ observe ->
   append name "earlier" 1_700_000_000.125;
   append name "later" 1_700_000_000.750;
   let summary, full = observe () in
@@ -702,17 +702,98 @@ let test_tools_in_one_second () =
 ;;
 
 let test_latest_outside_global_tail () =
-  with_tool_rows @@ fun name _ append _ observe ->
+  with_tool_rows @@ fun _ name _ append _ observe ->
   append name "own" 1_700_000_000.;
   for i = 1 to 25 do append "neighbor" (string_of_int i) (1_700_000_000. +. float_of_int i) done;
-  let _, full = observe () in
+  let summary, full = observe () in
   let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    Alcotest.(check (option string)) "a quiet Keeper retains the same causal event" (Some "own")
+      (member "latest_causal_event" json |> member "task_id" |> to_string_option))
+    [full; summary];
   let last = member "latest_tool_call" full in
   Alcotest.(check bool) "the indexed call remains available" true (last <> `Null);
   Alcotest.(check string) "own Keeper" "own" (last |> member "task_id" |> to_string);
   List.iter (fun field ->
     Alcotest.(check bool) ("excluded " ^ field) true (member field last = `Null))
     [ "mcp_images"; "mcp_view" ]
+;;
+
+let test_tool_projection_capture () =
+  with_tool_rows @@ fun config name _ append _ _ ->
+  let profiles = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
+  let read () =
+    let observe, _ = K.fleet_readers ~keeper_names:[ name; "neighbor"; "empty"; name ] ~read_policy:Current ~profile_snapshot:profiles ~config in
+    fun keeper ->
+      let open Yojson.Safe.Util in
+      let result = observe ~meta:(make_meta keeper) in
+      match member "latest_causal_event" result.json with
+      | `Null -> None
+      | event -> event |> member "task_id" |> to_string_option
+  in
+  append name "first" 1_700_000_000.;
+  append "neighbor" "older" 1_700_000_002.;
+  append "neighbor" "other" 1_700_000_002.;
+  let captured = read () in
+  Alcotest.(check (option string)) "first row opens the view" (Some "first") (captured name);
+  append "neighbor" "new" 1_700_000_003.;
+  Alcotest.(check (option string)) "a sibling sees the exact same ledger" (Some "other")
+    (captured "neighbor");
+  let next = read () in
+  Alcotest.(check (option string)) "a new view sees the append" (Some "new") (next "neighbor");
+  Alcotest.(check (option string)) "a Keeper with no activity" None (next "empty")
+;;
+
+let test_tool_projection_index_error () =
+  with_tool_rows @@ fun config name _ append _ observe ->
+  append name "first" 1_700_000_000.;
+  let ledger_dir = Option.get (Masc.Keeper_tool_call_log.store_dir ()) in
+  let index_path = Keeper_tool_call_index.database_path ~ledger_dir in
+  Unix.mkdir index_path 0o700;
+  let _, detail = observe () in
+  let summary = K.summary_observation ~config ~meta:(make_meta name) in
+  let open Yojson.Safe.Util in
+  let unavailable json = member "recent_tool_calls_unavailable" json |> to_string_option in
+  Alcotest.(check bool) "failed to read the index" true (Option.is_some (unavailable detail));
+  Alcotest.(check bool) "summary also carries the error" true (Option.is_some (unavailable summary.json));
+  (match summary.completeness with
+   | Partial _ -> ()
+   | Complete -> Alcotest.fail "the ledger could not be read");
+  let compact () = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Reuse ~config ~meta:(make_meta name)
+  in
+  let full () = K.snapshot_json ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "unavailable in detailed cache" true (Option.is_some (unavailable (full ())));
+  let failed = compact () in
+  (match failed.completeness with
+   | Partial _ -> Alcotest.(check bool) "retain the other trust fields" true (failed.json <> `Null)
+   | Complete -> Alcotest.fail "a partial observation filled the compact cache");
+  Unix.rmdir index_path;
+  let recovered = compact () in
+  Alcotest.(check bool) "a healthy read can fill the cache" true (recovered.completeness = Complete);
+  Alcotest.(check (option string)) "the retained call returns after repair" (Some "first")
+    (member "latest_causal_event" recovered.json |> member "task_id" |> to_string_option);
+  Alcotest.(check (option string)) "a detailed read can recover too" (Some "first")
+    (member "latest_tool_call" (full ()) |> member "task_id" |> to_string_option)
+;;
+
+let test_tool_projection_workspace () =
+  with_tool_rows @@ fun config name _ append _ _ ->
+  append name "foreign" 1_700_000_000.;
+  let base_path = Filename.concat config.base_path "other" in
+  Unix.mkdir base_path 0o700;
+  let config = { config with base_path } in
+  let meta = make_meta name in
+  let summary = K.summary_observation ~config ~meta in
+  let detail = K.For_testing.snapshot_json_inner_with_pending_reader ~config ~meta
+      ~read_pending:(fun ~base_path:_ -> Ok []) in
+  let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    Alcotest.(check bool) "the other workspace is unavailable" true
+      (member "recent_tool_calls_unavailable" json <> `Null);
+    Alcotest.(check bool) "no cross-workspace call" true (member "latest_tool_call" json = `Null);
+    Alcotest.(check bool) "no cross-workspace cause" true (member "latest_causal_event" json = `Null))
+    [ summary.json; detail ]
 ;;
 
 let test_active_blocker_overrides_success_until_cleared () =
@@ -1831,7 +1912,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
     let other = Filename.concat dir "other" in
     let config = { (Masc.Workspace.default_config dir) with base_path = dir } in
     let profiles = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:dir in
-    let readers () = K.fleet_readers ~read_policy:Current ~profile_snapshot:profiles ~config in
+    let readers () = K.fleet_readers ~keeper_names:[meta.name] ~read_policy:Current ~profile_snapshot:profiles ~config in
     let open Yojson.Safe.Util in
     let count n = function
       | Status.Approval_queue_ready actual -> Alcotest.(check int) "workspace count" n actual
@@ -1853,7 +1934,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
       (first = `Assoc ["id", `String "z-first"; "tool_name", `String "tool-z-first";
                        "task_id", `String "task-z-first"; "blocker_class", `Null]);
     let reuse () = Operator_control_snapshot_trust.fleet_readers
-        ~read_policy:Reuse ~profile_snapshot:profiles ~config in
+        ~keeper_names:[meta.name] ~read_policy:Reuse ~profile_snapshot:profiles ~config in
     let cached, _ = reuse () in
     let original = (cached ~meta).json in
     let failed_read = Queue.For_testing.with_unavailable_workspace ~base_path:dir (fun () ->
@@ -2063,6 +2144,9 @@ let () =
         ; Alcotest.test_case "turn boundary at equal timestamps" `Quick (test_calls_tie_across_turns 0.)
         ; Alcotest.test_case "turn boundary at equal subsecond timestamps" `Quick (test_calls_tie_across_turns 0.125)
         ; Alcotest.test_case "same-second tool calls" `Quick test_tools_in_one_second
+        ; Alcotest.test_case "one ledger observation per fleet" `Quick test_tool_projection_capture
+        ; Alcotest.test_case "tool calls stay within the observed workspace" `Quick test_tool_projection_workspace
+        ; Alcotest.test_case "unavailable tool-call index" `Quick test_tool_projection_index_error
         ; Alcotest.test_case "a quiet Keeper outside the shared tail" `Quick test_latest_outside_global_tail
         ; Alcotest.test_case "historical candidate evidence survives trust and compact projections"
             `Quick test_historical_runtime_observation_projections

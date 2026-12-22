@@ -98,7 +98,14 @@ let severity_of_approval_event (event : Keeper_approval.Audit.event)
       | Some Keeper_approval.Audit.Decision_reject -> "bad"
       | Some Keeper_approval.Audit.Decision_approve | None -> "ok")
 
-let tool_call_timeline_event json =
+type timeline_call =
+  { event : Yojson.Safe.t
+  ; trace : string option
+  ; turn : int option
+  ; at : float
+  }
+
+let timeline_call json =
   match json_float_opt_member "ts" json, json_string_opt_member "tool" json with
   | Some ts_unix, Some tool_name ->
       let outcome = Tool_result.recorded_call_outcome json in
@@ -110,15 +117,18 @@ let tool_call_timeline_event json =
             Printf.sprintf "%s %s in %.0fms" tool_name outcome_word ms
         | None -> Printf.sprintf "%s %s" tool_name outcome_word
       in
-      Some
-        (timeline_event_json
-           ?trace_id:(json_string_opt_member "trace_id" json)
+      let event =
+        timeline_event_json
+           ?trace_id:(Keeper_row_facts.trace_id json)
            ?keeper_turn_id:(keeper_turn_id_of_json json)
            ?task_id:(json_string_opt_member "task_id" json)
            ~goal_ids:(goal_ids_of_json json)
            ~ts_unix ~kind:"tool_call"
            ~title:(Printf.sprintf "Tool · %s" tool_name)
-           ~summary ~severity:(severity_of_tool_call outcome) ())
+           ~summary ~severity:(severity_of_tool_call outcome) ()
+      in
+      Some { event; trace = Keeper_row_facts.trace_id json
+           ; turn = Keeper_row_facts.turn_number "keeper_turn_id" json; at = ts_unix }
   | _ -> None
 
 let live_pending_approval_timeline_event json =
@@ -506,9 +516,7 @@ let sort_timeline_events ?(completed_turn = []) ?(tool_calls = []) events =
     | Some id, Some n ->
       let rec locate position before = function
         | [] -> at, before
-        | row :: rest ->
-          match trace row, number row, json_float_opt_member "ts" row with
-          | Some other, Some turn, Some ts when String.equal id other ->
+        | { trace = Some other; turn = Some turn; at = ts; _ } :: rest when String.equal id other ->
             if n = turn && (Float.equal at ts || Float.equal at (Float.floor ts))
             then ts, position
             else
@@ -516,7 +524,7 @@ let sort_timeline_events ?(completed_turn = []) ?(tool_calls = []) events =
                 if turn > n && Float.equal at ts then position + 1 else before
               in
               locate (position + 1) before rest
-          | _ -> locate (position + 1) before rest
+        | _ :: rest -> locate (position + 1) before rest
       in
       locate 0 0 calls
     | _ -> at, 0
@@ -537,8 +545,7 @@ let sort_timeline_events ?(completed_turn = []) ?(tool_calls = []) events =
     | by_kind -> by_kind
   in
   let call_events =
-    List.mapi (fun i row -> Option.map (key (by_order i)) (tool_call_timeline_event row)) calls
-    |> List.filter_map Fun.id
+    List.mapi (fun i call -> key (by_order i) call.event) calls
   in
   List.map (key completion_key) completed_turn
   @ call_events @ List.map (key (by_order (List.length calls))) events

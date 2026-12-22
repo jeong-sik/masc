@@ -294,7 +294,7 @@ data: [DONE]
     ~periodic_due:(fun () -> false) ~ctx ~registry_entry
     ~meta_after_triage:meta
     ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
-    ~reactive_wake:true ~shared_context ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
+    ~shared_context ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
     ~on_deferred_runtime_consumed:(fun _ -> ())
     ~settle_deferred_runtime_lane:(function
       | Some _ -> failwith "unexpected runtime failover"
@@ -484,7 +484,7 @@ data: [DONE]
       (Keeper_heartbeat_loop.run_keepalive_unified_turn
         ~periodic_due:(fun () -> false) ~ctx ~registry_entry ~meta_after_triage:second.meta
         ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
-        ~reactive_wake:true ~shared_context
+        ~shared_context
         ~deferred_runtime_lane:(fun ~assignment_id:_ ->
           incr suffix_reads;
           if !suffix_reads = 1
@@ -600,6 +600,37 @@ data: [DONE]
   Atomic.set stop true;
   Eio.Promise.resolve release_loop_held ();
   within (fun () -> Eio.Promise.await loop_done);
+  (* A turn without rows is named by what its cycle was decided for. The first
+     finds nothing but the boundary the Keeper keeps itself; the second finds a
+     message in the chat store, which no queue row carries. A person's Keeper is
+     admitted for the first and refused for the second. *)
+  let named what ~periodic_due (meta : Keeper_meta_contract.keeper_meta) =
+    let requests = Exact_output_fixture.post_count server in
+    let turn = within (fun () ->
+      Keeper_heartbeat_loop.run_keepalive_unified_turn
+        ~periodic_due:(fun () -> periodic_due) ~ctx ~registry_entry ~meta_after_triage:meta
+        ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
+        ~shared_context ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
+        ~on_deferred_runtime_consumed:(fun _ -> ())
+        ~settle_deferred_runtime_lane:(fun _ -> ())) in
+    require (Exact_output_fixture.post_count server = requests + 1) (what ^ " ran no turn");
+    match Keeper_registry.get ~base_path keeper_name with
+    | Some { last_completed_turn = Some { ct_wake; _ }; _ } -> turn, ct_wake
+    | Some { last_completed_turn = None; _ } | None -> failwith (what ^ " left no completed turn") in
+  let own, own_wake = named "the Keeper's own boundary" ~periodic_due:true third.meta in
+  require (own.decided_channel = Some Keeper_world_observation.Scheduled_autonomous
+           && own_wake = Keeper_registry.Proactive_tick)
+    "the Keeper's own turn was named for something else";
+  let request_id = Keeper_chat_delivery_identity.Request_id.of_string "mention-without-a-row"
+    |> get Fun.id in
+  ignore (Keeper_chat_store.append_user_message_once ~base_dir:base_path ~keeper_name
+    ~delivery_key:(Keeper_chat_delivery_identity.Workspace_message request_id)
+    ~content:("@" ^ keeper_name ^ " no queue row carries this") ~surface:Surface_ref.Agent
+    ~speaker:(Keeper_chat_store.agent_session_speaker "synthetic-user") () |> get Fun.id);
+  let asked, asked_wake = named "the message" ~periodic_due:false own.meta in
+  require (asked.decided_channel = Some Keeper_world_observation.Reactive
+           && asked_wake = Keeper_registry.Woken [])
+    "a turn a message opened was named for the Keeper's own schedule";
   let summary = `Assoc
     ["post_id", `String post_id; "keeper", `String keeper_name
     ; "model_response", `String "synthetic loopback protocol"

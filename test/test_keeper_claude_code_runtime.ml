@@ -654,7 +654,7 @@ let with_unified_autonomous_cycle ?(last_turn_id = 0) ~base_path ~cli_path f =
                         turn_decision.should_run;
                       let turn_input =
                         Keeper_heartbeat_source_batch.for_turn
-                          ~reactive:false
+                          ~channel:turn_decision.channel
                           Keeper_heartbeat_source_batch.empty
                       in
                       match Keeper_owner_registry.run_autonomous_turn

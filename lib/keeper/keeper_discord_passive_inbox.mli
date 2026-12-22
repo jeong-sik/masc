@@ -35,6 +35,11 @@ type attention =
 val event_id : conversation_id:string -> message_id:string -> item -> string
 (** Identity shared by the transcript and ingress replay for this item. *)
 
+val capture_keeper : base_path:string -> keeper_name:string -> (unit -> bool)
+(** Check the same stable Keeper ID on each use. Older metadata without
+    an ID matches only another such read. Missing or unreadable metadata
+    cannot authorize the gateway. *)
+
 type active_admission = May_record | Confirm_only
 type active_message
 
@@ -97,7 +102,10 @@ val replay :
   base_path:string -> keeper_name:string -> scope:scope -> (unit, string) result
 (** Retry the selected unstored items in one SQLite transaction, then
     attempt each durable receipt in admission order. Transcript writes run
-    outside a database transaction. Successfully confirmed transcript rows
+    outside a database transaction. A proven replacement retires the old
+    Keeper's items without projecting them. Missing or unreadable metadata
+    leaves them pending. Receipts predating owner attribution stay in the
+    database until purge, outside replay and [pending_keepers]. Successfully confirmed transcript rows
     settle together when SQLite is available. On an admission failure, the
     pass may still project durable items and leaves their receipts for
     settlement on a later pass. *)

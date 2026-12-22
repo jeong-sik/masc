@@ -19,6 +19,45 @@ type message =
 
 type admission_error = Unavailable of string | Incompatible of string
 
+(* A standalone transcript can be owned by its caller without a Keeper
+   record. It must never inherit a registered Keeper's pending messages. *)
+type recipient = Identified of Keeper_id.Uid.t | Uidless | Transcript_only
+
+let recipient ~base_path ~keeper_name =
+  let of_id = function Some uid -> Identified uid | None -> Uidless in
+  match Keeper_registry.get ~base_path keeper_name with
+  | Some current -> Ok (of_id current.meta.keeper_id)
+  | None ->
+    let path = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
+        (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
+    match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_path path with
+    | Ok (Some meta) when String.equal meta.name keeper_name -> Ok (of_id meta.keeper_id)
+    | Ok None -> Ok Transcript_only
+    | Ok (Some _) | Error _ -> Error "cannot verify Discord Keeper metadata"
+;;
+
+type ownership = Current | Replaced | Unknown
+
+let ownership ~current expected =
+  match current, expected with
+  | Identified live, Identified original ->
+    if Keeper_id.Uid.equal live original then Current else Replaced
+  | Uidless, Uidless | Transcript_only, Transcript_only -> Current
+  | Transcript_only, (Identified _ | Uidless) -> Unknown
+  | Identified _, (Uidless | Transcript_only) | Uidless, (Identified _ | Transcript_only) -> Replaced
+;;
+
+let capture_keeper ~base_path ~keeper_name =
+  let read () = recipient ~base_path ~keeper_name in
+  match read () with
+  | Error _ | Ok Transcript_only -> Fun.const false
+  | Ok ((Identified _ | Uidless) as expected) ->
+    fun () ->
+      match read () with
+      | Ok current -> ownership ~current expected = Current
+      | Error _ -> false
+;;
+
 type attention =
   { author_is_user_message : bool
   ; prepare : redact:(string -> string) -> message ->
@@ -37,6 +76,7 @@ type payload =
 
 type pending =
   { sequence : int64
+  ; recipient : recipient
   ; conversation_id : string
   ; message_id : string
   ; identity : string
@@ -192,9 +232,13 @@ let rows db ~operation query bindings read =
     collect [])
 ;;
 
-let payload_to_json payload =
+let payload_to_json ~recipient payload =
   `Assoc
-    [ "surface", Surface_ref.to_json payload.surface
+    [ "recipient", (match recipient with
+        | Identified uid -> Keeper_id.uid_to_yojson uid
+        | Uidless -> `Null
+        | Transcript_only -> `String "transcript")
+    ; "surface", Surface_ref.to_json payload.surface
     ; "author_id", `String payload.author_id
     ; "display_name", Json_util.string_opt_to_json payload.display_name
     ; "content", `String payload.content
@@ -213,8 +257,17 @@ let payload_of_string raw =
   | exception Yojson.Json_error detail -> Error detail
   | `Assoc fields
     when List.sort String.compare (List.map fst fields)
-         = [ "author_id"; "content"; "display_name"; "reaction_emoji"; "surface" ] ->
+         = [ "author_id"; "content"; "display_name"; "reaction_emoji"; "recipient"; "surface" ] ->
     let json = `Assoc fields in
+    let* recipient =
+      match List.assoc_opt "recipient" fields with
+      | Some `Null -> Ok Uidless
+      | Some (`String "transcript") -> Ok Transcript_only
+      | Some (`String uid) ->
+        Keeper_id.Uid.of_string uid |> Result.map (fun id -> Identified id)
+        |> Result.map_error (fun _ -> "invalid passive receipt Keeper ID")
+      | _ -> Error "invalid passive receipt recipient"
+    in
     let* surface =
       match List.assoc_opt "surface" fields with
       | None -> Error "passive receipt lacks its surface"
@@ -234,7 +287,7 @@ let payload_of_string raw =
       | Some (`String emoji) -> Ok (Some emoji)
       | None | Some _ -> Error "invalid passive receipt reaction emoji"
     in
-    Ok { surface; author_id; display_name; content; reaction_emoji }
+    Ok (recipient, { surface; author_id; display_name; content; reaction_emoji })
   | _ -> Error "passive receipt is not an object"
 ;;
 
@@ -331,7 +384,8 @@ let until_purged ~base_path ~keeper_name =
 (* Only the second stage is eligible for SQLite. A delayed admission owns
    neither a receipt nor a transcript slot until the original is confirmed. *)
 type deferred =
-  { author : string
+  { recipient : recipient
+  ; author : string
   ; user_message : bool
   ; route : Surface_ref.t
   ; resume : refresh:(string -> string) -> (message, admission_error) result
@@ -416,7 +470,7 @@ let redactor ~base_path ~keeper_name =
   |> Keeper_secret_redaction.redact_text
 ;;
 
-let encode (_, _, conversation_id, message_id, _) ~redact ~author_id ~reaction_emoji
+let encode (_, _, conversation_id, message_id, _) ~recipient ~redact ~author_id ~reaction_emoji
       (original : message) =
   let* () = check_coordinates ~conversation_id ~message_id original.surface in
   (* An older original can predate the current redaction policy. *)
@@ -424,7 +478,7 @@ let encode (_, _, conversation_id, message_id, _) ~redact ~author_id ~reaction_e
     { surface = original.surface; author_id; display_name = original.display_name
     ; content = redact original.content; reaction_emoji }
   in
-  Ok (Yojson.Safe.to_string (payload_to_json payload))
+  Ok (Yojson.Safe.to_string (payload_to_json ~recipient payload))
 ;;
 
 let resume ((base_path, keeper_name, _, _, _) as key) deferred =
@@ -433,7 +487,7 @@ let resume ((base_path, keeper_name, _, _, _) as key) deferred =
   | Error (Unavailable detail) -> Error detail
   | Error (Incompatible detail) -> forget key; Error detail
   | Ok original ->
-    let* encoded = encode key ~redact
+    let* encoded = encode key ~recipient:deferred.recipient ~redact
         ~author_id:deferred.author ~reaction_emoji:None original in
     remember key (Awaiting_storage encoded);
     Ok encoded
@@ -447,6 +501,7 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~attention
   let* () = check_item ~message_id item in
   let identity = event_id ~conversation_id ~message_id item in
   with_admission_lock ~base_path ~keeper_name (fun () ->
+    let* recipient = recipient ~base_path ~keeper_name in
     if not (current_owner ()) then Error "passive receipt owner changed before admission"
     else
       let key = base_path, keeper_name, conversation_id, message_id, identity in
@@ -459,6 +514,10 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~attention
           (* A message key omits its speaker and thread parent. *)
           let* () = match attention with None -> Ok () | Some a -> a.confirm () in
           Ok encoded
+        | Some (Awaiting_attention deferred)
+          when ownership ~current:recipient deferred.recipient = Replaced ->
+          forget key;
+          Error "passive redelivery changed Keeper"
         | Some (Awaiting_attention deferred) ->
           (match attention with
            | Some a when String.equal deferred.author payload.author_id
@@ -488,11 +547,11 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~attention
                   else let* () = reauthorize () in admit ~refresh
                 in
                 remember key (Awaiting_attention
-                  { author = payload.author_id; user_message = author_is_user_message
+                  { recipient; author = payload.author_id; user_message = author_is_user_message
                   ; route; resume });
                 Error detail
           in
-          encode key ~redact ~author_id:payload.author_id ~reaction_emoji:payload.reaction_emoji original
+          encode key ~recipient ~redact ~author_id:payload.author_id ~reaction_emoji:payload.reaction_emoji original
       in
       store_or_remember key encoded)
 ;;
@@ -545,10 +604,15 @@ let retry_attention ~base_path ~keeper_name ~scope ~current_owner =
     with_admission_lock ~base_path ~keeper_name (fun () ->
       if not (current_owner ()) then Ok ()
       else
+        let* current = recipient ~base_path ~keeper_name in
         List.fold_left (fun result (key, deferred) ->
-          match resume key deferred with
-          | Ok _ -> result
-          | Error _ as failure -> failure)
+          match ownership ~current deferred.recipient with
+          | Replaced -> forget key; result
+          | Unknown -> Error "cannot verify passive owner"
+          | Current ->
+            match resume key deferred with
+            | Ok _ -> result
+            | Error _ as failure -> failure)
           (Ok ()) (snapshot waiting_attention))
 ;;
 
@@ -592,14 +656,21 @@ let pending_of_row stmt =
   match Sqlite3.Data.to_int64 (Sqlite3.column stmt 0), text_column stmt 1,
         text_column stmt 2, text_column stmt 3, text_column stmt 4 with
   | Some sequence, Some conversation_id, Some message_id, Some stored_identity, Some encoded ->
-    let* payload = payload_of_string encoded in
+    let* recipient, payload = payload_of_string encoded in
     let* () = check_coordinates ~conversation_id ~message_id payload.surface in
     let item = item_of_payload payload in
     let* () = check_item ~message_id item in
     if String.equal stored_identity (event_id ~conversation_id ~message_id item)
-    then Ok { sequence; conversation_id; message_id; identity = stored_identity; payload; encoded }
+    then Ok { sequence; recipient; conversation_id; message_id; identity = stored_identity; payload; encoded }
     else Error "passive receipt identity does not match its payload"
   | _ -> Error "invalid passive inbox row"
+;;
+
+(* Pre-attribution receipts cannot prove which Keeper received them. Leave
+   their bytes available to purge without keeping an active replay job.
+   Malformed JSON must still reach the strict reader. *)
+let attributed =
+  "CASE WHEN json_valid(payload) THEN json_type(payload, '$.recipient') IS NOT NULL ELSE 1 END"
 ;;
 
 let read_pending ~base_path ~keeper_name ~scope =
@@ -614,7 +685,7 @@ let read_pending ~base_path ~keeper_name ~scope =
   let* pending =
     with_db ~base_path ~access:Read ~missing:[] (fun db ->
       rows db ~operation:"read passive receipts"
-        ("SELECT sequence, conversation, message, identity, payload FROM pending WHERE keeper = ?"
+        ("SELECT sequence, conversation, message, identity, payload FROM pending WHERE keeper = ? AND " ^ attributed
          ^ filter ^ " ORDER BY sequence;")
         (text keeper_name :: bindings) pending_of_row)
   in
@@ -713,10 +784,18 @@ let replay_if_owned ~base_path ~keeper_name ~scope ~current_owner =
     else (
       let retried = finish_step (fun () -> retry_unstored ~base_path ~keeper_name ~scope) in
       let* pending = read_pending ~base_path ~keeper_name ~scope in
+      let current = lazy (recipient ~base_path ~keeper_name) in
+      let project_if_current (item : pending) =
+        let* current = Lazy.force current in
+        match ownership ~current item.recipient with
+        | Unknown -> Error "cannot verify passive owner"
+        | Replaced -> Ok ()
+        | Current -> project ~base_path ~keeper_name item
+      in
       let confirmed, projection =
         List.fold_left
           (fun (confirmed, first_error) item ->
-             match finish_step (fun () -> project ~base_path ~keeper_name item) with
+             match finish_step (fun () -> project_if_current item) with
              | Ok () -> item :: confirmed, first_error
              | Error _ as failure ->
                let error = match first_error with Ok () -> failure | Error _ -> first_error in
@@ -742,7 +821,7 @@ let replay ~base_path ~keeper_name ~scope =
 let pending_keepers ~base_path =
   let* durable = with_db ~base_path ~access:Read ~missing:[] (fun db ->
     rows db ~operation:"read passive inbox owners"
-      "SELECT DISTINCT keeper FROM pending ORDER BY keeper;" [] (fun stmt ->
+      ("SELECT DISTINCT keeper FROM pending WHERE " ^ attributed ^ " ORDER BY keeper;") [] (fun stmt ->
         match text_column stmt 0 with
         | Some keeper ->
           let* () = check_keeper keeper in

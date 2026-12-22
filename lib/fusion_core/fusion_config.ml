@@ -9,7 +9,6 @@ type config_error =
   | Duplicate_panelist of string * string
   | Missing_prompt of string
   | Missing_judge_model of string
-  | Invalid_staged_judge_group_size of int
   | Invalid_max_output_tokens of string * int
   | Invalid_timeout_s of string * float
       (** (preset 이름, 데드라인): 유한 양수가 아닌 panel_timeout_s/judge_timeout_s/
@@ -37,9 +36,6 @@ let config_error_message = function
   | Missing_prompt preset ->
     Printf.sprintf "preset %s is missing panel_system_prompt or judge_system_prompt" preset
   | Missing_judge_model preset -> Printf.sprintf "preset %s has no judge" preset
-  | Invalid_staged_judge_group_size size ->
-    Printf.sprintf "staged_judge_group_size %d is below %d" size
-      Fusion_policy.min_staged_judge_group_size
   | Invalid_max_output_tokens (preset, tokens) ->
     Printf.sprintf "preset %s has an output token budget %d that is not positive" preset
       tokens
@@ -60,7 +56,6 @@ let config_error_message = function
 let disabled : Fusion_policy.t =
   { enabled = false
   ; default_preset = ""
-  ; staged_judge_group_size = Fusion_policy.default_staged_judge_group_size
   ; presets = []
   }
 
@@ -126,7 +121,7 @@ let read_preset name tbl (panels : Fusion_policy.panel_group list) : Fusion_poli
   }
 
 (* 패널 그룹을 확정한 뒤 preset 완성 + 검증. judge_* 는 preset table에서 직접 읽는다
-   (단일 심판 = simple/refine/conditional 심판이자 JOJ meta). [[...judges]] sub-table이
+   (심의의 결론을 내는 심판). [[...judges]] sub-table이
    있으면 JOJ 1차 심판 목록으로 파싱(없으면 []). 검증 순서: 크기(총합) → 패널 프롬프트 →
    심판모델 → 패널 정체성 중복 → 1차 심판 prompt/정체성 → min_answered. *)
 let finish_preset name tbl (panels : Fusion_policy.panel_group list)
@@ -184,10 +179,6 @@ let parse_enabled (toml : Otoml.t) : (Fusion_policy.t, config_error list) result
   let default_preset =
     Otoml.find_or ~default:"" toml Otoml.get_string [ fusion_table; "default_preset" ]
   in
-  let staged_judge_group_size =
-    Otoml.find_or ~default:Fusion_policy.default_staged_judge_group_size toml
-      Otoml.get_integer [ fusion_table; "staged_judge_group_size" ]
-  in
   let preset_entries =
     match Otoml.find_opt toml Otoml.get_table [ fusion_table; "presets" ] with
     | Some entries -> entries
@@ -199,13 +190,6 @@ let parse_enabled (toml : Otoml.t) : (Fusion_policy.t, config_error list) result
   (* 추가 검증 — enabled일 때만 강제 (disabled면 빈 config 허용). *)
   let errors =
     if enabled && presets = [] then Empty_presets :: errors else errors
-  in
-  (* Staged JOJ uses this as an exact reducer group size.  Values below 2
-     silently degenerate the tree into pass-through, so reject them at load. *)
-  let errors =
-    if staged_judge_group_size < Fusion_policy.min_staged_judge_group_size
-    then Invalid_staged_judge_group_size staged_judge_group_size :: errors
-    else errors
   in
   (* enabled면 default_preset가 비어있지 않고 presets에 존재해야 한다. preset 생략
      호출이 default_preset로 폭빽하는데, ""는 find_preset에서 항상 None→Preset_unknown
@@ -226,7 +210,6 @@ let parse_enabled (toml : Otoml.t) : (Fusion_policy.t, config_error list) result
     Ok
       { Fusion_policy.enabled
       ; default_preset
-      ; staged_judge_group_size
       ; presets
       }
 

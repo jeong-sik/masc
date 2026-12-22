@@ -710,7 +710,6 @@ let test_operation_json_is_strict () =
        [ "kind", `String "set_settings"
        ; "enabled", `String "true"
        ; "default_preset", `String "trio"
-       ; "staged_judge_group_size", `Int 3
        ]);
   match
     Masc.Fusion_config_edit.operation_of_yojson

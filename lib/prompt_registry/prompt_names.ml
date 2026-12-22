@@ -98,7 +98,6 @@ let workspace_memory_briefing = "workspace_memory_briefing"
    templates, but the instruction wording itself never lives beside the
    execution path. *)
 let fusion_judge = "fusion.judge"
-let fusion_judge_refine = "fusion.judge.refine"
 let fusion_judge_meta = "fusion.judge.meta"
 let fusion_judge_output = "fusion.judge.output"
 let mcp_full = "mcp.full"

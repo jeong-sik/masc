@@ -28,7 +28,6 @@ let error_message = function
 type settings =
   { enabled : bool
   ; default_preset : string
-  ; staged_judge_group_size : int
   }
 
 let fusion_path = [ Runtime_toml_namespace.(key Fusion) ]
@@ -563,13 +562,6 @@ let judge_entry_fields (judge : Fusion_policy.judge_spec) =
 let settings_fields (settings : settings) =
   [ "enabled", Always (Flag settings.enabled)
   ; "default_preset", Always (Text settings.default_preset)
-  ; ( "staged_judge_group_size"
-    , Unless_default
-        { field = Whole settings.staged_judge_group_size
-        ; is_default =
-            Int.equal settings.staged_judge_group_size
-              Fusion_policy.default_staged_judge_group_size
-        } )
   ]
 ;;
 

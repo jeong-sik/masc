@@ -93,7 +93,6 @@ default = "a.b"
 [fusion]
 enabled = true
 default_preset = "trio"
-staged_judge_group_size = 3
 
 # trio preset note
 [fusion.presets.trio]
@@ -294,13 +293,11 @@ let test_settings_are_written () =
       (Fusion_config_writer.set_settings fixture
          { Fusion_config_writer.enabled = false
          ; default_preset = "quorum"
-         ; staged_judge_group_size = 4
          })
   in
   let after = policy_of text in
   check bool "enabled" false after.Fusion_policy.enabled;
-  check string "default_preset" "quorum" after.default_preset;
-  check int "staged_judge_group_size" 4 after.staged_judge_group_size
+  check string "default_preset" "quorum" after.default_preset
 ;;
 
 (* An unchanged preset is written back byte for byte, whatever order its keys
@@ -612,7 +609,6 @@ let test_settings_need_a_fusion_header () =
   let settings =
     { Fusion_config_writer.enabled = true
     ; default_preset = "a"
-    ; staged_judge_group_size = Fusion_policy.default_staged_judge_group_size
     }
   in
   let refuses label text =
@@ -716,7 +712,6 @@ let test_rename_keeps_a_header_comment () =
 let test_a_new_setting_joins_the_table () =
   let text =
     {|[fusion]
-enabled = true
 default_preset = "trio"
 
 # trio preset note
@@ -727,28 +722,17 @@ panel_system_prompt = "A."
 judge_system_prompt = "J."
 |}
   in
-  let written =
-    ok_or_fail
-      (Fusion_config_writer.set_settings text
-         { Fusion_config_writer.enabled = true
-         ; default_preset = "trio"
-         ; staged_judge_group_size = 4
-         })
+  let settings =
+    { Fusion_config_writer.enabled = true; default_preset = "trio" }
   in
-  check int "the new key reads back" 4 (policy_of written).Fusion_policy.staged_judge_group_size;
+  let written = ok_or_fail (Fusion_config_writer.set_settings text settings) in
+  check bool "the new key reads back" true (policy_of written).Fusion_policy.enabled;
   check bool "the new key follows the last key" true
-    (line_follows written ~first:{|default_preset = "trio"|} ~then_:"staged_judge_group_size = 4");
+    (line_follows written ~first:{|default_preset = "trio"|} ~then_:"enabled = true");
   check bool "the next table keeps its note" true
     (line_follows written ~first:"# trio preset note" ~then_:"[fusion.presets.trio]");
-  let unchanged =
-    ok_or_fail
-      (Fusion_config_writer.set_settings text
-         { Fusion_config_writer.enabled = true
-         ; default_preset = "trio"
-         ; staged_judge_group_size = Fusion_policy.default_staged_judge_group_size
-         })
-  in
-  check string "settings equal to the file leave it byte-identical" text unchanged
+  let unchanged = ok_or_fail (Fusion_config_writer.set_settings written settings) in
+  check string "settings equal to the file leave it byte-identical" written unchanged
 ;;
 
 let test_deleting_the_last_preset_leaves_no_blank_at_the_end () =

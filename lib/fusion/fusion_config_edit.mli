@@ -22,8 +22,8 @@ type operation =
       }
 
 val operation_of_yojson : Yojson.Safe.t -> (operation, string) result
-(** [{"kind": "set_settings", "enabled", "default_preset",
-    "staged_judge_group_size"}], [{"kind": "upsert_preset", "preset": {...}}]
+(** [{"kind": "set_settings", "enabled", "default_preset"}],
+    [{"kind": "upsert_preset", "preset": {...}}]
     ({!Fusion_config_json.preset_of_yojson}), [{"kind": "delete_preset", "name"}],
     [{"kind": "rename_preset", "from", "to"}]. 모르는 kind 나 키는 거절한다. *)
 

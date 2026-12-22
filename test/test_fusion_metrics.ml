@@ -28,20 +28,6 @@ let sample_synthesis : Fusion_types.judge_synthesis =
   }
 
 let test_labels () =
-  check string "topology simple" "simple"
-    (Fusion_metrics.topology_label Fusion_types.Simple);
-  check string "topology judge_of_judges" "judge_of_judges"
-    (Fusion_metrics.topology_label Fusion_types.Judge_of_judges);
-  check string "topology staged_judge_of_judges" "staged_judge_of_judges"
-    (Fusion_metrics.topology_label Fusion_types.Staged_judge_of_judges);
-  check string "role single" "single"
-    (Fusion_metrics.judge_role_label Fusion_types.Single);
-  check string "role first" "first"
-    (Fusion_metrics.judge_role_label (Fusion_types.First "p1"));
-  check string "role stage_meta" "stage_meta"
-    (Fusion_metrics.judge_role_label (Fusion_types.Stage_meta 1));
-  check string "role final_meta" "final_meta"
-    (Fusion_metrics.judge_role_label Fusion_types.Final_meta);
   check string "outcome synthesized" "synthesized"
     (Fusion_metrics.judge_outcome_label
        (Fusion_types.Synthesized
@@ -49,27 +35,25 @@ let test_labels () =
   check string "outcome failed" "failed"
     (Fusion_metrics.judge_outcome_label
        (Fusion_types.Judge_failed
-          { Fusion_types.failed_role = Meta
+          { Fusion_types.failed_role = First "p1"
           ; failure = Fusion_types.Provider_error "boom"
           ; usage = sample_usage
-          ; elapsed_s = None
           }))
 
 let test_record_judge_execution_emits () =
   let before =
     Otel_metric_store.metric_value_or_zero
       Fusion_metrics.metric_fusion_judge_executions_total
-      ~labels:[ "topology", "simple"; "role", "single"; "outcome", "synthesized" ]
+      ~labels:[ "role", "single"; "outcome", "synthesized" ]
       ()
   in
   Fusion_metrics.record_judge_execution
-    ~topology:Fusion_types.Simple
     (Fusion_types.Synthesized
        { Fusion_types.role = Single; synthesis = sample_synthesis; usage = sample_usage });
   let after =
     Otel_metric_store.metric_value_or_zero
       Fusion_metrics.metric_fusion_judge_executions_total
-      ~labels:[ "topology", "simple"; "role", "single"; "outcome", "synthesized" ]
+      ~labels:[ "role", "single"; "outcome", "synthesized" ]
       ()
   in
   check (float 0.0) "counter incremented by 1.0" (before +. 1.0) after
@@ -77,7 +61,7 @@ let test_record_judge_execution_emits () =
 let () =
   run "fusion_metrics"
     [ ( "labels"
-      , [ test_case "topology/role/outcome labels" `Quick test_labels ] )
+      , [ test_case "outcome labels" `Quick test_labels ] )
     ; ( "emission"
       , [ test_case "record_judge_execution increments counter" `Quick
             test_record_judge_execution_emits

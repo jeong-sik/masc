@@ -2821,7 +2821,8 @@ status: reference
   (panelist)들이 각자 답하고, 심판(judge)이 하나의 종합을 낸다. 실행 단위는 preset이며,
   검증을 통과한 `Validated_preset`만 게이트와 orchestrator로 흐른다. 패널 정체성은
   `panelist_id` — 라벨이 있으면 `label (model)`, 없으면 `model`이고, 같은 model이라도
-  라벨이 다르면 다른 패널이다. JOJ(judge-of-judges)는 1차 심판 여럿과 meta 심판을 둔다.
+  라벨이 다르면 다른 패널이다. JOJ(judge-of-judges)는 preset 의 1차 심판(`judges`)들을
+  마지막 심판(`judge`)에 이은 Patchbay 자리 배선이다.
   여기서 Fusion은 MASC의 native 패널·심판 실행을 뜻한다. Patchbay의 `fusion:<preset>`
   모듈 입력 잭에 꽂은 케이블이 실행을 시작한다. 결과는 증거 파일로 남고, 결론은
   `out.settled`·`out.degraded` 잭에 꽂은 케이블로 나간다. Lane Add-on의 조립형 계산과는
@@ -2837,14 +2838,12 @@ status: reference
   → [Fusion_types.seat](../../lib/fusion_core/fusion_types.ml)
 
 **Fusion Judge Role (심판 역할)**
-: Fusion 심판 자리(`Judge_seat`)의 정체성 중 위상 종류. `Fusion_types.judge_role`의 닫힌
-  합타입이고, 정체성(panelist_id·stage 번호)을 뺀 종류 라벨은 저장된 자리 배선이 `role`
-  필드에 쓰는 어휘다(`judge_role_kind_label`): `single`(simple 위상 단일
-  심판)·`refine`(refine/conditional 2차)·`first`(JOJ 1차, panelist_id 보존)·`meta`(JOJ
-  reconcile)·`stage_meta`(staged JOJ stage reducer, `stage-N`)·`final_meta`(staged JOJ 최종
-  reducer). 모르는 종류를 읽으면 오류다.
+: Fusion 심판 자리(`Judge_seat`)의 역할. `Fusion_types.judge_role`의 닫힌 합타입이고,
+  정체성(panelist_id)을 뺀 종류 라벨은 저장된 자리 배선이 `role` 필드에 쓰는
+  어휘다(`judge_role_kind_label`): `single`(preset 의 `judge` 자리)·`first`(preset 의
+  `judges` 자리, panelist_id 보존). 모르는 종류를 읽으면 오류다.
   경계: 이 "role"은 프롬프트 `<role>` 블록(Keeper Prompt)도, Message의 role도, Board
-  Interest 판정의 `keeper_role`도 아니다 — Fusion 심판의 위상 종류다.
+  Interest 판정의 `keeper_role`도 아니다.
   → [Fusion_types.judge_role](../../lib/fusion_core/fusion_types.mli)
 
 **Fusion Judge Conclusion (심판 종합)**

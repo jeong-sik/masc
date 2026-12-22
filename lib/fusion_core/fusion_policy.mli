@@ -1,8 +1,8 @@
-(** Fusion — 결정론적 발동 게이트.
+(** Fusion — preset 과, 심의를 돌리기 전에 하는 구조 검사.
 
-    config 상한과 구조적 적격성을 대조해 [Allow]/[Deny]를 내는 순수 함수.
-    "이 턴이 심의할 가치가 있나"의 판단은 키퍼(이미 LLM)가 masc_fusion을 호출하는
-    것으로 표현되고, 게이트는 enabled/preset/depth의 구조적 안전만 본다. *)
+    [\[fusion\]] 이 켜져 있는지, preset 이 있는지, 깊이가 허용되는지만 보는 순수
+    함수다. 심의할 가치가 있는지는 판정하지 않는다. 심의는 Patchbay 케이블이
+    시작한다. *)
 
 (** 한 패널 그룹 — 공통 설정으로 실행되는 모델 묶음. 한 preset이 이종
     그룹 여럿을 가질 수 있다. 닫힌 record. *)
@@ -43,8 +43,8 @@ type judge_spec =
 [@@deriving show, eq]
 
 (** 패널 preset — 이종 패널 그룹 리스트 + 단일 심판.
-    [judge]는 경로 이름(lane 이름 또는 런타임 id)이며,
-    simple/refine/conditional 위상의 심판이자 JOJ의 meta-judge(reducer)다.
+    [judge]는 경로 이름(lane 이름 또는 런타임 id)이며, 심의의 결론을 내는 심판이다.
+    자리 배선({!Fusion_seat_graph})이 1차 심판을 이으면 그 종합을 읽는다.
     legacy flat 문법(panel=[...])은 {!Fusion_config}가 정확히 길이-1 그룹으로
     desugar한다 — 그 경우 오늘과 byte-identical 동작. *)
 type preset =
@@ -54,15 +54,16 @@ type preset =
   ; judge_system_prompt : string
       (** 심판 모델 system prompt — config에서 필수(코드 default 없음). *)
   ; judge_max_output_tokens : int option
-      (** 단일/refine/meta 심판 출력 토큰 예산 override. [None]이면 기본값. *)
+      (** [judge] 와, 자기 [jmax_output_tokens] 가 없는 1차 심판의 출력 토큰 예산
+          override. [None]이면 기본값. *)
   ; judge_timeout_s : float option
-      (** 심판 응답 데드라인(초). single/refine/meta/stage-meta 와, 자기
-          [jtimeout_s] 가 없는 1차 심판에 적용된다. 집행 방식은 {!panel_group}의
+      (** 심판 응답 데드라인(초). [judge] 와, 자기 [jtimeout_s] 가 없는 1차
+          심판에 적용된다. 집행 방식은 {!panel_group}의
           [timeout_s]와 같다(official-client 는 호출 전체 취소). [None]이면
           런타임/provider 설정. *)
   ; judges : judge_spec list
-      (** JOJ 1차 심판들. 기본 []; simple/refine/conditional은 무시한다.
-          JOJ 위상은 런타임에 >= 2 를 요구한다. *)
+      (** JOJ 1차 심판들. 기본 []. 자리 배선({!Fusion_seat_graph})이 이은 것만
+          돈다. *)
   ; min_answered : int
       (** 심판을 돌리기 위해 응답해야 하는 패널 최소 수 (런타임 quorum). 기본 1.
           [answered_of] 수가 이 값 미만이면 orchestrator는 심판을 건너뛰고
@@ -76,15 +77,6 @@ type preset =
 val min_answered_floor : int
 
 val default_min_answered : int
-
-(** Default staged JOJ group size. A staged judge-of-judges run groups first
-    judges into fixed-size cohorts before a final meta reduction; default 3
-    expresses the common 3x3x3 shape. *)
-val default_staged_judge_group_size : int
-
-(** Smallest useful staged JOJ group size. Size 1 degenerates into a serial
-    pass-through and is rejected. *)
-val min_staged_judge_group_size : int
 
 (** Optional max-output-token overrides must be positive when present. *)
 val valid_max_output_tokens : int option -> bool
@@ -129,33 +121,6 @@ val preset_panelist_ids : preset -> string list
     시 거부한다. 한 그룹 내 동일 model·라벨 없는 두 그룹의 동일 model·동일 라벨+model을
     한 invariant로 흡수하고, 서로 다른 라벨의 동일 model은 통과한다. *)
 val preset_duplicate_panelist : preset -> string option
-
-(** Staged JOJ preset grouping validation. This is runtime topology validation
-    rather than preset validation because the same preset may be valid for flat
-    JOJ while invalid for staged JOJ. *)
-type staged_judge_group_error =
-  | Staged_group_size_below_min of int
-  | Staged_too_few_judges of
-      { group_size : int
-      ; judges : int
-      }
-  | Staged_ragged_judges of
-      { group_size : int
-      ; judges : int
-      }
-[@@deriving show, eq]
-
-(** Render a staged grouping error at operator/tool boundaries. *)
-val staged_judge_group_error_message : staged_judge_group_error -> string
-
-(** Split JOJ first judges into exact staged groups. Requirements:
-    [group_size >= min_staged_judge_group_size], at least two full groups, and
-    no ragged final group. For example, 9 judges with group size 3 returns
-    three groups of three; 8 judges with group size 3 is rejected. *)
-val staged_judge_groups
-  :  group_size:int
-  -> judge_spec list
-  -> (judge_spec list list, staged_judge_group_error) result
 
 (** 심판 web_tools를 그룹들에서 derive: [req_web_tools] 또는 어느 그룹이든 web_tools.
     단일 그룹이면 [req_web_tools || group.web_tools] (오늘과 byte-identical). *)
@@ -223,7 +188,6 @@ val with_roster
 type t =
   { enabled : bool
   ; default_preset : string
-  ; staged_judge_group_size : int
   ; presets : Validated_preset.t list
   }
 [@@deriving show, eq]
@@ -232,10 +196,11 @@ type t =
     검증된 preset을 돌려주므로 호출처는 invariant를 재검증할 필요가 없다. *)
 val find_preset : t -> string -> Validated_preset.t option
 
-(** Structural admission for a top-level Fusion submission before its
-    canonical async request id exists. This is the SSOT used by {!decide}. *)
+(** [\[fusion\]] 이 켜져 있고 preset 이 있는지. 꺼져 있으면 [Disabled], 없으면
+    [Preset_unknown]. *)
 val decide_top_level : policy:t -> preset:string -> (unit, Fusion_types.deny_reason) result
 
+(** {!decide_top_level} 에 깊이 검사를 더한다: [Nested] 는 [Depth_exceeded]. *)
 val admit : policy:t -> preset:string -> depth:Fusion_types.Fusion_depth.t ->
   (unit, Fusion_types.deny_reason) result
 
@@ -247,20 +212,3 @@ val effective_preset
   -> preset:string
   -> roster:Fusion_types.roster
   -> (Validated_preset.t, Fusion_types.deny_reason) result
-
-(** 결정론적 게이트 (순수, side-effect 없음).
-
-    판정 순서 — 구조/자원 안전만 본다:
-    + [enabled = false] → [Deny Disabled]
-    + preset 없음 → [Deny (Preset_unknown _)]
-    + [depth = Nested] → [Deny Depth_exceeded]
-    + 그 외 → [Allow request]
-
-    size는 [Validated_preset.t]로 타입 증명되므로 게이트가 재검증하지 않는다.
-    "이 턴이 심의할 가치가 있나"는 게이트가 score/문자열로 판정하지
-    않는다 — 그 판단은 키퍼(이미 LLM)가 masc_fusion을 호출하는 것으로 표현되고,
-    trigger는 발동 이유 라벨일 뿐이다. *)
-val decide
-  :  policy:t
-  -> Fusion_types.fusion_request
-  -> Fusion_types.gate_decision

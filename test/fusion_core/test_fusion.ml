@@ -1,13 +1,9 @@
 (* Standalone alcotest for the pure fusion core.
-   Proves: deterministic gate branches, TOML config validation + heterogeneous
-   panel-group parsing + legacy flat desugar (byte-identity), depth guard, and
-   the pure judge-arg derivations that keep a single-group preset behaving as
-   today. *)
+   Proves: TOML config validation + heterogeneous panel-group parsing + legacy
+   flat desugar (byte-identity), and the pure judge-arg derivations that keep a
+   single-group preset behaving as today. *)
 
 open Fusion_types
-
-(* alcotest testable over the derived show/eq of gate_decision. *)
-let gate = Alcotest.testable pp_gate_decision equal_gate_decision
 
 (* alcotest testable over a preset — the @@deriving eq is the byte-identity
    contract for the legacy-flat == single-group golden. *)
@@ -35,7 +31,6 @@ let raw = Fusion_policy.Validated_preset.preset
 let base_policy : Fusion_policy.t =
   { Fusion_policy.enabled = true
   ; default_preset = "trio"
-  ; staged_judge_group_size = Fusion_policy.default_staged_judge_group_size
   ; presets =
       [ validated
           { Fusion_policy.name = "trio"
@@ -49,50 +44,6 @@ let base_policy : Fusion_policy.t =
           }
       ]
   }
-
-let req ?(preset = "trio") ?(depth = Fusion_depth.Top) ?(trigger = Explicit_tool_call)
-    ?(web_tools = false) () : fusion_request =
-  { run_id = "r1"
-  ; keeper = "k"
-  ; prompt = "p"
-  ; preset
-  ; web_tools
-  ; roster = preset_roster
-  ; depth
-  ; trigger
-  }
-
-let decide ?(policy = base_policy) r = Fusion_policy.decide ~policy r
-
-(* --- gate branches --- *)
-
-let test_disabled () =
-  let policy = { base_policy with Fusion_policy.enabled = false } in
-  Alcotest.check gate "disabled" (Deny Disabled) (decide ~policy (req ()))
-
-let test_unknown_preset () =
-  Alcotest.check gate "unknown preset"
-    (Deny (Preset_unknown "nope"))
-    (decide (req ~preset:"nope" ()))
-
-let test_depth_nested () =
-  Alcotest.check gate "nested depth"
-    (Deny Depth_exceeded)
-    (decide (req ~depth:Fusion_depth.Nested ()))
-
-(* trigger는 발동 이유 라벨일 뿐 — 게이트는 종류로 거부하지 않는다(심의 가치는
-   키퍼/LLM이 판단). 구조(enabled/preset/depth)만 통과하면 어떤 trigger든 Allow. *)
-let test_low_confidence_trigger_allowed () =
-  let r = req ~trigger:Low_confidence () in
-  Alcotest.check gate "low_confidence label -> allow" (Allow r) (decide r)
-
-let test_high_stakes_trigger_allowed () =
-  let r = req ~trigger:(High_stakes "anything") () in
-  Alcotest.check gate "high_stakes label -> allow" (Allow r) (decide r)
-
-let test_allow () =
-  let r = req () in
-  Alcotest.check gate "all pass -> allow" (Allow r) (decide r)
 
 (* --- config --- *)
 
@@ -108,7 +59,6 @@ let valid_toml =
 [fusion]
 enabled = true
 default_preset = "trio"
-staged_judge_group_size = 3
 [fusion.presets.trio]
 web_tools = false
 panel = ["a", "b", "c"]
@@ -121,8 +71,6 @@ let test_config_valid () =
   match Fusion_config.of_toml (parse valid_toml) with
   | Ok p ->
     Alcotest.(check bool) "enabled" true p.Fusion_policy.enabled;
-    Alcotest.(check int) "staged judge group size" 3
-      p.Fusion_policy.staged_judge_group_size;
     Alcotest.(check int) "one preset" 1 (List.length p.Fusion_policy.presets);
     (match p.Fusion_policy.presets with
      | [ vp ] ->
@@ -142,13 +90,10 @@ let test_config_valid () =
     Alcotest.failf "expected Ok, got errors: %s"
       (String.concat ", " (List.map Fusion_config.show_config_error es))
 
-(* JoJ-capable preset: [[fusion.presets.X.judges]] array-of-tables 파싱 경로.
+(* 1차 심판을 둔 preset: [[fusion.presets.X.judges]] array-of-tables 파싱 경로.
    config/runtime.toml [fusion.presets.quorum] 의 구조를 미러한다(모델 id는 placeholder).
-   topology=judge_of_judges는 orchestrator 런타임에서 judges >= 2 를 요구하므로
-   (fusion_orchestrator.run_judge_of_judges), JoJ를 키퍼가 실제로 쓰려면 judges>=2 preset이
-   shipped config에 있어야 한다. 이 테스트는 그 preset이 의존하는 TOML array-of-tables 파싱
-   (Fusion_config.parse_judge_spec)을 end-to-end로 고정한다 — 기존 Validated_preset 테스트는
-   OCaml-구성 judges만 다뤄 이 파싱 경로를 덮지 않는다. *)
+   이 테스트는 그 TOML 파싱(Fusion_config.parse_judge_spec)을 end-to-end로 고정한다 —
+   Validated_preset 테스트는 OCaml-구성 judges만 다뤄 이 파싱 경로를 덮지 않는다. *)
 let joj_preset_toml =
   {|
 [fusion]
@@ -178,7 +123,7 @@ let test_config_joj_preset_parses () =
      | [ vp ] ->
        let preset = raw vp in
        let judges = preset.Fusion_policy.judges in
-       Alcotest.(check int) "two first judges (JoJ requires >= 2)" 2
+       Alcotest.(check int) "two first judges" 2
          (List.length judges);
        Alcotest.(check bool) "meta judge set" true
          (String.trim preset.Fusion_policy.judge <> "");
@@ -590,106 +535,6 @@ judge_system_prompt = "j"
       (List.mem (Fusion_config.Missing_judge_model "p1") es)
   | Ok _ -> Alcotest.fail "expected Error Missing_judge_model"
 
-let test_config_bad_staged_judge_group_size () =
-  let s =
-    {|
-[fusion]
-enabled = true
-default_preset = "p1"
-staged_judge_group_size = 1
-[fusion.presets.p1]
-panel = ["a", "b"]
-judge = "a"
-panel_system_prompt = "p"
-judge_system_prompt = "j"
-|}
-  in
-  match Fusion_config.of_toml (parse s) with
-  | Error es ->
-    Alcotest.(check bool) "Invalid_staged_judge_group_size present" true
-      (List.mem (Fusion_config.Invalid_staged_judge_group_size 1) es)
-  | Ok _ -> Alcotest.fail "expected Error Invalid_staged_judge_group_size"
-
-(* council 프리셋 계약 (config/runtime.toml [fusion.presets.council] 미러):
-   judge 6명 = staged_judge_group_size(3)의 정확한 배수이자 >= group_size*2 —
-   staged_judge_of_judges 자격을 만족하는 최초의 shipped preset shape.
-   staged_judge_groups가 lens 입력 순서를 보존한 2 그룹을 만드는 것까지 고정해,
-   프리셋을 줄이거나(ragged) group_size를 키우는 회귀가 여기서 잡히게 한다. *)
-let council_shaped_toml =
-  {|
-[fusion]
-enabled = true
-default_preset = "council"
-staged_judge_group_size = 3
-[fusion.presets.council]
-panel = ["pa", "pb", "pc"]
-judge = "meta-reducer"
-panel_system_prompt = "answer independently"
-judge_system_prompt = "reconcile the stage syntheses"
-
-[[fusion.presets.council.judges]]
-model = "j1"
-label = "evidence"
-system_prompt = "evidence lens"
-
-[[fusion.presets.council.judges]]
-model = "j2"
-label = "coverage"
-system_prompt = "coverage lens"
-
-[[fusion.presets.council.judges]]
-model = "j3"
-label = "risk"
-system_prompt = "risk lens"
-
-[[fusion.presets.council.judges]]
-model = "j1"
-label = "feasibility"
-system_prompt = "feasibility lens"
-
-[[fusion.presets.council.judges]]
-model = "j2"
-label = "simplicity"
-system_prompt = "simplicity lens"
-
-[[fusion.presets.council.judges]]
-model = "j3"
-label = "adversarial"
-system_prompt = "adversarial lens"
-|}
-
-let test_config_council_preset_is_staged_eligible () =
-  match Fusion_config.of_toml (parse council_shaped_toml) with
-  | Error es ->
-    Alcotest.failf "council fixture must parse+validate, got: %s"
-      (String.concat ", " (List.map Fusion_config.show_config_error es))
-  | Ok p ->
-    (match p.Fusion_policy.presets with
-     | [ vp ] ->
-       let preset = raw vp in
-       Alcotest.(check int) "six first-round judges" 6
-         (List.length preset.Fusion_policy.judges);
-       (match
-          Fusion_policy.staged_judge_groups
-            ~group_size:p.Fusion_policy.staged_judge_group_size
-            preset.Fusion_policy.judges
-        with
-        | Error e ->
-          Alcotest.failf "council must be staged-eligible, got: %s"
-            (Fusion_policy.staged_judge_group_error_message e)
-        | Ok groups ->
-          Alcotest.(check int) "two exact stages" 2 (List.length groups);
-          Alcotest.(check (list (list string)))
-            "stage grouping preserves lens input order"
-            [ [ "evidence"; "coverage"; "risk" ]
-            ; [ "feasibility"; "simplicity"; "adversarial" ]
-            ]
-            (List.map
-               (List.map (fun j -> j.Fusion_policy.jlabel))
-               groups))
-     | presets ->
-       Alcotest.failf "expected exactly one preset, got %d" (List.length presets))
-
 (* Every seat of a shipped preset must name something the same file declares:
    a [runtime.lanes.X] route or a [provider.model] binding. A seat that names
    neither resolves to nothing, and the preset that looks configured fails at
@@ -738,69 +583,6 @@ let test_shipped_runtime_preset_seats_name_declared_routes () =
          seats)
     policy.Fusion_policy.presets
 ;;
-
-let test_shipped_runtime_council_is_staged_eligible () =
-  let runtime_toml =
-    In_channel.with_open_bin "../../config/runtime.toml" In_channel.input_all
-  in
-  match Fusion_config.of_toml (parse runtime_toml) with
-  | Error errors ->
-    Alcotest.failf "shipped runtime.toml must validate, got: %s"
-      (String.concat ", " (List.map Fusion_config.show_config_error errors))
-  | Ok policy ->
-    (match
-       List.find_opt
-         (fun validated ->
-            String.equal
-              (raw validated).Fusion_policy.name
-              "council")
-         policy.Fusion_policy.presets
-     with
-     | None -> Alcotest.fail "shipped runtime.toml has no council preset"
-     | Some validated ->
-       let preset = raw validated in
-       match
-         Fusion_policy.staged_judge_groups
-           ~group_size:policy.Fusion_policy.staged_judge_group_size
-           preset.Fusion_policy.judges
-       with
-       | Ok [ first_stage; second_stage ] ->
-         Alcotest.(check (list string))
-           "shipped first stage lenses"
-           [ "evidence"; "coverage"; "risk" ]
-           (List.map (fun judge -> judge.Fusion_policy.jlabel) first_stage);
-         Alcotest.(check (list string))
-           "shipped second stage lenses"
-           [ "feasibility"; "simplicity"; "adversarial" ]
-           (List.map (fun judge -> judge.Fusion_policy.jlabel) second_stage)
-       | Ok groups ->
-         Alcotest.failf "shipped council must have two stages, got %d"
-           (List.length groups)
-       | Error error ->
-         Alcotest.failf "shipped council is not staged-eligible: %s"
-           (Fusion_policy.staged_judge_group_error_message error))
-
-(* 회귀 가드: quorum 형태(2 judges)는 staged 비자격 — 이 fail-closed가 council
-   추가 전 모든 shipped preset의 상태였다. *)
-let test_config_two_judges_not_staged_eligible () =
-  let judge ~model ~label =
-    { Fusion_policy.jmodel = model
-    ; jlabel = label
-    ; jsystem_prompt = label ^ " lens"
-    ; jweb_tools = false
-    ; jmax_output_tokens = None
-    ; jtimeout_s = None
-    }
-  in
-  let judges =
-    [ judge ~model:"j1" ~label:"evidence"; judge ~model:"j2" ~label:"coverage" ]
-  in
-  match Fusion_policy.staged_judge_groups ~group_size:3 judges with
-  | Error (Fusion_policy.Staged_too_few_judges { group_size = 3; judges = 2 }) -> ()
-  | Error e ->
-    Alcotest.failf "expected Staged_too_few_judges, got: %s"
-      (Fusion_policy.staged_judge_group_error_message e)
-  | Ok _ -> Alcotest.fail "two judges must not be staged-eligible"
 
 let test_config_invalid_max_output_tokens () =
   let s =
@@ -983,7 +765,6 @@ let seed_disabled_toml =
 [fusion]
 enabled = false
 default_preset = "trio"
-staged_judge_group_size = 3
 [fusion.presets.trio]
 web_tools = false
 panel = [
@@ -1000,8 +781,6 @@ let test_config_disabled_with_preset () =
   match Fusion_config.of_toml (parse seed_disabled_toml) with
   | Ok p ->
     Alcotest.(check bool) "seed disabled" false p.Fusion_policy.enabled;
-    Alcotest.(check int) "seed staged group size" 3
-      p.Fusion_policy.staged_judge_group_size;
     Alcotest.(check int) "trio preset present" 1 (List.length p.Fusion_policy.presets);
     (match p.Fusion_policy.presets with
      | [ vp ] ->
@@ -1081,11 +860,11 @@ let base_judge : Fusion_policy.judge_spec =
     ; jtimeout_s = None
   }
 
-(* judges=[]면 (simple/refine/conditional preset) 기존과 동일하게 유효 = byte-identity. *)
+(* judges=[]면 유효하다: preset 의 [judge] 하나만 쓴다. *)
 let test_validated_judges_empty_ok () =
   match Fusion_policy.Validated_preset.of_preset (mk_preset ~judges:[] "je") with
   | Ok _ -> ()
-  | Error _ -> Alcotest.fail "empty judges must stay valid (simple/refine/conditional)"
+  | Error _ -> Alcotest.fail "empty judges must stay valid"
 
 (* 두 1차 심판이 같은 lens(다른 model)면 통과; 같은 정체성이면 Duplicate_judge. *)
 let test_validated_judges_ok () =
@@ -1115,42 +894,6 @@ let test_validated_judge_bad_max_output_tokens () =
   match Fusion_policy.Validated_preset.of_preset (mk_preset ~judges:[ bad ] "jmot") with
   | Error (Fusion_policy.Validated_preset.Bad_max_output_tokens (-1)) -> ()
   | _ -> Alcotest.fail "expected Bad_max_output_tokens -1 for judge"
-
-let judge_named model = { base_judge with Fusion_policy.jmodel = model }
-
-let test_staged_judge_groups_exact_3x3 () =
-  let judges = List.init 9 (fun i -> judge_named (Printf.sprintf "j%d" (i + 1))) in
-  match Fusion_policy.staged_judge_groups ~group_size:3 judges with
-  | Ok groups ->
-    Alcotest.(check int) "three groups" 3 (List.length groups);
-    Alcotest.(check (list int)) "3x3 group sizes" [ 3; 3; 3 ]
-      (List.map List.length groups);
-    (match groups with
-     | first :: _ ->
-       (match first with
-        | j :: _ -> Alcotest.(check string) "first judge preserved" "j1" j.Fusion_policy.jmodel
-        | [] -> Alcotest.fail "first group should not be empty")
-     | [] -> Alcotest.fail "expected groups")
-  | Error e ->
-    Alcotest.failf "expected 3x3 groups, got %s"
-      (Fusion_policy.show_staged_judge_group_error e)
-
-let test_staged_judge_groups_too_few () =
-  let judges = List.init 5 (fun i -> judge_named (Printf.sprintf "j%d" (i + 1))) in
-  match Fusion_policy.staged_judge_groups ~group_size:3 judges with
-  | Error (Fusion_policy.Staged_too_few_judges { group_size = 3; judges = 5 }) -> ()
-  | _ -> Alcotest.fail "expected Staged_too_few_judges for 5 judges at group size 3"
-
-let test_staged_judge_groups_ragged () =
-  let judges = List.init 8 (fun i -> judge_named (Printf.sprintf "j%d" (i + 1))) in
-  match Fusion_policy.staged_judge_groups ~group_size:3 judges with
-  | Error (Fusion_policy.Staged_ragged_judges { group_size = 3; judges = 8 }) -> ()
-  | _ -> Alcotest.fail "expected Staged_ragged_judges for 8 judges at group size 3"
-
-let test_staged_judge_groups_bad_size () =
-  match Fusion_policy.staged_judge_groups ~group_size:1 [ judge_named "j1"; judge_named "j2" ] with
-  | Error (Fusion_policy.Staged_group_size_below_min 1) -> ()
-  | _ -> Alcotest.fail "expected Staged_group_size_below_min"
 
 (* --- JOJ 1차 심판 TOML 파싱. parse_judge_spec + finish_preset의
        [[...judges]] array-of-tables 리더를 end-to-end로 검증한다. 위 of_preset
@@ -1208,7 +951,7 @@ let test_config_judges_parse () =
     Alcotest.failf "expected Ok, got errors: %s"
       (String.concat ", " (List.map Fusion_config.show_config_error es))
 
-(* judges sub-table 없는 preset → preset.judges = [] (단일 심판 위상 config). *)
+(* judges sub-table 없는 preset → preset.judges = []. *)
 let test_config_no_judges () =
   match Fusion_config.of_toml (parse golden_single_group_toml) with
   | Ok p ->
@@ -1476,48 +1219,7 @@ let test_judge_rejects_lossy_collections () =
     Alcotest.failf "accepted %d/%d malformed collections without error: %s"
       (List.length accepted) (List.length cases) (String.concat ", " accepted)
 
-(* ---- 심의 위상(topology) ---------------------------------------------- *)
-
-(* round-trip drift-guard: of_string(to_string t) = Some t (전수). 닫힌 합이라
-   forward는 컴파일러가 보장하지만 역방향(string→variant)은 string 입력이라 강제되지
-   않으므로 여기서 핀(closed-sum-string-whitelist 안티패턴의 역방향 단언). *)
-let test_topology_roundtrip () =
-  List.iter
-    (fun t ->
-      Alcotest.(check (option string))
-        (Printf.sprintf "roundtrip %s" (fusion_topology_to_string t))
-        (Some (fusion_topology_to_string t))
-        (Option.map fusion_topology_to_string
-           (fusion_topology_of_string (fusion_topology_to_string t))))
-    all_fusion_topologies
-
-(* fail-closed: 닫힌 합 밖(오타·대문자·빈문자열·미래 위상명)은 None. *)
-let test_topology_unknown_is_none () =
-  List.iter
-    (fun s ->
-      Alcotest.(check bool)
-        (Printf.sprintf "unknown %S -> None" s)
-        true
-        (Option.is_none (fusion_topology_of_string s)))
-    [ ""; "Simple"; "REFINE"; "Judge_of_judges"; "joj"; "bogus"; " simple" ]
-
-(* wire vocabulary 핀 — 도구 스키마 허용값/에러 메시지가 이 목록에서 파생된다. *)
-let test_topology_strings () =
-  Alcotest.(check (list string))
-    "all topology wire strings"
-    [ "simple"; "refine"; "conditional"; "judge_of_judges"; "staged_judge_of_judges" ]
-    all_fusion_topology_strings
-
-(* Conditional 에스컬레이트 정책 — 닫힌 합 전수 값-핀. Insufficient만 escalate. *)
-let test_escalation_policy () =
-  Alcotest.(check bool) "Insufficient escalates" true
-    (decision_warrants_escalation (Insufficient { missing_for_decision = [ "x" ] }));
-  Alcotest.(check bool) "Answer does not escalate" false
-    (decision_warrants_escalation (Answer "done"));
-  Alcotest.(check bool) "Recommend does not escalate" false
-    (decision_warrants_escalation (Recommend { action = "a"; rationale = "r" }))
-
-(* ---- render_prior_synthesis (refine 프롬프트 입력) --------------------- *)
+(* ---- render_prior_synthesis (meta 프롬프트 입력) ----------------------- *)
 
 let str_contains ~needle haystack =
   let nl = String.length needle and hl = String.length haystack in
@@ -1629,16 +1331,13 @@ let test_judge_outcome_roundtrip () =
         ; synthesis = synth (Recommend { action = "do"; rationale = "why" })
         ; usage = zero_usage }
     ; Synthesized
-        { role = Meta
+        { role = First "coverage"
         ; synthesis = synth (Insufficient { missing_for_decision = [ "x" ] })
         ; usage = zero_usage }
-    ; Synthesized
-        { role = Refine_pass; synthesis = synth (Answer "r"); usage = zero_usage }
     ; Judge_failed
-        { failed_role = Meta
+        { failed_role = First "evidence"
         ; failure = Provider_error "boom"
         ; usage = { input_tokens = 9; output_tokens = 10 }
-        ; elapsed_s = None
         }
     ]
   in
@@ -1744,41 +1443,6 @@ let test_validated_bad_min_answered () =
 let test_min_answered_constants () =
   Alcotest.(check int) "default_min_answered" 1 Fusion_policy.default_min_answered;
   Alcotest.(check int) "min_answered_floor" 1 Fusion_policy.min_answered_floor
-
-let test_judge_error_node_roundtrip () =
-  let timeout_node =
-    Fusion_types.Judge_failed
-      { Fusion_types.failed_role = First "j"
-      ; failure = Fusion_types.Timeout
-      ; usage = Fusion_types.zero_usage
-      ; elapsed_s = Some 5.0
-      }
-  in
-  let unavailable_node =
-    Fusion_types.Judge_failed
-      { Fusion_types.failed_role = First "j"
-      ; failure = Fusion_types.Provider_error "provider unavailable"
-      ; usage = Fusion_types.zero_usage
-      ; elapsed_s = None
-      }
-  in
-  match
-    ( Fusion_types.judge_outcome_of_yojson
-        (Fusion_types.judge_outcome_to_yojson timeout_node)
-    , Fusion_types.judge_outcome_of_yojson
-        (Fusion_types.judge_outcome_to_yojson unavailable_node) )
-  with
-  | Ok (Judge_failed n1), Ok (Judge_failed n2) ->
-    Alcotest.(check bool) "timeout node keeps its failure" true
-      (Fusion_types.equal_judge_failure Fusion_types.Timeout n1.failure);
-    Alcotest.(check (option (float 0.001))) "timeout node roundtrips elapsed_s"
-      (Some 5.0) n1.elapsed_s;
-    Alcotest.(check bool) "provider node keeps its failure" true
-      (Fusion_types.equal_judge_failure
-         (Fusion_types.Provider_error "provider unavailable") n2.failure);
-    Alcotest.(check (option (float 0.001))) "unavailable elapsed roundtrips"
-      None n2.elapsed_s
-  | _ -> Alcotest.fail "expected Judge_failed roundtrip"
 
 let test_deliberation_evidence_roundtrip () =
   let actor = Panel_actor "panel-a" in
@@ -1990,17 +1654,7 @@ let test_effective_preset_typed_denials () =
 
 let () =
   Alcotest.run "fusion_core"
-    [ ( "gate"
-      , [ Alcotest.test_case "disabled" `Quick test_disabled
-        ; Alcotest.test_case "unknown_preset" `Quick test_unknown_preset
-        ; Alcotest.test_case "depth_nested" `Quick test_depth_nested
-        ; Alcotest.test_case "low_confidence_trigger_allowed" `Quick
-            test_low_confidence_trigger_allowed
-        ; Alcotest.test_case "high_stakes_trigger_allowed" `Quick
-            test_high_stakes_trigger_allowed
-        ; Alcotest.test_case "allow" `Quick test_allow
-        ] )
-    ; ( "config"
+    [ ( "config"
       , [ Alcotest.test_case "absent" `Quick test_config_absent
         ; Alcotest.test_case "valid" `Quick test_config_valid
         ; Alcotest.test_case "joj_preset_parses" `Quick test_config_joj_preset_parses
@@ -2024,16 +1678,8 @@ let () =
         ; Alcotest.test_case "missing_default" `Quick test_config_missing_default
         ; Alcotest.test_case "missing_prompt" `Quick test_config_missing_prompt
         ; Alcotest.test_case "missing_judge_model" `Quick test_config_missing_judge_model
-        ; Alcotest.test_case "bad_staged_judge_group_size" `Quick
-            test_config_bad_staged_judge_group_size
-        ; Alcotest.test_case "council_staged_eligible" `Quick
-            test_config_council_preset_is_staged_eligible
         ; Alcotest.test_case "shipped_runtime_preset_seats_name_declared_routes" `Quick
             test_shipped_runtime_preset_seats_name_declared_routes
-        ; Alcotest.test_case "shipped_runtime_council_staged_eligible" `Quick
-            test_shipped_runtime_council_is_staged_eligible
-        ; Alcotest.test_case "two_judges_not_staged_eligible" `Quick
-            test_config_two_judges_not_staged_eligible
         ; Alcotest.test_case "invalid_max_output_tokens" `Quick
             test_config_invalid_max_output_tokens
         ; Alcotest.test_case "timeouts_parse" `Quick test_config_parses_timeouts
@@ -2063,12 +1709,6 @@ let () =
         ; Alcotest.test_case "judge_bad_max_output_tokens" `Quick
             test_validated_judge_bad_max_output_tokens
         ] )
-    ; ( "staged_judge_groups"
-      , [ Alcotest.test_case "exact_3x3" `Quick test_staged_judge_groups_exact_3x3
-        ; Alcotest.test_case "too_few" `Quick test_staged_judge_groups_too_few
-        ; Alcotest.test_case "ragged" `Quick test_staged_judge_groups_ragged
-        ; Alcotest.test_case "bad_size" `Quick test_staged_judge_groups_bad_size
-        ] )
     ; ( "judge_args"
       , [ Alcotest.test_case "single_group_identity" `Quick
             test_judge_args_single_group_identity
@@ -2090,12 +1730,8 @@ let () =
             test_judge_rejects_null_optional_and_unknown_field
         ; Alcotest.test_case "reject_lossy_collections" `Quick test_judge_rejects_lossy_collections
         ] )
-    ; ( "topology"
-      , [ Alcotest.test_case "roundtrip" `Quick test_topology_roundtrip
-        ; Alcotest.test_case "unknown_is_none" `Quick test_topology_unknown_is_none
-        ; Alcotest.test_case "wire_strings" `Quick test_topology_strings
-        ; Alcotest.test_case "escalation_policy" `Quick test_escalation_policy
-        ; Alcotest.test_case "render_lossless_fields" `Quick test_render_lossless_fields
+    ; ( "render_prior_synthesis"
+      , [ Alcotest.test_case "render_lossless_fields" `Quick test_render_lossless_fields
         ; Alcotest.test_case "render_decision_answer" `Quick test_render_decision_answer
         ; Alcotest.test_case "render_decision_recommend" `Quick
             test_render_decision_recommend
@@ -2105,8 +1741,6 @@ let () =
         ] )
     ; ( "judge_outcome"
       , [ Alcotest.test_case "roundtrip" `Quick test_judge_outcome_roundtrip
-        ; Alcotest.test_case "timed_out_elapsed_s" `Quick
-            test_judge_error_node_roundtrip
         ; Alcotest.test_case "deliberation evidence roundtrip" `Quick
             test_deliberation_evidence_roundtrip
         ; Alcotest.test_case "tool trace cap records drops" `Quick

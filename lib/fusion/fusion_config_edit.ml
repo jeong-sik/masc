@@ -40,7 +40,7 @@ let operation_of_yojson json =
   match kind with
   | "set_settings" ->
     let* () =
-      exact_keys ~kind ~keys:[ "enabled"; "default_preset"; "staged_judge_group_size" ] rest
+      exact_keys ~kind ~keys:[ "enabled"; "default_preset" ] rest
     in
     let* enabled =
       match List.assoc_opt "enabled" rest with
@@ -48,12 +48,7 @@ let operation_of_yojson json =
       | _ -> Error "set_settings.enabled must be a boolean"
     in
     let* default_preset = string_field ~kind "default_preset" rest in
-    let* staged_judge_group_size =
-      match List.assoc_opt "staged_judge_group_size" rest with
-      | Some (`Int value) -> Ok value
-      | _ -> Error "set_settings.staged_judge_group_size must be an integer"
-    in
-    Ok (Set_settings { Fusion_config_writer.enabled; default_preset; staged_judge_group_size })
+    Ok (Set_settings { Fusion_config_writer.enabled; default_preset })
   | "upsert_preset" ->
     let* () = exact_keys ~kind ~keys:[ "preset" ] rest in
     let* preset =

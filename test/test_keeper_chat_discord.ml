@@ -934,6 +934,38 @@ let test_draft_and_rich_messages_share_backoff () =
   | [ Error (Discord_rest_client.Rate_limited { retry_after_sec = 3.; _ }) ] -> ()
   | _ -> fail "referenced reply must retain the first rich delivery failure"
 
+let test_limited_rich_post_cannot_strand_a_draft () =
+  let image = Masc.Keeper_chat_events.Image_block
+      { url = "https://example.com/plot.png"; caption = None } in
+  let link = Masc.Keeper_chat_events.Link_block
+      { url = "https://example.com/report"; title = "Report"; description = None; image = None } in
+  let run (first, second, expected) =
+    let calls = ref [] in
+    let note name = calls := name :: !calls in
+    let delay = Masc_http_client.default_request_timeout_sec +. 1. in
+    let outcomes =
+      run_adapter ~reply_to_message_id:"901" ~now:(fun () -> 0.)
+        ~sleep:(fun _ -> fail "the provider pause exceeds the request deadline")
+        ~post_message:(fun ~nonce:_ ~content:_ -> note "draft"; Ok "42")
+        ~edit_message:(fun ~message_id ~content ->
+          check string "edit the original draft" "42" message_id;
+          note content;
+          Ok ())
+        ~send_message:(fun ~content:_ -> fail "do not post the answer twice")
+        ~send_embed:(fun ~reply_to_message_id (embed : Discord_rest_client.embed) ->
+          check (option string) "original reply target" (Some "901") reply_to_message_id;
+          note (if Option.is_some embed.image then "image" else "link");
+          limited_for delay)
+        [reply_started; reply_text "draft "; first; second; reply_details "answer"; reply_finished]
+    in
+    check (list string) "final PATCH precedes the refused POST and its pause holds subsequent writes"
+      ["draft"; "answer"; expected] (List.rev !calls);
+    check bool "the referenced reply still reports the media refusal" true
+      (outcomes = [limited_for delay])
+  in
+  List.iter run [image, link, "image"; link, image, "link"]
+;;
+
 let test_zero_delay_post_still_batches_preview () =
   let posts = ref [] in
   let outcomes =
@@ -1112,8 +1144,7 @@ let test_a_settled_external_effect_deletes_the_draft () =
        ; run_finished
        ])
 
-(* The server finishes a turn without text quietly only when the turn made
-   media; the media went out as embeds when it arrived. *)
+(* A media-only turn removes its draft before posting the embeds. *)
 let test_a_media_only_turn_deletes_the_draft () =
   check (list string) "the narration goes; the media stays"
     [ "post: Drawing the chart. "; "delete: draft" ]
@@ -1199,17 +1230,20 @@ let test_refused_retirement_keeps_the_original_deadline () =
 
 let test_ambiguous_patch_requires_retirement () =
   let time = ref 0. and edits = ref [] in
+  let now () =
+    let current = !time in
+    if !edits <> [] then time := 2.;
+    current
+  in
   let outcomes =
-    run_adapter ~now:(fun () -> !time)
+    run_adapter ~now
       ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
-      ~send_embed:(fun ~reply_to_message_id:_ _ -> time := 2.; Ok ())
       ~edit_message:(fun ~message_id:_ ~content ->
         edits := content :: !edits;
         if List.length !edits = 2 then Error (Discord_rest_client.Network "timeout")
         else Ok ())
       ~send_message:(fun ~content:_ -> fail "reuse the draft")
       [ reply_started; said 0 "read "; tool_started 0 "Read"; tool_ended 0 "Read"
-      ; Masc.Keeper_chat_events.Image_block { url = "https://example.com/p.png"; caption = None }
       ; said 1 "possibly visible "; attempt_restart; reply_details "answer"; reply_finished ]
   in
   check_single_ok "final edit" outcomes;
@@ -1790,6 +1824,8 @@ let () =
             test_ambiguous_patch_requires_retirement
         ; test_case "draft and rich message POSTs share backoff" `Quick
             test_draft_and_rich_messages_share_backoff
+        ; test_case "a limited rich POST cannot strand a draft" `Quick
+            test_limited_rich_post_cannot_strand_a_draft
         ; test_case "zero delay POST still batches previews" `Quick
             test_zero_delay_post_still_batches_preview
         ; test_case "narration never shown needs no edit" `Quick

@@ -359,7 +359,7 @@ let run
             let routed =
               Masc_cli_runtime_config_remote.with_client (fun ~clock ->
                 match
-                  Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path
+                  Masc_cli_runtime_config_remote.find_to_save ~clock ~base_path:real_base_path
                     ~port:server_port
                 with
                 | Error message -> `Refused message

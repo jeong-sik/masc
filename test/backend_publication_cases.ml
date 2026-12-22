@@ -63,6 +63,15 @@ let test_versioned_stage_recovery () =
   Alcotest.(check bool) "reclaim compact stage" false (Sys.file_exists abandoned);
   Alcotest.(check string) "no abandoned tail" "second" (Store.get db "entry" |> require)
 
+let test_payload_spelling_is_not_a_stage () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config:_ db ->
+  Store.set db "entry.TMP-ATOMIC" "retained" |> require;
+  Store.set db "entry" "new value" |> require;
+  Alcotest.(check string) "a filesystem alias cannot turn a payload into a stage"
+    "retained" (Store.get db "entry.TMP-ATOMIC" |> require);
+  Alcotest.(check string) "write published" "new value" (Store.get db "entry" |> require)
+
 let test_shared_inode_is_not_an_orphan () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
@@ -298,6 +307,7 @@ let cases =
     Alcotest.test_case "empty is not absent" `Quick test_empty_transform_input;
     Alcotest.test_case "open readers keep the previous value" `Quick test_update_preserves_open_reader;
     Alcotest.test_case "recover only released stages" `Quick test_staging_is_owned;
+    Alcotest.test_case "an aliased payload is not an orphan" `Quick test_payload_spelling_is_not_a_stage;
     Alcotest.test_case "hard links are not abandoned stages" `Quick test_shared_inode_is_not_an_orphan;
     Alcotest.test_case "recover versioned stage" `Quick test_versioned_stage_recovery;
     Alcotest.test_case "writer owns stage until rename" `Quick test_publication_holds_lock;

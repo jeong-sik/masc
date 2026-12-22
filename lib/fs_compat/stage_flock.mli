@@ -15,5 +15,6 @@ val is_path_flocked : string -> bool
 val reclaim_sibling : directory:Unix.file_descr -> leaf:Capability_leaf.t -> bool
 (** For a reserved staging name in a pinned directory only. Reclaim a single
     link owned by the current uid under a nonblocking descriptor lock. Also
-    return [true] if the name has gone away. A locked stage, an alias or a
+    return [true] if the name has gone away. The directory must report the
+    exact spelling of the candidate. A locked stage, an alias or a
     different file at the second observation is left alone. *)

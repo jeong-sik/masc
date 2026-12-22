@@ -336,6 +336,20 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         started = await self.broadcast(self.now + 600)
         self.assertIn("theme", [s["title"] for s in started])
 
+    async def test_the_clock_sees_a_station_original_free_at_its_first_note(self):
+        """The rest can end while the introduction plays. Playout starts the introduction, so the clock has a song."""
+        self.use(timed_minutes=[0, 30], song_cooldown_hours=30)
+        await self.stock(200)
+        self.path.unlink()
+        self.add_clip(StationClip("theme", "T", "main-theme.mp3", 100, 2, Rotation("original", channels=("main",))))
+        started = await self.broadcast(self.now + 600)
+        first, = (s["started_at"] for s in started if s["title"] == "theme")
+        for at, song in ((first + 30 * 3600 - 1, None), (first + 30 * 3600 + 1, 100)):
+            self.now = at
+            self.assertEqual(self.observe().world.song, song)
+            await self.air.tick()
+            self.assertEqual((self.store.current_segment() or {}).get("title") == "theme", song is not None)
+
     async def test_a_campaign_due_after_a_guest_is_not_joined_by_a_notice(self):
         await self.history()
         self.use(timed_minutes=[0, 30], panel_pickup_hold_seconds=30)

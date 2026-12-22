@@ -341,6 +341,59 @@ let competing_rename_keeps_the_newer_primary () =
     check bool "late settlement keeps the already decoded newer primary" true
       (Option.fold ~none:false ~some:(( == ) latest) !newer))
 
+let write_message config seq content =
+  let message : Masc_domain.message =
+    { request_id = Printf.sprintf "message-%d" seq
+    ; seq; from_agent = "sender"; sender_origin = None; msg_type = "broadcast"; content
+    ; mention = None; routing = Resolve_mentions []; workspace_only = false
+    ; mention_delivery = Mention_passive; timestamp = "2022-01-01T00:00:00Z"
+    ; trace_context = None; expires_at = None }
+  in
+  let file = Printf.sprintf "%09d_sender%s" seq Workspace_utils.committed_message_suffix in
+  let path = Filename.concat (Workspace_utils.messages_dir config) file in
+  let json = Masc_domain.message_to_yojson message in
+  match config.backend with
+  | Memory backend -> put_memory config backend path (Yojson.Safe.to_string json)
+  | FileSystem _ -> Workspace_utils.write_json config path json
+
+let with_message_backends f =
+  with_workspace (fun _env filesystem ->
+    let memory, backend = memory_config filesystem in
+    let state = Workspace_utils.state_path filesystem in
+    put_memory memory backend state (In_channel.with_open_bin state In_channel.input_all);
+    copy_initial_backlog filesystem memory backend;
+    write_message memory 1 "memory-only";
+    write_message filesystem 2 "disk-only";
+    f filesystem memory)
+
+let contents = List.map (fun (m : Masc_domain.message) -> m.content)
+
+let one_backend_per_message_window () =
+  with_message_backends (fun filesystem memory ->
+    let newest config = contents (Workspace.get_messages_raw config ~since_seq:0 ~limit:1) in
+    check (list string) "local window" ["disk-only"] (newest filesystem);
+    check (list string) "missing mirror still committed" ["memory-only"] (newest memory);
+    check (list string) "memory did not poison the file cache" ["disk-only"] (newest filesystem))
+
+let memory_message_cursors () =
+  with_message_backends (fun _ memory ->
+    write_message memory 3 "later";
+    let all = Workspace.get_all_messages_raw memory ~since_seq:0 in
+    check (list string) "ascending by committed sequence" ["memory-only"; "later"] (contents all);
+    check (list string) "filter sees all memory keys" ["memory-only"]
+      (contents (Workspace.get_messages_matching memory ~since_seq:0 ~limit:1
+                   ~keep:(fun row -> row.seq = 1)));
+    check (list string) "exclusive cursor" ["later"]
+      (contents (Workspace.get_all_messages_raw memory ~since_seq:1)))
+
+let memory_message_overview () =
+  with_message_backends (fun _ memory ->
+    match Workspace.observe_overview ~message_limit:1 memory with
+    | Workspace_absent _ -> fail "initialized Memory backend reported absent"
+    | Workspace_observed { recent_messages; _ } ->
+        check (list string) "overview selects the backend before the window" ["memory-only"]
+          (contents recent_messages))
+
 let initialization_observes_external_removal () =
   with_workspace (fun _env config ->
     let path = Workspace_utils.state_path config in
@@ -389,6 +442,11 @@ let () =
           a_replacement_keeping_size_and_mtime_is_read_again
       ; test_case "prepared reads follow the cached filesystem snapshot" `Quick
           prepared_reads_follow_the_cached_filesystem_snapshot
+      ]
+    ; "messages",
+      [ test_case "latest from the selected store" `Quick one_backend_per_message_window
+      ; test_case "cursor and filter" `Quick memory_message_cursors
+      ; test_case "dashboard observation" `Quick memory_message_overview
       ]
     ; "initialization",
       [ test_case "gate follows the selected backend" `Quick initialization_gate_uses_the_selected_backend

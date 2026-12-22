@@ -48,18 +48,22 @@ let persist_identity_unbound (entry : pending_approval) =
     Error (`Rejected rejection)
 ;;
 
+let observe_persistence_uncertainty (entry : pending_approval) =
+  match mark_persistence_uncertain entry with
+  | Ok _ -> ()
+  | Error marker_error ->
+    log_exact_error
+      entry
+      "persistence uncertainty observation"
+      (Keeper_approval_queue_result.exact_attempt_error_to_string marker_error)
+;;
+
 let signal_terminalization_persistence_failure
       (entry : pending_approval)
       operation
       detail
   =
-  (match mark_persistence_uncertain entry with
-   | Ok _ -> ()
-   | Error marker_error ->
-     log_exact_error
-       entry
-       "persistence uncertainty observation"
-       (Keeper_approval_queue_result.exact_attempt_error_to_string marker_error));
+  observe_persistence_uncertainty entry;
   record_outcome Terminal_persistence_failure;
   log_exact_error entry operation detail;
   raise

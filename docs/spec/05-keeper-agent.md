@@ -377,6 +377,12 @@ backpressure다. 이미 provider 응답이 끝났지만 durable completion이 �
 exact-output 행은 예외다. 이 persistence finalization barrier는 먼저 fsync-confirm한
 뒤 같은 owner의 뒤 작업을 시작한다.
 
+판정을 저장하지 못한 worker는 그 승인에서 끝난다. 예외가 서버 switch로 올라가지
+않으므로 서버와 다른 Keeper는 계속 돈다. 그 승인은 `persistence_uncertain`으로 남고
+사람이 정한다. 같은 owner의 뒤 작업은 그 Keeper의 다음 요청이나 다른 판정의 완료가
+시작한다. 승인 저장소에 아예 쓰지 못했으면 저장소가 닫히고, 서버를 다시 켠 뒤에
+사람이 정한다.
+
 ## 9. Configuration
 
 ### 9.1 keeper_config.ml 핵심 파라미터

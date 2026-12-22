@@ -120,7 +120,54 @@ let test_a_model_is_written_once_for_every_account () =
   | Error reason ->
     failf "the runtime of a step was not made: %s" (Runtime_config_error.string_of_drop_reason reason)
   | Ok runtime ->
-    check string "the runtime calls the model the step names" "big/model:1" runtime.model.api_name
+    check string "the runtime calls the model the step names" "big/model:1" runtime.model.api_name;
+    check
+      bool
+      "a model the file describes passes the startup check"
+      true
+      (Option.is_some (Runtime_instance.capabilities_for_runtime runtime))
+;;
+
+(* Spreading is over the accounts of one step, so the model an order asks first
+   stays first for every Keeper. *)
+let test_a_keeper_spreads_within_a_step () =
+  let config = loaded (three_accounts ^ used ^ order [ opus; own ]) in
+  let main = Runtime_lane.of_steps ~id:"main" (lane config "main") in
+  let walk keeper_name = Runtime_lane.ordered_candidates_for ~keeper_name main in
+  let second = "second.claude-opus-5-6-high"
+  and first = "first.claude-opus-5-6-high"
+  and own = "own.big-model-1" in
+  check (list string) "one Keeper enters at the first account" [ second; first; own ] (walk "keeper-c");
+  check (list string) "another at the next" [ first; second; own ] (walk "keeper-a")
+;;
+
+(* The startup check refuses an HTTP model nobody vouches for, so a model the
+   file describes has to pass it as described. *)
+let test_an_order_starts_the_server () =
+  let snapshot = Runtime.For_testing.snapshot () in
+  let path = Filename.temp_file "runtime_orders" ".toml" in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore snapshot;
+      Sys.remove path)
+    (fun () ->
+       Out_channel.with_open_bin path (fun out ->
+         output_string
+           out
+           (own_server
+            ^ "[runtime]\ndefault = \"main\"\n[runtime.assignments]\nkeeper-a = \"main\"\n"
+            ^ order [ own ]));
+       match Runtime.init_default_strict ~config_path:path with
+       | Error detail -> failf "the order was refused at startup: %s" detail
+       | Ok () ->
+         (match Runtime.resolve_assignment "main" with
+          | `Lane lane ->
+            check
+              (list string)
+              "a Keeper given the order walks it"
+              [ "own.big-model-1" ]
+              (Runtime_lane.ordered_candidates lane)
+          | `Unavailable _ | `Missing -> fail "the order answers no Keeper"))
 ;;
 
 let test_the_order_states_the_window () =
@@ -203,8 +250,11 @@ let test_a_step_waits_for_its_account () =
   let config = loaded (three_accounts ^ order [ codex; own ]) in
   (match config.orders.declared with
    | [ { steps = [ waiting; answering ]; _ } ] ->
-     check (list string) "the step keeps its place" [] waiting.runtime_ids;
-     check (list string) "the next one answers" [ "own.big-model-1" ] answering.runtime_ids
+     let called (step : Runtime_schema.answered_step) =
+       List.map (fun (call : Runtime_schema.step_call) -> call.runtime_id) step.calls
+     in
+     check (list string) "the step keeps its place" [] (called waiting);
+     check (list string) "the next one answers" [ "own.big-model-1" ] (called answering)
    | _ -> fail "the order lost a step");
   refused_at
     "an order nobody answers"
@@ -261,6 +311,21 @@ let test_refusals_name_the_step () =
     ~saying:"twice"
     (own ^ {|, accounts = ["own", "own"]|});
   refuse
+    "a step nobody is to answer"
+    ~path:(at ".accounts")
+    ~saying:"one at least"
+    (own ^ ", accounts = []");
+  refuse
+    "an effort with thinking switched off"
+    ~path:(at ".thinking")
+    ~saying:"keep one"
+    (own ^ {|, effort = "high", thinking = false|});
+  refuse
+    "a value the account's wire has no field for"
+    ~path:(at ".repeat-penalty")
+    ~saying:"Ollama"
+    (own ^ ", repeat-penalty = 1.1");
+  refuse
     "two models that come to one runtime"
     ~path:(at "")
     ~saying:"runtime.orders.main.steps.1"
@@ -284,12 +349,35 @@ let test_a_name_means_one_thing () =
      ^ order [ own ])
 ;;
 
+(* A file that names no service yet may call an HTTP account what it likes. *)
+let test_a_client's_name_is_the_client's () =
+  let account =
+    "[providers.codex]\nprotocol = \"openai-compatible-http\"\nendpoint = \"https://example.invalid/v1\"\n"
+  in
+  check int "without an order the account loads" 1 (List.length (loaded account).providers);
+  refused_at
+    "an HTTP account a step cannot reach"
+    ~path:"providers.codex"
+    ~saying:"official client"
+    (account ^ own_server ^ order [ own ])
+;;
+
+let test_a_cap_needs_an_order () =
+  refused_at
+    "a cap no order reads"
+    ~path:"runtime.max-context"
+    ~saying:"[runtime.orders]"
+    (own_server ^ "[runtime]\nmax-context = 400000\n")
+;;
+
 let () =
   run
     "runtime_orders"
     [ ( "orders"
       , [ test_case "a model is written once for every account" `Quick
             test_a_model_is_written_once_for_every_account
+        ; test_case "a Keeper spreads within a step" `Quick test_a_keeper_spreads_within_a_step
+        ; test_case "an order starts the server" `Quick test_an_order_starts_the_server
         ; test_case "the order states the window" `Quick test_the_order_states_the_window
         ; test_case "two accounts need their order stated" `Quick
             test_two_accounts_need_their_order_stated
@@ -298,6 +386,8 @@ let () =
         ; test_case "a step says how the model reasons" `Quick test_a_step_says_how_the_model_reasons
         ; test_case "refusals name the step" `Quick test_refusals_name_the_step
         ; test_case "a name means one thing" `Quick test_a_name_means_one_thing
+        ; test_case "a client's name is the client's" `Quick test_a_client's_name_is_the_client's
+        ; test_case "a cap needs an order" `Quick test_a_cap_needs_an_order
         ] )
     ]
 ;;

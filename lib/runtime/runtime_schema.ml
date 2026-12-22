@@ -662,6 +662,7 @@ type request_value =
   | Texts of string list
 [@@deriving show, eq]
 
+(** A step as runtime.toml writes it. *)
 type order_step =
   { service : Runtime_service.t
   ; model : string  (** The name the service calls the model. *)
@@ -670,15 +671,27 @@ type order_step =
   ; thinking : bool option
     (** The on/off switch of an HTTP model that has one. [None] sends none. *)
   ; accounts : string list option
-    (** The accounts this step alone uses, in order. [None] uses the
-        service's own order ({!service}). *)
+    (** The accounts this step alone uses, called as written whatever [start]
+        the service has. [None] uses the service's own order ({!service}). *)
   ; request : (string * request_value) list
     (** The other values the step sends, by key. *)
-  ; start : Runtime_lane.order
-    (** Which account a walk starts the step from. *)
-  ; runtime_ids : string list
-    (** The runtime of each account, in the order a walk calls them. Empty
-        when no account answers for the service yet. *)
+  }
+[@@deriving show, eq]
+
+(** One account answering a step: the runtime it calls. *)
+type step_call =
+  { account : string
+  ; runtime_id : string
+  }
+[@@deriving show, eq]
+
+(** A step with the accounts that answer it. *)
+type answered_step =
+  { step : order_step
+  ; start : Runtime_lane.order  (** Which call a walk starts the step from. *)
+  ; calls : step_call list
+    (** In the order a walk makes them. Empty when no account answers for the
+        service yet, or when an earlier step already makes each of them. *)
   }
 [@@deriving show, eq]
 
@@ -687,7 +700,7 @@ type order_step =
     step's. *)
 type order =
   { id : string
-  ; steps : order_step list
+  ; steps : answered_step list
   ; max_context : int option
     (** The most this order takes up, in place of the cap of all orders. *)
   }
@@ -704,12 +717,23 @@ type service_model =
   }
 [@@deriving show, eq]
 
-(** [\[runtime.services.<service>\]] — the accounts every step of the service
-    uses, in order. An account left out answers only the steps that name it.
-    A service one account answers for needs no table. *)
+(** Which accounts answer the steps of a service that name none themselves. *)
+type service_accounts =
+  | In_order of string list
+    (** [accounts = \[...\]]. An account left out answers only the steps that
+        name it. *)
+  | Only of string  (** The one account that is on. The file need not name it. *)
+  | Nobody  (** No account of the service is on. *)
+  | Undecided of string list
+    (** Several accounts are on, and the file does not say which of them
+        answer. A step cannot call the service until it does. *)
+[@@deriving show, eq]
+
+(** [\[runtime.services.<service>\]] — what holds for every step of the
+    service. *)
 type service =
   { name : Runtime_service.t
-  ; accounts : string list
+  ; accounts : service_accounts
   ; start : Runtime_lane.order
   ; models : service_model list
     (** [\[runtime.services.<service>.models."<name>"\]]. *)
@@ -735,8 +759,10 @@ let lane_of_order (order : order) : lane_decl =
   { id = order.id
   ; steps =
       List.map
-        (fun (step : order_step) ->
-           { Runtime_lane.runtime_ids = step.runtime_ids; order = step.start })
+        (fun (step : answered_step) ->
+           { Runtime_lane.runtime_ids = List.map (fun call -> call.runtime_id) step.calls
+           ; order = step.start
+           })
         order.steps
   }
 ;;

@@ -51,7 +51,6 @@ let account_names ~path ~providers ~service tbl =
 (* --- Where a walk enters --- *)
 
 let starts = [ "first", Runtime_lane.Fixed; "by_keeper", Runtime_lane.Spread_by_keeper ]
-let start_name order = fst (List.find (fun (_, start) -> Runtime_lane.equal_order start order) starts)
 
 let start_of ~path tbl =
   let* raw = typed_find "a string" path tbl start_key Otoml.get_string in
@@ -109,15 +108,18 @@ let service_model ~path ~service (name, value) =
          (Otoml.TomlTable prices))
       (single_row ~path)
   in
+  (* The startup check refuses an HTTP model neither the catalog nor the file
+     vouches for. A model written down here is vouched for, with or without a
+     table of what it can do. *)
+  let spec =
+    match service, spec.Schema.capabilities with
+    | Http _, None -> { spec with capabilities = Some Schema.model_capabilities_default }
+    | Http _, Some _ | (Claude_code | Codex | Acp _), (Some _ | None) -> spec
+  in
   Ok { Schema.spec; price_input = priced.price_input; price_output = priced.price_output }
 ;;
 
 (* --- Services --- *)
-
-type t =
-  { service : Schema.service
-  ; unstated : string list
-  }
 
 let accounts_that_are_on ~providers name =
   List.filter_map
@@ -128,16 +130,23 @@ let accounts_that_are_on ~providers name =
     providers
 ;;
 
+(* The accounts of a service whose file says nothing about them. *)
+let unstated_accounts ~providers name : Schema.service_accounts =
+  match accounts_that_are_on ~providers name with
+  | [] -> Nobody
+  | [ account ] -> Only account
+  | _ :: _ :: _ as several -> Undecided several
+;;
+
 let service ~providers tables name =
-  let stated ~start ~models accounts = { service = { name; accounts; start; models }; unstated = [] } in
-  let undecided ~start ~models =
-    match accounts_that_are_on ~providers name with
-    | ([] | [ _ ]) as accounts -> stated ~start ~models accounts
-    | _ :: _ :: _ as unstated ->
-      { service = { name; accounts = []; start; models }; unstated }
-  in
   match List.assoc_opt (Runtime_service.name name) tables with
-  | None -> Ok (undecided ~start:Runtime_lane.Fixed ~models:[])
+  | None ->
+    Ok
+      { Schema.name
+      ; accounts = unstated_accounts ~providers name
+      ; start = Runtime_lane.Fixed
+      ; models = []
+      }
   | Some value ->
     let path = dotted [ services_path; Toml_line_editor.render_key (Runtime_service.name name) ] in
     let* fields = table_fields ~path ~what:"a service" value in
@@ -152,24 +161,29 @@ let service ~providers tables name =
         let* fields = table_fields ~path ~what:"the models of a service" value in
         partition_results (List.map (service_model ~path ~service:name) fields)
     in
-    Ok
-      (match accounts with
-       | Some accounts -> stated ~start ~models accounts
-       | None -> undecided ~start ~models)
+    let accounts : Schema.service_accounts =
+      match accounts with
+      | Some accounts -> In_order accounts
+      | None -> unstated_accounts ~providers name
+    in
+    Ok { Schema.name; accounts; start; models }
 ;;
 
-(* An HTTP account called as an official client is would answer for a service
-   no step can name. *)
-let client_name_refusals (provider : Schema.provider) =
-  match Schema.service_of_provider provider with
-  | Claude_code | Codex | Acp _ -> []
-  | Http name ->
-    (match Runtime_service.of_name name with
-     | Http _ -> []
-     | Claude_code | Codex | Acp _ ->
-       error
-         (Ns.(path Providers) provider.id)
-         (Printf.sprintf "%S is the name of an official client; an HTTP account needs another" name))
+let client_name_refusals ~providers =
+  let refusal (provider : Schema.provider) =
+    match Schema.service_of_provider provider with
+    | Claude_code | Codex | Acp _ -> []
+    | Http name ->
+      (match Runtime_service.of_name name with
+       | Http _ -> []
+       | Claude_code | Codex | Acp _ ->
+         error
+           (Ns.(path Providers) provider.id)
+           (Printf.sprintf
+              "%S is the name of an official client; an HTTP account needs another"
+              name))
+  in
+  List.concat_map refusal providers
 ;;
 
 let parse ~providers toml =
@@ -178,7 +192,6 @@ let parse ~providers toml =
     | None -> Ok []
     | Some value -> table_fields ~path:services_path ~what:"[runtime.services]" value
   in
-  let* () = no_errors (List.concat_map client_name_refusals providers) in
   let names =
     List.map Schema.service_of_provider providers
     @ List.map (fun (name, _) -> Runtime_service.of_name name) tables

@@ -791,7 +791,8 @@ let model_tables_of_text (raw_text : string) : (string * string, string) Hashtbl
           | Some key, Some table ->
             let source = binding.provider_id, key in
             if not (Hashtbl.mem tables source) then Hashtbl.add tables source table
-          (* A model set made this binding; no table of the file names it. *)
+          (* A model set or an order's step made this binding; no table of the
+             file names it. *)
           | None, (Some _ | None)
           (* A binding to an undeclared model serves no model table; loading
              refuses that file (validate_no_dangling_bindings). *)

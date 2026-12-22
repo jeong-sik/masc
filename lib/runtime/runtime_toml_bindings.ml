@@ -708,6 +708,47 @@ let api_model names (b : Runtime_schema.binding) =
   | None -> Names.find_opt b.model_id names
 ;;
 
+(* [repeat-penalty] and [repeat-last-n] are fields of Ollama's own
+   [/api/chat] [options] object. No other request builder has a field to put
+   them in, so on any other wire the declaration was accepted, dropped without
+   a word, and the operator was left believing the knob was live -- while the
+   repetition loop it exists to stop kept running.
+
+   Probed 2026-08-25 against ollama.com/v1/chat/completions with
+   deepseek-v4-flash:0731 at seed 7: repeat_penalty=1.15 returned 65 completion
+   tokens against a 63-token baseline, so the OpenAI-compatible endpoint ignores
+   the name rather than honouring it under a different one. That endpoint's own
+   repetition controls are [frequency_penalty] / [presence_penalty], which are
+   different functions of the token history and not this value under another
+   spelling -- so there is nothing to translate to, and the declaration is
+   refused rather than silently reinterpreted. *)
+let ollama_only_refusals ~path (provider : Runtime_schema.provider) (binding : Runtime_schema.binding) =
+  match provider.api_format with
+  | Ollama_api -> []
+  | ( Messages_api
+    | Chat_completions_api
+    | Gemini_api
+    | Vertex_gemini_api
+    | Codex_app_server_runtime
+    | Claude_code_runtime
+    | Acp_runtime ) as api_format ->
+    let refuse key =
+      error
+        (path ^ "." ^ key)
+        (Printf.sprintf
+           "%s is an Ollama /api/chat option and provider %S speaks %s, whose \
+            request has no field for it -- the value would be dropped without a \
+            trace. Remove it, or bind this model to a provider declared with \
+            protocol = \"ollama-http\"."
+           key
+           provider.id
+           (Runtime_schema.show_api_format api_format))
+    in
+    let refused key = Option.fold ~none:[] ~some:(fun _ -> refuse key) in
+    refused Runtime_number_key.(name Repeat_penalty) binding.repeat_penalty
+    @ refused Runtime_number_key.(name Repeat_last_n) binding.repeat_last_n
+;;
+
 let pool_error (b : Runtime_schema.binding) detail =
   let key = Option.value ~default:b.model_id b.table_key in
   Error (error (String.concat "." [ b.provider_id; key; Pool.key ]) detail)

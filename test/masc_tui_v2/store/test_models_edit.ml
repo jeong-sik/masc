@@ -89,11 +89,18 @@ let test_only_models_that_can_do_it_are_offered () =
         | Written _ -> false)
       (Models_choice.lines settings (Models_choice.start settings purpose))
   in
-  let draws = "x-ai/grok-image-2" in
+  let everywhere model = Models_choice.Everywhere { service = "claude-code"; model } in
+  let draws = "x-ai/grok-image-2" and cannot_see = "glm-5.3" in
   Alcotest.(check bool) "an order needs tools" false
     (is_offered draws (Add (In_order "main")));
   Alcotest.(check bool) "and so does whatever takes the place of its model" false
-    (is_offered draws (Everywhere { service = "claude-code"; model = "claude-opus-5-6" }))
+    (is_offered draws (everywhere "claude-opus-5-6"));
+  Alcotest.(check bool) "the seat that makes images does not" true
+    (is_offered draws (Add (In_seat Makes_images)));
+  Alcotest.(check bool) "a job takes any model" true
+    (is_offered cannot_see (Add (In_job "librarian_exact")));
+  Alcotest.(check bool) "but not in place of one that also reads images" false
+    (is_offered cannot_see (everywhere "claude-haiku-5-5"))
 
 (* A value a step sends along was written for its service. *)
 let test_no_value_goes_to_another_service () =
@@ -250,8 +257,8 @@ let test_a_service_without_an_order_gets_one () =
 
 (* A model the catalog does not know, through a service with a key, and its
    context. *)
-let unknown settings owner =
-  let typed = Models_choice.start settings (Add owner) |> Models_choice.type_text "glm-6" in
+let unknown settings purpose =
+  let typed = Models_choice.start settings purpose |> Models_choice.type_text "glm-6" in
   let is_glm : Models_choice.line -> bool = function
     | Written { service; _ } -> String.equal service.name "glm-coding"
     | Offered _ -> false
@@ -264,6 +271,14 @@ let unknown settings owner =
   | Save _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
       Alcotest.fail "a model nobody knows asks for its window first"
 
+let described ~tools =
+  Setting
+    (Describe_model
+       {
+         service = "glm-coding"; model = "glm-6"; max_context = 262_000;
+         tools_support = Some tools;
+       })
+
 let glm_6 : spec =
   {
     service = "glm-coding"; model = "glm-6"; effort = None; thinking = None; accounts = None;
@@ -274,16 +289,27 @@ let test_a_model_nobody_knows_is_described_with_the_step () =
   let settings = Fixture.settings in
   Alcotest.check changes "its window goes along, and tools are not a question for an order"
     [
-      Setting
-        (Describe_model
-           {
-             service = "glm-coding"; model = "glm-6"; max_context = 262_000;
-             tools_support = Some true;
-           });
+      described ~tools:true;
       Set_order
         { order = "main"; steps = specs settings "main" @ [ glm_6 ]; max_context = None };
     ]
-    (sent_for settings (unknown settings (In_order "main")))
+    (sent_for settings (unknown settings (Add (In_order "main"))))
+
+let test_a_job_asks_whether_the_model_takes_tools () =
+  let settings = Fixture.settings in
+  let name = "board_attention_exact" in
+  let job = List.find (fun (j : job) -> String.equal j.name name) settings.jobs in
+  let choice = unknown settings (Add (In_job name)) in
+  Alcotest.(check bool) "nobody said it yet" true
+    (Models_decision.decide settings choice = No_tools);
+  let without = choice |> Models_choice.turn_tools |> Models_choice.turn_tools in
+  Alcotest.check changes "a job can do without them"
+    [
+      described ~tools:false;
+      Set_job_steps
+        { job = name; steps = List.map (fun (s : step) -> s.spec) job.steps @ [ glm_6 ] };
+    ]
+    (sent_for settings without)
 
 let () =
   Alcotest.run "models edit"
@@ -319,5 +345,7 @@ let () =
             test_a_service_without_an_order_gets_one;
           Alcotest.test_case "a model nobody knows" `Quick
             test_a_model_nobody_knows_is_described_with_the_step;
+          Alcotest.test_case "the tools of one for a job" `Quick
+            test_a_job_asks_whether_the_model_takes_tools;
         ] );
     ]

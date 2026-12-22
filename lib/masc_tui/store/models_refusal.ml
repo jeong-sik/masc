@@ -54,12 +54,14 @@ let refusal settings = function
           (Printf.sprintf "The context is only %s tokens. Make it larger than %s."
              (tokens window) (tokens floor))
   | Request_refused { detail; _ } -> Say.literal detail
-  | Nobody_answers { place = { step = Some _; _ } } ->
+  | Nobody_answers
+      { place = { step = Some _; _ } | { step = None; owner = Some (In_seat _) } } ->
       Say.make ~ko:"켜진 계정이 없습니다." ~en:"No account is on."
   | Nobody_answers { place = { step = None; owner = None } } ->
       Say.make ~ko:"부를 수 있는 모델이 하나도 안 남습니다."
         ~en:"This would leave no model that can be called."
-  | Nobody_answers { place = { step = None; owner = Some owner } } ->
+  | Nobody_answers { place = { step = None; owner = Some ((In_order _ | In_job _) as owner) } }
+    ->
       let owner = Models_words.owner owner in
       Say.make
         ~ko:(owner.ko ^ "에 부를 수 있는 모델이 하나도 안 남습니다.")
@@ -83,11 +85,16 @@ let refusal settings = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서가 없습니다." order)
         ~en:(Printf.sprintf "There is no order “%s”." order)
-  | Model_in_use { model; orders; _ } ->
+  | Model_in_use { model; orders; jobs; seats; _ } ->
       let places =
-        Say.concat ~sep:", "
-          (List.map (fun name -> Models_words.owner (In_order name)) orders)
+        List.concat
+          [
+            List.map (fun name -> Models_words.owner (In_order name)) orders;
+            List.map (fun name -> Models_words.owner (In_job name)) jobs;
+            List.map (fun seat -> Models_words.owner (In_seat seat)) seats;
+          ]
       in
+      let places = Say.concat ~sep:", " places in
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 아직 부르는 곳이 있습니다: %s" model places.ko)
         ~en:(Printf.sprintf "%s is still called by %s." model places.en)
@@ -96,6 +103,9 @@ let refusal settings = function
 let obstacle settings : Models_edit.obstacle -> Say.t = function
   | Order_missing order -> refusal settings (Order_absent { order })
   | Order_taken order -> refusal settings (Order_exists { order })
+  | Job_missing job ->
+      let job = Models_words.owner (In_job job) in
+      Say.make ~ko:(job.ko ^ "이 없어졌습니다.") ~en:(job.en ^ " is gone.")
   | Step_missing at ->
       let model = Models_words.model at.was in
       Say.make

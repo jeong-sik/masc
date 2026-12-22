@@ -1,6 +1,6 @@
-(** What the Models screen shows: the orders, the accounts and where each
-    Keeper is answered (RFC models-are-accounts-and-orders D9, D10).
-    {!Wire_models_read} reads it.
+(** What the Models screen shows: the orders, the accounts, the jobs MASC runs
+    itself and where each Keeper is answered (RFC
+    models-are-accounts-and-orders D9, D10). {!Wire_models_read} reads it.
 
     The server decides who answers now and who was passed over. Nothing here
     works that out again. *)
@@ -129,6 +129,8 @@ type offer = {
           say. *)
   thinking_switch : bool;
   takes_tools : bool;
+  takes_images : bool option;
+  makes_images : bool option;
   described : bool;  (** Written in the file, not known to the catalog. *)
 }
 
@@ -178,6 +180,25 @@ type keeper = {
   last_answered : last_answer option;
 }
 
+type job = {
+  name : string;
+  required : bool;
+  enabled : bool;
+  max_output_tokens : int option;
+  steps : step list;
+  answers_now : position option;
+  resumes_at : float option;
+}
+
+type media_seat =
+  | Reads_images
+  | Makes_images
+
+type media = {
+  seat : media_seat;
+  step : step option;  (** [None] leaves the choice to MASC. *)
+}
+
 type t = {
   revision : string;  (** Sent back with every write. *)
   changed_revision : string option;
@@ -189,4 +210,6 @@ type t = {
   orders : order list;
   services : service list;
   keepers : keeper list;
+  jobs : job list;
+  media : media list;
 }

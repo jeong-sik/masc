@@ -66,6 +66,7 @@ type t =
 type obstacle =
   | Order_missing of string
   | Order_taken of string  (** A new order needs a name of its own. *)
+  | Job_missing of string
   | Step_missing of at
   | Service_missing of string
   | Account_missing of { service : string; account : string }
@@ -85,6 +86,7 @@ val changes : Wire_models.t -> t -> (change list, obstacle) result
     screen says before it saves. *)
 
 val steps : Wire_models.t -> owner -> (step list, obstacle) result
+(** An empty media seat has no step. *)
 
 val step_at : Wire_models.t -> owner -> int -> step option
 (** Counted from 0. *)

@@ -40,7 +40,8 @@ let answer =
     }],
     "undecided": false,
     "offers": [{ "model": "claude-sonnet-5-6", "window": null, "efforts": null,
-                 "thinkingSwitch": false, "takesTools": true, "described": false }]
+                 "thinkingSwitch": false, "takesTools": true, "takesImages": true, "makesImages": null,
+                 "described": false }]
   }],
   "keepers": [{
     "name": "planner", "order": "main", "followsDefault": true, "next": null,
@@ -53,7 +54,11 @@ let answer =
   }, {
     "name": "writer", "order": null, "followsDefault": false, "next": null,
     "resumesAt": null, "skipped": [], "lastAnswered": null
-  }]
+  }],
+  "jobs": [{ "name": "verifier_exact", "required": true, "enabled": true,
+             "maxOutputTokens": null, "steps": [],
+             "answersNow": null, "resumesAt": null }],
+  "media": [{ "seat": "READS_IMAGES", "step": null }, { "seat": "MAKES_IMAGES", "step": null }]
 }}}|}
 
 let read text = Wire_models_read.decode (Yojson.Safe.from_string text)
@@ -151,8 +156,10 @@ let test_a_refusal_names_its_step () =
   let text =
     {|{"ok":false,"error":"refused","code":"model_settings_refused","refusals":[
        {"code":"effort_not_taken","order":"main","step":1,"takes":["low","medium"]},
-       {"code":"nobody_answers","order":"main"},
-       {"code":"model_in_use","service":"s","model":"m","orders":["main"]}]}|}
+       {"code":"unknown_window","job":"verifier_exact","step":0,"service":"s","model":"m"},
+       {"code":"nobody_answers","seat":"makes_images"},
+       {"code":"model_in_use","service":"s","model":"m","orders":["main"],"jobs":[],
+        "seats":["reads_images"]}]}|}
   in
   Alcotest.(check bool) "each on its own step" true
     (declined text
@@ -164,8 +171,19 @@ let test_a_refusal_names_its_step () =
                   place = { owner = Some (In_order "main"); step = Some 1 };
                   takes = [ Effort_low; Effort_medium ];
                 };
-              Nobody_answers { place = { owner = Some (In_order "main"); step = None } };
-              Model_in_use { service = "s"; model = "m"; orders = [ "main" ] };
+              Unknown_window
+                {
+                  place = { owner = Some (In_job "verifier_exact"); step = Some 0 };
+                  service = "s";
+                  model = "m";
+                };
+              Nobody_answers
+                { place = { owner = Some (In_seat Makes_images); step = None } };
+              Model_in_use
+                {
+                  service = "s"; model = "m"; orders = [ "main" ]; jobs = [];
+                  seats = [ Reads_images ];
+                };
             ]));
   Alcotest.(check bool) "another revision is not a refusal" true
     (declined {|{"ok":false,"error":"changed","code":"revision_conflict"}|}

@@ -25,6 +25,8 @@ type refusal =
       service : string;
       model : string;
       orders : string list;
+      jobs : string list;
+      seats : media_seat list;
     }
   | Invalid of { path : string; message : string }
 
@@ -42,8 +44,21 @@ let token_of ~field of_token token =
 
 let place json =
   let* order = optional_string_field json "order" in
+  let* job = optional_string_field json "job" in
+  let* seat = optional_string_field json "seat" in
   let* step = optional_int_field json "step" in
-  Ok { owner = Option.map (fun order -> In_order order) order; step }
+  let* owner =
+    match order, job, seat with
+    | Some order, None, None -> Ok (Some (In_order order))
+    | None, Some job, None -> Ok (Some (In_job job))
+    | None, None, Some seat ->
+        let* seat = token_of ~field:"seat" seat_of_token seat in
+        Ok (Some (In_seat seat))
+    | None, None, None -> Ok None
+    | Some _, Some _, _ | Some _, None, Some _ | None, Some _, Some _ ->
+        Error "a refusal names more than one of order, job and seat"
+  in
+  Ok { owner; step }
 
 let refusal json =
   let* code = required_string_field json "code" in
@@ -97,7 +112,10 @@ let refusal json =
       let* service = required_string_field json "service" in
       let* model = required_string_field json "model" in
       let* orders = require_string_list json "orders" in
-      Ok (Model_in_use { service; model; orders })
+      let* jobs = require_string_list json "jobs" in
+      let* tokens = require_string_list json "seats" in
+      let* seats = decode_list "seats" (token_of ~field:"seats" seat_of_token) tokens in
+      Ok (Model_in_use { service; model; orders; jobs; seats })
   | "invalid" ->
       let* path = required_string_field json "path" in
       let* message = required_string_field json "message" in

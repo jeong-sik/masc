@@ -182,6 +182,8 @@ let offer path (o : G.offer) : (offer, string) result =
       efforts;
       thinking_switch = o.thinking_switch;
       takes_tools = o.takes_tools;
+      takes_images = o.takes_images;
+      makes_images = o.makes_images;
       described = o.described;
     }
 
@@ -233,10 +235,34 @@ let keeper path (k : G.keeper) : (keeper, string) result =
           k.last_answered;
     }
 
+let job path (j : G.job) : (job, string) result =
+  let* steps = each (path ^ ".steps") step j.steps in
+  Ok
+    {
+      name = j.name;
+      required = j.required;
+      enabled = j.enabled;
+      max_output_tokens = j.max_output_tokens;
+      steps;
+      answers_now = Option.map position j.answers_now;
+      resumes_at = j.resumes_at;
+    }
+
+let media path (m : G.media_seat) : (media, string) result =
+  let* seat =
+    closed
+      [ (Reads_images, "READS_IMAGES"); (Makes_images, "MAKES_IMAGES") ]
+      (path ^ ".seat") m.seat
+  in
+  let* step = optional (step (path ^ ".step")) m.step in
+  Ok { seat; step }
+
 let settings (s : G.model_settings) =
   let* orders = each "orders" order s.orders in
   let* services = each "services" service s.services in
   let* keepers = each "keepers" keeper s.keepers in
+  let* jobs = each "jobs" job s.jobs in
+  let* media = each "media" media s.media in
   Ok
     {
       revision = s.revision;
@@ -247,6 +273,8 @@ let settings (s : G.model_settings) =
       orders;
       services;
       keepers;
+      jobs;
+      media;
     }
 
 let path = Model_settings_graphql_query.get_path

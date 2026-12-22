@@ -30,6 +30,8 @@ type refusal =
       service : string;
       model : string;
       orders : string list;
+      jobs : string list;
+      seats : media_seat list;
     }
   | Invalid of { path : string; message : string }
 

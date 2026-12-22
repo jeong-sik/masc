@@ -6,9 +6,9 @@
    [model_settings_graphql_query.mli].
 
    The whole Models screen reads this one document: the orders, the accounts,
-   and where each Keeper is answered now. An enum is read as its string here
-   and closed by [Wire_models], which names the field an unknown value came
-   from. *)
+   the jobs MASC runs itself, and where each Keeper is answered now. An enum
+   is read as its string here and closed by [Wire_models], which names the
+   field an unknown value came from. *)
 
 type standing_until = {
   at : float;
@@ -92,6 +92,8 @@ type offer = {
   efforts : string list nullable;
   thinking_switch <json name="thinkingSwitch"> : bool;
   takes_tools <json name="takesTools"> : bool;
+  takes_images <json name="takesImages"> : bool nullable;
+  makes_images <json name="makesImages"> : bool nullable;
   described : bool;
 }
 
@@ -136,6 +138,21 @@ type keeper = {
   last_answered <json name="lastAnswered"> : last_answer nullable;
 }
 
+type job = {
+  name : string;
+  required : bool;
+  enabled : bool;
+  max_output_tokens <json name="maxOutputTokens"> : int nullable;
+  steps : step list;
+  answers_now <json name="answersNow"> : position nullable;
+  resumes_at <json name="resumesAt"> : float nullable;
+}
+
+type media_seat = {
+  seat : string;
+  step : step nullable;
+}
+
 type model_settings = {
   revision : string;
   changed_revision <json name="changedRevision"> : string nullable;
@@ -145,6 +162,8 @@ type model_settings = {
   orders : order list;
   services : service list;
   keepers : keeper list;
+  jobs : job list;
+  media : media_seat list;
 }
 
 type query_root = {

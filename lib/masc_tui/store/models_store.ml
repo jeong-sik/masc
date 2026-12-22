@@ -76,7 +76,7 @@ let jump by t =
     List.filter_map
       (fun section ->
         Option.map (fun index -> (section, index)) (Models_rows.first section rows))
-      [ Models_rows.Orders; Accounts ]
+      [ Models_rows.Orders; Accounts; Jobs ]
   in
   let count = List.length starts in
   let here (section, _) = Option.map Models_rows.section t.row = Some section in

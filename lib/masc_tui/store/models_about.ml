@@ -117,7 +117,9 @@ let step ~clock settings owner index =
       let called =
         match step.refusal with
         | Some why -> [ misfit why ]
-        | None -> away ~clock settings step @ [ Models_reach.step settings owner index ]
+        | None ->
+            away ~clock settings step
+            @ Option.to_list (Models_reach.step settings owner index)
       in
       called @ sent_along step.spec
 
@@ -202,7 +204,29 @@ let service settings name =
           ~en:"Each Keeper starts at a different account.";
       ]
 
+(* {1 A job} *)
+
+let job (settings : Wire_models.t) name =
+  let about = Option.to_list (Models_words.job name).about in
+  match List.find_opt (fun (j : job) -> String.equal j.name name) settings.jobs with
+  | None -> about
+  | Some job ->
+      let longest =
+        match job.max_output_tokens with
+        | None -> []
+        | Some tokens ->
+            let tokens = Models_words.tokens tokens in
+            [
+              Say.make
+                ~ko:(Printf.sprintf "답은 %s 토큰까지 받습니다." tokens)
+                ~en:(Printf.sprintf "An answer can be up to %s tokens." tokens);
+            ]
+      in
+      about @ longest
+
 (* {1 The line} *)
+
+let not_set = Say.make ~ko:"정하지 않아 MASC가 고릅니다." ~en:"Not set, so MASC picks one."
 
 let named ~ko ~en names =
   let names = String.concat ", " names in
@@ -225,6 +249,7 @@ let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
           (List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings))
   | Order name -> order settings name
   | Step { owner; step = index } -> step ~clock settings owner index
+  | Empty_seat seat -> not_set :: Option.to_list (Models_words.seat seat).about
   | Unused_orders ->
       named ~ko:"쓰는 Keeper가 없는 순서" ~en:"Orders nobody uses"
         (List.map (fun (o : order) -> o.name) (Models_rows.orders settings).unused)
@@ -243,3 +268,4 @@ let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
         (List.filter_map
            (fun (s : service) -> if Models_rows.is_off s then Some s.label else None)
            settings.services)
+  | Job name -> job settings name

@@ -32,13 +32,36 @@ let model_of = function Offered { offer; _ } -> offer.model | Written { model; _
 
 (* {1 The list} *)
 
+(* What a model has to do where it is put. For an internal job nothing is asked
+   of it. *)
+type need = Tools | Images of media_seat
+
+let needs_of = function
+  | In_order _ -> [ Tools ]
+  | In_job _ -> []
+  | In_seat seat -> [ Images seat ]
+
+let needs settings = function
+  | First_of _ -> [ Tools ]
+  | Change { owner; _ } | Add owner -> needs_of owner
+  | Everywhere { service; model } | Describe { service; model } ->
+      List.concat_map
+        (fun (at : Models_edit.at) -> needs_of at.owner)
+        (Models_edit.steps_calling settings ~service ~model)
+
+(* Of images the catalog does not always know, and those models stay. *)
+let meets (offer : offer) = function
+  | Tools -> offer.takes_tools
+  | Images Reads_images -> offer.takes_images <> Some false
+  | Images Makes_images -> offer.makes_images <> Some false
+
 (* What is called now, which stays in the list whatever it can do. *)
 let present = function
   | Change { was; _ } -> Some (was.service, was.model)
   | Everywhere { service; model } | Describe { service; model } -> Some (service, model)
   | Add _ | First_of _ -> None
 
-let fits purpose (service : service) (offer : offer) =
+let fits ~needs purpose (service : service) (offer : offer) =
   let is_present =
     Option.equal
       (fun (s, m) (s', m') -> String.equal s s' && String.equal m m')
@@ -47,22 +70,20 @@ let fits purpose (service : service) (offer : offer) =
   in
   match purpose with
   | Describe _ -> is_present
-  | Change _ | Add _ | First_of _ | Everywhere _ -> is_present || offer.takes_tools
+  | Change _ | Add _ | First_of _ | Everywhere _ ->
+      is_present || List.for_all (meets offer) needs
 
-let needs_tools settings t =
-  match t.purpose with
-  | Change _ | Add _ | First_of _ | Everywhere _ -> true
-  | Describe { service; model } ->
-      Models_edit.steps_calling settings ~service ~model <> []
+let needs_tools settings t = List.mem Tools (needs settings t.purpose)
 
 let lines (settings : Wire_models.t) t =
+  let needs = needs settings t.purpose in
   let offered =
     List.concat_map
       (fun (service : service) ->
         List.filter_map
           (fun (offer : offer) ->
             if
-              fits t.purpose service offer
+              fits ~needs t.purpose service offer
               && Models_words.matches ~query:t.query
                    [ service.label; service.name; offer.model ]
             then Some (Offered { service; offer })

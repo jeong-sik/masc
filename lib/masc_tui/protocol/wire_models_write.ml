@@ -25,6 +25,8 @@ type setting =
   | Enable_account of { account : string; enabled : bool }
   | Label_account of { account : string; label : string }
   | Limit_account of { account : string; max_concurrent : int }
+  | Enable_job of { job : string; enabled : bool }
+  | Limit_job of { job : string; max_output_tokens : int }
 
 type change =
   | Setting of setting
@@ -41,8 +43,10 @@ type change =
       accounts : string list;
       start : service_start;
     }
+  | Set_job_steps of { job : string; steps : spec list }
+  | Set_media of { seat : media_seat; step : spec option }
 
-type owner = In_order of string
+type owner = In_order of string | In_job of string | In_seat of media_seat
 type undo = Yojson.Safe.t list
 type changes = Edit of change list | Undo of undo
 
@@ -91,6 +95,15 @@ let replacement_json (r : replacement) =
 
 let start_token = function First -> "first" | By_keeper -> "by_keeper"
 
+let seat_token = function
+  | Reads_images -> "reads_images"
+  | Makes_images -> "makes_images"
+
+let seat_of_token token =
+  List.find_opt
+    (fun seat -> String.equal (seat_token seat) token)
+    [ Reads_images; Makes_images ]
+
 let named name entries = fields (always "change" (text name) :: entries)
 let int value : Yojson.Safe.t = `Int value
 let bool value : Yojson.Safe.t = `Bool value
@@ -126,6 +139,14 @@ let setting_json = function
           always "account" (text account);
           always "max_concurrent" (int max_concurrent);
         ]
+  | Enable_job { job; enabled } ->
+      named "set_job" [ always "job" (text job); always "enabled" (bool enabled) ]
+  | Limit_job { job; max_output_tokens } ->
+      named "set_job"
+        [
+          always "job" (text job);
+          always "max_output_tokens" (int max_output_tokens);
+        ]
 
 let change_json = function
   | Setting setting -> setting_json setting
@@ -153,6 +174,14 @@ let change_json = function
           always "service" (text service);
           always "accounts" (texts accounts);
           always "start" (text (start_token start));
+        ]
+  | Set_job_steps { job; steps = specs } ->
+      named "set_job" [ always "job" (text job); always "steps" (steps specs) ]
+  | Set_media { seat; step } ->
+      named "set_media"
+        [
+          always "seat" (text (seat_token seat));
+          always "step" (or_null spec_json step);
         ]
 
 let undo_of_answer changes = changes

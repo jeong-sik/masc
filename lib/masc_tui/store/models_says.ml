@@ -3,6 +3,8 @@ open Masc_tui_protocol
 open Wire_models
 open Wire_models_write
 
+let quoted name = "「" ^ name ^ "」"
+
 let tokens = Models_words.tokens
 let owner = Models_words.owner
 
@@ -15,17 +17,33 @@ let step_moved (at : Models_edit.at) (by : Models_edit.direction) =
 
 let step_changed (at : Models_edit.at) (spec : spec) =
   let where = owner at.owner and model = Models_words.model spec in
-  Say.make
-    ~ko:(Printf.sprintf "%s의 %d번을 %s 모델로 저장했습니다." where.ko (at.step + 1) model.ko)
-    ~en:(Printf.sprintf "Saved number %d of %s as %s." (at.step + 1) where.en model.en)
+  match at.owner with
+  | In_seat which ->
+      let name = (Models_words.seat which).name in
+      Say.make
+        ~ko:(Printf.sprintf "%s 모델을 %s 모델로 정했습니다." (quoted name.ko) model.ko)
+        ~en:(Printf.sprintf "%s now uses %s." where.en model.en)
+  | In_order _ | In_job _ ->
+      Say.make
+        ~ko:
+          (Printf.sprintf "%s의 %d번을 %s 모델로 저장했습니다." where.ko (at.step + 1)
+             model.ko)
+        ~en:
+          (Printf.sprintf "Saved number %d of %s as %s." (at.step + 1) where.en model.en)
 
 let values_dropped (at : Models_edit.at) =
   let where = owner at.owner in
-  Say.make
-    ~ko:(Printf.sprintf "%s의 %d번에서 함께 보내는 값을 뺐습니다." where.ko (at.step + 1))
-    ~en:
-      (Printf.sprintf "Number %d of %s sends no values along any more." (at.step + 1)
-         where.en)
+  match at.owner with
+  | In_seat _ ->
+      Say.make
+        ~ko:(where.ko ^ "에서 함께 보내는 값을 뺐습니다.")
+        ~en:(where.en ^ " sends no values along any more.")
+  | In_order _ | In_job _ ->
+      Say.make
+        ~ko:(Printf.sprintf "%s의 %d번에서 함께 보내는 값을 뺐습니다." where.ko (at.step + 1))
+        ~en:
+          (Printf.sprintf "Number %d of %s sends no values along any more." (at.step + 1)
+             where.en)
 
 let step_added which (spec : spec) =
   let where = owner which and model = Models_words.model spec in
@@ -35,9 +53,16 @@ let step_added which (spec : spec) =
 
 let step_removed (at : Models_edit.at) =
   let where = owner at.owner and model = Models_words.model at.was in
-  Say.make
-    ~ko:(Printf.sprintf "%s에서 %s 모델을 뺐습니다." where.ko model.ko)
-    ~en:(Printf.sprintf "Removed %s from %s." model.en where.en)
+  match at.owner with
+  | In_seat which ->
+      let name = (Models_words.seat which).name in
+      Say.make
+        ~ko:(Printf.sprintf "%s 모델을 비웠습니다." (quoted name.ko))
+        ~en:(Printf.sprintf "%s has no model any more." where.en)
+  | In_order _ | In_job _ ->
+      Say.make
+        ~ko:(Printf.sprintf "%s에서 %s 모델을 뺐습니다." where.ko model.ko)
+        ~en:(Printf.sprintf "Removed %s from %s." model.en where.en)
 
 let keepers_moved keepers order =
   let who =
@@ -114,6 +139,17 @@ let setting settings = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 계정은 한 번에 %d개까지 부릅니다." label max_concurrent)
         ~en:(Printf.sprintf "“%s” now takes %d calls at once." label max_concurrent)
+  | Enable_job { job; enabled } ->
+      let job = owner (In_job job) in
+      if enabled then
+        Say.make ~ko:(job.ko ^ "을 켰습니다.") ~en:(Printf.sprintf "Turned on %s." job.en)
+      else
+        Say.make ~ko:(job.ko ^ "을 껐습니다.") ~en:(Printf.sprintf "Turned off %s." job.en)
+  | Limit_job { job; max_output_tokens } ->
+      let job = owner (In_job job) and count = tokens max_output_tokens in
+      Say.make
+        ~ko:(Printf.sprintf "%s의 답을 %s 토큰까지로 정했습니다." job.ko count)
+        ~en:(Printf.sprintf "Answers of %s now stop at %s tokens." job.en count)
   | Describe_model { model; max_context; _ } ->
       Say.make
         ~ko:(Printf.sprintf "%s 모델의 컨텍스트를 %s 토큰으로 적었습니다." model (tokens max_context))

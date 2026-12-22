@@ -33,10 +33,13 @@ let choose settings (choice : Models_choice.t) ~then_ : act =
 (* The list the next model goes to, when one more can follow this one. *)
 let next_owner settings (choice : Models_choice.t) =
   match choice.purpose, Models_choice.current settings choice with
-  | Add owner, Some _ -> Some owner
+  | Add (In_order _ | In_job _ as owner), Some _ -> Some owner
   | First_of named, Some line ->
       Some (Wire_models_write.In_order (Models_decision.new_name settings named line))
-  | (Add _ | First_of _), None | (Change _ | Everywhere _ | Describe _), _ -> None
+  | (Add (In_order _ | In_job _) | First_of _), None
+  | Add (In_seat _), _
+  | (Change _ | Everywhere _ | Describe _), _ ->
+      None
 
 let saves settings (choice : Models_choice.t) =
   let ko, en =
@@ -209,7 +212,7 @@ let value settings (value : Models_value.t) text =
     match value with
     | Name_of_new_order -> ("첫 모델 고르기", "Choose its first model")
     | Name_of_order _ | Context_of_order _ | Context_of_every_order
-    | Label_of_account _ | Calls_of_account _ ->
+    | Label_of_account _ | Calls_of_account _ | Answer_of_job _ ->
         ("저장", "Save")
   in
   [ on ~key:Enter "Enter" ~ko ~en saves; give_up ]

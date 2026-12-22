@@ -20,17 +20,26 @@ let order_keys ~count edit =
         ];
     ]
 
-let add settings owner =
-  on "+" ~ko:"모델 더하기" ~en:"Add a model" (open_model settings (Add owner))
+let add settings = function
+  | In_seat _ -> []
+  | (In_order _ | In_job _) as owner ->
+      [ on "+" ~ko:"모델 더하기" ~en:"Add a model" (open_model settings (Add owner)) ]
 
-let only_model =
-  Say.make
-    ~ko:"하나뿐인 모델이라 뺄 수 없습니다. 순서를 지우려면 이름 줄에서 d를 누르세요."
-    ~en:"This is the only model. To remove the order, press d on its name."
+let only_model = function
+  | In_order _ ->
+      Say.make
+        ~ko:"하나뿐인 모델이라 뺄 수 없습니다. 순서를 지우려면 이름 줄에서 d를 누르세요."
+        ~en:"This is the only model. To remove the order, press d on its name."
+  | In_job _ | In_seat _ ->
+      Say.make ~ko:"하나뿐인 모델이라 뺄 수 없습니다."
+        ~en:"This is the only model, so it cannot be taken out."
 
-let take_out at ~count =
-  if count > 1 then on "d" ~ko:"빼기" ~en:"Take out" (save (Remove_step at))
-  else refuses "d" only_model
+let take_out (at : Models_edit.at) ~count =
+  match at.owner with
+  | In_seat _ -> on "d" ~ko:"비우기" ~en:"Clear" (save (Remove_step at))
+  | (In_order _ | In_job _) as owner ->
+      if count > 1 then on "d" ~ko:"빼기" ~en:"Take out" (save (Remove_step at))
+      else refuses "d" (only_model owner)
 
 let step settings (at : Models_edit.at) =
   let count =
@@ -43,8 +52,8 @@ let step settings (at : Models_edit.at) =
     [
       [ on ~key:Enter "Enter" ~ko:"바꾸기" ~en:"Change" (open_model settings (Change at)) ];
       order_keys ~count (fun by -> Move_step { at; by });
+      add settings at.owner;
       [
-        add settings at.owner;
         take_out at ~count;
         on "m" ~ko:"모두 바꾸기" ~en:"Replace everywhere"
           (open_model settings (Everywhere { service; model }));
@@ -127,8 +136,20 @@ let described settings ~service ~model =
     forget;
   ]
 
-let menu row =
-  on ~key:Enter "Enter" ~ko:"설정" ~en:"Settings" (show (Menu { row; cursor = 0 }))
+(* One thing to set is set at once. Several are listed first. *)
+let menu settings row =
+  match Models_panel.menu settings row with
+  | [] -> []
+  | [ { does = Save edit; words; _ } ] ->
+      [ on ~key:Enter "Enter" ~ko:words.ko ~en:words.en (save edit) ]
+  | [ { does = Write _ | Remove _; _ } ] | _ :: _ :: _ ->
+      [
+        on ~key:Enter "Enter" ~ko:"설정" ~en:"Settings"
+          (show (Menu { row; cursor = 0 }));
+      ]
+
+let job_is_on (settings : Wire_models.t) name =
+  List.exists (fun (j : job) -> String.equal j.name name && j.enabled) settings.jobs
 
 let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
@@ -140,19 +161,25 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
           (show (Models_panel.find_order settings ~from:None (Keepers_go names)));
       ]
   | Order name ->
-      [
-        menu row;
-        add settings (In_order name);
-        on "d" ~ko:"지우기" ~en:"Remove" (remove_order settings name);
-      ]
+      menu settings row
+      @ add settings (In_order name)
+      @ [ on "d" ~ko:"지우기" ~en:"Remove" (remove_order settings name) ]
   | Step _ -> Option.fold ~none:[] ~some:(step settings) (Models_rows.step settings row)
+  | Empty_seat seat ->
+      [
+        on ~key:Enter "Enter" ~ko:"모델 고르기" ~en:"Choose a model"
+          (open_model settings (Add (In_seat seat)));
+      ]
   | Unused_orders ->
       [ folds store (fun f -> { f with unused = not f.unused }) ~is_open:store.folds.unused ]
   | Context_cap ->
       [ on ~key:Enter "Enter" ~ko:"바꾸기" ~en:"Change" (write settings Context_of_every_order) ]
   | Service name -> service settings name
   | Account { service; account = name } ->
-      menu row :: account settings ~service ~account:name
+      menu settings row @ account settings ~service ~account:name
   | Described { service; model } -> described settings ~service ~model
   | Off_services ->
       [ folds store (fun f -> { f with off = not f.off }) ~is_open:store.folds.off ]
+  | Job name ->
+      menu settings row
+      @ if job_is_on settings name then add settings (In_job name) else []

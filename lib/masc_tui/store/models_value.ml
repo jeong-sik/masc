@@ -10,11 +10,15 @@ type t =
   | Context_of_every_order
   | Label_of_account of string
   | Calls_of_account of string
+  | Answer_of_job of string
 
 (* {1 What the settings say now} *)
 
 let order_named (settings : Wire_models.t) name =
   List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders
+
+let job_named (settings : Wire_models.t) name =
+  List.find_opt (fun (j : job) -> String.equal j.name name) settings.jobs
 
 let account_named (settings : Wire_models.t) name =
   List.find_map
@@ -39,6 +43,8 @@ let now settings = function
       Option.bind (account_named settings name) (fun (_, (a : account)) ->
           a.max_concurrent)
       |> Option.fold ~none:"" ~some:string_of_int
+  | Answer_of_job name ->
+      tokens (Option.bind (job_named settings name) (fun j -> j.max_output_tokens))
 
 (* {1 Words} *)
 
@@ -64,6 +70,10 @@ let title settings = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 계정이 한 번에 부르는 수" account)
         ~en:(Printf.sprintf "Calls “%s” takes at once" account)
+  | Answer_of_job job ->
+      let job = Models_words.owner (In_job job) in
+      Say.make ~ko:(job.ko ^ "의 답 길이")
+        ~en:(Printf.sprintf "Answer length of %s" job.en)
 
 let context = Say.make ~ko:"컨텍스트는 모델이 한 번에 읽는 양입니다."
     ~en:"The context is how much a model reads at once."
@@ -101,6 +111,10 @@ let note settings = function
           Some
             (Say.make ~ko:"이 계정으로 한 번에 보내는 요청 수입니다."
                ~en:"How many requests go out on it at once."))
+  | Answer_of_job _ ->
+      Some
+        (Say.make ~ko:"한 번 부를 때 받는 가장 긴 답입니다. 토큰으로 셉니다."
+           ~en:"The longest answer one call may give, in tokens.")
 
 (* {1 Reading what was written} *)
 
@@ -157,3 +171,12 @@ let read settings value text =
       | _, (Some _ | None) ->
           Unreadable
             (Say.make ~ko:"1 이상인 수를 적어 주세요." ~en:"Write a whole number from 1 up."))
+  | Answer_of_job job -> (
+      match String.trim text, Models_words.read_tokens text with
+      | "", _ -> Same
+      | text, _ when String.equal text (now settings value) -> Same
+      | _, Some max_output_tokens ->
+          Change (Set (Limit_job { job; max_output_tokens }))
+      | _, None ->
+          Unreadable
+            (Say.make ~ko:"8k, 16000 처럼 적어 주세요." ~en:"Write it like 8k or 16000."))

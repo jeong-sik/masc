@@ -7,20 +7,25 @@ type t =
   | Without_order
   | Order of string
   | Step of { owner : owner; step : int }
+  | Empty_seat of media_seat
   | Unused_orders
   | Context_cap
   | Service of string
   | Account of { service : string; account : string }
   | Described of { service : string; model : string }
   | Off_services
+  | Job of string
 
 let equal (a : t) (b : t) = a = b
 
-type section = Orders | Accounts
+type section = Orders | Accounts | Jobs
 
 let section = function
-  | Without_order | Order _ | Step _ | Unused_orders | Context_cap -> Orders
+  | Without_order | Order _ | Unused_orders | Context_cap
+  | Step { owner = In_order _; _ } ->
+      Orders
   | Service _ | Account _ | Described _ | Off_services -> Accounts
+  | Job _ | Step { owner = In_job _ | In_seat _; _ } | Empty_seat _ -> Jobs
 
 type folds = { unused : bool; off : bool }
 
@@ -76,6 +81,14 @@ let fold line ~is_open rows = function
 
 let every { unused; off } (settings : Wire_models.t) =
   let of_order (o : order) = Order o.name :: steps (In_order o.name) o.steps in
+  let of_job (j : job) =
+    Job j.name :: (if j.enabled then steps (In_job j.name) j.steps else [])
+  in
+  let of_seat ({ seat; step } : media) =
+    match step with
+    | None -> Empty_seat seat
+    | Some _ -> Step { owner = In_seat seat; step = 0 }
+  in
   let orders = orders settings in
   let services_off, services = List.partition is_off settings.services in
   List.concat
@@ -86,6 +99,8 @@ let every { unused; off } (settings : Wire_models.t) =
       fold Unused_orders ~is_open:unused of_order orders.unused;
       List.concat_map of_service services;
       fold Off_services ~is_open:off of_service services_off;
+      List.concat_map of_job settings.jobs;
+      List.map of_seat settings.media;
     ]
 
 (* Without an account there is nothing to change yet. *)
@@ -95,11 +110,13 @@ let list folds (settings : Wire_models.t) =
 let first part rows =
   List.find_index (fun row -> section row = part && not (equal row Context_cap)) rows
 
-(* One that names no step is about all of them. *)
+(* One that names no step is about all of them. An image seat holds only one. *)
 let of_place : place -> t option = function
   | { owner = None; step = _ } -> None
   | { owner = Some owner; step = Some step } -> Some (Step { owner; step })
   | { owner = Some (In_order name); step = None } -> Some (Order name)
+  | { owner = Some (In_job name); step = None } -> Some (Job name)
+  | { owner = Some (In_seat _ as owner); step = None } -> Some (Step { owner; step = 0 })
 
 let of_refusal = function
   | Unknown_service { place; _ }
@@ -128,7 +145,8 @@ let of_edit settings : Models_edit.t -> t option = function
       Some (Order name)
   | Set
       ( Set_default _ | Set_spare _ | Set_context_cap _ | Describe_model _
-      | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _ )
+      | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _
+      | Enable_job _ | Limit_job _ )
   | Change_step _ | Drop_values _ | Remove_step _ | Limit_order _ | Remove_order _
   | Put_keepers _
   | For_everybody _ | Replace_model _ | Move_account _ | Keep_aside _
@@ -137,8 +155,9 @@ let of_edit settings : Models_edit.t -> t option = function
 
 let owner_of = function
   | Step { owner; _ } -> Some owner
+  | Empty_seat seat -> Some (In_seat seat)
   | Without_order | Order _ | Unused_orders | Context_cap | Service _ | Account _
-  | Described _ | Off_services ->
+  | Described _ | Off_services | Job _ ->
       None
 
 let nearest rows row =
@@ -156,6 +175,6 @@ let step settings = function
       Option.map
         (fun (s : step) : Models_edit.at -> { owner; step; was = s.spec })
         (Models_edit.step_at settings owner step)
-  | Without_order | Order _ | Unused_orders | Context_cap | Service _ | Account _
-  | Described _ | Off_services ->
+  | Without_order | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
+  | Account _ | Described _ | Off_services | Job _ ->
       None

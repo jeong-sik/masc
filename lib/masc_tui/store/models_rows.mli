@@ -10,6 +10,7 @@ type t =
   | Without_order  (** The Keepers that use something else than an order. *)
   | Order of string  (** The order itself: its name, and who uses it. *)
   | Step of { owner : owner; step : int }  (** Counted from 0. *)
+  | Empty_seat of media_seat  (** Where MASC picks until a person does. *)
   | Unused_orders  (** Folds and unfolds the orders nobody uses. *)
   | Context_cap
       (** The limit that holds for every order, in the title of the orders. *)
@@ -21,12 +22,14 @@ type t =
       (** A model a person wrote down for a service. *)
   | Off_services
       (** Folds and unfolds the services whose accounts are all off. *)
+  | Job of string
 
 val equal : t -> t -> bool
 
 type section =
   | Orders
   | Accounts
+  | Jobs
 
 val section : t -> section
 
@@ -39,8 +42,8 @@ type folds = {
 val folded : folds
 
 val list : folds -> Wire_models.t -> t list
-(** In the order they are drawn: the orders, then the accounts. Empty while no
-    account is connected. *)
+(** In the order they are drawn: the orders, the accounts, the jobs MASC runs
+    itself. Empty while no account is connected. *)
 
 val first : section -> t list -> int option
 (** Where a person starts in a part of the list: below its title. *)

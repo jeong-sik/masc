@@ -32,9 +32,15 @@ let everybody (settings : Wire_models.t) =
          (fun (a : account) -> Models_standing.needs_login ~enabled:a.enabled a.standing)
          (List.concat_map (fun (s : service) -> s.accounts) settings.services))
   in
-  (* Not those of an order nobody uses. *)
+  (* Of the steps that are called: not those of an order nobody uses or of a job
+     that is off. *)
   let refused =
-    List.concat_map (fun (o : order) -> o.steps) (Models_rows.orders settings).used
+    List.concat
+      [
+        List.concat_map (fun (o : order) -> o.steps) (Models_rows.orders settings).used;
+        List.concat_map (fun (j : job) -> if j.enabled then j.steps else []) settings.jobs;
+        List.filter_map (fun (m : media) -> m.step) settings.media;
+      ]
     |> List.filter (fun (s : step) -> Option.is_some s.refusal)
     |> List.length
   in

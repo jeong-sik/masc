@@ -67,9 +67,18 @@ let account ?place ?(enabled = true) ?(billing = Subscription) ?refused_at ?(usa
     max_concurrent;
   }
 
-let offer ?window ?efforts ?(thinking_switch = false) ?(takes_tools = true)
-    ?(described = false) model : offer =
-  { model; window; efforts; thinking_switch; takes_tools; described }
+let offer ?window ?efforts ?(thinking_switch = false) ?(takes_tools = true) ?takes_images
+    ?makes_images ?(described = false) model : offer =
+  {
+    model;
+    window;
+    efforts;
+    thinking_switch;
+    takes_tools;
+    takes_images;
+    makes_images;
+    described;
+  }
 
 let to_max = [ Effort_low; Effort_medium; Effort_high; Effort_xhigh; Effort_max ]
 let to_high = [ Effort_low; Effort_medium; Effort_high ]
@@ -93,7 +102,7 @@ let claude_code : service =
       ];
     offers =
       List.map
-        (offer ~window:1_000_000 ~efforts:to_max)
+        (offer ~window:1_000_000 ~efforts:to_max ~takes_images:true ~makes_images:false)
         [ "claude-opus-5-6"; "claude-sonnet-5-6"; "claude-haiku-5-5"; "claude-opus-5-5" ];
   }
 
@@ -114,8 +123,9 @@ let codex : service =
       ];
     offers =
       [
-        offer "gpt-6.2-sol" ~window:500_000 ~efforts:(to_max @ [ Effort_ultra ]);
-        offer "gpt-6.3-astra" ~window:272_000 ~efforts:to_high;
+        offer "gpt-6.2-sol" ~window:500_000 ~efforts:(to_max @ [ Effort_ultra ])
+          ~takes_images:true;
+        offer "gpt-6.3-astra" ~window:272_000 ~efforts:to_high ~takes_images:true;
       ];
   }
 
@@ -145,7 +155,8 @@ let glm : service =
     offers =
       [
         offer "glm-5.4" ~window:1_048_576 ~efforts:[] ~thinking_switch:true;
-        offer "glm-5.3" ~window:1_048_576 ~efforts:[] ~thinking_switch:true;
+        offer "glm-5.3" ~window:1_048_576 ~efforts:[] ~thinking_switch:true
+          ~takes_images:false;
         offer "glm-5.4-preview" ~window:262_144 ~described:true;
       ];
   }
@@ -167,8 +178,8 @@ let openrouter : service =
         offer "deepseek/deepseek-v4.1-flash" ~window:1_048_576
           ~efforts:[ Effort_low; Effort_high; Effort_max ];
         offer "moonshotai/kimi-k3" ~window:1_048_576 ~efforts:to_high;
-        offer "x-ai/grok-4.7" ~window:500_000 ~efforts:to_max;
-        offer "x-ai/grok-image-2" ~efforts:[] ~takes_tools:false;
+        offer "x-ai/grok-4.7" ~window:500_000 ~efforts:to_max ~takes_images:true;
+        offer "x-ai/grok-image-2" ~efforts:[] ~takes_tools:false ~makes_images:true;
       ];
   }
 
@@ -243,6 +254,7 @@ let sol = step codex "gpt-6.2-sol" ~effort:Effort_medium ~window:cap
 let astra = step codex "gpt-6.3-astra" ~effort:Effort_high ~window:272_000
 let glm_54 = step glm "glm-5.4" ~thinking:true ~window:cap
 let glm_53 = step glm "glm-5.3" ~window:cap
+let haiku = step claude_code "claude-haiku-5-5" ~effort:Effort_low ~window:cap
 let mini = step workshop "inkling-2-mini" ~window:262_144
 
 let sonnet_on_its_own =
@@ -255,7 +267,7 @@ let flash =
 let ember = step muse_code "muse-ember-1.1" ~effort:Effort_high ~window:cap
 let opus_55 = step claude_code "claude-opus-5-5" ~effort:Effort_max ~window:cap
 
-(* {1 Orders and Keepers} *)
+(* {1 Orders, jobs and Keepers} *)
 
 let answered_by step (s : step) : position =
   let account = (List.hd s.calls).account in
@@ -287,6 +299,31 @@ let orders =
     order "spare" [ mini ] ~window:262_144 ~answers_now:(answered_by 0 mini);
     order "trial" [ astra ] ~window:272_000 ~resumes_at:at_1420;
     order "old-main" [ opus_55; glm_53 ] ~window:cap ~answers_now:(answered_by 0 opus_55);
+  ]
+
+let job ?(required = false) ?(enabled = true) ?max_output_tokens ?answers_now ?resumes_at
+    name steps : job =
+  {
+    name;
+    required;
+    enabled;
+    max_output_tokens;
+    steps;
+    answers_now;
+    resumes_at;
+  }
+
+let jobs =
+  [
+    job "librarian_exact" [ haiku; glm_53 ] ~required:true ~max_output_tokens:8_000
+      ~answers_now:(answered_by 0 haiku);
+    job "librarian_memory" [ glm_54; mini ] ~required:true
+      ~answers_now:(answered_by 0 glm_54);
+    job "workspace_memory_curator" [ glm_54 ] ~answers_now:(answered_by 0 glm_54);
+    job "verifier_exact" [ astra; opus ] ~required:true ~answers_now:(answered_by 1 opus);
+    job "hitl_auto_judge" [ opus; glm_54 ] ~answers_now:(answered_by 0 opus);
+    job "board_attention_exact" [ glm_53 ] ~answers_now:(answered_by 0 glm_53);
+    job "candle_appraiser" [ astra ] ~enabled:false;
   ]
 
 let skipped ~order step (s : step) : skip list =
@@ -346,6 +383,8 @@ let settings : Wire_models.t =
     orders;
     services;
     keepers;
+    jobs;
+    media = [ { seat = Reads_images; step = Some haiku }; { seat = Makes_images; step = None } ];
   }
 
 let undecided = { settings with services = settings.services @ [ kimi_code ] }
@@ -359,4 +398,6 @@ let blank : Wire_models.t =
     orders = [];
     services = [];
     keepers = [];
+    jobs = [];
+    media = [ { seat = Reads_images; step = None }; { seat = Makes_images; step = None } ];
   }

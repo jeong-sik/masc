@@ -7,7 +7,7 @@ open Wire_models_write
 val keepers : int -> Say.t
 (** [Keeper 34명]. *)
 
-val step : Wire_models.t -> owner -> int -> Say.t
+val step : Wire_models.t -> owner -> int -> Say.t option
 (** Who calls the step at this place (from 0), and when. *)
 
 type places = {

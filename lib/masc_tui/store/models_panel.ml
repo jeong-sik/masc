@@ -143,6 +143,16 @@ let order_menu (settings : Wire_models.t) order =
       ];
     ]
 
+let job_menu settings (job : job) =
+  let turn enabled = Save (Set (Enable_job { job = job.name; enabled })) in
+  if not job.enabled then [ item ~ko:"켜기" ~en:"Turn on" (turn true) ]
+  else
+    List.concat
+      [
+        [ value settings ~ko:"답 길이" ~en:"Answer length" (Answer_of_job job.name) ];
+        (if job.required then [] else [ item ~ko:"끄기" ~en:"Turn off" (turn false) ]);
+      ]
+
 let account_menu settings (service : service) (account : account) =
   let name = account.name in
   let placed =
@@ -172,6 +182,11 @@ let account_menu settings (service : service) (account : account) =
 let menu (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
   | Order order -> order_menu settings order
+  | Job name ->
+      List.concat_map
+        (fun (j : job) ->
+          if String.equal j.name name then job_menu settings j else [])
+        settings.jobs
   | Account { service; account } ->
       List.concat_map
         (fun (s : service) ->
@@ -182,14 +197,16 @@ let menu (settings : Wire_models.t) (row : Models_rows.t) =
               s.accounts
           else [])
         settings.services
-  | Without_order | Step _ | Unused_orders | Context_cap | Service _ | Described _
-  | Off_services ->
+  | Without_order | Step _ | Empty_seat _ | Unused_orders | Context_cap | Service _
+  | Described _ | Off_services ->
       []
 
 let menu_title settings (row : Models_rows.t) =
   match row with
   | Order name -> Models_words.owner (In_order name)
+  | Job name -> Models_words.owner (In_job name)
   | Step { owner; _ } -> Models_words.owner owner
+  | Empty_seat seat -> Models_words.owner (In_seat seat)
   | Account { service; account } ->
       let service = Models_words.service settings service in
       let account = Models_words.account settings account in

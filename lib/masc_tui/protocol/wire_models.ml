@@ -80,6 +80,8 @@ type offer = {
   efforts : effort list option;
   thinking_switch : bool;
   takes_tools : bool;
+  takes_images : bool option;
+  makes_images : bool option;
   described : bool;
 }
 
@@ -124,6 +126,19 @@ type keeper = {
   last_answered : last_answer option;
 }
 
+type job = {
+  name : string;
+  required : bool;
+  enabled : bool;
+  max_output_tokens : int option;
+  steps : step list;
+  answers_now : position option;
+  resumes_at : float option;
+}
+
+type media_seat = Reads_images | Makes_images
+type media = { seat : media_seat; step : step option }
+
 type t = {
   revision : string;
   changed_revision : string option;
@@ -133,6 +148,8 @@ type t = {
   orders : order list;
   services : service list;
   keepers : keeper list;
+  jobs : job list;
+  media : media list;
 }
 
 let all_efforts =

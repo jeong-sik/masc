@@ -24,26 +24,78 @@ let values request =
   let value (name, json) = name ^ " " ^ Yojson.Safe.to_string json in
   String.concat ", " (List.map value request)
 
+type named = { name : Say.t; about : Say.t option }
+
+let named ~ko ~en ~about_ko ~about_en =
+  { name = Say.make ~ko ~en; about = Some (Say.make ~ko:about_ko ~en:about_en) }
+
 let job id =
   match id with
-  | "librarian_exact" -> Say.make ~ko:"하던 일 적어 두기" ~en:"Working notes"
-  | "librarian_memory" -> Say.make ~ko:"기억 정리" ~en:"Memory"
-  | "workspace_memory_curator" -> Say.make ~ko:"함께 쓰는 기억 정리" ~en:"Shared memory"
-  | "verifier_exact" -> Say.make ~ko:"일 검증" ~en:"Checking work"
-  | "hitl_auto_judge" -> Say.make ~ko:"도구 승인" ~en:"Tool approval"
-  | "board_attention_exact" -> Say.make ~ko:"게시판 글 전하기" ~en:"Board delivery"
-  | "candle_appraiser" -> Say.make ~ko:"Candle 보상" ~en:"Candle rewards"
+  | "librarian_exact" ->
+      named ~ko:"하던 일 적어 두기" ~en:"Working notes"
+        ~about_ko:"Keeper가 하던 일을 짧게 적어 둡니다."
+        ~about_en:"Notes what a Keeper is doing."
+  | "librarian_memory" ->
+      named ~ko:"기억 정리" ~en:"Memory"
+        ~about_ko:"Keeper가 오래 기억할 것을 고릅니다."
+        ~about_en:"Picks what a Keeper remembers."
+  | "workspace_memory_curator" ->
+      named ~ko:"함께 쓰는 기억 정리" ~en:"Shared memory"
+        ~about_ko:"모든 Keeper가 보는 기억을 다듬습니다."
+        ~about_en:"Tidies the memory every Keeper reads."
+  | "verifier_exact" ->
+      named ~ko:"일 검증" ~en:"Checking work"
+        ~about_ko:"끝냈다는 일을 다시 확인합니다."
+        ~about_en:"Checks that finished work is done."
+  | "hitl_auto_judge" ->
+      named ~ko:"도구 승인" ~en:"Tool approval"
+        ~about_ko:"도구를 써도 되는지 대신 판단합니다."
+        ~about_en:"Decides whether a tool may be used."
+  | "board_attention_exact" ->
+      named ~ko:"게시판 글 전하기" ~en:"Board delivery"
+        ~about_ko:"새 글을 어느 Keeper가 볼지 고릅니다."
+        ~about_en:"Picks which Keeper should see a new post."
+  | "candle_appraiser" ->
+      named ~ko:"Candle 보상" ~en:"Candle rewards"
+        ~about_ko:"끝난 일의 보상을 매깁니다."
+        ~about_en:"Sets the reward for finished work."
   | id -> (
       (* An Add-on declares its own: [<declaration>/<output>]. Only the
          declaration can hold the separator too. *)
       match String.rindex_opt id '/' with
       | Some slash when slash > 0 && slash < String.length id - 1 ->
-          Say.literal (String.sub id (slash + 1) (String.length id - slash - 1))
-      | Some _ | None -> Say.literal id)
+          let addon = String.sub id 0 slash in
+          let output = String.sub id (slash + 1) (String.length id - slash - 1) in
+          {
+            name = Say.literal output;
+            about =
+              Some
+                (Say.make
+                   ~ko:(Printf.sprintf "Add-on 「%s」 작업입니다." addon)
+                   ~en:(Printf.sprintf "A job of the Add-on “%s”." addon));
+          }
+      | Some _ | None -> { name = Say.literal id; about = None })
 
-let owner (Wire_models_write.In_order name) =
-  let name = quoted (Say.literal name) in
-  Say.make ~ko:(name.Say.ko ^ " 순서") ~en:name.Say.en
+let seat = function
+  | Reads_images ->
+      named ~ko:"그림 읽기" ~en:"Reading images"
+        ~about_ko:"그림을 못 보는 모델에게 말로 알려 줍니다."
+        ~about_en:"Puts an image into words for a model that cannot see it."
+  | Makes_images ->
+      named ~ko:"그림 만들기" ~en:"Making images"
+        ~about_ko:"Keeper가 그림을 그릴 때 부릅니다."
+        ~about_en:"Called when a Keeper draws."
+
+let work name =
+  let name = quoted name in
+  Say.make ~ko:(name.Say.ko ^ " 작업") ~en:name.Say.en
+
+let owner = function
+  | Wire_models_write.In_order name ->
+      let name = quoted (Say.literal name) in
+      Say.make ~ko:(name.Say.ko ^ " 순서") ~en:name.Say.en
+  | In_job id -> work (job id).name
+  | In_seat which -> work (seat which).name
 
 let service (settings : Wire_models.t) name =
   List.find_map

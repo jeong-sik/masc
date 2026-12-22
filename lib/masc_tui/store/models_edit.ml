@@ -33,6 +33,7 @@ type t =
 type obstacle =
   | Order_missing of string
   | Order_taken of string
+  | Job_missing of string
   | Step_missing of at
   | Service_missing of string
   | Account_missing of { service : string; account : string }
@@ -62,9 +63,22 @@ let moved index by items =
 let order_named settings name =
   List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders
 
-let steps settings (In_order name) =
-  let* order = some_or (Order_missing name) (order_named settings name) in
-  Ok order.steps
+let steps settings = function
+  | In_order name ->
+      let* order = some_or (Order_missing name) (order_named settings name) in
+      Ok order.steps
+  | In_job name ->
+      let* job =
+        some_or (Job_missing name)
+          (List.find_opt (fun (j : job) -> String.equal j.name name) settings.jobs)
+      in
+      Ok job.steps
+  | In_seat seat ->
+      Ok
+        (List.concat_map
+           (fun (m : media) ->
+             if m.seat = seat then Option.to_list m.step else [])
+           settings.media)
 
 let step_at settings owner index =
   Option.bind
@@ -77,7 +91,14 @@ let specs settings owner =
 
 let every_step (settings : Wire_models.t) =
   let of_ owner steps = List.mapi (fun index (step : step) -> (owner, index, step)) steps in
-  List.concat_map (fun (o : order) -> of_ (In_order o.name) o.steps) settings.orders
+  List.concat
+    [
+      List.concat_map (fun (o : order) -> of_ (In_order o.name) o.steps) settings.orders;
+      List.concat_map (fun (j : job) -> of_ (In_job j.name) j.steps) settings.jobs;
+      List.concat_map
+        (fun (m : media) -> of_ (In_seat m.seat) (Option.to_list m.step))
+        settings.media;
+    ]
 
 let steps_calling settings ~service ~model =
   List.filter_map
@@ -98,11 +119,19 @@ let locate specs (at : at) =
 let place settings (at : at) =
   Result.to_option (Result.bind (specs settings at.owner) (fun specs -> locate specs at))
 
-let set settings (In_order order) specs =
-  let max_context =
-    Option.bind (order_named settings order) (fun (o : order) -> o.context_limit)
-  in
-  Set_order { order; steps = specs; max_context }
+let set settings owner specs =
+  match owner with
+  | In_order order ->
+      let max_context =
+        Option.bind (order_named settings order) (fun (o : order) ->
+            o.context_limit)
+      in
+      Set_order { order; steps = specs; max_context }
+  | In_job job -> Set_job_steps { job; steps = specs }
+  | In_seat seat ->
+      (* A seat holds one step, so the one just added takes it. *)
+      Set_media
+        { seat; step = List.fold_left (fun _ spec -> Some spec) None specs }
 
 let on_step settings (at : at) edit =
   let* specs = specs settings at.owner in

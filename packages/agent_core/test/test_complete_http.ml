@@ -4005,7 +4005,7 @@ let exercise_gap_summary ~extra check_summary () =
       | Types.Connected -> ()
       | _ ->
         incr events;
-        let step = float_of_int !events /. 1048576. in
+        let step = float_of_int !events /. (float_of_int (extra + 1) ** 2.) in
         Eio_mock.Clock.set_time clock (Eio.Time.now clock +. step)
     in
     let on_telemetry = function
@@ -4032,11 +4032,43 @@ let test_exact_gap_summary =
     | Telemetry_event.Streaming_summary s ->
       let n = Array.length intervals in
       check int "one observation per adjacent dispatch" (s.chunk_count - 1) n;
+      let population = Option.get s.inter_chunk_population in
+      check (pair int int) "all gaps retained" (n, n) (population.measured, population.retained);
       Array.sort Float.compare intervals;
       let interval = option (float 0.) in
       check interval "upper median" (Some intervals.(n / 2)) s.inter_chunk_ms_p50;
       check interval "strict p95" (Some intervals.(n * 95 / 100)) s.inter_chunk_ms_p95;
       check interval "maximum" (Some intervals.(n - 1)) s.inter_chunk_ms_max
+    | _ -> fail "wrong lifecycle event")
+;;
+
+let test_sampled_gap_summary discarded =
+  let capacity = Telemetry_event.stream_gap_capacity in
+  let fixture_events =
+    anthropic_sse_response "x" |> String.split_on_char '\n'
+    |> List.filter (String.starts_with ~prefix:"event:") |> List.length
+  in
+  let extra = capacity + discarded + 1 - fixture_events in
+  exercise_gap_summary ~extra (fun intervals -> function
+    | Telemetry_event.Streaming_summary s as event ->
+      let population = Option.get s.inter_chunk_population in
+      check int "dispatch intervals" (capacity + discarded) (Array.length intervals);
+      check (pair int int) "measured population and bounded sample"
+        (Array.length intervals, capacity) (population.measured, population.retained);
+      Array.sort Float.compare intervals;
+      (* Removing d elements can only move a retained rank k to a full
+         population position in [k, k+d], regardless of which draws won. *)
+      let check_rank label k value =
+        let v = Option.get value in
+        check bool label true (intervals.(k) <= v && v <= intervals.(k + discarded)
+                               && Array.mem v intervals)
+      in
+      check_rank "sample median" (capacity / 2) s.inter_chunk_ms_p50;
+      check_rank "sample p95" (95 * capacity / 100) s.inter_chunk_ms_p95;
+      check (option (float 0.)) "whole-stream peak"
+        (Some (Array.fold_left Float.max 0. intervals)) s.inter_chunk_ms_max;
+      let replay = Telemetry_event.of_yojson (Telemetry_event.to_yojson event) in
+      check bool "sampled summary replays" true (replay = Ok event)
     | _ -> fail "wrong lifecycle event")
 ;;
 
@@ -4086,8 +4118,8 @@ let test_stream_clock_discontinuity scenario () =
     let on_telemetry = function
       | Telemetry_event.Streaming_summary
           { chunk_count; ttft_ms; prefill_ms; inter_chunk_ms_p50; inter_chunk_ms_p95
-          ; inter_chunk_ms_max; _ } ->
-        summary := Some (chunk_count, ttft_ms, prefill_ms, inter_chunk_ms_p50,
+          ; inter_chunk_ms_max; inter_chunk_population; _ } ->
+        summary := Some (chunk_count, inter_chunk_population, ttft_ms, prefill_ms, inter_chunk_ms_p50,
           inter_chunk_ms_p95, inter_chunk_ms_max)
       | _ -> ()
     in
@@ -4096,9 +4128,13 @@ let test_stream_clock_discontinuity scenario () =
         ~messages ~metrics ~on_telemetry ~on_event ()
     in
     let response = match outcome.result with Ok value -> value | Error _ -> fail "stream failed" in
-    let count, ttft, prefill, p50, p95, maximum = Option.get !summary in
+    let count, population, ttft, prefill, p50, p95, maximum = Option.get !summary in
     let interval = option (float 0.) in
     let row = List.hd (Metrics.Aggregating.snapshot aggregate) in
+    let population = Option.get population in
+    check (pair int int) "usable adjacent observations agree with metrics"
+      (row.inter_chunk_ms_count, row.inter_chunk_ms_count)
+      (population.measured, population.retained);
     (match scenario with
      | `Backwards ->
        check bool "multiple events" true (count > 1);
@@ -7479,6 +7515,9 @@ let () =
             `Quick
             test_complete_stream_responses_prelude_keeps_first_event_budget
         ; test_case "gap summary matches the dispatched intervals" `Quick test_exact_gap_summary
+        ; test_case "one gap beyond the sample limit" `Quick (test_sampled_gap_summary 1)
+        ; test_case "long stream reports sampled gaps and exact peak" `Quick
+            (test_sampled_gap_summary Telemetry_event.stream_gap_capacity)
         ; test_case "backwards gaps" `Quick (test_stream_clock_discontinuity `Backwards)
         ; test_case "gap recovery" `Quick (test_stream_clock_discontinuity `Recovery)
         ; test_case "first token with no clock" `Quick (test_stream_clock_discontinuity `Missing_first)

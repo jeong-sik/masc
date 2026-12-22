@@ -56,8 +56,9 @@ let test_streaming_summary () =
       ; ttft_ms = Some 12.5
       ; prefill_ms = None
       ; total_ms = Some 120.0
-      ; inter_chunk_ms_p50 = Some 20.0
-      ; inter_chunk_ms_p95 = Some 40.0
+      ; inter_chunk_population = Some { measured = 2; retained = 2 }
+      ; inter_chunk_ms_p50 = Some 60.0
+      ; inter_chunk_ms_p95 = Some 60.0
       ; inter_chunk_ms_max = Some 60.0
       ; terminal = Telemetry_event.Terminal_done
       }
@@ -70,7 +71,7 @@ let test_streaming_summary () =
     check int "thinking chunks" 1 r.kind_breakdown.thinking;
     check_float "ttft_ms" 12.5 (Option.get r.ttft_ms);
     check (option (float 0.001)) "total_ms" (Some 120.0) r.total_ms;
-    check (option (float 0.001)) "p95" (Some 40.0) r.inter_chunk_ms_p95;
+    check (option (float 0.001)) "p95" (Some 60.0) r.inter_chunk_ms_p95;
     (match r.terminal with
      | Telemetry_event.Terminal_done -> ()
      | _ -> fail "terminal mismatch")

@@ -32,6 +32,12 @@ type streaming_terminal =
   | Terminal_error of string
 [@@deriving yojson, show]
 
+type gap_population =
+  { measured : int
+  ; retained : int
+  }
+[@@deriving yojson, show]
+
 type t =
   | Streaming_first_chunk of
       { provider : string
@@ -62,6 +68,10 @@ type t =
       ; total_ms : float option
         (** Monotonic elapsed milliseconds for the full stream. [None]
             when the monotonic latency counter was unavailable. *)
+      ; inter_chunk_population : gap_population option [@default None]
+        (** [None] for older summaries. [measured] counts valid adjacent
+            intervals. When [retained] is smaller the two percentiles are
+            sample estimates. The maximum still spans all measured gaps. *)
       ; inter_chunk_ms_p50 : float option
         (** Upper median of measured gaps. Above {!stream_gap_capacity},
             both percentiles use the same uniform sample. *)

@@ -659,7 +659,7 @@ steps = [
 | `effort` | optional reasoning level, one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
 | `thinking` | bool, optional, HTTP only: the switch by itself, for a model without levels |
 | `accounts` | optional account ids that answer this step, in order. Omitted, the service's accounts answer |
-| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4 and the compaction keys of §3, with the meaning they have there |
+| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4, `context-rollover-threshold`, `tail-window-messages`, `compaction-keep-ratio` and `agent-compaction-threshold`, as a model or a binding states them. An official client writes its own requests, so its step takes only the last four |
 
 - A step without `effort` and `thinking` sends no reasoning control: the
   provider does what it does on its own.

@@ -16,6 +16,25 @@ val effort_key : string
 val thinking_key : string
 (** The keys of a step. *)
 
+val request_keys : string list
+(** The keys of a step that are values its request sends. An official client
+    takes the few that say when MASC compacts a conversation and how much of it
+    goes along. *)
+
+val as_taken : key:string -> Runtime_schema.request_value -> Runtime_schema.request_value
+(** The value as the key takes it. A whole number under a key of fractions is
+    the fraction: runtime.toml may write [1] for [1.0], and a browser, which
+    has one kind of number, sends [1.0] back as [1]. *)
+
+val steps_key : string
+
+val order_path : string -> string
+(** The table of an order. *)
+
+val row_of_step : Runtime_schema.order_step -> (string * Toml_line_editor.value) list
+(** A step as its row of [steps] writes it. Reading the row gives the step
+    back. *)
+
 val step_path : order:string -> int -> string
 (** A step of an order as an error names it: the argument counts from 0 and
     the path from 1, as in [runtime.orders.main.steps.2]. *)

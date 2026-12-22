@@ -199,6 +199,9 @@ end
 val config_commit_receipt_to_yojson : config_commit_receipt -> Yojson.Safe.t
 (** [Config_commit_wire.(to_yojson (of_receipt receipt))]. Unconfirmed
     durability retains its original detail. *)
+val exact_output_registry_application_to_string : exact_output_registry_application -> string
+(** One English line for a log or a warning. *)
+
 val exact_output_registry_application_to_yojson :
   exact_output_registry_application -> Yojson.Safe.t
 (** Registry application is independent of the file's commit/durability. *)
@@ -1084,6 +1087,36 @@ val save_config_text_if_current :
     writing the file or changing runtime/registry state. A matching revision
     uses {!save_config_text}'s validation, durability and application contract.
     Invalid revisions and read/validation/write failures are [Config_edit_failed]. *)
+
+type models_edit =
+  { receipt : config_commit_receipt
+  ; undo : Runtime_models_edit.change list option
+    (** The changes that take this one back, and that a save right after it
+        accepts. [None] when there are none: the file lost a setting no change
+        can write, or a step this server refuses to write. *)
+  ; comments_lost : bool
+    (** A comment inside what was rewritten is gone, and [undo] does not bring
+        it back. *)
+  ; unapplied : string list
+    (** What the file says and the running exact-output registry does not
+        follow, in words. *)
+  }
+
+type models_edit_error =
+  | Models_refused of Runtime_models_edit.refusal list
+      (** Nothing was written. Each refusal names the place at fault. *)
+  | Models_source_conflict of config_observation
+      (** The file is no longer the revision the changes were made on. *)
+  | Models_edit_failed of string
+
+val edit_models :
+  ?runtime_config_path:string ->
+  expected_source_revision:string ->
+  Runtime_models_edit.change list ->
+  (models_edit, models_edit_error) result
+(** Make every change or none, and commit the text as {!save_config_text}
+    does. Read, comparison and commit share the config write lock. No change
+    at all loads the file as it is now, so an edit made by hand takes effect. *)
 
 val set_api_concurrency_if_revision :
   ?runtime_config_path:string ->

@@ -1,0 +1,15 @@
+(** The model settings request as JSON. Both screens send it, and a save
+    answers with the changes that take it back in the same spelling. *)
+
+val changes_of_yojson : Yojson.Safe.t -> (Runtime_models_edit.change list, string) result
+(** Read the list. A key a change does not have is refused, so a misspelt one
+    is never taken as left out. *)
+
+val change_to_yojson : Runtime_models_edit.change -> Yojson.Safe.t
+(** {!changes_of_yojson} reads it back. *)
+
+val refusal_to_yojson : Runtime_models_edit.refusal -> Yojson.Safe.t
+(** What was refused and where, as typed fields. A step counts from 0. *)
+
+val refusal_text : Runtime_models_edit.refusal -> string
+(** One English line for a log or a plain error field. *)

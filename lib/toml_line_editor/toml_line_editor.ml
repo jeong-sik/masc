@@ -58,13 +58,10 @@ let scalar_line ~key ~value =
   Printf.sprintf "%s = \"%s\"" (render_key key) (escape_string value)
 ;;
 
-(* Multi-line array block: [key = \[], one indented quoted element per line, then
-   a closing []]. Mirrors the checked-in runtime.toml panel layout. *)
-let multiline_array_lines ~key ~values =
-  let elements =
-    List.map (fun value -> Printf.sprintf "  \"%s\"," (escape_string value)) values
-  in
-  (Printf.sprintf "%s = [" (render_key key) :: elements) @ [ "]" ]
+(* Multi-line array block: [key = \[], one indented element per line, then a
+   closing []]. Mirrors the checked-in runtime.toml panel layout. *)
+let multiline_array_lines ~key elements =
+  (Printf.sprintf "%s = [" (render_key key) :: List.map (Printf.sprintf "  %s,") elements) @ [ "]" ]
 ;;
 
 let split_lines content =
@@ -554,6 +551,28 @@ let find_structural_index pred lines =
       else loop (index + 1) (scan_line state line) rest
   in
   loop 0 outside lines
+;;
+
+let has_table content ~path =
+  let lines, _trailing = split_lines content in
+  Option.is_some (find_structural_index (is_table ~path) lines)
+;;
+
+(* [scan_line] reads no further into a header, so the comment after one is
+   asked for by itself. *)
+let comment_count content =
+  let lines, _trailing = split_lines content in
+  let count = ref 0 in
+  let on_inline_token _ _ = function
+    | Comment -> incr count
+    | Open_inline | Close_inline | Comma | Equal -> ()
+  in
+  let read state line =
+    if is_structural state && Option.is_some (header_trailing_comment line) then incr count;
+    scan_line ~on_inline_token state line
+  in
+  let (_ : scan) = List.fold_left read outside lines in
+  !count
 ;;
 
 (* ── values left open ─────────────────────────────────────────────────── *)
@@ -1182,8 +1201,9 @@ let remove_implicit_parents lines doc ~path ~declaration =
 ;;
 
 (* Prefer an existing assignment, including one inside an inline table.
-   A dotted declaration can be extended from its nearest parent section.
-   A new section is legal only when the document has no such table yet. *)
+   A table the document does not have gets a section of its own, at the end.
+   One that only dotted keys declare cannot have a section: it is extended
+   from its nearest parent section. *)
 let rewrite_nested lines ~doc ~path ~key ~value =
   let insert ancestor =
     match value with
@@ -1193,7 +1213,7 @@ let rewrite_nested lines ~doc ~path ~key ~value =
       Error Unreachable_table
     | Some text ->
       let assignment keys = render_path keys ^ " = " ^ text in
-      if ancestor = [] && Option.is_none (Otoml.find_opt doc Fun.id path) then
+      if Option.is_none (Otoml.find_opt doc Fun.id path) then
         append_table_section lines ~table:path ~key
           ~section:[ "[" ^ render_path path ^ "]"; assignment [ key ] ]
         |> Result.map_error (fun _ -> Unreachable_table)
@@ -1354,7 +1374,7 @@ let edit_nested_fields content ~required edits =
   apply original lines edits
 ;;
 
-let edit_nested_scalar content ~path ~key ~value =
+let edit_nested_values content edits =
   let module T = Otoml in
   let exact = function
     | String x -> T.TomlString x
@@ -1364,8 +1384,11 @@ let edit_nested_scalar content ~path ~key ~value =
     | String_list xs -> T.TomlArray (List.map (fun x -> T.TomlString x) xs)
     | Inline_table pairs ->
       T.TomlInlineTable (List.map (fun (k, v) -> k, T.TomlString v) pairs) in
-  edit_nested_fields content ~required:None [ path, key, Option.map exact value ]
+  edit_nested_fields content ~required:None
+    (List.map (fun (path, key, value) -> path, key, Option.map exact value) edits)
 ;;
+
+let edit_nested_scalar content ~path ~key ~value = edit_nested_values content [ path, key, value ]
 
 let edit_fields_in_table content ~table fields =
   let path_of field =
@@ -1401,8 +1424,7 @@ let edit_table_float content ~path ~key ~value =
    The span ends where the scanner says the value closes, rather than at the
    first closing bracket outside a comment: a bracket can also sit inside a
    string element. *)
-let replace_or_append_multiline_array section_lines ~table ~headers ~key ~values =
-  let block = multiline_array_lines ~key ~values in
+let replace_or_append_multiline_array section_lines ~table ~headers ~key ~block =
   let append_comment comment lines =
     if String.equal comment "" then lines
     else
@@ -1423,14 +1445,26 @@ let replace_or_append_multiline_array section_lines ~table ~headers ~key ~values
        Ok (before @ append_comment comment block @ after))
 ;;
 
-let edit_table_multiline_array content ~path ~key ~values =
+let edit_table_elements content ~path ~key elements =
   let table = path_segments path in
+  let block = multiline_array_lines ~key elements in
   let append_table lines =
-    append_table_section lines ~table ~key
-      ~section:(Printf.sprintf "[%s]" path :: multiline_array_lines ~key ~values)
+    append_table_section lines ~table ~key ~section:(Printf.sprintf "[%s]" path :: block)
   in
   with_table content ~path ~on_missing:append_table ~edit:(fun ~lines section ->
-    replace_or_append_multiline_array section ~table ~headers:lines ~key ~values)
+    replace_or_append_multiline_array section ~table ~headers:lines ~key ~block)
+;;
+
+let edit_table_multiline_array content ~path ~key ~values =
+  edit_table_elements content ~path ~key (List.map basic_string values)
+;;
+
+let row_text fields =
+  "{ " ^ String.concat ", " (List.map (fun (key, value) -> value_line ~key ~value) fields) ^ " }"
+;;
+
+let edit_table_rows content ~path ~key ~rows =
+  edit_table_elements content ~path ~key (List.map row_text rows)
 ;;
 
 (* ── array-of-tables entries ───────────────────────────────────────────── *)
@@ -1766,9 +1800,10 @@ type table_rename =
   | Table_rename_refused of refusal
 
 (* Rename one standard table's header, leaving its body and the comments
-   around it where they are. Only the header line changes, so a rename cannot
-   reorder or reformat what the table holds -- which is what makes it safe to
-   apply beside other edits of the same file in one write.
+   around it and behind it where they are. Only the path in the header line
+   changes, so a rename cannot reorder or reformat what the table holds --
+   which is what makes it safe to apply beside other edits of the same file in
+   one write.
 
    The walk is the one {!remove_table} does, for the same reason: a header
    inside a multi-line string is not a header, and [is_structural] is what
@@ -1785,7 +1820,8 @@ let rename_table content ~path ~to_path =
   let rec loop acc ~renamed ~other_conflict state = function
     | [] -> List.rev acc, renamed, other_conflict
     | line :: rest when is_structural state && is_table ~path line ->
-      loop (renamed_header :: acc) ~renamed:true ~other_conflict
+      let comment = Option.value (header_trailing_comment line) ~default:"" in
+      loop ((renamed_header ^ comment) :: acc) ~renamed:true ~other_conflict
         (scan_line state line) rest
     | line :: rest ->
       let other_conflict =

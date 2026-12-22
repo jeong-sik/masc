@@ -531,6 +531,7 @@ let add_routes ~sw ~clock router =
                  "status",`String "rejected";"reason",`String "single_submitted_by_and_request_id_required"] in
            Http.Response.json_value ~compress:true ~request:req payload reqd)
   |> Server_routes_http_routes_runtime_config.add_routes
+  |> Server_routes_http_routes_runtime_models.add_routes
   |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/dashboard/logs" (fun state req reqd ->
          match Server_logs_query.of_request req with
          | Error json ->

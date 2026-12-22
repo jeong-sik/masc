@@ -46,6 +46,15 @@ val is_table : path:string -> string -> bool
 (** Return [true] when [line] opens the standard table [[path]], compared by
     the key path the grammar reads from each. *)
 
+val has_table : string -> path:string -> bool
+(** Whether a header opens the standard table [[path]]. Dotted keys, a value
+    written inside its parent and the headers of its children can hold a table
+    too. None of them gives an editor a section to add to or to take out. *)
+
+val comment_count : string -> int
+(** How many comments the text holds. No edit here writes one, so what an edit
+    leaves fewer of went with the value or the table it replaced. *)
+
 val split_at : int -> 'a list -> 'a list * 'a list
 (** Split a list at [n], returning [(prefix, suffix)]. *)
 
@@ -186,6 +195,19 @@ val edit_table_value :
     and [value] is [Some _]. Same placement, trailing-comment, and
     [Key_held_as_table] rules as {!edit_table_scalar}. *)
 
+val edit_table_rows :
+  string -> path:string -> key:string -> rows:(string * value) list list ->
+  (string, refusal) result
+(** Set [key] inside [[path]] to an array of inline tables, one on each line:
+    {v
+steps = [
+  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
+]
+    v}
+    An array already there is replaced whole, the comments between its elements
+    included. Same placement, trailing-comment and [Key_held_as_table] rules as
+    {!edit_table_multiline_array}. *)
+
 type nested_edit_error =
   | Invalid_document
   | Unclosed_nested_value of unclosed_value
@@ -200,6 +222,12 @@ val edit_nested_scalar :
     removes that exact key. Only the owning declaration is rewritten.
     The parsed result must match the requested edit and preserve the other
     values in the document. *)
+
+val edit_nested_values :
+  string -> (string list * string * value option) list ->
+  (string, nested_edit_error) result
+(** {!edit_nested_scalar} for several keys, each with the path of its table,
+    in one reading of the document. An error returns no partial document. *)
 
 val edit_fields_in_table :
   string -> table:string -> (string * Otoml.t option) list ->

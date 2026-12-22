@@ -37,31 +37,6 @@ let responses_usage_of_response response =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
-let cache_write_breakdown_of_usage usage =
-  let open Yojson.Safe.Util in
-  (* [input_tokens_details] is optional: a usage object without it, or with
-     it null, reports no cache write breakdown. [member] on a non-object
-     raises, so the details object is matched before it is read. *)
-  let ttl_details =
-    match usage |> member "input_tokens_details" with
-    | `Assoc _ as input_details -> input_details |> member "cache_write_tokens_details"
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> `Null
-  in
-  match ttl_details with
-  | `Assoc _ as details ->
-    let default_tokens = responses_member_int_opt "ttl_30m_tokens" details in
-    let extended_tokens = responses_member_int_opt "ttl_12h_tokens" details in
-    (match default_tokens, extended_tokens with
-     | None, None -> None
-     | Some _, _ | _, Some _ ->
-       Some
-         { Types.provider_default_input_tokens = Option.value default_tokens ~default:0
-         ; one_hour_input_tokens = 0
-         ; twelve_hour_input_tokens = Option.value extended_tokens ~default:0
-         })
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-;;
-
 let responses_delta_usage_of_response response : Types.delta_usage option =
   let open Yojson.Safe.Util in
   match response |> member "usage" with
@@ -86,7 +61,7 @@ let responses_delta_usage_of_response response : Types.delta_usage option =
       ; reasoning_tokens
       ; cache_write_lifetime = None
       ; gateway_spend = None
-      ; cache_write_breakdown = cache_write_breakdown_of_usage usage
+      ; cache_write_breakdown = Provider_http_codec.Cache_usage.responses_breakdown usage
       }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
@@ -609,7 +584,13 @@ let responses_sse_to_events ?on_model_json ?on_usage_json ?on_terminal
             observe_usage response;
             emit (MessageStart { id = Option.value ~default:"" id
               ; model = Cli_common_json.member_str "model" response
-              ; usage = responses_usage_of_response response }))
+              ; usage = responses_usage_of_response response });
+            (* MessageStart only has flat counters. As on Anthropic, send
+               the lifetime evidence even when the terminal omits usage. *)
+            match responses_delta_usage_of_response response with
+            | Some ({ cache_write_breakdown = Some _; _ } as delta) ->
+              emit (MessageDelta { stop_reason = None; usage = Some delta })
+            | Some _ | None -> ())
        | "response.output_text.delta" ->
          (match responses_member_string_opt "delta" json with
           | Some delta when delta <> "" ->

@@ -681,15 +681,23 @@ val cache_write_lifetime_of_string : string -> cache_write_lifetime option
 (** Reads a {!cache_write_lifetime_to_string} label back. Any other text is
     [None]. *)
 
+type cache_write_field = Write_total | Default_bucket | One_hour_bucket | Twelve_hour_bucket
+[@@deriving show, yojson]
+
 type cache_write_breakdown =
   { provider_default_input_tokens : int
   ; one_hour_input_tokens : int
   ; twelve_hour_input_tokens : int
+  ; rejected_fields : cache_write_field list [@default []]
   }
 [@@deriving show, yojson]
 (** Non-overlapping cache-write token counts by billed lifetime. The default
     is five minutes on Anthropic and 30 minutes on OpenAI Responses. A response
-    may mix lifetimes; its components sum to [cache_creation_input_tokens]. *)
+    can report multiple lifetimes. Only valid, allocated counts are included.
+    [rejected_fields] names the unusable counters even when the usable
+    buckets happen to add up to the supplied total. Older records omit the
+    list. Pricing requires no outstanding rejection and an exact allocation
+    of [cache_creation_input_tokens]. *)
 
 type reported_gateway_spend =
   { billing_source : string option

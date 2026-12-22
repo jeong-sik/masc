@@ -599,6 +599,11 @@ let complete_stream_http
       let on_usage_json json =
         observed_usage := Usage.observe http_codec !observed_usage json
       in
+      let observe_anthropic_usage json =
+        let next, delta = Usage.anthropic_event !observed_usage json in
+        observed_usage := next;
+        delta
+      in
       let on_payload json = on_model_json json; on_usage_json json in
       let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
       let ollama_reading = ref (None, None) in
@@ -606,7 +611,23 @@ let complete_stream_http
         ollama_reading := (usage, cache_read);
         on_usage_json json
       in
-      let stream_timings = ref None in
+      let stream_timings : Types.inference_timings option ref = ref None in
+      let observe_chat_timings (update : Types.inference_timings option) =
+        match update, !stream_timings with
+        | None, _ -> ()
+        | Some _, None -> stream_timings := update
+        | Some next, Some prior ->
+          let keep current earlier = match current with None -> earlier | Some _ -> current in
+          stream_timings := Some
+            { prompt_n = keep next.prompt_n prior.prompt_n
+            ; prompt_ms = keep next.prompt_ms prior.prompt_ms
+            ; prompt_per_second = keep next.prompt_per_second prior.prompt_per_second
+            ; predicted_n = keep next.predicted_n prior.predicted_n
+            ; predicted_ms = keep next.predicted_ms prior.predicted_ms
+            ; predicted_per_second = keep next.predicted_per_second prior.predicted_per_second
+            ; cache_n = keep next.cache_n prior.cache_n
+            }
+      in
       let stream_upstream_provider = ref None in
       (* Gemini reports [usageMetadata.totalTokenCount] beside the counts the
          backend folds. The backend carries the disagreement as a value
@@ -963,6 +984,7 @@ let complete_stream_http
                   (fun evt ->
                      if not (Complete_stream_acc.stream_failed acc)
                      then
+                       let evt = Usage.project_event http_codec !observed_usage evt in
                        match Complete_stream_acc.resolve_event acc evt with
                        | Types.Stream_event_accepted emitted_evt ->
                          project_event emitted_evt
@@ -1117,7 +1139,7 @@ let complete_stream_http
                              | Provider_http_codec.Anthropic_messages ->
                                (match Anthropic_stream.parse_events
                                         ~on_start:Backend_anthropic.observe_input_transformations
-                                        ~on_usage_json event_type data with
+                                        ~observe_usage:observe_anthropic_usage event_type data with
                                 | _ :: _ as parsed -> parsed, None
                                 | [] ->
                                   ( [ Types.SSEParseFailed
@@ -1140,9 +1162,7 @@ let complete_stream_http
                                in
                                (match parsed with
                                 | Openai_wire.Openai_chunk chunk ->
-                                  (match chunk.chunk_timings with
-                                   | Some _ as t -> stream_timings := t
-                                   | None -> ());
+                                  observe_chat_timings chunk.chunk_timings;
                                   (match chunk.chunk_upstream_provider with
                                    | Some _ as p -> stream_upstream_provider := p
                                    | None -> ())

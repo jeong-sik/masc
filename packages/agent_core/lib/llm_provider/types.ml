@@ -931,10 +931,14 @@ let cache_write_lifetime_of_string : string -> cache_write_lifetime option = fun
   | _ -> None
 ;;
 
+type cache_write_field = Write_total | Default_bucket | One_hour_bucket | Twelve_hour_bucket
+[@@deriving show, yojson]
+
 type cache_write_breakdown =
   { provider_default_input_tokens : int
   ; one_hour_input_tokens : int
   ; twelve_hour_input_tokens : int
+  ; rejected_fields : cache_write_field list [@default []]
   }
 [@@deriving show, yojson]
 

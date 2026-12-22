@@ -52,7 +52,19 @@ module Cache_usage : sig
   val timing_count : Yojson.Safe.t -> int option
   val chat : ?cache_n:int -> Yojson.Safe.t -> Types.reported_cache_usage
   val responses : Yojson.Safe.t -> Types.reported_cache_usage
-  val anthropic_creation : Yojson.Safe.t -> int option * int option * int option
+  val chat_breakdown : Yojson.Safe.t -> Types.cache_write_breakdown option
+  val responses_breakdown : Yojson.Safe.t -> Types.cache_write_breakdown option
+  (** Both paths retain rejected lifetime counters independently of the
+      valid amounts that can still be attributed to individual buckets. *)
+
+  type cache_creation_breakdown =
+    { total_input_tokens : int option
+    ; ephemeral_5m_input_tokens : int option
+    ; ephemeral_1h_input_tokens : int option
+    ; inferred_write_lifetime : Types.cache_write_lifetime option
+    ; cache_write_breakdown : Types.cache_write_breakdown option
+    }
+  val anthropic_creation : Yojson.Safe.t -> cache_creation_breakdown
   val anthropic_read : Yojson.Safe.t -> int option
   val anthropic_input : exclusive:int -> creation:int -> read:int -> int
 end
@@ -65,8 +77,20 @@ module Token_usage : sig
   val empty : observation
 
   (** Observe one decoded response or usage-bearing stream frame. Cumulative
-      deltas replace only fields that appeared on the wire. *)
+      Anthropic deltas retain the last valid counter until a new nonnegative
+      reading (including zero) replaces it. Both lifetime buckets must be
+      refreshed before they supersede an older explicit total. A total and
+      breakdown reported together both reach pricing, which can reject
+      a contradiction. *)
   val observe : t -> observation -> Yojson.Safe.t -> observation
+
+  (** Incrementally normalize the fields published to a stream consumer
+      using the same cumulative reading as final response accounting. *)
+  val anthropic_event : observation -> Yojson.Safe.t -> observation * Types.delta_usage
+
+  val project_event : t -> observation -> Types.sse_event -> Types.sse_event
+  (** Include accumulated OpenAI allocations in the same delta used by
+      stream consumers and the response accumulator. *)
 
   (** Use the codec's inclusive accounting only for directions with evidence. *)
   val attach : t -> observation -> Types.api_response -> Types.api_response

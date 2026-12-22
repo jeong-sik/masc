@@ -2102,40 +2102,6 @@ let read_http_request flow =
   if content_length > 0 then ignore (Eio.Buf_read.take content_length reader : string)
 ;;
 
-let start_raw_sync_server ~sw ~net ~clock ~body_delay_sec response_body =
-  let port = fresh_port () in
-  let socket =
-    Eio.Net.listen
-      net
-      ~sw
-      ~backlog:8
-      ~reuse_addr:true
-      (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
-  in
-  Eio.Fiber.fork ~sw (fun () ->
-    Eio.Net.accept_fork
-      ~sw
-      socket
-      ~on_error:(fun _ -> ())
-      (fun flow _addr ->
-         try
-           read_http_request flow;
-           Eio.Flow.copy_string
-             (Printf.sprintf
-                "HTTP/1.1 200 OK\r\n\
-                 Content-Type: application/json\r\n\
-                 Content-Length: %d\r\n\
-                 Connection: close\r\n\
-                 \r\n"
-                (String.length response_body))
-             flow;
-           Eio.Time.sleep clock body_delay_sec;
-           Eio.Flow.copy_string response_body flow
-         with
-         | _ -> ()));
-  Printf.sprintf "http://127.0.0.1:%d" port
-;;
-
 let start_raw_sse_server ~sw ~net ~clock delayed_frames =
   let port = fresh_port () in
   let socket =
@@ -2176,7 +2142,7 @@ let start_raw_sse_server ~sw ~net ~clock delayed_frames =
    mock clock and releases the server body. *)
 let removed_provider_idle_defaults_upper_bound_s = 601.0
 
-let start_clock_jump_stream_server ~sw ~net ~release_body ~content_type body =
+let start_controlled_body_server ~sw ~net ?content_length ~content_type send =
   let socket =
     Eio.Net.listen
       net
@@ -2198,16 +2164,27 @@ let start_clock_jump_stream_server ~sw ~net ~release_body ~content_type body =
       (fun flow _addr ->
          try
            read_http_request flow;
+           let framing =
+             match content_length with
+             | None -> ""
+             | Some length -> Printf.sprintf "Content-Length: %d\r\n" length
+           in
            Eio.Flow.copy_string
              (Printf.sprintf
-                "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\n\r\n"
-                content_type)
+                "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n%sConnection: close\r\n\r\n"
+                content_type
+                framing)
              flow;
-           Eio.Promise.await release_body;
-           Eio.Flow.copy_string body flow
+           send flow
          with
          | _ -> ()));
   Printf.sprintf "http://127.0.0.1:%d" port
+;;
+
+let start_clock_jump_stream_server ~sw ~net ~release_body ~content_type body =
+  start_controlled_body_server ~sw ~net ~content_type (fun flow ->
+    Eio.Promise.await release_body;
+    Eio.Flow.copy_string body flow)
 ;;
 
 let start_sse_server
@@ -3396,30 +3373,45 @@ let test_complete_stream_active_chunks_can_exceed_idle_timeout_total () =
   Eio_main.run
   @@ fun env ->
   try
+    Eio.Time.with_timeout_exn env#clock 5.0
+    @@ fun () ->
     Eio.Switch.run
     @@ fun sw ->
+    let clock = Eio_mock.Clock.make () in
+    let received = Eio.Stream.create 1 in
+    let idle_s = 0.08 in
+    let send flow =
+      let write frame = Eio.Flow.copy_string frame flow in
+      write anthropic_sse_frame_message_start;
+      write anthropic_sse_frame_content_block_start;
+      List.iter
+        (fun text ->
+          write (anthropic_sse_frame_delta text);
+          (* The next frame cannot already be buffered as the clock advances. *)
+          Eio.Stream.take received;
+          Eio.Fiber.yield ();
+          Eio_mock.Clock.set_time clock (Eio.Time.now clock +. 0.03);
+          Eio.Fiber.yield ())
+        [ "active "; "long "; "stream" ];
+      write anthropic_sse_frame_stop
+    in
     let url =
-      start_raw_sse_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        [ 0.0, anthropic_sse_frame_message_start
-        ; 0.03, anthropic_sse_frame_content_block_start
-        ; 0.03, anthropic_sse_frame_delta "active "
-        ; 0.03, anthropic_sse_frame_delta "long "
-        ; 0.03, anthropic_sse_frame_delta "stream"
-        ; 0.03, anthropic_sse_frame_stop
-        ]
+      start_controlled_body_server ~sw ~net:env#net ~content_type:"text/event-stream" send
     in
     let config = make_config url in
-    let events = ref [] in
-    let on_event evt = events := evt :: !events in
+    let deltas = ref [] in
+    let on_event = function
+      | Types.ContentBlockDelta { delta = Types.TextDelta text; _ } ->
+        deltas := text :: !deltas;
+        Eio.Stream.add received ()
+      | _ -> ()
+    in
     match
       (Complete.complete_stream
         ~sw
         ~net:env#net
-        ~clock:env#clock
-        ~stream_idle_timeout_s:0.08
+        ~clock
+        ~stream_idle_timeout_s:idle_s
         ~config
         ~messages
         ~on_event
@@ -3427,7 +3419,8 @@ let test_complete_stream_active_chunks_can_exceed_idle_timeout_total () =
     with
     | Ok resp ->
       check string "text" "active long stream" (text_of_response resp);
-      check bool "events received" true (List.length !events > 0);
+      check (list string) "delivered deltas" [ "active "; "long "; "stream" ] (List.rev !deltas);
+      check bool "total exceeds one idle interval" true (Eio.Time.now clock > idle_s);
       Eio.Switch.fail sw Exit
     | Error err ->
       fail
@@ -4382,33 +4375,58 @@ let test_complete_body_timeout_does_not_fire_on_fast_response () =
 let test_complete_sync_uses_only_outer_body_timeout () =
   Eio_main.run
   @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let url =
-      start_raw_sync_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        ~body_delay_sec:0.08
-        (anthropic_response "slow body")
-    in
-    let config = { (make_config url) with connect_timeout_s = Some 0.02 } in
-    (match
-       (Complete.complete
-         ~sw
-         ~net:env#net
-         ~clock:env#clock
-         ~config
-         ~messages
-         ~body_timeout_s:0.5
-         ()).Llm_provider.Completion_outcome.result
-     with
-     | Ok response -> check string "body" "slow body" (text_of_response response)
-     | Error _ -> fail "nested connect timeout incorrectly capped sync body");
-    Eio.Switch.fail sw Exit
-  with
-  | Exit -> ()
+  let exercise ~delay_s ~expect_timeout =
+    try
+      Eio.Time.with_timeout_exn env#clock 5.0
+      @@ fun () ->
+      Eio.Switch.run
+      @@ fun sw ->
+      let clock = Eio_mock.Clock.make () in
+      let headers, record_headers = Eio.Promise.create () in
+      let release_body, send_body = Eio.Promise.create () in
+      let body = anthropic_response "slow body" in
+      let url =
+        start_controlled_body_server
+          ~sw
+          ~net:env#net
+          ~content_type:"application/json"
+          ~content_length:(String.length body)
+          (fun flow ->
+            Eio.Promise.await release_body;
+            Eio.Flow.copy_string body flow)
+      in
+      let config = { (make_config url) with connect_timeout_s = Some 0.02 } in
+      let observer =
+        Http_request_observer.create (fun { Http_request_observer.phase; _ } ->
+          (match phase with
+           | Response_headers_received { status } -> Eio.Promise.resolve record_headers status
+           | Client_entered _ | Dispatch_entered | Client_finished _ -> ());
+          Ok ())
+      in
+      Eio.Fiber.fork ~sw (fun () ->
+        check int "received headers before advancing time" 200 (Eio.Promise.await headers);
+        Eio.Fiber.yield ();
+        Eio_mock.Clock.set_time clock delay_s;
+        Eio.Fiber.yield ();
+        if not expect_timeout then Eio.Promise.resolve send_body ());
+      let outcome =
+        Http_request_observer.with_observer observer (fun () ->
+          Complete.complete ~sw ~net:env#net ~clock ~config ~messages ~body_timeout_s:0.5 ())
+      in
+      (match outcome.Llm_provider.Completion_outcome.result with
+       | Ok response when not expect_timeout ->
+         check string "body" "slow body" (text_of_response response)
+       | Ok _ -> fail "received a body past its deadline"
+       | Error (Http_client.TimeoutError { phase = Http_client.Non_streaming_body; _ })
+         when expect_timeout -> ()
+       | Error error ->
+         fail (Llm_provider.Error.to_string (Llm_provider.Error.of_http_error error)));
+      Eio.Switch.fail sw Exit
+    with
+    | Exit -> ()
+  in
+  exercise ~delay_s:0.08 ~expect_timeout:false;
+  exercise ~delay_s:0.51 ~expect_timeout:true
 ;;
 
 let test_complete_body_timeout_without_clock_rejected_before_request () =
@@ -6957,12 +6975,19 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
   Gemini_context_cache.clear_for_tests ()
 ;;
 
-let exercise_token_usage ?prefill_hit ?cache_evidence ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
+let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
+    ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
         let url = start_mock_server ~sw ~net:env#net body in
         let config = config_of url in
         let reports = ref [] and prefill = ref None in
+        let last_delta = ref None in
+        let replay =
+          if stream && (Option.is_some stream_input || Option.is_some cache_priced)
+          then Some (Complete_stream_acc.create_stream_acc ())
+          else None
+        in
         let metrics =
           { Metrics.noop with on_token_usage = (fun reading -> reports := reading :: !reports) }
         in
@@ -6972,12 +6997,69 @@ let exercise_token_usage ?prefill_hit ?cache_evidence ?models ?reasoning ?compat
               ~on_telemetry:(function
                 | Telemetry_event.Prefill_complete { cache_hit; _ } -> prefill := Some cache_hit
                 | _ -> ())
-              ~on_event:ignore ()
+              ~on_event:(fun event ->
+                Option.iter (fun acc -> Complete_stream_acc.accumulate_event acc event) replay;
+                match event with
+                | Types.MessageDelta { usage = Some delta; _ } -> last_delta := Some delta
+                | _ -> ()) ()
           else Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()
         in
         (match outcome.Completion_outcome.result with
          | Error _ -> failf "%s failed to complete" label
          | Ok response ->
+           let verify_pricing source (response : Types.api_response) expected =
+             let pricing : Pricing.pricing =
+               { input_per_million = 1.; output_per_million = 1.; long_context = None
+               ; cache_write_multiplier = Some 1.25; cache_write_1h_multiplier = Some 2.
+               ; cache_write_12h_multiplier = None; cache_read_multiplier = Some 0.1 }
+             in
+             let usage = Option.get response.usage in
+             let cost = Pricing.estimate_cost ~pricing ~cache_writes:Provider_default
+               ~input_tokens:usage.input_tokens ~output_tokens:usage.output_tokens
+               ~cache_creation_input_tokens:usage.cache_creation_input_tokens
+               ~cache_read_input_tokens:usage.cache_read_input_tokens
+               ?cache_write_breakdown:(Option.bind response.telemetry (fun t -> t.cache_write_breakdown))
+               () in
+             match cost with
+             | Pricing.Estimated _ -> check bool (label ^ source ^ " priced") expected true
+             | Pricing.Incomplete missing ->
+               check bool (label ^ source ^ " unpriced cache writes") true
+                 (not expected && missing = [ Pricing.Cache_creation ])
+           in
+           Option.iter (verify_pricing " response" response) cache_priced;
+           Option.iter (fun acc ->
+             let counts = Option.map (fun (u : Types.api_usage) ->
+               (u.input_tokens, u.output_tokens),
+               (u.cache_creation_input_tokens, u.cache_read_input_tokens)) in
+             match Complete_stream_acc.finalize_stream_acc acc with
+             | Error _ -> failf "%s could not replay the delivered events" label
+             | Ok replayed ->
+               check (option (pair (pair int int) (pair int int))) (label ^ " replay")
+                 (counts response.usage) (counts replayed.usage);
+               Option.iter (fun expected ->
+                 verify_pricing " replay" replayed expected;
+                 let breakdown (r : Types.api_response) =
+                   Option.bind r.telemetry (fun t -> t.cache_write_breakdown)
+                 in
+                 check bool (label ^ " cache allocation replays") true
+                   (breakdown response = breakdown replayed)) cache_priced) replay;
+
+           Option.iter (fun expected ->
+             check (option int) (label ^ " stream inclusive input") (Some expected)
+               (Option.bind !last_delta (fun (d : Types.delta_usage) -> d.input_tokens))) stream_input;
+           Option.iter (fun expected ->
+             let breakdown = Option.map (fun (b : Types.cache_write_breakdown) ->
+               b.provider_default_input_tokens, b.one_hour_input_tokens) in
+             let verify source actual =
+               check (option (pair int int)) (label ^ " lifetimes " ^ source) (Some expected)
+                 (breakdown actual)
+             in
+             verify "delta" (Option.bind !last_delta (fun (d : Types.delta_usage) -> d.cache_write_breakdown));
+             verify "response" (Option.bind response.telemetry (fun t -> t.cache_write_breakdown)))
+             lifetimes;
+           Option.iter (fun expected ->
+             check (option (float 1e-9)) (label ^ " retained prefill") (Some expected)
+               (Option.bind response.telemetry (fun t -> t.prefill_ms))) prefill_ms;
            Option.iter (fun hit -> check (option (option bool)) (label ^ " prefill") (Some hit) !prefill)
              prefill_hit;
            check (list (pair (option int) (option int))) label expected
@@ -7175,7 +7257,7 @@ let test_split_chat_cache () =
 ;;
 
 let test_sparse_timing_observations () =
-  let run timing expected =
+  let run ?prefill_ms ?prefill_hit timing expected =
     let body =
       {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10},|} ^
       timing ^ "}\n\n" ^
@@ -7184,10 +7266,11 @@ let test_sparse_timing_observations () =
 data: [DONE]
 
 |} in
-    exercise_token_usage ~cache_evidence:(None, expected) true "cache timing"
+    exercise_token_usage ?prefill_ms ?prefill_hit ~cache_evidence:(None, expected) true "cache timing"
       make_openai_config body [ Some 10, Some 2 ]
   in
-  run {|"timings":{"cache_n":6}|} (Some 6);
+  run ~prefill_ms:1.0 ~prefill_hit:(Some true)
+    {|"timings":{"cache_n":6,"prompt_n":4,"prompt_ms":1}|} (Some 6);
   run {|"timings":{"cache_n":6,"cache_n":0}|} None;
   run {|"timings":{"cache_n":6},"timings":{"cache_n":0}|} None
 ;;
@@ -7233,12 +7316,301 @@ data: {"type":"message_stop"}
 |}
     in
     exercise_token_usage ~cache_evidence:(None, expected) ~cache:(Option.value ~default:0 expected)
-      ~compatibility:(Some (tokens, 2)) true "cumulative Anthropic"
+      ~stream_input:tokens ~compatibility:(Some (tokens, 2)) true "cumulative Anthropic"
       (fun url -> make_config url) body [ Some tokens, Some 2 ]
   in
   run {|{"input_tokens":4,"output_tokens":2}|} (Some 5) 9;
   run {|{"output_tokens":2,"cache_read_input_tokens":0}|} (Some 0) 3;
-  run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} None 3
+  run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) 8
+;;
+
+let exercise_anthropic_lifetimes ?middle ~start ~update ~total ~priced lifetimes =
+  let intermediate =
+    match middle with
+    | None -> ""
+    | Some update ->
+      {|event: message_delta
+data: {"type":"message_delta","delta":{},"usage":{|} ^ update ^ "}}\n\n"
+  in
+  let body =
+    {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,|}
+    ^ start ^ "}}}" ^
+    {|
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+|} ^ intermediate ^
+    {|event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2,|}
+    ^ update ^ "}}" ^
+    {|
+
+event: message_stop
+data: {"type":"message_stop"}
+
+|}
+  in
+  let tokens = 3 + total in
+  exercise_token_usage ~stream_input:tokens ~lifetimes ~cache_priced:priced
+    ~cache_evidence:(Some total, None) ~compatibility:(Some (tokens, 2))
+    true "Anthropic lifetimes" (fun url -> make_config url) body [ Some tokens, Some 2 ]
+;;
+
+let test_split_anthropic_lifetimes () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
+    ~total:12 ~priced:true (5, 7)
+;;
+
+let test_new_anthropic_lifetimes () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":0|}
+    ~update:{|"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":7}|}
+    ~total:12 ~priced:true (5, 7)
+;;
+
+let cache_write_snapshot = {|"cache_creation_input_tokens":10|}
+let invalid_cache_bucket = {|"cache_creation":{"ephemeral_1h_input_tokens":-1}|}
+
+let masked_lifetimes =
+  [ {|"cache_creation":{"ephemeral_5m_input_tokens":10,"ephemeral_1h_input_tokens":-1}|},
+    {|"cache_creation":{"ephemeral_1h_input_tokens":0}|}, (10, 0)
+  ; {|"cache_creation":{"ephemeral_5m_input_tokens":-1,"ephemeral_1h_input_tokens":10}|},
+    {|"cache_creation":{"ephemeral_5m_input_tokens":0}|}, (0, 10) ]
+
+let test_cache_write_price_sync () =
+  let directly ?(total = Some 10) fields priced =
+    let body =
+      {|{"id":"id","type":"message","model":"m","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2,|}
+      ^ fields ^ "}}"
+    in
+    let input = 3 + Option.value total ~default:0 in
+    exercise_token_usage ~cache_priced:priced ~cache_evidence:(total, None)
+      ~compatibility:(Some (input, 2)) false "Anthropic lifetime"
+      (fun url -> make_config url) body [ Some input, Some 2 ]
+  in
+  directly cache_write_snapshot true;
+  directly ~total:None {|"cache_creation_input_tokens":null,"cache_creation":null|} true;
+  directly ~total:(Some 0) {|"cache_creation_input_tokens":0,"cache_creation":null|} true;
+  directly (cache_write_snapshot ^ {|,"cache_creation":null|}) true;
+  directly {|"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":10}|} true;
+  List.iter (fun (fields, _, _) -> directly (cache_write_snapshot ^ "," ^ fields) false)
+    masked_lifetimes;
+  directly (cache_write_snapshot ^ "," ^ invalid_cache_bucket) false;
+  directly (cache_write_snapshot ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":null}|}) false
+;;
+
+let test_cache_write_price_start () =
+  exercise_anthropic_lifetimes
+    ~start:(cache_write_snapshot ^ "," ^ invalid_cache_bucket)
+    ~update:cache_write_snapshot ~total:10 ~priced:false (0, 0)
+;;
+
+let test_full_bucket_in_start () =
+  List.iter (fun (fields, recovery, lifetimes) ->
+    let start = cache_write_snapshot ^ "," ^ fields in
+    let run update priced =
+      exercise_anthropic_lifetimes ~start ~update ~total:10 ~priced lifetimes in
+    run start false;
+    run cache_write_snapshot false;
+    run recovery true)
+    masked_lifetimes
+;;
+
+let test_full_bucket_in_update () =
+  List.iter (fun (fields, recovery, lifetimes) ->
+    let update = cache_write_snapshot ^ "," ^ fields in
+    exercise_anthropic_lifetimes ~start:cache_write_snapshot ~update ~total:10 ~priced:false lifetimes;
+    exercise_anthropic_lifetimes ~start:cache_write_snapshot ~middle:update ~update:recovery
+      ~total:10 ~priced:true lifetimes)
+    masked_lifetimes
+;;
+
+let test_subtotal_before_invalid_snapshot () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":10}|}
+    ~update:(cache_write_snapshot ^ "," ^ invalid_cache_bucket) ~total:10 ~priced:false (10, 0)
+;;
+
+let test_cache_write_price_delta () =
+  exercise_anthropic_lifetimes ~start:cache_write_snapshot
+    ~update:invalid_cache_bucket ~total:10 ~priced:false (0, 0);
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_1h_input_tokens":10}|}
+    ~update:invalid_cache_bucket ~total:10 ~priced:true (0, 10)
+;;
+
+let test_contradictory_anthropic_lifetimes () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":0|}
+    ~update:{|"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":2}|}
+    ~total:10 ~priced:false (5, 2)
+;;
+
+let test_partial_lifetime_preserves_total () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":2}|}
+    ~update:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~total:10 ~priced:false (5, 2);
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":10|}
+    ~update:{|"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":-1}|}
+    ~total:10 ~priced:false (5, 0)
+;;
+
+let test_invalid_lifetime_preserves_subtotal () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":-1}|}
+    ~total:5 ~priced:true (5, 0)
+;;
+
+let test_fresh_lifetimes_after_flat_count () =
+  let refresh middle =
+    exercise_anthropic_lifetimes
+      ~start:{|"cache_creation_input_tokens":0|}
+      ~middle
+      ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
+      ~total:12 ~priced:true (5, 7)
+  in
+  refresh {|"cache_creation":{"ephemeral_5m_input_tokens":5}|};
+  refresh {|"cache_creation_input_tokens":-1,"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+;;
+
+let test_malformed_lifetime_does_not_rollback_sibling () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~middle:{|"cache_creation":{"ephemeral_5m_input_tokens":6,"ephemeral_1h_input_tokens":-1}|}
+    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
+    ~total:13 ~priced:true (6, 7)
+;;
+
+let test_valid_lifetimes_after_invalid_flat () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":-1|}
+    ~update:{|"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":7}|}
+    ~total:12 ~priced:true (5, 7)
+;;
+
+let test_bad_flat_after_valid_lifetime () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~update:{|"cache_creation_input_tokens":-1|}
+    ~total:5 ~priced:true (5, 0)
+;;
+
+let openai_bad_bucket =
+  {|"cache_write_tokens":10,"cache_write_tokens_details":{"ttl_30m_tokens":10,"ttl_12h_tokens":-1}|}
+
+let chat_writes ~start ~update ~priced =
+  let body =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{|}
+    ^ start ^ "}}}" ^
+    {|
+
+data: {"id":"c","model":"m","choices":[],"usage":{"completion_tokens":2,"prompt_tokens_details":{|}
+    ^ update ^ "}}}\n\ndata: [DONE]\n\n"
+  in
+  exercise_token_usage ~cache_evidence:(Some 10, None) ~cache_priced:priced
+    true "Chat cache update" make_openai_config body [ Some 10, Some 2 ]
+;;
+
+let test_nullable_cache_writes () =
+  let chat fields priced =
+    let body =
+      {|{"id":"c","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{|}
+      ^ fields ^ "}}}"
+    in
+    exercise_token_usage ~cache_priced:priced false "Chat optional writes"
+      make_openai_config body [Some 10, Some 2]
+  in
+  List.iter (fun fields -> chat fields true)
+    [ {|"cache_write_tokens":null,"cache_write_tokens_details":null|}
+    ; {|"cache_write_tokens":10,"cache_write_tokens_details":null|}
+    ; {|"cache_write_tokens":10,"cache_write_tokens_details":{"ttl_30m_tokens":10,"ttl_12h_tokens":null}|} ];
+  List.iter (fun fields -> chat fields false)
+    [ {|"cache_write_tokens":null,"cache_write_tokens":null|}
+    ; {|"cache_write_tokens_details":null,"cache_write_tokens_details":{}|}
+    ; {|"cache_write_tokens":"10"|}
+    ; {|"cache_write_tokens_details":{"ttl_12h_tokens":-1}|} ]
+;;
+
+let test_nullable_chat_write_stream () =
+  let missing = {|"cache_write_tokens":null,"cache_write_tokens_details":null|} in
+  chat_writes ~start:{|"cache_write_tokens":10|} ~update:missing ~priced:true;
+  chat_writes ~start:openai_bad_bucket ~update:missing ~priced:false;
+  chat_writes ~start:missing
+    ~update:{|"cache_write_tokens":10,"cache_write_tokens_details":{"ttl_30m_tokens":10,"ttl_12h_tokens":null}|}
+    ~priced:true
+;;
+
+let test_nullable_anthropic_write_stream () =
+  let missing = {|"cache_creation_input_tokens":null,"cache_creation":null|} in
+  let full = cache_write_snapshot ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":10}|} in
+  exercise_anthropic_lifetimes ~start:missing ~update:full ~total:10 ~priced:true (10, 0);
+  exercise_anthropic_lifetimes ~start:full ~middle:missing ~update:cache_write_snapshot
+    ~total:10 ~priced:true (10, 0)
+;;
+
+let test_nullable_response_writes () =
+  let usage = {|{"input_tokens":12,"output_tokens":3,"input_tokens_details":{"cache_write_tokens":null,"cache_write_tokens_details":null}}|} in
+  let body =
+    {|{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":|} ^ usage ^ "}"
+  in
+  let check stream body =
+    exercise_token_usage ~cache_priced:true stream "nullable Responses write"
+      (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+      body [Some 12, Some 3]
+  in
+  check false body;
+  check true (responses_sse_frame_created ^ responses_sse_frame_text_delta "ok" ^
+    "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" ^ body ^ "}\n\n")
+;;
+
+let test_chat_corrected_total () =
+  chat_writes ~start:{|"cache_write_tokens":-1|} ~update:{|"cache_write_tokens":10|} ~priced:true
+;;
+
+let test_chat_partial_lifetime () =
+  chat_writes ~start:openai_bad_bucket
+    ~update:{|"cache_write_tokens_details":{"ttl_30m_tokens":10}|} ~priced:false;
+  chat_writes ~start:openai_bad_bucket
+    ~update:{|"cache_write_tokens_details":{"ttl_12h_tokens":0}|} ~priced:true
+;;
+
+let test_responses_initial_lifetimes () =
+  let body =
+    {|event: response.created
+data: {"type":"response.created","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"in_progress","usage":{"input_tokens":12,"input_tokens_details":{|}
+    ^ openai_bad_bucket ^ "}}}}" ^ "\n\n" ^ responses_sse_frame_text_delta "ok" ^
+    {|event: response.completed
+data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"output_tokens":3}}}
+
+|}
+  in
+  exercise_token_usage ~cache_evidence:(Some 10, None) ~cache_priced:false true
+    "Responses initial pricing evidence"
+    (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+    body [ Some 12, Some 3 ]
+;;
+
+let test_chat_invalidates_prior_cache_write () =
+  let body =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cache_write_tokens":5}}}
+
+data: {"id":"c","model":"m","choices":[],"usage":{"completion_tokens":2,"prompt_tokens_details":{"cache_write_tokens":-1}}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~cache_evidence:(None, None) ~cache_priced:false true "invalid Chat write"
+    make_openai_config body [ Some 10, Some 2 ]
 ;;
 
 let test_anthropic_cache_observations () =
@@ -7799,7 +8171,30 @@ let () =
         ; test_case "Responses terminal model" `Quick test_terminal_response_model
         ; test_case "sparse cache timing" `Quick test_sparse_timing_observations
         ; test_case "prefill explicit miss" `Quick test_prefill_explicit_miss
+        ; test_case "sparse cache lifetimes" `Quick test_split_anthropic_lifetimes
         ; test_case "cumulative cache" `Quick test_cumulative_anthropic_cache
+        ; test_case "new breakdown replaces older total" `Quick test_new_anthropic_lifetimes
+        ; test_case "invalid cache lifetime on a sync response" `Quick test_cache_write_price_sync
+        ; test_case "invalid cache lifetime on stream start" `Quick test_cache_write_price_start
+        ; test_case "invalid cache lifetime on a later frame" `Quick test_cache_write_price_delta
+        ; test_case "conflicting lifetimes keep spend unknown" `Quick test_contradictory_anthropic_lifetimes
+        ; test_case "partial lifetime preserves total" `Quick test_partial_lifetime_preserves_total
+        ; test_case "an allocated total cannot hide a rejected initial lifetime" `Quick test_full_bucket_in_start
+        ; test_case "an allocated total cannot hide a rejected lifetime update" `Quick test_full_bucket_in_update
+        ; test_case "a subtotal cannot validate a malformed snapshot" `Quick test_subtotal_before_invalid_snapshot
+        ; test_case "invalid lifetime preserves subtotal" `Quick test_invalid_lifetime_preserves_subtotal
+        ; test_case "both updated lifetimes replace flat count" `Quick test_fresh_lifetimes_after_flat_count
+        ; test_case "invalid lifetime keeps the sibling update" `Quick test_malformed_lifetime_does_not_rollback_sibling
+        ; test_case "lifetimes replace invalid flat count" `Quick test_valid_lifetimes_after_invalid_flat
+        ; test_case "a valid Chat total replaces a rejected total" `Quick test_chat_corrected_total
+        ; test_case "Chat reconciles lifetimes independently" `Quick test_chat_partial_lifetime
+        ; test_case "Responses retains initial lifetime evidence" `Quick test_responses_initial_lifetimes
+        ; test_case "nullable cache writes agree with omission" `Quick test_nullable_cache_writes
+        ; test_case "nullable Chat writes preserve preceding evidence" `Quick test_nullable_chat_write_stream
+        ; test_case "nullable Anthropic writes preserve preceding evidence" `Quick test_nullable_anthropic_write_stream
+        ; test_case "nullable Responses writes still price" `Quick test_nullable_response_writes
+        ; test_case "invalid Chat write removes prior count" `Quick test_chat_invalidates_prior_cache_write
+        ; test_case "invalid flat preserves derived writes" `Quick test_bad_flat_after_valid_lifetime
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
         ; test_case "split cache" `Quick test_split_chat_cache

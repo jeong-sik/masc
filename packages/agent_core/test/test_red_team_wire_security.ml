@@ -438,13 +438,13 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
   in
   (match delta_events with
    | [ Llm_provider.Types.MessageDelta { usage = Some u; _ } ] ->
-     check (option int) "sse message_delta input clamped" (Some 0) u.input_tokens;
-     check (option int) "sse message_delta output clamped" (Some 0) u.output_tokens;
-     check (option int) "sse message_delta cache_creation clamped" (Some 0)
+     check (option int) "invalid message_delta input omitted" None u.input_tokens;
+     check (option int) "invalid message_delta output omitted" None u.output_tokens;
+     check (option int) "invalid message_delta cache_creation omitted" None
        u.cache_creation_input_tokens;
-     check (option int) "sse message_delta cache_read clamped" (Some 0)
+     check (option int) "invalid message_delta cache_read omitted" None
        u.cache_read_input_tokens
-   | _ -> fail "expected MessageDelta with clamped usage");
+   | _ -> fail "expected MessageDelta without invalid observations");
   (* OpenAI Chat Completions usage + delta usage *)
   let openai_usage_json =
     `Assoc
@@ -466,7 +466,7 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
    | Some u ->
      check (option int) "openai delta input clamped" (Some 0) u.input_tokens;
      check (option int) "openai delta output clamped" (Some 0) u.output_tokens;
-     check (option int) "openai delta cache_read clamped" (Some 0) u.cache_read_input_tokens
+     check (option int) "invalid OpenAI cache reading omitted" None u.cache_read_input_tokens
    | None -> fail "expected openai delta usage");
   (* OpenAI Responses sync + streaming *)
   let responses_body =
@@ -488,13 +488,13 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
       (Some "response.completed")
       (Printf.sprintf {|{"type":"response.completed","response":%s}|} responses_body)
   in
-  check bool "responses stream clamps usage to >= 0" true
+  check bool "Responses stream keeps counts non-negative and omits an invalid cache reading" true
     (List.exists
        (function
          | Llm_provider.Types.MessageDelta { usage = Some u; _ } ->
            u.input_tokens = Some 0
            && u.output_tokens = Some 0
-           && u.cache_read_input_tokens = Some 0
+           && u.cache_read_input_tokens = None
          | _ -> false)
        revents)
 ;;
@@ -583,7 +583,7 @@ let () =
             test_saturating_non_negative_helpers_and_usage_addition
         ; test_case "Ollama wire and backend tolerate floats/intlit and clamp negatives" `Quick
             test_ollama_tolerant_numbers_and_non_negative_clamping
-        ; test_case "all provider usage parsers clamp negative counts" `Quick
+        ; test_case "provider usage omits invalid evidence and keeps compatibility counts nonnegative" `Quick
             test_provider_usage_parsers_clamp_negatives_and_saturate
         ; test_case "Pricing, Metrics, and Agent_turn clamp negatives and saturate" `Quick
             test_pricing_metrics_and_agent_turn_clamp_negatives_and_overflow

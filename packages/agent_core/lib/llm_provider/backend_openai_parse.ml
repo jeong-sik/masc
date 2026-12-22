@@ -374,11 +374,6 @@ let delta_usage ~cache_n json : Types.delta_usage option =
   let usage = json |> member "usage" in
   if usage = `Null then None
   else
-    let prompt_details =
-      match usage |> member "prompt_tokens_details" with
-      | `Assoc _ as details -> Some details
-      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-    in
     let clamp_opt = Option.map Json_util.clamp_non_negative in
     let input_tokens =
       member_int_fallback usage [ "prompt_tokens"; "input_tokens" ] |> clamp_opt
@@ -387,28 +382,7 @@ let delta_usage ~cache_n json : Types.delta_usage option =
           : Types.reported_cache_usage =
       Provider_http_codec.Cache_usage.chat ?cache_n usage
     in
-    let cache_write_breakdown =
-      match prompt_details with
-      | Some details ->
-        (match details |> member "cache_write_tokens_details" with
-         | `Assoc _ as ttl_details ->
-           let default_tokens =
-             member_int_fallback ttl_details [ "ttl_30m_tokens" ] |> clamp_opt
-           in
-           let extended_tokens =
-             member_int_fallback ttl_details [ "ttl_12h_tokens" ] |> clamp_opt
-           in
-           (match default_tokens, extended_tokens with
-            | None, None -> None
-            | Some _, _ | _, Some _ ->
-              Some
-                { Types.provider_default_input_tokens = Option.value default_tokens ~default:0
-                ; one_hour_input_tokens = 0
-                ; twelve_hour_input_tokens = Option.value extended_tokens ~default:0
-                })
-         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None)
-      | None -> None
-    in
+    let cache_write_breakdown = Provider_http_codec.Cache_usage.chat_breakdown usage in
     let reasoning_tokens =
       match usage |> member "completion_tokens_details" with
       | `Assoc _ as details ->

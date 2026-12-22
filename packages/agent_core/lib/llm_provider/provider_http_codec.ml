@@ -138,12 +138,23 @@ module Field = struct
     | _ -> Invalid
   ;;
 
-  let count json name =
-    match member name json with
+  let as_count = function
     | Reported (`Int n) when n >= 0 -> Reported n
     | Absent -> Absent
     | Invalid | Reported _ -> Invalid
   ;;
+
+  let count json name = as_count (member name json)
+
+  (* Resolve key uniqueness before interpreting a nullable provider field.
+     A duplicate null is still ambiguous. *)
+  let optional_member name json =
+    match member name json with
+    | Absent | Reported `Null -> Absent
+    | (Reported _ | Invalid) as field -> field
+  ;;
+
+  let optional_count json name = as_count (optional_member name json)
 
   let agree a b =
     match a, b with
@@ -161,16 +172,36 @@ module Field = struct
     | Reported fields -> count fields key
   ;;
 
-  let replace previous = function Absent -> previous | (Reported _ | Invalid) as n -> n
+  let replace codec previous next =
+    match next with
+    | Absent -> previous
+    | Reported _ -> next
+    | Invalid ->
+      (* An Anthropic event consumer overlays optional, cumulative fields.
+         Malformed updates have no representation as a new counter. *)
+      (match codec with
+       | Anthropic_messages ->
+         (match previous with Reported _ -> previous | Absent | Invalid -> Invalid)
+       | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+         Invalid)
+  ;;
 end
 
 module Cache_usage = struct
   open Field
 
-  type counts = { read : int field; creation : int field }
+  type counts =
+    { read : int field
+    ; creation : int field
+    ; short : int field
+    ; long : int field
+    ; newer_lifetime : Types.cache_write_lifetime option
+    }
 
-  let empty = { read = Absent; creation = Absent }
-  let invalid = { read = Invalid; creation = Invalid }
+  let empty =
+    { read = Absent; creation = Absent; short = Absent; long = Absent; newer_lifetime = None }
+  let invalid =
+    { read = Invalid; creation = Invalid; short = Invalid; long = Invalid; newer_lifetime = None }
 
   let timing json = nested json "timings" "cache_n"
   let timing_count json = value (timing json)
@@ -180,74 +211,196 @@ module Cache_usage = struct
     add exclusive (add creation read)
   ;;
 
+  (* [short] and [long] are the provider's two lifetime counters. Only
+     Anthropic defines a creation total in terms of those counters. *)
+  let write_buckets ~read name usage =
+    match optional_member name usage with
+    | Absent -> fun _ -> Absent
+    | Invalid -> fun _ -> Invalid
+    | Reported counters -> read counters
+  ;;
+
+  let openai_fields key usage =
+    match optional_member key usage with
+    | Absent -> empty
+    | Invalid -> invalid
+    | Reported details ->
+      let bucket = write_buckets ~read:optional_count "cache_write_tokens_details" details in
+      { empty with read = count details "cached_tokens"
+      ; creation = optional_count details "cache_write_tokens"
+      ; short = bucket "ttl_30m_tokens"; long = bucket "ttl_12h_tokens" }
+  ;;
+
   let chat_fields usage =
-    { read = agree (count usage "prompt_cache_hit_tokens")
-               (nested usage "prompt_tokens_details" "cached_tokens")
-    ; creation = nested usage "prompt_tokens_details" "cache_write_tokens"
-    }
+    let fields = openai_fields "prompt_tokens_details" usage in
+    { fields with read = agree (count usage "prompt_cache_hit_tokens") fields.read }
   ;;
 
-  let responses_fields usage =
-    { read = nested usage "input_tokens_details" "cached_tokens"
-    ; creation = nested usage "input_tokens_details" "cache_write_tokens"
-    }
-  ;;
-
-  let anthropic_fields usage =
-    let short = nested usage "cache_creation" "ephemeral_5m_input_tokens" in
-    let long = nested usage "cache_creation" "ephemeral_1h_input_tokens" in
-    let creation =
-      match count usage "cache_creation_input_tokens" with
-      | (Reported _ | Invalid) as total -> total
-      | Absent ->
-        (match short, long with
-         | Invalid, _ | _, Invalid -> Invalid
-         | Absent, n | n, Absent -> n
-         | Reported a, Reported b -> Reported (Json_util.saturating_add_non_negative a b))
-    in
-    creation, short, long
-  ;;
+  let responses_fields = openai_fields "input_tokens_details"
 
   let anthropic_read_field usage = count usage "cache_read_input_tokens"
 
-  let observe codec previous usage =
-    let next =
-      match codec with
-      | Openai_chat | Glm_chat -> chat_fields usage
-      | Openai_responses -> responses_fields usage
-      | Anthropic_messages ->
-        let creation, _, _ = anthropic_fields usage in
-        { read = anthropic_read_field usage; creation }
-      | Gemini_generate_content ->
-        { read = count usage "cachedContentTokenCount"; creation = Absent }
-      | Ollama_chat -> empty
-    in
-    { read = replace previous.read next.read
-    ; creation = replace previous.creation next.creation
+  let anthropic_fields usage =
+    (* The creation total and object are nullable. A counter supplied
+       inside CacheCreation must still be a nonnegative integer. *)
+    let bucket = write_buckets ~read:count "cache_creation" usage in
+    { empty with read = anthropic_read_field usage
+    ; creation = optional_count usage "cache_creation_input_tokens"
+    ; short = bucket "ephemeral_5m_input_tokens"
+    ; long = bucket "ephemeral_1h_input_tokens"
     }
   ;;
 
-  let resolve ?input_tokens ?cache_n fields : Types.reported_cache_usage =
+  let of_usage codec usage =
+    match codec with
+    | Openai_chat | Glm_chat -> chat_fields usage
+    | Openai_responses -> responses_fields usage
+    | Anthropic_messages -> anthropic_fields usage
+    | Gemini_generate_content ->
+      { empty with read = count usage "cachedContentTokenCount" }
+    | Ollama_chat -> empty
+  ;;
+
+  let total_creation fields =
+    match fields.creation with
+    | (Reported _ | Invalid) as total -> total
+    | Absent ->
+      (match fields.short, fields.long with
+       | Invalid, _ | _, Invalid -> Invalid
+       | Absent, n | n, Absent -> n
+       | Reported a, Reported b -> Reported (Json_util.saturating_add_non_negative a b))
+  ;;
+
+  (* A flat total is a snapshot. A single newer lifetime cannot replace it.
+     Retain which bucket arrived since that snapshot until the other arrives,
+     possibly on another frame. A new flat count starts a fresh comparison. *)
+  let merge_creation previous next : int field * Types.cache_write_lifetime option =
+    match next.creation with
+    | Reported _ -> next.creation, None
+    | Invalid when Option.is_none (value (total_creation previous)) ->
+      (* An invalid initial total contradicts a same-frame breakdown. *)
+      Invalid, None
+    | Invalid | Absent ->
+      (* A later malformed total cannot supersede an established reading.
+         Valid lifetime updates alongside it still count towards refresh. *)
+      match previous.creation with
+      | Absent -> Absent, None
+      | (Invalid | Reported _) as creation ->
+        let updated field lifetime =
+          match field with
+          | Reported _ -> true
+          | Absent | Invalid -> previous.newer_lifetime = Some lifetime
+        in
+        match updated next.short Types.Provider_default, updated next.long Types.One_hour with
+        | true, true -> Absent, None
+        | true, false -> creation, Some Types.Provider_default
+        | false, true -> creation, Some Types.One_hour
+        | false, false -> creation, None
+  ;;
+
+  let merge codec previous next =
+    let read = replace codec previous.read next.read in
+    match codec with
+    | Anthropic_messages ->
+      (* An unusable update must not erase an established subtotal or discard
+         the other lifetime's new value. Keep the two updates independent. *)
+      let lifetime prior update =
+        match update with
+        | Invalid when Option.is_none (value next.creation)
+                       && previous.creation = Absent
+                       && Option.is_some (value (total_creation previous)) ->
+          (* A subtotal derived from valid lifetimes remains evidence even
+             if a sibling update is malformed. An explicit flat total alone
+             cannot vouch for any particular lifetime. *)
+          prior
+        | Absent | Invalid | Reported _ -> replace codec prior update
+      in
+      let creation, newer_lifetime = merge_creation previous next in
+      { read; creation; newer_lifetime
+      ; short = lifetime previous.short next.short
+      ; long = lifetime previous.long next.long
+      }
+    | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+      { empty with read; creation = replace codec previous.creation next.creation
+      ; short = replace codec previous.short next.short
+      ; long = replace codec previous.long next.long }
+  ;;
+
+  let resolve ?input_tokens ?cache_n codec fields : Types.reported_cache_usage =
     let cache_read_input_tokens =
       match fields.read with
       | Absent -> Types.cache_read_from_timing ~input_tokens ~cache_n
       | (Invalid | Reported _) as field -> value field
     in
-    { cache_read_input_tokens; cache_creation_input_tokens = value fields.creation }
+    let total = match codec with
+      | Anthropic_messages -> total_creation fields
+      | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+        fields.creation
+    in
+    { cache_read_input_tokens; cache_creation_input_tokens = value total }
   ;;
 
   let chat ?cache_n usage =
     let input_tokens = value (aliases usage "prompt_tokens" "input_tokens") in
-    resolve ?input_tokens ?cache_n (chat_fields usage)
+    resolve ?input_tokens ?cache_n Openai_chat (chat_fields usage)
   ;;
 
-  let responses usage = resolve (responses_fields usage)
+  let responses usage = resolve Openai_responses (responses_fields usage)
 
-  let anthropic_creation usage =
-    let total, short, long = anthropic_fields usage in
-    value total, value short, value long
+  (* A missing lifetime contributes no allocated tokens. A rejected one
+     also prevents pricing, even if its siblings account for the total. *)
+  let allocation ~creation ~default ~hour ~extended =
+    let amount field = Option.value (value field) ~default:0 in
+    let record key field fields =
+      match field with Invalid -> key :: fields | Absent | Reported _ -> fields
+    in
+    if default = Absent && hour = Absent && extended = Absent && creation <> Invalid
+    then None
+    else
+      Some
+        { Types.provider_default_input_tokens = amount default
+        ; one_hour_input_tokens = amount hour
+        ; twelve_hour_input_tokens = amount extended
+        ; rejected_fields =
+            [] |> record Types.Twelve_hour_bucket extended |> record Types.One_hour_bucket hour
+               |> record Types.Default_bucket default |> record Types.Write_total creation
+        }
   ;;
 
+  let openai_allocation fields =
+    allocation ~creation:fields.creation ~default:fields.short ~hour:Absent ~extended:fields.long
+  ;;
+
+  let chat_breakdown usage = openai_allocation (chat_fields usage)
+  let responses_breakdown usage = openai_allocation (responses_fields usage)
+
+  type cache_creation_breakdown =
+    { total_input_tokens : int option
+    ; ephemeral_5m_input_tokens : int option
+    ; ephemeral_1h_input_tokens : int option
+    ; inferred_write_lifetime : Types.cache_write_lifetime option
+    ; cache_write_breakdown : Types.cache_write_breakdown option
+    }
+
+  let creation_breakdown counts =
+    let total_input_tokens = value (total_creation counts) in
+    let ephemeral_5m_input_tokens = value counts.short in
+    let ephemeral_1h_input_tokens = value counts.long in
+    let short = Option.value ephemeral_5m_input_tokens ~default:0 in
+    let long = Option.value ephemeral_1h_input_tokens ~default:0 in
+    let cache_write_breakdown =
+      allocation ~creation:counts.creation ~default:counts.short ~hour:counts.long ~extended:Absent
+    in
+    let inferred_write_lifetime =
+      if long > 0 then Some Types.One_hour
+      else if short > 0 then Some Types.Provider_default
+      else None
+    in
+    { total_input_tokens; ephemeral_5m_input_tokens; ephemeral_1h_input_tokens
+    ; inferred_write_lifetime; cache_write_breakdown }
+  ;;
+
+  let anthropic_creation usage = creation_breakdown (anthropic_fields usage)
   let anthropic_read usage = value (anthropic_read_field usage)
 end
 
@@ -269,19 +422,15 @@ module Token_usage = struct
 
   let details json name = nested json name "reasoning_tokens"
 
-  let observe codec previous json =
+  let frame codec json =
     let envelope =
       match codec with
-      | Openai_chat | Glm_chat ->
-        (match json with `List (first :: _) -> first | _ -> json)
-      | Anthropic_messages | Openai_responses | Ollama_chat | Gemini_generate_content -> json
+      | Openai_chat | Glm_chat -> (match json with `List (first :: _) -> first | _ -> json)
+      | Anthropic_messages | Openai_responses | Gemini_generate_content | Ollama_chat -> json
     in
-    let previous = match codec with
-      | Openai_chat | Glm_chat ->
-        (match Cache_usage.timing envelope with
-         | Absent -> previous
-         | (Reported _ | Invalid) as timing -> { previous with timing })
-      | Anthropic_messages | Openai_responses | Gemini_generate_content | Ollama_chat -> previous
+    let timing = match codec with
+      | Openai_chat | Glm_chat -> Cache_usage.timing envelope
+      | Anthropic_messages | Openai_responses | Gemini_generate_content | Ollama_chat -> Absent
     in
     let usage = match codec with
       | Gemini_generate_content -> member "usageMetadata" envelope
@@ -290,40 +439,105 @@ module Token_usage = struct
         member "usage" envelope
     in
     match usage with
-    | Absent | Reported `Null -> previous
+    | Absent | Reported `Null -> if timing = Absent then empty else { empty with timing }
     | Invalid -> invalid
     | Reported fields ->
-      let cache = Cache_usage.observe codec previous.cache fields in
+      let cache = Cache_usage.of_usage codec fields in
       (match codec with
        | Openai_chat | Glm_chat ->
-         { cache
-         ; timing = previous.timing
-         ; input = replace previous.input (aliases fields "prompt_tokens" "input_tokens")
-         ; output = replace previous.output (aliases fields "completion_tokens" "output_tokens")
-         ; reasoning = replace previous.reasoning (details fields "completion_tokens_details")
+         { cache; timing
+         ; input = aliases fields "prompt_tokens" "input_tokens"
+         ; output = aliases fields "completion_tokens" "output_tokens"
+         ; reasoning = details fields "completion_tokens_details"
          }
        | Anthropic_messages | Openai_responses ->
-         { cache
-         ; timing = previous.timing
-         ; input = replace previous.input (count fields "input_tokens")
-         ; output = replace previous.output (count fields "output_tokens")
-         ; reasoning = replace previous.reasoning (details fields "output_tokens_details")
+         { cache; timing
+         ; input = count fields "input_tokens"
+         ; output = count fields "output_tokens"
+         ; reasoning = details fields "output_tokens_details"
          }
        | Gemini_generate_content ->
-         { cache
-         ; timing = previous.timing
-         ; input = replace previous.input (count fields "promptTokenCount")
-         ; output = replace previous.output (count fields "candidatesTokenCount")
-         ; reasoning = replace previous.reasoning (count fields "thoughtsTokenCount")
+         { cache; timing
+         ; input = count fields "promptTokenCount"
+         ; output = count fields "candidatesTokenCount"
+         ; reasoning = count fields "thoughtsTokenCount"
          }
        | Ollama_chat ->
-         (* Each reading is a snapshot, including a cache-only one. *)
-         { cache
-         ; timing = previous.timing
+         { cache; timing
          ; input = count fields "prompt_eval_count"
          ; output = count fields "eval_count"
          ; reasoning = Absent
          })
+  ;;
+
+  let merge codec previous next =
+    if next == empty then previous
+    else if previous == empty then next
+    else
+      { input = replace codec previous.input next.input
+      ; output = replace codec previous.output next.output
+      ; reasoning = replace codec previous.reasoning next.reasoning
+      ; timing = replace codec previous.timing next.timing
+      ; cache = Cache_usage.merge codec previous.cache next.cache
+      }
+  ;;
+
+  let observe codec previous json =
+    let next = frame codec json in
+    match codec with
+    | Ollama_chat -> next
+    | Openai_chat | Glm_chat | Anthropic_messages | Openai_responses | Gemini_generate_content ->
+      merge codec previous next
+  ;;
+
+  let inclusive_input observed =
+    Option.map
+      (fun exclusive ->
+        Cache_usage.anthropic_input ~exclusive
+          ~creation:(Option.value (value (Cache_usage.total_creation observed.cache)) ~default:0)
+          ~read:(Option.value (value observed.cache.read) ~default:0))
+      (value observed.input)
+  ;;
+
+  let anthropic_event previous json =
+    let update = frame Anthropic_messages json in
+    let observed = merge Anthropic_messages previous update in
+    let creation = update.cache.creation <> Absent || update.cache.short <> Absent
+                   || update.cache.long <> Absent in
+    let input = creation || update.input <> Absent || update.cache.read <> Absent in
+    let writes = Cache_usage.creation_breakdown observed.cache in
+    let delta : Types.delta_usage =
+      { input_tokens = (if input then inclusive_input observed else None)
+      ; output_tokens = value update.output
+      ; cache_creation_input_tokens = (if creation then writes.total_input_tokens else None)
+      ; cache_read_input_tokens = value update.cache.read
+      ; cache_write_lifetime = (if creation then writes.inferred_write_lifetime else None)
+      ; cache_write_breakdown = (if creation then writes.cache_write_breakdown else None)
+      ; reasoning_tokens = None
+      ; gateway_spend = None
+      ; cost_usd = None
+      }
+    in
+    observed, delta
+  ;;
+
+  let project_event codec observed (event : Types.sse_event) =
+    match event with
+    | MessageDelta ({ usage = Some delta; _ } as frame) ->
+      (match codec with
+       | Openai_chat | Glm_chat | Openai_responses ->
+         let usage = { delta with
+           cache_creation_input_tokens = value observed.cache.creation
+         ; cache_write_breakdown = Cache_usage.openai_allocation observed.cache }
+         in
+         Types.MessageDelta { frame with usage = Some usage }
+       | Anthropic_messages | Gemini_generate_content | Ollama_chat -> event)
+    | MessageDelta { usage = None; _ } | MessageStart _ | Connected | MessageStop
+    | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
+    | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
+    | Timeout _ | StreamIncomplete _ | SSEError _ | NDJSONError _ | SSEParseFailed _
+    | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _ | SSEUnknownEventType _
+    | SSEUnsupportedPart _ | SSEUnsupportedResponse _ -> event
   ;;
 
   let prefill_cache_hit observed response =
@@ -338,6 +552,15 @@ module Token_usage = struct
 
   let attach codec observed (response : Types.api_response) =
     let base = Option.value response.telemetry ~default:Types.default_inference_telemetry in
+    let base = match codec with
+      | Anthropic_messages ->
+        let writes = Cache_usage.creation_breakdown observed.cache in
+        { base with cache_write_lifetime = writes.inferred_write_lifetime
+                  ; cache_write_breakdown = writes.cache_write_breakdown }
+      | Openai_chat | Glm_chat | Openai_responses ->
+        { base with cache_write_breakdown = Cache_usage.openai_allocation observed.cache }
+      | Gemini_generate_content | Ollama_chat -> base
+    in
     let cache_n = value observed.timing in
     let timings, reported_cache_usage =
       match codec with
@@ -349,9 +572,9 @@ module Token_usage = struct
         let timings = Option.map (fun (t : Types.inference_timings) -> { t with cache_n })
             base.timings in
         timings,
-        Some (Cache_usage.resolve ?cache_n ?input_tokens:(value observed.input) observed.cache)
+        Some (Cache_usage.resolve ?cache_n ?input_tokens:(value observed.input) codec observed.cache)
       | Anthropic_messages | Openai_responses | Gemini_generate_content ->
-        base.timings, Some (Cache_usage.resolve observed.cache)
+        base.timings, Some (Cache_usage.resolve codec observed.cache)
     in
     let usage =
       match response.usage, reported_cache_usage with
@@ -360,11 +583,7 @@ module Token_usage = struct
         let cache_creation_input_tokens = Option.value captured.cache_creation_input_tokens ~default:0 in
         let input_tokens =
           match codec with
-          | Anthropic_messages ->
-            (* All three counters are cumulative and can change on distinct
-               frames. Normalize the final exclusive input exactly once. *)
-            Cache_usage.anthropic_input ~exclusive:(Option.value (value observed.input) ~default:0)
-              ~creation:cache_creation_input_tokens ~read:cache_read_input_tokens
+          | Anthropic_messages -> Option.value (inclusive_input observed) ~default:0
           | Openai_chat | Glm_chat | Ollama_chat | Gemini_generate_content | Openai_responses ->
             u.input_tokens
         in
@@ -400,6 +619,51 @@ module Token_usage = struct
     | Some _ | None -> None
   ;;
 end
+
+let%test_unit "Anthropic cumulative counters replay every pair of partial updates" =
+  let open Token_usage in
+  let readings = [None; Some 0; Some 5; Some (-1)] in
+  let add name value fields =
+    match value with None -> fields | Some n -> (name, `Int n) :: fields
+  in
+  let cases =
+    List.concat_map (fun read ->
+      List.concat_map (fun total ->
+        List.concat_map (fun short ->
+          List.map (fun long ->
+            let lifetimes =
+              [] |> add "ephemeral_1h_input_tokens" long |> add "ephemeral_5m_input_tokens" short
+            in
+            let usage = [ "input_tokens", `Int 3; "cache_creation", `Assoc lifetimes ]
+              |> add "cache_read_input_tokens" read |> add "cache_creation_input_tokens" total in
+            `Assoc [ "usage", `Assoc usage ])
+            readings) readings) readings) readings
+  in
+  let input_only =
+    observe Anthropic_messages empty (`Assoc [ "usage", `Assoc [ "input_tokens", `Int 3 ] ])
+  in
+  let counters observed =
+    inclusive_input observed, Cache_usage.resolve Anthropic_messages observed.cache
+  in
+  List.iter (fun packet ->
+    let first = observe Anthropic_messages empty packet in
+    let after_input, _ = anthropic_event input_only packet in
+    assert (counters first = counters after_input);
+    let input, cache = counters first in
+    List.iter (fun next ->
+      let updated, delta = anthropic_event first next in
+      let overlay original = function None -> original | Some _ as value -> value in
+      let replayed : Types.reported_cache_usage =
+        { cache_creation_input_tokens =
+            overlay cache.cache_creation_input_tokens delta.cache_creation_input_tokens
+        ; cache_read_input_tokens =
+            overlay cache.cache_read_input_tokens delta.cache_read_input_tokens
+        }
+      in
+      assert (counters updated = (overlay input delta.input_tokens, replayed)))
+      cases)
+    cases
+;;
 
 module Stream_model = struct
   type observation = Missing | Reported of string | Conflict

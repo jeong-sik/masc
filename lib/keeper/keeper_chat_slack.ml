@@ -1292,13 +1292,8 @@ let adapter_loop_with_transport
   let queue_media item =
     match Reply_media.add ~max_files:Slack_rest_client.max_files_per_upload !acc_media item with
     | Ok batch -> acc_media := batch
-    | Error limit ->
-      let detail =
-        match limit with
-        | Reply_media.File_count -> "Slack reply exceeded its file count"
-        | Total_bytes -> "Slack reply exceeded its total file budget"
-      in
-      remember_missing (Other detail)
+    | Error Reply_media.Total_bytes ->
+      remember_missing (Other "Slack reply exceeded its total file budget")
   in
   let resolve_file ~token load =
     protect token;

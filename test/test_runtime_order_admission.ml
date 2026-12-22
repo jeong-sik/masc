@@ -179,12 +179,63 @@ let test_a_fault_names_its_step () =
     {|service = "own", model = "short"|};
   refuse "an effort the client's model does not take" ~path:(at ".effort") (short ^ {|, effort = "high"|});
   refuse "an effort the API's model does not take" ~path:(at ".effort") (wired ^ {|, effort = "medium"|});
+  refuse
+    "reasoning turned off on a wire whose levels do not include it"
+    ~path:(at "")
+    (wired ^ {|, effort = "none"|});
   check
     (list string)
     "every fault at once"
     [ "runtime.orders.main.steps.1.model"; "runtime.orders.main.steps.2.effort" ]
     (refused
        (config [ {|service = "claude-code", model = "unheard-of"|}; short ^ {|, effort = "high"|} ]))
+;;
+
+(* The client's own flags bound what a step may ask, with a row for the model
+   or without one. *)
+let test_claude_code_has_levels_of_its_own () =
+  let described =
+    "[runtime.services.claude-code.models.newer]\nmax-context = 500000\n"
+  in
+  let newer = {|service = "claude-code", model = "newer"|} in
+  check
+    (list (pair string int))
+    "thinking turned off, and a level of a model without a row"
+    [ "subscription.roomy-none", 1000000; "subscription.newer-max", 500000 ]
+    (windows (described ^ config [ roomy ^ {|, effort = "none"|}; newer ^ {|, effort = "max"|} ]));
+  check
+    (list string)
+    "a level the client has no flag for"
+    [ at ".effort" ]
+    (refused (described ^ config [ roomy; newer ^ {|, effort = "ultra"|} ]))
+;;
+
+(* An ACP client says which levels it takes when a session starts, so a save
+   cannot tell. *)
+let test_an_acp_step_waits_for_its_session () =
+  let grok =
+    "[providers.grok]\nprotocol = \"acp\"\ndriver = \"grok_build\"\ncommand = \"grok\"\n\n\
+     [runtime.services.grok_build.models.quick]\nmax-context = 200000\n"
+  in
+  check
+    (list (pair string int))
+    "any level is written as asked"
+    [ "grok.quick-max", 200000 ]
+    (windows (grok ^ config [ {|service = "grok_build", model = "quick", effort = "max"|} ]))
+;;
+
+(* A binding's own number stands under the same bound as a step's. *)
+let test_a_binding_keeps_to_the_client's_window () =
+  check
+    int
+    "a Codex row caps a wider number"
+    272000
+    (List.assoc
+       "codex-one.short"
+       (windows
+          (accounts
+           ^ "[models.short]\ntools-support = true\nmax-context = 1050000\n\n[codex-one.short]\n\n\
+              [runtime]\ndefault = \"codex-one.short\"\n")))
 ;;
 
 let test_a_step_is_judged_before_its_account_comes () =
@@ -249,6 +300,9 @@ let () =
       , [ case "each service has its own window" test_each_service_has_its_own_window
         ; case "a fault names its step" test_a_fault_names_its_step
         ; case "a step is judged before its account comes" test_a_step_is_judged_before_its_account_comes
+        ; case "Claude Code has levels of its own" test_claude_code_has_levels_of_its_own
+        ; case "an ACP step waits for its session" test_an_acp_step_waits_for_its_session
+        ; case "a binding keeps to the client's window" test_a_binding_keeps_to_the_client's_window
         ; case "a window the client does not take" test_a_window_the_client_does_not_take
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
         ; test_case

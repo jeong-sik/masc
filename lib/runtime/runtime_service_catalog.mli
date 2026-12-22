@@ -17,8 +17,9 @@ val efforts :
   Runtime_service.t ->
   model:string ->
   Llm_provider.Reasoning_effort.t list option
-(** The efforts the model takes there. [None] when the catalog does not say,
-    and for an ACP client, which offers its own when a session starts. *)
+(** The efforts the model takes there. [None] when nobody says: the catalog
+    has no list for it, or an ACP client offers its own when a session
+    starts. *)
 
 val client_row :
   Runtime_service.t -> model:string -> Llm_provider.Capabilities.capabilities option

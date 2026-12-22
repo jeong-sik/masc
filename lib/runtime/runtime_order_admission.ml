@@ -16,17 +16,19 @@ let window_fault made : Refusal.step_fault option =
 
 (* What the step says about thinking, first against the efforts the model is
    known to take and then as the request it comes to. A step that says nothing
-   leaves the service to its own default. *)
+   leaves the service to its own default. A step that only turns reasoning off
+   has no level, so only the request can say whether the wire has a switch. *)
 let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option =
-  let request () =
-    List.find_map Runtime_config_validation.request_refusal made
-    |> Option.map (fun reason -> Refusal.Request_refused reason)
-  in
-  match step.effort, step.thinking, takes with
-  | None, None, (Some _ | None) -> None
-  | Some effort, (Some _ | None), Some takes when not (List.exists (Effort.equal effort) takes) ->
+  let level, _ = reasoning_of_step step in
+  match level, takes with
+  | Some level, Some takes when not (List.exists (Effort.equal level) takes) ->
     Some (Refusal.Effort_not_taken takes)
-  | Some _, (Some _ | None), (Some _ | None) | None, Some _, (Some _ | None) -> request ()
+  | Some _, (Some _ | None) | None, (Some _ | None) ->
+    (match step.effort, step.thinking with
+     | None, None -> None
+     | Some _, (Some _ | None) | None, Some _ ->
+       List.find_map Runtime_config_validation.request_refusal made
+       |> Option.map (fun reason -> Refusal.Request_refused reason))
 ;;
 
 let step_faults ~snapshot ~knows ~described ~made (step : order_step) : Refusal.step_fault list =

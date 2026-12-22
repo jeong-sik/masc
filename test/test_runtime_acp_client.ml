@@ -683,7 +683,10 @@ import json, os, sys
 with open(sys.argv[1], "w") as out:
     json.dump(sys.argv[2:], out)
 with open(sys.argv[1] + ".env", "w") as out:
-    json.dump({"HOME": os.environ.get("HOME")}, out)
+    data = os.path.expanduser("~/.local/share/muse/")
+    unpacked = [data + name for name in ("skills/bundled", "plugins/cache/builtin")]
+    json.dump({"HOME": os.environ.get("HOME"),
+               "unpacked": [os.readlink(p) if os.path.islink(p) else None for p in unpacked]}, out)
 for line in sys.stdin:
     request = json.loads(line)
     if "id" in request:
@@ -6174,10 +6177,13 @@ let test_muse_host_starts_in_the_home_it_is_given () =
      = Unix.S_LNK)
 ;;
 
-let test_muse_host_given_no_home_leaves_only_what_muse_unpacked () =
+(* Starts a stand-in host with no [muse_home] under [config_home], the user's
+   config folder. The answer is the HOME made for it and where its two folders
+   for what muse unpacks led. *)
+let muse_host_given_no_home ?native_posture ~config_home () =
+  with_variable "XDG_CONFIG_HOME" config_home @@ fun () ->
   let cwd = Filename.temp_dir "masc-muse-made-home-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) @@ fun () ->
-  with_variable "XDG_CONFIG_HOME" cwd @@ fun () ->
   let script = muse_stand_in_host ~dir:cwd and argv_file = Filename.concat cwd "argv" in
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
@@ -6190,18 +6196,39 @@ let test_muse_host_given_no_home_leaves_only_what_muse_unpacked () =
   in
   Eio.Switch.run (fun sw ->
     match
-      Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config ()
+      Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+        ?native_posture ()
     with
     | Error err -> fail (Runtime_acp_client.error_to_string err)
     | Ok client -> Runtime_acp_client.close client);
-  let home =
-    Yojson.Safe.from_file (argv_file ^ ".env")
-    |> Yojson.Safe.Util.member "HOME"
-    |> Yojson.Safe.Util.to_string
-  in
+  let seen = Yojson.Safe.from_file (argv_file ^ ".env") in
+  ( Yojson.Safe.Util.(member "HOME" seen |> to_string)
+  , Yojson.Safe.Util.(member "unpacked" seen |> to_list |> List.map to_string_option) )
+;;
+
+let test_muse_host_given_no_home_leaves_only_what_muse_unpacked () =
+  let config_home = Filename.temp_dir "masc-muse-config-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree config_home) @@ fun () ->
+  let shared name = Filename.concat config_home ("masc/official-clients/muse-unpacked/" ^ name) in
+  let home, unpacked = muse_host_given_no_home ~config_home () in
+  check (list (option string)) "the host found the shared folders"
+    [ Some (shared "skills"); Some (shared "plugins") ] unpacked;
   check bool "the HOME made for the host is gone" false (Sys.file_exists home);
-  check bool "the shared skills folder stays" true
-    (Sys.is_directory (Filename.concat cwd "masc/official-clients/muse-unpacked/skills"))
+  check bool "the shared skills folder stays" true (Sys.is_directory (shared "skills"));
+  let _, unpacked =
+    muse_host_given_no_home ~native_posture:Runtime_native_tools.Native_full ~config_home () in
+  check (list (option string)) "a host whose tools write anywhere has its own copy"
+    [ None; None ] unpacked
+;;
+
+let test_muse_host_starts_where_nothing_can_be_shared () =
+  let config_home = Filename.temp_dir "masc-muse-config-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree config_home) @@ fun () ->
+  Fs_compat.mkdir_p (Filename.concat config_home "masc");
+  Out_channel.with_open_bin (Filename.concat config_home "masc/official-clients") ignore;
+  let home, unpacked = muse_host_given_no_home ~config_home () in
+  check (list (option string)) "the host started and unpacks its own copy" [ None; None ] unpacked;
+  check bool "the HOME made for the host is gone" false (Sys.file_exists home)
 ;;
 
 let test_grok_home_environment () =
@@ -9842,6 +9869,8 @@ let () =
             test_muse_host_starts_in_the_home_it_is_given
         ; test_case "Muse host given no HOME" `Quick
             test_muse_host_given_no_home_leaves_only_what_muse_unpacked
+        ; test_case "Muse host starts where nothing can be shared" `Quick
+            test_muse_host_starts_where_nothing_can_be_shared
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment
         ; test_case "Grok Build HOME files" `Quick test_grok_home_files
         ; test_case "Grok Build profile tools by posture" `Quick test_grok_profile_tools_by_posture

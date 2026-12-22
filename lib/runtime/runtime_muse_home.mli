@@ -77,7 +77,8 @@ val share_unpacked : home:string -> config_dir:string -> (unit, string) result
     offered the same commands and logged the same session as one with it.
     Four hosts that started together on an empty shared folder, and one
     started after another was killed while it unpacked, left the same files
-    as a single start. Each muse release adds its own files.
+    as a single start. muse 1.5.1 on a folder that 1.5.0 had filled wrote ten
+    files over and left the two that only 1.5.0 has.
 
     A Keeper's kept [HOME] has its own copy instead: its host may run tools
     that write there. [config_dir] is the user's MASC config directory, made

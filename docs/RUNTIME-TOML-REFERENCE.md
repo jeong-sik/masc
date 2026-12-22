@@ -163,7 +163,9 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   verified. The host does not start with the server's `HOME`: a Keeper's host
   gets `official-clients/<base path SHA-256>/muse-homes/<Keeper name SHA-256>`
   in the user's MASC config directory, kept across starts, and any other host
-  an empty folder removed with it. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  an empty folder removed with it. In that empty folder muse's own skills and
+  plugins are links into `official-clients/muse-unpacked`, which those hosts
+  share and which stays (about 52 MB with muse 1.5). `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
   `XDG_STATE_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and
   `TBH_USER_SKILLS_HOME` are removed from its environment, so the operator's
   muse settings (hooks, permission profile, MCP servers), installed plugins,

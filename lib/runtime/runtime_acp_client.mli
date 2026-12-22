@@ -988,9 +988,11 @@ val start
 
     A Muse Code host starts with [HOME] set to [muse_home], the Keeper's own
     folder ([Keeper_native_cwd.muse_home]), or, when none is given, to an
-    empty folder made for it and removed with it, where
-    {!Runtime_muse_home.share_unpacked} links to the skills and plugins that
-    muse would unpack from its own binary on every start. The variables of
+    empty folder made for it and removed with it. Unless its posture is
+    [Native_full], {!Runtime_muse_home.share_unpacked} links that folder to the
+    skills and plugins that muse would unpack from its own binary on every
+    start; when it cannot, a warning says why and the host unpacks its own copy.
+    The variables of
     {!Runtime_muse_home.variables_left_out} are removed from its environment,
     and {!Runtime_muse_home.prepare} places the links to the operator's
     sign-in in that [HOME] first; a [HOME] it cannot prepare returns

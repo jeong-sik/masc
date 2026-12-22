@@ -8,7 +8,7 @@ module S = Graphql_hive_settings
 let target = "0b6c0a4e-8f0e-4f7a-9d1c-3e2b1a0f9c8d"
 
 let valid_keys =
-  [ S.Registry_url, {|"https://api.graphql-hive.com/graphql"|}
+  [ S.Registry_url, {|"https://app.graphql-hive.com/graphql"|}
   ; S.Publish_retry_seconds, "300"
   ; S.Publish_timeout_seconds, "55"
   ; S.Usage_interval_seconds, "60"
@@ -71,7 +71,7 @@ let test_all_valid () =
     | S.Off _ as off -> Alcotest.failf "feature off: %s" (String.concat ", " (off_keys off))
   in
   let p = on c.publish and u = on c.usage and l = on c.cdn_lookup in
-  Alcotest.(check string) "registry url" "https://api.graphql-hive.com/graphql"
+  Alcotest.(check string) "registry url" "https://app.graphql-hive.com/graphql"
     (S.Http_url.to_string p.registry_url);
   Alcotest.(check (list int)) "publish" [ 300; 55 ] [ p.retry_seconds; p.timeout_seconds ];
   Alcotest.(check (list int)) "usage" [ 60; 50000; 10 ]
@@ -183,10 +183,10 @@ let test_registry_url_shape () =
        let c = configured (section lines) in
        Alcotest.(check (list string)) (bad ^ ": names the key") [ "registry_url" ]
          (off_keys c.publish))
-    [ {|"api.graphql-hive.com/graphql"|}
-    ; {|"ftp://api.graphql-hive.com/graphql"|}
+    [ {|"app.graphql-hive.com/graphql"|}
+    ; {|"ftp://app.graphql-hive.com/graphql"|}
     ; {|"https://"|}
-    ; {|"http://api.graphql-hive.com/graphql"|}
+    ; {|"http://app.graphql-hive.com/graphql"|}
     ]
 ;;
 

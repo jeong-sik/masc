@@ -76,8 +76,8 @@ target 은 운영자의 `runtime.toml` 에 적는다. 저장소에는 적지 않
 ```toml
 [graphql_hive]
 target = "<target UUID>"
-# 아래 값은 모두 예시다. 주소는 Hive Cloud 문서의 값이다. 운영자가 정한다
-registry_url = "https://api.graphql-hive.com/graphql"
+# 아래 값은 모두 예시다. 주소는 Hive Cloud 의 값이다. 운영자가 정한다
+registry_url = "https://app.graphql-hive.com/graphql"
 publish_retry_seconds = 300
 publish_timeout_seconds = 55
 usage_url = "https://app.graphql-hive.com/usage"
@@ -95,7 +95,7 @@ cdn_missing_entries = 1024
 | 키 | 층 | 뜻 |
 |---|---|---|
 | `target` | 전부 | Hive target 의 UUID. CDN 주소에 그대로 들어가서 `<조직>/<프로젝트>/<target>` 꼴은 받지 않는다. 0단계에서 Hive 화면의 target 설정에서 읽는다 |
-| `registry_url` | 1, 4 의 올리기 | Hive registry GraphQL API 주소. publish 와 app deployment 를 여기로 보낸다 |
+| `registry_url` | 1, 4 의 올리기 | Hive registry 주소. Hive CLI 의 기본 주소와 같다. publish 와 app deployment 를 여기로 보낸다 |
 | `publish_retry_seconds` | 1, 4 의 올리기 | 다시 올리기와 `hive_registry` 기록 snapshot 확인 주기. 4층 올리기도 같은 fiber 가 같은 주기로 한다 |
 | `publish_timeout_seconds` | 1, 4 의 올리기 | 요청 하나의 timeout. 공식 CLI 는 55초를 쓴다(Hive gateway 가 60초에 끊는다) |
 | `usage_url` | 3 | usage API 주소. target 을 뒤에 붙인다. 3b 가 이 키를 읽기에 더하고 검사한다. 그 전에는 3층 키가 다 있어도 3층이 켜지지 않는다 |
@@ -147,7 +147,7 @@ cdn_missing_entries = 1024
   - 200 이어도 결과가 오류일 수 있다(GraphQL 응답의 `errors`, mutation 의 오류 결과). 결과는 닫힌 variant 로 읽고, 성공이 아니면 위처럼 멈춘다. 모르는 결과도 멈춤이다. target 과 SDL digest 의 짝은 성공 결과를 받았을 때만 쓴다.
   - 성공 결과의 `valid` 가 거짓이어도 Hive 는 그 버전을 저장했다. 짝을 쓰고, Hive 상태에 「Hive 가 유효하지 않다고 봤다」를 보인다. 같은 SDL 은 같은 답을 받으니 다시 올리지 않는다.
 - **상태.** 보이는 것은 멈춘 까닭, 다시 올리기와 그 까닭, 토큰 기다림, 「Hive 가 유효하지 않다고 봤다」, 찍힌 커밋 없음이다. 운영자는 GraphQL `Query.graphqlHiveStatus` 로 읽는다(권한 `CanAdmin`, `runtimeAccounts` 와 같은 칸). 설정 상태(`NOT_READ`·`ABSENT`·`REFUSED`·`CONFIGURED`), target, 설정 오류 줄, 1층 상태 union(`GraphqlHivePublishOff`·`Waiting`·`Skipped`·`Published`·`Retrying`·`Stopped`)이고, 까닭은 닫힌 enum 이다. 토큰은 들지 않는다. Dashboard 는 런타임 → Quotas → 한도 탭의 계정 아래 「GraphQL Hive · 스키마 등록」 카드에 같은 값을 보여 준다. 까닭은 한국어 낱말로, HTTP 상태와 서버가 자른 문구는 그대로 보인다. Admin 이 아닌 세션은 요청을 보내지 않는다. 서버 로그에도 상태가 바뀔 때마다 한 줄 남는다. Hive 가 준 문구는 로그에 하나에 240바이트까지, GraphQL 오류는 열 개까지 적는다.
-- **어떻게.** Hive Console GraphQL API(`registry_url`)의 `schemaPublish` mutation 이다. 요청은 `POST` JSON 과 `Authorization: Bearer <hive_registry>` 다. input 은 `target: {byId}`, `author`, `commit`, `schema: {sdl}`, `supportsRetry`, `experimental_acceptBreakingChanges` 다. 결과 union 은 일곱이다: `SchemaPublishSuccess`, `SchemaPublishError`, `SchemaPublishMissingServiceError`, `SchemaPublishMissingUrlError`, `SchemaPublishRetry`, `GitHubSchemaPublishSuccess`, `GitHubSchemaPublishError`. `SchemaPublishRetry` 는 레지스트리의 publish 잠금이 바쁘다는 뜻이라 다시 올린다. 성공이 아닌 나머지는 멈춘다. 레지스트리는 틀린 토큰을 401 이 아니라 200 의 `errors` 로도 답한다. app deployment 도 같은 API 의 mutation 이다(`CreateAppDeployment`, `AddDocumentsToAppDeployment`, `ActivateAppDeployment`, `RetireAppDeployment`). 그래서 서버가 Hive CLI 를 부를 일이 없다.
+- **어떻게.** Hive registry(`registry_url`)의 `schemaPublish` mutation 이다. 주소는 Hive CLI 0.70.2 의 기본값(`dist/helpers/config.js:28`) `https://app.graphql-hive.com/graphql` 이다. Hive 문서의 「GraphQL API」 주소 `https://api.graphql-hive.com/graphql` 은 프로젝트·토큰·멤버를 다루는 다른 API 라서 이 mutation 이 없다(2026-12-22 에 두 주소에 물어 확인). 요청은 `POST` JSON 과 `Authorization: Bearer <hive_registry>` 다. input 은 `target: {byId}`, `author`, `commit`, `schema: {sdl}`, `supportsRetry`, `experimental_acceptBreakingChanges` 다. 결과 union 은 일곱이다: `SchemaPublishSuccess`, `SchemaPublishError`, `SchemaPublishMissingServiceError`, `SchemaPublishMissingUrlError`, `SchemaPublishRetry`, `GitHubSchemaPublishSuccess`, `GitHubSchemaPublishError`. `SchemaPublishRetry` 는 레지스트리의 publish 잠금이 바쁘다는 뜻이라 다시 올린다. 성공이 아닌 나머지는 멈춘다. 레지스트리는 틀린 토큰을 401 이 아니라 200 의 `errors` 로도 답한다. app deployment 도 같은 API 의 mutation 이다(`CreateAppDeployment`, `AddDocumentsToAppDeployment`, `ActivateAppDeployment`, `RetireAppDeployment`). 그래서 서버가 Hive CLI 를 부를 일이 없다.
 
 ### 3.3 2층: PR 이 스키마를 견준다
 

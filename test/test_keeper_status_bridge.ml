@@ -142,8 +142,8 @@ let shutdown_operation_with_phase phase =
   ; actor = "test"
   ; cleanup_intent =
       { Keeper_shutdown_types.reason =
-          Keeper_shutdown_types.Operator_stop_remove_meta
-      ; remove_session = true
+          Keeper_shutdown_types.Operator_stop_retain_meta
+      ; remove_session = false
       }
   ; turn_disposition = Keeper_shutdown_types.No_inflight_turn
   ; expected_backlog_version = 0
@@ -155,28 +155,43 @@ let shutdown_operation_with_phase phase =
   }
 ;;
 
-let test_admission_fence_is_any_not_latest () =
-  (* keeper_status projects List.exists over the records, not the newest one:
-     admission is refused while any record still fences, so a consumer that
-     read only the latest phase would restart into a fence (#29181). *)
-  let fencing =
-    shutdown_operation_with_phase Keeper_shutdown_types.Joined_idle
+let test_shutdown_reading () =
+  Eio_main.run @@ fun env ->
+  let fs = Eio.Stdenv.fs env in
+  Fs_compat.set_fs fs;
+  Workspace_core.with_scratch_config ~fs @@ fun config ->
+  let meta = make_meta () in
+  let save ~revision ~created_at phase =
+    let op = shutdown_operation_with_phase phase in
+    let op = { op with revision; created_at; updated_at = created_at } in
+    match Keeper_shutdown_store.persist_new ~config op with
+    | Ok () -> ()
+    | Error err -> Alcotest.fail (Keeper_shutdown_store.error_to_string err)
   in
-  let settled =
-    shutdown_operation_with_phase
-      (Keeper_shutdown_types.Superseded
-         (Keeper_shutdown_types.Operator_metadata_update { actor = "test" }))
+  let check label expected_phase expected_fence =
+    let json = Keeper_status_bridge.runtime_surface_json config meta in
+    let open Yojson.Safe.Util in
+    Alcotest.(check (pair (option string) (option bool))) label
+      (expected_phase, expected_fence)
+      (member "shutdown_operation_phase" json |> to_string_option,
+       member "shutdown_admission_fence" json |> to_bool_option)
   in
-  Alcotest.(check bool)
-    "a settled record alone does not fence"
-    false
-    (List.exists Keeper_shutdown_types.requires_admission_fence [ settled ]);
-  Alcotest.(check bool)
-    "one fencing record fences the whole set"
-    true
-    (List.exists
-       Keeper_shutdown_types.requires_admission_fence
-       [ settled; fencing ])
+  let settled = Keeper_shutdown_types.Superseded
+      (Keeper_shutdown_types.Operator_metadata_update { actor = "test" })
+  in
+  check "no operation" None None;
+  save ~revision:9 ~created_at:"2026-10-15T00:00:00Z" settled;
+  check "a settled operation" (Some "superseded") (Some false);
+  save ~revision:1 ~created_at:"2026-10-15T00:01:00Z" Joined_idle;
+  check "the later operation has fewer revisions" (Some "joined_idle") (Some true);
+  save ~revision:2 ~created_at:"2026-10-15T09:01:00+09:00" settled;
+  check "conflicting phases at one instant, but a definite fence" None (Some true);
+  save ~revision:1 ~created_at:"2026-10-15T00:02:00Z" settled;
+  check "an older operation still fences" (Some "superseded") (Some true);
+  save ~revision:3 ~created_at:"2026-10-15T00:02:00Z" settled;
+  check "a shared newest phase is observable" (Some "superseded") (Some true);
+  save ~revision:6 ~created_at:"unreadable" Prepared;
+  check "an unreadable creation time does not hide a fence" None (Some true)
 ;;
 
 let test_nonempty_live_meta_still_reports_profile_override () =
@@ -1011,9 +1026,9 @@ let () =
             `Quick
             test_shutdown_phase_names_are_pinned;
           Alcotest.test_case
-            "admission fence is any-record, not latest"
+            "the latest operation phase and the fence cover one inventory"
             `Quick
-            test_admission_fence_is_any_not_latest;
+            test_shutdown_reading;
         ] );
       ( "keeper diagnostic wire vocabulary",
         [

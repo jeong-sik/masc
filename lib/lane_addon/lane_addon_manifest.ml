@@ -180,7 +180,7 @@ let observe ~path =
       Hashtbl.find_opt manifest_cache path)
   in
   match cached with
-  | Some entry when current entry -> Ok entry
+  | Some entry when Files.composable entry.files -> Ok entry
   | Some _ | None ->
     let tracked_files = ref [] in
     let parse () =
@@ -542,6 +542,15 @@ let observe ~path =
           then Hashtbl.clear manifest_cache;
           Hashtbl.replace manifest_cache path entry);
         Ok entry)
+
+let observe_with ~inputs ~path =
+  let* entry = observe ~path in
+  match inputs with
+  | [] -> Ok entry
+  | _ :: _ ->
+      let combined = {entry with files = List.rev_append inputs entry.files} in
+      if current combined then Ok combined
+      else Error (Io_failure "package changed while reading")
 
 let load ~path = Result.map (fun entry -> entry.package) (observe ~path)
 

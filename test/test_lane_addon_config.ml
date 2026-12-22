@@ -608,6 +608,58 @@ let place_carried packages id =
     (Lane_addon_carried.package_files id);
   folder
 
+let two_incomplete_workers_never_make_one_package () = with_directory (fun _ packages other ->
+  let module C = Lane_addon_carried in
+  let id = C.Candle_appraiser in
+  let left = place_carried packages id and right = place_carried other id in
+  let files = C.package_files id in
+  let first = List.hd files and last = List.hd (List.rev files) in
+  check bool "independent inputs" false (String.equal first.path last.path);
+  let change folder (file : C.file) =
+    let bytes = Bytes.of_string file.contents in
+    Bytes.set bytes 0 (Char.chr ((Char.code file.contents.[0] + 1) land 255));
+    write (Filename.concat folder file.path) (Bytes.to_string bytes)
+  in
+  change left first;
+  change right last;
+  let refused () = match C.installed_manifest ~packages id with
+    | Ok _ -> fail "combined files from two incomplete packages"
+    | Error _ -> () in
+  let exchange () = Fs_compat.exchange_paths left right in
+  refused ();
+  exchange ();
+  refused ();
+  let running = Atomic.make true in
+  let worker = Domain.spawn (fun () -> while Atomic.get running do exchange () done) in
+  Fun.protect ~finally:(fun () -> Atomic.set running false; Domain.join worker)
+    (fun () -> for _ = 1 to 100 do refused () done);
+  ignore (place_carried packages id);
+  check bool "complete worker restored" true (Result.is_ok (C.installed_manifest ~packages id));
+  let untracked = Filename.concat left "extra" in
+  Unix.mkdir untracked 0o700;
+  refused ();
+  Unix.rmdir untracked;
+  check bool "original contents restored" true (Result.is_ok (C.installed_manifest ~packages id)))
+
+let unreadable_worker_defers_reconciliation () = with_directory (fun root packages directory ->
+  let worker = place_carried packages Lane_addon_carried.Candle_appraiser in
+  let path = Filename.concat worker "server.py" in
+  write (Filename.concat directory "installed.toml")
+    "id=\"test\"\nrun_id=\"game\"\npackage=\"candle-appraiser\"\n[binding]\nsources=[]\n";
+  let snapshot () = Config.load ~packages ~workspace:root ~directory in
+  ignore (only_declaration (snapshot ()));
+  Unix.chmod path 0;
+  Fun.protect ~finally:(fun () -> Unix.chmod path 0o600) (fun () ->
+    match Unix.access path [Unix.R_OK] with
+    | () -> skip ()
+    | exception Unix.Unix_error (Unix.EACCES, _, _) ->
+        let result = snapshot () in
+        check bool "cannot confirm disappearance" false result.complete;
+        match result.issues with
+        | [{kind=Config.Unreadable; id=Some "test"; _}] -> ()
+        | _ -> fail "expected the unreadable worker to retain its declaration id");
+  ignore (only_declaration (snapshot ())))
+
 let carried_packages_are_complete_manifests () = with_directory (fun _root packages _directory ->
   check (list string) "every carried image copies the same two shared modules"
     ["exact_worker.py"; "protocol.py"]
@@ -1848,23 +1900,33 @@ let manifest_and_schema_move_together () =
       Lane_addon_manifest.load ~path:(Filename.concat packages "lane.toml")
       |> Result.map_error Lane_addon_manifest.error_to_string)) [false; true]
 
-let check_schema_group ~linked ~indirect () = with_directory (fun _root packages _other ->
+let check_schema_group ?(alternate = false) ?(mixed = false) ?(linked_schema = false) ~linked ~indirect () = with_directory (fun _root packages _other ->
   let schemas = Filename.concat packages "schemas" in
   Unix.mkdir schemas 0o700;
   let group name tag =
     let slot = Filename.concat schemas name in
+    let linked = linked && (not mixed || String.equal name "next") in
     let path = if linked then Filename.concat schemas tag else slot in
     Unix.mkdir path 0o700;
     List.iter (fun group ->
       let dir = Filename.concat path group in
       Unix.mkdir dir 0o700;
-      output_file (Filename.concat dir "schema.json") tag) ["x"; "y"];
+      let schema = Filename.concat dir "schema.json" in
+      if linked_schema && linked then begin
+        let physical = Filename.concat schemas (tag ^ "-" ^ group ^ ".json") in
+        output_file physical tag;
+        Unix.symlink physical schema
+      end else output_file schema tag) ["x"; "y"];
     if linked then Unix.symlink tag slot;
     slot
   in
   let left = group "current" "one" and right = group "next" "two" in
   let output name =
-    let raw = "schemas/current/" ^ name ^ "/schema.json" in
+    let slot =
+      if alternate && Sys.file_exists (Filename.concat schemas "Current") then
+        (if String.equal name "x" then "CURRENT" else "Current")
+      else "current" in
+    let raw = "schemas/" ^ slot ^ "/" ^ name ^ "/schema.json" in
     if not indirect then raw
     else (
       let leaf = name ^ ".json" in
@@ -1899,6 +1961,130 @@ let declaration_moves_with_package () =
           check string "declaration and manifest" d.id d.package.title;
           d.package))) [true; false]
 
+(* The parent was physical when its name was resolved. Replace it with
+   a link before looking up the child. Even a successful path-based
+   readlink of the child would now describe the wrong directory. *)
+let link_below_replaced_directory () = with_directory (fun _root packages _ ->
+  let module Chain = Fs_compat_internal.Directory_descriptor in
+  let packages = Unix.realpath packages in
+  let make name contents =
+    let dir = Filename.concat packages name in
+    Unix.mkdir dir 0o700;
+    let target = Filename.concat dir "file" in
+    write target contents;
+    Unix.symlink target (Filename.concat dir "leaf");
+    dir, target in
+  let dir, original = make "current" "one" in
+  let second, replacement = make "second" "two" in
+  let next = Filename.concat packages "next" in
+  Unix.symlink second next;
+  let leaf = Filename.concat dir "leaf" in
+  let other_spelling = Filename.concat dir "LEAF" in
+  let requested =
+    if Sys.file_exists other_spelling
+       && String.equal (Unix.realpath (Filename.concat dir "FILE")) original
+    then other_spelling else leaf in
+  let parents, target = Chain.read_alias ~resolved:original requested in
+  (match target with
+   | Chain.Link {name; destination} ->
+       check string "stored leaf" "leaf" name;
+       check string "original destination" original destination
+   | Chain.Same_entry -> fail "a link was treated as an alternate spelling");
+  check int "held directory" (Unix.stat dir).st_ino (List.assoc dir parents).st_ino;
+  Fs_compat.exchange_paths dir next;
+  check string "pathname now reaches the other link" replacement (Unix.readlink leaf);
+  match Chain.read_alias ~resolved:original leaf with
+  | _ -> fail "link lookup followed a replaced directory"
+  | exception Unix.Unix_error ((Unix.ENOTDIR | Unix.ELOOP), _, _) -> ())
+
+let alternate_package_spelling () = with_directory (fun _root packages declarations ->
+  let module Chain = Fs_compat_internal.Directory_descriptor in
+  let path = Filename.concat (Unix.realpath packages) in
+  let original = path "quiz/lane.toml" in
+  Unix.mkdir (path "quiz") 0o700;
+  let manifest = package ~title:"original" () in
+  write original manifest;
+  Unix.symlink "quiz" (path "link");
+  let read name expected =
+    let observed, bytes = Lane_addon_package_files.read (path name) in
+    check string name expected bytes;
+    check bool "reusable" true (Lane_addon_package_files.current [observed]) in
+  (* Ask the filesystem whether the other spelling is the same entry. *)
+  let same = Sys.file_exists (path "quiz/Lane.toml") in
+  if same then (
+    read "Quiz/lane.toml" manifest;
+    read "link/Lane.toml" manifest)
+  else write (path "quiz/Lane.toml") (package ~title:"second" ());
+  read "quiz/lane.toml" manifest;
+  let declaration = Filename.concat declarations "installation.toml" in
+  write declaration (Printf.sprintf
+    "id=\"demo\"\nrun_id=\"game\"\noperator_authority=true\nmanifest_path=\"../packages/quiz/Lane.toml\"\n%s"
+    msx_binding);
+  let loaded = unwrap (load_declaration ~path:declaration) in
+  check string "operator manifest" (if same then "original" else "second") loaded.package.title;
+  let refused label ~resolved candidate =
+    match Chain.read_alias ~resolved candidate with
+    | _ -> fail label
+    | exception Unix.Unix_error (Unix.EINVAL, _, _) -> () in
+  write (path "quiz/other") manifest;
+  refused "different file in the same parent" ~resolved:original (path "quiz/other");
+  Unix.link original (path "lane.toml");
+  refused "same inode in another parent" ~resolved:original (path "lane.toml"))
+
+let renamed_alias_parent () = with_directory (fun root packages _ ->
+  let module Files = Lane_addon_package_files in
+  let root = Unix.realpath root and packages = Unix.realpath packages in
+  let path name = Filename.concat packages name in
+  write (path "x") "one";
+  write (path "y") "two";
+  Unix.symlink "y" (path "current");
+  let first, _ = Files.read (path "x") in
+  let old_link, _ = Files.read (path "current") in
+  write (Filename.concat root "unrelated") "outside";
+  check bool "another ancestor can change" true (Files.current [first; old_link]);
+  Unix.rename (path "current") (path "Current");
+  (* Distinguish directory versions even on a coarse clock. *)
+  let previous = (Unix.stat packages).st_mtime in
+  Unix.utimes packages previous (previous -. 1.);
+  let link, _ = Files.read (path "Current") in
+  check bool "each physical file still matches" true (Files.current [first] && Files.current [link]);
+  check bool "one spelling changed between reads" false (Files.current [first; link]);
+  check bool "read order does not matter" false (Files.current [link; first]);
+  let fresh, _ = Files.read (path "x") in
+  check bool "both under the new name" true (Files.current [link; fresh]))
+
+let directory_left_by_dotdot () = with_directory (fun _root packages _ ->
+  let path = Filename.concat packages "entry" in
+  let slot = Filename.concat packages "current" in
+  let original = Filename.concat packages "original" in
+  Unix.mkdir slot 0o700;
+  write (Filename.concat packages "value") "same file";
+  Unix.symlink "current/../value" path;
+  let file, bytes = Lane_addon_package_files.read path in
+  check bool "stable before replacement" true (Lane_addon_package_files.current [file]);
+  Unix.rename slot original;
+  Unix.mkdir slot 0o700;
+  let other, again = Lane_addon_package_files.read path in
+  check string "the final file is unchanged" bytes again;
+  check bool "replacement is independently valid" true (Lane_addon_package_files.current [other]);
+  check bool "different directories were traversed" false
+    (Lane_addon_package_files.current [file; other]))
+
+let parent_of_link_target () = with_directory (fun _root packages directory ->
+  let nested = Filename.concat packages "nested" in
+  Unix.mkdir nested 0o700;
+  Unix.symlink "../packages/nested" (Filename.concat directory "current");
+  write (Filename.concat packages "file") "resolved";
+  write (Filename.concat directory "file") "lexical";
+  let path = Filename.concat directory "current/./../file" in
+  let input, data = Lane_addon_package_files.read path in
+  check string "parent reached after following the link" "resolved" data;
+  check bool "a stable path is reusable" true (Lane_addon_package_files.current [input]);
+  Unix.unlink (Filename.concat directory "current");
+  Unix.symlink "other" (Filename.concat directory "current");
+  Unix.mkdir (Filename.concat directory "other") 0o700;
+  check bool "a different parent invalidates the read" false (Lane_addon_package_files.current [input]))
+
 let observed_operator_path () = with_directory (fun root packages directory ->
   let path = Filename.concat directory "installation.toml" in
   let link = Filename.concat packages "current" in
@@ -1929,6 +2115,59 @@ let observed_operator_path () = with_directory (fun root packages directory ->
   check string "new canonical path" (Unix.realpath second) next.manifest_path;
   let confined = unwrap (Config.load_file ~packages ~workspace:root ~path) in
   check string "canonical revision" next.revision confined.revision)
+
+let add_sibling parent =
+  let previous = (Unix.stat parent).st_mtime in
+  write (Filename.concat parent "sibling") "";
+  (* Ensure a distinct timestamp on filesystems with coarse clocks too. *)
+  Unix.utimes parent previous (previous -. 1.)
+
+let cached_installation_before_linked_source () = with_directory (fun root physical sources ->
+  let data = Filename.concat root "data" in
+  let host = Filename.concat data "masc" in
+  let packages = Filename.concat host "packages" and lanes = Filename.concat data "lanes" in
+  Unix.mkdir data 0o700;
+  Unix.mkdir host 0o700;
+  Unix.symlink physical packages;
+  Unix.symlink sources lanes;
+  let module C = Lane_addon_carried in
+  let id = C.Candle_appraiser in
+  ignore (place_carried physical id);
+  let path = Filename.concat lanes "appraiser.toml" in
+  write path "id=\"appraiser\"\nrun_id=\"memory\"\npackage=\"candle-appraiser\"\n[binding]\nsources=[]\n";
+  ignore (C.installed_manifest ~packages id |> Result.map_error (C.installation_error_to_string id) |> unwrap);
+  (* The installation saw data/ on the way to masc/packages. Only the
+     declaration uses a link immediately inside data/. *)
+  add_sibling data;
+  let check_again () =
+    let found = unwrap (Config.load_file ~packages ~workspace:root ~path) in
+    check string "installed package through independent links" (C.name id) found.package.id in
+  check_again ();
+  check_again ())
+
+let cached_manifest_before_link () = with_directory (fun root packages directory ->
+  let declare id folder =
+    let path = Filename.concat directory (id ^ ".toml") in
+    write path (Printf.sprintf "id=%S\nrun_id=%S\nmanifest_path=%S\n%s" id id
+      ("../packages/" ^ folder ^ "/lane.toml") msx_binding);
+    path in
+  let make name =
+    let folder = Filename.concat packages name in
+    Unix.mkdir folder 0o700;
+    write (Filename.concat folder "lane.toml") (package ~title:name ()) in
+  make "one";
+  let read path = unwrap (Config.load_file ~packages ~workspace:root ~path) in
+  let first = declare "first" "one" in
+  let held = read first in
+  Unix.symlink "one" (Filename.concat packages "current");
+  add_sibling packages;
+  let second = declare "second" "current" in
+  let confirm () =
+    check string "new alias can use the same manifest" "one" (read second).package.title in
+  confirm ();
+  confirm ();
+  check string "previous value" "one" (Sys.opaque_identity held).package.title;
+  ignore (Sys.opaque_identity first))
 
 let cached_package_under_new_parent () = with_directory (fun root packages _ ->
   let live = Filename.concat packages "live" and old = Filename.concat packages "old" in
@@ -1963,8 +2202,23 @@ let search_only_parent () = with_directory (fun root packages _ ->
 
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
+    [test_case "unreadable worker prevents deletion" `Quick unreadable_worker_defers_reconciliation;
+     test_case "a child link cannot hide a shared folder change" `Quick
+       (check_schema_group ~linked:true ~mixed:true ~linked_schema:true ~indirect:false);
+     test_case "alternate spellings share the same directory or link" `Quick
+       (check_schema_group ~linked:true ~mixed:true ~alternate:true ~indirect:true);
+     test_case "a shared name cannot be a folder and a link" `Quick
+       (check_schema_group ~linked:true ~mixed:true ~indirect:false);
+     test_case "two incomplete workers cannot form one installation" `Quick two_incomplete_workers_never_make_one_package;
+     test_case "cached manifest before a new alias" `Quick cached_manifest_before_link;
+     test_case "cached installation before a linked source" `Quick cached_installation_before_linked_source;
+     test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
      test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
+     test_case "a link cannot replace its previously resolved parent" `Quick link_below_replaced_directory;
+     test_case "alternate package spelling is decided by the filesystem" `Quick alternate_package_spelling;
+     test_case "shared parent changes spelling between inputs" `Quick renamed_alias_parent;
+     test_case "a directory left by .. is still an input" `Quick directory_left_by_dotdot;
+     test_case "dot components follow the link target" `Quick parent_of_link_target;
      test_case "operator path changes retain the caller's scope" `Quick observed_operator_path;
      test_case "schemas agree on their shared folder" `Quick (check_schema_group ~linked:false ~indirect:false);
      test_case "schemas agree on a shared link" `Quick (check_schema_group ~linked:true ~indirect:false);

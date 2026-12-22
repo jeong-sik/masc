@@ -5283,7 +5283,7 @@
        ; the built masc-addon-worker, which the rule after
        ; test_lane_addon_native_runtime copies beside the test.
        ../docs/examples/lane-addons/operator-quiz.toml masc-addon-worker)
- (libraries alcotest masc masc.browser_lane masc.fs_compat masc.masc_log masc.otel_spans masc.patchbay_stage mcp_protocol yojson unix))
+ (libraries alcotest masc masc.browser_lane fs_compat_internal masc.fs_compat masc.masc_log masc.otel_spans masc.patchbay_stage mcp_protocol yojson unix))
 
 (test
  (name test_lane_addon_declaration)

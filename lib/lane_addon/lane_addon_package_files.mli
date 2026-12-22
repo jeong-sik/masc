@@ -15,7 +15,19 @@ val alias : path:string -> resolved:string -> t
 (** Bind a workspace-checked path spelling to its approved physical file.
     Do not reopen the original name for contents. *)
 
+type tree_error = Differs of string | Unreadable of string
+
+val verify_tree : path:string -> (string * string) list -> (t list, tree_error) result
+(** Compare an installed tree with the expected relative paths and contents
+    under one open directory. No child may be a link or a special file.
+    Returns the evidence for the caller to revalidate with {!current}. *)
+
 val current : t list -> bool
 (** Confirm all names and versions, including the parent identities and
     links shared by the opened files. Check both before returning the
     result of a complete read and before reusing it. *)
+
+val composable : t list -> bool
+(** Recheck cached inputs before combining them with a later observation.
+    A new input may traverse a link in any of their parent directories,
+    so each parent must still have the observed version. *)

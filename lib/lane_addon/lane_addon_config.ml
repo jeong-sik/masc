@@ -166,19 +166,25 @@ type reference =
 
 type resolved = {
   reference : reference;
-  load_path : string;
   files : Files.t list;
   declaration : declaration;
 }
 
+let within ~workspace path =
+  Lane_addon_manifest.resolve_in_workspace ~workspace path
+  |> Option.to_result ~none:Lane_addon_manifest.outside_workspace
+
 let resolve_manifest ~packages = function
-  | Installed carried ->
-      Lane_addon_carried.installed_manifest ~packages carried
-      |> Result.map_error (Lane_addon_carried.installation_error_to_string carried)
-  | Operator_path path -> Ok path
+  | Installed carried -> Lane_addon_carried.observe_manifest ~packages carried
+  | Operator_path path -> Lane_addon_manifest.observe ~path
   | Confined {workspace; path} ->
-      Lane_addon_manifest.resolve_in_workspace ~workspace path
-      |> Option.to_result ~none:Lane_addon_manifest.outside_workspace
+      let* approved = within ~workspace path
+        |> Result.map_error (fun detail -> Lane_addon_manifest.Invalid_manifest detail) in
+      let inputs = if String.equal path approved then []
+        else [Files.alias ~path ~resolved:approved] in
+      let* observed = Lane_addon_manifest.observe_with ~inputs ~path:approved in
+      if String.equal observed.manifest_path approved then Ok observed
+      else Error (Lane_addon_manifest.Io_failure "manifest path changed while reading")
 
 let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
   let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
@@ -220,20 +226,13 @@ let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
         | Within_workspace workspace, (Operator_marked | Unmarked) ->
             Confined {workspace; path}
   in
-  let* load_path = resolve_manifest ~packages reference in
   let* observed =
-    match Lane_addon_manifest.observe ~path:load_path with
+    match resolve_manifest ~packages reference with
     | Ok observed -> Ok observed
     | Error (Invalid_manifest detail) -> Error detail
     | Error (Io_failure detail) -> raise (Sys_error detail)
   in
-  let manifest_path = observed.manifest_path in
-  let files = match reference with
-    | Confined {path; _} ->
-        if not (String.equal manifest_path load_path) then raise End_of_file;
-        if String.equal path load_path then observed.files
-        else Files.alias ~path ~resolved:load_path :: observed.files
-    | Operator_path _ | Installed _ -> observed.files in
+  let manifest_path = observed.manifest_path and files = observed.files in
   let package = observed.package in
   (* The worker of a carried package is the one this server's install
      provides: a container starts only from an image built from this server's
@@ -306,7 +305,7 @@ let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
   let declaration =
     { id; enabled; run_id; package_source; manifest_path; package; binding; revision;
       source_revision; source_path; max_exact_in_flight; authority; webhooks } in
-  Ok { reference; load_path; files; declaration }
+  Ok { reference; files; declaration }
 
 let toml_table bytes =
   match Otoml.Parser.from_string_result bytes with
@@ -318,10 +317,14 @@ let toml_table bytes =
        | Otoml.TomlTableArray _ ) -> Error "declaration requires a TOML table"
   | exception Otoml.Duplicate_key message -> Error message
 
-let current ~packages entry =
-  match resolve_manifest ~packages entry.reference with
-  | Error _ -> false
-  | Ok path -> String.equal path entry.load_path && Files.current entry.files
+let current entry =
+  let admitted = match entry.reference with
+    | Operator_path _ | Installed _ -> true
+    | Confined {workspace; path} ->
+        match within ~workspace path with
+        | Ok resolved -> String.equal resolved entry.declaration.manifest_path
+        | Error _ -> false in
+  admitted && Files.current entry.files
 
 let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
   let failure ?id kind message = Error {source_path; id; kind; message} in
@@ -338,7 +341,7 @@ let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
         let entry = match source with
           | None -> entry
           | Some file -> {entry with files = file :: entry.files} in
-        if current ~packages entry then Ok entry
+        if current entry then Ok entry
         else failure ~id Unreadable "declaration or package changed while reading"
   with (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
     failure ~id Unreadable (io_message exn)
@@ -360,7 +363,7 @@ let read_declaration ~packages ~workspace ~path =
       Hashtbl.find_opt declaration_cache key)
   in
   match cached with
-  | Some entry when current ~packages entry -> Ok entry.declaration
+  | Some entry when current entry -> Ok entry.declaration
   | Some _ | None ->
       let* source, bytes =
         read_document source_path

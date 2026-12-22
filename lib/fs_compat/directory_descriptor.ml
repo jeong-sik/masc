@@ -15,27 +15,57 @@ let child open_at directory name =
 let open_child = child open_child
 let open_entry = child open_entry
 
-let with_regular_file path f =
+external search_root : string -> Unix.file_descr = "caml_masc_owned_directory_search_root"
+
+let with_directory path f =
   let root = Filename.dir_sep in
-  if String.equal path root then raise (Unix.Unix_error (Unix.EINVAL, "openat", path));
   let use fd work = Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> work fd) in
   let rec walk ancestors directories parent =
     match directories with
     | directory :: rest ->
       use (child search_child parent (Filename.basename directory)) (fun child ->
         walk ((directory, Unix.fstat child) :: ancestors) rest child)
-    | [] ->
-      use (open_entry parent (Filename.basename path)) (fun fd ->
-        let stat = Unix.fstat fd in
-        if stat.st_kind <> Unix.S_REG then
-          raise (Unix.Unix_error (Unix.EINVAL, "openat", path));
-        f ~parents:(List.rev ancestors) fd stat)
+    | [] -> f ~parents:(List.rev ancestors) parent
   in
-  let parent = Filename.dirname path in
-  match Owned_directory_chain.paths ~ownership_root:root parent with
+  match Owned_directory_chain.paths ~ownership_root:root path with
   | Ok directories when
       let canonical = List.fold_left (fun _ directory -> directory) root directories in
-      String.equal (Filename.concat canonical (Filename.basename path)) path ->
-    use (open_root root) (walk [] directories)
-  | Ok _ | Error _ -> invalid_arg "expected a canonical file path"
+      String.equal canonical path ->
+    use (search_root root) (walk [] directories)
+  | Ok _ | Error _ -> invalid_arg "expected a canonical directory path"
+;;
+
+let directory_chain path = with_directory path (fun ~parents _ -> parents)
+
+let with_parent path f =
+  let parent = Filename.dirname path and leaf = Filename.basename path in
+  if String.equal path Filename.dir_sep then raise (Unix.Unix_error (Unix.EINVAL, "openat", path));
+  if not (String.equal (Filename.concat parent leaf) path) then invalid_arg "expected a canonical file path";
+  with_directory parent (fun ~parents dir -> f ~parents dir leaf)
+;;
+
+external read_link_at : Unix.file_descr -> string -> string = "caml_masc_owned_read_link"
+
+external stored_name_at : Unix.file_descr -> string -> string = "caml_masc_owned_stored_name"
+
+type alias = Link of { name : string; destination : string } | Same_entry
+
+let read_alias ~resolved path =
+  with_parent path (fun ~parents parent requested ->
+    let name = child stored_name_at parent requested in
+    match child read_link_at parent name with
+    | destination -> parents, Link { name; destination }
+    | exception Unix.Unix_error (Unix.EINVAL, _, _)
+      when String.equal resolved (Filename.concat (Filename.dirname path) name) ->
+      parents, Same_entry)
+;;
+
+let with_regular_file path f =
+  with_parent path (fun ~parents parent name ->
+    let fd = open_entry parent name in
+    Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+      let stat = Unix.fstat fd in
+      if stat.st_kind <> Unix.S_REG then
+        raise (Unix.Unix_error (Unix.EINVAL, "openat", path));
+      f ~parents fd stat))
 ;;

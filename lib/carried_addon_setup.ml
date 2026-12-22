@@ -98,10 +98,10 @@ let build ~docker ~image (inputs : Lane_addon_carried.image) =
 let install ~docker ~packages id =
   let* manifest_path, folder = Lane_addon_carried.install ~packages id
     |> Result.map_error (fun error -> Folder error) in
-  let* package = Lane_addon_manifest.load ~path:manifest_path
+  let* observed = Lane_addon_carried.observe_manifest ~packages id
     |> Result.map_error (fun error ->
         Manifest_unloadable { path = manifest_path; reason = Lane_addon_manifest.error_to_string error }) in
-  let+ image = match package.Lane_addon_types.execution with
+  let+ image = match observed.package.execution with
     | Lane_addon_types.Host_process _ -> Ok None
     | Lane_addon_types.Container container ->
       let image = container.Lane_addon_types.image in

@@ -2422,6 +2422,13 @@ let runtime_parse_errors_to_string errs =
   |> String.concat "; "
 ;;
 
+let order_faults (config : Runtime_schema.config) =
+  let runtimes, _ = partition_bindings config config.bindings in
+  match Runtime_order_admission.check config runtimes with
+  | Ok () -> []
+  | Error refusals -> refusals
+;;
+
 (* A file on disk that cannot be read or parsed offers nothing to compare
    against, so every fault of the new text counts as added. *)
 let order_faults_on_disk ~config_path () =
@@ -2430,11 +2437,7 @@ let order_faults_on_disk ~config_path () =
   | Ok text ->
     (match Runtime_toml.parse_string text with
      | Error _ -> []
-     | Ok cfg ->
-       let runtimes, _ = partition_bindings cfg cfg.bindings in
-       (match Runtime_order_admission.check cfg runtimes with
-        | Ok () -> []
-        | Error refusals -> refusals))
+     | Ok config -> order_faults config)
 ;;
 
 let materialize_runtime_config_text ~config_path content =
@@ -4500,6 +4503,7 @@ let remove_runtime_lane_if_revision ?runtime_config_path ~expected_source_revisi
 type models_edit =
   { receipt : config_commit_receipt
   ; undo : Runtime_models_edit.change list option
+  ; comments_lost : bool
   ; unapplied : string list
   }
 
@@ -4509,8 +4513,9 @@ type models_edit_error =
   | Models_edit_failed of string
 
 (* What the loader says of the new text that a screen can point at: a key with
-   its path, or a step with its fault. The commit judges the rest. *)
-let admitted_config text =
+   its path, or a step with its fault. The commit judges the rest. The faults
+   the text shares with the file it replaces come with it. *)
+let admitted_config ~on_disk text =
   let refused refusals = Models_refused refusals in
   let* config =
     Runtime_toml.parse_string text
@@ -4522,8 +4527,8 @@ let admitted_config text =
            errors))
   in
   let runtimes, _ = partition_bindings config config.bindings in
-  Runtime_order_admission.check config runtimes
-  |> Result.map (fun () -> config)
+  Runtime_order_admission.check_change ~on_disk:(fun () -> on_disk) config runtimes
+  |> Result.map (fun passed -> config, passed.Runtime_order_admission.refusals)
   |> Result.map_error (fun refusals ->
     refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
 ;;
@@ -4550,13 +4555,32 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
         Runtime_toml.parse_string content
         |> Result.map_error (fun errors -> failed (runtime_parse_errors_to_string errors))
       in
-      let* { Runtime_models_edit.text; undo } =
+      let* { Runtime_models_edit.text; undo; comments_lost } =
         Runtime_models_edit.plan ~content config changes
         |> Result.map_error (fun refusals -> Models_refused refusals)
       in
-      let* { exact_output_lane_decls = lanes; _ } = admitted_config text in
-      let+ receipt = commit_runtime_config_text ~path text |> Result.map_error failed in
-      { receipt; undo; unapplied = unapplied_exact_lanes ~lanes receipt.exact_output_registry })
+      let on_disk = order_faults config in
+      let* { exact_output_lane_decls = lanes; _ }, kept = admitted_config ~on_disk text in
+      let+ receipt =
+        commit_checked_text_locked ~runtime_config_path:path text
+        |> Result.map_error (function
+          | Config_commit_refused message ->
+            Models_refused [ Runtime_models_edit.Invalid { path = ""; message } ]
+          | Config_commit_write_failed failure ->
+            failed (Fs_compat.atomic_replace_failure_to_string failure))
+      in
+      (* Taking back the repair of a step would add its fault, and a save
+         refuses that. *)
+      let undo =
+        match Runtime_order_admission.beyond kept on_disk with
+        | [] -> undo
+        | _ :: _ -> None
+      in
+      { receipt
+      ; undo
+      ; comments_lost
+      ; unapplied = unapplied_exact_lanes ~lanes receipt.exact_output_registry
+      })
     |> Result.map_error failed
   in
   match locked.value with

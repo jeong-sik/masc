@@ -80,16 +80,22 @@ type refused_step =
   ; asked_for : string list  (** The runtimes the step makes. *)
   }
 
+let knows ~snapshot (config : config) service =
+  Catalog.knows snapshot service
+  || List.exists
+       (fun provider -> Runtime_service.equal (service_of_provider provider) service)
+       config.providers
+;;
+
+let knows_service config service =
+  knows ~snapshot:(Llm_provider.Catalog_snapshot.current ()) config service
+;;
+
 (* The service tables nobody reads, and each order with the steps it cannot
    run. *)
 let judge (config : config) (runtimes : Runtime_instance.t list) =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
-  let knows service =
-    Catalog.knows snapshot service
-    || List.exists
-         (fun provider -> Runtime_service.equal (service_of_provider provider) service)
-         config.providers
-  in
+  let knows = knows ~snapshot config in
   let { declared; services; context_cap = _ } = config.orders in
   let described (step : order_step) =
     List.find_opt (fun (service : service) -> Runtime_service.equal service.name step.service) services
@@ -149,25 +155,34 @@ let pass_over config (runtimes : Runtime_instance.t list) =
   | _ :: _ as refusals -> Error refusals
 ;;
 
-(* A step may stand elsewhere in its order now. *)
+(* The step may stand elsewhere by now, and its order may have another name. *)
 let same_fault (left : Refusal.order_refusal) (right : Refusal.order_refusal) =
   match left, right with
   | Service_table_unknown left, Service_table_unknown right -> Runtime_service.equal left right
   | Step_refused left, Step_refused right ->
-    String.equal left.order right.order
-    && equal_order_step left.step right.step
-    && left.fault = right.fault
+    equal_order_step left.step right.step && left.fault = right.fault
   | Service_table_unknown _, Step_refused _ | Step_refused _, Service_table_unknown _ -> false
+;;
+
+(* Each known fault answers for one, so a copy of the step is one more. *)
+let beyond known refusals =
+  let _, more =
+    List.fold_left
+      (fun (known, more) refusal ->
+         match List.partition (same_fault refusal) known with
+         | _ :: same, others -> same @ others, more
+         | [], _ -> known, refusal :: more)
+      (known, [])
+      refusals
+  in
+  List.rev more
 ;;
 
 let check_change ~on_disk config runtimes =
   match check config runtimes with
   | Ok () -> Ok nothing_passed
   | Error refusals ->
-    let known = on_disk () in
-    (match
-       List.filter (fun refusal -> not (List.exists (same_fault refusal) known)) refusals
-     with
+    (match beyond (on_disk ()) refusals with
      | [] -> pass_over config runtimes
      | _ :: _ as added -> Error added)
 ;;

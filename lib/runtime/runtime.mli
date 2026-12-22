@@ -1091,8 +1091,11 @@ val save_config_text_if_current :
 type models_edit =
   { receipt : config_commit_receipt
   ; undo : Runtime_models_edit.change list option
-    (** The changes that take this one back, or [None] when the file lost
-        something no change can write. *)
+    (** The changes that take this one back. [None] when the file lost a
+        setting no change can write, or a step this server refuses to save. *)
+  ; comments_lost : bool
+    (** A comment inside what was rewritten is gone, and [undo] does not bring
+        it back. *)
   ; unapplied : string list
     (** What the file says and the running exact-output registry does not
         follow, in words. *)

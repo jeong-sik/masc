@@ -11,8 +11,9 @@ type order =
   ; max_context : int option
   }
 
-(** The step a model gives way to. A field left out keeps what the step
-    says. *)
+(** The step a model gives way to. A field left out keeps what the step says,
+    except that a step's accounts and request values do not follow it to
+    another service. *)
 type replacement =
   { service : Runtime_service.t
   ; model : string
@@ -28,10 +29,10 @@ type change =
       ; name : string
       }  (** Every place that names the order follows. *)
   | Remove_order of string  (** Refused while a place names it. *)
-  | Set_default of string option
+  | Set_default of string
   | Set_spare of string option
   | Assign of
-      { keepers : string list
+      { keepers : Keeper_id.Keeper_name.t list
       ; order : string option  (** [None] walks the default. *)
       }
   | Replace_model of
@@ -69,6 +70,8 @@ type change =
 type refusal =
   | Order_absent of string
   | Order_exists of string
+    (** The name is taken: by an order, by a lane, or by a runtime that a route
+        calls, which the order would answer in place of. *)
   | Order_in_use of
       { order : string
       ; references : Runtime_config_text.route_reference list
@@ -97,11 +100,15 @@ type refusal =
 type plan =
   { text : string
   ; undo : change list option
-    (** The changes that take these back. [None] when the file loses
-        something no change can write. *)
+    (** The changes that take these back. [None] when the file loses a setting
+        no change can write. *)
+  ; comments_lost : bool
+    (** A comment stood inside a value or a table these replace. [undo] does
+        not bring it back. *)
   }
 
 val plan : content:string -> Runtime_schema.config -> change list -> (plan, refusal list) result
 (** [config] is [content] as the loader reads it. The text still has to pass
     the loader: a value the parser or the catalog refuses is not looked at
-    here. *)
+    here. A route may name what the loader takes there: an order, a lane, or
+    one runtime by its id. *)

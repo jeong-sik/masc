@@ -12,6 +12,18 @@ val check :
   Runtime_instance.t list ->
   (unit, Runtime_config_error.order_refusal list) result
 
+val knows_service : Runtime_schema.config -> Runtime_service.t -> bool
+(** Whether a step may name the service: an official client, one the catalog
+    lists, or one an account of the file answers for. *)
+
+val beyond :
+  Runtime_config_error.order_refusal list ->
+  Runtime_config_error.order_refusal list ->
+  Runtime_config_error.order_refusal list
+(** [beyond known refusals]: the refusals [known] does not hold. It is the same
+    fault of the same step wherever the step stands now, and whatever its order
+    is called. A copy of the step is one more. *)
+
 type passed =
   { refusals : Runtime_config_error.order_refusal list
   ; runtime_ids : string list  (** What the refused steps ask for. *)
@@ -33,7 +45,7 @@ val check_change :
   Runtime_schema.config ->
   Runtime_instance.t list ->
   (passed, Runtime_config_error.order_refusal list) result
-(** The same faults, for a save: the ones it adds refuse it, all of them. A
-    fault the file on disk has already, on the same step of the same order, is
-    gone past like {!pass_over} does, so it blocks neither a save about
-    something else nor the repair of another step. *)
+(** The same faults, for a save: the ones {!beyond} those of the file on disk
+    refuse it, all of them. The others are gone past like {!pass_over} does, so
+    a step that no longer runs blocks neither a save about something else nor
+    the repair of another step. *)

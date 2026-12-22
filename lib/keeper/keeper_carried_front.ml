@@ -243,7 +243,12 @@ let in_history ~openings ~seed ~refusal =
   let refused_start, dropped_refusal =
     match refusal with
     | Undecided | Answered | Refused { front = Model_input_front.Stored.Handoff_list; _ } -> None, []
-    | Refused (refused : recorded_refusal) ->
+    | Refused
+        ({ front =
+             Model_input_front.Stored.(
+               At_atom _ | From_first_atom _ | After_history _ | Empty_history | Floor)
+         ; _
+         } as refused) ->
       (match
          seed_of_recorded ~openings ~source:(Turn_record { turn = refused.turn }) refused.front
        with

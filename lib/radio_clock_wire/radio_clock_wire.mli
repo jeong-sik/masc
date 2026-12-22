@@ -22,6 +22,20 @@ val request_of_line : string -> (request, string) result
 
 val action_name : Radio_clock_laws.action -> string
 
+type material_difference = {
+  expected_material : Radio_clock_laws.material;
+  observed_material : Radio_clock_laws.material;
+}
+
+val assess_with_material :
+  request ->
+  recorded:Radio_clock_laws.action ->
+  observed:Radio_clock_laws.action ->
+  evidence:Radio_clock_laws.observation ->
+  (Radio_clock_laws.action, Radio_clock_laws.reason) Shadow_comparison_laws.outcome * material_difference option
+(** An otherwise matching action may lack its required material. Only this
+    discrepancy carries both the required and observed kinds of start. *)
+
 val assess :
   request ->
   recorded:Radio_clock_laws.action ->

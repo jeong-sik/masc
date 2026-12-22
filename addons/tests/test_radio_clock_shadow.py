@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from clock_decider import Decider
-from clock_model import Action, Air, Deadline, Head, Request, names_line
+from clock_model import Action, Air, Deadline, Head, Occurrence, Request, names_line
 from clock_shadow import LOG_NAME, ClockShadow
 from clock_state import station_air, taken, world
 from models import ControlCommand, LiveConfig, PlayPurpose, SegmentKind, TrackSource
@@ -276,6 +276,33 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
             await self.air.tick()
         self.assertEqual([(row["python"], row["model"]) for row in (await self.lines())],
                          [("queue", "queue"), ("continue", "queue")])
+
+    async def test_timed_agreement_keeps_each_occurrence_and_start(self):
+        shadow = self.air.shadow
+        station = self.air.config.station
+        channel = next(ch for ch in station.channels if ch.id == "main")
+        reading = world(self.air, channel, station, self.now, None, None)
+        with patch.object(shadow.decider, "ask", new_callable=AsyncMock, return_value=Action.TIMED):
+            for slot, paid, item, label in (
+                    (10, True, "a", "ad"), (10, True, "a", "ad"),
+                    (10, True, "b", "bumper"), (10, False, "b", "bumper"),
+                    (20, False, "b", "bumper"), (20, False, "c", "bumper")):
+                state = replace(reading.world, occurrence=Occurrence(slot, paid))
+                with patch("clock_shadow.world", return_value=replace(reading, world=state)):
+                    shadow.before(self.air, channel, station, self.now, None)
+                current = {"id": item, "kind": SegmentKind.SPOT, "title": "station", "channel": channel.id,
+                           "ends_at": self.now + 10, "is_panel": False}
+                start = (label, slot if label == "ad" else None, PlayPurpose.TRANSITION)
+                with (patch.object(self.store, "current_segment", return_value=current),
+                      patch.object(self.store, "station_play", return_value=start)):
+                    shadow.after(self.air, channel.id, self.now)
+                await shadow.settled()
+                self.now += 1
+        rows = await self.lines()
+        self.assertEqual([(r["world"]["occurrence"]["slot"], r["world"]["occurrence"]["paid"],
+                           r["started"]["id"], r["started"]["station"]) for r in rows],
+                         [(10, True, "a", "ad"), (10, True, "b", "bumper"), (10, False, "b", "bumper"),
+                          (20, False, "b", "bumper"), (20, False, "c", "bumper")])
 
     async def test_choice_and_material_come_from_one_station_play(self):
         shadow = self.air.shadow

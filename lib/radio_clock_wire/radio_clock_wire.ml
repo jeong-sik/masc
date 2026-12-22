@@ -210,9 +210,28 @@ let request_of_line line =
   | exception Yojson.Json_error _ -> Error "the line is not JSON"
   | json -> Input.request "request" json
 
-let assess { served; world } ~recorded ~observed ~evidence =
-  Shadow_comparison_laws.assess ( = ) (clock served world) recorded observed
-    (fun () -> explanations served world evidence observed recorded)
+type material_difference = {
+  expected_material : Radio_clock_laws.material;
+  observed_material : Radio_clock_laws.material;
+}
+
+let assess_with_material { served; world } ~recorded ~observed ~evidence =
+  let module S = Shadow_comparison_laws in
+  let action =
+    S.assess ( = ) (clock served world) recorded observed
+      (fun () -> explanations served world evidence observed recorded)
+  in
+  match action with
+  | S.Matched ->
+      let missing = material_mismatch served world evidence observed in
+      let detail = Option.map (fun expected_material ->
+        { expected_material; observed_material = evidence.started }) missing
+      in
+      S.validate_match missing action, detail
+  | S.Drift _ | S.Explained _ | S.Unexplained -> action, None
+
+let assess request ~recorded ~observed ~evidence =
+  fst (assess_with_material request ~recorded ~observed ~evidence)
 
 let answer line =
   Yojson.Safe.to_string

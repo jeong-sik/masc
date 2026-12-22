@@ -20,8 +20,10 @@ let entry row =
     let* reading = optional "reading" in
     let* material =
       match tag with
+      | None when air = PL_timed -> Error "missing timed station material"
       | None -> Ok M_other
       | Some "id" when air = PL_timed -> Ok M_id
+      | Some "booking" when air = PL_timed -> Ok M_booking
       | Some "interlude" when air = PL_song -> Ok M_interlude
       | Some _ -> Error "invalid station clock material"
     in

@@ -63,7 +63,8 @@ def _station_material() -> Classification:
         if reading is not None and (reading, air) not in (("unslotted", Air.TIMED), ("chapter", Air.SONG)):
             raise ValueError(f"invalid reading rule for {name}")
         tag = row.get("material")
-        if tag is not None and (tag, air) not in (("id", Air.TIMED), ("interlude", Air.SONG)):
+        if ((air is Air.TIMED and tag not in ("id", "booking"))
+                or (air is not Air.TIMED and tag is not None and (tag, air) != ("interlude", Air.SONG))):
             raise ValueError(f"invalid material for {name}")
         result[name] = Material(SegmentKind(row["kind"]), air, reading)
     unlabelled = {SegmentKind(k): frozenset(Air(a) for a in values)

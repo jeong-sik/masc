@@ -405,6 +405,8 @@ type model_spec =
   ; top_p : float option
   ; top_k : int option
   ; min_p : float option
+  ; order_thinking : bool option
+        (** Explicit switch from an order step. Legacy model rows leave this unset. *)
   ; reasoning_uncontrolled : bool
         (** [reasoning-uncontrolled] — this lane deliberately sends no thinking
             control and takes the provider's own default. A wire that enables
@@ -427,9 +429,8 @@ type model_spec =
 [@@deriving show, eq]
 
 val thinking_request : model_spec -> bool option
-(** The thinking request a model row asks for: [thinking_support], except
-    [None] on a [reasoning_uncontrolled] row, which sends no thinking control
-    at all. Every request built from a model row reads this. *)
+(** The explicit order switch, falling back to [thinking_support] when unset.
+    A [reasoning_uncontrolled] row sends no thinking control. *)
 
 (** {1 Layer 3: Binding} *)
 

@@ -762,6 +762,7 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
         ; top_k
         ; min_p
         ; reasoning_effort
+        ; order_thinking = None
         ; reasoning_uncontrolled
         ; context_rollover_threshold
         ; tail_window_messages

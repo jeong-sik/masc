@@ -617,6 +617,7 @@ let[@warning "+9"] model_matches_spec
      ; top_p
      ; top_k
      ; min_p
+     ; order_thinking
      ; reasoning_uncontrolled
      ; reasoning_effort
      ; context_rollover_threshold
@@ -649,6 +650,7 @@ let[@warning "+9"] model_matches_spec
   && Option.is_none top_p
   && Option.is_none top_k
   && Option.is_none min_p
+  && Option.is_none order_thinking
   && not reasoning_uncontrolled
   && Option.is_none context_rollover_threshold
   && Option.is_none tail_window_messages

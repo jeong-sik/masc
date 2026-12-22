@@ -296,7 +296,7 @@ let test_a_step_says_how_the_model_reasons () =
     (Option.map Llm_provider.Reasoning_effort.to_string low.effort);
   check bool "and is a word on reasoning" false (spec low).reasoning_uncontrolled;
   let off = binding config "own.big-model-1-thinking-false" in
-  check (option bool) "the switch is off" (Some false) (spec off).thinking_support
+  check (option bool) "the switch is off" (Some false) (Runtime_schema.thinking_request (spec off))
 ;;
 
 (* The table of a model says whether it can reason, and the step says whether
@@ -307,7 +307,9 @@ let test_a_step_decides_whether_a_model_reasons () =
     loaded (told "true" ^ order [ own ^ {|, effort = "none"|}; own ^ {|, effort = "high"|} ])
   in
   let none = binding config "own.big-model-1-none" in
-  check (option bool) "no effort turns the reasoning off" (Some false) (spec none).thinking_support;
+  check (option bool) "the model still supports reasoning" (Some true) (spec none).thinking_support;
+  check (option bool) "no effort requests reasoning off" (Some false)
+    (Runtime_schema.thinking_request (spec none));
   check
     (option string)
     "and is not sent as a level"

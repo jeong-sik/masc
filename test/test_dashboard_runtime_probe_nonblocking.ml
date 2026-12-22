@@ -255,6 +255,7 @@ let fanout_model =
   ; top_p = None
   ; top_k = None
   ; min_p = None
+  ; order_thinking = None
   ; reasoning_uncontrolled = false
   ; reasoning_effort = None
   ; explicit_context_cache_ttl_s = None

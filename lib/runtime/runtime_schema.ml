@@ -484,6 +484,7 @@ type model_spec =
     (** [min_p] — per-model minimum probability sampling value forwarded through
         the materialized AGENT_CORE [Provider_config]. [None] leaves the caller/AGENT_CORE
         profile unchanged. *)
+  ; order_thinking : bool option
   ; reasoning_uncontrolled : bool
     (** [reasoning-uncontrolled] — this lane sends no thinking control at all
         and takes whatever the provider does on its own. Only a wire that
@@ -543,9 +544,10 @@ type model_spec =
    enable or disable request. Every request built from a model row reads this,
    not [thinking_support]. *)
 let thinking_request (model : model_spec) =
-  match model.reasoning_uncontrolled with
-  | true -> None
-  | false -> model.thinking_support
+  match model.reasoning_uncontrolled, model.order_thinking with
+  | true, _ -> None
+  | false, (Some _ as request) -> request
+  | false, None -> model.thinking_support
 ;;
 
 (** {1 Layer 3: Binding — provider × model} *)

@@ -294,7 +294,8 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     ; streaming = facts.streaming
     ; capabilities = facts.capabilities
     ; max_context = facts.max_context
-    ; thinking_support = (if Option.is_some switch then switch else facts.thinking_support)
+    ; thinking_support = facts.thinking_support
+    ; order_thinking = switch
       (* A step that says nothing about reasoning leaves it to the service,
          and says so: a wire that reasons on its own refuses silence. *)
     ; reasoning_uncontrolled = Option.is_none step.effort && Option.is_none step.thinking

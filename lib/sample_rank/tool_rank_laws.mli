@@ -55,3 +55,5 @@ type triple_targets =
 | Pair_upper
 
 val route_three : int -> int -> int -> int -> triple_targets
+
+val replaces : int -> int -> bool

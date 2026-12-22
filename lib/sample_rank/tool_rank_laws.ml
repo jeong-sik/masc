@@ -133,3 +133,8 @@ let route_three i j k cut =
   | Lower -> All_lower
   | Upper -> All_upper
   | Split -> if (<) j cut then Pair_lower else Pair_upper
+
+(** val replaces : int -> int -> bool **)
+
+let replaces capacity draw =
+  (<) draw capacity

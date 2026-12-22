@@ -417,3 +417,69 @@ Proof.
         rewrite nth_error_app1 by lia. rewrite !nth_error_app2 by lia. reflexivity.
     + apply Nat.ltb_ge in I. rewrite !nth_error_app2 by lia. reflexivity.
 Qed.
+
+(** Algorithm R after the reservoir has filled. For observation [S n], the
+    caller draws once from [0,n]. The accepted draw is also the slot to
+    replace. The proof counts equiprobable branches. It does not assume
+    that every random number generator is uniform. *)
+Definition replaces (capacity draw : nat) : bool := Init.Nat.ltb draw capacity.
+
+Theorem replaces_iff capacity draw :
+  replaces capacity draw = true <-> draw < capacity.
+Proof. apply Nat.ltb_lt. Qed.
+
+Lemma keep_interval (keep : nat -> bool) start count :
+  (forall i, start <= i < start + count -> keep i = true) ->
+  filter keep (seq start count) = seq start count.
+Proof.
+  revert start. induction count as [|count IH]; intros start all.
+  - reflexivity.
+  - cbn [seq filter]. rewrite (all start) by lia. f_equal.
+    apply IH. intros. apply all. lia.
+Qed.
+
+Theorem replacement_count capacity size :
+  capacity <= size ->
+  length (filter (replaces capacity) (seq 0 size)) = capacity.
+Proof.
+  intro fits. induction size as [|size IH].
+  - assert (capacity = 0) by lia. subst. reflexivity.
+  - destruct (Nat.eq_dec capacity (S size)) as [full|more].
+    + subst. rewrite keep_interval. apply length_seq.
+      intros. apply replaces_iff. lia.
+    + rewrite seq_S, filter_app, length_app. rewrite IH by lia.
+      cbn [filter Nat.add]. assert (replaces capacity size = false).
+      { apply Nat.ltb_ge. lia. }
+      rewrite H. cbn. lia.
+Qed.
+
+Definition survives capacity slot draw :=
+  negb (andb (replaces capacity draw) (Nat.eqb draw slot)).
+
+Theorem surviving_count capacity slot n :
+  slot < capacity -> capacity <= n ->
+  length (filter (survives capacity slot) (seq 0 (S n))) = n.
+Proof.
+  intros in_range full.
+  assert (other : forall draw, draw <> slot -> survives capacity slot draw = true).
+  { intros draw distinct. unfold survives. apply Nat.eqb_neq in distinct.
+    rewrite distinct, Bool.andb_false_r. reflexivity. }
+  replace (S n) with (slot + S (n - slot)) by lia.
+  rewrite seq_app, filter_app.
+  rewrite (keep_interval _ 0 slot) by (intros; apply other; lia).
+  cbn [seq filter Nat.add]. unfold survives at 1.
+  rewrite (proj2 (replaces_iff capacity slot) in_range), Nat.eqb_refl.
+  cbn [andb negb]. rewrite keep_interval by (intros; apply other; lia).
+  rewrite length_app, !length_seq. lia.
+Qed.
+
+(** If each old observation occurs in [capacity/n] of all histories, its
+    chance of surviving one more draw equals the inclusion probability
+    for the newcomer. Denominators n and n+1 are cleared here. *)
+Theorem equal_inclusion capacity slot n :
+  slot < capacity -> capacity <= n ->
+  capacity * length (filter (survives capacity slot) (seq 0 (S n))) =
+  n * length (filter (replaces capacity) (seq 0 (S n))).
+Proof.
+  intros. rewrite surviving_count, replacement_count by lia. apply Nat.mul_comm.
+Qed.

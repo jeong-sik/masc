@@ -109,7 +109,7 @@ let exact_slot_kind_of_runtime (r : t) =
   Runtime_schema.exact_slot_kind_of_api_format r.provider.Runtime_schema.api_format
 ;;
 
-(* A CLI slot must declare [max-concurrent] on its binding: every call starts
+(* The account of a CLI slot must declare [max-concurrent]: every call starts
    a client process here and no provider stops an overflow, so the lane counts
    its seats (RFC exact-request-waits-only-for-a-seat §3.2). An HTTP slot
    without one is always free, as before. An id that names no runtime is
@@ -223,7 +223,8 @@ let same_exact_slot_body_deadline_gap
 ;;
 
 (* A lane left empty: it is on, declares slots, and every one of them is a
-   gap or names a binding the file turns off. A CLI slot is never a gap, so a
+   gap or names a binding the file turns off. One that lists steps no account
+   answers has no slot and is empty as well. A CLI slot is never a gap, so a
    lane holding one that is on keeps it to walk. The registry would have
    nothing to admit for the lane, so boot publishes without requiring it and
    the startup report names it, while every other lane keeps working.
@@ -243,13 +244,17 @@ let exact_lanes_left_empty
             && String.equal gap.slot_id slot_id)
          gaps
   in
-  List.filter_map
+  let names_nothing (lane : Runtime_schema.exact_output_lane_decl) =
+    List.is_empty lane.slot_ids && List.is_empty lane.steps
+  in
+  List.filter
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-       match lane.slot_ids with
-       | _ :: _ when lane.enabled && List.for_all (left_out lane) lane.slot_ids ->
-         Some (Runtime_schema.exact_lane_key lane.owner)
-       | _ :: _ | [] -> None)
+       lane.enabled
+       && (not (names_nothing lane))
+       && List.for_all (left_out lane) lane.slot_ids)
     decls
+  |> List.map (fun (lane : Runtime_schema.exact_output_lane_decl) ->
+    Runtime_schema.exact_lane_key lane.owner)
 ;;
 
 (* What rule 3 leaves out of [runtimes] and [decls]: the gaps, and the lanes
@@ -402,7 +407,7 @@ type materialized_config =
           came up past. An exact-lane slot naming one is dropped, not refused
           (RFC exact-lane-walks-one-slot-list §3.2 Q5). *)
   ; steps_passed_over : order_refusal list
-      (** What [\[runtime.orders\]] asks for that this server goes past. *)
+      (** What the steps of the file ask for that this server goes past. *)
   }
 
 let degrade_loaded_for_missing_catalog
@@ -481,7 +486,7 @@ let degrade_loaded_for_missing_catalog
     check_media_slot "image_generator" media.image_generator
   in
   let kept_media : Runtime_schema.media_overrides =
-    { vision_reader = kept_vision_reader; image_generator = kept_image_generator }
+    { media with vision_reader = kept_vision_reader; image_generator = kept_image_generator }
   in
   let dropped_media_overrides = dropped_vr @ dropped_ig in
   let has_routing_references =
@@ -528,8 +533,8 @@ let degrade_loaded_for_missing_catalog
 (* Who asks for the file. [Strict] judges every declaration here. [Save] and
    [Boot] leave a runtime's own declarations to [prepare_degraded_loaded], which
    first takes out what the catalog has no row for. A server that comes up goes
-   past a step that cannot run. A save goes past the ones the file on disk has
-   already, and refuses the ones it adds. *)
+   past a step that cannot run and a job nobody answers. A save goes past the
+   ones the file on disk has already, and refuses the ones it adds. *)
 type purpose =
   | Strict
   | Save of { on_disk : unit -> order_refusal list }
@@ -610,7 +615,7 @@ let materialize_config
     (fun (step, service) ->
        Log.Server.warn "%s is passed over: no account that is on answers for %S" step
          (Runtime_service.name service))
-    (steps_nobody_answers cfg.orders);
+    (steps_nobody_answers cfg);
   (* The default is two facts, not one. [default_route] is what the file says,
      and it is what a keeper with no assignment is routed by -- the same string
      an assignment holds, resolved the same way. [rt] is the runtime that route
@@ -2433,6 +2438,15 @@ let order_faults (config : Runtime_schema.config) =
   | Error refusals -> refusals
 ;;
 
+(* The clients the jobs of the file would start with no number to keep to. *)
+let undeclared_seats (config : Runtime_schema.config) =
+  let runtimes, _ = partition_bindings config config.bindings in
+  List.filter
+    (fun (job : Runtime_schema.exact_output_lane_decl) -> job.enabled)
+    config.exact_output_lane_decls
+  |> exact_lane_cli_slot_seat_gaps ~runtimes
+;;
+
 (* A file on disk that cannot be read or parsed offers nothing to compare
    against, so every fault of the new text counts as added. *)
 let order_faults_on_disk ~config_path () =
@@ -2876,7 +2890,7 @@ let warn_exact_slot_degradation (degradation : exact_slot_degradation) =
   List.iter
     (fun lane_id ->
        Log.Server.warn
-         "exact_output: lane %S is unavailable: every slot is left out, either because its provider declares no %s or because its binding is turned off"
+         "exact_output: lane %S is unavailable, with nobody to call: the providers of its slots declare no %s, its bindings are turned off, or its steps cannot run"
          lane_id
          Runtime_schema.exact_body_timeout_s_key)
     degradation.emptied_lane_ids
@@ -2888,8 +2902,9 @@ let warn_exact_slot_degradation (degradation : exact_slot_degradation) =
 type rejected_exact_slot_cause =
   | Turned_off
       (** The id is one of the [turned_off_ids] the caller judged with: a
-          binding its text turns off (§3.2 Q5), the operator's own choice,
-          named but not counted as config debt. *)
+          binding its text turns off (§3.2 Q5), the operator's own choice, or
+          one of a step this server came up past, which the load has named.
+          Named but not counted as config debt. *)
   | Left_out_for_deadline of exact_slot_body_deadline_gap
   | Model_reads_unstated of
       { runtime : t
@@ -2966,7 +2981,7 @@ let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot
 let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot) = function
   | Turned_off ->
     Printf.sprintf
-      "lane %S slot %d (%S) is turned off: its binding or provider says enabled = false, so the lane walks its other slots"
+      "lane %S walks without slot %d (%S): its binding or provider says enabled = false, or its step cannot run"
       slot.lane_id
       slot.position
       slot.slot_id
@@ -4517,19 +4532,38 @@ type models_edit_error =
   | Models_edit_failed of string
 
 (* What the catalog and the runtimes say of the new settings, where a screen can
-   point at it: a step with its fault, or an order with nobody left. The commit
-   judges the rest. *)
+   point at it: a step with its fault, a place with nobody left, or a client
+   without a number of seats. The commit judges the rest. *)
 let admit_change ~on_disk (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
-  Runtime_order_admission.check_change ~on_disk:(fun () -> order_faults on_disk) config runtimes
-  |> Result.map (fun (_ : Runtime_order_admission.passed) -> ())
-  |> Result.map_error (fun (stop : Runtime_order_admission.stop) ->
-    Models_refused
-      (match stop with
-       | More_faults refusals ->
-         List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals
-       | Orders_emptied orders ->
-         List.map (fun (order, _) -> Runtime_models_edit.Nobody_answers { order; step = None }) orders))
+  let* (_ : Runtime_order_admission.passed) =
+    Runtime_order_admission.check_change ~on_disk:(fun () -> order_faults on_disk) config runtimes
+    |> Result.map_error (fun (stop : Runtime_order_admission.stop) ->
+      Models_refused
+        (match stop with
+         | More_faults refusals ->
+           List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals
+         | Emptied places ->
+           List.map
+             (fun (place, _) -> Runtime_models_edit.Nobody_answers { place; step = None })
+             places))
+  in
+  (* The loader refuses a client without a number whoever asks for the file, so
+     one the file on disk has already is named here like a new one. Jobs may call
+     several models of one account, and one number answers for all of them. *)
+  match
+    List.map error_of_undeclared_seats (undeclared_seats config)
+    |> List.sort_uniq (fun (left : Runtime_toml.parse_error) (right : Runtime_toml.parse_error) ->
+      String.compare left.path right.path)
+  with
+  | [] -> Ok ()
+  | _ :: _ as errors ->
+    Error
+      (Models_refused
+         (List.map
+            (fun ({ path; message } : Runtime_toml.parse_error) ->
+               Runtime_models_edit.Invalid { path; message })
+            errors))
 ;;
 
 (* A step may wait in the file for its account or for a catalog that takes it,

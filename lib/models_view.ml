@@ -187,14 +187,14 @@ let walk_from_the_first ~now readings ids =
   |> List.map (fun { runtime; _ } -> runtime.id)
 ;;
 
-let refusal_in refusals ~order ~step =
+let refusal_in refusals ~place ~step =
   List.find_map
     (fun (refusal : Runtime_config_error.order_refusal) ->
        match refusal with
-       | Step_refused { order = refused; index; step = _; fault = _ }
-         when String.equal refused order && Int.equal index step ->
+       | Step_refused { place = refused; index; step = _; fault = _ }
+         when Runtime_schema.equal_step_place refused place && Int.equal index step ->
          Some (Runtime_config_error.error_of_order_refusal refusal).message
-       | Step_refused _ | Service_table_unknown _ -> None)
+       | Step_refused _ | Job_unanswered _ | Service_table_unknown _ -> None)
     refusals
 ;;
 
@@ -240,7 +240,7 @@ let order_view ~now ~is_on ~fusion_seats_of ~refusals readings (order : Runtime_
       | [] -> None
       | first :: rest -> Some (List.fold_left Int.min first rest)
     in
-    { asks; window; calls; refusal = refusal_in refusals ~order:order.id ~step:index }
+    { asks; window; calls; refusal = refusal_in refusals ~place:(Runtime_schema.Order order.id) ~step:index }
   in
   let steps = List.mapi step order.steps in
   let positions =

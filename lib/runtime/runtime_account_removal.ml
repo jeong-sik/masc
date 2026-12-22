@@ -51,7 +51,7 @@ let error_message = function
       lane
   | Exact_lane_emptied lane ->
     Printf.sprintf
-      "exact-output lane %s has no other slot; give it one or remove the lane first"
+      "exact-output lane %s has no other model to call; give it one or remove the lane first"
       lane
   | Listed_in lists ->
     Printf.sprintf "take the account out of %s first" (String.concat " and " lists)
@@ -157,9 +157,9 @@ let declared_model_ids source key =
      | Error errors -> Error (rejected errors))
 ;;
 
-(* Where the orders of the file name the account. An account that answers
-   because it is the only one of its service is named nowhere. *)
-let lists_naming (orders : S.orders) id =
+(* Where the services and the steps of the file name the account. An account
+   that answers because it is the only one of its service is named nowhere. *)
+let lists_naming (config : S.config) id =
   let named accounts path =
     if List.mem id accounts
     then [ String.concat "." [ path; Runtime_toml_services.accounts_key ] ]
@@ -170,16 +170,17 @@ let lists_naming (orders : S.orders) id =
     | In_order accounts -> named accounts (Runtime_toml_services.service_path service.name)
     | Only _ | Nobody | Undecided _ -> []
   in
-  let of_order (order : S.order) =
+  let of_place (place, steps) =
     List.mapi
       (fun index ({ step; _ } : S.answered_step) ->
          named
            (Option.value step.accounts ~default:[])
-           (Runtime_toml_orders.step_path ~order:order.id index))
-      order.steps
+           (Runtime_toml_orders.step_path place index))
+      steps
     |> List.concat
   in
-  List.concat_map of_service orders.services @ List.concat_map of_order orders.declared
+  List.concat_map of_service config.orders.services
+  @ List.concat_map of_place (S.steps_by_place config)
 ;;
 
 let login_store_of (provider : S.provider) =
@@ -211,7 +212,7 @@ let remove text ~id =
       (List.find_opt (fun (p : S.provider) -> String.equal p.id id) config.providers)
   in
   let* () =
-    match lists_naming config.orders id with
+    match lists_naming config id with
     | [] -> Ok ()
     | _ :: _ as lists -> Error (Listed_in lists)
   in
@@ -229,9 +230,9 @@ let remove text ~id =
     | Some r when routes_here r -> Error (Default_runtime r)
     | Some _ | None -> Ok ()
   in
-  (* The steps of an order hold no runtime ids to take out: a step whose only
-     account goes keeps its place, and the loader refuses an order nobody
-     answers. *)
+  (* Steps hold no runtime ids to take out: a step whose only account goes
+     keeps its place, and reading what is left refuses an order or a media seat
+     nobody answers. *)
   let of_an_order (lane : S.lane_decl) =
     List.exists (fun (order : S.order) -> String.equal order.id lane.id) config.orders.declared
   in
@@ -252,9 +253,9 @@ let remove text ~id =
   let exact_lanes =
     List.filter_map
       (fun (lane : S.exact_output_lane_decl) ->
-         match List.filter is_runtime lane.slot_ids with
-         | [] -> None
-         | gone -> Some (lane, others lane.slot_ids, gone))
+         match lane.steps, List.filter is_runtime lane.slot_ids with
+         | _ :: _, _ | [], [] -> None
+         | [], (_ :: _ as gone) -> Some (lane, others lane.slot_ids, gone))
       config.exact_output_lane_decls
   in
   let* () =
@@ -264,13 +265,12 @@ let remove text ~id =
     | None -> Ok ()
   in
   let media_gone =
-    (match config.media.vision_reader with
-     | Some r when is_runtime r -> [ "vision_reader", r ]
-     | Some _ | None -> [])
-    @
-    (match config.media.image_generator with
-     | Some r when is_runtime r -> [ "image_generator", r ]
-     | Some _ | None -> [])
+    List.filter_map
+      (fun seat ->
+         match S.media_step config.media seat, S.media_runtime config.media seat with
+         | None, Some r when is_runtime r -> Some (S.media_seat_key seat, r)
+         | None, (Some _ | None) | Some _, (Some _ | None) -> None)
+      S.all_of_media_seat
   in
   let assignments = List.filter (fun (_, r) -> routes_here r) config.keeper_assignments in
   (* Only explicit bindings have source tables to remove. A model-set's
@@ -411,6 +411,17 @@ let remove text ~id =
     @ List.map (fun (keeper, runtime) -> Assignment { keeper; runtime }) assignments
   in
   let* after = Result.map_error (fun errors -> Rejected errors) (Runtime_toml.parse_string edited) in
+  let unanswered file =
+    List.map
+      (fun (job : S.exact_output_lane_decl) -> job.owner)
+      (Runtime_toml_orders.unanswered_jobs file)
+  in
+  let waited owner = List.exists (S.equal_exact_lane_owner owner) (unanswered config) in
+  let* () =
+    match List.find_opt (fun owner -> not (waited owner)) (unanswered after) with
+    | None -> Ok ()
+    | Some owner -> Error (Exact_lane_emptied (S.exact_lane_key owner))
+  in
   (* The saved configuration must match the original with exactly the
      changes described by the plan. *)
   let expected_lane (lane : S.lane_decl) =
@@ -422,17 +433,27 @@ let remove text ~id =
     }
   in
   let expected_exact (lane : S.exact_output_lane_decl) =
-    { lane with slot_ids = others lane.slot_ids }
+    { lane with
+      slot_ids = others lane.slot_ids
+    ; steps =
+        List.map
+          (fun (answered : S.answered_step) ->
+             { answered with
+               calls =
+                 List.filter
+                   (fun (call : S.step_call) -> not (String.equal call.account id))
+                   answered.calls
+             })
+          lane.steps
+    }
   in
-  let expected_media : S.media_overrides =
-    { vision_reader =
-        (match config.media.vision_reader with
-         | Some r when is_runtime r -> None
-         | other -> other)
-    ; image_generator =
-        (match config.media.image_generator with
-         | Some r when is_runtime r -> None
-         | other -> other)
+  let expected_media =
+    let kept seat runtime =
+      if List.mem_assoc (S.media_seat_key seat) media_gone then None else runtime
+    in
+    { config.media with
+      vision_reader = kept S.Reads_images config.media.vision_reader
+    ; image_generator = kept S.Makes_images config.media.image_generator
     }
   in
   let kept_assignments = List.filter (fun (_, r) -> not (routes_here r)) config.keeper_assignments in

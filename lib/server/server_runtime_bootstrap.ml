@@ -89,8 +89,8 @@ let mandatory_exact_output_lane_violations lanes =
            lanes
        with
        | None -> Some (Mandatory_lane_missing { lane_id })
-       | Some { slot_ids = []; _ } -> Some (Mandatory_lane_without_slots { lane_id })
-       | Some { slot_ids = _ :: _; _ } -> None)
+       | Some { slot_ids = []; steps = []; _ } -> Some (Mandatory_lane_without_slots { lane_id })
+       | Some ({ slot_ids = _ :: _; _ } | { steps = _ :: _; _ }) -> None)
     Standalone_lane.required_ids
 ;;
 
@@ -167,11 +167,12 @@ let exact_output_resolver_snapshot (catalog : Runtime.exact_output_catalog) =
   | Ok resolver_snapshot -> resolver_snapshot
 ;;
 
-(* A mandatory lane left empty -- every slot a gap or turned off -- is
-   excused at a publication, so it alone is unavailable and every other lane
-   still publishes. A config commit excuses the same lanes from the same
-   derivation ([Runtime.exact_output_resolver_catalog]). A mandatory lane empty
-   for any other reason is still required and still stops publication. *)
+(* A mandatory lane left empty -- every slot a gap or turned off, or steps no
+   account answers -- is excused at a publication, so it alone is unavailable
+   and every other lane still publishes. A config commit excuses the same lanes
+   from the same derivation ([Runtime.exact_output_resolver_catalog]). A
+   mandatory lane empty for any other reason is still required and still stops
+   publication. *)
 let exact_output_excused_lane_ids (catalog : Runtime.exact_output_catalog) =
   catalog.Runtime.catalog_exact_slots.Runtime_config_error.emptied_lane_ids
 ;;

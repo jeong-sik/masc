@@ -22,6 +22,7 @@ type node_type =
   | Board_sub_board_node
   | Keeper_ask_node
   | Lane_addon_ask_node
+  | Attachment_node
 [@@deriving enumerate]
 
 val type_name : node_type -> string
@@ -78,6 +79,7 @@ type node_ref =
   | Board of board
   | Keeper_ask of keeper_ask
   | Lane_addon of lane_addon
+  | Attachment of string  (** The attachment store's id, ["att_<sha256>"]. *)
 
 val type_of_ref : node_ref -> node_type
 
@@ -96,7 +98,8 @@ val decode : string -> node_ref option
     ["ungrouped"] or ["named:<name>"] with a non-empty name; any other field
     is refused. The field of a Board object is an id the parser of its type
     accepts ({!Board_types.Post_id}, {!Board_types.Comment_id},
-    {!Board_types.Sub_board_id}). The field of a [KeeperAsk] or a
+    {!Board_types.Sub_board_id}). The field of an [Attachment] is an id
+    {!Attachment_store.parse_id} accepts. The field of a [KeeperAsk] or a
     [LaneAddonAsk] is two columns that are not empty: the Keeper name or the
     declaration id, then the question's id. An id {!encode} does not write is
     refused, such as one with unused Base64 padding bits set, or one that

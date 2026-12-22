@@ -711,7 +711,11 @@ let with_graphql_caller reqd f =
       let board_reader =
         Server_auth_context.board_reader_of ~state:ctx.state ctx.caller
       in
-      f ctx.caller reads_keeper board_reader ctx.state
+      let reads_attachment =
+        Server_auth_context.may_read_attachment ~state:ctx.state
+          ~caller:ctx.caller
+      in
+      f ctx.caller reads_keeper board_reader reads_attachment ctx.state
   | None ->
       Server_auth_context.respond reqd
         (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
@@ -1141,7 +1145,8 @@ let handle_get_graphql state request reqd =
           `Bad_request body
       else handle_get_graphql_playground request reqd
   | Some query ->
-      with_graphql_caller reqd @@ fun caller reads_keeper board_reader authz_state ->
+      with_graphql_caller reqd
+      @@ fun caller reads_keeper board_reader reads_attachment authz_state ->
       let operation_name =
         match Server_utils.query_param request "operationName" with
         | None | Some "" -> None
@@ -1181,6 +1186,7 @@ let handle_get_graphql state request reqd =
                ~models_metrics:(read_models_metrics ~config)
                ~reads_keeper
                ~board_reader
+               ~reads_attachment
                ~authz_state
                ~observer_instance_id
                ~allow_mutations:false
@@ -1206,7 +1212,8 @@ let handle_get_graphql state request reqd =
 
 let handle_post_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
-  with_graphql_caller reqd @@ fun caller reads_keeper board_reader authz_state ->
+  with_graphql_caller reqd
+  @@ fun caller reads_keeper board_reader reads_attachment authz_state ->
   let scope = Mcp_server.workspace_scope state in
   let config = scope.Mcp_server.config in
   let observer_instance_id = Server_observer_scope.instance_id scope in
@@ -1218,7 +1225,8 @@ let handle_post_graphql state request reqd =
         ~runtime_probe:read_runtime_probe
         ~tool_series:(read_tool_series ~config)
         ~models_metrics:(read_models_metrics ~config) ~reads_keeper
-        ~board_reader ~authz_state ~observer_instance_id body_str
+        ~board_reader ~reads_attachment ~authz_state ~observer_instance_id
+        body_str
     in
     let status =
       (graphql_effective_status ~prefers_graphql_response response

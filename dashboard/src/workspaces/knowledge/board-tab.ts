@@ -67,8 +67,8 @@ import { apiMutate, type ApiError } from '../../core/transport'
 import type { BoardTabHearthsQuery } from '../../__generated__/BoardTabHearthsQuery.graphql'
 import type { BoardTabPostQuery } from '../../__generated__/BoardTabPostQuery.graphql'
 import type {
-  BoardAttachmentMediaKind,
-  BoardAttachmentOrigin,
+  AttachmentMediaKind,
+  AttachmentOrigin as RelayAttachmentOrigin,
   BoardPostKind,
   BoardSortOrder,
   BoardTabPostsQuery,
@@ -679,7 +679,7 @@ function mapRelayBoardAudience(
 }
 
 function mapRelayAttachmentKind(
-  kind: BoardAttachmentMediaKind,
+  kind: AttachmentMediaKind,
   mimeType: string,
 ): AttachmentKind {
   switch (kind) {
@@ -700,7 +700,7 @@ function mapRelayAttachmentKind(
 }
 
 function mapRelayAttachmentOrigin(
-  origin: BoardAttachmentOrigin,
+  origin: RelayAttachmentOrigin,
 ): AttachmentOrigin | undefined {
   switch (origin) {
     case 'USER_UPLOAD':

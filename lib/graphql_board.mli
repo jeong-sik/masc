@@ -2,7 +2,8 @@
     - [Query.boardSubBoards]
     - [Query.boardPost]
     - [Query.boardPosts]
-    - [Node] resolution for [BoardPost], [BoardComment] and [BoardSubBoard]
+    - [Node] resolution for [BoardPost], [BoardComment], [BoardSubBoard]
+      and [Attachment]
 
     Every read enforces {!Masc_board_handlers.Board_access.reader} visibility
     (including [Direct] post privacy) and requires an authorized active human
@@ -24,11 +25,18 @@ type post_row
 type comment_row
 (** One comment with the caller's vote and reactions on it. *)
 
+type attachment_reader = {
+  store : Attachment_store.t;
+  reads_attachment : Attachment_store.t -> Attachment_store.meta -> bool;
+      (** Whether the caller may read this attachment. *)
+}
+
 type 'ctx bundle = {
   query_fields : ('ctx, unit) Gql_field_error.Schema.field list;
   post_typ : ('ctx, post_row option) Gql_field_error.Schema.typ;
   comment_typ : ('ctx, comment_row option) Gql_field_error.Schema.typ;
   sub_board_typ : ('ctx, Board.sub_board option) Gql_field_error.Schema.typ;
+  attachment_typ : ('ctx, Attachment_store.meta option) Gql_field_error.Schema.typ;
 }
 
 val load_post :
@@ -50,6 +58,13 @@ val load_sub_board :
   Board.sub_board Graphql_node_ref.loaded
 (** The sub-board [boardSubBoards] lists under this id for the same reader.
     [Hidden] when the list has none, [Failed] when the list cannot be read. *)
+
+val load_attachment :
+  attachment_reader -> string -> Attachment_store.meta Graphql_node_ref.loaded
+(** The attachment the store keeps under this id, answered as
+    [GET /api/v1/attachments/<id>] does: [Hidden] when there is none,
+    [Forbidden] when it is an ephemeral one of a Keeper the caller cannot see,
+    [Failed] when it cannot be read; the log then has the reason. *)
 
 val make_bundle :
   authorize:('ctx -> field:string -> (authorized, Gql_field_error.t) result) ->

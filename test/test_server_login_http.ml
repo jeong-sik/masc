@@ -830,9 +830,15 @@ let whoami_provider router browser ?(headers = []) () =
 (* The localhost preview (plan, preview scope P3) as a browser uses it: the
    pages, a GitHub login from the invitation, who-am-I, and the sign-out. *)
 (* A provider a person may connect and one they may not (plan L2a). *)
-let declared_toml_with_model model_declaration =
+let declared_toml =
   {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5", accounts = ["claude_code"] }]
+
+[runtime.orders.agy-only]
+steps = [{ service = "antigravity", model = "agy-only" }]
 
 [providers.claude_code]
 display-name = "Claude Code"
@@ -851,27 +857,11 @@ display-name = "Local server"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-|}
-  ^ model_declaration
-  ^ {|
-[claude_code."claude-sonnet-5"]
-
-[models.agy-only]
-api-name = "agy-only"
-max-context = 200000
-tools-support = true
-
-[agy.agy-only]
-|}
-;;
-
-let declared_toml =
-  declared_toml_with_model
-    {|[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
+
+[runtime.services.antigravity.models.agy-only]
+max-context = 200000
 |}
 ;;
 
@@ -884,70 +874,90 @@ let declare_providers ?(toml = declared_toml) t =
     (fun out -> output_string out toml)
 ;;
 
-(* [claude_code] withholds a binding that asks to suppress parallel tool calls
-   and a model that declares an Anthropic thinking control: an official client
-   carries neither. [claude_uninstalled] names a command this host does not
-   have and still offers its model: the declaration check does not look up the
-   client executable, and a claude-code provider needs only its command. *)
+(* The workspace of [t] declares [toml], and its integrations offer and
+   withhold what [expected] says: by provider, the models a person is offered
+   and the ones whose declaration an official client cannot carry. *)
+let check_integrations t ~toml expected =
+  declare_providers t ~toml;
+  let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
+    ~observer_cursor:no_observer_position t.router in
+  let admin = fresh_browser () in
+  Alcotest.(check int)
+    "the Admin joins" 200
+    (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+  let reply = send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path in
+  Alcotest.(check int) ("integrations: " ^ reply.body) 200 reply.status;
+  let open Yojson.Safe.Util in
+  let rows = Yojson.Safe.from_string reply.body |> member "integrations" |> to_list in
+  let read id field =
+    List.find (fun row -> member "integration_id" row = `String id) rows
+    |> member field |> to_list
+  in
+  let check_models id expected =
+    Alcotest.(check (list string)) id expected (List.map to_string (read id "models"))
+  in
+  let check_refusals id expected =
+    let rows = read id "withheld" in
+    Alcotest.(check (list (pair string string)))
+      id
+      (List.map (fun model -> model, "runtime_declaration_invalid") expected |> List.sort compare)
+      (List.map (fun row -> (member "model" row |> to_string), (member "reason" row |> to_string)) rows
+       |> List.sort compare)
+  in
+  List.iter
+    (fun (id, models, refused) ->
+      check_models id models;
+      check_refusals id refused)
+    expected
+;;
+
+(* [claude_code] withholds a model that declares an Anthropic thinking control,
+   which an official client does not carry. [claude_uninstalled] names a command
+   this host does not have and still offers its model: the declaration check
+   does not look up the client executable, and a claude-code provider needs
+   only its command. *)
 let subscription_models_pass_execution_declarations () =
   with_installation (fun t ->
-    declare_providers t ~toml:(declared_toml ^ {|
+    check_integrations t ~toml:(declared_toml ^ {|
+[runtime.orders.uninstalled]
+steps = [{ service = "claude-code", model = "claude-tool-model", accounts = ["claude_uninstalled"] }]
+
+[runtime.orders.thinking-policy]
+steps = [{ service = "claude-code", model = "claude-thinking-policy", accounts = ["claude_code"] }]
+
 [providers.claude_uninstalled]
 display-name = "Uninstalled Claude"
 protocol = "claude-code"
 command = "deliberately-uninstalled-claude"
 
+[runtime.services.claude-code.models.claude-tool-model]
+max-context = 200000
+
+[runtime.services.claude-code.models.claude-thinking-policy]
+max-context = 200000
+
+[runtime.services.claude-code.models.claude-thinking-policy.capabilities]
+anthropic-thinking-control = "always_adaptive"
+|})
+      [ "claude_code", [ "claude-sonnet-5" ], [ "claude-thinking-policy" ]
+      ; "claude_uninstalled", [ "claude-tool-model" ], []
+      ])
+;;
+
+(* Only a binding table can ask an official client to suppress parallel tool
+   calls: a step that asks is refused when the file is read. *)
+let a_client_binding_that_suppresses_parallel_calls_is_withheld () =
+  with_installation (fun t ->
+    check_integrations t ~toml:(declared_toml ^ {|
 [models.claude-tool-model]
 api-name = "claude-tool-model"
 max-context = 200000
 tools-support = true
-streaming = true
-
-[models.claude-thinking-policy]
-api-name = "claude-thinking-policy"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[models.claude-thinking-policy.capabilities]
-anthropic-thinking-control = "always_adaptive"
-
-[claude_uninstalled.claude-tool-model]
 
 [claude_code.claude-tool-model]
 disable-parallel-tool-use = true
-
-[claude_code.claude-thinking-policy]
-|});
-    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
-      ~observer_cursor:no_observer_position t.router in
-    let admin = fresh_browser () in
-    Alcotest.(check int)
-      "the Admin joins" 200
-      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
-    let reply = send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path in
-    Alcotest.(check int) ("integrations: " ^ reply.body) 200 reply.status;
-    let open Yojson.Safe.Util in
-    let rows = Yojson.Safe.from_string reply.body |> member "integrations" |> to_list in
-    let read id field =
-      List.find (fun row -> member "integration_id" row = `String id) rows
-      |> member field |> to_list
-    in
-    let check_models id expected =
-      Alcotest.(check (list string)) id expected (List.map to_string (read id "models"))
-    in
-    let check_refusals id expected =
-      let rows = read id "withheld" in
-      Alcotest.(check (list (pair string string)))
-        id
-        (List.map (fun model -> model, "runtime_declaration_invalid") expected |> List.sort compare)
-        (List.map (fun row -> (member "model" row |> to_string), (member "reason" row |> to_string)) rows
-         |> List.sort compare)
-    in
-    check_models "claude_code" [ "claude-sonnet-5" ];
-    check_refusals "claude_code" [ "claude-tool-model"; "claude-thinking-policy" ];
-    check_models "claude_uninstalled" [ "claude-tool-model" ];
-    check_refusals "claude_uninstalled" [])
+|})
+      [ "claude_code", [ "claude-sonnet-5" ], [ "claude-tool-model" ] ])
 ;;
 
 (* An account [login_id] of the person whose login of [integration] left its
@@ -1469,9 +1479,13 @@ let the_preview_follows_a_login () =
           ; "claude-sonnet-5", {|"model":"claude-sonnet-5"|}
           ] )
       (accounts ());
-    declare_providers ~toml:(declared_toml_with_model "") t;
+    declare_providers t
+      ~toml:(declared_toml ^ {|
+[runtime.services.claude-code.models.claude-sonnet-5.capabilities]
+anthropic-thinking-control = "always_adaptive"
+|});
     check_reply
-      "an account binding whose model declaration was removed is unavailable"
+      "an account binding whose model declares what its client cannot carry is unavailable"
       ( 200
       , answer
           ~account_1_model:(unread "runtime_not_bound")
@@ -3196,7 +3210,17 @@ let an_http_provider_key_over_the_routes () =
         output_string
           out
           {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[runtime.orders.http]
+steps = [
+  { service = "openrouter", model = "anthropic/claude-sonnet-5" },
+  { service = "custom_http", model = "custom-tool-model" },
+  { service = "custom_http", model = "custom-notools" },
+]
 
 [providers.claude_code]
 display-name = "Claude Code"
@@ -3234,40 +3258,23 @@ display-name = "Vertex Gemini"
 protocol = "vertex-gemini"
 endpoint = "https://us-central1-aiplatform.googleapis.com/v1"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
 
-[models.or-sonnet]
-api-name = "anthropic/claude-sonnet-5"
+[runtime.services.openrouter.models."anthropic/claude-sonnet-5"]
 max-context = 200000
 tools-support = false
-streaming = true
 
-[models.custom-tool-model]
-api-name = "custom-tool-model"
+[runtime.services.custom_http.models.custom-tool-model]
 max-context = 128000
 tools-support = true
-streaming = true
 
-[models.custom-tool-model.capabilities]
+[runtime.services.custom_http.models.custom-tool-model.capabilities]
 supports-tool-choice = true
 
-[models.custom-notools]
-api-name = "custom-notools"
+[runtime.services.custom_http.models.custom-notools]
 max-context = 128000
 tools-support = false
-streaming = true
-
-[claude_code."claude-sonnet-5"]
-
-[openrouter.or-sonnet]
-
-[custom_http.custom-tool-model]
-
-[custom_http.custom-notools]
 |});
     let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
       ~observer_cursor:no_observer_position t.router in
@@ -3305,7 +3312,7 @@ streaming = true
        Alcotest.(check bool)
          "openrouter resolves catalog model tools-support=true despite TOML false"
          true
-         (List.assoc_opt "models" fields = Some (`List [ `String "or-sonnet" ]));
+         (List.assoc_opt "models" fields = Some (`List [ `String "anthropic-claude-sonnet-5" ]));
        Alcotest.(check bool)
          "openrouter calls allowed"
          true
@@ -7906,6 +7913,10 @@ let () =
             "subscription models pass the execution declaration checks"
             `Quick
             subscription_models_pass_execution_declarations
+        ; Alcotest.test_case
+            "a client binding that suppresses parallel calls is withheld"
+            `Quick
+            a_client_binding_that_suppresses_parallel_calls_is_withheld
         ; Alcotest.test_case
             "preview return_to validation and loopback HTTP diagnostic"
             `Quick

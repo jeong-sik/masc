@@ -2,7 +2,7 @@
  * Layer 4's upload in the operator's Hive status (RFC
  * the-registry-knows-who-reads-each-field §3.5): the `deployment` member of
  * `Query.graphqlHiveStatus`, which graphql-hive-status-read.ts selects. It is
- * null until layer 1 has published the schema. The retry and stop reasons are
+ * null until layer 1 has published the schema and the first upload has ended. The retry and stop reasons are
  * layer 1's, since the server reads both answers by one rule.
  */
 

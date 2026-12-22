@@ -205,6 +205,8 @@ let a_failed_activation_is_tried_again () =
   Alcotest.(check bool) "no pair" false (pair_saved h);
   script h [ created "pending"; added; activated ];
   check_finished "next period" (A.tick t);
+  Alcotest.(check (list string)) "the second attempt starts from the creation"
+    [ create_m; add_m; activate_m; create_m; add_m; activate_m ] (sent h);
   check_kind "deployed" t;
   Alcotest.(check bool) "pair saved" true (pair_saved h)
 ;;
@@ -217,13 +219,18 @@ let a_401_stops_until_the_record_changes () =
   check_kind "stopped" t;
   check_wait "same record" (A.tick t);
   Alcotest.(check int) "no new request" 2 (List.length !(h.bodies));
+  h.stamp := 2;
+  script h [ response 401 "" ];
+  check_wait "a new record is tried, and refused" (A.tick t);
+  Alcotest.(check int) "one new request" 3 (List.length !(h.bodies));
+  check_kind "stopped" t;
   h.refused := Some "readable by others";
   check_wait "a record that does not read" (A.tick t);
   check_kind "waiting" t;
   h.refused := None;
-  h.stamp := 2;
+  h.stamp := 3;
   script h [ created "active" ];
-  check_finished "a new record" (A.tick t);
+  check_finished "a third record" (A.tick t);
   check_kind "deployed" t
 ;;
 

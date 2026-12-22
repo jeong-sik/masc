@@ -67,7 +67,7 @@ Hive 쪽에서 본 것(2026-12-21, 가격 페이지·usage reports API 문서·H
 
 ## 3. 설계
 
-### 3.1 target 하나와 비밀값 넷
+### 3.1 target 하나와 비밀값 셋
 
 Hive 에는 조직, 프로젝트, target 이 있다. 이 설치 하나가 target 하나다. 프로젝트 종류는 단일 스키마(Single)다.
 
@@ -249,7 +249,7 @@ usage_timeout_seconds = 10
 **보내기.** Dashboard network 가 `documentId` 를 보낸다. 값은 `masc-dashboard~<묶음 해시>~<해시>` 다.
 
 - **묶음 해시.** 묶음에 실린 해시 파일 바이트의 SHA-256 을 소문자 hex 64자로 적은 값이다. 빌드가 해시 파일을 묶음에 넣을 때 계산해 JS 에 넣는다. 서버는 옆에 깔린 같은 파일에서 같은 규칙으로 계산한다. 같은 문서 묶음이면 같은 값이라서, 같은 버전에 다른 문서가 오르는 일이 없다.
-- **Hive 꼴.** Hive usage 보고의 `persistedDocumentHash` 는 `^[a-zA-Z0-9_-]{1,64}~[a-zA-Z0-9._-]{1,64}~([A-Za-z]|[0-9]|_){1,128}$` 다(usage-reports 문서의 JSON schema, 2026-12-21 원문). 앱 이름, 묶음 해시(hex 64자), 문서 해시(SHA-256 hex 64자)가 모두 들어간다. app deployment 의 버전도 이 값이라서, 올리기와 usage 가 한 값을 쓴다. Hive 의 persisted document 읽기도 id 를 `~` 로 세 칸에 나누고(`@graphql-hive/core` 0.24.0 `cjs/client/persisted-documents.js:13-49`). Hive CLI 의 `app:create` 는 앱 이름과 버전을 `--name`, `--version` 으로 받는다(`@graphql-hive/cli` 0.70.2).
+- **Hive 꼴.** Hive usage 보고의 `persistedDocumentHash` 는 `^[a-zA-Z0-9_-]{1,64}~[a-zA-Z0-9._-]{1,64}~([A-Za-z]|[0-9]|_){1,128}$` 다(usage-reports 문서의 JSON schema, 2026-12-21 원문). 앱 이름, 묶음 해시(hex 64자), 문서 해시(SHA-256 hex 64자)가 모두 들어간다. app deployment 의 버전도 이 값이라서, 올리기와 usage 가 한 값을 쓴다. Hive 의 persisted document 읽기도 id 를 `~` 로 세 칸에 나눈다(`@graphql-hive/core` 0.24.0 `cjs/client/persisted-documents.js:13-49`). Hive CLI 의 `app:create` 는 앱 이름과 버전을 `--name`, `--version` 으로 받는다(`@graphql-hive/cli` 0.70.2).
 - **source identity 를 쓰지 않는 까닭.** `<commit>/clean`·`<commit>/modified:<digest>` 는 `/` 와 `:` 가 들고, modified 꼴은 64자를 넘는다. 그래서 가운데 칸에 들어가지 않는다. query 는 GET, mutation 은 POST 다.
 
 - `pnpm dev` 의 network 는 id 대신 전문을 보낸다. dev 는 이 장비의 운영 서버로 요청을 보내는데, 운영 서버는 dev 의 새 문서를 모르기 때문이다.
@@ -277,7 +277,7 @@ usage_timeout_seconds = 10
 - **차례.** `createAppDeployment` 뒤에 `addDocumentsToAppDeployment` 로 문서를 요청마다 100개까지 넣고(Hive 의 상한), `activateAppDeployment` 로 켠다. 중간에 실패하면 다음 주기에 만들기부터 다시 한다.
 - **이미 있는 deployment.** 다시 만들면 Hive 는 오류가 아니라 있는 deployment 를 답한다(`graphql-hive/console` 의 `app-deployments.ts`, 2026-12-22). 서버는 그 `status` 를 닫힌 variant 로 읽는다. `pending` 이면 문서를 넣고 켠다. `active` 면 끝났으니 짝을 기록한다. `retired` 면 사람이 은퇴시킨 버전이라 다시 켤 수 없다. 올리지 않고 상태에 보인다.
 - **문서만 보낸다.** CLI 0.70.2 는 클라이언트가 검증하고 해시를 계산하는 `addPreprocessedDocumentsToAppDeployment` 를 쓴다. masc 는 해시와 문서만 보낸다. Hive 가 문서를 target 의 최신 스키마로 검증하고 좌표를 센다.
-- **상태.** `Query.graphqlHiveStatus` 의 `deployment` 다. 1층이 스키마를 올리기 전에는 null 이고, 그 까닭은 `publish` 에 있다. Dashboard 는 「GraphQL Hive」 카드의 「Dashboard 문서」 칸에 보인다.
+- **상태.** `Query.graphqlHiveStatus` 의 `deployment` 다. 1층이 스키마를 올리기 전과 첫 올리기가 끝나기 전에는 null 이다. 어느 쪽인지는 `publish` 가 말한다. Dashboard 는 「GraphQL Hive」 카드의 「Dashboard 문서」 칸에 보인다.
 
 **전문 query.** TUI, Playground, curl, `pnpm dev`, 서버가 id 를 모르는 탭은 전문을 보낸다. id 만 받도록 닫을지는 6장 3번이다.
 
@@ -295,7 +295,7 @@ usage_timeout_seconds = 10
 
 | 단계 | 하는 일 | 먼저 | 확인 |
 |---|---|---|---|
-| 0 | 운영자가 Hive Cloud 에 조직·프로젝트(Single)·target 을 만들고 target UUID 를 적어 두고 비밀값 넷을 만든다. target 의 조건부 깨는 변경을 정한다(운영 target 의 사용량, 보관 기간 안의 날 수). 저장소 secret `HIVE_CHECK_TOKEN`·`HIVE_CHECK_TARGET` 을 넣는다 | | 값마다 권한과 target 범위를 Hive 화면에서 확인한다 |
+| 0 | 운영자가 Hive Cloud 에 조직·프로젝트(Single)·target 을 만들고 target UUID 를 적어 두고 비밀값 셋을 만든다. target 의 조건부 깨는 변경을 정한다(운영 target 의 사용량, 보관 기간 안의 날 수). 저장소 secret `HIVE_CHECK_TOKEN`·`HIVE_CHECK_TARGET` 을 넣는다 | | 값마다 권한과 target 범위를 Hive 화면에서 확인한다 |
 | 1a | 설치 저장소 기록(비밀값 RFC 층 3 의 첫 종류)과 `[graphql_hive]` 읽기 | 0 | 기록이 비면 「Hive 설정 안 됨」과 기록 이름이 나온다. `target` 이 없거나 UUID 꼴이 아니면 전부, 기능 키가 없거나 0·음수·문자열이면 그 기능만 꺼지고 키 이름이 나온다. 자리가 Docker·microVM `-v` 원본 밖이다. 가리기 출처에 서버가 읽는 Hive 값 셋이 든다 |
 | 1b | 공개 API 확인, 서버의 publish 와 다시 올리기. 상태는 로그로만 | 1a | 운영 재시작 뒤 Hive 최신 버전의 SDL 이 그 서버의 `Graphql_api.sdl ()` 과 같다. 401 뒤 기록을 바꾸면 다시 올린다. 200 안의 오류 결과에서 멈추고 짝 기록을 쓰지 않는 시험. 5xx 를 다시 올리고, 목록 밖 응답에서 멈추는 시험 |
 | 1c | Hive 상태 읽기: 운영자용 GraphQL 읽기와 Dashboard 표시 | 1b | 운영자만 읽는다. 설정 오류와 키 이름, 1층의 멈춘 까닭·다시 올리기·토큰 기다림·「Hive 가 유효하지 않다고 봤다」·찍힌 커밋 없음이 보인다. 운영자가 아닌 호출은 거절된다 |

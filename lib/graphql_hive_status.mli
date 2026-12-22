@@ -32,7 +32,7 @@ type snapshot =
   ; publish : publish
   ; deployment : Graphql_hive_app_deployer.status option
         (** layer 4's upload; [None] while layer 1, which it waits for, has
-            not published, and [publish] says why *)
+            not published, and until the first attempt ends *)
   ; usage : usage
   }
 

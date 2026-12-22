@@ -4,15 +4,16 @@ import { graphqlHiveDeploymentLines } from './graphql-hive-status-card'
 
 type Raw = Parameters<typeof mapGraphqlHiveDeployment>[0]
 
-function headline(raw: Raw): string {
+function headline(raw: Raw, publish: 'published' | 'waiting' = 'published'): string {
   const mapped = mapGraphqlHiveDeployment(raw)
   if (!mapped.ok) throw new Error(mapped.error)
-  return graphqlHiveDeploymentLines(mapped.value).headline
+  return graphqlHiveDeploymentLines(mapped.value, publish).headline
 }
 
 describe('graphql-hive-deployment-read', () => {
   it('maps every member to one headline', () => {
-    expect(headline(null)).toBe('스키마 등록을 기다리는 중')
+    expect(headline(null, 'waiting')).toBe('스키마 등록을 기다리는 중')
+    expect(headline(null)).toBe('올리는 중')
     expect(headline({ __typename: 'GraphqlHiveDeploymentNoDocuments', detail: 'no file' })).toBe('올릴 문서 파일이 없음')
     expect(headline({ __typename: 'GraphqlHiveDeploymentWaiting', at: 1, detail: 'no record' })).toBe('토큰을 기다리는 중')
     expect(headline({ __typename: 'GraphqlHiveDeploymentSkipped', appVersion: 'v1' })).toBe('이미 올린 문서라 건너뜀')
@@ -30,7 +31,7 @@ describe('graphql-hive-deployment-read', () => {
       __typename: 'GraphqlHiveDeploymentDeployed', at: 1_700_000_000, appVersion: 'v1', documents: 150, pairWriteError: 'disk full',
     })
     if (!mapped.ok) throw new Error(mapped.error)
-    const lines = graphqlHiveDeploymentLines(mapped.value)
+    const lines = graphqlHiveDeploymentLines(mapped.value, 'published')
     expect(lines.headline).toBe('올림')
     expect(lines.facts).toContainEqual({ label: '문서', value: '150개' })
     expect(lines.detail).toContain('disk full')

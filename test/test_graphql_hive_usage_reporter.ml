@@ -602,9 +602,6 @@ let settings_text ?(drop = "") () =
     ; "usage_buffer_bytes", "67108864"
     ; "usage_client_max_bytes", "256"
     ; "usage_timeout_seconds", "10"
-    ; "cdn_timeout_seconds", "5"
-    ; "cdn_found_entries", "256"
-    ; "cdn_missing_entries", "1024"
     ]
   in
   "[graphql_hive]\ntarget = \"0b6c0a4e-8f0e-4f7a-9d1c-3e2b1a0f9c8d\"\n"

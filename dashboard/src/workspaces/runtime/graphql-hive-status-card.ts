@@ -123,8 +123,14 @@ export function graphqlHivePublishLines(publish: GraphqlHivePublish): GraphqlHiv
   }
 }
 
-export function graphqlHiveDeploymentLines(deployment: GraphqlHiveDeployment | null): GraphqlHiveStepLines {
-  if (deployment === null) return { headline: '스키마 등록을 기다리는 중', failed: false, facts: [], detail: null }
+export function graphqlHiveDeploymentLines(
+  deployment: GraphqlHiveDeployment | null,
+  publish: GraphqlHivePublish['kind'],
+): GraphqlHiveStepLines {
+  if (deployment === null) {
+    const schemaIsUp = publish === 'published' || publish === 'skipped'
+    return { headline: schemaIsUp ? '올리는 중' : '스키마 등록을 기다리는 중', failed: false, facts: [], detail: null }
+  }
   switch (deployment.kind) {
     case 'no_documents':
       return { headline: '올릴 문서 파일이 없음', failed: true, facts: [], detail: deployment.detail }
@@ -218,7 +224,7 @@ function Usage({ status }: { readonly status: GraphqlHiveStatus }) {
 }
 
 function Deployment({ status }: { readonly status: GraphqlHiveStatus }) {
-  const lines = graphqlHiveDeploymentLines(status.deployment)
+  const lines = graphqlHiveDeploymentLines(status.deployment, status.publish.kind)
   return html`
     <span className="qo-card-kicker">Dashboard 문서</span>
     <p className=${lines.failed ? 'qo-card-sub qo-note-failed' : 'qo-card-sub'} data-testid="graphql-hive-deployment">

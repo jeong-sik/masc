@@ -46,7 +46,7 @@ export interface GraphqlHiveStatus {
   readonly target: string | null
   readonly settingsProblems: readonly string[]
   readonly publish: GraphqlHivePublish
-  /** Null until the schema is published; `publish` says why. */
+  /** Null until the schema is published and the first upload has ended. */
   readonly deployment: GraphqlHiveDeployment | null
   readonly usage: GraphqlHiveUsage
 }

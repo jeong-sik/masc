@@ -227,11 +227,7 @@ let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
   fst (decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id ~place)
 ;;
 
-let same_registration expected current =
-  match expected, current with
-  | Some saved, Some live -> String.equal saved live
-  | None, _ | Some _, None -> false
-;;
+let same_registration = Connector_laws.same_registration String.equal
 
 let decide_saved environment ~keeper ~sender_team_id ~sender_user_id ~place ~registration =
   let decision, current =
@@ -278,26 +274,47 @@ type presser =
 (* [Keeper_access.check_in_process] for [Operator_keeper_turn], on the
    snapshot the decision read. A guest grant lets a person talk to the
    Keeper, never settle its tool approvals, so only the link is judged. *)
-let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
+let decide_presser_with_registration environment ~keeper ~sender_team_id ~sender_user_id =
+  let refuse decision = { decision; operator_keeper = false }, None in
   match environment with
-  | Runtime_account_access.No_keeper_access ->
-    { decision = No_access_environment; operator_keeper = false }
-  | Runtime_account_access.Test_operator_access ->
-    { decision = No_access_environment; operator_keeper = false }
+  | Runtime_account_access.No_keeper_access | Runtime_account_access.Test_operator_access ->
+    refuse No_access_environment
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
-     | Error uncertain -> { decision = Zone_uncertain uncertain; operator_keeper = false }
+     | Error uncertain -> refuse (Zone_uncertain uncertain)
      | Ok trusted when Option.is_none (installed_workspace trusted ~keeper) ->
-       { decision = Wrong_installation; operator_keeper = false }
+       refuse Wrong_installation
      | Ok trusted ->
-       { decision = judge_link trusted ~keeper ~sender_team_id ~sender_user_id
-       ; operator_keeper =
-           Keeper_access.check
-             ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state
-             ~caller:Keeper_access.Operator_keeper_turn
-             ~scope:Keeper_access_scope.Private_mutate
-             ~keeper
-       })
+       let decision = judge_link trusted ~keeper ~sender_team_id ~sender_user_id in
+       let operator_keeper =
+         Keeper_access.check
+           ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state
+           ~caller:Keeper_access.Operator_keeper_turn
+           ~scope:Keeper_access_scope.Private_mutate
+           ~keeper
+       in
+       let registration =
+         match decision with
+         | Linked_and_allowed _ -> owner_registration trusted ~keeper
+         | Guest _ | Guest_refused _ | Not_linked | Linked_not_allowed _ | Test_operator
+         | No_access_environment | Zone_uncertain _ | Wrong_installation -> None
+       in
+       { decision; operator_keeper }, registration)
+;;
+
+let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
+  fst (decide_presser_with_registration environment ~keeper ~sender_team_id ~sender_user_id)
+;;
+
+let decide_saved_presser environment ~keeper ~sender_team_id ~sender_user_id ~registration =
+  let current, live =
+    decide_presser_with_registration environment ~keeper ~sender_team_id ~sender_user_id
+  in
+  match current.decision with
+  | Linked_and_allowed _ when not (same_registration registration live) ->
+    { decision = Wrong_installation; operator_keeper = false }
+  | Linked_and_allowed _ | Guest _ | Guest_refused _ | Not_linked | Linked_not_allowed _
+  | Test_operator | No_access_environment | Zone_uncertain _ | Wrong_installation -> current
 ;;
 
 let route_matches ~workspace ~direct_messages_team_id ~team_id =
@@ -315,7 +332,7 @@ let same_workspace ~workspace ~sender_team_id ~direct_messages_team_id ~team_id 
 
 let may_deliver purpose environment ~keeper ~app_workspace route =
   match (route : Keeper_continuation_channel.t) with
-  | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; _ } ->
+  | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; registration; _ } ->
     let same_app =
       match app_workspace with
       | None -> false
@@ -323,7 +340,7 @@ let may_deliver purpose environment ~keeper ~app_workspace route =
         same_workspace ~workspace ~sender_team_id ~direct_messages_team_id ~team_id
     in
     let { decision; operator_keeper } =
-      decide_presser environment ~keeper ~sender_team_id ~sender_user_id:user_id
+      decide_saved_presser environment ~keeper ~sender_team_id ~sender_user_id:user_id ~registration
     in
     let delivery =
       match purpose with

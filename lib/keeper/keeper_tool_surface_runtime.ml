@@ -1133,11 +1133,12 @@ module Make (Gate : GATE) = struct
      the Person Keeper cannot wake on a Slack answer. *)
   let slack_question ~redaction ~app_team_id ~channel_id ~thread_ts (ask : Keeper_ask.ask) =
     match ask.continuation with
-    | Slack { sender_team_id; user_id; _ }
+    | Slack { sender_team_id; user_id; registration; _ }
       when Keeper_ask_slack_message.same_conversation ~app_team_id ~channel_id ~thread_ts
              ask.continuation ->
       let { Slack_sender_access.decision; operator_keeper } =
-        Slack_sender_access.decide_presser (Runtime_account_access.keeper_access_environment ())
+        Slack_sender_access.decide_saved_presser (Runtime_account_access.keeper_access_environment ())
+          ~registration
           ~keeper:ask.keeper_name ~sender_team_id ~sender_user_id:user_id
       in
       if not (Connector_laws.may_answer (SlackActor (Slack_sender_access.role decision))) then

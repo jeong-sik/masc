@@ -37,7 +37,7 @@ type observation =
   | Complete of { request : request; result : result; elapsed_s : float }
 
 let source_json (s : Context.source) =
-  `Assoc ["reference", `String s.reference; "content", s.content]
+  `Assoc ["reference", `String s.reference; "content", (Context.public_source s).content]
 let strings xs = `List (List.map (fun s -> `String s) xs)
 let optional_string = function None -> `Null | Some s -> `String s
 module String_set = Set.Make (String)

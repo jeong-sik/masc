@@ -54,7 +54,7 @@ let route_of scenario root : D.route = match scenario with
    request only after the journal entry has passed its last live check. *)
 let with_sender scenario (asked : D.address) run =
   match scenario with
-  | Discord_channel -> run (fun ~recheck:_ -> Ok ())
+  | Discord_channel -> run None (fun ~recheck:_ -> Ok ())
   | Slack_thread | Unlinked_in_queue | Unlinked_after_wait | New_bot ->
     let module F = Masc_test_rbac_fixture in
     F.with_fixture ~operator_keepers:[keeper] @@ fun fixture ->
@@ -74,7 +74,8 @@ let with_sender scenario (asked : D.address) run =
       |> Result.get_ok
     in
     install_bot asked.receiver;
-    run (fun ~recheck ->
+    let registration = Authz_record.Hash.to_hex (F.slack_owner_link fixture ~keeper) in
+    run (Some registration) (fun ~recheck ->
       match scenario with
       | Slack_thread | Discord_channel -> Ok ()
       | Unlinked_in_queue -> unlink (); Ok ()
@@ -88,7 +89,7 @@ let once network () =
   let sent = ref [] in
   let send (address : D.address) wire = sent := (address, wire) :: !sent; Ok "202" in
   let asked = address (route_of network "1.0") "1.0" in
-  with_sender network asked @@ fun before_attempt ->
+  with_sender network asked @@ fun registration before_attempt ->
   let attempted = ref false and requests = ref 0 in
   let walk = walk ~before_attempt ~attempted ~requests in
   (* [settled] only puts a reaction on the Slack message. *)
@@ -96,7 +97,7 @@ let once network () =
     {reply=Channel.reply ~base_path ~send; settled=ignore} in
   ignore (Keeper_fork_service.For_testing.start ~walk ~sw ~base_path
             ~instance:(fun () -> Some "lab") ~panel ~channel |> require);
-  let submit address = submit lab ~address ~content:question |> request in
+  let submit address = submit ?registration lab ~address ~content:question |> request in
   let busy = address ~channel:"654" (route_of network "9.0") "9.0" in
   check "an ordinary turn keeps the Keeper busy"
     (field "status_source" (submit busy) = "keeper_chat_operation");

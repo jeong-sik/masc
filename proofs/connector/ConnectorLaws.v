@@ -125,6 +125,30 @@ Theorem same_installation_exact : forall app workspace,
   same_installation app workspace = true <-> app = true /\ workspace = true.
 Proof. intros [] []; simpl; intuition discriminate. Qed.
 
+(** Old routes without a reference, and new routes without a live owner,
+    cannot be resumed. No absent value equals another absent value here. *)
+Definition same_registration {K} (equal : K -> K -> bool) (saved live : option K) :=
+  match saved, live with
+  | Some original, Some current => equal original current
+  | _, _ => false
+  end.
+
+Theorem same_registration_exact : forall K (equal : K -> K -> bool) saved live,
+  same_registration equal saved live = true <->
+  exists original current,
+    saved = Some original /\ live = Some current /\ equal original current = true.
+Proof.
+  intros K eq [x|] [y|]; simpl; split.
+  - intros H. exists x, y. auto.
+  - intros [a [b [Ha [Hb H]]]]. congruence.
+  - discriminate.
+  - intros [a [b [_ [H _]]]]. discriminate.
+  - discriminate.
+  - intros [a [b [H _]]]. discriminate.
+  - discriminate.
+  - intros [a [b [H _]]]. discriminate.
+Qed.
+
 (** The owner link and grant have independent revocation histories. *)
 Inductive invitation := No_code | Another_owner_link | Held | Current.
 Definition guest_permitted (owner_active : bool) (grant : invitation) : bool :=

@@ -6,7 +6,7 @@ let slack_route_decision ~keeper_name (route : Keeper_continuation_channel.t opt
   match route with
   | Some
       (Keeper_continuation_channel.Slack
-         { sender_team_id; user_id; team_id; channel_id; direct_messages_team_id; _ }) ->
+         { sender_team_id; user_id; team_id; channel_id; direct_messages_team_id; registration; _ }) ->
     (match Slack_apps.open_keeper_bot ~keeper_name with
      | Some (bot, _) when Slack_sender_access.route_matches ~workspace:bot.team_id
                              ~direct_messages_team_id ~team_id ->
@@ -16,7 +16,7 @@ let slack_route_decision ~keeper_name (route : Keeper_continuation_channel.t opt
          | None -> Slack_sender_access.Channel { team_id; channel_id }
        in
        Some
-         (Slack_sender_access.decide
+         (Slack_sender_access.decide_saved ~registration
             (Runtime_account_access.keeper_access_environment ())
             ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place)
      | None | Some _ -> Some Slack_sender_access.Wrong_installation)

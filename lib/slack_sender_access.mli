@@ -181,6 +181,27 @@ val decide_presser
   -> sender_user_id:string
   -> presser
 
+(** The presser and the verified registration are read together. *)
+val decide_presser_with_registration
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> presser * string option
+
+(** Missing references never match. *)
+val same_registration : string option -> string option -> bool
+
+(** A delivery or action on a saved route also requires the same owner
+    registration. A current login cannot authorize a prior app's work. *)
+val decide_saved_presser
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> registration:string option
+  -> presser
+
 val route_matches
   :  workspace:string
   -> direct_messages_team_id:string option

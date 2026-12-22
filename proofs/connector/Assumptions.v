@@ -13,6 +13,7 @@ Print Assumptions owner_login_independent_of_shared.
 Print Assumptions invitation_scope_stable.
 Print Assumptions invitation_scope_renewed.
 Print Assumptions same_installation_exact.
+Print Assumptions same_registration_exact.
 Print Assumptions no_takeover.
 Print Assumptions invitation_exact.
 Print Assumptions owner_only.

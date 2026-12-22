@@ -2188,12 +2188,25 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
   | Gw.Question_submitted press ->
     let module Answer = Keeper_ask_interaction in
-    let role () =
-      match admit_control app ~event_team_id:(Some press.team_id)
-              ~sender_team_id:(Some press.user_team_id) ~user_id:press.user_id () with
-      | Error _ -> Error ()
-      | Ok false -> Ok Connector_laws.Outside
-      | Ok true -> Ok Connector_laws.Owner
+    let role (saved : Keeper_continuation_channel.t) =
+      match saved with
+      | Slack { registration; user_id; _ }
+        when String.equal user_id press.user_id
+             && String.equal press.user_team_id app.team_id
+             && current_control_app app ~event_team_id:(Some press.team_id) ->
+        let { Slack_sender_access.decision; operator_keeper } =
+          Slack_sender_access.decide_saved_presser
+            (Runtime_account_access.keeper_access_environment ())
+            ~keeper:keeper_name ~sender_team_id:(Some press.user_team_id)
+            ~sender_user_id:press.user_id ~registration
+        in
+        (match decision with
+         | Zone_uncertain _ -> Error ()
+         | Linked_and_allowed _ | Linked_not_allowed _ | Guest _ | Guest_refused _
+         | Not_linked | Test_operator | No_access_environment | Wrong_installation ->
+           Ok (if operator_keeper then Slack_sender_access.role decision else Connector_laws.Outside))
+      | Slack _ | Dashboard _ | Discord _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ ->
+        Ok Connector_laws.Outside
     in
     let outcome =
       Answer.slack ~base_path:base_dir ~keeper_name ~app_team_id:app.team_id ~bot_user_id

@@ -144,7 +144,7 @@ let handle_working_context_get state req reqd name =
           [ "keeper", `String name
           ; "present", `Bool true
           ; "snapshot_sha256", `String snapshot_sha256
-          ; "snapshot", Keeper_librarian_context.snapshot_json snapshot
+          ; "snapshot", Keeper_librarian_context.public_snapshot_json snapshot
           ]
     in
     Http.Response.json_value ~status ~compress:true ~request:req json reqd

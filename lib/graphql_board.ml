@@ -305,7 +305,8 @@ let resolve_hearth_filter ~reader ~hearth ~sub_board :
    has no such object. *)
 let loaded_of_board_error = function
   | Board.Io_error _ as err ->
-      Graphql_node_ref.Failed (Board_tool_format.board_error_to_string err)
+      Graphql_node_ref.Failed
+        (Gql_field_error.Failed (Board_tool_format.board_error_to_string err))
   | Board.Invalid_id _
   | Board.Post_not_found _
   | Board.Comment_not_found _
@@ -415,7 +416,7 @@ let read_sub_boards (auth : authorized) =
 let load_sub_board auth sub_board_id =
   let wanted = Board.Sub_board_id.to_string sub_board_id in
   match read_sub_boards auth with
-  | Error detail -> Graphql_node_ref.Failed detail
+  | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
   | Ok sub_boards -> (
       match
         List.find_opt
@@ -441,7 +442,7 @@ let load_attachment { store; reads_attachment } id =
   | Error error ->
       Log.Misc.error "attachment read failed: %s"
         (Attachment_store.get_error_to_string error);
-      Graphql_node_ref.Failed "attachment unreadable"
+      Graphql_node_ref.Failed (Gql_field_error.Failed "attachment unreadable")
 
 let make_bundle ~authorize =
   let sub_board_access_typ =

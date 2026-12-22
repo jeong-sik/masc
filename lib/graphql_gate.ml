@@ -144,7 +144,7 @@ let project_ask_rows ~include_resolved ~keeper_name
 let load_keeper_ask (auth : authorized)
     ({ keeper_name; ask_id } : Graphql_node_ref.keeper_ask) =
   match auth.reads_keeper with
-  | None -> Graphql_node_ref.Failed read_judge_missing
+  | None -> Graphql_node_ref.Failed (Gql_field_error.Failed read_judge_missing)
   | Some reads_keeper -> (
       if not (reads_keeper keeper_name) then
         Graphql_node_ref.Forbidden keeper_not_readable
@@ -152,7 +152,8 @@ let load_keeper_ask (auth : authorized)
         let base_path = auth.config.Workspace.base_path in
         match read_keeper_ask_rows ~base_path keeper_name with
         | Single_unavailable err ->
-            Graphql_node_ref.Failed (sanitize_ask_read_error err)
+            Graphql_node_ref.Failed
+              (Gql_field_error.Failed (sanitize_ask_read_error err))
         | Single_not_found -> Graphql_node_ref.Hidden
         | Single_rows rows -> (
             match List.assoc_opt ask_id rows with

@@ -13,6 +13,17 @@ let accepted = function
 | Explained (_, _) -> true
 | Unexplained -> false
 
+(** val validate_match :
+    'a3 option -> ('a1, 'a2) outcome -> ('a1, 'a2) outcome **)
+
+let validate_match missing result = match result with
+| Drift _ -> result
+| Matched -> (match missing with
+              | Some _ -> Unexplained
+              | None -> result)
+| Explained (_, _) -> result
+| Unexplained -> result
+
 (** val assess :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> (unit -> 'a2 list) -> ('a1,
     'a2) outcome **)

@@ -10,4 +10,4 @@ Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "radio_clock_laws.ml" clock timed_slot all_reasons explanations.
+Extraction "radio_clock_laws.ml" clock timed_slot all_reasons explanations material_mismatch.

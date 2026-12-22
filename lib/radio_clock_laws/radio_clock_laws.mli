@@ -107,9 +107,15 @@ type material =
 | M_id
 | M_interlude
 | M_news
+| M_booking
 
 type observation = { started : material; cut : bool; asked_ahead : bool;
                      timed_deadline : bool }
+
+val required_material : minute_due -> action -> material option
+
+val material_mismatch :
+  int -> world -> observation -> action -> material option
 
 type reason =
 | Notice_fills

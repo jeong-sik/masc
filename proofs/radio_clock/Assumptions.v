@@ -35,3 +35,5 @@ Print Assumptions report_requires_window.
 Print Assumptions paid_due_is_not_free.
 Print Assumptions crosses_minute_iff.
 Print Assumptions untimed_free_row_requires_overrun.
+Print Assumptions material_mismatch_iff.
+Print Assumptions material_compatible_iff.

@@ -633,7 +633,11 @@ let reconcile_pending_mentions_unlocked ?before config =
   let quarantine_receipts = List.rev quarantine_receipts in
   let* claims = Store.committed_names config
     (List.map (fun (item : Masc_domain.message) -> item.request_id) current) in
-  let before_seq = Option.map (fun (own : Masc_domain.message) -> own.seq) before in
+  (* Damaged historical counters can yield equal sequence numbers. Use
+     the same total order to select predecessors and to replay a batch. *)
+  let compare_position seq id other other_id =
+    let order = Option.compare Int.compare seq other in
+    if order <> 0 then order else String.compare id other_id in
   let current = current
     |> List.filter_map (fun (marker : Masc_domain.message) ->
         let claim = claims marker.request_id in
@@ -644,13 +648,13 @@ let reconcile_pending_mentions_unlocked ?before config =
           | String_assoc.Missing -> Some marker.seq
           | Duplicate -> None
           | One name -> Option.map (min marker.seq) (message_seq_of_filename name) in
-        match before_seq, position with
-        | Some cutoff, Some seq when seq >= cutoff -> None
-        | _ -> Some (position, marker, claim))
+        match before with
+        | Some own when compare_position position marker.request_id (Some own.seq) own.request_id >= 0 ->
+            None
+        | None | Some _ -> Some (position, marker, claim))
     |> List.sort (fun (left_seq, (left : Masc_domain.message), _)
                       (right_seq, (right : Masc_domain.message), _) ->
-        let by_seq = Option.compare Int.compare left_seq right_seq in
-        if by_seq <> 0 then by_seq else String.compare left.request_id right.request_id)
+        compare_position left_seq left.request_id right_seq right.request_id)
   in
   let initial_report =
     { empty_reconciliation_report with
@@ -786,7 +790,7 @@ let rewrite_task_cache_signal config ~msg_type ~task_cache_signal ~content =
 
 type fleet_delivery_mode = Immediate_fleet | Deferred_fleet
 
-let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_delivery ~msg_type ~audience ~sender_origin ~workspace_only
+let commit_broadcast ?trace_context ?request_id ?on_committed ~fleet_delivery ~msg_type ~audience ~sender_origin ~workspace_only
     config ~from_agent ~content ~mention ~routing ~deferred_by_predecessor =
   let started_at = Time_compat.now () in
   let observe final_msg_type =
@@ -867,51 +871,52 @@ let broadcast_with_mention ?trace_context ?request_id ?on_committed ~fleet_deliv
            for reconciliation; deleting it and raising made a failed cleanup
            capable of resurrecting an effect the caller was told did not
            persist. *)
-         Ok
+         Ok (fun () ->
            { delivery with
              mention_delivery = Deferred Workspace_status_unavailable
            ; fanout_state = Fanout_not_started
-           })
+           }))
    | Ok { mirror_error } ->
      Option.iter (fun notify -> notify ()) on_committed;
-     Option.iter
-       (fun message ->
-          Log.Misc.warn
-            "workspace broadcast local mirror write failed request_id=%s seq=%d: %s"
-            request_id seq message)
-       mirror_error;
-     (let mention_label =
-        match mention with
-        | Some target -> target
-        | None -> "none"
-      in
-      Log.Misc.info
-        ~category:Log.Broadcast
-        "workspace broadcast committed from=%s mention=%s request_id=%s seq=%d bytes=%d"
-        stored_agent
-        mention_label
-        request_id
-        seq
-        (String.length stored_content));
-     notify_workspace_message_mutation config msg;
-     (match backend_publish config ~channel:(broadcast_channel config)
-         ~message:(Yojson.Safe.to_string (message_to_yojson msg)) with
-      | Ok _ -> ()
-      | Error ((Backend_types.NotFound _ | Backend_types.AlreadyExists _
-               | Backend_types.IOError _ | Backend_types.InvalidKey _) as e) ->
-        Log.Misc.error "broadcast publish failed: %s" (Backend_types.show_error e));
-     emit_message_activity config ~from_agent:stored_agent ~content:stored_content
-       ~mention ();
-     let mention_delivery =
-       match fleet_delivery, deferred_by_predecessor with
-       | Deferred_fleet, _ -> Passive
-       | Immediate_fleet, None -> deliver_committed_mention ~audience config msg
-       | Immediate_fleet, Some reason -> Deferred reason
-     in
-     observe stored_msg_type;
-     Ok { delivery with mention_delivery; fanout_state=(match fleet_delivery with
-       | Immediate_fleet -> Fanout_finished
-       | Deferred_fleet -> Fanout_not_started) })
+     Ok (fun () ->
+       Option.iter
+         (fun message ->
+            Log.Misc.warn
+              "workspace broadcast local mirror write failed request_id=%s seq=%d: %s"
+              request_id seq message)
+         mirror_error;
+       (let mention_label =
+          match mention with
+          | Some target -> target
+          | None -> "none"
+        in
+        Log.Misc.info
+          ~category:Log.Broadcast
+          "workspace broadcast committed from=%s mention=%s request_id=%s seq=%d bytes=%d"
+          stored_agent
+          mention_label
+          request_id
+          seq
+          (String.length stored_content));
+       notify_workspace_message_mutation config msg;
+       (match backend_publish config ~channel:(broadcast_channel config)
+           ~message:(Yojson.Safe.to_string (message_to_yojson msg)) with
+        | Ok _ -> ()
+        | Error ((Backend_types.NotFound _ | Backend_types.AlreadyExists _
+                 | Backend_types.IOError _ | Backend_types.InvalidKey _) as e) ->
+          Log.Misc.error "broadcast publish failed: %s" (Backend_types.show_error e));
+       emit_message_activity config ~from_agent:stored_agent ~content:stored_content
+         ~mention ();
+       let mention_delivery =
+         match fleet_delivery, deferred_by_predecessor with
+         | Deferred_fleet, _ -> Passive
+         | Immediate_fleet, None -> deliver_committed_mention ~audience config msg
+         | Immediate_fleet, Some reason -> Deferred reason
+       in
+       observe stored_msg_type;
+       { delivery with mention_delivery; fanout_state=(match fleet_delivery with
+         | Immediate_fleet -> Fanout_finished
+         | Deferred_fleet -> Fanout_not_started) }))
 
 let matches_recipient recipient (delivery : broadcast_delivery) =
   let conflict () =
@@ -1024,8 +1029,8 @@ let with_broadcast_submission ~admit ?trace_context ?request_id ?on_committed ?(
   (* Preserve original content and extract mention tokens before any
      fleet-wide invariant rewrite. Explicit mentions share the recovery lock,
      so sequence assignment, commit, intake materialization, and wake request
-     cannot overtake an older explicit mention. Passive fanout remains
-     unsynchronized. *)
+     cannot overtake an older explicit mention. Producer IDs share the same
+     admission through commit only. Passive fanout stays outside the lock. *)
   let open Result.Syntax in
   let* mention, routing, workspace_only =
     broadcast_addresses ~audience ~sender_origin ~explicit_mention content in
@@ -1033,7 +1038,7 @@ let with_broadcast_submission ~admit ?trace_context ?request_id ?on_committed ?(
   | Error _ as error -> error
   | Ok (content, msg_type) ->
     let run deferred_by_predecessor =
-      broadcast_with_mention
+      commit_broadcast
         ?trace_context ?request_id ?on_committed ~fleet_delivery
         ~msg_type
         ~audience
@@ -1046,11 +1051,14 @@ let with_broadcast_submission ~admit ?trace_context ?request_id ?on_committed ?(
         ~routing
         ~deferred_by_predecessor
     in
-    (match mention with
-     | None -> admit (fun () -> run None)
-     | Some target ->
-       with_broadcast_lock config (fun () ->
-         admit (fun () -> run (deferred_by_predecessor config ~routing target))))
+    let finish result = Result.map (fun project -> project ()) result in
+    match mention, request_id with
+    | None, None -> finish (admit (fun () -> run None))
+    | None, Some _ ->
+        finish (with_broadcast_lock config (fun () -> admit (fun () -> run None)))
+    | Some target, _ ->
+        with_broadcast_lock config (fun () ->
+          finish (admit (fun () -> run (deferred_by_predecessor config ~routing target))))
 
 let broadcast ?trace_context ?msg_type ?task_cache_signal ?sender_origin ~audience config ~from_agent ~content =
   with_broadcast_submission ~admit:(fun publish -> publish ())
@@ -1266,16 +1274,16 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
              await_exact_request request_id operation;
              send ()
          | Own_request operation -> own operation (fun () ->
-             (* Another process may win while we wait. For an addressed
-                submission the second lookup and the outbox commit share
-                the very same lock. Release it before any idempotent replay. *)
+             (* Another process may win while we wait. The final lookup
+                and the first durable write share one workspace lock.
+                Release it before any idempotent replay. *)
              let admit publish =
                let* existing = locked_lookup () in
                match existing with
-               | Some accepted -> Ok (`Existing accepted)
+               | Some accepted -> Ok (fun () -> `Existing accepted)
                | None ->
-                   let+ receipt = publish () in
-                   `Published receipt in
+                   let+ project = publish () in
+                   fun () -> `Published (project ()) in
              let* outcome =
                with_broadcast_submission ~admit ~request_id ?explicit_mention ~fleet_delivery ~audience
                  ~on_committed:(fun () -> signal_exact_request operation Row_visible)

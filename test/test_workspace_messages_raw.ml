@@ -478,6 +478,11 @@ let test_delivery_requires_a_workspace_writer () =
       (match result with
        | Error (B.Broadcast_dependency_unavailable _) -> ()
        | Ok _ | Error _ -> Alcotest.fail "an unavailable writer must not publish");
+      let request_id = Workspace_request_id.(create () |> to_string) in
+      let passive = B.broadcast_once ~request_id config ~from_agent:"claude"
+          ~content:"a producer owns this request" in
+      Alcotest.(check bool) "passive producer cannot publish without ownership" true
+        (Result.is_error passive);
       Alcotest.(check bool) "recovery refused" true
         (Result.is_error (B.reconcile_pending_mentions config));
       Alcotest.(check int) "no sequence consumed" before (Workspace_state.read_state config).message_seq);

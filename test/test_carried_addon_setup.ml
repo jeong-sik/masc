@@ -369,10 +369,21 @@ let () =
        | Lock_attempted _ -> exit 1)
   | _ -> ()
 
-let excludes_another_installer () =
+let excludes_another_installer ~linked () =
   with_workspace (fun ~base_path ~docker ~state ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
-    let lock_path = File_lock_eio.lock_file_path packages in
+    let shared_root =
+      if linked then (
+        let physical = Filename.concat base_path "other-installation" in
+        let target = Config_dir_resolver.packages_dir ~base_path:physical in
+        Fs_compat.mkdir_p target;
+        Fs_compat.mkdir_p (Filename.dirname packages);
+        Unix.symlink target packages;
+        target)
+      else packages in
+    let lock_path = File_lock_eio.lock_file_path shared_root in
+    let retained = Filename.concat shared_root "camera-0.2-abcdefabcdef" in
+    if linked then Fs_compat.mkdir_p retained;
     let builder = Filename.concat base_path "builder" in
     let blocked = Filename.concat state "competing-writer-blocked" in
     let command = String.concat " " (List.map Filename.quote
@@ -386,9 +397,23 @@ let excludes_another_installer () =
       (List.for_all (fun (report : Setup.report) -> Result.is_ok report.result) installed);
     check bool "the other process cannot own the package root concurrently" true
       (Sys.file_exists blocked);
+    if linked then check bool "the referring workspace cannot retire a shared package" true
+        (Sys.file_exists retained);
     match File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()) with
     | Lock_attempted (Body_completed {release_error = None; _}) -> ()
     | _ -> fail "the package root must be available after cleanup")
+;;
+
+let refuses_a_dangling_package_root () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let missing = Filename.concat base_path "unmounted" in
+    Fs_compat.mkdir_p (Filename.dirname packages);
+    Unix.symlink missing packages;
+    let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+        ~host_packages:Setup.Skip_host_packages in
+    check bool "no writer can be established for the link" true (Result.is_error result);
+    check bool "the target is not synthesized" false (Sys.file_exists missing))
 ;;
 
 let refuses_setup_without_the_writer () =
@@ -645,7 +670,11 @@ let () =
           test_case "retain a replacement package" `Quick (retired_tree_replacement ~nested:false);
           test_case "retain a replaced subdirectory" `Quick (retired_tree_replacement ~nested:true);
           test_case "validate the full tree before changing permissions" `Quick retained_tree_keeps_permissions;
-          test_case "exclude a second process during setup" `Quick excludes_another_installer;
+          test_case "exclude a second process during setup" `Quick
+            (excludes_another_installer ~linked:false);
+          test_case "a package root alias shares its physical writer" `Quick
+            (excludes_another_installer ~linked:true);
+          test_case "a dangling package root cannot acquire a writer" `Quick refuses_a_dangling_package_root;
           test_case "an inaccessible writer prevents installation" `Quick refuses_setup_without_the_writer;
           test_case "protect a package through a trailing separator link" `Quick (referenced_link ~moved:false);
           test_case "recheck a changed external link before removal" `Quick (referenced_link ~moved:true);

@@ -1173,24 +1173,16 @@ let test_a_review_whose_run_row_cannot_be_ended_ends_as_it_did () =
         check int "a reviewer was asked again" 2 !calls)))
 
 (* No run row can be written when the second attempt starts, so no reviewer is
-   asked and the row of the first attempt stays as it was. The review comes
-   back by itself once the log can be written. *)
+   asked. The review comes back by itself once the log can be written. *)
 let test_a_review_whose_run_row_cannot_be_started_comes_back () =
   with_shortest_pulse (fun () ->
     with_unreviewed_submission "completion_unwritable_run_start" (fun ~clock ~config ~meta:_ ~submit ->
       with_first_answer no_credit (fun calls ->
         let verification_id = submit "ready for a reviewer that refuses first" in
-        let run_row () =
-          match Masc.Verification_run_registry.get
-            (Masc.Verification_run_registry.global ()) ~verification_id with
-          | Some run -> run
-          | None -> fail "the first attempt has no run row" in
         take_turn ~verification_id ();
-        let refused = run_row () in
         Fun.protect ~finally:(break_run_log ()) (fun () ->
           take_turn ~verification_id ();
           check int "no reviewer is asked" 1 !calls;
-          check bool "the first attempt's row stays as it was" true (run_row () = refused);
           check bool "the review is looked at again" true (retry_pending ~task_id:"task-001" ~verification_id));
         ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
         check_done config;

@@ -142,7 +142,6 @@ let stimulus (queued : Keeper_event_queue.stimulus) : Turn_log.stimulus =
   | Bootstrap -> Bootstrap
   | Tool_result_ready { tr_receipt_id = receipt; tr_channel = (_ : Keeper_continuation_channel.t) } ->
     Tool_result { receipt }
-  | Fusion_completed { run_id; _ } -> Fusion { run = run_id }
   | Schedule_due { schedule_id; occurrence_id; _ } ->
     Schedule { schedule = schedule_id; occurrence = occurrence_id }
   | Connector_attention { event_id; channel = (_ : Keeper_continuation_channel.t) } ->

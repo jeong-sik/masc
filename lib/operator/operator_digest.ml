@@ -89,7 +89,7 @@ let connector_attention_pending_selections ~base_path ~keeper_name =
     match selection.Keeper_event_queue_state.source.payload with
     | Keeper_event_queue.Connector_attention _ -> true
     | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-    | Keeper_event_queue.Board_attention _ | Keeper_event_queue.Fusion_completed _
+    | Keeper_event_queue.Board_attention _
     | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Hitl_resolved _
     | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
     | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
@@ -107,7 +107,7 @@ let connector_attention_evidence ~keeper_name selections =
             | Keeper_event_queue.Connector_attention { event_id; _ } ->
               Some (`String event_id)
             | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-            | Keeper_event_queue.Board_attention _ | Keeper_event_queue.Fusion_completed _
+            | Keeper_event_queue.Board_attention _
             | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Hitl_resolved _
             | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
             | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _

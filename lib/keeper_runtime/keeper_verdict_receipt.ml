@@ -43,7 +43,7 @@ let kind (source : Q.stimulus) =
     Some (State.Source_completion_authority_rejected,
           Q.completion_authority_rejection_post_id rejection)
   | Q.Board_signal _ | Q.Board_routing_pending _ | Q.Board_attention _ | Q.Bootstrap
-  | Q.Tool_result_ready _ | Q.Fusion_completed _ | Q.Schedule_due _ | Q.Connector_attention _
+  | Q.Tool_result_ready _ | Q.Schedule_due _ | Q.Connector_attention _
   | Q.Hitl_resolved _ | Q.Ask_answered _ | Q.Task_cancelled _ | Q.Workspace_message _
   | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Owned_job_completed _ | Q.Check_run_finished _ | Q.Fork_completed _
   | Q.Patchbay_event _ -> None
@@ -155,7 +155,7 @@ let inspect source_kind (source : Q.stimulus) state =
                                                        arrived_at = witness.source_arrived_at}) in
       let earlier revision = match witness.kind with
         | Projected_transfer _ -> Int64.compare witness.source_incarnation revision < 0
-        | Projected_cancel _ | Projected_turn_completed | Projected_fusion_terminal
+        | Projected_cancel _ | Projected_turn_completed
         | Projected_hitl_terminal -> false in
       add acc (Laws.observe target exact true) earlier)
     outbox (State.projected_dispositions state) in

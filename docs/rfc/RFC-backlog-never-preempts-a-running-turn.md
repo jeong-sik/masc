@@ -208,7 +208,7 @@ flowchart LR
 
 | 모델에게 보이는 방식 | 종류 |
 |---|---|
-| Board Activity 층. 제목, 미리보기, 출처 필드 | `Board_signal`, `Board_attention`, `Fusion_completed`, `Delegate_completed`, `Composition_completed`, `Owned_job_completed`, `Addon_operation_changed`, `Connector_attention` |
+| Board Activity 층. 제목, 미리보기, 출처 필드 | `Board_signal`, `Board_attention`, `Delegate_completed`, `Composition_completed`, `Owned_job_completed`, `Addon_operation_changed`, `Connector_attention` |
 | 종류마다 자기 층 | `Completion_authority_rejected`, `Task_outcome` (Completion Authority), `Task_cancelled` (Task Cancellations), `Schedule_due` (Admitted Scheduled Input) |
 | 사용자 메시지에 붙음 | `Ask_answered` (질문과 답), `Schedule_due` (Scheduled Wake), `Hitl_resolved` (Gate 재생이 붙이는 결정) |
 | 본문은 없고 깨운 이유 이름만 보임 | `Bootstrap`, `Tool_result_ready`, `Workspace_message` |
@@ -289,7 +289,7 @@ flowchart LR
 | 큐에 있는 채팅 작업 (`Operation_queued`) | 예, 그대로 | 기다리는 쪽이 있다 (RFC-0441) |
 | 승인된 Gate 결과 (`Hitl_resolved`) | 예, 그대로 | 명시적 승인이다 (#28809) |
 | intake 뒤에 도착한 `Connector_attention`, `Workspace_message`, `Ask_answered`, `Task_cancelled`, `Completion_authority_rejected` | 예, 그대로 | 남이 Keeper 에게 직접 보낸 입력, 명시적 취소, 검증자의 거절이다 |
-| intake 뒤에 도착한 `Fusion_completed`, `Delegate_completed`, `Composition_completed`, `Owned_job_completed`, `Addon_operation_changed`, `Task_outcome` | 예, 그대로 | Keeper 가 요청한 일의 결과다 |
+| intake 뒤에 도착한 `Delegate_completed`, `Composition_completed`, `Owned_job_completed`, `Addon_operation_changed`, `Task_outcome` | 예, 그대로 | Keeper 가 요청한 일의 결과다 |
 | intake 뒤에 도착한 **`Tool_result_ready`** | **아니오** | 턴 자신의 도구 호출이 남긴 영수증이다. 그 턴이 이미 결과를 쥐고 있다 |
 | **admit 한 행이 없는 자율 턴이 보는 "대기 행이 하나라도 있음" (유형 A)** | **아니오** | 다른 턴과 같은 판정(intake 뒤에 도착한 행 + 위 표)을 쓴다 |
 | **직접 턴이 시각이 된 예약에 멈춤 (유형 C)** | **아니오** | 예약은 다음 슬롯에서 admit 한다 |

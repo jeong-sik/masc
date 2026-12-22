@@ -82,7 +82,6 @@ type accepted_transfer = Keeper_event_queue_state.accepted_transfer =
   }
 
 type source_terminal_receipt = Keeper_event_queue_state.source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
 

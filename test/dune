@@ -1662,7 +1662,6 @@
 (test
  (name test_fusion_metrics)
  (modules test_fusion_metrics)
- (deps (source_tree %{workspace_root}/config/prompts))
  (libraries masc_test_deps masc.fusion_core))
 
 (test

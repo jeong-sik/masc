@@ -1960,7 +1960,7 @@ application time leaves the committed request incomplete. A matching
 outbox entry requires a successful ledger projection. A published entry
 needs no further write. `still_pending_iff` covers a sequence of attempts
 on the same pending entry. The obligation remains until a publication
-succeeds. Before `Handoff.deliver` can append a Fusion or HITL ACK,
+succeeds. Before `Handoff.deliver` can append a HITL ACK,
 [automatic recovery](../lib/keeper/keeper_event_queue_recovery.ml) must
 confirm the paused request, source, admission, terminal evidence and
 application time. A busy writer keeps the pending entry for another pass.

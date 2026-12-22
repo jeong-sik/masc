@@ -3,17 +3,6 @@
 open Alcotest
 open Masc
 
-(* The keeper.world event-row prose this suite asserts (the fusion
-   completion titles) moved out of the .ml sources into
-   config/prompts/keeper.md as world.* keys, rendered through the prompt
-   registry at observation time. This executable never pinned a markdown
-   dir, so prompt resolution depended on whatever the host/dune context
-   happened to expose — green on developer machines, bare-data fallbacks
-   inside the CI dune sandbox. *)
-let () =
-  Masc.Prompt_defaults.init ()
-;;
-
 let sample_usage : Fusion_types.usage =
   { Fusion_types.input_tokens = 100; output_tokens = 50 }
 

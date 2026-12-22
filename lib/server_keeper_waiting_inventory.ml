@@ -24,7 +24,6 @@ type wake_producer =
   | Board_attention_judge
   | Keeper_owner_actor
   | Keeper_supervisor
-  | Fusion_sink
   | Connector_attention_hook
   | Hitl_resolution_hook
   | Keeper_ask_answer
@@ -171,7 +170,6 @@ let wake_producer_to_string = function
   | Board_attention_judge -> "board_attention_judge"
   | Keeper_owner_actor -> "keeper_owner_actor"
   | Keeper_supervisor -> "keeper_supervisor"
-  | Fusion_sink -> "fusion_sink"
   | Connector_attention_hook -> "connector_attention_hook"
   | Hitl_resolution_hook -> "hitl_resolution_hook"
   | Keeper_ask_answer -> "keeper_ask_answer"
@@ -195,7 +193,6 @@ let wake_producer_of_payload : Keeper_event_queue.stimulus_payload -> wake_produ
   | Board_routing_pending _ | Board_signal _ -> Board_dispatch
   | Board_attention _ -> Board_attention_judge
   | Bootstrap -> Keeper_supervisor
-  | Fusion_completed _ -> Fusion_sink
   | Schedule_due _ -> Schedule_runner
   | Connector_attention _ -> Connector_attention_hook
   | Hitl_resolved _ -> Hitl_resolution_hook
@@ -268,7 +265,6 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
   | Board_routing_pending _ | Board_signal _
   | Board_attention _
   | Bootstrap
-  | Fusion_completed _
   | Schedule_due _
   | Connector_attention _
   | Hitl_resolved _ -> []
@@ -301,11 +297,6 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
 let queue_payload_what ~quotes_patches : Keeper_event_queue.stimulus_payload -> string = function
   | Board_routing_pending _ | Board_signal _ | Board_attention _ -> "Board 알림 대기"
   | Bootstrap -> "기동 직후 첫 턴"
-  | Fusion_completed completion ->
-    (match completion.terminal with
-     | Fusion_succeeded _ -> Printf.sprintf "Fusion 결과 도착 · %s" completion.run_id
-     | Fusion_failed _ -> Printf.sprintf "Fusion 실패 · %s" completion.run_id
-     | Fusion_cancelled -> Printf.sprintf "Fusion 취소됨 · %s" completion.run_id)
   | Schedule_due wake ->
     Printf.sprintf
       "예약 실행 시각 도래 · %s"
@@ -421,7 +412,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                 Some ((event_id, stimulus.arrived_at) :: Option.value members ~default:[]))
              groups
          | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
-         | Fusion_completed _ | Schedule_due _ | Hitl_resolved _ | Ask_answered _
+         | Schedule_due _ | Hitl_resolved _ | Ask_answered _
          | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
          | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
          | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
@@ -442,7 +433,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                       :: Option.value members ~default:[]))
              groups
          | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
-         | Fusion_completed _ | Schedule_due _ | Connector_attention _ | Hitl_resolved _
+         | Schedule_due _ | Connector_attention _ | Hitl_resolved _
          | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
          | Workspace_message _ | Delegate_completed _ | Composition_completed _
          | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
@@ -462,7 +453,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
              Option.value (String_map.find_opt wake.schedule_id acc) ~default:[]
            in
            String_map.add wake.schedule_id ((wake, selection) :: existing) acc
-         | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap | Fusion_completed _
+         | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap
          | Connector_attention _ | Hitl_resolved _ | Ask_answered _
          | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
          | Workspace_message _ | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _
@@ -498,7 +489,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
         | Keeper_event_queue.Board_routing_pending _ | Board_signal _ | Board_attention _ ->
           [ "source_ref", `String source_ref
           ; "source_incarnation", `String (Int64.to_string selection.admitted_revision) ]
-        | Bootstrap | Fusion_completed _ | Schedule_due _ | Connector_attention _
+        | Bootstrap | Schedule_due _ | Connector_attention _
         | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
         | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
         | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _
@@ -534,7 +525,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
         | Keeper_event_queue.Schedule_due wake ->
           Option.map (fun members -> wake, members) (schedule_group wake.schedule_id)
         | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-        | Keeper_event_queue.Board_attention _ | Keeper_event_queue.Fusion_completed _
+        | Keeper_event_queue.Board_attention _
         | Keeper_event_queue.Connector_attention _ | Keeper_event_queue.Hitl_resolved _
         | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
         | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
@@ -697,7 +688,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
                     :: acc)
                  rest)
           | Bootstrap | Board_routing_pending _ | Board_signal _ | Board_attention _
-          | Fusion_completed _ | Schedule_due _ | Hitl_resolved _ | Ask_answered _
+          | Schedule_due _ | Hitl_resolved _ | Ask_answered _
           | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
           | Delegate_completed _ | Composition_completed _
           | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> single_row ()))

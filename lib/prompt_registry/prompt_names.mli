@@ -349,10 +349,6 @@ val keeper_world_fleet_messages_row : string
 
 (** Event-row titles and previews, rendered at observation-creation time. *)
 
-val keeper_world_event_rows_fusion_title_succeeded : string
-val keeper_world_event_rows_fusion_title_failed : string
-val keeper_world_event_rows_fusion_title_cancelled : string
-val keeper_world_event_rows_fusion_cancelled_preview : string
 val keeper_world_event_rows_scheduled_wake_title : string
 val keeper_world_event_rows_external_attention_title : string
 val keeper_world_event_rows_ask_title : string

@@ -310,14 +310,6 @@ let test_every_kind_of_queue_entry () =
     ; queued Bootstrap, {|{"kind":"bootstrap"}|}
     ; queued (Tool_result_ready { tr_receipt_id = "receipt-1"; tr_channel = (Keeper_continuation_channel.unrouted "test receipt") }), {|{"kind":"tool_result","receipt":"receipt-1"}|}
     ; ( queued
-          (Fusion_completed
-             { run_id = "run-1"
-             ; terminal = Fusion_succeeded "an answer"
-             ; board_post_id = ""
-             ; channel
-             })
-      , {|{"kind":"fusion","run":"run-1"}|} )
-    ; ( queued
           (Schedule_due
              { occurrence_id = "occurrence-1"
              ; schedule_instance_id = "instance-1"
@@ -423,9 +415,9 @@ let test_every_kind_of_queue_entry () =
          entries)
   in
   let distinct project = List.length (List.sort_uniq String.compare (List.map project pairs)) in
-  check int "kinds of queue entry here" 18 (distinct fst);
-  check int "line types for them" 18 (distinct snd);
-  check int "one line type for each" 18 (List.length pairs)
+  check int "kinds of queue entry here" 17 (distinct fst);
+  check int "line types for them" 17 (distinct snd);
+  check int "one line type for each" 17 (List.length pairs)
 ;;
 
 let test_a_turn_names_what_woke_it =

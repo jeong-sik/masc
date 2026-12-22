@@ -1658,6 +1658,133 @@ let test_attempt_inference_policy_uses_attempt_runtime () =
       (Some false)
       non_thinking_policy.Driver.attempt_preserve_thinking)
 
+let advised_catalog =
+  {|[[providers]]
+id = "own"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:9"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat"
+
+[[models]]
+model_id = "advised"
+provider_name = "own"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 128
+supports_tools = true
+supports_native_streaming = false
+recommended_temperature = 1.0
+
+[[models]]
+model_id = "plain"
+provider_name = "own"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 128
+supports_tools = true
+supports_native_streaming = false
+|}
+
+let advised_toml ~endpoint =
+  Printf.sprintf
+    {|
+[runtime]
+default = "silent"
+
+[providers.own]
+display-name = "Own"
+protocol = "openai-compatible-http"
+endpoint = %S
+
+[runtime.orders.silent]
+steps = [{ service = "own", model = "advised" }]
+
+[runtime.orders.stated]
+steps = [{ service = "own", model = "advised", temperature = 0.2 }]
+
+[runtime.orders.unadvised]
+steps = [{ service = "own", model = "plain" }]
+
+[runtime.services.own.models.advised]
+max-context = 200000
+tools-support = true
+streaming = false
+
+[runtime.services.own.models.plain]
+max-context = 200000
+tools-support = true
+streaming = false
+|}
+    endpoint
+
+(* The Keeper's default is one number for every model, and the card of a model
+   can ask for another. A turn names its order, so the number is the step's to
+   say and not the turn's. *)
+let test_a_silent_step_is_sent_what_its_model_recommends () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  let server =
+    Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
+      (Exact_output_fixture.Reply
+         (Exact_output_fixture.openai_response (`Assoc [ "answer", `String "asked" ])))
+  in
+  with_model_catalog_content advised_catalog (fun () ->
+    with_runtime_config
+      (advised_toml ~endpoint:server.Exact_output_fixture.base_url)
+      (fun () ->
+         let keeper_name = "advised-test" and trace_id = "advised-run" in
+         let base_path = Filename.get_temp_dir_name () in
+         let keeper_default = Masc.Keeper_config.keeper_unified_temperature () in
+         let meta =
+           match
+             Masc_test_deps.meta_of_json_fixture
+               (`Assoc [ "name", `String keeper_name; "trace_id", `String trace_id ])
+           with
+           | Ok meta -> meta
+           | Error detail -> Alcotest.fail detail
+         in
+         let announced order =
+           match
+             Masc.Keeper_unified_turn_pre_dispatch.build_runtime_execution
+               ~meta ~runtime_id:order ~deferred_runtime_lane:None
+           with
+           | Ok execution -> execution.temperature
+           | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
+         in
+         let sent order =
+           match
+             Driver.run_named
+               ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id })
+               ~raw_trace:None ~walk_owner:Driver.One_shot_walk
+               ~system_prompt:"You are the runtime failover test Keeper."
+               ~runtime_id:order ~keeper_name ~base_path
+               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+               ~temperature:keeper_default ~agent_core_tools:[] ~goal:"answer once"
+               ~sw ~net:env#net ()
+           with
+           | Error error ->
+             Alcotest.failf "%s was not answered: %s" order (Agent_core.Error.to_string error)
+           | Ok _ ->
+             (match List.rev (Exact_output_fixture.request_bodies server) with
+              | [] -> Alcotest.failf "%s asked nobody" order
+              | body :: _ ->
+                Yojson.Safe.Util.(
+                  Yojson.Safe.from_string body |> member "temperature" |> to_number))
+         in
+         List.iter
+           (fun (label, order, expected) ->
+              Alcotest.(check (float 1e-9)) label expected (sent order);
+              Alcotest.(check (float 1e-9)) (label ^ ", as announced") expected (announced order))
+           [ "a step that says nothing", "silent", 1.0
+           ; "a step that states one keeps it", "stated", 0.2
+           ; "a model no card speaks for", "unadvised", keeper_default
+           ]))
+
 let test_resolve_assignment_missing () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     match Runtime.resolve_assignment "not.configured" with
@@ -13092,6 +13219,10 @@ let () =
             "attempt inference policy uses attempt runtime"
             `Quick
             test_attempt_inference_policy_uses_attempt_runtime;
+          Alcotest.test_case
+            "a silent step is sent what its model recommends"
+            `Quick
+            test_a_silent_step_is_sent_what_its_model_recommends;
           Alcotest.test_case
             "prior checkpoint appends current goal once"
             `Quick

@@ -10,8 +10,8 @@ val temperature : declared:float option -> fallback:(unit -> float) -> float
 
 val resolve_temperature :
   runtime_id:string -> fallback:(unit -> float) -> float
-(** Use the runtime.toml model override when present; evaluate [fallback] only
-    when that runtime has no temperature override. *)
+(** What the file states for the runtime, else what the catalog recommends for
+    its model. [fallback] is evaluated only when neither says. *)
 
 val for_runtime : name:string -> Runtime_thinking_seed.t
 (** The thinking seed of runtime [name]: {!Runtime_thinking_seed.of_model} for a

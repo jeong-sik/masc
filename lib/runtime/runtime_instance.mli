@@ -31,6 +31,10 @@ type t =
     (** What the catalog says the model takes in the official client that runs
         it, read at materialization. [None] for a model it does not list, and
         for an HTTP runtime, whose request policy carries its own. *)
+  ; recommended_temperature : float option
+    (** What the catalog recommends the model be sampled with, read at
+        materialization. The file did not say it: what it says is
+        [model.temperature]. *)
   ; media_capabilities : Llm_provider.Capabilities.media_capabilities
     (** Bidirectional media capabilities snapshot computed at materialization
         for both HTTP [Agent_core] and official-client bindings (catalog row ->
@@ -170,6 +174,11 @@ val quota_scope_of_runtime : t -> Runtime_quota_window.scope
 
 val distinct_quota_scopes : t list -> Runtime_quota_window.scope list
 (** Each quota scope the runtimes draw on, once, in first-appearance order. *)
+
+val temperature_of_runtime : t -> float option
+(** What a turn on [rt] is sampled with: the temperature its step states, else
+    the one the catalog recommends for its model. [None] leaves it to the
+    caller. *)
 
 val max_output_tokens_of_runtime : t -> int option
 (** Declared max output tokens (AGENT_CORE capability catalog) for the model bound to

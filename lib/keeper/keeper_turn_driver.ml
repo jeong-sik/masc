@@ -4594,7 +4594,12 @@ let run_named
                  ceiling instead of cancelling the attempt being watched. *)
               provider_progress_probe =
                 Some (read_provider_progress ~base_path ~keeper_name)
-            ; temperature
+            ; (* The run's own value is for a candidate that states none and
+                 whose model no card speaks for. *)
+              temperature =
+                (match Runtime_instance.temperature_of_runtime runtime with
+                 | Some _ as own -> own
+                 | None -> temperature)
             ; accept
             ; hooks
             ; approval_gate

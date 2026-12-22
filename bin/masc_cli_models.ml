@@ -241,12 +241,18 @@ let service_json (row : Connect.connectable) : Yojson.Safe.t =
     | Terminal command -> text command
     | Login | Key | Address | Nothing -> `Null
   in
+  let variable =
+    match Option.bind row.service Runtime_model_services.find with
+    | Some { way = Key { variable; page = _; billing = _ }; _ } -> text variable
+    | Some { way = Login | Open; _ } | None -> `Null
+  in
   `Assoc
     [ "service", nullable (fun service -> text (Runtime_service.name service)) row.service
     ; "label", text row.label
     ; "billing", text (Names.billing_name row.billing)
     ; "by", text (Names.by_name row.by)
     ; "command", command
+    ; "variable", variable
     ; "installed", nullable (fun installed -> `Bool installed) row.installed
     ; "page", nullable text row.page
     ; "connected", `Int row.connected

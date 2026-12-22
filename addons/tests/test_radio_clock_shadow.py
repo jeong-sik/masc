@@ -309,12 +309,11 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[3]["state_error"], "ValueError")
 
     async def test_a_pair_is_recorded_once_until_it_changes(self):
-        await self.air.speak(actor="host-a", channel="main", text="잠깐 이야기하고 갈게요.", consent=True)
-        # Compression depends on receiving the same answer. Keep the
-        # playout, start observation, and log writer real, and supply an
-        # invariant reply even if the host is slower than a radio tick.
+        # Speaking into an empty queue can run the first tick itself.
+        # Supply the same answer from that first decision through the last.
         with patch.object(self.air.shadow.decider, "ask", new_callable=AsyncMock,
                           return_value=Action.QUEUE):
+            await self.air.speak(actor="host-a", channel="main", text="잠깐 이야기하고 갈게요.", consent=True)
             await self.air.tick()
             for _ in range(3):
                 self.now += 1

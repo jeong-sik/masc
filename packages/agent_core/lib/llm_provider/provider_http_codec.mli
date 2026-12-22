@@ -72,7 +72,10 @@ module Token_usage : sig
   val empty : observation
 
   (** Observe one decoded response or usage-bearing stream frame. Cumulative
-      deltas replace only fields that appeared on the wire. *)
+      Anthropic deltas retain the last valid counter until a new nonnegative
+      reading (including zero) replaces it. New lifetime readings supersede
+      older write totals. A total and breakdown reported together both reach
+      pricing, which can reject a contradiction. *)
   val observe : t -> observation -> Yojson.Safe.t -> observation
 
   (** Incrementally normalize the fields published to a stream consumer

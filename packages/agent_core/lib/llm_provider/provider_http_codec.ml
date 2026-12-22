@@ -161,7 +161,19 @@ module Field = struct
     | Reported fields -> count fields key
   ;;
 
-  let replace previous = function Absent -> previous | (Reported _ | Invalid) as n -> n
+  let replace codec previous next =
+    match next with
+    | Absent -> previous
+    | Reported _ -> next
+    | Invalid ->
+      (* An Anthropic event consumer overlays optional, cumulative fields.
+         Malformed updates have no representation as a new counter. *)
+      (match codec with
+       | Anthropic_messages ->
+         (match previous with Reported _ -> previous | Absent | Invalid -> Invalid)
+       | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+         Invalid)
+  ;;
 end
 
 module Cache_usage = struct
@@ -177,11 +189,20 @@ module Cache_usage = struct
   let empty = { read = Absent; creation = Absent; short = Absent; long = Absent }
   let invalid = { read = Invalid; creation = Invalid; short = Invalid; long = Invalid }
 
-  let merge previous next =
-    { read = replace previous.read next.read
-    ; creation = replace previous.creation next.creation
-    ; short = replace previous.short next.short
-    ; long = replace previous.long next.long
+  let merge codec previous next =
+    let creation =
+      match next.creation, next.short, next.long with
+      | Absent, Reported _, _ | Absent, _, Reported _ ->
+        (* Derive the current total from the cumulative lifetimes. The flat
+           count on an older frame described an earlier snapshot. *)
+        Absent
+      | Absent, (Absent | Invalid), (Absent | Invalid)
+      | (Reported _ | Invalid), _, _ -> replace codec previous.creation next.creation
+    in
+    { read = replace codec previous.read next.read
+    ; creation
+    ; short = replace codec previous.short next.short
+    ; long = replace codec previous.long next.long
     }
   ;;
 
@@ -270,9 +291,9 @@ module Cache_usage = struct
       match ephemeral_5m_input_tokens, ephemeral_1h_input_tokens with
       | None, None -> None
       | Some _, _ | _, Some _ ->
-        if total_input_tokens <> Some (Json_util.saturating_add_non_negative short long)
-        then None
-        else Some
+        (* Pricing validates this sum. Dropping inconsistent detail here
+           would authorize the single-lifetime price for the entire total. *)
+        Some
           { Types.provider_default_input_tokens = short
           ; one_hour_input_tokens = long
           ; twelve_hour_input_tokens = 0
@@ -311,9 +332,9 @@ module Token_usage = struct
 
   let frame codec json =
     let envelope =
-      match codec, json with
-      | (Openai_chat | Glm_chat), `List (first :: _) -> first
-      | _ -> json
+      match codec with
+      | Openai_chat | Glm_chat -> (match json with `List (first :: _) -> first | _ -> json)
+      | Anthropic_messages | Openai_responses | Gemini_generate_content | Ollama_chat -> json
     in
     let timing = match codec with
       | Openai_chat | Glm_chat -> Cache_usage.timing envelope
@@ -357,15 +378,15 @@ module Token_usage = struct
          })
   ;;
 
-  let merge previous next =
+  let merge codec previous next =
     if next == empty then previous
     else if previous == empty then next
     else
-      { input = replace previous.input next.input
-      ; output = replace previous.output next.output
-      ; reasoning = replace previous.reasoning next.reasoning
-      ; timing = replace previous.timing next.timing
-      ; cache = Cache_usage.merge previous.cache next.cache
+      { input = replace codec previous.input next.input
+      ; output = replace codec previous.output next.output
+      ; reasoning = replace codec previous.reasoning next.reasoning
+      ; timing = replace codec previous.timing next.timing
+      ; cache = Cache_usage.merge codec previous.cache next.cache
       }
   ;;
 
@@ -374,7 +395,7 @@ module Token_usage = struct
     match codec with
     | Ollama_chat -> next
     | Openai_chat | Glm_chat | Anthropic_messages | Openai_responses | Gemini_generate_content ->
-      merge previous next
+      merge codec previous next
   ;;
 
   let inclusive_input observed =
@@ -388,7 +409,7 @@ module Token_usage = struct
 
   let anthropic_event previous json =
     let update = frame Anthropic_messages json in
-    let observed = merge previous update in
+    let observed = merge Anthropic_messages previous update in
     let creation = update.cache.creation <> Absent || update.cache.short <> Absent
                    || update.cache.long <> Absent in
     let input = creation || update.input <> Absent || update.cache.read <> Absent in

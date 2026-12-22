@@ -6975,7 +6975,7 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
   Gemini_context_cache.clear_for_tests ()
 ;;
 
-let exercise_token_usage ?stream_input ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
+let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
     ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
@@ -6983,6 +6983,7 @@ let exercise_token_usage ?stream_input ?lifetimes ?prefill_ms ?prefill_hit ?cach
         let config = config_of url in
         let reports = ref [] and prefill = ref None in
         let last_delta = ref None in
+        let replay = Option.map (fun _ -> Complete_stream_acc.create_stream_acc ()) stream_input in
         let metrics =
           { Metrics.noop with on_token_usage = (fun reading -> reports := reading :: !reports) }
         in
@@ -6992,7 +6993,9 @@ let exercise_token_usage ?stream_input ?lifetimes ?prefill_ms ?prefill_hit ?cach
               ~on_telemetry:(function
                 | Telemetry_event.Prefill_complete { cache_hit; _ } -> prefill := Some cache_hit
                 | _ -> ())
-              ~on_event:(function
+              ~on_event:(fun event ->
+                Option.iter (fun acc -> Complete_stream_acc.accumulate_event acc event) replay;
+                match event with
                 | Types.MessageDelta { usage = Some delta; _ } -> last_delta := Some delta
                 | _ -> ()) ()
           else Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()
@@ -7000,6 +7003,33 @@ let exercise_token_usage ?stream_input ?lifetimes ?prefill_ms ?prefill_hit ?cach
         (match outcome.Completion_outcome.result with
          | Error _ -> failf "%s failed to complete" label
          | Ok response ->
+           Option.iter (fun acc ->
+             let counts = Option.map (fun (u : Types.api_usage) ->
+               (u.input_tokens, u.output_tokens),
+               (u.cache_creation_input_tokens, u.cache_read_input_tokens)) in
+             match Complete_stream_acc.finalize_stream_acc acc with
+             | Error _ -> failf "%s could not replay the delivered events" label
+             | Ok replayed ->
+               check (option (pair (pair int int) (pair int int))) (label ^ " replay")
+                 (counts response.usage) (counts replayed.usage)) replay;
+           Option.iter (fun expected ->
+             let pricing : Pricing.pricing =
+               { input_per_million = 1.; output_per_million = 1.; long_context = None
+               ; cache_write_multiplier = Some 1.25; cache_write_1h_multiplier = Some 2.
+               ; cache_write_12h_multiplier = None; cache_read_multiplier = Some 0.1 }
+             in
+             let usage = Option.get response.usage in
+             let cost = Pricing.estimate_cost ~pricing ~cache_writes:Provider_default
+               ~input_tokens:usage.input_tokens ~output_tokens:usage.output_tokens
+               ~cache_creation_input_tokens:usage.cache_creation_input_tokens
+               ~cache_read_input_tokens:usage.cache_read_input_tokens
+               ?cache_write_breakdown:(Option.bind response.telemetry (fun t -> t.cache_write_breakdown))
+               () in
+             match cost with
+             | Pricing.Estimated _ -> check bool (label ^ " priced") expected true
+             | Pricing.Incomplete missing ->
+               check bool (label ^ " unpriced cache writes") true
+                 (not expected && missing = [ Pricing.Cache_creation ])) cache_priced;
            Option.iter (fun expected ->
              check (option int) (label ^ " stream inclusive input") (Some expected)
                (Option.bind !last_delta (fun (d : Types.delta_usage) -> d.input_tokens))) stream_input;
@@ -7277,13 +7307,15 @@ data: {"type":"message_stop"}
   in
   run {|{"input_tokens":4,"output_tokens":2}|} (Some 5) 9;
   run {|{"output_tokens":2,"cache_read_input_tokens":0}|} (Some 0) 3;
-  run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} None 3
+  run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) 8
 ;;
 
-let test_split_anthropic_lifetimes () =
+let exercise_anthropic_lifetimes ~start ~update ~total ~priced lifetimes =
   let body =
     {|event: message_start
-data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"cache_creation":{"ephemeral_5m_input_tokens":5}}}}
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,|}
+    ^ start ^ "}}}" ^
+    {|
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
@@ -7292,15 +7324,40 @@ event: content_block_stop
 data: {"type":"content_block_stop","index":0}
 
 event: message_delta
-data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2,"cache_creation":{"ephemeral_1h_input_tokens":7}}}
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2,|}
+    ^ update ^ "}}" ^
+    {|
 
 event: message_stop
 data: {"type":"message_stop"}
 
-|} in
-  exercise_token_usage ~stream_input:15 ~lifetimes:(5, 7) ~cache_evidence:(Some 12, None)
-    ~compatibility:(Some (15, 2)) true "Anthropic lifetimes" (fun url -> make_config url)
-    body [ Some 15, Some 2 ]
+|}
+  in
+  let tokens = 3 + total in
+  exercise_token_usage ~stream_input:tokens ~lifetimes ~cache_priced:priced
+    ~cache_evidence:(Some total, None) ~compatibility:(Some (tokens, 2))
+    true "Anthropic lifetimes" (fun url -> make_config url) body [ Some tokens, Some 2 ]
+;;
+
+let test_split_anthropic_lifetimes () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
+    ~total:12 ~priced:true (5, 7)
+;;
+
+let test_new_anthropic_lifetimes () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":0|}
+    ~update:{|"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":7}|}
+    ~total:12 ~priced:true (5, 7)
+;;
+
+let test_contradictory_anthropic_lifetimes () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":0|}
+    ~update:{|"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":2}|}
+    ~total:10 ~priced:false (5, 2)
 ;;
 
 let test_anthropic_cache_observations () =
@@ -7863,6 +7920,8 @@ let () =
         ; test_case "prefill explicit miss" `Quick test_prefill_explicit_miss
         ; test_case "sparse cache lifetimes" `Quick test_split_anthropic_lifetimes
         ; test_case "cumulative cache" `Quick test_cumulative_anthropic_cache
+        ; test_case "new breakdown replaces older total" `Quick test_new_anthropic_lifetimes
+        ; test_case "conflicting lifetimes keep spend unknown" `Quick test_contradictory_anthropic_lifetimes
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
         ; test_case "split cache" `Quick test_split_chat_cache

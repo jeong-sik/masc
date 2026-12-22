@@ -898,20 +898,8 @@ let record_external_attention ~resolution ~base_dir ~keeper_name ~guild_id ~chan
   let data : Deferred.candidate =
     { item; activity_text = text; authored_text; binding = admission_binding resolution
     ; user_message = author_is_user_message } in
-  let open Result.Syntax in
-  let admit () =
-    admit_observation ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
-      ~message_id ~author_id ~author_name ~route data
-  in
-  match route with
-  | Passive_route ->
-    (* [retain] already owns the lifecycle and admission locks while it
-       passes the masked candidate to this callback. *)
-    admit ()
-  | Wake_route | Triggered_route _ | Model_confirmation_route _ ->
-    let* result = Keeper_discord_passive_inbox.with_admission ~base_path:base_dir ~keeper_name admit
-        |> Result.map_error (fun detail -> Unavailable detail) in
-    result
+  admit_observation ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
+    ~message_id ~author_id ~author_name ~route data
 ;;
 
 (* The relation is known to this process even when the cache file refuses it,
@@ -1035,7 +1023,7 @@ let post_reply ~authorize ~channel_id ~reply_to_message_id ~content =
    said, and splitting them here would hide half of it. *)
 let accept_message_create
       ~(resolution : State.keeper_binding_resolution)
-      ~dispatch_for_delivery ~control ~current_installation ~post ~react
+      ~active_message ~dispatch_for_delivery ~control ~current_installation ~post ~react
       ~(channel_id : string) ~(message_id : string)
       ~(guild_id : string option)
       ~base_dir
@@ -1123,6 +1111,9 @@ let accept_message_create
       }
     in
     let triggered = Triggered_route { explicit_mentions_bot } in
+    (* The gate can immediately read passive history. Return the dispatch
+       from the admission lock and run it once that lock is released. *)
+    let decided outcome = Some (fun () -> outcome) in
     let dispatch_original purpose ~dispatch admission =
       let deliver () =
         let open Result.Syntax in
@@ -1145,9 +1136,9 @@ let accept_message_create
         Ok (delivery, msg)
       in
       match deliver () with
-      | Error detail -> Some (Error (Channel_gate.Internal detail), Ordinary_turn)
+      | Error detail -> decided (Error (Channel_gate.Internal detail), Ordinary_turn)
       | Ok (delivery, msg) ->
-        Some (Channel_gate.handle_inbound ~dispatch:(dispatch delivery) msg, purpose)
+        Some (fun () -> Channel_gate.handle_inbound ~dispatch:(dispatch delivery) msg, purpose)
     in
     (* Menu drafts and controls must never become Keeper input or attention.
        A confirmed question has its own route and cannot replay as an
@@ -1165,7 +1156,7 @@ let accept_message_create
           | (Ordinary_turn | Unconfirmed_question | Model_control _),
             (Unavailable _ | Incompatible _) -> purpose
         in
-        Some (Error (Channel_gate.Internal (original_error_detail error)), purpose)
+        decided (Error (Channel_gate.Internal (original_error_detail error)), purpose)
       | Ok admission -> dispatch_original purpose ~dispatch admission
     in
     let ordinary () =
@@ -1173,8 +1164,8 @@ let accept_message_create
         ~content ~text ~rich_omitted ~authored_text:authored_content
     in
     let local content posted =
-      Some (Ok { Channel_gate.keeper_name; content; structured = None;
-                 turn_stats = None; message_request = None }, Model_control posted)
+      decided (Ok { Channel_gate.keeper_name; content; structured = None;
+                    turn_stats = None; message_request = None }, Model_control posted)
     in
     let validation = Channel_gate.validate msg in
     let reject error =
@@ -1182,29 +1173,32 @@ let accept_message_create
       | Claimed -> None
       | Reserved { menu; _ } when author_is_user_message && Option.is_some bot_user_id ->
         if Model_menu.first_delivery menu ~message_id then
-          Some (Error error, Model_control (Model_menu.notice_posted menu))
+          decided (Error error, Model_control (Model_menu.notice_posted menu))
         else None
-      | Plain | Reserved _ -> Some (Error error, Ordinary_turn)
+      | Plain | Reserved _ -> decided (Error error, Ordinary_turn)
     in
-    (* Ordinary inputs are looked up and admitted atomically. Check earlier
-       identity separately only if this payload would bypass admission. *)
-    let previous =
-      match control, validation with
-      | Plain, Ok () -> Ok None
-      | Plain, Error _ | (Claimed | Reserved _), _ ->
-        original_attention ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
-          ~message_id ~author_id ~route:triggered
-    in
-    let outcome =
+    let decide (permission : Keeper_discord_passive_inbox.active_admission) =
+      (* A retry that now pings the bot or looks like a menu must not
+         replace a held passive message. A repaired log can still prove
+         that an ordinary question predated that passive candidate. *)
+      let previous =
+        match permission, control, validation with
+        | May_record, Plain, Ok () -> Ok None
+        | Confirm_only, _, _ | May_record, (Claimed | Reserved _), _
+        | May_record, Plain, Error _ ->
+          original_attention ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
+            ~message_id ~author_id ~route:triggered
+      in
       match previous with
-      | Error (Unavailable detail) when Result.is_ok validation ->
+      | Error (Unavailable detail) when permission = May_record && Result.is_ok validation ->
         reject (Channel_gate.Internal detail)
       | Error (Unavailable detail | Incompatible detail) ->
-        Some (Error (Channel_gate.Internal detail), Ordinary_turn)
+        decided (Error (Channel_gate.Internal detail), Ordinary_turn)
       | Ok (Some admission) ->
         (* A retry may have lost every file, or now look like a command.
            Validate the admitted question in [handle_inbound] instead. *)
         dispatch_original Ordinary_turn ~dispatch:dispatch_for_delivery admission
+      | Ok None when permission = Confirm_only -> None
       | Ok None ->
         match validation, control with
         | Error err, (Plain | Claimed | Reserved _) -> reject (Channel_gate.Validation err)
@@ -1234,7 +1228,8 @@ let accept_message_create
               ~dispatch:(fun delivery -> select ~model_choice ~delivery)
               ~content:question ~text:question ~rich_omitted:false ~authored_text:question
     in
-    match outcome with
+    let outcome = Keeper_discord_passive_inbox.with_active_admission active_message decide in
+    match Option.map (fun run -> run ()) outcome with
     | None -> None
     | Some (outcome, purpose) -> Some (fun () ->
      let posted id = match purpose with
@@ -1343,7 +1338,7 @@ type unmentioned_message =
   ; display_name : string option
   ; admit : redact:(string -> string) -> refresh:(string -> string) -> content:string ->
       (Keeper_external_attention.item, original_error) result
-  ; confirm : unit -> (unit, string) result
+  ; confirm : unit -> (Keeper_external_attention.item, string) result
   }
 
 let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
@@ -1371,8 +1366,8 @@ let read_unmentioned_message ~(resolution : State.keeper_binding_resolution)
   let confirm () =
     let* existing = recover () in
     match existing with
-    | Some _ -> Ok ()
-    | None -> Error "Discord passive receipt has no original attention"
+    | Some item -> Ok item
+    | None -> Error "Discord message has no original attention"
   in
   let validate (message : unmentioned_message) =
     (* Check the whole admitted body, including the lines of a captionless
@@ -1481,7 +1476,7 @@ let project_wake ~base_dir ~keeper_name ~guild_id ~message_id ~author_id
 (* A bound message that does not start a turn, on a row that wakes the
    Keeper, is still conversation the Keeper sits in: persist a single user
    line and queue it for the Keeper to judge. *)
-let handle_ambient ~current_owner ~(resolution : State.keeper_binding_resolution) ~base_dir ~reserved
+let handle_ambient ~current_owner ~(resolution : State.keeper_binding_resolution) ~active_message ~base_dir ~reserved
       ~(channel_id : string) ~(guild_id : string option) ~(message_id : string)
       ~(author_id : string) ~(author_name : string option)
       ~guild_nickname
@@ -1499,7 +1494,7 @@ let handle_ambient ~current_owner ~(resolution : State.keeper_binding_resolution
         ~raw_content ~resolved_mentions ~bot_user_id ~attachments
     with
     | Error outcome -> Discord_observability.record_ambient outcome
-    | Ok { content; thread_id; admit; _ } ->
+    | Ok { content; thread_id; admit; confirm; _ } ->
       let project () =
         let open Result.Syntax in
         let* channel =
@@ -1517,8 +1512,14 @@ let handle_ambient ~current_owner ~(resolution : State.keeper_binding_resolution
             | Error error -> Error (State.binding_lookup_error_to_string error)
         in
         let* () = still_current () in
-        let* original = admit ~redact:Fun.id ~refresh:Fun.id ~content
-            |> Result.map_error original_error_detail in
+        let* original =
+          Keeper_discord_passive_inbox.with_active_admission active_message
+            (function
+              | Confirm_only -> confirm ()
+              | May_record ->
+                admit ~redact:Fun.id ~refresh:Fun.id ~content
+                |> Result.map_error original_error_detail)
+        in
         project_wake ~base_dir ~keeper_name ~guild_id ~message_id ~author_id
           ~channel ~still_current original
       in
@@ -1547,6 +1548,7 @@ let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir ~re
       Discord_observability.record_ambient outcome;
       None
     | Ok { content; conversation; thread_id = _; display_name; admit; confirm } ->
+      let confirm () = confirm () |> Result.map ignore in
       let prepare ~redact ({ content; _ } : Keeper_discord_passive_inbox.message) =
         let commit = admit ~redact in
         fun ~refresh ->
@@ -1683,6 +1685,11 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
        let lane =
          Connector_ingress_lane.Keeper_lane resolution.State.keeper_name
        in
+       let active_message () =
+         Keeper_discord_passive_inbox.active_message ~base_path:base_dir
+           ~keeper_name:resolution.keeper_name ~message_id
+           ~conversation_id:(Keeper_discord_conversation.id ~guild_id ~channel_id)
+       in
        (* A draft or rejected command has no attention row. Keep its ID
           reserved across edits, but still allow an earlier ordinary
           admission to recover if the first lookup was unavailable. *)
@@ -1700,7 +1707,7 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
        then (
          let post = match models with Some routing -> routing.post | None -> post_reply in
          match
-           accept_message_create ~resolution ~dispatch_for_delivery ~control
+           accept_message_create ~resolution ~active_message:(active_message ()) ~dispatch_for_delivery ~control
              ~current_installation ~post ~react ~channel_id
              ~message_id ~author_id ~guild_id ~base_dir ~author_name
              ~guild_nickname ~rich_content ~raw_content ~resolved_mentions ~bot_user_id
@@ -1746,12 +1753,13 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
                   ignore (resolve_channel_name ~base_dir ~channel_id : string option)))
          | Channel_gate_discord_binding.Wake ->
            let current_owner = passive_owner ~base_dir ~keeper_name:resolution.keeper_name in
+           let active_message = active_message () in
            submit_ingress
              ingress
              ~lane
              ~event_id:{ source = "discord_ambient"; opaque_id = message_id }
              (fun () ->
-                handle_ambient ~current_owner ~resolution ~base_dir ~reserved ~channel_id ~guild_id
+                handle_ambient ~current_owner ~resolution ~active_message ~base_dir ~reserved ~channel_id ~guild_id
                   ~message_id ~author_id ~author_name ~guild_nickname
                   ~rich_content ~raw_content ~resolved_mentions ~bot_user_id ~attachments
                   ~author_is_user_message ())))

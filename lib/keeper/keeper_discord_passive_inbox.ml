@@ -564,6 +564,25 @@ let waiting key =
   Mutex.protect unstored_lock (fun () -> Option.map (!) (List.assoc_opt key !unstored))
 ;;
 
+type active_admission = May_record | Confirm_only
+type active_message =
+  { owner : replay_owner
+  ; held : unit -> bool
+  ; held_on_arrival : bool
+  }
+
+let active_message ~base_path ~keeper_name ~conversation_id ~message_id =
+  let identity = event_id ~conversation_id ~message_id Message in
+  let key = base_path, keeper_name, conversation_id, message_id, identity in
+  let held () = Option.is_some (waiting key) in
+  { owner = replay_owner ~base_path ~keeper_name; held; held_on_arrival = held () }
+;;
+
+let with_active_admission message f =
+  Cross_context_mutex.with_lock message.owner.mutex (fun () ->
+    if message.held_on_arrival || message.held () then f Confirm_only else f May_record)
+;;
+
 let remember key retry =
   Mutex.protect unstored_lock (fun () ->
     match List.assoc_opt key !unstored with
@@ -657,7 +676,10 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~attention
               | Error (Incompatible detail) -> Error detail
               | Error (Unavailable detail) ->
                 let resume ~refresh =
-                  if not (current_owner ()) then Error (Incompatible "passive owner changed")
+                  (* A transcript reader can request replay while the Keeper
+                     metadata is unreadable. Purge removes its own candidates
+                     under this same mutex. *)
+                  if not (current_owner ()) then Error (Unavailable "cannot verify passive owner")
                   else let* () = reauthorize () in admit ~refresh
                 in
                 remember key (Awaiting_attention

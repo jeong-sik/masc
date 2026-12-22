@@ -3065,8 +3065,9 @@ authorize a review. No editor name or group membership belongs in station data.
    restart keeps the approval.
    The editor can still ask for changes, and the author can still cancel. The
    end of the programme, a closed request, or a guest or newsreader who starts
-   hosting another channel withdraws the script as usual. A recording that
-   turns out too long for the time left withdraws it with
+   hosting another channel withdraws the script as usual. So does a new song
+   when the script speaks about the one before it (`previous_song_changed`). A
+   recording that turns out too long for the time left withdraws it with
    `cancellation_reason="no_airtime"`. Approving it again skips the pause and
    needs the same confirmations as the first time. New feedback replaces the
    decision on record, with its reviewer and time. `radio_script_redispatch`

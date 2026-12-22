@@ -99,14 +99,14 @@ codemod 한 번으로 옮겨요. 손으로 옮기지 않아요.
 - 이름 집합: 옮기기 전 `test/dune`+`.inc` 의 시험 이름 집합과 옮긴 뒤 `test/*/dune` 의 이름 집합이 같아요. 스크립트로 비교해요.
 - 모듈: `git diff --name-status -M` 에서 `.ml`·`.mli` 는 모두 `R100`(내용 그대로 이름만 바뀜)이에요.
 - stanza: 옮긴 stanza 의 토큰 열이, 옛 stanza 에 3·4단계 변환만 적용한 토큰 열과 같아요. 스크립트로 비교해요.
-- dune: PR 의 Merge compile 이 타입 검사를 해요. 묶음 PR 마다 운영자에게 전체 `@runtest` 한 번을 요청하고, main 의 마지막 전체 회귀와 성공·실패 스위트가 같은지 봐요.
+- dune: PR 의 `type-check` 가 타입 검사를 해요. 묶음 PR 마다 운영자에게 전체 `@runtest` 한 번을 요청하고, main 의 마지막 전체 회귀와 성공·실패 스위트가 같은지 봐요.
 
 ## 조각
 
 | 조각 | 내용 | 확인 |
 |---|---|---|
 | S0 | 표적 실행을 dune 의 `runtest-NAME` 별칭으로 돌리고 `stanza_env.py` 를 선빌드 리더로 줄인다 | #53685. `scripts/ci/tests/test_targeted_stanza_isolation.py` |
-| S1 | 같이 쓰는 모듈 셋(`test_keeper_state_machine_preconditions`, `test_operator_control_confirm`, `oidc_id_token_vectors`)과 `copy_files` 한 lib 모듈을 library 로 만든다 | 각 시험이 자기 모듈만 가져요. Merge compile |
+| S1 | 같이 쓰는 모듈 셋(`test_keeper_state_machine_preconditions`, `test_operator_control_confirm`, `oidc_id_token_vectors`)과 `copy_files` 한 lib 모듈을 library 로 만든다 | 각 시험이 자기 모듈만 가져요. `type-check` |
 | S2 | 러너·`test.yml` 이 `test/<name>/<name>.ml` 을 찾게 한다(D3) | 경계 시험에 새 경로 사례 |
 | S3 | codemod 스크립트와 그 비교 스크립트를 더한다. 첫 묶음(이름 a~d)을 옮긴다 | 위 「확인」 넷 |
 | S4 | 나머지 묶음을 옮긴다. 묶음은 열린 PR 이 `test/dune` 을 적게 고칠 때 연다(D4) | 같은 넷 |

@@ -233,7 +233,7 @@ make test                    # dune test --root .
 make test-contract           # scripts/harness/contract/run_all.sh
 ```
 
-일반 스택 병합 대상 head는 소스 리뷰와 `merge-compile` 권고 기록을 확인하고,
+일반 스택 병합 대상 head는 소스 리뷰를 확인하고,
 `.github/workflows/test.yml`은 수동 실행이나 다른 workflow의 호출로만 전체 행동/단위 회귀
 (`@runtest`)를 검증한다. Release/Tag 후보 검증은 `.github/workflows/release-candidate.yml`이
 `config/release-behavior.json`에 선언된 스위트를 실행한다.

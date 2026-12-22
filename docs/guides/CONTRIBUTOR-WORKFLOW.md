@@ -398,7 +398,7 @@ whole, once, through its top PR — never layer by layer from the bottom — and
 review changes to both base and head before landing. A confirmed non-native
 branch chain still lands parent first. Consult the current
 [CI and review workflow](../CI-REVIEW-WORKFLOW.md). Ordinary stacks
-use source review; a merge-compile record for the merge head is advisory.
+use source review.
 Release heads require completed full CI. Fork contributors
 hand integration to a maintainer. Source approval does not claim unobserved
 build success or runtime behavior.

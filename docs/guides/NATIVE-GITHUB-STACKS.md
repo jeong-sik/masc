@@ -94,13 +94,6 @@ A closed but unmerged downstack PR still blocks the top PR. Only already
 merged members can be excluded from new approval checks; closing a prerequisite
 is not equivalent to merging it. See [closed middle PRs](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-stacked-pull-requests#you-closed-a-pull-request-in-the-middle-of-the-stack).
 
-If a merge-compile observation is needed, it can be dispatched for the exact
-top head after review (fire-and-forget, never watch or poll):
-
-```bash
-gh workflow run merge-compile.yml --ref main -f sha=TOP_PR_CURRENT_HEAD -f pr=TOP_PR_NUMBER
-```
-
 Re-read membership, stack base and all included head/base identities through
 the GitHub endpoints above before submission. If they changed, review the
 affected changes again. GitHub evaluates repository rules during the operation.

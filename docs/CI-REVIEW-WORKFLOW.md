@@ -46,24 +46,6 @@ A `workflow_dispatch` run targeting a branch other than main executes as a
 proof run without reading or saving a main build receipt or filing a
 main-health issue.
 
-An optional merge-compile observation can be requested: `merge-compile.yml`,
-dispatched explicitly on main with the exact head SHA
-(top head for stacks, PR head for singles), builds the same three
-executables in one Dune invocation and settles a `merge-compile` commit
-status on that SHA. The executing toolchain (`.github/actions`, the two
-scripts it invokes) must be byte-identical to main's, or the dispatch fails;
-toolchain PRs re-dispatch with `trust-head-toolchain=true`, which is recorded
-in the settled status and receipt. Non-documentation inputs identical to an
-already built SHA settle instantly by input identity (docs-only heads build
-nothing — no dune rule in the three-executable closure reads `docs/` or
-`changelog.d/`); anything else builds asynchronously —
-dispatch fire-and-forget. The record describes the head that was built; a new
-head needs a separate record. The status and freshness against the merge target
-are advisory for ordinary stacks.
-A dispatch from any branch other than main is a proof run: it exercises the
-whole pipeline but writes no commit status, so only the workflow file on main
-can mint that commit status.
-
 Ordinary behavior verification dispatches `test.yml` with explicit suites.
 Prefer short, lightweight checks; about
 two minutes is an example of their size, not a fixed cap, job timeout or pass/fail
@@ -244,7 +226,6 @@ CI catches concrete functional, compilation, schema, credential or resource
 failures. Bulk source-style lints, prose rules, byte inventories, historical counts
 and recursive checks about other checks are not release gates. Feature work
 continues while verification runs; agents do not watch, wait or repeatedly poll.
-The disabled hosted workflows are not enabled by editing these source definitions.
 
 To publish a verified candidate after creating its version tag, use the same
 commit's completed full RC run:

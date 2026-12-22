@@ -159,7 +159,7 @@ that Agent execution is built from `packages/agent_core`, and `masc.opam`
 declares no external Agent Core dependency or pin.
 
 The candidate build paths use this workspace: `linux-x64-probe.yml` builds
-`bin/main_eio.exe`, and `merge-compile.yml` invokes Dune with `--root .`.
+`bin/main_eio.exe`.
 These source declarations establish which implementation the build selects;
 they are not a claim that the changed candidate has built or run.
 

@@ -3517,18 +3517,6 @@ status: reference
     원본을 닫는 내부 운영 규약이다.
   → [docs/constitution.xml](../constitution.xml)
 
-**Merge-compile Record (병합 컴파일 기록)**
-: 착지하려는 정확한 병합 head SHA를, 기본으로는 그 SHA의 트리와 main 툴체인이
-  바이트까지 같은지 대조한 뒤 컴파일해 커밋 상태(commit status)로 남기는 기록.
-  `trust-head-toolchain=true`면 이 대조를 생략하고 override를 영수증에 남긴다.
-  `merge-compile.yml`은 workflow_dispatch로만 돌고 sha·pr 입력을 받는다(pr=0은
-  PR 없는 도달 가능 SHA, live-proof dispatch). 결과는 GitHub 커밋 상태에서 확인한다.
-  이 기록은 승인을 대신하지도, 병합을 보증하지도 않는다.
-  비-main ref proof run은 status를 쓰지 않는다. 병합자가 착지 보고에 남기는
-  Main minimal build(main ref 제품 빌드)는 다른 검사다.
-  → [.github/workflows/merge-compile.yml](../../.github/workflows/merge-compile.yml) ·
-  [scripts/review/README.md](../../scripts/review/README.md)
-
 **Disposable Build Volume (일회용 빌드 볼륨)**
 : Apple container 샌드박스에서 Keeper의 `_build` 출력이 놓이는, Keeper마다 하나씩
   할당되는 일회용(disposable) 볼륨(#38563 착지). 체크아웃이 놓이는 work volume(`work_volume_guest_root`)과 분리된

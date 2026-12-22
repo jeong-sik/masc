@@ -137,10 +137,9 @@ directories:
   weakly.
 
 Versions are pinned, so a rebuild changes only what the recipe says.
-`.github/workflows/sandbox-image.yml` builds this image and looks every server
-and `node` up as a uid with no account, under exactly the catalog `path`, then
-starts the ones that answer `--version`. A server reachable only through the
-image's `ENV PATH` fails that step.
+Every server and `node` must be found by a uid with no account, under exactly
+the catalog `path`. A server reachable only through the image's `ENV PATH` does
+not count.
 
 ## Playground
 

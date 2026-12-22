@@ -25,6 +25,10 @@ val client_to_string : Runtime_account_home_layout.client -> string
 
 val client_of_string : string -> Runtime_account_home_layout.client option
 
+val declared : Runtime_schema.config -> string list
+(** The homes the accounts of runtime.toml run on, those they inherit from the
+    environment of this server among them. *)
+
 (** The homes under [runtime_root] that no path of [declared] names, newest
     first. Only what a login makes counts: a directory of this user that no
     other user reaches, in a client folder and an [official-clients] folder of

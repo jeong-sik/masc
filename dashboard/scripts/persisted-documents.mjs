@@ -9,24 +9,17 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import compiler from 'relay-compiler'
-import project from '../package.json' with { type: 'json' }
 
 const root = resolve(import.meta.dirname, '..')
-const { relay } = project
-const output = resolve(root, relay.persistConfig.file)
-const artifactDirectory = resolve(root, relay.artifactDirectory)
 const checking = process.argv.includes('--check')
 
-function compile(directory, stdio) {
+function compile({ relay, output, directory, stdio }) {
   const file = join(directory, 'documents.json')
   const config = join(directory, 'relay.config.json')
   writeFileSync(file, '{}\n')
   // A single-project config resolves paths relative to its own location.
   writeFileSync(config, JSON.stringify({
     ...relay,
-    src: resolve(root, relay.src),
-    schema: resolve(root, relay.schema),
-    artifactDirectory,
     persistConfig: { ...relay.persistConfig, file },
   }))
   execFileSync(compiler, [config, '--noWatchman', '--repersist', ...(checking ? ['--validate'] : [])],
@@ -53,15 +46,26 @@ try {
   const mode = checking ? 'LOCK_SH' : 'LOCK_EX'
   execFileSync('python3', ['-I', '-c', `import fcntl; fcntl.flock(3, fcntl.${mode})`], { stdio })
 
+  // A queued invocation may have started with different input paths.
+  // Resolve them only once the preceding writer has finished.
+  const { relay: settings } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const relay = {
+    ...settings,
+    src: resolve(root, settings.src),
+    schema: resolve(root, settings.schema),
+    artifactDirectory: resolve(root, settings.artifactDirectory),
+  }
+  const output = resolve(root, relay.persistConfig.file)
+
   // Checkouts may be read-only during validation. A writer stages on the
   // destination volume so it can rename the complete file into place.
   if (!checking) {
-    mkdirSync(artifactDirectory, { recursive: true })
+    mkdirSync(relay.artifactDirectory, { recursive: true })
     mkdirSync(dirname(output), { recursive: true })
   }
   const directory = mkdtempSync(join(checking ? tmpdir() : dirname(output), '.relay-'))
   try {
-    compile(directory, stdio)
+    compile({ relay, output, directory, stdio })
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

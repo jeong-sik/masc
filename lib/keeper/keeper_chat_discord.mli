@@ -99,7 +99,11 @@ val adapter_loop :
     external post suppress pending rich messages.
 
     Each write rechecks the workspace, current token and channel binding
-    against the recorded [guild_id] and [parent_channel_id].
+    against the recorded [guild_id] and [parent_channel_id]. Deleting the
+    draft rechecks only the workspace and token. When the binding changes
+    while the reply is written, the adapter stops sending content and
+    tries to remove its draft. An unconfirmed deletion preserves possible
+    visibility of a matching draft.
     [reply_to_message_id] binds text, retries, overflow, rich blocks and
     error notices to the original message in the routed channel or thread.
 
@@ -196,7 +200,8 @@ module For_testing : sig
     unit
   (** Test seam for outgoing messages and activity. Production uses
       {!Discord_rest_client}; tests can inject exact POST/PATCH outcomes while
-      exercising the real event-loop state machine. [show_activity] represents
+      exercising the real event-loop state machine. [authorize] guards every
+      write but [delete_message]. [show_activity] represents
       one native typing refresh; its failure is observational and never settles
       [on_send_result]. [now] and [sleep] make edit pacing deterministic;
       [sleep] defaults to the clock's. Without either, a required write

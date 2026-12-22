@@ -197,8 +197,13 @@ val adapter_loop :
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
-(** [authorize] rechecks the live owner and the Keeper app before
-    every write, including rate-limit retries and each file upload step.
+(** [authorize] rechecks the live recipient and Keeper app before sending
+    content, including rate-limit retries and each file upload step. Required
+    writes wait while the app is being verified again. Empty stream stops and
+    deletes require the original verified app, workspace and [token].
+    After withdrawal the adapter attempts to remove the incomplete draft
+    and reports possible visibility if deletion fails. An acknowledged
+    complete answer survives withdrawal of the final feedback controls.
     [adapter_loop ~token ~channel ~events ?base_url ?on_send_result ()]
     blocks on the event stream until [Run_finished] or [Error].
 

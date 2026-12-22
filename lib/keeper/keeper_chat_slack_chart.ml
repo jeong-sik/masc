@@ -298,7 +298,7 @@ type part =
 (* Blocks come after the whole text. A chart carries its title there. A table
    is only its rows, so one with text after it keeps its place as Markdown,
    while the Markdown allowance lasts. *)
-let drawn ~audience ~block_budget ~open_fence source =
+let drawn ~audience ~block_budget ~fits ~open_fence source =
   let length = String.length source in
   (* Where the text ends, and the parts before it from the last one back.
      A stream ends before a part that can still change, and before a table
@@ -395,20 +395,36 @@ let drawn ~audience ~block_budget ~open_fence source =
           Buffer.add_string text source_rows;
           write stop in_place slots chars_left rev rest)
   in
-  let visuals = write 0 0 slots chars_left [] (List.rev rev_parts) in
-  Buffer.contents text, visuals
+  let render parts =
+    let visuals = write 0 0 slots chars_left [] parts in
+    Buffer.contents text, visuals
+  in
+  let parts = List.rev rev_parts in
+  let prose, visuals = render parts in
+  let annotated = function
+    | _, _, Words { note } -> note <> ""
+    | _, _, (Table _ | Chart _) -> false
+  in
+  (* A generated note must never push the author's last sentence off a
+     page. Reuse the parsed spans, including the original chart fences. *)
+  if List.exists annotated parts && not (fits prose) then (
+    Buffer.clear text;
+    render (List.map (function
+      | first, stop, Words _ -> first, stop, Words { note = "" }
+      | (_, _, (Table _ | Chart _)) as part -> part) parts))
+  else prose, visuals
 ;;
 
 let describe_visuals visuals =
   String.concat "\n\n" (List.map (fun (describe, _) -> describe ()) visuals)
 ;;
 
-let split ?(block_budget = Tool_shard_types.max_rich_blocks) ~open_fence source =
-  let text, visuals = drawn ~audience:Message ~block_budget ~open_fence source in
+let split ?(block_budget = Tool_shard_types.max_rich_blocks) ?(fits = fun _ -> true) ~open_fence source =
+  let text, visuals = drawn ~audience:Message ~block_budget ~fits ~open_fence source in
   { text; visuals = List.map snd visuals; visual_fallback = describe_visuals visuals }
 ;;
 
-let fallback_text source =
-  fst (drawn ~audience:Notification ~block_budget:Tool_shard_types.max_rich_blocks
+let fallback_text ?(fits = fun _ -> true) source =
+  fst (drawn ~audience:Notification ~block_budget:Tool_shard_types.max_rich_blocks ~fits
          ~open_fence:Keep source)
 ;;

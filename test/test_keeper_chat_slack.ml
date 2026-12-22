@@ -1068,6 +1068,76 @@ let test_an_answer_that_is_only_a_chart_is_posted_once () =
     (stream_calls_of_run
        [ said 0 sales_chart_fence; reply_details sales_chart_fence; run_finished ])
 
+let posted_answer answer =
+  let open Yojson.Safe.Util in
+  let bodies = ref [] in
+  let outcomes =
+    run_adapter [reply_details answer; run_finished]
+      ~send_plain:(fun ~content:_ -> fail "expected a block post")
+      ~send_blocks:(fun ~content ~blocks ->
+        let wire = S.build_message_body ~channel:"C1" ~content ~blocks () in
+        bodies := Yojson.Safe.from_string wire :: !bodies;
+        Ok ())
+  in
+  check bool "all pages settled" true (outcomes = [Ok ()]);
+  let bodies = List.rev !bodies in
+  let text body = body |> member "text" |> to_string in
+  let markdown body =
+    body |> member "blocks" |> to_list
+    |> List.filter_map (fun block ->
+      if block |> member "type" |> to_string = "markdown" then Some (text block) else None)
+  in
+  String.concat "" (List.concat_map markdown bodies), String.concat "" (List.map text bodies)
+
+let test_chart_note_never_displaces_an_answer () =
+  let chart =
+    Printf.sprintf {|```chart
+{"title":"%s","series":[{"label":"a","values":[1]}]}
+```
+
+|} (String.make 51 't')
+  in
+  let marker = "The last sentence." in
+  let room = Slack_limits.markdown_text_chars - String.length chart - String.length marker in
+  let answer = chart ^ String.make room 'x' ^ marker in
+  let receipts = ref [] in
+  let calls = stream_calls_of_run [reply_details answer; run_finished]
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts) in
+  check bool "one complete receipt" true (!receipts = [Some answer_turn, Ok ()]);
+  check bool "the stream carried the entire answer before confirmation" true
+    (calls = ["start: text " ^ answer; "stop s1 active:  +1 blocks"]);
+  let markdown, fallback = posted_answer answer in
+  check bool "a block post preserves all prose" true (markdown = answer);
+  check bool "the accessible answer also ends with the last sentence" true
+    (String.ends_with ~suffix:marker fallback);
+  let near_limit = chart ^ String.make 7_970 '&' ^ marker in
+  let markdown, fallback = posted_answer near_limit in
+  check bool "the note still fits the Markdown block" true (contains markdown "Slack did not draw");
+  check bool "only the optional note is omitted from the full notification" true
+    (fallback = S.escape_mrkdwn_text near_limit)
+
+let test_post_escapes_do_not_displace_an_answer () =
+  let answer = String.make 8_001 '&' ^ "The last sentence." in
+  let markdown, fallback = posted_answer answer in
+  check bool "all pages preserve the original Markdown" true (markdown = answer);
+  check bool "all pages preserve the complete accessible answer" true
+    (fallback = S.escape_mrkdwn_text answer)
+
+let test_generated_point_labels_do_not_displace_an_answer () =
+  let chart =
+    Printf.sprintf {|```chart
+{"title":"T","series":[{"label":"a","values":[%s]}]}
+```|} (String.concat "," (List.init 20 (fun _ -> "1")))
+  in
+  (* The code fits beside the paragraph. The generated #1 through #20
+     labels in a notification make the same post too long. *)
+  let paragraph = String.make 7_974 '&' ^ "The last sentence." in
+  let markdown, fallback = posted_answer (chart ^ "\n\n" ^ paragraph) in
+  check bool "all chart labels survive" true (contains fallback "#19, #20");
+  check bool "the prose follows the drawing" true (String.ends_with ~suffix:paragraph markdown);
+  check bool "its entire accessible paragraph follows the labels" true
+    (String.ends_with ~suffix:(S.escape_mrkdwn_text paragraph) fallback)
+
 let table_of_values values =
   String.concat "\n" ("| 코드 |" :: "| --- |" :: List.map (fun s -> "| " ^ s ^ " |") values)
 
@@ -4441,6 +4511,12 @@ let () =
             test_a_chart_streams_as_a_chart_at_the_end
         ; test_case "an answer that is only a chart is posted once" `Quick
             test_an_answer_that_is_only_a_chart_is_posted_once
+        ; test_case "a chart note never displaces an answer" `Quick
+            test_chart_note_never_displaces_an_answer
+        ; test_case "escaped fallback text reaches all pages" `Quick
+            test_post_escapes_do_not_displace_an_answer
+        ; test_case "generated point labels leave room for the answer" `Quick
+            test_generated_point_labels_do_not_displace_an_answer
         ; test_case "long tables reach the post body with all rows" `Quick
             test_long_tables_reach_the_post_body_intact
         ; test_case "a table streams in its place" `Quick test_a_table_streams_in_its_place

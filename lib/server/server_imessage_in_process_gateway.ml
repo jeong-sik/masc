@@ -130,6 +130,7 @@ let delivery_of_row ~(row : Db.inbound_row) :
     (fun continuation_channel ->
        { Gate_keeper_backend.continuation_channel
        ; fork_candidate = None
+       ; authored_content = None
        ; surface =
            Surface_ref.Gate
              { label = State.channel

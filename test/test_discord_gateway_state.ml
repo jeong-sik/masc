@@ -2743,6 +2743,182 @@ let refused_question payload =
   | Some (Defer _ | Show_modal _) | None -> false
 ;;
 
+let test_message_document () =
+  let payload = Yojson.Safe.from_string {|{
+    "id":"99","channel_id":"222","author":{"id":"111"},"content":"",
+    "flags":32768,"components":[
+      {"type":17,"components":[
+        {"type":9,"components":[{"type":10,"content":"본문 <@333>"}],
+         "accessory":{"type":11,"description":"지도","media":{"url":"https://example.org/preview?secret"}}},
+        {"type":24,"items":[{"label":"자료","components":[{"type":10,"content":"수치"}]}]},
+        {"type":12,"items":[
+          {"description":"분기별 실적","media":{"attachment_id":"1","url":"attachment://slide.png"}},
+          {"spoiler":true,"description":"감춘 설명","media":{"attachment_id":"2","url":"attachment://hidden.png"}}]},
+        {"type":1,"components":[{"type":2,"custom_id":"hidden_button","label":"버튼"}]}
+      ]},{"type":17,"spoiler":true,"components":[{"type":10,"content":"비공개"}]},
+      {"type":9876,"content":"unknown"}],
+    "attachments":[
+      {"id":"1","filename":"slide.png","description":"한 장","size":7,"url":"https://cdn.example/slide.png"},
+      {"id":"2","filename":"hidden.png","description":"감춘 파일","size":7,"url":"https://cdn.example/hidden.png"},
+      {"id":"3","filename":"extra.png","description":"연결 없음","size":7,"url":"https://cdn.example/extra.png"}]
+  }|} in
+  match S.decode_dispatch ~bot_user_id:(Some "333") ~event_name:"MESSAGE_CREATE" ~payload with
+  | Ok (S.Message_create { rich_content; raw_content; attachments; explicit_mentions_bot; resolved_mentions; _ }) ->
+    check string "no authored command" "" raw_content;
+    check bool "no command or ping from displayed data" false explicit_mentions_bot;
+    check int "no structured mention" 0 (List.length resolved_mentions);
+    check (list string) "only the displayed upload is eligible for download"
+      [ "1" ] (List.map (fun file -> file.S.ia_id) attachments);
+    check string "only visible components"
+      "본문 <@333>\n\n지도\n\n#### 자료\n\n수치\n\n분기별 실적\n\n한 장\n\n[지원하지 않는 Discord 구성 요소 1개를 생략했습니다]"
+      (Discord_message_body.append ~content:raw_content rich_content)
+  | Ok _ | Error _ -> fail "component message was not decoded"
+;;
+
+let test_rich_byte_budget () =
+  let file : S.inbound_attachment =
+    { ia_id = "123"; ia_filename = "도표.png"; ia_size = 7; ia_content_type = None }
+  in
+  let files = "\n[file] 도표.png · 7 bytes" in
+  let authored_content = "질문 <@123>" in
+  let project ?(authored_content = authored_content) ?(attachments = [file]) max_bytes extra =
+    let rich_content, _ = Discord_message_body.read
+      (`Assoc [ "embeds", `List [ `Assoc [ "type", `String "rich"; "description", `String extra ] ] ])
+    in
+    S.inbound_body ~max_bytes ~authored_content ~rich_content ~attachments
+  in
+  let large = String.make 4096 'z' in
+  let preview = authored_content ^ "\n\n서울\n[Discord rich content omitted]" in
+  let bytes = String.length (preview ^ files) in
+  for remaining = 0 to 3 do
+    let limited = project (bytes + remaining) ("서울🎨" ^ large) in
+    check string "stop before a split code point" preview limited.text;
+    check string "the file line always fits" (preview ^ files) limited.content;
+    check bool "partial display" true limited.rich_omitted
+  done;
+  let required = authored_content ^ files in
+  let exact = String.length required in
+  List.iter (fun budget ->
+    let limited = project budget large in
+    check string "no marker may displace required bytes" required limited.content;
+    check bool "omission survives outside the text" true limited.rich_omitted)
+    [exact - 1; exact; exact + 1];
+  let small = project (exact + 2 + String.length "그림") "그림" in
+  check string "an exact fit needs no marker" (authored_content ^ "\n\n그림" ^ files) small.content;
+  check bool "complete display" false small.rich_omitted;
+  let captionless = project ~authored_content:"" (String.length files - 1) large in
+  check string "an upload needs no leading newline" (String.trim files) captionless.content;
+  let only_display = project ~authored_content:"" ~attachments:[] 4096 ("글" ^ large) in
+  check bool "a display-only message remains visible and bounded" true
+    (String.length only_display.content <= 4096 &&
+     String.starts_with ~prefix:"글" only_display.content &&
+     String.ends_with ~suffix:"[Discord rich content omitted]" only_display.content)
+;;
+
+let test_unsupported_components () =
+  let message = Yojson.Safe.from_string {|{
+    "flags":32768,"components":[
+      {"type":14},{"type":1,"components":[{"type":2,"label":"hidden"}]},
+      {"type":4},{"type":18},{"type":19},{"type":21},{"type":22},{"type":23},
+      {"type":25},{"type":26},
+      {"type":17,"spoiler":true,"components":[{"type":987,"content":"secret"}]},
+      {"type":17,"components":[{"type":987,"content":"<@333>","custom_id":"secret"}]},
+      {"type":988,"spoiler":true,"content":"hidden"}
+    ]}|}
+  in
+  let display, files = Discord_message_body.read message in
+  check int "no file inferred" 0 (List.length files);
+  check string "only the exposed unknown is reported, without its data"
+    "[지원하지 않는 Discord 구성 요소 1개를 생략했습니다]"
+    (Discord_message_body.append ~content:"" display)
+;;
+
+let test_attachment_visibility () =
+  let file id flags =
+    let name = id ^ ".png" in
+    `Assoc [ "id", `String id; "filename", `String name; "url", `String ("https://cdn.example/" ^ name)
+           ; "description", `String ("caption " ^ id); "size", `Int 7; "flags", `Int flags ]
+  in
+  let read extra files =
+    let payload = `Assoc ([ "id", `String "99"; "channel_id", `String "222"
+                          ; "author", `Assoc [ "id", `String "111" ]; "content", `String ""
+                          ; "attachments", `List files ] @ extra)
+    in
+    match S.decode_dispatch ~bot_user_id:None ~event_name:"MESSAGE_CREATE" ~payload with
+    | Ok (S.Message_create { attachments; rich_content; _ }) ->
+      Discord_message_body.append ~content:"" rich_content,
+      List.map (fun attachment -> attachment.S.ia_id) attachments
+    | Ok _ | Error _ -> fail "expected a message with attachments"
+  in
+  check (pair string (list string)) "a spoiler or a grid thumbnail is not a message attachment"
+    ("caption 1", ["1"]) (read [] [file "1" 32; file "2" 40; file "3" 2]);
+  let components = Yojson.Safe.from_string {|[
+    {"type":9,"components":[{"type":10,"content":"Map"}],
+     "accessory":{"type":11,"media":{"attachment_id":"1"},"description":"city"}},
+    {"type":24,"items":[{"label":"Plans","components":[{"type":13,"file":{"attachment_id":"2"}}]}]},
+    {"type":17,"spoiler":true,"components":[{"type":13,"file":{"attachment_id":"3"}}]},
+    {"type":13,"spoiler":true,"file":{"attachment_id":"4"}},
+    {"type":12,"items":[{"media":{"attachment_id":"5"},"description":"hidden by attachment flags"}]},
+    {"type":9,"components":[{"type":10,"content":"End"}],
+     "accessory":{"type":11,"spoiler":true,"media":{"attachment_id":"6"},"description":"hidden thumbnail"}}
+  ]|} in
+  check (pair string (list string)) "V2 respects ancestry, file, thumbnail and attachment spoilers"
+    ("Map\n\ncity\n\n#### Plans\n\nEnd\n\ncaption 1\n\ncaption 2", ["1"; "2"])
+    (read [ "flags", `Int Discord_message_body.components_v2; "components", components ]
+       [file "1" 0; file "2" 0; file "3" 0; file "4" 0; file "5" 8; file "6" 0])
+;;
+
+let test_embed_and_poll () =
+  let render json =
+    let rich_content, _ = Discord_message_body.read (Yojson.Safe.from_string json) in
+    Discord_message_body.append ~content:"요약" rich_content
+  in
+  check string "preserve the table while ignoring previews and action URLs"
+    "요약\n\n#### 표\n\n| 항목 | 값 |\n| --- | --- |\n| a\\|b | 001 |\n\n합계"
+    (render {|{"embeds":[{"type":"rich","title":"표","fields":[{"name":"a|b","value":"001"}],
+                "footer":{"text":"합계"},"url":"https://example.org/hidden"},
+                {"type":"link","title":"자동 미리보기"}],"components":[{"type":10,"content":"no flag"}]}|});
+  check string "nonsequential ids and zero votes after finalization"
+    "요약\n\n점심\n\n| 선택지 | 최종 득표수 |\n| --- | --- |\n| A | 0 |\n| B | 12 |"
+    (render {|{"poll":{"question":{"text":"점심"},"answers":[{"answer_id":6,"poll_media":{"text":"A"}},
+               {"answer_id":4,"poll_media":{"text":"B"}}],
+               "results":{"is_finalized":true,"answer_counts":[{"id":4,"count":12}]}}}|});
+  check string "no invented tally before results"
+    "요약\n\n| 선택지 |\n| --- |\n| 자료 |"
+    (render {|{"poll":{"answers":[{"answer_id":9,"poll_media":{"text":"자료"}}]}}|})
+;;
+
+let test_overflow () =
+  let open Yojson.Safe.Util in
+  let labels = List.init 11 (fun i -> string_of_int (i + 1)) in
+  let post = question ~free_text:true labels in
+  let menu, write =
+    match original_controls post with
+    | [ first; _; _; menu; write ] ->
+      check int "first button remains visible" 2 (member "type" first |> to_int);
+      check bool "direct selection" true
+        (Question.matches (submission (discord_payload post (press first)))
+           ~multiple:false ~free_text:true ~labels);
+      menu, write
+    | _ -> fail "expected overflow and free writing"
+  in
+  check int "overflow" 25 (member "type" menu |> to_int);
+  check int "separate write button" 2 (member "type" write |> to_int);
+  let entries = member "groups" menu |> to_list |> List.hd |> member "components" |> to_list in
+  check int "eight choices" 8 (List.length entries);
+  let last = List.nth entries 7 in
+  check int "menu action" 26 (member "type" last |> to_int);
+  let answer = submission (discord_payload post (press last)) in
+  check bool "menu action maps to the approved label" true
+    (Question.matches answer ~multiple:false ~free_text:true ~labels);
+  check bool "stale options rejected" false
+    (Question.matches answer ~multiple:false ~free_text:true ~labels:(List.rev labels));
+  let wrong_kind = `Assoc [ "component_type", `Int 2; "custom_id", member "custom_id" last ] in
+  check bool "cannot claim it was a button" true (refused_question (discord_payload post wrong_kind));
+  check int "no overflow beyond the limit" 13
+    (List.length (original_controls (question ("more" :: "other" :: labels))))
+;;
+
 let test_question_dispatch () =
   let m = connected_with_policy ~policy:(S.User_only "999") ~bot_user_id:"333" in
   let post = question [ "가"; "나" ] in
@@ -2895,7 +3071,13 @@ let test_question_settlement_text_limit () =
 let () =
   run "discord_gateway_state"
     [ ( "question controls"
-      , [ test_case "interaction is off the dispatch queue" `Quick test_question_dispatch
+      , [ test_case "visible components independent of triggers" `Quick test_message_document
+        ; test_case "rich content uses the remaining bytes" `Quick test_rich_byte_budget
+        ; test_case "unsupported visible components get a notice" `Quick test_unsupported_components
+        ; test_case "attachment visibility controls file IDs and captions" `Quick test_attachment_visibility
+        ; test_case "embed fields and actual poll counts" `Quick test_embed_and_poll
+        ; test_case "native overflow menu actions" `Quick test_overflow
+        ; test_case "interaction is off the dispatch queue" `Quick test_question_dispatch
         ; test_case "thread parent before GUILD_CREATE dispatch drains" `Quick
             test_question_before_thread_dispatch
         ; test_case "validated multi select" `Quick test_question_multi

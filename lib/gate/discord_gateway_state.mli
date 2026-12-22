@@ -82,6 +82,20 @@ type inbound_attachment =
 val content_with_attachments :
   content:string -> attachments:inbound_attachment list -> string
 
+type inbound_body =
+  { text : string
+  ; content : string
+  ; rich_omitted : bool
+  }
+
+val inbound_body :
+  max_bytes:int -> authored_content:string -> rich_content:Discord_message_body.t ->
+  attachments:inbound_attachment list -> inbound_body
+(** Reserve the authored text and file lines first. Only the intervening
+    display data can be shortened. [text] omits the file lines for the
+    timeline. [rich_omitted] survives even when no marker can fit.
+    A mandatory body over budget still reaches the caller's validation. *)
+
 type resolved_mention =
   { mention_id : string
   ; mention_name : string option
@@ -142,7 +156,8 @@ type dispatched_event =
         (** Nonblank [member.nick] observed in this guild. It is a label for
             this message's author in this guild. [author_id] is unchanged. *)
       ; attachments : inbound_attachment list
-        (** Files Discord says came with the message. Required fields per the
+        (** Visible files, excluding spoilers and unreferenced V2 uploads.
+            Required fields per the
             Attachment object are [id], [filename], [size], [url] and
             [proxy_url]; [content_type] is optional and stays [None] rather
             than being guessed from the name.
@@ -152,6 +167,7 @@ type dispatched_event =
             files" look the same here. MASC asks for that intent in
             [default_intents], which is what makes this field mean what it
             says. *)
+      ; rich_content : Discord_message_body.t
       ; raw_content : string
         (** The message text as Discord sent it, mentions still
             [<@snowflake>]. {!render_content} names them once the channel

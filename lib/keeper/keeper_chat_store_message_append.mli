@@ -13,8 +13,8 @@
     [append_settled_failures_once] appends a list of failures, each a
     [Settled_failure.t], against one read of the transcript.
     [append_user_message_once] writes the user row of a delivery. Its
-    [mention_policy] says whether the mentions are parsed from the content or
-    the row is passive context. [disposition] marks the persisted row
+    [mention_policy] selects parsed, connector-supplied or no mentions.
+    [disposition] marks the persisted row
     [Passive_row] for conversation the Keeper was not asked to answer, and a
     [Passive_row] never carries a mention, whatever [mention_policy] and
     [extra_mentions] say. The two are kept apart because a workspace message is
@@ -125,6 +125,7 @@ val append_user_message :
   base_dir:string ->
   keeper_name:string ->
   content:string ->
+  ?authored_content:string ->
   ?attachments:attachment list ->
   ?surface:Surface_ref.t ->
   ?conversation_id:string ->
@@ -134,7 +135,7 @@ val append_user_message :
   unit ->
   unit
 
-type mention_policy = Parse_mentions | Passive_context
+type mention_policy = Parse_mentions | Supplied_mentions | Passive_context
 
 val accepted_user_row_id :
   base_dir:string ->

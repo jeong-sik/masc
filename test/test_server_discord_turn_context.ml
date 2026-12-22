@@ -35,7 +35,8 @@ let referenced_by ~author_id ~content =
     ; "author", `Assoc [ "id", `String author_id; "global_name", `String "민수" ]
     ; "content", `String content
     ; "mentions", `List []
-    ; "attachments", `List [ `Assoc [ "filename", `String "plan.pdf" ] ]
+    ; "attachments", `List [ `Assoc [ "id", `String "1"; "filename", `String "plan.pdf"
+                                  ; "url", `String "https://cdn.example/plan.pdf" ] ]
     ]
 ;;
 
@@ -64,6 +65,34 @@ let read ?referenced ?kind () = read_json (message ?kind ?referenced ())
 let lines = function
   | Ok read -> List.map Entry.quoted_text (Context.message_lines ~message_id read)
   | Error _ -> fail "expected a readable message"
+;;
+
+let test_components_in_quoted_reply () =
+  let referenced = `Assoc
+      [ "id", `String target_id
+      ; "author", `Assoc [ "id", `String "500000000000000005" ]
+      ; "flags", `Int Discord_message_body.components_v2
+      ; "components", `List [
+          `Assoc [ "type", `Int 10; "content", `String "요약\n다음 줄" ];
+          `Assoc [ "type", `Int 2; "custom_id", `String "hidden" ];
+          `Assoc [ "type", `Int 13; "file", `Assoc [ "attachment_id", `String "1" ] ];
+          `Assoc [ "type", `Int 13; "spoiler", `Bool true; "file", `Assoc [ "attachment_id", `String "2" ] ] ]
+      ; "attachments", Yojson.Safe.from_string {|[
+          {"id":"1","filename":"plan.pdf","description":"회의 자료","url":"https://cdn.example/plan.pdf"},
+          {"id":"2","filename":"hidden.pdf","description":"숨김","url":"https://cdn.example/hidden.pdf"},
+          {"id":"3","filename":"extra.pdf","description":"미표시","url":"https://cdn.example/extra.pdf"}
+        ]|} ]
+  in
+  let rendered = lines (read ~referenced ()) in
+  check (list string) "only exposed captions and filenames accompany the quoted text"
+    [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료"; "> [attached: plan.pdf]" ] (List.drop 1 rendered);
+  let referenced = Yojson.Safe.from_string {|{
+    "author":{"id":"500000000000000005"},"attachments":[
+      {"id":"1","filename":"public.png","description":"보임","url":"https://cdn.example/public.png"},
+      {"id":"2","filename":"secret.png","description":"비공개","flags":8,"url":"https://cdn.example/secret.png"}]
+  }|} in
+  check (list string) "a regular attachment spoiler has no quote or filename"
+    [ "> 보임"; "> [attached: public.png]" ] (List.drop 1 (lines (read ~referenced ())))
 ;;
 
 let test_reply_is_quoted_line_by_line () =
@@ -1263,7 +1292,8 @@ let () =
   run
     "discord turn context"
     [ ( "reply"
-      , [ test_case "quoted line by line" `Quick test_reply_is_quoted_line_by_line
+      , [ test_case "components in a quoted reply" `Quick test_components_in_quoted_reply
+        ; test_case "quoted line by line" `Quick test_reply_is_quoted_line_by_line
         ; test_case "quoted lines carry their writers" `Quick
             test_quoted_lines_carry_their_writers
         ; test_case "reply to the bot account" `Quick

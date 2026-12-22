@@ -92,12 +92,6 @@ let location ~recall ~guild_id ~channel_id ~channel_name ~parent_channel_id ~mes
   @ optional "message_id" message_id
 ;;
 
-let attachment_names message =
-  match field "attachments" message with
-  | Some (`List attachments) -> List.filter_map (string_field "filename") attachments
-  | _ -> []
-;;
-
 let place_names ~recall mentions =
   Discord_gateway_state.name_place_mentions
     ~channel_name:(fun id -> recall Keeper_connector_names.Channel ~id)
@@ -123,6 +117,7 @@ let reply_of_referenced ~recall ~referenced ~message_id ~bot_user_id ~keeper_nam
          | Some (`String content) -> content
          | _ -> ""
        in
+       let rich_content, files = Discord_message_body.read referenced in
        Reply
          { message_id
          ; author_id
@@ -136,7 +131,8 @@ let reply_of_referenced ~recall ~referenced ~message_id ~bot_user_id ~keeper_nam
                     ~recall
                     (Discord_gateway_state.resolved_mentions_of_message referenced))
                raw_content
-         ; attachment_names = attachment_names referenced
+             |> (fun content -> Discord_message_body.append ~content rich_content)
+         ; attachment_names = List.filter_map (string_field "filename") files
          })
 ;;
 
@@ -246,9 +242,7 @@ let reply_lines ~message_id:replying = function
     let body =
       match body @ attached with
       | [] ->
-        [ "> (no text or attachment to quote; an embed, sticker, poll or forward is not \
-           shown here)"
-        ]
+        [ "> (no visible text or attachment to quote)" ]
       | lines -> lines
     in
     List.map

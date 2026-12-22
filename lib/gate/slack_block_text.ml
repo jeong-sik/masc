@@ -124,31 +124,15 @@ let cell item =
     Option.map (fun action -> Option.value (get_text action) ~default:"") (field "element" item)
   | Some _ | None -> None
 
-let escape_cell value =
-  let value = Secret_patterns.redact_text value in
-  let out = Buffer.create (String.length value) in
-  String.iter (function
-    | '\n' | '\r' -> Buffer.add_char out ' '
-    | ('\\' | '|' | '`' | '<' | '>' | '[' | ']' | '*' | '_' | '~' | '&') as ch ->
-      Buffer.add_char out '\\'; Buffer.add_char out ch
-    | ch -> Buffer.add_char out ch) value;
-  Buffer.contents out
-
 let table item =
   let row = function `List cells -> map_all cell cells | _ -> None in
   let* rows = map_all row (list "rows" item) in
   match rows with
-  | (_ :: _ as head) :: (_ :: _ as body) ->
-    let columns = List.length head in
-    if List.exists (fun row -> List.length row <> columns) body then None
-    else
-      let line cells = "| " ^ String.concat " | " (List.map escape_cell cells) ^ " |" in
-      let separator = line (List.map (fun _ -> "---") head) in
-      let table = String.concat "\n" (line head :: separator :: List.map line body) in
-      (* A pipe table starts a new paragraph after its caption. *)
-      (match Option.bind (string "caption" item) nonempty with
-       | None -> Some table
-       | Some caption -> Some (caption ^ "\n\n" ^ table))
+  | header :: rows ->
+    let* table = Connector_markdown.table ~header ~rows in
+    (match Option.bind (string "caption" item) nonempty with
+     | None -> Some table
+     | Some caption -> Some (caption ^ "\n\n" ^ table))
   | _ -> None
 
 let figure item =
@@ -161,7 +145,7 @@ let image item =
   let alt = Option.value (string "alt_text" item) ~default:"" in
   match Option.bind (string "image_url" item) public_link with
   | None -> nonempty alt
-  | Some url -> Some (Printf.sprintf "![%s](<%s>)" (escape_cell alt) url)
+  | Some url -> Some (Printf.sprintf "![%s](<%s>)" (Connector_markdown.escape_cell alt) url)
 
 let basic item =
   match string "type" item with

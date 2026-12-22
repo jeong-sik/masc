@@ -102,6 +102,7 @@ type dispatched_event =
       ; author_name : string option
       ; guild_nickname : string option
       ; attachments : inbound_attachment list
+      ; rich_content : Discord_message_body.t
       ; raw_content : string
             (* The message text as Discord sent it. Mentions stay
                [<@snowflake>] here; [render_content] names them once the
@@ -569,11 +570,7 @@ let decode_ready ~payload =
        Error
          "READY payload: missing session_id / resume_gateway_url / user.id")
 
-(* Files Discord says came with the message. Every required field must be
-   there or the entry is dropped: a file with no url is not something a reader
-   can be told about, and inventing a name for it would be worse than saying
-   nothing. [content_type] is optional in the Attachment object and stays
-   absent rather than being guessed from the filename. *)
+(* Keep the visible files' metadata, never their signed URLs. *)
 let attachment_lines attachments =
   List.map
     (fun (a : inbound_attachment) ->
@@ -587,35 +584,59 @@ let attachment_lines attachments =
          | Some t -> " \xc2\xb7 " ^ t))
     attachments
 
-let content_with_attachments ~content ~attachments =
-  match attachment_lines attachments with
+let add_file_lines content = function
   | [] -> content
   | lines ->
     String.concat "\n" (if String.trim content = "" then lines else content :: lines)
 
-let decode_inbound_attachments payload =
-  match assoc_opt "attachments" payload with
-  | Some (`List items) ->
-    List.filter_map
-      (fun item ->
-        match
-          ( field_string_opt "id" item
-          , field_string_opt "filename" item
-          , field_string_opt "url" item )
-        with
-        | Some ia_id, Some ia_filename, Some _ ->
-          Some
-            { ia_id
-            ; ia_filename
-            ; ia_size =
-                (match assoc_opt "size" item with
-                 | Some (`Int n) -> n
-                 | Some _ | None -> 0)
-            ; ia_content_type = field_string_opt "content_type" item
-            }
-        | _ -> None)
-      items
-  | Some _ | None -> []
+let content_with_attachments ~content ~attachments =
+  add_file_lines content (attachment_lines attachments)
+
+type inbound_body =
+  { text : string
+  ; content : string
+  ; rich_omitted : bool
+  }
+
+let inbound_body ~max_bytes ~authored_content ~rich_content ~attachments =
+  let files = attachment_lines attachments in
+  let result ~rich_omitted text =
+    { text; content = add_file_lines text files; rich_omitted }
+  in
+  if Discord_message_body.is_empty rich_content then result ~rich_omitted:false authored_content
+  else
+    (* Each file after a non-empty body needs one newline. If even the
+       required text and files are too large, leave validation to the gate. *)
+    let room =
+      List.fold_left (fun n file -> n - 1 - String.length file) (max 0 max_bytes) files
+    in
+    let prefix = if String.trim authored_content = "" then "" else authored_content ^ "\n\n" in
+    let available = room - String.length prefix in
+    let display = Discord_message_body.append ~content:"" rich_content in
+    if String.length display <= available then result ~rich_omitted:false (prefix ^ display)
+    else
+      let marker = "[Discord rich content omitted]" in
+      let text =
+        if available >= String.length marker then
+          let preview =
+            String_util.utf8_prefix ~max_bytes:(available - String.length marker - 1) display
+          in
+          prefix ^ (if preview = "" then marker else preview ^ "\n" ^ marker)
+        else if available >= String.length "…" then prefix ^ "…"
+        else authored_content
+      in
+      result ~rich_omitted:true text
+;;
+
+let inbound_attachment item =
+  let ( let* ) = Option.bind in
+  let* ia_id = field_string_opt "id" item in
+  let* ia_filename = field_string_opt "filename" item in
+  let ia_size = match assoc_opt "size" item with
+    | Some (`Int n) -> n
+    | Some _ | None -> 0
+  in
+  Some { ia_id; ia_filename; ia_size; ia_content_type = field_string_opt "content_type" item }
 
 (* The MESSAGE_CREATE [type] of a reply. A forward carries a message
    reference too and has another type. *)
@@ -742,10 +763,12 @@ let decode_message_create ~bot_user_id ~payload =
   in
   match channel_id, message_id, author_id with
   | Some channel_id, Some message_id, Some author_id ->
+      let rich_content, files = Discord_message_body.read payload in
       Ok
         (Message_create
            { channel_id
-           ; attachments = decode_inbound_attachments payload
+           ; attachments = List.filter_map inbound_attachment files
+           ; rich_content
            ; message_id
            ; guild_id
            ; author_id

@@ -63,6 +63,8 @@ type decoded_source =
           override account authorization, a saved continuation or a later
           change to the Keeper's assignment. *)
   ; extra_mentions : Keeper_identity.Keeper_id.t list
+      (** For Discord this is the complete set, including mentions from the
+          authored text. The displayed message also contains non-addresses. *)
   ; sender_keeper : Keeper_identity.Keeper_id.t option
       (** The Keeper whose own turn sent this operation, decided where the
           operation was submitted from the typed submitter
@@ -97,6 +99,11 @@ type decoded_input =
   ; surface_context : Yojson.Safe.t option
   ; attachments : Keeper_chat_store.attachment list
   }
+
+val mention_policy : Surface_ref.t -> Keeper_chat_store.mention_policy
+(** Shared by connector admission and single or batched row writers.
+    Discord records all mentions in [extra_mentions] before display-only
+    additions can reach a text parser. *)
 
 val source_to_json :
   submitted_by:string ->

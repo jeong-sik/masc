@@ -1979,6 +1979,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ?sender_workspace_id:(Keeper_continuation_channel.slack_sender_team_id continuation_channel)
         ?dashboard_sender:operation_dashboard_sender
         ?passive_quote:operation_passive_quote
+        ~mention_policy:(Keeper_chat_operation_payload.mention_policy chat_surface)
         ~extra_mentions:operation_extra_mentions
         ()
       |> Result.map (fun _ -> ())
@@ -3144,6 +3145,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
           ?sender_workspace_id:
             (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
           ?dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
+          ~mention_policy:(Keeper_chat_operation_payload.mention_policy source.surface)
           ~extra_mentions:source.extra_mentions ()
         |> Result.map (fun _ -> included)) (Ok []) members
     |> Result.map (fun included -> Some (List.rev included))

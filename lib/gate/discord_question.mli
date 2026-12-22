@@ -1,4 +1,7 @@
-(** Host-authored question posts in Discord Components V2. Values embedded
+(** Host-authored question posts in Discord Components V2. A single
+    selection that exceeds one button row keeps the leading choices
+    visible and groups up to eight remaining choices in an overflow menu. Multi-selects use a
+    String Select. Values embedded
     in a component are never a tool call or an authorization decision.
 
     @see <https://docs.discord.com/developers/components/reference> Reference *)

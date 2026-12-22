@@ -136,7 +136,6 @@ let update_private_file_durable_locked_with_io ?(create=true) ?(locking=Wait_for
            let validate_binding () = require_binding
              (private_jsonl_validate_open_binding ~operation:Inspect_transaction_path ~path fd) in
            validate_binding ();
-           Unix.fchmod fd 0o600;
            let sync_parent () = io.before_sync_parent dir; fsync_parent_directory dir in
            (match locking with Wait_for_lock -> sync_parent () | Try_lock -> ());
            (* See Unix.lseek: only the file-position side effect is required. *)
@@ -147,6 +146,9 @@ let update_private_file_durable_locked_with_io ?(create=true) ?(locking=Wait_for
               if not (try_lock_whole_file fd) then
                 raise (Sys_error ("private file is busy: " ^ path)));
            validate_binding ();
+           (* Even setting the same mode can change ctime and invalidate the
+              current lock holder's snapshot. Change it only under our lock. *)
+           Unix.fchmod fd 0o600;
            (* A try-lock caller must be able to reject contention before the
               parent fsync, while still syncing before touching payload bytes. *)
            (match locking with Try_lock -> sync_parent () | Wait_for_lock -> ());

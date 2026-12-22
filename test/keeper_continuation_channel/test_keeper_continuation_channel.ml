@@ -100,6 +100,61 @@ let expect_error label json =
   | Error _ -> ()
   | Ok _ -> failwith ("expected Error for " ^ label)
 
+let test_slack_registration () =
+  let first = String.make 64 'a' and next = String.make 64 '1' in
+  let bind route id = with_slack_registration route id |> Result.get_ok in
+  let wake channel : Keeper_event_queue.stimulus =
+    { post_id = "question"; urgency = Low; arrived_at = 0.
+    ; payload = Ask_answered { ask_id = "question"; channel } }
+  in
+  let separate a b =
+    assert (not (same_route a b));
+    assert (not (same_conversation a b));
+    assert (not (Keeper_event_queue.stimulus_identity_equal (wake a) (wake b)))
+  in
+  let check_route route =
+    let legacy = to_yojson route in
+    let registered = bind route first in
+    let restored = of_yojson (to_yojson registered) |> Result.get_ok in
+    let queued = Keeper_event_queue.stimulus_to_yojson (wake registered) in
+    assert (Keeper_event_queue.stimulus_of_yojson queued = Ok (wake registered));
+    assert (registered = restored);
+    assert (same_route restored (bind registered first));
+    assert (same_conversation restored registered);
+    assert (Keeper_event_queue.stimulus_identity_equal (wake restored) (wake registered));
+    assert (Result.is_error (with_slack_registration restored next));
+    separate restored (bind route next);
+    separate restored (of_yojson legacy |> Result.get_ok);
+    assert (public_yojson restored = legacy);
+    let embedded channel =
+      `Assoc [ "registration", `String "unrelated"; "body", `Assoc [ "channel", channel ] ]
+    in
+    assert (public_yojson_at [ "body"; "channel" ] (embedded (to_yojson registered))
+            = embedded legacy);
+    assert (describe restored = describe route)
+  in
+  let channel = slack_channel ~team_id:(Some "T1") ~channel_id:"C1" ~thread_ts:None ~user_id:"U" in
+  check_route channel;
+  check_route (slack_direct_message ~sender_team_id:(Some "T1") ~direct_messages_team_id:"T1"
+      ~team_id:(Some "T1") ~channel_id:"D1" ~thread_ts:None ~user_id:"U" |> Result.get_ok);
+  assert (Result.is_error (with_slack_registration (dashboard_channel "thread") first));
+  let stored value =
+    `Assoc [ "kind", `String "slack"; "channel_id", `String "C1"; "user_id", `String "U"
+           ; "team_id", `String "T1"; "registration", value ]
+  in
+  assert (of_yojson (stored `Null) = Ok channel);
+  assert (of_yojson (stored (`String first)) = Ok (bind channel first));
+  expect_error "numeric Slack registration" (stored (`Int 42));
+  expect_error "duplicate Slack registration"
+    (`Assoc [ "kind", `String "slack"; "channel_id", `String "C1"; "user_id", `String "U"
+            ; "registration", `String first; "registration", `String next ]);
+  List.iter (fun value ->
+    assert (Result.is_error (with_slack_registration channel value));
+    expect_error "noncanonical Slack registration" (stored (`String value)))
+    [ ""; String.make 63 'a'; first ^ "a"; String.make 64 'F'; String.make 64 'z'
+    ; " " ^ first; first ^ "\n" ]
+;;
+
 let test_unknown_kind_is_error () =
   expect_error "unknown kind"
     (`Assoc [ ("kind", `String "webhook"); ("url", `String "https://x") ])
@@ -565,6 +620,7 @@ let test_gate_roundtrip_and_contract () =
 
 let () =
   test_codec_roundtrip ();
+  test_slack_registration ();
   test_persisted_own_app_direct_message_decodes ();
   test_imessage_roundtrip_and_contract ();
   test_gate_roundtrip_and_contract ();

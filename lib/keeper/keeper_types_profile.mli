@@ -117,7 +117,11 @@ type keeper_declaration =
     are missing or invalid. [profile_defaults] still refuses materialization. *)
 
 val load_keeper_declaration_for_base_path :
+  ?existing_file:(string -> bool) ->
+  ?list_dir:(string -> (string list, string) result) ->
   base_path:string -> string -> (keeper_declaration, keeper_toml_load_error) result
+(** The file must have an exact directory entry. The optional filesystem
+    operations allow tests to model case-insensitive lookup and read errors. *)
 
 (** One projection's immutable declaration reads. Capture a new snapshot for
     each projection so edits, additions, removals, and parse/instruction errors

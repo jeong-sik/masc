@@ -210,15 +210,18 @@ let materialization_defaults_of_content ~path bytes =
   Result.bind (inspect_keeper_toml_content ~path bytes) (fun (name, defaults) ->
     load_keeper_instructions_for_file ~toml_path:path ~file_name name defaults)
 
-let load_keeper_declaration_for_base_path ~base_path name =
+let load_keeper_declaration_for_base_path
+    ?(existing_file = Env_config_core.existing_file)
+    ?(list_dir = Safe_ops.list_dir_safe)
+    ~base_path name =
   let keeper_toml_path =
     Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name
   in
   let exact_file =
-    if not (Env_config_core.existing_file keeper_toml_path)
+    if not (existing_file keeper_toml_path)
     then Ok false
     else
-      Safe_ops.list_dir_safe (Filename.dirname keeper_toml_path)
+      list_dir (Filename.dirname keeper_toml_path)
       |> Result.map (List.exists (String.equal (Filename.basename keeper_toml_path)))
   in
   match exact_file with

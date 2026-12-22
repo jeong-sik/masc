@@ -106,26 +106,21 @@ let writer facts principal identity =
   | Some standing -> Standing standing
 ;;
 
-let judge_route trusted ~keeper ~sender_team_id ~sender_user_id ~team_id ~channel_id
-      ~direct_messages_team_id =
-  let place =
-    match direct_messages_team_id with
-    | Some _ -> Slack_sender_access.Direct_message
-    | None -> Slack_sender_access.Channel { team_id; channel_id }
-  in
+let judge_route trusted ~keeper ~sender_team_id ~sender_user_id ~team_id ~direct_messages_team_id =
   match Slack_sender_access.installed_workspace trusted ~keeper with
-  | None -> Slack_sender_access.Wrong_installation
-  | Some _ -> Slack_sender_access.judge trusted ~keeper ~sender_team_id ~sender_user_id ~place
+  | Some workspace when Slack_sender_access.route_matches ~workspace ~direct_messages_team_id ~team_id ->
+    Slack_sender_access.judge trusted ~keeper ~sender_team_id ~sender_user_id
+  | Some _ | None -> Slack_sender_access.Wrong_installation
 ;;
 
 let observation_current facts ~keeper (route : Keeper_continuation_channel.t) =
   match facts, route with
   | Snapshot { trusted; _ },
-    Slack { team_id = Some team; channel_id; sender_team_id = None; direct_messages_team_id = None;
+    Slack { team_id = Some team; sender_team_id = None; direct_messages_team_id = None;
             user_id; _ } ->
     let decision =
       judge_route trusted ~keeper ~sender_team_id:(Some team) ~sender_user_id:user_id
-        ~team_id:(Some team) ~channel_id ~direct_messages_team_id:None
+        ~team_id:(Some team) ~direct_messages_team_id:None
     in
     Keeper_access.check ~state:(state_of trusted) ~caller:Keeper_access.Operator_keeper_turn
       ~scope:Keeper_access_scope.Private_mutate ~keeper
@@ -139,10 +134,10 @@ let slack_admission facts ~keeper (route : Keeper_continuation_channel.t) =
   match facts, route with
   | Unread, _ -> Slack_sender_access.No_access_environment
   | Uncertain why, _ -> Slack_sender_access.Zone_uncertain why
-  | Snapshot { trusted; _ }, Slack { sender_team_id; user_id; team_id; channel_id;
+  | Snapshot { trusted; _ }, Slack { sender_team_id; user_id; team_id;
                                     direct_messages_team_id; _ } ->
     judge_route trusted ~keeper ~sender_team_id ~sender_user_id:user_id
-      ~team_id ~channel_id ~direct_messages_team_id
+      ~team_id ~direct_messages_team_id
   | Snapshot _, (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _
                  | Unrouted _) -> Slack_sender_access.Wrong_installation
 ;;

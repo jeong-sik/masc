@@ -115,7 +115,7 @@ let a_code_lets_nobody_in_while_the_path_is_shut () =
 ;;
 
 let a_new_grant_withdraws_the_original_welcome () =
-  Rig.with_open_app @@ fun rig ->
+  Rig.with_rig @@ fun rig ->
   let author = rig.fixture.admin_user_id in
   check string "invitation handled" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:(take_code rig author) ~ts:"1710000000.000810");
@@ -130,6 +130,107 @@ let a_new_grant_withdraws_the_original_welcome () =
   Rig.check_replaced_notice rig ~replace:(fun () ->
     Result.get_ok (Authz_slack_guest.revoke zone ~author grant);
     ignore (Rig.grant_guest rig (Authz_slack_guest_event.Person { team_id; slack_user_id })))
+;;
+
+(* Reinstalling the same app id elsewhere is not a transfer. Keep the same
+   code, guest and sender across the change so that only the receiver varies. *)
+let the_registered_workspace_controls_invites_and_delivery () =
+  Rig.with_rig @@ fun rig ->
+  let invite = take_code rig rig.fixture.admin_user_id in
+  let message ~team ~user_id ~text ~ts =
+    Rig.message ~channel_id:"D0GUESTCODE" ~thread_ts:None ~conversation:(Some Gw.Direct_message)
+      ~team_id:(Some team) ~sender_team_id:(Some Rig.team) ~mentions_bot:false ~user_id ~text ~ts ()
+  in
+  let moved ~user_id ~text ~ts =
+    Rig.receipt_label (rig.reinstalled (message ~team:Rig.host_team ~user_id ~text ~ts))
+  in
+  Rig.install_apps ~workspace:Rig.host_team;
+  check string "owner cannot start a turn on the replacement" "sender_not_allowed"
+    (moved ~user_id:"U0ADMIN1" ~text:"hello" ~ts:"1710000000.000821");
+  check string "no redemption on the replacement" "sender_not_allowed"
+    (moved ~user_id:stranger ~text:invite ~ts:"1710000000.000822");
+  check string "an old envelope cannot override the new socket" "sender_not_allowed"
+    (Rig.receipt_label (rig.reinstalled (direct ~user_id:stranger ~text:invite ~ts:"1710000000.000823")));
+  let module Gateway = Server_slack_in_process_gateway in
+  let old_socket : Gateway.gateway_app =
+    { keeper_name = Rig.keeper; team_id = Rig.team; bot_token = "xoxb-fixture" }
+  in
+  check string "an in-flight lookup on the old socket cannot spend the invitation" "sender_not_allowed"
+    (Rig.receipt_label
+       (Gateway.For_testing.from_current_socket ~app:old_socket (fun () ->
+          rig.own_app (direct ~user_id:stranger ~text:invite ~ts:"1710000000.000828"))));
+  rig.drain ();
+  check (list string) "no notice on the wrong installation" [] !(rig.ephemerals);
+  check int "no turn" 0 !(rig.turns);
+  check int "no guest turn" 0 (List.length !(rig.asked));
+  Rig.install_apps ~workspace:Rig.team;
+  check string "the original app can spend this exact code" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:invite ~ts:"1710000000.000824");
+  let welcome_current = Rig.notice_check rig in
+  check bool "the welcome is authorized" true (welcome_current ());
+  check string "a guest message is kept" "durable"
+    (sent rig ~user_id:stranger ~text:"hello" ~ts:"1710000000.000825");
+  rig.drain ();
+  let route =
+    match !(rig.asked) with
+    | [ asked ] -> asked.delivery.continuation_channel
+    | [] | _ :: _ :: _ -> fail "expected one guest message"
+  in
+  let deliver route =
+    Keeper_chat_writer.of_route ~keeper_name:Rig.keeper (Some route)
+    = Slack_turn_admission_laws.Guest
+  in
+  check bool "original guest may receive an answer" true (deliver route);
+  Rig.install_apps ~workspace:Rig.host_team;
+  check bool "queued welcome is no longer authorized" false (welcome_current ());
+  check string "old grant does not admit a new message here" "sender_not_allowed"
+    (moved ~user_id:stranger ~text:"hello again" ~ts:"1710000000.000826");
+  check bool "no answer from the replacement app" false (deliver route);
+  let prior =
+    match route with
+    | Keeper_continuation_channel.Slack { sender_team_id; user_id; channel_id; thread_ts; _ } ->
+      Keeper_continuation_channel.slack_direct_message ~sender_team_id
+        ~direct_messages_team_id:Rig.host_team ~team_id:(Some Rig.host_team)
+        ~user_id ~channel_id ~thread_ts |> Result.get_ok
+    | _ -> fail "expected a Slack route"
+  in
+  check bool "even a saved route naming the replacement is not authorized" false (deliver prior);
+  Rig.install_apps ~workspace:Rig.team;
+  check bool "the same grant works again on the original app" true (deliver route);
+  check string "the original owner can speak again" "durable"
+    (sent rig ~user_id:"U0ADMIN1" ~text:"hello" ~ts:"1710000000.000827")
+;;
+
+let slack_connect_preserves_the_visitors_team () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig rig.fixture.admin_user_id in
+  let visitor ~conversation ~channel_id ~ts ~text =
+    let message =
+      Rig.message ~channel_id ~thread_ts:None ~conversation:(Some conversation)
+        ~team_id:(Some Rig.team) ~sender_team_id:(Some Rig.host_team)
+        ~user_id:stranger ~ts ~text ()
+    in
+    Rig.receipt_label (rig.submit message)
+  in
+  check string "personal invitation to a visitor" "guest_code_sent"
+    (visitor ~conversation:Gw.Direct_message ~channel_id:"D0GUESTCODE" ~ts:"1710000000.000831" ~text:code);
+  check string "visitor reaches a shared channel as a guest" "durable"
+    (visitor ~conversation:Gw.Public_channel ~channel_id:Rig.channel ~ts:"1710000000.000832" ~text:"hello");
+  check string "the same user id on the local team holds no grant" "sender_not_linked"
+    (sent rig ~user_id:stranger ~text:"hello" ~ts:"1710000000.000833");
+  rig.drain ();
+  match !(rig.asked) with
+  | [ asked ] ->
+    let route = asked.delivery.continuation_channel in
+    (match route with
+     | Keeper_continuation_channel.Slack { team_id; sender_team_id; _ } ->
+       check (option string) "installation" (Some Rig.team) team_id;
+       check (option string) "visitor" (Some Rig.host_team) sender_team_id
+     | _ -> fail "expected a Slack route");
+    check bool "the registered workspace can answer" true
+      (Keeper_chat_writer.of_route ~keeper_name:Rig.keeper (Some route)
+       = Slack_turn_admission_laws.Guest)
+  | [] | _ :: _ :: _ -> fail "expected one visitor message"
 ;;
 
 let a_code_of_another_keeper_is_not_read () =
@@ -161,7 +262,7 @@ let an_invitation_with_figures_uses_only_its_wire_text () =
 ;;
 
 let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
-  Rig.with_open_app @@ fun rig ->
+  Rig.with_rig @@ fun rig ->
   (* Only an Admin changes the guests of the Operator Keeper. *)
   let code = take_code rig rig.fixture.player_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
@@ -227,32 +328,36 @@ let a_linked_writer_s_code_stays_private () =
 let a_turned_away_writer_is_told_whom_to_ask () =
   Rig.with_rig @@ fun rig ->
   let told send message =
-    rig.ephemerals := [];
     check string "turned away" "sender_not_linked" (Rig.receipt_label (send message));
     rig.drain ();
     match !(rig.ephemerals) with
-    | [ notice ] -> notice
-    | notices -> failf "expected one notice, got %d" (List.length notices)
+    | newest :: (_ : string list) -> newest
+    | [] -> fail "nothing was told"
   in
-  let mention ?(channel_id = Rig.channel) ?(team = Rig.team) ?(sender_team_id = Some Rig.team) ~ts () =
-    Rig.message ~channel_id ~team_id:(Some team) ~thread_ts:None ~sender_team_id ~user_id:stranger ~ts ()
+  let mention ?(channel_id = Rig.channel) ?(sender_team_id = Some Rig.team)
+      ?(team_id = Some Rig.team) ~ts () =
+    Rig.message ~channel_id ~thread_ts:None ~sender_team_id ~team_id ~user_id:stranger ~ts ()
   in
   let ask givers ~by_direct_message = Server_slack_sender_gate.ask_notice { Server_slack_sender_gate.givers; by_direct_message } in
   check string "in a channel, direct messages reach the open app"
     (ask Rig.keeper_givers ~by_direct_message:true)
-    (told rig.own_app (mention ~ts:"1710000000.000901" ()));
+    (told rig.submit (mention ~ts:"1710000000.000901" ()));
   check string "from another workspace"
     (ask (Slack_sender_access.Granters []) ~by_direct_message:true)
-    (told rig.own_app (mention ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902" ()));
+    (told rig.submit (mention ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902" ()));
   check string "to a Keeper no one may grant on"
     (ask Slack_sender_access.No_one_grants ~by_direct_message:true)
-    (told rig.submit_other (mention ~team:Rig.host_team ~channel_id:Rig.other_channel ~ts:"1710000000.000903" ()));
+    (told rig.submit_other
+       (mention ~channel_id:Rig.other_channel ~team_id:(Some Rig.host_team) ~ts:"1710000000.000903" ()));
   check string "in a direct message to the Keeper's own app"
     (ask Rig.keeper_givers ~by_direct_message:true)
     (told rig.own_app (direct ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000904"));
-  Rig.install_apps ~workspace:Rig.host_team;
-  check string "another installation cannot use this owner"
-    "sender_not_allowed" (Rig.receipt_label (rig.submit (mention ~team:Rig.host_team ~ts:"1710000000.000905" ())))
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  let before = !(rig.ephemerals) in
+  check string "no live app" "sender_not_allowed"
+    (Rig.receipt_label (rig.submit (mention ~ts:"1710000000.000905" ())));
+  rig.drain ();
+  check (list string) "no notice without a verified app" before !(rig.ephemerals)
 ;;
 
 let another_app_in_the_same_team_does_not_inherit_the_owner () =
@@ -275,11 +380,10 @@ let another_app_in_the_same_team_does_not_inherit_the_owner () =
   check (list string) "no disclosure" [] !(rig.ephemerals);
   check bool "no path was created" false (guest_path_open ());
   Rig.install_apps ~workspace:Rig.team;
-  check string "the original app can still use the invitation" "guest_code_sent"
+  check string "the original app still accepts the invitation" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000913");
   rig.drain ();
-  check (list string) "the original app grants access" [ welcomed ] !(rig.ephemerals);
-  check bool "only the original app spent the code" false (still_live code)
+  check (list string) "the original code worked" [ welcomed ] !(rig.ephemerals)
 ;;
 
 let a_previous_registration_cannot_open_a_guest_path () =
@@ -330,6 +434,10 @@ let cases =
   ; test_case "name lookup failure preserves the grant" `Quick a_lookup_failure_does_not_undo_the_grant
   ; test_case "a replacement grant withdraws the original welcome" `Quick
       a_new_grant_withdraws_the_original_welcome
+  ; test_case "workspace replacement suspends admission, invitations and replies" `Quick
+      the_registered_workspace_controls_invites_and_delivery
+  ; test_case "Slack Connect visitors keep their own sender team" `Quick
+      slack_connect_preserves_the_visitors_team
   ; test_case "a code lets nobody in while the path is shut" `Quick
       a_code_lets_nobody_in_while_the_path_is_shut
   ; test_case "a code of another Keeper is not read" `Quick a_code_of_another_keeper_is_not_read

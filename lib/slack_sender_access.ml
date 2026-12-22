@@ -131,7 +131,7 @@ let judge_link (trusted : Authz_zone.trusted) ~keeper ~sender_team_id ~sender_us
 ;;
 
 type place =
-  | Direct_message
+  | Direct_message of string option
   | Channel of
       { team_id : string option
       ; channel_id : string
@@ -153,6 +153,13 @@ let installed_workspace (trusted : Authz_zone.trusted) ~keeper =
     then Some bot.team_id else None
 ;;
 
+let receiving_workspace trusted ~keeper ~place =
+  let workspace = match place with Direct_message team_id | Channel { team_id; _ } -> team_id in
+  match workspace, installed_workspace trusted ~keeper with
+  | Some received, Some installed -> String.equal received installed
+  | None, _ | Some _, None -> false
+;;
+
 (* Guest admission always uses the same trusted snapshot as owner admission. *)
 let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id =
   match Authz_types.Engine_name.of_string keeper, account ~sender_team_id ~sender_user_id with
@@ -171,7 +178,7 @@ let judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id =
    fall through to the guest grants. A held unlink, a person who is
    disabled or whose revocation is held, and a person without the turn
    permission stay refused. *)
-let judge trusted ~keeper ~sender_team_id ~sender_user_id ~place:_ =
+let judge trusted ~keeper ~sender_team_id ~sender_user_id =
   let guest ~linked = judge_guest trusted ~linked ~keeper ~sender_team_id ~sender_user_id in
   match judge_link trusted ~keeper ~sender_team_id ~sender_user_id with
   | Not_linked -> guest ~linked:false
@@ -186,7 +193,8 @@ let judge trusted ~keeper ~sender_team_id ~sender_user_id ~place:_ =
     | Guest_refused { linked = _; refusal = _ }
     | Test_operator
     | Zone_uncertain (_ : Authz_zone.uncertain)
-    | No_access_environment | Wrong_installation ) as decided -> decided
+    | No_access_environment
+    | Wrong_installation ) as decided -> decided
 ;;
 
 let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
@@ -196,8 +204,10 @@ let decide environment ~keeper ~sender_team_id ~sender_user_id ~place =
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error uncertain -> Zone_uncertain uncertain
-     | Ok trusted when Option.is_none (installed_workspace trusted ~keeper) -> Wrong_installation
-     | Ok trusted -> judge trusted ~keeper ~sender_team_id ~sender_user_id ~place)
+     | Ok trusted ->
+       if receiving_workspace trusted ~keeper ~place
+       then judge trusted ~keeper ~sender_team_id ~sender_user_id
+       else Wrong_installation)
 ;;
 
 (* The grant id is unique, including across revocation and re-invitation.
@@ -235,8 +245,8 @@ let guest_code_givers environment ~keeper ~team_id =
       | Runtime_account_access.Test_operator_access | Runtime_account_access.No_keeper_access -> None
     in
     let* trusted = Result.to_option (Authz_zone.read zone) in
-    let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
     let* _ = installed_workspace trusted ~keeper in
+    let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
     Authz_state.slack_owner (trusted :> Authz_zone.snapshot).state engine
   in
   match owner with
@@ -297,7 +307,7 @@ let may_post_guest_reply environment ~keeper ~app_workspace route =
     Some workspace ->
     let place =
       match direct_messages_team_id with
-      | Some _ -> Direct_message
+      | Some _ -> Direct_message (Some workspace)
       | None -> Channel { team_id; channel_id }
     in
     let decision = decide environment ~keeper ~sender_team_id ~sender_user_id:user_id ~place in

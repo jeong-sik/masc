@@ -320,6 +320,15 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     | Reply_complete -> on_visible_reply ~answer (Ok ())
     | Reply_failed failure -> on_visible_reply ~answer:None (Error failure)
   in
+  (* The channel no longer takes this answer, so its first half goes too:
+     left there, it would read as the whole. *)
+  let retire_draft message_id =
+    match finally_write ~wait:Best_effort (fun () -> delete_message ~message_id) with
+    | Ok () -> true
+    | Error _ ->
+      Log.Keeper.warn "keeper_chat_discord: deletion of the withdrawn draft was not confirmed";
+      false
+  in
   let deliver ~message ~nonce ~selected ~text ~trail =
     let body, activity = final_parts ~text ~trail in
     let from_selected response = Some response = selected in
@@ -335,18 +344,17 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     in
     let head content =
       let patch ~may_exist mid =
-        let result = required ~may_exist (fun () ->
-          finally_write (fun () -> edit_message ~message_id:mid ~content)) in
-        (* The token holder may take back its own draft after a route
-           change. A failed deletion leaves the earlier visibility unknown. *)
-        let deleted = match result with
-          | Error (Rest.Delivery_withdrawn | Rest.Delivery_unverified) ->
-            Result.is_ok (required ~may_exist (fun () ->
-              finally_write (fun () -> delete_message ~message_id:mid)))
-          | Ok () | Error (Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _) ->
-            false
+        let result, draft_gone =
+          required ~may_exist (fun () ->
+            let result = finally_write (fun () -> edit_message ~message_id:mid ~content) in
+            let deleted =
+              match result with
+              | Error error when withdrawn error -> retire_draft mid
+              | Ok () | Error _ -> false
+            in
+            result, deleted)
         in
-        observe ~may_exist:(may_exist && not deleted) result
+        observe ~may_exist:(may_exist && not draft_gone) result
       in
       match message with
       | Not_requested | Preview_refused -> send_part content
@@ -800,8 +808,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
         in
         (match released with
          | Ok () -> on_send_result (send_released ())
-         | Error ((Rest.Delivery_withdrawn | Delivery_unverified) as err) -> on_send_result (Error err)
-         | Error ((Request_refused _ | Network _ | Http_status _ | Discord_api _ | Rate_limited _ | Other _) as err) ->
+         | Error err when withdrawn err -> on_send_result (Error err)
+         | Error err ->
            withhold ~message ~nonce ~text:Keeper_chat_run_signal.answer_not_sent_notice err);
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
@@ -953,6 +961,8 @@ let adapter_loop ~clock ~token ~channel_id ~parent_channel_id ~guild_id ~base_pa
     ~edit_message:(fun ~message_id ~content ->
       edit_message ~clock ~token ~channel_id ~message_id ~content ())
     ~delete_message:(fun ~message_id ->
+      (* The bot takes back its own message even from a channel that now
+         belongs to another Keeper. *)
       Rest.if_authorized ~authorize:installed (fun () ->
         Discord_rest_client.delete_message ~clock ~token ~channel_id ~message_id ()))
     ~send_message:(fun ~reply_to_message_id ~content ->

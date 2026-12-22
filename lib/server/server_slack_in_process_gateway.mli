@@ -90,6 +90,13 @@ val apply_trigger_policy :
 type gateway_app = { keeper_name : string; team_id : string; bot_token : string }
 
 module For_testing : sig
+  val from_current_socket :
+    app:gateway_app ->
+    (unit -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+    (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+  (** Reject a displaced socket before its event can consume a code, including
+      when the installation changed during a sender lookup. *)
+
   val with_sender_team :
     clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?user_directory:Slack_user_directory.t ->

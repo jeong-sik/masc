@@ -7,14 +7,25 @@ let read ~queued ~keeper_name (route : Keeper_continuation_channel.t option) : t
   | Some
       (Keeper_continuation_channel.Slack
          { sender_team_id; user_id; team_id; channel_id; direct_messages_team_id; registration; _ }) ->
-    let place =
-      match direct_messages_team_id with
-      | Some (_ : string) -> Slack_sender_access.Direct_message
-      | None -> Slack_sender_access.Channel { team_id; channel_id }
+    let decision =
+      match Slack_apps.open_keeper_bot ~keeper_name with
+      | Some (bot, _) when Slack_sender_access.route_matches ~workspace:bot.team_id
+                              ~direct_messages_team_id ~team_id ->
+        let place =
+          match direct_messages_team_id with
+          | Some _ -> Slack_sender_access.Direct_message (Some bot.team_id)
+          | None -> Slack_sender_access.Channel { team_id; channel_id }
+        in
+        Slack_sender_access.decide
+          (Runtime_account_access.keeper_access_environment ())
+          ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
+      | None | Some _ -> Slack_sender_access.Wrong_installation
     in
+    if decision = Slack_sender_access.Wrong_installation then
+      Log.Keeper.warn "Slack route rejected keeper=%s reason=%s" keeper_name
+        (Slack_sender_access.decision_code decision);
     let open Slack_sender_access in
-    (match decide (Runtime_account_access.keeper_access_environment ())
-             ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place with
+    (match decision with
      | Zone_uncertain _ -> Laws.Zone_unreadable
      | current when not (same_invitation ~keeper:keeper_name registration current) ->
        Laws.Refused

@@ -287,7 +287,7 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) ?term
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope }
 
 let run_adapter ?release_reply ?on_visible_reply ?stream_transport ?set_activity_status
-    ?session_closed ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
+    ?session_turn ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
   List.iter (Masc.Keeper_chat_events.publish stream) events;
@@ -295,7 +295,7 @@ let run_adapter ?release_reply ?on_visible_reply ?stream_transport ?set_activity
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
   S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
-    ?stream_transport ?set_activity_status ?session_closed ?now
+    ?stream_transport ?set_activity_status ?session_turn ?now
     ?release_reply ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
@@ -850,12 +850,12 @@ let stream_calls_of_run
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
     ?(delete = fun ~ts:_ -> Ok ())
     ?(plain_result = Ok ()) ?(blocks_result = Ok ()) ?(on_blocks = fun _ -> ())
-    ?(settles = Ok ()) ?on_visible_reply ?session_closed ?now ?mentionable ?extra_mentionable events =
+    ?(settles = Ok ()) ?on_visible_reply ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let started = ref 0 in
   let outcomes =
-    run_adapter ?on_visible_reply ?session_closed ?now ?mentionable ?extra_mentionable
+    run_adapter ?on_visible_reply ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable
       ~stream_transport:
         { S.start_stream =
             (fun ~chunks ->
@@ -1432,6 +1432,51 @@ let test_discarded_draft_is_not_a_receipt () =
       incr n;
       if !n = 1 then Ok () else Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn))
     (tool_call 0 "Read" @ [said 1 "A preview "; failed])
+
+(* The reader loses access while the answer is being written. The rest may
+   not go out. A half answer is taken back, and one already whole only ends. *)
+let test_a_withdrawn_answer_is_not_left_half_written () =
+  let module Rest = Slack_rest_client in
+  let withdrawn = Error Rest.Delivery_withdrawn in
+  let run ?delete ?(withdraw_on_empty = false) ~settles ~receipt events =
+    let receipts = ref [] and first_stop = ref true in
+    let calls =
+      stream_calls_of_run ?delete ~settles ~now:(fun () -> 0.) events
+        ~stop:(fun ~ts:_ ~chunks ~blocks ->
+          let denied = !first_stop && (withdraw_on_empty || chunks <> [] || blocks <> []) in
+          first_stop := false;
+          if denied then Error (Slack_chat_stream.Transport Rest.Delivery_withdrawn)
+          else Ok ())
+        ~on_visible_reply:(fun ~answer:_ result -> receipts := result :: !receipts)
+    in
+    check bool "what the channel may still show" true (!receipts = [receipt]);
+    calls
+  in
+  let half = [said 0 "Hello "; reply_details "Hello world."; run_finished] in
+  let taken_back =
+    [ "start: text Hello"; "stop s1 active: text  world. +1 blocks"; "stop s1 active: "; "delete: s1" ]
+  in
+  check (list string) "the half goes, and nothing is posted in its place" taken_back
+    (run ~settles:withdrawn ~receipt:(Error Connector_laws.Nothing_visible) half);
+  check (list string) "a half that stays is not called unsent" taken_back
+    (run ~settles:withdrawn ~receipt:(Error Connector_laws.Possibly_visible) half
+       ~delete:(fun ~ts:_ -> Error (Rest.refusal_of_code "cant_delete_message")));
+  let head = String.make Slack_limits.markdown_text_chars 'a' in
+  let split = [reply_details (head ^ " and more."); run_finished] in
+  let removed = [ "start: text " ^ head; "stop s1 active: "; "stop s1 active: "; "delete: s1" ] in
+  List.iter (fun events ->
+      check (list string) "one page is not the whole answer, and no tail follows cleanup" removed
+        (run ~withdraw_on_empty:true ~settles:withdrawn
+           ~receipt:(Error Connector_laws.Nothing_visible) events);
+      check (list string) "a lost installation cannot confirm deletion of the first page" removed
+        (run ~withdraw_on_empty:true ~settles:withdrawn
+           ~delete:(fun ~ts:_ -> withdrawn)
+           ~receipt:(Error Connector_laws.Possibly_visible) events))
+    [split; said 0 (head ^ " ") :: split];
+  check (list string) "a whole answer stays, and its stream ends"
+    [ "start: text Done."; "stop s1 active:  +1 blocks"; "stop s1 active (no wait): " ]
+    (run ~settles:(Ok ()) ~receipt:(Ok ())
+       [said 0 "Done. "; reply_details "Done."; run_finished])
 
 let test_unclosed_stream_keeps_the_visible_receipt () =
   let module Stream = Slack_chat_stream in
@@ -2632,22 +2677,22 @@ let test_stream_plan_mode_and_session_title_builders () =
   check (option string) "multiline prompt collapses to single line"
     (Some "배포 현황 정리해줘")
     (Slack_chat_stream.session_title_of_prompt "  배포 현황\n  정리해줘  ");
-  let exact_80 = String.make 80 'a' in
-  check (option string) "exact 80 codepoints fits without ellipsis"
-    (Some exact_80)
-    (Slack_chat_stream.session_title_of_prompt exact_80);
-  (match Slack_chat_stream.session_title_of_prompt (String.make 81 'b') with
-   | Some truncated ->
-     check int "81 ASCII chars truncates to 80 codepoints" 80
-       (count_utf8_codepoints truncated);
-     check bool "truncated ASCII ends with ellipsis" true
-       (String.ends_with ~suffix:"…" truncated)
-   | None -> fail "expected truncated ASCII title");
-  let long_hangul = String.concat "" (List.init 85 (fun _ -> "가")) in
+  let limit = Slack_limits.session_title_chars in
+  let exact = String.make limit 'a' in
+  check (option string) "a full title needs no ellipsis"
+    (Some exact) (Slack_chat_stream.session_title_of_prompt exact);
+  check (option string) "trailing spaces do not overflow an exact title"
+    (Some exact) (Slack_chat_stream.session_title_of_prompt (exact ^ "  "));
+  check (option string) "the last title position can mark an omitted word"
+    (Some (String.make (limit - 1) 'b' ^ "…"))
+    (Slack_chat_stream.session_title_of_prompt (String.make (limit - 1) 'b' ^ " word"));
+  check (option string) "control character prevents a malformed title" None
+    (Slack_chat_stream.session_title_of_prompt "do\000not use");
+  let long_hangul = String.concat "" (List.init (limit + 1) (fun _ -> "가")) in
   (match Slack_chat_stream.session_title_of_prompt long_hangul with
    | Some truncated ->
-     check int "85 Hangul chars truncates to 80 codepoints" 80
-       (count_utf8_codepoints truncated);
+     check int "Hangul fits in the wire limit" limit (count_utf8_codepoints truncated);
+     check bool "truncated Hangul is valid" true (String.is_valid_utf_8 truncated);
      check bool "truncated Hangul ends with ellipsis" true
        (String.ends_with ~suffix:"…" truncated)
    | None -> fail "expected truncated Hangul title");
@@ -2787,15 +2832,222 @@ let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
        ; run_finished
        ])
 
-(* Layer 5: when the Keeper explicitly closes the active Slack session during a
-   turn, stopStream preserves session_status=closed instead of reopening it. *)
+let session_token = "fixture-session-bot"
+let session_channel = "DSESSION"
+let session_root = "1712345678.000500"
+
+let install_session_app ~team_id ~bot_app_id =
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ feedback_keeper, Slack_apps.Starting { bot_token = session_token } ];
+  let bot =
+    { Slack_app.bot_user_id = "USESSION"; team_id; bot_app_id
+    ; bot_name = None; team_name = None }
+  in
+  match Slack_apps.claim_keeper_hello ~keeper_name:feedback_keeper ~bot ~app_id:(Some bot_app_id) with
+  | Ok () -> ()
+  | Error _ -> fail "test app was not verified"
+
+let watch_session ?(thread_ts = session_root) run =
+  Slack_session_turn.with_turn ~keeper_name:feedback_keeper ~token:session_token
+    ~channel_id:session_channel ~thread_ts:(Some thread_ts) (function
+      | None -> fail "missing verified thread"
+      | Some turn -> run turn)
+
+let with_session_app run =
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Slack_apps.set_connection ~keeper_name:feedback_keeper Slack_gateway_state.Disconnected)
+    (fun () ->
+      install_session_app ~team_id:"TSESSION" ~bot_app_id:"ASESSION";
+      watch_session run)
+
+let close_session send =
+  Slack_session_turn.close ~keeper_name:feedback_keeper ~token:session_token
+    ~channel_id:session_channel ~thread_ts:session_root send
+  |> function
+  | Ok () -> ()
+  | Error error -> fail (Format.asprintf "%a" Slack_chat_stream.pp_error error)
+
+let session_closed turn =
+  let would_send = ref false in
+  let _ =
+    Slack_session_turn.update (Some turn) ~previous:None ~requested:Session_processing
+      (fun ~status:_ -> would_send := true; Error ())
+  in
+  not !would_send
+
 let test_explicit_session_close_preserves_closed_terminal_status () =
-  let closed = ref false in
+  with_session_app @@ fun session_turn ->
+  let start ~chunks:_ = close_session (fun () -> Ok ()); Ok () in
   check (list string) "stopStream sends session_status=closed"
     [ "start: text Goodbye."; "stop s1 closed:  +1 blocks" ]
-    (closed := true;
-     stream_calls_of_run ~session_closed:(fun () -> !closed)
+    (stream_calls_of_run ~session_turn ~start
        [ reply_details "Goodbye."; run_finished ])
+
+let test_session_close_dominates_replacement_and_approval () =
+  with_session_app @@ fun session_turn ->
+  let statuses = ref [] in
+  let set_activity_status ~status = statuses := status :: !statuses; Ok () in
+  let start ~chunks:_ =
+    if not (session_closed session_turn) then close_session (fun () -> Ok ());
+    Ok ()
+  in
+  let calls =
+    stream_calls_of_run ~session_turn ~set_activity_status ~start
+      ([ said 0 "Checking. " ] @ tool_call 1 "Read"
+       @ [ reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
+             "approval needed"
+         ; Masc.Keeper_chat_events.Status_block
+             { kind = Masc.Keeper_chat_blocks.Awaiting_gate_approval }
+         ; run_finished ])
+  in
+  check bool "an intermediate replacement preserves close" true
+    (List.exists (fun call -> contains call "stop s1 closed:") calls);
+  check bool "the terminal stop preserves close during approval" true
+    (List.exists (fun call -> contains call "stop s2 closed:") calls);
+  check (list string) "no setStatus after confirmation" [ "processing" ]
+    (List.rev_map session_status_name !statuses)
+
+let test_cancel_discard_queued_behind_close () =
+  Eio_main.run @@ fun _ ->
+  let module E = Masc.Keeper_chat_events in
+  let run trigger =
+    with_session_app @@ fun session_turn ->
+    Eio.Switch.run @@ fun sw ->
+    let events = E.create () in
+    List.iter (E.publish events)
+      [ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
+      ; said 0 "Checking. "; trigger ];
+    E.close events;
+    let release, acknowledge = Eio.Promise.create () in
+    let opened, ready = Eio.Promise.create () in
+    let calls = ref [] in
+    let start_stream ~chunks:_ =
+      (* The close owns the status lock on a different switch. The adapter
+         then consumes the queued event and blocks on that same lock before
+         the controller waiting on [opened] gets to run. *)
+      Eio.Fiber.fork ~sw (fun () ->
+        close_session (fun () -> Eio.Promise.await release; Ok ()));
+      Eio.Promise.resolve ready ();
+      Ok "draft"
+    in
+    let stream_transport =
+      { S.start_stream
+      ; append_stream = (fun ~ts:_ ~chunks:_ -> fail "unexpected append")
+      ; stop_stream = (fun ~wait ~ts ~chunks ~blocks ~session_status ->
+          Eio.Fiber.check ();
+          calls := stop_line ~wait ~ts ~chunks ~blocks ~session_status :: !calls;
+          Ok ())
+      ; delete_stream = (fun ~ts:_ -> fail "interrupted discard must not delete")
+      }
+    in
+    (match Eio.Switch.run (fun turn_sw ->
+       Eio.Fiber.fork ~sw:turn_sw (fun () ->
+         S.adapter_loop ~keeper_name:feedback_keeper ~session_turn ~events ~stream_transport
+           ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
+           ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected blocks post") ());
+       Eio.Promise.await opened;
+       Eio.Switch.fail turn_sw Exit;
+       Eio.Promise.resolve acknowledge ()) with
+     | () -> fail "the adapter switch did not fail"
+     | exception Exit -> ());
+    check (list string) "protected cleanup stops the original stream once after close"
+      [ "stop draft closed (no wait): " ] !calls
+  in
+  run (tool_started 1 "Read");
+  run run_finished
+
+let test_close_targets_only_live_turns () =
+  Eio_main.run @@ fun _ ->
+  with_session_app @@ fun first ->
+  watch_session ~thread_ts:"1712345679.000500" @@ fun unrelated ->
+  watch_session (fun overlapping ->
+    let sent, on_sent = Eio.Promise.create () in
+    let release, acknowledge = Eio.Promise.create () in
+    Eio.Switch.run (fun sw ->
+      Eio.Fiber.fork ~sw (fun () ->
+        close_session (fun () ->
+          Eio.Promise.resolve on_sent ();
+          Eio.Promise.await release;
+          Ok ()));
+      Eio.Promise.await sent;
+      check bool "unrelated thread keeps moving" false (session_closed unrelated);
+      watch_session (fun newer ->
+        let decision = Eio.Fiber.fork_promise ~sw (fun () -> session_closed newer) in
+        check bool "the next write waits for the close" false (Eio.Promise.is_resolved decision);
+        Eio.Promise.resolve acknowledge ();
+        check bool "a late close cannot end a new turn" false (Eio.Promise.await_exn decision);
+        check bool "the overlapping turn also saw the close" true (session_closed overlapping))));
+  check bool "one adapter ending keeps its peer closed" true (session_closed first);
+  check bool "another thread stays open" false (session_closed unrelated);
+  watch_session (fun next ->
+    let send ~status:_ = Ok () in
+    check bool "new turn starts open" false (session_closed next);
+    check bool "new turn starts processing" true
+      (Slack_session_turn.update (Some next) ~previous:None ~requested:Session_processing send = Ok ());
+    let seen = ref None in
+    let _ =
+      Slack_session_turn.stop (Some first) ~requested:Session_active (fun ~status ->
+        seen := Some status;
+        Ok ())
+    in
+    check (option string) "late cleanup respects newer processing" (Some "processing")
+      (Option.map session_status_name !seen))
+
+let test_close_rechecks_app_when_a_status_write_finishes () =
+  Eio_main.run @@ fun _ ->
+  with_session_app @@ fun turn ->
+  Eio.Switch.run @@ fun sw ->
+  let entered, notify = Eio.Promise.create () in
+  let release, resume = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let _ =
+      Slack_session_turn.update (Some turn) ~previous:None ~requested:Session_processing
+        (fun ~status:_ ->
+          Eio.Promise.resolve notify ();
+          Eio.Promise.await release;
+          Ok ())
+    in
+    ());
+  Eio.Promise.await entered;
+  let waiting, signal = Eio.Promise.create () in
+  let pending =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Eio.Promise.resolve signal ();
+      Slack_session_turn.close ~keeper_name:feedback_keeper ~token:session_token
+        ~channel_id:session_channel ~thread_ts:session_root
+        (fun () -> fail "a replaced installation cannot receive a queued close"))
+  in
+  Eio.Promise.await waiting;
+  install_session_app ~team_id:"TSESSION" ~bot_app_id:"AREPLACED";
+  Eio.Promise.resolve resume ();
+  match Eio.Promise.await_exn pending with
+  | Error (Slack_chat_stream.Transport Slack_rest_client.Delivery_withdrawn) ->
+    check bool "delivery was withdrawn before closing" false (session_closed turn)
+  | Ok () | Error _ -> fail "close must recheck the installation after waiting"
+
+let test_interrupted_close_leaves_the_thread_writable () =
+  Eio_main.run @@ fun _ ->
+  with_session_app @@ fun turn ->
+  (match close_session (fun () -> raise Exit) with
+   | exception Exit -> ()
+   | () -> fail "close should have been interrupted");
+  check bool "the failed close did not retire the turn" false (session_closed turn);
+  close_session (fun () -> Ok ());
+  check bool "a later close can still acquire the lock" true (session_closed turn)
+
+let test_close_respects_the_verified_installation () =
+  Eio_main.run @@ fun _ ->
+  with_session_app @@ fun original ->
+  install_session_app ~team_id:"TOTHER" ~bot_app_id:"ASESSION";
+  watch_session @@ fun moved ->
+  install_session_app ~team_id:"TSESSION" ~bot_app_id:"AOTHER";
+  watch_session @@ fun replaced ->
+  close_session (fun () -> Ok ());
+  check bool "first app" false (session_closed original);
+  check bool "other workspace" false (session_closed moved);
+  check bool "new app" true (session_closed replaced)
 
 (* Layer 5: once start_stream fails after narration replacement (stream becomes
    Unavailable), a subsequent Event_error delivers via send_plain directly
@@ -3025,6 +3277,13 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
        ~thread_ts:(Some "1710000001.000100")
        ~external_message_id:(Some "1710000001.000100")
        ~prompt:"  배포 현황\n  정리해줘  ");
+  check (option string) "redaction precedes any title truncation"
+    (Some "check [REDACTED]")
+    (Masc.Keeper_chat_slack.initial_session_title_of_turn
+       ~direct_messages_team_id:(Some "T123")
+       ~thread_ts:(Some "1710000001.000100")
+       ~external_message_id:(Some "1710000001.000100")
+       ~prompt:"check xoxb-fake-guest-token");
   check (option string) "DM thread reply omits initial session title" None
     (Masc.Keeper_chat_slack.initial_session_title_of_turn
        ~direct_messages_team_id:(Some "T123")
@@ -3055,6 +3314,89 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
        ~thread_ts:(Some "1710000001.000100")
        ~external_message_id:None
        ~prompt:"질문")
+
+let test_reload_during_session_registration () =
+  let module Events = Masc.Keeper_chat_events in
+  Eio_main.run @@ fun env ->
+  with_session_app @@ fun _ ->
+  let keeper_name = feedback_keeper in
+  let run answer =
+    let bot, token =
+      match Slack_apps.open_keeper_bot ~keeper_name with
+      | Some app -> app
+      | None -> fail "missing app before reload"
+    in
+    Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Bot_checked { bot_token = token; bot });
+    let events = Events.create () in
+    let attempts = ref 0 and outcomes = ref [] in
+    (* Observe the real adapter at the authorization boundary without HTTP. *)
+    let authorize () = incr attempts; false in
+    Eio.Fiber.both
+      (fun () ->
+        Masc.Keeper_chat_slack.adapter_loop ~release_reply:None ~authorize ~clock:(Eio.Stdenv.clock env)
+          ~keeper_name ~token ~channel:session_channel ~thread_ts:session_root
+          ~recipient:Slack_chat_stream.Direct_message ~mentionable:[] ~events
+          ~on_send_result:(fun result -> outcomes := result :: !outcomes) ())
+      (fun () ->
+        (* The adapter missed registration while Verifying and now awaits events. *)
+        (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+         | Ok () -> ()
+         | Error _ -> fail "same-token hello failed");
+        close_session (fun () -> Ok ());
+        Events.publish events (Events.Run_started { run_id = "run-answer"; thread_id = "thread" });
+        List.iter (Events.publish events) (tool_call 0 "Read" @ answer @ [ run_finished ]);
+        Events.close events);
+    !attempts, !outcomes
+  in
+  check bool "no status or task card writes after hello" true
+    (run [] = (0, [ Ok () ]));
+  check bool "only the ordinary reply still requests authorization" true
+    (run [ reply_details "Done." ] = (1, [ Error Slack_rest_client.Delivery_withdrawn ]))
+
+(* The app's settings are saved again while a turn owes its answer. The
+   answer waits for the app's hello, and another token does not carry it. *)
+let test_an_answer_waits_while_its_app_is_verified () =
+  let module Events = Masc.Keeper_chat_events in
+  Eio_main.run @@ fun env ->
+  with_session_app @@ fun _ ->
+  let keeper_name = feedback_keeper in
+  let bot, token =
+    match Slack_apps.open_keeper_bot ~keeper_name with
+    | Some app -> app
+    | None -> fail "missing app before reload"
+  in
+  let run ~saved_token =
+    let events = Events.create () in
+    let asked = ref 0 and outcomes = ref [] in
+    let authorize () = incr asked; false in
+    let verify bot_token =
+      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Bot_checked { bot_token; bot })
+    in
+    verify token;
+    List.iter (Events.publish events)
+      [ Events.Run_started { run_id = "run-answer"; thread_id = "thread" }
+      ; reply_details "Done."; run_finished ];
+    Events.close events;
+    Eio.Fiber.both
+      (fun () ->
+        Masc.Keeper_chat_slack.adapter_loop ~release_reply:None ~authorize ~clock:(Eio.Stdenv.clock env)
+          ~keeper_name ~token ~channel:session_channel ~mentionable:[] ~events
+          ~on_send_result:(fun result -> outcomes := result :: !outcomes) ())
+      (fun () ->
+        check bool "the adapter has read the terminal event" true
+          (Option.is_none (Events.take_nonblocking events));
+        check int "no access is read before the hello" 0 !asked;
+        check bool "the answer is still owed" true (!outcomes = []);
+        verify saved_token;
+        match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+        | Ok () -> ()
+        | Error _ -> fail "hello failed");
+    check bool "the answer settles once" true
+      (!outcomes = [ Error Slack_rest_client.Delivery_withdrawn ]);
+    !asked
+  in
+  check int "the same app reads the access as it now is" 1 (run ~saved_token:token);
+  check int "another token sends nothing" 0 (run ~saved_token:"rotated-fixture-token")
 
 (* Of the files a tool call named, what the model made goes with the reply; a
    capture and the asker's own upload stay behind. *)
@@ -5084,6 +5426,8 @@ let () =
             test_discarded_draft_is_not_a_receipt
         ; test_case "an unresolved close does not retract accepted content" `Quick
             test_unclosed_stream_keeps_the_visible_receipt
+        ; test_case "a withdrawn answer is not left half written" `Quick
+            test_a_withdrawn_answer_is_not_left_half_written
         ; test_case "an interrupted stop preserves only acknowledged answer text or notice" `Quick
             test_interrupted_stream_receipt
         ; test_case "a receipt distinguishes withdrawal from partial delivery" `Quick
@@ -5186,12 +5530,28 @@ let () =
             test_plan_update_emitted_across_tool_and_approval_lifecycle
         ; test_case "explicit session close preserves closed terminal status" `Quick
             test_explicit_session_close_preserves_closed_terminal_status
+        ; test_case "explicit close survives replacement and approval" `Quick
+            test_session_close_dominates_replacement_and_approval
+        ; test_case "cancelling a discard queued behind close still stops its stream" `Quick
+            test_cancel_discard_queued_behind_close
+        ; test_case "a pending close applies only to its live turns" `Quick
+            test_close_targets_only_live_turns
+        ; test_case "session writes are scoped to verified app and workspace" `Quick
+            test_close_respects_the_verified_installation
+        ; test_case "queued close rechecks app after status write" `Quick
+            test_close_rechecks_app_when_a_status_write_finishes
+        ; test_case "interrupted close leaves the thread writable" `Quick
+            test_interrupted_close_leaves_the_thread_writable
         ; test_case "Unavailable stream delivers error notice plainly without restarting" `Quick
             test_unavailable_stream_error_notice_goes_plain_without_restarting
         ] )
     ; ( "thread-routing"
       , [ test_case "deferred reply keeps thread_ts" `Quick
             test_message_body_preserves_reply_thread
+        ; test_case "a same-token hello cannot enable an unregistered adapter" `Quick
+            test_reload_during_session_registration
+        ; test_case "an answer waits while its app is verified again" `Quick
+            test_an_answer_waits_while_its_app_is_verified
         ; test_case "settled media uses file uploads and reports unavailable files" `Quick
             test_local_media_delivery
         ; test_case "a cancelled file notice keeps the complete answer receipt" `Quick

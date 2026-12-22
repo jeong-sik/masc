@@ -55,6 +55,8 @@ Print Assumptions suggestions_authority.
 Print Assumptions nothing_visible_exact.
 Print Assumptions silent_exact.
 Print Assumptions completed_exact.
+Print Assumptions head_complete_exact.
+Print Assumptions pending_blocks_exact.
 Print Assumptions either_copy_prevents_repost.
 Print Assumptions only_selected_prefix_commits.
 Print Assumptions copy_visible_on_removal.

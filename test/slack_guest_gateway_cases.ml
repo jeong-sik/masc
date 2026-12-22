@@ -135,7 +135,7 @@ let both_events_of_a_guest_s_mention_are_one_operation () =
           (Gw.App_mention
              { channel_id = Rig.channel; thread_ts = None; user_id = guest; user_name = None
              ; text = "wake the keeper"; figures = []; ts; bot_id = None; files = []
-             ; team_id = Some Rig.host_team
+             ; team_id = Some Rig.team
              ; sender_team_id = Some Rig.team })));
   rig.drain ();
   check int "one operation" 1
@@ -148,7 +148,7 @@ let channel_membership_never_admits () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) =
     Rig.grant_guest ~draw:"grant-channel" rig
-      (channel_subject ~team:Rig.host_team ~channel_id:Rig.channel)
+      (channel_subject ~team:Rig.team ~channel_id:Rig.channel)
   in
   let (_ : string) =
     Rig.grant_guest ~draw:"grant-dm" rig (channel_subject ~team:Rig.team ~channel_id:"D0GUEST")

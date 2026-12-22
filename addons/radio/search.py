@@ -72,6 +72,8 @@ YOUTUBE_EXTENDED_TAIL_MAX_DELTA_SECONDS = 45
 RESOLUTION_OK_TTL = 86400.0
 RESOLUTION_SINGLE_SOURCE_TTL = 3600.0
 RESOLUTION_RETRY_TTL = 900.0
+# Winners good enough to stop before every query was tried.
+_FIRST_TIERS = frozenset({Tier.TIER_ISRC.value, Tier.TIER_1.value})
 STOREFRONT_APPLE_CACHE_MAX = 256
 STOREFRONT_APPLE_HIT_TTL = 3600.0
 STOREFRONT_APPLE_MISS_TTL = 900.0
@@ -86,7 +88,6 @@ _EDITION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("instrumental", re.compile(r"(?i)(?:\binstrumental\b|\binst\.?\b|반주)")),
     ("sped_up", re.compile(r"(?i)(?:\bsped\s+up\b|\bnightcore\b|\bslowed\b)")),
 )
-_DERIVATIVE_ONLY_EDITIONS = frozenset({"cover", "karaoke", "sped_up"})
 _LIVE_ACOUSTIC_EDITIONS = frozenset({"live", "acoustic"})
 _NOISE_BRACKET_RE = re.compile(
     r"(?i)[\(\[\{]\s*(?:"
@@ -407,11 +408,6 @@ def _split_artist_brackets(text: str) -> tuple[str, list[str]]:
     return "".join(base_parts), aliases
 
 
-def _artist_aliases(text: str) -> list[str]:
-    _, aliases = _split_artist_brackets(text)
-    return aliases
-
-
 def _is_pure_title_noise(text: str) -> bool:
     s = (text or "").strip()
     if not s:
@@ -452,100 +448,6 @@ def _unwrap_leading_quoted_title(text: str) -> str:
                     return f"{inner} {tail}".strip()
             break
     return raw
-
-
-def _match_leading_prefix_end(text: str, prefix: str, prefix_cf: str) -> int | None:
-    plen = len(prefix)
-    if plen == 0:
-        return None
-    if plen <= len(text) and prefix.isascii() and text[:plen].isascii():
-        return plen if text[:plen].lower() == prefix_cf else None
-    if plen <= len(text) and len(prefix_cf) == plen and text[:plen].casefold() == prefix_cf:
-        return plen
-    match = re.match(re.escape(prefix), text, re.IGNORECASE)
-    return match.end() if match else None
-
-
-def _consume_leading_prefix_sep(text: str, pos: int) -> str | None:
-    n = len(text)
-    if pos >= n:
-        return None
-    j = pos
-    while j < n and text[j].isspace():
-        j += 1
-    if j < n and text[j] in ":/":
-        j += 1
-        while j < n and text[j].isspace():
-            j += 1
-        return text[j:] if j < n else None
-    if j > pos and j < n and text[j] in "-\u2013\u2014":
-        k = j + 1
-        while k < n and text[k].isspace():
-            k += 1
-        if k > j + 1 and k < n:
-            return text[k:]
-    if j > pos and j < n and (text[j] in "\"'\u201c\u300c\u300e" or text[j] not in "([{"):
-        return text[j:]
-    if j == pos and j < n and text[j] in "\"\u201c\u300c\u300e":
-        return text[j:]
-    return None
-
-
-def _strip_leading_artist(artist: str, title: str) -> str:
-    raw_title = (title or "").strip()
-    if not raw_title:
-        return ""
-    prefixes: list[str] = []
-    seen_prefix_keys: set[str] = set()
-    without_brackets, aliases = _split_artist_brackets(artist or "")
-    base = _clean_artist_label(without_brackets)
-    full = _clean_artist_label(artist or "")
-    for cand in (full, base, *aliases):
-        cleaned_cand = cand.strip()
-        if cleaned_cand:
-            key = _norm_key(cleaned_cand)
-            if key and key not in seen_prefix_keys:
-                seen_prefix_keys.add(key)
-                prefixes.append(cleaned_cand)
-        for chunk in _split_artist_tokens(cleaned_cand):
-            part = _clean_artist_label(chunk)
-            pkey = _norm_key(part)
-            if len(pkey) >= 2 and pkey not in seen_prefix_keys:
-                seen_prefix_keys.add(pkey)
-                prefixes.append(part)
-    if not prefixes:
-        return raw_title
-    raw_noise_key = _strip_title_noise(raw_title)
-    if raw_noise_key and raw_noise_key in seen_prefix_keys:
-        return raw_title
-    prefixes.sort(key=len, reverse=True)
-    prefix_entries = [(p, p.casefold()) for p in prefixes]
-    cur = raw_title
-    stripped_any = False
-    max_steps = min(max(1, len(prefix_entries)), 12)
-    for _ in range(max_steps):
-        matched_rest: str | None = None
-        for prefix, prefix_cf in prefix_entries:
-            end = _match_leading_prefix_end(cur, prefix, prefix_cf)
-            if end is None:
-                continue
-            rest = _consume_leading_prefix_sep(cur, end)
-            if rest:
-                matched_rest = rest
-                break
-        if matched_rest is None:
-            break
-        cur = matched_rest.strip()
-        stripped_any = True
-        if not cur:
-            return raw_title
-    if not stripped_any:
-        return raw_title
-    unwrapped = _unwrap_leading_quoted_title(cur)
-    cleaned = " ".join(_NOISE_BRACKET_RE.sub(" ", unwrapped).split())
-    if cleaned and _norm_key(cleaned):
-        return cleaned
-    return raw_title
 
 
 def _extract_bilingual_inner_title(text: str) -> str | None:
@@ -614,18 +516,6 @@ def _strip_trailing_balanced_parens(text: str) -> str:
     return cleaned
 
 
-def _clean_fallback_title(text: str) -> str:
-    cleaned = _DASH_QUALIFIER_RE.sub(r"\1", _NOISE_BRACKET_RE.sub(" ", text or "")).strip()
-    while True:
-        nxt = _strip_trailing_bracket(cleaned)
-        if nxt == cleaned:
-            nxt = _strip_trailing_balanced_parens(cleaned)
-        if nxt == cleaned:
-            break
-        cleaned = nxt
-    return " ".join(cleaned.split())
-
-
 def _artist_parts(text: str) -> set[str]:
     without_brackets, aliases = _split_artist_brackets(text)
     parts: set[str] = set()
@@ -649,18 +539,6 @@ def _artist_matches(ref: str, cand: str) -> bool:
     return bool(pr & pc)
 
 
-def _is_cross_script_alias(primary: str, alias: str) -> bool:
-    p_norm = _norm_key(primary)
-    a_norm = _norm_key(alias)
-    if not p_norm or not a_norm or p_norm == a_norm:
-        return False
-    p_cjk = bool(_CJK_HANGUL_RE.search(p_norm))
-    a_cjk = bool(_CJK_HANGUL_RE.search(a_norm))
-    p_ascii = p_norm.isascii()
-    a_ascii = a_norm.isascii()
-    return (p_cjk and a_ascii) or (a_cjk and p_ascii)
-
-
 def _title_matches(ref: str, cand: str) -> bool:
     nr, nc = _strip_title_noise(ref), _strip_title_noise(cand)
     return bool(nr and nc and nr == nc)
@@ -670,25 +548,6 @@ def _duration_close(sec_a: int | None, sec_b: int | None, *, max_delta: int = CR
     if type(sec_a) is not int or type(sec_b) is not int or sec_a <= 0 or sec_b <= 0:
         return False
     return abs(sec_a - sec_b) <= max_delta
-
-
-def _matches_cross_service(
-    ref_artist: str,
-    ref_title: str,
-    ref_sec: int | None,
-    cand_artist: str,
-    cand_title: str,
-    cand_sec: int | None,
-    *,
-    ref_raw_title: str = "",
-    cand_raw_title: str = "",
-    max_delta: int = CROSS_SERVICE_MAX_DELTA_SECONDS,
-) -> bool:
-    if not _duration_close(ref_sec, cand_sec, max_delta=max_delta):
-        return False
-    if not _editions_compatible(f"{ref_title} {ref_raw_title}", f"{cand_title} {cand_raw_title}"):
-        return False
-    return _artist_matches(ref_artist, cand_artist) and _title_matches(ref_title, cand_title)
 
 
 def _extract_youtube_meta(item: dict) -> tuple[str, str, str, int | None, str] | None:
@@ -925,6 +784,8 @@ class TrackSearcher:
         else:
             bin_path = recording_bin or shutil.which("masc-radio-recording")
             self._recording_decider = RecordingDecider(bin_path) if bin_path else None
+            if bin_path is None and self.allow_live_network:
+                LOG.error("masc-radio-recording is not installed, so no YouTube track is matched with a catalogue.")
 
     def _prune_cache(self, cache: dict[str, tuple[float, _Cached]], ttl: float, now: float):
         expired = [k for k, (ts, _) in cache.items() if now - ts > ttl]
@@ -1748,7 +1609,11 @@ class TrackSearcher:
         return out
 
     def has_recording_decider(self) -> bool:
-        return self._recording_decider is not None and self._recording_decider.refused is None
+        return self._recording_decider is not None and self._recording_decider.running
+
+    def start_recording_decider(self) -> None:
+        if self._recording_decider is not None:
+            self._recording_decider.start()
 
     async def cancel_background_tasks(self) -> None:
         tasks = list(self._bg_tasks)
@@ -1837,196 +1702,6 @@ class TrackSearcher:
             return None
         matched.sort(key=lambda item: (item[0], item[1], item[2]))
         return matched[0][3]
-
-    @staticmethod
-    def _pick_catalog_match(
-        ref_artist: str,
-        ref_title: str,
-        ref_sec: int,
-        candidates: list[dict],
-        *,
-        ref_raw_title: str = "",
-        ref_isrc: str | None = None,
-        preferred_isrc: str | None = None,
-        alt_artist: str = "",
-        tiers: tuple[int, ...] = (1, 2),
-    ) -> dict | None:
-        norm_ref_isrc = normalize_isrc(ref_isrc)
-        norm_pref_isrc = normalize_isrc(preferred_isrc)
-        isrc_hits: list[tuple[int, int, dict]] = []
-        tier1: list[tuple[int, int, int, dict]] = []
-        tier2: list[tuple[int, int, int, dict]] = []
-        for idx, cand in enumerate(candidates):
-            if cand.get("duration_measured") is False:
-                continue
-            cand_isrc = normalize_isrc(cand.get("isrc"))
-            if norm_ref_isrc and cand_isrc and cand_isrc != norm_ref_isrc:
-                continue
-            if norm_ref_isrc and cand_isrc == norm_ref_isrc:
-                if _duration_close(ref_sec, cand.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS):
-                    delta = abs(int(cand["seconds"]) - int(ref_sec))
-                    isrc_hits.append((delta, idx, cand))
-                continue
-            if norm_pref_isrc and cand_isrc == norm_pref_isrc and _duration_close(
-                ref_sec, cand.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS
-            ):
-                delta = abs(int(cand["seconds"]) - int(ref_sec))
-                isrc_hits.append((delta, idx, cand))
-                continue
-            tier_info = TrackSearcher._match_tier_rank(
-                ref_artist, ref_title, ref_sec,
-                cand["artist"], cand["title"], cand.get("seconds"),
-                ref_raw_title=ref_raw_title,
-            )
-            if tier_info is None and alt_artist and _is_cross_script_alias(ref_artist, alt_artist):
-                alt_tier_info = TrackSearcher._match_tier_rank(
-                    alt_artist, ref_title, ref_sec,
-                    cand["artist"], cand["title"], cand.get("seconds"),
-                    ref_raw_title=ref_raw_title,
-                )
-                if alt_tier_info is not None and alt_tier_info[0] == 1:
-                    tier_info = (2, alt_tier_info[1])
-            if tier_info is None:
-                continue
-            tier, title_rank = tier_info
-            if tier not in tiers:
-                continue
-            has_isrc = 0 if cand_isrc else 1
-            delta = abs(int(cand["seconds"]) - int(ref_sec))
-            entry = (title_rank, has_isrc, delta, cand)
-            (tier1 if tier == 1 else tier2).append(entry)
-        if isrc_hits and 1 in tiers:
-            isrc_hits.sort(key=lambda item: (item[0], item[1]))
-            return isrc_hits[0][2]
-        matched = tier1 or tier2
-        if not matched:
-            return None
-        matched.sort(key=lambda item: (item[0], item[1], item[2]))
-        return matched[0][3]
-
-    @staticmethod
-    def _pick_swapped_catalog_match(
-        swapped_artist: str,
-        swapped_title: str,
-        ref_sec: int,
-        candidates: list[dict],
-        *,
-        ref_raw_title: str = "",
-        ref_isrc: str | None = None,
-    ) -> dict | None:
-        if not swapped_artist or not swapped_title:
-            return None
-        if _norm_key(swapped_artist) == _norm_key(swapped_title):
-            return None
-        norm_ref_isrc = normalize_isrc(ref_isrc)
-        best: list[tuple[int, int, dict]] = []
-        ref_full = f"{swapped_title} {ref_raw_title}"
-        for cand in candidates:
-            if cand.get("duration_measured") is False:
-                continue
-            cand_sec = cand.get("seconds")
-            cand_isrc = normalize_isrc(cand.get("isrc"))
-            if norm_ref_isrc and cand_isrc and cand_isrc != norm_ref_isrc:
-                continue
-            if norm_ref_isrc and cand_isrc == norm_ref_isrc and not _duration_close(
-                ref_sec, cand_sec, max_delta=ISRC_MAX_DELTA_SECONDS
-            ):
-                continue
-            if not _duration_close(ref_sec, cand_sec, max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS):
-                continue
-            if not _editions_compatible(ref_full, cand["title"]):
-                continue
-            if not _artist_matches(swapped_artist, cand["artist"]):
-                continue
-            if not _title_matches(swapped_title, cand["title"]):
-                continue
-            has_isrc = 0 if cand.get("isrc") else 1
-            delta = abs(int(cand_sec) - int(ref_sec))
-            best.append((has_isrc, delta, cand))
-        if not best:
-            return None
-        best.sort(key=lambda item: (item[0], item[1]))
-        return best[0][2]
-
-    @staticmethod
-    def _plan_catalog_search(track: dict) -> dict | None:
-        raw_title = str(track.get("title") or "").strip()
-        artist_q = str(track.get("artist") or "").strip()
-        if not artist_q or not raw_title:
-            return None
-        if _edition_markers(raw_title) & _DERIVATIVE_ONLY_EDITIONS:
-            return None
-        is_youtube = track.get("source") == TrackSource.YOUTUBE
-        channel_label = str(track.get("channel") or "").strip()
-        is_topic = is_youtube and channel_label.endswith(" - Topic")
-        raw_channel_artist = _clean_artist_label(channel_label) if (is_youtube and channel_label and not is_topic) else ""
-        channel_artist = (
-            raw_channel_artist
-            if (raw_channel_artist and _norm_key(raw_channel_artist) not in ("unknown artist", "spotify", "soundcloud"))
-            else ""
-        )
-        if is_topic:
-            artist_q = _clean_artist_label(channel_label)
-        if is_youtube and not is_topic and _is_pure_title_noise(raw_title) and _strip_title_noise(artist_q):
-            feat_artist = _extract_feat_artist(artist_q)
-            if channel_artist or feat_artist:
-                repaired_title = _unwrap_leading_quoted_title(artist_q)
-                if _edition_markers(repaired_title) & _DERIVATIVE_ONLY_EDITIONS:
-                    return None
-                raw_title = repaired_title
-                artist_q = feat_artist or channel_artist
-        channel_alias = (
-            channel_artist
-            if (channel_artist and _is_cross_script_alias(artist_q, channel_artist))
-            else ""
-        )
-        effective_title = _strip_leading_artist(artist_q, raw_title)
-        artist_without_brackets, aliases = _split_artist_brackets(artist_q)
-        clean_artist_base = _clean_artist_label(artist_without_brackets) or _clean_artist_label(artist_q)
-        alias_or_artist = aliases[0] if aliases else clean_artist_base or artist_q
-        swapped_artist = _clean_artist_label(_NOISE_BRACKET_RE.sub(" ", raw_title)) if (is_youtube and not is_topic) else ""
-        swapped_title = _clean_artist_label(artist_q) if (is_youtube and not is_topic) else ""
-        query = f"{artist_q} {raw_title}".strip()
-        clean_title = _clean_fallback_title(effective_title)
-        inner_title = _extract_bilingual_inner_title(raw_title) or _extract_bilingual_inner_title(effective_title)
-        raw_fallbacks: list[str] = []
-        if clean_title:
-            raw_fallbacks.append(f"{alias_or_artist} {clean_title}".strip())
-        if inner_title:
-            raw_fallbacks.append(f"{alias_or_artist} {inner_title}".strip())
-        if effective_title and effective_title != raw_title:
-            raw_fallbacks.append(f"{alias_or_artist} {effective_title}".strip())
-        if channel_alias:
-            raw_fallbacks.append(f"{channel_alias} {clean_title or effective_title or raw_title}".strip())
-        parts = _split_artist_tokens(clean_artist_base)
-        if len(parts) >= 2:
-            base_t = clean_title or effective_title or raw_title
-            raw_fallbacks.append(f"{parts[-1]} {base_t}".strip())
-            raw_fallbacks.append(f"{parts[0]} {base_t}".strip())
-        if (is_youtube and not is_topic and swapped_artist and swapped_title
-                and _norm_key(swapped_artist) != _norm_key(swapped_title)):
-            raw_fallbacks.append(f"{swapped_artist} {swapped_title}".strip())
-        seen_queries = {" ".join(query.casefold().split())}
-        fallback_queries: list[str] = []
-        for fq in raw_fallbacks:
-            key = " ".join(fq.casefold().split())
-            if key and key not in seen_queries:
-                seen_queries.add(key)
-                fallback_queries.append(fq)
-            if len(fallback_queries) >= 4:
-                break
-        us_bridge_query = f"{alias_or_artist} {clean_title or effective_title or raw_title}".strip()
-        return {
-            "is_topic": is_topic,
-            "artist_q": artist_q,
-            "raw_title": raw_title,
-            "effective_title": effective_title,
-            "channel_alias": channel_alias,
-            "swapped_artist": swapped_artist,
-            "swapped_title": swapped_title,
-            "queries": [query, *fallback_queries],
-            "us_bridge_query": us_bridge_query,
-        }
 
     def _put_storefront_apple_cache(self, key: tuple[str, str, str], value: dict | None, now: float) -> None:
         if key in self._storefront_apple_cache:
@@ -2188,74 +1863,21 @@ class TrackSearcher:
                 return None
             return {"apple_song": sid, "seconds": cand.get("seconds"), "storefront": safe_cc_lower}
 
-        py_plan = self._plan_catalog_search(track)
-
-        def _py_select_primary(
-            candidates: list[dict],
-            *,
-            preferred_isrc: str | None = None,
-            tiers: tuple[int, ...] = (1, 2),
-        ) -> dict | None:
-            if py_plan is None:
-                return None
-            found = self._pick_catalog_match(
-                py_plan["artist_q"], py_plan["raw_title"], ref_sec, candidates,
-                ref_raw_title=py_plan["raw_title"], ref_isrc=required_isrc, preferred_isrc=preferred_isrc,
-                alt_artist=py_plan["channel_alias"], tiers=tiers,
-            )
-            if found is None and py_plan["effective_title"] and py_plan["effective_title"] != py_plan["raw_title"]:
-                found = self._pick_catalog_match(
-                    py_plan["artist_q"], py_plan["effective_title"], ref_sec, candidates,
-                    ref_raw_title=py_plan["raw_title"], ref_isrc=required_isrc, preferred_isrc=preferred_isrc,
-                    alt_artist=py_plan["channel_alias"], tiers=tiers,
-                )
-            return found
-
-        def _py_select_any(candidates: list[dict]) -> dict | None:
-            if py_plan is None:
-                return None
-            # Match Rocq tier order: Tier_isrc < Tier_1 < Tier_swapped < Tier_2.
-            found = _py_select_primary(candidates, preferred_isrc=isrc, tiers=(1,))
-            if (found is None and not py_plan["is_topic"]
-                    and py_plan["swapped_artist"] and py_plan["swapped_title"]):
-                found = self._pick_swapped_catalog_match(
-                    py_plan["swapped_artist"], py_plan["swapped_title"], ref_sec, candidates,
-                    ref_raw_title=py_plan["raw_title"], ref_isrc=required_isrc,
-                )
-            if found is None:
-                found = _py_select_primary(candidates, preferred_isrc=isrc, tiers=(2,))
-            return found
-
-        # Decide query plan via RecordingDecider when available; fall back cleanly on None.
+        # Only masc-radio-recording says which recording is the same song. Without its
+        # answer nothing is chosen, and the miss is not cached.
         decider = self._recording_decider
-        decider_active = False
-        queries: list[str]
-        us_bridge_query: str | None
-        if decider is not None:
-            plan_resp = await decider.plan(ref_payload)
-            if plan_resp is not None:
-                if "rejected" in plan_resp:
-                    return None, True
-                plan_data = plan_resp["plan"]
-                decider_active = True
-                queries = plan_data["queries"]
-                us_bridge_query = plan_data["us_bridge_query"]
-            elif py_plan is None:
-                return None, True
-            else:
-                queries = py_plan["queries"]
-                us_bridge_query = py_plan["us_bridge_query"]
-        else:
-            if py_plan is None:
-                return None, True
-            queries = py_plan["queries"]
-            us_bridge_query = py_plan["us_bridge_query"]
+        plan = await decider.plan(ref_payload) if decider is not None else None
+        if decider is None or plan is None:
+            return None, False
+        if "rejected" in plan:
+            return None, True
+        us_bridge_query = plan["plan"]["us_bridge_query"]
 
         # Step 2: Exact storefront search in safe_cc (filtering excl BEFORE selection).
         pool: list[dict] = []
         pool_by_id: dict[str, dict] = {}
         excluded_list = [excl] if excl else []
-        for q_term in queries:
+        for q_term in plan["plan"]["queries"]:
             rows = await asyncio.to_thread(self._search_apple_catalog_sync, q_term, 5, safe_cc, exact_storefront=True)
             if rows is None:
                 saw_network_error = True
@@ -2268,48 +1890,32 @@ class TrackSearcher:
                     pool.append(c)
             if not eligible:
                 continue
-            if decider_active and decider is not None:
-                sel = await decider.select(
-                    ref_payload,
-                    [_cand_payload(c) for c in eligible],
-                    excluded_ids=excluded_list,
-                    preferred_isrc=isrc,
-                )
-                if sel is not None:
-                    winner = sel["winner"]
-                    if winner is not None and winner["tier"] in (Tier.TIER_ISRC.value, Tier.TIER_1.value):
-                        picked = _pack(next((c for c in eligible if c.get("apple_song") == winner["id"]), None))
-                        if picked is not None:
-                            return picked, True
-                    continue
-                decider_active = False
-            found = _py_select_primary(eligible, preferred_isrc=isrc, tiers=(1,))
-            if found is not None:
-                picked = _pack(found)
+            sel = await decider.select(
+                ref_payload,
+                [_cand_payload(c) for c in eligible],
+                excluded_ids=excluded_list,
+                preferred_isrc=isrc,
+            )
+            if sel is None:
+                return None, False
+            winner = sel["winner"]
+            if winner is not None and winner["tier"] in _FIRST_TIERS:
+                picked = _pack(next((c for c in eligible if c.get("apple_song") == winner["id"]), None))
                 if picked is not None:
                     return picked, True
 
         if pool:
-            if decider_active and decider is not None:
-                sel = await decider.select(
-                    ref_payload,
-                    [_cand_payload(c) for c in pool],
-                    excluded_ids=excluded_list,
-                    preferred_isrc=isrc,
-                )
-                if sel is not None:
-                    winner = sel["winner"]
-                    if winner is not None:
-                        picked = _pack(pool_by_id.get(winner["id"]))
-                        if picked is not None:
-                            return picked, True
-                else:
-                    decider_active = False
-                    picked = _pack(_py_select_any(pool))
-                    if picked is not None:
-                        return picked, True
-            else:
-                picked = _pack(_py_select_any(pool))
+            sel = await decider.select(
+                ref_payload,
+                [_cand_payload(c) for c in pool],
+                excluded_ids=excluded_list,
+                preferred_isrc=isrc,
+            )
+            if sel is None:
+                return None, False
+            winner = sel["winner"]
+            if winner is not None:
+                picked = _pack(pool_by_id.get(winner["id"]))
                 if picked is not None:
                     return picked, True
 
@@ -2321,22 +1927,19 @@ class TrackSearcher:
             if us_rows is None:
                 saw_network_error = True
             elif us_rows:
-                us_hit: dict | None = None
-                if decider_active and decider is not None:
-                    sel = await decider.select(
-                        ref_payload,
-                        [_cand_payload(c) for c in us_rows],
-                        excluded_ids=[],
-                        preferred_isrc=isrc,
-                    )
-                    if sel is not None:
-                        winner = sel["winner"]
-                        if winner is not None:
-                            us_hit = next((c for c in us_rows if c.get("apple_song") == winner["id"]), None)
-                    else:
-                        us_hit = _py_select_any(us_rows)
-                else:
-                    us_hit = _py_select_any(us_rows)
+                sel = await decider.select(
+                    ref_payload,
+                    [_cand_payload(c) for c in us_rows],
+                    excluded_ids=[],
+                    preferred_isrc=isrc,
+                )
+                if sel is None:
+                    return None, False
+                winner = sel["winner"]
+                us_hit = (
+                    next((c for c in us_rows if c.get("apple_song") == winner["id"]), None)
+                    if winner is not None else None
+                )
                 us_isrc = normalize_isrc(us_hit.get("isrc")) if us_hit else None
                 if us_isrc:
                     by_isrc = await asyncio.to_thread(
@@ -2507,368 +2110,17 @@ class TrackSearcher:
                 "duration_s": int(track["seconds"]),
                 "isrc": isrc,
             }
-            py_plan_loaded = False
-            py_plan: dict | None = None
-
-            def _get_py_plan() -> dict | None:
-                nonlocal py_plan_loaded, py_plan
-                if not py_plan_loaded:
-                    py_plan = self._plan_catalog_search(track)
-                    py_plan_loaded = True
-                return py_plan
-
             decider = self._recording_decider
-            decider_active = False
-            queries: list[str]
-            us_bridge_query: str | None
-            if decider is not None:
-                plan_resp = await decider.plan(ref_payload)
-                if plan_resp is not None:
-                    if "rejected" in plan_resp:
-                        self.store.record_resolution(track_id, "single_source")
-                        return [track]
-                    plan_data = plan_resp["plan"]
-                    decider_active = True
-                    queries = plan_data["queries"]
-                    us_bridge_query = plan_data["us_bridge_query"]
-                else:
-                    plan = _get_py_plan()
-                    if plan is None:
-                        self.store.record_resolution(track_id, "single_source")
-                        return [track]
-                    queries = plan["queries"]
-                    us_bridge_query = plan["us_bridge_query"]
+            plan = await decider.plan(ref_payload) if decider is not None else None
+            if decider is None or plan is None:
+                apple_match, spotify_match, had_error = None, None, True
+            elif "rejected" in plan:
+                self.store.record_resolution(track_id, "single_source")
+                return [track]
             else:
-                plan = _get_py_plan()
-                if plan is None:
-                    self.store.record_resolution(track_id, "single_source")
-                    return [track]
-                queries = plan["queries"]
-                us_bridge_query = plan["us_bridge_query"]
-
-            seen_queries = {" ".join(q.casefold().split()) for q in queries if q.strip()}
-
-            def _bundle_cand_payload(cand: dict) -> dict:
-                sec = cand.get("seconds")
-                return {
-                    "id": str(cand["id"]),
-                    "artist": str(cand.get("artist") or ""),
-                    "title": str(cand.get("title") or ""),
-                    "duration_s": int(round(float(sec))) if type(sec) in (int, float) and math.isfinite(sec) else 0,
-                    "isrc": normalize_isrc(cand.get("isrc")),
-                    "playable": cand.get("duration_measured") is not False,
-                }
-
-            def _match_primary(
-                candidates: list[dict],
-                *,
-                preferred_isrc: str | None = None,
-                tiers: tuple[int, ...] = (1, 2),
-            ) -> dict | None:
-                plan = _get_py_plan()
-                if plan is None:
-                    return None
-                found = self._pick_catalog_match(
-                    plan["artist_q"], plan["raw_title"], int(track["seconds"]), candidates,
-                    ref_raw_title=plan["raw_title"], ref_isrc=isrc, preferred_isrc=preferred_isrc,
-                    alt_artist=plan["channel_alias"], tiers=tiers,
+                apple_match, spotify_match, had_error = await self._find_catalog_siblings(
+                    decider, plan["plan"], ref_payload, track, country=country, seen_sources=frozenset(seen_sources)
                 )
-                if found is None and plan["effective_title"] and plan["effective_title"] != plan["raw_title"]:
-                    found = self._pick_catalog_match(
-                        plan["artist_q"], plan["effective_title"], int(track["seconds"]), candidates,
-                        ref_raw_title=plan["raw_title"], ref_isrc=isrc, preferred_isrc=preferred_isrc,
-                        alt_artist=plan["channel_alias"], tiers=tiers,
-                    )
-                return found
-
-            def _py_select_any(candidates: list[dict], *, preferred_isrc: str | None = None) -> dict | None:
-                # Match Rocq tier order: Tier_isrc < Tier_1 < Tier_swapped < Tier_2.
-                found = _match_primary(candidates, preferred_isrc=preferred_isrc, tiers=(1,))
-                if found is None:
-                    plan = _get_py_plan()
-                    if (plan is not None and not plan["is_topic"]
-                            and plan["swapped_artist"] and plan["swapped_title"]):
-                        found = self._pick_swapped_catalog_match(
-                            plan["swapped_artist"], plan["swapped_title"],
-                            int(track["seconds"]), candidates,
-                            ref_raw_title=plan["raw_title"], ref_isrc=isrc,
-                        )
-                if found is None:
-                    found = _match_primary(candidates, preferred_isrc=preferred_isrc, tiers=(2,))
-                return found
-
-            def _ingest_batch(rows: list[dict], pool: list[dict], by_id: dict[str, dict]) -> list[dict]:
-                batch: list[dict] = []
-                batch_ids: set[str] = set()
-                for c in rows:
-                    cid = c.get("id")
-                    if not isinstance(cid, str) or not cid:
-                        continue
-                    if cid not in by_id:
-                        by_id[cid] = c
-                        pool.append(c)
-                    if cid not in batch_ids:
-                        batch_ids.add(cid)
-                        batch.append(c)
-                return batch
-
-            async def _select_clean_match(seed: dict, seed_source: TrackSource, rows: list[dict]) -> dict | None:
-                nonlocal decider_active
-                if decider_active and decider is not None:
-                    clean_batch = _ingest_batch(rows, [], {})
-                    if clean_batch:
-                        # Pass seed ISRC as preferred_isrc (not hard ref isrc): exact ISRC lookup already ran,
-                        # and clean search must admit same-recording reissues for the <=5s conflict guard below.
-                        seed_ref = {
-                            "source": seed_source.value,
-                            "artist": str(seed.get("artist") or ""),
-                            "title": str(seed.get("title") or ""),
-                            "channel": None,
-                            "duration_s": int(track["seconds"]),
-                            "isrc": None,
-                        }
-                        sel = await decider.select(
-                            seed_ref,
-                            [_bundle_cand_payload(c) for c in clean_batch],
-                            excluded_ids=[],
-                            preferred_isrc=normalize_isrc(seed.get("isrc")),
-                        )
-                        if sel is not None:
-                            winner = sel["winner"]
-                            if winner is None:
-                                return None
-                            return {c["id"]: c for c in clean_batch}.get(winner["id"])
-                        decider_active = False
-                return self._pick_catalog_match(
-                    seed["artist"], seed["title"], int(track["seconds"]), rows
-                )
-
-            async def _search_apple(q_term: str):
-                if TrackSource.APPLE_MUSIC in seen_sources or not self.has_apple_credentials():
-                    return None
-                return await asyncio.to_thread(
-                    self._search_apple_catalog_sync, q_term, 5, country, exact_storefront=True
-                )
-
-            async def _search_spotify(q_term: str):
-                if TrackSource.SPOTIFY in seen_sources or not self.has_spotify_credentials():
-                    return None
-                return await asyncio.to_thread(self._search_spotify_api_sync, q_term, 5, country)
-
-            apple_match: dict | None = None
-            spotify_match: dict | None = None
-            apple_pool: list[dict] = []
-            apple_by_id: dict[str, dict] = {}
-            spotify_pool: list[dict] = []
-            spotify_by_id: dict[str, dict] = {}
-            for q_term in queries:
-                want_apple_q = apple_match is None and TrackSource.APPLE_MUSIC not in seen_sources and self.has_apple_credentials()
-                want_spotify_q = spotify_match is None and TrackSource.SPOTIFY not in seen_sources and self.has_spotify_credentials()
-                if not want_apple_q and not want_spotify_q:
-                    break
-                apple_res, spotify_res = await asyncio.gather(
-                    _search_apple(q_term) if want_apple_q else asyncio.sleep(0, result=None),
-                    _search_spotify(q_term) if want_spotify_q else asyncio.sleep(0, result=None),
-                    return_exceptions=True,
-                )
-                if isinstance(apple_res, Exception):
-                    had_error = True
-                elif isinstance(apple_res, list) and apple_match is None:
-                    apple_batch = _ingest_batch(apple_res, apple_pool, apple_by_id)
-                    if decider_active and decider is not None:
-                        if apple_batch:
-                            sel = await decider.select(
-                                ref_payload,
-                                [_bundle_cand_payload(c) for c in apple_batch],
-                                excluded_ids=[],
-                                preferred_isrc=isrc,
-                            )
-                            if sel is not None:
-                                winner = sel["winner"]
-                                if winner is not None and winner["tier"] in (Tier.TIER_ISRC.value, Tier.TIER_1.value):
-                                    picked = apple_by_id.get(winner["id"])
-                                    if picked is not None:
-                                        apple_match = picked
-                            else:
-                                decider_active = False
-                                apple_match = _match_primary(apple_res, preferred_isrc=isrc, tiers=(1,))
-                    else:
-                        apple_match = _match_primary(apple_res, preferred_isrc=isrc, tiers=(1,))
-                if isinstance(spotify_res, Exception):
-                    had_error = True
-                elif isinstance(spotify_res, list) and spotify_match is None:
-                    spotify_batch = _ingest_batch(spotify_res, spotify_pool, spotify_by_id)
-                    preferred = normalize_isrc(apple_match.get("isrc")) if apple_match else isrc
-                    if decider_active and decider is not None:
-                        if spotify_batch:
-                            sel = await decider.select(
-                                ref_payload,
-                                [_bundle_cand_payload(c) for c in spotify_batch],
-                                excluded_ids=[],
-                                preferred_isrc=preferred,
-                            )
-                            if sel is not None:
-                                winner = sel["winner"]
-                                if winner is not None and winner["tier"] in (Tier.TIER_ISRC.value, Tier.TIER_1.value):
-                                    picked = spotify_by_id.get(winner["id"])
-                                    if picked is not None:
-                                        spotify_match = picked
-                            else:
-                                decider_active = False
-                                spotify_match = _match_primary(spotify_res, preferred_isrc=preferred, tiers=(1,))
-                    else:
-                        spotify_match = _match_primary(spotify_res, preferred_isrc=preferred, tiers=(1,))
-
-            if apple_match is None and apple_pool:
-                if decider_active and decider is not None:
-                    sel = await decider.select(
-                        ref_payload,
-                        [_bundle_cand_payload(c) for c in apple_pool],
-                        excluded_ids=[],
-                        preferred_isrc=isrc,
-                    )
-                    if sel is not None:
-                        winner = sel["winner"]
-                        if winner is not None:
-                            apple_match = apple_by_id.get(winner["id"])
-                    else:
-                        decider_active = False
-                        apple_match = _py_select_any(apple_pool, preferred_isrc=isrc)
-                else:
-                    apple_match = _py_select_any(apple_pool, preferred_isrc=isrc)
-
-            if spotify_match is None and spotify_pool:
-                preferred_sp = normalize_isrc(apple_match.get("isrc")) if apple_match else isrc
-                if decider_active and decider is not None:
-                    sel = await decider.select(
-                        ref_payload,
-                        [_bundle_cand_payload(c) for c in spotify_pool],
-                        excluded_ids=[],
-                        preferred_isrc=preferred_sp,
-                    )
-                    if sel is not None:
-                        winner = sel["winner"]
-                        if winner is not None:
-                            spotify_match = spotify_by_id.get(winner["id"])
-                    else:
-                        decider_active = False
-                        spotify_match = _py_select_any(spotify_pool, preferred_isrc=preferred_sp)
-                else:
-                    spotify_match = _py_select_any(spotify_pool, preferred_isrc=preferred_sp)
-
-            if apple_match and not spotify_match and TrackSource.SPOTIFY not in seen_sources and self.has_spotify_credentials():
-                if apple_match.get("isrc"):
-                    try:
-                        by_isrc = await asyncio.to_thread(self._lookup_spotify_by_isrc_sync, apple_match["isrc"], country)
-                        if by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds"), max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS):
-                            spotify_match = by_isrc[0]
-                    except Exception:
-                        had_error = True
-                if not spotify_match:
-                    clean_sp_q = f"{apple_match['artist']} {apple_match['title']}".strip()
-                    clean_sp_key = " ".join(clean_sp_q.casefold().split())
-                    if clean_sp_q and clean_sp_key not in seen_queries:
-                        seen_queries.add(clean_sp_key)
-                        try:
-                            by_clean = await asyncio.to_thread(self._search_spotify_api_sync, clean_sp_q, 5, country)
-                            if isinstance(by_clean, list) and by_clean:
-                                spotify_match = await _select_clean_match(
-                                    apple_match, TrackSource.APPLE_MUSIC, by_clean
-                                )
-                        except Exception:
-                            had_error = True
-            elif spotify_match and not apple_match and TrackSource.APPLE_MUSIC not in seen_sources and self.has_apple_credentials():
-                if spotify_match.get("isrc"):
-                    try:
-                        by_isrc = await asyncio.to_thread(
-                            self._lookup_apple_by_isrc_checked_sync, spotify_match["isrc"], country, exact_storefront=True
-                        )
-                        if by_isrc is None:
-                            had_error = True
-                        elif by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds"), max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS):
-                            apple_match = by_isrc[0]
-                    except Exception:
-                        had_error = True
-                if not apple_match:
-                    clean_ap_q = f"{spotify_match['artist']} {spotify_match['title']}".strip()
-                    clean_ap_key = " ".join(clean_ap_q.casefold().split())
-                    if clean_ap_q and clean_ap_key not in seen_queries:
-                        seen_queries.add(clean_ap_key)
-                        try:
-                            by_clean = await asyncio.to_thread(
-                                self._search_apple_catalog_sync, clean_ap_q, 5, country, exact_storefront=True
-                            )
-                            if isinstance(by_clean, list) and by_clean:
-                                apple_match = await _select_clean_match(
-                                    spotify_match, TrackSource.SPOTIFY, by_clean
-                                )
-                        except Exception:
-                            had_error = True
-
-            if (apple_match is None
-                    and _safe_country(country) != "US"
-                    and TrackSource.APPLE_MUSIC not in seen_sources
-                    and self.has_apple_credentials()):
-                us_q = us_bridge_query if decider_active else (
-                    plan["us_bridge_query"] if (plan := _get_py_plan()) is not None else None
-                )
-                if us_q:
-                    try:
-                        us_rows = await asyncio.to_thread(
-                            self._search_apple_catalog_sync, us_q, 5, "US", exact_storefront=True
-                        )
-                        us_hit: dict | None = None
-                        if isinstance(us_rows, list) and us_rows:
-                            if decider_active and decider is not None:
-                                us_batch = _ingest_batch(us_rows, [], {})
-                                if us_batch:
-                                    sel = await decider.select(
-                                        ref_payload,
-                                        [_bundle_cand_payload(c) for c in us_batch],
-                                        excluded_ids=[],
-                                        preferred_isrc=isrc,
-                                    )
-                                    if sel is not None:
-                                        winner = sel["winner"]
-                                        if winner is not None:
-                                            us_hit = {c["id"]: c for c in us_batch}.get(winner["id"])
-                                    else:
-                                        decider_active = False
-                                        us_hit = _py_select_any(us_rows, preferred_isrc=isrc)
-                            else:
-                                us_hit = _py_select_any(us_rows, preferred_isrc=isrc)
-                        if us_hit and us_hit.get("isrc"):
-                            by_isrc = await asyncio.to_thread(
-                                self._lookup_apple_by_isrc_checked_sync, us_hit["isrc"], country, exact_storefront=True
-                            )
-                            if by_isrc is None:
-                                had_error = True
-                            else:
-                                for cand in by_isrc:
-                                    if _duration_close(
-                                        track["seconds"], cand.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS
-                                    ):
-                                        apple_match = cand
-                                        break
-                    except Exception:
-                        had_error = True
-
-            if (apple_match and spotify_match
-                    and apple_match.get("isrc") and spotify_match.get("isrc")
-                    and apple_match["isrc"] != spotify_match["isrc"]):
-                compatible_reissue = (
-                    _duration_close(
-                        apple_match.get("seconds"),
-                        spotify_match.get("seconds"),
-                        max_delta=CROSS_SERVICE_MAX_DELTA_SECONDS,
-                    )
-                    and _editions_compatible(apple_match["title"], spotify_match["title"])
-                )
-                if not compatible_reissue:
-                    if abs(int(spotify_match["seconds"]) - int(track["seconds"])) < abs(int(apple_match["seconds"]) - int(track["seconds"])):
-                        apple_match = None
-                    else:
-                        spotify_match = None
 
             if apple_match:
                 isrc = isrc or normalize_isrc(apple_match.get("isrc"))
@@ -2887,11 +2139,236 @@ class TrackSearcher:
         if len(unique_ids) >= 2:
             recording_key = f"isrc:{isrc}" if isrc else f"track:{track_id}"
             self.store.link_recordings(recording_key, unique_ids, isrc=isrc)
-            for tid in unique_ids:
-                self.store.record_resolution(tid, "resolved")
-        else:
-            self.store.record_resolution(track_id, "error" if had_error else "single_source")
+        # A lookup that failed anywhere is not over, whatever it found.
+        status = "error" if had_error else "resolved" if len(unique_ids) >= 2 else "single_source"
+        for tid in unique_ids:
+            self.store.record_resolution(tid, status)
         return self.store.linked_recordings(track_id) or [track]
+
+    async def _find_catalog_siblings(
+        self,
+        decider: RecordingDecider,
+        plan: dict,
+        reference: dict,
+        track: dict,
+        *,
+        country: str,
+        seen_sources: frozenset[str],
+    ) -> tuple[dict | None, dict | None, bool]:
+        """The Apple Music and Spotify recordings of a measured YouTube track.
+
+        Only masc-radio-recording says which one is the same song. The first
+        question it does not answer ends the search and leaves both open, since a
+        recording found so far can lose to one it has not judged. The last value
+        says that a lookup failed or the program gave no answer, so the track is
+        tried again after RESOLUTION_RETRY_TTL.
+        """
+        unanswered = (None, None, True)
+        isrc = reference["isrc"]
+        want_apple = TrackSource.APPLE_MUSIC not in seen_sources and self.has_apple_credentials()
+        want_spotify = TrackSource.SPOTIFY not in seen_sources and self.has_spotify_credentials()
+        seen_queries = {" ".join(q.casefold().split()) for q in plan["queries"] if q.strip()}
+        had_error = False
+
+        def _by_id(rows: list[dict]) -> dict[str, dict]:
+            batch: dict[str, dict] = {}
+            for cand in rows:
+                cid = cand.get("id")
+                if isinstance(cid, str) and cid:
+                    batch.setdefault(cid, cand)
+            return batch
+
+        async def _select(ref: dict, batch: dict[str, dict], preferred_isrc: str | None) -> dict | None:
+            candidates = []
+            for cid, cand in batch.items():
+                sec = cand.get("seconds")
+                candidates.append({
+                    "id": cid,
+                    "artist": str(cand.get("artist") or ""),
+                    "title": str(cand.get("title") or ""),
+                    "duration_s": int(round(float(sec))) if type(sec) in (int, float) and math.isfinite(sec) else 0,
+                    "isrc": normalize_isrc(cand.get("isrc")),
+                    "playable": cand.get("duration_measured") is not False,
+                })
+            return await decider.select(ref, candidates, excluded_ids=[], preferred_isrc=preferred_isrc)
+
+        async def _select_clean_match(seed: dict, seed_source: TrackSource, rows: list[dict]) -> tuple[dict | None, bool]:
+            """The sibling of a catalogue match, and whether the program answered."""
+            batch = _by_id(rows)
+            if not batch:
+                return None, True
+            # Pass seed ISRC as preferred_isrc (not hard ref isrc): exact ISRC lookup already ran,
+            # and clean search must admit same-recording reissues for the <=5s conflict guard below.
+            seed_ref = {
+                "source": seed_source.value,
+                "artist": str(seed.get("artist") or ""),
+                "title": str(seed.get("title") or ""),
+                "channel": None,
+                "duration_s": int(track["seconds"]),
+                "isrc": None,
+            }
+            sel = await _select(seed_ref, batch, normalize_isrc(seed.get("isrc")))
+            if sel is None:
+                return None, False
+            winner = sel["winner"]
+            return (batch.get(winner["id"]) if winner is not None else None), True
+
+        apple_match: dict | None = None
+        spotify_match: dict | None = None
+        apple_pool: dict[str, dict] = {}
+        spotify_pool: dict[str, dict] = {}
+        for q_term in plan["queries"]:
+            want_apple_q = want_apple and apple_match is None
+            want_spotify_q = want_spotify and spotify_match is None
+            if not want_apple_q and not want_spotify_q:
+                break
+            apple_res, spotify_res = await asyncio.gather(
+                asyncio.to_thread(self._search_apple_catalog_sync, q_term, 5, country, exact_storefront=True)
+                if want_apple_q else asyncio.sleep(0, result=None),
+                asyncio.to_thread(self._search_spotify_api_sync, q_term, 5, country)
+                if want_spotify_q else asyncio.sleep(0, result=None),
+                return_exceptions=True,
+            )
+            # None is a storefront that could not be reached, not one without the song.
+            if isinstance(apple_res, Exception) or (want_apple_q and apple_res is None):
+                had_error = True
+            elif isinstance(apple_res, list) and (batch := _by_id(apple_res)):
+                for cid, cand in batch.items():
+                    apple_pool.setdefault(cid, cand)
+                sel = await _select(reference, batch, isrc)
+                if sel is None:
+                    return unanswered
+                winner = sel["winner"]
+                if winner is not None and winner["tier"] in _FIRST_TIERS:
+                    apple_match = apple_pool.get(winner["id"])
+            if isinstance(spotify_res, Exception):
+                had_error = True
+            elif isinstance(spotify_res, list) and (batch := _by_id(spotify_res)):
+                for cid, cand in batch.items():
+                    spotify_pool.setdefault(cid, cand)
+                sel = await _select(reference, batch, normalize_isrc(apple_match.get("isrc")) if apple_match else isrc)
+                if sel is None:
+                    return unanswered
+                winner = sel["winner"]
+                if winner is not None and winner["tier"] in _FIRST_TIERS:
+                    spotify_match = spotify_pool.get(winner["id"])
+
+        if apple_match is None and apple_pool:
+            sel = await _select(reference, apple_pool, isrc)
+            if sel is None:
+                return unanswered
+            winner = sel["winner"]
+            apple_match = apple_pool.get(winner["id"]) if winner is not None else None
+        if spotify_match is None and spotify_pool:
+            sel = await _select(reference, spotify_pool, normalize_isrc(apple_match.get("isrc")) if apple_match else isrc)
+            if sel is None:
+                return unanswered
+            winner = sel["winner"]
+            spotify_match = spotify_pool.get(winner["id"]) if winner is not None else None
+
+        if apple_match and not spotify_match and want_spotify:
+            if apple_match.get("isrc"):
+                try:
+                    by_isrc = await asyncio.to_thread(self._lookup_spotify_by_isrc_sync, apple_match["isrc"], country)
+                    if by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds"), max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS):
+                        spotify_match = by_isrc[0]
+                except Exception:
+                    had_error = True
+            if not spotify_match:
+                clean_sp_q = f"{apple_match['artist']} {apple_match['title']}".strip()
+                clean_sp_key = " ".join(clean_sp_q.casefold().split())
+                if clean_sp_q and clean_sp_key not in seen_queries:
+                    seen_queries.add(clean_sp_key)
+                    try:
+                        by_clean = await asyncio.to_thread(self._search_spotify_api_sync, clean_sp_q, 5, country)
+                    except Exception:
+                        by_clean, had_error = [], True
+                    if isinstance(by_clean, list):
+                        spotify_match, answered = await _select_clean_match(
+                            apple_match, TrackSource.APPLE_MUSIC, by_clean
+                        )
+                        if not answered:
+                            return unanswered
+        elif spotify_match and not apple_match and want_apple:
+            if spotify_match.get("isrc"):
+                try:
+                    by_isrc = await asyncio.to_thread(
+                        self._lookup_apple_by_isrc_checked_sync, spotify_match["isrc"], country, exact_storefront=True
+                    )
+                    if by_isrc is None:
+                        had_error = True
+                    elif by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds"), max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS):
+                        apple_match = by_isrc[0]
+                except Exception:
+                    had_error = True
+            if not apple_match:
+                clean_ap_q = f"{spotify_match['artist']} {spotify_match['title']}".strip()
+                clean_ap_key = " ".join(clean_ap_q.casefold().split())
+                if clean_ap_q and clean_ap_key not in seen_queries:
+                    seen_queries.add(clean_ap_key)
+                    try:
+                        by_clean = await asyncio.to_thread(
+                            self._search_apple_catalog_sync, clean_ap_q, 5, country, exact_storefront=True
+                        )
+                    except Exception:
+                        by_clean = None
+                    if by_clean is None:
+                        had_error = True
+                    else:
+                        apple_match, answered = await _select_clean_match(
+                            spotify_match, TrackSource.SPOTIFY, by_clean
+                        )
+                        if not answered:
+                            return unanswered
+
+        us_q = plan["us_bridge_query"]
+        if apple_match is None and want_apple and _safe_country(country) != "US" and us_q:
+            try:
+                us_rows = await asyncio.to_thread(self._search_apple_catalog_sync, us_q, 5, "US", exact_storefront=True)
+            except Exception:
+                us_rows = None
+            had_error = had_error or us_rows is None
+            us_batch = _by_id(us_rows or [])
+            us_hit: dict | None = None
+            if us_batch:
+                sel = await _select(reference, us_batch, isrc)
+                if sel is None:
+                    return unanswered
+                winner = sel["winner"]
+                us_hit = us_batch.get(winner["id"]) if winner is not None else None
+            if us_hit and us_hit.get("isrc"):
+                try:
+                    by_isrc = await asyncio.to_thread(
+                        self._lookup_apple_by_isrc_checked_sync, us_hit["isrc"], country, exact_storefront=True
+                    )
+                except Exception:
+                    by_isrc = None
+                if by_isrc is None:
+                    had_error = True
+                else:
+                    apple_match = next(
+                        (cand for cand in by_isrc if _duration_close(
+                            track["seconds"], cand.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS)),
+                        None,
+                    )
+
+        if (apple_match and spotify_match
+                and apple_match.get("isrc") and spotify_match.get("isrc")
+                and apple_match["isrc"] != spotify_match["isrc"]):
+            compatible_reissue = (
+                _duration_close(
+                    apple_match.get("seconds"),
+                    spotify_match.get("seconds"),
+                    max_delta=CROSS_SERVICE_MAX_DELTA_SECONDS,
+                )
+                and _editions_compatible(apple_match["title"], spotify_match["title"])
+            )
+            if not compatible_reissue:
+                if abs(int(spotify_match["seconds"]) - int(track["seconds"])) < abs(int(apple_match["seconds"]) - int(track["seconds"])):
+                    apple_match = None
+                else:
+                    spotify_match = None
+        return apple_match, spotify_match, had_error
 
     async def _mixed_catalog(
         self, rows: list[dict], label: str, shortlist: int, vault: MediaVault | None,

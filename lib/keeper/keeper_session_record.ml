@@ -239,7 +239,7 @@ let empty_history ~base_path ~keeper_name ~session_dir ~session_id =
       | Ok (_ :: _) | Error _ -> false)
   && (let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
       match Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id:keeper_name with
-      | Ok { anchor = None; turns_after_anchor = []; messages = [] } -> true
+      | Ok { anchor = None; turns_after_anchor = [] } -> true
       | Ok _ | Error _ -> false)
 ;;
 

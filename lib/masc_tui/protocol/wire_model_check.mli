@@ -40,11 +40,10 @@ type event = {
 }
 
 val path : string
-val event_name : string
 
 val body : spec list -> Yojson.Safe.t
 (** Of each step one account is asked: the first of its own that is on, or the
     first of the service's order. *)
 
-val decode : Yojson.Safe.t -> (event, string) result
+val decode : event:string -> Yojson.Safe.t -> (event, string) result
 (** One event of the answer. They do not come in the order of the steps. *)

@@ -176,7 +176,7 @@ let test_an_account_was_not_connected () =
             ]))
 
 let test_an_answer_came_or_did_not () =
-  let read text = Wire_model_check.decode (json text) in
+  let read text = Wire_model_check.decode ~event:"step" (json text) in
   Alcotest.(check bool) "it came" true
     (read {|{"step":0,"account":"glm-home","answered":true,"model":null,"seconds":1.8}|}
      = Ok
@@ -217,6 +217,31 @@ let test_an_answer_came_or_did_not () =
                ];
          })
 
+let test_a_login_is_begun () =
+  let sent into = Wire_model_login.start_body { into; rows = 24; columns = 80 } in
+  Alcotest.(check bool) "for a new account of a service" true
+    (sent (New_account "codex")
+     = json {|{"service":"codex","terminal_size":{"rows":24,"columns":80}}|});
+  Alcotest.(check bool) "or for an account that is connected" true
+    (sent (Account "codex-2")
+     = json {|{"integration_id":"codex-2","terminal_size":{"rows":24,"columns":80}}|})
+
+let test_a_login_is_followed () =
+  let read event text = Wire_model_login.decode ~event (json text) in
+  Alcotest.(check bool) "from its start to its end" true
+    (read "started" {|{"login_id":"l1","status":"running"}|} = Ok (Begun { login = "l1" })
+     && read "screen" {|{"text":"Sign in"}|}
+        = Ok (Wrote { is_screen = true; text = "Sign in" })
+     && read "device_code" {|{"login_id":"l1","code":"AB-12"}|}
+        = Ok (Page { address = None; code = Some "AB-12" })
+     && read "complete" {|{"login_id":"l1","status":"complete"}|}
+        = Ok (Signed_in { login = "l1" }));
+  Alcotest.(check bool) "or to why nobody signed in" true
+    (read "error" {|{"message":"why","login_id":"l1","status":"failed"}|}
+     = Ok (Not_signed_in "why"));
+  Alcotest.(check bool) "what it does not know is not passed over" true
+    (Result.is_error (read "resumed" "{}"))
+
 let test_an_account_lists_its_models () =
   Alcotest.(check bool) "what its server does not say is not made up" true
     (Wire_model_listing.decode
@@ -242,6 +267,11 @@ let () =
           Alcotest.test_case "what is sent" `Quick test_an_account_is_sent;
           Alcotest.test_case "it was connected" `Quick test_an_account_was_connected;
           Alcotest.test_case "it was not" `Quick test_an_account_was_not_connected;
+        ] );
+      ( "signing in",
+        [
+          Alcotest.test_case "it is begun" `Quick test_a_login_is_begun;
+          Alcotest.test_case "it is followed" `Quick test_a_login_is_followed;
         ] );
       ( "asking",
         [

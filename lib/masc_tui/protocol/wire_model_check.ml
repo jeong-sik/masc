@@ -27,7 +27,6 @@ type event = { step : int; outcome : outcome }
 
 let ( let* ) = Result.bind
 let path = "/api/v1/runtime/models/check"
-let event_name = "step"
 let body steps : Yojson.Safe.t = `Assoc [ ("steps", Wire_models_write.steps_json steps) ]
 
 (* The server has more of these, and says each of them in its message. *)
@@ -64,7 +63,10 @@ let outcome json =
       let* refusals = decode_list "refusals" Wire_models_answer.refusal items in
       Ok (Cannot_be_asked refusals)
 
-let decode json =
-  let* step = required_nonnegative_int_field json "step" in
-  let* outcome = outcome json in
-  Ok { step; outcome }
+let decode ~event json =
+  match event with
+  | "step" ->
+      let* step = required_nonnegative_int_field json "step" in
+      let* outcome = outcome json in
+      Ok { step; outcome }
+  | other -> Error (Printf.sprintf "event: unknown value %S" other)

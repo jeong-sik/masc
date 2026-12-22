@@ -128,7 +128,6 @@ the product.
 | [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
 | [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
 | [`slack_turn_admission`](slack_turn_admission/) | RFC `a-slack-guest-speaks-in-the-keepers-chat-queue` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
-| [`keeper_knowledge`](keeper_knowledge/) | `lib/keeper_knowledge/keeper_knowledge.ml` decides with the extraction what an answer changes, and `keeper_knowledge_store.ml` keeps the result in one SQLite file per Keeper. The server does not open the file before [layer 5 of the RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md#7-단계와-확인). |
 
 ### Keeper fork
 
@@ -323,88 +322,6 @@ keep them:
 The suite proves safety, not progress. A claim of an old lifetime stays
 until its branch is done, so a current main turn can wait for it. Taking
 each row to `J` is the runner's job.
-
-### Keeper knowledge
-
-`proofs/keeper_knowledge` models what a Keeper keeps in long-term memory,
-when an item stops applying, and what a turn receives
-([knowledge RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md)).
-The extraction is private to `lib/keeper_knowledge`, which offers
-`commit_answer`, `recall`, `valid` and `in_effect` with names in place of
-numbers. `test_keeper_knowledge_store` gives random answers to the SQLite
-store and to `Keeper_knowledge.commit`, which runs the extraction on the
-whole store in memory, and compares the two after each.
-[Lifecycle composition](keeper_knowledge/Composition.v) connects recall to
-the decisions that complete, return or cancel a Task and reopen a Goal.
-It assumes the host uses the resulting state for the right source. A
-reopened Goal still needs an active item, an admitted audience and enough
-room for its bound items.
-
-The same source read governs a whole answer. `closed_answer` lifts the
-single-operation write rule through every committed operation. If the
-source ended or cannot be read, every active item bound to it after the
-answer already existed unchanged before it. This permits retraction.
-The statement assumes the same source snapshot throughout the answer.
-The following inputs come from the host.
-
-- `src` reports what the store that owns each source says now. A Task in
-  Done or Cancelled, a Goal in Completed or Dropped, and a deleted source
-  read as `Ended`. A failed read reads as `Unreadable`.
-- The question builder marks each evidence unit with the one actor it was
-  private to, or none, and lists each row once. A question holds one
-  actor's private material at most: `writes_within_question` says a write
-  from such a question is scoped to that actor, `shared_turn_unchanged`
-  says the answer changes nothing a turn heard by anyone else receives,
-  and `two_actors_write_nothing` says a question with two actors'
-  material writes nothing. The writer copies each mark onto the
-  item's evidence, so the stored item carries its own privacy and the
-  reader asks nothing else.
-- `heard_by` is `Alone_with a` only when `a` is the one person who can see
-  the turn.
-- The host renders an item to `kbytes` bytes and gives each new item the
-  store's `next_id`. Ids are not reused.
-- One writer applies one answer at a time, and a commit is durable before
-  the next question is built. The theorems hold for the states this serial
-  run reaches. An answer commits whole or not at all
-  (`answer_all_or_nothing`); a refused answer leaves the read position, so
-  the host asks again.
-- `ranked` comes from a search engine and may name any id, in any order,
-  any number of times. `recall` keeps the first occurrence of each id and
-  drops unknown ids and items that are not in effect. The search engine
-  decides which non-core items are offered and in what order, never the
-  core.
-- The question builder decides what goes into `shown` and `units`.
-  `only_shown_changes` and `evidence_from_question` say the writer uses
-  nothing outside them, not that the model was shown enough.
-- The store reads for one answer the items its question shows and the
-  items of every core, not the whole file. `answer_needs_part` says the
-  refusals, the new items and the changed items are then those of the whole
-  store. `core_must_be_read` shows an answer that takes the core over its
-  capacity when the core is left out as well.
-- A question's units are every row after the read position up to `upto`.
-  Nothing in the writer checks that a question skipped no row.
-- Callers pass nonnegative integers; nothing in the extraction checks it.
-  `apply_op`, `run` and `resolve` skip the strict checks when called
-  directly, so callers use `commit_answer`, `recall`, `valid` and
-  `in_effect`.
-
-Each writer check is needed. `shown_guard_needed`, `evidence_guard_needed`,
-`active_guard_needed`, `source_guard_needed`, `privacy_guard_needed` and
-`capacity_guard_needed` each turn one check off and break a theorem the
-strict writer keeps.
-
-Only `Retract` ignores the state of an item's source. `Merge` needs every
-item it replaces to have an open source (`merge_targets_open`), so a merge
-cannot carry knowledge past the end of its source.
-
-Capacity is not part of `valid`, so lowering a capacity never stops a store
-from opening. `core_step` says no step grows a core past both its capacity
-and its size before the step, and `retract_not_full` says a retraction is
-never refused for capacity. `recall_bounded` assumes the core already fits
-its capacities.
-
-The suite proves safety, not quality. Whether the model proposes the right
-operations is measured by the RFC's evaluation contract.
 
 ### Verification reports
 

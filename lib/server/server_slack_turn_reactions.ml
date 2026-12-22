@@ -65,24 +65,21 @@ let superseded = function
 type target =
   { channel_id : string
   ; message_ts : string
+  ; route : Keeper_continuation_channel.t
   }
 
-(* The Slack gateway writes every source it submits through this codec, so a
-   source that does not decode is not a Slack message. *)
+let target ~message_ts (route : Keeper_continuation_channel.t) =
+  match route with
+  | Slack { channel_id; _ } -> Some { channel_id; message_ts; route }
+  | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+    None
+;;
+
 let target_of_source source =
   match Keeper_chat_operation_payload.source_of_json source with
   | Error _ -> None
   | Ok { Keeper_chat_operation_payload.continuation_channel; external_message_id; _ } ->
-    (match continuation_channel, external_message_id with
-     | Keeper_continuation_channel.Slack { registration = Some _; _ }, Some _ -> None
-     | Keeper_continuation_channel.Slack { channel_id; registration = None; _ }, Some message_ts
-       -> Some { channel_id; message_ts }
-     | Keeper_continuation_channel.Slack _, None
-     | ( ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
-         | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
-         | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
-         | Keeper_continuation_channel.Unrouted _ )
-       , (Some _ | None) ) -> None)
+    Option.bind external_message_id (fun message_ts -> target ~message_ts continuation_channel)
 ;;
 
 let record_failure ~keeper_name ~target ~mark detail =
@@ -97,6 +94,7 @@ let record_failure ~keeper_name ~target ~mark detail =
    the message keeps its last shown state, and the next projection tries
    again. *)
 let replace ~clock ~token ~keeper_name target mark =
+  let authorize = Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route in
   let call_with mark call =
     match reaction mark with
     | Error detail -> Error detail
@@ -106,7 +104,7 @@ let replace ~clock ~token ~keeper_name target mark =
   in
   let put =
     call_with mark (fun ~name ->
-      Slack_rest_client.add_reaction ~clock ~token ~channel_id:target.channel_id
+      Slack_rest_client.add_reaction ~authorize ~clock ~token ~channel_id:target.channel_id
         ~timestamp:target.message_ts ~name ()
       |> Result.map (fun (_ : Slack_rest_client.reaction_outcome) -> ()))
   in
@@ -118,7 +116,7 @@ let replace ~clock ~token ~keeper_name target mark =
         (fun old ->
            match
              call_with old (fun ~name ->
-               Slack_rest_client.remove_reaction ~clock ~token ~channel_id:target.channel_id
+               Slack_rest_client.remove_reaction ~authorize ~clock ~token ~channel_id:target.channel_id
                  ~timestamp:target.message_ts ~name ()
                |> Result.map (fun (_ : Slack_rest_client.removal_outcome) -> ()))
            with
@@ -207,7 +205,11 @@ let apply ~clock ~(post : post) { keeper_name; work } =
     (match Server_slack_delivery_token.await ~keeper_name with
      | Error error ->
        record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
-     | Ok token -> replace ~clock ~token ~keeper_name target mark)
+     | Ok token ->
+       (* Progress is private to owner turns. The transport repeats this
+          check when adding the mark and retiring prior marks. *)
+       if Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route () then
+         replace ~clock ~token ~keeper_name target mark)
   | Tell (conversation, text) ->
     (match post_notice ~post ~keeper_name conversation ~text with
      | Ok () -> ()

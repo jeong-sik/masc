@@ -1344,27 +1344,26 @@ let test_discarded_draft_is_not_a_receipt () =
 let test_unclosed_stream_keeps_the_visible_receipt () =
   let module Stream = Slack_chat_stream in
   let rejected = Stream.Rejected { error = "invalid_blocks"; messages = [] } in
-  let refused = Error (Slack_rest_client.refusal_of_code "invalid_blocks") in
-  let run ~settles ~stop events =
+  let run ~stop events =
     let delivered = ref [] in
-    let calls = stream_calls_of_run ~settles ~stop ~now:(fun () -> 0.) events
+    let calls = stream_calls_of_run ~stop ~now:(fun () -> 0.) events
       ~on_visible_reply:(fun ~answer result ->
         delivered := (Option.is_some answer, Result.is_ok result) :: !delivered)
     in
     check (list (pair bool bool)) "answer remains delivered" [true,true] !delivered;
     calls
   in
-  let fallback = run ~settles:refused ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error rejected)
+  let fallback = run ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error rejected)
       (tool_call 0 "Read" @ [reply_details "Ready"; run_finished]) in
   check bool "definite refusal still sends the answer" true
     (List.mem "send blocks: Ready" fallback);
   let lost = Slack_rest_client.Other "stop acknowledgement lost" in
-  let already_sent = run ~settles:(Error lost)
+  let already_sent = run
       ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error (Stream.Transport lost))
       [reply_details "Ready"; run_finished] in
   check bool "no second copy of the acknowledged text" false
     (List.mem "send blocks: Ready" already_sent);
-  let removed = run ~settles:(Ok ())
+  let removed = run
       ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error (Stream.Rate_limited {retry_after_sec=None}))
       [said 0 "Hello "; reply_details "Hello world."; run_finished] in
   check bool "deletion resolves the close" true (List.mem "delete: s1" removed)
@@ -1670,7 +1669,7 @@ let test_rate_limited_stop_reports_cleanup_and_visible_fallback () =
       (stream_calls_of_run ~now:(fun () -> 0.)
          ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
            Error (Slack_chat_stream.Rate_limited { retry_after_sec }))
-         ~delete:(fun ~ts:_ -> deletion) ~settles:deletion
+         ~delete:(fun ~ts:_ -> deletion)
          ~on_visible_reply:(fun ~answer result ->
            visible := (Option.is_some answer, Result.is_ok result) :: !visible)
          [ said 0 "Hello "; reply_details "Hello world."; run_finished ]);
@@ -1680,13 +1679,31 @@ let test_rate_limited_stop_reports_cleanup_and_visible_fallback () =
   run (Some 60.);
   run None
 
+let test_cleanup_cannot_reclassify_an_incomplete_answer () =
+  let detail = "operator-only cleanup detail" in
+  let lost = Slack_rest_client.Other detail in
+  let run events =
+    let calls = stream_calls_of_run ~settles:(Error lost) ~now:(fun () -> 0.)
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error (Slack_chat_stream.Transport lost))
+      events
+    in
+    check bool "no diagnostic in the channel" false
+      (List.exists (fun call -> contains call detail) calls)
+  in
+  run [said 0 "Ready "; reply_details "Ready now"; run_finished];
+  run [reply_details ("Ready\n\n" ^ table_of_values ["42"]); run_finished];
+  (* Posting a notice about a missing file does not deliver the file. *)
+  run [ Masc.Keeper_chat_events.Attachment_emitted
+          { attachment_id = "unavailable"; role = Attachment_assistant
+          ; tool_call_id = None; caption = None }
+      ; reply_details "Ready"; run_finished ]
+
 let test_rate_limited_rollover_preserves_the_stop_deadline () =
   let tool scope = tool_call scope (Printf.sprintf "t%d" scope) in
   let calls =
     stream_calls_of_run ~now:(fun () -> 0.)
       ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
         Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some 60. }))
-      ~settles:(Error (Slack_rest_client.refusal_of_code "ratelimited"))
       (List.concat_map tool (List.init 51 Fun.id) @ [reply_details "Done."; run_finished])
   in
   check (list string) "the other methods remain available during a stop pause"
@@ -3368,6 +3385,63 @@ let working_run picture =
     ; run_finished
     ]
 
+let cleanup_after_media ~file_count ~successful ~stop_refused ~receipt events =
+  with_made_picture @@ fun ~base_path picture ->
+  let module E = Masc.Keeper_chat_events in
+  let bus = E.create () and uploads = ref 0 and outcomes = ref [] and receipts = ref [] in
+  List.iter (E.publish bus)
+    (E.Run_started {run_id="run-answer";thread_id="thread"}
+     :: tool_call 0 "Read" @ events picture @ [run_finished]);
+  E.close bus;
+  let lost = Slack_rest_client.Other "operator-only delete failure" in
+  let stream_transport =
+    { S.start_stream = (fun ~chunks:_ -> Ok "draft")
+    ; append_stream = (fun ~ts:_ ~chunks:_ -> Ok ())
+    ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ ->
+        if stop_refused then Error (Slack_chat_stream.Rate_limited {retry_after_sec=None})
+        else Ok ())
+    ; delete_stream = (fun ~ts:_ -> Error lost) }
+  in
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path ~stream_transport
+    ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ -> incr uploads; Ok "F1")
+    ~send_plain:(fun ~content -> check bool "no diagnostic text" false
+      (contains content "operator-only"); Ok ())
+    ~send_blocks:(fun ~content ~blocks -> check bool "no diagnostic blocks" false
+      (contains (content ^ json_string (`List blocks)) "operator-only"); Ok ())
+    ~on_visible_reply:(fun ~answer r -> receipts := (answer,r)::!receipts)
+    ~on_send_result:(fun r -> outcomes := r::!outcomes)
+    ();
+  check int "shared files" file_count !uploads;
+  check bool "only the proven receipt" true (!receipts = receipt);
+  check (list bool) "delivery includes every requested item" [successful]
+    (List.map Result.is_ok !outcomes)
+
+let no_text = reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+
+let test_file_cleanup_only () =
+  cleanup_after_media ~file_count:1 ~successful:true ~stop_refused:false
+    ~receipt:[None, Ok ()] (fun picture -> [picture;no_text])
+
+let test_block_cleanup_only () =
+  cleanup_after_media ~file_count:0 ~successful:true ~stop_refused:true
+    ~receipt:[None, Ok ()] (fun _ -> [link_block;no_text])
+
+let test_silent_cleanup () =
+  cleanup_after_media ~file_count:0 ~successful:false ~stop_refused:false
+    ~receipt:[] (fun _ -> [no_text])
+
+let test_status_cleanup () =
+  cleanup_after_media ~file_count:0 ~successful:false ~stop_refused:true
+    ~receipt:[None, Ok ()] (fun _ -> [reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint ""])
+
+let test_partial_file_cleanup () =
+  let missing = Masc.Keeper_chat_events.Attachment_emitted
+      { attachment_id = "unavailable"; role = Attachment_assistant
+      ; tool_call_id = None; caption = None } in
+  cleanup_after_media ~file_count:1 ~successful:false ~stop_refused:false
+    ~receipt:[None, Error Connector_laws.Possibly_visible]
+    (fun picture -> [picture;missing;no_text])
+
 let test_a_reply_to_release_leaves_whole () =
   with_made_picture @@ fun ~base_path picture ->
   let asked = "asked: Here it is. + 1 blocks + files [made.png]" in
@@ -3794,6 +3868,18 @@ let () =
             test_a_refused_stream_sends_the_answer_as_a_message
         ; test_case "a refused stop reports cleanup and visible fallback separately" `Quick
             test_rate_limited_stop_reports_cleanup_and_visible_fallback
+        ; test_case "cleanup cannot reclassify an incomplete answer" `Quick
+            test_cleanup_cannot_reclassify_an_incomplete_answer
+        ; test_case "a shared file survives failed card cleanup" `Quick
+            test_file_cleanup_only
+        ; test_case "a posted block survives a refused stream close" `Quick
+            test_block_cleanup_only
+        ; test_case "silence does not confirm an answer" `Quick
+            test_silent_cleanup
+        ; test_case "a status does not confirm an answer" `Quick
+            test_status_cleanup
+        ; test_case "one shared file does not cover a missing one" `Quick
+            test_partial_file_cleanup
         ; test_case "rollover shares stop backoff with the next stream" `Quick
             test_rate_limited_rollover_preserves_the_stop_deadline
         ; test_case "replacement stops resume at the original deadline" `Quick

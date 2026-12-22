@@ -164,9 +164,9 @@ module For_testing : sig
     send_message:(reply_to_message_id:string option -> content:string -> (unit, error) result) ->
     send_embed:(reply_to_message_id:string option -> Discord_rest_client.embed -> (unit, error) result) ->
     ?destination:Keeper_chat_discord_media.destination ->
-    ?send_files:(reply_to_message_id:string option ->
+    ?prepare_files:(reply_to_message_id:string option ->
        files:(Discord_rest_client.upload * Discord_rest_client.upload list) ->
-       (unit, error) result) ->
+       ((unit -> (unit, error) result), string) result) ->
     ?show_activity:(unit -> (unit, error) result) ->
     ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?base_url:string ->

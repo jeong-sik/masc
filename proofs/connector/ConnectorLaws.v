@@ -724,3 +724,111 @@ Proof.
   destruct child; simpl; intros E; try discriminate; inversion E; subst;
     destruct slot; simpl; try discriminate; intros _; repeat constructor.
 Qed.
+
+(** Generated reply files may span several Discord messages. The encoder
+    checks the full wire cost. A file that cannot fit by itself has a
+    distinct refusal, so nothing in the admitted sequence disappears. *)
+Section UploadGroups.
+  Context {F E : Type}.
+  Variable check : F -> list F -> option E.
+
+  Inductive upload_group :=
+    | Upload_batch (first : F) (rest : list F)
+    | Upload_refused (file : F) (reason : E).
+
+  Definition start_upload file :=
+    match check file [] with
+    | None => Upload_batch file []
+    | Some reason => Upload_refused file reason
+    end.
+
+  (** The current group is at the head. Only that group's bounded list
+      is copied. The result is reversed exactly once. *)
+  Definition add_upload groups file :=
+    match groups with
+    | Upload_batch first rest :: earlier =>
+      let next := rest ++ [file] in
+      match check first next with
+      | None => Upload_batch first next :: earlier
+      | Some _ => start_upload file :: groups
+      end
+    | _ => start_upload file :: groups
+    end.
+
+  Definition group_uploads (files : list F) :=
+    rev_append (fold_left add_upload files []) [].
+
+  Definition upload_members group :=
+    match group with
+    | Upload_batch first rest => first :: rest
+    | Upload_refused file _ => [file]
+    end.
+
+  Definition upload_order groups := flat_map upload_members (rev groups).
+  Lemma start_upload_keeps_file file : upload_members (start_upload file) = [file].
+  Proof. unfold start_upload. destruct (check file []); reflexivity. Qed.
+
+  Lemma add_upload_at_end groups file :
+    upload_order (add_upload groups file) = upload_order groups ++ [file].
+  Proof.
+    unfold upload_order. destruct groups as [|[first rest|item reason] earlier].
+    - cbn [add_upload rev app flat_map]. rewrite start_upload_keeps_file. reflexivity.
+    - cbn [add_upload]. destruct (check first (rest ++ [file])).
+      + cbn [rev]. rewrite flat_map_app. cbn [flat_map].
+        now rewrite start_upload_keeps_file, app_nil_r.
+      + cbn [rev]. rewrite !flat_map_app. cbn [flat_map upload_members].
+        rewrite !app_nil_r, <- app_assoc. reflexivity.
+    - cbn [add_upload]. cbn [rev]. rewrite flat_map_app. cbn [flat_map].
+      now rewrite start_upload_keeps_file, app_nil_r.
+  Qed.
+
+  Lemma append_uploads files :
+    forall groups, upload_order (fold_left add_upload files groups) = upload_order groups ++ files.
+  Proof.
+    induction files as [|file rest IH]; intros groups; cbn [fold_left].
+    - now rewrite app_nil_r.
+    - rewrite IH, add_upload_at_end, <- app_assoc. reflexivity.
+  Qed.
+
+  Theorem upload_order_exact files :
+    flat_map upload_members (group_uploads files) = files.
+  Proof.
+    unfold group_uploads. rewrite rev_append_rev, app_nil_r.
+    exact (append_uploads files []).
+  Qed.
+
+  Definition checked_upload group :=
+    match group with
+    | Upload_batch first rest => check first rest = None
+    | Upload_refused file reason => check file [] = Some reason
+    end.
+
+  Lemma start_checked file : checked_upload (start_upload file).
+  Proof. unfold start_upload. destruct (check file []) eqn:Echeck; exact Echeck. Qed.
+
+  Lemma add_checked groups file :
+    Forall checked_upload groups -> Forall checked_upload (add_upload groups file).
+  Proof.
+    intros H. destruct groups as [|[first rest|item reason] earlier]; cbn [add_upload].
+    - constructor; [ apply start_checked | assumption ].
+    - destruct (check first (rest ++ [file])) eqn:Hnext.
+      + constructor; [ apply start_checked | assumption ].
+      + constructor; [ exact Hnext | inversion H; assumption ].
+    - constructor; [ apply start_checked | assumption ].
+  Qed.
+
+  Lemma append_checked files :
+    forall groups, Forall checked_upload groups ->
+      Forall checked_upload (fold_left add_upload files groups).
+  Proof.
+    induction files as [|file rest IH]; intros groups H; cbn [fold_left].
+    - assumption.
+    - apply IH. now apply add_checked.
+  Qed.
+
+  Theorem upload_decisions_exact files : Forall checked_upload (group_uploads files).
+  Proof.
+    unfold group_uploads. rewrite rev_append_rev, app_nil_r.
+    apply Forall_rev, append_checked. constructor.
+  Qed.
+End UploadGroups.

@@ -1082,8 +1082,15 @@ let boundary_of_string value =
 (* "masc-" and 24 random bytes as 48 hex characters: 53 characters. *)
 let boundary_random_bytes = 24
 
+let boundary_of_hex digits = Boundary ("masc-" ^ digits)
 let fresh_boundary () =
-  Boundary ("masc-" ^ Random_id.hex ~bytes:boundary_random_bytes)
+  boundary_of_hex (Random_id.hex ~bytes:boundary_random_bytes)
+
+(* Preflight counts exactly the same fixed-width hex fields as assembly.
+   It has no side effects, even when testing several partitions of a reply. *)
+let sizing_hex bytes = String.make (2 * bytes) '0'
+let sizing_boundary = boundary_of_hex (sizing_hex boundary_random_bytes)
+let sizing_nonce = Nonce (sizing_hex nonce_random_bytes)
 
 type upload_build_error = Boundary_in_payload
 
@@ -1219,14 +1226,14 @@ let message_payload ~message_fields ~reply_to_message_id ~allowed_user_mentions
     ~nonce:(Some nonce) files)
 ;;
 
-let checked_parts ~literal ~length ~payload files =
+let checked_parts ~literal ~length ~make_boundary ~payload files =
   let open Result.Syntax in
   match files with
   | [] ->
     let* () = check_message_size ~length [literal payload] in
     Ok None
   | _ :: _ ->
-    let boundary = fresh_boundary () in
+    let boundary = make_boundary () in
     let parts = multipart_parts ~literal boundary ~payload files in
     let* () = check_message_size ~length parts in
     Ok (Some (boundary, parts))
@@ -1234,12 +1241,14 @@ let checked_parts ~literal ~length ~payload files =
 
 let preflight ~payload files =
   Result.map (fun _ -> ())
-    (checked_parts ~literal:String.length ~length:Fun.id ~payload files)
+    (checked_parts ~literal:String.length ~length:Fun.id
+       ~make_boundary:(fun () -> sizing_boundary) ~payload files)
 ;;
 
 let rec assemble destination ~payload files =
   let open Result.Syntax in
-  let* multipart = checked_parts ~literal:Fun.id ~length:String.length ~payload files in
+  let* multipart = checked_parts ~literal:Fun.id ~length:String.length
+    ~make_boundary:fresh_boundary ~payload files in
   match multipart with
   | None -> Ok { destination; body = Json payload }
   | Some (boundary, parts) ->
@@ -1247,7 +1256,7 @@ let rec assemble destination ~payload files =
     else Ok { destination; body = Multipart (boundary, String.concat "" parts) }
 ;;
 
-let document_payload ~reply_to_message_id ~uploads presentation =
+let document_payload ~nonce ~reply_to_message_id ~uploads presentation =
   let open Result.Syntax in
   let* message_fields = Discord_document.fields presentation
     ~uploads:(List.map (fun (id, file) ->
@@ -1256,21 +1265,21 @@ let document_payload ~reply_to_message_id ~uploads presentation =
   let files = List.map snd uploads in
   let* payload = message_payload ~message_fields ~reply_to_message_id
     ~allowed_user_mentions:(Discord_document.mention_user_ids presentation)
-    ~nonce:(fresh_nonce ()) files in
+    ~nonce files in
   Ok (payload, files)
 ;;
 
 let preflight_document ~channel_id ?reply_to_message_id ~uploads presentation =
   let open Result.Syntax in
   let* _destination = snowflake_of_string channel_id in
-  let* payload, files = document_payload ~reply_to_message_id ~uploads presentation in
+  let* payload, files = document_payload ~nonce:sizing_nonce ~reply_to_message_id ~uploads presentation in
   preflight ~payload files
 ;;
 
 let prepare_document ~channel_id ?reply_to_message_id ~uploads presentation =
   let open Result.Syntax in
   let* destination = snowflake_of_string channel_id in
-  let* payload, files = document_payload ~reply_to_message_id ~uploads presentation in
+  let* payload, files = document_payload ~nonce:(fresh_nonce ()) ~reply_to_message_id ~uploads presentation in
   assemble destination ~payload files
 ;;
 
@@ -1278,12 +1287,16 @@ let build_document_request ~token { destination; body } =
   message_request ~token ~channel_id:destination body
 ;;
 
-let post_document ~authorize ?clock ~token document =
+let post_prepared ?clock ?timeout_sec ~token ~request_kind document =
   let url, headers, body = build_document_request ~token document in
+  request ?clock ?timeout_sec ~url ~headers ~body ~method_:`POST
+    ~request_id:(next_request_id request_kind) parse_response
+;;
+
+let post_document ~authorize ?clock ~token document =
   with_rate_limit_wait ~authorize ?clock (fun () ->
     let clock = match document.body with Json _ -> clock | Multipart _ -> None in
-    request ?clock ~url ~headers ~body ~method_:`POST
-      ~request_id:(next_request_id "document") parse_response)
+    post_prepared ?clock ~token ~request_kind:"document" document)
 ;;
 
 let file_payload ~content ~reply_to_message_id ~allowed_user_mentions ~nonce
@@ -1306,7 +1319,7 @@ let file_payload ~content ~reply_to_message_id ~allowed_user_mentions ~nonce
 let preflight_files ?content ?reply_to_message_id ?(allowed_user_mentions = []) ~files () =
   let open Result.Syntax in
   let* payload, files = file_payload ~content ~reply_to_message_id ~allowed_user_mentions
-    ~nonce:(fresh_nonce ()) ~files in
+    ~nonce:sizing_nonce ~files in
   preflight ~payload files
 ;;
 
@@ -1319,19 +1332,19 @@ let prepare_files ~channel_id ?content ?reply_to_message_id ?(allowed_user_menti
   assemble destination ~payload files
 ;;
 
-let post_upload ?clock ~timeout_sec ~token ~request_kind = function
-  | Error detail -> Error (Request_refused detail)
-  | Ok document ->
-    let url, headers, body = build_document_request ~token document in
-    request ?clock ~timeout_sec ~url ~headers ~body ~method_:`POST
-      ~request_id:(next_request_id request_kind) parse_response
+let post_prepared_files ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+    ~token document =
+  post_prepared ?clock ~timeout_sec ~token ~request_kind:"upload" document
 ;;
 
-let send_files ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+let send_files ?clock ?timeout_sec
     ~token ~channel_id ?content ?reply_to_message_id
     ?allowed_user_mentions ?nonce ~files () =
-  prepare_files ~channel_id ?content ?reply_to_message_id ?allowed_user_mentions ?nonce ~files ()
-  |> post_upload ?clock ~timeout_sec ~token ~request_kind:"upload"
+  let open Result.Syntax in
+  let* document = prepare_files ~channel_id ?content ?reply_to_message_id
+    ?allowed_user_mentions ?nonce ~files ()
+    |> Result.map_error (fun detail -> Request_refused detail) in
+  post_prepared_files ?clock ?timeout_sec ~token document
 
 (* ── Voice message ───────────────────────────────────────────────── *)
 
@@ -1421,5 +1434,7 @@ let prepare_voice_message ~channel_id ?reply_to_message_id clip =
 let send_voice_message ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec) ~token
     ~channel_id ?reply_to_message_id ~clip () =
-  prepare_voice_message ~channel_id ?reply_to_message_id clip
-  |> post_upload ?clock ~timeout_sec ~token ~request_kind:"voice"
+  let open Result.Syntax in
+  let* document = prepare_voice_message ~channel_id ?reply_to_message_id clip
+    |> Result.map_error (fun detail -> Request_refused detail) in
+  post_prepared ?clock ~timeout_sec ~token ~request_kind:"voice" document

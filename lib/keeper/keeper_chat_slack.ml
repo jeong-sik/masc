@@ -1322,6 +1322,7 @@ let adapter_loop_with_transport
         (external_block ())
   in
   let flush_pending_media ~items () =
+    let items = Lazy.force items in
     acc_media := Reply_media.empty;
     match upload_file, items with
     | _, [] -> false
@@ -2441,7 +2442,14 @@ let adapter_loop_with_transport
             []
           | Include_media -> List.rev !acc_blocks
         in
-        let items = Reply_media.items !acc_media in
+        (* Resolve and mask the file set once. The release callback can
+           suspend, so the upload must reuse the exact reviewed snapshot. *)
+        let items = lazy (
+          match base_path, final.media with
+          | Some base_path, Connector_laws.Include_media ->
+            Reply_media.items ~base_path ~keeper_name !acc_media
+          | None, _ | Some _, Omit_media -> [])
+        in
         let release =
           match release_reply with
           | None -> Ok ()
@@ -2450,6 +2458,7 @@ let adapter_loop_with_transport
               | Some (Keeper_chat_blocks.Connector_text text) -> text
               | None | Some (Connector_status _ | Connector_no_visible_reply) -> ""
             in
+            let items = Lazy.force items in
             match text, selected_blocks, items with
             | "", [], [] -> Ok ()
             | _ ->
@@ -2792,10 +2801,10 @@ let adapter_loop_with_transport
          | Keeper_chat_events.Attachment_user -> protect attachment_id
          | Keeper_chat_events.Attachment_tool
          | Keeper_chat_events.Attachment_assistant ->
-           attachment ~title:(Option.map redact caption) attachment_id);
+           attachment ~title:caption attachment_id);
         loop ()
     | Image_block { url; caption } ->
-        queue_media_url ~url ~title:(Option.map redact caption)
+        queue_media_url ~url ~title:caption
           ~external_block:(fun () -> external_image_block ~url ~caption);
         loop ()
     | Status_block { kind = _ } ->

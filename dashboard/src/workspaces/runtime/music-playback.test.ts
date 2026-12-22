@@ -33,8 +33,8 @@ interface Performance {
 const sounds = ({ notes, events }: Performance) => notes.map(({ id, port, channel, pitch }) => {
   const before = events.slice(0, events.findIndex(event => event.id === id))
     .filter(event => event.kind === 'channel' && event.port === port && (event.bytes[0]! & 15) === channel).map(event => event.bytes)
-  return [pitch, before.findLast(bytes => bytes[0]! >> 4 === 0xc)?.[1],
-    before.findLast(bytes => bytes[0]! >> 4 === 0xb && bytes[1] === 7)?.[2]]
+  return [pitch, before.filter(bytes => bytes[0]! >> 4 === 0xc).at(-1)?.[1],
+    before.filter(bytes => bytes[0]! >> 4 === 0xb && bytes[1] === 7).at(-1)?.[2]]
 })
 
 /** The page with one opened song, the songs it played and the pitches of each. */

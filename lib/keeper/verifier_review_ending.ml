@@ -3,6 +3,7 @@ type t =
   | Failed
   | Cancelled
   | Owner_lost
+  | Unrecorded
 [@@deriving enumerate]
 
 let cancelled_fact = "cancelled"
@@ -14,6 +15,7 @@ let label = function
   | Succeeded -> Some "succeeded"
   | Failed -> Some "failed"
   | Owner_lost -> Some "owner_lost"
+  | Unrecorded -> Some "unrecorded"
   | Cancelled -> None
 
 (* [all] is derived from the type, so an ending added later is read back as

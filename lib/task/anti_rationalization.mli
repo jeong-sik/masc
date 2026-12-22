@@ -97,11 +97,15 @@ type execution_owner =
   { keeper_name : string
   ; session_root : string
   ; on_execution_ready : runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result
+  ; report_may_remain : runtime_id:string -> bool
   }
 (** Stable original owner of review calls. Native references confirm ownership
     after locator publication; official references bind the existing session
     namespace before dispatch. The callback must confirm durable ownership
-    before provider effects. Neither reference grants replay authority. *)
+    before provider effects. Neither reference grants replay authority.
+    [report_may_remain] answers, for a call that ended with an unknown outcome,
+    whether its report may still be read from what this owner recorded: the
+    walk stops at such a call, and past any other it asks the next slot. *)
 (** The runtime that actually answered, not a lane alias requested by the
     caller. A successful dispatch without a verdict still names its owner. *)
 
@@ -176,14 +180,16 @@ type provider_rest =
 (** What one candidate's failure says about reviewing the same submission
     again with nothing changed by a producer or an operator.
     [Reviews_again]: the failure passes with time — a transient error
-    ({!Agent_core.Error.is_retryable}) or a path that rests until a time the
-    provider stated ({!provider_rest}). [Model_absent]: a retired or unknown
+    ({!Agent_core.Error.is_retryable}), a provider that said it is unavailable,
+    an official client that closed its connection or did not start, or a path
+    that rests until a time the provider stated ({!provider_rest}).
+    [Model_absent]: a retired or unknown
     model, permanent for the unchanged request. [Producer_must_act]: nothing
     that time alone changes. The walk reads this when the failure is
     reported. A result without a verdict names the [Reviews_again] candidates
     and every slot that answered without a report ({!No_report_call}) in
     [retryable_runtimes]; a retained walk ({!review_rendered}) empties that
-    list once one candidate's outcome is unknown. *)
+    list once it stops at a call whose outcome is unknown. *)
 type candidate_failure =
   | Reviews_again
   | Model_absent
@@ -204,9 +210,9 @@ type reply_report =
           [retryable_runtimes]. *)
 
 (** [Attempt_failed.failure] is the classification the walk computed for that
-    candidate. A retained walk empties [retryable_runtimes] once one
-    candidate's outcome is unknown, so this observation is where a host
-    retains the classification. *)
+    candidate. A retained walk empties [retryable_runtimes] once it stops at a
+    call whose outcome is unknown, so this observation is where a host retains
+    the classification. *)
 type execution_observation =
   | Admission_refused
   | Attempt_failed of
@@ -334,7 +340,7 @@ val build_prompt
 
 val review_rendered :
   generator_runtime:string option -> system_prompt:string ->
-  ?execution_owner:execution_owner ->
+  execution_owner:execution_owner ->
   ?on_execution:(execution_observation -> unit) ->
   ?on_verdict:(review_result -> unit) ->
   ?on_tool_result:(input:Yojson.Safe.t -> Tool_result.result -> unit) ->
@@ -344,9 +350,11 @@ val review_rendered :
 (** Execute a retained exact prompt through the same media delivery, lookup
     success projection, slot failover and structured verdict channel as
     {!review}. Both [system_prompt] and the review [prompt] are retained bytes.
-    Possible-dispatch unknown errors stop slot rotation and are observed
-    through [on_execution]; ordinary {!run} and {!review} keep their
-    existing policy. Does not read or re-render the current prompt registry. *)
+    Every failure is observed through [on_execution]. One whose outcome is
+    unknown stops slot rotation while its report may still be read
+    ([execution_owner.report_may_remain]). {!run} and {!review} have no such
+    owner and go on past it. Does not read or re-render the current prompt
+    registry. *)
 
 val run_retained :
   system_prompt:string -> prompt:string ->

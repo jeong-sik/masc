@@ -3,11 +3,12 @@
     The immutable original of one verifier review attempt
     ({!Verifier_review_original.t}) is a decision's input, not a record; this
     module stores exactly one original per attempt and reads it back as the
-    same value. Wakes restore that attempt. Only a known terminal transient
-    refusal, or a before-dispatch refusal over moved lookup authority or answer
-    format, authorizes a linked successor. The successor asks the same
-    question with the lookup authority current when it is prepared; it never
-    overwrites a previous attempt's record.
+    same value. Wakes restore that attempt until it is refused. A refusal is
+    what authorizes a linked successor: the attempt ended without a verdict, an
+    operator reconciled it, or its lookup authority or answer format moved
+    before dispatch. The successor asks the same question with the lookup
+    authority current when it is prepared; it never overwrites a previous
+    attempt's record.
 
     Storage goes through {!Lane_addon_tool_request_owner}, which persists the
     complete canonical request before any dispatch and reads it back through
@@ -112,19 +113,19 @@ val next_attempt :
     inventory for this verification. Independently bound foreign identities
     are excluded before semantic Original decoding; target failures remain
     errors and never authorize a fresh attempt.
-    New identities require a definite typed terminal retry, explicit operator
-    reconciliation of a repair-required attempt, or a
+    New identities require a refused frontier: an {!execution_refusal}, or a
     before-dispatch refusal whose closed evidence says the lookup authority or
     answer format moved, and a durably linked successor that asks the parent's
     question with the lookup authority current at allocation. [lookup] is
     forced only to allocate a new identity;
     restoring an intended successor uses its pinned body and never prepares
-    authority. A wake alone never allocates.
+    authority. A wake over a frontier that is not refused allocates nothing.
     The host holds its workspace process lease and serializes this verification
     through allocation, retain and dispatch. Missing inventory starts at zero;
     unreadable or malformed records never authorize a partial allocation.
     An execution refusal whose evidence cannot be read is an error. One that
-    names no runtime to review again keeps the frontier on its own attempt. *)
+    names no runtime to review again opens the next attempt too: the runtimes
+    it names say when the lane asks again by itself, not whether a wake may. *)
 
 type retained
 val original : retained -> Verifier_review_original.t
@@ -184,6 +185,13 @@ val operator_reconciliation_of_json :
 type execution_refusal =
   | Reviewer_refusal of Task.Anti_rationalization.review_result
   | Operator_reconciled of operator_reconciliation * Task.Anti_rationalization.review_result
+  | No_reviewer_reached
+      (** The run that dispatched the attempt ended before it recorded a
+          reviewer execution, so no reviewer was asked. There is no result to
+          keep. *)
+
+val no_reviewer_reached : Yojson.Safe.t
+(** The evidence that decodes as [No_reviewer_reached]. *)
 
 val execution_refusal_of_json : Yojson.Safe.t -> (execution_refusal, string) result
 

@@ -73,6 +73,7 @@ type execution_owner =
   { keeper_name : string
   ; session_root : string
   ; on_execution_ready : runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result
+  ; report_may_remain : runtime_id:string -> bool
   }
 
 type observer_outcome =
@@ -701,7 +702,8 @@ type provider_rest =
 
    [Reviews_again]: the failure passes with time. Either the call itself can
    be repeated as it is ([Agent_core.Error.is_retryable]: a dropped
-   transport, a 5xx, a deadline, a throttle), or the provider has stated when
+   transport, a 5xx, a deadline, a throttle), or what served the call went
+   away ([serving_side_went_away]), or the provider has stated when
    the candidate's path serves again and that time is still ahead. The walk
    records that statement when the provider refuses: the reset a hard quota
    states, or the reset of a spent usage window it reads after a 403 or after
@@ -856,12 +858,44 @@ let is_permanent_producer_action error =
      | Agent_core.Error.Internal_carried _ -> false)
 ;;
 
+(* The provider said it is unavailable, or the official client that carried the
+   call closed its connection or did not start. The failure route the Keeper
+   walk reads calls these a server failure. [Agent_core.Error.is_retryable]
+   answers [false] for them: it drives the retry loop inside one call, and that
+   call has nothing left to run on. A later review starts its own client. *)
+let serving_side_went_away error =
+  match
+    Keeper_runtime_failure_route.route_of_error
+      ~boundary:Keeper_runtime_failure_route.Agent_core_execution
+      error
+  with
+  | Keeper_runtime_failure_route.Retry_after_observed
+      { retry_class = Keeper_runtime_failure_route.Server_error; retry_after = _ } -> true
+  | Keeper_runtime_failure_route.Retry_after_observed
+      { retry_class =
+          ( Keeper_runtime_failure_route.Rate_limited
+          | Keeper_runtime_failure_route.Hard_quota _
+          | Keeper_runtime_failure_route.Provider_capacity
+          | Keeper_runtime_failure_route.Empty_completion _
+          | Keeper_runtime_failure_route.Network_transient
+          | Keeper_runtime_failure_route.Connection_not_opened
+          | Keeper_runtime_failure_route.Provider_timeout
+          | Keeper_runtime_failure_route.Local_admission_timeout )
+      ; retry_after = _
+      }
+  | Keeper_runtime_failure_route.Rotate_now _
+  | Keeper_runtime_failure_route.Exhausted_visible_alive _
+  | Keeper_runtime_failure_route.Wait_for_stated_release _ -> false
+;;
+
 let candidate_failure ~provider_rest ~runtime_id error =
   if Keeper_runtime_failure_route.core_error_is_model_absent error
   then Model_absent
   else if is_permanent_producer_action error
   then Producer_must_act
-  else if is_local_resource_exhaustion error || Agent_core.Error.is_retryable error
+  else if is_local_resource_exhaustion error
+          || Agent_core.Error.is_retryable error
+          || serving_side_went_away error
   then Reviews_again
   else (
     match provider_rest runtime_id with
@@ -933,9 +967,7 @@ let failure_certainty ~dispatch error =
     | Agent_core.Error.Agent _ | Mcp _ | Config _ | Serialization _ | Io _
     | Orchestration _ | Media _ | Internal _ -> Outcome_unknown
 
-type execution_policy = Ordinary_review | Retained_original
-
-let run_with_execution_policy ~execution_policy
+let run_walk
       ?execution_owner
       ?evaluator_runtime
       ?generator_runtime
@@ -1108,17 +1140,26 @@ let run_with_execution_policy ~execution_policy
                 ; "disposition", `String (Tool_result.string_of_disposition result) ] @ fields) ] in
          Agent_core.Types.Text (Yojson.Safe.to_string data) :: media
        in
-       let unknown_dispatch = ref false in
-       let must_preserve_original () = execution_policy=Retained_original && !unknown_dispatch in
+       (* An owned walk stops at a call whose outcome is unknown while its
+          report may still be read from what the owner recorded. Where nothing
+          can be read, stopping would only leave the next candidate unasked. *)
+       let report_may_remain ~runtime_id =
+         match execution_owner with
+         | None -> false
+         | Some owner -> owner.report_may_remain ~runtime_id
+       in
+       let stopped_at_original = ref false in
+       let must_preserve_original () = !stopped_at_original in
        (* The observation carries the same classification the walk keeps for
-          its own result, read once here. A retained walk empties its retry
-          list once one candidate's outcome is unknown
-          ([must_preserve_original]), so the observation is the only place a
-          host can retain why each candidate failed. *)
+          its own result, read once here. An owned walk empties its retry
+          list once it stops at an original ([must_preserve_original]), so the
+          observation is the only place a host can retain why each candidate
+          failed. *)
        let observe_failure ~runtime_id ~dispatch error =
          let certainty = failure_certainty ~dispatch error in
-         (match certainty with Outcome_unknown -> unknown_dispatch := true
-          | Before_dispatch | Definite_refusal -> ());
+         (match certainty with
+          | Outcome_unknown when report_may_remain ~runtime_id -> stopped_at_original := true
+          | Outcome_unknown | Before_dispatch | Definite_refusal -> ());
          let failure = candidate_failure ~provider_rest ~runtime_id error in
          on_execution (Attempt_failed {runtime_id;certainty;error;failure});
          failure
@@ -1149,11 +1190,12 @@ let run_with_execution_policy ~execution_policy
                ~report_tool_schema:report_review_verdict_schema
                ~lookup
                ~on_tool_result
-               ~attempt_continuation:(fun ~dispatch error ->
-                 match execution_policy,failure_certainty ~dispatch error with
-                 | Retained_original,Outcome_unknown -> Runtime_attempt_dispatch.Original_must_resolve
-                 | Ordinary_review,(Before_dispatch | Definite_refusal | Outcome_unknown)
-                 | Retained_original,(Before_dispatch | Definite_refusal) -> Runtime_attempt_dispatch.Next_may_dispatch)
+               (* The runtime walk reports a failure before it asks whether its
+                  next candidate may run. *)
+               ~attempt_continuation:(fun ~dispatch:_ _ ->
+                 if must_preserve_original ()
+                 then Runtime_attempt_dispatch.Original_must_resolve
+                 else Runtime_attempt_dispatch.Next_may_dispatch)
                ~on_runtime_attempt_error:
                  (fun ~runtime_id ~attempt:_ ~dispatch error ->
                     let failure = observe_failure ~runtime_id ~dispatch error in
@@ -1326,7 +1368,7 @@ let run_with_execution_policy ~execution_policy
 let run ?evaluator_runtime ?generator_runtime ?on_verdict ?on_tool_result ?sw
     ?system_prompt ?on_execution ~log_info ~log_warn ~render_prompt ?goal_blocks
     ~lookup ~provider_rest ~base_path () =
-  run_with_execution_policy ~execution_policy:Ordinary_review
+  run_walk
     ?evaluator_runtime ?generator_runtime ?on_verdict ?on_tool_result ?sw
     ?system_prompt ?on_execution ~log_info ~log_warn ~render_prompt ?goal_blocks
     ~lookup ~provider_rest ~base_path ()
@@ -1336,7 +1378,6 @@ let run ?evaluator_runtime ?generator_runtime ?on_verdict ?on_tool_result ?sw
    after the prompt string is the shared {!run}. *)
 let run_review
       ?execution_owner
-      ?(execution_policy=Ordinary_review)
       ?system_prompt
       ?on_execution
       ?evaluator_runtime
@@ -1376,7 +1417,7 @@ let run_review
              None)
   in
   let lookup_for_judge = lookup_with_evidence_observation lookup in
-  run_with_execution_policy ~execution_policy
+  run_walk
     ?execution_owner
     ?evaluator_runtime
     ?generator_runtime
@@ -1404,15 +1445,15 @@ let review ?evaluator_runtime ?generator_runtime ?on_verdict ?on_tool_result
     ~lookup ~provider_rest ~base_path req
 ;;
 
-let review_rendered ~generator_runtime ~system_prompt ?execution_owner ?on_execution ?on_verdict ?on_tool_result ?sw ~prompt ~lookup
+let review_rendered ~generator_runtime ~system_prompt ~execution_owner ?on_execution ?on_verdict ?on_tool_result ?sw ~prompt ~lookup
     ~provider_rest ~base_path req =
-  run_review ?execution_owner ?generator_runtime ~execution_policy:Retained_original ~system_prompt ?on_execution ?on_verdict ?on_tool_result ?sw ~render_prompt:(fun () -> Ok prompt)
+  run_review ~execution_owner ?generator_runtime ~system_prompt ?on_execution ?on_verdict ?on_tool_result ?sw ~render_prompt:(fun () -> Ok prompt)
     ~lookup ~provider_rest ~base_path req
 ;;
 
 let run_retained ~system_prompt ~prompt ?on_execution ?on_verdict ?on_tool_result ?sw
     ~log_info ~log_warn ~lookup ~provider_rest ~base_path () =
-  run_with_execution_policy ~execution_policy:Ordinary_review
+  run_walk
     ~system_prompt ?on_execution ?on_verdict ?on_tool_result ?sw
     ~log_info ~log_warn ~render_prompt:(fun () -> Ok prompt)
     ~lookup:(lookup_with_evidence_observation lookup) ~provider_rest ~base_path ()

@@ -18,8 +18,10 @@ val with_review_slot : (unit -> 'a) -> 'a
 val request_active_sweep : unit -> bool
 (** Wake the running completion authority for a [Whole_backlog] sweep (for
     example after a runtime.toml commit or operator CLI login repairs a
-    [verifier_exact] slot). Returns [true] when an active runtime received the
-    wake, [false] otherwise. *)
+    [verifier_exact] slot). The sweep asks every awaiting review that has no
+    verdict again, a refused one included; a review that runs now is looked at
+    again when it ends without a verdict. Returns [true] when an active runtime
+    received the wake, [false] otherwise. *)
 
 val verifier_lane_blocked_slots : unit -> string list option
 (** [Some slot_ids] when the most recent [verifier_exact] completion review
@@ -54,8 +56,9 @@ val reconcile_verification_original_r
   -> reason:string
   -> unit
   -> operator_reconciliation_result Masc_domain.masc_result
-(** Explicitly reconcile one repair-required [Dispatch_pending] verifier review
-    original for an [AwaitingVerification] Task. Requires an authoritative
+(** Explicitly reconcile one [Dispatch_pending] verifier review original that
+    requires repair, or that ended without a verdict and was left open, for an
+    [AwaitingVerification] Task. Requires an authoritative
     backlog read matching [expected_version], [expected_assignee] and
     [expected_verification_id] (re-verified under the backlog lock around the
     owner advance so no concurrent Task transition can race), refuses
@@ -231,11 +234,12 @@ module For_testing : sig
     | Superseded_by of { authority : string }
     | Stalled of stop_cause
 
-  val process_active_task :
-    task:Masc_domain.task -> assignee:string -> verification_id:string -> bool
-  (** Synchronously exercise the actual active runtime's review and outcome
-      consumer. [false] means no runtime is active. Tests suppress the submit
-      wake before using this entrypoint, so the same review cannot race it. *)
+  val process_active_task : task_id:string -> verification_id:string -> bool
+  (** Puts the verification in the active runtime's line and takes its turn at
+      once, without a review slot: the actual Task read, review and outcome
+      consumer. [false] means no runtime is active, or a look at the
+      verification was outstanding. Tests suppress the submit wake before using
+      this entrypoint, so the same review cannot race it. *)
 
   val retry_pending : task_id:string -> verification_id:string -> bool
   (** Observe whether the active runtime's shared retry batch names this
@@ -296,16 +300,17 @@ module For_testing : sig
     :  scope:scan_scope
     -> (review_key * 'a) list
     -> (review_key * 'a) list
-  (** The awaiting entries one wake is allowed to review. The submission hook
-      receives [task], [assignee] and [verification_id]; forwarding that identity
-      as [Targets] is what keeps one submission from re-reviewing every other
-      awaiting Task. The level read over the whole backlog re-ran a settled
+  (** The entries one wake is allowed to review, each verification once: one
+      that is awaited and also holds an uncommitted judgment is one look. The
+      submission hook receives [task], [assignee] and [verification_id];
+      forwarding that identity as [Targets] is what keeps one submission from
+      re-reviewing every other awaiting Task. The level read over the whole backlog re-ran a settled
       review on identical input until a producer acted (task-443, 2026-08-23: 45
       attempts in 5h against the same 1,012,551-byte atom).
 
-      [Whole_backlog] stays for boot recovery and for a failed backlog read,
-      which have no key to name. Pure, so the scope rule is checkable without a
-      backlog or an Eio runtime. *)
+      [Whole_backlog] stays for boot recovery and for a change of the
+      reviewers, which have no key to name. Pure, so the scope rule is checkable
+      without a backlog or an Eio runtime. *)
 
   val make_retry_scheduler
     :  sw:Eio.Switch.t

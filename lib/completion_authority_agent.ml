@@ -23,20 +23,12 @@ let host_package_id = "masc.completion-authority.review"
    cut. *)
 let judge_few_shot_examples = 3
 
-type review_key =
+type review_key = Completion_review_line.Key.t =
   { task_id : string
   ; verification_id : string
   }
 
-module Review_keys = Set.Make (struct
-  type t = review_key
-
-  let compare left right =
-    match String.compare left.task_id right.task_id with
-    | 0 -> String.compare left.verification_id right.verification_id
-    | order -> order
-  ;;
-end)
+module Review_keys = Set.Make (Completion_review_line.Key)
 
 type retry_batch =
   { keys : Review_keys.t
@@ -49,8 +41,8 @@ type runtime =
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
   ; wake : Eio.Condition.t
   ; sweep_pending : bool Atomic.t
-      (** A whole-backlog read is due. Boot recovery and a failed backlog read
-          are the only things that need one: they have no key to aim at. *)
+      (** A whole-backlog read is due: at boot, and when the reviewers changed
+          ([request_active_sweep]). Neither has a key to aim at. *)
   ; rejection_delivery_pending : bool Atomic.t
   ; rejection_retry_pending : bool Atomic.t
   ; targets : review_key list Atomic.t
@@ -62,8 +54,7 @@ type runtime =
       (** [Some] owns one interval timer and every retry admitted before its
           atomic drain. The timer flag cannot outlive or forget its work. *)
   ; retry_interval_sec : float
-  ; in_flight : review_key list Atomic.t
-  ; stalled_awaiting_slot : bool Atomic.t
+  ; line : Completion_review_line.t
   ; review_slots : Eio.Semaphore.t
   }
 
@@ -94,50 +85,37 @@ let review_key_equal left right =
   && String.equal left.verification_id right.verification_id
 ;;
 
-let claim_review (runtime : runtime) key =
-  let rec loop () =
-    let current = Atomic.get runtime.in_flight in
-    if List.exists (review_key_equal key) current
-    then false
-    else if Atomic.compare_and_set runtime.in_flight current (key :: current)
-    then true
-    else loop ()
-  in
-  loop ()
-;;
-
-let release_review (runtime : runtime) key =
-  let rec loop () =
-    let current = Atomic.get runtime.in_flight in
-    let next = List.filter (fun candidate -> not (review_key_equal candidate key)) current in
-    if List.length next = List.length current
-    then ()
-    else if Atomic.compare_and_set runtime.in_flight current next
-    then ()
-    else loop ()
-  in
-  loop ()
-;;
-
 (** What one wake of the daemon is allowed to look at. A submission and a
     retryable deferral both name the verification they mean, so they get
-    [Targets]. Boot and a failed backlog read have nothing to name, so they get
-    [Whole_backlog]. Keeping the two apart is what stops one submission from
-    re-reviewing every other awaiting Task. *)
+    [Targets]. Boot, a runtime configuration commit and an account login have
+    nothing to name, so they get [Whole_backlog]. Keeping the two apart is what
+    stops one submission from re-reviewing every other awaiting Task: a wake
+    asks a refused review again, so each one costs a review. *)
 type scan_scope =
   | Whole_backlog
   | Targets of review_key list
 
-(* Pure: the awaiting entries one scope admits. [Whole_backlog] admits all of
-   them; [Targets] admits only the named keys, and names a key at most once even
-   if it was requested repeatedly before the daemon woke. *)
+(* Pure: the entries one scope admits, each verification once. [Whole_backlog]
+   admits all of them; [Targets] admits only the named keys, however often each
+   was requested before the daemon woke. A verification its Task still awaits
+   can also hold a judgment without a confirmed commit. Admitted twice, its
+   second entry would be a wake kept on the run its first entry started. *)
 let entries_in_scope ~scope entries =
-  match scope with
-  | Whole_backlog -> entries
-  | Targets keys ->
-    List.filter
-      (fun (key, _) -> List.exists (review_key_equal key) keys)
+  let named key =
+    match scope with
+    | Whole_backlog -> true
+    | Targets keys -> List.exists (review_key_equal key) keys
+  in
+  let _, admitted =
+    List.fold_left
+      (fun (seen, admitted) ((key, _) as entry) ->
+         if named key && not (Review_keys.mem key seen)
+         then Review_keys.add key seen, entry :: admitted
+         else seen, admitted)
+      (Review_keys.empty, [])
       entries
+  in
+  List.rev admitted
 ;;
 
 let take_targets (runtime : runtime) =
@@ -640,10 +618,9 @@ type retry_scheduling =
     registry row and the WARN line are both read off this sum, so neither can
     say something the other does not. Only
     [Not_reviewed] can request a retry. Its authority is the evaluator's typed
-    candidate failures, or, for an attempt whose walk was cut before it
-    retained a result, the execution records that establish the attempt
-    produced no verdict ([Verifier_review_worker]); no other stop can ask for
-    one. *)
+    candidate failures, or, for a walk that stopped at a call whose outcome was
+    unknown, the execution records that establish the attempt produced no
+    verdict ([Verifier_review_worker]); no other stop can ask for one. *)
 type stop_cause =
   | Infrastructure_unavailable of
       { stage : Verification_run_registry.infrastructure_stage
@@ -657,10 +634,10 @@ type stop_cause =
       ; retryable_runtimes : string list
           (** Candidates whose typed failure passes with time: a transient
               error, or a provider rest whose end is known
-              ([Task.Anti_rationalization.review_result]). For an attempt
-              whose walk was cut, the runtimes whose executions ended without
-              a verdict. A non-empty list requests the retry, and their
-              recorded path rests date it. *)
+              ([Task.Anti_rationalization.review_result]). For a walk that
+              stopped at a call whose outcome was unknown, the runtimes whose
+              executions ended without a verdict. A non-empty list requests the
+              retry, and their recorded path rests date it. *)
       ; model_absent_runtimes : string list
           (** Candidates whose typed refusal was model-absence (a retired or
               unknown model): permanent for the unchanged request, excluded
@@ -678,9 +655,10 @@ type process_outcome =
 
 (* The one place that reads the review's retryability. The runtimes a
    non-verdict names are the only automatic-retry authority: candidates whose
-   typed failure passes with time, or the runtimes of an attempt whose walk
-   was cut. A review that names none leaves the next move to the producer,
-   the operator, or the whole-backlog sweep. *)
+   typed failure passes with time, or the runtimes whose executions ended
+   without a verdict when the walk stopped at an unknown outcome. A review that
+   names none leaves the next move to the producer, the operator, or the
+   whole-backlog sweep. *)
 let retry_request_of_stop_cause : stop_cause -> retry_request = function
   | Execution_pending _ -> Observe_original_requested
   | Not_reviewed { retryable_runtimes = _ :: _; _ } -> Retry_requested
@@ -709,7 +687,7 @@ let registry_outcome_of_stop_cause : stop_cause -> Verification_run_registry.out
 
 (* No verdict means nobody judged this submission. Whether the lane retries
    on its own is read off the evaluator's typed candidate failures that this
-   cause carries; the WARN line follows in [process_task], after the run row
+   cause carries; the WARN line follows in [run_claimed], after the run row
    is recorded and the scheduler has answered, so it describes the timer that
    exists rather than the one this attempt asked for. *)
 let not_reviewed_of_result (result : Task.Anti_rationalization.review_result) =
@@ -957,6 +935,7 @@ let commit_verdict_with_effects ~observe_original ~apply_original
         | W.Original_not_found -> "original absent"
         | W.Question_changed -> "the submitted question changed"
         | W.Authority_changed change -> Verifier_review_authority_change.to_string change
+        | W.Attempt_closed -> "the attempt is over without a verdict"
         | Authority_unavailable detail | Original_corrupt detail | Grants_mismatch detail | Execution_pending detail | Execution_repair_required detail
         | Persistence_unavailable detail -> detail)
     | Error (W.Apply_failed (Invalid_commit_intent detail)) -> Error detail
@@ -1401,15 +1380,16 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                | None, (Evaluator_unavailable | Structured_tool | Invalid_verdict) -> ());
               Ok (attempt,reviewed_original,result)
             in
-            (* An attempt refused before dispatch because
-               its lookup authority or answer format moved is asked again once
-               in this same processing. The walk opens the next attempt with the
+            (* An attempt refused before dispatch because its lookup authority
+               or answer format moved, and one an earlier run left without a
+               verdict, asked no reviewer in this processing. The question is
+               asked again once in it. The walk opens the next attempt with the
                authority this processing prepared, and the worker checks it
                against that same value. A second refusal keeps only its own
                record and waits for the next processing, as an unavailable
                lookup authority does. *)
             let run_result = match run_once () with
-              | Error (Verifier_review_worker.Authority_changed _) -> run_once ()
+              | Error (Verifier_review_worker.Authority_changed _ | Attempt_closed) -> run_once ()
               | (Ok _ | Error (Verifier_review_worker.Original_not_found | Original_corrupt _
                   | Authority_unavailable _ | Grants_mismatch _ | Question_changed
                   | Execution_pending _ | Execution_repair_required _ | Persistence_unavailable _)) as result ->
@@ -1418,6 +1398,8 @@ let process_task_once ?(registry=Verification_run_registry.global ())
             match run_result with
             | Error (Verifier_review_worker.Execution_pending detail) -> stop (Execution_pending {detail})
             | Error (Verifier_review_worker.Execution_repair_required detail) -> stop (Execution_repair_required {detail})
+            | Error Verifier_review_worker.Attempt_closed ->
+              stop (Execution_pending {detail="the attempt closed without asking a reviewer; the next attempt asks"})
             | Error (Verifier_review_worker.Authority_unavailable detail) ->
               defer_unavailable ~stage:Verification_run_registry.Lookup_surface ~detail
             | Error (Verifier_review_worker.Persistence_unavailable detail) ->
@@ -1504,8 +1486,8 @@ let process_task_once ?(registry=Verification_run_registry.global ())
     stop (Raised { detail = Printexc.to_string exn })
 ;;
 
-(* Boot and a failed backlog read have no key to aim at. Everything else does,
-   and must use [request_review] instead. *)
+(* Boot and a change of the reviewers have no key to aim at. Everything else
+   does, and must use [request_review] instead. *)
 let request_sweep (runtime : runtime) =
   Atomic.set runtime.sweep_pending true;
   Eio.Condition.broadcast runtime.wake
@@ -1530,6 +1512,14 @@ let request_review (runtime : runtime) key =
   in
   loop ();
   Eio.Condition.broadcast runtime.wake
+;;
+
+(* Gives back a claimed verification. A wake that came while it ran is asked for
+   again here, whoever held the claim. [true]: there was one. *)
+let release_review (runtime : runtime) key =
+  let woken = Completion_review_line.finish runtime.line key in
+  if woken then request_review runtime key;
+  woken
 ;;
 
 let queue_retry ~sw ~wait ~dispatch pending scope =
@@ -1603,7 +1593,8 @@ let retry_delay_sec ~retry_interval_sec ~now = function
    wait out a resting slot arms its own: joining the shared timer would fire
    it at the pulse, inside the rest, and arming the shared timer with the
    rest would hold back every serving key and sweep that joins after it. A
-   key reviewed twice is still one review at a time ([claim_review]). *)
+   key asked for twice still has one look outstanding
+   ([Completion_review_line]). *)
 let schedule_retry (runtime : runtime) key ~delay_sec =
   if Float.compare delay_sec runtime.retry_interval_sec > 0
   then (
@@ -1616,92 +1607,90 @@ let schedule_retry (runtime : runtime) key ~delay_sec =
   else schedule_retry_scope runtime ~delay_sec (Targets [ key ])
 ;;
 
-let schedule_sweep_retry (runtime : runtime) =
-  (* The backlog-read diagnostic already names this request. A duplicate
-     sweep shares the existing timer and needs no separate notification. *)
-  let (_ : retry_admission) =
-    schedule_retry_scope runtime ~delay_sec:runtime.retry_interval_sec Whole_backlog
-  in
-  ()
-;;
+(* How a turn at a verification ended. *)
+type turn =
+  | Reviewed of process_outcome
+  | Not_awaited
+  | Subject_unreadable of string
 
-let process_task (runtime : runtime) (task : Masc_domain.task) ~assignee ~verification_id =
-  let key = { task_id = task.id; verification_id } in
-  if claim_review runtime key
-  then (
+(* Takes [turn] at a verification the caller claimed, gives the claim back and
+   settles how the turn ended. *)
+let run_claimed (runtime : runtime) (key : review_key) turn =
+  let woken = ref false in
+  let ended =
+    (* fun-protect-finally-ok: [release_review] is non-suspending and must give
+       the claim back on normal completion, exception, or cancellation. *)
+    Fun.protect ~finally:(fun () -> woken := release_review runtime key) turn
+  in
+  (* A wake that came during the turn has asked for the next look already. A
+     timer beside it would ask for a second one. *)
+  let schedule ~delay_sec =
+    if !woken then Armed_timer, 0. else schedule_retry runtime key ~delay_sec, delay_sec
+  in
+  match ended with
+  | Reviewed (Committed | Superseded_by _) -> ()
+  | Not_awaited ->
+    Log.Misc.info
+      "completion review skipped: its Task no longer awaits it task_id=%s verification_id=%s"
+      key.task_id
+      key.verification_id
+  | Subject_unreadable detail ->
+    Log.Misc.error
+      "completion review could not read its Task or its retained judgment; it is looked at again task_id=%s verification_id=%s: %s"
+      key.task_id
+      key.verification_id
+      detail;
+    let (_ : retry_admission * float) = schedule ~delay_sec:runtime.retry_interval_sec in
+    ()
+  | Reviewed (Stalled cause) ->
     (* An evaluator failure that passes with time -- a transient error, or a
        path resting until a time its provider stated -- has no producer
        action that can legally advance the Task: it is still
        [AwaitingVerification]. Re-arm the application-owned scan after the
        durable run observation is recorded, then say in the log what the
-       scheduler did. Every other stall keeps the
-       producer/operator contract, and restart recovery still comes from
-       [start]'s initial pending scan. *)
-    let outcome : process_outcome =
-      Fun.protect
-        ~finally:(fun () -> release_review runtime key)
-        (fun () -> process_task_once runtime task ~assignee ~verification_id)
+       scheduler did. Every other stall keeps the producer/operator contract,
+       and restart recovery still comes from [start]'s initial pending scan.
+
+       A key requests a retry whenever one candidate's failure passes with
+       time, and a provider rest dates that retry at the rest's end rather
+       than stopping it. A key that requests none had only failures time does
+       not change -- a credential, a configuration, a refused request, an
+       account refusal or a quota with no stated end -- and no timer looks at
+       it again. A wake that can follow the repair does: a configuration
+       commit, an account login or a server start sweeps the backlog, and the
+       refused review opens its next attempt. Until one comes, that Task sits
+       in [AwaitingVerification] and a producer or operator must act. *)
+    let scheduling, delay_sec =
+      match !woken, retry_request_of_stop_cause cause with
+      | false, No_retry_requested -> Retry_not_requested, 0.
+      | true, (No_retry_requested | Retry_requested | Observe_original_requested)
+      | false, (Retry_requested | Observe_original_requested) ->
+        let admission, delay_sec =
+          schedule
+            ~delay_sec:
+              (retry_delay_sec
+                 ~retry_interval_sec:runtime.retry_interval_sec
+                 ~now:(Eio.Time.now runtime.clock)
+                 cause)
+        in
+        Retry_admitted admission, delay_sec
     in
-    match outcome with
-    | Committed ->
-      if Atomic.compare_and_set runtime.stalled_awaiting_slot true false
-      then request_sweep runtime
-    | Superseded_by _ -> ()
-    | Stalled cause ->
-      (match cause with
-       | Not_reviewed { retryable_runtimes = _ :: _; _ } ->
-         Atomic.set runtime.stalled_awaiting_slot true
-       | Not_reviewed { retryable_runtimes = []; _ }
-         when Option.is_some (verifier_lane_blocked_slots ()) ->
-         Atomic.set runtime.stalled_awaiting_slot true
-       | Not_reviewed { retryable_runtimes = []; _ }
-       | Infrastructure_unavailable _
-       | Commit_failed _
-       | Raised _
-       | Execution_pending _
-       | Execution_repair_required _ -> ());
-      (* A key requests a retry whenever one candidate's failure passes with
-         time, and a provider rest dates that retry at the rest's end rather
-         than stopping it. A key that requests none had only failures time
-         does not change -- a credential, a configuration, a refused request,
-         an account refusal or a quota with no stated end -- and nothing
-         schedules another look at it: the scope rule admits it again only
-         through a fresh submission, or through the sweep, which is armed at
-         boot and after a failed backlog read rather than on a timer. So that
-         Task sits in [AwaitingVerification] until a producer or operator
-         acts. *)
-      let delay_sec =
-        retry_delay_sec
-          ~retry_interval_sec:runtime.retry_interval_sec
-          ~now:(Eio.Time.now runtime.clock)
-          cause
-      in
-      let scheduling =
-        match retry_request_of_stop_cause cause with
-        | No_retry_requested -> Retry_not_requested
-        | Retry_requested | Observe_original_requested -> Retry_admitted (schedule_retry runtime key ~delay_sec)
-      in
-      (* The disposition is read after the scheduler answered, so the WARN
-         names a timer that exists. *)
-      announce_stall
-        ~task_id:task.id
-        ~verification_id
-        ~cause
-        ~disposition:
-          (let disposition = stall_disposition_of_scheduling ~retry_interval_sec:delay_sec scheduling in
-           match cause with
-           | Execution_pending _ ->
-             (match disposition with
-              | Verification_protocol.Retry_scheduled {delay} ->
-                Verification_protocol.Original_observation_scheduled {delay}
-              | Original_observation_scheduled _ | Original_repair_required | No_retry_armed -> disposition)
-           | Execution_repair_required _ -> Verification_protocol.Original_repair_required
-           | Infrastructure_unavailable _ | Commit_failed _ | Not_reviewed _ | Raised _ -> disposition))
-  else
-    Log.Misc.debug
-      "system LLM completion authority skipped duplicate in-flight review task_id=%s verification_id=%s"
-      task.id
-      verification_id
+    (* The disposition is read after the scheduler answered, so the WARN
+       names a timer that exists. *)
+    announce_stall
+      ~task_id:key.task_id
+      ~verification_id:key.verification_id
+      ~cause
+      ~disposition:
+        (let disposition = stall_disposition_of_scheduling ~retry_interval_sec:delay_sec scheduling in
+         match cause with
+         | Execution_pending _ ->
+           (match disposition with
+            | Verification_protocol.Retry_scheduled {delay} ->
+              Verification_protocol.Original_observation_scheduled {delay}
+            | Original_observation_scheduled _ | Original_repair_required | No_retry_armed -> disposition)
+         | Execution_repair_required _ -> Verification_protocol.Original_repair_required
+         | Infrastructure_unavailable _ | Commit_failed _ | Not_reviewed _ | Raised _ -> disposition)
 ;;
 
 (* The retained commits one scope recovers. A scope that names verifications
@@ -1710,7 +1699,7 @@ let process_task (runtime : runtime) (task : Masc_domain.task) ~assignee ~verifi
    named verification whose record cannot be read is logged here and nothing
    more is done for it in this wake; the others recover. That record stays
    unread until it is repaired or the store comes back: a whole-scope read
-   fails on it too. A scope that names nothing (boot, a failed backlog read)
+   fails on it too. A scope that names nothing (boot, a change of the reviewers)
    reads the scope whole. A fresh attempt is allocated on neither:
    [next_attempt] reads the scope. *)
 let pending_of_scope ~terminal_pending ~store ~scope ~installation_id ~package_id =
@@ -1753,14 +1742,87 @@ let recover_terminal_publications (runtime:runtime) ~registry ~scope =
     | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
     | Commit_unknown _ | Rejected _ | Subdividing _ | Subdivided _ -> None) pending in
   let count,failures=List.fold_left (fun (count,failures) (key,retained) ->
-    if not (claim_review runtime key) then count,failures else
-    let result=Fun.protect ~finally:(fun () -> release_review runtime key) (fun () ->
+    if not (Completion_review_line.claim runtime.line key) then count,failures else
+    let result=Fun.protect ~finally:(fun () -> ignore (release_review runtime key : bool)) (fun () ->
       Verifier_review_publication.recover_terminal ~store ~registry ~retained) in
     match result with
     | Ok _ -> count+1,failures
     | Error detail -> count,(key.verification_id ^ ": " ^ detail)::failures)
     (0,[]) (entries_in_scope ~scope terminal) in
   Ok (count,List.rev failures)
+;;
+
+(* The verification and the producer of a judgment retained without a confirmed
+   commit. [None] once its commit is settled. *)
+let uncommitted_subject retained =
+  match Lane_addon_request_progress.phase (Verifier_review_owner.progress retained) with
+  | Finished _ | Conflicted _ -> None
+  | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
+  | Commit_unknown _ | Rejected _ | Subdividing _ | Subdivided _ ->
+    let original = Verifier_review_owner.original retained in
+    let request = Verifier_review_original.review_request original in
+    Some
+      ( { task_id = request.Task.Anti_rationalization.task_id
+        ; verification_id = Verifier_review_original.verification_id original
+        }
+      , request.agent_name )
+;;
+
+let uncommitted_judgments (runtime : runtime) ~scope =
+  match pending_of_scope ~terminal_pending:Verifier_review_publication.needs_publication
+    ~store:(Lane_addon_store.of_config runtime.config) ~scope
+    ~installation_id:host_installation_id ~package_id:host_package_id with
+  | Error _ ->
+    Log.Misc.error "verifier original commit inventory unavailable; no commit recovery inferred";
+    []
+  | Ok pending -> List.filter_map uncommitted_subject pending
+;;
+
+(* The Task and producer a turn reviews. They are read when the turn begins:
+   while the verification stood in line, its producer may have submitted again
+   or the operator may have decided. A judgment retained without a confirmed
+   commit is settled whatever its Task awaits by then. *)
+let subject_of_turn (runtime : runtime) (key : review_key) =
+  let* inspection = Workspace.read_task_inspection_r runtime.config ~task_id:key.task_id in
+  match inspection with
+  | Workspace.Task_unobserved | Workspace.Task_deletion_recorded _ -> Ok None
+  | Workspace.Inspected_task { task; location = _ } ->
+    (match task.task_status with
+     | Masc_domain.AwaitingVerification { assignee; verification_id; _ }
+       when String.equal verification_id key.verification_id -> Ok (Some (task, assignee))
+     | Masc_domain.AwaitingVerification _
+     | Masc_domain.Todo
+     | Masc_domain.Claimed _
+     | Masc_domain.InProgress _
+     | Masc_domain.Done _
+     | Masc_domain.Cancelled _ ->
+       let kept, unreadable =
+         Verifier_review_owner.named_commits
+           ~terminal_pending:Verifier_review_publication.needs_publication
+           ~store:(Lane_addon_store.of_config runtime.config)
+           ~verification_ids:[ key.verification_id ]
+           ~installation_id:host_installation_id
+           ~package_id:host_package_id
+       in
+       (match unreadable with
+        | (_, error) :: _ -> Error (owner_load_error_detail error)
+        | [] ->
+          List.filter_map uncommitted_subject kept
+          |> List.find_opt (fun (judged, _) -> review_key_equal judged key)
+          |> Option.map (fun (_, producer) -> task, producer)
+          |> Result.ok))
+;;
+
+let take_turn (runtime : runtime) (key : review_key) =
+  if Completion_review_line.begin_turn runtime.line key
+  then
+    run_claimed runtime key (fun () ->
+      match subject_of_turn runtime key with
+      | Error detail -> Subject_unreadable detail
+      | Ok None -> Not_awaited
+      | Ok (Some (task, producer)) ->
+        Reviewed
+          (process_task_once runtime task ~assignee:producer ~verification_id:key.verification_id))
 ;;
 
 let process_scope (runtime : runtime) ~scope =
@@ -1773,16 +1835,19 @@ let process_scope (runtime : runtime) ~scope =
     Log.Misc.error
       "system LLM completion authority backlog read failed; pending tasks remain unresolved: %s"
       detail;
-    (* The read failed, so which keys are awaiting is unknown. Re-read the whole
-       backlog rather than guess. *)
-    schedule_sweep_retry runtime
+    (* The next read keeps the scope. A whole-backlog read in place of a named
+       one would ask every refused review again for one failed read. *)
+    let (_ : retry_admission) =
+      schedule_retry_scope runtime ~delay_sec:runtime.retry_interval_sec scope
+    in
+    ()
   | Ok backlog ->
-    let entries =
+    let awaiting =
       List.filter_map
         (fun (task : Masc_domain.task) ->
            match task.task_status with
-           | Masc_domain.AwaitingVerification { assignee; verification_id; _ } ->
-             Some ({ task_id = task.id; verification_id }, (task, assignee))
+           | Masc_domain.AwaitingVerification { verification_id; _ } ->
+             Some { task_id = task.id; verification_id }
            | Masc_domain.Todo
            | Masc_domain.Claimed _
            | Masc_domain.InProgress _
@@ -1790,39 +1855,20 @@ let process_scope (runtime : runtime) ~scope =
            | Masc_domain.Cancelled _ -> None)
         backlog.tasks
     in
-    let store=Lane_addon_store.of_config runtime.config in
-    let entries = match pending_of_scope
-      ~terminal_pending:Verifier_review_publication.needs_publication ~store ~scope
-      ~installation_id:host_installation_id ~package_id:host_package_id with
-      | Error _ ->
-        Log.Misc.error "verifier original commit inventory unavailable; no commit recovery inferred";
-        entries
-      | Ok pending -> List.fold_left (fun entries retained ->
-          let original=Verifier_review_owner.original retained in
-          let req=Verifier_review_original.review_request original in
-          let key={task_id=req.task_id;verification_id=Verifier_review_original.verification_id original} in
-          if List.exists (fun (present,_) -> review_key_equal present key) entries then entries
-          else match Lane_addon_request_progress.phase (Verifier_review_owner.progress retained) with
-            | Finished _ | Conflicted _ -> entries
-            | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-            | Commit_unknown _ | Rejected _ | Subdividing _ | Subdivided _ ->
-            match Workspace.read_task_inspection_r runtime.config ~task_id:req.task_id with
-            | Ok (Workspace.Inspected_task {task;location=_}) -> (key,(task,req.agent_name))::entries
-            | Error detail ->
-              Log.Misc.error "verifier pending commit Task observation unavailable: %s" detail; entries
-            | Ok (Task_unobserved | Task_deletion_recorded _) -> entries) entries pending in
+    let uncommitted = List.map fst (uncommitted_judgments runtime ~scope) in
     List.iter
-      (fun (key, (task, assignee)) ->
-         Eio.Fiber.fork ~sw:runtime.sw (fun () ->
-           Eio.Semaphore.acquire runtime.review_slots;
-           (* fun-protect-finally-ok: [Eio.Semaphore.release] is
-              non-suspending and must return the bounded review slot on
-              normal completion, exception, or cancellation. *)
-           Fun.protect
-             ~finally:(fun () -> Eio.Semaphore.release runtime.review_slots)
-             (fun () ->
-                process_task runtime task ~assignee ~verification_id:key.verification_id)))
-      (entries_in_scope ~scope entries)
+      (fun (key, ()) ->
+         if Completion_review_line.enter runtime.line key
+         then
+           Eio.Fiber.fork ~sw:runtime.sw (fun () ->
+             Eio.Semaphore.acquire runtime.review_slots;
+             (* fun-protect-finally-ok: [Eio.Semaphore.release] is
+                non-suspending and must return the bounded review slot on
+                normal completion, exception, or cancellation. *)
+             Fun.protect
+               ~finally:(fun () -> Eio.Semaphore.release runtime.review_slots)
+               (fun () -> take_turn runtime key)))
+      (entries_in_scope ~scope (List.map (fun key -> key, ()) (awaiting @ uncommitted)))
 ;;
 
 let request_rejection_delivery (runtime : runtime) =
@@ -1857,7 +1903,8 @@ let run (runtime : runtime) : [ `Stop_daemon ] =
   Eio.Condition.loop_no_mutex runtime.wake (fun () ->
     (* Targets first: a named verification is the common case and costs one
        backlog read for the batch that accumulated since the last wake. The
-       sweep stays for boot and for a failed read, which have no key to aim at. *)
+       sweep stays for boot and for a change of the reviewers, which have no
+       key to aim at. *)
     (match take_targets runtime with
      | [] -> ()
      | (_ :: _) as keys -> process_scope runtime ~scope:(Targets keys));
@@ -1906,8 +1953,7 @@ let make_runtime ~sw ~clock ~(config:Workspace_utils_backend_setup.config) =
     ; targets = Atomic.make []
     ; retry_pending = Atomic.make None
     ; retry_interval_sec = Env_config.Timeouts.maintenance_pulse_interval_sec ()
-    ; in_flight = Atomic.make []
-    ; stalled_awaiting_slot = Atomic.make false
+    ; line = Completion_review_line.create ()
     ; review_slots = shared_review_slots
     }
 
@@ -2008,7 +2054,7 @@ let reconcile_verification_original_r
     match claimed_runtime with
     | None -> Ok ()
     | Some runtime ->
-      if claim_review runtime key
+      if Completion_review_line.claim runtime.line key
       then Ok ()
       else
         Error
@@ -2081,7 +2127,9 @@ let reconcile_verification_original_r
   let reconciled =
     Fun.protect
       ~finally:(fun () ->
-        Option.iter (fun runtime -> release_review runtime key) claimed_runtime)
+        Option.iter
+          (fun runtime -> ignore (release_review runtime key : bool))
+          claimed_runtime)
       (fun () ->
          let* assignee, verification_id, _initial_version = check_backlog_awaiting () in
          let store = Lane_addon_store.of_config config in
@@ -2174,10 +2222,10 @@ let reconcile_verification_original_r
                   (Masc_domain.Task_error.InvalidState
                      "original verification execution settled a verdict; wait for completion authority commit"))
            | Pending_no_verdict ->
-             Error
-               (Masc_domain.Task
-                  (Masc_domain.Task_error.InvalidState
-                     "original verification execution ended without unsettled effects; automatic retry applies"))
+             (* The next turn at this review would close the attempt the same
+                way, but a review that could not save its result arms no timer,
+                so none may be coming. *)
+             Ok "the execution ended without a verdict and left no unsettled effect"
          in
          let evaluator_runtime =
            match
@@ -2351,10 +2399,14 @@ module For_testing = struct
     | Superseded_by of { authority : string }
     | Stalled of stop_cause
 
-  let process_active_task ~task ~assignee ~verification_id =
+  let process_active_task ~task_id ~verification_id =
     match Atomic.get active_runtime with
     | None -> false
-    | Some runtime -> process_task runtime task ~assignee ~verification_id; true
+    | Some runtime ->
+      let key = { task_id; verification_id } in
+      let in_line = Completion_review_line.enter runtime.line key in
+      if in_line then take_turn runtime key;
+      in_line
 
   let retry_pending ~task_id ~verification_id =
     match Atomic.get active_runtime with

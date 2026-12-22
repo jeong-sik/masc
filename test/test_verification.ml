@@ -558,6 +558,17 @@ let test_scan_scope_limits_a_submission_to_its_own_verification () =
     "boot recovery still reads everything"
     [ "task-443/vrf-1"; "task-465/vrf-9" ]
     (names (For_testing.entries_in_scope ~scope:For_testing.Whole_backlog entries));
+  (* An awaited verification whose judgment has no confirmed commit is found
+     twice, and is one review. *)
+  let found_twice = entries @ [ stuck, "producer-a" ] in
+  Alcotest.(check (list string))
+    "a sweep reviews each verification once"
+    [ "task-443/vrf-1"; "task-465/vrf-9" ]
+    (names (For_testing.entries_in_scope ~scope:For_testing.Whole_backlog found_twice));
+  Alcotest.(check (list string))
+    "a named target is reviewed once"
+    [ "task-443/vrf-1" ]
+    (names (For_testing.entries_in_scope ~scope:(For_testing.Targets [ stuck; stuck ]) found_twice));
   (* A re-submission carries a new verification_id, so it is a different key and
      is admitted; the stale key matches nothing and drops out on its own. *)
   Alcotest.(check (list string))
@@ -572,6 +583,35 @@ let test_scan_scope_limits_a_submission_to_its_own_verification () =
     []
     (names (For_testing.entries_in_scope ~scope:(For_testing.Targets []) entries))
 
+
+module Line = Masc.Completion_review_line
+
+let line_key : Line.Key.t = { task_id = "task-443"; verification_id = "vrf-1" }
+
+(* A verification waits in line once, and a wake that comes while it runs is
+   handed back when the run ends. *)
+let test_a_wake_during_a_review_is_kept () =
+  let line = Line.create () in
+  Alcotest.(check bool) "a wake stands in line" true (Line.enter line line_key);
+  Alcotest.(check bool) "a second wake takes no second place" false (Line.enter line line_key);
+  Alcotest.(check bool) "its turn comes" true (Line.begin_turn line line_key);
+  Alcotest.(check bool) "a wake during the run takes no place" false (Line.enter line line_key);
+  Alcotest.(check bool) "the run hands the wake back" true (Line.finish line line_key);
+  Alcotest.(check bool) "the wake stands in line" true (Line.enter line line_key);
+  Alcotest.(check bool) "its turn comes again" true (Line.begin_turn line line_key);
+  Alcotest.(check bool) "a run nobody woke hands nothing back" false (Line.finish line line_key)
+
+(* The operator settles a verification without standing in line. A place it had
+   there is not lost: the claim hands it back as a wake. *)
+let test_a_claim_keeps_the_place_it_takes () =
+  let line = Line.create () in
+  Alcotest.(check bool) "a wake stands in line" true (Line.enter line line_key);
+  Alcotest.(check bool) "a claim takes it over" true (Line.claim line line_key);
+  Alcotest.(check bool) "nobody else claims it meanwhile" false (Line.claim line line_key);
+  Alcotest.(check bool) "the place in line is gone" false (Line.begin_turn line line_key);
+  Alcotest.(check bool) "the claim hands the wake back" true (Line.finish line line_key);
+  Alcotest.(check bool) "a claim on an idle verification is free" true (Line.claim line line_key);
+  Alcotest.(check bool) "and hands nothing back" false (Line.finish line line_key)
 
 (* Release each real retry fiber explicitly, so simultaneous deferrals and
    arrivals during dispatch are exercised without a wall-clock delay. *)
@@ -702,7 +742,7 @@ let test_retry_batch_keeps_backlog_read_recovery () =
         let release = Eio.Stream.take timers in
         Alcotest.(check int) "read recovery and named retries share one timer" 1 !waits;
         Eio.Promise.resolve release ();
-        Alcotest.(check bool) "backlog read failure retains a whole-backlog retry" true
+        Alcotest.(check bool) "a failed whole-backlog read is read whole again" true
           (Eio.Stream.take delivered = Whole_backlog)))
     [ [ Targets [ a ]; Whole_backlog; Targets [ b ] ]
     ; [ Whole_backlog; Targets [ a ]; Targets [ b ] ]
@@ -5148,6 +5188,10 @@ let () =
         test_admission_reads_the_status;
       Alcotest.test_case "scan scope limits a submission to its own verification" `Quick
         test_scan_scope_limits_a_submission_to_its_own_verification;
+      Alcotest.test_case "a wake during a review is kept" `Quick
+        test_a_wake_during_a_review_is_kept;
+      Alcotest.test_case "a claim keeps the place it takes" `Quick
+        test_a_claim_keeps_the_place_it_takes;
       Alcotest.test_case "system LLM notes keep metadata only" `Quick
         test_system_llm_review_notes_are_metadata_only;
       Alcotest.test_case "unreadable evidence uses structured current contract" `Quick

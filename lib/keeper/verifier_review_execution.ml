@@ -87,11 +87,25 @@ let references ~original progress =
     | Commit_conflicted _ | Refused _ | Refusal_settled _ | Successor_intended _ | Successor_observed _ | Observer _ -> Ok refs) (Ok []) (P.events progress) in
   Ok (List.rev refs)
 
+let report_may_remain ~original progress ~runtime_id =
+  match references ~original progress with
+  | Error _ -> true
+  | Ok references ->
+    List.exists
+      (fun reference ->
+         String.equal reference.runtime_id runtime_id
+         &&
+         match reference.execution with
+         | Types_core.Native_execution _ -> true
+         | Official_session -> false)
+      references
+
 type no_verdict_cause = No_settled_report | Answer_format_moved
 
 type observation =
   | Awaiting
   | Repair_required of string
+  | No_execution
   | No_verdict of
       { first : string * Verifier_review_ending.t
       ; later : (string * Verifier_review_ending.t) list
@@ -163,7 +177,12 @@ let classify_journal_error = function
 let read_call ~base_path ~original reference =
   match reference.execution with
   | Types_core.Official_session ->
-    Call_repair "original official-client session requires operator reconciliation"
+    (* An official client's session runs inside the walk that opened it and
+       reports only to that walk. It keeps no journal, so once the walk is over
+       there is no report to read back and none can arrive. Its reviewer holds
+       read-only lookups and the report tool, so it leaves no effect either. *)
+    Call_ended {reference; ending = Verifier_review_ending.Unrecorded;
+      settled = []; reports = []; requested_reports = 0}
   | Native_execution {call_id} ->
     match session_root ~base_path original with
     | Error detail -> Call_repair detail
@@ -301,7 +320,7 @@ let observe ~base_path ~original progress =
                 | Call_awaiting | Call_unavailable _ | Call_repair _ -> None)
               readings
           with
-    | [] -> Ok (Repair_required "historical original has no durable execution locator")
+    | [] -> Ok No_execution
     | first :: later as ended ->
       let ending call = call.reference.runtime_id,call.ending in
       (* A report answers the answer format its original asked for. Once that

@@ -350,6 +350,45 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?
   ignore journal;
   !provider_calls,!handler_calls
 
+(* Reads the attempt's records the way a later wake does. The producer is
+   detached, so a result can only come from what the attempt retained. *)
+let reread ~base_path ~store =
+  let prepared = ref 0 in
+  let outcome = W.run_attempt ~store ~verification_id ~attempt:0 ~installation_id ~package_id
+    ~base_path ~prepare_authority:(fun () -> incr prepared;Error "producer VM is detached")
+    ~prepare_notes:(fun _ -> "unreachable") ~provider_rest:(fun _ -> AR.No_stated_rest) () in
+  Alcotest.(check int) "rereading prepares no producer access" 0 !prepared;
+  outcome
+
+let next_attempt ~store = O.next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup:current_lookup |> next_owner
+
+let expect_attempt_closed ~base_path ~store =
+  match reread ~base_path ~store with
+  | Error W.Attempt_closed -> ()
+  | Ok _ -> Alcotest.fail "rereading answered from the attempt"
+  | Error W.Original_not_found -> Alcotest.fail "rereading found no original"
+  | Error W.Question_changed -> Alcotest.fail "rereading found another question"
+  | Error (W.Authority_changed _) -> Alcotest.fail "rereading found a before-dispatch refusal"
+  | Error (W.Original_corrupt detail | Authority_unavailable detail | Grants_mismatch detail
+    | Execution_pending detail | Execution_repair_required detail | Persistence_unavailable detail) ->
+    Alcotest.failf "rereading did not close the attempt: %s" detail
+
+let execution_refusal ~store =
+  match P.phase (O.progress (load_attempt ~store)) with
+  | P.Rejected {P.stage=P.Execution;evidence} -> O.execution_refusal_of_json evidence |> get
+  | _ -> Alcotest.fail "the attempt did not retain an execution refusal"
+
+(* An attempt an earlier run left without a verdict is closed, and the wake that
+   closed it has no answer from it. The refusal it keeps names the runtimes in
+   [expected] for a retry. *)
+let check_closed label expected ~base_path ~store =
+  expect_attempt_closed ~base_path ~store;
+  match execution_refusal ~store with
+  | O.Reviewer_refusal {AR.verdict=None;gate=AR.Evaluator_unavailable;retryable_runtimes;_} ->
+    Alcotest.(check (list string)) label expected retryable_runtimes
+  | O.Reviewer_refusal _ | O.Operator_reconciled _ | O.No_reviewer_reached ->
+    Alcotest.fail "the closed attempt kept another refusal"
+
 let test_terminal_recovery_ignores_unavailable_producer () = with_fixture (fun env sw base_path store original current ->
   let first=run_native env sw ~base_path ~store ~original ~current [] in
   let second=run_native env sw ~base_path ~store ~original ~current [tool_call "verdict-1" valid] in
@@ -378,17 +417,13 @@ let test_invalid_report_is_not_a_verdict () = with_fixture (fun env sw base_path
   Alcotest.(check bool) "schema refusal was observed after a real provider response" true (providers>0);
   Alcotest.(check int) "schema rejection occurs before the handler" 0 handlers;
   match X.observe ~base_path ~original (O.progress !current) |> get with
-  | Repair_required _ -> () | Awaiting | No_verdict _ | Verdict _ -> Alcotest.fail "invalid report became a judgment")
-
-let test_historical_original_has_no_replay_authority () = with_fixture (fun _ _ base_path _ original current ->
-  match X.observe ~base_path ~original (O.progress !current) |> get with
-  | Repair_required _ -> () | Awaiting | No_verdict _ | Verdict _ -> Alcotest.fail "missing locator became recoverable")
+  | Repair_required _ -> () | Awaiting | No_execution | No_verdict _ | Verdict _ -> Alcotest.fail "invalid report became a judgment")
 
 let test_duplicate_report_cannot_recover () = with_fixture (fun env sw base_path store original current ->
   ignore (run_native env sw ~base_path ~store ~original ~current
     [tool_call "first" valid;tool_call "duplicate" valid]);
   match X.observe ~base_path ~original (O.progress !current) |> get with
-  | Repair_required _ -> () | Awaiting | No_verdict _ | Verdict _ -> Alcotest.fail "duplicate report supplied a verdict")
+  | Repair_required _ -> () | Awaiting | No_execution | No_verdict _ | Verdict _ -> Alcotest.fail "duplicate report supplied a verdict")
 
 let test_cancelled_reviewer_without_report_retries_as_a_successor () = with_fixture (fun env sw base_path store original current ->
   Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds (fun () ->
@@ -396,18 +431,10 @@ let test_cancelled_reviewer_without_report_retries_as_a_successor () = with_fixt
   (match X.observe ~base_path ~original (O.progress !current) |> get with
    | No_verdict {first=runtime_id,Verifier_review_ending.Cancelled;later=[];cause=X.No_settled_report} ->
      Alcotest.(check string) "the cancelled execution is named by its runtime" model_id runtime_id
-   | No_verdict _ | Awaiting | Repair_required _ | Verdict _ ->
+   | No_verdict _ | Awaiting | Repair_required _ | No_execution | Verdict _ ->
      Alcotest.fail "a settled cancellation without a report was not read as one ending without a verdict");
-  let prepared = ref 0 in
-  (match W.run_attempt ~store ~verification_id ~attempt:0 ~installation_id ~package_id
-    ~base_path ~prepare_authority:(fun () -> incr prepared;Error "producer VM is detached")
-    ~prepare_notes:(fun _ -> "unreachable") ~provider_rest:(fun _ -> AR.No_stated_rest) () with
-   | Ok (_, {AR.verdict=None;retryable_runtimes;_}) ->
-     Alcotest.(check (list string)) "the refusal names the cancelled runtime" [model_id] retryable_runtimes
-   | Ok _ | Error _ -> Alcotest.fail "cancelled original did not become a retryable refusal");
-  Alcotest.(check int) "recovery prepares no producer access" 0 !prepared;
-  Alcotest.(check int) "the owner walk opens the next attempt" 1
-    (O.next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup:current_lookup |> next_owner))
+  check_closed "the refusal names the cancelled runtime" [model_id] ~base_path ~store;
+  Alcotest.(check int) "the owner walk opens the next attempt" 1 (next_attempt ~store))
 
 (* The reviewer's reply asks for its report and the review is cancelled before
    that call starts: the journal holds a requested report and no settled one. *)
@@ -419,16 +446,10 @@ let test_reviewer_cancelled_before_its_report_starts_is_reviewed_again () = with
   (match X.observe ~base_path ~original (O.progress !current) |> get with
    | No_verdict {first=runtime_id,Verifier_review_ending.Cancelled;later=[];cause=X.No_settled_report} ->
      Alcotest.(check string) "the cancelled execution is named by its runtime" model_id runtime_id
-   | No_verdict _ | Awaiting | Repair_required _ | Verdict _ ->
+   | No_verdict _ | Awaiting | Repair_required _ | No_execution | Verdict _ ->
      Alcotest.fail "a requested report that never started was not read as an ending without a verdict");
-  (match W.run_attempt ~store ~verification_id ~attempt:0 ~installation_id ~package_id
-    ~base_path ~prepare_authority:(fun () -> Error "producer VM is detached")
-    ~prepare_notes:(fun _ -> "unreachable") ~provider_rest:(fun _ -> AR.No_stated_rest) () with
-   | Ok (_, {AR.verdict=None;retryable_runtimes;_}) ->
-     Alcotest.(check (list string)) "the refusal names the cancelled runtime" [model_id] retryable_runtimes
-   | Ok _ | Error _ -> Alcotest.fail "the cancelled original did not become a retryable refusal");
-  Alcotest.(check int) "the owner walk opens the next attempt" 1
-    (O.next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup:current_lookup |> next_owner))
+  check_closed "the refusal names the cancelled runtime" [model_id] ~base_path ~store;
+  Alcotest.(check int) "the owner walk opens the next attempt" 1 (next_attempt ~store))
 
 let test_reviewer_cancelled_inside_its_report_stays_a_repair () = with_fixture (fun env sw base_path store original current ->
   Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds (fun () ->
@@ -436,7 +457,7 @@ let test_reviewer_cancelled_inside_its_report_stays_a_repair () = with_fixture (
       [tool_call "cancelled-report" valid]));
   match X.observe ~base_path ~original (O.progress !current) |> get with
   | Repair_required _ -> ()
-  | Awaiting | No_verdict _ | Verdict _ ->
+  | Awaiting | No_execution | No_verdict _ | Verdict _ ->
     Alcotest.fail "a cancellation inside the report handler authorized a retry or a verdict")
 
 let test_reviewer_cancelled_after_its_report_keeps_the_verdict () = with_fixture (fun env sw base_path store original current ->
@@ -446,7 +467,7 @@ let test_reviewer_cancelled_after_its_report_keeps_the_verdict () = with_fixture
   match X.observe ~base_path ~original (O.progress !current) |> get with
   | Verdict {AR.verdict=Some (Approve reason);_} ->
     Alcotest.(check string) "the settled report is the verdict" "checked exact evidence" reason
-  | Verdict _ | Awaiting | Repair_required _ | No_verdict _ ->
+  | Verdict _ | Awaiting | Repair_required _ | No_execution | No_verdict _ ->
     Alcotest.fail "a cancellation after the settled report lost its verdict")
 
 (* The provider refuses the request that follows a settled report, so the run
@@ -462,7 +483,7 @@ let test_reviewer_failing_after_its_report_keeps_the_verdict () = with_fixture (
   match X.observe ~base_path ~original (O.progress !current) |> get with
   | Verdict {AR.verdict=Some (Approve reason);_} ->
     Alcotest.(check string) "the settled report is the verdict" "checked exact evidence" reason
-  | Verdict _ | Awaiting | Repair_required _ | No_verdict _ ->
+  | Verdict _ | Awaiting | Repair_required _ | No_execution | No_verdict _ ->
     Alcotest.fail "a failure after the settled report lost its verdict")
 
 (* The reviewer reports, and its next reply asks to report again. The review
@@ -475,7 +496,7 @@ let test_report_beside_one_that_never_started_is_not_a_verdict () = with_fixture
         env sw ~base_path ~store ~original ~current [tool_call "first-report" valid]));
   match X.observe ~base_path ~original (O.progress !current) |> get with
   | Repair_required _ -> ()
-  | Awaiting | No_verdict _ | Verdict _ ->
+  | Awaiting | No_execution | No_verdict _ | Verdict _ ->
     Alcotest.fail "a report beside a second, never started report supplied a verdict or a retry")
 
 let test_report_refused_by_the_gate_is_not_a_verdict () = with_fixture (fun env sw base_path store original current ->
@@ -485,7 +506,7 @@ let test_report_refused_by_the_gate_is_not_a_verdict () = with_fixture (fun env 
   Alcotest.(check int) "the gate kept the report from its handler" 0 handlers;
   match X.observe ~base_path ~original (O.progress !current) |> get with
   | Repair_required _ -> ()
-  | Awaiting | No_verdict _ | Verdict _ ->
+  | Awaiting | No_execution | No_verdict _ | Verdict _ ->
     Alcotest.fail "a report the gate refused supplied a verdict or a retry")
 
 let test_reports_from_two_executions_cannot_recover () = with_fixture (fun env sw base_path store original current ->
@@ -494,7 +515,7 @@ let test_reports_from_two_executions_cannot_recover () = with_fixture (fun env s
       (run_native env sw ~base_path ~store ~original ~current [tool_call id valid])) ["first";"second"];
   match X.observe ~base_path ~original (O.progress !current) |> get with
   | Repair_required _ -> ()
-  | Awaiting | No_verdict _ | Verdict _ ->
+  | Awaiting | No_execution | No_verdict _ | Verdict _ ->
     Alcotest.fail "one report from each of two executions supplied a verdict or a retry")
 
 let lost_writer_flag = "--reviewer-process-ends"
@@ -554,7 +575,7 @@ let test_reviewer_process_ending_before_any_report_ends_without_a_verdict () =
   after_reviewer_process_ends Before_any_report (fun ~base_path:_ ~store:_ -> function
     | X.No_verdict {first=runtime_id,Verifier_review_ending.Owner_lost;later=[];cause=X.No_settled_report} ->
       Alcotest.(check string) "the lost execution is named by its runtime" model_id runtime_id
-    | No_verdict _ | Awaiting | Repair_required _ | Verdict _ ->
+    | No_verdict _ | Awaiting | Repair_required _ | No_execution | Verdict _ ->
       Alcotest.fail "a journal whose writer is gone was not read as an ending without a verdict")
 
 (* The attempt is recorded before the handler runs, so the journal shows a
@@ -562,7 +583,7 @@ let test_reviewer_process_ending_before_any_report_ends_without_a_verdict () =
 let test_reviewer_process_ending_inside_its_report_stays_a_repair () =
   after_reviewer_process_ends Inside_the_report (fun ~base_path:_ ~store:_ -> function
     | X.Repair_required _ -> ()
-    | Awaiting | No_verdict _ | Verdict _ ->
+    | Awaiting | No_execution | No_verdict _ | Verdict _ ->
       Alcotest.fail "a report whose handler was running when its process ended authorized a retry or a verdict")
 
 (* One reply asked for two reports. The first settled; the second has no
@@ -571,27 +592,15 @@ let test_reviewer_process_ending_inside_its_report_stays_a_repair () =
 let test_reviewer_process_ending_between_two_reports_is_not_a_verdict () =
   after_reviewer_process_ends Between_two_reports (fun ~base_path:_ ~store:_ -> function
     | X.Repair_required _ -> ()
-    | Awaiting | No_verdict _ | Verdict _ ->
+    | Awaiting | No_execution | No_verdict _ | Verdict _ ->
       Alcotest.fail "the first of two requested reports supplied a verdict or a retry")
 
 let test_reviewer_process_ending_after_its_report_keeps_the_verdict () =
   after_reviewer_process_ends After_the_report (fun ~base_path:_ ~store:_ -> function
     | X.Verdict {AR.verdict=Some (Approve reason);_} ->
       Alcotest.(check string) "the settled report is the verdict" "checked exact evidence" reason
-    | Verdict _ | Awaiting | Repair_required _ | No_verdict _ ->
+    | Verdict _ | Awaiting | Repair_required _ | No_execution | No_verdict _ ->
       Alcotest.fail "the end of the process after the settled report lost its verdict")
-
-(* Reads the attempt's records the way a maintenance pulse does. The producer
-   is detached, so a result can only come from what the attempt retained. *)
-let reread ~base_path ~store =
-  let prepared = ref 0 in
-  let outcome = W.run_attempt ~store ~verification_id ~attempt:0 ~installation_id ~package_id
-    ~base_path ~prepare_authority:(fun () -> incr prepared;Error "producer VM is detached")
-    ~prepare_notes:(fun _ -> "unreachable") ~provider_rest:(fun _ -> AR.No_stated_rest) () in
-  Alcotest.(check int) "rereading prepares no producer access" 0 !prepared;
-  outcome
-
-let next_attempt ~store = O.next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup:current_lookup |> next_owner
 
 (* The provider refuses the only request, so the run ends as a failure and no
    report call exists. *)
@@ -612,6 +621,10 @@ let record_walk ?(result=unknown_outcome_result) ~store ~current candidates =
       ~candidates:(List.map (fun (runtime_id,certainty,error_category,failure) ->
         {Walk_result.runtime_id;certainty;error_category;failure}) candidates)))) |> owner
 
+let record_official_session ~store ~original ~current =
+  let session = X.capture ~original ~runtime_id:model_id ~execution:Types_core.Official_session |> get in
+  current := O.advance ~store !current (P.Execution_observed (Waiting session)) |> owner
+
 let record_walk_result ~store ~current failure =
   record_walk ~store ~current [model_id,AR.Outcome_unknown,"api",failure]
 
@@ -624,21 +637,10 @@ let check_stays_a_repair label ~base_path ~store =
    | _ -> Alcotest.fail "the repair changed what the attempt retained");
   Alcotest.(check int) "the frontier stays on the pending attempt" 0 (next_attempt ~store)
 
-let check_retryable label expected = function
-  | Ok (_, {AR.verdict=None;gate=AR.Evaluator_unavailable;retryable_runtimes;_}) ->
-    Alcotest.(check (list string)) label expected retryable_runtimes
-  | Ok _ -> Alcotest.fail "rereading returned a verdict or another gate"
-  | Error W.Original_not_found -> Alcotest.fail "rereading found no original"
-  | Error W.Question_changed -> Alcotest.fail "rereading found another question"
-  | Error (W.Authority_changed _) -> Alcotest.fail "rereading found a before-dispatch refusal"
-  | Error (W.Original_corrupt detail | Authority_unavailable detail | Grants_mismatch detail
-    | Execution_pending detail | Execution_repair_required detail | Persistence_unavailable detail) ->
-    Alcotest.failf "rereading retained no refusal: %s" detail
-
 let test_unknown_candidate_that_reviews_again_opens_the_next_attempt () = with_fixture (fun env sw base_path store original current ->
   fail_without_report env sw ~base_path ~store ~original ~current;
   record_walk_result ~store ~current AR.Reviews_again;
-  reread ~base_path ~store |> check_retryable "the candidate that reviews again is named" [model_id];
+  check_closed "the candidate that reviews again is named" [model_id] ~base_path ~store;
   (match P.phase (O.progress (load_attempt ~store)) with
    | P.Rejected {P.stage=P.Execution;evidence=`Assoc fields} ->
      (match List.assoc_opt "observations" fields with
@@ -646,24 +648,23 @@ let test_unknown_candidate_that_reviews_again_opens_the_next_attempt () = with_f
         (match Verifier_review_ending.of_observation observation with
          | Some (runtime_id,Verifier_review_ending.Failed) ->
            Alcotest.(check string) "the refusal keeps the runtime of the ended execution" model_id runtime_id
-         | Some (_,(Succeeded | Cancelled | Owner_lost)) | None ->
+         | Some (_,(Succeeded | Cancelled | Owner_lost | Unrecorded)) | None ->
            Alcotest.fail "the refusal does not keep how the execution ended")
       | Some _ | None -> Alcotest.fail "the refusal does not hold one observation per execution")
    | _ -> Alcotest.fail "the attempt did not retain an execution refusal");
   Alcotest.(check int) "the owner walk opens the next attempt" 1 (next_attempt ~store))
 
-let unknown_candidate_opens_no_attempt failure () = with_fixture (fun env sw base_path store original current ->
+let unknown_candidate_names_no_retry failure () = with_fixture (fun env sw base_path store original current ->
   fail_without_report env sw ~base_path ~store ~original ~current;
   record_walk_result ~store ~current failure;
-  (* The second reading restores the retained refusal. *)
-  List.iter (fun () ->
-    reread ~base_path ~store |> check_retryable "no runtime is named for a retry" []) [();()];
-  Alcotest.(check int) "the frontier stays on the refused attempt" 0 (next_attempt ~store))
+  (* The second reading meets the refusal the first one kept. *)
+  List.iter (fun () -> check_closed "no runtime is named for a retry" [] ~base_path ~store) [();()];
+  Alcotest.(check int) "the next wake asks again as the next attempt" 1 (next_attempt ~store))
 
-let test_unknown_candidate_left_to_the_producer_opens_no_attempt =
-  unknown_candidate_opens_no_attempt AR.Producer_must_act
-let test_unknown_candidate_whose_model_is_absent_opens_no_attempt =
-  unknown_candidate_opens_no_attempt AR.Model_absent
+let test_unknown_candidate_left_to_the_producer_names_no_retry =
+  unknown_candidate_names_no_retry AR.Producer_must_act
+let test_unknown_candidate_whose_model_is_absent_names_no_retry =
+  unknown_candidate_names_no_retry AR.Model_absent
 
 (* The shape a walk leaves when its first slot was refused for a time and its
    second ended unknown: both dispatched, so each has its own execution. The
@@ -676,7 +677,7 @@ let test_definite_refusal_before_the_unknown_candidate_is_reviewed_again () = wi
   record_walk ~store ~current
     [first_slot,AR.Definite_refusal,"rate_limit",AR.Reviews_again;
      model_id,AR.Outcome_unknown,"api",AR.Producer_must_act];
-  reread ~base_path ~store |> check_retryable "only the slot that reviews again is named" [first_slot];
+  check_closed "only the slot that reviews again is named" [first_slot] ~base_path ~store;
   (match P.phase (O.progress (load_attempt ~store)) with
    | P.Rejected {P.stage=P.Execution;evidence=`Assoc fields} ->
      (match List.assoc_opt "observations" fields with
@@ -695,13 +696,66 @@ let test_candidate_refused_before_dispatch_is_reviewed_again () = with_fixture (
   record_walk ~store ~current
     [never_dispatched,AR.Before_dispatch,"capacity",AR.Reviews_again;
      model_id,AR.Outcome_unknown,"api",AR.Producer_must_act];
-  reread ~base_path ~store |> check_retryable "the candidate refused before dispatch is named" [never_dispatched];
+  check_closed "the candidate refused before dispatch is named" [never_dispatched] ~base_path ~store;
   Alcotest.(check int) "the owner walk reads the refusal and opens the next attempt" 1 (next_attempt ~store))
 
-let test_unknown_candidate_without_an_execution_stays_a_repair () = with_fixture (fun env sw base_path store original current ->
+(* An execution is recorded before its request is sent, so the candidate that
+   recorded none sent nothing. Its typed failure decides, as for any other. *)
+let test_unknown_candidate_without_an_execution_is_read_by_its_failure () = with_fixture (fun env sw base_path store original current ->
   fail_without_report env sw ~base_path ~store ~original ~current;
-  record_walk ~store ~current ["unrecorded-runtime",AR.Outcome_unknown,"api",AR.Reviews_again];
-  check_stays_a_repair "an unknown candidate that left no execution chose a retry" ~base_path ~store)
+  record_walk ~store ~current
+    [model_id,AR.Definite_refusal,"api",AR.Producer_must_act;
+     "unrecorded-runtime",AR.Outcome_unknown,"internal",AR.Reviews_again];
+  check_closed "the candidate that reviews again is named" ["unrecorded-runtime"] ~base_path ~store;
+  Alcotest.(check int) "the owner walk reads the refusal and opens the next attempt" 1 (next_attempt ~store))
+
+(* A slot that answered without a report is serving, so it is a retry although
+   the slot after it left the walk with an unknown outcome and no retry of its
+   own. The first slot is a native execution, then an official client's session. *)
+let test_answer_without_a_report_before_an_unknown_candidate_is_named () =
+  let exercise answer = with_fixture (fun env sw base_path store original current ->
+    answer env sw ~base_path ~store ~original ~current;
+    record_walk ~store ~current ["unknown-runtime",AR.Outcome_unknown,"api",AR.Producer_must_act];
+    check_closed "the slot that answered is named" [model_id] ~base_path ~store;
+    Alcotest.(check int) "the owner walk reads the refusal and opens the next attempt" 1 (next_attempt ~store)) in
+  exercise (fun env sw ~base_path ~store ~original ~current ->
+    ignore (run_native env sw ~base_path ~store ~original ~current []));
+  exercise (fun _ _ ~base_path:_ ~store ~original ~current -> record_official_session ~store ~original ~current)
+
+(* An official client's session keeps no journal, and it reports only to the
+   walk that ran it. A walk that was cut leaves nothing to read and nothing that
+   can still report. *)
+let test_cut_official_session_is_reviewed_again () = with_fixture (fun _ _ base_path store original current ->
+  record_official_session ~store ~original ~current;
+  (match X.observe ~base_path ~original (O.progress !current) |> get with
+   | No_verdict {first=runtime_id,Verifier_review_ending.Unrecorded;later=[];cause=X.No_settled_report} ->
+     Alcotest.(check string) "the ended session is named by its runtime" model_id runtime_id
+   | No_verdict _ | Awaiting | Repair_required _ | No_execution | Verdict _ ->
+     Alcotest.fail "a cut official session was not read as an ending without a verdict");
+  check_closed "the session's runtime is named" [model_id] ~base_path ~store;
+  Alcotest.(check int) "the owner walk opens the next attempt" 1 (next_attempt ~store))
+
+(* The run ended after it recorded the dispatch and before any reviewer's
+   execution. A run that was cancelled marks that; a process that ended does
+   not. *)
+let test_attempt_without_an_execution_asked_no_reviewer () =
+  List.iter (fun cancelled -> with_fixture (fun _ _ base_path store original current ->
+    if cancelled then
+      current := O.advance ~store !current (P.Execution_observed (Outcome_unknown Walk_result.cancelled)) |> owner;
+    (match X.observe ~base_path ~original (O.progress !current) |> get with
+     | No_execution -> ()
+     | Awaiting | Repair_required _ | No_verdict _ | Verdict _ ->
+       Alcotest.fail "an attempt that recorded no execution was read as one that did");
+    (match W.diagnose_pending ~base_path !current with
+     | W.Pending_no_verdict -> ()
+     | Pending_awaiting | Pending_observation_unavailable _ | Pending_repair_required _ | Pending_verdict ->
+       Alcotest.fail "an attempt that asked no reviewer was left to the operator");
+    expect_attempt_closed ~base_path ~store;
+    (match execution_refusal ~store with
+     | O.No_reviewer_reached -> ()
+     | O.Reviewer_refusal _ | O.Operator_reconciled _ ->
+       Alcotest.fail "the closed attempt names a reviewer it never reached");
+    Alcotest.(check int) "the owner walk opens the next attempt" 1 (next_attempt ~store))) [false;true]
 
 let test_walk_result_that_already_names_a_retry_stays_a_repair () = with_fixture (fun env sw base_path store original current ->
   fail_without_report env sw ~base_path ~store ~original ~current;
@@ -719,8 +773,7 @@ let test_cancellation_after_the_walk_result_does_not_hide_it () = with_fixture (
   fail_without_report env sw ~base_path ~store ~original ~current;
   record_walk_result ~store ~current AR.Producer_must_act;
   current := O.advance ~store !current (P.Execution_observed (Outcome_unknown Walk_result.cancelled)) |> owner;
-  reread ~base_path ~store |> check_retryable "the walk's typed failure still decides" [];
-  Alcotest.(check int) "the frontier stays on the refused attempt" 0 (next_attempt ~store))
+  check_closed "the walk's typed failure still decides" [] ~base_path ~store)
 
 (* The observation a walk wrote before it retained each candidate's failure. *)
 let test_unknown_outcome_without_candidate_failures_stays_a_repair () = with_fixture (fun env sw base_path store original current ->
@@ -733,7 +786,7 @@ let test_unknown_outcome_without_candidate_failures_stays_a_repair () = with_fix
 (* No walk result was retained: the walk was cut after the execution ended. *)
 let test_cut_walk_whose_execution_failed_is_reviewed_again () = with_fixture (fun env sw base_path store original current ->
   fail_without_report env sw ~base_path ~store ~original ~current;
-  reread ~base_path ~store |> check_retryable "the ended execution's runtime is named" [model_id];
+  check_closed "the ended execution's runtime is named" [model_id] ~base_path ~store;
   Alcotest.(check int) "the owner walk opens the next attempt" 1 (next_attempt ~store))
 
 let test_cut_walk_whose_reviewer_replied_without_a_report_is_reviewed_again () = with_fixture (fun env sw base_path store original current ->
@@ -741,26 +794,31 @@ let test_cut_walk_whose_reviewer_replied_without_a_report_is_reviewed_again () =
     (run_native env sw ~base_path ~store ~original ~current []);
   (match X.observe ~base_path ~original (O.progress !current) |> get with
    | No_verdict {first=_,Verifier_review_ending.Succeeded;later=[];cause=X.No_settled_report} -> ()
-   | No_verdict _ | Awaiting | Repair_required _ | Verdict _ ->
+   | No_verdict _ | Awaiting | Repair_required _ | No_execution | Verdict _ ->
      Alcotest.fail "a reply without a report was not read as a success without a verdict");
-  reread ~base_path ~store |> check_retryable "the ended execution's runtime is named" [model_id];
+  check_closed "the ended execution's runtime is named" [model_id] ~base_path ~store;
   Alcotest.(check int) "the owner walk opens the next attempt" 1 (next_attempt ~store))
 
 let test_reviewer_process_ending_before_any_report_is_reviewed_again () =
   after_reviewer_process_ends Before_any_report (fun ~base_path ~store _ ->
-    reread ~base_path ~store |> check_retryable "the lost execution's runtime is named" [model_id];
+    check_closed "the lost execution's runtime is named" [model_id] ~base_path ~store;
     Alcotest.(check int) "the owner walk opens the next attempt" 1 (next_attempt ~store))
 
-let test_unreadable_execution_refusal_is_an_error () = with_fixture (fun _ _ _ store _ current ->
-  current := O.advance ~store !current (P.Refused {P.stage=P.Execution;evidence=`Assoc [
+let test_unreadable_execution_refusal_is_an_error () =
+  let unknown_ending = `Assoc [
     "schema",`String "verifier_review_refusal/v1";"certainty",`String "definite";
     "observations",`List [`Assoc ["fact",`String "ended_without_verdict";
       "runtime_id",`String model_id;"ending",`String "unheard-of"]];
-    "result",O.result_to_json {unknown_outcome_result with AR.retryable_runtimes=[model_id]}]}) |> owner;
-  match O.next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup:current_lookup with
-  | Error (O.Load (O.Corrupt_original _)) -> ()
-  | Ok _ | Error (O.Load (O.Load_store_unavailable _ | O.Not_found) | O.Lookup_unavailable _ | O.Question_changed) ->
-    Alcotest.fail "a refusal that cannot be read chose a frontier")
+    "result",O.result_to_json {unknown_outcome_result with AR.retryable_runtimes=[model_id]}] in
+  let reached_reviewer = match O.no_reviewer_reached with
+    | `Assoc fields -> `Assoc (fields @ ["runtime_id",`String model_id])
+    | _ -> Alcotest.fail "the evidence of an attempt that reached no reviewer is not an object" in
+  List.iter (fun evidence -> with_fixture (fun _ _ _ store _ current ->
+    current := O.advance ~store !current (P.Refused {P.stage=P.Execution;evidence}) |> owner;
+    match O.next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup:current_lookup with
+    | Error (O.Load (O.Corrupt_original _)) -> ()
+    | Ok _ | Error (O.Load (O.Load_store_unavailable _ | O.Not_found) | O.Lookup_unavailable _ | O.Question_changed) ->
+      Alcotest.fail "a refusal that cannot be read chose a frontier")) [unknown_ending;reached_reviewer]
 
 let test_reference_bindings_are_strict () = with_fixture (fun _ _ base_path _ original current ->
   let fact=X.capture ~original ~runtime_id:model_id ~execution:(Types_core.Native_execution {call_id="fixture-call"}) |> get in
@@ -840,7 +898,7 @@ let test_earlier_open_call_prevents_later_verdict_recovery () = with_fixture (fu
       Eio.Promise.await ready;
       ignore (run_native env sw ~base_path ~store ~original ~current [tool_call "later" valid]);
       (match X.observe ~base_path ~original (O.progress !current) |> get with
-       | Awaiting -> () | Repair_required _ | No_verdict _ | Verdict _ ->
+       | Awaiting -> () | Repair_required _ | No_execution | No_verdict _ | Verdict _ ->
          Alcotest.fail "later verdict bypassed the original still-open call");
       release_original ();Eio.Promise.await finished)))
 
@@ -862,9 +920,9 @@ let test_report_under_an_earlier_answer_format_is_not_read () =
   (match X.observe ~base_path ~original (O.progress !current) |> get with
    | No_verdict {first=runtime_id,Verifier_review_ending.Cancelled;later=[];cause=X.Answer_format_moved} ->
      Alcotest.(check string) "the ended execution is named by its runtime" model_id runtime_id
-   | No_verdict _ | Awaiting | Repair_required _ | Verdict _ ->
+   | No_verdict _ | Awaiting | Repair_required _ | No_execution | Verdict _ ->
      Alcotest.fail "a report under an earlier answer format was read, or its cause was not named");
-  check_retryable "the refusal names the runtime that ran" [model_id] (reread ~base_path ~store);
+  check_closed "the refusal names the runtime that ran" [model_id] ~base_path ~store;
   Alcotest.(check int) "the owner walk opens the next attempt" 1 (next_attempt ~store);
   let next = O.load_for_destination ~store ~verification_id ~attempt:1 ~installation_id ~package_id |> owner in
   Alcotest.(check string) "the next attempt asks for the current answer format"
@@ -887,23 +945,18 @@ let test_open_call_under_an_earlier_answer_format_is_awaited () =
       Eio.Promise.await ready;
       (match X.observe ~base_path ~original (O.progress !current) |> get with
        | Awaiting -> ()
-       | Repair_required _ | No_verdict _ | Verdict _ ->
+       | Repair_required _ | No_execution | No_verdict _ | Verdict _ ->
          Alcotest.fail "an open call under an earlier answer format was not awaited");
       release_call ();Eio.Promise.await finished)))
 
 let test_repair_under_an_earlier_answer_format_stays_a_repair () =
-  with_fixture ~edit:with_earlier_format (fun _ _ base_path _ original current ->
-    match X.observe ~base_path ~original (O.progress !current) |> get with
-    | Repair_required _ -> ()
-    | Awaiting | No_verdict _ | Verdict _ ->
-      Alcotest.fail "a missing locator under an earlier answer format became recoverable");
   with_fixture ~edit:with_earlier_format (fun env sw base_path store original current ->
     Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds (fun () ->
       ignore (run_native ~cancel_at:While_report_runs env sw ~base_path ~store ~original ~current
         [tool_call "cancelled-report" valid]));
     match X.observe ~base_path ~original (O.progress !current) |> get with
     | Repair_required _ -> ()
-    | Awaiting | No_verdict _ | Verdict _ ->
+    | Awaiting | No_execution | No_verdict _ | Verdict _ ->
       Alcotest.fail "an unsettled report under an earlier answer format authorized a retry")
 
 (* What the review read before it reported is read back from the execution's
@@ -919,7 +972,7 @@ let test_settled_calls_carry_what_the_review_read () =
       [call "fixture_read" "read-1" (`Assoc ["path",`String "evidence/run.log"])]);
     (match X.observe ~base_path ~original (O.progress !current) with
      | Ok (Verdict _) -> ()
-     | Ok (No_verdict _) -> Alcotest.fail "the reading review settled no verdict"
+     | Ok (No_execution | No_verdict _) -> Alcotest.fail "the reading review settled no verdict"
      | Ok Awaiting -> Alcotest.fail "a finished review is awaited"
      | Ok (Repair_required detail) | Error detail -> Alcotest.fail detail);
     (match X.settled_calls ~base_path ~original (O.progress !current) with
@@ -973,9 +1026,9 @@ let test_reviewer_process_ending_inside_granted_lookup_is_reviewed_again () =
     (match observation with
      | X.No_verdict {first=runtime_id,Verifier_review_ending.Owner_lost;later=[];cause=X.No_settled_report} ->
        Alcotest.(check string) "the lost lookup execution names its runtime" model_id runtime_id
-     | No_verdict _ | Awaiting | Repair_required _ | Verdict _ ->
+     | No_verdict _ | Awaiting | Repair_required _ | No_execution | Verdict _ ->
        Alcotest.fail "hard exit inside a granted read-only lookup tool was not read as an ending without a verdict");
-    reread ~base_path ~store |> check_retryable "the lost lookup runtime reviews again" [model_id];
+    check_closed "the lost lookup runtime reviews again" [model_id] ~base_path ~store;
     Alcotest.(check int) "the owner walk opens attempt 1" 1 (next_attempt ~store))
 
 let test_reviewer_cancelled_inside_granted_lookup_is_reviewed_again () =
@@ -987,9 +1040,9 @@ let test_reviewer_cancelled_inside_granted_lookup_is_reviewed_again () =
     (match X.observe ~base_path ~original (O.progress !current) |> get with
      | X.No_verdict {first=runtime_id,Verifier_review_ending.Cancelled;later=[];cause=X.No_settled_report} ->
        Alcotest.(check string) "the cancelled lookup execution names its runtime" model_id runtime_id
-     | No_verdict _ | Awaiting | Repair_required _ | Verdict _ ->
+     | No_verdict _ | Awaiting | Repair_required _ | No_execution | Verdict _ ->
        Alcotest.fail "cancellation inside a granted read-only lookup tool stayed a repair");
-    reread ~base_path ~store |> check_retryable "the cancelled lookup runtime reviews again" [model_id];
+    check_closed "the cancelled lookup runtime reviews again" [model_id] ~base_path ~store;
     Alcotest.(check int) "the owner walk opens attempt 1" 1 (next_attempt ~store))
 
 (* Negative control: an unsettled tool outside the original's granted read-only
@@ -1000,7 +1053,7 @@ let test_reviewer_process_ending_inside_ungranted_tool_stays_a_repair () =
      | X.Repair_required detail ->
        Alcotest.(check string) "unsettled effect detail preserved"
          "original execution has an unsettled effect" detail
-     | Awaiting | No_verdict _ | Verdict _ ->
+     | Awaiting | No_execution | No_verdict _ | Verdict _ ->
        Alcotest.fail "hard exit inside an ungranted tool bypassed repair");
     check_stays_a_repair "ungranted unsettled tool authorized a retry" ~base_path ~store)
 
@@ -1016,7 +1069,7 @@ let test_reviewer_process_ending_inside_ungranted_declared_lookup_stays_a_repair
      | X.Repair_required detail ->
        Alcotest.(check string) "ungranted declared lookup stays a repair"
          "original execution has an unsettled effect" detail
-     | Awaiting | No_verdict _ | Verdict _ ->
+     | Awaiting | No_execution | No_verdict _ | Verdict _ ->
        Alcotest.fail "hard exit inside an ungranted declared lookup bypassed repair");
     check_stays_a_repair "ungranted declared lookup authorized a retry" ~base_path ~store)
 
@@ -1062,7 +1115,7 @@ let test_multi_reference_live_call_wins_and_unavailable_is_not_repair () =
         Eio.Promise.await ready;
         (match X.observe ~base_path ~original (O.progress !current) with
          | Ok X.Awaiting -> ()
-         | Ok (Repair_required _ | No_verdict _ | Verdict _) | Error _ ->
+         | Ok (Repair_required _ | No_execution | No_verdict _ | Verdict _) | Error _ ->
            Alcotest.fail "earlier missing/official reference hid a later live native execution");
         Fun.protect
           ~finally:(fun () -> Fs_compat.set_fs env#fs)
@@ -1070,7 +1123,7 @@ let test_multi_reference_live_call_wins_and_unavailable_is_not_repair () =
             Fs_compat.clear_fs ();
             (match X.observe ~base_path ~original (O.progress !current) with
              | Error _ -> ()
-             | Ok (Awaiting | Repair_required _ | No_verdict _ | Verdict _) ->
+             | Ok (Awaiting | Repair_required _ | No_execution | No_verdict _ | Verdict _) ->
                Alcotest.fail "unavailable filesystem observer returned an authoritative observation");
             (match W.diagnose_pending ~base_path !current with
              | W.Pending_observation_unavailable _ -> ()
@@ -1082,7 +1135,7 @@ let test_multi_reference_live_call_wins_and_unavailable_is_not_repair () =
 (* [Completion_authority_agent.reconcile_verification_original_r] must refuse
    live native executions ([Pending_awaiting]), settled verdicts
    ([Pending_verdict]), and clean ended attempts ([Pending_no_verdict]). *)
-let test_reconcile_refuses_live_verdict_and_no_verdict_native_executions () =
+let test_reconcile_closes_only_an_attempt_that_can_no_longer_answer () =
   let host_installation = "masc.completion-authority" in
   let host_package = "masc.completion-authority.review" in
   let with_host_awaiting f =
@@ -1127,18 +1180,19 @@ let test_reconcile_refuses_live_verdict_and_no_verdict_native_executions () =
         let current = ref (O.advance ~store loaded P.Dispatch_intended |> owner) in
         f env sw config version base_path store original current))
   in
+  let reconcile config version =
+    Completion_authority_agent.reconcile_verification_original_r
+      config
+      ~operator_actor:"operator"
+      ~task_id:"task-001"
+      ~expected_assignee:"producer"
+      ~expected_version:version
+      ~expected_verification_id:verification_id
+      ~reason:"the review stopped without a verdict"
+      ()
+  in
   let expect_refused ~label config version =
-    match
-      Completion_authority_agent.reconcile_verification_original_r
-        config
-        ~operator_actor:"operator"
-        ~task_id:"task-001"
-        ~expected_assignee:"producer"
-        ~expected_version:version
-        ~expected_verification_id:verification_id
-        ~reason:"operator must not close non-repair native attempt"
-        ()
-    with
+    match reconcile config version with
     | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
     | Ok _ -> Alcotest.fail (label ^ " was unexpectedly reconciled")
     | Error err ->
@@ -1174,10 +1228,17 @@ let test_reconcile_refuses_live_verdict_and_no_verdict_native_executions () =
   with_host_awaiting (fun env sw config version base_path store original current ->
     ignore (run_native env sw ~base_path ~store ~original ~current [tool_call "settled-v" valid]);
     expect_refused ~label:"Pending_verdict" config version);
-  (* 3. Ended native execution without unsettled effects or verdict ([Pending_no_verdict]). *)
+  (* 3. Ended native execution without unsettled effects or verdict
+     ([Pending_no_verdict]). The run that could not save its end armed no timer,
+     so the operator's call is what moves it. *)
   with_host_awaiting (fun env sw config version base_path store original current ->
     ignore (run_native env sw ~base_path ~store ~original ~current []);
-    expect_refused ~label:"Pending_no_verdict" config version)
+    (match reconcile config version with
+     | Ok report -> Alcotest.(check int) "the operator closes the ended attempt" 0 report.reconciled_attempt
+     | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error));
+    Alcotest.(check int) "the next attempt asks" 1
+      (O.next_attempt ~store ~verification_id ~installation_id:host_installation
+         ~package_id:host_package ~lookup:current_lookup |> next_owner))
 
 (* When a hard exit genuinely cuts inside [report_review_verdict], automatic
    observation stays [Repair_required], and explicit operator reconciliation
@@ -1188,7 +1249,7 @@ let test_operator_reconciliation_settles_unsettled_report_and_opens_next_attempt
      | X.Repair_required detail ->
        Alcotest.(check string) "unsettled report requires repair"
          "original execution has an unsettled effect" detail
-     | Awaiting | No_verdict _ | Verdict _ ->
+     | Awaiting | No_execution | No_verdict _ | Verdict _ ->
        Alcotest.fail "unsettled report did not require repair");
     let saved = load_attempt ~store in
     let repair_detail =
@@ -1230,16 +1291,14 @@ let test_operator_reconciliation_settles_unsettled_report_and_opens_next_attempt
         | O.Operator_reconciled (decoded, _) ->
           Alcotest.(check string) "operator actor preserved" "operator" decoded.operator_actor;
           Alcotest.(check string) "repair detail preserved" repair_detail decoded.repair_detail
-        | O.Reviewer_refusal _ ->
-          Alcotest.fail "operator reconciliation decoded as a reviewer refusal")
+        | O.Reviewer_refusal _ | O.No_reviewer_reached ->
+          Alcotest.fail "operator reconciliation decoded as another refusal")
      | P.Rejected { stage = P.Before_dispatch; _ }
      | P.Captured | P.Admission_wait _ | P.Dispatch_pending _ | P.Judged _
      | P.Committing _ | P.Commit_unknown _ | P.Finished _ | P.Conflicted _
      | P.Subdividing _ | P.Subdivided _ ->
        Alcotest.fail "operator reconciliation did not close attempt 0");
-    (match reread ~base_path ~store with
-     | Ok (_, { AR.verdict = None; gate = AR.Evaluator_unavailable; _ }) -> ()
-     | Ok _ | Error _ -> Alcotest.fail "reread did not restore the operator-reconciled refusal");
+    expect_attempt_closed ~base_path ~store;
     Alcotest.(check int) "the owner walk opens attempt 1 after operator reconciliation"
       1 (next_attempt ~store))
 
@@ -1258,7 +1317,6 @@ let () =
     Alcotest.test_case "terminal original recovers with producer detached" `Quick test_terminal_recovery_ignores_unavailable_producer;
     Alcotest.test_case "owner publication is a pre-effect barrier" `Quick test_owner_publication_precedes_provider;
     Alcotest.test_case "schema-refused report is not a verdict" `Quick test_invalid_report_is_not_a_verdict;
-    Alcotest.test_case "historical missing locator requires reconciliation" `Quick test_historical_original_has_no_replay_authority;
     Alcotest.test_case "duplicate report cannot supply a recovered verdict" `Quick test_duplicate_report_cannot_recover;
     Alcotest.test_case "cancelled reviewer without a report retries as a successor" `Quick test_cancelled_reviewer_without_report_retries_as_a_successor;
     Alcotest.test_case "reviewer cancelled before its report starts is reviewed again" `Quick test_reviewer_cancelled_before_its_report_starts_is_reviewed_again;
@@ -1273,11 +1331,14 @@ let () =
     Alcotest.test_case "reviewer process ending between two reports is not a verdict" `Quick test_reviewer_process_ending_between_two_reports_is_not_a_verdict;
     Alcotest.test_case "reviewer process ending after its report keeps the verdict" `Quick test_reviewer_process_ending_after_its_report_keeps_the_verdict;
     Alcotest.test_case "unknown candidate that reviews again opens the next attempt" `Quick test_unknown_candidate_that_reviews_again_opens_the_next_attempt;
-    Alcotest.test_case "unknown candidate left to the producer opens no attempt" `Quick test_unknown_candidate_left_to_the_producer_opens_no_attempt;
-    Alcotest.test_case "unknown candidate whose model is absent opens no attempt" `Quick test_unknown_candidate_whose_model_is_absent_opens_no_attempt;
+    Alcotest.test_case "unknown candidate left to the producer names no retry" `Quick test_unknown_candidate_left_to_the_producer_names_no_retry;
+    Alcotest.test_case "unknown candidate whose model is absent names no retry" `Quick test_unknown_candidate_whose_model_is_absent_names_no_retry;
     Alcotest.test_case "definite refusal before the unknown candidate is reviewed again" `Quick test_definite_refusal_before_the_unknown_candidate_is_reviewed_again;
     Alcotest.test_case "candidate refused before dispatch is reviewed again" `Quick test_candidate_refused_before_dispatch_is_reviewed_again;
-    Alcotest.test_case "unknown candidate without an execution stays a repair" `Quick test_unknown_candidate_without_an_execution_stays_a_repair;
+    Alcotest.test_case "unknown candidate without an execution is read by its failure" `Quick test_unknown_candidate_without_an_execution_is_read_by_its_failure;
+    Alcotest.test_case "an answer without a report before an unknown candidate is named" `Quick test_answer_without_a_report_before_an_unknown_candidate_is_named;
+    Alcotest.test_case "a cut official session is reviewed again" `Quick test_cut_official_session_is_reviewed_again;
+    Alcotest.test_case "an attempt without an execution asked no reviewer" `Quick test_attempt_without_an_execution_asked_no_reviewer;
     Alcotest.test_case "walk result that already names a retry stays a repair" `Quick test_walk_result_that_already_names_a_retry_stays_a_repair;
     Alcotest.test_case "two walk results stay a repair" `Quick test_two_walk_results_stay_a_repair;
     Alcotest.test_case "cancellation after the walk result does not hide it" `Quick test_cancellation_after_the_walk_result_does_not_hide_it;
@@ -1300,5 +1361,5 @@ let () =
     Alcotest.test_case "reviewer process ending inside ungranted tool stays a repair" `Quick test_reviewer_process_ending_inside_ungranted_tool_stays_a_repair;
     Alcotest.test_case "reviewer process ending inside ungranted declared lookup stays a repair" `Quick test_reviewer_process_ending_inside_ungranted_declared_lookup_stays_a_repair;
     Alcotest.test_case "multi-reference live call wins over missing/official and unavailable is not repair" `Quick test_multi_reference_live_call_wins_and_unavailable_is_not_repair;
-    Alcotest.test_case "reconcile refuses live, verdict-settled, and no-verdict native executions" `Quick test_reconcile_refuses_live_verdict_and_no_verdict_native_executions;
+    Alcotest.test_case "reconcile closes only an attempt that can no longer answer" `Quick test_reconcile_closes_only_an_attempt_that_can_no_longer_answer;
     Alcotest.test_case "operator reconciliation settles unsettled report and opens next attempt" `Quick test_operator_reconciliation_settles_unsettled_report_and_opens_next_attempt]]

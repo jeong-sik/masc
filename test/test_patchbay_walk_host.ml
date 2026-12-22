@@ -168,12 +168,12 @@ let ground ?(calls = []) ?(memory = no_memory) ?(recalled = ref [])
           Run.For_testing.run ~drive ~review_drive ?memory ?reviewer ~pool
             ~base_path ~config_dir:None ~patch_id ~host walk ~event
             ~record_tool_call)
-    ; review_guest_answer =
+    ; review_connector_answer =
         (fun ~patch_id ~reviewer ~event ~draft ~record_tool_call ->
           given := event :: !given;
           reviewers := Some reviewer :: !reviewers;
           List.iter record_tool_call calls;
-          Run.For_testing.review_guest_answer ~review_drive ~reviewer
+          Run.For_testing.review_connector_answer ~review_drive ~reviewer
             ~reviewer_host:host ~pool ~base_path ~config_dir:None ~patch_id
             ~event ~draft ~record_tool_call)
     }
@@ -191,7 +191,7 @@ let raising ?memory ~base_path first () =
         Host.run =
           (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
             raise_gone ())
-      ; review_guest_answer =
+      ; review_connector_answer =
           (fun ~patch_id:_ ~reviewer:_ ~event:_ ~draft:_ ~record_tool_call:_ ->
             raise_gone ())
       })
@@ -556,7 +556,7 @@ let stopped ~memory () =
     ; run =
         (fun ~patch_id:_ _ ~memory:_ ~reviewer:_ ~event:_ ~record_tool_call:_ ->
           Alcotest.fail "a stopped server runs nothing")
-    ; review_guest_answer =
+    ; review_connector_answer =
         (fun ~patch_id:_ ~reviewer:_ ~event:_ ~draft:_ ~record_tool_call:_ ->
           Alcotest.fail "a stopped server reviews nothing")
     }
@@ -915,7 +915,7 @@ let test_a_guest_answer_goes_as_its_cable_says () =
       ?(operation_id = "op-guest") ground =
     Alcotest.(check string) label expected
       (fate
-         (Host.guest_answer ~ground ~config ~patch_id ~reviewer ~operation_id
+         (Host.connector_answer ~ground ~config ~patch_id ~reviewer ~operation_id
             ~event:"what the guest wrote" ~draft:"on Monday"))
   in
   let reviewed ?calls ?(memory = memory) runs =
@@ -968,7 +968,7 @@ let test_a_walk_that_raises_at_a_stop_has_no_end () =
   let exits ~patch_id:_ = Ok { Host.patch = Some patch; send } in
   while_stopping ~base_path (fun ground ->
       match
-        Host.guest_answer ~ground ~config ~patch_id
+        Host.connector_answer ~ground ~config ~patch_id
           ~reviewer:(Patchbay_walks.Reviewed_by walk) ~operation_id:"op-guest"
           ~event:"text" ~draft:"answer"
       with

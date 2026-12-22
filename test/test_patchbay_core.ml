@@ -918,15 +918,15 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
           Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all fact ))
     [
       ( "a guest's message",
-        Patchbay_first_class.Out_guest_message,
-        Patchbay_signal.Guest_message );
+        Patchbay_first_class.Out_connector_message,
+        Patchbay_signal.Connector_message Guest );
       ( "an answer to a guest",
-        Patchbay_first_class.Out_guest_answer { review = None },
-        Patchbay_signal.Guest_answer );
+        Patchbay_first_class.Out_connector_answer { review = None },
+        Patchbay_signal.Connector_answer Guest );
       ( "an answer to a guest that a walk reviews",
-        Patchbay_first_class.Out_guest_answer
+        Patchbay_first_class.Out_connector_answer
           { review = Some (Result.get_ok (Patchbay_first_class.validate_slug "check")) },
-        Patchbay_signal.Guest_answer );
+        Patchbay_signal.Connector_answer Guest );
     ];
   let tool_filter = Patchbay_signal.Filter_tool_name "masc_transition" in
   Alcotest.(check bool)
@@ -3059,7 +3059,7 @@ let test_first_class_modules_parse_and_route () =
       ( Patchbay_toml.Protected_patch_immutable_by_keeper _
       | Patchbay_toml.Owned_by_another _
       | Patchbay_toml.Owner_set_by_server _
-      | Patchbay_toml.Guest_path_unvouched _
+      | Patchbay_toml.Connector_path_unvouched _
       | Patchbay_toml.Keeper_owner_unread _ )
   | Ok _ ->
       Alcotest.fail "a Keeper must not wire in.deliberate");
@@ -4075,8 +4075,8 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Walk_ended Walk_answered;
       Walk_ended (Walk_blocked Patch_walk_laws.Secret);
       Walk_ended (Walk_failed Patch_walk_laws.Walk_error);
-      Guest_message;
-      Guest_answer;
+      Connector_message Guest;
+      Connector_answer Guest;
     ]
   @
   let named step rest = Failure_progress_laws.Items (step, rest) in
@@ -4121,8 +4121,8 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Fusion_degraded -> 19
   | Patchbay_signal.Walk_ended _ -> 20
   | Patchbay_signal.Check_ended _ -> 21
-  | Patchbay_signal.Guest_message -> 22
-  | Patchbay_signal.Guest_answer -> 23
+  | Patchbay_signal.Connector_message _ -> 22
+  | Patchbay_signal.Connector_answer _ -> 23
 
 let fact_constructor_count = 24
 
@@ -4613,7 +4613,7 @@ let test_saving_runs_the_walk_laws () =
       Alcotest.(check bool) "a peer's refused walk does not refuse this save" true
         (save ~id:"third" (walk "imp") = []))
 
-(* The guest path of RFC a-slack-guest-turn-passes-through-patchbay-jacks
+(* The guest path of RFC connector-requests-and-human-approval
    §3.2, saved as an operator saves it. A Keeper's guest messages go to its
    own guest turn, and its answers to its own guests, straight or through a
    reviewer that borrows the same Keeper. Each rule refuses the save that
@@ -4655,10 +4655,10 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     Printf.sprintf "[[walks]]\nid = %S\nkeeper = %S\n" id keeper
   in
   let asks =
-    cable "asks" "keeper:imp.out.guest_message" "keeper:imp.in.guest_turn"
+    cable "asks" "keeper:imp.out.connector_message" "keeper:imp.in.connector_turn"
   in
   let reviewed_by reviewer =
-    cable "replies" "keeper:imp.out.guest_answer" "keeper:imp.in.guest_reply"
+    cable "replies" "keeper:imp.out.connector_answer" "keeper:imp.in.connector_reply"
     ^ Printf.sprintf "review = %S\n" reviewer
   in
   let replies = reviewed_by "" in
@@ -4669,38 +4669,38 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     Printf.sprintf "walk:%s of patch 'guests' %s" walk_id rule
   in
   let message_elsewhere =
-    of_guests "out.guest_message goes only to the same Keeper's in.guest_turn"
+    of_guests "out.connector_message goes only to the same Keeper's in.connector_turn"
   in
   let turn_other_input ?keeper () =
     of_guests ?keeper
-      "in.guest_turn takes only the same Keeper's out.guest_message"
+      "in.connector_turn takes only the same Keeper's out.connector_message"
   in
   let answer_elsewhere =
-    of_guests "out.guest_answer goes only to the same Keeper's in.guest_reply"
+    of_guests "out.connector_answer goes only to the same Keeper's in.connector_reply"
   in
   let reply_other_input =
     of_guests
-      "in.guest_reply takes only the same Keeper's out.guest_answer, never a \
+      "in.connector_reply takes only the same Keeper's out.connector_answer, never a \
        walk's answer"
   in
   let reviewer_elsewhere =
     of_guests
-      "the walk that reviews guest answers must borrow the guests' Keeper"
+      "the walk that reviews connector answers must use the same Keeper"
   in
   let message_twice ?patch () =
     of_guests ?patch
-      "out.guest_message already starts a cable in an enabled patch, and one \
-       guest message opens one turn"
+      "out.connector_message already starts a cable in an enabled patch, and one \
+       connector message opens one turn"
   in
   let answer_twice ?patch () =
     of_guests ?patch
-      "out.guest_answer already starts a cable in an enabled patch, and one \
-       answer reaches a guest once"
+      "out.connector_answer already starts a cable in an enabled patch, and one \
+       answer reaches its conversation once"
   in
   let unpaired ?patch () =
     of_guests ?patch
-      "a guest path needs both cables, out.guest_message to in.guest_turn and \
-       out.guest_answer to in.guest_reply"
+      "a connector path needs both cables, out.connector_message to in.connector_turn and \
+       out.connector_answer to in.connector_reply"
   in
   check_save "a guest path straight to the guests" [] (asks ^ replies);
   check_save "a guest path through a reviewer" []
@@ -4710,28 +4710,28 @@ let test_saving_holds_the_guest_path_to_its_laws () =
   check_save "a walk between the guest message and the guest turn"
     [ message_elsewhere; turn_other_input () ]
     (walk "wash" "imp"
-    ^ cable "asks" "keeper:imp.out.guest_message" "walk:wash.in.run"
-    ^ cable "washed" "walk:wash.out.answered" "keeper:imp.in.guest_turn"
+    ^ cable "asks" "keeper:imp.out.connector_message" "walk:wash.in.run"
+    ^ cable "washed" "walk:wash.out.answered" "keeper:imp.in.connector_turn"
     ^ replies);
   check_save "a guest message into an inbox" [ message_elsewhere ]
-    (cable "asks" "keeper:imp.out.guest_message" "keeper:imp.in.inbox"
+    (cable "asks" "keeper:imp.out.connector_message" "keeper:imp.in.inbox"
     ^ replies);
   check_save "a guest message into another Keeper's guest turn"
     [ message_elsewhere; turn_other_input ~keeper:"pat" () ]
-    (cable "asks" "keeper:imp.out.guest_message" "keeper:pat.in.guest_turn"
+    (cable "asks" "keeper:imp.out.connector_message" "keeper:pat.in.connector_turn"
     ^ replies);
   check_save "something other than a guest message into the guest turn"
     [ turn_other_input () ]
     (asks ^ replies
-    ^ cable "says" "keeper:imp.out.turn_closed" "keeper:imp.in.guest_turn");
+    ^ cable "says" "keeper:imp.out.turn_closed" "keeper:imp.in.connector_turn");
   check_save "a guest answer into an inbox" [ answer_elsewhere ]
     (asks
-    ^ cable "replies" "keeper:imp.out.guest_answer" "keeper:imp.in.inbox"
+    ^ cable "replies" "keeper:imp.out.connector_answer" "keeper:imp.in.inbox"
     ^ "review = \"\"\n");
   check_save "something other than a guest answer into the guest reply"
     [ reply_other_input ]
     (asks ^ replies
-    ^ cable "says" "keeper:imp.out.turn_closed" "keeper:imp.in.guest_reply");
+    ^ cable "says" "keeper:imp.out.turn_closed" "keeper:imp.in.connector_reply");
   check_save "a reviewer that borrows another Keeper" [ reviewer_elsewhere ]
     (walk "check" "pat" ^ asks ^ reviewed_by "check");
   check_save "a reviewer the patch does not declare"
@@ -4754,13 +4754,13 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     ^ cable "runs" "domain:tasks.out.task_submitted" "walk:check.in.run");
   check_save "two cables from the guest message jack" [ message_twice () ]
     (asks
-    ^ cable "asks-again" "keeper:imp.out.guest_message"
-        "keeper:imp.in.guest_turn"
+    ^ cable "asks-again" "keeper:imp.out.connector_message"
+        "keeper:imp.in.connector_turn"
     ^ replies);
   check_save "two cables from the guest answer jack" [ answer_twice () ]
     (asks ^ replies
-    ^ cable "replies-again" "keeper:imp.out.guest_answer"
-        "keeper:imp.in.guest_reply"
+    ^ cable "replies-again" "keeper:imp.out.connector_answer"
+        "keeper:imp.in.connector_reply"
     ^ "review = \"\"\n");
   check_save "the guest message half alone" [ unpaired () ] asks;
   check_save "the guest answer half alone" [ unpaired () ] replies;
@@ -4774,8 +4774,8 @@ let test_saving_holds_the_guest_path_to_its_laws () =
           output_string file
             ("[patch]\nname = \"old\"\nenabled = true\noperator_authority = true\n"
             ^ walk "answers" "imp"
-            ^ cable "asks" "keeper:imp.out.guest_message" "walk:answers.in.run"
-            ^ cable "replies" "walk:answers.out.answered" "keeper:imp.in.guest_reply"));
+            ^ cable "asks" "keeper:imp.out.connector_message" "walk:answers.in.run"
+            ^ cable "replies" "walk:answers.out.answered" "keeper:imp.in.connector_reply"));
       Alcotest.(check (list string))
         "the guest answer half next to an old guest patch"
         [ unpaired ~patch:"half" () ]
@@ -4791,41 +4791,42 @@ let test_saving_holds_the_guest_path_to_its_laws () =
         (List.sort String.compare
            [ answer_twice ~patch:"second" (); message_twice ~patch:"second" () ])
         (save ~config_root ~id:"second" (asks ^ replies)));
-  (* A guest cable is followed without a filter or a gate, so neither is
-     taken. *)
-  let conditional line =
-    match
-      Patchbay_toml.parse_toml ~id:"maybe"
-        ("[patch]\nname = \"maybe\"\noperator_authority = true\n" ^ asks ^ line
-       ^ replies)
-    with
-    | Error (Patchbay_toml.Invalid_graph errors) ->
-        List.map Patchbay_signal.validation_error_to_string errors
-    | Error
-        (( Patchbay_toml.Invalid_toml _
-         | Patchbay_toml.Invalid_schema _
-         | Patchbay_toml.Unknown_jack _ ) as other) ->
-        Alcotest.failf "%s: %s" line (Patchbay_toml.parse_error_to_string other)
-    | Ok (_ : Patchbay_toml.patch_doc) -> Alcotest.failf "%s was read" line
+  let head = "[patch]\nname = \"guard\"\noperator_authority = true\n" in
+  let guarded = asks ^ "when = \"writer:guest,linked_person\"\ngate = \"false\"\n" in
+  let doc = must_parse_patch ~id:"guard" (head ^ guarded ^ replies) in
+  Alcotest.(check bool) "writer and gate survive a save" true
+    (must_parse_patch ~id:"guard" (Patchbay_toml.to_toml_string doc) = doc);
+  (match doc.cables with
+   | [ { filter = Filter_writers [Guest; Linked_person];
+         gate = Some (Gate_const false); _ } as cable; _ ] ->
+       let matches writer =
+         Patchbay_signal.filter_matches_envelope cable.filter
+           (Patchbay_connector_path.message_event ~writer ~keeper_name:"imp"
+              ~operation_id:"turn")
+       in
+       Alcotest.(check (list bool)) "writer selection is a union"
+         [true; true; false; false]
+         (List.map matches [Guest; Linked_person; Stranger; Bot])
+   | _ -> Alcotest.fail "lost channel conditions");
+  let refused label text =
+    Alcotest.(check bool) label true
+      (Result.is_error (Patchbay_toml.parse_toml ~id:"invalid" (head ^ text)))
   in
-  let refused =
-    "cable 'asks' carries a Slack guest's message or its reply, so it takes no \
-     filter and no gate"
-  in
-  Alcotest.(check (list string))
-    "a gate" [ refused ]
-    (conditional "gate = \"false\"\n");
-  Alcotest.(check bool)
-    "a filter" true
-    (List.mem refused (conditional "when = \"verdict:approved\"\n"))
+  List.iter (fun raw ->
+      refused raw (asks ^ Printf.sprintf "when = %S\n" raw ^ replies))
+    [ "verdict:approved"; "writer:"; "writer:guest,guest"; "writer:web";
+      "writer:guest,unknown_writer"; "writer:guest," ];
+  refused "ordinary cables have no channel writer"
+    (cable "other" "keeper:imp.out.all" "keeper:pat.in.inbox"
+     ^ "when = \"writer:guest\"\n")
 
-(* A cable from out.guest_answer says who reviews the answer, by a walk id or
+(* A cable from out.connector_answer says who reviews the answer, by a walk id or
    "" for no one, and no other cable does. The patch writes back what it read. *)
 let test_a_guest_answer_cable_names_its_reviewer () =
   let head = "[patch]\nname = \"guests\"\noperator_authority = true\n" in
   let answer lines =
-    "[[cables]]\nid = \"replies\"\nfrom = \"keeper:imp.out.guest_answer\"\n\
-     to = \"keeper:imp.in.guest_reply\"\n" ^ lines
+    "[[cables]]\nid = \"replies\"\nfrom = \"keeper:imp.out.connector_answer\"\n\
+     to = \"keeper:imp.in.connector_reply\"\n" ^ lines
   in
   let refused label expected text =
     match Patchbay_toml.parse_toml ~id:"guests" (head ^ text) with
@@ -4848,9 +4849,9 @@ let test_a_guest_answer_cable_names_its_reviewer () =
       Alcotest.(check (option string))
         "the answer cable names its reviewer" (Some "check")
         (Option.map Patchbay_first_class.slug_to_string
-           (Patchbay_first_class.guest_review cable.from_jack));
+           (Patchbay_first_class.connector_review cable.from_jack));
       Alcotest.(check string)
-        "the jack keeps its name" "keeper:imp.out.guest_answer"
+        "the jack keeps its name" "keeper:imp.out.connector_answer"
         (Patchbay_first_class.out_jack_to_string cable.from_jack);
       (* A passage line keeps the ends as written and reads them back with no
          reviewer: the reviewed cable still owns its lines. *)
@@ -4862,8 +4863,8 @@ let test_a_guest_answer_cable_names_its_reviewer () =
       let parse_in raw = must raw (Patchbay_first_class.parse_in_jack raw) in
       let written_ends =
         {
-          Patchbay_signal.from_end = parse_out "keeper:imp.out.guest_answer";
-          to_end = parse_in "keeper:imp.in.guest_reply";
+          Patchbay_signal.from_end = parse_out "keeper:imp.out.connector_answer";
+          to_end = parse_in "keeper:imp.in.connector_reply";
         }
       in
       Alcotest.(check bool)
@@ -4873,7 +4874,7 @@ let test_a_guest_answer_cable_names_its_reviewer () =
       Alcotest.(check bool)
         "another Keeper's answer jack is another end" false
         (Patchbay_signal.equal_cable_ends
-           { written_ends with from_end = parse_out "keeper:pat.out.guest_answer" }
+           { written_ends with from_end = parse_out "keeper:pat.out.connector_answer" }
            (Patchbay_signal.ends_of_cable cable))
   | cables -> Alcotest.failf "expected one cable, got %d" (List.length cables));
   Alcotest.(check bool)
@@ -4885,7 +4886,7 @@ let test_a_guest_answer_cable_names_its_reviewer () =
     (List.map
        (fun (cable : Patchbay_signal.cable) ->
          Option.map Patchbay_first_class.slug_to_string
-           (Patchbay_first_class.guest_review cable.from_jack))
+           (Patchbay_first_class.connector_review cable.from_jack))
        straight.cables);
   Alcotest.(check bool)
     "a cable without a reviewer is written so that it reads back" true
@@ -4894,17 +4895,17 @@ let test_a_guest_answer_cable_names_its_reviewer () =
   (* A dashboard page opened before the key existed saves the cable without
      it. Read as "no one", that save would drop the reviewer in silence. *)
   refused "an answer cable that does not say who reviews it"
-    "[[cables]][0]: a cable from out.guest_answer must say who reviews the \
+    "[[cables]][0]: a cable from out.connector_answer must say who reviews the \
      answer: 'review' is a walk id of this patch, or \"\" for no one"
     (answer "");
   refused "a reviewer on a guest message cable"
     "[[cables]][0].review: review names a walk only on a cable from \
-     out.guest_answer, not out.guest_message"
-    "[[cables]]\nid = \"asks\"\nfrom = \"keeper:imp.out.guest_message\"\n\
-     to = \"keeper:imp.in.guest_turn\"\nreview = \"check\"\n";
+     out.connector_answer, not out.connector_message"
+    "[[cables]]\nid = \"asks\"\nfrom = \"keeper:imp.out.connector_message\"\n\
+     to = \"keeper:imp.in.connector_turn\"\nreview = \"check\"\n";
   refused "a reviewer on a walk's cable"
     "[[cables]][0].review: review names a walk only on a cable from \
-     out.guest_answer, not out.answered"
+     out.connector_answer, not out.answered"
     "[[walks]]\nid = \"check\"\nkeeper = \"imp\"\n\
      [[cables]]\nid = \"a\"\nfrom = \"walk:check.out.answered\"\n\
      to = \"keeper:imp.in.inbox\"\nreview = \"check\"\n";
@@ -4956,10 +4957,10 @@ let test_scanning_runs_the_walk_laws () =
       write "guests-old"
         (reviewed
         ^ "[[walks]]\nid = \"check\"\nkeeper = \"imp\"\n\
-           [[cables]]\nid = \"asks\"\nfrom = \"keeper:imp.out.guest_message\"\n\
+           [[cables]]\nid = \"asks\"\nfrom = \"keeper:imp.out.connector_message\"\n\
            to = \"walk:imp-guest.in.run\"\n\
            [[cables]]\nid = \"replies\"\nfrom = \"walk:imp-guest.out.answered\"\n\
-           to = \"keeper:imp.in.guest_reply\"\n");
+           to = \"keeper:imp.in.connector_reply\"\n");
       let scan = Patchbay_toml.scan_dir ~config_root in
       Alcotest.(check (list string)) "the patches the laws leave"
         [ "borrowed"; "checked"; "off"; "once"; "recalls" ]
@@ -4969,7 +4970,7 @@ let test_scanning_runs_the_walk_laws () =
       let refused id refusal =
         (id, "walk_law", Patchbay_walks.refusal_to_string refusal)
       in
-      let old_path = { Patchbay_walks.guests_of = "imp"; patch_id = "guests-old" } in
+      let old_path = { Patchbay_walks.connector_keeper = "imp"; patch_id = "guests-old" } in
       Alcotest.(check (list (triple string string string)))
         "each patch with a walk the laws refuse is set aside, with the law"
         [
@@ -4978,9 +4979,9 @@ let test_scanning_runs_the_walk_laws () =
             String.concat "; "
               (List.map Patchbay_walks.refusal_to_string
                  [
-                   Patch_walk_laws.Guest_message_elsewhere old_path;
-                   Patch_walk_laws.Guest_reply_other_input old_path;
-                   Patch_walk_laws.Guest_path_unpaired old_path;
+                   Patch_walk_laws.Connector_message_elsewhere old_path;
+                   Patch_walk_laws.Connector_reply_other_input old_path;
+                   Patch_walk_laws.Connector_path_unpaired old_path;
                  ]) );
           refused "leaks" (Patch_walk_laws.Digest_sends_outside ("leaks", guest));
           refused "tells" (Patch_walk_laws.Digest_answer_elsewhere ("tells", guest));
@@ -5029,6 +5030,8 @@ let test_outside_text_posture_changes () =
           (String.includes ~affix:"desk" detail)
     | [] | _ :: _ -> Alcotest.fail "expected one problem for both desk rules")
     [T.Registered Native_full; T.Not_registered; T.Posture_unavailable];
+  state := T.Registered No_client;
+  Alcotest.(check (list string)) "registered before the first client" [] (problems ());
   state := T.Registered Native_read;
   Alcotest.(check (list string)) "fixed at next read" [] (problems ())
 
@@ -5124,7 +5127,7 @@ let test_a_patch_with_walks_is_an_operators () =
         (( Patchbay_toml.Protected_patch_immutable_by_keeper _
          | Patchbay_toml.Owned_by_another _
          | Patchbay_toml.Owner_set_by_server _
-         | Patchbay_toml.Guest_path_unvouched _
+         | Patchbay_toml.Connector_path_unvouched _
          | Patchbay_toml.Keeper_owner_unread _ ) as err) ->
         Alcotest.failf "%s: refused as %s" label
           (Patchbay_toml.auth_error_to_string err)
@@ -5138,7 +5141,7 @@ let test_a_patch_with_walks_is_an_operators () =
         (( Patchbay_toml.Operator_authority_required _
          | Patchbay_toml.Owned_by_another _
          | Patchbay_toml.Owner_set_by_server _
-         | Patchbay_toml.Guest_path_unvouched _
+         | Patchbay_toml.Connector_path_unvouched _
          | Patchbay_toml.Keeper_owner_unread _ ) as err) ->
         Alcotest.failf "%s: refused as %s, not as a protected patch" label
           (Patchbay_toml.auth_error_to_string err)
@@ -5291,30 +5294,30 @@ let test_a_cable_as_the_walk_law_reads_it () =
        ~to_port:Patchbay_first_class.In_keeper_inbox);
   (* A guest jack is read with its Keeper and patch, and an answer cable
      with the walk it names as its reviewer. *)
-  let imp_guests = { Patchbay_walks.guests_of = "imp"; patch_id = "p" } in
+  let imp_guests = { Patchbay_walks.connector_keeper = "imp"; patch_id = "p" } in
   let keeper_imp = Patchbay_first_class.Mod_keeper "imp" in
   expect "a guest message into the Keeper's guest turn"
-    (Patch_walk_laws.From_guest_message imp_guests)
-    (Patch_walk_laws.To_guest_turn imp_guests)
-    (read ~from_owner:keeper_imp ~from_port:Patchbay_first_class.Out_guest_message
-       ~to_target:keeper_imp ~to_port:Patchbay_first_class.In_guest_turn);
+    (Patch_walk_laws.From_connector_message imp_guests)
+    (Patch_walk_laws.To_connector_turn imp_guests)
+    (read ~from_owner:keeper_imp ~from_port:Patchbay_first_class.Out_connector_message
+       ~to_target:keeper_imp ~to_port:Patchbay_first_class.In_connector_turn);
   expect "a guest message into a walk"
-    (Patch_walk_laws.From_guest_message imp_guests)
+    (Patch_walk_laws.From_connector_message imp_guests)
     (Patch_walk_laws.To_walk_run ("p", guest))
-    (read ~from_owner:keeper_imp ~from_port:Patchbay_first_class.Out_guest_message
+    (read ~from_owner:keeper_imp ~from_port:Patchbay_first_class.Out_connector_message
        ~to_target:walk_addr ~to_port:Patchbay_first_class.In_walk_run);
   expect "a guest answer straight to the guests"
-    (Patch_walk_laws.From_guest_answer (imp_guests, None))
-    (Patch_walk_laws.To_guest_reply imp_guests)
+    (Patch_walk_laws.From_connector_answer (imp_guests, None))
+    (Patch_walk_laws.To_connector_reply imp_guests)
     (read ~from_owner:keeper_imp
-       ~from_port:(Patchbay_first_class.Out_guest_answer { review = None })
-       ~to_target:keeper_imp ~to_port:Patchbay_first_class.In_guest_reply);
+       ~from_port:(Patchbay_first_class.Out_connector_answer { review = None })
+       ~to_target:keeper_imp ~to_port:Patchbay_first_class.In_connector_reply);
   expect "a guest answer through its reviewer"
-    (Patch_walk_laws.From_guest_answer (imp_guests, Some ("p", guest)))
-    (Patch_walk_laws.To_guest_reply imp_guests)
+    (Patch_walk_laws.From_connector_answer (imp_guests, Some ("p", guest)))
+    (Patch_walk_laws.To_connector_reply imp_guests)
     (read ~from_owner:keeper_imp
-       ~from_port:(Patchbay_first_class.Out_guest_answer { review = Some guest })
-       ~to_target:keeper_imp ~to_port:Patchbay_first_class.In_guest_reply)
+       ~from_port:(Patchbay_first_class.Out_connector_answer { review = Some guest })
+       ~to_target:keeper_imp ~to_port:Patchbay_first_class.In_connector_reply)
 
 (* Two patches declare a walk of the same name, and each sends its answer to
    its own Keeper. An answer the first patch's walk made goes through the

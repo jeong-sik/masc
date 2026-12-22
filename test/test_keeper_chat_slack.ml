@@ -2834,7 +2834,7 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
     (contains (json_string (`List (snd (List.hd !interrupted_updates)))) "\"actions\"")
 
 (* ---- a reply that has to be released (RFC
-   a-slack-guest-turn-passes-through-patchbay-jacks §3.5) ---- *)
+   connector-requests-and-human-approval §3.5) ---- *)
 
 (* A Keeper's files with one picture its model made, and the event a turn that
    made it leaves. *)

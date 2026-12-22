@@ -4,7 +4,7 @@
    server settles and refuses another person's patch; the engine hands an
    owned patch's rows to its owner's Keepers when the owner is active. A patch
    wires the guest path of the Keepers it vouches for and no others
-   ([RFC-a-slack-guest-turn-passes-through-patchbay-jacks] §3.2). *)
+   ([RFC-connector-requests-and-human-approval] §3.2). *)
 
 module T = Patchbay_toml
 module R = Patchbay_loop_laws.Recipients
@@ -95,7 +95,7 @@ let reason = function
   | T.Protected_patch_immutable_by_keeper (_ : string) -> "protected"
   | T.Owned_by_another (_ : string) -> "owned_by_another"
   | T.Owner_set_by_server (_ : string) -> "owner_set_by_server"
-  | T.Guest_path_unvouched keeper -> "guest path of " ^ keeper
+  | T.Connector_path_unvouched keeper -> "guest path of " ^ keeper
   | T.Keeper_owner_unread keeper -> "owner unread of " ^ keeper
 
 let outcome = function
@@ -155,10 +155,10 @@ let test_a_save_settles_the_owner () =
 let cable id from_jack to_jack =
   Printf.sprintf "\n[[cables]]\nid = %S\nfrom = %S\nto = %S\n" id from_jack to_jack
 
-let guest_path keeper =
+let connector_path keeper =
   let jack port = Printf.sprintf "keeper:%s.%s" keeper port in
-  cable "asks" (jack "out.guest_message") (jack "in.guest_turn")
-  ^ cable "answers" (jack "out.guest_answer") (jack "in.guest_reply") ^ "review = \"\"\n"
+  cable "asks" (jack "out.connector_message") (jack "in.connector_turn")
+  ^ cable "answers" (jack "out.connector_answer") (jack "in.connector_reply") ^ "review = \"\"\n"
 
 (* Who may wire whose guest path. *)
 let test_a_guest_path_is_wired_by_a_patch_that_vouches () =
@@ -167,12 +167,12 @@ let test_a_guest_path_is_wired_by_a_patch_that_vouches () =
   in
   let mine = Writes (T.Owned alice) in
   case "a person's Keeper, by its owner" (T.Person alice) ~sent:T.Shared
-    (guest_path "alices") mine;
+    (connector_path "alices") mine;
   case "and again on their stored patch" (T.Person alice) ~existing:(T.Owned alice)
-    ~sent:T.Shared (guest_path "alices") mine;
+    ~sent:T.Shared (connector_path "alices") mine;
   List.iter
     (fun (label, caller, existing, keeper, want) ->
-      case label caller ?existing ~sent:T.Shared (guest_path keeper) (Refused_as want))
+      case label caller ?existing ~sent:T.Shared (connector_path keeper) (Refused_as want))
     [
       ("another person's Keeper", T.Person alice, None, "bobs", "guest path of bobs");
       ("an operator's Keeper", T.Person alice, None, "ops", "guest path of ops");
@@ -184,19 +184,19 @@ let test_a_guest_path_is_wired_by_a_patch_that_vouches () =
       ("the operator without the flag", T.Operator root, None, "ops", "guest path of ops");
     ];
   case "two Keepers, one of them theirs" (T.Person alice) ~sent:T.Shared
-    (guest_path "alices" ^ cable "takes" "keeper:bobs.out.guest_message" "keeper:alices.in.inbox")
+    (connector_path "alices" ^ cable "takes" "keeper:bobs.out.connector_message" "keeper:alices.in.inbox")
     (Refused_as "guest path of bobs");
   case "a cable into another's guest reply" (T.Person alice) ~sent:T.Shared
-    (cable "speaks" "keeper:alices.out.turn_closed" "keeper:bobs.in.guest_reply")
+    (cable "speaks" "keeper:alices.out.turn_closed" "keeper:bobs.in.connector_reply")
     (Refused_as "guest path of bobs");
   (* An operator's patch vouches for every Keeper, and nobody is asked. *)
   case "the operator, for any Keeper" (T.Operator root) ~sent:T.Operator_authority
-    (guest_path "anyone") (Writes T.Operator_authority)
+    (connector_path "anyone") (Writes T.Operator_authority)
 
 (* A file that names neither an owner nor the operator opens no Keeper. *)
 let test_a_stored_guest_path_names_who_vouches () =
   let stored label head want =
-    let text = head ^ guest_path "alices" in
+    let text = head ^ connector_path "alices" in
     Alcotest.(check bool) (label ^ ", as a draft") true (Result.is_ok (parse text));
     Alcotest.(check bool) label want (Result.is_ok (T.parse_stored ~id:"p" text))
   in

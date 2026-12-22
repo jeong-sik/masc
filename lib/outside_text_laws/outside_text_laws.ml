@@ -132,6 +132,7 @@ type route =
 | Gate_park
 
 type posture =
+| No_client
 | Native_none
 | Native_read
 | Native_full
@@ -853,6 +854,16 @@ let save_check registered p r =
   if negb registered
   then Refused Unregistered_keeper
   else (match p with
+        | No_client ->
+          (match r.rule_writers with
+           | [] -> Refused No_writers
+           | _ :: _ ->
+             (match r.rule_ask with
+              | [] -> Refused No_asks
+              | _ :: _ ->
+                if forallb outward r.rule_ask
+                then Saved
+                else Refused Asks_inward))
         | Native_none ->
           (match r.rule_writers with
            | [] -> Refused No_writers
@@ -913,3 +924,24 @@ let read_rules = function
 let route_of chat_gate = function
 | Run -> Proceed
 | Ask -> if chat_gate then Chat_ask else Gate_park
+
+type connector_selection =
+| No_connector_cable
+| All_channel_writers
+| Selected_writers of standing list
+
+type connector_choice =
+| Ordinary_route
+| Path_required
+| Test_gate
+
+(** val choose_connector :
+    bool -> connector_selection -> standing -> connector_choice **)
+
+let choose_connector required selection writer =
+  let missing = if required then Path_required else Ordinary_route in
+  (match selection with
+   | No_connector_cable -> missing
+   | All_channel_writers -> Test_gate
+   | Selected_writers writers ->
+     if mem_standing writers writer then Test_gate else missing)

@@ -13,7 +13,7 @@ type answer = string
 type outcome = private answer Patch_walk_laws.outcome
 (** How a run ended. Only this module makes one, and only from
     {!Patch_walk_laws.after_walk}, {!Patch_walk_laws.after_review} and
-    {!Patch_walk_laws.guest_answer_outcome}: an [Answered_reviewed] read from
+    {!Patch_walk_laws.connector_answer_outcome}: an [Answered_reviewed] read from
     a {!finished} is an answer its review passed (§3.11). Read it with
     [(outcome :> answer Patch_walk_laws.outcome)]. *)
 
@@ -114,7 +114,7 @@ val run :
       not name; a verdict tool or a message that could not be made.
     Must run in an Eio fiber. *)
 
-val review_guest_answer :
+val review_connector_answer :
   pool:pool ->
   config:Workspace.config ->
   patch_id:string ->
@@ -123,12 +123,12 @@ val review_guest_answer :
   draft:answer ->
   record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
   finished
-(** Reviews [draft], the answer a Keeper's turn wrote to a Slack guest (RFC
-    a-slack-guest-turn-passes-through-patchbay-jacks §3.6). [reviewer] is the
-    walk the Keeper's guest answer cable names in the patch [patch_id], and
+(** Reviews [draft], the answer a Keeper's turn wrote to a connector user (RFC
+    connector-requests-and-human-approval §3.6). [reviewer] is the
+    walk the Keeper's connector answer cable names in the patch [patch_id], and
     [event] is what the guest wrote. The reviewer runs once, as {!run} runs
     the reviewer of a walk's answer, on a slot of [pool] of its own.
-    {!Patch_walk_laws.guest_answer_outcome} decides on its end: only
+    {!Patch_walk_laws.connector_answer_outcome} decides on its end: only
     [Answered_reviewed] lets [draft] go. Must run in an Eio fiber. *)
 
 val sweep : base_path:string -> (unit, string) result
@@ -176,7 +176,7 @@ module For_testing : sig
       reading the reviewer's Keeper; without it the reviewer runs on
       [host]. *)
 
-  val review_guest_answer :
+  val review_connector_answer :
     review_drive:
       (workspace:Keeper_isolated_walk.resolved_walk_base ->
        system_prompt:string ->
@@ -193,6 +193,6 @@ module For_testing : sig
     draft:answer ->
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
     finished
-  (** {!review_guest_answer} with [review_drive] in place of the reviewer's
+  (** {!review_connector_answer} with [review_drive] in place of the reviewer's
       model run and [reviewer_host] for reading its Keeper. *)
 end

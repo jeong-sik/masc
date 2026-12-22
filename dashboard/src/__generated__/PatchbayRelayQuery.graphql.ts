@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d56b24e6d5b02d48a33ffb43359c847f>>
+ * @generated SignedSource<<b3ad4812d875bd7d5156222674b5823e>>
  * @relayHash d0fa63b81f93b777d9e7ee7adfb415e7
  * @lightSyntaxTransform
  */
@@ -12,7 +12,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
-export type PatchbayShutGuestPathReason = "NOT_VOUCHED" | "NOT_WIRED" | "TURNED_OFF" | "%future added value";
+export type PatchbayShutGuestPathReason = "NOT_VOUCHED" | "NOT_WIRED" | "TURNED_OFF" | "WRITER_FILTERED" | "%future added value";
 export type PatchbayTemplateCategory = "OPERATIONS" | "PIPELINE" | "STARTER" | "TOOLS_ADDONS" | "%future added value";
 export type PatchbayTemplateOutputBinding = "CHOSEN_INSTALLATION" | "%future added value";
 export type PatchbayToolCategory = "AGENT" | "BOARD" | "CODE" | "CONTROL" | "EXTERNAL" | "GOAL" | "INLINE" | "KEEPER" | "KEEPER_TASK" | "MCP" | "MISC" | "OPERATOR" | "PLAN" | "RUN" | "RUNTIME" | "SCHEDULE" | "STATE" | "TASK" | "TIMELINE" | "TOOL" | "WIKI" | "%future added value";

@@ -58,14 +58,14 @@ module Fanout :
 
 type ('w, 'a) cable_source =
 | From_walk of 'w * walk_out
-| From_guest_message of 'a
-| From_guest_answer of 'a * 'w option
+| From_connector_message of 'a
+| From_connector_answer of 'a * 'w option
 | From_other
 
 type ('w, 'a) cable_target =
 | To_walk_run of 'w
-| To_guest_turn of 'a
-| To_guest_reply of 'a
+| To_connector_turn of 'a
+| To_connector_reply of 'a
 | To_host_inbox
 | To_other
 
@@ -82,14 +82,14 @@ type ('w, 'a) refusal =
 | Reviewer_sends_outside of 'w
 | Reviewer_wired of 'w
 | Unknown_walk of 'w
-| Guest_message_elsewhere of 'a
-| Guest_turn_other_input of 'a
-| Guest_answer_elsewhere of 'a
-| Guest_reply_other_input of 'a
-| Guest_reviewer_elsewhere of 'a
-| Guest_message_twice of 'a
-| Guest_answer_twice of 'a
-| Guest_path_unpaired of 'a
+| Connector_message_elsewhere of 'a
+| Connector_turn_other_input of 'a
+| Connector_answer_elsewhere of 'a
+| Connector_reply_other_input of 'a
+| Connector_reviewer_elsewhere of 'a
+| Connector_message_twice of 'a
+| Connector_answer_twice of 'a
+| Connector_path_unpaired of 'a
 
 type wiring_rule =
 | Rule_unique_walks
@@ -99,14 +99,14 @@ type wiring_rule =
 | Rule_review_target
 | Rule_reviewer
 | Rule_endpoint
-| Rule_guest_message_target
-| Rule_guest_turn_input
-| Rule_guest_answer_target
-| Rule_guest_reply_input
-| Rule_guest_reviewer
-| Rule_one_guest_message
-| Rule_one_guest_answer
-| Rule_guest_pair
+| Rule_connector_message_target
+| Rule_connector_turn_input
+| Rule_connector_answer_target
+| Rule_connector_reply_input
+| Rule_connector_reviewer
+| Rule_one_connector_message
+| Rule_one_connector_answer
+| Rule_connector_pair
 
 val all_rules : wiring_rule -> bool
 
@@ -162,23 +162,23 @@ val endpoint_rule :
   ('a1 -> 'a1 -> bool) -> ('a1, 'a2) walk_decl list -> ('a1, 'a2) cable ->
   ('a1, 'a2) refusal list
 
-val guest_message_target_rule :
+val connector_message_target_rule :
   ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
-val guest_turn_input_rule :
+val connector_turn_input_rule :
   ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
-val guest_answer_target_rule :
+val connector_answer_target_rule :
   ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
-val guest_reply_input_rule :
+val connector_reply_input_rule :
   ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
-val guest_reviewer_rule :
+val connector_reviewer_rule :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) walk_decl list
   -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list
 
-val guest_pair_rule :
+val connector_pair_rule :
   ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable list -> ('a1, 'a2) refusal list
 
 val gate :
@@ -259,7 +259,7 @@ val outcome_port : 'a1 outcome -> walk_out
 
 val outcome_draft : 'a1 outcome -> 'a1 option
 
-val guest_answer_outcome :
+val connector_answer_outcome :
   'a1 option -> 'a2 -> ('a2 -> review_end) -> 'a2 outcome
 
 type recipient_status =

@@ -68,8 +68,9 @@ val validate_patch_slug : string -> (Patchbay_first_class.slug, string) result
 
 val parse_filter : string -> (Patchbay_signal.cable_filter, string) result
 (** [tool:<name>] takes a name the [tool:<name>] address takes, and
-    [goal:<id>] a goal id {!Goal_id_rule.validate} takes. Any other
-    name could never match an event. *)
+    [goal:<id>] a goal id {!Goal_id_rule.validate} takes. A channel cable
+    takes [writer:guest,linked_person] or any nonempty set of distinct
+    {!Outside_text_vocabulary.channel_writers}. *)
 
 val filter_to_string : Patchbay_signal.cable_filter -> string
 
@@ -108,21 +109,21 @@ val parse_toml : id:string -> string -> (patch_doc, parse_error) result
       placed [walk:<id>] card only for a walk the patch declares;
     - jack strings as {!Patchbay_first_class.parse_out_jack} and
       {!Patchbay_first_class.parse_in_jack} read them;
-    - [review] on every cable from [out.guest_answer] and on no other: the id
+    - [review] on every cable from [out.connector_answer] and on no other: the id
       of the walk that reviews the answer, or [""] for no one;
     - {!needs_operator_authority} requires [operator_authority = true];
     - static graph validity via {!Patchbay_signal.validate_graph}.
 
     The document may be a draft that names no owner yet, so it is read even
-    when it is [Shared] and wires a Keeper's guest path. {!authorize_write}
+    when it is [Shared] and wires a Keeper's connector path. {!authorize_write}
     judges that once the owner is settled. *)
 
 val parse_stored : id:string -> string -> (patch_doc, parse_error) result
-(** {!parse_toml} for a patch file. A [Shared] patch that wires a guest path
+(** {!parse_toml} for a patch file. A [Shared] patch that wires a connector path
     is [Invalid_schema]: it vouches for no Keeper, and no save writes one. *)
 
-val guest_path_keepers : patch_doc -> string list
-(** The Keepers whose guest jacks the patch wires, on or off, at either end of
+val connector_path_keepers : patch_doc -> string list
+(** The Keepers whose connector jacks the patch wires, on or off, at either end of
     a cable. Sorted, each once. *)
 
 val to_toml_string : patch_doc -> string
@@ -156,11 +157,11 @@ type auth_error =
       (** The patch with this id belongs to another person. *)
   | Owner_set_by_server of string
       (** The request names an owner the server would not write. *)
-  | Guest_path_unvouched of string
-      (** The patch wires the guest path of this Keeper and does not vouch
+  | Connector_path_unvouched of string
+      (** The patch wires the connector path of this Keeper and does not vouch
           for it. *)
   | Keeper_owner_unread of string
-      (** The patch wires the guest path of this Keeper, and whose Keeper it
+      (** The patch wires the connector path of this Keeper, and whose Keeper it
           is could not be read. *)
 
 val auth_error_to_string : auth_error -> string
@@ -188,8 +189,8 @@ val authorize_write :
       [operator_authority = true];
     - any caller must set [operator_authority = true] when
       {!needs_operator_authority} [candidate];
-    - a patch that wires a Keeper's guest path vouches for that Keeper
-      ({!admission}; RFC a-slack-guest-turn-passes-through-patchbay-jacks
+    - a patch that wires a Keeper's connector path vouches for that Keeper
+      ({!admission}; RFC connector-requests-and-human-approval
       §3.2). [receiver] is asked about those Keepers only.
     Settling a settled patch again gives the same patch. *)
 
@@ -220,7 +221,7 @@ type refused_reason =
   | Refused_invalid_schema
   | Refused_invalid_graph
   | Refused_walk_law
-      (** {!Patchbay_walks.check_written} refuses a walk or a guest cable of the
+      (** {!Patchbay_walks.check_written} refuses a walk or a connector cable of the
           patch. *)
   | Refused_duplicate_id
       (** Two add-on declaration files name the same installation id
@@ -282,7 +283,7 @@ val scan_dir : config_root:string -> scan_result
     The [enabled] patches that are left are then held to the walk laws a
     file can break by what is written in it
     ({!Patchbay_walks.check_written}): a file put in the folder by hand never
-    went through {!save_atomic}. A patch with a walk or a guest cable those
+    went through {!save_atomic}. A patch with a walk or a connector cable those
     laws refuse is quarantined with [Refused_walk_law] and the refusals, cables that touch
     no walk included. *)
 
@@ -317,7 +318,7 @@ type save_error =
   | Save_walk_refused of Patchbay_walks.refusal list
       (** The walk laws refuse one or more walks or cables of the patch
           ({!Patchbay_walks.check}). Each refusal names a walk of this
-          patch, or the Keeper of one of its guest cables. *)
+          patch, or the Keeper of one of its connector cables. *)
   | Save_storage_failed of { step : storage_step; detail : string }
       (** The disk. [detail] is the system error and names host paths, some
           of them escaped by [Printexc]; only the operator may read it. *)
@@ -355,7 +356,7 @@ val save_atomic :
     Last, an enabled patch is refused with [Save_walk_refused] when
     {!Patchbay_walks.check}, run over the patch alone, as {!scan_dir} reads it
     first, or over the patch and the same enabled peers, refuses a walk or a
-    guest cable of the patch. A peer {!scan_dir} refuses
+    connector cable of the patch. A peer {!scan_dir} refuses
     counts here too: once it is mended, two patches would answer one Keeper's
     guests. [is_operator_keeper k] holds when [k] is a
     registered Operator Keeper; a walk that borrows any other Keeper is

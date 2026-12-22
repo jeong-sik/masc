@@ -197,8 +197,8 @@ let test_every_cable_starts_from_a_ringing_jack () =
             (P.produces cable.from_jack
              (* The host follows a guest path's cables itself, for each
                 guest message and answer (RFC
-                a-slack-guest-turn-passes-through-patchbay-jacks §3.1). *)
-             || FC.is_guest_source cable.from_jack.port
+                connector-requests-and-human-approval §3.1). *)
+             || FC.is_connector_source cable.from_jack.port
              || List.exists (fun (id, _) ->
                   FC.equal_module_addr cable.from_jack.owner (FC.Mod_utility id))
                   template.utilities))

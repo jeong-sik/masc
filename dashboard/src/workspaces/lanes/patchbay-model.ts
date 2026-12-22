@@ -11,6 +11,7 @@ import {
   parseLaneArchetype,
   type LaneArchetype,
 } from './lane-identity'
+import { writerFilterLabel } from './patchbay-channel-writers'
 import { GOAL_PHASES, type GoalPhase } from '../work/types'
 import {
   isBlank,
@@ -164,7 +165,7 @@ export interface PatchbayRefusedFile {
 }
 
 /** Why a guest's message opens no turn of a Keeper, by the patches as they stand now. */
-export type PatchbayShutGuestPathReason = 'NOT_WIRED' | 'TURNED_OFF' | 'NOT_VOUCHED'
+export type PatchbayShutGuestPathReason = 'NOT_WIRED' | 'TURNED_OFF' | 'NOT_VOUCHED' | 'WRITER_FILTERED'
 
 /** A Keeper that has Slack guests and answers none of them now. The server lists it to whoever may change its guests. */
 export interface PatchbayShutGuestPath {
@@ -206,8 +207,8 @@ export interface PatchbayCable {
   readonly excludeActor: boolean
   readonly gate: string | null
   /**
-   * The walk that reviews the answer before it reaches the guest, on a cable from `out.guest_answer` only
-   * (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.6). Null or absent: the answer goes straight.
+   * The walk that reviews the answer before it is posted, on a cable from `out.connector_answer` only.
+   * Null or absent means the answer goes straight to the channel.
    */
   readonly review?: string | null
   readonly lastSubjectKey?: string | null
@@ -513,10 +514,10 @@ export type ParsedOutPort =
   | { readonly kind: 'addon_output'; readonly outputId: string }
   | { readonly kind: 'addon_action_completed'; readonly actionId: string }
   | { readonly kind: 'walk_answered' | 'walk_blocked' | 'walk_failed' }
-  /** A Slack guest wrote to the Keeper. The host follows the cable to the guest turn; no event is routed for it. */
-  | { readonly kind: 'guest_message' }
-  /** A guest turn of the Keeper answered. The host follows the cable to the guest, through its reviewer if it names one. */
-  | { readonly kind: 'guest_answer' }
+  /** A message reached the Keeper through a connector. */
+  | { readonly kind: 'connector_message' }
+  /** A channel turn produced an answer, subject to the configured review. */
+  | { readonly kind: 'connector_answer' }
 
 export type ParsedInPort =
   | { readonly kind: 'keeper_inbox' }
@@ -529,10 +530,10 @@ export type ParsedInPort =
   | { readonly kind: 'addon_refresh' }
   | { readonly kind: 'addon_act'; readonly actionId: string }
   | { readonly kind: 'walk_run' }
-  /** A guest's message, as the input of the Keeper's guest turn. */
-  | { readonly kind: 'guest_turn' }
-  /** The Keeper's answer to its guest, posted in the guest's conversation. */
-  | { readonly kind: 'guest_reply' }
+  /** A channel message starts a Keeper turn. */
+  | { readonly kind: 'connector_turn' }
+  /** The Keeper's answer returns to the originating conversation. */
+  | { readonly kind: 'connector_reply' }
 
 export interface ParsedOutJack {
   readonly raw: string
@@ -730,8 +731,8 @@ function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | nu
       return owner.kind === 'group'
         ? { kind: 'group_all_idle' }
         : null
-    case 'guest_message':
-    case 'guest_answer':
+    case 'connector_message':
+    case 'connector_answer':
       return owner.kind === 'keeper' ? { kind: name } : null
     default:
       return null
@@ -761,7 +762,7 @@ function parseInPort(target: ParsedModuleAddr, name: string): ParsedInPort | nul
   }
 
   if (name === 'inbox') return { kind: 'keeper_inbox' }
-  if (name === 'guest_turn' || name === 'guest_reply') return target.kind === 'keeper' ? { kind: name } : null
+  if (name === 'connector_turn' || name === 'connector_reply') return target.kind === 'keeper' ? { kind: name } : null
   if (name === 'dispatch_one') return { kind: 'group_dispatch_one' }
   if (name === 'route_owner') return { kind: 'group_route_owner' }
   if (name === 'broadcast') return { kind: 'group_broadcast' }
@@ -831,8 +832,8 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
     case 'addon_refresh': return { kind: 'port', label: shortPortLabel('refresh') }
     case 'addon_act': return { kind: 'port', label: '실행 요청' }
     case 'walk_run': return { kind: 'port', label: portLabelOn('walk', 'run') }
-    case 'guest_turn': return { kind: 'port', label: shortPortLabel('guest_turn') }
-    case 'guest_reply': return { kind: 'port', label: shortPortLabel('guest_reply') }
+    case 'connector_turn': return { kind: 'port', label: shortPortLabel('connector_turn') }
+    case 'connector_reply': return { kind: 'port', label: shortPortLabel('connector_reply') }
   }
 }
 
@@ -845,11 +846,11 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
 function carriesPayloadRef(port: ParsedOutPort): boolean {
   switch (port.kind) {
     case 'group_all_idle':
-    // A block or a failure stored no answer, and a guest's message or an answer to one is no stored record.
+    // A block or a failure stored no answer, and a connector cable carries no stored record.
     case 'walk_blocked':
     case 'walk_failed':
-    case 'guest_message':
-    case 'guest_answer':
+    case 'connector_message':
+    case 'connector_answer':
       return false
     case 'walk_answered':
     case 'board_event':
@@ -1018,7 +1019,7 @@ function detectTurnlessCycle(
 }
 
 /** As the server's `Patchbay_toml.needs_operator_authority`: a walk, or a cable into a port that acts for a Keeper or
- *  an Add-on. A fusion seat is the dashboard's way of writing such a cable. A guest path is written as an operator's
+ *  an Add-on. A fusion seat is the dashboard's way of writing such a cable. A connector path is written as an operator's
  *  unless the patch belongs to a person: the server then asks whether the Keeper is theirs. */
 export function patchRequiresOperatorAuthority(
   patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
@@ -1030,31 +1031,24 @@ export function patchRequiresOperatorAuthority(
     || patch.cables.some((cable) => {
       const port = parseInJack(cable.toJack)?.port
       if (port === undefined) return false
-      return inPortNeedsOperatorAuthority(port.kind) || (isGuestInPort(port) && patch.owned !== true)
+      return inPortNeedsOperatorAuthority(port.kind) || (isConnectorInPort(port) && patch.owned !== true)
     })
 }
 
-/** A jack of a Keeper's guest path (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.1). */
-export function isGuestOutPort(port: ParsedOutPort): boolean {
-  return port.kind === 'guest_message' || port.kind === 'guest_answer'
+/** A jack of a Keeper's connector path. */
+export function isConnectorOutPort(port: ParsedOutPort): boolean {
+  return port.kind === 'connector_message' || port.kind === 'connector_answer'
 }
 
-export function isGuestInPort(port: ParsedInPort): boolean {
-  return port.kind === 'guest_turn' || port.kind === 'guest_reply'
+export function isConnectorInPort(port: ParsedInPort): boolean {
+  return port.kind === 'connector_turn' || port.kind === 'connector_reply'
 }
 
-/** Whether the cable is part of a guest path. As `Patchbay_signal.validate_guest_cable`: the host follows such a
- *  cable without reading a condition on it, so the server refuses a filter or a gate on one. */
-export function carriesGuest(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>): boolean {
+/** Both directions carry the original message writer, including the Keeper's answer. */
+export function carriesConnector(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>): boolean {
   const from = parseOutJack(cable.fromJack)
   const to = parseInJack(cable.toJack)
-  return (from !== null && isGuestOutPort(from.port)) || (to !== null && isGuestInPort(to.port))
-}
-
-/** As `Patchbay_first_class.validate_cable_payload_refs`: no event runs down a guest path's cable, so the server
- *  reads no payload reference on one, and the guest path laws judge where it may go when the patch is saved. */
-function lacksPayloadRef(port: ParsedOutPort): boolean {
-  return !isGuestOutPort(port) && !carriesPayloadRef(port)
+  return (from !== null && isConnectorOutPort(from.port)) || (to !== null && isConnectorInPort(to.port))
 }
 
 /** As `Patchbay_first_class.requires_operator_authority_in_port`: these ports act for a Keeper or an Add-on. */
@@ -1064,6 +1058,7 @@ function inPortNeedsOperatorAuthority(kind: ParsedInPort['kind']): boolean {
 
 export interface ConnectJackOptions {
   readonly isAdmin?: boolean
+  readonly owned?: boolean
   readonly peerEnabledPatches?: readonly PatchbayPatch[]
 }
 
@@ -1107,6 +1102,15 @@ export function canConnectJacks(
   if (to === null) {
     return { ok: false, reason: 'invalid_to_jack' }
   }
+  if (isConnectorOutPort(from.port) || isConnectorInPort(to.port)) {
+    const matched = (from.port.kind === 'connector_message' && to.port.kind === 'connector_turn')
+      || (from.port.kind === 'connector_answer' && to.port.kind === 'connector_reply')
+    if (!matched || from.owner.kind !== 'keeper' || to.target.kind !== 'keeper' || from.owner.name !== to.target.name) {
+      return { ok: false, reason: 'incompatible_module_port' }
+    }
+    // The server verifies that an owned patch and its Keeper have the same owner.
+    if (options?.isAdmin === false && !options.owned) return { ok: false, reason: 'operator_authority_required' }
+  }
   if (from.owner.kind === 'schedule' && (to.target.kind !== 'keeper' || to.port.kind !== 'keeper_inbox')) {
     return { ok: false, reason: 'incompatible_module_port' }
   }
@@ -1144,19 +1148,17 @@ export function canConnectJacks(
   switch (to.target.kind) {
     case 'fusion':
       if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
-      if (lacksPayloadRef(from.port)) return { ok: false, reason: 'incompatible_payload_ref' }
+      if (!carriesPayloadRef(from.port)) return { ok: false, reason: 'incompatible_payload_ref' }
       break
     case 'keeper':
-      if (isGuestInPort(to.port)) {
-        if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
-      } else if (to.port.kind !== 'keeper_inbox') {
+      if (!isConnectorInPort(to.port) && to.port.kind !== 'keeper_inbox') {
         return { ok: false, reason: 'incompatible_module_port' }
       }
       break
     case 'walk':
       if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
       // A walk reads the record its event points at.
-      if (lacksPayloadRef(from.port)) {
+      if (!carriesPayloadRef(from.port)) {
         return { ok: false, reason: 'incompatible_payload_ref' }
       }
       break
@@ -1475,12 +1477,13 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     lines.push(`from = ${quoteTomlString(cable.fromJack)}`)
     lines.push(`to = ${quoteTomlString(cable.toJack)}`)
     lines.push(`wake = ${quoteTomlString(wakeModeToToml(cable.wake))}`)
-    lines.push(`when = ${quoteTomlString(cable.whenFilter.trim() || 'any')}`)
+    const when = cable.whenFilter.trim()
+    lines.push(`when = ${quoteTomlString(carriesConnector(cable) ? when : when || 'any')}`)
     lines.push(`exclude_actor = ${cable.excludeActor ? 'true' : 'false'}`)
-    // A guest answer cable says who reviews it, "" for no one; the server refuses one that does not say. A name
+    // A connector answer cable says who reviews it, "" for no one; the server refuses one that does not say. A name
     // left on any other cable is written too, so the server refuses it instead of the save dropping it.
     const reviewer = cable.review ?? null
-    if (reviewer !== null || parseOutJack(cable.fromJack)?.port.kind === 'guest_answer') {
+    if (reviewer !== null || parseOutJack(cable.fromJack)?.port.kind === 'connector_answer') {
       lines.push(`review = ${quoteTomlString(reviewer ?? '')}`)
     }
     if (cable.gate !== null && cable.gate.trim().length > 0) {
@@ -1504,9 +1507,9 @@ export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string):
 }
 
 /**
- * Removes a walk as `removeUtilityFromPatch` removes a utility. A walk or a guest answer cable that names it as
+ * Removes a walk as `removeUtilityFromPatch` removes a utility. A walk or a connector answer cable that names it as
  * its reviewer keeps the name: the walk's form, or the cable's strip, says the patch no longer declares it, and
- * the operator chooses what reviews it. Dropping the name would send the guest's answers unchecked.
+ * the operator chooses what reviews it. Dropping the name would send the Keeper's answers unchecked.
  */
 export function removeWalkFromPatch(patch: PatchbayPatch, walkId: string): PatchbayPatch {
   const cleared = withoutModule(patch, moduleAddrKey({ kind: 'walk', id: walkId }))
@@ -1748,7 +1751,7 @@ export function humanFilterLabel(filter: string): string {
     case 'has_ref:check':
       return '검사 참조 포함'
     default:
-      return filter
+      return writerFilterLabel(filter)
   }
 }
 
@@ -1841,14 +1844,14 @@ export function shortPortLabel(port: string): string {
       return '실패'
     case 'inbox':
       return '받은함'
-    case 'guest_message':
-      return '손님 메시지'
-    case 'guest_answer':
-      return '손님 답'
-    case 'guest_turn':
-      return '손님 턴'
-    case 'guest_reply':
-      return '손님에게 답장'
+    case 'connector_message':
+      return '채널 메시지'
+    case 'connector_answer':
+      return '채널 답변'
+    case 'connector_turn':
+      return '채널 턴'
+    case 'connector_reply':
+      return '채널로 답장'
     case 'dispatch_one':
       return '구성원 1명'
     case 'route_owner':
@@ -2041,9 +2044,9 @@ export function buildFlowSummaryChips(
       return util ? utilityKindLabel(util.kind) : inp.target.id
     }
     if (inp.target.kind === 'addon') return `${inp.target.installationId} ${port}`
-    // A guest's turn and an answer to a guest do not go through the Keeper's inbox, so the Keeper's name alone
+    // A channel turn and its reply do not go through the Keeper's inbox, so the Keeper's name alone
     // would read as a wake by it.
-    if (isGuestInPort(inp.port)) return `${humanModuleTitle(inp.target, groupNameById, utilById)} ${port}`
+    if (isConnectorInPort(inp.port)) return `${humanModuleTitle(inp.target, groupNameById, utilById)} ${port}`
     return humanModuleTitle(inp.target, groupNameById, utilById)
   }
 

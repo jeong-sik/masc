@@ -7,16 +7,16 @@ type path =
   | Not_wired
 
 (* A cable is read as the laws read it, so the host follows the cable the
-   proof is about. [guests_keeper] is the law's own reading of whose guests a
+   proof is about. [connector_endpoint] is the law's own reading of which Keeper a
    cable is for: [message_keeper] or [answer_keeper]. *)
-let path_of guests_keeper ~keeper_name patches =
+let path_of connector_endpoint ~keeper_name patches =
   let carries (patch : Patchbay_toml.patch_doc) cable =
     match
-      guests_keeper
+      connector_endpoint
         (Patchbay_walks.law_cable ~patch_id:patch.id ~walks:patch.walks cable)
     with
-    | Some ({ guests_of; patch_id = _ } : Patchbay_walks.guest_keeper) ->
-        String.equal guests_of keeper_name
+    | Some ({ connector_keeper; patch_id = _ } : Patchbay_walks.connector_keeper) ->
+        String.equal connector_keeper keeper_name
     | None -> false
   in
   let carried (patch : Patchbay_toml.patch_doc) =
@@ -27,7 +27,7 @@ let path_of guests_keeper ~keeper_name patches =
   in
   let wires patch =
     List.exists (String.equal keeper_name)
-      (Patchbay_toml.guest_path_keepers patch)
+      (Patchbay_toml.connector_path_keepers patch)
   in
   match (List.find_map carried patches, List.find_opt wires patches) with
   | Some path, (_ : Patchbay_toml.patch_doc option) -> path
@@ -40,9 +40,23 @@ let message_path ~keeper_name patches =
 let answer_path ~keeper_name patches =
   path_of Patch_walk_laws.answer_keeper ~keeper_name patches
 
+let choose ~required ~writer path =
+  let open Outside_text_laws in
+  let selection =
+    match path with
+    | Not_wired | Turned_off _ -> No_connector_cable
+    | Carried { cable; _ } -> (
+        match cable.filter with
+        | Patchbay_signal.Filter_any -> All_channel_writers
+        | Filter_writers writers -> Selected_writers writers
+        | Filter_verdict _ | Filter_tool_name _ | Filter_goal_id _
+        | Filter_has_ref _ -> Selected_writers [])
+  in
+  choose_connector required selection writer
+
 let answer_reviewer (patch : Patchbay_toml.patch_doc) (cable : Patchbay_signal.cable) =
   Patchbay_walks.reviewer_named patch.walks
-    (Patchbay_first_class.guest_review cable.from_jack)
+    (Patchbay_first_class.connector_review cable.from_jack)
 
 let event fact ~keeper_name ~operation_id : Patchbay_signal.trigger_envelope =
   {
@@ -54,8 +68,8 @@ let event fact ~keeper_name ~operation_id : Patchbay_signal.trigger_envelope =
     actor = None;
   }
 
-let message_event ~keeper_name ~operation_id =
-  event Patchbay_signal.Guest_message ~keeper_name ~operation_id
+let message_event ~writer ~keeper_name ~operation_id =
+  event (Patchbay_signal.Connector_message writer) ~keeper_name ~operation_id
 
-let answer_event ~keeper_name ~operation_id =
-  event Patchbay_signal.Guest_answer ~keeper_name ~operation_id
+let answer_event ~writer ~keeper_name ~operation_id =
+  event (Patchbay_signal.Connector_answer writer) ~keeper_name ~operation_id

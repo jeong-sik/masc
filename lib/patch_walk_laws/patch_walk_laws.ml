@@ -127,14 +127,14 @@ module Fanout =
 
 type ('w, 'a) cable_source =
 | From_walk of 'w * walk_out
-| From_guest_message of 'a
-| From_guest_answer of 'a * 'w option
+| From_connector_message of 'a
+| From_connector_answer of 'a * 'w option
 | From_other
 
 type ('w, 'a) cable_target =
 | To_walk_run of 'w
-| To_guest_turn of 'a
-| To_guest_reply of 'a
+| To_connector_turn of 'a
+| To_connector_reply of 'a
 | To_host_inbox
 | To_other
 
@@ -151,14 +151,14 @@ type ('w, 'a) refusal =
 | Reviewer_sends_outside of 'w
 | Reviewer_wired of 'w
 | Unknown_walk of 'w
-| Guest_message_elsewhere of 'a
-| Guest_turn_other_input of 'a
-| Guest_answer_elsewhere of 'a
-| Guest_reply_other_input of 'a
-| Guest_reviewer_elsewhere of 'a
-| Guest_message_twice of 'a
-| Guest_answer_twice of 'a
-| Guest_path_unpaired of 'a
+| Connector_message_elsewhere of 'a
+| Connector_turn_other_input of 'a
+| Connector_answer_elsewhere of 'a
+| Connector_reply_other_input of 'a
+| Connector_reviewer_elsewhere of 'a
+| Connector_message_twice of 'a
+| Connector_answer_twice of 'a
+| Connector_path_unpaired of 'a
 
 type wiring_rule =
 | Rule_unique_walks
@@ -168,14 +168,14 @@ type wiring_rule =
 | Rule_review_target
 | Rule_reviewer
 | Rule_endpoint
-| Rule_guest_message_target
-| Rule_guest_turn_input
-| Rule_guest_answer_target
-| Rule_guest_reply_input
-| Rule_guest_reviewer
-| Rule_one_guest_message
-| Rule_one_guest_answer
-| Rule_guest_pair
+| Rule_connector_message_target
+| Rule_connector_turn_input
+| Rule_connector_answer_target
+| Rule_connector_reply_input
+| Rule_connector_reviewer
+| Rule_one_connector_message
+| Rule_one_connector_answer
+| Rule_connector_pair
 
 (** val all_rules : wiring_rule -> bool **)
 
@@ -212,8 +212,8 @@ let reviews w_eqb w d =
 let cable_review c =
   match c.cable_from with
   | From_walk (_, _) -> None
-  | From_guest_message _ -> None
-  | From_guest_answer (_, r) -> r
+  | From_connector_message _ -> None
+  | From_connector_answer (_, r) -> r
   | From_other -> None
 
 (** val cable_reviews :
@@ -237,8 +237,8 @@ let is_digest d =
 let plugs_run w_eqb w c =
   match c.cable_to with
   | To_walk_run x -> w_eqb x w
-  | To_guest_turn _ -> false
-  | To_guest_reply _ -> false
+  | To_connector_turn _ -> false
+  | To_connector_reply _ -> false
   | To_host_inbox -> false
   | To_other -> false
 
@@ -248,8 +248,8 @@ let plugs_run w_eqb w c =
 let from_walk w_eqb w c =
   match c.cable_from with
   | From_walk (x, _) -> w_eqb x w
-  | From_guest_message _ -> false
-  | From_guest_answer (_, _) -> false
+  | From_connector_message _ -> false
+  | From_connector_answer (_, _) -> false
   | From_other -> false
 
 (** val answers_from :
@@ -262,8 +262,8 @@ let answers_from w_eqb w c =
      | Walk_answered -> w_eqb x w
      | Walk_blocked -> false
      | Walk_failed -> false)
-  | From_guest_message _ -> false
-  | From_guest_answer (_, _) -> false
+  | From_connector_message _ -> false
+  | From_connector_answer (_, _) -> false
   | From_other -> false
 
 (** val answer_stays : ('a1, 'a2) cable -> bool **)
@@ -271,8 +271,8 @@ let answers_from w_eqb w c =
 let answer_stays c =
   match c.cable_to with
   | To_walk_run _ -> false
-  | To_guest_turn _ -> false
-  | To_guest_reply _ -> false
+  | To_connector_turn _ -> false
+  | To_connector_reply _ -> false
   | To_host_inbox -> true
   | To_other -> false
 
@@ -281,8 +281,8 @@ let answer_stays c =
 let message_keeper c =
   match c.cable_from with
   | From_walk (_, _) -> None
-  | From_guest_message a -> Some a
-  | From_guest_answer (_, _) -> None
+  | From_connector_message a -> Some a
+  | From_connector_answer (_, _) -> None
   | From_other -> None
 
 (** val answer_keeper : ('a1, 'a2) cable -> 'a2 option **)
@@ -290,8 +290,8 @@ let message_keeper c =
 let answer_keeper c =
   match c.cable_from with
   | From_walk (_, _) -> None
-  | From_guest_message _ -> None
-  | From_guest_answer (a, _) -> Some a
+  | From_connector_message _ -> None
+  | From_connector_answer (a, _) -> Some a
   | From_other -> None
 
 (** val keepers :
@@ -372,8 +372,8 @@ let endpoint_rule w_eqb ws c =
     (match c.cable_from with
      | From_walk (w, _) ->
        if declares w_eqb ws w then [] else (Unknown_walk w) :: []
-     | From_guest_message _ -> []
-     | From_guest_answer (_, review) ->
+     | From_connector_message _ -> []
+     | From_connector_answer (_, review) ->
        (match review with
         | Some r -> if declares w_eqb ws r then [] else (Unknown_walk r) :: []
         | None -> [])
@@ -381,104 +381,104 @@ let endpoint_rule w_eqb ws c =
     (match c.cable_to with
      | To_walk_run w ->
        if declares w_eqb ws w then [] else (Unknown_walk w) :: []
-     | To_guest_turn _ -> []
-     | To_guest_reply _ -> []
+     | To_connector_turn _ -> []
+     | To_connector_reply _ -> []
      | To_host_inbox -> []
      | To_other -> [])
 
-(** val guest_message_target_rule :
+(** val connector_message_target_rule :
     ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list **)
 
-let guest_message_target_rule a_eqb c =
+let connector_message_target_rule a_eqb c =
   match c.cable_from with
   | From_walk (_, _) -> []
-  | From_guest_message a ->
+  | From_connector_message a ->
     (match c.cable_to with
-     | To_walk_run _ -> (Guest_message_elsewhere a) :: []
-     | To_guest_turn a' ->
-       if a_eqb a' a then [] else (Guest_message_elsewhere a) :: []
-     | To_guest_reply _ -> (Guest_message_elsewhere a) :: []
-     | To_host_inbox -> (Guest_message_elsewhere a) :: []
-     | To_other -> (Guest_message_elsewhere a) :: [])
-  | From_guest_answer (_, _) -> []
+     | To_walk_run _ -> (Connector_message_elsewhere a) :: []
+     | To_connector_turn a' ->
+       if a_eqb a' a then [] else (Connector_message_elsewhere a) :: []
+     | To_connector_reply _ -> (Connector_message_elsewhere a) :: []
+     | To_host_inbox -> (Connector_message_elsewhere a) :: []
+     | To_other -> (Connector_message_elsewhere a) :: [])
+  | From_connector_answer (_, _) -> []
   | From_other -> []
 
-(** val guest_turn_input_rule :
+(** val connector_turn_input_rule :
     ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list **)
 
-let guest_turn_input_rule a_eqb c =
+let connector_turn_input_rule a_eqb c =
   match c.cable_to with
   | To_walk_run _ -> []
-  | To_guest_turn a ->
+  | To_connector_turn a ->
     (match c.cable_from with
-     | From_walk (_, _) -> (Guest_turn_other_input a) :: []
-     | From_guest_message a' ->
-       if a_eqb a' a then [] else (Guest_turn_other_input a) :: []
-     | From_guest_answer (_, _) -> (Guest_turn_other_input a) :: []
-     | From_other -> (Guest_turn_other_input a) :: [])
-  | To_guest_reply _ -> []
+     | From_walk (_, _) -> (Connector_turn_other_input a) :: []
+     | From_connector_message a' ->
+       if a_eqb a' a then [] else (Connector_turn_other_input a) :: []
+     | From_connector_answer (_, _) -> (Connector_turn_other_input a) :: []
+     | From_other -> (Connector_turn_other_input a) :: [])
+  | To_connector_reply _ -> []
   | To_host_inbox -> []
   | To_other -> []
 
-(** val guest_answer_target_rule :
+(** val connector_answer_target_rule :
     ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list **)
 
-let guest_answer_target_rule a_eqb c =
+let connector_answer_target_rule a_eqb c =
   match c.cable_from with
   | From_walk (_, _) -> []
-  | From_guest_message _ -> []
-  | From_guest_answer (a, _) ->
+  | From_connector_message _ -> []
+  | From_connector_answer (a, _) ->
     (match c.cable_to with
-     | To_walk_run _ -> (Guest_answer_elsewhere a) :: []
-     | To_guest_turn _ -> (Guest_answer_elsewhere a) :: []
-     | To_guest_reply a' ->
-       if a_eqb a' a then [] else (Guest_answer_elsewhere a) :: []
-     | To_host_inbox -> (Guest_answer_elsewhere a) :: []
-     | To_other -> (Guest_answer_elsewhere a) :: [])
+     | To_walk_run _ -> (Connector_answer_elsewhere a) :: []
+     | To_connector_turn _ -> (Connector_answer_elsewhere a) :: []
+     | To_connector_reply a' ->
+       if a_eqb a' a then [] else (Connector_answer_elsewhere a) :: []
+     | To_host_inbox -> (Connector_answer_elsewhere a) :: []
+     | To_other -> (Connector_answer_elsewhere a) :: [])
   | From_other -> []
 
-(** val guest_reply_input_rule :
+(** val connector_reply_input_rule :
     ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list **)
 
-let guest_reply_input_rule a_eqb c =
+let connector_reply_input_rule a_eqb c =
   match c.cable_to with
   | To_walk_run _ -> []
-  | To_guest_turn _ -> []
-  | To_guest_reply a ->
+  | To_connector_turn _ -> []
+  | To_connector_reply a ->
     (match c.cable_from with
-     | From_walk (_, _) -> (Guest_reply_other_input a) :: []
-     | From_guest_message _ -> (Guest_reply_other_input a) :: []
-     | From_guest_answer (a', _) ->
-       if a_eqb a' a then [] else (Guest_reply_other_input a) :: []
-     | From_other -> (Guest_reply_other_input a) :: [])
+     | From_walk (_, _) -> (Connector_reply_other_input a) :: []
+     | From_connector_message _ -> (Connector_reply_other_input a) :: []
+     | From_connector_answer (a', _) ->
+       if a_eqb a' a then [] else (Connector_reply_other_input a) :: []
+     | From_other -> (Connector_reply_other_input a) :: [])
   | To_host_inbox -> []
   | To_other -> []
 
-(** val guest_reviewer_rule :
+(** val connector_reviewer_rule :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) walk_decl list
     -> ('a1, 'a2) cable -> ('a1, 'a2) refusal list **)
 
-let guest_reviewer_rule w_eqb a_eqb ws c =
+let connector_reviewer_rule w_eqb a_eqb ws c =
   match c.cable_from with
   | From_walk (_, _) -> []
-  | From_guest_message _ -> []
-  | From_guest_answer (a, review) ->
+  | From_connector_message _ -> []
+  | From_connector_answer (a, review) ->
     (match review with
      | Some r ->
        (match find_walk w_eqb ws r with
         | Some rd ->
           if a_eqb rd.wd_keeper a
           then []
-          else (Guest_reviewer_elsewhere a) :: []
+          else (Connector_reviewer_elsewhere a) :: []
         | None -> [])
      | None -> [])
   | From_other -> []
 
-(** val guest_pair_rule :
+(** val connector_pair_rule :
     ('a2 -> 'a2 -> bool) -> ('a1, 'a2) cable list -> ('a1, 'a2) refusal list **)
 
-let guest_pair_rule a_eqb cs =
-  map (fun x -> Guest_path_unpaired x)
+let connector_pair_rule a_eqb cs =
+  map (fun x -> Connector_path_unpaired x)
     (app
       (filter (fun a -> negb (holds a_eqb (keepers answer_keeper cs) a))
         (keepers message_keeper cs))
@@ -511,15 +511,19 @@ let walk_refusals_with w_eqb on ws cs d =
 let cable_refusals_with w_eqb a_eqb on ws c =
   app (gate on Rule_endpoint (endpoint_rule w_eqb ws c))
     (app
-      (gate on Rule_guest_message_target (guest_message_target_rule a_eqb c))
-      (app (gate on Rule_guest_turn_input (guest_turn_input_rule a_eqb c))
+      (gate on Rule_connector_message_target
+        (connector_message_target_rule a_eqb c))
+      (app
+        (gate on Rule_connector_turn_input
+          (connector_turn_input_rule a_eqb c))
         (app
-          (gate on Rule_guest_answer_target
-            (guest_answer_target_rule a_eqb c))
+          (gate on Rule_connector_answer_target
+            (connector_answer_target_rule a_eqb c))
           (app
-            (gate on Rule_guest_reply_input (guest_reply_input_rule a_eqb c))
-            (gate on Rule_guest_reviewer
-              (guest_reviewer_rule w_eqb a_eqb ws c))))))
+            (gate on Rule_connector_reply_input
+              (connector_reply_input_rule a_eqb c))
+            (gate on Rule_connector_reviewer
+              (connector_reviewer_rule w_eqb a_eqb ws c))))))
 
 (** val check_with :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> (wiring_rule -> bool) ->
@@ -534,14 +538,14 @@ let check_with w_eqb a_eqb on ws cs =
     (app (flat_map (walk_refusals_with w_eqb on ws cs) ws)
       (app (flat_map (cable_refusals_with w_eqb a_eqb on ws) cs)
         (app
-          (gate on Rule_one_guest_message
-            (map (fun x -> Guest_message_twice x)
+          (gate on Rule_one_connector_message
+            (map (fun x -> Connector_message_twice x)
               (repeated a_eqb [] (keepers message_keeper cs))))
           (app
-            (gate on Rule_one_guest_answer
-              (map (fun x -> Guest_answer_twice x)
+            (gate on Rule_one_connector_answer
+              (map (fun x -> Connector_answer_twice x)
                 (repeated a_eqb [] (keepers answer_keeper cs))))
-            (gate on Rule_guest_pair (guest_pair_rule a_eqb cs))))))
+            (gate on Rule_connector_pair (connector_pair_rule a_eqb cs))))))
 
 (** val check :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) walk_decl list
@@ -660,10 +664,10 @@ let outcome_draft = function
 | Blocked _ -> None
 | Failed _ -> None
 
-(** val guest_answer_outcome :
+(** val connector_answer_outcome :
     'a1 option -> 'a2 -> ('a2 -> review_end) -> 'a2 outcome **)
 
-let guest_answer_outcome reviewer d review =
+let connector_answer_outcome reviewer d review =
   match reviewer with
   | Some _ -> after_review d (review d)
   | None -> Answered d

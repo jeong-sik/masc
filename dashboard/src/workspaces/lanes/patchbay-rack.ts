@@ -127,9 +127,7 @@ import {
   templateDraftId,
   parseFilterExpr,
   cableDelivery,
-  carriesGuest,
-  isGuestInPort,
-  isGuestOutPort,
+  carriesConnector,
   parseInJack,
   parseOutJack,
   parseSwitchBranches,
@@ -188,6 +186,7 @@ import {
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf, type RackMode } from './patchbay-rack-scope'
 import { refusedReasonLabel } from './patchbay-refused-reason'
+import { ConnectorFilter } from './patchbay-connector-filter'
 import { shutGuestPathWords } from './patchbay-shut-guest-path'
 import { isReviewer, onlyReviews, WALK_CARD_TEXT, WalkCard } from './patchbay-walk-card'
 import { WalkCreateForm, WalkForm, type WalkChange } from './patchbay-walk-form'
@@ -245,7 +244,7 @@ import {
   formatPartialAppliedSuffix,
   formatSlugTitle,
   GROUP_DEFAULT_OUT_PORTS,
-  GUEST_OUT_PORTS,
+  CONNECTOR_OUT_PORTS,
   hasGroupInput,
   hasNewPatchInput,
   hideGroupForm,
@@ -1553,24 +1552,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return { topAddons: top, botAddons: bot }
   }, [allAddons, cables, activePreset, armedOutJack])
 
-  // The Keepers that list their guest path's in jacks: those a cable of the patch plugs a guest jack of, and the
-  // Keeper whose guest out jack is armed. A guest path runs from a Keeper back to the same Keeper (RFC
-  // a-slack-guest-turn-passes-through-patchbay-jacks §3.1), so its in jacks are of use only beside that Keeper's own
-  // guest jack. The server offers them on every Keeper; listing them on each would put two sockets no patch but a
-  // guest path uses beside every Keeper's 받은함.
-  const guestKeeperNames = useMemo(() => {
-    const names = new Set<string>()
-    const armed = armedOutJack === null ? null : parseOutJack(armedOutJack)
-    if (armed !== null && armed.owner.kind === 'keeper' && isGuestOutPort(armed.port)) names.add(armed.owner.name)
-    for (const cable of cables) {
-      const from = parseOutJack(cable.fromJack)
-      if (from !== null && from.owner.kind === 'keeper' && isGuestOutPort(from.port)) names.add(from.owner.name)
-      const to = parseInJack(cable.toJack)
-      if (to !== null && to.target.kind === 'keeper' && isGuestInPort(to.port)) names.add(to.target.name)
-    }
-    return names
-  }, [cables, armedOutJack])
-
   // Every Keeper a cable can reach by name: group members, the workspace's Keepers and those the cables name.
   const directKeepers = useMemo(() => {
     const names = new Set<string>([
@@ -2582,6 +2563,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (!canBeginCable || inactiveOutput(fromJack, producedByJack)) return false
     const check = canConnectJacks(fromJack, toJack, utilities, cables, {
       isAdmin: props.isAdmin,
+      owned: draft?.owned === true,
       peerEnabledPatches,
     })
     if (!check.ok) {
@@ -2690,6 +2672,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     const check = canConnectJacks(fromJack, toJack, ctx.utilities, ctx.cables, {
       isAdmin: ctx.isAdmin,
+      owned: ctx.draft?.owned === true,
       peerEnabledPatches: ctx.peerEnabledPatches,
     })
     if (!check.ok) {
@@ -2988,6 +2971,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const compat = hoveredInJack !== null
       ? canConnectJacks(armedOutJack, hoveredInJack, utilities, cables, {
           isAdmin: props.isAdmin,
+          owned: draft?.owned === true,
           peerEnabledPatches,
         }).ok
       : true
@@ -2997,16 +2981,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
       snappedInJack: hoveredInJack !== null && compat ? hoveredInJack : null,
       compatible: compat,
     }
-  }, [armedOutJack, hoveredInJack, pointer, utilities, cables, props.isAdmin, peerEnabledPatches])
+  }, [armedOutJack, hoveredInJack, pointer, utilities, cables, props.isAdmin, draft?.owned, peerEnabledPatches])
 
   const isCompatibleTarget = useCallback(
     (toJack: string) =>
       armedOutJack !== null
       && canConnectJacks(armedOutJack, toJack, utilities, cables, {
         isAdmin: props.isAdmin,
+        owned: draft?.owned === true,
         peerEnabledPatches,
       }).ok,
-    [armedOutJack, utilities, cables, props.isAdmin, peerEnabledPatches],
+    [armedOutJack, utilities, cables, props.isAdmin, draft?.owned, peerEnabledPatches],
   )
 
   const stripDimmed = (moduleKeys: readonly string[]): boolean => {
@@ -3099,7 +3084,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   )
   const startingWalk = walkVocabulary !== null && walkFormOpen
   // An operator who edits always has a place on the shelf to start a walk, as the empty 제어 모듈 card shows where a
-  // control goes. It stays after the first walk: a walk that answers a guest needs a second one to review it.
+  // control goes. It stays after the first walk: a channel answer may use another walk for review.
   // With no operator Keeper to borrow, no walk can be made, so the place is not offered.
   const walkSlot = walkVocabulary !== null && walkVocabulary.hostKeepers.length > 0
     && draft !== null && !viewing && !startingWalk
@@ -3233,6 +3218,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const compat = armedOutJack !== null
       ? canConnectJacks(armedOutJack, port.jack, utilities, cables, {
           isAdmin: props.isAdmin,
+          owned: draft?.owned === true,
           peerEnabledPatches,
         })
       : null
@@ -3858,8 +3844,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setOpenKeeperKey((open) => (open === key ? null : key))
   }
   /** The cables of the patch on the rack that wake a module (a member's group, or a Keeper in no group), for a
-   *  Keeper's status card. The host takes a guest's message to the guest turn and the answer to the guest, so
-   *  neither cable of a guest path wakes the Keeper through its inbox. */
+   *  Keeper's status card. Connector turns and replies bypass the inbox. */
   const inboundCables = (moduleKey: string): InboundCables =>
     draft === null
       ? { kind: 'no_patch' }
@@ -4196,11 +4181,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
     // The Keepers this patch calls by name get a chip with what they do now; the rest are only jacks to plug into.
     const wiredShelfKeepers = shelfKeepers.filter((k) => k.wired)
     const openDirectKeeper = wiredShelfKeepers.find((k) => directCardKey(k.name) === openKeeperKey)
+    const canWireChannels = canBeginCable && !inWalkthrough && (props.isAdmin || draft?.owned === true)
     const allIn = shelfKeepers.flatMap((k) => {
-      const inbox = inPort(keeperKey(k.name), 'inbox', k.name, 'orange')
-      const guestIn = (port: 'guest_turn' | 'guest_reply') =>
-        ({ ...inPort(keeperKey(k.name), port, shortPortLabel(port), 'orange'), owner: k.name })
-      return guestKeeperNames.has(k.name) ? [inbox, guestIn('guest_turn'), guestIn('guest_reply')] : [inbox]
+      const key = keeperKey(k.name)
+      const inbox = inPort(key, 'inbox', k.name, 'orange')
+      const channelIn = (port: 'connector_turn' | 'connector_reply') =>
+        ({ ...inPort(key, port, shortPortLabel(port), 'orange'), owner: k.name })
+      const inputs = [channelIn('connector_turn'), channelIn('connector_reply')]
+      return [inbox, ...inputs.filter((input) => canWireChannels || input.wired)]
     })
     const startsChecks = new Set(groups.filter((g) => g.checks.length > 0).flatMap((g) => g.members.map((m) => m.name)))
     const allOut: BayPort[] = []
@@ -4209,8 +4197,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       const offeredOut = [
         ...KEEPER_DEFAULT_OUT_PORTS,
         ...(startsChecks.has(k.name) ? CHECK_OUT_PORTS : []),
-        // Only an operator wires a guest path. An unplugged one folds away with the other out jacks.
-        ...(walkVocabulary !== null ? GUEST_OUT_PORTS : []),
+        ...(canWireChannels ? CONNECTOR_OUT_PORTS : []),
       ]
       for (const port of mergeUnique(offeredOut, wiredOutPortsFor(key, cables))) {
         allOut.push({ ...outPort(key, port, shortPortLabel(port), 'orange'), owner: k.name })
@@ -4532,13 +4519,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (selectedCable !== null) {
       const target = parseInJack(selectedCable.toJack)?.target
       const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
-      // The server refuses a filter or a gate on a guest cable, so the strip offers neither.
-      const takesCondition = !internalSeat && !carriesGuest(selectedCable)
+      const connector = carriesConnector(selectedCable)
       const wakesKeeper = cableDelivery(selectedCable)?.kind === 'keeper'
-      // A Keeper's answer to its guest may name a walk of the patch that checks it before it goes (guest jack RFC
-      // §3.6). The server judges which walk may review; a name the patch no longer declares stays listed until the
-      // operator picks another or none.
-      const answersGuest = parseOutJack(selectedCable.fromJack)?.port.kind === 'guest_answer'
+      // An undeclared reviewer stays visible until the operator chooses another or none.
+      const answersChannel = parseOutJack(selectedCable.fromJack)?.port.kind === 'connector_answer'
       const review = selectedCable.review ?? null
       const reviewUndeclared = review !== null && !walks.some((w) => w.id === review)
       const parsedFilter = parseFilterExpr(selectedCable.whenFilter)
@@ -4568,12 +4552,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </button>
             `)}
           </div>`}
-          ${answersGuest && html`<label className="pb-field">
+          ${answersChannel && html`<label className="pb-field">
             <span>${WALK_CARD_TEXT.reviewer}</span>
             <select
               className="pb-dsl-select"
               data-testid="pb-cable-review"
-              aria-label="손님 답 검토자"
+              aria-label="채널 답변 검토자"
               disabled=${shapeLocked}
               value=${review ?? ''}
               onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
@@ -4586,7 +4570,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
               ${reviewUndeclared && html`<option value=${review}>${review} (패치에 없음)</option>`}
             </select>
           </label>`}
-          ${takesCondition && html`<label className="pb-field">
+          ${connector && html`
+            <${ConnectorFilter}
+              value=${selectedCable.whenFilter}
+              writers=${snapshot?.outsideTextPolicy?.writers ?? []}
+              disabled=${shapeLocked}
+              onChange=${(whenFilter: string) => updateSelectedCable({ whenFilter })}
+            />
+          `}
+          ${!internalSeat && !connector && html`<label className="pb-field">
             <span>필터 조건</span>
             <select
               className="pb-dsl-select"
@@ -4645,8 +4637,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 `)}
               </select>
             `}
-          </label>
-          <div className="pb-field">
+          </label>`}
+          ${!internalSeat && html`<div className="pb-field">
             <span>통과 조건</span>
             ${renderGateBuilder(
               selectedCable.gate,
@@ -6122,7 +6114,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                         ? html`
                             <h2 className="pb-strip-title">비어 있음</h2>
                             <p className="pb-strip-sub">운영 Keeper를 빌려 한 번 답합니다</p>
-                            <p className="pb-strip-sub">Slack 손님에게 답할 walk를 여기서 만듭니다</p>
+                            <p className="pb-strip-sub">채널 답변을 검토할 walk를 여기서 만듭니다</p>
                           `
                         : html`<p className="pb-strip-sub">검토하는 walk도 여기서 만듭니다</p>`}
                       <button

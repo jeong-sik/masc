@@ -86,7 +86,7 @@ export function walkCardFacts(walk: PatchbayWalk, walks: readonly PatchbayWalk[]
 }
 
 /** Whether something of the patch names the walk as its reviewer: another walk, or a cable that carries a Keeper's
- *  answer to its guest (guest jack RFC §3.6). Such a walk is in use though no cable touches it. */
+ *  answer back to the channel. Such a walk is in use though no cable touches it. */
 export function isReviewer(
   walk: PatchbayWalk,
   walks: readonly PatchbayWalk[],

@@ -92,8 +92,8 @@ val offered_out_jack_view :
 val out_jack_authority :
   Patchbay_first_class.out_jack -> Patchbay_first_class.port_authority
 (** Whose patch may save a cable from it. The walk laws let
-    [out.guest_message] and [out.guest_answer] go only to the same Keeper's
-    [in.guest_turn] and [in.guest_reply] ({!Patchbay_walks}), so they ask
+    [out.connector_message] and [out.connector_answer] go only to the same Keeper's
+    [in.connector_turn] and [in.connector_reply] ({!Patchbay_walks}), so they ask
     what those ports ask ({!Patchbay_first_class.val-port_authority}). *)
 
 val rings_outside_patch :

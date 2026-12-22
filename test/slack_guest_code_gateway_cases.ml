@@ -74,12 +74,12 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
   check bool "the code is spent" false (still_live code);
   check bool "the Keeper's guest path is open" true
     (match
-       Patchbay_runtime.follow_guest_message
+       Patchbay_runtime.follow_connector_message ~writer:Guest
          ~config:(Workspace.default_config (Env_config_core.base_path ()))
          ~keeper_name:Rig.keeper ~arrived:[]
      with
      | Ok () -> true
-     | Error (_ : Patchbay_runtime.guest_path_shut) -> false);
+     | Error (_ : Patchbay_runtime.connector_path_shut) -> false);
   check string "the next message is a guest's" "durable"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000802");
   rig.drain ();

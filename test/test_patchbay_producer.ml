@@ -408,10 +408,10 @@ let test_has_runtime_source_matches_producers_and_engine_jacks () =
         { FC.owner = FC.Mod_keeper "k"; port = FC.Out_check_invalid },
         true );
       ( "a Keeper's Slack guests, read by the guest inbox",
-        { FC.owner = FC.Mod_keeper "k"; port = FC.Out_guest_message },
+        { FC.owner = FC.Mod_keeper "k"; port = FC.Out_connector_message },
         true );
-      ( "invalid guest_message on a group",
-        { FC.owner = FC.Mod_group (slug "g"); port = FC.Out_guest_message },
+      ( "invalid connector_message on a group",
+        { FC.owner = FC.Mod_group (slug "g"); port = FC.Out_connector_message },
         false );
       ( "produced verdict_stopped at the verifier",
         { FC.owner = FC.Mod_verifier; port = FC.Out_verdict_stopped },

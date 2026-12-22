@@ -712,21 +712,21 @@ let test_only_the_named_reviewer_reviews () =
       check int "still no review ran" 0 !reviews))
 ;;
 
-let guest_answer_case ~review_drive ~pool ~base_path () =
-  Run.For_testing.review_guest_answer ~review_drive ~reviewer:(reviewer ())
+let connector_answer_case ~review_drive ~pool ~base_path () =
+  Run.For_testing.review_connector_answer ~review_drive ~reviewer:(reviewer ())
     ~reviewer_host:(fun () -> review_host) ~pool ~base_path ~config_dir:None ~patch_id
     ~event:"GUEST WORDS" ~draft:"ANSWER" ~record_tool_call:ignore
 ;;
 
-(* The Keeper's own turn wrote a guest answer, so only the reviewer runs. It
+(* The Keeper's own turn wrote a connector answer, so only the reviewer runs. It
    is told what the guest wrote and the answer, and the answer leaves on one
    pass alone. *)
-let test_a_guest_answer_needs_one_pass () =
+let test_a_connector_answer_needs_one_pass () =
   with_temp_dir "patch-walk-guest-answer-" (fun base_path ->
     Eio_main.run (fun _env ->
       let pool = Run.For_testing.pool ~max_concurrent:1 in
       let ends review_drive =
-        outcome_label (guest_answer_case ~review_drive ~pool ~base_path ()).Run.outcome
+        outcome_label (connector_answer_case ~review_drive ~pool ~base_path ()).Run.outcome
       in
       let seen = ref [] in
       check string "one pass" "answered_reviewed ANSWER"
@@ -749,8 +749,8 @@ let test_a_guest_answer_needs_one_pass () =
       check (list string) "no run base is left" [] (entries (runs_dir ~base_path))))
 ;;
 
-(* Walks and the reviews of guest answers share the slots. *)
-let test_a_guest_answer_waits_for_a_slot () =
+(* Walks and the reviews of connector answers share the slots. *)
+let test_a_connector_answer_waits_for_a_slot () =
   with_temp_dir "patch-walk-guest-answer-pool-" (fun base_path ->
     Eio_main.run (fun _env ->
       let pool = Run.For_testing.pool ~max_concurrent:1 in
@@ -773,7 +773,7 @@ let test_a_guest_answer_waits_for_a_slot () =
         Eio.Promise.await walk_started;
         let reviewed =
           Eio.Fiber.fork_promise ~sw
-            (fun () -> guest_answer_case ~review_drive:reviewing ~pool ~base_path ())
+            (fun () -> connector_answer_case ~review_drive:reviewing ~pool ~base_path ())
         in
         for _ = 1 to 20 do Eio.Fiber.yield () done;
         check bool "the review waits for the walk" false !review_started;
@@ -852,8 +852,8 @@ let () =
         ; test_case "only one pass sends the draft" `Quick test_only_one_pass_sends_the_draft
         ; test_case "only the named reviewer reviews" `Quick test_only_the_named_reviewer_reviews
         ; test_case "what a reviewer is given" `Quick test_what_a_reviewer_is_given
-        ; test_case "a guest answer needs one pass" `Quick test_a_guest_answer_needs_one_pass
-        ; test_case "a guest answer waits for a slot" `Quick test_a_guest_answer_waits_for_a_slot
+        ; test_case "a connector answer needs one pass" `Quick test_a_connector_answer_needs_one_pass
+        ; test_case "a connector answer waits for a slot" `Quick test_a_connector_answer_waits_for_a_slot
         ] )
     ]
 ;;

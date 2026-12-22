@@ -83,13 +83,13 @@ let offered_out_jack_view ?utilities ~rings owner port =
         }
   | Error _ -> None
 
-(* The walk laws ([Patchbay_walks]) let [out.guest_message] go only to the
-   same Keeper's [in.guest_turn], and [out.guest_answer] only to its
-   [in.guest_reply]. A patch holds both cables or neither. *)
+(* The walk laws ([Patchbay_walks]) let [out.connector_message] go only to the
+   same Keeper's [in.connector_turn], and [out.connector_answer] only to its
+   [in.connector_reply]. A patch holds both cables or neither. *)
 let out_jack_authority jack =
   match Patchbay_jack_rings.source jack with
-  | Patchbay_jack_rings.Guest_path ->
-      Patchbay_first_class.port_authority Patchbay_first_class.In_guest_turn
+  | Patchbay_jack_rings.Connector_path ->
+      Patchbay_first_class.port_authority Patchbay_first_class.In_connector_turn
   | Patchbay_jack_rings.Observer
   | Patchbay_jack_rings.Utility_output
   | Patchbay_jack_rings.Addon_output (_ : string)
@@ -121,8 +121,8 @@ let static_out_ports =
     Patchbay_first_class.Out_check_failed;
     Patchbay_first_class.Out_check_stopped;
     Patchbay_first_class.Out_check_invalid;
-    Patchbay_first_class.Out_guest_message;
-    Patchbay_first_class.Out_guest_answer { review = None };
+    Patchbay_first_class.Out_connector_message;
+    Patchbay_first_class.Out_connector_answer { review = None };
     Patchbay_first_class.Out_goal_phase_changed;
     Patchbay_first_class.Out_goal_executing;
     Patchbay_first_class.Out_goal_verifying;

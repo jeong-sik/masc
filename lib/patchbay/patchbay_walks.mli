@@ -88,7 +88,7 @@ val declaration_hash : walk -> string
     beside this one ({!Patch_walk_key.policy}). *)
 
 (** Who reviews a walk's answers (§3.7), or the answers a cable from
-    [out.guest_answer] carries. *)
+    [out.connector_answer] carries. *)
 type reviewer =
   | Not_reviewed  (** No reviewer is named. *)
   | Reviewed_by of walk
@@ -105,15 +105,15 @@ val reviewer_named :
   Patchbay_first_class.slug option ->
   (reviewer, Patchbay_first_class.slug) result
 (** {!reviewer} for a [review] line read apart from a walk: the one of a cable
-    from [out.guest_answer] ({!Patchbay_first_class.guest_review}). The laws
+    from [out.connector_answer] ({!Patchbay_first_class.connector_review}). The laws
     refuse a cable that names a walk its patch does not declare
     ([Unknown_walk]). *)
 
-(** A Keeper as the law names one: the Keeper Slack guests write to, or the
-    Keeper a walk borrows. Two are the same when [guests_of] is: one Keeper's
+(** A Keeper as the law names one: the Keeper connector users write to, or the
+    Keeper a walk borrows. Two are the same when [connector_keeper] is: one Keeper's
     guests are the same guests in every patch. [patch_id] is the patch whose
     cable or walk names the Keeper, for {!refused_patch}. *)
-type guest_keeper = { guests_of : string; patch_id : string }
+type connector_keeper = { connector_keeper : string; patch_id : string }
 
 type law_walk = string * Patchbay_first_class.slug
 (** A walk as the law names it: the id of the patch that declares it, and its
@@ -121,23 +121,23 @@ type law_walk = string * Patchbay_first_class.slug
 
 val equal_law_walk : law_walk -> law_walk -> bool
 
-type refusal = (law_walk, guest_keeper) Patch_walk_laws.refusal
+type refusal = (law_walk, connector_keeper) Patch_walk_laws.refusal
 
 val law_cable :
   patch_id:string ->
   walks:walk list ->
   Patchbay_signal.cable ->
-  (law_walk, guest_keeper) Patch_walk_laws.cable
+  (law_walk, connector_keeper) Patch_walk_laws.cable
 (** A cable of the patch [patch_id], whose walks are [walks], as the law
     reads it.
     - From [walk:<w>.out.answered], [out.blocked] or [out.failed]:
-      [From_walk ((patch_id, w), _)]. From [keeper:<k>.out.guest_message]:
-      [From_guest_message k]. From [keeper:<k>.out.guest_answer]:
-      [From_guest_answer (k, r)], where [r] is the walk its [review] line
+      [From_walk ((patch_id, w), _)]. From [keeper:<k>.out.connector_message]:
+      [From_connector_message k]. From [keeper:<k>.out.connector_answer]:
+      [From_connector_answer (k, r)], where [r] is the walk its [review] line
       names in this patch. Every other source: [From_other].
     - To [walk:<w>.in.run]: [To_walk_run (patch_id, w)].
-    - To [keeper:<k>.in.guest_turn]: [To_guest_turn k].
-    - To [keeper:<k>.in.guest_reply]: [To_guest_reply k].
+    - To [keeper:<k>.in.connector_turn]: [To_connector_turn k].
+    - To [keeper:<k>.in.connector_reply]: [To_connector_reply k].
     - To [keeper:<k>.in.inbox] from a walk of [walks] whose [keeper] is
       [k]: [To_host_inbox]. The inbox of any other Keeper, and every other
       target: [To_other]. *)
@@ -146,7 +146,7 @@ val law_decl :
   is_operator_keeper:(string -> bool) ->
   patch_id:string ->
   walk ->
-  (law_walk, guest_keeper) Patch_walk_laws.walk_decl
+  (law_walk, connector_keeper) Patch_walk_laws.walk_decl
 (** The walk [walk] of the patch [patch_id] as the law reads it, with the
     Keeper it borrows, its [memory] and the reviewer it names. {!check} and
     a walk's run read the same declaration through this. *)
@@ -170,15 +170,15 @@ val check_written :
     ({!check}), and each run of the walk decides it again. *)
 
 (** What a refusal is about: a walk of a patch, or the cables a patch plugs
-    into the guest jacks of a Keeper. *)
-type refused = Refused_walk of law_walk | Refused_guest_cable of guest_keeper
+    into the connector jacks of a Keeper. *)
+type refused = Refused_walk of law_walk | Refused_connector_cable of connector_keeper
 
 val refused : refusal -> refused
 
 val refused_patch : refusal -> string
 (** The id of the patch the refusal is about: the one whose walk it names, or
-    whose cable names the Keeper. For [Guest_message_twice] and
-    [Guest_answer_twice] that is the later of the two cables in the order
+    whose cable names the Keeper. For [Connector_message_twice] and
+    [Connector_answer_twice] that is the later of the two cables in the order
     {!check} was given the patches. *)
 
 val refusal_to_string : refusal -> string

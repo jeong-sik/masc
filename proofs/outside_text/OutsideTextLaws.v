@@ -180,7 +180,7 @@ Arguments granted_principal {P S} g.
 Inductive route : Type := Proceed | Chat_ask | Gate_park.
 
 (** Which tools a Keeper's runtime lets the model call without the host. *)
-Inductive posture : Type := Native_none | Native_read | Native_full.
+Inductive posture : Type := No_client | Native_none | Native_read | Native_full.
 
 Inductive refusal : Type :=
 | Unregistered_keeper
@@ -1267,7 +1267,7 @@ Section Model.
     else
       match p with
       | Native_full => Refused Native_full_keeper
-      | Native_none | Native_read =>
+      | No_client | Native_none | Native_read =>
           match rule_writers r with
           | [] => Refused No_writers
           | _ :: _ =>
@@ -1277,6 +1277,12 @@ Section Model.
               end
           end
       end.
+
+  (** A registered Keeper can receive its policy before a client is selected.
+      The client must honor the saved rows when it is launched. *)
+  Theorem a_parked_keeper_keeps_its_rule :
+    forall r : rule K, save_check true No_client r = save_check true Native_none r.
+  Proof. reflexivity. Qed.
 
   (** L16. A saved row names a registered Keeper the host can see act, some
       writers, and only outward effects. *)
@@ -1288,7 +1294,7 @@ Section Model.
   Proof.
     intros registered p [keeper ws es] H. unfold save_check in H. simpl in *.
     destruct registered; simpl in H; [|discriminate H].
-    destruct p; [ | | discriminate H];
+    destruct p; [ | | | discriminate H];
       (destruct ws as [|w ws]; [discriminate H|];
        destruct es as [|e es]; [discriminate H|];
        destruct (forallb outward (e :: es)) eqn:Ef; [|discriminate H];
@@ -1633,3 +1639,49 @@ Theorem bug_thread_writer_answers_from_the_dashboard :
   answer_accepted Nat.eqb Nat.eqb (Nat.eqb 9) operator_link (fun _ => None) me
     (Recorded [Slack_account None 5]) (Masc_person 9) = false.
 Proof. repeat split; reflexivity. Qed.
+
+(** Connector jacks carry a channel turn for the original writer. Only an
+    independently admitted turn can use the ordinary route. A selected
+    cable must pass its own Gate even for such a writer. *)
+Inductive connector_selection :=
+| No_connector_cable
+| All_channel_writers
+| Selected_writers (writers : list standing).
+
+Inductive connector_choice :=
+| Ordinary_route
+| Path_required
+| Test_gate.
+
+Definition choose_connector (required : bool) (selection : connector_selection)
+    (writer : standing) : connector_choice :=
+  let missing := if required then Path_required else Ordinary_route in
+  match selection with
+  | No_connector_cable => missing
+  | All_channel_writers => Test_gate
+  | Selected_writers writers =>
+      if mem_standing writers writer then Test_gate else missing
+  end.
+
+Theorem required_connector_cannot_bypass : forall selection writer,
+    choose_connector true selection writer <> Ordinary_route.
+Proof.
+  intros [| |writers] writer; simpl; try discriminate.
+  destruct (mem_standing writers writer); discriminate.
+Qed.
+
+Theorem only_matching_writers_test_the_gate : forall required writers writer,
+    choose_connector required (Selected_writers writers) writer = Test_gate
+    <-> In writer writers.
+Proof.
+  intros. rewrite <- mem_standing_In. simpl.
+  destruct (mem_standing writers writer), required; split; congruence.
+Qed.
+
+Theorem missing_optional_cable_changes_nothing : forall writer,
+    choose_connector false No_connector_cable writer = Ordinary_route.
+Proof. reflexivity. Qed.
+
+Theorem a_matching_writer_never_skips_the_gate : forall required writer,
+    choose_connector required All_channel_writers writer = Test_gate.
+Proof. reflexivity. Qed.

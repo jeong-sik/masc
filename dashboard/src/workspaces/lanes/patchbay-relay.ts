@@ -768,7 +768,7 @@ function mapUnresolvedStatus(raw: string): PatchbayUnresolvedStatus {
 }
 
 function mapShutGuestPathReason(raw: string): PatchbayShutGuestPathReason {
-  if (raw === 'NOT_WIRED' || raw === 'TURNED_OFF' || raw === 'NOT_VOUCHED') {
+  if (raw === 'NOT_WIRED' || raw === 'TURNED_OFF' || raw === 'NOT_VOUCHED' || raw === 'WRITER_FILTERED') {
     return raw
   }
   throw new Error(`Unknown PatchbayShutGuestPathReason: ${raw}`)

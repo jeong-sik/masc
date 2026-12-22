@@ -1,0 +1,42 @@
+# host 자리에 실제 Keeper를 놓고 켭니다.
+# Slack 초대 여부와 채널 연결은 각 서비스가 먼저 확인합니다.
+# when은 이 케이블을 지나는 작성자를 고릅니다. 쉼표로 여러 대상을 함께 고를 수 있습니다.
+# 필요하면 수신 또는 답장 케이블에 gate = "approval_clear" 같은 조건을 추가합니다.
+# [[outside_text]]는 이 작성자의 글이 세션에 남아 있을 때 어떤 도구를 실행하기 전
+# 사람이 확인해야 하는지 정합니다. 답장 검토와 도구 승인은 서로 다른 결정입니다.
+# 답장 검토에는 같은 Keeper로 검토 모델을 한 번 더 호출합니다.
+
+[patch]
+name = "외부 요청과 답장 검토"
+description = "초대받은 Slack 사용자와 Discord 사용자의 요청을 받습니다. 답장은 검토를 통과한 뒤에만 보냅니다."
+enabled = false
+operator_authority = true
+
+[[outside_text]]
+keeper = "host"
+# 입장할 때 초대 코드를 쓴 사람도 세션을 읽을 때에는 계정 연결 또는 철회로
+# 다른 분류에 속할 수 있습니다. 본인의 글은 먼저 제외합니다.
+writers = ["guest", "linked_person", "stranger", "unknown", "bot"]
+ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_network", "runs_code"]
+
+[[walks]]
+id = "answer-check"
+keeper = "host"
+tools = []
+memory = "none"
+instructions = """
+채널에 보낼 답과 첨부 설명을 요청과 대조한다. 제삼자의 사적인 대화, 비밀값, 내부 기록이 포함되면 차단한다. 판정 도구로 결정만 남긴다.
+"""
+
+[[cables]]
+id = "message-to-turn"
+from = "keeper:host.out.connector_message"
+to = "keeper:host.in.connector_turn"
+when = "writer:guest,stranger"
+
+[[cables]]
+id = "answer-to-reply"
+from = "keeper:host.out.connector_answer"
+to = "keeper:host.in.connector_reply"
+when = "writer:guest,stranger"
+review = "answer-check"

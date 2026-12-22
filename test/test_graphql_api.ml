@@ -7529,7 +7529,7 @@ let test_patchbay_shut_guest_paths () =
     [ "luna"; "without-guests"; "nova" ];
   let told = ref 0 in
   let stop_telling =
-    Masc.Patchbay_runtime.subscribe_guest_paths_changed (fun () -> incr told)
+    Masc.Patchbay_runtime.subscribe_connector_paths_changed (fun () -> incr told)
   in
   Fun.protect ~finally:stop_telling @@ fun () ->
   (* An open rack reads again only when it is told. *)
@@ -7576,10 +7576,10 @@ let test_patchbay_shut_guest_paths () =
   let path ~enabled ~vouched keeper =
     Printf.sprintf
       "[patch]\nname = \"Guests\"\nenabled = %b\n%s\n\n\
-       [[cables]]\nid = \"in\"\nfrom = \"keeper:%s.out.guest_message\"\n\
-       to = \"keeper:%s.in.guest_turn\"\n\n\
-       [[cables]]\nid = \"out\"\nfrom = \"keeper:%s.out.guest_answer\"\n\
-       to = \"keeper:%s.in.guest_reply\"\nreview = \"\"\n"
+       [[cables]]\nid = \"in\"\nfrom = \"keeper:%s.out.connector_message\"\n\
+       to = \"keeper:%s.in.connector_turn\"\n\n\
+       [[cables]]\nid = \"out\"\nfrom = \"keeper:%s.out.connector_answer\"\n\
+       to = \"keeper:%s.in.connector_reply\"\nreview = \"\"\n"
       enabled vouched keeper keeper keeper keeper
   in
   let save ~caller ~keeper ~enabled ~operator =
@@ -11366,8 +11366,8 @@ let test_patchbay_out_jacks_produced () =
     "a Keeper takes an event from anyone, and its guest path from a patch that vouches for it"
     [
       ("keeper:alice.in.inbox", "any patch");
-      ("keeper:alice.in.guest_turn", "a patch that vouches for the Keeper");
-      ("keeper:alice.in.guest_reply", "a patch that vouches for the Keeper");
+      ("keeper:alice.in.connector_turn", "a patch that vouches for the Keeper");
+      ("keeper:alice.in.connector_reply", "a patch that vouches for the Keeper");
     ]
     (in_jacks "keeper:alice");
   Alcotest.(check (option string))

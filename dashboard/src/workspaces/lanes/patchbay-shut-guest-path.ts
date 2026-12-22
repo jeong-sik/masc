@@ -11,6 +11,11 @@ export function shutGuestPathWords(path: PatchbayShutGuestPath): { readonly stat
         state: 'Slack 손님 길 꺼짐',
         remedy: `패치 ${path.patchId}를 켜면 손님 말을 받습니다. 운영자 패치는 운영자가, 개인 패치는 그 주인이 켭니다.`,
       }
+    case 'WRITER_FILTERED':
+      return {
+        state: 'Slack 초대 사용자 제외됨',
+        remedy: `패치 ${path.patchId}에서 수신과 답장 양쪽 작성자 필터를 확인해 주세요.`,
+      }
     case 'NOT_VOUCHED':
       return {
         state: 'Slack 손님 길 막힘',

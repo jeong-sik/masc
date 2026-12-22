@@ -33,7 +33,7 @@ type ground = {
     event:string ->
     record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
     Run.finished;
-  review_guest_answer :
+  review_connector_answer :
     patch_id:string ->
     reviewer:Run.reviewer ->
     event:string ->
@@ -62,8 +62,8 @@ let live_ground ~config =
     Run.run ~pool:(Eio.Lazy.force pool) ~config ~patch_id walk ~memory
       ~reviewer ~event ~record_tool_call
   in
-  let review_guest_answer ~patch_id ~reviewer ~event ~draft ~record_tool_call =
-    Run.review_guest_answer ~pool:(Eio.Lazy.force pool) ~config ~patch_id
+  let review_connector_answer ~patch_id ~reviewer ~event ~draft ~record_tool_call =
+    Run.review_connector_answer ~pool:(Eio.Lazy.force pool) ~config ~patch_id
       ~reviewer ~event ~draft ~record_tool_call
   in
   let memory ~keeper = Memory.read ~config ~keeper in
@@ -81,9 +81,9 @@ let live_ground ~config =
               with Eio.Cancel.Cancelled _ -> ());
           memory;
           run;
-          review_guest_answer;
+          review_connector_answer;
         }
-  | None, Some post -> Ok { fork = post; memory; run; review_guest_answer }
+  | None, Some post -> Ok { fork = post; memory; run; review_connector_answer }
   | None, None -> Error "patch walk: no server switch takes the run"
 
 (* The receipts this server knows still owe their result, by key hex. *)
@@ -433,9 +433,9 @@ let take ~ground ~config ~masc_dir ~exits ~headline ~key ~walk ~reviewer
   | Rc.Already_emitted receipt ->
       Ok (held ~masc_dir ~exits receipt)
 
-(* The review of a guest answer by [walk]. [Error] when it could not run or
+(* The review of a connector answer by [walk]. [Error] when it could not run or
    raised. *)
-let review_guest_answer ~ground ~(config : Workspace.config) ~patch_id
+let review_connector_answer ~ground ~(config : Workspace.config) ~patch_id
     ~(walk : Patchbay_walks.walk) ~operation_id ~event ~draft =
   let masc_dir = Workspace.masc_dir config in
   let* key =
@@ -447,7 +447,7 @@ let review_guest_answer ~ground ~(config : Workspace.config) ~patch_id
   let* memory = memory_of ~ground walk in
   let* { Run.outcome; cleanup } =
     ran (fun () ->
-        ground.review_guest_answer ~patch_id ~reviewer:{ Run.walk; memory }
+        ground.review_connector_answer ~patch_id ~reviewer:{ Run.walk; memory }
           ~event ~draft
           ~record_tool_call:(record_call ~masc_dir ~key))
   in
@@ -456,21 +456,21 @@ let review_guest_answer ~ground ~(config : Workspace.config) ~patch_id
 
 (* The laws decide an answer nobody reviews too. They ask such a cable for no
    review, so the end given here is never read. *)
-let guest_answer ~ground ~config ~patch_id ~(reviewer : Patchbay_walks.reviewer)
+let connector_answer ~ground ~config ~patch_id ~(reviewer : Patchbay_walks.reviewer)
     ~operation_id ~event ~draft =
   match reviewer with
   | Patchbay_walks.Not_reviewed ->
-      Laws.guest_answer_outcome None draft (fun (_ : string) ->
+      Laws.connector_answer_outcome None draft (fun (_ : string) ->
           Laws.Review_crashed)
   | Patchbay_walks.Reviewed_by walk -> (
       match
-        review_guest_answer ~ground ~config ~patch_id ~walk ~operation_id ~event
+        review_connector_answer ~ground ~config ~patch_id ~walk ~operation_id ~event
           ~draft
       with
       | Ok outcome -> outcome
       | Error detail ->
           Log.Keeper.warn
-            "patchbay_walk_host: a guest answer was not reviewed patch=%s \
+            "patchbay_walk_host: a connector answer was not reviewed patch=%s \
              operation=%s: %s"
             patch_id operation_id detail;
           Laws.Failed Laws.Review_error)

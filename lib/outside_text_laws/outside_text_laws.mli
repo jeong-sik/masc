@@ -103,6 +103,7 @@ type route =
 | Gate_park
 
 type posture =
+| No_client
 | Native_none
 | Native_read
 | Native_full
@@ -243,3 +244,16 @@ val read_tables : 'a1 table_read list -> 'a1 rules_state
 val read_rules : 'a1 folder_read -> 'a1 rules_state
 
 val route_of : bool -> verdict -> route
+
+type connector_selection =
+| No_connector_cable
+| All_channel_writers
+| Selected_writers of standing list
+
+type connector_choice =
+| Ordinary_route
+| Path_required
+| Test_gate
+
+val choose_connector :
+  bool -> connector_selection -> standing -> connector_choice

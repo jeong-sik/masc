@@ -385,10 +385,10 @@ let run_with ~resolve ~resolve_reviewer ~drive ~review_drive ~pool ~base_path ~c
    taken as a walk's are, and the laws offer it what they offer a review
    stage. The Keeper's queue waits for both, so the log says how long each
    was. *)
-let review_guest_answer_with ~resolve_reviewer ~review_drive ~pool ~base_path ~config_dir
+let review_connector_answer_with ~resolve_reviewer ~review_drive ~pool ~base_path ~config_dir
     ~patch_id ~(reviewer : reviewer) ~event ~draft ~record_tool_call =
   let log detail =
-    log_ending ~patch_id ~walk:reviewer.walk ("review of a guest answer: " ^ detail)
+    log_ending ~patch_id ~walk:reviewer.walk ("review of a connector answer: " ^ detail)
   in
   let asked_at = Time_compat.now () in
   with_slot pool (fun () ->
@@ -409,12 +409,12 @@ let review_guest_answer_with ~resolve_reviewer ~review_drive ~pool ~base_path ~c
              ~draft ~record_tool_call host)
     in
     Log.Keeper.info
-      "patch walk %s/%s: a guest answer was reviewed in %.1fs, after %.1fs waiting for a slot"
+      "patch walk %s/%s: a connector answer was reviewed in %.1fs, after %.1fs waiting for a slot"
       patch_id
       (Patchbay_first_class.slug_to_string reviewer.walk.id)
       (Time_compat.now () -. began_at)
       (began_at -. asked_at);
-    { outcome = Laws.guest_answer_outcome (Some reviewer) draft (fun (_ : answer) -> review_end)
+    { outcome = Laws.connector_answer_outcome (Some reviewer) draft (fun (_ : answer) -> review_end)
     ; cleanup
     })
 ;;
@@ -462,8 +462,8 @@ let run ~pool ~config ~patch_id walk ~memory ~reviewer ~event ~record_tool_call 
     ~record_tool_call
 ;;
 
-let review_guest_answer ~pool ~config ~patch_id ~reviewer ~event ~draft ~record_tool_call =
-  review_guest_answer_with
+let review_connector_answer ~pool ~config ~patch_id ~reviewer ~event ~draft ~record_tool_call =
+  review_connector_answer_with
     ~resolve_reviewer:(fun (reviewer : Patchbay_walks.walk) ->
       resolve_host ~config reviewer.keeper)
     ~review_drive:(drive_review ~patch_id)
@@ -535,9 +535,9 @@ module For_testing = struct
       ~record_tool_call
   ;;
 
-  let review_guest_answer ~review_drive ~reviewer ~reviewer_host ~pool ~base_path ~config_dir
+  let review_connector_answer ~review_drive ~reviewer ~reviewer_host ~pool ~base_path ~config_dir
       ~patch_id ~event ~draft ~record_tool_call =
-    review_guest_answer_with
+    review_connector_answer_with
       ~resolve_reviewer:(fun (_ : Patchbay_walks.walk) -> Ok (reviewer_host ()))
       ~review_drive:(fun ~host:(_ : host) ~walk:(_ : Patchbay_walks.walk) -> review_drive)
       ~pool

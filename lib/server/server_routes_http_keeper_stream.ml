@@ -306,6 +306,7 @@ let input_speaker_of_request ~chat_writer payload =
 let operation_chat_writer ~keeper_name (operation : Keeper_chat_operation.t) =
   Keeper_chat_operation_payload.source_of_json operation.source
   |> Result.map (fun (source : Keeper_chat_operation_payload.decoded_source) ->
+    source.continuation_channel,
     Keeper_chat_writer.of_route ~keeper_name (Some source.continuation_channel))
 
 let combined_turn_instructions ~turn_instructions ~surface_context =
@@ -3357,23 +3358,26 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
          it opens the turn and builds every member's speaker. *)
       (match operation_chat_writer ~keeper_name operation with
        | Error detail -> failed Keeper_chat_operation.Invalid_input detail
-       | Ok chat_writer ->
+       | Ok (route, chat_writer) ->
       let pending_continuation () =
         Keeper_direct_gate_continuation.pending
           ~base_path:(Mcp_server.workspace_config state).base_path
           ~keeper_name ~operation_id:operation.operation_id
       in
-      (* A guest's message is in the queue but is no turn yet: it opens one
-         only where a patch carries it. *)
+      (* Select the admitted writer's channel route before recording user text. *)
       (match
-         Server_slack_guest_path.open_turn ~config:(Mcp_server.workspace_config state)
-           ~keeper_name ~chat_writer ~pending_continuation batch_members
+         Server_connector_path.open_turn ~config:(Mcp_server.workspace_config state)
+           ~keeper_name ~route ~chat_writer ~pending_continuation batch_members
        with
-       | Error (Server_slack_guest_path.No_guest_path detail) ->
+       | Error (Server_connector_path.Writer_refused Invocation_not_allowed) ->
+         failed Keeper_chat_operation.Invalid_input "the queued writer is no longer admitted"
+       | Error (Server_connector_path.Writer_refused Authorization_uncertain) ->
+         failed Keeper_chat_operation.Store_unavailable "could not establish the queued writer"
+       | Error (Server_connector_path.No_connector_path detail) ->
          Server_slack_turn_reactions.tell turn_reactions ~keeper_name operation
-           Server_slack_guest_path.no_guest_path_notice;
+           Server_connector_path.no_connector_path_notice;
          failed Keeper_chat_operation.Invalid_input detail
-       | Error (Server_slack_guest_path.Continuation_unread detail) ->
+       | Error (Server_connector_path.Continuation_unread detail) ->
          failed Keeper_chat_operation.Store_unavailable detail
        | Ok () ->
       (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker ~chat_writer batch_members with
@@ -3514,7 +3518,17 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                (match Env_config_discord.bot_token_opt () with
                 | Some token ->
                   fork_adapter (fun () ->
+                    let config = Mcp_server.workspace_config state in
+                    let release_reply =
+                      Server_connector_path.release_draft
+                        ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+                        ~config ~keeper_name ~chat_writer ~operation_id
+                        ~message:payload.message
+                        ~route:operation_payload.source.continuation_channel
+                        ~tell:ignore
+                    in
                     Keeper_chat_discord.adapter_loop
+                      ?release_reply
                       ~on_visible_reply:(observe_reply (Discord { guild_id }))
                       ~clock
                       ~token
@@ -3556,10 +3570,10 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                   in
                   let release_reply =
                     let config = Mcp_server.workspace_config state in
-                    Server_slack_guest_path.release_answer
+                    Server_connector_path.release_answer
                       ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
                       ~config ~keeper_name ~chat_writer ~operation_id
-                      ~guest_message:payload.message
+                      ~message:payload.message
                       ~route:operation_payload.source.continuation_channel
                       ~tell:(Server_slack_turn_reactions.tell turn_reactions ~keeper_name operation)
                   in

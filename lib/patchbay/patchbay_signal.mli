@@ -139,16 +139,16 @@ type trigger_fact =
           Keeper that started the run. A failure carries its progress, which
           masc worked out before the event was made. What the check wrote is
           not in the event ({!Keeper_check_ending.words}). *)
-  | Guest_message
-      (** A Slack guest's message in a Keeper's chat queue came to its turn
-          (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.1). Its
+  | Connector_message of Outside_text_laws.standing
+      (** A connector user's message in a Keeper's chat queue came to its turn
+          (RFC connector-requests-and-human-approval §3.1). Its
           source is the Keeper, and its id and subject are the queue's
-          operation. The host follows the guest path for it, so no event of
+          operation. The host follows the connector path for it, so no event of
           this fact is routed; the passage record holds one line for it. *)
-  | Guest_answer
-      (** The answer of a Keeper's turn is about to leave for a guest
+  | Connector_answer of Outside_text_laws.standing
+      (** The answer of a Keeper's turn is about to leave for a channel
           conversation (§3.5). Its source, id and subject are as
-          [Guest_message]'s, and it is not routed either. *)
+          [Connector_message]'s, and it is not routed either. *)
 
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
@@ -183,6 +183,7 @@ val gate_never_opens : gate_condition -> bool
 
 type cable_filter =
   | Filter_any
+  | Filter_writers of Outside_text_laws.standing list
   | Filter_verdict of verdict
   | Filter_tool_name of string
   | Filter_goal_id of string
@@ -243,8 +244,8 @@ val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
     [Out_goal_criterion_reviewed]. *)
 
 val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> bool
-(** [Out_all] matches every fact but [Guest_message] and [Guest_answer], which
-    leave their Keeper on the guest path alone. Any other port matches the facts whose
+(** [Out_all] matches every fact but [Connector_message] and [Connector_answer], which
+    leave their Keeper on the connector path alone. Any other port matches the facts whose
     {!out_ports_of_fact} name it. [Out_switch_branch _] matches none:
     [Patchbay_engine] forwards a switch branch itself. *)
 
@@ -311,9 +312,10 @@ type validation_error =
       source_tool : string;
       filter_tool : string;
     }
-  | Conditional_guest_cable of { cable_id : string }
-      (** A cable from [out.guest_message] or [out.guest_answer], or into
-          [in.guest_turn] or [in.guest_reply], with a filter or a gate. *)
+  | Incompatible_writer_filter of { cable_id : string }
+      (** A cable from [out.connector_message] or [out.connector_answer], or into
+          [in.connector_turn] or [in.connector_reply], with a filter other than
+          [any] or a set of channel writers, or a writer filter on another jack. *)
   | Turnless_cycle of Patchbay_first_class.cycle_error
 
 val validation_error_to_string : validation_error -> string

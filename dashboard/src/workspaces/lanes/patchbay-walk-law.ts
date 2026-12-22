@@ -8,9 +8,7 @@
 import type { PatchbayWalkLaw } from '../../__generated__/PatchbayRelaySavePatchMutation.graphql'
 import { err, ok, type Result } from '../../lib/result'
 
-// A law the schema adds fails to compile here until it has a sentence. The jack names are the ones the shelf
-// draws: 실행 and 답함 on a walk, 손님 메시지, 손님에게 답장 and 받은함 on a Keeper. 손님 턴 and 손님 답 are the names
-// the guest jack RFC gives the two Keeper jacks the shelf does not draw yet.
+// Keep the names on the shelf and in the server's refusal messages alike.
 const WALK_LAW_TEXT = {
   DUPLICATE_WALK: '같은 ID의 walk가 이 패치에 둘 이상 있습니다.',
   HOST_NOT_OPERATOR: '운영 Keeper가 아닌 Keeper를 빌립니다. walk는 운영 Keeper만 빌릴 수 있습니다.',
@@ -21,22 +19,22 @@ const WALK_LAW_TEXT = {
   REVIEWER_SENDS_OUTSIDE: '검토자로 적힌 walk는 masc 밖으로 글을 보내는 도구를 가질 수 없습니다.',
   REVIEWER_WIRED: '검토자로 적힌 walk의 잭에는 케이블을 꽂을 수 없습니다.',
   UNKNOWN_WALK: '케이블이 가리키는 이 walk가 패치에 없습니다.',
-  GUEST_MESSAGE_ELSEWHERE: '손님 메시지 잭은 같은 Keeper의 손님 턴 잭에만 꽂을 수 있습니다.',
-  GUEST_TURN_OTHER_INPUT: '손님 턴 잭에는 같은 Keeper의 손님 메시지 잭만 꽂을 수 있습니다.',
-  GUEST_ANSWER_ELSEWHERE: '손님 답 잭은 같은 Keeper의 손님에게 답장 잭에만 꽂을 수 있습니다.',
-  GUEST_REPLY_OTHER_INPUT: '손님에게 답장 잭에는 같은 Keeper의 손님 답 잭만 꽂을 수 있습니다. walk의 답함 잭은 꽂을 수 없습니다.',
-  GUEST_REVIEWER_ELSEWHERE: '손님 답을 검토하는 walk는 그 손님의 Keeper를 빌려야 합니다.',
-  GUEST_MESSAGE_TWICE: '이 Keeper의 손님 메시지 잭에서 나가는 케이블이 켜진 패치에 둘 이상 있습니다. 손님 말 하나는 턴 하나가 됩니다.',
-  GUEST_ANSWER_TWICE: '이 Keeper의 손님 답 잭에서 나가는 케이블이 켜진 패치에 둘 이상 있습니다. 답 하나는 손님에게 한 번 갑니다.',
-  GUEST_PATH_UNPAIRED: '손님 길은 두 케이블이 함께 있어야 합니다. 손님 메시지에서 손님 턴으로, 손님 답에서 손님에게 답장으로.',
+  CONNECTOR_MESSAGE_ELSEWHERE: '채널 메시지는 같은 Keeper의 채널 턴에 연결하세요.',
+  CONNECTOR_TURN_OTHER_INPUT: '채널 턴은 같은 Keeper의 채널 메시지만 받습니다.',
+  CONNECTOR_ANSWER_ELSEWHERE: '채널 답변은 같은 Keeper의 채널로 답장에 연결하세요.',
+  CONNECTOR_REPLY_OTHER_INPUT: '채널로 답장에는 같은 Keeper의 채널 답변만 연결할 수 있습니다.',
+  CONNECTOR_REVIEWER_ELSEWHERE: '채널 답변을 검토하는 walk는 같은 Keeper를 사용해야 합니다.',
+  CONNECTOR_MESSAGE_TWICE: '이 Keeper의 채널 메시지에 연결된 케이블이 여러 개입니다. 켜진 패치에서 하나만 남겨 주세요.',
+  CONNECTOR_ANSWER_TWICE: '이 Keeper의 채널 답변에 연결된 케이블이 여러 개입니다. 켜진 패치에서 하나만 남겨 주세요.',
+  CONNECTOR_PATH_UNPAIRED: '같은 Keeper의 두 경로를 함께 연결하세요. 채널 메시지 → 채널 턴, 채널 답변 → 채널로 답장.',
 } as const satisfies Record<Exclude<PatchbayWalkLaw, '%future added value'>, string>
 
 export type WalkLaw = keyof typeof WALK_LAW_TEXT
 
-/** What a refusal is about: a walk of the patch, or the cables the patch plugs into a Keeper's guest jacks. */
+/** What a refusal is about: a walk of the patch, or the cables the patch plugs into a Keeper's connector jacks. */
 export type WalkRefusalAbout =
   | { readonly kind: 'walk'; readonly walk: string }
-  | { readonly kind: 'guest_cables'; readonly keeper: string }
+  | { readonly kind: 'connector_cables'; readonly keeper: string }
 
 export interface WalkRefusal {
   readonly law: WalkLaw
@@ -58,7 +56,7 @@ export function decodeWalkRefusal(raw: {
   const walk = raw.walk ?? null
   const keeper = raw.keeper ?? null
   if (walk !== null && keeper === null) return ok({ law: raw.law, about: { kind: 'walk', walk } })
-  if (keeper !== null && walk === null) return ok({ law: raw.law, about: { kind: 'guest_cables', keeper } })
+  if (keeper !== null && walk === null) return ok({ law: raw.law, about: { kind: 'connector_cables', keeper } })
   return err(`PatchbayWalkRefusal ${raw.law} names ${walk === null ? 'neither a walk nor a Keeper' : 'both a walk and a Keeper'}`)
 }
 

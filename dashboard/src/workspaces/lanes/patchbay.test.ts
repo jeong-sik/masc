@@ -1811,7 +1811,7 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.click(container.querySelector('[data-testid="patchbay-delete-btn"]') as HTMLButtonElement)
     })
     await waitFor(() => {
-      expect(transport.deletePatch).toHaveBeenCalledWith('build-review-loop')
+      expect(transport.deletePatch).toHaveBeenCalledWith('build-review-loop', snap.patches[0]!.revision)
     })
   })
 
@@ -4018,7 +4018,7 @@ describe('PatchbayRack DOM integration', () => {
 
   // A running installation whose worker exports no tool the template's groups use: the binding
   // reads outputs, never a package's tools or names. `studio-broken` is never rung.
-  type BindingSetup = { readonly presetId: string; readonly templates?: readonly PatchbayTemplate[]; readonly outputs: readonly string[] }
+  type BindingSetup = { readonly target?: PatchbayPatch; readonly presetId: string; readonly templates?: readonly PatchbayTemplate[]; readonly outputs: readonly string[] }
   const STUDIO = { panel: 'addon:radio/radio.out.studio-discuss', editors: 'addon:radio/radio.out.studio-check' }
   const STUDIO_SETUP: BindingSetup = {
     presetId: 'preset-radio-studio',
@@ -4045,7 +4045,8 @@ describe('PatchbayRack DOM integration', () => {
       resourceCache.fetch(LANE_ADDONS_CACHE_KEY, async () => ok(data), { reason: 'manual' })
     vi.spyOn(addonAddress, 'readLaneAddons').mockImplementation(() => publish(inventory))
     const snapshot = blankRackSnapshot()
-    await mountRack({ ...snapshot, templates: setup.templates ?? snapshot.templates, availableAddons: [{
+    await mountRack({ ...snapshot, patches: setup.target ? [setup.target] : snapshot.patches,
+      templates: setup.templates ?? snapshot.templates, availableAddons: [{
       runId: 'east', installationId: 'festival', outputs, actions: [], inPorts: [], outPorts: outputs,
       outJacks: outputs.map(id => ({ jack: `addon:east/festival.out.${id}`, produced: id !== 'studio-broken' })),
     }] }, { transport, personalKeepers: new Set(['r-2']) })
@@ -4101,6 +4102,44 @@ describe('PatchbayRack DOM integration', () => {
     expect(asked).toHaveLength(2)
     await act(async () => { fireEvent.click(submit()) })
     expect(saved).toEqual([asked[1]])
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it.each(['copy', 'overwrite'])('combines only the selected Add-on preset rules on %s', async mode => {
+    const studio = shippedPresetTemplates.find(t => t.templateId === STUDIO_SETUP.presetId)!
+    const retained = { keeper: 'host', writers: ['guest', 'web'], ask: ['persists', 'hands_off'] }
+    const added = { keeper: 'host', writers: ['web'], ask: ['runs_code'] }
+    const duplicate = { keeper: 'host', writers: ['web', 'guest'], ask: ['hands_off', 'persists'] }
+    const template = { ...studio, patch: { ...studio.patch, outsideText: [added, duplicate] } }
+    const target = { ...studio.patch, revision: 'bound-base', enabled: true,
+      outsideText: [retained, { keeper: 'separate', writers: ['guest'], ask: ['writes_outside'] }] }
+    const { selectInstallation, submit, saved, transport } = await mountBindingSheet(
+      undefined, { ...STUDIO_SETUP, templates: [template], target },
+    )
+    selectInstallation()
+    if (mode === 'overwrite') await act(async () => { fireEvent.click(q('pb-preset-mode-overwrite')!) })
+    const summary = q('pb-preset-approval')?.textContent
+    await act(async () => { fireEvent.click(submit()) })
+    expect(saved).toHaveLength(1)
+    const toml = saved[0]!.toml
+    expect(toml).toContain('addon:east/festival.out.studio-check')
+    expect(toml).toContain('ask = ["runs_code"]')
+    expect(toml).toContain('enabled = false')
+    const revision = vi.mocked(transport.savePatch).mock.calls[0]![3]
+    if (mode === 'overwrite') {
+      expect(revision).toBe('bound-base')
+      expect(toml).toContain('ask = ["persists", "hands_off"]')
+      expect(toml).toContain('keeper = "separate"')
+      expect(toml.match(/\[\[outside_text\]\]/gu)).toHaveLength(3)
+      expect(summary).toContain('separate')
+      expect(summary).toContain('기존 승인 규칙도 적용되지 않습니다')
+    } else {
+      expect(revision).toBeUndefined()
+      expect(toml).not.toContain('separate')
+      expect(toml.match(/\[\[outside_text\]\]/gu)).toHaveLength(2)
+      expect(summary).not.toContain('separate')
+    }
+    expect(summary).toContain('코드 실행')
     act(() => { resourceCache.clearAll() })
   })
 
@@ -4766,7 +4805,7 @@ describe('PatchbayRack DOM integration', () => {
       const base = makeMockTransport([])
       const transport: PatchbayTransport = {
         ...base,
-        deletePatch: async (id) => { await held; return base.deletePatch(id) },
+        deletePatch: async (...args) => { await held; return base.deletePatch(...args) },
       }
       await mountRack(twoPatches(), { transport })
       const click = async (id: string) => { await act(async () => { fireEvent.click(q(id)!) }) }
@@ -5208,6 +5247,135 @@ describe('PatchbayRack DOM integration', () => {
       await click(container.querySelector('.pb-approval summary')!)
     }
 
+    it('distinguishes a new draft from a file with the same id created elsewhere', async () => {
+      const first = withRules([])
+      const other = { ...first.patches[0]!, id: 'fresh', name: 'other tab', revision: 'theirs' }
+      const { send, transport } = await mountListening(first, {
+        current: { ...first, patches: [...first.patches, other] },
+      })
+      await click(q('patchbay-new-patch-btn')!)
+      const field = q('patchbay-new-patch-input')!
+      await act(async () => { fireEvent.input(field, { target: { value: other.id } }) })
+      await act(async () => { fireEvent.submit(field.closest('form')!) })
+      await start()
+      await add()
+      await send(patchbayChanged())
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      expect(patchSelect().value).not.toBe(other.id)
+      await choosePatch(other.id)
+      await click(q('patchbay-unsaved-cancel')!)
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[0]).toEqual([
+        other.id, expect.stringContaining('[[outside_text]]'), true, undefined,
+      ])
+    })
+
+    it.each(['delete', 'save'] as const)('reads again when a new rule arrives before a %s receipt', async action => {
+      const first = withRules([])
+      const newer = withRules([rule])
+      const { send, transport } = await mountListening(first, { current: newer })
+      const { id } = first.patches[0]!
+      let finish!: () => void
+      const pending = new Promise<void>(resolve => { finish = resolve })
+      await start()
+      if (action === 'delete') {
+        vi.mocked(transport.deletePatch).mockImplementationOnce(async () => {
+          await pending
+          return ok({ kind: 'deleted', id })
+        })
+        await click(q('patchbay-delete-btn')!)
+        await click(q('patchbay-delete-btn')!)
+      } else {
+        vi.mocked(transport.savePatch).mockImplementationOnce(async () => {
+          await pending
+          return ok({ kind: 'saved', patch: { ...first.patches[0]!, enabled: false, revision: 'accepted' } })
+        })
+        await click(powerButton())
+        await save()
+      }
+      await send(patchbayChanged())
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      await act(async () => { finish() })
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(3))
+      if (patchSelect().value !== id) await choosePatch(id)
+      await click(powerButton())
+      await save()
+      const latest = vi.mocked(transport.savePatch).mock.calls.at(-1)!
+      expect(latest[1]).toContain('[[outside_text]]')
+      expect(latest[3]).toBe(newer.patches[0]!.revision)
+    })
+
+    it('asks before keeping a practice patch over an edited approval rule', async () => {
+      const first = withRules([])
+      const transport = makeMockTransport([])
+      await mountRack(first, { transport })
+      await start()
+      await add()
+      await click(q('pb-walkthrough-menu-btn')!)
+      await click(q('pb-walkthrough-track-basic-handoff')!)
+      for (let i = 0; i < 4; i++) await click(q('pb-walkthrough-autofill')!)
+      await click(q('pb-walkthrough-keep')!)
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      await click(q('patchbay-unsaved-cancel')!)
+      await save()
+      expect(wrote(transport)).toContain('[[outside_text]]')
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(first.patches[0]!.revision)
+    })
+
+    it('keeps new edits while deleting as a create-only draft', async () => {
+      const first = withRules([])
+      const transport = makeMockTransport([])
+      const { id } = first.patches[0]!
+      let finish!: () => void
+      const pending = new Promise<void>(resolve => { finish = resolve })
+      vi.mocked(transport.deletePatch).mockImplementationOnce(async () => {
+        await pending
+        return ok({ kind: 'deleted', id })
+      })
+      await mountRack(first, { transport })
+      await start()
+      await click(q('patchbay-delete-btn')!)
+      await click(q('patchbay-delete-btn')!)
+      expect(transport.deletePatch).toHaveBeenCalledOnce()
+      await add()
+      await act(async () => { finish() })
+      expect(leavePage()).toBe(true)
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[0]).toEqual([id, expect.stringContaining('[[outside_text]]'), true, undefined])
+    })
+
+    it('cancels a delete confirmation when the stored rules change', async () => {
+      const first = withRules([])
+      const next = { current: withRules([rule]) }
+      const { transport, send } = await mountListening(first, next)
+      await start()
+      await click(q('patchbay-delete-btn')!)
+      expect(q('patchbay-delete-btn')?.dataset.confirm).toBe('true')
+      await send(patchbayChanged())
+      await waitFor(() => expect(q('patchbay-delete-btn')?.dataset.confirm).toBe('false'))
+      await click(q('patchbay-delete-btn')!)
+      expect(transport.deletePatch).not.toHaveBeenCalled()
+      await click(q('patchbay-delete-btn')!)
+      expect(transport.deletePatch).toHaveBeenCalledWith(next.current.patches[0]!.id, next.current.patches[0]!.revision)
+    })
+
+    it('deletes only the saved revision that a dirty draft started editing', async () => {
+      const first = withRules([])
+      const next = { current: withRules([rule]) }
+      const { transport, send } = await mountListening(first, next)
+      vi.mocked(transport.deletePatch).mockResolvedValueOnce(ok({ kind: 'validation_failure', reason: 'changed elsewhere' }))
+      await start()
+      await click(powerButton())
+      await send(patchbayChanged())
+      await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+      await click(q('patchbay-delete-btn')!)
+      await click(q('patchbay-delete-btn')!)
+      expect(transport.deletePatch).toHaveBeenCalledWith(first.patches[0]!.id, first.patches[0]!.revision)
+      expect(saveButton().disabled).toBe(false)
+      await save()
+      expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(first.patches[0]!.revision)
+    })
+
     it('keeps the editing revision after an announced rule and copies a rejected draft before a fresh read', async () => {
       const first = withRules([rule])
       const next = { current: withRules([rule, { ...rule, ask: ['writes_outside'] }]) }
@@ -5597,6 +5765,46 @@ describe('PatchbayRack DOM integration', () => {
       noClear(wrote(transport))
     })
 
+    it.each(['copy', 'overwrite', 'new'] as const)('keeps approval rules on the correct side of a preset %s', async mode => {
+      const prior = { ...rule, ask: ['persists'] }
+      const base = withRules([prior])
+      const patch = { ...base.patches[0]!, id: 'preset-it-studio', revision: 'target' }
+      const transport = makeMockTransport([])
+      await mountRack({
+        ...base, patches: mode === 'new' ? base.patches : [patch],
+        outsideTextPolicy: { ...base.outsideTextPolicy!, effects: ['runs_code', 'persists'] },
+      }, { transport })
+      await openPresetMenu()
+      await click(q('pb-preset-preset-it-studio')!)
+      await start()
+      await add()
+      await click(q('pb-preset-apply')!)
+      if (mode !== 'new') {
+        await click(q('pb-preset-mode-overwrite')!)
+        if (mode === 'copy') await click(q('pb-preset-mode-new')!)
+      }
+      const summary = q('pb-preset-approval')?.textContent
+      await click(q('pb-preset-sheet-submit')!)
+      expect(transport.savePatch).toHaveBeenCalledTimes(1)
+      const [, toml, createOnly, expectedRevision] = vi.mocked(transport.savePatch).mock.calls[0]!
+      expect(toml).toContain('ask = ["runs_code"]')
+      expect(toml).toContain('enabled = false')
+      if (mode === 'overwrite') {
+        expect([createOnly, expectedRevision]).toEqual([false, 'target'])
+        expect(toml).toContain('ask = ["persists"]')
+        expect(toml.match(/\[\[outside_text\]\]/gu)).toHaveLength(2)
+        expect(summary).toContain('기존')
+        expect(summary).toContain('저장하거나 변경')
+        expect(summary).toContain('기존 승인 규칙도 적용되지 않습니다')
+      } else {
+        expect([createOnly, expectedRevision]).toEqual([true, undefined])
+        expect(toml).not.toContain('persists')
+        expect(summary).not.toContain('저장하거나 변경')
+      }
+      expect(summary).toContain('코드 실행')
+      expect(summary).toContain('b-1')
+    })
+
     it.each([
       ['copy', false], ['overwrite', false], ['copy', true], ['overwrite', true],
     ] as const)('never treats a preset %s as a deliberate rule removal (undone preview rule %s)', async (mode, undo) => {
@@ -5620,6 +5828,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(vi.mocked(listening.savePatch).mock.calls[0]!.slice(2))
         .toEqual(mode === 'copy' ? [true, undefined] : [false, patch.revision])
       noClear(wrote(listening))
+      expect(wrote(listening).includes('[[outside_text]]')).toBe(mode === 'overwrite')
     })
 
     it('keeps an unsaved deletion when the same stored document is reopened', async () => {
@@ -8719,7 +8928,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
 
     const saved = await defaultPatchbayTransport.savePatch('io-probe', '[patch]\nname="x"\n', false)
     expect(saved).toEqual(ok({ kind: 'storage_failure', reason: 'the server could not read the stored patch file' }))
-    const deleted = await defaultPatchbayTransport.deletePatch('io-probe')
+    const deleted = await defaultPatchbayTransport.deletePatch('io-probe', 'reviewed')
     expect(deleted).toEqual(ok({ kind: 'storage_failure', reason: 'the server could not read the stored patch file' }))
   })
 

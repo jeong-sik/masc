@@ -19,7 +19,7 @@ import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
-import { approvalProblems, ApprovalRules } from './patchbay-approval-rules'
+import { approvalProblems, ApprovalRules, approvalSummary, mergeApprovalRules } from './patchbay-approval-rules'
 import { Webhook, Zap } from 'lucide-react'
 import {
   fetchLaneAddonWebhooks,
@@ -412,7 +412,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [saving, setSaving] = useState(false)
   const [noticeText, setOpError] = useState<string | null>(null)
   const blockedToastRef = useRef<number | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<Pick<PatchbayPatch, 'id' | 'revision'> | null>(null)
+  const deleteBase = draft?.editBase?.current
+  const confirmDelete = deleteTarget !== null && deleteTarget.id === draft?.id
+    && deleteTarget.revision === deleteBase?.revision
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null)
   const [openPopover, setOpenPopover] = useState<OpenPopover>(null)
   const popoverProps = (name: NonNullable<OpenPopover>) => ({
@@ -815,7 +818,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       setDraft(setAside.draft)
       setIsNewPatch(setAside.isNew)
       setDirty(true)
-      setConfirmDelete(false)
+      setDeleteTarget(null)
       clearBar2Modes()
       pushShellToast(REFRESH_KEPT_EDITS_NOTICE, 'info')
       return
@@ -829,7 +832,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setDraft(matched ? clonePatch(matched) : null)
     setIsNewPatch(false)
     setDirty(false)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     clearBar2Modes()
   }, [selectedPatchId, clearBar2Modes, setSnapshot])
 
@@ -841,6 +844,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const syncFromAnnouncedChange = useCallback((next: PatchbaySnapshot) => {
     setSnapshot(next)
     setLoadError(null)
+    // A first click confirms only the version that was on screen.
+    setDeleteTarget(target => target?.revision && !next.patches.some(
+      p => p.id === target.id && p.revision === target.revision,
+    ) ? null : target)
     if (restoredAwaitsFirstLoadRef.current || draftHeldRef.current || savingInFlightRef.current) return
     const shownId = selectedPatchIdRef.current
     const stored = shownId !== null ? next.patches.find((p) => p.id === shownId) : undefined
@@ -854,7 +861,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setDraft(first ? clonePatch(first) : null)
     setIsNewPatch(false)
     setDirty(false)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     // Keep unsubmitted fields, even if a concurrent delete removed their
     // owner. The rename form will not apply them to the replacement patch.
     if (!hasFormInput) clearBar2Modes()
@@ -863,7 +870,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // Use one reader for mount, manual refresh and observer frames. Otherwise
   // Relay can join a read after a receipt to a request sent before it.
   const requestedRead = useRef<'refresh' | { readonly takenId: string } | { readonly discard: PatchbayPatch } | null>(null)
-  const [refreshAfterPreset, setRefreshAfterPreset] = useState(false)
+  const [refreshAfterWrite, setRefreshAfterWrite] = useState(false)
   const portsDuringApply = useRef<readonly PatchbayAddonPort[] | undefined>(undefined)
   const rereads = usePatchbayLiveReread(transport, (res) => {
     if (!mountedRef.current) return
@@ -886,9 +893,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
       if (res.ok) portsDuringApply.current = res.value.availableAddons
       requestedRead.current = null
       setLoading(false)
-      setRefreshAfterPreset(true)
+      setRefreshAfterWrite(true)
       return
     }
+    // A read that overlaps a write can show a change newer than its
+    // receipt. Resolve that ordering with one fresh read after settlement.
+    if (savingInFlightRef.current && res.ok) setRefreshAfterWrite(true)
     if (request !== null) {
       requestedRead.current = null
       setLoading(false)
@@ -906,10 +916,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }, false)
 
   useEffect(() => {
-    if (saving || !refreshAfterPreset) return
-    setRefreshAfterPreset(false)
+    if (saving || !refreshAfterWrite) return
+    setRefreshAfterWrite(false)
     rereads.restart(0)
-  }, [refreshAfterPreset, rereads, saving])
+  }, [refreshAfterWrite, rereads, saving])
 
   const skipInitialFetchRef = useRef(props.initialSnapshot !== undefined)
   useEffect(() => {
@@ -1022,7 +1032,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setPresetConflictMode('new')
     setPresetSheetError(null)
     setPresetProgress(null)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     setHoveredFlowId(null)
     setOpError(null)
     clearBar2Modes()
@@ -1039,7 +1049,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     savedBeforeWalkthroughRef.current = null
     setActiveWalkthroughId(null)
     setPulsedCableIds([])
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     setHoveredFlowId(null)
     setOpError(null)
     clearBar2Modes()
@@ -1054,24 +1064,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
       setToolFilter(prev.toolFilter)
     }
   }, [clearBar2Modes])
-
-  const keepWalkthroughPatch = useCallback(() => {
-    if (!props.canWrite || draft === null) return
-    savedBeforeWalkthroughRef.current = null
-    setActiveWalkthroughId(null)
-    setPulsedCableIds([])
-    // The coach promises a switched-off draft, and the power switch also works in practice mode.
-    setDraft((prev) => {
-      if (prev === null) return null
-      const next = { ...prev, enabled: false, revision: undefined, editBase: { current: null } }
-      return { ...next, toml: renderPatchToml(next) }
-    })
-    setIsNewPatch(true)
-    setDirty(true)
-    setConfirmDelete(false)
-    setOpError(null)
-    pushShellToast('연습 패치를 초안으로 남겼습니다. 저장 버튼으로 반영할 수 있습니다.', 'success')
-  }, [props.canWrite, draft])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1094,7 +1086,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         setHoveredInJack(null)
         setPointer(null)
       } else if (confirmDelete) {
-        setConfirmDelete(false)
+        setDeleteTarget(null)
       } else if (openKeeperKey !== null) {
         setOpenKeeperKey(null)
       } else if (selectedCableId !== null || pinnedFlowId !== null) {
@@ -1653,7 +1645,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return { ...next, toml: renderPatchToml(next) }
     })
     setDirty(true)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     setOpError(null)
     setPulsedCableIds([])
   }, [])
@@ -1690,7 +1682,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setDraft(sandbox)
     setIsNewPatch(true)
     setDirty(false)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     setCategory('all')
     setFocusedGoalId(null)
     setToolFilter('')
@@ -1723,7 +1715,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (res.nextDraft !== null) {
       setDraft(res.nextDraft)
       setDirty(true)
-      setConfirmDelete(false)
+      setDeleteTarget(null)
       setOpError(null)
       setPulsedCableIds([])
     }
@@ -1795,13 +1787,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setActivePresetId(preset.id)
     setSelectedPatchId(preset.patch.id)
     const target = patches.find((p) => p.id === preset.patch.id) ?? null
-    // A preset can replace the version we saw. Its preview does not
-    // edit the target's approval rules, even if a local rule is undone.
-    const current = target && { id: target.id, revision: target.revision }
-    setDraft({ ...clonePatch(preset.patch), editBase: { current } })
+    // Keep the target's rules and revision together across observer reads.
+    setDraft({ ...clonePatch(preset.patch), editBase: { current: target } })
     setIsNewPatch(target === null)
     setDirty(false)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     setFocusedGoalId(null)
     setHoveredFlowId(null)
     setPresetSheetOpen(false)
@@ -1827,7 +1817,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       new Map([...previous].filter(([, group]) => groups.has(group)))),
   )
   const outputBlocked = bindingPreview && (!outputs?.patch || outputs.stale)
-  const presetHasConflict = activePreset !== null && !isNewPatch
+  const presetTarget = activePreset !== null && draft?.id === activePreset.patch.id ? draft.editBase?.current : null
+  const presetHasConflict = presetTarget != null
   const priorDraftId = savedBeforePresetRef.current?.dirty ? savedBeforePresetRef.current.draft?.id : undefined
   const protectsDraftId = activePreset !== null && activePreset.patch.id === priorDraftId
   const suggestedPresetId = useMemo(() => {
@@ -1836,17 +1827,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return nextUniqueSlug(activePreset.patch.id, reserved)
   }, [activePreset, takenPatchIds, priorDraftId])
   const isDisabledCopy = protectsDraftId || (presetHasConflict && presetConflictMode === 'new')
+  const retainedRules = isDisabledCopy ? [] : presetTarget?.outsideText ?? []
   // The sheet and the save share one document. The Add-on jacks of a template that binds its
   // outputs are examples until the user chooses a running installation and its outputs.
   const presetPatch = ((): PatchbayPatch | null => {
     if (activePreset === null || outputBlocked) return null
     const raw = outputs?.patch ??
       (draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch)
-    if (!isDisabledCopy) return raw
+    if (!isDisabledCopy) {
+      if (retainedRules.length === 0) return raw
+      return { ...raw, outsideText: mergeApprovalRules(retainedRules, raw.outsideText ?? []) }
+    }
     const base = raw.name.trim() || activePreset.patch.name || activePreset.patch.id
     const name = base.endsWith('(사본)') ? base : `${base} (사본)`
-    return { ...raw, id: suggestedPresetId, name, enabled: false }
+    return { ...raw, id: suggestedPresetId, name, enabled: false, editBase: undefined }
   })()
+  const presetRules = presetPatch?.outsideText ?? []
   const personal = (name: string) => bindingPreview && props.personalKeepers?.has(name)
   const roster = showPresetSheet && props.isAdmin && snapshot !== null
     ? presetRoster(liveGroups, snapshot.refusedGroups, outputs?.groups ?? activePreset.groups,
@@ -1868,8 +1864,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (activePreset === null || presetPatch === null || !props.canWrite || saving || groupReadBlocked) return
     if (assignKeepers && roster?.invalid.length) return
     const creating = !presetHasConflict || isDisabledCopy
-    const base = draft?.editBase?.current
-    const revision = !creating && base?.id === presetPatch.id ? base.revision : undefined
+    const revision = !creating && presetTarget?.id === presetPatch.id ? presetTarget.revision : undefined
     if (!creating && !revision) {
       setPresetSheetError('기존 패치의 버전을 읽지 못했습니다. 목록을 새로고침한 뒤 다시 열어 주세요.')
       return
@@ -1889,7 +1884,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       if ((request === null || request === 'refresh') && rereads.cancelPending()) {
         requestedRead.current = null
         setLoading(false)
-        setRefreshAfterPreset(true)
+        setRefreshAfterWrite(true)
       }
       setSaving(false)
       setPresetProgress(null)
@@ -1920,7 +1915,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     portsDuringApply.current = undefined
     const readyForWrite = () => {
       if (!outputs || outputs.stillCurrent(portsDuringApply.current)) return true
-      setRefreshAfterPreset(true)
+      setRefreshAfterWrite(true)
       failPresetApply('설치 또는 그 출력이 바뀌었거나 확인되지 않아 적용을 멈췄습니다. 연결과 배정을 다시 확인하세요.')
       return false
     }
@@ -2032,7 +2027,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setDraft(clonePatch(savedPatch))
     setIsNewPatch(false)
     setDirty(false)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     pushShellToast(`프리셋 적용됨: ${activePreset.shortLabel}`, 'success')
   }
 
@@ -2065,11 +2060,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
       const backOnRack = setAside.draft.id
       if (activePresetId !== null) exitPresetPreview()
       if (activeWalkthroughId !== null) exitWalkthrough()
-      if (patchId !== backOnRack) setPendingMove({ kind: 'open', patchId })
+      if (setAside.isNew || patchId !== backOnRack) setPendingMove({ kind: 'open', patchId })
       return
     }
-    if (editsOnRack && patchId !== draft?.id) {
-      setPendingMove({ kind: 'open', patchId })
+    if (editsOnRack) {
+      if (isNewPatch || patchId !== draft?.id) setPendingMove({ kind: 'open', patchId })
       return
     }
     openStoredPatch(patchId)
@@ -2091,7 +2086,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setDraft(clonePatch(found))
     setIsNewPatch(false)
     setDirty(false)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     setWalkFormFor(null)
     setHoveredFlowId(null)
     setOpError(null)
@@ -2106,14 +2101,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setActiveWalkthroughId(null)
     setPulsedCableIds([])
     setSelectedPatchId(patch.id)
-    setDraft({ ...patch, revision: undefined, editBase: { current: null }, toml: renderPatchToml(patch) })
+    const fresh = { ...patch, revision: undefined, editBase: { current: null }, clearedOutsideText: false }
+    setDraft({ ...fresh, toml: renderPatchToml(fresh) })
     setIsNewPatch(true)
     setDirty(true)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     setWalkFormFor(null)
     setNewPatchForm(null)
     setOpError(null)
     clearBar2Modes()
+  }
+
+  const keepWalkthroughPatch = () => {
+    if (!props.canWrite || draft === null) return
+    // The sandbox never replaces the draft set aside without asking.
+    const patch = { ...draft, enabled: false }
+    if (askBeforeReplacing({ kind: 'new', patch })) return
+    startNewPatch(patch)
+    pushShellToast('연습 패치를 초안으로 남겼습니다. 저장 버튼으로 반영할 수 있습니다.', 'success')
   }
 
   const handleCreatePatch = (event: SyntheticEvent) => {
@@ -2260,6 +2265,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       }
       case 'saved': {
         const saved = res.value.patch
+        if (rereads.cancelPending()) setRefreshAfterWrite(true)
         forgetUnwiredHidden(saved)
         setSnapshot((prev) => {
           if (prev === null) return prev
@@ -2280,7 +2286,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         setSelectedPatchId(saved.id)
         setIsNewPatch(false)
         setDirty(false)
-        setConfirmDelete(false)
+        setDeleteTarget(null)
         setPendingMove(null)
         pushShellToast(
           saved.enabled
@@ -2322,10 +2328,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return
     }
     if (!confirmDelete) {
-      setConfirmDelete(true)
+      setDeleteTarget({ id: draft.id, revision: deleteBase?.revision })
       return
     }
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     if (isNewPatch) {
       const fallback = patches[0] ?? null
       setSelectedPatchId(fallback?.id ?? null)
@@ -2334,11 +2340,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
       setDirty(false)
       return
     }
+    if (deleteBase?.id !== draft.id || !deleteTarget.revision) {
+      setOpError('삭제할 패치 버전을 읽지 못했습니다. 변경을 복사하고 다시 읽어 주세요.')
+      return
+    }
     setSaving(true)
     setOpError(null)
-    const res = await transport.deletePatch(draft.id)
-    if (!mountedRef.current) return
-    setSaving(false)
+    const startEpoch = currentSessionEpoch()
+    savingInFlightRef.current = true
+    let res
+    try {
+      res = await transport.deletePatch(draft.id, deleteTarget.revision)
+    } finally {
+      savingInFlightRef.current = false
+      if (mountedRef.current) setSaving(false)
+    }
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
       setOpError(res.error.message)
       return
@@ -2346,10 +2363,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
     switch (res.value.kind) {
       case 'deleted': {
         const deletedId = res.value.id
+        if (rereads.cancelPending()) setRefreshAfterWrite(true)
         // A patch saved later under the same id starts with every module shown.
         hiddenModulesByPatch.value = withoutPatch(hiddenModulesByPatch.peek(), deletedId)
-        const remaining = patches.filter((p) => p.id !== deletedId)
+        const current = latestEditor.current
+        const remaining = current.patches.filter((p) => p.id !== deletedId)
         setSnapshot((prev) => (prev ? { ...prev, patches: remaining } : prev))
+        if (current.draft !== draft) {
+          if (current.draft?.editBase === draft.editBase && current.draft?.id === deletedId) {
+            // The file is gone. Edits after the confirmation can only create
+            // a fresh file, never replace one recreated in another tab.
+            startNewPatch(current.draft)
+            pushShellToast('패치를 삭제했습니다. 삭제를 요청한 뒤 바꾼 내용은 새 초안에 남아 있습니다.', 'info')
+          }
+          return
+        }
         const next = remaining[0] ?? null
         setSelectedPatchId(next?.id ?? null)
         setDraft(next ? clonePatch(next) : null)
@@ -2549,7 +2577,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     if (next === 'view') {
       dropCableInHand()
       setOpenPopover(null)
-      setConfirmDelete(false)
+      setDeleteTarget(null)
       setGroupForm(hideGroupForm)
       setWalkFormFor(null)
     }
@@ -2569,7 +2597,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     if (keepFormBeforeMove()) return false
     setOpenPopover(null)
-    setConfirmDelete(false)
+    setDeleteTarget(null)
     setSelectedCableId(null)
     setPinnedFlowId(null)
     setNewPatchForm(null)
@@ -2913,7 +2941,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             setSelectedPatchId(saved.id)
             setIsNewPatch(false)
             setDirty(false)
-            setConfirmDelete(false)
+            setDeleteTarget(null)
             setPendingMove(null)
           } else if (cur.draft?.id === saved.id) {
             setIsNewPatch(false)
@@ -4903,6 +4931,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }
 
   // The picker is narrow; its closed face cuts a long name, so the whole name is its tooltip.
+  // A new draft can have the same id as a file created in another tab.
+  // An empty option value cannot name a stored file.
+  const draftChoice = isNewPatch && patches.some(p => p.id === selectedPatchId)
+    ? '' : (selectedPatchId ?? '')
   const pickedPatchName = activePreset !== null
     ? `${activePreset.shortLabel} (미리보기)`
     : draft !== null ? draft.name || draft.id : undefined
@@ -5045,7 +5077,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 data-testid="patchbay-patch-select"
                 aria-label="패치 선택"
                 title=${pickedPatchName}
-                value=${activePreset !== null ? `__preset__:${activePreset.id}` : (selectedPatchId ?? '')}
+                value=${activePreset !== null ? `__preset__:${activePreset.id}` : draftChoice}
                 disabled=${saving || (patches.length === 0 && !isNewPatch && activePreset === null)}
                 onChange=${(e: SyntheticEvent<HTMLSelectElement>) => handleSelectPatch(e.currentTarget.value)}
               >
@@ -5053,7 +5085,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   <option value=${`__preset__:${activePreset.id}`}>${activePreset.shortLabel} (미리보기)</option>
                 `}
                 ${isNewPatch && activePreset === null && draft !== null && html`
-                  <option value=${draft.id}>${draft.name || draft.id} *</option>
+                  <option value=${draftChoice}>${draft.name || draft.id} *</option>
                 `}
                 ${patches.length === 0 && !isNewPatch && activePreset === null && html`
                   <option value="">패치 없음</option>
@@ -5405,7 +5437,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   type="button"
                   className="pb-btn pb-btn--quiet"
                   data-testid="patchbay-delete-cancel"
-                  onClick=${() => setConfirmDelete(false)}
+                  onClick=${() => setDeleteTarget(null)}
                 >
                   취소
                 </button>
@@ -5732,7 +5764,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onChange=${(outsideText: PatchbayPatch['outsideText']) =>
             mutateDraft((prev) => ({
               ...prev, outsideText,
-              clearedOutsideText: outsideText?.length === 0 && (prev.outsideText?.length ?? 0) > 0,
+              clearedOutsideText: activePreset === null && outsideText?.length === 0 && (prev.outsideText?.length ?? 0) > 0,
             }))}
         />
       `}
@@ -5804,7 +5836,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 <${RackDiagram}
                   key=${bindingPreview ? renderPatchToml(presetPatch) : presetPatch.id}
                   patch=${presetPatch}
-                  edited=${bindingPreview || isDisabledCopy || (presetPatch === draft && dirty && draft !== laidOutDraftRef.current)}
+                  edited=${bindingPreview || isDisabledCopy || (dirty && draft !== laidOutDraftRef.current)}
                   viewDraft=${transport.viewDraft}
                   groupNameById=${new Map([
                     ...activePreset.groups.map((g): [string, string] => [g.id, g.name]),
@@ -5845,7 +5877,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                         새 패치 ID로 꺼진 사본 저장 (<code className="mono">${suggestedPresetId}</code>)
                       </span>
                       <span className="pb-conflict-hint">
-                        기존 패치와 중복 실행되지 않도록 꺼진 채로 저장됩니다. 연결을 확인한 뒤 패치 활성화 스위치를 켜고 저장하세요.
+                        사본은 꺼진 채로 저장됩니다. 기존 패치의 승인 규칙은 사본으로 옮기지 않습니다.
                       </span>
                     </span>
                   </label>
@@ -5864,7 +5896,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                         기존 패치(<code className="mono">${activePreset.patch.id}</code>) 덮어쓰기
                       </span>
                       <span className="pb-conflict-hint">
-                        기존 패치 설정을 이 프리셋 초기 구성으로 교체합니다.
+                        기존 승인 규칙은 유지하고 프리셋의 규칙을 추가합니다. 나머지 설정은 프리셋으로 교체합니다.
                       </span>
                     </span>
                   </label>
@@ -5873,6 +5905,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
             `}
 
             ${outputs?.controls}
+            ${presetPatch && presetRules.length > 0 && html`
+              <section className="pb-sheet-conflict" aria-label="저장할 승인 규칙" data-testid="pb-preset-approval">
+                <p className="pb-sheet-conflict-title">저장할 승인 규칙 ${presetRules.length}개</p>
+                ${presetRules.map((rule, i) => html`
+                  <span key=${i} className="pb-conflict-label">
+                    ${i < retainedRules.length ? '기존' : '프리셋'} · ${approvalSummary(rule)}
+                  </span>
+                `)}
+                ${!presetPatch.enabled && html`
+                  <strong role="status">${retainedRules.length > 0
+                    ? '꺼진 상태로 덮어씁니다. 이 패치를 다시 켤 때까지 기존 승인 규칙도 적용되지 않습니다.'
+                    : '꺼진 상태로 저장합니다. 이 패치를 켜야 승인 규칙이 적용됩니다.'}</strong>
+                `}
+              </section>
+            `}
             ${roster !== null && roster.groups.length > 0 && html`
               <${PresetRoles}
                 roster=${roster}
@@ -6118,7 +6165,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             setSelectedCableId(null)
             setPinnedFlowId(null)
           }
-          if (confirmDelete) setConfirmDelete(false)
+          if (confirmDelete) setDeleteTarget(null)
         }}
       >
         <div className="pb-shelf pb-shelf--top" data-pb-shelf-scroll="top" aria-label="신호원 · Add-on · 논리 제어">

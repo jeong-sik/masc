@@ -184,7 +184,7 @@ export interface PatchbayTransport {
   /** `createOnly` is true for a patch that was never saved: the server then
    *  refuses the save when the id is already used, and replaces nothing. */
   readonly savePatch: (id: string, toml: string, createOnly: boolean, expectedRevision?: string) => Promise<Result<SavePatchOutcome, ApiError>>
-  readonly deletePatch: (id: string) => Promise<Result<DeletePatchOutcome, ApiError>>
+  readonly deletePatch: (id: string, expectedRevision: string) => Promise<Result<DeletePatchOutcome, ApiError>>
   readonly saveGroup: (input: SaveGroupInput) => Promise<Result<SaveGroupOutcome, ApiError>>
   readonly deleteGroup: (id: string) => Promise<Result<DeleteGroupOutcome, ApiError>>
   readonly setKeeperGroup?: (keeperName: string, groupId: string | null) => Promise<Result<SetKeeperGroupOutcome, ApiError>>
@@ -579,8 +579,8 @@ const patchbaySavePatchMutation = graphql`
 `
 
 const patchbayDeletePatchMutation = graphql`
-  mutation PatchbayRelayDeletePatchMutation($id: String!) {
-    deletePatch(id: $id) {
+  mutation PatchbayRelayDeletePatchMutation($id: String!, $expectedRevision: String!) {
+    deletePatch(id: $id, expectedRevision: $expectedRevision) {
       __typename
       ... on DeletePatchSuccess {
         id
@@ -1321,8 +1321,10 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     }
   },
 
-  async deletePatch(id) {
-    const res = await commitRelayMutation<PatchbayRelayDeletePatchMutation>(patchbayDeletePatchMutation, { id })
+  async deletePatch(id, expectedRevision) {
+    const res = await commitRelayMutation<PatchbayRelayDeletePatchMutation>(
+      patchbayDeletePatchMutation, { id, expectedRevision },
+    )
     if (!res.ok) return res
     const payload = res.value.deletePatch
     switch (payload.__typename) {

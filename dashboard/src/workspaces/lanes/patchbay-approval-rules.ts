@@ -25,6 +25,23 @@ const labels: Readonly<Record<string, string>> = {
 const label = (name: string) => labels[name] ?? name
 const display = (values: readonly string[]) => values.map(label).join(' · ')
 
+export function approvalSummary(rule: Rule) {
+  return html`<strong>${rule.keeper}</strong> · ${display(rule.writers)} → ${display(rule.ask)}`
+}
+
+// Each row matches independently. Combining two rows field by field would
+// ask about writer/action pairs that neither row covered.
+export function mergeApprovalRules(stored: readonly Rule[], proposed: readonly Rule[]): readonly Rule[] {
+  const sameSet = (a: readonly string[], b: readonly string[]) =>
+    a.every(value => b.includes(value)) && b.every(value => a.includes(value))
+  const rules = [...stored]
+  for (const rule of proposed) {
+    if (!rules.some(before => before.keeper === rule.keeper
+      && sameSet(before.writers, rule.writers) && sameSet(before.ask, rule.ask))) rules.push(rule)
+  }
+  return rules
+}
+
 interface Props {
   policy: Policy
   keepers: readonly string[]
@@ -125,7 +142,7 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, onCha
           <p>켜진 패치 중 하나라도 해당하면 한 번 묻습니다. 같은 대화에 답하거나 내부에서 읽는 작업은 이 규칙에 포함되지 않습니다.</p>
           ${rules.map((rule, index) => editable
             ? form(rule, index)
-            : html`<p key=${index}><strong>${rule.keeper}</strong> · ${display(rule.writers)} → ${display(rule.ask)}</p>`)}
+            : html`<p key=${index}>${approvalSummary(rule)}</p>`)}
           ${editable && (adding !== null ? form(adding, null)
             : html`<button type="button" disabled=${keepers.length === 0}
                 onClick=${() => setAdding({ keeper: keepers.length === 1 ? keepers[0]! : '', writers: [], ask: [] })}>

@@ -396,9 +396,12 @@ export function mountStudio(host, bridge) {
       }
     }
   }
+  // What plays: the range that repeats, or the whole song.
+  const played = () => loop ?? { startTick: 0, endTick: maxTick }
   function seek(value) {
     entry = null
-    if (transport) transport.tickPosition = value
+    // The player finishes by playing the last tick. After it, it would wait for sound that never comes.
+    if (transport) transport.tickPosition = Math.min(value, played().endTick - 1)
     updateTime(value, true)
     if (selected < 0) drawRoll()
   }
@@ -455,6 +458,9 @@ export function mountStudio(host, bridge) {
       stop(false)
       return
     }
+    const { startTick, endTick } = played()
+    // With nothing left to play it starts over.
+    if (tick >= endTick) seek(startTick)
     if (transport) {
       if (mode === 'playing') transport.pause()
       else if (!transport.play()) throw new Error('재생을 시작할 수 없습니다.')

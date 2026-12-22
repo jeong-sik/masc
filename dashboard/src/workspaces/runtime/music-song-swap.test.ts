@@ -150,6 +150,25 @@ it('goes on after a pause with the edited song, also in what was rendered ahead'
   expect(largest(run(0.4))).toBeGreaterThan(0.01)
 })
 
+it.each([
+  ['in the middle of a song', null],
+  ['at the start of a repeated range', { startTick: 960, endTick: 1920 }],
+])('keeps no level of the song before after a pause %s', (_place, range) => {
+  const plain = song(...organ, ...bass)
+  const { synth, run, swap } = player(song([0, 0xb0, 7, 20], [0, 0xb0, 10, 0], ...organ, ...bass)), left = player(plain)
+  synth.playbackRange = left.synth.playbackRange = range
+  run(0.6)
+  synth.pause()
+  if (range) synth.tickPosition = range.startTick
+  swap(plain)
+  expect(synth.playbackRange).toEqual(range)
+  left.synth.timePosition = synth.timePosition
+  synth.play()
+  const heard = run(0.8)
+  expect(largest(heard)).toBeGreaterThan(0.01)
+  expect(difference(heard, left.run(0.8))).toBe(0)
+})
+
 it.each(['while it plays', 'in a pause'])('plays a note put exactly where the song was moved to %s', when => {
   // Events that make no sound, so that the time of a beat is the sum of many steps.
   const steps: Event[] = Array.from({ length: 270 }, (_, step) => [step * 7, 0xb1, 1, 0])

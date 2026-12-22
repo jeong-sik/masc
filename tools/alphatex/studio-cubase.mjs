@@ -98,6 +98,14 @@ function layered(notes, limit) {
   return layers
 }
 
+// The first layer has the name of its track, the others a number after it. When
+// the project is imported again a track is known by its name, so no layer gets
+// that of another track.
+function* namesOfLayers(name, taken) {
+  yield name
+  for (let number = 2; ; number++) if (!taken.has(`${name} (${number})`)) yield `${name} (${number})`
+}
+
 // Drum tracks share the drum channel, where a note-off ends the oldest note of
 // its pitch. A drum note ends where the next one of its pitch starts, so no
 // two overlap; at the same tick a later track must not end an earlier one.
@@ -122,15 +130,18 @@ function noteTracks(doc, warnings, reserved) {
     for (const channel of channelOrder) if (port > 0 || !reserved.has(channel)) routes.push({ port, channel })
   }
   const out = [], drums = []
+  const nameOf = track => track.name || track.kind
+  const names = new Set(doc.tracks.map(nameOf))
   for (const [index, track] of doc.tracks.entries()) {
     const notes = playedNotes(track, warnings, count)
     if (!notes.length) continue
-    const name = track.name || track.kind
+    const name = nameOf(track)
     if (track.kind === 'Drums') { drums.push({ index, name, notes }); continue }
     const layers = layered(notes, routes.length - out.length)
     if (layers.length > 1) warnings.add('Overlapping notes of one pitch are kept on further layers of their track.')
+    const layerNames = namesOfLayers(name, names)
     for (const [layer, layerNotes] of layers.entries()) {
-      out.push({ index, name: name + (layer ? ` (${layer + 1})` : ''), notes: layerNotes, route: routes[out.length], layer })
+      out.push({ index, name: layerNames.next().value, notes: layerNotes, route: routes[out.length], layer })
     }
   }
   if (drums.length) {

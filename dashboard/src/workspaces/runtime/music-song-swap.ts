@@ -39,8 +39,11 @@ export function swapSong(
 ): void {
   if (synth.state !== engine.synth.PlayerState.Playing) {
     // Nothing sounds, so it is loaded like any song. What the player has rendered
-    // ahead of the old one is dropped with it.
+    // ahead of the old one is dropped with it. Loading leaves the channels as the
+    // old song set them, and only the way back to its start resets them.
     const { playbackRange, timePosition } = synth
+    synth.playbackRange = null
+    synth.timePosition = 0
     synth.loadMidiFile(file)
     synth.playbackRange = playbackRange
     synth.timePosition = timePosition

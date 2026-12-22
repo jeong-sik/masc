@@ -40,7 +40,7 @@ const sounds = ({ notes, events }: Performance) => notes.map(({ id, port, channe
 
 /** The page with one opened song, the songs it played and the pitches of each. */
 async function studio(song: { id: string }, firstTrack: string) {
-  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = []
+  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = [], players: { tickPosition?: number }[] = []
   let moved: (event: { currentTick: number }) => void = () => {}
   const host = document.createElement('main')
   document.body.append(host)
@@ -52,7 +52,7 @@ async function studio(song: { id: string }, firstTrack: string) {
       default: throw new Error('Unexpected command: ' + request.op)
     }
   })
-  const playing = 1
+  const paused = 0, playing = 1
   close = mountStudio(host, {
     command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,
     remember() {}, recall() {}, playingState: playing,
@@ -62,10 +62,10 @@ async function studio(song: { id: string }, firstTrack: string) {
     swapSong: (synth: { loadMidiFile(song: Performance): void }, song: Performance) => synth.loadMidiFile(song),
     createSynth() {
       let changed: (event: { state: number }) => void = () => {}
-      return {
+      const player = {
         positionChanged: { on(listener: typeof moved) { moved = listener } }, finished: { on() {} },
         stateChanged: { on(listener: typeof changed) { changed = listener } },
-        loadSoundFont() {}, stop() {}, destroy() {}, pause() {},
+        loadSoundFont() {}, stop() {}, destroy() {}, pause() { changed({ state: paused }) },
         loadMidiFile(file: Performance) {
           if (!file.notes.length) return
           files.push(file)
@@ -73,11 +73,13 @@ async function studio(song: { id: string }, firstTrack: string) {
         },
         play() { changed({ state: playing }); return true },
       }
+      players.push(player)
+      return player
     },
   })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe(firstTrack))
-  return { host, field, heard, files, previews, command, moveTo: (currentTick: number) => moved({ currentTick }) }
+  return { host, field, heard, files, previews, command, players, moveTo: (currentTick: number) => moved({ currentTick }) }
 }
 
 it('plays, mutes and edits an opened song without asking the host again', async () => {
@@ -183,6 +185,32 @@ it('repeats a range to its end when the notes before it stop earlier', async () 
   field('play').click()
   await vi.waitFor(() => expect(files).toHaveLength(3))
   expect(field('loop').getAttribute('aria-pressed')).toBe('true')
+})
+
+// The player finishes only by playing the last tick. Started after it, it waits in silence.
+it('starts over where nothing is left to play', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, players } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  const goTo = (tick: string) => {
+    field('seek').value = tick
+    field('seek').dispatchEvent(new Event('input'))
+  }
+  goTo('1920')
+  field('play').click()
+  await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
+  expect(players[0]!.tickPosition).toBe(0)
+  goTo('1920')
+  expect(players[0]!.tickPosition).toBe(1919)
+
+  field('play').click()
+  field('loopA').value = '1'
+  field('loopB').value = '2'
+  field('loop').click()
+  goTo('1200')
+  field('play').click()
+  expect(field('play').textContent).toBe('일시정지')
+  expect(players[0]!.tickPosition).toBe(480)
 })
 
 // Beside a band's score each of these has Chrome lay the page out again for 30 ms,

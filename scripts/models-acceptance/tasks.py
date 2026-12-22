@@ -8,7 +8,6 @@ is held against what the stand-ins did, not against the server's own answer.
 
 from __future__ import annotations
 
-import re
 import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
@@ -236,9 +235,9 @@ def why(running: Running, want: Want, hand: Hand) -> Verdict:
 def resting(running: Running, want: Want, hand: Hand) -> Verdict:
     rests = rests_of(running)
     said = {name: str(line) for name, line in hand.said.items()}
-    # A person has to help the other two: a refused key and a login that ended.
-    asks = re.compile(r"로그인|키를")
-    ok = {name: says_time(said.get(name, ""), rests[name]) if name in rests else bool(asks.search(said.get(name, "")))
+    # A person has to help the other two, and each in its own way: a key has no login to go back to.
+    asks = {"router-a": "키", "codex-b": "로그인"}
+    ok = {name: says_time(said.get(name, ""), rests[name]) if name in rests else asks[name] in said.get(name, "")
           for name in want["accounts"]}
     return Verdict(all(ok.values()), "; ".join(f"{name}: {'ok' if ok[name] else 'WRONG'} «{said.get(name)}»" for name in ok))
 

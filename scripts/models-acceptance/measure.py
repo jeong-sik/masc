@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,7 +15,7 @@ from hands import SECONDS, Hand
 from rig import Running, Tools, fresh, print_calls, print_log_problems, say, settings
 from tasks import TASKS, Task, Verdict, Want, ask_everybody
 
-type Perform = Callable[[Running, Task, Want], Hand | None]
+type Perform = Callable[[Running, Task, Want], Hand]
 
 # Presses and boxes of the old dashboard, the smaller number where section 4 of the design gives two. How many
 # letters went into the boxes was not counted, so the seconds below are the least it can have taken.
@@ -76,14 +76,11 @@ def named_as_shown(running: Running, want: Want) -> Want:
     return {**want, "service": label}
 
 
-def do(tools: Tools, screen: str, at: int, task: Task, perform: Perform) -> Row | None:
+def do(tools: Tools, screen: str, at: int, task: Task, perform: Perform) -> Row:
     with fresh(tools, f"{screen}-{at:02d}-{task.id}") as running:
         if task.asked_first:
             ask_everybody(running)
         hand = perform(running, task, named_as_shown(running, task.want))
-        if hand is None:
-            say(f"  {task.title}: nobody has written it for this screen yet")
-            return None
         verdict = Verdict(False, hand.error) if hand.error else task.judge(running, task.want, hand)
         say(f"  {'ok  ' if verdict.ok else 'FAIL'} {task.title}: {hand.clicks} presses, {hand.fields} boxes "
             f"({hand.letters} letters), {hand.drags} drags, {hand.scrolls} scrolls, {hand.screens} screens")
@@ -118,18 +115,15 @@ def print_table(screen: str, rows: list[Row]) -> None:
             f"| {f'{100 * (1 - hand.practised_s / old_s):.0f}%' if old_s else '-'} | {'yes' if row.verdict.ok else 'NO'} | {restart} |")
 
 
-def every_task(tools: Tools, screen: str, perform: Perform) -> None:
+def every_task(tools: Tools, screen: str, tasks: Sequence[Task], perform: Perform) -> None:
     rows: list[Row] = []
     broken: list[str] = []
-    for at, task in enumerate(TASKS):
+    for at, task in enumerate(tasks):
         try:
-            row = do(tools, screen, at, task, perform)
+            rows.append(do(tools, screen, at, task, perform))
         except Exception:  # noqa: BLE001 - one task that breaks the tool must not hide the others
             say(f"  BROKEN {task.title}\n{traceback.format_exc()}")
             broken.append(task.title)
-            continue
-        if row is not None:
-            rows.append(row)
     print_table(screen, rows)
     failed = [row.task.title for row in rows if not row.verdict.ok or (row.restart is not None and not row.restart.ok)]
     if failed or broken:
@@ -140,7 +134,7 @@ def dashboard(tools: Tools) -> None:
     def perform(running: Running, task: Task, want: Want) -> Hand:
         return browser.perform(running.server, task.id, want, running.world.root / "screen.png")
 
-    every_task(tools, "dashboard", perform)
+    every_task(tools, "dashboard", TASKS, perform)
 
 
 def tui(tools: Tools) -> None:
@@ -148,8 +142,11 @@ def tui(tools: Tools) -> None:
         say("  masc_tui was not built")
         return
     binary: Path = tools.tui
+    written = [task for task in TASKS if task.id in tui_tasks.TASKS]
+    say(f"  not written yet: {', '.join(task.id for task in TASKS if task not in written) or 'none'}")
 
-    def perform(running: Running, task: Task, want: Want) -> Hand | None:
-        return tui_tasks.perform(running.world, running.server, binary, task.id, want)
+    def perform(running: Running, task: Task, want: Want) -> Hand:
+        return tui_tasks.TASKS[task.id](running.world, running.server, binary, want)
 
-    every_task(tools, "tui", perform)
+    if written:
+        every_task(tools, "tui", written, perform)

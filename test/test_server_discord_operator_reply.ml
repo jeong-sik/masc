@@ -272,6 +272,7 @@ let test_files_reply () =
       check (list (triple string int (list string))) "no invented remote id"
         [expected, 2, []] (file_receipts ~base_path:root)))
     [Discord_rest_client.Delivery_withdrawn, "not_sent";
+     Discord_rest_client.Delivery_unverified, "not_sent";
      Discord_rest_client.Network "lost response", "unconfirmed"]
 
 let test_operator_filename_redaction () =

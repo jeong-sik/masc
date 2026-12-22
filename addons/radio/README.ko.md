@@ -2168,7 +2168,9 @@ masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
 
 각 입력을 Rocq에서 추출한 시계에 다시 넣습니다. 기록된 답과 지금의 답이 다르면
 방송 당시 두 선택이 같았어도 `drift`로 남깁니다. 채널별 관찰 구간은 재현된 첫 답과
-마지막 답 사이입니다. 차이 한 건에 RFC §6.1 규칙이 여럿 맞아도 `explained`는 한 번만 셉니다.
+마지막 답 사이입니다. 답이 오지 않은 행(`starting`, `late`, `exited`)도 다시 넣어 봅니다. 나간 것을 어떤 규칙으로도
+설명할 수 없으면 `unanswered` 대신 `unexplained_unanswered`로 세고, 이때도 종료 코드는 1입니다.
+차이 한 건에 RFC §6.1 규칙이 여럿 맞아도 `explained`는 한 번만 셉니다.
 JSON에는 채널별 집계와 관찰 구간, 규칙별 적용 횟수, 미해결 내역의 원래 행 번호가 담깁니다.
 
 정시 편성에서 `occurrence.paid`는 광고나 캠페인을 내보낼 차례라는 뜻입니다.

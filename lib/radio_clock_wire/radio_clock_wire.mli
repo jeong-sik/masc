@@ -22,6 +22,9 @@ val request_of_line : string -> (request, string) result
 
 val action_name : Radio_clock_laws.action -> string
 
+val choice : request -> Radio_clock_laws.action
+(** What the model picks for the request. *)
+
 type material_difference = {
   expected_material : Radio_clock_laws.material;
   observed_material : Radio_clock_laws.material;

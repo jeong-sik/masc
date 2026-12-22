@@ -215,10 +215,12 @@ type material_difference = {
   observed_material : Radio_clock_laws.material;
 }
 
-let assess_with_material { served; world } ~recorded ~observed ~evidence =
+let choice { served; world } = clock served world
+
+let assess_with_material ({ served; world } as request) ~recorded ~observed ~evidence =
   let module S = Shadow_comparison_laws in
   let action =
-    S.assess ( = ) (clock served world) recorded observed
+    S.assess ( = ) (choice request) recorded observed
       (fun () -> explanations served world evidence observed recorded)
   in
   match action with
@@ -236,5 +238,5 @@ let assess request ~recorded ~observed ~evidence =
 let answer line =
   Yojson.Safe.to_string
     (match request_of_line line with
-     | Ok { served; world } -> `Assoc [ ("action", `String (action_name (clock served world))) ]
+     | Ok request -> `Assoc [ ("action", `String (action_name (choice request))) ]
      | Error reason -> `Assoc [ ("error", `String reason) ])

@@ -248,42 +248,25 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
                    Fusion_seat_graph.error_to_string error) in
     List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
 
-let check_outside_text ~base_path (doc : Patchbay_toml.patch_doc) =
-  let module L = Outside_text_laws in
-  let ( let* ) = Result.bind in
-  let rec check checked = function
-    | [] -> Ok ()
-    | (row : string L.rule) :: rest ->
-        let keeper_name = row.rule_keeper in
-        let* posture =
-          match List.assoc_opt keeper_name checked with
-          | Some posture -> Ok posture
-          | None ->
-              if not (Keeper_registry.is_registered ~base_path keeper_name) then Ok None
-              else
-                match Keeper_effective_tool_surface.approval_posture ~base_path ~keeper_name with
-                | Error _ ->
-                    Error (Printf.sprintf "Keeper %s의 실행 도구 설정을 확인할 수 없습니다." keeper_name)
-                | Ok Runtime_native_tools.Native_none -> Ok (Some L.Native_none)
-                | Ok Runtime_native_tools.Native_read -> Ok (Some L.Native_read)
-                | Ok Runtime_native_tools.Native_full -> Ok (Some L.Native_full)
-        in
-        let* () =
-          match L.save_check (Option.is_some posture) (Option.value posture ~default:L.Native_none) row with
-          | L.Saved -> Ok ()
-          | L.Refused L.Unregistered_keeper ->
-              Error (Printf.sprintf "등록된 Keeper 목록에 %s가 없습니다." keeper_name)
-          | L.Refused L.Native_full_keeper ->
-              Error (Printf.sprintf
-                "%s의 내장 도구는 승인 없이 외부에서 작업할 수 있습니다. 실행 도구 설정에서 내장 도구를 읽기 전용으로 바꾸거나 꺼 주세요."
-                keeper_name)
-          | L.Refused (L.No_writers | L.No_asks | L.Asks_inward) ->
-              Error "글의 출처와 승인할 외부 작업을 선택해 주세요."
-        in
-        check ((keeper_name, posture) :: checked) rest
+let outside_text_problems ~base_path rows =
+  let keeper keeper_name : Patchbay_toml.outside_text_keeper =
+    if not (Keeper_registry.is_registered ~base_path keeper_name) then Not_registered
+    else
+      match Keeper_effective_tool_surface.approval_posture ~base_path ~keeper_name with
+      | Error _ -> Posture_unavailable
+      | Ok Runtime_native_tools.Native_none -> Registered Outside_text_laws.Native_none
+      | Ok Runtime_native_tools.Native_read -> Registered Outside_text_laws.Native_read
+      | Ok Runtime_native_tools.Native_full -> Registered Outside_text_laws.Native_full
   in
+  Patchbay_toml.outside_text_problems ~keeper rows
+
+let check_outside_text ~base_path (doc : Patchbay_toml.patch_doc) =
   (* Turning a patch off must still work after a Keeper changes or leaves. *)
-  if doc.enabled then check [] doc.outside_text else Ok ()
+  if not doc.enabled then Ok ()
+  else
+    match outside_text_problems ~base_path doc.outside_text with
+    | [] -> Ok ()
+    | first :: _ -> Error first
 
 let revision doc =
   Agent_core_sha256.(to_hex (digest_string (Patchbay_toml.to_toml_string doc)))

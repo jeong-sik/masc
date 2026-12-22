@@ -6117,6 +6117,7 @@ type PatchbaySnapshot {
   outsideTextWriters: [String!]!
   outsideTextEffects: [String!]!
   outsideTextReadable: Boolean!
+  outsideTextProblems: [String!]!
   walkToolNames: [String!]!
   walkMemoryNames: [String!]!
   walkHostKeeperNames: [String!]!

@@ -17,7 +17,7 @@ import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
-import { ApprovalRules } from './patchbay-approval-rules'
+import { approvalProblems, ApprovalRules } from './patchbay-approval-rules'
 import { Webhook, Zap } from 'lucide-react'
 import {
   fetchLaneAddonWebhooks,
@@ -4279,8 +4279,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   /* ── Metrics & Layout Signature ──────────────────────────────────── */
 
-  const faultsCount =
-    (snapshot?.passageReadError ? 1 : 0)
+  const ruleProblems = approvalProblems(snapshot?.outsideTextPolicy)
+  const faultsCount = ruleProblems.length
+    + (snapshot?.passageReadError ? 1 : 0)
     + (snapshot?.refusedGroups.length ?? 0)
     + (snapshot?.refusedPatches.length ?? 0)
     + (snapshot?.shutGuestPaths.length ?? 0)
@@ -6171,6 +6172,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
                     <span className="pb-kicker">설정 오류</span>
                     <h2 className="pb-strip-title">${faultsCount}건 확인 필요</h2>
                     <div className="pb-fault-list mono">
+                      ${ruleProblems.map((problem) => html`
+                        <div key=${problem} role="alert" data-testid="pb-fault-approval">
+                          도구 실행 승인<span className="pb-fault-detail">${problem}</span>
+                        </div>
+                      `)}
                       ${snapshot?.passageReadError && html`<div title=${snapshot.passageReadError}>${PASSAGE_RECORD_FAILED} · ${snapshot.passageReadError}</div>`}
                       ${snapshot?.refusedPatches.map((f) => renderRefusedFile('patch', f))}
                       ${snapshot?.refusedTemplates.map((f) => renderRefusedFile('template', f))}

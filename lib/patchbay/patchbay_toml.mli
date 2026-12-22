@@ -242,6 +242,17 @@ type scan_result = {
   refused_patches : refused_patch list;
 }
 
+type outside_text_keeper =
+  | Not_registered
+  | Posture_unavailable
+  | Registered of Outside_text_laws.posture
+
+val outside_text_problems :
+  keeper:(string -> outside_text_keeper) -> string Outside_text_laws.rule list -> string list
+(** Apply the proved save check to every row, asking once per Keeper for
+    its current registration and native tool access. The messages are
+    distinct and safe for the operator's settings view. *)
+
 val outside_text_rules : config_root:string -> string Outside_text_laws.rules_state
 (** Read enabled human approval rules, including rows in patches whose
     graph was rejected. A broken cable cannot disable an unrelated rule.

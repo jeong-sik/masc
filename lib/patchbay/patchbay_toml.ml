@@ -1065,6 +1065,46 @@ let check_placed_walks ~walks ~mounted ~bays =
               where
               (Patchbay_first_class.slug_to_string slug)))
 
+type outside_text_keeper =
+  | Not_registered
+  | Posture_unavailable
+  | Registered of Outside_text_laws.posture
+
+(* Check the same facts on a save and on a later inspection. A runtime
+   assignment can change after the operator has enabled a rule. *)
+let outside_text_problems ~keeper rows =
+  let open Outside_text_laws in
+  let checked = Hashtbl.create 8 in
+  let lookup name =
+    match Hashtbl.find_opt checked name with
+    | Some value -> value
+    | None ->
+        let value = keeper name in
+        Hashtbl.add checked name value;
+        value
+  in
+  let problem row =
+    let name = row.rule_keeper in
+    let check registered posture =
+      match save_check registered posture row with
+      | Saved -> None
+      | Refused Unregistered_keeper ->
+          Some (Printf.sprintf "등록된 Keeper 목록에 %s가 없습니다." name)
+      | Refused Native_full_keeper ->
+          Some (Printf.sprintf
+            "%s의 내장 도구는 승인 없이 외부에서 작업할 수 있습니다. 실행 도구 설정에서 내장 도구를 읽기 전용으로 바꾸거나 꺼 주세요."
+            name)
+      | Refused (No_writers | No_asks | Asks_inward) ->
+          Some "글의 출처와 승인할 외부 작업을 선택해 주세요."
+    in
+    match lookup name with
+    | Not_registered -> check false Native_none
+    | Posture_unavailable ->
+        Some (Printf.sprintf "Keeper %s의 실행 도구 설정을 확인할 수 없습니다." name)
+    | Registered posture -> check true posture
+  in
+  List.filter_map problem rows |> List.sort_uniq String.compare
+
 let parse_outside_text idx entries =
   let ( let* ) = Result.bind in
   let ctx = Printf.sprintf "[[outside_text]][%d]" idx in

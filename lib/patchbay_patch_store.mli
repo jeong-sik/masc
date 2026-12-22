@@ -53,6 +53,10 @@ val is_operator_keeper : string -> bool
     Keeper, as for a running turn of that Keeper. No record, a Person Keeper
     or an unreadable zone is [false]. *)
 
+val outside_text_problems : base_path:string -> string Outside_text_laws.rule list -> string list
+(** Current reasons the enabled approval rules cannot be honored. The
+    operator sees the same reasons when saving and when checking the rack. *)
+
 val revision : Patchbay_toml.patch_doc -> string
 (** The SHA-256, in lowercase hex, of the document as the server writes it
     ({!Patchbay_toml.to_toml_string}). *)
@@ -92,7 +96,7 @@ val save :
 (** Validates [id], creates the config root and takes the patches lock.
     Inside the lock it reads the stored file, checks [replaces] against it,
     parses [toml], checks [caller] with {!Patchbay_toml.authorize_write},
-    checks the Fusion wiring of an enabled patch and writes with
+    checks approval rules and Fusion wiring of an enabled patch and writes with
     {!Patchbay_toml.save_atomic}.
 
     With [Nothing], any stored file under the id refuses the save, a file

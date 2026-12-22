@@ -5,6 +5,9 @@
 val of_meta :
   name:string option -> Attachment_store.meta -> Keeper_chat_types.attachment
 
+val read_diagnostic : Attachment_store.get_error -> string
+(** Operator diagnosis without an invalid ID or bytes quoted by a sidecar decoder. *)
+
 val restore :
   store:Attachment_store.t ->
   keeper:string ->

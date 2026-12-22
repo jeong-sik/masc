@@ -18,3 +18,10 @@ type acknowledged =
 
 val acknowledge : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t -> acknowledged
 val notify : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t -> text:string -> bool
+
+module For_testing : sig
+  val acknowledge :
+    send:(Yojson.Safe.t -> (int * string, string) result) -> t -> acknowledged
+  (** Exercise the initial response with a local transport. Only the callback
+      body crosses the test boundary, never its URL or interaction token. *)
+end

@@ -15,9 +15,11 @@ type failure =
   | Download_failed
   | Deadline_exceeded
 
+type file = { id : string; name : string option }
+
 type loaded = {
   files : Keeper_chat_store.attachment list;
-  failures : (string * failure) list;
+  failures : (file * failure) list;
 }
 
 let reason = function
@@ -34,17 +36,32 @@ let reason = function
   | Download_failed -> "Discord could not deliver the file bytes"
   | Deadline_exceeded -> "the Discord file read timed out"
 
+let warning (file, failure) =
+  let label =
+    match file.name, failure with
+    | None, _ | Some _, (Binding_changed | Original_unavailable | Original_mismatch
+                          | Discord_unconfigured | Attachment_missing) -> file.id
+    | Some name, (Invalid_attachment | Unsupported_format | Duplicate_file _
+                 | Store_unavailable | Byte_budget_exceeded | Download_failed | Deadline_exceeded) ->
+      Printf.sprintf "%s (%s)" file.id name
+  in
+  Printf.sprintf "[Discord file %s unavailable: %s]" label (reason failure)
+;;
+
 let field = Connector_choice.Wire.field
 let string_field = Connector_choice.Wire.string
 
 let unavailable requested failure =
-  { files = []; failures = List.map (fun (id, _) -> id, failure) requested }
+  { files = []; failures = List.map (fun (id, _) -> { id; name = None }, failure) requested }
 
-let storage_failure = function
+let storage_failure ~id = function
   | Attachment_store.Payload_too_large _ -> Byte_budget_exceeded
   | Unsupported_or_unknown_format _ | Encrypted_document _ | Forbidden_mime _ -> Unsupported_format
   | Empty_payload | Mime_mismatch _ -> Invalid_attachment
-  | Invalid_keeper_name _ | Store_io_failed _ -> Store_unavailable
+  | (Invalid_keeper_name _ | Store_io_failed _) as error ->
+    Log.Server.warn "Discord file store failed (file=%s): %s" id
+      (Keeper_request_failure.sanitize_person_text (Attachment_store.put_error_to_string error));
+    Store_unavailable
 
 let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
       ~channel_id ~message_id ~author_id ~requested =
@@ -79,8 +96,16 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
         |> Option.to_result ~none:Invalid_attachment in
       let { Discord_attachment.ia_filename = name; ia_content_type = declared_mime; _ } =
         Discord_attachment.metadata attachment in
-      let* expected = Option.to_result ~none:Unsupported_format (File.expected declared_mime) in
-      Ok (expected, fun budget ->
+      (* A path or URL is not a display name. Taking its basename could
+         retain a signed query even after the rest of the URL is stripped. *)
+      let visible_name =
+        if String.contains name '/' || String.contains name '\\' then None
+        else Attachment_store.sanitize_filename (Observability_redact.redact_text name)
+      in
+      let file = { id; name = visible_name } in
+      match File.expected declared_mime with
+      | None -> Ok (file, File.Document, fun _ -> Error Unsupported_format)
+      | Some expected -> Ok (file, expected, fun budget ->
         let available = File.left_for budget expected in
         let ceiling = match extent with
           | Discord_attachment.Exact count -> count
@@ -113,21 +138,21 @@ let resolve_impl ~store ~budget ~is_bound ~fetch_original ~fetch_bytes
         else
           let* meta =
             File.store ~store ~held ~created_by:author_id ~max_bytes ?declared_mime ~filename:name bytes
-            |> Result.map_error storage_failure
+            |> Result.map_error (storage_failure ~id)
           in
           Ok (Keeper_chat_attachment.of_meta ~name:(Some name) meta))
     in
     let jobs =
       List.map (fun ((id, _) as item) ->
         match prepare item with
-        | Error reason -> id, File.Document, (fun _ -> Error reason)
-        | Ok (kind, read) -> id, kind, read)
+        | Error reason -> { id; name = None }, File.Document, (fun _ -> Error reason)
+        | Ok job -> job)
         requested
     in
     let files, failures =
       File.collect ~budget ~kind:(fun (_, kind, _) -> kind)
-        ~read:(fun budget (id, _, read) -> id, read budget)
-        ~duplicate:(fun prior -> Duplicate_file prior) jobs
+        ~read:(fun budget (file, _, read) -> file, read budget)
+        ~duplicate:(fun prior -> Duplicate_file prior.id) jobs
     in
     if not (is_bound ()) then unavailable requested Binding_changed
     else { files; failures }

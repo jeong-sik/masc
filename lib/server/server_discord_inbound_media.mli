@@ -12,12 +12,17 @@ type failure =
   | Download_failed
   | Deadline_exceeded
 
+type file = private { id : string; name : string option }
+(** [name] is absent unless this turn verified the visible upload on the
+    current original message, including its Discord download origin. *)
+
 type loaded = {
   files : Keeper_chat_store.attachment list;
-  failures : (string * failure) list;
+  failures : (file * failure) list;
 }
 
-val reason : failure -> string
+val warning : file * failure -> string
+(** A single line for the Keeper. No download URL or storage error detail. *)
 
 val load :
   base_path:string ->

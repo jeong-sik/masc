@@ -2598,6 +2598,52 @@ let test_release_evidence_fixture_lanes_resolve_without_environment_credentials 
       Standalone_lane.required_ids
 ;;
 
+(* One-off, on the ci branch only: the harness settings ask for what they asked before. *)
+let harness_settings ~label path =
+  match load_list_text ~config_path:path with
+  | Error msg -> failf "%s: %s" label msg
+  | Ok (runtimes, default, _assignments, _media_failover, _lanes) ->
+    let config =
+      match Runtime_toml.parse_file path with
+      | Ok config -> config
+      | Error errors -> failf "%s: %s" label (render_runtime_toml_errors errors)
+    in
+    let slots =
+      List.concat_map
+        (fun (lane : Runtime_schema.exact_output_lane_decl) -> lane.slot_ids)
+        config.exact_output_lane_decls
+    in
+    let snapshot = snapshot_of_config ~label path in
+    let answer slot =
+      match Exact_output.admit_target_ref snapshot slot with
+      | Error _ -> "not admitted"
+      | Ok target ->
+        (match Exact_output.resolve_target target with
+         | Ok _ -> "resolves"
+         | Error _ -> "admitted, does not resolve")
+    in
+    let default_window =
+      match Runtime_instance.resolve_max_context_of_runtime default with
+      | Some (tokens, _) -> tokens
+      | None -> 0
+    in
+    (List.length runtimes, default_window), List.map answer slots
+;;
+
+let test_the_harness_settings_ask_for_what_they_asked_before () =
+  let path name = Filename.concat (boot_path_fixtures_root ()) (name ^ "/runtime.toml") in
+  let outcome = pair (pair int int) (list string) in
+  List.iter
+    (fun (now, before) ->
+       check outcome now
+         (harness_settings ~label:before (path before))
+         (harness_settings ~label:now (path now)))
+    [ "transport-harness", "was-transport-harness"; "now-item-http", "was-item-http" ];
+  check outcome "the Item settings resolve without a key of the host"
+    ((1, 32768), [ "resolves"; "resolves"; "resolves" ])
+    (harness_settings ~label:"item-http" (path "now-item-http"))
+;;
+
 let test_deployment_exact_output_catalog_admits_seed_lanes () =
   let root = repo_root () in
   let runtime_path = Filename.concat root "config/runtime.toml" in
@@ -8718,6 +8764,9 @@ let () =
           test_case
             "shipped configs declare a body deadline on every exact HTTP slot"
             `Quick test_shipped_configs_declare_exact_slot_body_deadlines;
+          test_case
+            "the harness settings ask for what they asked before"
+            `Quick test_the_harness_settings_ask_for_what_they_asked_before;
           test_case
             "release-evidence smoke lanes resolve with no environment credential"
             `Quick test_release_evidence_fixture_lanes_resolve_without_environment_credentials

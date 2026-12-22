@@ -14,6 +14,22 @@ let compare_results () =
   List.iter (fun items ->
     List.iter (check items) [-1; 0; 1; 2; 3; 4]) [ []; [0]; [0; 1]; [0; 1; 2; 3; 4] ]
 
+let indexed () =
+  let seen = ref [] in
+  let read i item =
+    seen := (i, item) :: !seen;
+    if item < 0 then Error i else Ok (item - i) in
+  let results = Alcotest.(result (list int) int) in
+  let check expected items = Alcotest.check results "indexed" expected
+    (Masc_result_list.mapi read items) in
+  check (Ok []) [];
+  check (Ok [42]) [42];
+  check (Ok [4; 1; 0]) [4; 2; 2];
+  seen := [];
+  check (Error 1) [4; -3; -2];
+  Alcotest.(check (list (pair int int))) "stop at first error"
+    [0, 4; 1, -3] (List.rev !seen)
+
 let nested_failure () =
   let convert item =
     Masc_result_list.map (fun n -> if n = 2 then Error "inner" else Ok n) [item; item + 1] in
@@ -40,6 +56,7 @@ let () =
     [ "map", [
         Alcotest.test_case "ordered prefix through first error" `Quick compare_results;
         Alcotest.test_case "discard values without losing order" `Quick validate_in_order;
+        Alcotest.test_case "zero-based index and first error" `Quick indexed;
         Alcotest.test_case "nested failure" `Quick nested_failure;
         Alcotest.test_case "caller exception" `Quick caller_exception;
       ] ]

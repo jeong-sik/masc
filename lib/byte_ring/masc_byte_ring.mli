@@ -13,6 +13,11 @@ val append : t -> limit:int -> bytes -> pos:int -> len:int -> unit
     The limit may change on any append. Growth does not restore a dropped
     prefix. [limit] must be in [0 .. Sys.max_string_length]. *)
 
+val keep_suffix : t -> max_bytes:int -> skip:(char -> bool) -> unit
+(** Keep at most the last [max_bytes] bytes, skipping leading bytes matching
+    [skip] even if the contents already fit. Leaves the capacity unchanged.
+    Requires a nonnegative limit. *)
+
 val blit : t -> bytes -> int -> unit
 (** Copy the retained bytes in stream order at the given offset. *)
 

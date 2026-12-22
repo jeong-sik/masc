@@ -26,6 +26,28 @@ let changing_limit () =
       Alcotest.failf "iteration %d limit=%d pos=%d len=%d" i limit pos len
   done
 
+let aligned_suffix () =
+  let ring = Ring.create ~capacity:5 () in
+  let add text = Ring.append ring ~limit:5 (bytes text) ~pos:0 ~len:(String.length text) in
+  let keep max_bytes = Ring.keep_suffix ring ~max_bytes ~skip:(Char.equal '.') in
+  add "xx..";
+  add "..z";
+  keep 5;
+  expect "skip across the wrap" "z" (Ring.contents ring);
+  add ".abc";
+  keep 4;
+  expect "cut then skip" "abc" (Ring.contents ring);
+  (match keep (-1) with
+   | () -> Alcotest.fail "negative limit accepted"
+   | exception Invalid_argument _ -> expect "unchanged" "abc" (Ring.contents ring));
+  keep 0;
+  expect "discard all" "" (Ring.contents ring);
+  add ".....";
+  keep max_int;
+  expect "all skipped" "" (Ring.contents ring);
+  add "ok";
+  expect "reuse" "ok" (Ring.contents ring)
+
 let invalid_slice () =
   let ring = Ring.create () in
   Ring.append ring ~limit:4 (bytes "abc") ~pos:0 ~len:3;
@@ -83,6 +105,7 @@ let independent () =
 let () = Alcotest.run "machine PCM" [
   "ring", [
     Alcotest.test_case "changing limits, slices and wraps" `Quick changing_limit;
+    Alcotest.test_case "skip a prefix in a bounded suffix" `Quick aligned_suffix;
     Alcotest.test_case "invalid input is atomic" `Quick invalid_slice;
   ];
   "recording", [

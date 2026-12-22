@@ -381,6 +381,17 @@ let test_classified_failure_reopens_with_its_batch () =
   let db = Sqlite3.db_open ~mode:`NO_CREATE path in
   Fun.protect ~finally:(fun () -> ignore (close_database db : bool)) (fun () ->
     Sqlite3.Rc.check (Sqlite3.exec db "ALTER TABLE operations DROP COLUMN failure_issue"));
+  let issue_column () =
+    let db = Sqlite3.db_open ~mode:`READONLY path in
+    Fun.protect ~finally:(fun () -> ignore (close_database db : bool)) (fun () ->
+      let stmt = Sqlite3.prepare db
+        "SELECT 1 FROM pragma_table_info('operations') WHERE name = 'failure_issue'" in
+      Fun.protect ~finally:(fun () -> ignore (finalize_statement stmt : Sqlite3.Rc.t)) (fun () ->
+        match Sqlite3.step stmt with
+        | Sqlite3.Rc.ROW -> true
+        | Sqlite3.Rc.DONE -> false
+        | rc -> fail (Sqlite3.Rc.to_string rc)))
+  in
   let rows = list (pair string (option string)) in
   check rows "no classification inferred from an old diagnostic" ["prior", None] (inspect ());
   let store = store_ok (Store.open_existing ~path) in
@@ -389,14 +400,17 @@ let test_classified_failure_reopens_with_its_batch () =
     let batch _ _ = Ok (Some { Store.members = [leader; member]; input = input "together" }) in
     ignore (store_ok (Store.claim_next ~batch store ~now:2.));
     Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+    check bool "opening and claiming do not extend the schema" false (issue_column ());
     (match fail_turn ~issue:Connector_laws.Check_effect store leader with
      | Error (Store.Store_unavailable _) -> ()
      | Error error -> fail (Store.error_to_string error)
      | Ok _ -> fail "rolled-back failure was acknowledged");
+    check bool "rollback includes the new column" false (issue_column ());
     check rows "rollback leaves the batch pending" ["prior", None]
       (List.map stored (store_ok (Store.list_failed store)));
     Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
     let failed = store_ok (fail_turn ~issue:Connector_laws.Already_done store leader) in
+    check bool "the classified failure and its column committed" true (issue_column ());
     check (pair string (option string)) "lost acknowledgement reads the committed issue"
       ("leader", Some "effect_committed") (stored failed));
   let expected = ["prior", None; "leader", Some "effect_committed"; "member", Some "effect_committed"] in

@@ -166,12 +166,10 @@ let read_runtimes ~now runtimes =
   let readings = Hashtbl.create (List.length runtimes) in
   List.iter
     (fun (runtime : Runtime_instance.t) ->
-       let key_missing =
-         Runtime_credential_state.(key_missing (of_runtime runtime))
-       in
        let reading =
          read
-           ~key_missing
+           ~credential:
+             Runtime_credential_state.(for_standing (of_runtime runtime) [ runtime ])
            ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
            runtime.candidate_backpressure
        in

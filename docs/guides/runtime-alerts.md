@@ -5,11 +5,13 @@ The server keeps one list of runtime blocks that wait for a person
 The list holds two kinds of alert.
 
 - `account_needs_person`: the provider refused the account's credential,
-  refused even the smallest request, or the account's configured key cannot
-  be read. It clears when the key can be read and no refusal holds, or when
-  no runtime uses the account any more. A refusal holds until a call on the
-  account gets an answer after it. A refused credential also clears when an
-  operator signs in to that account again and the client confirms it.
+  refused even the smallest request, the account's configured key cannot be
+  read, or MASC cannot use the `config.toml` of its Codex home. It clears when
+  the key and the home are repaired and no refusal holds, or when no runtime
+  uses the account any more. The server reads a key file and a Codex home again
+  when it starts and when `runtime.toml` is saved. A refusal holds until a call
+  on the account gets an answer after it. A refused credential also clears when
+  an operator signs in to that account again and the client confirms it.
 - `no_callable_candidate`: every candidate that an operator Keeper's walk on
   an assignment may call, spare candidates included, rests until a time its
   provider stated. It clears when a candidate can be called again or when the
@@ -50,7 +52,8 @@ server sees them again. The list does not report them as cleared.
 }
 ```
 
-- `cause` is `credential_rejected`, `every_request_refused` or `key_unreadable`.
+- `cause` is `credential_rejected`, `every_request_refused`, `key_unreadable`
+  or `home_unusable`.
 - `runtime_ids` names the runtimes that use the account, as `runtime.toml`
   names them. `scope_id` is an opaque id.
 - `release_at` is Unix seconds: the earliest release a provider stated.

@@ -348,14 +348,15 @@ val startup_degradation_to_yojson :
   exact_slots:exact_slot_degradation ->
   exact_registry_stale:exact_output_registry_stale option ->
   passed_over:Runtime_config_error.order_refusal list ->
+  accounts:(string * Runtime_account_fault.t) list ->
   startup_degradation option ->
   Yojson.Safe.t
 (** The one startup report health, the runtime inventory and the dashboard
     read. Catalog-missing bindings, exact slots without a body deadline, the
-    steps the server goes past and the service tables nobody reads each make it
-    [degraded]; the gaps, the lanes they empty, the steps and the tables are
-    listed in every shape, and [status_reasons]/[operator_action_reasons] name
-    every cause present. *)
+    accounts and the steps the server goes past and the service tables nobody
+    reads each make it [degraded]; the gaps, the lanes they empty, the accounts,
+    the steps and the tables are listed in every shape, and
+    [status_reasons]/[operator_action_reasons] name every cause present. *)
 
 val load_list :
   config_path:string
@@ -410,6 +411,8 @@ val exact_output_targets
 
 type exact_output_catalog =
   { catalog_input : Agent_core.Exact_output.resolver_catalog_input
+  ; catalog_cli_runtime_ids : string list
+        (** {!exact_output_cli_runtime_ids} of the runtimes that are on. *)
   ; catalog_description : string  (** A phrase naming it for the publication log. *)
   ; catalog_exact_slots : exact_slot_degradation
         (** What rule 3 leaves out of this build: the gap slots, which are not
@@ -418,7 +421,7 @@ type exact_output_catalog =
             binding in [catalog_turned_off_ids]. The same function
             [set_loaded] records for the startup report. *)
   ; catalog_turned_off_ids : string list
-        (** The turned-off bindings this build was judged with: a rejected
+        (** {!turned_off_ids}, as this build was judged with them: a rejected
             slot naming one is dropped, not refused. *)
   }
 
@@ -429,7 +432,8 @@ val exact_output_resolver_catalog :
   (exact_output_catalog, Runtime_account_access.refusal) result
 (** The catalog an exact-output resolver snapshot for [runtimes] is built from.
     It is the embedded catalog with {!exact_output_targets} as its targets,
-    less every slot rule 3 leaves out for [exact_output_lane_decls]. The
+    less every slot rule 3 leaves out for [exact_output_lane_decls] and every
+    runtime in [turned_off_ids]. The
     refusal is the one {!exact_output_targets} returns. Boot, every config
     commit, the save preview
     and the on-disk rebuild check read this one derivation, and pass
@@ -464,8 +468,7 @@ val rejected_exact_slot_refusals
 (** One sentence per slot that a publication against [resolver_snapshot] goes
     without: its lane, position and id, why it is left out, and what to
     write. They are the words {!report_exact_output_registry} logs. A slot
-    in [turned_off_ids] (a binding the judged text turns off with
-    [enabled = false] on the binding or its provider) has no sentence: it is
+    in {!turned_off_ids} has no sentence: it is
     dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2 Q5). A slot
     in [gaps] gets the sentence {!warn_exact_slot_degradation} logs for it. A
     slot's binding is read from [runtimes]; [runtimes], [turned_off_ids] and
@@ -637,6 +640,11 @@ val steps_passed_over : unit -> Runtime_config_error.order_refusal list
 (** What the loaded file asks for and the turns and jobs of this server go past:
     the steps its catalog says cannot run, and the tables of services nobody
     knows. The steps of a job that is off are not here. *)
+
+val accounts_passed_over : unit -> (string * Runtime_account_fault.t) list
+(** The accounts of the loaded file something is wrong with, by provider id.
+    Their runtimes are in {!get_runtimes}. A turn goes past one that nothing can
+    call, and the jobs go past every one. *)
 
 val startup_report_to_yojson : unit -> Yojson.Safe.t
 (** {!startup_degradation_to_yojson} of the file this server runs on. *)
@@ -853,8 +861,8 @@ val source_config : unit -> Runtime_schema.config option
 
 val turned_off_ids : unit -> string list
 (** The bindings the loaded file declares and turns off ([enabled = false]
-    on the binding or its provider), and the ones of the steps this server came
-    up past, from the same loaded state as
+    on the binding or its provider), the ones of the steps this server came up
+    past, and the ones of {!accounts_passed_over}, from the same loaded state as
     {!get_runtimes}. An exact-lane slot naming one is dropped, not refused
     (RFC exact-lane-walks-one-slot-list §3.2 Q5). Boot and the deployment
     preflight judge the loaded file with these; a save preview judges its
@@ -1131,10 +1139,10 @@ type asked_step =
 
 type unasked_step =
   | Cannot_be_asked of Runtime_models_edit.refusal list
-  | Key_unreadable of
+  | Account_unread of
       { account : string
-      ; reason : string
-      }  (** The file that holds the key of the account cannot be read. *)
+      ; why : Runtime_account_fault.unread
+      }  (** Nothing can call the account. *)
 
 val runtime_of_step :
   content:string ->

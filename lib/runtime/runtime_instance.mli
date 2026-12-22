@@ -87,6 +87,12 @@ val validate_dispatch_credential :
     Registry, environment and File credentials are not read again. A nonempty
     transformed final credential remains sufficient. *)
 
+val unread : t -> Runtime_account_fault.unread option
+(** Why nothing can call this runtime's account, as its materialization found
+    it. The runtime is in the table all the same: a walk that comes to it goes
+    on to the next account, as it does past an account whose environment
+    variable holds no key. *)
+
 type max_context_source =
   | Override (** runtime.toml [model.max-context] override applies as-is. *)
   | Capability (** no override configured; the AGENT_CORE capability catalog cap applies. *)

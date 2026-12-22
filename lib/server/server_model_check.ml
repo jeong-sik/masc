@@ -120,7 +120,8 @@ let run ~env ~say { content; config } steps =
     match Runtime.runtime_of_step ~content config wanted with
     | Ok asked -> Either.Right (step, asked)
     | Error (Cannot_be_asked refusals) -> Either.Left (not_asked ~step refusals)
-    | Error (Key_unreadable { account; reason }) ->
+    | Error (Account_unread { account; why }) ->
+      let reason = Runtime_account_fault.unread_to_string why in
       Either.Left
         (answered
            ~step

@@ -497,16 +497,17 @@ let missing_catalog_model_to_yojson (entry : missing_catalog_model) =
 ;;
 
 (* Rule 2 (catalog-missing bindings), rule 3 (exact slots without a body
-   deadline) and the steps the server goes past leave it running with less
-   than the file declared, so all of them are said here, the one report
-   health, the runtime inventory and the dashboard already read. The key set
-   is the same in every case so a reader never has to guess which shape it
-   got. [status_reasons] and [operator_action_reasons] name every cause
+   deadline) and the accounts and the steps the server goes past leave it
+   running with less than the file declared, so all of them are said here, the
+   one report health, the runtime inventory and the dashboard already read. The
+   key set is the same in every case so a reader never has to guess which shape
+   it got. [status_reasons] and [operator_action_reasons] name every cause
    present, so the health rollup says each one; [terminal_reason] keeps
    naming the catalog when it is one of them. *)
 let catalog_degradation_reason = "missing_agent_core_catalog_models"
 let exact_slot_degradation_reason = "exact_slot_body_deadline_absent"
 let exact_registry_stale_reason = "exact_output_registry_stale"
+let accounts_passed_over_reason = "accounts_passed_over"
 let steps_passed_over_reason = "steps_passed_over"
 let service_tables_unread_reason = "service_tables_unread"
 
@@ -530,13 +531,11 @@ let exact_output_registry_stale_to_yojson = function
       ]
 ;;
 
-let passed_over_to_yojson refusal =
-  let { path; message } : Runtime_toml.parse_error = error_of_order_refusal refusal in
+let passed_over_to_yojson ({ path; message } : Runtime_toml.parse_error) =
   `Assoc [ "path", `String path; "message", `String message ]
 ;;
 
-let passed_over_to_string refusal =
-  let { path; message } : Runtime_toml.parse_error = error_of_order_refusal refusal in
+let passed_over_to_string ({ path; message } : Runtime_toml.parse_error) =
   Printf.sprintf "%s: %s" path message
 ;;
 
@@ -544,8 +543,10 @@ let startup_degradation_to_yojson
     ~(exact_slots : exact_slot_degradation)
     ~(exact_registry_stale : exact_output_registry_stale option)
     ~(passed_over : order_refusal list)
+    ~(accounts : (string * Runtime_account_fault.t) list)
     (degradation : startup_degradation option)
   =
+  let accounts_passed_over = List.map error_of_account_fault accounts in
   let service_tables_unread, steps_passed_over =
     List.partition
       (fun (refusal : order_refusal) ->
@@ -554,6 +555,8 @@ let startup_degradation_to_yojson
          | Step_refused _ | Job_unanswered _ -> false)
       passed_over
   in
+  let service_tables_unread = List.map error_of_order_refusal service_tables_unread
+  and steps_passed_over = List.map error_of_order_refusal steps_passed_over in
   let gaps_json =
     [ ( "exact_slot_body_deadline_gaps"
       , `List (List.map exact_slot_body_deadline_gap_to_yojson exact_slots.gaps) )
@@ -585,14 +588,15 @@ let startup_degradation_to_yojson
   let causes_json =
     gaps_json
     @ [ "exact_output_registry_stale", exact_output_registry_stale_to_yojson exact_registry_stale
+      ; accounts_passed_over_reason, `List (List.map passed_over_to_yojson accounts_passed_over)
       ; steps_passed_over_reason, `List (List.map passed_over_to_yojson steps_passed_over)
       ; service_tables_unread_reason, `List (List.map passed_over_to_yojson service_tables_unread)
       ]
   in
   let passed reason next_action = function
     | [] -> []
-    | _ :: _ as refusals ->
-      [ reason, String.concat "; " (List.map passed_over_to_string refusals), next_action ]
+    | _ :: _ as past ->
+      [ reason, String.concat "; " (List.map passed_over_to_string past), next_action ]
   in
   (* Each cause present beside the catalog, in the order its reason is listed:
      (reason, message, next action). *)
@@ -608,6 +612,11 @@ let startup_degradation_to_yojson
            , "Fix runtime.toml so it rebuilds the exact-output registry and save it; \
               a restart before that leaves exact output unavailable." )
          ])
+    @ passed
+        accounts_passed_over_reason
+        "Repair the key, the home or the address each path names. The server reads them again \
+         when it starts and when runtime.toml is saved."
+        accounts_passed_over
     @ passed
         steps_passed_over_reason
         "Change what each path names on the Models screen. Until then the server goes past it."

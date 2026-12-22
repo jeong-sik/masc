@@ -395,35 +395,124 @@ let test_an_account_that_needs_a_person_is_not_waited_for () =
   check json "and answers nobody" `Null (member "answersNow" main)
 ;;
 
-let test_an_account_without_its_key_is_passed_over () =
-  let keyed =
-    with_part
-      {|endpoint = "http://127.0.0.1:9/v1"
-|}
-      {|endpoint = "http://127.0.0.1:9/v1"
-
-[providers.own.credentials]
-type = "env"
-key = "MASC_TEST_A_KEY_NOBODY_SET"
-|}
+(* What a turn on the account of [id] gets before its client starts. A client
+   that started without the key of its account would run on the login in its
+   home, and somebody else would pay. *)
+let check_no_client_starts id =
+  let goes_past = function
+    | Ok _ -> failf "%s started without the credential of its account" id
+    | Error refusal ->
+      check bool "the turn goes on to the next account" true
+        (Keeper_turn_driver_try_runtime.candidate_access_should_try_next
+           (Keeper_turn_account.account_refused refusal))
   in
-  let call = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
-  with_settings
-    ~text:
-      (with_part
-         ~text:keyed
-         call
-         (call ^ {|
-  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}))
-  @@ fun ~config ~config_path:_ ->
-  let assigned = keeper_of (settings config) "assigned" in
-  check json "the next step answers" (place ~step:1 "backup" "first" first) (member "next" assigned);
-  check
-    json
-    "and the Keeper says which key it misses"
-    (parsed
-       {|[{"order":"backup","step":0,"account":"own","standing":{"state":"BLOCKED_ACCOUNT","cause":"KEY_MISSING"}}]|})
-    (member "skipped" assigned)
+  let ask account =
+    Runtime_account_access.authorize Runtime_account_access.Operator_call account
+  in
+  match (runtime id).execution with
+  | Runtime_execution.Claude_code { account_home; _ } -> goes_past (ask account_home)
+  | Codex_app_server { account_home; _ } -> goes_past (ask account_home)
+  | Agent_core _ | Acp _ -> ()
+;;
+
+let causes_the_operator_is_told config =
+  match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
+  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
+  | Ok alerts ->
+    Server_runtime_alerts.to_json ~instance_id:"" alerts
+    |> member "alerts"
+    |> to_list
+    |> List.map (fun alert -> alert |> member "cause" |> to_string)
+;;
+
+(* A key nobody set, a key file somebody moved, and a Codex home whose settings
+   do not parse. The server comes up on each. *)
+let test_an_account_nothing_can_call_is_passed_over () =
+  let home = temp_dir () in
+  write (Filename.concat home "config.toml") "model_providers = ";
+  let key_file =
+    Printf.sprintf "type = \"file\"\npath = %S" (Filename.concat home "no-such-key")
+  in
+  let over_http credentials =
+    Printf.sprintf
+      {|protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+
+[providers.broken.credentials]
+%s
+
+[runtime.services.broken.models.some-model]
+max-context = 200000
+tools-support = true
+|}
+      credentials
+  in
+  let login protocol =
+    Printf.sprintf
+      {|protocol = %S
+command = "/usr/bin/true"
+account-home = %S
+|}
+      protocol
+      home
+  in
+  List.iter
+    (fun (label, service, tables, cause, told) ->
+       with_settings
+         ~text:
+           (with_part
+              {|{ service = "own", model = "big/model:1", temperature = 0.5 },|}
+              (Printf.sprintf
+                 {|{ service = %S, model = "some-model", accounts = ["broken"] },
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}
+                 service)
+            ^ "\n[providers.broken]\n"
+            ^ tables)
+       @@ fun ~config ~config_path:_ ->
+       let assigned = keeper_of (settings config) "assigned" in
+       check json (label ^ ": the next step answers") (place ~step:1 "backup" "first" first)
+         (member "next" assigned);
+       check
+         json
+         (label ^ ": the Keeper says what is wrong with the account")
+         (parsed
+            (Printf.sprintf
+               {|[{"order":"backup","step":0,"account":"broken","standing":{"state":"BLOCKED_ACCOUNT","cause":%S}}]|}
+               cause))
+         (member "skipped" assigned);
+       check (list string) (label ^ ": the operator is told") [ told ]
+         (causes_the_operator_is_told config);
+       check_no_client_starts "broken.some-model")
+    [ ( "a key nobody set"
+      , "broken"
+      , over_http "type = \"env\"\nkey = \"MASC_TEST_A_KEY_NOBODY_SET\""
+      , "KEY_MISSING"
+      , "key_unreadable" )
+    ; "an API key file", "broken", over_http key_file, "KEY_MISSING", "key_unreadable"
+    ; ( "a Claude Code key file"
+      , "claude-code"
+      , login "claude-code"
+        ^ Printf.sprintf
+            {|
+[providers.broken.credentials]
+%s
+
+[runtime.services.claude-code.models.some-model]
+max-context = 200000
+|}
+            key_file
+      , "KEY_MISSING"
+      , "key_unreadable" )
+    ; ( "a Codex home"
+      , "codex"
+      , login "codex-app-server"
+        ^ {|
+[runtime.services.codex.models.some-model]
+max-context = 200000
+|}
+      , "CREDENTIAL"
+      , "home_unusable" )
+    ]
 ;;
 
 (* This account needs a key and the file does not say where one is. The turn
@@ -1118,9 +1207,9 @@ let () =
             `Quick
             test_an_account_that_needs_a_person_is_not_waited_for
         ; test_case
-            "an account without its key is passed over"
+            "an account nothing can call is passed over"
             `Quick
-            test_an_account_without_its_key_is_passed_over
+            test_an_account_nothing_can_call_is_passed_over
         ; test_case
             "an account that names no key ends the turn"
             `Quick

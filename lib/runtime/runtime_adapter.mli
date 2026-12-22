@@ -36,11 +36,12 @@ val http_model_declares_tools : Runtime_schema.provider -> Runtime_schema.model_
 
 (** Capture a fresh named-provider selection from admitted current declarations. *)
 val materialize_credentials : provider_id:string -> credential:Runtime_schema.credential option ->
-  (Runtime_credential_selection.materialized, string) result
-(** Missing Env/Inline values and unknown provider requirements remain explicit
-    observations. Fresh discovery applies [Runtime_credential_selection.require_key]
-    to refuse them; runtime missing-auth projection may retain them. References
-    and values are selected together. Errors never contain credential contents. *)
+  Runtime_credential_selection.materialized
+(** A credential that gives no value and an unknown provider requirement remain
+    explicit observations. Fresh discovery applies
+    [Runtime_credential_selection.require_key] to refuse them; runtime
+    missing-auth projection may retain them. References and values are selected
+    together. *)
 
 type construction
 val create_construction : unit -> construction
@@ -114,8 +115,9 @@ val materialize_provider_binding
 
     HTTP file credentials contain one raw API key at an absolute path. The
     process-owned regular file is read at materialization; whitespace is
-    trimmed. Missing, unreadable, empty, relative, and JSON document references
-    return a safe error without including their path or contents.
+    trimmed. A file that gives no key leaves the binding with an empty key and
+    the reason in its admission ({!Runtime_credential_selection.unread}), which
+    names neither the path nor the contents.
 
     Resolution chain (no routing):
     - [binding.provider_id] -> {!Runtime_schema.provider_of_id}

@@ -69,7 +69,11 @@ const STATUSES_AFTER_REJECTION: ReadonlySet<string> = new Set<TaskStatus>([
 ])
 
 /** Why an account needs a person, as `GET /api/v1/runtime/alerts` names it. */
-export type RuntimeAccountCause = 'credential_rejected' | 'every_request_refused' | 'key_unreadable'
+export type RuntimeAccountCause =
+  | 'credential_rejected'
+  | 'every_request_refused'
+  | 'key_unreadable'
+  | 'home_unusable'
 
 /** The server sends a subject's names only when there is at least one. */
 export type NonEmptyNames = readonly [string, ...string[]]
@@ -157,6 +161,7 @@ const RUNTIME_ACCOUNT_CAUSE_TEXT: Readonly<Record<RuntimeAccountCause, string>> 
   credential_rejected: 'provider가 자격 증명을 거절했습니다. 키나 로그인을 확인하세요.',
   every_request_refused: '가장 작은 요청까지 거절됐습니다. 결제나 사용 한도를 확인하세요.',
   key_unreadable: '설정한 키를 읽을 수 없습니다. 키 파일이나 환경 변수를 확인하세요.',
+  home_unusable: 'Codex 홈의 config.toml 을 쓸 수 없습니다. 까닭은 서버 로그에 있습니다.',
 }
 
 /** `MM-DD HH:MM` in the viewer's zone: a stated release can be days away. */

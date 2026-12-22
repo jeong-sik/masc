@@ -51,6 +51,24 @@ val seal_person
     Inside {!authorize}, the account record and (when keyed) current-generation
     key file are resolved on demand from the active authorization zone. *)
 
+(** Seal an account that gave nothing to start a client with. {!authorize}
+    refuses it for every request, so no client starts on it: Claude Code
+    without the key of its file would answer on the login of the same home, and
+    another account would pay. [home_is_declared] is whether [home] is the one
+    the provider names and not the one of the process. *)
+val seal_unread
+  :  client:'client Runtime_official_account.client
+  -> provider_id:string
+  -> home:string
+  -> home_is_declared:bool
+  -> key_file:string option
+  -> Runtime_account_fault.unread
+  -> 'client sealed
+
+(** Why nothing can call the account. [None] for every other account: whether
+    one may be used is what {!authorize} says. *)
+val unread : 'client sealed -> Runtime_account_fault.unread option
+
 (** The home of a sealed account. It carries no credential. *)
 val home : 'client sealed -> string
 
@@ -343,6 +361,13 @@ type refusal =
           [Revocation_pending]. It comes after the check
           of the home, so it says nothing of an account captured from
           another home. *)
+  | Account_unread of
+      { provider_id : string
+      ; why : Runtime_account_fault.unread
+      }
+      (** The account gave nothing to start a client with when the runtime
+          table was built ({!seal_unread}). It comes after the judgment of who
+          asks, so it says nothing of an account the request may not use. *)
   | Host_account of host_client
       (** A host client requested for a person turn or person account in
           multi-account mode, which never shares host accounts with persons. *)
@@ -573,9 +598,12 @@ val authorize_api : api_sealed -> (Llm_provider.Provider_config.t, refusal) resu
 val api_binding_identity : api_sealed -> (Agent_core.Binding_identity.t, string) result
 
 (** {!Llm_provider.Provider_admission.allowances_of_configs} of the
-    configurations, with the endpoint identity a send of each one has. *)
+    configurations, with the endpoint identity a send of each one has. The last
+    of each three is the account's own name when the key it needs is missing:
+    nothing is sent then, and the name keeps two such accounts of one service
+    apart. *)
 val api_admission_allowances
-  :  (string * api_sealed) list
+  :  (string * api_sealed * string option) list
   -> ( Llm_provider.Provider_admission.published_allowances
      , Llm_provider.Provider_admission.allowance_disagreement list )
      result

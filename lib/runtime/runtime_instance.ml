@@ -112,6 +112,18 @@ let validate_dispatch_credential
              {provider_id;carrier=Agent_core.Error.FileCredential}))
 ;;
 
+let unread (runtime : t) =
+  match runtime.execution with
+  | Runtime_execution.Agent_core _ ->
+    Option.bind runtime.credential_admission Runtime_credential_selection.unread
+    |> Option.map (fun error -> Runtime_account_fault.Key_file error)
+  | Runtime_execution.Claude_code { account_home; _ } ->
+    Runtime_account_access.unread account_home
+  | Runtime_execution.Codex_app_server { account_home; _ } ->
+    Runtime_account_access.unread account_home
+  | Runtime_execution.Acp _ -> None
+;;
+
 (* id 파생의 단일 출처는 {!Runtime_schema.binding_key} — runtime 을 id 로
    인덱싱하는 모든 호출자와 동일한 ["provider.model"] 규칙을 공유한다. *)
 let id_of_binding (b : binding) : string = binding_key b

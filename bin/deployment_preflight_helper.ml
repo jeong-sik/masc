@@ -1144,8 +1144,8 @@ let validate_stores_cmd =
    - boot's runtime initialisation, refused when it would disable a runtime
      the catalog does not carry, leave a Keeper without its runtime, leave an
      exact-output slot out for a missing body deadline, the states /health
-     reports as degraded, or go past a step of an order, a job that is on or a
-     media seat, or a service table nobody reads;
+     reports as degraded, or go past an account, a step of an order, a job that
+     is on or a media seat, or a service table nobody reads;
    - boot's exact-output registry step, without publishing.
    Initialisation fills this process's runtime state. The helper exits after
    its verdict, so nothing else reads that state. *)
@@ -1250,6 +1250,13 @@ let judge_runtime_config ~base_path path =
         match degradation.Runtime_config_error.gaps with
         | [] -> Ok ()
         | _ :: _ -> Error (exact_slot_degradation_to_string degradation)
+      in
+      let* () =
+        match Runtime.accounts_passed_over () with
+        | [] -> Ok ()
+        | _ :: _ as faults ->
+          Error
+            (Runtime_config_error.to_diagnostic_text ~config_path:path (Accounts_unusable faults))
       in
       let* () =
         match Runtime.steps_passed_over () with

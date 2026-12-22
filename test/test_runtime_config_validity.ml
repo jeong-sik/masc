@@ -4893,6 +4893,7 @@ let test_catalog_and_gap_degradation_name_both_reasons () =
       ~exact_slots
       ~exact_registry_stale:None
       ~passed_over:[]
+      ~accounts:[]
       (Some degradation)
   in
   let open Yojson.Safe.Util in

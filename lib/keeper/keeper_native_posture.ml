@@ -212,6 +212,7 @@ let check_candidate ?(allow_fallback = true) ~base_path ~keeper_name ~required ~
 let can_try_another error =
   Keeper_required_tools.should_try_next error
   || Option.exists Keeper_account_refusal.candidate_local (Keeper_account_refusal.of_core_error error)
+  || Keeper_turn_driver_try_runtime.candidate_access_should_try_next error
 ;;
 
 (* Check every projected binding, including an otherwise admissible client

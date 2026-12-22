@@ -110,12 +110,8 @@ let providers_of (runtimes : Runtime_instance.t list) : provider_ref list =
 (* The account's standing from its runtimes' standings in this read, all read
    against the same account facts and rest. A scope with no runtime left (only
    recorded windows) has none. *)
-let standing_of ~now (group : group) =
-  let reading =
-    Runtime_standing.read_scope ~now
-      ~key_missing:(Runtime_credential_state.key_missing group.credential_state)
-      ~scope:group.scope
-  in
+let standing_of ~now ~credential (group : group) =
+  let reading = Runtime_standing.read_scope ~now ~credential ~scope:group.scope in
   let standings =
     List.map
       (fun (rt : Runtime_instance.t) ->
@@ -131,13 +127,17 @@ let standing_of ~now (group : group) =
 (* A model's standing and the usage rows it is derived from belong to
    the same provider report, even when a fresh read arrives mid-response. *)
 let account_of ~now index (group : group) : account =
-  let reading, standing = standing_of ~now group in
+  let declared_credential =
+    Runtime_credential_state.for_standing group.credential_state group.runtimes
+  in
+  let reading, standing = standing_of ~now ~credential:declared_credential group in
   { label = Printf.sprintf "account:%d" (index + 1)
   ; scope_id = Runtime_quota_window.scope_id group.scope
   ; scope = group.scope
   ; credential_source = group.source
   ; runtime_ids = List.map (fun (rt : Runtime_instance.t) -> rt.id) group.runtimes
   ; credential_state = group.credential_state
+  ; declared_credential
   ; providers = providers_of group.runtimes
   ; usage = Runtime_standing.usage reading
   ; standing

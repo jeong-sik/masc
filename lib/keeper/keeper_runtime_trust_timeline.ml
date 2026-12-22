@@ -54,10 +54,25 @@ let timeline_event_json ?trace_id ?keeper_turn_id ?task_id ?(goal_ids = [])
       ("next_human_action", Json_util.string_opt_to_json next_human_action);
     ]
 
-let severity_of_decision = function
-  | "run" -> "ok"
-  | "skip" -> "warn"
-  | _ -> "warn"
+let decision_label json =
+  match Option.bind (json_string_opt_member "outcome" json) Keeper_decision_outcome.of_string with
+  | Some outcome ->
+    let severity =
+      match outcome with
+      | Success | Checkpoint | Input_required -> "ok"
+      | Failed -> "bad"
+      | Rested -> "warn"
+    in
+    "turn outcome=" ^ Keeper_decision_outcome.to_string outcome, severity
+  | None ->
+    let verdict = Option.value ~default:"unknown" (json_string_opt_member "turn_verdict" json) in
+    let summary =
+      match json_string_list_member "turn_reasons" json with
+      | [] -> "turn verdict=" ^ verdict
+      | reasons -> String.concat "; " reasons
+    in
+    summary, (if String.equal verdict "run" then "ok" else "warn")
+;;
 
 let severity_of_tool_call = function
   | Tool_result.Recorded_succeeded -> "ok"
@@ -291,30 +306,17 @@ let receipt_time json =
   | Some _ | None -> None
 ;;
 
-let decision_timeline_event json =
+let decision_timeline_event ?next_human_action json =
   match decision_time json with
   | None -> None
   | Some ts_unix ->
-      let turn_verdict =
-        json_string_opt_member "turn_verdict" json
-        |> Option.value ~default:"unknown"
-      in
-      let reasons =
-        json_string_list_member "turn_reasons" json
-      in
-      let summary =
-        match reasons with
-        | [] -> Printf.sprintf "turn verdict=%s" turn_verdict
-        | _ -> String.concat "; " reasons
-      in
-      Some
-        (timeline_event_json ~ts_unix ~kind:"decision"
-           ?trace_id:(Keeper_row_facts.trace_id json)
-           ?keeper_turn_id:(Keeper_row_facts.turn_number "turn_id" json)
-           ~title:"Turn Decision"
-           ~summary
-           ~severity:(severity_of_decision turn_verdict) ())
-
+    let summary, severity = decision_label json in
+    Some
+      (timeline_event_json ~ts_unix ~kind:"decision"
+         ?trace_id:(Keeper_row_facts.trace_id json)
+         ?keeper_turn_id:(Keeper_row_facts.turn_number "turn_id" json)
+         ?next_human_action ~title:"Turn Decision" ~summary ~severity ())
+;;
 
 let transition_timeline_event json =
   match json_float_opt_member "wall_clock_at_decision" json with
@@ -362,7 +364,7 @@ let transition_timeline_event json =
            ~title:(Printf.sprintf "Transition · %s" event_type)
            ~summary ~severity:"info" ())
 
-let receipt_timeline_event receipt =
+let receipt_timeline_event ?next_human_action receipt =
   match receipt_time receipt with
   | None -> None
   | Some ts_unix ->
@@ -425,7 +427,7 @@ let receipt_timeline_event receipt =
            ?keeper_turn_id:(Keeper_row_facts.turn_number "turn_count" receipt)
            ?task_id:(json_string_opt_member "current_task_id" receipt)
            ~goal_ids:(goal_ids_of_json receipt)
-           ~ts_unix ~kind:"execution_receipt"
+           ?next_human_action ~ts_unix ~kind:"execution_receipt"
            ~title:"Execution Receipt"
            ~summary:
              (Printf.sprintf "%s · completion_observation=%s · runtime=%s"
@@ -461,30 +463,33 @@ let blocker_timeline_event ?task_id ?(goal_ids = []) ?trace_id
     runtime_blocker
 
 
+let tool_call_for_status = function
+  | `Assoc fields ->
+    (* Status is also a Keeper tool. The audit ledger owns received MCP
+       envelopes, but exposing their handles here would let a model read
+       content excluded by the MCP audience projection. Keep operator and
+       retention reads intact; only this model-facing view is filtered. *)
+    `Assoc (List.filter_map (fun (key, value) ->
+      if String.equal key "mcp_images" || String.equal key "mcp_view" then None
+      else if key <> "artifact_refs" then Some (key, value)
+      else match value with
+        | `List references ->
+          let visible = List.filter (fun reference ->
+            match Tool_output.normalized_artifact_ref_of_json reference with
+            | Tool_output.Decoded_normalized_artifact_ref reference ->
+              not (String.equal reference.mime Keeper_mcp_content.private_result_mime
+                   || String.equal reference.mime Keeper_mcp_view.mime)
+            | Tool_output.Not_normalized_artifact_ref
+            | Tool_output.Invalid_normalized_artifact_ref _ -> false) references in
+          (match visible with [] -> None | _ :: _ -> Some (key, `List visible))
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> None)
+      fields)
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as value -> value
+;;
+
 let latest_tool_call_json ~(keeper_name : string) =
-  Keeper_tool_call_log.read_latest ~keeper_name ()
-  |> Option.map (function
-    | `Assoc fields ->
-      (* Status is also a Keeper tool. The audit ledger owns received MCP
-         envelopes, but exposing their handles here would let a model read
-         content excluded by the MCP audience projection. Keep operator and
-         retention reads intact; only this model-facing view is filtered. *)
-      `Assoc (List.filter_map (fun (key, value) ->
-        if String.equal key "mcp_images" || String.equal key "mcp_view" then None
-        else if key <> "artifact_refs" then Some (key, value)
-        else match value with
-          | `List references ->
-            let visible = List.filter (fun reference ->
-              match Tool_output.normalized_artifact_ref_of_json reference with
-              | Tool_output.Decoded_normalized_artifact_ref reference ->
-                not (String.equal reference.mime Keeper_mcp_content.private_result_mime
-                     || String.equal reference.mime Keeper_mcp_view.mime)
-              | Tool_output.Not_normalized_artifact_ref
-              | Tool_output.Invalid_normalized_artifact_ref _ -> false) references in
-            (match visible with [] -> None | _ :: _ -> Some (key, `List visible))
-          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> None)
-        fields)
-    | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as value -> value)
+  Keeper_tool_call_log.read_latest ~keeper_name () |> Option.map tool_call_for_status
+;;
 
 let pending_approval_json_with_reader
     ~(read_pending :
@@ -497,13 +502,13 @@ let pending_approval_json_with_reader
          |> List.filter (fun json ->
                 String.equal keeper_name
                   (Safe_ops.json_string ~default:"" "keeper_name" json))
-         |> List.sort (fun left right ->
+         |> List.stable_sort (fun left right ->
                 Float.compare
                   (Safe_ops.json_float ~default:0.0 "requested_at" right)
                   (Safe_ops.json_float ~default:0.0 "requested_at" left)))
 
 let sort_timeline_events events =
-  List.sort
+  List.stable_sort
     (fun left right ->
       match
         Bool.compare

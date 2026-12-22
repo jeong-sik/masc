@@ -518,8 +518,9 @@ let latest_causal_event_of ~blocker_event timeline =
 
 let turn_events (turn : Turn.t) =
   [ turn.terminal_event
-  ; Option.bind turn.decision decision_timeline_event
-  ; Option.bind turn.receipt (fun row -> receipt_timeline_event row.json)
+  ; Option.bind turn.decision (decision_timeline_event ?next_human_action:turn.next_action)
+  ; Option.bind turn.receipt (fun row ->
+      receipt_timeline_event ?next_human_action:turn.next_action row.json)
   ]
   |> List.filter_map Fun.id
 ;;
@@ -569,9 +570,8 @@ type raw_snapshot =
   ; recent_transition_rows : Yojson.Safe.t list
   }
 
-let collect_raw_observations ~read_pending ~read_approval_audit
+let collect_raw_observations ~read_pending ~read_approval_audit ~latest_tool_call
     ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let latest_tool_call = latest_tool_call_json ~keeper_name:meta.name in
   let recent_approval_audit_rows =
     read_approval_audit meta.name
     |> approval_audit_rows_or_fail
@@ -696,7 +696,10 @@ let effective_meta_for_trust
 
 let summary_observation_inner ~read_pending ~read_approval_audit ~profile_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) =
   let meta = effective_meta_for_trust ~profile_snapshot ~config meta in
-  let raw, _ = collect_raw_observations ~read_pending ~read_approval_audit ~config ~meta in
+  let latest_tool_call = latest_tool_call_json ~keeper_name:meta.name in
+  let raw, _ =
+    collect_raw_observations ~read_pending ~read_approval_audit ~latest_tool_call ~config ~meta
+  in
   let completeness = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
@@ -734,13 +737,14 @@ let fleet_readers ~read_policy ~profile_snapshot ~(config : Workspace.config) =
 let summary_json ~config ~meta = (summary_observation ~config ~meta).json
 ;;
 
+let timeline_limit = 12
+
 let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
     ~recent_approval_audit_rows ~recent_transition_rows ~meta
-    ~turn ~latest_tool_call
-    ~latest_approval_audit ~runtime_blocker ~next_human_action
+    ~turn ~runtime_blocker ~next_human_action
     ~pending_approval_projection =
   let tool_events =
-    List.filter_map tool_call_timeline_event recent_tool_call_rows
+    List.filter_map tool_call_timeline_event (List.rev recent_tool_call_rows)
   in
   let approval_events =
     List.filter_map approval_event_timeline_event recent_approval_audit_rows
@@ -753,32 +757,13 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
       runtime_blocker
     |> Option.to_list
   in
-  let latest_tool_call_event =
-    match latest_tool_call with
-    | Some json -> tool_call_timeline_event json
-    | None -> None
-  in
-  let latest_approval_event =
-    match latest_approval_audit with
-    | Some json -> approval_event_timeline_event json
-    | None -> None
-  in
-  let dedupe_key json =
-    let kind = json_string_opt_member "kind" json |> Option.value ~default:"" in
-    let ts = json_string_opt_member "ts" json |> Option.value ~default:"" in
-    let title = json_string_opt_member "title" json |> Option.value ~default:"" in
-    kind ^ "|" ^ ts ^ "|" ^ title
-  in
-  let dedupe acc item =
-    let key = dedupe_key item in
-    if List.exists (fun existing -> String.equal key (dedupe_key existing)) acc
-    then acc
-    else item :: acc
-  in
   let live_pending_events =
     match pending_approval_projection.entries with
     | Some entries ->
-        List.filter_map live_pending_approval_timeline_event entries
+        (* The queue already put newest observations first. Later ones
+           cannot enter the displayed prefix, even when timestamps tie. *)
+        entries |> List.to_seq |> Seq.filter_map live_pending_approval_timeline_event
+        |> Seq.take timeline_limit |> List.of_seq
     | None -> []
   in
   let approval_queue_state_events =
@@ -788,13 +773,13 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
           pending_approval_projection;
       ]
   in
-  tool_events @ approval_events @ transition_events @ turn_events turn
-  @ blocker_events @ live_pending_events
-  @ approval_queue_state_events
-  @ (List.filter_map Fun.id [ latest_tool_call_event; latest_approval_event ])
-  |> List.fold_left dedupe []
+  (* Each source contributes once. The newest call and newest approval
+     are already in these reads. Different rows may share all display
+     fields, so the presentation is never an event identifier. *)
+  turn_events turn @ tool_events @ approval_events @ transition_events
+  @ blocker_events @ live_pending_events @ approval_queue_state_events
   |> sort_timeline_events
-  |> take 12
+  |> take timeline_limit
   |> fun items -> `List items
 
 let collect_raw_snapshot_with_pending_reader
@@ -816,8 +801,15 @@ let collect_raw_snapshot_with_pending_reader
     | `List items -> items
     | _ -> []
   in
+  let latest_tool_call =
+    match recent_tool_call_rows with
+    | Error _ -> None
+    | Ok rows ->
+      (* The index returns rows in ascending timestamp and append order. *)
+      rows |> List.fold_left (fun _ row -> Some row) None |> Option.map tool_call_for_status
+  in
   let observations, recent_approval_audit_rows =
-    collect_raw_observations
+    collect_raw_observations ~latest_tool_call
       ~read_pending:(pending_approval_projection_with_reader ~read_pending ~base_path:config.base_path)
       ~read_approval_audit:(read_approval_audit config ~n:8) ~config ~meta
   in
@@ -853,8 +845,6 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
       ~recent_approval_audit_rows:raw.recent_approval_audit_rows
       ~recent_transition_rows:raw.recent_transition_rows ~meta
       ~turn:observations.turn
-      ~latest_tool_call:observations.latest_tool_call
-      ~latest_approval_audit:observations.latest_approval_audit
       ~runtime_blocker:observations.runtime_blocker
       ~next_human_action:trust_model.next_human_action
       ~pending_approval_projection:observations.pending_approval_projection

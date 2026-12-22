@@ -40,11 +40,11 @@ val approval_event_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
 val decision_time : Yojson.Safe.t -> float option
 val receipt_time : Yojson.Safe.t -> float option
 
-val decision_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
+val decision_timeline_event : ?next_human_action:string -> Yojson.Safe.t -> Yojson.Safe.t option
 
 val transition_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
 
-val receipt_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
+val receipt_timeline_event : ?next_human_action:string -> Yojson.Safe.t -> Yojson.Safe.t option
 
 val blocker_timeline_event :
   ?task_id:string ->
@@ -57,6 +57,10 @@ val blocker_timeline_event :
   ?observation_only:bool ->
   unit ->
   Yojson.Safe.t option
+
+val tool_call_for_status : Yojson.Safe.t -> Yojson.Safe.t
+(** Project a ledger row for the status tool. Apply this to the chosen
+    row before exposing it, regardless of which ledger reader supplied it. *)
 
 val latest_tool_call_json : keeper_name:string -> Yojson.Safe.t option
 (** Status projection of the latest call. Private received-MCP envelope

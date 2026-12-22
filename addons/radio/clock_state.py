@@ -112,8 +112,9 @@ def _playing(air: AirEngine, seg: dict, play: tuple[str, float | None, PlayPurpo
         return Air.PANEL
     if seg["kind"] == SegmentKind.TRACK:
         return Air.SONG
-    if seg["kind"] == SegmentKind.SPOT and seg["speaker"] == "station" and seg["audio_file"] != f"{seg['id']}.mp3":
-        # A standby spot from spots.json: the old idle fill. A question's chime is named after its own segment.
+    if seg["kind"] == SegmentKind.SPOT and seg["is_fill"]:
+        # After readings and station plays, a fill spot is a standby ID.
+        # start_segment records the source when the segment acquires the channel.
         return Air.TIMED
     return Air.QUEUE
 

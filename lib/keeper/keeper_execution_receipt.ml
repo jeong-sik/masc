@@ -875,6 +875,36 @@ type latest_observation =
   ; diagnosis : latest_receipt_reading Lazy.t
   }
 
+type operator_disposition = operator_disposition_kind * operator_disposition_reason
+
+type operator_actions =
+  { recorded : operator_disposition option
+  ; effective : operator_disposition option
+  }
+
+let applies_to_trace ~trace_id observation =
+  match observation.row with
+  | Some row -> Keeper_row_facts.belongs_to_trace ~trace_id row.json
+  | None -> false
+;;
+
+let operator_actions ~trace_id ~intervention observation =
+  let recorded = Option.bind observation.row (fun row -> receipt_operator_disposition row.json) in
+  let effective =
+    match intervention with
+    | Some action -> Some (intervention_disposition action)
+    | None -> if applies_to_trace ~trace_id observation then recorded else None
+  in
+  { recorded; effective }
+;;
+
+let diagnosis_for_trace ~trace_id observation =
+  match Lazy.force observation.diagnosis with
+  | (Receipt_store_unreadable _ | No_receipt) as result -> result
+  | (Latest_receipt _ | Latest_receipt_undecodable _) as result ->
+    if applies_to_trace ~trace_id observation then result else No_receipt
+;;
+
 let observe_row json =
   { json; lane = lazy (runtime_lane_observation_of_receipt_json json) }
 ;;

@@ -136,20 +136,12 @@ let terminal_event json stamp (reason : Terminal.t) =
     stamp.at
 ;;
 
-let belongs_to_trace ~trace_id = function
-  | `Assoc fields as json ->
-    (match Keeper_row_facts.trace_id json with
-     | Some id -> String.equal id trace_id
-     | None -> not (List.mem_assoc "trace_id" fields))
-  | _ -> false
-;;
-
 let select ~trace_id ~decision ~receipt =
   let decision = Option.bind decision (fun json ->
-    if belongs_to_trace ~trace_id json then Some (json, decision_stamp json) else None)
+    if Keeper_row_facts.belongs_to_trace ~trace_id json then Some (json, decision_stamp json) else None)
   in
   let receipt = Option.bind receipt (fun (row : Receipt.observed_row) ->
-    if belongs_to_trace ~trace_id row.json then Some (row, receipt_stamp row.json) else None)
+    if Keeper_row_facts.belongs_to_trace ~trace_id row.json then Some (row, receipt_stamp row.json) else None)
   in
   let disposition = Option.bind receipt (fun (row, _) ->
     Receipt.receipt_operator_disposition row.json)

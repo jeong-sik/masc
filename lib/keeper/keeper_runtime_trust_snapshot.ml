@@ -280,7 +280,7 @@ let latest_turn_id ~trace_id ~(registry_entry : Keeper_registry.registry_entry o
   | Some _, _ | None, Some _ -> turn.turn_id
   | None, None ->
     let from_tool json =
-      if Turn.belongs_to_trace ~trace_id json
+      if Keeper_row_facts.belongs_to_trace ~trace_id json
       then Keeper_row_facts.turn_number "keeper_turn_id" json
       else None
     in

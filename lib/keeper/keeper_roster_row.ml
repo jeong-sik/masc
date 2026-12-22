@@ -44,21 +44,6 @@ type failure_streak = {
   since : Finite_float.t option;
 }
 
-type operator_disposition =
-  Keeper_execution_receipt.operator_disposition_kind
-  * Keeper_execution_receipt.operator_disposition_reason
-
-type operator_actions =
-  { intervention : Keeper_execution_receipt.intervention option
-  ; recorded : operator_disposition option
-  }
-
-let effective_disposition actions =
-  match actions.intervention with
-  | Some action -> Some (Keeper_execution_receipt.intervention_disposition action)
-  | None -> actions.recorded
-;;
-
 type ready = {
   runtime_class : string;
   name : Keeper_id.Keeper_name.t;
@@ -75,7 +60,7 @@ type ready = {
   attention : Keeper_status_bridge_blocker.attention;
   runtime_lane : Keeper_execution_receipt.runtime_lane_observation option;
   path_rest : path_rest;
-  actions : operator_actions;
+  actions : Keeper_execution_receipt.operator_actions;
   failing_since : Finite_float.t option;
   turn_failure_streak : failure_streak option;
   recent_turns : turn_pulse option;
@@ -216,7 +201,7 @@ let ready_fields (ready : ready) =
     , `String (Keeper_execution_receipt.operator_disposition_reason_to_string reason) )
   in
   let operator_disposition, operator_disposition_reason =
-    Option.fold ~none:(`Null, `Null) ~some:wire (effective_disposition ready.actions)
+    Option.fold ~none:(`Null, `Null) ~some:wire ready.actions.effective
   in
   let receipt_disposition =
     match ready.actions.recorded with

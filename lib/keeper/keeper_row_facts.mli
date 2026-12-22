@@ -85,3 +85,7 @@ val decision_records_removed : unit -> unit
 (** Decision records were removed by code other than {!appending_decision}.
     Every remembered name and every kept row goes: which records went is not
     looked at, and neither is whether the removal succeeded. *)
+
+val belongs_to_trace : trace_id:string -> Yojson.Safe.t -> bool
+(** Accept the current trace or a legacy row without a trace field.
+    Reject empty, malformed and repeated fields. *)

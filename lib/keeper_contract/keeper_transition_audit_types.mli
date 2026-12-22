@@ -28,6 +28,9 @@ type completed_turn_outcome =
       (** Stopped on purpose before it ended: server shutdown or an operator
           interrupt. Not a failure of the turn. *)
 
+val completed_turn_outcome_to_string : completed_turn_outcome -> string
+(** Label shared by the audit record and the terminal turn span. *)
+
 type turn_wake =
   | Proactive_tick
   | Woken of string list

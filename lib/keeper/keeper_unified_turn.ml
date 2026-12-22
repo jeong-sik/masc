@@ -84,6 +84,14 @@ type turn_success =
       ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
       }
 
+let completed_outcome success : Keeper_transition_audit.completed_turn_outcome option =
+  match success with
+  | Turn_completed _ -> Some Turn_substantive
+  | Turn_checkpointed _ | Turn_rolled_over _ | Turn_input_required _ -> Some Turn_deferred
+  | Turn_rested _ -> Some Keeper_transition_audit.Turn_rested
+  | Turn_cancelled _ | Turn_skipped _ -> None
+;;
+
 let turn_success_of_stop_reason ~meta = function
   | Runtime_agent.Completed _ -> Turn_completed { meta }
   | Runtime_agent.Yielded_to_durable_stimulus _ ->
@@ -316,8 +324,8 @@ let run_keeper_cycle
       ~turn:!first_request_turn
   in
   let main_path (turn_state : Keeper_unified_turn_execution.turn_state)
-    : (turn_success, Agent_core.Error.t) result
-      * Keeper_unified_turn_execution.turn_state
+    : ((turn_success, Agent_core.Error.t) result
+       * Keeper_unified_turn_execution.turn_state) Keeper_turn_span.t
     =
       let effective_runtime_id =
         match deferred_runtime_lane with
@@ -435,7 +443,7 @@ let run_keeper_cycle
               ~error_message
               ~keeper_turn_id
               ();
-            Error err, turn_state
+            Keeper_turn_span.before_dispatch (Error err, turn_state)
           | Ok (profile_defaults, initial_execution) ->
             let turn_state =
               Keeper_unified_turn_manifest.append_manifest
@@ -744,6 +752,12 @@ let run_keeper_cycle
                     | None -> meta)
                  | Error _ -> meta
                in
+               Keeper_unified_turn_execution.with_turn_span
+                 ~on_success:completed_outcome ~meta
+                 ~runtime_id:initial_execution.runtime_id
+                 ~max_context:initial_execution.max_context
+                 ~channel
+               @@ fun trace_link ->
                let (run_result, turn_state), latency_ms =
                  (* Unsubscribe from the runtime event bus at the end of the
                     runtime attempt. Finish the registry observation after
@@ -772,11 +786,11 @@ let run_keeper_cycle
                        start_background_turn_event_bus_drain ~clock;
                        let run_result, turn_state =
                          Keeper_unified_turn_execution.run
+                           ~trace_link
                            ~event_scope
                            ~observation_token
                            { base_dir
                            ; build_turn_prompt
-                           ; channel
                            ; wake
                            ; continuation_channel
                            ; approval_admission = Keeper_approval_origin.Admitted
@@ -1369,26 +1383,11 @@ let run_keeper_cycle
   | Keeper_unified_turn_phase_gate.Phase_gate_terminal_error err ->
     Error (failure_of_error err)
   | Keeper_unified_turn_phase_gate.Phase_gate_proceed ->
-    (match main_path turn_state with
-     | Ok success, _ ->
-       let outcome : Keeper_transition_audit.completed_turn_outcome option =
-         match success with
-         | Turn_completed _ -> Some Turn_substantive
-         | Turn_checkpointed _ | Turn_rolled_over _ | Turn_input_required _ -> Some Turn_deferred
-         | Turn_rested _ -> Some Keeper_transition_audit.Turn_rested
-         | Turn_cancelled _ | Turn_skipped _ -> None
-       in
-       finish_observation outcome;
-       Ok success
+    (match Keeper_turn_span.finish ~record:finish_observation (fun () -> main_path turn_state) with
+     | Ok success, _ -> Ok success
      | Error error, turn_state ->
-       finish_observation (Some Keeper_transition_audit.Turn_failed);
        Error
          (failure_of_error
             ?deferred_runtime_lane:turn_state.deferred_runtime_lane
-            error)
-     | exception e ->
-       let backtrace = Printexc.get_raw_backtrace () in
-       finish_observation
-         (Some (Keeper_transition_audit.completed_turn_outcome_of_raised e));
-       Printexc.raise_with_backtrace e backtrace)
+            error))
 ;;

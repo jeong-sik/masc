@@ -59,10 +59,11 @@ Definition nearest_rank (p : percentile) (population : nat) : option nat :=
     position on [0, n-1]. The weight of the upper sample is in hundredths. *)
 Definition fraction p last :=
   Init.Nat.modulo (Init.Nat.modulo last scale * percent p) scale.
+Definition linear_lower p last := position p last Linear.
 Definition linear_rank (p : percentile) (population : nat) : option (nat * nat) :=
   match population with
   | O => None
-  | S last => Some (position p last Linear, fraction p last)
+  | S last => Some (linear_lower p last, fraction p last)
   end.
 
 Lemma hundred_division n :
@@ -156,7 +157,7 @@ Theorem linear_rank_spec p n r w :
 Proof.
   destruct n as [|last].
   - cbn [linear_rank]. split. discriminate. lia.
-  - cbn [linear_rank]. rewrite Nat.sub_1_r. cbn [Nat.pred].
+  - cbn [linear_rank]. unfold linear_lower. rewrite Nat.sub_1_r. cbn [Nat.pred].
     pose proof (position_bound p last Linear).
     pose proof (linear_position p last).
     split.
@@ -208,6 +209,16 @@ Proof.
   unfold percent, scale, half, ten in *. lia.
 Qed.
 
+(** Both two-position selectors can take any public percentile as the
+    second argument and the median as the first, including equal indices. *)
+Theorem median_precedes_tail p last :
+  rounded P50 last <= rounded p last /\ coverage P50 last <= coverage p last.
+Proof.
+  pose proof (nearest P50 last). pose proof (nearest p last).
+  pose proof (coverage_bracket P50 last). pose proof (coverage_bracket p last).
+  destruct p; unfold percent, scale, half, ten in *; lia.
+Qed.
+
 (** Only the remainder is multiplied before division. This establishes
     the machine precondition even at the largest representable population. *)
 Theorem fits_machine p last bound :
@@ -216,6 +227,51 @@ Theorem fits_machine p last bound :
   last mod 100 * percent p + 50 <= bound /\
   rounded p last <= bound.
 Proof. exact (position_fits_machine p last Rounded bound). Qed.
+
+(** In a common binary unit let the exact numerator of a weighted
+    interpolation be [scale*q + r + tail/d]. The float adapter supplies
+    whether the discarded fraction is nonzero and whether q is odd.
+    No discarded bits are needed for a decision away from the midpoint. *)
+Definition round_up (r : nat) (discarded odd : bool) : bool :=
+  if Init.Nat.ltb half r then true
+  else if Init.Nat.ltb r half then false
+  else orb discarded odd.
+
+Theorem nearest_even r d tail q discarded odd :
+  r < 100 -> tail < d ->
+  (discarded = true <-> 0 < tail) ->
+  (odd = true <-> Nat.Odd q) ->
+  (round_up r discarded odd = true <->
+   100 * d < 2 * (r * d + tail) \/
+   (100 * d = 2 * (r * d + tail) /\ Nat.Odd q)).
+Proof.
+  intros Hr Htail Hsticky Hodd. rewrite <- Hodd.
+  unfold round_up. fold PeanoNat.Nat.ltb. change half with 50.
+  destruct (50 <? r) eqn:Hgt.
+  - apply Nat.ltb_lt in Hgt. split; [left; nia | reflexivity].
+  - apply Nat.ltb_ge in Hgt. destruct (r <? 50) eqn:Hlt.
+    + apply Nat.ltb_lt in Hlt. split; [discriminate | intros [H | [H _]]; nia].
+    + apply Nat.ltb_ge in Hlt. assert (r = 50) by lia. subst r.
+      rewrite Bool.orb_true_iff, Hsticky.
+      destruct tail as [|tail].
+      * replace (2 * (50 * d + 0)) with (100 * d) by lia. intuition lia.
+      * split; [intros; left; lia | intros; left; lia].
+Qed.
+
+(** Comparing a scaled numerator to a boundary divisible by the scaling
+    factor is exact even if its fractional part is omitted. *)
+Theorem scaled_boundary n d tail factor cutoff :
+  0 < factor -> tail < d ->
+  (cutoff <= n <-> factor * cutoff * d <= factor * (n * d + tail)).
+Proof.
+  intros Hfactor Htail.
+  replace (factor * cutoff * d) with (factor * (cutoff * d)) by nia.
+  split.
+  - intros. apply Nat.mul_le_mono_l. nia.
+  - intro H. destruct (Nat.le_gt_cases cutoff n) as [Hle | Hgt]; [exact Hle |].
+    assert (n*d + tail < cutoff*d) by nia.
+    nia.
+Qed.
 
 Inductive targets := Lower | Upper | Split.
 Definition route (first second cut : nat) : targets :=

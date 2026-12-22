@@ -83,7 +83,7 @@ the product.
 | [`server_state_product`](server_state_product/) | `lib/server_state_product.ml` |
 | [`tool_dispatch`](tool_dispatch/) | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml`, `packages/agent_core/lib/llm_provider/stop_reason_wire.ml` |
 | [`tool_batch`](tool_batch/) | `packages/agent_core/lib/agent/agent_tool_batch_plan.ml` and `packages/agent_core/lib/agent/agent_tools.ml` |
-| [`tool_rank`](tool_rank/) | `lib/sample_rank/tool_rank_laws.ml` gives the rounded index, empirical coverage index and interpolation bracket of a measured population. It routes two ordered positions through a partition. `test/test_tool_metrics_series.ml` checks the machine representation and compares the selected values with sorted samples. |
+| [`tool_rank`](tool_rank/) | `lib/sample_rank/tool_rank_laws.ml` gives the rounded index, empirical coverage index and interpolation bracket of a measured population. It routes two ordered positions through a partition and decides nearest-even rounding from a remainder, discarded fraction and parity. The binary64 adapter stays in OCaml. `test/test_measured_samples.ml` compares it with exact rationals and `test/test_tool_metrics_series.ml` checks ranks and store projections. |
 | [`tool_async`](tool_async/) | `lib/keeper/keeper_owned_job_store.ml` |
 | [`runtime_concurrency`](runtime_concurrency/) | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` |
 | [`keeper_scheduling`](keeper_scheduling/) | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` |

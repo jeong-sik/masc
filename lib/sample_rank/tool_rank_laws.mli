@@ -32,7 +32,11 @@ val nearest_rank : percentile -> int -> int option
 
 val fraction : percentile -> int -> int
 
+val linear_lower : percentile -> int -> int
+
 val linear_rank : percentile -> int -> (int * int) option
+
+val round_up : int -> bool -> bool -> bool
 
 type targets =
 | Lower

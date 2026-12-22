@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from clock_decider import Decider
-from clock_model import Action, Air, Deadline, Head, Occurrence, Request, names_line
+from clock_model import Action, Air, Deadline, Head, Occurrence, Request, Unanswered, names_line
 from clock_shadow import LOG_NAME, ClockShadow
 from clock_state import playing, station_air, taken, world
 from models import ControlCommand, FillSource, LiveConfig, PlayPurpose, SegmentKind, TrackSource
@@ -310,15 +310,29 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_pair_is_recorded_once_until_it_changes(self):
         await self.air.speak(actor="host-a", channel="main", text="잠깐 이야기하고 갈게요.", consent=True)
-        await self.air.tick()
-        for _ in range(3):
-            # Settle the real helper before advancing the simulated clock.
-            # A timeout is a different pair and has its own process tests.
-            await self.air.shadow.settled()
-            self.now += 1
+        # Compression depends on receiving the same answer. Keep the
+        # playout, start observation, and log writer real, and supply an
+        # invariant reply even if the host is slower than a radio tick.
+        with patch.object(self.air.shadow.decider, "ask", new_callable=AsyncMock,
+                          return_value=Action.QUEUE):
             await self.air.tick()
+            for _ in range(3):
+                self.now += 1
+                await self.air.tick()
         self.assertEqual([(row["python"], row["model"]) for row in (await self.lines())],
                          [("queue", "queue"), ("continue", "queue")])
+
+    async def test_a_missed_deadline_and_recovery_are_distinct_pairs(self):
+        shadow = self.air.shadow
+        station = self.air.config.station
+        channel = next(ch for ch in station.channels if ch.id == "main")
+        replies = [Action.QUEUE, Unanswered.LATE, Unanswered.LATE, Unanswered.STARTING, Action.QUEUE]
+        with patch.object(shadow.decider, "ask", new_callable=AsyncMock, side_effect=replies):
+            for _ in replies:
+                shadow.before(self.air, channel, station, self.now, None)
+                shadow.after(self.air, channel.id, self.now)
+        self.assertEqual([row["model"] for row in (await self.lines())],
+                         ["queue", {"unanswered": "late"}, {"unanswered": "starting"}, "queue"])
 
     async def test_timed_agreement_keeps_each_occurrence_and_start(self):
         shadow = self.air.shadow

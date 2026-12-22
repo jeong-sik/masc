@@ -172,7 +172,7 @@ let manifest_cache_max_entries = 64
 let manifest_cache_mu = Stdlib.Mutex.create ()
 let manifest_cache : (string, observation) Hashtbl.t = Hashtbl.create 16
 
-let current entry = List.for_all Files.current entry.files
+let current entry = Files.current entry.files
 
 let observe ~path =
   let cached =
@@ -533,7 +533,7 @@ let observe ~path =
   match result with
   | Error _ as error -> error
   | Ok entry ->
-      if not (Files.same_tree entry.files && current entry) then
+      if not (current entry) then
         Error (Io_failure "package changed while reading")
       else (
         Stdlib.Mutex.protect manifest_cache_mu (fun () ->

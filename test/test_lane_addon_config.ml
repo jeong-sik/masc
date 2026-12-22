@@ -1923,12 +1923,35 @@ let observed_operator_path () = with_directory (fun root packages directory ->
   Unix.unlink link;
   Unix.symlink "two.toml" link;
   check bool "a retargeted link invalidates the original" false
-    (List.for_all Lane_addon_package_files.current observation.files);
+    (Lane_addon_package_files.current observation.files);
   let next = read () in
   check string "new operator target" "two" next.package.title;
   check string "new canonical path" (Unix.realpath second) next.manifest_path;
   let confined = unwrap (Config.load_file ~packages ~workspace:root ~path) in
   check string "canonical revision" next.revision confined.revision)
+
+let cached_package_under_new_parent () = with_directory (fun root packages _ ->
+  let live = Filename.concat packages "live" and old = Filename.concat packages "old" in
+  let tree path = Filename.concat path "tree" in
+  let pkg = Filename.concat (tree live) "pkg" in
+  Fs_compat.mkdir_p pkg;
+  write (Filename.concat pkg "lane.toml") (package ~title:"same" ());
+  let config = Filename.concat live "config" in
+  let path = Filename.concat config "installation.toml" in
+  let declare id =
+    Unix.mkdir config 0o700;
+    write path (Printf.sprintf
+      "id=%S\nrun_id=\"game\"\nmanifest_path=\"../tree/pkg/lane.toml\"\n%s" id msx_binding)
+  in
+  let read () = (unwrap (Config.load_file ~packages ~workspace:root ~path)).id in
+  declare "old";
+  check string "first deployment" "old" (read ());
+  Unix.rename live old;
+  Unix.mkdir live 0o700;
+  Unix.rename (tree old) (tree live);
+  declare "current";
+  check string "reused package under a new parent" "current" (read ());
+  check string "stable after reloading" "current" (read ()))
 
 let search_only_parent () = with_directory (fun root packages _ ->
   let path = Filename.concat packages "lane.toml" in
@@ -1940,7 +1963,8 @@ let search_only_parent () = with_directory (fun root packages _ ->
 
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
+    [test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
+     test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
      test_case "operator path changes retain the caller's scope" `Quick observed_operator_path;
      test_case "schemas agree on their shared folder" `Quick (check_schema_group ~linked:false ~indirect:false);
      test_case "schemas agree on a shared link" `Quick (check_schema_group ~linked:true ~indirect:false);

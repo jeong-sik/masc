@@ -321,7 +321,7 @@ let toml_table bytes =
 let current ~packages entry =
   match resolve_manifest ~packages entry.reference with
   | Error _ -> false
-  | Ok path -> String.equal path entry.load_path && List.for_all Files.current entry.files
+  | Ok path -> String.equal path entry.load_path && Files.current entry.files
 
 let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
   let failure ?id kind message = Error {source_path; id; kind; message} in
@@ -338,7 +338,7 @@ let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
         let entry = match source with
           | None -> entry
           | Some file -> {entry with files = file :: entry.files} in
-        if Files.same_tree entry.files && current ~packages entry then Ok entry
+        if current ~packages entry then Ok entry
         else failure ~id Unreadable "declaration or package changed while reading"
   with (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
     failure ~id Unreadable (io_message exn)
@@ -435,7 +435,7 @@ let declared_carried ~directory =
       let named, issues = List.fold_left (fun (named, issues) source_path ->
           match read_document source_path with
           | Error message -> named, { source_path; id = None; kind = Unreadable; message } :: issues
-          | Ok (file, _) when not (Files.current file) ->
+          | Ok (file, _) when not (Files.current [file]) ->
               named, {source_path; id = None; kind = Unreadable;
                       message = "declaration changed while reading"} :: issues
           | Ok (_, bytes) ->

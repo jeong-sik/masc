@@ -334,6 +334,11 @@ const patchbayRelayPatchFragment = graphql`
         whenFilter
       }
     }
+    outsideText {
+      keeper
+      writers
+      ask
+    }
     walks {
       id
       keeper
@@ -528,6 +533,9 @@ const patchbayRelayQuery = graphql`
         unreadableLineCount
       }
       configuredKeeperNames
+      outsideTextWriters
+      outsideTextEffects
+      outsideTextReadable
       walkToolNames
       walkMemoryNames
       walkHostKeeperNames
@@ -1093,6 +1101,11 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
           })),
     toml: p.toml,
     utilities,
+    outsideText: p.outsideText.map((rule) => ({
+      keeper: rule.keeper,
+      writers: [...rule.writers],
+      ask: [...rule.ask],
+    })),
     walks: p.walks.map((w) => ({
       id: w.id,
       keeper: w.keeper,
@@ -1172,6 +1185,11 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     availableAddons,
     outJacks: data.outJacks.map(mapOutJack),
     configuredKeeperNames: [...data.configuredKeeperNames],
+    outsideTextPolicy: {
+      readable: data.outsideTextReadable,
+      writers: [...data.outsideTextWriters],
+      effects: [...data.outsideTextEffects],
+    },
     walkVocabulary: {
       tools: [...data.walkToolNames],
       memories: [...data.walkMemoryNames],

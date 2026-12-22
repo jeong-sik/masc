@@ -1,0 +1,135 @@
+import { useState, type SyntheticEvent } from 'react'
+import { html } from '../../lib/html'
+import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from './patchbay-model'
+import './patchbay-approval-rules.css'
+
+type Policy = NonNullable<PatchbaySnapshot['outsideTextPolicy']>
+type Field = 'writers' | 'ask'
+
+// Only the labels live here. The server supplies the choices and decides
+// whether an effect can be held for approval.
+const labels: Readonly<Record<string, string>> = {
+  linked_person: '연결된 사람',
+  guest: '초대받은 손님',
+  stranger: '연결되지 않은 사람',
+  bot: '봇',
+  web: '웹',
+  addon_outside: '외부 애드온',
+  workspace_file: '작업 공간 파일',
+  unknown: '글쓴이 미확인',
+  posts_elsewhere: '다른 대화에 게시',
+  hands_off: '다른 주체에게 위임',
+  persists: '저장하거나 변경',
+  writes_outside: '외부 서비스 변경',
+  sends_to_network: '네트워크 요청',
+  runs_code: '코드 실행',
+}
+
+const label = (name: string) => labels[name] ?? name
+const display = (values: readonly string[]) => values.map(label).join(' · ')
+
+interface Props {
+  policy: Policy
+  keepers: readonly string[]
+  rules: readonly Rule[]
+  enabled: boolean
+  editable: boolean
+  onChange: (rules: readonly Rule[]) => void
+}
+
+function options(field: Field, policy: Policy, rule: Rule, change: (rule: Rule) => void) {
+  const values = field === 'writers' ? policy.writers : policy.effects
+  const chosen = rule[field]
+  return html`
+    <fieldset>
+      <legend>${field === 'writers' ? '세션에서 읽은 글의 출처' : '실행 전 승인을 받을 작업'}</legend>
+      <div className="pb-approval-options">
+        ${values.map((name) => html`
+          <label key=${name}>
+            <input type="checkbox" checked=${chosen.includes(name)}
+              onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
+                const selection = new Set(chosen)
+                if (event.currentTarget.checked) selection.add(name)
+                else selection.delete(name)
+                change({ ...rule, [field]: values.filter((value) => selection.has(value)) })
+              }} />
+            ${label(name)}
+          </label>
+        `)}
+        <button type="button" onClick=${() => change({ ...rule, [field]: values })}>
+          전체 선택
+        </button>
+      </div>
+    </fieldset>
+  `
+}
+
+export function ApprovalRules({ policy, keepers, rules, enabled, editable, onChange }: Props) {
+  const [adding, setAdding] = useState<Rule | null>(null)
+  if (!editable && rules.length === 0 && policy.readable) return null
+
+  const form = (rule: Rule, index: number | null) => {
+    const change = (next: Rule) => {
+      if (index === null) setAdding(next)
+      else onChange(rules.map((row, i) => i === index ? next : row))
+    }
+    const knownKeeper = keepers.includes(rule.keeper)
+    const complete = knownKeeper && rule.writers.length > 0 && rule.ask.length > 0
+    return html`
+      <div className="pb-approval-row" key=${index ?? 'new'}>
+        <div className="pb-approval-head">
+          <label>Keeper
+            <select className="pb-dsl-select" value=${rule.keeper}
+              onChange=${(event: SyntheticEvent<HTMLSelectElement>) =>
+                change({ ...rule, keeper: event.currentTarget.value })}>
+              <option value="">선택</option>
+              ${!knownKeeper && rule.keeper && html`<option value=${rule.keeper}>${rule.keeper} (목록에 없음)</option>`}
+              ${keepers.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
+            </select>
+          </label>
+          ${index !== null && html`
+            <button type="button" onClick=${() => onChange(rules.filter((_, i) => i !== index))}>
+              규칙 삭제
+            </button>
+          `}
+        </div>
+        ${options('writers', policy, rule, change)}
+        ${options('ask', policy, rule, change)}
+        ${complete
+          ? html`<p><strong>${rule.keeper}</strong>가 ${display(rule.writers)} 중 한 곳의 글을 읽으면
+              <strong>${display(rule.ask)}</strong> 전에 승인을 요청합니다.</p>`
+          : html`<p role="status">Keeper와 출처, 작업을 각각 선택해 주세요.</p>`}
+        ${index === null && html`
+          <div className="pb-approval-actions">
+            <button type="button" disabled=${!complete} onClick=${() => {
+              onChange([...rules, rule])
+              setAdding(null)
+            }}>패치에 추가</button>
+            <button type="button" onClick=${() => setAdding(null)}>취소</button>
+          </div>
+        `}
+      </div>
+    `
+  }
+
+  return html`
+    <div className="pb-approval">
+      ${!policy.readable && html`<p role="alert">승인 규칙을 모두 읽지 못했습니다. 다른 사람이 쓴 글이 있는 세션은 외부 작업 전에 승인을 요청합니다.</p>`}
+      <details>
+        <summary>도구 실행 승인 · ${rules.length}개 ${!enabled && ' · 패치 꺼짐'}</summary>
+        <div className="pb-approval-body">
+          <p>켜진 패치 중 하나라도 해당하면 한 번 묻습니다. 같은 대화에 답하거나 내부에서 읽는 작업은 이 규칙에 포함되지 않습니다.</p>
+          ${rules.map((rule, index) => editable
+            ? form(rule, index)
+            : html`<p key=${index}><strong>${rule.keeper}</strong> · ${display(rule.writers)} → ${display(rule.ask)}</p>`)}
+          ${editable && (adding !== null ? form(adding, null)
+            : html`<button type="button" disabled=${keepers.length === 0}
+                onClick=${() => setAdding({ keeper: keepers.length === 1 ? keepers[0]! : '', writers: [], ask: [] })}>
+                승인 규칙 추가
+              </button>`)}
+          ${editable && keepers.length === 0 && html`<p>등록한 Keeper가 없습니다.</p>`}
+        </div>
+      </details>
+    </div>
+  `
+}

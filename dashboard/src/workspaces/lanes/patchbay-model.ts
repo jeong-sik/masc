@@ -319,6 +319,12 @@ export interface PatchbayWalk {
   readonly instructions: string
 }
 
+export interface PatchbayOutsideTextRule {
+  readonly keeper: string
+  readonly writers: readonly string[]
+  readonly ask: readonly string[]
+}
+
 export interface PatchbayPatch {
   readonly id: string
   readonly name: string
@@ -349,6 +355,7 @@ export interface PatchbayPatch {
   readonly utilities: readonly PatchbayUtility[]
   /** `[[walks]]` as stored, in the order declared. */
   readonly walks: readonly PatchbayWalk[]
+  readonly outsideText?: readonly PatchbayOutsideTextRule[]
   readonly cables: readonly PatchbayCable[]
 }
 
@@ -461,6 +468,11 @@ export interface PatchbaySnapshot {
   /** Every out jack the server offers on this rack, with whether something rings it. */
   readonly outJacks: readonly PatchbayOutJack[]
   readonly configuredKeeperNames?: readonly string[]
+  readonly outsideTextPolicy?: {
+    readonly readable: boolean
+    readonly writers: readonly string[]
+    readonly effects: readonly string[]
+  }
   readonly walkVocabulary?: PatchbayWalkVocabulary
   readonly aiCoverAvailable?: boolean
   readonly goalThroughput: PatchbayGoalThroughput
@@ -1009,9 +1021,10 @@ function detectTurnlessCycle(
  *  unless the patch belongs to a person: the server then asks whether the Keeper is theirs. */
 export function patchRequiresOperatorAuthority(
   patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
-    & Partial<Pick<PatchbayPatch, 'owned' | 'utilities' | 'walks'>>,
+    & Partial<Pick<PatchbayPatch, 'owned' | 'utilities' | 'walks' | 'outsideText'>>,
 ): boolean {
   return patch.operatorAuthority || patch.utilities?.some(isFusionSeat) === true
+    || (patch.outsideText?.length ?? 0) > 0
     || (patch.walks !== undefined && patch.walks.length > 0)
     || patch.cables.some((cable) => {
       const port = parseInJack(cable.toJack)?.port
@@ -1431,6 +1444,13 @@ export function renderPatchToml(patch: PatchbayPatch): string {
         lines.push(`branches = ${renderTomlStringArray(util.branches)}`)
         break
     }
+  }
+
+  for (const rule of patch.outsideText ?? []) {
+    lines.push('', '[[outside_text]]')
+    lines.push(`keeper = ${quoteTomlString(rule.keeper)}`)
+    lines.push(`writers = ${renderTomlStringArray(rule.writers)}`)
+    lines.push(`ask = ${renderTomlStringArray(rule.ask)}`)
   }
 
   // Every walk is written, one the editor did not touch too: a save that left

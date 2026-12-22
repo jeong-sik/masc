@@ -766,6 +766,7 @@ function relayPatch(
     },
     toml: `[patch]\nname = "${name}"\n`,
     utilities: [],
+    outsideText: [],
     walks: [],
     cables: (over.cables ?? []).map((cable, i) => ({
       id: `c-${i}`,
@@ -806,6 +807,9 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         goalThroughput: { linkedGoalIds: [] },
         passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
         configuredKeeperNames: over.configuredKeeperNames ?? [],
+        outsideTextWriters: [],
+        outsideTextEffects: [],
+        outsideTextReadable: true,
         walkToolNames: [],
         walkMemoryNames: [],
         walkHostKeeperNames: [],

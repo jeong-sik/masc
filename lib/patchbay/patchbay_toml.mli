@@ -247,6 +247,10 @@ val outside_text_rules : config_root:string -> string Outside_text_laws.rules_st
     graph was rejected. A broken cable cannot disable an unrelated rule.
     An unreadable rule source is distinct from an empty list. *)
 
+val scan_with_rules :
+  config_root:string -> scan_result * string Outside_text_laws.rules_state
+(** Use the same file reads for the rack and its policy status. *)
+
 val scan_dir : config_root:string -> scan_result
 (** Scan [<config_root>/patches] deterministically for [.toml] files, enforcing
     regular-file reads, strict slug filenames, {!parse_stored}, and cross-patch

@@ -180,7 +180,7 @@ let test_check_config_without_the_lease () =
     write_config dirs {|{}|};
     check "no login client" (Ok ());
     write_config dirs {|{"account_mode":"Multi_account"}|};
-    let unknown = B.Config_unreadable {|auth_config_of_yojson: unknown field "account_mode" (google, github, slack)|} in
+    let unknown = B.Config_unreadable {|auth_config_of_yojson: unknown field "account_mode" (google, github, slack, slack_apps)|} in
     check "a removed key" (Error unknown);
     check_decision
       "and the boot refuses it with the same reason"
@@ -427,6 +427,36 @@ let test_boot_entry () =
     | Error (first, _) -> Alcotest.failf "refused: %s" first)
 ;;
 
+let test_boot_slack_apps () =
+  with_dirs (fun dirs ->
+    bootstrap dirs;
+    let base_path = dirs.base in
+    let config = {|{"slack_apps":{"A1":{
+      "client_id":"office",
+      "redirect_uri":"https://masc.example/auth/slack/link/callback",
+      "client_secret_env":"OFFICE_SECRET"
+    }}}|} in
+    write_config dirs config;
+    let installation =
+      match Read.boot ~base_path ~config_dir:(Some dirs.config) with
+      | Ok (Read.Multi_account multi_account) -> multi_account
+      | Ok (Read.Needs_auto_bootstrap _) -> Alcotest.fail "unexpected auto bootstrap"
+      | Error (first, _) -> Alcotest.fail first
+    in
+    let clients () =
+      match Read.read_login_clients ~base_path with
+      | Ok clients -> clients
+      | Error refusal -> Alcotest.fail (B.refusal_to_string refusal)
+    in
+    let expected = (clients ()).slack_apps in
+    Alcotest.(check (list (pair string string))) "app login clients used for preflight"
+      [ "A1", "office" ] (List.map (fun (app, client) -> app, client.Masc_domain.client_id) expected);
+    write_config dirs {|{}|};
+    Alcotest.(check bool) "next preflight reads the changed file" true ((clients ()).slack_apps = []);
+    Alcotest.(check bool) "the boot keeps the clients it judged" true
+      ((Read.multi_account_login_clients installation).slack_apps = expected))
+;;
+
 let test_boot_multi_account () =
   with_dirs (fun dirs ->
     bootstrap dirs;
@@ -450,7 +480,7 @@ let test_boot_multi_account () =
           Alcotest.(check string) ("the reason of " ^ label) (B.refusal_to_string refusal) first)
       [ ( "a removed key"
         , {|{"enabled":false}|}
-        , B.Config_unreadable {|auth_config_of_yojson: unknown field "enabled" (google, github, slack)|} )
+        , B.Config_unreadable {|auth_config_of_yojson: unknown field "enabled" (google, github, slack, slack_apps)|} )
       ; ( "a login client that does not decode"
         , {|{"github":{"client_id":""}}|}
         , B.Config_unreadable
@@ -722,6 +752,7 @@ let () =
     ; ( "config.json"
       , [ Alcotest.test_case "file" `Quick test_config_file
         ; Alcotest.test_case "config check, without the lease" `Quick test_check_config_without_the_lease
+        ; Alcotest.test_case "app clients belong to the judged snapshot" `Quick test_boot_slack_apps
         ] )
     ; ( "installations"
       , [ Alcotest.test_case "nothing set up" `Quick test_nothing_set_up

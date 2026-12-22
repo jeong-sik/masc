@@ -12,7 +12,7 @@ module Page = Slack_link_page
 let ( let* ) = Result.bind
 
 type slack =
-  { client : Login_client.t
+  { clients : Slack_link_flow.clients
   ; cache : Oidc_slack_exchange.cache
   }
 
@@ -54,6 +54,11 @@ let no_store = "cache-control", "no-store"
 let refused status text = R.json status [ "error", `String text ]
 let json_failure failure = refused (Failure.status failure) (Failure.sentence failure)
 
+let keeper_failure code failure =
+  R.json (Failure.status failure)
+    [ "code", `String code; "error", `String (Failure.sentence failure) ]
+;;
+
 (* ---- the list ---- *)
 
 let listed (link_id, { Authz_slack_link_state.owner = _; team_id; slack_user_id }) =
@@ -71,7 +76,7 @@ let list t request =
     R.json
       R.Ok_200
       [ "slack_links", `List (List.map listed (S.slack_links_of state user_id))
-      ; "connect", `Bool (Option.is_some t.slack)
+      ; "connect", `Bool (Option.exists (fun slack -> Option.is_some slack.clients.shared) t.slack)
       ]
 ;;
 
@@ -95,10 +100,7 @@ let start_request t ~state ~user_id body =
      | Ok engine ->
        (match t.installation engine with
         | None ->
-          let failure = Failure.Keeper_app_unavailable in
-          Error (R.json (Failure.status failure)
-            [ "code", `String "slack_keeper_app_unavailable"
-            ; "error", `String (Failure.sentence failure) ])
+          Error (keeper_failure "slack_keeper_app_unavailable" Failure.Keeper_app_unavailable)
         | Some app -> Ok (T.Slack_link.Keeper (engine, app))))
   | `Assoc [ (name, `String label) ] when String.equal name return_member ->
     if String.equal label dashboard_return
@@ -109,34 +111,34 @@ let start_request t ~state ~user_id body =
 ;;
 
 let start t request ~body =
-  match t.slack with
-  | None -> json_failure Failure.Not_configured
-  | Some { client; cache = _ } ->
-    (match R.acting_reading t.login request with
-     | Error answer -> answer
-     | Ok ({ Bs.user_id; session_id; expires_at_ms = _ }, state) ->
-       (match start_request t ~state ~user_id body with
-        | Error answer -> answer
-        | Ok return_to ->
-          (match
-             Flow.start
-               t.login.R.transactions
-               client
-               ~now:t.login.R.now
-               ~person:user_id
-               ~session:session_id
-               ~return_to
-           with
-           | Error T.Too_long -> refused R.Internal_error_500 "the link does not fit its cookie"
-           | Ok { Flow.sealed; authorization_url } ->
-             { R.status = R.Ok_200
-             ; headers =
-                 [ "content-type", "application/json"
-                 ; no_store
-                 ; "set-cookie", Q.set_transaction_cookie sealed
-                 ]
-             ; body = Yojson.Safe.to_string (`Assoc [ "authorization_url", `String authorization_url ])
-             })))
+  let authorize () =
+    let* { Bs.user_id; session_id; expires_at_ms = _ }, state = R.acting_reading t.login request in
+    let* return_to = start_request t ~state ~user_id body in
+    let started =
+      match t.slack with
+      | None -> Error Flow.Client_unavailable
+      | Some { clients; cache = _ } ->
+        Flow.start t.login.R.transactions clients ~now:t.login.R.now
+          ~person:user_id ~session:session_id ~return_to
+    in
+    match started with
+    | Error Flow.Client_unavailable ->
+      Error
+        (match return_to with
+         | T.Slack_link.Keeper _ ->
+           keeper_failure "slack_keeper_login_unavailable" Failure.Keeper_login_unavailable
+         | T.Slack_link.Page | T.Slack_link.Dashboard -> json_failure Failure.Not_configured)
+    | Error (Flow.Cookie_error T.Too_long) ->
+      Error (refused R.Internal_error_500 "the link does not fit its cookie")
+    | Ok { Flow.sealed; authorization_url } ->
+      Ok
+        { R.status = R.Ok_200
+        ; headers =
+            [ "content-type", "application/json"; no_store; "set-cookie", Q.set_transaction_cookie sealed ]
+        ; body = Yojson.Safe.to_string (`Assoc [ "authorization_url", `String authorization_url ])
+        }
+  in
+  Result.fold ~ok:Fun.id ~error:Fun.id (authorize ())
 ;;
 
 (* ---- the callback ---- *)
@@ -202,7 +204,7 @@ let callback_failure error =
    says which screen the link started from. *)
 let callback t ~transaction_cookie ~session_cookie ~query =
   let opened =
-    let* { client; cache } = Option.to_result ~none:Failure.Not_configured t.slack in
+    let* { clients; cache } = Option.to_result ~none:Failure.Not_configured t.slack in
     let* sealed, state, answer = read_callback ~transaction_cookie ~query in
     let login = t.login in
     let* browser = browser_person login ~now_ms:(R.ms_of (login.R.now ())) session_cookie in
@@ -215,7 +217,7 @@ let callback t ~transaction_cookie ~session_cookie ~query =
          cache
          login.R.transactions
          login.R.zone
-         client
+         clients
          ~now:login.R.now
          ~draw:login.R.draw
          ~browser
@@ -262,6 +264,7 @@ let unlink t request ~body =
                ("this person has no Slack link " ^ Authz_types.Slack_link_id.to_string link_id)
            | ( Failure.Bad_request
              | Failure.Keeper_app_unavailable
+             | Failure.Keeper_login_unavailable
              | Failure.Workspace_differs
              | Failure.Not_finished
              | Failure.Signed_out

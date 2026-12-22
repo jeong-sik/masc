@@ -7,6 +7,7 @@
 type t =
   | Bad_request
   | Keeper_app_unavailable
+  | Keeper_login_unavailable
   | Workspace_differs
   | Not_finished
       (** The transaction, Slack, or the code did not prove an account. *)

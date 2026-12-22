@@ -267,8 +267,15 @@ let open_label = function
   | Error T.State_differs -> "state differs"
 ;;
 
+let link_client : T.Slack_link.client =
+  { source = T.Slack_link.Shared
+  ; client_id = "login-client"
+  ; redirect_uri = "https://masc.example/auth/slack/link/callback"
+  }
+;;
+
 let started ?(return_to = T.Slack_link.Page) key ~now_ms =
-  match T.Slack_link.start key ~now_ms ~person ~session ~return_to with
+  match T.Slack_link.start key ~now_ms ~person ~session ~return_to ~client:link_client with
   | Ok started -> started
   | Error T.Too_long -> Alcotest.fail "the sealed link is too long"
 ;;
@@ -287,6 +294,7 @@ let a_link_opens_for_the_person_and_session_that_started_it () =
       | Error error -> Alcotest.fail (T.open_error_to_string error)
       | Ok taken ->
         Alcotest.(check string) "nonce" started.nonce taken.nonce;
+        Alcotest.(check bool) "public client parameters" true (taken.client = link_client);
         Alcotest.(check string) "person" "person-a" (Authz_types.User_id.to_string taken.person);
         Alcotest.(check string) "session" "session-a" (Authz_types.Session_id.to_string taken.session);
         Alcotest.(check string) "return" (return_label return_to) (return_label taken.return_to))

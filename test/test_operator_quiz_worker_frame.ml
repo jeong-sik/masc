@@ -53,10 +53,53 @@ let a_request_that_does_not_fit_with_the_ones_before_is_skipped_not_a_stop state
     (List.map (fun ask -> str (get "prompt" (one "question" (items (get "questions" ask))))) listed);
   Alcotest.(check bool) "fits" true (Worker.Reply.bytes (Worker.Reply.listing listed) <= frame)
 
-(* The line the transport writes for this reply, with an id the host sends. *)
-let wire_bytes result =
-  String.length (Yojson.Safe.to_string (`Assoc [ "jsonrpc", `String "2.0"; "id", `Int 2;
-                                                 "result", S.tool_result_to_yojson result ])) + 1
+let response_bytes id result =
+  let line = Mcp_protocol.Jsonrpc.make_response_json ~id
+    ~result:(S.tool_result_to_yojson result) in
+  String.length (Yojson.Safe.to_string line ^ "\n")
+
+let wire_bytes ?(id = 2) result = response_bytes (Mcp_protocol.Jsonrpc.Int id) result
+
+let listing_size requests = wire_bytes ~id:min_int (Worker.Reply.listing requests)
+
+let packing_boundaries () =
+  let module Reply = Worker.Reply in
+  let item i =
+    `Assoc [ "id", `Int i; "body", `String "가나다\n\\\"\127\000";
+             "since", `Float (1_750_000_000. +. float_of_int i) ] in
+  let first = item 0 in
+  let result = Reply.listing [first] in
+  let size = listing_size [first] in
+  Alcotest.(check int) "widest integer id and newline" size (Reply.bytes result);
+  Alcotest.(check int) "single request" size (Reply.listing_bytes first);
+  List.iter (fun id ->
+    Alcotest.(check bool) "id is covered" true (wire_bytes ~id result <= size))
+    [min_int; -1; 0; 1; max_int];
+  List.iter (fun count ->
+    let requests = List.init count item in
+    let check limit expected =
+      let selected = Reply.select ~max_reply_bytes:limit requests in
+      if not (List.equal Yojson.Safe.equal expected selected) then
+        Alcotest.failf "wrong selection for %d items at %d bytes" count limit in
+    let exact = listing_size requests in
+    check exact requests;
+    if count > 0 then check (exact - 1) (List.take (count - 1) requests))
+    [0; 1; 2; 9; 10; 99; 100; 999; 1000]
+
+let packing_matches_full_encoding () =
+  let random = Random.State.make [| 314 |] in
+  for _trial = 1 to 128 do
+    let requests = List.init (1 + Random.State.int random 24) (fun index ->
+      let body = String.make (Random.State.int random 128) (Char.chr (Random.State.int random 128)) in
+      `Assoc ["id", `Int index; "inputs", `List [`Bool true; `Null; `String body]]) in
+    let max_reply_bytes = Random.State.int random (listing_size requests + 1) in
+    let expected = List.fold_left (fun kept request ->
+      let candidate = kept @ [request] in
+      if listing_size candidate <= max_reply_bytes then candidate else kept) [] requests in
+    let actual = Worker.Reply.select ~max_reply_bytes requests in
+    if not (List.equal Yojson.Safe.equal expected actual) then
+      Alcotest.failf "selection differs from full encoding at %d bytes" max_reply_bytes
+  done
 
 (* One post of [count] DEL characters. Yojson writes each as \u007f, six
    bytes, where the 0.6.x Python worker's json.dumps wrote one, so a
@@ -97,10 +140,10 @@ let del_characters_near_the_frame_are_listed_within_it_or_recorded_as_too_large 
     check_string (Printf.sprintf "%d DEL" count) (if count <= 300 then "listed" else too_large) outcome)
     [ 0; 300; 600; 1200; 2400; 3600 ]
 
-let a_reply_over_the_frame_is_replaced_by_an_error_that_says_nothing_was_sent state =
+let a_reply_over_the_frame_is_replaced_by_an_error state =
   let worker = start ~max_reply_bytes:200 state in
   let result = call worker "lane_observe" (`Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `List [] ]) in
-  check_string "refusal" "the reply exceeds the declared max_reply_bytes; nothing was sent" (text result);
+  check_string "refusal" "The reply exceeds max_reply_bytes. Check the recorded state before retrying." (text result);
   Alcotest.(check (option bool)) "error" (Some true) result.is_error
 
 let too_small_for_any_pending_request state =
@@ -116,15 +159,96 @@ let too_small_for_any_pending_request state =
   Alcotest.(check bool) "the exact frame still lists the read" true
     (Yojson.Safe.equal pending (one "pending after reopening" listed))
 
+let reopened_listing_uses_the_actual_id state =
+  let module Memory = Mcp_protocol_eio.Memory_transport in
+  let module J = Mcp_protocol.Jsonrpc in
+  let module Server = Worker.Server (Memory) in
+  let original = start state in
+  ignore (observe original);
+  ignore (compose original "pending");
+  let pending = one "stored request" (requests original) in
+  let listing = Worker.Reply.listing [pending] in
+  (* The former worker budgeted a 16-digit id. A pending request at that
+     boundary still fits a short host id after an upgrade. *)
+  let frame = former_listing_size [pending] in
+  Alcotest.(check bool) "admissible again without a wire id" true
+    (Worker.Reply.listing_bytes pending <= frame);
+  let count = frame - response_bytes (J.String "") listing in
+  let fail_clock = ref false in
+  let now () =
+    if !fail_clock then (fail_clock := false; failwith (String.make frame 'x'));
+    opened_at in
+  let reopened = State.create ~state (manifest ~max_reply_bytes:frame ()) ~now in
+  let too_small = Worker.Reply.listing_bytes pending - 1 in
+  Alcotest.(check bool) "a short id cannot revive an inadmissible request" true
+    (Result.is_error (State.host_requests ~id:(J.Int 1)
+      (start ~max_reply_bytes:too_small state) (`Assoc [])));
+  let tool name args = `Assoc ["name", `String name; "arguments", `Assoc args] in
+  let listing_call = tool "lane_host_requests" [] in
+  let observe_call = tool "lane_observe"
+      ["context", context; "binding", `Assoc binding_json; "sources", `List []] in
+  let compose_call = tool "lane_act"
+      ["context", context; "request_id", `String "never-started";
+       "action", `Assoc ["kind", `String "compose"; "questions", `Int 1]] in
+  Eio_main.run @@ fun _ ->
+  let client, server = Memory.create_pair () in
+  let request ?(params = listing_call) id = J.make_request ~id ~method_:"tools/call" ~params () in
+  let wire_size message = String.length (Yojson.Safe.to_string (J.message_to_yojson message)) + 1 in
+  let largest = frame - wire_size (request (J.String "")) in
+  let largest_id = J.String (String.make largest 'a') in
+  check_int "listing request at the boundary" frame (wire_size (request largest_id));
+  let check ?params id fits =
+    (match Memory.write client (request ?params id) with
+     | Ok () -> ()
+     | Error problem -> Alcotest.fail problem);
+    match Memory.read client with
+    | Some (Ok (J.Response response as message)) ->
+        Alcotest.(check bool) "reply to this request" true (response.id = id);
+        let bytes = wire_size message in
+        if bytes > frame then Alcotest.failf "%d bytes in a %d byte frame" bytes frame;
+        let result = match S.tool_result_of_yojson response.result with
+          | Ok result -> result
+          | Error problem -> Alcotest.fail problem in
+        Alcotest.(check (option bool)) "error flag" (Some (not fits)) result.is_error;
+        if fits then Alcotest.(check bool) "stored request survives" true
+          (Option.equal Yojson.Safe.equal listing.structured_content result.structured_content)
+    | Some (Ok _ | Error _) | None -> Alcotest.fail "missing listing response" in
+  Eio.Fiber.both
+    (fun () -> Server.run reopened (manifest ~max_reply_bytes:frame ()) ~transport:server)
+    (fun () -> Fun.protect ~finally:(fun () -> Memory.close client) (fun () ->
+       check (J.Int 1) true;
+       check (J.Int min_int) true;
+       check (J.String (String.make count 'a')) true;
+       check (J.String (String.make (count + 1) 'a')) false;
+       check (J.String (String.make count '\n')) false;
+       check largest_id false;
+       check (J.Int 2) true;
+       fail_clock := true;
+       check ~params:observe_call (J.Int 3) false;
+       Alcotest.(check bool) "raised the oversized exception" false !fail_clock;
+       (* No valid reply can even echo an id as large as the frame. *)
+       let id = J.String (String.make frame 'x') in
+       match Memory.write client (request ~params:compose_call id) with
+       | Error problem -> Alcotest.fail problem
+       | Ok () ->
+           match Memory.read client with
+           | None ->
+               let after = one "original request" (requests original) in
+               Alcotest.(check bool) "a compose was not run" true (Yojson.Safe.equal pending after)
+           | Some _ -> Alcotest.fail "oversized id was dispatched"))
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_worker_frame" [
     "frame", [
+      Alcotest.test_case "id, escaping and decimal boundaries" `Quick packing_boundaries;
+      Alcotest.test_case "selection matches full serialization" `Quick packing_matches_full_encoding;
       case "an ask that cannot fit is recorded" author_delivery_records_an_ask_that_cannot_fit_the_listing;
       case "a request that does not fit is skipped, not a stop"
         a_request_that_does_not_fit_with_the_ones_before_is_skipped_not_a_stop;
       case "DEL characters near the frame" del_characters_near_the_frame_are_listed_within_it_or_recorded_as_too_large;
+      case "a reopened listing uses each wire id" reopened_listing_uses_the_actual_id;
       case "no pending request fits" too_small_for_any_pending_request;
-      case "a reply over the frame is an error" a_reply_over_the_frame_is_replaced_by_an_error_that_says_nothing_was_sent;
+      case "a reply over the frame is an error" a_reply_over_the_frame_is_replaced_by_an_error;
     ];
   ]

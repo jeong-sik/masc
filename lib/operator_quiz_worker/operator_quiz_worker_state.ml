@@ -1,3 +1,4 @@
+module Reply = Operator_quiz_worker_reply
 module Flow = Operator_quiz.Flow
 module Projection = Operator_quiz.Projection
 module Json = Addon_records.Json
@@ -13,15 +14,11 @@ type t = {
 
 let ( let* ) = Result.bind
 
-(* A listing fits when the reply line that sends it does. *)
-let fits max_reply_bytes requests =
-  Operator_quiz_worker_reply.bytes (Operator_quiz_worker_reply.listing requests) <= max_reply_bytes
-
 let max_reply_bytes worker = worker.max_reply_bytes
 
 let create ?(fsync = Unix.fsync) ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
   let max_reply_bytes = manifest.max_reply_bytes in
-  { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> fits max_reply_bytes [ request ]);
+  { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> Reply.listing_bytes request <= max_reply_bytes);
     max_reply_bytes; now; fsync; binding = None; context = None }
 
 (* An object as a Python dict holds it: one value per key, the last one
@@ -180,17 +177,13 @@ let act worker args =
     Addon_records.Writes.observe ~fsync:worker.fsync (fun writes -> dispatch writes worker args) in
   Lane_action_wire.worker_answer transfer ~result ~output
 
-let host_requests worker args =
+let host_requests ?id worker args =
   let* _ = exact (as_loaded args) [] "lane_host_requests arguments" in
   let* listing = Result.map_error reason (Flow.listing worker.flow) in
-  (* A request that does not fit with those before it is listed in a later
-     reply. New author and ask requests fit alone. *)
-  let listed = List.fold_left (fun listed request ->
-      if fits worker.max_reply_bytes (List.rev (request :: listed)) then request :: listed else listed)
-      [] listing in
+  let listed = Reply.select ?id ~max_reply_bytes:worker.max_reply_bytes listing in
   match listing, listed with
   | _ :: _, [] -> Error "pending host requests cannot fit individually in max_reply_bytes"
-  | [], _ | _ :: _, _ :: _ -> Ok (List.rev listed)
+  | [], _ | _ :: _, _ :: _ -> Ok listed
 
 let host_result worker args =
   let* args = exact (as_loaded args) [ "request_id"; "result" ] "lane_host_result arguments" in

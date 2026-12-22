@@ -10,23 +10,17 @@ val text_result :
 
 val listing : Yojson.Safe.t list -> Mcp_protocol.Mcp_types.tool_result
 (** The answer of [lane_host_requests] for these requests:
-    [{"requests": [...]}] with the text ["<n> host requests"]. *)
+    [{"requests": [...]}] with the text ["Pending (<n>)"]. *)
 
 val bytes : Mcp_protocol.Mcp_types.tool_result -> int
-(** The reply line of this result with the largest JSON-RPC id the host
-    sends, and its newline: an upper bound for the line that is written.
+(** The shared bound on a Lane worker's JSON-RPC reply line. *)
 
-    The 0.6.x Python worker measured its own line, [json.dumps] with spaces
-    after [,] and [:]. For the same value the compact Yojson line is shorter
-    by those spaces, with two exceptions. U+007F (DEL) takes six bytes here
-    ([\u007f]) and one byte in Python. A float can print longer here
-    ([9.2] is [9.199999999999999]); the only float a listing holds is a
-    read's [since], a session's opening time, and for every time from 2001
-    to 2242 both print it alike. Every other code point, U+2028 and U+2029
-    and the control characters included, takes the same bytes in both. A
-    string that is not UTF-8 or a float that is not finite never reaches a
-    listing: the log and the kept bodies refuse them first.
+val listing_bytes : Yojson.Safe.t -> int
+(** Bytes needed to list this request on its own. *)
 
-    So near the frame this worker lists a request the Python worker left
-    for a later reply, and leaves for later, or records as too large, a
-    request with many DEL characters that the Python worker listed. *)
+val select : ?id:Mcp_protocol.Jsonrpc.id -> max_reply_bytes:int -> Yojson.Safe.t list -> Yojson.Safe.t list
+(** Keep each request that fits alongside the preceding selections.
+    Use the actual wire [id] when known, otherwise reserve the widest
+    integer id. Only include requests that are eligible on their own
+    under the same bound used by the log. A skipped request does not
+    block a smaller one. *)

@@ -148,6 +148,30 @@ let recovered_regrade ~complete state =
   end else unknown "again" replay;
   check_int "recovery appends nothing" count (log_events quiz)
 
+let grade_on_the_previous_frame_boundary state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let session = H.asked quiz [first_quote] in
+  H.answer quiz session [Q.Parts.Response.Wrote "facts"];
+  quiz.host.grade <- status "invalid_output";
+  run quiz.host quiz.flow;
+  let original_id = H.compose ~action:"again" quiz in
+  let grade = one "pending grade"
+    (List.filter (fun request -> get "output" request = `String "grade") (H.listing quiz)) in
+  let frame = former_listing_size [grade] in
+  let count = log_events quiz in
+  let retry max_reply_bytes =
+    let worker = start ~max_reply_bytes state in
+    let args = `Assoc ["context", context; "binding", `Assoc binding_json; "sources", `List []] in
+    (match State.observe worker args with Ok _ -> () | Error detail -> Alcotest.fail detail);
+    State.act worker (`Assoc ["context", context; "request_id", `String "again";
+      "action", `Assoc ["kind", `String "compose"; "questions", `Int 1]]) in
+  let replay = retry frame in
+  check_string "recoverable at the old limit" "confirmed" (str (get "status" replay));
+  check_string "same session" original_id (str (get "session_id" (get "result" replay)));
+  unknown "again" (retry (Worker.Reply.listing_bytes grade - 1));
+  check_int "neither replay appends" count (log_events quiz)
+
 let torn_frame_error ~dispute state =
   let module H = Operator_quiz_fake_host in
   let quiz = H.quiz state in
@@ -187,6 +211,7 @@ let () =
         case "a visible session may still be unsynced" recovered_session;
         case "an existing body needs a durable entry" reuse_grade_body;
         case "complete regrade on compose" (recovered_regrade ~complete:true);
+        case "recover a grade at the previous frame limit" grade_on_the_previous_frame_boundary;
         case "missing regrade after a session opened" (recovered_regrade ~complete:false);
         case "a dispute lost its oversized grade refusal" (torn_frame_error ~dispute:true);
         case "a compose lost its oversized grade refusal" (torn_frame_error ~dispute:false);

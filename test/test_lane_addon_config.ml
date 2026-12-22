@@ -1952,7 +1952,7 @@ let shared_package_refusal change () =
           (match carried with
            | `Installation -> absent packages
            | `Worker -> replacing (Filename.concat folder (Lane_addon_carried.manifest_name id)) "wrong")
-      | (`Selection | `Manifest | `Schema | `No_schema | `No_manifest) as external_package ->
+      | (`Selection | `Manifest | `Schema | `No_schema | `No_manifest | `Directory) as external_package ->
           let manifest = Filename.concat packages "lane.toml" in
           let nested = Filename.concat packages "schemas/current" in
           Fs_compat.mkdir_p nested;
@@ -1965,6 +1965,7 @@ let shared_package_refusal change () =
            | `Selection -> replacing manifest (package ())
            | `Manifest -> replacing manifest "unclosed = ["
            | `Schema -> replacing schema "{"
+           | `Directory -> absent schema
            | `No_schema -> absent nested
            | `No_manifest -> absent packages) in
     check_exchange ~before:"accepted" ~after:"rejected" original replacement (fun () ->
@@ -2320,6 +2321,7 @@ let () = run "Lane Add-on declarative composition"
     [test_case "a replacement cannot lose a shared installation" `Quick replaced_configuration_directory;
      test_case "shared installation appears" `Quick (shared_package_refusal `Installation);
      test_case "shared worker is repaired" `Quick (shared_package_refusal `Worker);
+     test_case "nested schema replaces a directory" `Quick (shared_package_refusal `Directory);
      test_case "shared nested schema appears" `Quick (shared_package_refusal `No_schema);
      test_case "shared manifest appears" `Quick (shared_package_refusal `No_manifest);
      test_case "shared selection changes" `Quick (shared_package_refusal `Selection);

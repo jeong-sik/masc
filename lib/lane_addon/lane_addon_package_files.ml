@@ -137,6 +137,11 @@ let physical_alias ~path ~resolved =
 
 let alias ~path ~resolved = Observed (physical_alias ~path ~resolved)
 
+let non_regular path =
+  let stat = Unix.lstat path in
+  if stat.st_kind = Unix.S_REG then raise End_of_file;
+  Observed {path; resolved = None; version = Version.version_of_stats stat; parents = []}
+
 let read ?resolved path =
   let source = match resolved with Some name -> name | None -> Unix.realpath path in
   let aliases = aliases path source in

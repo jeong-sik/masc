@@ -20,6 +20,10 @@ val read : ?resolved:string -> string -> t * string
     A missing file raises [Unix.Unix_error]. An interrupted read raises
     [End_of_file]. Non-regular inputs raise [Unix.Unix_error]. *)
 
+val non_regular : string -> t
+(** Confirm a non-regular entry at a resolved path after a refused file
+    read. If it is now a regular file, raise [End_of_file] for a new read. *)
+
 val alias : path:string -> resolved:string -> t
 (** Bind a workspace-checked path spelling to its approved physical file.
     Do not reopen the original name for contents. *)

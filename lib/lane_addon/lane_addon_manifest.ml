@@ -102,8 +102,9 @@ let exact_outputs ~tracked_files ~directory world =
     let* bytes =
       match Files.read ~resolved raw_path with
       | input, bytes -> tracked_files := input :: !tracked_files; Ok bytes
-      | exception Unix.Unix_error (Unix.EINVAL, _, _) -> Error (label ^ " must name a regular file")
-      | exception Sys_error detail -> Error (label ^ ": " ^ detail) in
+      | exception Unix.Unix_error (Unix.EINVAL, _, _) ->
+          tracked_files := Files.non_regular resolved :: !tracked_files;
+          Error (label ^ " must name a regular file") in
     let* schema = try Ok (Yojson.Safe.from_string bytes)
       with Yojson.Json_error detail -> Error (label ^ ": " ^ detail) in
     let* () = Lane_addon_action.validate_value_schema schema

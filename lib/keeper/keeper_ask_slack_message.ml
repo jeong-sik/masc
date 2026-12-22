@@ -1,7 +1,8 @@
 let text = Keeper_ask_prompt.fallback
 
 let interactive ~redaction (ask : Keeper_ask.ask) =
-  Option.bind (Keeper_ask_prompt.single ~redaction ask) (fun question ->
+  (* [Slack_ask_choice] puts the question in a [plain_text] section. *)
+  Option.bind (Keeper_ask_prompt.single ~redaction ~format:Plain ask) (fun question ->
     let body = question.content ^ "\n\n글로 답하려면 대시보드를 열어 주세요." in
     Slack_ask_choice.blocks ~ask_id:ask.ask_id ~body ~labels:question.labels ~multiple:question.multiple
     |> Option.map (fun blocks -> body, blocks))

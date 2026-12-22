@@ -552,8 +552,10 @@ let test_slack_answer_requires_the_original_post () =
   let base_path = config.Workspace.base_path in
   let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(slack_thread ()) () in
   let ask = List.hd (Keeper_ask_store.open_asks ~base_path ~keeper_name) in
-  let _, blocks = Keeper_ask_slack_message.interactive ~redaction:Keeper_secret_redaction.empty ask
+  let body, blocks = Keeper_ask_slack_message.interactive ~redaction:Keeper_secret_redaction.empty ask
     |> Option.get in
+  check bool "a plain text section shows the title without Markdown marks" true
+    (String.starts_with ~prefix:"deploy\n\n" body);
   let row = List.nth blocks 1 in
   let field = Yojson.Safe.Util.member in
   let button = List.hd (Yojson.Safe.Util.to_list (field "elements" row)) in

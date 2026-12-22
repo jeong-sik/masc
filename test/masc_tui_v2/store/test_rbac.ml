@@ -717,7 +717,7 @@ let test_unified_bootstrap_and_demotion_cleanup () =
   let m_with_admin_state =
     {
       m2 with
-      nav = { m2.nav with overlay = Some (Nav.Settings Nav.Settings_providers_models) };
+      nav = { m2.nav with overlay = Some (Nav.Settings Nav.Settings_keepers_companies) };
       infra = { m2.infra with logs_loaded = true };
       runtime =
         m2.runtime
@@ -1077,7 +1077,6 @@ let operator_account ~scope_id ~runtime_ids : Wire_runtime.account_usage =
     state = Wire_runtime.Account_not_reported_since_start;
     cost_state = Format_val.Unreported;
     standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None };
-    account_fact_noted_at = None;
   }
 
 let roster_keeper ~name ~runtime_id : Wire_fleet.keeper_summary =
@@ -1193,7 +1192,7 @@ let test_operator_accounts_in_account_overlay () =
     ]
   in
   let lanes : Wire_runtime.failover_lane list =
-    [ { id = "lane-b"; declared = true; runtime_ids = [ "rt-x"; "rt-b" ] } ]
+    [ { id = "lane-b"; runtime_ids = [ "rt-x"; "rt-b" ] } ]
   in
   Alcotest.(check (list string)) "a Keeper on the account's runtime" [ "direct" ]
     (Operator_accounts.keepers_of ~keepers ~lanes first);
@@ -1462,12 +1461,7 @@ let test_operator_account_key_in_account_overlay () =
            epoch = m.epoch;
            reply =
              Msg.Reply_runtime_config_raw
-               (Ok
-                  {
-                    Wire_runtime.source_revision = "rev-operator-1";
-                    source_text = None;
-                    assignments = [];
-                  });
+               (Ok { Wire_runtime.source_revision = "rev-operator-1" });
          })
   in
   let pending, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "u")) in
@@ -1512,8 +1506,7 @@ let test_operator_account_key_in_account_overlay () =
       (Msg.Http_reply
          { epoch = m_filled.epoch;
            reply = Msg.Reply_runtime_config_raw
-               (Ok { Wire_runtime.source_revision = "rev-operator-2";
-                     source_text = None; assignments = [] }) })
+               (Ok { Wire_runtime.source_revision = "rev-operator-2" }) })
   in
   let m_sent, sent_cmds = Update.step ~now:t0 m_filled (Msg.Key_event enter) in
   Alcotest.(check bool) "submitting retains the selected account when the revision refreshes"

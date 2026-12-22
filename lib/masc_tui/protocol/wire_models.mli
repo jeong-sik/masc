@@ -1,0 +1,192 @@
+(** What the Models screen shows: the orders, the accounts and where each
+    Keeper is answered (RFC models-are-accounts-and-orders D9, D10).
+    {!Wire_models_read} reads it.
+
+    The server decides who answers now and who was passed over. Nothing here
+    works that out again. *)
+
+(** How hard a model reasons, weakest first. *)
+type effort =
+  | Effort_none
+  | Effort_minimal
+  | Effort_low
+  | Effort_medium
+  | Effort_high
+  | Effort_xhigh
+  | Effort_max
+  | Effort_ultra
+
+val all_efforts : effort list
+val effort_token : effort -> string
+val effort_of_token : string -> effort option
+
+type spec = {
+  service : string;
+  model : string;
+  effort : effort option;  (** [None] sends nothing: the service decides. *)
+  thinking : bool option;  (** The switch of a model that only has one. *)
+  accounts : string list option;
+      (** The accounts this step alone calls, in order. [None] follows the
+          service's own order. *)
+  request : (string * Yojson.Safe.t) list;
+      (** Values such as a temperature. The screen does not edit them, and
+          every write sends them back. *)
+}
+(** What a step says in the file, and all a write needs to say it again. *)
+
+val equal_spec : spec -> spec -> bool
+
+type call = {
+  account : string;
+  runtime_id : string;
+  enabled : bool;
+  standing : Wire_runtime_standing.t option;
+      (** [None] for an account that is switched off. *)
+}
+
+type step = {
+  spec : spec;
+  window : int option;  (** [None] when no account can take the step. *)
+  calls : call list;  (** In the order they are called. *)
+  refusal : string option;
+      (** Why the server goes past the step, in its own words: its catalog says
+          the step cannot be called as it is written. *)
+}
+
+type position = {
+  step : int;  (** Counted from 0. *)
+  account : string;
+  runtime_id : string;
+}
+
+type order = {
+  name : string;
+  context_limit : int option;  (** Stands in for the common limit. *)
+  window : int option;
+      (** What a turn on this order fits in: its narrowest step. [None] when no
+          account of the order can run it. *)
+  steps : step list;
+  answers_now : position option;
+  resumes_at : float option;
+  fusion_seats : string list;
+  spare_unreached : int list;
+      (** The steps of the spare order, counted from 0, that a turn of this order
+          does not go on to: it may be longer than they read at once. *)
+}
+
+type service_kind =
+  | Client  (** An official command-line client. *)
+  | Api
+
+type service_start =
+  | First
+  | By_keeper
+
+type billing =
+  | Subscription
+  | Api_key
+  | Local
+
+type usage_window =
+  | Five_hour
+  | Seven_day
+  | Minutes of int
+  | Other_window
+
+type usage = {
+  window : usage_window;
+  label : string option;  (** The provider's own name for the window. *)
+  used_fraction : float option;  (** Can pass 1. [None] for a balance. *)
+  remaining : float option;
+  currency : string option;
+  resets_at : float option;
+}
+
+type account = {
+  name : string;
+  label : string;
+  place : int option;
+      (** The account's place in its service's order. [None] is kept aside:
+          only a step that names it calls it. While the service is
+          [undecided] every account's place is [None]. *)
+  enabled : bool;
+  billing : billing;
+  login : string option;
+  same_login_as : string list;
+  standing : Wire_runtime_standing.t option;
+  refused_at : float option;
+      (** When it last refused, while it refuses every call. [None] when only its
+          key is missing. *)
+  usage : usage list;
+  max_concurrent : int option;
+}
+
+type offer = {
+  model : string;
+  window : int option;  (** [None] when a person has to say how large. *)
+  efforts : effort list option;
+      (** [Some []] has none to choose. [None] is a service that does not
+          say. *)
+  thinking_switch : bool;
+  takes_tools : bool;
+  described : bool;  (** Written in the file, not known to the catalog. *)
+}
+
+type service = {
+  name : string;
+  label : string;
+  kind : service_kind;
+  start : service_start;
+  accounts : account list;
+  undecided : bool;
+      (** Two or more accounts are on and nobody said which goes first. *)
+  offers : offer list;
+}
+
+type keeper_position = {
+  order : string;
+  step : int;
+  account : string;
+  runtime_id : string;
+}
+
+type skip = {
+  order : string;
+  step : int;
+  account : string;
+  standing : Wire_runtime_standing.t;
+}
+
+type last_answer = {
+  runtime_id : string;
+  model : string option;
+      (** [None] when the settings no longer have what answered then. Only its
+          id is left. *)
+  effort : string option;
+  at : float;
+}
+
+type keeper = {
+  name : string;
+  order : string option;
+      (** [None] when it is given something that is not an order. The server then
+          says nothing of who answers it. *)
+  follows_default : bool;
+  next : keeper_position option;
+  resumes_at : float option;
+  skipped : skip list;
+  last_answered : last_answer option;
+}
+
+type t = {
+  revision : string;  (** Sent back with every write. *)
+  changed_revision : string option;
+      (** The file on disk when it changed after the server read it. Every
+          write is refused until the server reads that file. *)
+  context_cap : int option;
+  default_order : string option;
+  spare_order : string option;
+  orders : order list;
+  services : service list;
+  keepers : keeper list;
+}

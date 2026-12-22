@@ -1,0 +1,222 @@
+(* The Models screen reads what the server says about orders and accounts
+   without guessing, and writes a step back the way it was read. *)
+
+open Masc_tui_protocol
+open Wire_models
+open Wire_models_write
+
+let answer =
+  {|{"data": {"modelSettings": {
+  "revision": "r1", "changedRevision": null,
+  "contextCap": 400000, "defaultOrder": "main", "spareOrder": null,
+  "orders": [{
+    "name": "main", "contextLimit": null, "window": 200000,
+    "steps": [
+      { "service": "claude-code", "model": "claude-sonnet-5-6", "effort": "low",
+        "thinking": null, "ownAccounts": ["claude-talk"],
+        "request": [{ "key": "compaction-keep-ratio", "valueJson": "0.2" }],
+        "window": 200000,
+        "calls": [{ "account": "claude-talk", "runtimeId": "claude-talk.sonnet",
+                    "enabled": true,
+                    "standing": { "state": "DEFERRED", "cause": "WINDOW",
+                                  "until": { "at": 1797914400.0, "by": "PROVIDER" } } }],
+        "refusal": null },
+      { "service": "workshop", "model": "inkling-2-mini", "effort": null,
+        "thinking": null, "ownAccounts": null, "request": [], "window": null,
+        "calls": [], "refusal": "the catalog does not say how large its window is" }
+    ],
+    "answersNow": null, "resumesAt": 1797914400.0, "fusionSeats": ["review.judge"],
+    "spareUnreached": []
+  }],
+  "services": [{
+    "name": "claude-code", "label": "Claude Code", "kind": "CLIENT", "start": "BY_KEEPER",
+    "accounts": [{
+      "name": "claude-talk", "label": "Talk", "place": null, "enabled": true,
+      "billing": "SUBSCRIPTION", "login": null, "sameLoginAs": [], "standing": null,
+      "accountFactNotedAt": null,
+      "usage": [{ "window": "MINUTES", "minutes": 180, "label": null, "usedFraction": 0.5,
+                  "remaining": null, "currency": null, "resetsAt": null }],
+      "maxConcurrent": 4
+    }],
+    "undecided": false,
+    "offers": [{ "model": "claude-sonnet-5-6", "window": null, "efforts": null,
+                 "thinkingSwitch": false, "takesTools": true, "described": false }]
+  }],
+  "keepers": [{
+    "name": "planner", "order": "main", "followsDefault": true, "next": null,
+    "resumesAt": 1797914400.0,
+    "skipped": [{ "order": "main", "step": 0, "account": "claude-talk",
+                  "standing": { "state": "BLOCKED_ACCOUNT", "cause": "CREDENTIAL",
+                                "until": null } }],
+    "lastAnswered": { "runtimeId": "gone.model-high", "model": null, "effort": null,
+                      "at": 1797912600.0 }
+  }, {
+    "name": "writer", "order": null, "followsDefault": false, "next": null,
+    "resumesAt": null, "skipped": [], "lastAnswered": null
+  }]
+}}}|}
+
+let read text = Wire_models_read.decode (Yojson.Safe.from_string text)
+
+let settings () =
+  match read answer with
+  | Ok settings -> settings
+  | Error message -> Alcotest.fail message
+
+(* [answer] with one piece of its text replaced. *)
+let with_ was now =
+  match Astring.String.cut ~sep:was answer with
+  | Some (before, after) -> before ^ now ^ after
+  | None -> Alcotest.fail ("the answer does not say " ^ was)
+
+let is_sent says changes expected =
+  Alcotest.(check bool) says true
+    (Yojson.Safe.equal
+       (Yojson.Safe.sort (body ~expected_revision:"r1" (Edit changes)))
+       (Yojson.Safe.sort
+          (Yojson.Safe.from_string
+             (Printf.sprintf {|{"expected_revision":"r1","changes":%s}|} expected))))
+
+let test_a_step_goes_back_as_it_was_read () =
+  let settings = settings () in
+  let order = List.hd settings.orders in
+  let steps = List.map (fun (s : step) -> s.spec) order.steps in
+  is_sent "nothing is added and nothing is lost"
+    [ Set_order { order = order.name; steps; max_context = None } ]
+    {|[{"change":"set_order","order":"main","steps":[
+       {"service":"claude-code","model":"claude-sonnet-5-6","effort":"low",
+        "accounts":["claude-talk"],"request":{"compaction-keep-ratio":0.2}},
+       {"service":"workshop","model":"inkling-2-mini"}],"max_context":null}]|}
+
+let test_a_replacement_says_what_it_takes_away () =
+  let replace with_ = Replace_model { service = "codex"; model = "gpt-6.2-sol"; with_ } in
+  let model = "claude-opus-5-6" and service = "claude-code" in
+  is_sent "what is left out stays as each step has it"
+    [ replace { service; model; effort = Keep; thinking = Keep; drops_request = false } ]
+    {|[{"change":"replace_model","service":"codex","model":"gpt-6.2-sol",
+        "with":{"service":"claude-code","model":"claude-opus-5-6"}}]|};
+  is_sent "null takes it away"
+    [ replace { service; model; effort = Put Effort_high; thinking = Clear; drops_request = true } ]
+    {|[{"change":"replace_model","service":"codex","model":"gpt-6.2-sol",
+        "with":{"service":"claude-code","model":"claude-opus-5-6","effort":"high",
+                "thinking":null,"request":null}}]|}
+
+let test_what_is_not_said_stays_unsaid () =
+  let settings = settings () in
+  let order = List.hd settings.orders in
+  let service = List.hd settings.services in
+  Alcotest.(check bool) "nobody answers now, and when somebody will" true
+    (order.answers_now = None && order.resumes_at = Some 1797914400.0);
+  Alcotest.(check bool) "an order nobody can run has no context size" true
+    (match read (with_ {|"contextLimit": null, "window": 200000|}
+                   {|"contextLimit": null, "window": null|})
+     with
+     | Ok { orders = [ { window; _ } ]; _ } -> window = None
+     | Ok _ | Error _ -> false);
+  Alcotest.(check (list (option string))) "a step the server goes past says why"
+    [ None; Some "the catalog does not say how large its window is" ]
+    (List.map (fun (s : step) -> s.refusal) order.steps);
+  Alcotest.(check (list (option string))) "a Keeper may be on something else than an order"
+    [ Some "main"; None ]
+    (List.map (fun (k : keeper) -> k.order) settings.keepers);
+  Alcotest.(check bool) "and of what the settings no longer have only the id is left" true
+    ((List.hd settings.keepers).last_answered
+     = Some
+         { runtime_id = "gone.model-high"; model = None; effort = None; at = 1797912600.0 });
+  Alcotest.(check bool) "a service that names no efforts is not one without" true
+    ((List.hd service.offers).efforts = None);
+  Alcotest.(check bool) "a window of minutes keeps its length" true
+    ((List.hd (List.hd service.accounts).usage).window = Minutes 180)
+
+let refuses what was now field =
+  match read (with_ was now) with
+  | Ok _ -> Alcotest.fail (what ^ " was read")
+  | Error message ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%s names %s (%s)" what field message)
+        true
+        (Astring.String.is_infix ~affix:field message)
+
+let test_an_unknown_value_names_its_field () =
+  refuses "an effort" {|"effort": "low"|} {|"effort": "fast"|} "orders[0].steps[0].effort";
+  refuses "a state" {|"DEFERRED"|} {|"PAUSED"|}
+    "orders[0].steps[0].calls[0].standing.state";
+  refuses "a start" {|"BY_KEEPER"|} {|"RANDOM"|} "services[0].start";
+  refuses "minutes without a number" {|"minutes": 180|} {|"minutes": null|}
+    "services[0].accounts[0].usage[0].minutes"
+
+let declined text = Wire_models_answer.decode_declined (Yojson.Safe.from_string text)
+
+let test_a_refusal_names_its_step () =
+  let text =
+    {|{"ok":false,"error":"refused","code":"model_settings_refused","refusals":[
+       {"code":"effort_not_taken","order":"main","step":1,"takes":["low","medium"]},
+       {"code":"nobody_answers","order":"main"},
+       {"code":"model_in_use","service":"s","model":"m","orders":["main"]}]}|}
+  in
+  Alcotest.(check bool) "each on its own step" true
+    (declined text
+     = Ok
+         (Refused
+            [
+              Effort_not_taken
+                {
+                  place = { owner = Some (In_order "main"); step = Some 1 };
+                  takes = [ Effort_low; Effort_medium ];
+                };
+              Nobody_answers { place = { owner = Some (In_order "main"); step = None } };
+              Model_in_use { service = "s"; model = "m"; orders = [ "main" ] };
+            ]));
+  Alcotest.(check bool) "another revision is not a refusal" true
+    (declined {|{"ok":false,"error":"changed","code":"revision_conflict"}|}
+     = Ok Revision_conflict);
+  Alcotest.(check bool) "a failure with no code is not one either" true
+    (Result.is_error (declined {|{"ok":false,"error":"the file is locked"}|}))
+
+let undo_of text =
+  match Wire_models_answer.decode_saved (Yojson.Safe.from_string text) with
+  | Ok (Saved { undo; _ }) -> undo
+  | Ok (Refused _ | Revision_conflict) | Error _ -> Alcotest.fail "it was saved"
+
+let test_undo_is_not_read () =
+  let changes = {|[{"change":"set_default","order":null},{"change":"new_kind","x":[1]}]|} in
+  let undo =
+    undo_of (Printf.sprintf {|{"ok":true,"revision":"r2","undo":%s,"warnings":[]}|} changes)
+  in
+  match undo with
+  | None -> Alcotest.fail "the save can be taken back"
+  | Some undo ->
+      Alcotest.(check bool) "it goes back exactly as it came" true
+        (Yojson.Safe.equal
+           (body ~expected_revision:"r2" (Undo undo))
+           (`Assoc
+             [
+               ("expected_revision", `String "r2");
+               ("changes", Yojson.Safe.from_string changes);
+             ]));
+      Alcotest.(check bool) "nothing to take back is not offered" true
+        (undo_of {|{"ok":true,"revision":"r2","undo":null,"warnings":[]}|} = None
+         && undo_of {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|} = None)
+
+let () =
+  Alcotest.run "wire models"
+    [
+      ( "reading",
+        [
+          Alcotest.test_case "a step goes back as it was read" `Quick
+            test_a_step_goes_back_as_it_was_read;
+          Alcotest.test_case "what is not said" `Quick test_what_is_not_said_stays_unsaid;
+          Alcotest.test_case "an unknown value" `Quick
+            test_an_unknown_value_names_its_field;
+        ] );
+      ( "a change",
+        [
+          Alcotest.test_case "a replacement" `Quick
+            test_a_replacement_says_what_it_takes_away;
+        ] );
+      ( "the answer to a save",
+        [
+          Alcotest.test_case "a refusal" `Quick test_a_refusal_names_its_step;
+          Alcotest.test_case "undo" `Quick test_undo_is_not_read;
+        ] );
+    ]

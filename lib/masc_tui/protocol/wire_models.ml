@@ -1,0 +1,171 @@
+module Standing = Wire_runtime_standing
+
+type effort =
+  | Effort_none
+  | Effort_minimal
+  | Effort_low
+  | Effort_medium
+  | Effort_high
+  | Effort_xhigh
+  | Effort_max
+  | Effort_ultra
+
+type spec = {
+  service : string;
+  model : string;
+  effort : effort option;
+  thinking : bool option;
+  accounts : string list option;
+  request : (string * Yojson.Safe.t) list;
+}
+
+type call = {
+  account : string;
+  runtime_id : string;
+  enabled : bool;
+  standing : Standing.t option;
+}
+
+type step = {
+  spec : spec;
+  window : int option;
+  calls : call list;
+  refusal : string option;
+}
+
+type position = { step : int; account : string; runtime_id : string }
+
+type order = {
+  name : string;
+  context_limit : int option;
+  window : int option;
+  steps : step list;
+  answers_now : position option;
+  resumes_at : float option;
+  fusion_seats : string list;
+  spare_unreached : int list;
+}
+
+type service_kind = Client | Api
+type service_start = First | By_keeper
+type billing = Subscription | Api_key | Local
+type usage_window = Five_hour | Seven_day | Minutes of int | Other_window
+
+type usage = {
+  window : usage_window;
+  label : string option;
+  used_fraction : float option;
+  remaining : float option;
+  currency : string option;
+  resets_at : float option;
+}
+
+type account = {
+  name : string;
+  label : string;
+  place : int option;
+  enabled : bool;
+  billing : billing;
+  login : string option;
+  same_login_as : string list;
+  standing : Standing.t option;
+  refused_at : float option;
+  usage : usage list;
+  max_concurrent : int option;
+}
+
+type offer = {
+  model : string;
+  window : int option;
+  efforts : effort list option;
+  thinking_switch : bool;
+  takes_tools : bool;
+  described : bool;
+}
+
+type service = {
+  name : string;
+  label : string;
+  kind : service_kind;
+  start : service_start;
+  accounts : account list;
+  undecided : bool;
+  offers : offer list;
+}
+
+type keeper_position = {
+  order : string;
+  step : int;
+  account : string;
+  runtime_id : string;
+}
+
+type skip = {
+  order : string;
+  step : int;
+  account : string;
+  standing : Standing.t;
+}
+
+type last_answer = {
+  runtime_id : string;
+  model : string option;
+  effort : string option;
+  at : float;
+}
+
+type keeper = {
+  name : string;
+  order : string option;
+  follows_default : bool;
+  next : keeper_position option;
+  resumes_at : float option;
+  skipped : skip list;
+  last_answered : last_answer option;
+}
+
+type t = {
+  revision : string;
+  changed_revision : string option;
+  context_cap : int option;
+  default_order : string option;
+  spare_order : string option;
+  orders : order list;
+  services : service list;
+  keepers : keeper list;
+}
+
+let all_efforts =
+  [
+    Effort_none;
+    Effort_minimal;
+    Effort_low;
+    Effort_medium;
+    Effort_high;
+    Effort_xhigh;
+    Effort_max;
+    Effort_ultra;
+  ]
+
+let effort_token = function
+  | Effort_none -> "none"
+  | Effort_minimal -> "minimal"
+  | Effort_low -> "low"
+  | Effort_medium -> "medium"
+  | Effort_high -> "high"
+  | Effort_xhigh -> "xhigh"
+  | Effort_max -> "max"
+  | Effort_ultra -> "ultra"
+
+let effort_of_token token =
+  List.find_opt (fun effort -> String.equal (effort_token effort) token) all_efforts
+
+let equal_spec (a : spec) (b : spec) =
+  String.equal a.service b.service
+  && String.equal a.model b.model
+  && Option.equal ( = ) a.effort b.effort
+  && Option.equal Bool.equal a.thinking b.thinking
+  && Option.equal (List.equal String.equal) a.accounts b.accounts
+  && List.equal
+       (fun (ka, va) (kb, vb) -> String.equal ka kb && Yojson.Safe.equal va vb)
+       a.request b.request

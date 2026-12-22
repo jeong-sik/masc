@@ -95,29 +95,6 @@ let refresh ~now (m : Model.t) =
       else next
     in
     let view_cmds = View_fetches.fetches_for_current_view ~force:true target in
-    let probe_cmd =
-      match next.nav.workspace, next.runtime.active_tab with
-      | Nav.Runtime, (Nav.Runtime_failover_lanes | Nav.Runtime_quotas_credits) ->
-          [
-            Cmd.Http_get
-              {
-                epoch = next.epoch;
-                req = Cmd.Get_runtime_probe { force = true };
-              };
-          ]
-      | ( ( Nav.Pulse
-          | Nav.Work
-          | Nav.Knowledge
-          | Nav.Keepers
-          | Nav.Infra )
-        , _ )
-      | ( Nav.Runtime
-        , ( Nav.Runtime_efficiency_spend
-          | Nav.Runtime_tools_usage
-          | Nav.Runtime_connectors
-          | Nav.Runtime_addons_browser ) ) ->
-          []
-    in
     let next, diagram_cmds =
       if Option.is_some (Memory_diagram.active_diagram next) then
         Update_nav.refresh_open_memory_diagram ~now next
@@ -182,7 +159,7 @@ let refresh ~now (m : Model.t) =
         | None -> refreshing
         | Some note -> Say.concat ~sep:" · " [ refreshing; note ])
         next
-    , view_cmds @ probe_cmd @ diagram_cmds @ oauth_refresh_cmd )
+    , view_cmds @ diagram_cmds @ oauth_refresh_cmd )
 
 let draft_wardrobe_request ~now (m : Model.t) =
   match active_wardrobe_target m, Rbac_policy.can_chat_with_keeper m.auth_session with
@@ -758,19 +735,8 @@ let entity_approve_or_assign ~now (m : Model.t) =
         | Nav.Keepers
           when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
-                    Nav.Keeper_config -> (
-            match Model.selected_keeper_name m with
-            | Some name ->
-                let runtime_default =
-                  match Observed.to_option m.runtime.runtime_config_raw with
-                  | Some meta ->
-                      Option.value (List.assoc_opt name meta.assignments)
-                        ~default:""
-                  | None -> ""
-                in
-                open_runtime_assign_modal m ~keeper_default:name
-                  ~runtime_default ()
-            | None -> (m, []))
+                    Nav.Keeper_config ->
+            open_models m
         | Nav.Runtime -> (
             if
               Nav.equal_runtime_tab m.runtime.active_tab
@@ -806,20 +772,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                             };
                         ] ))
               | None -> (m, [])
-            else
-              let keeper_default =
-                Option.value (Update_nav.resolve_target_keeper m) ~default:""
-              in
-              let runtime_default =
-                match Runtime_store.selected_lane m.runtime with
-                | Some lane -> lane.id
-                | None -> (
-                    match Observed.to_option m.runtime.runtime_resolved with
-                    | Some snap ->
-                        Option.value snap.default_route ~default:""
-                    | None -> "")
-              in
-              open_runtime_assign_modal m ~keeper_default ~runtime_default ())
+            else (m, []))
         | Nav.Keepers -> (
             match
               ( selected_keeper_for_lifecycle m
@@ -1334,49 +1287,46 @@ let interrupt_turn ~now (m : Model.t) =
 let delete_selected ~now (m : Model.t) =
   if Option.is_some m.nav.overlay || Model.sidebar_has_focus m then (m, [])
   else
-    match selected_lane_for_crud m with
-    | Some lane -> open_runtime_lane_delete_modal ~now m lane
+    match selected_board_post_for_crud m with
+    | Some p ->
+        Update_nav.open_inline_modal m
+          (Nav.Board_delete_post { post_id = p.id; title = p.title })
     | None -> (
-        match selected_board_post_for_crud m with
-        | Some p ->
-            Update_nav.open_inline_modal m
-              (Nav.Board_delete_post { post_id = p.id; title = p.title })
-        | None -> (
+        if
+          Option.is_none (Model.active_inspector m)
+          && Nav.equal_workspace m.nav.workspace Nav.Runtime
+          && Nav.equal_runtime_tab m.runtime.active_tab
+               Nav.Runtime_addons_browser
+          && not m.runtime.addon_catalog_mode
+        then
+          match Runtime_store.selected_addon_instance m.runtime with
+          | Some inst ->
+              Update_nav.open_inline_modal m
+                (Nav.Addon_detach_confirm
+                   { instance_id = inst.instance_id; title = inst.title })
+          | None -> (m, [])
+        else if Model.is_memory_explorer_surface m then
+          let knowledge =
+            Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
+              m.knowledge
+          in
+          let nav =
             if
               Option.is_none (Model.active_inspector m)
-              && Nav.equal_workspace m.nav.workspace Nav.Runtime
-              && Nav.equal_runtime_tab m.runtime.active_tab
-                   Nav.Runtime_addons_browser
-              && not m.runtime.addon_catalog_mode
-            then
-              match Runtime_store.selected_addon_instance m.runtime with
-              | Some inst ->
-                  Update_nav.open_inline_modal m
-                    (Nav.Addon_detach_confirm
-                       { instance_id = inst.instance_id; title = inst.title })
-              | None -> (m, [])
-            else if Model.is_memory_explorer_surface m then
-              let knowledge =
-                Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
-                  m.knowledge
-              in
-              let nav =
-                if
-                  Option.is_none (Model.active_inspector m)
-                  && Nav.equal_workspace m.nav.workspace Nav.Keepers
-                then { m.nav with keeper_detail_scroll_offset = 0 }
-                else m.nav
-              in
-              let next = { m with nav; knowledge } in
-              (next, View_fetches.fetches_for_current_view next)
-            else if Model.is_keeper_config_active m then
-              dry_run_keeper_config ~now m
-            else
-              match selected_keeper_name_for_lifecycle m with
-              | Some keeper ->
-                  Update_nav.open_inline_modal m
-                    (Nav.Keeper_purge_confirm { keeper })
-              | None -> (m, [])))
+              && Nav.equal_workspace m.nav.workspace Nav.Keepers
+            then { m.nav with keeper_detail_scroll_offset = 0 }
+            else m.nav
+          in
+          let next = { m with nav; knowledge } in
+          (next, View_fetches.fetches_for_current_view next)
+        else if Model.is_keeper_config_active m then
+          dry_run_keeper_config ~now m
+        else
+          match selected_keeper_name_for_lifecycle m with
+          | Some keeper ->
+              Update_nav.open_inline_modal m
+                (Nav.Keeper_purge_confirm { keeper })
+          | None -> (m, []))
 
 let link_task_goal ~now (m : Model.t) =
   if Option.is_some m.nav.overlay || Model.sidebar_has_focus m then (m, [])

@@ -1,0 +1,362 @@
+open Masc_tui_protocol
+open Wire_models
+module Standing = Wire_runtime_standing
+
+let now = 1_797_912_600.0
+let minute = 60.0
+let hour = 60.0 *. minute
+let at_1340 = now +. (30.0 *. minute)
+let at_1420 = now +. (70.0 *. minute)
+let at_1505 = now +. (115.0 *. minute)
+let at_1630 = now +. (200.0 *. minute)
+let next_week = now +. (43.0 *. hour)
+
+(* {1 Standings} *)
+
+let ready : Standing.t = { state = Verified; cause = None; until = None }
+
+let rests until : Standing.t =
+  { state = Deferred; cause = Some Cause_window; until = Some (until, Until_by_provider) }
+
+let failed : Standing.t =
+  { state = Blocked; cause = Some Cause_connection; until = None }
+
+let signed_out : Standing.t =
+  { state = Blocked_account; cause = Some Cause_credential; until = None }
+
+(* {1 Services and accounts} *)
+
+let window ?resets_at window used_fraction : usage =
+  {
+    window;
+    label = None;
+    used_fraction = Some used_fraction;
+    remaining = None;
+    currency = None;
+    resets_at;
+  }
+
+let balance remaining : usage =
+  {
+    window = Other_window;
+    label = Some "Credits";
+    used_fraction = None;
+    remaining = Some remaining;
+    currency = Some "USD";
+    resets_at = None;
+  }
+
+let used ?(resets_at = at_1505) five_hour week =
+  [
+    window ~resets_at Five_hour five_hour; window ~resets_at:next_week Seven_day week;
+  ]
+
+let account ?place ?(enabled = true) ?(billing = Subscription) ?refused_at ?(usage = [])
+    ?max_concurrent name label standing : account =
+  {
+    name;
+    label;
+    place;
+    enabled;
+    billing;
+    login = None;
+    same_login_as = [];
+    standing = (if enabled then Some standing else None);
+    refused_at;
+    usage;
+    max_concurrent;
+  }
+
+let offer ?window ?efforts ?(thinking_switch = false) ?(takes_tools = true)
+    ?(described = false) model : offer =
+  { model; window; efforts; thinking_switch; takes_tools; described }
+
+let to_max = [ Effort_low; Effort_medium; Effort_high; Effort_xhigh; Effort_max ]
+let to_high = [ Effort_low; Effort_medium; Effort_high ]
+
+let claude_code : service =
+  {
+    name = "claude-code";
+    label = "Claude Code";
+    kind = Client;
+    start = First;
+    undecided = false;
+    accounts =
+      [
+        account "claude-home" "개인" ready ~place:0 ~usage:(used 0.62 0.18)
+          ~max_concurrent:4;
+        account "claude-team-a" "팀 A" ready ~place:1 ~usage:(used 0.12 0.71)
+          ~max_concurrent:4;
+        account "claude-team-b" "팀 B" (rests at_1340) ~place:2
+          ~usage:(used ~resets_at:at_1340 1.0 0.55);
+        account "claude-talk" "Discord 용" ready ~usage:(used 0.33 0.20);
+      ];
+    offers =
+      List.map
+        (offer ~window:1_000_000 ~efforts:to_max)
+        [ "claude-opus-5-6"; "claude-sonnet-5-6"; "claude-haiku-5-5"; "claude-opus-5-5" ];
+  }
+
+let codex : service =
+  {
+    name = "codex";
+    label = "Codex";
+    kind = Client;
+    start = First;
+    undecided = false;
+    accounts =
+      [
+        account "codex-home" "개인" (rests at_1420) ~place:0
+          ~usage:(used ~resets_at:at_1420 1.0 0.64);
+        account "codex-team-a" "팀 A" (rests at_1505) ~place:1 ~usage:(used 1.0 0.81);
+        account "codex-team-b" "팀 B" (rests at_1630) ~place:2
+          ~usage:(used ~resets_at:at_1630 1.0 0.40);
+      ];
+    offers =
+      [
+        offer "gpt-6.2-sol" ~window:500_000 ~efforts:(to_max @ [ Effort_ultra ]);
+        offer "gpt-6.3-astra" ~window:272_000 ~efforts:to_high;
+      ];
+  }
+
+let muse_code : service =
+  {
+    name = "muse_code";
+    label = "Muse Code";
+    kind = Client;
+    start = By_keeper;
+    undecided = false;
+    accounts =
+      [
+        account "muse-home" "개인" ready ~place:0 ~usage:(used 0.20 0.11);
+        account "muse-team-a" "팀 A" signed_out ~place:1 ~refused_at:(now -. (6.0 *. minute));
+      ];
+    offers = [ offer "muse-ember-1.1" ~window:400_000 ~efforts:to_high ];
+  }
+
+let glm : service =
+  {
+    name = "glm-coding";
+    label = "GLM Coding Plan";
+    kind = Api;
+    start = First;
+    undecided = false;
+    accounts = [ account "glm-home" "개인" ready ~place:0 ~usage:(used 0.08 0.03) ];
+    offers =
+      [
+        offer "glm-5.4" ~window:1_048_576 ~efforts:[] ~thinking_switch:true;
+        offer "glm-5.3" ~window:1_048_576 ~efforts:[] ~thinking_switch:true;
+        offer "glm-5.4-preview" ~window:262_144 ~described:true;
+      ];
+  }
+
+let openrouter : service =
+  {
+    name = "openrouter";
+    label = "OpenRouter";
+    kind = Api;
+    start = First;
+    undecided = false;
+    accounts =
+      [
+        account "openrouter-home" "개인" ready ~place:0 ~billing:Api_key
+          ~usage:[ balance 41.2 ] ~max_concurrent:8;
+      ];
+    offers =
+      [
+        offer "deepseek/deepseek-v4.1-flash" ~window:1_048_576
+          ~efforts:[ Effort_low; Effort_high; Effort_max ];
+        offer "moonshotai/kimi-k3" ~window:1_048_576 ~efforts:to_high;
+        offer "x-ai/grok-4.7" ~window:500_000 ~efforts:to_max;
+        offer "x-ai/grok-image-2" ~efforts:[] ~takes_tools:false;
+      ];
+  }
+
+let workshop : service =
+  {
+    name = "workshop";
+    label = "작업실 서버";
+    kind = Api;
+    start = First;
+    undecided = false;
+    accounts = [ account "workshop" "작업실" failed ~place:0 ~billing:Local ];
+    offers = [ offer "inkling-2-mini" ~window:262_144 ~efforts:[] ];
+  }
+
+let deepseek : service =
+  {
+    name = "deepseek";
+    label = "DeepSeek";
+    kind = Api;
+    start = First;
+    undecided = false;
+    accounts =
+      [ account "deepseek-old" "예전 키" ready ~place:0 ~enabled:false ~billing:Api_key ];
+    offers = [ offer "deepseek-v4.1" ~window:1_048_576 ~efforts:to_high ];
+  }
+
+let kimi_code : service =
+  {
+    name = "kimi_code";
+    label = "Kimi Code";
+    kind = Client;
+    start = First;
+    undecided = true;
+    accounts =
+      [ account "kimi-home" "개인" ready; account "kimi-team-a" "팀 A" ready ];
+    offers = [ offer "kimi-for-coding" ~window:1_048_576 ~efforts:[] ];
+  }
+
+let services = [ claude_code; codex; muse_code; glm; openrouter; workshop; deepseek ]
+
+(* {1 Steps} *)
+
+let calls (service : service) (own : string list option) : call list =
+  let named name = List.find (fun (a : account) -> String.equal a.name name) service.accounts in
+  let accounts =
+    match own with
+    | Some names -> List.map named names
+    | None -> List.filter (fun (a : account) -> Option.is_some a.place) service.accounts
+  in
+  List.map
+    (fun (a : account) ->
+      {
+        account = a.name;
+        runtime_id = a.name ^ ".model";
+        enabled = a.enabled;
+        standing = a.standing;
+      })
+    accounts
+
+let step ?effort ?thinking ?accounts ?(request = []) ~window (service : service) model : step
+    =
+  {
+    spec = { service = service.name; model; effort; thinking; accounts; request };
+    window = Some window;
+    calls = calls service accounts;
+    refusal = None;
+  }
+
+let cap = 400_000
+let opus = step claude_code "claude-opus-5-6" ~effort:Effort_high ~window:cap
+let sol = step codex "gpt-6.2-sol" ~effort:Effort_medium ~window:cap
+let astra = step codex "gpt-6.3-astra" ~effort:Effort_high ~window:272_000
+let glm_54 = step glm "glm-5.4" ~thinking:true ~window:cap
+let glm_53 = step glm "glm-5.3" ~window:cap
+let mini = step workshop "inkling-2-mini" ~window:262_144
+
+let sonnet_on_its_own =
+  step claude_code "claude-sonnet-5-6" ~effort:Effort_low ~accounts:[ "claude-talk" ]
+    ~request:[ ("compaction-keep-ratio", `Float 0.2) ] ~window:200_000
+
+let flash =
+  step openrouter "deepseek/deepseek-v4.1-flash" ~effort:Effort_low ~window:200_000
+
+let ember = step muse_code "muse-ember-1.1" ~effort:Effort_high ~window:cap
+let opus_55 = step claude_code "claude-opus-5-5" ~effort:Effort_max ~window:cap
+
+(* {1 Orders and Keepers} *)
+
+let answered_by step (s : step) : position =
+  let account = (List.hd s.calls).account in
+  { step; account; runtime_id = account ^ ".model" }
+
+let order ?context_limit ?answers_now ?resumes_at ?(fusion_seats = [])
+    ?(spare_unreached = []) ?window name steps : order =
+  {
+    name;
+    context_limit;
+    window;
+    steps;
+    answers_now;
+    resumes_at;
+    fusion_seats;
+    spare_unreached;
+  }
+
+let orders =
+  [
+    order "main" [ sol; opus; glm_54 ] ~window:cap ~answers_now:(answered_by 1 opus);
+    order "reviewers" [ opus; astra; glm_54 ] ~window:272_000
+      ~answers_now:(answered_by 0 opus)
+      ~fusion_seats:[ "review.judge" ];
+    order "quick-answers" [ sonnet_on_its_own; flash ] ~context_limit:200_000
+      ~window:200_000
+      ~answers_now:(answered_by 0 sonnet_on_its_own);
+    order "긴 글" [ ember; opus_55 ] ~window:cap ~answers_now:(answered_by 0 ember);
+    order "spare" [ mini ] ~window:262_144 ~answers_now:(answered_by 0 mini);
+    order "trial" [ astra ] ~window:272_000 ~resumes_at:at_1420;
+    order "old-main" [ opus_55; glm_53 ] ~window:cap ~answers_now:(answered_by 0 opus_55);
+  ]
+
+let skipped ~order step (s : step) : skip list =
+  List.filter_map
+    (fun (c : call) ->
+      Option.map (fun standing : skip -> { order; step; account = c.account; standing })
+        c.standing)
+    s.calls
+
+let keeper ?(follows_default = false) ?(skipped = []) ~order ~step (s : step) name : keeper =
+  let { account; runtime_id; _ } : position = answered_by step s in
+  {
+    name;
+    order = Some order;
+    follows_default;
+    next = Some { order; step; account; runtime_id };
+    resumes_at = None;
+    skipped;
+    last_answered =
+      Some
+        {
+          runtime_id;
+          model = Some s.spec.model;
+          effort = Option.map effort_token s.spec.effort;
+          at = now -. (4.0 *. minute);
+        };
+  }
+
+let on_main =
+  [ "planner"; "writer"; "release-notes"; "triage"; "docs"; "sales-digest"; "support" ]
+  @ [ "calendar"; "translator"; "bookkeeper"; "recruiter"; "gardener"; "librarian" ]
+  @ List.init 21 (fun i -> Printf.sprintf "helper-%02d" (i + 1))
+
+let keepers =
+  List.map
+    (keeper ~order:"main" ~step:1 ~follows_default:true
+       ~skipped:(skipped ~order:"main" 0 sol) opus)
+    on_main
+  @ List.map
+      (keeper ~order:"reviewers" ~step:0 opus)
+      [
+        "code-reviewer"; "context-reviewer"; "security-reviewer"; "style-reviewer";
+        "docs-reviewer"; "test-reviewer";
+      ]
+  @ List.map
+      (keeper ~order:"quick-answers" ~step:0 sonnet_on_its_own)
+      [ "discord-host"; "radio-host" ]
+  @ [ keeper ~order:"긴 글" ~step:0 ember "novelist" ]
+
+let settings : Wire_models.t =
+  {
+    revision = "r1";
+    changed_revision = None;
+    context_cap = Some cap;
+    default_order = Some "main";
+    spare_order = Some "spare";
+    orders;
+    services;
+    keepers;
+  }
+
+let undecided = { settings with services = settings.services @ [ kimi_code ] }
+
+let blank : Wire_models.t =
+  {
+    settings with
+    context_cap = None;
+    default_order = None;
+    spare_order = None;
+    orders = [];
+    services = [];
+    keepers = [];
+  }

@@ -1,0 +1,287 @@
+open Masc_tui_protocol
+open Wire_models
+open Wire_models_write
+
+type at = { owner : owner; step : int; was : spec }
+type direction = Earlier | Later
+type description = { max_context : int; tools_support : bool option }
+type call = { spec : spec; describe : description option }
+
+type t =
+  | Set of setting
+  | Add_step of { owner : owner; call : call }
+  | Change_step of { at : at; call : call }
+  | Drop_values of at
+  | Move_step of { at : at; by : direction }
+  | Remove_step of at
+  | New_order of { name : string; call : call }
+  | Limit_order of { order : string; tokens : int option }
+  | Remove_order of { order : string; keepers_to : string option }
+  | Put_keepers of { keepers : string list; order : string }
+  | For_everybody of string
+  | Replace_model of {
+      service : string;
+      model : string;
+      with_ : replacement;
+      describe : description option;
+    }
+  | Move_account of { service : string; account : string; by : direction }
+  | Keep_aside of { service : string; account : string }
+  | Put_in_order of { service : string; account : string }
+  | Start_from of { service : string; start : service_start }
+
+type obstacle =
+  | Order_missing of string
+  | Order_taken of string
+  | Step_missing of at
+  | Service_missing of string
+  | Account_missing of { service : string; account : string }
+
+let ( let* ) = Result.bind
+let some_or error = function Some value -> Ok value | None -> Error error
+
+(* {1 Lists} *)
+
+let without index items = List.filteri (fun i _ -> not (Int.equal i index)) items
+
+let replaced index value items =
+  List.mapi (fun i item -> if Int.equal i index then value else item) items
+
+(* The item at [index] one place earlier or later. [None] where the list
+   ends. *)
+let moved index by items =
+  let target = match by with Earlier -> index - 1 | Later -> index + 1 in
+  match List.nth_opt items index with
+  | Some item when target >= 0 && target < List.length items ->
+      let rest = without index items in
+      Some (List.take target rest @ (item :: List.drop target rest))
+  | Some _ | None -> None
+
+(* {1 What a change is made on} *)
+
+let order_named settings name =
+  List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders
+
+let steps settings (In_order name) =
+  let* order = some_or (Order_missing name) (order_named settings name) in
+  Ok order.steps
+
+let step_at settings owner index =
+  Option.bind
+    (Result.to_option (steps settings owner))
+    (fun steps -> List.nth_opt steps index)
+
+let specs settings owner =
+  let* steps = steps settings owner in
+  Ok (List.map (fun (s : step) -> s.spec) steps)
+
+let every_step (settings : Wire_models.t) =
+  let of_ owner steps = List.mapi (fun index (step : step) -> (owner, index, step)) steps in
+  List.concat_map (fun (o : order) -> of_ (In_order o.name) o.steps) settings.orders
+
+let steps_calling settings ~service ~model =
+  List.filter_map
+    (fun (owner, step, ({ spec = was; _ } : step)) ->
+      if String.equal was.service service && String.equal was.model model then
+        Some { owner; step; was }
+      else None)
+    (every_step settings)
+
+(* Its place first, and wherever the same step is now when that place holds
+   another. *)
+let locate specs (at : at) =
+  match List.nth_opt specs at.step with
+  | Some spec when equal_spec spec at.was -> Ok at.step
+  | Some _ | None ->
+      some_or (Step_missing at) (List.find_index (equal_spec at.was) specs)
+
+let place settings (at : at) =
+  Result.to_option (Result.bind (specs settings at.owner) (fun specs -> locate specs at))
+
+let set settings (In_order order) specs =
+  let max_context =
+    Option.bind (order_named settings order) (fun (o : order) -> o.context_limit)
+  in
+  Set_order { order; steps = specs; max_context }
+
+let on_step settings (at : at) edit =
+  let* specs = specs settings at.owner in
+  let* index = locate specs at in
+  match edit index specs with
+  | None -> Ok []
+  | Some specs -> Ok [ set settings at.owner specs ]
+
+let account_order (s : service) =
+  List.filter_map
+    (fun (a : account) ->
+      let in_order = if s.undecided then a.enabled else Option.is_some a.place in
+      if in_order then Some a.name else None)
+    s.accounts
+
+let service_named settings name =
+  List.find_opt (fun (s : service) -> String.equal s.name name) settings.services
+
+let on_account settings ~service ~account edit =
+  let* s = some_or (Service_missing service) (service_named settings service) in
+  if not (List.exists (fun (a : account) -> String.equal a.name account) s.accounts)
+  then Error (Account_missing { service; account })
+  else
+    match edit (account_order s) with
+    | None -> Ok []
+    | Some accounts -> Ok [ Set_service { service; accounts; start = s.start } ]
+
+(* {1 What has to be said in the same request} *)
+
+let describing ~service ~model = function
+  | None -> []
+  | Some { max_context; tools_support } ->
+      [ Setting (Describe_model { service; model; max_context; tools_support }) ]
+
+let ordering settings name =
+  match service_named settings name with
+  | Some s when s.undecided ->
+      [
+        Set_service
+          { service = name; accounts = account_order s; start = s.start };
+      ]
+  | Some _ | None -> []
+
+let calling settings { spec; describe } =
+  describing ~service:spec.service ~model:spec.model describe
+  @
+  match spec.accounts with
+  | Some _ -> []
+  | None -> ordering settings spec.service
+
+(* {1 The request} *)
+
+let names_order name = Option.equal String.equal (Some name)
+
+(* The default order is followed, not assigned, so a later default takes those
+   Keepers along. *)
+let assign ~default keepers order =
+  match keepers with
+  | [] -> []
+  | _ :: _ ->
+      [ Assign { keepers; order = (if names_order order default then None else Some order) } ]
+
+(* The Keepers that were given an order of their own. *)
+let assigned settings keep =
+  List.filter_map
+    (fun (k : keeper) ->
+      if (not k.follows_default) && keep k then Some k.name else None)
+    settings.keepers
+
+(* The Keepers that follow a default which is not an order. *)
+let led_elsewhere settings =
+  List.filter_map
+    (fun (k : keeper) ->
+      if k.follows_default && Option.is_none k.order then Some k.name else None)
+    settings.keepers
+
+(* When all that follow such a default move together, the default itself moves:
+   they go on following it. *)
+let moves_default settings keepers =
+  match led_elsewhere settings with
+  | [] -> false
+  | _ :: _ as followers -> List.for_all (fun name -> List.mem name keepers) followers
+
+let for_everybody settings order =
+  Setting (Set_default { order })
+  :: assign ~default:(Some order) (assigned settings (fun _ -> true)) order
+
+let first_order = "main"
+
+let new_order (settings : Wire_models.t) name spec =
+  Set_order { order = name; steps = [ spec ]; max_context = None }
+  :: (match settings.orders with
+      | [] -> for_everybody settings name
+      | _ :: _ -> [])
+
+let put_keepers settings keepers order =
+  let moves_default = moves_default settings keepers in
+  let default = if moves_default then Some order else settings.default_order in
+  let is_there (k : keeper) =
+    if names_order order default then k.follows_default else names_order order k.order
+  in
+  let there = List.filter is_there settings.keepers in
+  let moving =
+    List.filter
+      (fun name -> not (List.exists (fun (k : keeper) -> String.equal k.name name) there))
+      keepers
+  in
+  (if moves_default then [ Setting (Set_default { order }) ] else [])
+  @ assign ~default moving order
+
+let remove_order settings order keepers_to =
+  let was_default = names_order order settings.default_order in
+  let moved =
+    match keepers_to with
+    | None -> []
+    | Some target ->
+        let default = if was_default then keepers_to else settings.default_order in
+        (if was_default then [ Setting (Set_default { order = target }) ] else [])
+        @ assign ~default
+            (assigned settings (fun k -> names_order order k.order))
+            target
+  in
+  moved
+  @ (if names_order order settings.spare_order then [ Setting (Set_spare { order = None }) ]
+     else [])
+  @ [ Remove_order { order } ]
+
+let changes settings = function
+  | Set setting -> Ok [ Setting setting ]
+  | Add_step { owner; call } ->
+      let* specs = specs settings owner in
+      Ok (calling settings call @ [ set settings owner (specs @ [ call.spec ]) ])
+  | Change_step { at; call } ->
+      let* saved =
+        on_step settings at (fun index specs ->
+            Some (replaced index call.spec specs))
+      in
+      Ok (calling settings call @ saved)
+  | Drop_values at ->
+      on_step settings at (fun index specs ->
+          Some (replaced index { at.was with request = [] } specs))
+  | Move_step { at; by } ->
+      on_step settings at (fun index specs -> moved index by specs)
+  | Remove_step at ->
+      on_step settings at (fun index specs -> Some (without index specs))
+  | New_order { name; call } -> (
+      match order_named settings name with
+      | Some _ -> Error (Order_taken name)
+      | None -> Ok (calling settings call @ new_order settings name call.spec))
+  | Limit_order { order; tokens } ->
+      let* steps = specs settings (In_order order) in
+      Ok [ Set_order { order; steps; max_context = tokens } ]
+  | Remove_order { order; keepers_to } ->
+      let* _ = some_or (Order_missing order) (order_named settings order) in
+      Ok (remove_order settings order keepers_to)
+  | Put_keepers { keepers; order } ->
+      let* _ = some_or (Order_missing order) (order_named settings order) in
+      Ok (put_keepers settings keepers order)
+  | For_everybody order ->
+      let* _ = some_or (Order_missing order) (order_named settings order) in
+      Ok (for_everybody settings order)
+  | Replace_model { service; model; with_; describe } ->
+      Ok
+        (describing ~service:with_.service ~model:with_.model describe
+        @ (if String.equal with_.service service then []
+           else ordering settings with_.service)
+        @ [ Replace_model { service; model; with_ } ])
+  | Move_account { service; account; by } ->
+      on_account settings ~service ~account (fun accounts ->
+          Option.bind
+            (List.find_index (String.equal account) accounts)
+            (fun index -> moved index by accounts))
+  | Keep_aside { service; account } ->
+      on_account settings ~service ~account (fun accounts ->
+          Some (List.filter (fun name -> not (String.equal name account)) accounts))
+  | Put_in_order { service; account } ->
+      on_account settings ~service ~account (fun accounts ->
+          if List.mem account accounts then None
+          else Some (accounts @ [ account ]))
+  | Start_from { service; start } ->
+      let* s = some_or (Service_missing service) (service_named settings service) in
+      Ok [ Set_service { service; accounts = account_order s; start } ]

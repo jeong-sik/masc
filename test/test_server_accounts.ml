@@ -651,6 +651,21 @@ let test_operator_keeper_migration_preflight () =
          "the existing definitions are listed in a stable order"
          [ "fleet-a"; "fleet-b" ]
          (List.map Authz_types.Engine_name.to_string names));
+    (match
+       Masc.Person_keeper_declaration.make
+         ~keeper_id:(Result.get_ok (Authz_types.Keeper_id.of_string "notes"))
+         { Masc.Person_keeper_declaration.activation_mode = None; instructions = None }
+     with
+     | Error reason -> Alcotest.fail reason
+     | Ok theirs ->
+       write_file (definition "kp-1") (Masc.Person_keeper_declaration.content theirs));
+    (match preflight () with
+     | Error error -> Alcotest.fail (Server_accounts.keeper_migration_refusal_to_string error)
+     | Ok names ->
+       Alcotest.(check (list string))
+         "a person's definition is not the operator's to register"
+         [ "fleet-a"; "fleet-b" ]
+         (List.map Authz_types.Engine_name.to_string names));
     let invalid_definition = definition "fleet-c" in
     List.iter
       (fun (label, contents) ->

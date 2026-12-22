@@ -60,6 +60,10 @@ let keeper_toml_fields =
        (docs/rfc/RFC-keeper-sees-a-meter-each-step.md). Absent or [false]
        carries none. *)
   ; "meter", Field_bool
+    (* Not in the profile: the log says who owns a Keeper. The server writes it
+       in a person's definition, and only the first boot reads it
+       ([Person_keeper_declaration.written_for_a_person]). *)
+  ; "owned_by_person", Field_bool
   ]
 
 let keeper_toml_field_names = List.map fst keeper_toml_fields

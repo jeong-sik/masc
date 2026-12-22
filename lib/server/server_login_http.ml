@@ -720,9 +720,10 @@ let keepers t request reqd =
     | Ok () -> respond reqd (Auth_preview_keeper.list state user_id))
 ;;
 
-let make_keeper (t : R.t) request reqd =
+let make_keeper (t : R.t) ~base_path request reqd =
   as_keeper_owner t request reqd (fun (_ : Authz_state.t) user_id ->
-    with_body reqd (fun body -> respond reqd (Auth_preview_keeper.make t.zone user_id ~body)))
+    with_body ~max_bytes:Auth_preview_keeper.max_make_body_bytes reqd (fun body ->
+      respond reqd (Auth_preview_keeper.make t.zone user_id ~base_path ~body)))
 ;;
 
 let assign_keeper (t : R.t) request reqd =
@@ -911,7 +912,7 @@ let add_person_routes t ~sw ~env ~base_path ~observer_cursor router =
   |> Server_route.post access Auth_preview.connect_path (connect t ~base_path)
   |> Server_route.post access Auth_preview.verify_path (verify t ~base_path)
   |> Server_route.get access Auth_preview_keeper.keepers_path (keepers t)
-  |> Server_route.post access Auth_preview_keeper.keepers_path (make_keeper t)
+  |> Server_route.post access Auth_preview_keeper.keepers_path (make_keeper t ~base_path)
   |> Server_route.post access Auth_preview_keeper.assign_path (assign_keeper t)
   |> Server_route.post access Auth_preview_keeper.readers_path (readers_keeper t)
   |> Server_route.post access Auth_preview_keeper.turn_path (keeper_turn t ~env ~base_path)

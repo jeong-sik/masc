@@ -2162,184 +2162,226 @@ let test_projection_profile_snapshot_rechecks_held_readability () =
   check_same_file_metadata path ~mtime:1_000_000.0 ~size;
   ignore (snapshot_defaults_exn (KTP.read_keeper_profile_snapshot ~base_path) "readable")
 
+module Person = Masc.Person_keeper_declaration
+
+let person_declaration ?activation_mode ?instructions () =
+  match Authz_types.Keeper_id.of_string "helper" with
+  | Error error -> fail (Authz_id.error_to_string error)
+  | Ok keeper_id -> Person.make ~keeper_id { Person.activation_mode; instructions }
+;;
+
+let accepted = function
+  | Ok declaration -> declaration
+  | Error reason -> fail ("the declaration was refused: " ^ reason)
+;;
+
+let committed = function
+  | Ok outcome -> outcome
+  | Error error -> fail (Person.error_message error)
+;;
+
+let person_declaration_path ~base_path engine_name =
+  committed (Person.path_for ~base_path ~engine_name)
+;;
+
+let loaded_person_declaration ~path declaration =
+  match
+    Masc.Keeper_types_profile_toml.inspect_keeper_toml_content ~path (Person.content declaration)
+  with
+  | Ok loaded -> loaded
+  | Error error ->
+    fail
+      ("the declaration of a person's Keeper does not load: "
+       ^ Masc.Keeper_types_profile_toml.keeper_toml_load_error_to_string error)
+;;
+
 (* The declaration of a person's Keeper is reviewed as bytes here, through the
    loader the engine itself uses, so a value the loader refuses cannot reach a
    person's [keepers/<engine_name>.toml] from a hand-written fixture that
    happened to agree with the renderer. *)
 let test_person_keeper_declaration_loads () =
-  let path = "kp-person-declaration.toml" in
-  let content = Masc.Person_keeper_declaration.content () in
-  match Masc.Keeper_types_profile_toml.inspect_keeper_toml_content ~path content with
-  | Error error ->
-    fail
-      ("the declaration of a person's Keeper does not load: "
-       ^ Masc.Keeper_types_profile_toml.keeper_toml_load_error_to_string error)
-  | Ok (name, (defaults : KTP.keeper_profile_defaults)) ->
-    check string "the loader takes the name from the file name" "kp-person-declaration" name;
-    check
-      (option string)
-      "the person's Keeper runs when the person writes to it"
-      (Some "on_demand")
-      (Option.map Masc.Keeper_activation_mode.to_string defaults.activation_mode);
-    check (option bool) "the person's Keeper has no MASC tool" (Some false) defaults.masc_tools_enabled;
-    check
-      (option string)
-      "the sandbox profile is the shipped default"
-      (Some "docker")
-      (Option.map Masc.Keeper_types_profile.sandbox_profile_to_string defaults.sandbox_profile);
-    check
-      (option string)
-      "the network mode is the shipped default"
-      (Some "inherit")
-      (Option.map Masc.Keeper_types_profile.network_mode_to_string defaults.network_mode);
-    check
-      bool
-      "the instructions are not blank"
-      true
-      (match defaults.instructions with
-       | Some text -> String.trim text <> ""
-       | None -> false)
+  let name, (defaults : KTP.keeper_profile_defaults) =
+    loaded_person_declaration
+      ~path:"kp-person-declaration.toml"
+      (accepted (person_declaration ()))
+  in
+  check string "the loader takes the name from the file name" "kp-person-declaration" name;
+  check
+    (option string)
+    "the person's Keeper runs when the person writes to it"
+    (Some "on_demand")
+    (Option.map Masc.Keeper_activation_mode.to_string defaults.activation_mode);
+  check bool "the file says it is a person's" true
+    (Person.written_for_a_person (Person.content (accepted (person_declaration ()))));
+  (* The engine adds a missing one of the two when it first starts the
+     Keeper, so both are there from the start. *)
+  check (option bool) "the person's Keeper has no MASC tool" (Some false) defaults.masc_tools_enabled;
+  check
+    (option string)
+    "and no tool of the client"
+    (Some "none")
+    (Option.map Runtime_native_tools.to_string defaults.native_tool_posture);
+  check
+    (option string)
+    "the sandbox profile is the shipped default"
+    (Some "docker")
+    (Option.map Masc.Keeper_types_profile.sandbox_profile_to_string defaults.sandbox_profile);
+  check
+    (option string)
+    "the network mode is the shipped default"
+    (Some "inherit")
+    (Option.map Masc.Keeper_types_profile.network_mode_to_string defaults.network_mode);
+  check
+    (option string)
+    "the instructions are the default ones, after the name the owner gave"
+    (Some ("주인이 지은 너의 이름은 `helper` 다.\n\n" ^ Person.default_instructions))
+    defaults.instructions
+;;
+
+let test_person_keeper_declaration_carries_the_owners_choices () =
+  let text = "Answer in one line.\nQuote \"this\" and \"\"\"that\"\"\", keep a \\ too." in
+  let _, (defaults : KTP.keeper_profile_defaults) =
+    loaded_person_declaration
+      ~path:"kp-chosen.toml"
+      (accepted (person_declaration ~activation_mode:Person.Autonomous ~instructions:text ()))
+  in
+  check
+    (option string)
+    "the mode is the owner's"
+    (Some "autonomous")
+    (Option.map Masc.Keeper_activation_mode.to_string defaults.activation_mode);
+  check
+    (option string)
+    "the instructions are the owner's, after the name the owner gave"
+    (Some ("주인이 지은 너의 이름은 `helper` 다.\n\n" ^ text))
+    defaults.instructions
+;;
+
+(* The owner reads the reason, so it names no file of the server. *)
+let test_person_keeper_declaration_refuses_text_the_engine_refuses () =
+  List.iter
+    (fun (what, instructions) ->
+       match person_declaration ~instructions () with
+       | Ok (_ : Person.t) -> failf "%s must be refused" what
+       | Error reason ->
+         check bool (what ^ " has a reason") true (String.trim reason <> "");
+         check bool (what ^ " names no file") false (String_util.contains_substring reason ".toml"))
+    [ "a placeholder", "OPERATOR_TODO: say what this Keeper does"
+    ; "text that is not UTF-8", "caf\xe9"
+    ]
 ;;
 
 (* The writer is the request path that creates a person's Keeper: it knows a
    [base_path] and nothing else. The cases below are the promises the caller
-   relies on — one write, a retry that answers the same thing, a different
-   declaration that is refused rather than replaced, and bytes the loader would
-   refuse that never reach the disk. *)
-let test_person_keeper_declaration_write_creates_and_reads_back () =
+   relies on — one write, a retry that answers the same thing, and a
+   declaration that is there and is never replaced. *)
+let test_person_keeper_declaration_write_creates () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir:_ ->
-  let content = Masc.Person_keeper_declaration.content () in
-  (match
-     Masc.Person_keeper_declaration.commit
-       ~base_path
-       ~engine_name:"kp-created"
-       ~content
-       ~replace:false
-   with
-   | Ok Masc.Person_keeper_declaration.Created -> ()
-   | Ok Masc.Person_keeper_declaration.Already_present ->
-     fail "a fresh base path cannot already hold the declaration"
-   | Ok Masc.Person_keeper_declaration.Replaced ->
-     fail "a fresh base path has nothing to replace"
-   | Error error -> fail (Masc.Person_keeper_declaration.error_message error));
-  let path =
-    match Masc.Person_keeper_declaration.path_for ~base_path ~engine_name:"kp-created" with
-    | Ok path -> path
-    | Error error -> fail (Masc.Person_keeper_declaration.error_message error)
-  in
-  check string "the bytes on disk are the bytes asked for" content (Fs_compat.load_file path);
-  (match Masc.Keeper_types_profile_toml.inspect_keeper_toml path with
-   | Error error ->
-     fail
-       ("the written declaration does not load: "
-        ^ Masc.Keeper_types_profile_toml.keeper_toml_load_error_to_string error)
-   | Ok (name, _) -> check string "the file name is the engine name" "kp-created" name)
+  let declaration = accepted (person_declaration ()) in
+  (match committed (Person.commit ~base_path ~engine_name:"kp-created" declaration) with
+   | Person.Created -> ()
+   | Person.Already_present -> fail "a fresh base path cannot already hold the declaration");
+  let path = person_declaration_path ~base_path "kp-created" in
+  check
+    string
+    "the bytes on disk are the bytes asked for"
+    (Person.content declaration)
+    (Fs_compat.load_file path);
+  match KTP.load_keeper_profile_defaults_result_for_base_path ~base_path "kp-created" with
+  | Ok (_ : KTP.keeper_profile_defaults) -> ()
+  | Error error ->
+    fail
+      ("the written declaration does not load: "
+       ^ Masc.Keeper_types_profile_toml.keeper_toml_load_error_to_string error)
 ;;
 
-let test_person_keeper_declaration_write_retry_is_the_same_answer () =
+let test_person_keeper_declaration_compares_what_the_owner_chose () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir:_ ->
-  let content = Masc.Person_keeper_declaration.content () in
-  let commit () =
-    Masc.Person_keeper_declaration.commit
+  let commit ?activation_mode ?instructions () =
+    Person.commit
       ~base_path
-      ~engine_name:"kp-retried"
-      ~content
-      ~replace:false
+      ~engine_name:"kp-chosen"
+      (accepted (person_declaration ?activation_mode ?instructions ()))
   in
-  (match commit () with
-   | Ok Masc.Person_keeper_declaration.Created -> ()
-   | Ok _ -> fail "the first write has to create the declaration"
-   | Error error -> fail (Masc.Person_keeper_declaration.error_message error));
-  let path =
-    match Masc.Person_keeper_declaration.path_for ~base_path ~engine_name:"kp-retried" with
-    | Ok path -> path
-    | Error error -> fail (Masc.Person_keeper_declaration.error_message error)
+  let chosen () = commit ~activation_mode:Person.Autonomous ~instructions:"Answer in one line." () in
+  (match committed (chosen ()) with
+   | Person.Created -> ()
+   | Person.Already_present -> fail "the first write has to create the declaration");
+  (* The engine and an operator can write the file out in another form. *)
+  let path = person_declaration_path ~base_path "kp-chosen" in
+  let on_disk = Fs_compat.load_file path ^ "\n# written out again\n" in
+  write_file path on_disk;
+  let present what = function
+    | Ok Person.Already_present -> ()
+    | Ok Person.Created -> failf "%s wrote the declaration again" what
+    | Error error -> failf "%s: %s" what (Person.error_message error)
   in
-  let before = Fs_compat.load_file path in
-  (match commit () with
-   | Ok Masc.Person_keeper_declaration.Already_present -> ()
-   | Ok _ -> fail "a retry of the same creation request has to answer Already_present"
-   | Error error -> fail (Masc.Person_keeper_declaration.error_message error));
-  check string "a retry does not rewrite the file" before (Fs_compat.load_file path)
+  let refused what = function
+    | Error (Person.Other_values_present _) -> ()
+    | Ok (Person.Created | Person.Already_present) -> failf "%s must be refused" what
+    | Error error -> failf "%s: %s" what (Person.error_message error)
+  in
+  present "the same choice" (chosen ());
+  present "no choice" (commit ());
+  present "the same mode alone" (commit ~activation_mode:Person.Autonomous ());
+  present "the same instructions alone" (commit ~instructions:"Answer in one line." ());
+  refused "another mode" (commit ~activation_mode:Person.On_demand ());
+  refused "other instructions" (commit ~instructions:"Answer at length." ());
+  check string "nothing replaced the file" on_disk (Fs_compat.load_file path)
 ;;
 
-let test_person_keeper_declaration_write_refuses_a_different_declaration () =
+(* The server writes on its IO domains, so two requests can both find nothing
+   and then commit. The two race for real here; the answers must be these
+   whoever wins, and the rounds make the loser meet the winner's file. *)
+let test_person_keeper_declaration_settles_two_writers () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir:_ ->
-  let content = Masc.Person_keeper_declaration.content () in
-  (match
-     Masc.Person_keeper_declaration.commit
-       ~base_path
-       ~engine_name:"kp-refused"
-       ~content
-       ~replace:false
-   with
-   | Ok Masc.Person_keeper_declaration.Created -> ()
-   | Ok _ -> fail "the first write has to create the declaration"
-   | Error error -> fail (Masc.Person_keeper_declaration.error_message error));
-  let edited = content ^ "\n# an operator edit\n" in
-  (match
-     Masc.Person_keeper_declaration.commit
-       ~base_path
-       ~engine_name:"kp-refused"
-       ~content:edited
-       ~replace:false
-   with
-   | Error (Masc.Person_keeper_declaration.Different_declaration_present _) -> ()
-   | Ok _ -> fail "a different declaration must not be replaced without the option"
-   | Error error -> fail ("expected a refusal, got: " ^ Masc.Person_keeper_declaration.error_message error));
-  let path =
-    match Masc.Person_keeper_declaration.path_for ~base_path ~engine_name:"kp-refused" with
-    | Ok path -> path
-    | Error error -> fail (Masc.Person_keeper_declaration.error_message error)
+  Eio_main.run @@ fun env ->
+  let commit engine_name instructions () =
+    let declaration = accepted (person_declaration ~instructions ()) in
+    Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
+      Person.commit ~base_path ~engine_name declaration)
   in
-  check string "the refused write left the bytes alone" content (Fs_compat.load_file path);
-  (match
-     Masc.Person_keeper_declaration.commit
-       ~base_path
-       ~engine_name:"kp-refused"
-       ~content:edited
-       ~replace:true
-   with
-   | Ok Masc.Person_keeper_declaration.Replaced -> ()
-   | Ok _ -> fail "an explicit replace has to report Replaced"
-   | Error error -> fail (Masc.Person_keeper_declaration.error_message error));
-  check string "an explicit replace writes the new bytes" edited (Fs_compat.load_file path)
+  let described = function
+    | Ok Person.Created -> "created"
+    | Ok Person.Already_present -> "already present"
+    | Error (Person.Other_values_present _) -> "other values present"
+    | Error error -> Person.error_message error
+  in
+  let check_round what engine_name first second expected =
+    let one, other = Eio.Fiber.pair (commit engine_name first) (commit engine_name second) in
+    check
+      (list string)
+      what
+      expected
+      (List.sort String.compare [ described one; described other ])
+  in
+  for round = 1 to 20 do
+    check_round
+      "two requests of one choice"
+      (Printf.sprintf "kp-same-%d" round)
+      "Same words."
+      "Same words."
+      [ "already present"; "created" ];
+    check_round
+      "two requests of two choices"
+      (Printf.sprintf "kp-other-%d" round)
+      "First words."
+      "Second words."
+      [ "created"; "other values present" ]
+  done
 ;;
 
 let test_person_keeper_declaration_write_refuses_a_name_that_is_not_a_component () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir:_ ->
-  let content = Masc.Person_keeper_declaration.content () in
+  let declaration = accepted (person_declaration ()) in
   List.iter
     (fun name ->
-       match
-         Masc.Person_keeper_declaration.commit ~base_path ~engine_name:name ~content ~replace:false
-       with
-       | Error (Masc.Person_keeper_declaration.Name_not_a_file_component refused) ->
+       match Person.commit ~base_path ~engine_name:name declaration with
+       | Error (Person.Name_not_a_file_component refused) ->
          check string "the refused name is the one asked for" name refused
-       | Ok _ -> failf "%S must not name a file" name
-       | Error error -> fail (Masc.Person_keeper_declaration.error_message error))
+       | Ok (Person.Created | Person.Already_present) -> failf "%S must not name a file" name
+       | Error error -> fail (Person.error_message error))
     [ "../escaped"; "nested/name"; ".."; "."; "" ]
-;;
-
-let test_person_keeper_declaration_write_refuses_bytes_the_loader_refuses () =
-  with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir:_ ->
-  let refusing = "[keeper]\nname = \"another\"\n" in
-  (match
-     Masc.Person_keeper_declaration.commit
-       ~base_path
-       ~engine_name:"kp-unloadable"
-       ~content:refusing
-       ~replace:false
-   with
-   | Error (Masc.Person_keeper_declaration.Declaration_refused _) -> ()
-   | Ok _ -> fail "a declaration the loader refuses must not be written"
-   | Error error -> fail ("expected a refusal, got: " ^ Masc.Person_keeper_declaration.error_message error));
-  let path =
-    match Masc.Person_keeper_declaration.path_for ~base_path ~engine_name:"kp-unloadable" with
-    | Ok path -> path
-    | Error error -> fail (Masc.Person_keeper_declaration.error_message error)
-  in
-  check bool "nothing reached the disk" true (not (Sys.file_exists path))
 ;;
 
 let () =
@@ -2485,16 +2527,18 @@ let () =
             test_keeper_config_directory_probe_is_typed;
           test_case "a person's Keeper declaration loads" `Quick
             test_person_keeper_declaration_loads;
-          test_case "a person's Keeper declaration is written once" `Quick
-            test_person_keeper_declaration_write_creates_and_reads_back;
-          test_case "a creation retry answers the same thing" `Quick
-            test_person_keeper_declaration_write_retry_is_the_same_answer;
-          test_case "a different declaration is refused, an explicit replace is not" `Quick
-            test_person_keeper_declaration_write_refuses_a_different_declaration;
+          test_case "a person's Keeper declaration carries the owner's choices" `Quick
+            test_person_keeper_declaration_carries_the_owners_choices;
+          test_case "text the engine refuses makes no declaration" `Quick
+            test_person_keeper_declaration_refuses_text_the_engine_refuses;
+          test_case "a person's Keeper declaration is written" `Quick
+            test_person_keeper_declaration_write_creates;
+          test_case "a declaration that is there is compared by what the owner chose" `Quick
+            test_person_keeper_declaration_compares_what_the_owner_chose;
+          test_case "two writers at once leave one declaration" `Quick
+            test_person_keeper_declaration_settles_two_writers;
           test_case "an engine name that is not a path component is refused" `Quick
             test_person_keeper_declaration_write_refuses_a_name_that_is_not_a_component;
-          test_case "bytes the loader refuses never reach the disk" `Quick
-            test_person_keeper_declaration_write_refuses_bytes_the_loader_refuses;
         ] );
       ( "discovery",
         [

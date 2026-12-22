@@ -666,6 +666,9 @@ type orders =
   }
 [@@deriving show, eq]
 
+val described_model : service -> string -> service_model option
+(** What the service's own table says of the model with this name. *)
+
 val no_orders : orders
 
 val reasoning_of_step :

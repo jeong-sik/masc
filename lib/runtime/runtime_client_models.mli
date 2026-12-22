@@ -28,6 +28,15 @@ val context_in_snapshot :
     model name. A provider sees its own rows and its permitted bare models.
     Client suggestions, when requested, further narrow that same selection. *)
 
+val efforts_in_snapshot :
+  ?client:client ->
+  ?provider:string ->
+  Llm_provider.Catalog_snapshot.t ->
+  string ->
+  Llm_provider.Reasoning_effort.t list option
+(** The efforts the same rows accept. [None] when they disagree or do not
+    say. *)
+
 val models_for_snapshot :
   client -> Llm_provider.Catalog_snapshot.t -> (model list, string) result
 (** Read only the selected model catalog. Missing declarations are an error. *)

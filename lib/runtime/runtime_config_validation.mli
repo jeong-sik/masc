@@ -15,11 +15,11 @@ val find_declared_lane : Runtime_lane.t list -> string -> Runtime_lane.t option
 val validate_no_dangling_bindings :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
   (unit, Runtime_config_error.load_failure) result
-val turned_off :
+val walked_past :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list -> string -> bool
-(** Whether the operator turned this id's binding or provider off
-    ([Binding_disabled], [Provider_disabled]): a choice written down in
-    runtime.toml, so a lane walks on without it. *)
+(** Whether a lane walks on without this id: the operator turned its binding or
+    provider off ([Binding_disabled], [Provider_disabled]), or this server came
+    up past the step that asks for it ([Passed_over]). *)
 
 val validate_runtime_references :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
@@ -35,15 +35,15 @@ val lanes_of_decls :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
   Runtime_instance.t list -> Runtime_schema.lane_decl list ->
   (Runtime_lane.t list, Runtime_config_error.load_failure) result
-(** Each lane keeps the candidates that run, in their order. A candidate whose
-    binding or provider the operator turned off ([Binding_disabled],
-    [Provider_disabled]) is left out. Any other unresolved candidate, or a lane
+(** Each lane keeps the candidates that run, in their order. A candidate that
+    is {!walked_past} is left out. Any other unresolved candidate, or a lane
     left with none, is [Lane_candidate_unresolved]. *)
 
-val turned_off_lane_candidates :
+val candidates_walked_past :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list ->
-  Runtime_schema.lane_decl list -> (string * string list) list
-(** For each lane that names one, the candidates the operator turned off. *)
+  Runtime_schema.lane_decl list ->
+  (string * (string * Runtime_config_error.drop_reason) list) list
+(** For each lane that names one, the candidates it walks on without, and why. *)
 
 val steps_nobody_answers : Runtime_schema.orders -> (string * Runtime_service.t) list
 (** The steps no account is there to answer, each by its place in the file and
@@ -54,6 +54,27 @@ val validate_runtime_max_context : Runtime_instance.t list -> (unit, Runtime_con
     whose resolved window is below
     {!Runtime_claude_code.autocompact_window_floor_tokens}: that client takes
     no such window. *)
+val window_below_client_floor : Runtime_instance.t -> int option
+(** The resolved window of a Claude Code runtime when its client takes no such
+    window. *)
+
+(** Admission's own reason, by what the row would have to state. *)
+type request_refusal =
+  | Levels_unsaid of string
+      (** The efforts the model takes, or among them the one the request asks. *)
+  | Control_unsaid of string  (** How the service is told to reason or to stop. *)
+  | Reasoning_unsaid
+      (** Whether the model reasons: the row turns it on or off, and the request
+          would go out without the switch. *)
+  | Not_taken of string
+      (** Nothing. Anthropic's and Gemini's wires take their switch from the
+          catalog alone. *)
+
+val request_refusal : Runtime_instance.t -> request_refusal option
+(** Why the request an [Agent_core] runtime sends cannot go out, with its row's
+    thinking applied as a turn applies it. [None] for an official client, which
+    builds its own request. *)
+
 val validate_runtime_thinking_requests :
   Runtime_instance.t list -> (unit, Runtime_config_error.load_failure) result
 (** Refuse every [Agent_core] runtime whose model row decides its own thinking

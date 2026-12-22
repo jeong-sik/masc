@@ -9,6 +9,7 @@ type drop_reason =
       ; refusal : Runtime_adapter.catalog_provider_refusal
       }
   | Execution_unbuildable of string (* adapter's own reason *)
+  | Passed_over
 
 let string_of_drop_reason = function
   | Binding_disabled -> "binding is disabled by runtime.toml"
@@ -16,6 +17,7 @@ let string_of_drop_reason = function
   | Provider_not_declared id -> Printf.sprintf "provider not found: %s" id
   | Model_not_declared id -> Printf.sprintf "model not found: %s" id
   | Execution_unbuildable reason -> reason
+  | Passed_over -> "the step that asks for it cannot run"
   | Catalog_provider_refused { provider_id; catalog_provider; refusal } ->
     Runtime_adapter.catalog_provider_refusal_text ~provider_id ~catalog_provider refusal
 ;;
@@ -78,6 +80,26 @@ type spare_lane_refusal =
   | Spare_names_exact_lane
   | Spare_names_runtime
 
+(* What a step of an order asks for that its service cannot do. *)
+type step_fault =
+  | Unknown_service
+  | Unknown_window
+  | Effort_not_taken of Llm_provider.Reasoning_effort.t list
+  | Window_below_client_floor of
+      { window : int
+      ; floor : int
+      }
+  | Request_refused of string
+
+type order_refusal =
+  | Service_table_unknown of Runtime_service.t
+  | Step_refused of
+      { order : string
+      ; index : int
+      ; step : Runtime_schema.order_step
+      ; fault : step_fault
+      }
+
 (* The ways loading runtime.toml fails, closed so a consumer decides per case
    instead of matching rendered text — the contract [drop_reason] already keeps
    one level down. [Toml_unparsable] is the single case whose text comes from
@@ -86,6 +108,7 @@ type spare_lane_refusal =
 type load_failure =
   | Toml_unparsable of Runtime_toml.parse_error list
   | Undeclared_bindings of (string * drop_reason) list
+  | Orders_refused of order_refusal list
   | Default_runtime_absent
   | Default_runtime_unresolved of resolution_failure
   | Spare_lane_refused of
@@ -123,8 +146,9 @@ type load_failure =
    id happens to be referenced by an assignment, route, or lane. Reporting it
    here — at load, over the whole binding list — is what makes the absence
    visible without a reference to hang the message on (masc#28403).
-   [Binding_disabled], [Provider_disabled] and [Execution_unbuildable] stay
-   non-fatal: a binding MASC cannot run is excluded rather than fatal. *)
+   [Binding_disabled], [Provider_disabled], [Execution_unbuildable] and
+   [Passed_over] stay non-fatal: a binding MASC cannot run is excluded rather
+   than fatal. *)
 let dangling_reference_reason = function
   | Provider_not_declared id ->
     Some (Printf.sprintf "names provider %S, which has no [providers.%s] row" id id)
@@ -136,7 +160,7 @@ let dangling_reference_reason = function
      beside it is the same choice made twice, and the loader refuses it rather
      than dropping the binding the operator just opted in. *)
   | Catalog_provider_refused _ as reason -> Some (string_of_drop_reason reason)
-  | Binding_disabled | Provider_disabled _ | Execution_unbuildable _ -> None
+  | Binding_disabled | Provider_disabled _ | Execution_unbuildable _ | Passed_over -> None
 ;;
 
 let resolution_of ~(dropped_bindings : (string * drop_reason) list)
@@ -184,19 +208,79 @@ let exact_slot_body_deadline_gap_to_yojson (gap : exact_slot_body_deadline_gap) 
 
 let max_concurrent_key = Runtime_number_key.(name Max_concurrent)
 
+let error_of_order_refusal refusal : Runtime_toml.parse_error =
+  let nobody = "no account answers for it, and the catalog has no provider of that name" in
+  match refusal with
+  | Service_table_unknown service ->
+    { path = Runtime_toml_services.service_path service; message = nobody }
+  | Step_refused { order; index; step; fault } ->
+    let path = Runtime_toml_orders.step_path ~order index in
+    let key name = Runtime_toml_base.dotted [ path; name ] in
+    let service = Runtime_service.name step.service in
+    (match fault with
+     | Unknown_service -> { path = key Runtime_toml_orders.service_key; message = nobody }
+     | Unknown_window ->
+       let facts =
+         match step.service with
+         | Http _ -> [ Runtime_toml_orders.max_context_key; Runtime_toml_services.tools_support_key ]
+         | Claude_code | Codex | Acp _ -> [ Runtime_toml_orders.max_context_key ]
+       in
+       { path = key Runtime_toml_orders.model_key
+       ; message =
+           Printf.sprintf
+             "the catalog does not say how large a window %S has at %s; state its %s in [%s]"
+             step.model
+             service
+             (String.concat " and " facts)
+             (Runtime_toml_services.model_path step.service step.model)
+       }
+     | Effort_not_taken [] ->
+       { path = key Runtime_toml_orders.effort_key
+       ; message = Printf.sprintf "%S takes no effort at %s; leave it out" step.model service
+       }
+     | Effort_not_taken (_ :: _ as takes) ->
+       { path = key Runtime_toml_orders.effort_key
+       ; message =
+           Printf.sprintf
+             "%S takes one of %s at %s"
+             step.model
+             (String.concat ", " (List.map Llm_provider.Reasoning_effort.to_string takes))
+             service
+       }
+     | Window_below_client_floor { window; floor } ->
+       { path
+       ; message =
+           Printf.sprintf
+             "its window comes to %d tokens, and %s takes no window below %d; raise the %s that \
+              caps it"
+             window
+             service
+             floor
+             Runtime_toml_orders.max_context_key
+       }
+     | Request_refused reason ->
+       { path =
+           key
+             (match step.effort with
+              | Some _ -> Runtime_toml_orders.effort_key
+              | None -> Runtime_toml_orders.thinking_key)
+       ; message = reason
+       })
+;;
+
+let lines_of_errors errors =
+  errors
+  |> List.map (fun (e : Runtime_toml.parse_error) -> Printf.sprintf "  - %s: %s" e.path e.message)
+  |> String.concat "\n"
+;;
+
 let to_diagnostic_text ~(config_path : string) : load_failure -> string = function
   | Toml_unparsable errors ->
-    let detail =
-      errors
-      |> List.map (fun (e : Runtime_toml.parse_error) ->
-        Printf.sprintf "  - %s: %s" e.path e.message)
-      |> String.concat "\n"
-    in
     Printf.sprintf
       "runtime config parse failed (%s): %d error(s):\n%s"
       config_path
       (List.length errors)
-      detail
+      (lines_of_errors errors)
   | Undeclared_bindings dropped ->
     let dangling =
       List.filter_map
@@ -212,6 +296,11 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       config_path
       (List.length dangling)
       (String.concat "\n" dangling)
+  | Orders_refused refusals ->
+    Printf.sprintf
+      "%s: [runtime.orders] asks for what cannot answer:\n%s"
+      config_path
+      (lines_of_errors (List.map error_of_order_refusal refusals))
   | Default_runtime_absent ->
     Printf.sprintf
       "%s: [runtime].default is required (no default runtime configured; \
@@ -390,6 +479,7 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
       config_path
       (List.length errors)
   | Undeclared_bindings _
+  | Orders_refused _
   | Default_runtime_absent
   | Default_runtime_unresolved _
   | Spare_lane_refused _

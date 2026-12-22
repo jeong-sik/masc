@@ -16,7 +16,7 @@ type t =
   | Runtime_attempts_exhausted
   | Effect_review_required of
       { reason : Keeper_terminal_reason.effect_review_reason
-      ; code : Code.t
+      ; code : string
       }
   | Provider_error of Code.t
   | Unknown of { raw_error : string }
@@ -45,6 +45,7 @@ let effect_review_summary = function
     "The closing tool or its receipt failed. Check the destination before repeating the request."
 ;;
 
+let effect_review_kind = "effect_review_required"
 let effect_review_action = "review_effect_before_retry"
 
 let summary = function
@@ -76,7 +77,8 @@ let to_wire = function
   | Input_required -> "input_required"
   | External_cancel -> "external_cancel"
   | Runtime_attempts_exhausted -> "runtime_attempts_exhausted"
-  | Effect_review_required { code; _ } | Provider_error code -> Code.to_wire code
+  | Effect_review_required { code; _ } -> code
+  | Provider_error code -> Code.to_wire code
   | Unknown { raw_error } -> raw_error
 ;;
 
@@ -137,7 +139,7 @@ let equal a b =
   | External_cancel, External_cancel
   | Runtime_attempts_exhausted, Runtime_attempts_exhausted -> true
   | Effect_review_required a, Effect_review_required b ->
-    a.reason = b.reason && String.equal (Code.to_wire a.code) (Code.to_wire b.code)
+    a.reason = b.reason && String.equal a.code b.code
   | Provider_error a, Provider_error b -> String.equal (Code.to_wire a) (Code.to_wire b)
   | Unknown a, Unknown b -> String.equal a.raw_error b.raw_error
   | ( Success

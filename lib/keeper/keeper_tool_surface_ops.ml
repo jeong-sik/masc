@@ -246,6 +246,7 @@ let keeper_list_error_row_json ?persisted_meta ?profile_group ~runtime_class con
 let keeper_failure_cause = function
   | Keeper_registry.Turn_consecutive_failures _ -> "turn"
   | Keeper_registry.Provider_runtime_error _ -> "provider"
+  | Keeper_registry.Turn_effect_review _ -> Keeper_turn_disposition.effect_review_kind
   | Keeper_registry.Turn_configuration_error _ -> "configuration"
   | Keeper_registry.Fiber_unresolved _ -> "fiber"
   | Keeper_registry.Exception _ -> "exception"
@@ -483,7 +484,7 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   (* The machine wire a human-sentence summary replaced. The TUI draws it
      dimmed under the sentence, so the row carries it beside the summary. *)
   let runtime_blocker_signature =
-    Option.bind runtime_blocker (fun blocker -> blocker.Keeper_status_bridge.signature)
+    Option.bind runtime_blocker Keeper_status_bridge.runtime_blocker_signature
   in
   let latest_receipt = Keeper_execution_receipt.latest_json config meta.name in
   let runtime_lane =

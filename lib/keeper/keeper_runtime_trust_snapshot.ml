@@ -109,6 +109,7 @@ let disposition_of_runtime_blocker_class
   | Keeper_status_bridge.Blocked_by_heartbeat_failures
   | Keeper_status_bridge.Blocked_by_turn_failures
   | Keeper_status_bridge.Blocked_by_provider_runtime_error
+  | Keeper_status_bridge.Blocked_by_effect_review
   | Keeper_status_bridge.Blocked_by_turn_configuration_error
   | Keeper_status_bridge.Blocked_by_exception
   | Keeper_status_bridge.Blocked_by_operator_interrupt
@@ -118,10 +119,15 @@ let disposition_of_runtime_blocker_class
 let terminal_reason_of_runtime_blocker
       (blocker : Keeper_status_bridge.runtime_blocker_surface)
   =
-  Keeper_turn_terminal.of_disposition
-    ~source:"runtime_blocker"
-    ~summary:(Lazy.force blocker.summary)
-    (disposition_of_runtime_blocker_class blocker.blocker_class)
+  let disposition =
+    match blocker.diagnostic with
+    | Some (Keeper_status_bridge_blocker.Effect_review { reason; code; _ }) ->
+      Keeper_turn_disposition.Effect_review_required { reason; code }
+    | Some (Keeper_status_bridge_blocker.Provider_signature _) | None ->
+      disposition_of_runtime_blocker_class blocker.blocker_class
+  in
+  Keeper_turn_terminal.of_disposition ~source:"runtime_blocker"
+    ~summary:(Lazy.force blocker.summary) disposition
 
 let current_receipt_for_runtime_state ~runtime_blocker latest_receipt =
   match runtime_blocker with

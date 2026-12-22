@@ -64,8 +64,21 @@ if (values.help) {
     + '  --session directory opens a saved waveform/MIDI timeline; --session-root sets the take folder.\n'
     + '  --devices lists CoreAudio devices and CoreMIDI inputs/outputs on macOS.\n'
     + '  --check validates; --render output.png, --audio output.wav and --export-midi output.mid export using alphaTab 1.8.4.\n'
+    + '  --soundfont PATH makes --audio play that SoundFont with fluidsynth; without it alphaTab plays its own.\n'
     + '  --audio-max-bytes N stops --audio before the WAV passes N bytes and exits 73.')
   process.exit(0)
+}
+
+// Plays a MIDI source document into the --audio file and says what played it.
+async function exportAudio(source, options) {
+  if (values.soundfont) {
+    const { exportFluidWave } = await import('./fluid-wave.mjs')
+    const { durationMs } = await exportFluidWave(source, values.audio, { soundfontPath: values.soundfont, ...options })
+    return { durationMs, audio: { engine: 'fluidsynth', soundfont: basename(values.soundfont) } }
+  }
+  const { exportMidiWave } = await import('./audio.mjs')
+  const { durationMs } = exportMidiWave(source, values.audio, options)
+  return { durationMs, audio: { engine: 'alphaSynth', soundfont: 'sonivox.sf2' } }
 }
 
 try {
@@ -100,12 +113,10 @@ try {
       throw new Error(`--audio-max-bytes must be a positive integer, not ${limit}`)
     }
     const { engineVersion } = await import('./engine.mjs')
-    const { exportMidiWave } = await import('./audio.mjs')
     const { importMidiSource } = await import('./midi-source.mjs')
     const pattern = values['midi-pattern'] === undefined ? undefined : Number(values['midi-pattern']) - 1
-    const rendered = exportMidiWave(importMidiSource(readFileSync(values['midi-file'])), values.audio,
-      { soundfontPath: values.soundfont, pattern, maxBytes: audioMaxBytes })
-    console.log(JSON.stringify({ engine: 'alphaTab', version: engineVersion, durationMs: rendered.durationMs }))
+    const rendered = await exportAudio(importMidiSource(readFileSync(values['midi-file'])), { pattern, maxBytes: audioMaxBytes })
+    console.log(JSON.stringify({ engine: 'alphaTab', version: engineVersion, ...rendered }))
   } else if (values.sequence || values.project || values['midi-file']) {
     const { viewSequencer } = await import('./sequencer-tui.mjs')
     const initialDocument = values['midi-file'] ? (await import('./midi-import.mjs')).importMidiDocument(readFileSync(values['midi-file']), { name: basename(values['midi-file']) }) : undefined
@@ -147,16 +158,17 @@ try {
       throw Object.assign(error, { exitCode: 65 })
     }
     if (values.render) writeFileSync(values.render, renderScore(sources[index]).pages[0].png, { flag: 'wx', mode: 0o600 })
-    if (values['export-midi']) {
+    let audio
+    if (values['export-midi'] || values.audio) {
       const { scoreMidi } = await import('./score-midi.mjs')
-      const { exportMidiSource } = await import('./midi-source.mjs')
-      writeFileSync(values['export-midi'], exportMidiSource(scoreMidi(sources[index])), { flag: 'wx', mode: 0o600 })
+      const midi = scoreMidi(sources[index])
+      if (values['export-midi']) {
+        const { exportMidiSource } = await import('./midi-source.mjs')
+        writeFileSync(values['export-midi'], exportMidiSource(midi), { flag: 'wx', mode: 0o600 })
+      }
+      if (values.audio) ({ audio } = await exportAudio(midi, { maxBytes: audioMaxBytes }))
     }
-    if (values.audio) {
-      const { exportWave } = await import('./audio.mjs')
-      exportWave(sources[index], values.audio, { soundfontPath: values.soundfont, maxBytes: audioMaxBytes })
-    }
-    console.log(JSON.stringify({ engine: 'alphaTab', version: engineVersion, title: score.title, tracks: score.tracks.length, bars: score.masterBars.length }))
+    console.log(JSON.stringify({ engine: 'alphaTab', version: engineVersion, title: score.title, tracks: score.tracks.length, bars: score.masterBars.length, audio }))
   } else {
     await viewScores(sources, index)
   }

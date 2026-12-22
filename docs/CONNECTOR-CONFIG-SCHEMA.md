@@ -219,13 +219,17 @@ approval and goes out as a file instead.
 
 A Keeper that writes music in alphaTex makes these files with
 `keeper_music_render`: a PNG of the score (staff and tab), a `.mid` and, on
-request, WAV audio, each returned as an `attachment_id`. A render whose
-files pass the attachment store's limits (20 MiB a file, and 20 MiB of a
-Keeper's temporary attachments together) is refused with nothing stored,
-before the server reads the files. WAV grows with the music, so the tool
-passes the largest WAV the store could keep (the smaller of the per-file
-limit and the Keeper's temporary budget) to `masc-alphatex`, which stops
-writing at it and removes the partial file. The tool runs the server
+request, WAV audio, each returned as an `attachment_id`. FluidSynth
+(`fluidsynth` on the server's `PATH`) plays the WAV with the SoundFont that
+runtime.toml's `[tui] midi_soundfont` names; without that setting alphaTab
+plays it with its small built-in one, and the result's `audio` field says
+which. A SoundFont the host cannot play fails the audio, not the score or the
+`.mid`. A render whose files pass the attachment store's limits (20 MiB a
+file, and 20 MiB of a Keeper's temporary attachments together) is refused with
+nothing stored, before the server reads the files. WAV grows with the music,
+so the tool passes the largest WAV the store could keep (the smaller of the
+per-file limit and the Keeper's temporary budget) to `masc-alphatex`, which
+leaves no file when the music is longer than that. The tool runs the server
 host's `masc-alphatex`, so an operator installs or updates it with
 `scripts/install-alphatex.sh`; without it the tool reports a missing
 dependency.

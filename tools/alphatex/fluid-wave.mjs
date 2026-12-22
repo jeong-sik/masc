@@ -1,0 +1,154 @@
+// A WAV of a MIDI performance, played by the host's `fluidsynth` with a
+// SoundFont of the operator's. It writes float samples to files; this module
+// adds up the ports, ends the sound, levels it and writes the WAV.
+import { spawn } from 'node:child_process'
+import { closeSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { audioTooLarge, waveHeaderBytes, writeExporterWave } from './audio.mjs'
+import { exportMidiSource, exportMidiSourcePattern, importMidiSource, midiSourceFromEvents, midiSourcePattern } from './midi-source.mjs'
+
+// sysexits EX_UNAVAILABLE: this host cannot play the SoundFont it was given.
+// An operator fixes that; the score is not at fault.
+export const exitSoundFontUnplayable = 69
+
+const unplayable = message => Object.assign(new Error(message), { exitCode: exitSoundFontUnplayable })
+
+const sampleRate = 44100
+const channels = 2
+const frameBytes = channels * Int16Array.BYTES_PER_ELEMENT
+const blockFrames = 4096
+const stderrMaxLength = 4096
+
+const decibels = db => 10 ** (db / 20)
+// FluidSynth's own level depends on the SoundFont and on how many parts sound
+// together, so a fixed gain is either faint or clipped. The loudest sample is
+// set here instead.
+const peakLevel = decibels(-1)
+// A 16-bit WAV at FluidSynth's own level would hold only zeros under this. A
+// score with every part muted still leaves about -114 dB, which must not be
+// raised to the level above.
+const silence = 1 / 32767
+// After the last event fluidsynth keeps rendering while held voices and reverb
+// die away. The sound ends where it stays this far under the loudest sample.
+const tailLevel = decibels(-60)
+const fadeFrames = sampleRate / 20
+
+// fluidsynth takes a MIDI file in the font's place for one more song to play,
+// and plays it without any font.
+function requireSoundFont(path) {
+  const head = Buffer.alloc(12)
+  try {
+    const file = openSync(path, 'r')
+    try { readSync(file, head) } finally { closeSync(file) }
+  } catch (error) { throw unplayable(`the SoundFont cannot be read: ${error.message}`) }
+  if (head.toString('latin1', 0, 4) !== 'RIFF' || head.toString('latin1', 8) !== 'sfbk') {
+    throw unplayable(`${path} is not a SoundFont`)
+  }
+}
+
+// A bank number for channel 10, which soundfont_host.py leaves out as well: it
+// takes the channel off the drum kit.
+const drumBank = ({ kind, bytes }) => kind === 'channel' && bytes[0] === 0xb9 && (bytes[1] === 0 || bytes[1] === 32)
+
+// fluidsynth has sixteen channels and passes over MIDI ports, so every port is
+// a file of its own, with the whole performance's tempo and length.
+function portFiles({ events, ticks, timing }) {
+  const played = events.filter(event => event.kind === 'meta' ? event.type === 0x51 : !drumBank(event))
+  const ports = new Set(played.filter(event => event.kind === 'channel').map(event => event.port))
+  return [...ports].map(port => exportMidiSource(midiSourceFromEvents([
+    ...played.filter(event => event.kind === 'meta' || event.port === port),
+    { tick: ticks, kind: 'meta', type: 0x2f, data: [] },
+  ], { ppq: timing.ppq })))
+}
+
+function play(midiPath, samplesPath, soundfontPath, home) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('fluidsynth', ['-q', '-n', '-i', '-r', String(sampleRate),
+      '-O', 'float', '-o', 'audio.file.endian=little', '-T', 'raw', '-F', samplesPath,
+      // Bank numbers as alphaTab writes them and soundfont_host.py reads them.
+      '-o', 'synth.midi-bank-select=mma',
+      // Load the instruments that play, not the whole font.
+      '-o', 'synth.dynamic-sample-loading=1',
+      // Before 2.6.0 fluidsynth plays this one when it cannot load the other.
+      '-o', 'synth.default-soundfont=',
+      soundfontPath, midiPath],
+    // ~/.fluidsynth may load further fonts, which would play over this one.
+    { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, HOME: home } })
+    let stderr = ''
+    child.stderr.setEncoding('utf8').on('data', text => { stderr = (stderr + text).slice(0, stderrMaxLength) })
+    child.on('error', error => reject(unplayable(error.code === 'ENOENT'
+      ? 'fluidsynth, which plays the SoundFont, is not on PATH (macOS: brew install fluid-synth)'
+      : `fluidsynth did not start: ${error.message}`)))
+    child.on('close', (code, signal) => code === 0 ? resolve(stderr.trim())
+      : reject(unplayable(`fluidsynth ended with ${signal ?? code}: ${stderr.trim()}`)))
+  })
+}
+
+// The samples of all files added up, a block at a time.
+function* mixed(paths) {
+  const files = paths.map(path => openSync(path, 'r'))
+  try {
+    const part = new Float32Array(blockFrames * channels), bytes = new Uint8Array(part.buffer)
+    for (let playing = true; playing;) {
+      const samples = new Float32Array(part.length)
+      playing = false
+      for (const file of files) {
+        const count = readSync(file, bytes) / part.BYTES_PER_ELEMENT
+        for (let i = 0; i < count; i++) samples[i] += part[i]
+        playing ||= count > 0
+      }
+      if (playing) yield samples
+    }
+  } finally { for (const file of files) closeSync(file) }
+}
+
+const loudest = values => values.reduce((peak, value) => Math.max(peak, Math.abs(value)), 0)
+
+// `source` is a MIDI source document. [maxBytes] bounds the whole file, header
+// included. A score that plays longer than that is refused before it is
+// played; one that fits keeps as much of its last note's ring as the limit
+// leaves.
+export async function exportFluidWave(source, path, { soundfontPath, pattern, maxBytes } = {}) {
+  const font = resolve(soundfontPath)
+  requireSoundFont(font)
+  // One pattern, in ticks of a quarter note whatever clock the file has.
+  const performance = midiSourcePattern(importMidiSource(exportMidiSourcePattern(source, { pattern })))
+  const written = Math.ceil(performance.seconds * sampleRate)
+  const mostFrames = maxBytes === undefined ? Infinity : Math.floor((maxBytes - waveHeaderBytes) / frameBytes)
+  if (written > mostFrames) throw audioTooLarge(maxBytes, Math.max(0, mostFrames) / sampleRate)
+
+  // Beside the output, so a caller that stops the export and removes its folder
+  // leaves nothing.
+  const directory = mkdtempSync(join(dirname(path), '.fluid-wave-'))
+  try {
+    const played = [], messages = []
+    for (const [index, bytes] of portFiles(performance).entries()) {
+      const midiPath = join(directory, `${index}.mid`), samplesPath = join(directory, `${index}.raw`)
+      writeFileSync(midiPath, bytes)
+      messages.push(await play(midiPath, samplesPath, font, directory))
+      played.push(samplesPath)
+    }
+    const peaks = Array.from(mixed(played), loudest), peak = loudest(peaks)
+    const silent = peak < silence
+    if (silent && performance.notes.length > 0) {
+      throw new Error([`${basename(font)} made no sound for this score`, ...messages.filter(Boolean)].join(': '))
+    }
+    const ringing = (peaks.findLastIndex(value => value > peak * tailLevel) + 1) * blockFrames
+    const frames = Math.min(mostFrames, Math.max(written, ringing))
+    const gain = silent ? 0 : peakLevel / peak
+    const blocks = mixed(played)
+    let from = 0
+    try {
+      return writeExporterWave({ render() {
+        if (from >= frames) return
+        const samples = blocks.next().value ?? new Float32Array(blockFrames * channels)
+        for (let i = 0; i < samples.length; i++) {
+          const left = frames - from - Math.floor(i / channels)
+          samples[i] *= gain * Math.min(1, Math.max(0, left) / fadeFrames)
+        }
+        from += blockFrames
+        return { samples }
+      } }, path, { sampleRate, frames, maxBytes })
+    } finally { blocks.return() }
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+}

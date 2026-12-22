@@ -10,6 +10,13 @@ import struct
 import sys
 
 
+# A SoundFont keeps its drum kits in bank 128, where FluidSynth starts channel
+# 10. MIDI files name bank 0 there for the standard kit, and FluidSynth would
+# take the channel to the piano's bank.
+DRUM_CHANNEL = 9
+BANK_SELECT = (0, 32)
+
+
 def digest(path):
     h = hashlib.sha256()
     with open(path, 'rb') as stream:
@@ -93,7 +100,8 @@ class Engine:
             elif status == 160:
                 result = self.key_pressure(synth, channel, data[1], data[2])
             elif status == 176:
-                result = self.cc(synth, channel, data[1], data[2])
+                kit = channel == DRUM_CHANNEL and data[1] in BANK_SELECT
+                result = 0 if kit else self.cc(synth, channel, data[1], data[2])
             elif status == 192:
                 result = self.program(synth, channel, data[1])
             elif status == 208:

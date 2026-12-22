@@ -226,12 +226,14 @@ val adapter_loop :
     The selected attempt can carry external links and images as blocks
     and Keeper-generated attachments and voice as file uploads. A media-only
     reply sends them on their own. A restart or terminal external post
-    sends none. A status outcome sends only its status block.
+    sends none. The selected attempt decides whether its status carries media.
     [Tool_context_block] stays out of the conversation.
 
     [base_url] identifies the local server for attachment URLs. The default
     is {!Env_config_core.masc_http_base_url}. Failed uploads and missing
-    files fail delivery without posting a local URL.
+    files never post a local URL. After a text that arrived, one message
+    reports the number of missing files ({!Keeper_chat_left_out}). A missing
+    file fails a media-only reply and any reply where this notice fails.
 
     [on_upload] receives one result per file group before [on_visible_reply],
     after any rate-limit wait. The callback only collects observations and

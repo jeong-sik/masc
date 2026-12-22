@@ -6,10 +6,15 @@ type destination =
   { base_path : string
   ; keeper_name : string }
 
+type file =
+  { coverage : Visual.coverage
+  ; upload : Discord.upload }
+
 type write =
   | Embed of Discord.embed
-  | Upload of Keeper_chat_discord_visuals.coverage * Discord.upload * Discord.upload list
+  | Upload of file * file list
   | Refused of Visual.coverage * Discord.error
+  | Unread of Discord.error
 
 module Seen = Set.Make (String)
 
@@ -26,8 +31,7 @@ let create ?destination ?base_url () =
   { destination; base_url; files = Media.empty; prepared = None
   ; figures = []; seen = Seen.empty; writes_rev = [] }
 
-let refuse ?(coverage = Visual.Complete_text) reason =
-  Refused (coverage, Discord.Request_refused reason)
+let refuse coverage reason = Refused (coverage, Discord.Request_refused reason)
 
 let queue t write = t.writes_rev <- write :: t.writes_rev
 
@@ -138,14 +142,16 @@ let finish t ~reply_to_message_id =
       (List.rev_map (fun item -> Visual.Complete_text, upload item) (prepared_files t))
       (List.map (fun (coverage, file) -> coverage, Ok file) t.figures)
   in
+  let file (coverage, checked) =
+    Result.map (fun upload -> { coverage; upload }) checked
+  in
   let rec collect rev = function
     | [] -> Ok (List.rev rev)
-    | (_, Error detail) :: _ -> Error detail
-    | (_, Ok file) :: rest -> collect (file :: rev) rest
+    | candidate :: rest -> Result.bind (file candidate) (fun file -> collect (file :: rev) rest)
   in
-  let batch (_, first) rest =
+  let batch first rest =
     let open Result.Syntax in
-    let* first = first in
+    let* first = file first in
     let* rest = collect [] rest in
     Ok (first, rest)
   in
@@ -153,24 +159,20 @@ let finish t ~reply_to_message_id =
     let outcome =
       let open Result.Syntax in
       let* first, rest = batch first rest in
-      let files = Discord.metadata_of_upload first, List.map Discord.metadata_of_upload rest in
+      let metadata (file : file) = Discord.metadata_of_upload file.upload in
+      let files = metadata first, List.map metadata rest in
       Discord.preflight_files ?reply_to_message_id ~files ()
     in
     match outcome with Ok () -> None | Error detail -> Some detail
   in
   let write = function
-    | Connector_laws.Upload_refused ((coverage, _), reason) -> refuse ~coverage reason
-    | Upload_batch ((coverage, _ as first), rest) ->
-      let coverage =
-        if List.exists (fun (c, _) -> c = Visual.Table_in_upload) rest
-        then Visual.Table_in_upload
-        else coverage
-      in
+    | Connector_laws.Upload_refused ((coverage, _), reason) -> [ refuse coverage reason ]
+    | Upload_batch (first, rest) ->
       match batch first rest with
-      | Ok (file, files) -> Upload (coverage, file, files)
-      | Error reason -> refuse ~coverage reason
+      | Ok (first, rest) -> [ Upload (first, rest) ]
+      | Error reason -> List.map (fun (coverage, _) -> refuse coverage reason) (first :: rest)
   in
-  let files = List.map write (Connector_laws.group_uploads check candidates) in
-  let missed = List.map (fun reason -> refuse reason) (Media.refusals t.files) in
+  let files = List.concat_map write (Connector_laws.group_uploads check candidates) in
+  let missed = List.map (fun reason -> Unread (Discord.Request_refused reason)) (Media.refusals t.files) in
   List.rev_append t.writes_rev (missed @ files)
 ;;

@@ -121,6 +121,7 @@ let redacted_http_url_opt url =
     url
 
 module Reply_media = Keeper_chat_reply_media
+module Left_out = Keeper_chat_left_out
 
 (* ── Rich block builders ─────────────────────────────────────────── *)
 
@@ -1151,6 +1152,8 @@ let adapter_loop_with_transport
         Connector_laws.No_evidence
       | Maybe_applied _ -> Uncertain) (writing request)
   in
+  (* A remark beside the reply. It is no evidence that the reply arrived. *)
+  let remark ~content = send_plain ~on_post:ignore ~content in
   let send_plain ~content = observe_post (fun () -> send_plain ~on_post ~content) in
   let send_blocks ~content ~blocks =
     observe_post (fun () -> send_blocks ~on_post ~content ~blocks) in
@@ -1281,6 +1284,14 @@ let adapter_loop_with_transport
   let remember_media_error error =
     if Option.is_none !media_error then media_error := Some error
   in
+  (* Files that only supplement a text. The channel hears which are missing,
+     and the first failure counts only when it cannot be told. *)
+  let left_out = ref Left_out.empty in
+  let untold_error = ref None in
+  let remember_file_error ~required error =
+    if required then remember_media_error error
+    else if Option.is_none !untold_error then untold_error := Some error
+  in
   let drop_pending_media ~because =
     let count = Reply_media.count !acc_media in
     if count > 0 then
@@ -1313,7 +1324,8 @@ let adapter_loop_with_transport
       on_upload report
     in
     List.iter (fun reason ->
-      remember_media_error (Other reason);
+      remember_file_error ~required (Other reason);
+      left_out := Left_out.unread !left_out;
       record (Upload.refused Slack ~required)) (Reply_media.refusals !acc_media);
     let items =
       match base_path with
@@ -1348,13 +1360,15 @@ let adapter_loop_with_transport
         let in_flight = ref false in
         match send in_flight group with
         | files, outcome ->
-          record (Upload.slack ~required ~files outcome);
+          let report = Upload.slack ~required ~files outcome in
+          record report;
+          left_out := Left_out.files !left_out report.status ~count:report.count;
           (match outcome with
            | Ok _ -> dispatch true rest
            | Error (Slack_rest_client.Staging_failed error | Sharing_failed error) ->
              Log.Keeper.warn "keeper_chat_slack: file delivery failed (%s)"
                (Format.asprintf "%a" pp_error error);
-             remember_media_error error;
+             remember_file_error ~required error;
              dispatch uploaded rest)
         | exception exn ->
           let backtrace = Printexc.get_raw_backtrace () in
@@ -2311,6 +2325,20 @@ let adapter_loop_with_transport
                    ~event_blocks:(event_blocks @ head_feedback)))
            rest)
   in
+  (* Report missing files separately from the receipt for the text. *)
+  let tell_left_out delivery =
+    match Left_out.notice !left_out with
+    | None -> delivery
+    | Some content ->
+      match remark ~content with
+      | Ok () -> delivery
+      | Error error ->
+        Log.Keeper.warn "keeper_chat_slack: could not tell the channel of missing files: %s"
+          (Format.asprintf "%a" pp_error error);
+        match delivery, !untold_error with
+        | Ok (), Some lost -> Error lost
+        | Ok (), None | Error _, _ -> delivery
+  in
   let deliver_notice notice =
     let wire = notice_wire notice in
     let chunk = Slack_chat_stream.Markdown_text wire in
@@ -2552,13 +2580,13 @@ let adapter_loop_with_transport
           | Ok (), Some error -> Error error
           | Error _, _ | Ok (), None -> result
         in
-        settle_delivery delivery;
         (* A media-only answer needs all its files. For a text answer keep
-           the text receipt independent of any missing supplementary file. *)
-        let result =
+           the text receipt independent of any missing supplementary file.
+           A text that did not arrive says more than its missing files. *)
+        let result, tells =
           match final.projection with
-          | Some Keeper_chat_blocks.Connector_no_visible_reply | None -> delivery
-          | Some (Connector_text _ | Connector_status _) -> result
+          | Some Keeper_chat_blocks.Connector_no_visible_reply | None -> delivery, true
+          | Some (Connector_text _ | Connector_status _) -> result, Result.is_ok result
         in
         (* Only text the channel received in full names the answer; a failed
            or partial send reports its result without it. *)
@@ -2569,6 +2597,7 @@ let adapter_loop_with_transport
              | Error _ -> None
            in
            on_visible_reply ~answer result);
+        settle_delivery (if tells then tell_left_out delivery else delivery);
         end_activity ();
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->

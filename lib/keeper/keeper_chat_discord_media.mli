@@ -7,11 +7,15 @@ type destination =
   { base_path : string
   ; keeper_name : string }
 
+type file =
+  { coverage : Keeper_chat_discord_visuals.coverage
+  ; upload : Discord_rest_client.upload }
+
 type write =
   | Embed of Discord_rest_client.embed
-  | Upload of Keeper_chat_discord_visuals.coverage
-              * Discord_rest_client.upload * Discord_rest_client.upload list
+  | Upload of file * file list
   | Refused of Keeper_chat_discord_visuals.coverage * Discord_rest_client.error
+  | Unread of Discord_rest_client.error
 
 val create : ?destination:destination -> ?base_url:string -> unit -> t
 val image : t -> url:string -> caption:string option -> unit

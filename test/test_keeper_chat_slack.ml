@@ -1002,9 +1002,14 @@ let test_long_tables_reach_the_post_body_intact () =
   let escaped = List.init 100 (fun _ -> String.make 100 '&') in
   post escaped [List.take 79 escaped; List.drop 79 escaped]
 
-let test_a_table_streams_in_its_place () =
+let preview_clock () =
+  let step = Env_config_runtime.Transport.connector_preview_interval_sec () +. 1. in
   let tick = ref 0. in
-  let now () = tick := !tick +. 2.; !tick in
+  fun () -> tick := !tick +. step; !tick
+;;
+
+let test_a_table_streams_in_its_place () =
+  let now = preview_clock () in
   let table = table_of_values [ "10" ] in
   check (list string) "with the paragraph after it, and only feedback at the end"
     [ "start: text 1월"; "append s1: text \n\n" ^ table ^ "\n\n2월"; "stop s1 active: text  끝 +1 blocks" ]
@@ -1016,8 +1021,7 @@ let test_a_table_streams_in_its_place () =
        ; run_finished ])
 
 let test_a_long_table_precedes_the_paragraph_after_it () =
-  let tick = ref 0. in
-  let now () = tick := !tick +. 2.; !tick in
+  let now = preview_clock () in
   let values = List.init 130 (fun n -> Printf.sprintf "%03d%s" n (String.make 97 'x')) in
   let table = table_of_values values in
   let intro = "설명\n\n" in
@@ -1454,7 +1458,7 @@ let test_interrupted_stream_receipt () =
   run `Authorize [reply_details (String.make (Slack_limits.markdown_text_chars + 1) 'a'); run_finished]
     (Error Connector_laws.Possibly_visible);
   run `Wait [done_text; reply_details ~terminal_stream_scope:1 "Done."; run_finished]
-    (Error Connector_laws.Nothing_visible);
+    (Error Connector_laws.Possibly_visible);
   run `Authorize
     [E.Text_delta { text = "Done. "; response = Server_text }
     ; reply_details "Done. More follows."; run_finished]
@@ -1799,6 +1803,77 @@ let test_unconfirmed_preview_is_not_reposted () =
     (run ~append:(ended_after_one_append ())
        (tool_call 0 "Read" @ [ said 1 "Done. "; reply_details "Done."; run_finished ]))
 
+let expired_preview ~scope ~reply =
+  [ said 0 "First "; said 0 "part "; reply_details ~terminal_stream_scope:scope reply; run_finished ]
+
+let expired_text_calls ~scope ~reply ~deleted ~settles ~receipt =
+  let receipts = ref [] and opened = ref false in
+  let start ~chunks:_ =
+    if !opened then Error (Slack_chat_stream.Transport Slack_rest_client.Delivery_withdrawn)
+    else (opened := true; Ok ())
+  in
+  let refused = Error Slack_rest_client.Delivery_withdrawn in
+  let calls = stream_calls_of_run ~now:(preview_clock ()) ~start
+      ~append:(fun ~ts:_ -> Error Slack_chat_stream.Not_in_streaming_state)
+      ~delete:(fun ~ts:_ -> deleted) ~plain_result:refused ~blocks_result:refused ~settles
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+      (expired_preview ~scope ~reply) in
+  check bool "only the acknowledged prefix can affect the receipt" true
+    (!receipts = [None, Error receipt]);
+  calls
+
+let test_expired_text_receipt () =
+  let run deleted receipt =
+    expired_text_calls ~scope:0 ~reply:"First final." ~deleted ~receipt
+      ~settles:(Error Slack_rest_client.Delivery_withdrawn)
+  in
+  check (list string) "a failed delete retains the prefix, not the refused delta"
+    [ "start: text First"; "append s1: text  part"; "delete: s1"; "send blocks: First final." ]
+    (run (Error (Slack_rest_client.Other "unknown deletion")) Connector_laws.Possibly_visible);
+  check (list string) "a confirmed delete permits a fresh stream"
+    [ "start: text First"; "append s1: text  part"; "delete: s1"; "start: text First final." ]
+    (run (Ok ()) Connector_laws.Nothing_visible)
+
+let test_expired_text_ownership () =
+  let deleted = Error (Slack_rest_client.Other "unknown deletion") in
+  let run = expired_text_calls ~scope:1 ~deleted in
+  check (list string) "another response cannot claim the surviving prefix"
+    [ "start: text First"; "append s1: text  part"; "delete: s1"; "send blocks: First final." ]
+    (run ~reply:"First final." ~settles:(Error Slack_rest_client.Delivery_withdrawn)
+       ~receipt:Connector_laws.Nothing_visible);
+  check (list string) "never post a second copy of the surviving wire"
+    [ "start: text First"; "append s1: text  part"; "delete: s1" ]
+    (run ~reply:"First" ~settles:deleted ~receipt:Connector_laws.Possibly_visible)
+
+let test_expired_text_wait () =
+  Eio_main.run @@ fun _env ->
+  let module E = Masc.Keeper_chat_events in
+  let run deleted receipt =
+    interrupt_reply (fun ~notify ~on_visible_reply ->
+      let events = E.create () and expired = ref false in
+      List.iter (E.publish events)
+        (E.Run_started { run_id = "run-answer"; thread_id = "thread" }
+         :: expired_preview ~scope:0 ~reply:"First part.");
+      E.close events;
+      let stream_transport =
+        { S.start_stream = (fun ~chunks:_ -> Ok "draft")
+        ; append_stream = (fun ~ts:_ ~chunks:_ -> Error Slack_chat_stream.Not_in_streaming_state)
+        ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ -> Ok ())
+        ; delete_stream = (fun ~ts:_ -> expired := true; deleted)
+        }
+      in
+      let begin_post on_post =
+        if !expired then interrupt_post `Wait ~notify on_post
+        else on_post Slack_rest_client.In_flight
+      in
+      S.adapter_loop ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
+        ~now:(preview_clock ()) ~send_plain:(fun ~content:_ -> fail "unexpected post")
+        ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected post") ~on_visible_reply ())
+      (Error receipt)
+  in
+  run (Error (Slack_rest_client.Other "unknown deletion")) Connector_laws.Possibly_visible;
+  run (Ok ()) Connector_laws.Nothing_visible
+
 let test_surviving_preview_cannot_confirm_another_response () =
   let lost = Slack_rest_client.Other "delete unconfirmed" in
   let receipts = ref [] in
@@ -1811,6 +1886,155 @@ let test_surviving_preview_cannot_confirm_another_response () =
     [ "start: text Done."; "stop s1 processing: "; "delete: s1" ] calls;
   check bool "the retired response may still be visible but cannot be rated" true
     (!receipts = [None, Error Connector_laws.Possibly_visible])
+
+let test_retired_preview_uses_its_original_mentions () =
+  let lost = Slack_rest_client.Other "lost preview acknowledgement" in
+  let original = "Hi <@UOLD> and <@UNEW>." in
+  let run ~answer ~settles ~start_lost ~delta ~roster ~deletion =
+    let observed = ref [ "UOLD" ] and posted = ref [] and receipts = ref [] in
+    let calls =
+      stream_calls_of_run ~settles ~blocks_result:settles ~extra_mentionable:(fun () -> !observed)
+        ~start:(fun ~chunks:_ ->
+          observed := roster;
+          if start_lost then Error (Slack_chat_stream.Transport lost) else Ok ())
+        ~delete:(fun ~ts:_ -> deletion)
+        ~on_blocks:(fun blocks -> posted := blocks :: !posted)
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        (said 0 (original ^ " ") :: (if delta then [said 1 (answer ^ " ")] else [])
+         @ [ reply_details ~terminal_stream_scope:1 answer; run_finished ])
+    in
+    calls, !posted, !receipts
+  in
+  let preview = "start: text Hi <@UOLD> and &lt;@UNEW>." in
+  List.iter (fun (start_lost, delta) ->
+    let calls, _, receipts =
+      run ~start_lost ~delta ~roster:[ "UOLD"; "UNEW" ] ~answer:original
+        ~deletion:(Error lost) ~settles:(Error lost)
+    in
+    check (list string) "a roster change cannot post the preview again"
+      (if start_lost then [preview] else [preview; "stop s1 processing: "; "delete: s1"])
+      calls;
+    check bool "the retired preview cannot confirm the replacement" true
+      (receipts = [None, Error Connector_laws.Possibly_visible]))
+    [ true, false; false, true; true, true; false, false ];
+  let replacement =
+    run ~roster:[ "UNEW" ] ~answer:"Bye <@UOLD> and <@UNEW>."
+      ~deletion:(Ok ()) ~settles:(Ok ())
+  in
+  let wire = "Bye &lt;@UOLD> and <@UNEW>." in
+  let calls, _, _ = replacement ~start_lost:false ~delta:false in
+  check bool "a new stream cannot inherit an old mention" true
+    (List.mem ("start: text " ^ wire) calls);
+  let _, posted, _ = replacement ~start_lost:true ~delta:true in
+  match posted with
+  | [block :: _] ->
+    check string "a replacement post uses only the current roster" wire
+      Yojson.Safe.Util.(block |> member "text" |> to_string)
+  | _ -> fail "expected one replacement post"
+
+let lost_delta_reply ~replacement ~deleted ~answer ~confirmed =
+  let lost = Slack_rest_client.Other "append or deletion unconfirmed" in
+  let settles = if confirmed then Ok () else Error lost in
+  let original = "Done <@UOLD> and <@UNEW>." in
+  let observed = ref ["UOLD"] and receipts = ref [] in
+  let next = if replacement then [said 1 (answer ^ " ")] else [] in
+  let calls = stream_calls_of_run ~now:(preview_clock ()) ~settles
+      ~append:(fun ~ts:_ ->
+        observed := ["UNEW"];
+        Error (Slack_chat_stream.Transport lost))
+      ~delete:(fun ~ts:_ -> if deleted then Ok () else Error lost)
+      ~extra_mentionable:(fun () -> !observed)
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+      ([said 0 (original ^ " "); said 0 "Extra. "] @ next
+       @ [reply_details ~terminal_stream_scope:1 answer; run_finished])
+  in
+  calls, !receipts
+
+let test_lost_delta_keeps_both_possible_texts () =
+  let prefix = "Done <@UOLD> and <@UNEW>." in
+  List.iter (fun replacement ->
+    List.iter (fun answer ->
+      let calls, receipts =
+        lost_delta_reply ~replacement ~deleted:false ~answer ~confirmed:false
+      in
+      check (list string) "the surviving text can be the acknowledged prefix or the attempted full text"
+        [ "start: text Done <@UOLD> and &lt;@UNEW>."; "append s1: text  Extra."
+        ; "stop s1 processing: "; "delete: s1" ] calls;
+      check bool "neither copy confirms the other response" true
+        (receipts = [None, Error Connector_laws.Possibly_visible]))
+      [prefix ^ " Extra."; prefix])
+    [false; true]
+
+let test_lost_delta_permits_distinct_replacement () =
+  let prefix = "Done <@UOLD> and <@UNEW>." in
+  let run ~deleted ~suffix =
+    let calls, receipts = lost_delta_reply ~replacement:false ~deleted ~confirmed:true
+        ~answer:(prefix ^ suffix) in
+    check bool "the new response uses the current mentions" true
+      (List.mem ("start: text Done &lt;@UOLD> and <@UNEW>." ^ suffix) calls);
+    check bool "the new response is confirmed exactly once" true
+      (receipts = [Some answer_turn, Ok ()])
+  in
+  run ~deleted:true ~suffix:"";
+  run ~deleted:false ~suffix:" New ending."
+
+let interrupt_replacement point ~answer expected =
+  Eio_main.run @@ fun _env ->
+  let module E = Masc.Keeper_chat_events in
+  let observed = ref ["UOLD"] and removed = ref false and stops = ref 0 in
+  interrupt_reply (fun ~notify ~on_visible_reply ->
+    let events = E.create () in
+    List.iter (E.publish events)
+      [ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
+      ; said 0 "Done <@UOLD> and <@UNEW>. "
+      ; reply_details ~terminal_stream_scope:1 answer
+      ; run_finished ];
+    E.close events;
+    let pause () = notify (); Eio.Fiber.await_cancel () in
+    let stream_transport =
+      { S.start_stream = (fun ~chunks:_ -> observed := ["UNEW"]; Ok "draft")
+      ; append_stream = (fun ~ts:_ ~chunks:_ -> fail "unexpected append")
+      ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks:_ ~blocks:_ ~session_status:_ ->
+          incr stops;
+          if !stops > 1 then fail "duplicate stop";
+          if point = `Stop then pause () else Ok ())
+      ; delete_stream = (fun ~ts:_ ->
+          if point = `Delete then pause () else (removed := true; Ok ()))
+      }
+    in
+    let begin_post on_post =
+      if !removed then interrupt_post `Wait ~notify on_post
+      else on_post Slack_rest_client.In_flight
+    in
+    S.adapter_loop ~keeper_name:feedback_keeper ~events ~stream_transport ~begin_post
+      ~now:(preview_clock ()) ~extra_mentionable:(fun () -> !observed)
+      ~send_plain:(fun ~content:_ -> fail "unexpected post")
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "unexpected post") ~on_visible_reply ())
+    (Error expected);
+  check int "one stop" 1 !stops;
+  check bool "only an acknowledged deletion retires the copy" (point = `After_delete) !removed
+
+let test_matching_replacement_interrupted_at_stop () =
+  interrupt_replacement `Stop ~answer:"Done <@UOLD> and <@UNEW>." Connector_laws.Possibly_visible
+
+let test_matching_replacement_interrupted_at_delete () =
+  interrupt_replacement `Delete ~answer:"Done <@UOLD> and <@UNEW>." Connector_laws.Possibly_visible
+
+let test_replacement_interrupted_after_deletion () =
+  interrupt_replacement `After_delete ~answer:"Done <@UOLD> and <@UNEW>." Connector_laws.Nothing_visible;
+  interrupt_replacement `Delete ~answer:"Done <@UOLD> and <@UNEW>. Different." Connector_laws.Nothing_visible
+
+let test_trailing_space_does_not_repost_a_confirmed_answer () =
+  let receipts = ref [] in
+  let calls = stream_calls_of_run ~now:(preview_clock ())
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ -> Error Slack_chat_stream.Not_in_streaming_state)
+      ~delete:(fun ~ts:_ -> Error (Slack_rest_client.Other "deletion unconfirmed"))
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+      [said 0 "Done. "; reply_details ~terminal_stream_scope:0 "Done. \n"; run_finished] in
+  check (list string) "a refused stop cannot duplicate the accepted text"
+    ["start: text Done."; "stop s1 active:  +1 blocks"] calls;
+  check bool "the original response was fully visible" true
+    (!receipts = [Some answer_turn, Ok ()])
 
 let test_unconfirmed_append_and_delete () =
   let lost = Slack_rest_client.Other "unanswered append" in
@@ -2788,6 +3012,45 @@ let with_generated_image run =
          | Error err -> fail (Attachment_store.put_error_to_string err)
        in
        run ~base_path ~store ~tiny_png meta)
+
+let test_cancelled_file_notice_keeps_the_answer_receipt () =
+  let module E = Masc.Keeper_chat_events in
+  let module R = Slack_rest_client in
+  with_generated_image @@ fun ~base_path ~store:_ ~tiny_png:_ (meta : Attachment_store.meta) ->
+  let run ?(stream = false) text =
+    let pages = ref [] and suffix_sent = ref false in
+    let transport =
+      { S.start_stream = (fun ~chunks:_ -> Ok "preview")
+      ; append_stream = (fun ~ts:_ ~chunks:_ -> Ok ())
+      ; stop_stream = (fun ~wait:_ ~ts:_ ~chunks ~blocks:_ ~session_status:_ ->
+          suffix_sent := chunks <> []; Ok ())
+      ; delete_stream = (fun ~ts:_ -> fail "the answer was accepted")
+      }
+    in
+    let stream_transport = if stream then Some transport else None in
+    let prefix = if stream then [said 0 "First. "] else [] in
+    interrupt_reply ~answer:answer_turn (fun ~notify ~on_visible_reply ->
+      let events = E.create () in
+      List.iter (E.publish events)
+        ([ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
+         ; E.Attachment_emitted
+             { attachment_id = meta.id; role = Attachment_assistant
+             ; tool_call_id = None; caption = None } ]
+         @ prefix @ [reply_details ~terminal_stream_scope:0 text; run_finished]);
+      E.close events;
+      S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path ?stream_transport
+        ~upload_files:(fun ~on_sharing:_ _ -> Error (R.Staging_failed R.Delivery_withdrawn))
+        ~send_blocks:(fun ~content ~blocks:_ -> pages := content :: !pages; Ok ())
+        ~send_plain:(fun ~content:_ ->
+          if stream then check bool "the final suffix was accepted" true !suffix_sent
+          else check string "every page was accepted" text (String.concat "" (List.rev !pages));
+          notify ();
+          Eio.Fiber.await_cancel ())
+        ~on_visible_reply ()) (Ok ())
+  in
+  run "Answer.";
+  run (String.make (Slack_limits.markdown_text_chars + 1) 'a');
+  run ~stream:true "First. Last."
 
 let test_supplementary_file_before_refused_text () =
   let module E = Masc.Keeper_chat_events in
@@ -4545,8 +4808,25 @@ let () =
             test_past_fifty_cards_a_new_message_takes_the_open_card
         ; test_case "a refused stream sends the answer as a message" `Quick
             test_a_refused_stream_sends_the_answer_as_a_message
+        ; test_case "expired text retains its acknowledged prefix" `Quick test_expired_text_receipt
+        ; test_case "expired text cannot confirm another answer" `Quick test_expired_text_ownership
+        ; test_case "expired prefix survives an interrupted wait" `Quick test_expired_text_wait
         ; test_case "a surviving preview cannot confirm another response" `Quick
             test_surviving_preview_cannot_confirm_another_response
+        ; test_case "a retired preview uses its original mentions only for comparison" `Quick
+            test_retired_preview_uses_its_original_mentions
+        ; test_case "failed deletion can leave the last acknowledged text or the full attempted append" `Quick
+            test_lost_delta_keeps_both_possible_texts
+        ; test_case "a confirmed deletion or a distinct answer permits a new post" `Quick
+            test_lost_delta_permits_distinct_replacement
+        ; test_case "an identical replacement stops during stream retirement" `Quick
+            test_matching_replacement_interrupted_at_stop
+        ; test_case "an identical replacement stops during deletion" `Quick
+            test_matching_replacement_interrupted_at_delete
+        ; test_case "successful deletion retracts only the old preview" `Quick
+            test_replacement_interrupted_after_deletion
+        ; test_case "a whitespace suffix cannot duplicate the accepted answer" `Quick
+            test_trailing_space_does_not_repost_a_confirmed_answer
         ; test_case "an unconfirmed preview cannot repost the same answer" `Quick
             test_unconfirmed_preview_is_not_reposted
         ; test_case "an unconfirmed introduction still delivers missing table pages" `Quick
@@ -4614,6 +4894,8 @@ let () =
             test_message_body_preserves_reply_thread
         ; test_case "settled media uses file uploads and reports unavailable files" `Quick
             test_local_media_delivery
+        ; test_case "a cancelled file notice keeps the complete answer receipt" `Quick
+            test_cancelled_file_notice_keeps_the_answer_receipt
         ; test_case "a supplementary file may remain visible after Slack refuses the answer" `Quick
             test_supplementary_file_before_refused_text
         ; test_case "a tool's model-made files go with the reply" `Quick

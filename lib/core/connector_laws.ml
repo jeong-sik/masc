@@ -420,6 +420,39 @@ let failure_after = function
 | Uncertain -> Possibly_visible
 | Committed -> Possibly_visible
 
+type preview_observation =
+| No_preview
+| Accepted_preview of bool * bool
+| Uncertain_preview of bool * bool * bool * bool
+
+type preview_plan = { on_upload : effect_evidence;
+                      on_removal : effect_evidence; may_repeat : bool }
+
+(** val plan_preview : bool -> preview_observation -> preview_plan **)
+
+let plan_preview selected seen =
+  let copy =
+    match seen with
+    | No_preview -> false
+    | Accepted_preview (_, exact) -> exact
+    | Uncertain_preview (_, _, old, full) -> (||) old full
+  in
+  let evidence =
+    match seen with
+    | No_preview -> No_evidence
+    | Accepted_preview (prefix, _) ->
+      if (&&) selected prefix then Committed else No_evidence
+    | Uncertain_preview (written, attempted, _, _) ->
+      if (&&) selected written
+      then Committed
+      else if (||) copy ((&&) selected attempted)
+           then Uncertain
+           else No_evidence
+  in
+  { on_upload = evidence; on_removal =
+  (if copy then combine_effect evidence Uncertain else evidence);
+  may_repeat = copy }
+
 type 'a pending_reply =
 | No_pending_reply
 | Awaiting_reply of effect_evidence

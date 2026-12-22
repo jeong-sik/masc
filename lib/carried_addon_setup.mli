@@ -65,8 +65,9 @@ type outcome = {
       (** With [Declared], the declarations whose package choice was not read. *)
   pruned : string list;
       (** Sorted absolute paths of superseded carried package folders removed
-          after this run. Empty when any protection source cannot be read
-          completely (fail-closed). *)
+          after this run. Only a successfully installed family can retire an
+          older folder. An incomplete declaration or binding reading prevents
+          removal, as does a reference whose target cannot be established. *)
 }
 
 type error =

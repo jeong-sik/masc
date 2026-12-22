@@ -14,6 +14,7 @@ type t =
   | Observed of physical
   | Resolution of string * string option
   | Absent of string
+  | Listing of string * string option * string list
 
 let resolve_target path =
   match Unix.realpath path with
@@ -112,7 +113,14 @@ let missing path =
   in
   confirm path
 
-let list_directory path =
+let select suffix entries =
+  match suffix with
+  | None -> entries
+  | Some suffix -> List.filter (fun name -> Filename.check_suffix name suffix) entries
+
+let sorted_names fd = List.sort String.compare (names fd)
+
+let list_directory ?suffix path =
   try
     match Unix.lstat path with
     | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
@@ -126,7 +134,8 @@ let list_directory path =
           let stat = Unix.fstat fd in
           let input = {path; resolved = Some resolved; version = Version.version_of_stats stat;
                        parents = (resolved, Directory stat) :: parents} in
-          Ok (Some (Observed input, names fd)))
+          let entries = select suffix (sorted_names fd) in
+          Ok (Some ([Observed input; Listing (resolved, suffix, entries)], entries)))
   with
   | End_of_file -> Error "directory changed while reading"
   | (Unix.Unix_error _ | Sys_error _) as exn -> Error (Printexc.to_string exn)
@@ -212,10 +221,19 @@ let validate use files =
       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None)
   and resolve = memo resolve_target in
   let at path = match stat path with Some value -> value | None -> raise End_of_file in
+  let listings = lazy (memo (fun path ->
+      let fd = Chain.open_root path in
+      Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+        let entries = sorted_names fd in
+        if not (Version.same_version (Version.version_of_stats (at path))
+                  (Version.version_of_stats (Unix.fstat fd))) then raise End_of_file;
+        entries))) in
   let matches, agrees =
     parent_checks ~use ~stat:at ~resolves:(fun path target -> Option.exists (String.equal target) (resolve path)) in
   let check = function
     | Absent path -> Option.is_none (stat path)
+    | Listing (path, suffix, entries) ->
+        List.equal String.equal entries (select suffix (Lazy.force listings path))
     | Resolution (path, target) -> Option.equal String.equal target (resolve path)
     | Observed {path; resolved; version; parents} ->
         let source = Option.value resolved ~default:path in
@@ -225,7 +243,7 @@ let validate use files =
   in
   let check_membership = function
     | Observed {parents; _} -> agrees parents
-    | Absent _ | Resolution _ -> true
+    | Absent _ | Resolution _ | Listing _ -> true
   in
   try List.for_all check files && List.for_all check_membership files
   with Unix.Unix_error _ | End_of_file -> false
@@ -291,7 +309,9 @@ let verify_tree ~path files =
   let inputs = ref [] in
   let rec walk root dir relative expected =
     let remaining = ref expected in
-    let entries = List.sort String.compare (names dir) in
+    let entries = sorted_names dir in
+    let folder = if relative = "" then root else Filename.concat root relative in
+    inputs := Listing (folder, None, entries) :: !inputs;
     List.iter (fun name ->
       let child = at name relative in
       let entry = match Names.find_opt name !remaining with

@@ -133,6 +133,19 @@ val source_authority : string -> (authority, string) result
     as {!load} without resolving the package. [Error] when the text is not a
     TOML table or the line is not a boolean. *)
 
+type package_references = private {
+  carried : Lane_addon_carried.id list;
+  manifests : string list;
+  unread : issue list;
+  current : unit -> bool;
+}
+
+val package_references : directory:string -> package_references
+(** Read every package choice once, without requiring installation. Resolve
+    relative manifest paths from their declaration. Before removing an old
+    package require [current ()], which also rejects unread declarations,
+    linked declaration files and any change in inventory. *)
+
 val declared_carried : directory:string -> Lane_addon_carried.id list * issue list
 (** The carried packages the declarations in [directory] name with [package],
     in {!Lane_addon_carried.all} order. Each declaration's package choice is

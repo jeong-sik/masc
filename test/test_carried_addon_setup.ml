@@ -359,6 +359,60 @@ let nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask () =
          in
          check_tree folder))
 
+let retains_unreplaced_families () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let old name = Filename.concat packages (name ^ "-0.2-abcdefabcdef") in
+    let skipped = old (Carried.name Carried.Dos_machine_host) in
+    let failed = old (Carried.name Carried.Candle_appraiser) in
+    let replaced = old (Carried.name Carried.Operator_quiz) in
+    List.iter Fs_compat.mkdir_p [skipped; failed; replaced];
+    let outcome = Setup.run ~base_path ~docker:(Filename.concat base_path "missing-docker")
+      ~scope:Setup.Every_carried ~host_packages:Setup.Skip_host_packages |> Result.get_ok in
+    check bool "the replacement image failed" true
+      (List.exists (fun (report : Setup.report) ->
+          report.package = Carried.Candle_appraiser && Result.is_error report.result) outcome.reports);
+    check (list string) "only successful replacements supersede a family"
+      [replaced] outcome.pruned;
+    check bool "skipped worker remains available" true (Sys.file_exists skipped);
+    check bool "failed deployment keeps its previous package" true (Sys.file_exists failed))
+;;
+
+let retains_package_when_protection_is_uncertain condition () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+    let declarations = Lane_addon_config.directory ~config_root in
+    let old = Filename.concat packages "camera-0.1.0-222222222222" in
+    Fs_compat.mkdir_p (Filename.concat old "schemas");
+    Fs_compat.mkdir_p declarations;
+    Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+    let write_declaration source = write (Filename.concat declarations "camera.toml") source in
+    let binding fields =
+      let masc_dir = Common.masc_dir_from_base_path ~base_path in
+      let store = Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir) in
+      let json = `Assoc (("instance_id", `String "camera-inst") :: ("observation_seq", `Int 0) :: fields) in
+      Lane_addon_store.save_binding store ~instance_id:"camera-inst" json |> Result.get_ok in
+    let attached = "phase", Lane_addon_types.phase_to_json Attached in
+    let package dir = "package", `Assoc ["directory", `String dir] in
+    (match condition with
+     | `Unknown -> write_declaration "package = \"from-newer-binary\"\n"
+     | `Both -> write_declaration "package = \"camera\"\nmanifest_path = \"another/lane.toml\"\n"
+     | `Absent -> write_declaration "enabled = true\n"
+     | `Incomplete ->
+         Unix.symlink (Filename.concat old "schemas") (Filename.concat declarations "link");
+         write_declaration "manifest_path = \"link/../pending/lane.toml\"\n"
+     | `Phase -> binding ["phase", Lane_addon_types.phase_to_json Detached; attached; package old]
+     | `Package -> binding [attached; package base_path; package old]
+     | `Directory ->
+         binding [attached; "package", `Assoc ["directory", `String base_path; "directory", `String old]]
+     | `Relative -> binding [attached; package (Filename.basename old)]);
+    let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+        ~host_packages:Setup.Skip_host_packages |> Result.get_ok in
+    check (list string) "no destructive action without complete evidence" [] result.pruned;
+    check bool "the previous installation remains available" true (Sys.file_exists old))
+;;
+
 let prunes_superseded_carried_folders_and_fails_closed () =
   with_workspace (fun ~base_path ~docker ~state:_ ->
   let packages = Config_dir_resolver.packages_dir ~base_path in
@@ -476,6 +530,23 @@ let () =
             nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask;
           test_case "prunes superseded carried folders and fails closed" `Quick
             prunes_superseded_carried_folders_and_fails_closed;
+          test_case "retire only a replaced package family" `Quick retains_unreplaced_families;
+          test_case "retain on a binding without an absolute package path" `Quick
+            (retains_package_when_protection_is_uncertain `Relative);
+          test_case "retain on conflicting binding directories" `Quick
+            (retains_package_when_protection_is_uncertain `Directory);
+          test_case "retain on conflicting binding packages" `Quick
+            (retains_package_when_protection_is_uncertain `Package);
+          test_case "retain on conflicting binding phases" `Quick
+            (retains_package_when_protection_is_uncertain `Phase);
+          test_case "retain on a missing manifest through an ancestor alias" `Quick
+            (retains_package_when_protection_is_uncertain `Incomplete);
+          test_case "retain on a declaration missing a package choice" `Quick
+            (retains_package_when_protection_is_uncertain `Absent);
+          test_case "retain on two package choices" `Quick
+            (retains_package_when_protection_is_uncertain `Both);
+          test_case "retain on a package this binary does not recognize" `Quick
+            (retains_package_when_protection_is_uncertain `Unknown);
           test_case "a relative base path is refused" `Quick a_relative_base_path_is_refused;
           test_case "the installed binary refreshes its private registered workspace" `Quick
             operator_registration ] ) ]

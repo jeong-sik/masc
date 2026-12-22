@@ -133,13 +133,13 @@ let select_exact_outputs declared = function
 
 (* RFC server-carries-its-exact-worker-packages 3.2: a declaration names
    either a package this server carries or a manifest path. *)
-let package_source_of_fields fields =
+let package_choice ~directory fields =
   match List.assoc_opt "package" fields, List.assoc_opt "manifest_path" fields with
   | Some _, Some _ -> Error "declaration names both package and manifest_path"
   | None, None -> Error "declaration requires package or manifest_path"
   | Some (Otoml.TomlString value), None ->
       (match Lane_addon_carried.of_name value with
-       | Some carried -> Ok (Carried carried)
+       | Some carried -> Ok (`Carried carried)
        | None ->
            Error (Printf.sprintf "package %S is not one this server carries: %s" value
              (String.concat ", " (List.map Lane_addon_carried.name Lane_addon_carried.all))))
@@ -148,7 +148,9 @@ let package_source_of_fields fields =
          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTable _
          | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ), None ->
       Error "package requires the name of a package this server carries"
-  | None, Some _ -> Ok Manifest_path
+  | None, Some _ ->
+      let+ path = text fields "manifest_path" in
+      `Manifest (absolute_from ~directory path)
 
 let authority_of_fields fields = match List.assoc_opt "operator_authority" fields with
   | None | Some (Otoml.TomlBoolean false) -> Ok Unmarked
@@ -223,12 +225,11 @@ let specification ~manifest_scope ~source_path fields =
   let directory = Filename.dirname source_path in
   (* A carried package resolves only to the folder holding exactly this
      binary's copy, so its worker speaks this server's Exact protocol. *)
-  let* package_source = package_source_of_fields fields in
-  let* reference = match package_source with
-    | Carried carried -> Ok (Installed carried)
-    | Manifest_path ->
-        let+ supplied = text fields "manifest_path" in
-        let path = absolute_from ~directory supplied in
+  let* choice = package_choice ~directory fields in
+  let package_source, reference = match choice with
+    | `Carried carried -> Carried carried, Installed carried
+    | `Manifest path ->
+        Manifest_path,
         (* RFC lane-declaration-operator-authority 6.3. The caller may
            restrict even an operator-authored declaration to its workspace. *)
         match manifest_scope, authority with
@@ -412,19 +413,15 @@ let load_file ~packages ~workspace ~path =
 let inventory directory read =
   let directory = absolute directory in
   let unavailable = issue directory Unreadable in
-  let* listing = Files.list_directory directory |> Result.map_error unavailable in
+  let* listing = Files.list_directory ~suffix:Declaration_file.suffix directory |> Result.map_error unavailable in
   match listing with
   | None -> Ok ([], [], [])
-  | Some (folder, names) ->
-      let paths = names
-        |> List.filter (fun name -> Filename.check_suffix name Declaration_file.suffix)
-        |> List.sort String.compare
-        |> List.map (Filename.concat directory) in
+  | Some (folder_inputs, names) ->
+      let paths = List.map (Filename.concat directory) names in
       let inputs, results = List.fold_left (fun (inputs, results) path ->
         let item = read path in
         List.rev_append item.inputs inputs, (path, item.result) :: results)
-        ([], []) paths in
-      let inputs = folder :: inputs in
+        (folder_inputs, []) paths in
       if Files.current inputs then Ok (paths, List.rev results, inputs)
       else Error (unavailable "configuration changed while reading")
 
@@ -466,22 +463,48 @@ let load ~packages ~workspace ~directory =
 
 let source_authority source_text = Result.bind (toml_table source_text) authority_of_fields
 
-let declared_carried ~directory =
+type package_references = {
+  carried : Lane_addon_carried.id list;
+  manifests : string list;
+  unread : issue list;
+  current : unit -> bool;
+}
+
+let package_references ~directory =
+  let directory = absolute directory in
   let read path = read_input path (fun file bytes ->
     let+ choice =
-      Result.bind (toml_table bytes) package_source_of_fields
+      Result.bind (toml_table bytes) (package_choice ~directory)
       |> Result.map_error (fun detail -> issue path Invalid_declaration detail, []) in
     [file], choice) in
   match inventory directory read with
-  | Error problem -> [], [problem]
-  | Ok (_, results, _) ->
-      let named, issues = List.fold_left (fun (named, issues) (_, result) ->
+  | Error problem ->
+      {carried = []; manifests = []; unread = [problem]; current = (fun () -> false)}
+  | Ok (paths, results, inputs) ->
+      let named, manifests, problems =
+        List.fold_left (fun (named, manifests, issues) (_, result) ->
           match result with
-          | Ok (Carried carried) -> carried :: named, issues
-          | Ok Manifest_path -> named, issues
-          | Error problem -> named, problem :: issues)
-        ([], []) results in
-      List.filter (fun carried -> List.mem carried named) Lane_addon_carried.all, List.rev issues
+          | Ok (`Carried carried) -> carried :: named, manifests, issues
+          | Ok (`Manifest path) -> named, path :: manifests, issues
+          | Error problem -> named, manifests, problem :: issues)
+          ([], [], []) results in
+      let current () =
+        problems = [] &&
+        match inputs with
+        | [] -> Files.list_directory ~suffix:Declaration_file.suffix directory = Ok None
+        | _ ->
+            try
+              (Unix.lstat directory).st_kind = Unix.S_DIR
+              && List.for_all (fun path -> (Unix.lstat path).st_kind = Unix.S_REG) paths
+              && Files.current inputs
+            with Unix.Unix_error _ -> false
+      in
+      { carried = List.filter (fun id -> List.mem id named) Lane_addon_carried.all;
+        manifests = List.rev manifests; unread = List.rev problems; current }
+
+let declared_carried ~directory =
+  let references = package_references ~directory in
+  references.carried, references.unread
 
 let browser_source (d : declaration) = match d.package.worker_service with
   | Lane_addon_types.Browser_service served -> Some served

@@ -10,8 +10,10 @@ val resolve : string -> string option * t
     resolution due to a missing or non-directory component is an input
     too. Other filesystem errors propagate. *)
 
-val list_directory : string -> ((t * string list) option, string) result
-(** List names through the observed directory handle. [Ok None] means
+val list_directory : ?suffix:string -> string -> ((t list * string list) option, string) result
+(** List sorted names through the observed directory handle. Recheck
+    membership on every use, even on filesystems that give different
+    entries indistinguishable directory timestamps. [Ok None] means
     the entry is absent. A broken link is an unavailable directory. *)
 
 val read : ?resolved:string -> string -> t * string

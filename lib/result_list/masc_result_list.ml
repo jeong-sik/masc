@@ -14,3 +14,10 @@ let map (type error) (convert : _ -> (_, error) result) = function
     match List.map read items with
     | values -> Ok values
     | exception Stop error -> Error error
+
+let rec iter visit = function
+  | [] -> Ok ()
+  | item :: rest ->
+    match visit item with
+    | Ok _ -> iter visit rest
+    | Error _ as error -> error

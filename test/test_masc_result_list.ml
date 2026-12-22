@@ -25,10 +25,21 @@ let caller_exception () =
   Alcotest.check_raises "propagated" Interrupted (fun () ->
     ignore (Masc_result_list.map (fun x -> if x then raise Interrupted else Ok x) [false; true]))
 
+let validate_in_order () =
+  let seen = ref [] in
+  let consume x =
+    seen := x :: !seen;
+    if x < 0 then Error x else Ok x in
+  Alcotest.(check (result unit int)) "first refusal" (Error (-1))
+    (Masc_result_list.iter consume [ 1; 2; -1; -2 ]);
+  Alcotest.(check (list int)) "no write after the failure" [ 1; 2; -1 ] (List.rev !seen);
+  Alcotest.(check (result unit int)) "all accepted" (Ok ()) (Masc_result_list.iter consume [ 1; 2 ])
+
 let () =
   Alcotest.run "fallible list traversal"
     [ "map", [
         Alcotest.test_case "ordered prefix through first error" `Quick compare_results;
+        Alcotest.test_case "discard values without losing order" `Quick validate_in_order;
         Alcotest.test_case "nested failure" `Quick nested_failure;
         Alcotest.test_case "caller exception" `Quick caller_exception;
       ] ]

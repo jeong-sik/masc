@@ -118,11 +118,10 @@ let rec schema_node ~object_policy schema =
             if List.length names = List.length (List.sort_uniq String.compare names) then Ok ()
             else Error "duplicate schema required member"
         | _ -> Error "schema required must be an array" in
-      let* _ = traverse (fun (key, schema) ->
+      Masc_result_list.iter (fun (key, schema) ->
         match schema_node ~object_policy schema with
         | Ok () -> Ok ()
-        | Error detail -> Error (Printf.sprintf "property %S: %s" key detail)) properties in
-      Ok ()
+        | Error detail -> Error (Printf.sprintf "property %S: %s" key detail)) properties
   | "array" -> (match List.assoc_opt "items" fields with
       | Some schema -> Result.map_error (fun detail -> "items: " ^ detail)
                          (schema_node ~object_policy schema)

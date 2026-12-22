@@ -294,6 +294,7 @@
   masc.runtime_verification_contract
   masc.sandbox_tenancy
   masc.runtime_standing_laws
+  masc.result_list
   masc.lane_action_laws
   masc.lane_action_wire
   masc.runtime_toml_namespace

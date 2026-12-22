@@ -1877,6 +1877,45 @@ let test_projection_profile_snapshot_missing_name_is_not_found () =
      | Ok _ -> fail "live load answered a missing declaration with defaults"
      | Error live -> check bool "snapshot and live agree" true (error = live))
 
+(* A walk over the fleet loads each Keeper's settings on its own. The
+   directory is listed once for each file, and again only when that file has
+   changed. *)
+let test_a_declaration_lists_the_directory_once () =
+  with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
+  let declare name =
+    write_file (Filename.concat keepers_dir (name ^ ".toml"))
+      "[keeper]\ninstructions = \"Answer the question.\"\n"
+  in
+  let listings = ref 0 in
+  (* As on a file system that does not tell case apart, where a path opens
+     whatever the case of its entry. *)
+  let load name =
+    KTP.load_keeper_declaration_for_base_path ~existing_file:(fun _ -> true)
+      ~list_dir:(fun dir ->
+        incr listings;
+        Safe_ops.list_dir_safe dir)
+      ~base_path name
+  in
+  let loads what name =
+    match load name with
+    | Ok (_ : KTP.keeper_declaration) -> ()
+    | Error error -> failf "%s: %s" what (KTP.keeper_toml_load_error_to_string error)
+  in
+  List.iter declare [ "first"; "second" ];
+  List.iter (loads "a declared Keeper") [ "first"; "second" ];
+  check int "one listing for each file" 2 !listings;
+  (* The memory files beside the declarations come and go. *)
+  write_file (Filename.concat keepers_dir "first.memory-current.json") "{}";
+  List.iter (loads "loaded again") [ "first"; "second"; "first" ];
+  check int "no listing for files that stayed as they were" 2 !listings;
+  Sys.rename (Filename.concat keepers_dir "second.toml")
+    (Filename.concat keepers_dir "Second.toml");
+  match load "second" with
+  | Error { kind = KTP.Declaration_not_found "second"; _ } -> ()
+  | Error error -> fail (KTP.keeper_toml_load_error_to_string error)
+  | Ok (_ : KTP.keeper_declaration) ->
+    fail "a file whose name differs in case declared the Keeper"
+
 let test_projection_profile_snapshot_fleet_wiring () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
   let path = Filename.concat keepers_dir "snapshot-fleet.toml" in
@@ -2579,6 +2618,8 @@ let () =
         ] );
       ( "discovery",
         [
+          test_case "a declaration lists the directory once" `Quick
+            test_a_declaration_lists_the_directory_once;
           test_case "fleet projection shares captured declarations" `Quick test_projection_profile_snapshot_fleet_wiring;
           test_case "projection snapshot sees changes on next capture" `Quick test_projection_profile_snapshot_freshness;
           test_case "projection snapshot preserves profile errors" `Quick test_projection_profile_snapshot_error_parity;

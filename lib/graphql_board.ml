@@ -356,9 +356,11 @@ let current_vote_of marks target =
 let reactions_of marks target =
   lazy (Option.value ~default:[] (Lazy.force marks.pm_reactions target))
 
-let attachments_of ~(auth : authorized) attachment_ids =
-  on_demand ~name:"Graphql_board.attachments" (fun () ->
-      resolve_attachments ~base_path:auth.base_path attachment_ids)
+let attachments_of ~(auth : authorized) = function
+  | [] -> Lazy.from_val []
+  | attachment_ids ->
+      on_demand ~name:"Graphql_board.attachments" (fun () ->
+          resolve_attachments ~base_path:auth.base_path attachment_ids)
 
 (* [boardPosts], [boardPost] and the [BoardPost] Node all make their row here,
    so one post has the same values wherever a query meets it. *)

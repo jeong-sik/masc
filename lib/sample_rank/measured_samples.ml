@@ -25,7 +25,12 @@ let materialize t capacity =
   Values.fill values 0 t.minimum_count t.minimum;
   values
 
-let append t value =
+type measurement = float
+let zero = 0.
+let valid value = Float.is_finite value && value >= 0.
+let of_float value = if valid value then Some value else None
+
+let add_measured t value =
   let n = t.count in
   if n = 0 then (
     t.minimum <- value;
@@ -58,8 +63,7 @@ let append t value =
     else if value > t.maximum then t.maximum <- value);
   t.count <- n + 1
 
-let valid value = Float.is_finite value && value >= 0.
-let add t value = if valid value then append t value
+let add t value = if valid value then add_measured t value
 
 type summary = { median : float; tail : float; maximum : float }
 

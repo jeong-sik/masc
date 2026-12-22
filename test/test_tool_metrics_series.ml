@@ -214,6 +214,30 @@ let test_samples_outside_the_window_or_with_bad_durations_are_refused () =
   Alcotest.(check int) "only the accepted call is counted" 1 series.total.call_count
 ;;
 
+let test_store_and_projections_agree_on_durations () =
+  let window = window_exn ~since:utc_midnight ~until:(utc_midnight +. hour)
+      ~width:S.Hour ~offset:0 in
+  let builder = S.builder window in
+  List.iter
+    (fun value ->
+      let valid = Float.is_finite value && value >= 0. in
+      let name = if valid then "observed" else "invalid" in
+      let call = sample ~ts:utc_midnight ~tool:name ~caller:name value in
+      Alcotest.(check bool) "store validation" valid (Result.is_ok (S.validate_sample call));
+      Alcotest.(check bool) "aggregation" valid (Result.is_ok (S.add builder call)))
+    [ Float.nan; 0.; Float.infinity; -0.; 3.; -1.; 3.; Float.neg_infinity; 8. ];
+  let series = S.finish builder in
+  match series.buckets, series.top_by_time, series.by_caller with
+  | [ bucket ], [ tool ], [ caller ] ->
+    List.iter
+      (fun (stat : S.stat) ->
+        Alcotest.(check int) "same observations" 5 stat.call_count;
+        Alcotest.(check option_float) "median" (Some 3.) stat.p50_ms;
+        Alcotest.(check option_float) "tail" (Some 8.) stat.p95_ms)
+      [ series.total; bucket.summary; tool.usage; caller.usage ]
+  | _ -> Alcotest.fail "invalid samples must not create groups"
+;;
+
 let test_overflow_does_not_mutate_the_builder () =
   let window = window_exn ~since:utc_midnight ~until:(utc_midnight +. 2. *. hour)
       ~width:S.Hour ~offset:0 in
@@ -1455,6 +1479,8 @@ let () =
             test_samples_outside_the_window_or_with_bad_durations_are_refused
         ; Alcotest.test_case "overflow leaves all statistics unchanged" `Quick
             test_overflow_does_not_mutate_the_builder
+        ; Alcotest.test_case "store and projections share duration validation" `Quick
+            test_store_and_projections_agree_on_durations
         ; Alcotest.test_case "store rollback scopes a duration overflow to its window" `Quick
             test_overflow_rejects_only_the_affected_observation
         ; Alcotest.test_case

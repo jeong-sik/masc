@@ -247,7 +247,8 @@ let check_totals ~calls ~ms ~bytes ~more_calls ~more_ms ~more_bytes =
   else Ok ()
 ;;
 
-let record accumulator (sample : sample) =
+let record accumulator (sample : sample) (duration : Durations.measurement) =
+  let duration_ms = (duration :> float) in
   (match sample.disposition with
    | Completed -> ()
    | Deferred -> accumulator.deferred <- accumulator.deferred + 1
@@ -258,18 +259,18 @@ let record accumulator (sample : sample) =
       | Some failure_class ->
         accumulator.failed_classes
         <- count_failure_class accumulator.failed_classes failure_class));
-  accumulator.totals.sum_ms <- accumulator.totals.sum_ms +. sample.duration_ms;
-  if sample.duration_ms >= long_call_threshold_ms
+  accumulator.totals.sum_ms <- accumulator.totals.sum_ms +. duration_ms;
+  if duration_ms >= long_call_threshold_ms
   then (
     accumulator.long_calls <- accumulator.long_calls + 1;
-    accumulator.totals.long_sum_ms <- accumulator.totals.long_sum_ms +. sample.duration_ms);
+    accumulator.totals.long_sum_ms <- accumulator.totals.long_sum_ms +. duration_ms);
   (match sample.result_bytes with
    | None -> ()
    | Some bytes ->
      accumulator.sized_calls <- accumulator.sized_calls + 1;
      accumulator.sum_bytes <- accumulator.sum_bytes + bytes;
      if bytes > accumulator.peak_bytes then accumulator.peak_bytes <- bytes);
-  Durations.add accumulator.durations sample.duration_ms
+  Durations.add_measured accumulator.durations duration
 ;;
 
 let empty_stat =
@@ -396,65 +397,69 @@ let classed_without_failing (sample : sample) =
   | (Completed | Deferred), None | Failed, (Some _ | None) -> false
 ;;
 
-let validate_sample (sample : sample) =
+(* Keep validation and aggregation in the same call. The validated
+   duration flows straight into all projections. *)
+let[@inline always] with_sample accept target (sample : sample) =
   if sample.tool_name = "" then Error "tool metric has no tool name"
   else if not (Float.is_finite sample.ts) || sample.ts < 0.
   then Error (Printf.sprintf "invalid timestamp for tool %s" sample.tool_name)
-  else if not (Tool_measurement.valid_duration sample.duration_ms)
-  then
-    Error
-      (Printf.sprintf
-         "tool %s has an invalid duration of %g ms"
-         sample.tool_name
-         sample.duration_ms)
-  else if negative_size sample
-  then
-    Error
-      (Printf.sprintf
-         "tool %s has a negative result size of %d bytes"
-         sample.tool_name
-         (Option.value sample.result_bytes ~default:0))
-  else if classed_without_failing sample
-  then
-    Error
-      (Printf.sprintf
-         "tool %s carries a failure class but did not fail"
-         sample.tool_name)
-  else Ok ()
+  else
+    match Durations.of_float sample.duration_ms with
+    | None ->
+      Error
+        (Printf.sprintf
+           "tool %s has an invalid duration of %g ms"
+           sample.tool_name
+           sample.duration_ms)
+    | Some _ when negative_size sample ->
+      Error
+        (Printf.sprintf
+           "tool %s has a negative result size of %d bytes"
+           sample.tool_name
+           (Option.value sample.result_bytes ~default:0))
+    | Some _ when classed_without_failing sample ->
+      Error
+        (Printf.sprintf
+           "tool %s carries a failure class but did not fail"
+           sample.tool_name)
+    | Some duration -> accept target sample duration
 ;;
 
-let add builder (sample : sample) =
-  let open Result.Syntax in
-  let* () = validate_sample sample in
+let validate_sample sample = with_sample (fun () _ _ -> Ok ()) () sample
+
+let add_checked builder (sample : sample) (duration : Durations.measurement) =
   let shape = builder.shape in
-  if sample.ts < shape.since || sample.ts >= shape.until
-  then
+  if sample.ts < shape.since || sample.ts >= shape.until then
     Error
       (Printf.sprintf
          "tool %s has a timestamp of %g, outside the window"
          sample.tool_name
          sample.ts)
-  else (
+  else
     let all = builder.overall in
-    let* () =
+    match
       check_totals ~calls:(calls all) ~ms:all.totals.sum_ms ~bytes:all.sum_bytes ~more_calls:1
-        ~more_ms:sample.duration_ms ~more_bytes:(Option.value sample.result_bytes ~default:0)
-    in
-    let slot =
-      bucket_index
-        ~width_s:(seconds_of_width shape.width)
-        ~utc_offset_s:shape.utc_offset_s
-        sample.ts
-      - shape.first_index
-    in
-    record builder.slots.(slot) sample;
-    record builder.overall sample;
-    record (accumulator_of builder.per_tool sample.tool_name) sample;
-    (match sample.caller with
-     | Some caller -> record (accumulator_of builder.per_caller caller) sample
-     | None -> ());
-    Ok ())
+        ~more_ms:(duration :> float) ~more_bytes:(Option.value sample.result_bytes ~default:0)
+    with
+    | Error _ as error -> error
+    | Ok () ->
+      let slot =
+        bucket_index
+          ~width_s:(seconds_of_width shape.width)
+          ~utc_offset_s:shape.utc_offset_s
+          sample.ts
+        - shape.first_index
+      in
+      record builder.slots.(slot) sample duration;
+      record all sample duration;
+      record (accumulator_of builder.per_tool sample.tool_name) sample duration;
+      (match sample.caller with
+       | Some caller -> record (accumulator_of builder.per_caller caller) sample duration
+       | None -> ());
+      Ok ()
 ;;
+
+let add builder sample = with_sample add_checked builder sample
 
 type bucket =
   { start : float

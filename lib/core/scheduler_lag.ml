@@ -9,7 +9,7 @@ type probe_state =
 
 type t =
   { interval : Mtime.span
-  ; slots : float Atomic.t array
+  ; slots : Measured_samples.measurement Atomic.t array
   ; (* Before the ring fills, the cursor is the number of recorded samples.
        Once full, it is the capacity plus the next slot to overwrite. The
        single writer publishes the slot before advancing the cursor. *)
@@ -37,7 +37,7 @@ let create ?(interval_s = default_interval_s) ?(window = default_window) () =
   in
   if window <= 0 then invalid_arg "Scheduler_lag.create: window must be positive";
   { interval
-  ; slots = Array.init window (fun _ -> Atomic.make 0.0)
+  ; slots = Array.init window (fun _ -> Atomic.make Measured_samples.zero)
   ; cursor = Atomic.make 0
   ; state = Atomic.make Not_started
   }
@@ -47,13 +47,14 @@ let global = create ()
 let serving = create ()
 
 let record t ~lag_s =
-  if Measured_samples.valid lag_s && lag_s <= max_lag_s
-  then (
+  match Measured_samples.of_float lag_s with
+  | Some lag when lag_s <= max_lag_s ->
     let n = Atomic.get t.cursor in
     let capacity = Array.length t.slots in
     let slot = if n < capacity then n else n - capacity in
-    Atomic.set t.slots.(slot) lag_s;
-    Atomic.set t.cursor (if n + 1 = 2 * capacity then capacity else n + 1))
+    Atomic.set t.slots.(slot) lag;
+    Atomic.set t.cursor (if n + 1 = 2 * capacity then capacity else n + 1)
+  | None | Some _ -> ()
 ;;
 
 let record_lag_ms t lag_ms =
@@ -96,8 +97,9 @@ let compute_lag_percentiles t =
   (* Read each atomic exactly once. The same values feed the distribution,
      counts and sum, even if the writer wraps during this read. *)
   for i = 0 to samples - 1 do
-    let seconds = Atomic.get t.slots.(i) in
-    Measured_samples.add lags seconds;
+    let lag = Atomic.get t.slots.(i) in
+    Measured_samples.add_measured lags lag;
+    let seconds = (lag :> float) in
     sum := !sum +. seconds;
     if seconds > over_50ms_threshold_s then incr over_50ms_count;
     if seconds > over_200ms_threshold_s then incr over_200ms_count;

@@ -61,6 +61,24 @@ let check_population data =
   check (option value) "rounded reader after selection" (sorted S.Rounded R.P95 xs)
     (Option.map (fun s -> s.S.tail) (read t))
 
+let check_observations () =
+  let a = S.create () and b = S.create ~capacity:2 () in
+  List.iter (fun value ->
+    match S.of_float value with
+    | None -> check bool "only invalid values are absent" false
+        (Float.is_finite value && value >= 0.)
+    | Some measured ->
+      check (float 0.) "preserved" value (measured :> float);
+      S.add_measured a measured;
+      S.add_measured b measured)
+    [ -1.; Float.nan; Float.infinity; Float.neg_infinity; 0.; 5.; 0.; 8.; Float.max_float ];
+  check int "valid" 5 (S.length a);
+  check int "shared" 5 (S.length b);
+  check (option (float 0.)) "zeroes participate" (Some 5.)
+    (S.percentile_in_place S.Nearest_rank R.P50 b);
+  check (option (float 0.)) "both populations keep the peak" (Some Float.max_float)
+    (S.percentile_in_place S.Nearest_rank R.P95 a)
+
 let check_small () =
   let rec visit depth samples =
     check_population samples;
@@ -135,7 +153,8 @@ let check_writes_after_reads () =
 let () =
   run "measured_samples"
     [ "observations",
-      [ test_case "correct rounding at all hundredths" `Quick check_rounding
+      [ test_case "share validated measurements" `Quick check_observations
+      ; test_case "correct rounding at all hundredths" `Quick check_rounding
       ; test_case "partition shapes and extreme finite values" `Quick check_small
       ; test_case "every hundredth and both endpoints" `Quick check_boundaries
       ; test_case "append after destructive selection" `Quick check_writes_after_reads ] ]

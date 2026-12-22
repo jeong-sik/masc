@@ -5,12 +5,7 @@ module Setup_actions = Server_runtime_setup_actions
 
 open Result.Syntax
 
-let respond ~status ~request reqd message =
-  Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
-    (Server_refusal.json message) reqd
-
-let answer ~request reqd json =
-  Http.Response.json_value ~request ~extra_headers:[ "cache-control", "no-store" ] json reqd
+(* --- Removing a login --- *)
 
 let runtime_root ~base_path = Common.masc_dir_from_base_path ~base_path
 
@@ -28,6 +23,105 @@ let refused refusal =
    | Homes.Unreadable detail -> Log.Server.warn "The account homes could not be read: %s" detail
    | Homes.Not_a_home | Homes.Declared -> ());
   refusal_status refusal, Homes.refusal_message refusal
+
+(* The home's login key is held by a login on it, or by a check or removal
+   of it, which hold the key the same way. *)
+let home_busy =
+  `Conflict, "A login, a check or a removal is running on this account home. Try again when it ends."
+
+(* What the home's key is, as a login of the home binds it: the real path. A
+   home that is not there has none, and is no unused home. *)
+let home_key ~runtime_root client ~account_id =
+  match Runtime_account_home_layout.home ~runtime_root client ~account_id with
+  | Error (_ : string) -> Error (refused Homes.Not_a_home)
+  | Ok home ->
+    (match Fs_compat.realpath home with
+     | key -> Ok key
+     | exception (Unix.Unix_error _ | Sys_error _) -> Error (refused Homes.Not_a_home))
+
+(* Inside the config write lock: the home is still one no provider of the
+   text declares, its references are forgotten, and it is removed. The text
+   comes back as it was, so nothing is written. *)
+let remove_under_lock ~runtime_root ~runtime_config_path client ~account_id =
+  let outcome = ref (Error (`Service_unavailable, "runtime.toml could not be locked or read.")) in
+  let edit text =
+    outcome :=
+      (let* config =
+         Runtime_toml.parse_string text
+         |> Result.map_error (fun (_ : Runtime_toml.parse_error list) ->
+              `Service_unavailable, "runtime.toml does not parse, so the declared homes are unknown.")
+       in
+       let* home =
+         on_system_thread (fun () ->
+           Homes.unused_home ~runtime_root ~declared:(Homes.declared config) client ~account_id)
+         |> Result.map_error refused
+       in
+       let* () =
+         Runtime_setup_accounts.forget_home ~account_home:home
+         |> Result.map_error (fun error ->
+              `Service_unavailable, Runtime_setup_accounts.error_message error)
+       in
+       on_system_thread (fun () -> Homes.remove home)
+       |> Result.map_error (fun detail ->
+            (* The references are forgotten and the home is still listed, so
+               removing it again finishes the work. *)
+            Log.Server.warn "The account home %s was not removed completely: %s" home detail;
+            ( `Service_unavailable
+            , "The account home could not be removed completely. Remove it again." )));
+    Ok text
+  in
+  (match Runtime.edit_config_text_if_changed ~runtime_config_path edit with
+   | Ok (Runtime.Config_text_unchanged _ | Runtime.Config_text_committed _) -> ()
+   | Error detail ->
+     Log.Server.warn "The config lock for an account home removal failed: %s" detail);
+  !outcome
+
+let audit state ~actor ~client ~account_id outcome =
+  try
+    Audit_log.log_action (Mcp_server.workspace_config state) ~agent_id:actor
+      ~action:(Audit_log.Custom "account_home_removed")
+      ~details:(`Assoc
+                  [ "client", `String (Homes.client_to_string client)
+                  ; "account_id", `String account_id ])
+      ~outcome ()
+  with
+  | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
+  | exn -> Log.Server.warn "The account home removal audit failed: %s" (Printexc.to_string exn)
+
+(* The home of [account_id] goes, holding its login key and then the config
+   write lock. *)
+let remove_home ~base_path ~actor client ~account_id =
+  let runtime_root = runtime_root ~base_path in
+  let* account_key = home_key ~runtime_root client ~account_id in
+  match
+    Session.with_session ~workspace:base_path ~actor:(Session.Agent actor) ~account_key
+      (fun (_ : Session.t) ->
+         Ok
+           (remove_under_lock ~runtime_root
+              ~runtime_config_path:(Setup_actions.config_path ~base_path) client ~account_id))
+  with
+  | Ok outcome -> outcome
+  | Error (_ : Session.error) -> Error home_busy
+
+(* The audit row follows the home even when the request is cut off meanwhile. *)
+let remove_login state ~actor client ~account_id =
+  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+  let outcome = remove_home ~base_path ~actor client ~account_id in
+  Eio.Cancel.protect (fun () ->
+    audit state ~actor ~client ~account_id
+      (match outcome with
+       | Ok () -> Audit_log.Success
+       | Error ((_ : Httpun.Status.t), message) -> Audit_log.Failure message));
+  outcome
+
+(* --- The routes of the setup screen --- *)
+
+let respond ~status ~request reqd message =
+  Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
+    (Server_refusal.json message) reqd
+
+let answer ~request reqd json =
+  Http.Response.json_value ~request ~extra_headers:[ "cache-control", "no-store" ] json reqd
 
 let entry_json ~row_of (entry : Homes.entry) =
   `Assoc
@@ -79,96 +173,11 @@ let parse_home body =
      | _ -> Error expected)
   | _ -> Error expected
 
-(* The home's login key is held by a login on it, or by a check or removal
-   of it, which hold the key the same way. *)
-let home_busy =
-  `Conflict, "A login, a check or a removal is running on this account home. Try again when it ends."
-
-(* What the home's key is, as a login of the home binds it: the real path. A
-   home that is not there has none, and is no unused home. *)
-let home_key ~runtime_root client ~account_id =
-  match Runtime_account_home_layout.home ~runtime_root client ~account_id with
-  | Error (_ : string) -> Error (refused Homes.Not_a_home)
-  | Ok home ->
-    (match Fs_compat.realpath home with
-     | key -> Ok key
-     | exception (Unix.Unix_error _ | Sys_error _) -> Error (refused Homes.Not_a_home))
-
-(* Inside the config write lock: the home is still one no provider of the
-   text declares, its references are forgotten, and it is removed. The text
-   comes back as it was, so nothing is written. *)
-let remove_under_lock ~runtime_root ~runtime_config_path client ~account_id =
-  let outcome = ref (Error (refused (Homes.Unreadable "the config lock was not taken"))) in
-  let edit text =
-    outcome :=
-      (let* config =
-         Runtime_toml.parse_string text
-         |> Result.map_error (fun (_ : Runtime_toml.parse_error list) ->
-              `Service_unavailable, "runtime.toml does not parse, so the declared homes are unknown.")
-       in
-       let* home =
-         on_system_thread (fun () ->
-           Homes.unused_home ~runtime_root ~declared:(Homes.declared config) client ~account_id)
-         |> Result.map_error refused
-       in
-       let* () =
-         Runtime_setup_accounts.forget_home ~account_home:home
-         |> Result.map_error (fun error ->
-              `Service_unavailable, Runtime_setup_accounts.error_message error)
-       in
-       on_system_thread (fun () -> Homes.remove home)
-       |> Result.map_error (fun detail ->
-            (* The references are forgotten and the home is still listed, so
-               removing it again finishes the work. *)
-            Log.Server.warn "The account home %s was not removed completely: %s" home detail;
-            ( `Service_unavailable
-            , "The account home could not be removed completely. Remove it again." )));
-    Ok text
-  in
-  match Runtime.edit_config_text_if_changed ~runtime_config_path edit with
-  | Ok (Runtime.Config_text_unchanged _ | Runtime.Config_text_committed _) -> !outcome
-  | Error detail ->
-    Log.Server.warn "The config lock for an account home removal failed: %s" detail;
-    Error (`Service_unavailable, "runtime.toml could not be locked or read.")
-
-let audit state ~actor ~client ~account_id outcome =
-  try
-    Audit_log.log_action (Mcp_server.workspace_config state) ~agent_id:actor
-      ~action:(Audit_log.Custom "account_home_removed")
-      ~details:(`Assoc
-                  [ "client", `String (Homes.client_to_string client)
-                  ; "account_id", `String account_id ])
-      ~outcome ()
-  with
-  | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
-  | exn -> Log.Server.warn "The account home removal audit failed: %s" (Printexc.to_string exn)
-
-(* The home of [account_id] goes, holding its login key and then the config
-   write lock. *)
-let remove_home ~base_path ~actor client ~account_id =
-  let runtime_root = runtime_root ~base_path in
-  let* account_key = home_key ~runtime_root client ~account_id in
-  match
-    Session.with_session ~workspace:base_path ~actor:(Session.Agent actor) ~account_key
-      (fun (_ : Session.t) ->
-         Ok
-           (remove_under_lock ~runtime_root
-              ~runtime_config_path:(Setup_actions.config_path ~base_path) client ~account_id))
-  with
-  | Ok outcome -> outcome
-  | Error (_ : Session.error) -> Error home_busy
-
 let remove state ~actor ~body request reqd =
-  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   let removed =
     let* client, account_id =
       parse_home body |> Result.map_error (fun message -> `Bad_request, message) in
-    let outcome = remove_home ~base_path ~actor client ~account_id in
-    audit state ~actor ~client ~account_id
-      (match outcome with
-       | Ok () -> Audit_log.Success
-       | Error ((_ : Httpun.Status.t), message) -> Audit_log.Failure message);
-    outcome
+    remove_login state ~actor client ~account_id
   in
   match removed with
   | Ok () -> answer ~request reqd (`Assoc [ "ok", `Bool true ])

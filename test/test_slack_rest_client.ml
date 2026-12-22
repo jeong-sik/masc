@@ -89,8 +89,8 @@ let test_parse_post_response_slack_error () =
 let test_parse_post_response_repeated_key_is_rejected () =
   match R.parse_post_response ~status:200 ~body:{|{"ok":false,"ok":true}|} with
   | Error (R.Other detail) ->
-      check bool "names the repeated key" true
-        (String_util.string_contains_substring ~needle:{|repeats object key "ok"|}
+      check bool "detects a repeated key" true
+        (String_util.string_contains_substring ~needle:"repeats an object key"
            detail)
   | Ok ts -> failf "expected a rejection, got ts %S" ts
   | Error err ->
@@ -102,8 +102,8 @@ let test_parse_post_response_repeated_key_nested_is_rejected () =
       ~body:{|{"ok":true,"ts":"1.0","meta":{"id":"a","id":"b"}}|}
   with
   | Error (R.Other detail) ->
-      check bool "names the nested key" true
-        (String_util.string_contains_substring ~needle:{|repeats object key "id"|}
+      check bool "detects a repeated nested key" true
+        (String_util.string_contains_substring ~needle:"repeats an object key"
            detail)
   | Ok ts -> failf "expected a rejection, got ts %S" ts
   | Error err ->
@@ -198,8 +198,8 @@ let test_opening_call_errors_decide_a_retry () =
     (decoded (R.Http_status { code = 503; body = "" }) = A.Server_error 503
      && retries (R.Http_status { code = 503; body = "" }));
   check bool "HTTP 404 does not" false (retries (R.Http_status { code = 404; body = "" }));
-  check string "a status outside the known ones keeps Slack's body for the log"
-    "HTTP 404: no such method"
+  check string "status text excludes the raw provider response"
+    "HTTP 404"
     (A.call_error_to_string (decoded (R.Http_status { code = 404; body = "no such method" })));
   check bool "ratelimited retries" true (retries (slack "ratelimited"));
   check bool "service_unavailable retries" true (retries (slack "service_unavailable"));
@@ -235,6 +235,10 @@ let test_apps_connections_open_answer () =
     check bool "invalid socket URL" true
       (closes 200 (Yojson.Safe.to_string (`Assoc [ "ok", `Bool true; "url", `String invalid ]))))
     [ ""; "wss:///no-host"; "https://test.invalid"; "wss://test.invalid/#bad"; "wss://user@test.invalid" ];
+  check bool "ambiguous URL closes" true
+    (closes 200 {|{"ok":true,"url":"wss://one.invalid","url":"wss://two.invalid"}|});
+  check bool "no retry on an ambiguous rate limit" true
+    (closes 200 {|{"ok":false,"error":"ratelimited","ok":true}|});
   check bool "ok without a url closes"  true (closes 200 {|{"ok":true}|});
   check bool "invalid_auth closes" true (closes 200 {|{"ok":false,"error":"invalid_auth"}|});
   check bool "ratelimited retries" false (closes 200 {|{"ok":false,"error":"ratelimited"}|});
@@ -336,6 +340,15 @@ let test_usergroups_list_request_and_answers () =
           (fun (group : R.usergroup) -> group.usergroup_id, group.handle, group.group_name)
           groups)
    | Error e -> failf "unexpected error: %a" R.pp_error e);
+  List.iter
+    (fun body ->
+      match read body with
+      | Error (R.Other _) -> ()
+      | Error _ | Ok _ -> fail "group lookup requires one explicit success")
+    [ {|{"usergroups":[]}|}
+    ; {|{"ok":true,"usergroups":[],"error":"missing_scope"}|}
+    ; {|{"ok":true,"usergroups":{}}|}
+    ];
   match read {|{"ok":false,"error":"missing_scope"}|} with
   | Error (R.Slack_api _) -> ()
   | Ok _ | Error _ -> fail "a refusal is Slack_api"
@@ -362,7 +375,9 @@ let test_emoji_list_request_and_answers () =
   List.iter
     (fun body ->
        match read body with
-       | Error (R.Other _) -> ()
+       | Error (R.Other detail) ->
+         check bool "bad emoji name omitted from diagnostics" false
+           (String_util.string_contains_substring ~needle:"bowtie" detail)
        | Error e -> failf "expected Other, got %a" R.pp_error e
        | Ok _ -> failf "%s read as a list" body)
     [ {|{"ok":true}|}; {|{"ok":true,"emoji":{"bowtie":1}}|} ]
@@ -830,12 +845,13 @@ let test_upload_step3_message_is_a_comment_or_blocks () =
   check_field_absent fields "blocks"
 
 let test_upload_step3_complete_builder_and_parser () =
+  let files =
+    [ { R.file_id = "F1"; title = Some "Chart" }
+    ; { R.file_id = "F2"; title = None }
+    ]
+  in
   let url, headers, body =
-    R.build_complete_upload_request ~token:"xoxb-upload"
-      ~files:
-        [ { R.file_id = "F1"; title = Some "Chart" }
-        ; { R.file_id = "F2"; title = None }
-        ]
+    R.build_complete_upload_request ~token:"xoxb-upload" ~files
       ~channel_id:"C999" ~thread_ts:"1700000000.000100"
       ~message:(R.Comment "Attached charts") ()
   in
@@ -857,22 +873,86 @@ let test_upload_step3_complete_builder_and_parser () =
      check_field_absent f2 "title"
    | _ -> fail "expected two completed file entries");
   (match
-     R.parse_complete_upload_response ~status:200
+     R.parse_complete_upload_response ~files ~status:200
        ~body:{|{"ok":true,"files":[{"id":"F1","title":"Chart"},{"id":"F2"}]}|}
    with
    | Ok ids -> check (list string) "returned file ids" [ "F1"; "F2" ] ids
    | Error err -> failf "unexpected error: %a" R.pp_error err);
   (match
-     R.parse_complete_upload_response ~status:200 ~body:{|{"ok":true,"files":[]}|}
+     R.parse_complete_upload_response ~files ~status:200 ~body:{|{"ok":true,"files":[]}|}
    with
    | Error (R.Other _) -> ()
    | Ok _ | Error _ -> fail "empty files list must fail");
   (match
-     R.parse_complete_upload_response ~status:200
+     R.parse_complete_upload_response ~files ~status:200
        ~body:{|{"ok":false,"error":"channel_not_found"}|}
    with
    | Error (R.Slack_api { error = "channel_not_found"; _ }) -> ()
    | Ok _ | Error _ -> fail "ok=false must be Slack_api")
+
+let test_upload_receipts_cover_exactly_the_reservations () =
+  let parse expected returned =
+    let files = List.map (fun file_id -> { R.file_id; title = None }) expected in
+    let item id = `Assoc [ "id", `String id ] in
+    let body =
+      Yojson.Safe.to_string
+        (`Assoc [ "ok", `Bool true; "files", `List (List.map item returned) ])
+    in
+    R.parse_complete_upload_response ~files ~status:200 ~body
+  in
+  let requested = [ "F1"; "F2" ] in
+  (match parse requested [ "F2"; "F1" ] with
+   | Ok ids -> check (list string) "request order" requested ids
+   | Error err -> failf "unexpected error: %a" R.pp_error err);
+  List.iter (fun (expected, received) ->
+    match parse expected received with
+    | Error (R.Other _ as e) ->
+      check bool "ambiguous finalization cannot trigger resending" true
+        (R.send_effect e = R.Maybe_sent)
+    | Ok _ | Error _ -> fail "a missing or unrelated file was acknowledged")
+    [ [], []; [ "F1" ], [ "F2" ]; [ "F1" ], requested
+    ; requested, [ "F2" ]; requested, [ "F2"; "F2" ]; requested, [ "F2"; "F3" ]
+    ; [ "F1"; "F1" ], [ "F1"; "F1" ]; [ " " ], [ " " ]; [ "F1 " ], [ "F1 " ]
+    ; [ "\u{3000}" ], [ "\u{3000}" ]; [ "F2\u{a0}" ], [ "F2\u{a0}" ]
+    ]
+
+let test_ambiguous_slack_responses () =
+  let module S = Slack_chat_stream in
+  let response body = { Masc_http_client.status = 200; headers = []; body } in
+  List.iter (fun body ->
+    (match R.parse_post_response ~status:200 ~body with
+     | Error (R.Other _ as e) ->
+       check bool "not safe to replay" true (R.send_effect e = R.Maybe_sent);
+       check bool "does not echo the response" false
+         (String_util.string_contains_substring ~needle:"private-data"
+            (Format.asprintf "%a" R.pp_error e))
+     | Ok _ | Error _ -> fail "expected uncertain post");
+    (match R.parse_add_reaction_response (response body) with
+     | Error (R.Transport (R.Other _)) -> ()
+     | Ok _ | Error _ -> fail "unexpected reaction verdict");
+    match S.parse_response (response body) with
+    | Error (S.Transport (R.Other _)) -> ()
+    | Ok _ | Error _ -> fail "unexpected stream verdict")
+    [ {|{"error":"already_reacted"}|}; {|{"ok":null,"error":"stopped_by_user"}|}
+    ; {|{"ok":"false","error":"ratelimited"}|}; {|{"ok":false,"error":" "}|}
+    ; {|{"ok":false,"error":"ratelimited "}|}; {|{"ok":false}|}
+    ; {|{"ok":false,"error":"fatal_error\u00a0"}|}; {|{"ok":false,"error":"\u3000"}|}
+    ; {|{"ok":false,"error":"\u0000"}|}; {|{"ok":false,"error":"\u007f"}|}
+    ; {|{"ok":true,"ts":"1.2","error":"invalid_blocks"}|}
+    ; {|{"ok":true,"private-data":1,"private-data":2}|}; "private-data"
+    ; "{\"ok\":false,\"error\":\"invalid_blocks\",\"x\":\"\255\"}"
+    ];
+  (match S.parse_response (response {|{"ok":false,"error":"stopped_by_user"}|}) with
+   | Error S.Stopped_by_user -> ()
+   | Ok _ | Error _ -> fail "an explicit stop is authoritative");
+  List.iter (fun body ->
+    match R.parse_post_response ~status:200 ~body with
+    | Error (R.Other _) -> ()
+    | Ok _ | Error _ -> fail "blank timestamp")
+    [ {|{"ok":true,"ts":" "}|}; {|{"ok":true,"ts":"\u3000"}|}
+    ; {|{"ok":true,"ts":"23.1\u00a0"}|} ];
+  let error = R.Http_status { code = 502; body = "private-data" } in
+  check string "status only" "http 502" (Format.asprintf "%a" R.pp_error error)
 
 let test_edit_message_request_and_response () =
   let blocks =
@@ -1206,6 +1286,10 @@ let () =
             test_upload_step2_binary_request_builder;
           test_case "step 3 completeUploadExternal builder and parser" `Quick
             test_upload_step3_complete_builder_and_parser;
+          test_case "exact request coverage and order" `Quick
+            test_upload_receipts_cover_exactly_the_reservations;
+          test_case "ambiguous responses grant no retry" `Quick
+            test_ambiguous_slack_responses;
           test_case "step 3 message is a comment or blocks" `Quick
             test_upload_step3_message_is_a_comment_or_blocks;
         ] );

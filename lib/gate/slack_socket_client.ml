@@ -100,24 +100,15 @@ let valid_opening url =
   | exception (Invalid_argument _ | Failure _) -> false
 
 let wss_url_of_response ~status ~body : (string, Slack_app.slack_call_error) result =
-  match status with
-  | 200 -> (
-      match Yojson.Safe.from_string body with
-      | exception Yojson.Json_error _ -> Error (Slack_app.Malformed_response "invalid connection response")
-      | `Assoc fields -> (
-        match List.assoc_opt "ok" fields with
-        | Some (`Bool true) -> (
-          match List.assoc_opt "url" fields with
-          | Some (`String u) when valid_opening u -> Ok u
-          | _ -> Error (Slack_app.Malformed_response "ok=true without a url"))
-        | Some (`Bool false) -> (
-          match List.assoc_opt "error" fields with
-          | Some (`String name) ->
-            Error (Slack_app.Slack_api (Slack_app.slack_api_error_of_string name))
-          | _ -> Error (Slack_app.Malformed_response "ok=false without an error name"))
-        | _ -> Error (Slack_app.Malformed_response "no boolean ok"))
-      | _ -> Error (Slack_app.Malformed_response "not a JSON object"))
-  | code -> Error (Slack_app.call_error_of_rest (Slack_rest_client.Http_status { code; body }))
+  if status <> 200 then
+    Error (Slack_app.call_error_of_rest (Slack_rest_client.Http_status { code = status; body }))
+  else
+    match Slack_rest_client.parse_web_response ~status ~body with
+    | Error error -> Error (Slack_app.call_error_of_rest error)
+    | Ok json ->
+      (match Gate_rest_json.string_field "url" json with
+       | Some url when valid_opening url -> Ok url
+       | Some _ | None -> Error (Slack_app.Malformed_response "missing or invalid socket URL"))
 
 (* apps.connections.open → fresh WSS URL. POST with the app-level token
    ([xapp-...]). Returns [Ok url] on Slack [{ok:true,url:"..."}]. A failure is

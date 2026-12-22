@@ -26,11 +26,10 @@ let rec first_repeated_key (json : Yojson.Safe.t) : string option =
 
 let parse ~context body =
   match Safe_ops.parse_json_safe ~context body with
-  | Error _ as error -> error
+  | Error _ -> Error (context ^ ": malformed JSON response")
   | Ok json ->
     (match first_repeated_key json with
-     | Some key ->
-       Error (Printf.sprintf "%s: response repeats object key %S" context key)
+     | Some _ -> Error (context ^ ": response repeats an object key")
      | None -> Ok json)
 ;;
 

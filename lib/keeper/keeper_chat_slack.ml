@@ -16,8 +16,7 @@ let pp_error fmt = function
   | Delivery_withdrawn -> Slack_rest_client.pp_error fmt Delivery_withdrawn
   | Network failure ->
     Format.fprintf fmt "Network: %s" (Masc_http_client.failure_to_string failure)
-  | Http_status { code; body } ->
-      Format.fprintf fmt "HTTP %d: %s" code body
+  | Http_status { code; _ } -> Format.fprintf fmt "HTTP %d" code
   | Slack_api { error; _ } -> Format.fprintf fmt "Slack API error: %s" error
   | Other msg -> Format.fprintf fmt "Other: %s" msg
 
@@ -742,11 +741,19 @@ type stream =
          the stream still works; it carries no card (RFC §3.3). *)
   | Finished
       (* The run ended its stream, or deleted it. *)
+  | Unconfirmed_preview of
+      { response : Keeper_chat_events.text_response
+      ; wire : string
+      ; error : error
+      }
+      (* Slack may have taken this text but returned no usable message id.
+         Only the final reply can establish whether the text belongs to it. *)
   | Unavailable
       (* Slack refused to start a stream, or the turn has no thread or
          recipient to stream to: the reply goes out as a plain message. *)
 
 let stream_has_markdown = function
+  | Unconfirmed_preview _
   | Open { text_state = Streaming_text _ | Text_uncertain; _ }
   | Stopped_by_user { text_state = Streaming_text _ | Text_uncertain; _ } -> true
   | Open { text_state = No_text; _ }
@@ -781,6 +788,9 @@ type plain_reason =
 
 type head_delivery =
   | Head_sent of (unit, error) result
+  | Head_unconfirmed of error
+      (* The preview may have delivered the first piece. Independent
+         blocks and later pieces have not been attempted yet. *)
   | Head_not_sent of plain_reason
 
 (* A notice masc wrote mentions nobody. *)
@@ -1536,6 +1546,7 @@ let adapter_loop_with_transport
          Log.Keeper.warn
            "keeper_chat_slack: chat.delete of stopped stream %s failed: %s" ts
            (Format.asprintf "%a" pp_error error))
+    | Some _, Unconfirmed_preview _ -> stream := Unavailable
     | None, _
     | Some _, (Not_started | Finished | Unavailable) -> ()
   in
@@ -1567,7 +1578,7 @@ let adapter_loop_with_transport
               | Slack_chat_stream.Transport _ ) as error) ->
            stream_failed ~call:"chat.appendStream" error)
     | None, _
-    | Some _, (Not_started | Finished | Unavailable | Stopped_by_user _) -> ()
+    | Some _, (Not_started | Finished | Unavailable | Unconfirmed_preview _ | Stopped_by_user _) -> ()
   in
   (* A new stream carries every card still open, then [also] (or chronologically
      ordered recarried + open cards after a narration replacement). With none
@@ -1614,7 +1625,7 @@ let adapter_loop_with_transport
     | None, _ | Some _, [] -> ()
     | Some transport, _ :: _ ->
       (match !stream with
-       | Unavailable | Finished | Stopped_by_user _ ->
+       | Unavailable | Unconfirmed_preview _ | Finished | Stopped_by_user _ ->
          (* The person stopped the stream: masc writes no more cards on it
             (RFC §3.3). *)
          ()
@@ -1739,17 +1750,49 @@ let adapter_loop_with_transport
              mark_unsent shown;
              stream := Open { st with card_ids = card_ids @ added })
   in
+  (* The first preview and the one after a card stream expires have the
+     same delivery semantics. A lost start cannot be appended to or deleted. *)
+  let start_preview transport ~response ~wire ~carried ~phase =
+    let text = Slack_chat_stream.Markdown_text wire in
+    let chunks, plan_phase =
+      match carried with
+      | [] -> [ text ], None
+      | _ :: _ ->
+        ( Slack_chat_stream.Plan_update { title = plan_title phase }
+          :: task_chunks carried @ [ text ]
+        , Some phase )
+    in
+    match transport.start_stream ~chunks with
+    | Ok ts ->
+      recarry_card_ids := [];
+      mark_sent carried;
+      Pacing.sent pacing;
+      stream :=
+        Open
+          { ts
+          ; card_ids = List.map card_id carried
+          ; has_plan = Option.is_some plan_phase
+          ; plan_phase
+          ; text_state = Streaming_text { response; wire }
+          }
+    | Error error ->
+      stream_failed ~call:"chat.startStream" error;
+      stream :=
+        (match stream_refusal error with
+         | Maybe_applied error -> Unconfirmed_preview { response; wire; error }
+         | Ended_by_slack | Method_paused | Applied_nothing | Stop_delivery _ -> Unavailable)
+  in
   (* Check the budget before rendering the growing draft, resolving
      mentions or parsing chart fences. The final write has its own path. *)
   let flush_live_text ~response () =
     match stream_transport, !stream with
-    | None, _ | Some _, (Unavailable | Finished | Stopped_by_user _
+    | None, _ | Some _, (Unavailable | Unconfirmed_preview _ | Finished | Stopped_by_user _
                           | Open { text_state = Text_uncertain; _ }) -> ()
     | Some transport, (Not_started | Open { text_state = No_text | Streaming_text _; _ }) ->
       let method_pacing =
         match !stream with
         | Not_started -> start_pacing
-        | Open _ | Finished | Unavailable | Stopped_by_user _ -> pacing
+        | Open _ | Finished | Unavailable | Unconfirmed_preview _ | Stopped_by_user _ -> pacing
       in
       match Pacing.plan method_pacing Preview with
       | Merge | Wait _ -> ()
@@ -1775,43 +1818,15 @@ let adapter_loop_with_transport
         then ()
         else
             match !stream with
-            | Unavailable | Finished | Stopped_by_user _ -> ()
+            | Unavailable | Unconfirmed_preview _ | Finished | Stopped_by_user _ -> ()
             | Not_started ->
               let recarried = cards_for_fresh_stream ~also:[] in
-              let chunks, has_plan, plan_phase =
-                match recarried with
-                | [] ->
-                  [ Slack_chat_stream.Markdown_text candidate_wire ], false, None
-                | _ :: _ ->
-                  let phase =
-                    if Keeper_chat_slack_cards.open_cards !cards = []
-                       && !open_approvals = []
-                    then Plan_completed
-                    else Plan_working
-                  in
-                  ( Slack_chat_stream.Plan_update { title = plan_title phase }
-                    :: task_chunks recarried
-                    @ [ Slack_chat_stream.Markdown_text candidate_wire ]
-                  , true
-                  , Some phase )
+              let phase =
+                if Keeper_chat_slack_cards.open_cards !cards = [] && !open_approvals = []
+                then Plan_completed
+                else Plan_working
               in
-              (match transport.start_stream ~chunks with
-               | Ok ts ->
-                 recarry_card_ids := [];
-                 mark_sent recarried;
-                 Pacing.sent pacing;
-                 stream :=
-                   Open
-                     { ts
-                     ; card_ids = List.map card_id recarried
-                     ; has_plan
-                     ; plan_phase
-                     ; text_state =
-                         Streaming_text { response; wire = candidate_wire }
-                     }
-               | Error error ->
-                 stream_failed ~call:"chat.startStream" error;
-                 stream := Unavailable)
+              start_preview transport ~response ~wire:candidate_wire ~carried:recarried ~phase
             | Open st ->
               (match st.text_state with
                | Text_uncertain -> ()
@@ -1853,36 +1868,8 @@ let adapter_loop_with_transport
                     let carried = closed_cards (unsent_cards st.card_ids) in
                     earlier_streams := st.ts :: !earlier_streams;
                     stream := Not_started;
-                    let start_chunks, has_plan, plan_phase =
-                      match carried with
-                      | [] ->
-                        ( [ Slack_chat_stream.Markdown_text candidate_wire ]
-                        , false
-                        , None )
-                      | _ :: _ ->
-                        ( Slack_chat_stream.Plan_update
-                            { title = plan_title Plan_completed }
-                          :: task_chunks carried
-                          @ [ Slack_chat_stream.Markdown_text candidate_wire ]
-                        , true
-                        , Some Plan_completed )
-                    in
-                    (match transport.start_stream ~chunks:start_chunks with
-                     | Ok ts ->
-                       mark_sent carried;
-                       Pacing.sent pacing;
-                       stream :=
-                         Open
-                           { ts
-                           ; card_ids = List.map card_id carried
-                           ; has_plan
-                           ; plan_phase
-                           ; text_state =
-                               Streaming_text { response; wire = candidate_wire }
-                           }
-                     | Error error ->
-                       stream_failed ~call:"chat.startStream" error;
-                       stream := Unavailable)
+                    start_preview transport ~response ~wire:candidate_wire ~carried
+                      ~phase:Plan_completed
                   | Error
                       (( Slack_chat_stream.Rate_limited _
                        | Slack_chat_stream.Rejected _
@@ -1955,7 +1942,7 @@ let adapter_loop_with_transport
     | Stopped_by_user { ts; _ } ->
       (* No card goes on a stream the person stopped. *)
       Some (ts, [])
-    | Not_started | Finished | Unavailable -> None
+    | Not_started | Finished | Unavailable | Unconfirmed_preview _ -> None
   in
   (* The run leaves no message: every stream message it made goes. Each
      failure is logged; the first settles the run. *)
@@ -2085,7 +2072,8 @@ let adapter_loop_with_transport
           | Error error ->
             stream_failed ~call:"chat.startStream" error;
             send_blocks ~content:"" ~blocks))
-    | None, _ | Some _, (Finished | Unavailable) -> send_blocks ~content:"" ~blocks
+    | None, _ | Some _, (Finished | Unavailable | Unconfirmed_preview _) ->
+      send_blocks ~content:"" ~blocks
   in
   (* [feedback] goes under the answer's last piece. *)
   let deliver_reply ~reply ~event_blocks ~feedback =
@@ -2116,15 +2104,20 @@ let adapter_loop_with_transport
         markdown_wire ~allow_subteam ~mentionable:turn_mentionable prose
       in
       let blocks = media @ drawn.visuals @ event_blocks in
+      let post_missing_blocks () =
+        match blocks with
+        | [] -> Ok ()
+        | _ :: _ -> send_blocks ~content:drawn.visual_fallback ~blocks
+      in
       (* The text was acknowledged before the final blocks. Its receipt
          survives a failed block write, but the whole reply does not.
          Only a definite refusal permits posting those blocks separately. *)
       let finish_after_text outcome =
         let block_result =
-          match blocks, outcome with
-          | [], _ | _ :: _, Ended_as_asked -> Ok ()
-          | _ :: _, Refused -> send_blocks ~content:drawn.visual_fallback ~blocks
-          | _ :: _, Failed error -> Error error
+          match outcome with
+          | Ended_as_asked -> Ok ()
+          | Refused -> post_missing_blocks ()
+          | Failed error -> if blocks = [] then Ok () else Error error
         in
         if String.equal target_wire "" then Head_sent block_result
         else (
@@ -2234,13 +2227,19 @@ let adapter_loop_with_transport
         | Some transport, Stopped_by_user { ts; has_plan; plan_phase; text_state } ->
           finish_existing transport ~ts ~card_ids:[] ~has_plan ~plan_phase ~text_state
         | Some transport, Not_started -> deliver_on_fresh_stream transport
+        | Some _, Unconfirmed_preview { wire; error; _ } ->
+          (* A matching prefix may survive even if a longer reply is later
+             refused. Compare the complete piece as the preview rendered it. *)
+          if String.starts_with ~prefix:wire target_wire then remember Connector_laws.Uncertain;
+          if String.equal wire (without_trailing_space target_wire) then Head_unconfirmed error
+          else Head_not_sent No_stream
         | None, _ | Some _, (Finished | Unavailable) ->
           Head_not_sent No_stream
       in
       let kept_feedback =
         match head_delivery with
         | Head_sent _ | Head_not_sent No_stream -> feedback
-        | Head_not_sent After_refusal -> []
+        | Head_unconfirmed _ | Head_not_sent After_refusal -> []
       in
       let post_piece = post_piece ~mentionable:turn_mentionable in
       let rec post_rest result pieces =
@@ -2251,6 +2250,11 @@ let adapter_loop_with_transport
       in
       (match head_delivery with
        | Head_sent result -> post_rest result rest
+       | Head_unconfirmed error ->
+         (* Carry only the missing writes through the usual stop-on-error
+            path. Their success cannot confirm the first piece. *)
+         Result.iter_error remember_media_error (post_rest (post_missing_blocks ()) rest);
+         Error error
        | Head_not_sent reason ->
          let head_feedback =
            match reason, rest with
@@ -2302,7 +2306,8 @@ let adapter_loop_with_transport
             (match stream_refusal error with
              | Stop_delivery failure | Maybe_applied failure -> Error failure
              | Ended_by_slack | Method_paused | Applied_nothing -> send_plain ~content:notice)))
-    | None, _ | Some _, (Finished | Unavailable) -> send_plain ~content:notice
+    | None, _ | Some _, (Finished | Unavailable | Unconfirmed_preview _) ->
+      send_plain ~content:notice
   in
   (* An interrupted turn -- the session's stop button, a dashboard stop, a
      Steer -- fails the switch this fiber runs on, so it leaves mid-wait
@@ -2384,13 +2389,14 @@ let adapter_loop_with_transport
          | Admitted admitted | Server_written admitted ->
            ownership := admitted;
            (match !stream with
+            | Unconfirmed_preview { response = prev; _ }
             | Open { text_state = Streaming_text { response = prev; _ }; _ }
             | Stopped_by_user { text_state = Streaming_text { response = prev; _ }; _ }
               when not (same_text_response prev response) ->
               discard_stream_for_replacement ()
             | Open { text_state = Streaming_text _ | No_text | Text_uncertain; _ }
             | Stopped_by_user { text_state = Streaming_text _ | No_text | Text_uncertain; _ }
-            | Not_started | Finished | Unavailable -> ());
+            | Not_started | Finished | Unavailable | Unconfirmed_preview _ -> ());
            draft := Keeper_chat_reply_draft.append_text !draft ~response text;
            flush_live_text ~response ());
         loop ()
@@ -2399,9 +2405,17 @@ let adapter_loop_with_transport
         loop ()
     | Reply_details details ->
         draft := Keeper_chat_reply_draft.settle !draft details;
+        let settled = Keeper_chat_reply_draft.delivery !draft in
+        (* The final response can be selected without a delta of its own. *)
+        (match !stream, details.terminal_stream_scope with
+         | Unconfirmed_preview { response; _ }, Some _ ->
+           if not (Option.exists (same_text_response response) settled.selected_response)
+           then discard_stream_for_replacement ()
+         | Unconfirmed_preview _, None
+         | (Not_started | Open _ | Stopped_by_user _ | Finished | Unavailable), _ -> ());
         (* Approval waits can also end on cancellation or a closed bus. *)
         awaiting_approval :=
-          (match Keeper_chat_reply_draft.final !draft with
+          (match settled.projection with
            | Some (Keeper_chat_blocks.Connector_status { kind = Awaiting_gate_approval }) -> true
            | None | Some (Connector_text _ | Connector_no_visible_reply
                         | Connector_status { kind = Continuation_checkpoint }) -> false);

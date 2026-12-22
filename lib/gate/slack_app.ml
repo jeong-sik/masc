@@ -49,7 +49,7 @@ let call_error_to_string = function
   | Network detail -> "network: " ^ detail
   | Rate_limited -> "HTTP 429"
   | Server_error code -> Printf.sprintf "HTTP %d" code
-  | Http_status { code; body } -> Printf.sprintf "HTTP %d: %s" code body
+  | Http_status { code; _ } -> Printf.sprintf "HTTP %d" code
   | Slack_api error -> "Slack: " ^ slack_api_error_to_string error
   | Malformed_response detail -> "unreadable answer: " ^ detail
 

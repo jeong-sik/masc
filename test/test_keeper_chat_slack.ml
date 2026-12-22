@@ -265,9 +265,9 @@ let feedback_keeper = "slack-keeper"
 
 let answer_turn = Ids.Turn_ref.make ~trace_id:"slack-reply" ~absolute_turn:1
 
-let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply =
+let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) ?terminal_stream_scope reply =
   Masc.Keeper_chat_events.Reply_details
-    { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope = None }
+    { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope }
 
 let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status
     ?session_closed ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
@@ -832,7 +832,7 @@ let stream_calls_of_run
     ?(append = fun ~ts:_ -> Ok ())
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
     ?(delete = fun ~ts:_ -> Ok ())
-    ?(plain_result = Ok ()) ?(blocks_result = Ok ())
+    ?(plain_result = Ok ()) ?(blocks_result = Ok ()) ?(on_blocks = fun _ -> ())
     ?(settles = Ok ()) ?on_visible_reply ?session_closed ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
@@ -867,7 +867,8 @@ let stream_calls_of_run
       ~send_plain:(fun ~content ->
         note ("send: " ^ content);
         plain_result)
-      ~send_blocks:(fun ~content ~blocks:_ ->
+      ~send_blocks:(fun ~content ~blocks ->
+        on_blocks blocks;
         note ("send blocks: " ^ content);
         blocks_result)
   in
@@ -1640,9 +1641,125 @@ let test_a_refused_stream_sends_the_answer_as_a_message () =
   check (list string) "a refused start of the answer"
     [ "start: text Hi."; "send blocks: Hi." ]
     (stream_calls_of_run ~start:refuse [ reply_details "Hi."; run_finished ]);
+  check (list string) "a refused start of a matching preview"
+    [ "start: text Hi."; "send blocks: Hi." ]
+    (stream_calls_of_run ~start:refuse [ said 0 "Hi. "; reply_details "Hi."; run_finished ]);
   check (list string) "a refused start of the cards"
     [ "start: plan Working on tools | card tool-0-1 Read in_progress"; "send blocks: Done." ]
     (stream_calls_of_run ~start:refuse
+       (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]))
+
+let test_unconfirmed_preview_is_not_reposted () =
+  let lost = Slack_rest_client.Other "unusable stream timestamp" in
+  let start ~chunks =
+    if List.exists (function
+      | Slack_chat_stream.Markdown_text _ -> true
+      | Task_update _ | Plan_update _ -> false) chunks
+    then Error (Slack_chat_stream.Transport lost)
+    else Ok ()
+  in
+  let run ?append ?on_blocks ?(blocks_result = Error Slack_rest_client.Delivery_withdrawn) events =
+    let receipts = ref [] in
+    let calls = stream_calls_of_run ~start ?append ~settles:(Error lost)
+        ?on_blocks ~blocks_result
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        events in
+    check bool "the text may be visible but cannot be rated" true
+      (!receipts = [None, Error Connector_laws.Possibly_visible]);
+    calls
+  in
+  check (list string) "no plain copy of the live answer"
+    [ "start: text Done." ]
+    (run [ said 0 "Done. "; reply_details "Done."; run_finished ]);
+  check (list string) "the explicit terminal scope selected the preview"
+    [ "start: text Done." ]
+    (run [ said 0 "Done. "; reply_details ~terminal_stream_scope:0 "Done."; run_finished ]);
+  let posted = ref [] in
+  check (list string) "only missing blocks go out when the final keeps trailing whitespace"
+    [ "start: text Done."; "send blocks: " ]
+    (run ~on_blocks:(fun blocks -> posted := blocks :: !posted) ~blocks_result:(Ok ())
+       [ said 0 "Done. "; link_block; reply_details "Done. \n"; run_finished ]);
+  check bool "the link is sent without a copy of the answer or rating buttons" true
+    (!posted = [[S.link_block_json ~url:"https://example.com" ~title:"example" ~description:None]]);
+  check (list string) "no plain copy after the card stream expired"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "append s1: card tool-0-1 Read complete"
+    ; "append s1: plan Completed | text Done."
+    ; "start: text Done."
+    ]
+    (run ~append:(ended_after_one_append ())
+       (tool_call 0 "Read" @ [ said 1 "Done. "; reply_details "Done."; run_finished ]))
+
+let test_unconfirmed_intro_keeps_table_pages () =
+  let lost = Slack_rest_client.Other "lost preview acknowledgement" in
+  let values = List.init 201 string_of_int in
+  let reply = "Intro\n\n" ^ table_of_values values in
+  let run ~blocks_result pages =
+    let receipts = ref [] and posted = ref [] in
+    let calls =
+      stream_calls_of_run ~start:(fun ~chunks:_ -> Error (Slack_chat_stream.Transport lost))
+        ~settles:(Error lost) ~blocks_result
+        ~on_blocks:(fun blocks -> posted := blocks :: !posted)
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        [ said 0 "Intro "; reply_details reply; run_finished ]
+    in
+    check (list string) "send each remaining page once until the first refusal"
+      ("start: text Intro" :: List.map (fun rows -> "send blocks: " ^ table_of_values rows) pages)
+      calls;
+    check bool "the introduction is still unconfirmed" true
+      (!receipts = [None, Error Connector_laws.Possibly_visible]);
+    let open Yojson.Safe.Util in
+    List.iter2 (fun rows -> function
+      | [table] ->
+        check string "only a table" "data_table" (table |> member "type" |> to_string);
+        check (list string) "each page keeps the selected rows" ("코드" :: rows)
+          (table |> member "rows" |> to_list
+           |> List.map (fun row -> row |> index 0 |> member "text" |> to_string))
+      | _ -> fail "expected one table without prose or feedback")
+      pages (List.rev !posted)
+  in
+  let first = List.take 200 values in
+  run ~blocks_result:(Ok ()) [first; List.drop 200 values];
+  run ~blocks_result:(Error (Slack_rest_client.refusal_of_code "invalid_blocks")) [first]
+
+let test_unconfirmed_start_only_counts_for_its_text () =
+  let start ~chunks:_ =
+    Error (Slack_chat_stream.Transport (Slack_rest_client.Other "lost start"))
+  in
+  let withdrawn = Error Slack_rest_client.Delivery_withdrawn in
+  let run ~receipt events =
+    let receipts = ref [] in
+    let calls = stream_calls_of_run ~start ~settles:withdrawn
+        ~plain_result:withdrawn ~blocks_result:withdrawn
+        ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+        events in
+    check bool "only the answer contributes to its receipt" true
+      (!receipts = [None, Error receipt]);
+    calls
+  in
+  check (list string) "a longer answer still needs delivery"
+    [ "start: text First"; "send blocks: First part." ]
+    (run ~receipt:Connector_laws.Possibly_visible
+       [ said 0 "First "; reply_details "First part."; run_finished ]);
+  check (list string) "a distinct reply gets its own post"
+    [ "start: text Draft"; "send blocks: Done." ]
+    (run ~receipt:Connector_laws.Nothing_visible
+       [ said 0 "Draft "; reply_details "Done."; run_finished ]);
+  check (list string) "retired text cannot own another response's receipt"
+    [ "start: text Done."; "send blocks: Done." ]
+    (run ~receipt:Connector_laws.Nothing_visible
+       [ said 0 "Done. "; said 1 "Done. "; reply_details "Done."; run_finished ]);
+  check (list string) "a different terminal scope needs no delta to retire the preview"
+    [ "start: text Done."; "send blocks: Done." ]
+    (run ~receipt:Connector_laws.Nothing_visible
+       [ said 0 "Done. "; reply_details ~terminal_stream_scope:1 "Done."; run_finished ]);
+  check (list string) "a notice gets its own post"
+    [ "start: text Draft"; "send: Keeper error: The Keeper turn failed." ]
+    (run ~receipt:Connector_laws.Nothing_visible
+       [ said 0 "Draft "; Masc.Keeper_chat_events.event_error "private detail" ]);
+  check (list string) "a card does not deliver the answer"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"; "send blocks: Done." ]
+    (run ~receipt:Connector_laws.Nothing_visible
        (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]))
 
 let test_a_refused_table_keeps_its_accessible_text () =
@@ -3866,6 +3983,12 @@ let () =
             test_past_fifty_cards_a_new_message_takes_the_open_card
         ; test_case "a refused stream sends the answer as a message" `Quick
             test_a_refused_stream_sends_the_answer_as_a_message
+        ; test_case "an unconfirmed preview cannot repost the same answer" `Quick
+            test_unconfirmed_preview_is_not_reposted
+        ; test_case "an unconfirmed introduction still delivers missing table pages" `Quick
+            test_unconfirmed_intro_keeps_table_pages
+        ; test_case "an unconfirmed start only counts for its text" `Quick
+            test_unconfirmed_start_only_counts_for_its_text
         ; test_case "a refused stop reports cleanup and visible fallback separately" `Quick
             test_rate_limited_stop_reports_cleanup_and_visible_fallback
         ; test_case "cleanup cannot reclassify an incomplete answer" `Quick

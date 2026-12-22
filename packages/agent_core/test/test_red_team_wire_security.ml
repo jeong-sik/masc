@@ -425,12 +425,18 @@ let test_provider_usage_parsers_clamp_negatives_and_saturate () =
       {|{"type":"message_start","message":{"id":"m1","model":"claude-sonnet-4-5","usage":{"input_tokens":-100,"output_tokens":-20,"cache_creation_input_tokens":-5,"cache_read_input_tokens":-15}}}|}
   in
   (match start_events with
-   | [ Llm_provider.Types.MessageStart { usage = Some u; _ } ] ->
+   | [ Llm_provider.Types.MessageStart { usage = Some u; _ }
+     ; Llm_provider.Types.MessageDelta { stop_reason = None; usage = Some evidence } ] ->
+     check bool "negative total cannot authorize a cache price" true
+       (match evidence.cache_write_breakdown with
+        | Some breakdown -> breakdown.rejected_fields = [ Llm_provider.Types.Write_total ]
+        | None -> false);
+     check (option int) "rejection is not a measured zero" None evidence.cache_creation_input_tokens;
      check int "sse message_start input clamped" 0 u.input_tokens;
      check int "sse message_start output clamped" 0 u.output_tokens;
      check int "sse message_start cache_creation clamped" 0 u.cache_creation_input_tokens;
      check int "sse message_start cache_read clamped" 0 u.cache_read_input_tokens
-   | _ -> fail "expected MessageStart with clamped usage");
+   | _ -> fail "expected compatibility counts and the rejected cache total");
   let delta_events =
     Llm_provider.Streaming.parse_sse_events
       (Some "message_delta")

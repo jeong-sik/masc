@@ -300,7 +300,8 @@ let update_block index f state =
    counter the start event already carried. *)
 let overlay_delta_usage current (delta : Types.delta_usage) =
   if
-    Option.is_none delta.input_tokens
+    (not delta.cache_snapshot || Option.is_none current)
+    && Option.is_none delta.input_tokens
     && Option.is_none delta.output_tokens
     && Option.is_none delta.cache_creation_input_tokens
     && Option.is_none delta.cache_read_input_tokens
@@ -317,31 +318,26 @@ let overlay_delta_usage current (delta : Types.delta_usage) =
       let reported_or_previous reported previous =
         match reported with Some _ -> reported | None -> previous
       in
-      let rejected_total (usage : Types.delta_usage) =
-        match usage.cache_write_breakdown with
-        | Some parts -> List.mem Types.Write_total parts.rejected_fields
-        | None -> false
+      (* A resolved snapshot can withdraw an earlier reading. Sparse
+         provider updates still keep every field the packet omitted. *)
+      let cache_field reported prior =
+        if delta.cache_snapshot then reported else reported_or_previous reported prior
       in
-      (* An explicit rejection revokes a previously usable total. Once a
-         provider corrects that total, do not replay its stale rejection.
-         A sparse delta with neither observation keeps the previous value. *)
       let merged : Types.delta_usage =
         { input_tokens = reported_or_previous delta.input_tokens previous.input_tokens
         ; output_tokens = reported_or_previous delta.output_tokens previous.output_tokens
+        ; cache_snapshot = delta.cache_snapshot || previous.cache_snapshot
         ; cache_creation_input_tokens =
-            if rejected_total delta then None
-            else reported_or_previous delta.cache_creation_input_tokens previous.cache_creation_input_tokens
+            cache_field delta.cache_creation_input_tokens previous.cache_creation_input_tokens
         ; cache_read_input_tokens =
-            reported_or_previous delta.cache_read_input_tokens previous.cache_read_input_tokens
+            cache_field delta.cache_read_input_tokens previous.cache_read_input_tokens
         ; cost_usd = reported_or_previous delta.cost_usd previous.cost_usd
         ; reasoning_tokens =
             reported_or_previous delta.reasoning_tokens previous.reasoning_tokens
         ; cache_write_lifetime =
-            reported_or_previous delta.cache_write_lifetime previous.cache_write_lifetime
+            cache_field delta.cache_write_lifetime previous.cache_write_lifetime
         ; cache_write_breakdown =
-            if Option.is_some delta.cache_creation_input_tokens && rejected_total previous
-            then delta.cache_write_breakdown
-            else reported_or_previous delta.cache_write_breakdown previous.cache_write_breakdown
+            cache_field delta.cache_write_breakdown previous.cache_write_breakdown
         ; gateway_spend = reported_or_previous delta.gateway_spend previous.gateway_spend
         }
       in
@@ -365,6 +361,8 @@ let capture_failure failure state =
   | Some _ -> state
   | None -> { state with failure = Some failure }
 ;;
+
+let message_stopped state = state.message_lifecycle = Message_stopped
 
 (* The kind the provider announced for block [index], whether the block is
    still open or already closed; [None] for a block never announced. *)
@@ -503,6 +501,13 @@ let normalize_text_snapshot ~accumulated snapshot =
 
 let normalize_event state event =
   match event with
+  | Types.MessageStart { id; model; usage }
+    when state.message_lifecycle = Accepting_content
+         && state.completion = Awaiting_stop
+         && Option.equal message_start_equal (Some (id, model, usage)) state.message_start ->
+    (* A replayed prelude must not restart delivery or reset a newer delta.
+       Conflicting starts and starts after a terminal still reach transition_open. *)
+    Ok None
   | Types.ContentBlockDelta {index;delta=Types.ThinkingSnapshot _} ->
     (match Blocks.find_opt index state.blocks with
      | Some {header=Announced{kind=Thinking_block;_};lifecycle=Open;signature_chunks_rev=[];_} ->
@@ -730,16 +735,6 @@ let transition_open state = function
          ; message_start = Some incoming_start
          ; usage
          })
-    else if
-      state.message_started
-      && state.completion = Awaiting_stop
-      && Option.equal message_start_equal (Some incoming_start) state.message_start
-    then
-      (* A repeated prelude for the same provider message does not reset block
-         assembly. Block-level replay ambiguity is handled at its own header. *)
-      (* Its original usage is already seeded. Replaying the prelude after a
-         newer cumulative delta must not overwrite that newer observation. *)
-      state
     else
       capture_failure
         (Types.Stream_parse_failed
@@ -961,7 +956,7 @@ let transition_open state = function
            })
             state))
   | Types.ContentBlockStop { index } ->
-    if state.message_lifecycle = Message_stopped
+    if message_stopped state
     then terminal_event_failure "content_block_stop_after_message_stop" state
     else
       (match Blocks.find_opt index state.blocks with
@@ -996,7 +991,7 @@ let transition_open state = function
       | Some previous when previous=groups -> state
       | Some _ -> terminal_event_failure "conflicting_responses_output_items" state)
   | Types.MessageDelta { stop_reason; usage } ->
-    if state.message_lifecycle = Message_stopped
+    if message_stopped state
     then terminal_event_failure "message_delta_after_message_stop" state
     else
       let usage =

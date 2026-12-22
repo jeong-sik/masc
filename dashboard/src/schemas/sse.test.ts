@@ -729,6 +729,40 @@ describe('KeeperChatStreamEventSchema', () => {
     }
   })
 
+  it('preserves cache replacement and lifetime evidence on a message delta', () => {
+    const event = (usage: unknown) => customEvent('masc.KEEPER_STREAM_MESSAGE_DELTA', {
+      content_generation: 1, stream_scope: 4, usage,
+    })
+    const allocation = {
+      provider_default_input_tokens: 17,
+      one_hour_input_tokens: 1,
+      twelve_hour_input_tokens: 0,
+    }
+    expectValueRetained(event({}))
+    expectValueRetained(event({ cache_snapshot: true }))
+    expectValueRetained(event({ cache_write_breakdown: allocation }))
+    expectValueRetained(event({ cache_write_breakdown: { ...allocation, rejected_fields: [] } }))
+    expectValueRetained(event({
+      cache_snapshot: true, reasoning_tokens: 2, cost_usd: 0,
+      cache_write_lifetime: 'one_hour',
+      cache_write_breakdown: {
+        ...allocation,
+        rejected_fields: [['Write_total'], ['Default_bucket'], ['One_hour_bucket'], ['Twelve_hour_bucket']],
+      },
+    }))
+    expectValueRetained(event({ cache_snapshot: false, cache_write_lifetime: 'provider_default' }))
+    for (const usage of [
+      { '': true }, { cache_snapshot: 1 }, { reasoning_tokens: -1 }, { cache_write_lifetime: 'unknown' },
+      { cache_write_breakdown: null }, { cache_write_breakdown: { one_hour_input_tokens: 1 } },
+      { cache_write_breakdown: { ...allocation, one_hour_input_tokens: 0.1 } },
+      { cache_write_breakdown: { ...allocation, extra: 1 } },
+      ...[null, 'Write_total', ['Write_total'], [['unknown']], [['Write_total', 1]]]
+        .map(rejected_fields => ({ cache_write_breakdown: { ...allocation, rejected_fields } })),
+    ]) {
+      expect(KeeperChatStreamEventSchema.safeParse(event(usage)).success).toBe(false)
+    }
+  })
+
   it('preserves supplied response generation and rejects malformed generation', () => {
     const event = (content_generation: unknown) => ({
       type: 'CUSTOM',

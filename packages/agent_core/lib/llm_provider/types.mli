@@ -727,6 +727,9 @@ type delta_usage =
   ; output_tokens : int option
   ; cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
+  ; cache_snapshot : bool [@default false]
+    (** Replace the entire cache observation, including explicit withdrawals.
+        Older events update only the fields they carry. *)
   ; cost_usd : float option [@default None]
     (** Optional provider-reported cumulative charge; zero is authoritative. *)
   ; reasoning_tokens : int option [@default None]
@@ -768,6 +771,9 @@ type api_usage =
 
 (** All-fields-present projection for producers whose terminal usage report
     is a complete {!api_usage} (OpenAI-format final usage chunk). *)
+val empty_delta_usage : delta_usage
+(** An empty incremental update. *)
+
 val delta_usage_of_api_usage : api_usage -> delta_usage
 
 type inference_timings =
@@ -1113,6 +1119,20 @@ val reported_tokens : api_response -> reported_token_usage
 (** Nonnegative input and output observations, independently. A decoder's
     capture takes precedence even when it recorded neither direction. For
     transports without a capture, a typed [api_usage] supplies both counts. *)
+
+type throughput =
+  | Native_decode of float
+  | Timed_decode of float
+  | Request_average of float
+
+val tokens_per_second : tokens:int option -> ms:float option -> float option
+(** A finite rate needs a nonnegative count and a strictly positive interval. *)
+
+val observed_throughput :
+  output_tokens:int option -> request_ms:float option ->
+  inference_telemetry option -> throughput option
+(** Prefer a provider-reported rate, then a measured decoder pair. The
+    final fallback averages the reported output over a measured request. *)
 
 (** Accept a cache timing only within a measured, inclusive prompt. *)
 val cache_read_from_timing : input_tokens:int option -> cache_n:int option -> int option

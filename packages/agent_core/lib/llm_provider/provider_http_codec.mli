@@ -69,6 +69,32 @@ module Cache_usage : sig
   val anthropic_input : exclusive:int -> creation:int -> read:int -> int
 end
 
+(** Timing groups belong to a single provider reading. A usage count on
+    its own does not establish a decoder count. *)
+module Timing : sig
+  val chat : Yojson.Safe.t -> Types.inference_timings option
+  val merge_chat :
+    previous:Types.inference_timings option ->
+    Types.inference_timings option ->
+    Types.inference_timings option
+
+  type ollama_cache =
+    | No_cache_field
+    | Invalid_cache
+    | Inclusive of int
+    | Exclusive of int
+
+  val ollama_cache : Yojson.Safe.t -> ollama_cache
+  (** Keep a malformed cache reading distinct from a payload with no
+      counter. Agreement requires the same prompt accounting convention. *)
+
+  val ollama_counts : Yojson.Safe.t -> (int option * int option) option
+  (** [None] if neither counter was supplied. Within a reading each
+      unmeasured direction stays [None], including malformed counts. *)
+
+  val ollama_ms : Yojson.Safe.t -> string -> float option
+end
+
 (** Presence of unambiguous provider counters, independent of the historical
     zero-filled [api_usage] representation. *)
 module Token_usage : sig
@@ -88,9 +114,19 @@ module Token_usage : sig
       using the same cumulative reading as final response accounting. *)
   val anthropic_event : observation -> Yojson.Safe.t -> observation * Types.delta_usage
 
-  val project_event : t -> observation -> Types.sse_event -> Types.sse_event
-  (** Include accumulated OpenAI allocations in the same delta used by
-      stream consumers and the response accumulator. *)
+  val chat_metadata_only : Yojson.Safe.t -> bool
+  (** A single empty choices array with absent, null or empty usage.
+      Duplicate keys do not qualify, even if the first value is empty. *)
+
+  val cache_changed : t -> before:observation -> observation -> bool
+  (** An apparently empty packet can adjust a timing-derived cache read or
+      invalidate a write total or a lifetime. *)
+
+  val iter_events :
+    t -> observation -> (Types.sse_event -> unit) -> Types.sse_event list -> unit
+  (** Deliver the cache observation used in final accounting. Flat start
+      counters default to zero for compatibility. Supply a usage-only delta
+      after such a start when a missing counter would be mistaken for zero. *)
 
   (** Use the codec's inclusive accounting only for directions with evidence. *)
   val attach : t -> observation -> Types.api_response -> Types.api_response

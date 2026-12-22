@@ -3438,15 +3438,6 @@ let test_complete_stream_active_chunks_can_exceed_idle_timeout_total () =
   | Exit -> ()
 ;;
 
-(* The frames after the last delta project nothing the classifier names as
-   a production: the text block's stop closes a block that is not a tool
-   call, and the usage-bearing message_delta is the shape of an
-   OpenAI-compatible usage-only final chunk. Neither may put the stream back
-   to "awaiting the first delta" or forward to "streaming a tool call": a
-   stall after them is an idle gap in the state the last production left,
-   and the phase, the message and the telemetry all say so. This is the
-   wire order of every Anthropic turn whose proxy holds the socket after the
-   final block. *)
 let timeout_telemetry telemetry =
   List.filter_map
     (function
@@ -3455,160 +3446,82 @@ let timeout_telemetry telemetry =
     !telemetry
 ;;
 
-let test_complete_stream_idle_after_output_keeps_the_production_state () =
-  Eio_main.run
-  @@ fun env ->
+(* Advance provider time only after the client has consumed the frame under
+   test. Machine load cannot turn the intended body stall into a connection
+   timeout. The real clock is only a watchdog for a deadlocked fixture. *)
+let check_stream_stall ~frames ~received ~budget ~expected_phase ~expected_timeout
+    ~check_message =
+  Eio_main.run @@ fun env ->
   try
-    Eio.Switch.run
-    @@ fun sw ->
-    let url =
-      start_raw_sse_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        [ 0.0, anthropic_sse_frame_message_start
-        ; 0.0, anthropic_sse_frame_content_block_start
-        ; 0.0, anthropic_sse_frame_delta "hello"
-        ; 0.0, anthropic_sse_frame_block_stop ^ anthropic_sse_frame_usage_only
-        ; 0.5, anthropic_sse_frame_message_stop
-        ]
+    Eio.Time.with_timeout_exn env#clock 5.0 @@ fun () ->
+    Eio.Switch.run @@ fun sw ->
+    let clock = Eio_mock.Clock.make () in
+    let seen, acknowledge = Eio.Promise.create () in
+    let first_event_timeout_s, stream_idle_timeout_s, seconds = match budget with
+      | `First seconds -> Some seconds, None, seconds
+      | `Idle seconds -> None, Some seconds, seconds
     in
-    let config = make_config url in
+    let send flow =
+      List.iter (fun frame -> Eio.Flow.copy_string frame flow) frames;
+      Eio.Promise.await seen;
+      Eio.Fiber.yield ();
+      Eio_mock.Clock.set_time clock (Eio.Time.now clock +. 2. *. seconds);
+      Eio.Fiber.await_cancel ()
+    in
+    let url =
+      start_controlled_body_server ~sw ~net:env#net ~content_type:"text/event-stream" send
+    in
     let telemetry = ref [] in
-    match
-      (Complete.complete_stream
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        ~stream_idle_timeout_s:0.08
-        ~config
-        ~messages
-        ~on_event:(fun _ -> ())
-        ~on_telemetry:(fun event -> telemetry := event :: !telemetry)
-        ()).Llm_provider.Completion_outcome.result
-    with
-    | Error
-        (Http_client.TimeoutError
-           { phase = Http_client.Stream_idle Http_client.Streaming_answer; message }) ->
-      let expected = "stream_idle_timeout_s deadline exceeded while streaming_answer" in
-      check string "the message names the idle knob and the production state" expected message;
-      check
-        (list (testable Telemetry_event.pp_timeout_type ( = )))
-        "the telemetry timeout carries the same state"
-        [ Telemetry_event.Stream_idle Http_client.Streaming_answer ]
-        (timeout_telemetry telemetry);
-      Eio.Switch.fail sw Exit
+    let result =
+      Complete.complete_stream ~sw ~net:env#net ~clock ?first_event_timeout_s
+        ?stream_idle_timeout_s ~config:(make_config url) ~messages
+        ~on_event:(fun event -> if received event then Eio.Promise.resolve acknowledge ())
+        ~on_telemetry:(fun event -> telemetry := event :: !telemetry) ()
+    in
+    match result.Llm_provider.Completion_outcome.result with
     | Error (Http_client.TimeoutError { phase; message }) ->
-      failf
-        "a stall after output must be an idle gap in streaming_answer, got %s (%s)"
-        (Http_client.timeout_phase_to_label phase)
-        message
-    | Ok _ -> fail "expected the stall after the usage frame to end the stream"
-    | Error _ -> fail "expected TimeoutError{phase=Stream_idle Streaming_answer}"
+      check bool "the intended frame was read" true (Eio.Promise.is_resolved seen);
+      check string "timeout phase" (Http_client.timeout_phase_to_label expected_phase)
+        (Http_client.timeout_phase_to_label phase);
+      check_message message;
+      check (list (testable Telemetry_event.pp_timeout_type ( = )))
+        "matching timeout telemetry" [ expected_timeout ] (timeout_telemetry telemetry);
+      Eio.Switch.fail sw Exit
+    | Ok _ -> fail "a stalled stream completed"
+    | Error _ -> fail "expected a typed timeout"
   with
   | Exit -> ()
 ;;
 
-(* Before any output the budget that ran out was the one to the first
-   token, and the telemetry says that too, whatever frame last moved the
-   reader's state. *)
+let test_complete_stream_idle_after_output_keeps_the_production_state () =
+  (* A block stop and a usage-only delta preserve the last production. *)
+  check_stream_stall
+    ~frames:[ anthropic_sse_frame_message_start; anthropic_sse_frame_content_block_start
+            ; anthropic_sse_frame_delta "hello"; anthropic_sse_frame_block_stop
+            ; anthropic_sse_frame_usage_only ]
+    ~received:(function Types.MessageDelta { stop_reason = Some _; _ } -> true | _ -> false)
+    ~budget:(`Idle 0.08)
+    ~expected_phase:(Http_client.Stream_idle Http_client.Streaming_answer)
+    ~expected_timeout:(Telemetry_event.Stream_idle Http_client.Streaming_answer)
+    ~check_message:(check string "idle budget and state"
+      "stream_idle_timeout_s deadline exceeded while streaming_answer")
+;;
+
 let test_complete_stream_first_event_timeout_telemetry_is_ttft () =
-  Eio_main.run
-  @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let url =
-      start_raw_sse_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        [ 0.0, anthropic_sse_frame_message_start
-        ; 0.5, anthropic_sse_frame_content_block_start
-        ; 0.0, anthropic_sse_frame_delta "late"
-        ; 0.0, anthropic_sse_frame_stop
-        ]
-    in
-    let config = make_config url in
-    let telemetry = ref [] in
-    match
-      (Complete.complete_stream
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        ~first_event_timeout_s:0.08
-        ~config
-        ~messages
-        ~on_event:(fun _ -> ())
-        ~on_telemetry:(fun event -> telemetry := event :: !telemetry)
-        ()).Llm_provider.Completion_outcome.result
-    with
-    | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) ->
-      check
-        (list (testable Telemetry_event.pp_timeout_type ( = )))
-        "the telemetry timeout is the first-token budget"
-        [ Telemetry_event.Ttft_exceeded ]
-        (timeout_telemetry telemetry);
-      Eio.Switch.fail sw Exit
-    | Error (Http_client.TimeoutError { phase; message }) ->
-      failf
-        "a stall before output is First_token, got %s (%s)"
-        (Http_client.timeout_phase_to_label phase)
-        message
-    | Ok _ -> fail "expected the first-event budget to end the stream"
-    | Error _ -> fail "expected TimeoutError{phase=First_token}"
-  with
-  | Exit -> ()
+  check_stream_stall ~frames:[ anthropic_sse_frame_message_start ]
+    ~received:(function Types.MessageStart _ -> true | _ -> false)
+    ~budget:(`First 0.08) ~expected_phase:Http_client.First_token
+    ~expected_timeout:Telemetry_event.Ttft_exceeded ~check_message:ignore
 ;;
 
 let test_complete_stream_idle_timeout_still_fires () =
-  Eio_main.run
-  @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let url =
-      start_raw_sse_server
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        [ 0.12, anthropic_sse_frame_message_start
-        ; 0.0, anthropic_sse_frame_content_block_start
-        ; 0.0, anthropic_sse_frame_delta "late"
-        ; 0.0, anthropic_sse_frame_stop
-        ]
-    in
-    let config = make_config url in
-    let on_event _evt = () in
-    match
-      (Complete.complete_stream
-        ~sw
-        ~net:env#net
-        ~clock:env#clock
-        ~stream_idle_timeout_s:0.03
-        ~config
-        ~messages
-        ~on_event
-        ()).Llm_provider.Completion_outcome.result
-    with
-    | Error (Http_client.TimeoutError { phase = Http_client.First_token; message }) ->
-      let prefix = "stream_idle_timeout_s deadline exceeded" in
-      check
-        bool
-        "stream idle message"
-        true
-        (String.length message >= String.length prefix
-         && String.equal (String.sub message 0 (String.length prefix)) prefix);
-      Eio.Switch.fail sw Exit
-    | Error (Http_client.TimeoutError { phase; _ }) ->
-      fail
-        (Printf.sprintf
-           "unexpected timeout phase %s"
-           (Http_client.timeout_phase_to_label phase))
-    | Ok _ -> fail "expected stream idle timeout"
-    | Error _ -> fail "expected TimeoutError{phase=First_token}"
-  with
-  | Exit -> ()
+  check_stream_stall ~frames:[]
+    ~received:(function Types.Connected -> true | _ -> false)
+    ~budget:(`Idle 0.03) ~expected_phase:Http_client.First_token
+    ~expected_timeout:Telemetry_event.Ttft_exceeded
+    ~check_message:(fun message ->
+      check bool "idle budget" true
+        (String.starts_with ~prefix:"stream_idle_timeout_s deadline exceeded" message))
 ;;
 
 let responses_sse_frame_created =
@@ -6327,7 +6240,10 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
   (* 1. Non-cached streaming 401 retry deducts first-attempt elapsed time from first_event_timeout_s *)
   Eio_main.run (fun env ->
     try
+      Eio.Time.with_timeout_exn env#clock 5.0 @@ fun () ->
       Eio.Switch.run (fun sw ->
+        let clock = Eio_mock.Clock.make () in
+        let first_event_timeout_s = 0.35 in
         let cached_token = ref (Some "fixture-stale-noncached") in
         let invalidations = ref 0 in
         let gen_calls = ref 0 in
@@ -6340,19 +6256,17 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
           in
           if String.equal auth "Bearer fixture-stale-noncached"
           then (
-            Eio.Time.sleep env#clock 0.20;
+            Eio_mock.Clock.set_time clock 0.20;
             Cohttp_eio.Server.respond_string
               ~status:`Unauthorized
               ~body:{|{"error":{"code":401,"message":"expired"}}|}
               ())
           else (
-            Eio.Time.sleep env#clock 0.28;
-            let body =
-              "data: "
-              ^ {|{"candidates":[{"content":{"role":"model","parts":[{"text":"too-late"}]},"finishReason":"STOP"}]}|}
-              ^ "\n\n"
-            in
-            Cohttp_eio.Server.respond_string ~status:`OK ~body ())
+            (* The retry reached the server, so the first request has
+               already spent part of the turn budget. Fire the actual
+               deadline the client armed, keeping these headers pending. *)
+            Eio_mock.Clock.advance clock;
+            Eio.Fiber.await_cancel ())
         in
         let socket =
           Eio.Net.listen env#net ~sw ~backlog:8 ~reuse_addr:true
@@ -6391,8 +6305,8 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
           (Complete.complete_stream
              ~sw
              ~net:env#net
-             ~clock:env#clock
-             ~first_event_timeout_s:0.35
+             ~clock
+             ~first_event_timeout_s
              ~config
              ~messages
              ~on_event:(fun _ -> ())
@@ -6405,6 +6319,8 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
         (match res with
          | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) -> ()
          | _ -> fail "non-cached stream 401 retry must deduct elapsed time and time out");
+        check (float 1e-9) "the retry kept the turn's first-event deadline"
+          first_event_timeout_s (Eio.Time.now clock);
         check int "non-cached 401 invalidated once" 1 !invalidations;
         check int "non-cached 401 retried once before hitting deducted budget" 2 !gen_calls;
         Eio.Switch.fail sw Exit)
@@ -6975,7 +6891,7 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
   Gemini_context_cache.clear_for_tests ()
 ;;
 
-let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
+let exercise_token_usage ?response_id ?decode_rate ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
     ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
@@ -6984,7 +6900,8 @@ let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?pre
         let reports = ref [] and prefill = ref None in
         let last_delta = ref None in
         let replay =
-          if stream && (Option.is_some stream_input || Option.is_some cache_priced)
+          if stream && (Option.is_some stream_input || Option.is_some cache_priced
+                        || Option.is_some cache_evidence)
           then Some (Complete_stream_acc.create_stream_acc ())
           else None
         in
@@ -7007,6 +6924,12 @@ let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?pre
         (match outcome.Completion_outcome.result with
          | Error _ -> failf "%s failed to complete" label
          | Ok response ->
+           Option.iter (fun id -> check string (label ^ " id") id response.id) response_id;
+           Option.iter (fun rate ->
+             check (option (float 1e-8)) (label ^ " decoder rate") rate
+               (Option.bind response.telemetry (fun t ->
+                  Option.bind t.timings (fun timings -> timings.predicted_per_second))))
+             decode_rate;
            let verify_pricing source (response : Types.api_response) expected =
              let pricing : Pricing.pricing =
                { input_per_million = 1.; output_per_million = 1.; long_context = None
@@ -7036,6 +6959,12 @@ let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?pre
              | Ok replayed ->
                check (option (pair (pair int int) (pair int int))) (label ^ " replay")
                  (counts response.usage) (counts replayed.usage);
+               let observed (r : Types.api_response) =
+                 Types.reported_cache_creation_input_tokens r,
+                 Types.reported_cache_read_input_tokens r
+               in
+               check (pair (option int) (option int)) (label ^ " replay cache evidence")
+                 (observed response) (observed replayed);
                Option.iter (fun expected ->
                  verify_pricing " replay" replayed expected;
                  let breakdown (r : Types.api_response) =
@@ -7108,6 +7037,20 @@ let test_ollama_stream_model () =
 |} in
   let reported = Some "local-release" in
   exercise_token_usage ~models:(reported, reported) true "Ollama model" config body [ None, Some 3 ]
+;;
+
+let test_timing_only_frame_does_not_start_an_answer () =
+  let body =
+    {|data: {"id":"before","model":"m","choices":[],"timings":{"predicted_per_second":4}}
+
+data: {"id":"actual","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"completion_tokens":1}}
+
+data: [DONE]
+
+|}
+  in
+  exercise_token_usage ~response_id:"actual" ~decode_rate:(Some 4.) true "timing-only"
+    make_openai_config body [ None, Some 1 ]
 ;;
 
 let test_chat_stream_model () =
@@ -7242,7 +7185,7 @@ let test_split_chat_cache () =
       ^ first ^ "}\n\ndata: {\"id\":\"c\",\"model\":\"m\",\"choices\":[]," ^ last ^
       "}\n\ndata: [DONE]\n\n"
     in
-    exercise_token_usage ~cache_evidence:(None, expected)
+    exercise_token_usage ~cache_priced:true ~cache_evidence:(None, expected)
       ~cache:(Option.value expected ~default:0) true label make_openai_config body [ tokens, Some 2 ]
   in
   run "explicit miss before timing"
@@ -7254,6 +7197,84 @@ let test_split_chat_cache () =
     {|"usage":{"prompt_tokens":10,"completion_tokens":2}|} (Some 10) None;
   run "split timing" {|,"timings":{"cache_n":6}|}
     {|"usage":{"prompt_tokens":10,"completion_tokens":2}|} (Some 10) (Some 6)
+;;
+
+let chat_after_done trailer verify =
+  let body =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2}}
+
+data: [DONE]
+
+data: |} ^ trailer ^ "\n\n"
+  in
+  Eio_main.run @@ fun env ->
+  try Eio.Switch.run @@ fun sw ->
+    let url = start_mock_server ~sw ~net:env#net body in
+    let replay = Complete_stream_acc.create_stream_acc () in
+    let after_stop = ref false in
+    let on_event event =
+      if Complete_stream_acc.message_stopped replay then after_stop := true;
+      Complete_stream_acc.accumulate_event replay event
+    in
+    let result = Complete.complete_stream ~sw ~net:env#net ~config:(make_openai_config url)
+        ~messages ~on_event () in
+    check bool "delivered MessageStop" true (Complete_stream_acc.message_stopped replay);
+    verify !after_stop result.Completion_outcome.result (Complete_stream_acc.finalize_stream_acc replay);
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
+;;
+
+let test_timing_after_done () =
+  (* The closed event log describes what was known at MessageStop. Keep
+     the trailing timing in the returned receipt without reopening the log
+     or holding back the stop until the socket drains. *)
+  let verify after_stop result replay =
+    match result, replay with
+    | Ok response, Ok events ->
+      check bool "no event after MessageStop" false after_stop;
+      check (option int) "not reported at stop" None (Types.reported_cache_read_input_tokens events);
+      check (option int) "timing on final receipt" (Some 6)
+        (Types.reported_cache_read_input_tokens response);
+      check (option int) "cache on returned usage" (Some 6)
+        (Option.map (fun (u : Types.api_usage) -> u.cache_read_input_tokens) response.usage)
+    | _ -> fail "a timing after DONE lost the completed response"
+  in
+  List.iter (fun trailer -> chat_after_done trailer verify)
+    [ {|{"choices":[],"timings":{"cache_n":6}}|}
+    ; {|{"choices":[],"usage":{},"timings":{"cache_n":6}}|}
+    ; {|{"choices":[],"usage":null,"timings":{"cache_n":6}}|} ]
+;;
+
+let test_message_after_done () =
+  let verify trailer _ result _ =
+    match result with
+    | Error _ -> ()
+    | Ok _ -> failf "accepted a message after DONE: %s" trailer
+  in
+  List.iter (fun trailer -> chat_after_done trailer (verify trailer))
+    [ {|{"choices":[],"usage":{"completion_tokens":0},"timings":{"cache_n":6}}|}
+    ; {|{"choices":[],"usage":{},"usage":{"completion_tokens":0}}|}
+    ; {|{"choices":[],"usage":null,"usage":{"completion_tokens":0}}|}
+    ; {|{"choices":[],"usage":{},"choices":[{"index":0,"delta":{"content":"late"}}]}|}
+    ; {|{"choices":[{"index":0,"delta":{"content":"late"}}]}|} ]
+;;
+
+let test_last_cache_frame () =
+  let run start last expected =
+    let body =
+      {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,|}
+      ^ start ^ "}}\n\ndata: {\"id\":\"c\",\"model\":\"m\",\"choices\":[]," ^ last ^
+      "}\n\ndata: [DONE]\n\n"
+    in
+    exercise_token_usage ~cache_priced:true ~cache_evidence:(None, expected)
+      ~cache:(Option.value expected ~default:0) true "final cache reading"
+      make_openai_config body [ Some 10, Some 2 ]
+  in
+  run {|"prompt_tokens_details":{}|} {|"timings":{"cache_n":6}|} (Some 6);
+  run {|"prompt_tokens_details":{"cached_tokens":6}|}
+    {|"usage":{"prompt_tokens_details":{"cached_tokens":-1}}|} None;
+  run {|"prompt_tokens_details":{"cached_tokens":6}|}
+    {|"usage":{"prompt_tokens_details":{"cached_tokens":0}}|} (Some 0)
 ;;
 
 let test_sparse_timing_observations () =
@@ -7324,13 +7345,12 @@ data: {"type":"message_stop"}
   run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) 8
 ;;
 
-let exercise_anthropic_lifetimes ?middle ~start ~update ~total ~priced lifetimes =
+let exercise_anthropic_writes ?(middle = []) ?reported ?lifetimes ~start ~update ~total ~priced () =
   let intermediate =
-    match middle with
-    | None -> ""
-    | Some update ->
+    List.map (fun fields ->
       {|event: message_delta
-data: {"type":"message_delta","delta":{},"usage":{|} ^ update ^ "}}\n\n"
+data: {"type":"message_delta","delta":{},"usage":{|} ^ fields ^ "}}\n\n") middle
+    |> String.concat ""
   in
   let body =
     {|event: message_start
@@ -7356,9 +7376,146 @@ data: {"type":"message_stop"}
 |}
   in
   let tokens = 3 + total in
-  exercise_token_usage ~stream_input:tokens ~lifetimes ~cache_priced:priced
-    ~cache_evidence:(Some total, None) ~compatibility:(Some (tokens, 2))
+  exercise_token_usage ~stream_input:tokens ?lifetimes ~cache_priced:priced
+    ~cache_evidence:(Option.value reported ~default:(Some total), None) ~compatibility:(Some (tokens, 2))
     true "Anthropic lifetimes" (fun url -> make_config url) body [ Some tokens, Some 2 ]
+;;
+
+let exercise_anthropic_lifetimes ?middle ?reported ~start ~update ~total ~priced lifetimes =
+  exercise_anthropic_writes ?middle ?reported ~lifetimes ~start ~update ~total ~priced ()
+;;
+
+let test_anthropic_start_only_cache_evidence () =
+  let run fields cache_evidence =
+    let body =
+      {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"output_tokens":0,|}
+      ^ fields ^ "}}}" ^
+      {|
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+|}
+    in
+    exercise_token_usage ~cache_evidence ~cache_priced:true true "start-only cache evidence"
+      (fun url -> make_config url) body [ Some 3, Some 0 ]
+  in
+  run {|"cache_read_input_tokens":0|} (None, Some 0);
+  run {|"cache_creation_input_tokens":0|} (Some 0, None)
+;;
+
+let test_repeated_anthropic_prelude () =
+  let start =
+    {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"output_tokens":0,"cache_read_input_tokens":0}}}
+
+|} in
+  let body = start ^
+    {|event: message_delta
+data: {"type":"message_delta","delta":{},"usage":{"cache_read_input_tokens":5}}
+
+|} ^ start ^
+    {|event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+|} in
+  exercise_token_usage ~cache_evidence:(None, Some 5) ~compatibility:(Some (8, 2))
+    true "replayed prelude" (fun url -> make_config url) body [ Some 8, Some 2 ]
+;;
+
+let test_prelude_conflicting_cache_evidence () =
+  let run config_of frame first second =
+    Eio_main.run @@ fun env ->
+    try
+      Eio.Switch.run @@ fun sw ->
+      let url = start_mock_server ~sw ~net:env#net (frame first ^ frame second) in
+      let conflicts = ref [] in
+      let on_event = function
+        | Types.SSEParseFailed { reason; _ } -> conflicts := reason :: !conflicts
+        | _ -> ()
+      in
+      let outcome = Complete.complete_stream ~sw ~net:env#net ~config:(config_of url)
+        ~messages ~on_event () in
+      (match outcome.Llm_provider.Completion_outcome.result with
+       | Ok _ -> fail "different start evidence was accepted as a replay"
+       | Error _ -> check (list string) "one typed conflict"
+           [ "message_start_conflict" ] !conflicts);
+      Eio.Switch.fail sw Exit
+    with Exit -> ()
+  in
+  let anthropic cache =
+    {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,|}
+    ^ cache ^ "}}}\n\n"
+  in
+  run (fun url -> make_config url) anthropic
+    {|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    {|"cache_creation":{"ephemeral_1h_input_tokens":5}|};
+  let responses cache =
+    {|event: response.created
+data: {"type":"response.created","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"in_progress","usage":{"input_tokens":7,"input_tokens_details":{|}
+    ^ cache ^ "}}}}\n\n"
+  in
+  run (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+    responses "" {|"cached_tokens":0|}
+;;
+
+let test_chat_ambiguous_terminal_usage () =
+  let body =
+    {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cache_write_tokens":5}}}
+
+data: {"id":"c","model":"m","choices":[],"usage":null,"usage":{"completion_tokens":2}}
+
+data: [DONE]
+
+|} in
+  exercise_token_usage ~cache_evidence:(None, None) ~cache_priced:false true
+    "ambiguous Chat usage" make_openai_config body []
+;;
+
+let test_responses_terminal_cache ~usage ~valid () =
+  let body =
+    {|event: response.created
+data: {"type":"response.created","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"in_progress","usage":{"input_tokens":7,"input_tokens_details":{"cached_tokens":5}}}}
+
+|} ^ responses_sse_frame_text_delta "ok" ^
+    {|event: response.completed
+data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],|}
+    ^ usage ^ "}}\n\n" in
+  let input, read = if valid then Some 7, Some 5 else None, None in
+  exercise_token_usage ~cache_evidence:(None, read) ~cache_priced:valid true
+    "Responses terminal usage"
+    (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+    body (if valid then [ input, None ] else [])
+;;
+
+let test_corrected_anthropic_write () =
+  exercise_anthropic_writes ~start:{|"cache_creation_input_tokens":-1|}
+    ~update:{|"cache_creation_input_tokens":10|} ~total:10 ~priced:true ()
+;;
+
+let test_rejected_anthropic_write () =
+  exercise_anthropic_writes ~start:{|"cache_creation_input_tokens":-1|}
+    ~update:{|"cache_creation_input_tokens":-1|} ~total:0 ~reported:None ~priced:false ()
 ;;
 
 let test_split_anthropic_lifetimes () =
@@ -7427,7 +7584,7 @@ let test_full_bucket_in_update () =
   List.iter (fun (fields, recovery, lifetimes) ->
     let update = cache_write_snapshot ^ "," ^ fields in
     exercise_anthropic_lifetimes ~start:cache_write_snapshot ~update ~total:10 ~priced:false lifetimes;
-    exercise_anthropic_lifetimes ~start:cache_write_snapshot ~middle:update ~update:recovery
+    exercise_anthropic_lifetimes ~start:cache_write_snapshot ~middle:[ update ] ~update:recovery
       ~total:10 ~priced:true lifetimes)
     masked_lifetimes
 ;;
@@ -7475,7 +7632,7 @@ let test_fresh_lifetimes_after_flat_count () =
   let refresh middle =
     exercise_anthropic_lifetimes
       ~start:{|"cache_creation_input_tokens":0|}
-      ~middle
+      ~middle:[ middle ]
       ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
       ~total:12 ~priced:true (5, 7)
   in
@@ -7486,7 +7643,7 @@ let test_fresh_lifetimes_after_flat_count () =
 let test_malformed_lifetime_does_not_rollback_sibling () =
   exercise_anthropic_lifetimes
     ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
-    ~middle:{|"cache_creation":{"ephemeral_5m_input_tokens":6,"ephemeral_1h_input_tokens":-1}|}
+    ~middle:[ {|"cache_creation":{"ephemeral_5m_input_tokens":6,"ephemeral_1h_input_tokens":-1}|} ]
     ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
     ~total:13 ~priced:true (6, 7)
 ;;
@@ -7554,7 +7711,7 @@ let test_nullable_anthropic_write_stream () =
   let missing = {|"cache_creation_input_tokens":null,"cache_creation":null|} in
   let full = cache_write_snapshot ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":10}|} in
   exercise_anthropic_lifetimes ~start:missing ~update:full ~total:10 ~priced:true (10, 0);
-  exercise_anthropic_lifetimes ~start:full ~middle:missing ~update:cache_write_snapshot
+  exercise_anthropic_lifetimes ~start:full ~middle:[ missing ] ~update:cache_write_snapshot
     ~total:10 ~priced:true (10, 0)
 ;;
 
@@ -7598,6 +7755,26 @@ data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gp
     "Responses initial pricing evidence"
     (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
     body [ Some 12, Some 3 ]
+;;
+
+let test_repeated_malformed_total () =
+  let refresh middle update =
+    exercise_anthropic_lifetimes
+      ~start:{|"cache_creation_input_tokens":-1|}
+      ~middle ~update ~total:12 ~priced:true (5, 7)
+  in
+  let short = {|"cache_creation":{"ephemeral_5m_input_tokens":5}|} in
+  let long = {|"cache_creation":{"ephemeral_1h_input_tokens":7}|} in
+  let invalid = {|"cache_creation_input_tokens":-1|} in
+  refresh [ short; invalid ] long;
+  refresh [ invalid ^ "," ^ short ] long;
+  refresh [ long ] (invalid ^ "," ^ short);
+  refresh [ invalid ^ "," ^ long ] (invalid ^ "," ^ short);
+  let conflict =
+    invalid ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":7}|}
+  in
+  exercise_anthropic_lifetimes ~start:conflict ~update:conflict
+    ~total:0 ~reported:None ~priced:false (5, 7)
 ;;
 
 let test_chat_invalidates_prior_cache_write () =
@@ -7651,16 +7828,36 @@ data: {"candidates":[{"content":{"role":"model","parts":[{"text":"."}]},"finishR
 ;;
 
 let test_replaced_ollama_usage () =
-  let run ?reported_cache label fields compatibility expected =
+  let run ?reported_cache ?decode_rate label fields compatibility expected =
     let body =
-      {|{"model":"qwen3:8b","done":false,"message":{"role":"assistant","content":"ok"},"prompt_eval_count":5,"eval_count":2,"prompt_eval_cached_count":2}
+      {|{"model":"qwen3:8b","done":false,"message":{"role":"assistant","content":"ok"},"prompt_eval_count":5,"eval_count":2,"eval_duration":1000000000,"prompt_eval_cached_count":2}
 {"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"."},|}
       ^ fields ^ "}\n"
     in
-    exercise_token_usage ?reported_cache ~compatibility true label
+    exercise_token_usage ?reported_cache ?decode_rate ~compatibility true label
       (fun base_url -> Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url ())
       body expected
   in
+  run ~decode_rate:None "invalid last reading replaces earlier counters" {|"eval_count":-1|} None [];
+  List.iter (fun fields ->
+    run ~decode_rate:None ("unusable cache reading " ^ fields) fields None [])
+    [ {|"timings":{"cache_n":-1}|}
+    ; {|"prompt_eval_cached_count":null|}
+    ; {|"cached_tokens":0.25|}
+    ; {|"cache_n":3,"cache_n":3|}
+    ; {|"prompt_tokens_details":{"cached_tokens":"7"}|}
+    ; {|"timings":{"cache_n":4},"timings":{}|}
+    ; {|"timings":{},"timings":{"cache_n":4}|}
+    ; {|"prompt_tokens_details":{},"prompt_tokens_details":{"cached_tokens":4}|}
+    ; {|"cache_n":2,"timings":{"cache_n":3}|}
+    ; {|"cache_n":2,"prompt_eval_cached_count":2|}
+    ];
+  run ~reported_cache:2 "an envelope alone has no cache observation"
+    {|"timings":{},"timings":{},"prompt_tokens_details":null|} (Some (5, 2))
+    [ Some 5, Some 2 ];
+  run ~reported_cache:4 "matching cache aliases count once"
+    {|"prompt_eval_count":5,"cached_tokens":4,"prompt_tokens_details":{"cached_tokens":4}|}
+    (Some (5, 0)) [ Some 5, None ];
   run "explicit terminal zero" {|"prompt_eval_count":0,"eval_count":0|} None
     [ Some 0, Some 0 ];
   run ~reported_cache:2 "a timing is not a token reading" {|"eval_duration":20000000|} (Some (5, 2))
@@ -7763,13 +7960,13 @@ data: {"type":"message_stop"}
 
 let test_ollama_kv_cache_telemetry_sync_and_stream () =
   let cases =
-    [ "native prefix hit", 11, ["prompt_eval_cached_count", `Int 8], 11, Some 8, 3
-    ; "native full hit", 11, ["prompt_eval_cached_count", `Int 11], 11, Some 11, 0
-    ; "reported zero", 11, ["prompt_eval_cached_count", `Int 0], 11, Some 0, 11
-    ; "unreported cache", 11, [], 11, None, 11
-    ; "negative count on a full hit", -1, ["prompt_eval_cached_count", `Int 200], 200, Some 200, 0
-    ; "llama.cpp timings", 50, ["timings", `Assoc ["cache_n", `Int 120]], 170, Some 120, 50
-    ; "compatible inclusive count", 100, ["prompt_tokens_details", `Assoc ["cached_tokens", `Int 60]], 100, Some 60, 40
+    [ "native prefix hit", 11, ["prompt_eval_cached_count", `Int 8], 11, Some 8, Some 3
+    ; "native full hit", 11, ["prompt_eval_cached_count", `Int 11], 11, Some 11, Some 0
+    ; "reported zero", 11, ["prompt_eval_cached_count", `Int 0], 11, Some 0, Some 11
+    ; "unreported cache", 11, [], 11, None, Some 11
+    ; "invalid count with measured cache", -1, ["prompt_eval_cached_count", `Int 200], 200, Some 200, None
+    ; "llama.cpp timings", 50, ["timings", `Assoc ["cache_n", `Int 120]], 170, Some 120, Some 50
+    ; "compatible inclusive count", 100, ["prompt_tokens_details", `Assoc ["cached_tokens", `Int 60]], 100, Some 60, Some 40
     ] in
   let exercise stream (label, wire_count, cache_fields, total, cached, evaluated) =
     Eio_main.run (fun env ->
@@ -7808,15 +8005,15 @@ let test_ollama_kv_cache_telemetry_sync_and_stream () =
            check (option int) (label ^ " reported cache") cached (Types.reported_cache_read_input_tokens resp);
            let timings = match Option.bind resp.Types.telemetry (fun t -> t.Types.timings) with
              | Some t -> t | None -> fail (label ^ " missing timings") in
-           check (option int) (label ^ " fresh prefill tokens") (Some evaluated) timings.prompt_n;
+           check (option int) (label ^ " fresh prefill tokens") evaluated timings.prompt_n;
            check (option int) (label ^ " cache timing") cached timings.cache_n;
            check (option (float 0.000001)) (label ^ " prefill tokens per second")
-             (Some (float_of_int evaluated /. 0.4)) timings.prompt_per_second;
+             (Option.map (fun n -> float_of_int n /. 0.4) evaluated) timings.prompt_per_second;
            if stream then (
              check (option (pair (option int) (option int))) (label ^ " usage delta")
                (Some (Some total, cached)) !delta;
              check (option (pair int (option bool))) (label ^ " prefill event")
-               (Some (evaluated, Option.map (fun n -> n > 0) cached)) !prefill));
+               (Option.map (fun n -> n, Option.map (fun c -> c > 0) cached) evaluated) !prefill));
         Eio.Switch.fail sw Exit)
       with Exit -> ()) in
   List.iter (fun case -> exercise false case; exercise true case) cases
@@ -8164,6 +8361,10 @@ let () =
         ; test_case "first token with no clock" `Quick (test_stream_clock_discontinuity `Missing_first)
         ; test_case "Ollama stream model" `Quick test_ollama_stream_model
         ; test_case "chat stream model" `Quick test_chat_stream_model
+        ; test_case "a pure timing frame cannot choose response identity" `Quick
+            test_timing_only_frame_does_not_start_an_answer
+        ; test_case "a repeated invalid total cannot erase a lifetime update" `Quick
+            test_repeated_malformed_total
         ; test_case "conflicting stream model" `Quick test_conflicting_stream_model
         ; test_case "ambiguous chat model" `Quick test_ambiguous_chat_model
         ; test_case "empty choice model" `Quick test_empty_choice_model
@@ -8185,6 +8386,24 @@ let () =
         ; test_case "invalid lifetime preserves subtotal" `Quick test_invalid_lifetime_preserves_subtotal
         ; test_case "both updated lifetimes replace flat count" `Quick test_fresh_lifetimes_after_flat_count
         ; test_case "invalid lifetime keeps the sibling update" `Quick test_malformed_lifetime_does_not_rollback_sibling
+        ; test_case "a start alone distinguishes cache zero from absence"
+            `Quick test_anthropic_start_only_cache_evidence
+        ; test_case "a repeated Anthropic start cannot roll back newer usage"
+            `Quick test_repeated_anthropic_prelude
+        ; test_case "equal flat counters cannot hide different start evidence"
+            `Quick test_prelude_conflicting_cache_evidence
+        ; test_case "Chat duplicated terminal usage withdraws obsolete writes"
+            `Quick test_chat_ambiguous_terminal_usage
+        ; test_case "Responses rejects a malformed terminal reading" `Quick
+            (test_responses_terminal_cache ~usage:{|"usage":false|} ~valid:false)
+        ; test_case "Responses rejects a duplicated terminal reading" `Quick
+            (test_responses_terminal_cache ~usage:{|"usage":null,"usage":{}|} ~valid:false)
+        ; test_case "Responses preserves cache on a null terminal reading" `Quick
+            (test_responses_terminal_cache ~usage:{|"usage":null|} ~valid:true)
+        ; test_case "a corrected flat write replays without a rejection"
+            `Quick test_corrected_anthropic_write
+        ; test_case "rejected writes do not replay as reported zero"
+            `Quick test_rejected_anthropic_write
         ; test_case "lifetimes replace invalid flat count" `Quick test_valid_lifetimes_after_invalid_flat
         ; test_case "a valid Chat total replaces a rejected total" `Quick test_chat_corrected_total
         ; test_case "Chat reconciles lifetimes independently" `Quick test_chat_partial_lifetime
@@ -8198,6 +8417,9 @@ let () =
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
         ; test_case "split cache" `Quick test_split_chat_cache
+        ; test_case "timing after DONE preserves completed Chat" `Quick test_timing_after_done
+        ; test_case "real usage or content after DONE still fails" `Quick test_message_after_done
+        ; test_case "last cache evidence reaches replay" `Quick test_last_cache_frame
         ; test_case "Anthropic cache observations" `Quick test_anthropic_cache_observations
         ; test_case "split Gemini token counters" `Quick test_split_gemini_usage
         ; test_case "Ollama terminal zero" `Quick test_replaced_ollama_usage

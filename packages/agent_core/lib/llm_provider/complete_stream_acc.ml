@@ -3,6 +3,7 @@
 type stream_acc = { state : Complete_stream_state.t ref }
 
 let create_stream_acc () = { state = ref Complete_stream_state.empty }
+let message_stopped acc = Complete_stream_state.message_stopped !(acc.state)
 let stream_failed acc = Complete_stream_state.has_failed !(acc.state)
 let failure acc = Complete_stream_state.failure !(acc.state)
 

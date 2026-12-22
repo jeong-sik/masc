@@ -961,6 +961,9 @@ type delta_usage =
   ; output_tokens : int option
   ; cache_creation_input_tokens : int option
   ; cache_read_input_tokens : int option
+  ; cache_snapshot : bool [@default false]
+    (** Replace the entire cache observation, including explicit withdrawals.
+        Older events update only the fields they carry. *)
   ; cost_usd : float option [@default None]
     (** Optional provider-reported cumulative charge; zero is authoritative. *)
   ; reasoning_tokens : int option [@default None]
@@ -982,16 +985,27 @@ type api_usage =
   }
 [@@deriving show, yojson]
 
-let delta_usage_of_api_usage (u : api_usage) : delta_usage =
-  { input_tokens = Some u.input_tokens
-  ; output_tokens = Some u.output_tokens
-  ; cache_creation_input_tokens = Some u.cache_creation_input_tokens
-  ; cache_read_input_tokens = Some u.cache_read_input_tokens
-  ; cost_usd = u.cost_usd
+let empty_delta_usage : delta_usage =
+  { input_tokens = None
+  ; output_tokens = None
+  ; cache_creation_input_tokens = None
+  ; cache_read_input_tokens = None
+  ; cache_snapshot = false
+  ; cost_usd = None
   ; reasoning_tokens = None
   ; cache_write_lifetime = None
   ; cache_write_breakdown = None
   ; gateway_spend = None
+  }
+;;
+
+let delta_usage_of_api_usage (u : api_usage) : delta_usage =
+  { empty_delta_usage with
+    input_tokens = Some u.input_tokens
+  ; output_tokens = Some u.output_tokens
+  ; cache_creation_input_tokens = Some u.cache_creation_input_tokens
+  ; cache_read_input_tokens = Some u.cache_read_input_tokens
+  ; cost_usd = u.cost_usd
   }
 ;;
 
@@ -1564,6 +1578,37 @@ let reported_tokens (resp : api_response) =
     counts reported.reported_input_tokens reported.reported_output_tokens
   | _, Some usage -> counts (Some usage.input_tokens) (Some usage.output_tokens)
   | _, None -> counts None None
+;;
+
+type throughput =
+  | Native_decode of float
+  | Timed_decode of float
+  | Request_average of float
+
+let tokens_per_second ~tokens ~ms =
+  match tokens, ms with
+  | Some n, Some elapsed when n >= 0 && elapsed > 0. && Float.is_finite elapsed ->
+    let rate = float_of_int n *. 1000. /. elapsed in
+    if Float.is_finite rate then Some rate else None
+  | _ -> None
+;;
+
+let observed_throughput ~output_tokens ~request_ms (telemetry : inference_telemetry option) =
+  let request () =
+    Option.map (fun x -> Request_average x) (tokens_per_second ~tokens:output_tokens ~ms:request_ms)
+  in
+  match telemetry with
+  | None | Some { timings = None; _ } -> request ()
+  | Some { timings = Some t; provider_kind; _ } ->
+    (* The Ollama adapter computes its compatibility rate from the native
+       count and duration. Keep its origin even if the rate is present. *)
+    match t.predicted_per_second with
+    | Some x when Float.is_finite x && x >= 0. && provider_kind <> Some Provider_kind.Ollama ->
+      Some (Native_decode x)
+    | Some _ | None ->
+      match tokens_per_second ~tokens:t.predicted_n ~ms:t.predicted_ms with
+      | Some x -> Some (Timed_decode x)
+      | None -> request ()
 ;;
 
 let cache_read_from_timing ~input_tokens ~cache_n =

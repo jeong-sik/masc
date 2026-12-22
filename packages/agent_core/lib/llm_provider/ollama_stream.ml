@@ -156,15 +156,11 @@ let ollama_chunk_to_events (state : openai_stream_state) (chunk : ollama_chunk)
          ; usage =
              Option.map
                (fun (u : Types.api_usage) : Types.delta_usage ->
-                  { input_tokens = Some u.input_tokens
+                  { Types.empty_delta_usage with
+                    input_tokens = Some u.input_tokens
                   ; output_tokens = Some u.output_tokens
-                  ; cache_creation_input_tokens = None
                   ; cache_read_input_tokens = reported_cache_read
                   ; cost_usd = u.cost_usd
-                  ; reasoning_tokens = None
-                  ; cache_write_lifetime = None
-                  ; gateway_spend = None
-                  ; cache_write_breakdown = None
                   })
                chunk.oll_usage
          });

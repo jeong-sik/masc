@@ -340,16 +340,7 @@ let test_finalize_with_usage () =
            (* Classic wire shape: the final delta reports only the cumulative
               output counter, so the start event's input survives the overlay. *)
            Some
-             { Types.input_tokens = None
-             ; output_tokens = Some 50
-             ; cache_creation_input_tokens = None
-             ; cache_read_input_tokens = None
-             ; cost_usd = None
-             ; reasoning_tokens = None
-             ; cache_write_lifetime = None
-             ; gateway_spend = None
-             ; cache_write_breakdown = None
-             }
+             { Types.empty_delta_usage with output_tokens = Some 50 }
        });
   let resp = finalize_ok acc in
   match resp.usage with

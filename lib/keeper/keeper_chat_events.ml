@@ -690,6 +690,7 @@ let delta_usage_to_json (usage : Agent_core.Types.delta_usage) =
              if Float.is_finite amount then Some (`Float amount) else None))
     @ json_opt "reasoning_tokens"
         (Option.map (fun v -> `Int v) usage.reasoning_tokens)
+    @ (if usage.cache_snapshot then [ "cache_snapshot", `Bool true ] else [])
     @ json_opt "cache_write_lifetime"
         (Option.map (fun ttl -> `String (Agent_core.Types.cache_write_lifetime_to_string ttl))
            usage.cache_write_lifetime)

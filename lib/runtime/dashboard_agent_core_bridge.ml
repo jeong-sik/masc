@@ -10,7 +10,7 @@ type status =
   | Error of { transient : bool }
   | Cancelled of { reason : string }
 
-type throughput =
+type throughput = Llm_provider.Types.throughput =
   | Native_decode of float
   | Timed_decode of float
   | Request_average of float
@@ -163,26 +163,6 @@ let record_with_time ~now (s : sample) =
 
 let record (s : sample) = record_with_time ~now:(Unix.gettimeofday ()) s
 
-let rate ~tokens ~ms =
-  match count tokens, measured ms with
-  | Some n, Some elapsed when elapsed > 0. ->
-    measured (Some (1000. *. float_of_int n /. elapsed))
-  | _ -> None
-
-let throughput ~output_tokens ~total_duration_ms timings =
-  let request () =
-    Option.map (fun x -> Request_average x) (rate ~tokens:output_tokens ~ms:total_duration_ms)
-  in
-  match timings with
-  | None -> request ()
-  | Some (t : Agent_core.Types.inference_timings) ->
-    match measured t.predicted_per_second with
-    | Some x -> Some (Native_decode x)
-    | None ->
-      match rate ~tokens:t.predicted_n ~ms:t.predicted_ms with
-      | Some x -> Some (Timed_decode x)
-      | None -> request ()
-
 let sample_of_response ~provider_id ~model_id ?total_duration_ms ?run_duration_ms
     ?serialization_ms ?retry_count ~status (response : Agent_core.Types.api_response) =
   let usage = response.usage in
@@ -208,7 +188,7 @@ let sample_of_response ~provider_id ~model_id ?total_duration_ms ?run_duration_m
     input_tokens;
     output_tokens;
     throughput =
-      throughput ~output_tokens ~total_duration_ms (Option.bind telemetry (fun t -> t.timings));
+      Llm_provider.Types.observed_throughput ~output_tokens ~request_ms:total_duration_ms telemetry;
     cost_usd = Option.bind usage (fun u -> measured u.cost_usd);
     cache_hit = Llm_provider.Types.cache_hit response;
     status;

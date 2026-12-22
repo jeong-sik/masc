@@ -324,12 +324,6 @@ let member_float_fallback json field_names =
   loop field_names
 ;;
 
-let derive_ms token_count tok_per_sec =
-  match token_count, tok_per_sec with
-  | Some n, Some v when v > 0.0 -> Some (float_of_int n /. v *. 1000.0)
-  | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
-;;
-
 (* A finite, non-negative dollar amount. A negative, infinite or non-numeric
    value is not an amount, so the field reads as absent. *)
 let parse_non_negative_cost = function
@@ -422,6 +416,7 @@ let delta_usage ~cache_n json : Types.delta_usage option =
       ; cost_usd
       ; reasoning_tokens
       ; cache_write_lifetime = None
+      ; cache_snapshot = false
       ; cache_write_breakdown
       ; gateway_spend = reported_gateway_spend_of_usage usage
       }
@@ -452,61 +447,12 @@ let usage_of_openai_json json : Types.api_usage option =
 let telemetry_of_openai_json json =
   let open Yojson.Safe.Util in
   let usage = json |> member "usage" in
-  let usage_int keys = if usage = `Null then None else member_int_fallback usage keys in
   let usage_float keys =
     if usage = `Null then None else member_float_fallback usage keys
   in
   let system_fingerprint = json |> member "system_fingerprint" |> to_string_option in
   let upstream_provider = non_blank_json_string (json |> member "provider") in
-  let t = json |> member "timings" in
-  let prompt_n =
-    first_some
-      (if t = `Null then None else member_int_fallback t [ "prompt_n" ])
-      (usage_int [ "prompt_tokens"; "input_tokens" ])
-  in
-  let prompt_per_second =
-    first_some
-      (if t = `Null
-       then None
-       else member_float_fallback t [ "prompt_per_second"; "prompt_tps" ])
-      (first_some
-         (member_float_fallback json [ "prompt_tps" ])
-         (usage_float [ "prompt_tps"; "prompt_per_second" ]))
-  in
-  let predicted_n =
-    first_some
-      (if t = `Null then None else member_int_fallback t [ "predicted_n" ])
-      (usage_int [ "completion_tokens"; "output_tokens" ])
-  in
-  let predicted_per_second =
-    first_some
-      (if t = `Null
-       then None
-       else member_float_fallback t [ "predicted_per_second"; "generation_tps" ])
-      (first_some
-         (member_float_fallback json [ "generation_tps" ])
-         (usage_float [ "generation_tps"; "predicted_per_second" ]))
-  in
-  let timings =
-    if t = `Null && prompt_per_second = None && predicted_per_second = None
-    then None
-    else
-      Some
-        { Types.prompt_n
-        ; prompt_ms =
-            first_some
-              (if t = `Null then None else member_float_fallback t [ "prompt_ms" ])
-              (derive_ms prompt_n prompt_per_second)
-        ; prompt_per_second
-        ; predicted_n
-        ; predicted_ms =
-            first_some
-              (if t = `Null then None else member_float_fallback t [ "predicted_ms" ])
-              (derive_ms predicted_n predicted_per_second)
-        ; predicted_per_second
-        ; cache_n = Provider_http_codec.Cache_usage.timing_count json
-        }
-  in
+  let timings = Provider_http_codec.Timing.chat json in
   let reasoning_tokens =
     if usage = `Null
     then None

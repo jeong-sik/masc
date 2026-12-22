@@ -108,7 +108,7 @@ let server_error_last = 599
 let max_kept_body_bytes = 512
 
 let cut text =
-  if String.length text <= max_kept_body_bytes then text else String.sub text 0 max_kept_body_bytes
+  String_util.to_string (String_util.utf8_safe ~max_bytes:max_kept_body_bytes ~suffix:"" text)
 ;;
 
 module String_set = Set.Make (String)
@@ -119,6 +119,12 @@ type 'a weighed =
   { weight : int
   ; added_at : float
   ; value : 'a
+  }
+
+(* The items taken out of the buffer to become records. *)
+type preparing =
+  { since : float  (** when the oldest of them entered the buffer *)
+  ; items : int
   }
 
 type ('item, 'stamp) t =
@@ -133,9 +139,8 @@ type ('item, 'stamp) t =
   ; mutable bytes : int  (** their weights *)
   ; mutable held : Report.record weighed list
         (** the records of the batch being sent that Hive has not taken *)
-  ; mutable preparing_since : float option
-        (** when the oldest item being prepared entered; between [ready] and
-            [raw] in age *)
+  ; mutable preparing : preparing option
+        (** not in [length]; between [ready] and [raw] in age *)
   ; mutable mode : 'stamp mode
   ; mutable counts : counts
   ; started_at : float
@@ -167,7 +172,7 @@ let create ~capacity ~max_bytes ~prepare ~yield ~read_token ~same_stamp ~post ~r
       ; length = 0
       ; bytes = 0
       ; held = []
-      ; preparing_since = None
+      ; preparing = None
       ; mode = Sending
       ; counts = { sent = 0; buffer_full = 0; hive_rejected = 0; result_unknown = 0 }
       ; started_at = now ()
@@ -295,9 +300,10 @@ let prepare_added t =
       let items = List.of_seq (Queue.to_seq t.raw) in
       Queue.clear t.raw;
       count_out t items;
-      t.preparing_since
+      t.preparing
       <- (match items with
-          | { added_at; weight = _; value = _ } :: _ -> Some added_at
+          | { added_at; weight = _; value = _ } :: _ ->
+            Some { since = added_at; items = List.length items }
           | [] -> None);
       items)
   in
@@ -315,7 +321,7 @@ let prepare_added t =
       Queue.transfer t.raw raw;
       t.raw <- raw;
       count_in t remaining;
-      t.preparing_since <- None;
+      t.preparing <- None;
       drop_overflow t)
   in
   let rec go made = function
@@ -511,7 +517,14 @@ let shutdown t =
 ;;
 
 let counts t = locked t (fun () -> t.counts)
-let buffered t = locked t (fun () -> t.length + List.length t.held)
+
+(* Called under the lock. Items being prepared have left [length]. *)
+let waiting t =
+  let preparing = Option.fold t.preparing ~none:0 ~some:(fun { items; since = _ } -> items) in
+  t.length + List.length t.held + preparing
+;;
+
+let buffered t = locked t (fun () -> waiting t)
 
 let without_stamp : 'stamp mode -> unit mode = function
   | Sending -> Sending
@@ -536,7 +549,7 @@ let oldest_unsent_at t =
     [ (fun () -> head t.held)
     ; (fun () -> head t.front)
     ; (fun () -> queue_head t.ready)
-    ; (fun () -> t.preparing_since)
+    ; (fun () -> Option.map (fun { since; items = _ } -> since) t.preparing)
     ; (fun () -> queue_head t.raw)
     ]
 ;;
@@ -546,7 +559,7 @@ let status t =
     { started_at = t.started_at
     ; mode = without_stamp t.mode
     ; counts = t.counts
-    ; buffered = t.length + List.length t.held
+    ; buffered = waiting t
     ; oldest_unsent_at = oldest_unsent_at t
     ; last_success_at = t.last_success_at
     ; last_failure = t.last_failure

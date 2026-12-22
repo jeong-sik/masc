@@ -168,7 +168,8 @@ val shutdown : ('item, 'stamp) t -> unit
 val mode : ('item, 'stamp) t -> 'stamp mode
 val counts : ('item, 'stamp) t -> counts
 val buffered : ('item, 'stamp) t -> int
-(** Items and records waiting, the batch being sent included. *)
+(** Items and records waiting, the batch being sent and the items being
+    prepared included. *)
 
 val status : ('item, 'stamp) t -> status
 

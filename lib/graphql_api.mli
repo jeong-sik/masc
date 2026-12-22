@@ -184,8 +184,8 @@ val with_lane_cover_generator_for_test :
 
 type usage_observation
 (** What one request already holds once its response is decided: the
-    query's text, operation name, names of the set variables, time, duration
-    and error count. Not the parsed document, which can take many times the
+    query's text, operation name, names of the set variables, the client the
+    headers name, time, duration and error count. Not the parsed document, which can take many times the
     bytes of its text. *)
 
 val usage_query : usage_observation -> string

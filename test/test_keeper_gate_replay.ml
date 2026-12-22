@@ -852,6 +852,7 @@ let test_large_connector_post_preserves_exact_durable_request () =
   | Ok
       (Replay_slack_post
          { input = decoded_input
+         ; ask_id = _
          ; channel_id
          ; thread_ts
          ; content = decoded_content

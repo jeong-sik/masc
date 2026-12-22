@@ -54,3 +54,24 @@ type route =
 val route_for : role -> surface -> route
 
 val resume_guest : role -> bool -> bool
+
+type control =
+| Buttons
+| Menu
+| Dashboard
+
+val draw : bool -> bool -> bool -> control
+
+type source =
+| SlackActor of role
+| DiscordActor of bool
+
+type verdict =
+| WrongActor
+| WrongMessage
+| WrongSelection
+| Record
+
+val may_answer : source -> bool
+
+val answer : source -> bool -> bool -> verdict

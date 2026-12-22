@@ -273,7 +273,7 @@ let test_a_recorded_answer_is_a_success () =
 module Wake = Keeper_ask_answer_wake
 module Queue = Keeper_registry_event_queue
 
-let with_persistence f =
+let with_persistence_clock f =
   let base_path = Filename.temp_file "masc-ask-answer-wake-" "" in
   Unix.unlink base_path;
   Unix.mkdir base_path 0o700;
@@ -299,7 +299,11 @@ let with_persistence f =
       List.iter (Keeper_registry.For_testing.unregister ~base_path) !owners;
       Fs_compat.clear_fs ();
       remove base_path)
-    (fun () -> f config ensure_keeper)
+    (fun () -> f (Eio.Stdenv.clock env) config ensure_keeper)
+;;
+
+let with_persistence f =
+  with_persistence_clock (fun _clock -> f)
 ;;
 
 (* Run the real SDK handler: input preparation changes the run carrier after
@@ -448,7 +452,15 @@ let answer_as_the_route ~base_path ~keeper_name ~ask_id ~now =
 (* [turn_kind] is what the run sets before its first request: a Discord
    chat operation's turn is [Direct], a turn the event queue woke is
    [Autonomous]. *)
-let ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () =
+let deploy_question ~mode =
+  `Assoc
+    [ "header", `String "deploy"; "prompt", `String "Deploy now?"; "mode", `String mode
+    ; "choices", `List [ `Assoc [ "label", `String "yes" ]; `Assoc [ "label", `String "no" ] ]
+    ]
+;;
+
+let ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind
+    ?(questions = [ deploy_question ~mode:"single" ]) () =
   let publication_recovery : Keeper_publication_recovery_availability.turn_context =
     { provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name } in
   let source_context () =
@@ -463,15 +475,11 @@ let ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () =
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"Ask channel fixture")
       ~keeper_turn_id:(fun () -> Some 1) ~source_context
       ?continuation_channel () in
-  handler (`Assoc
-      [ "questions", `List [ `Assoc
-          [ "header", `String "deploy"; "prompt", `String "Deploy now?"; "mode", `String "single"
-          ; "choices", `List [ `Assoc [ "label", `String "yes" ]; `Assoc [ "label", `String "no" ] ]
-          ] ] ])
+  handler (`Assoc [ "questions", `List questions ])
 ;;
 
-let ask_result_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () =
-  let result = ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () in
+let ask_result_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind ?questions () =
+  let result = ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind ?questions () in
   check bool "the question is recorded" true (Tool_result.is_success result);
   Tool_result.message result |> Yojson.Safe.from_string
 ;;
@@ -536,6 +544,54 @@ let slack_thread () =
     ~thread_ts:(Some "1765960000.000100") ~user_id:"U1" |> Result.get_ok
 ;;
 
+let test_slack_answer_requires_the_original_post () =
+  with_persistence @@ fun config ensure_keeper ->
+  let keeper_name = "alpha" in
+  ensure_keeper keeper_name;
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(slack_thread ()) () in
+  let ask = List.hd (Keeper_ask_store.open_asks ~base_path ~keeper_name) in
+  let _, blocks = Keeper_ask_slack_message.interactive ~redaction:Keeper_secret_redaction.empty ask
+    |> Option.get in
+  let row = List.nth blocks 1 in
+  let field = Yojson.Safe.Util.member in
+  let button = List.hd (Yojson.Safe.Util.to_list (field "elements" row)) in
+  let action = `Assoc (("block_id", field "block_id" row) :: Yojson.Safe.Util.to_assoc button) in
+  let message_id = "1765960001.000200" in
+  let press = Slack_ask_choice.decode (`Assoc
+    [ "type", `String "block_actions"; "team", `Assoc [ "id", `String "T1" ]
+    ; "user", `Assoc [ "id", `String "U1"; "team_id", `String "T1" ]
+    ; "container", `Assoc [ "type", `String "message"; "channel_id", `String "D0ALPHA1"
+                          ; "message_ts", `String message_id ]
+    ; "message", `Assoc [ "user", `String "UBOT"; "ts", `String message_id; "blocks", `List blocks
+                        ; "thread_ts", `String "1765960000.000100" ]
+    ; "actions", `List [ action ] ]) |> Option.get in
+  let module A = Keeper_ask_interaction in
+  let submit ?(bot = "UBOT") role =
+    A.slack ~base_path ~keeper_name ~app_team_id:"T1" ~bot_user_id:(Some bot) ~role ~now:200. press
+  in
+  let remember message_id =
+    Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok
+  in
+  check bool "message identity required" true (submit Owner = Not_this_message);
+  remember "1765960001.000300";
+  check bool "other post in same thread" true (submit Owner = Not_this_message);
+  remember message_id;
+  check bool "other bot" true (submit ~bot:"UOTHER" Owner = Not_this_message);
+  check bool "code guests cannot decide" true (submit Code_guest = Not_authorized);
+  check bool "no approval for an outsider" true (submit Outside = Not_authorized);
+  check int "no pointer yet" 0 (List.length (pending_asks ~base_path ~keeper_name));
+  check bool "first owner answer" true (submit Owner = Recorded);
+  check bool "duplicate" true (submit Owner = Already_answered);
+  check int "one pointer" 1 (List.length (pending_asks ~base_path ~keeper_name));
+  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  | Some (Answered_by { answers = [ { response = Chose { choice_ids = [ id ] }; _ } ]; responder; _ }) ->
+    check string "recorded choice ID" "c1" id;
+    check (option string) "clicker's identity" (Some "U1") responder.actor_id
+  | _ -> fail "answer did not survive the log"
+;;
+
 let pending_posts ~base_path =
   match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
   | Ok entries -> List.map (fun (entry : Keeper_approval_queue_rules_types.pending_approval) -> entry.input) entries
@@ -554,7 +610,7 @@ let holding_every_post config f =
     f ())
 ;;
 
-let with_slack_app ~keeper_name f =
+let with_slack_app ?(team_id = "T1") ~keeper_name f =
   let previous = Env_config_slack.connector_state () in
   Env_config_slack.configure_connector Enabled;
   Slack_apps.set_keeper_apps ~folder_problems:[]
@@ -563,7 +619,7 @@ let with_slack_app ~keeper_name f =
     Slack_apps.set_keeper_apps ~folder_problems:[] [];
     Env_config_slack.configure_connector previous) (fun () ->
     let bot : Slack_app.bot_identity =
-      { bot_user_id = "UALPHABOT"; team_id = "T1"; bot_app_id = "AALPHA1"; bot_name = None
+      { bot_user_id = "UALPHABOT"; team_id; bot_app_id = "AALPHA1"; bot_name = None
       ; team_name = None } in
     (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
      | Ok () -> ()
@@ -571,17 +627,23 @@ let with_slack_app ~keeper_name f =
     f ())
 ;;
 
-let test_an_answer_returns_to_the_slack_conversation_that_asked () =
-  with_persistence @@ fun config ensure_keeper ->
-  let keeper_name = "alpha" in
+let with_slack_owner f =
+  with_persistence_clock @@ fun clock config ensure_keeper ->
+  let keeper = "alpha" in
   let base_path = config.Workspace.base_path in
-  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper_name ] @@ fun fixture ->
-  ignore (Masc_test_rbac_fixture.register_slack_owner ~app_id:"AALPHA1" fixture
-    ~keeper:keeper_name ~owner:fixture.admin_user_id ~team:"T1" ~user:"U1");
-  ensure_keeper keeper_name;
+  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper ] @@ fun fixture ->
+  let link = Masc_test_rbac_fixture.register_slack_owner ~app_id:"AALPHA1" fixture ~keeper
+      ~owner:fixture.admin_user_id ~team:"T1" ~user:"U1" in
+  ensure_keeper keeper;
   ignore (Masc_test_deps.init_unified_tool_registry ());
   holding_every_post config @@ fun () ->
-  with_slack_app ~keeper_name @@ fun () ->
+  with_slack_app ~keeper_name:keeper @@ fun () ->
+  f clock config fixture link
+;;
+
+let test_an_answer_returns_to_the_slack_conversation_that_asked () =
+  with_slack_owner @@ fun _clock config _fixture _link ->
+  let keeper_name = "alpha" and base_path = config.Workspace.base_path in
   let thread = slack_thread () in
   let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:thread () in
   let row = ask_status_row ~config ~keeper_name ~ask_id in
@@ -601,12 +663,8 @@ let test_an_answer_returns_to_the_slack_conversation_that_asked () =
 ;;
 
 let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
-  with_persistence @@ fun config ensure_keeper ->
-  ensure_keeper "alpha";
-  ignore (Masc_test_deps.init_unified_tool_registry ());
+  with_slack_owner @@ fun _clock config _fixture _link ->
   let base_path = config.Workspace.base_path in
-  holding_every_post config @@ fun () ->
-  with_slack_app ~keeper_name:"alpha" @@ fun () ->
   let open Yojson.Safe.Util in
   (* A chat turn, as the Slack connector starts one: its kind is set, so a
      Discord origin read off this conversation would refuse the question. *)
@@ -621,13 +679,161 @@ let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
   (match pending_posts ~base_path with
    | [ input ] ->
      check string "to the conversation that asked" "D0ALPHA1" (input |> member "channel_id" |> to_string);
+     check string "approved question carries its identity" (member "ask_id" result |> to_string)
+       (member "ask_id" input |> to_string);
      check string "in its thread" "1765960000.000100" (input |> member "thread_ts" |> to_string);
-     check string "the question as it was recorded"
-       "질문이 있어요. 대시보드에서 답해 주세요.\n\n**deploy**\n\nDeploy now?\n\n- yes\n- no"
-       (input |> member "content" |> to_string)
+     check bool "the registered owner gets native controls" true
+       (Option.is_some (Slack_ask_choice.first_action_id (member "blocks" input)))
    | inputs -> fail (Printf.sprintf "expected one held post, got %d" (List.length inputs)));
   check int "the question is open meanwhile" 1
     (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
+;;
+
+let replay_held_question ~config ~slack_send =
+  let module Approval = Keeper_approval_queue in
+  let base_path = config.Workspace.base_path in
+  let pending = match Approval.list_pending_entries_for_workspace ~base_path with
+    | Ok [ entry ] -> entry
+    | Ok _ | Error _ -> fail "expected one held question"
+  in
+  let id = pending.id and continuation_channel = pending.continuation_channel in
+  let replay =
+    match Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input pending.input with
+    | Ok replay -> replay
+    | Error detail -> fail detail
+  in
+  (match Approval.resolve_with_policy ~base_path ~id
+      ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+      ~source:Keeper_approval_queue_rules_types.Human_operator () with
+   | Ok _ -> ()
+   | Error error -> fail (Approval.resolve_error_to_string error));
+  let gate_grant =
+    Keeper_gate.cycle_grant_of_resolution
+      { approval_id = id; decision = Keeper_event_queue.Hitl_approved; channel = continuation_channel }
+    |> Option.get
+  in
+  let result = Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+      ~config ~meta ~continuation_channel ~gate_grant ~slack_send replay in
+  check bool "the exact approval reached replay" true
+    (Approval.approved_resolution_state ~base_path ~id = Ok Keeper_approval_queue_result.Resolution_consumed);
+  result
+;;
+
+let test_slack_fallback_needs_the_current_owner_and_workspace () =
+  let run change =
+    with_slack_owner @@ fun _clock config fixture link ->
+    let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+    let questions = [ deploy_question ~mode:"single"; deploy_question ~mode:"multi" ] in
+    let result = ask_result_in_turn ~config ~keeper_name ~questions
+        ~continuation_channel:(slack_thread ()) ~turn_kind:Turn_record.Direct () in
+    let open Yojson.Safe.Util in
+    check string "fallback is held for approval" "waiting_for_approval"
+      (result |> member "slack_post" |> member "state" |> to_string);
+    (match pending_posts ~base_path with
+     | [ input ] ->
+       check bool "the whole question needs the dashboard" true
+         (Option.is_none (Slack_ask_choice.first_action_id (member "blocks" input)))
+     | _ -> fail "expected one held Slack post");
+    let replay () =
+      let sent = ref false in
+      let result = replay_held_question ~config
+          ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+            sent := true;
+            Ok (Some "1765960001.000200")) in
+      match change, result.disposition, result.failure_effect_disposition with
+      | `Unchanged, Tool_result.Completed (), _ ->
+        check bool "the authorised fallback was posted" true !sent
+      | (`Unlinked | `Moved), Tool_result.Failed Tool_result.Workflow_rejection, Proven_pre_effect ->
+        check bool "the stale approval sent nothing" false !sent
+      | _ -> failf "unexpected fallback replay result: %s" result.raw_output
+    in
+    (match change with
+     | `Unchanged -> replay ()
+     | `Moved -> with_slack_app ~team_id:"T2" ~keeper_name replay
+     | `Unlinked ->
+       (match Authz_slack_link.unlink fixture.zone ~person:fixture.admin_user_id link with
+        | Ok () -> ()
+        | Error error -> fail (Authz_slack_link.error_to_string error));
+       replay ());
+    check int "the question stays open" 1 (Keeper_ask_store.open_ask_count ~base_path ~keeper_name)
+  in
+  List.iter run [ `Unchanged; `Unlinked; `Moved ]
+;;
+
+let test_slack_owner_submission_uses_the_posted_message () =
+  with_slack_owner @@ fun clock config _fixture _link ->
+  let module Gateway = Server_slack_in_process_gateway in
+  let module Gw = Slack_gateway_state in
+  let open Yojson.Safe.Util in
+  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+  let ask_id =
+    ask_result_in_turn ~config ~keeper_name ~questions:[ deploy_question ~mode:"multi" ]
+      ~continuation_channel:(slack_thread ()) ~turn_kind:Turn_record.Direct ()
+    |> member "ask_id" |> to_string
+  in
+  let message_id = "1765960001.000200" in
+  let sent = ref None in
+  let result = replay_held_question ~config
+      ~slack_send:(fun ~thread_ts ~channel ~content:_ ~blocks ~mention_user_ids:_ ->
+        sent := Some (channel, thread_ts, blocks);
+        Ok (Some message_id)) in
+  check bool "posted with a receipt" true (result.disposition = Tool_result.Completed ());
+  let channel, thread_ts, blocks = Option.get !sent in
+  let row = List.nth blocks 1 in
+  let block_id = member "block_id" row in
+  let menu, button = match member "elements" row |> to_list with
+    | [ menu; button ] -> menu, button
+    | _ -> fail "missing multi-select and submit"
+  in
+  let action = `Assoc (("block_id", block_id) :: to_assoc button) in
+  let edits = ref [] and notices = ref [] in
+  Eio.Switch.run @@ fun sw ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> fail "ingress failed") () in
+  let context_cache = Slack_context_cache.create ~max_entries:1 () in
+  let app : Gateway.gateway_app = { keeper_name; team_id = "T1"; bot_token = "test-bot-token" } in
+  let submit ~ts selected =
+    let state = `Assoc [ "values", `Assoc [ to_string block_id,
+      `Assoc [ to_string (member "action_id" menu),
+        `Assoc [ "type", member "type" menu; "selected_options", `List selected ] ] ] ] in
+    let event = Gw.decode_interactive (`Assoc
+      [ "type", `String "block_actions"; "team", `Assoc [ "id", `String app.team_id ]
+      ; "user", `Assoc [ "id", `String "U1"; "team_id", `String "T1" ]
+      ; "container", `Assoc [ "type", `String "message"; "channel_id", `String channel
+                            ; "message_ts", `String ts ]
+      ; "message", `Assoc [ "user", `String "UALPHABOT"; "ts", `String ts; "blocks", `List blocks
+                          ; "thread_ts", `String (Option.get thread_ts) ]
+      ; "actions", `List [ action ]; "state", state ]) in
+    Gateway.For_testing.submit_event ~app ~bot_user_id:"UALPHABOT" ~context_cache
+      ~edit_message:(fun ~channel_id ~ts ~text:_ ~blocks ->
+        edits := (channel_id, ts, Slack_ask_choice.first_action_id (`List blocks)) :: !edits;
+        Ok ())
+      ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+        notices := (channel_id, user_id, thread_ts, text) :: !notices;
+        Ok ())
+      ingress ~dispatch_for_delivery:(fun _ -> fail "the submission started a new chat")
+      ~clock ~base_dir:base_path event
+  in
+  let options = member "options" menu |> to_list in
+  let refused ~ts selected outcome =
+    check bool "no answer committed" true
+      (submit ~ts selected = Ok (Gw.Intentionally_ignored Gw.Observational_event));
+    check bool "private refusal to the owner" true
+      (!notices = [ channel, "U1", thread_ts, Keeper_ask_interaction.notice outcome ]);
+    notices := [];
+    check bool "the message is unchanged" true (!edits = []);
+    check int "no wake" 0 (List.length (pending_asks ~base_path ~keeper_name))
+  in
+  refused ~ts:"1765960001.000300" options Not_this_message;
+  refused ~ts:message_id [] Invalid_answer;
+  check bool "accepted" true (submit ~ts:message_id options = Ok Gw.Durable_accepted);
+  check bool "controls removed only from the original message" true
+    (!edits = [ channel, message_id, None ] && !notices = []);
+  check int "one wake" 1 (List.length (pending_asks ~base_path ~keeper_name));
+  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  | Some (Answered_by { answers = [ { response = Chose { choice_ids }; _ } ]; responder; _ }) ->
+    check (list string) "both choices" [ "c1"; "c2" ] choice_ids;
+    check (option string) "the registered owner" (Some "U1") responder.actor_id
+  | _ -> fail "the answer was not persisted"
 ;;
 
 let test_a_question_slack_cannot_show_is_still_recorded () =
@@ -1475,12 +1681,18 @@ let () =
             test_a_recorded_answer_is_a_success
         ; test_case "an answer commits its pointer with it" `Quick
             test_an_answer_commits_its_pointer_with_it
+        ; test_case "Slack answer is bound to the actor and posted message" `Quick
+            test_slack_answer_requires_the_original_post
         ; test_case "an answer returns to the Slack conversation that asked" `Quick
             test_an_answer_returns_to_the_slack_conversation_that_asked
         ; test_case "an answer from elsewhere returns to the Keeper" `Quick
             test_an_answer_from_elsewhere_returns_to_the_keeper
         ; test_case "a question asked in Slack goes to that thread through the Gate" `Quick
             test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate
+        ; test_case "dashboard fallback verifies the owner and workspace after approval" `Quick
+            test_slack_fallback_needs_the_current_owner_and_workspace
+        ; test_case "Slack owner receives private refusals and answers the original post" `Quick
+            test_slack_owner_submission_uses_the_posted_message
         ; test_case "a question Slack cannot show is still recorded" `Quick
             test_a_question_slack_cannot_show_is_still_recorded
         ; test_case "a question asked elsewhere is not posted" `Quick

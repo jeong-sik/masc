@@ -1,4 +1,4 @@
-(** Record an operator's answer together with the Keeper's queue pointer to
+(** Record an answer together with the Keeper's queue pointer to
     it, and observe what followed. Queue delivery is distinct from a Keeper
     consuming the answer. *)
 
@@ -18,7 +18,7 @@ val answer :
   submissions:(string * Keeper_ask.response) list ->
   responder:Keeper_ask.responder -> now:float ->
   (Keeper_ask.answer list, answer_failure) result
-(** Record an operator's answer and tell the Keeper. Inside the Keeper's
+(** Record an answer and tell the Keeper. Inside the Keeper's
     intake fence and queue owner lock, the ask is validated, its
     [keeper-ask:<ask_id>] pointer is committed with strict durability, and
     then [Answered] is appended. An answer therefore never exists without its

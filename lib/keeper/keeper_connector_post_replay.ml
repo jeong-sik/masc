@@ -21,7 +21,7 @@ let reply_fields = function
 ;;
 
 let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
-    ?thread_ts ?blocks ?reply_to_message_id
+    ?thread_ts ?ask_id ?blocks ?reply_to_message_id
     ?(discord_files = Keeper_surface_post.Text_only)
     ?(slack_files = Keeper_surface_post.Slack_text_only) () =
   let thread_ts_fields =
@@ -51,13 +51,14 @@ let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
      ; Field.content, `String content
      ; Field.mention_user_ids, Json_util.json_string_list mention_user_ids
      ]
+     @ (match ask_id with Some id -> [ Field.ask_id, `String id ] | None -> [])
      @ thread_ts_fields
      @ block_fields
      @ reply_fields reply_to_message_id
      @ attachment_fields)
 ;;
 
-(* Marks a question post. Only [discord_ask_post_gate_input] writes it, and
+(* Marks a question post. Only the native question paths write it, and
    keeper_surface_post refuses it in a Keeper's arguments, so an approved
    input with it was made by masc's question path. *)
 let ask_id_field = Field.ask_id
@@ -93,6 +94,7 @@ type connector_post_replay =
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
+      ; ask_id : string option
       ; channel_id : string
       ; thread_ts : string option
       ; content : string
@@ -285,6 +287,7 @@ let connector_post_replay_of_gate_input input =
             [ Field.connector
             ; Field.channel_id
             ; Field.thread_ts
+            ; Field.ask_id
             ; Field.content
             ; Field.blocks
             ; Field.mention_user_ids
@@ -293,6 +296,7 @@ let connector_post_replay_of_gate_input input =
           fields
       in
       let* thread_ts = optional_string Field.thread_ts fields in
+      let* ask_id = optional_string Field.ask_id fields in
       let* files =
         Keeper_surface_post.slack_files_of_fields fields
         |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
@@ -311,9 +315,18 @@ let connector_post_replay_of_gate_input input =
              Keeper_surface_post.slack_file_message_blocks_fit blocks)
           |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
         in
+        let reserved = List.exists (fun b -> Option.is_some (Slack_ask_choice.first_action_id b)) blocks in
+        let* () =
+          match ask_id, files, mention_user_ids with
+          | None, _, _ when reserved -> Error "question controls require an approved question post"
+          | None, _, _ | Some _, Keeper_surface_post.Slack_text_only, [] -> Ok ()
+          | Some _, (Slack_files _ | Slack_text_only), _ ->
+            Error "a question post cannot mention people or carry files"
+        in
         Ok
           (Replay_slack_post
              { input
+             ; ask_id
              ; channel_id
              ; thread_ts
              ; content

@@ -599,6 +599,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
+      ; ask_id : string option
       ; channel_id : string
       ; thread_ts : string option
       ; content : string
@@ -743,9 +744,10 @@ let handle_masc_workspace_with_outcome ~(config : Workspace.config) ~(meta : kee
 let post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant (ask : Keeper_ask.ask) =
   Keeper_ask_slack_message.post_args ask
   |> Option.map (fun args ->
-    handle_surface_post_with_outcome
+    surface_post_with_outcome
       ~config
       ~meta
+      ~ask
       ?turn_ref
       ~continuation_channel:ask.continuation
       ?gate_context
@@ -769,7 +771,7 @@ let post_ask_to_discord ~config ~meta ?turn_ref ?gate_context ?gate_grant
       ~continuation_channel:ask.continuation
       ?gate_context
       ?gate_grant
-      ~ask_id:ask.ask_id
+      ~ask
       ~args
       ()
     |> Keeper_ask_discord_message.outcome_json)

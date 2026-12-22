@@ -946,7 +946,7 @@ let accept_event ~app ~writer ~bot_user_id ~context_cache ~dispatch_for_delivery
          ~is_app_mention:true
          ~conversation:None ~context_entities:[])
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
-  | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ ->
     (* [submit_event] handles these directly: a reaction by [submit_reaction],
        and none of the others starts a turn. *)
@@ -977,7 +977,7 @@ let map_event_name resolve (ev : Gw.slack_event) =
     Gw.App_mention
       { mention with user_name = resolve ~user_id user_name }
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-  | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+  | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ -> ev
 
@@ -1053,7 +1053,7 @@ let render_event_text ~app ~base_dir ?user_directory ?bot_user_id (ev : Gw.slack
   | Gw.App_mention ({ text; _ } as mention) ->
     Gw.App_mention { mention with text = rewrite text }
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
-  | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ev
 
 let remember_resolved_names ~base_dir ev =
@@ -1121,7 +1121,7 @@ let remember_joined_thread ~base_dir ~keeper_name (ev : Gw.slack_event) =
     Server_slack_joined_threads.remember_turn ~base_dir ~keeper_name
       { channel_id; root_ts = Option.value thread_ts ~default:ts }
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
-  | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ()
 
 let default_edit_message ~(app : gateway_app) ~clock ~channel_id ~ts ~text ~blocks =
@@ -1652,7 +1652,7 @@ let with_sender_team ~clock ?user_directory (ev : Gw.slack_event) =
     let+ sender_team_id = ask ~channel_id:mention.channel_id ~user_id:mention.user_id in
     Gw.App_mention { mention with sender_team_id }
   | Gw.Message_create _ | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-  | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+  | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ ->
     Ok ev
 ;;
@@ -1722,7 +1722,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
                    ~conversation ~team_id
                    ~channel_id ~thread_ts ~ts:event_id ~user_id ~sender_team_id original
                | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-               | Gw.Feedback_given _ | Gw.Tool_approval_action _
+               | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _
                | Gw.App_home_opened _ | Gw.App_context_changed _
                | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ ->
                  ingress_refusal "expected original Slack message")
@@ -1824,6 +1824,44 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
         channel_id message_ts;
       Ok (Gw.Intentionally_ignored Gw.Observational_event)
     end
+  | Gw.Question_submitted press ->
+    let module Answer = Keeper_ask_interaction in
+    let { Slack_sender_access.decision; operator_keeper = _ } =
+      Slack_sender_access.decide_presser (Runtime_account_access.keeper_access_environment ())
+        ~keeper:keeper_name ~sender_team_id:(Some press.user_team_id) ~sender_user_id:press.user_id
+    in
+    let outcome =
+      match decision with
+      | Slack_sender_access.Zone_uncertain _ -> Answer.Retry
+      | Linked_and_allowed _ | Linked_not_allowed _ | Guest _ | Guest_refused _
+      | Not_linked | Test_operator | No_access_environment | Wrong_installation ->
+        Answer.slack ~base_path:base_dir ~keeper_name ~app_team_id:app.team_id ~bot_user_id
+          ~role:(Slack_sender_access.role decision) ~now:(Eio.Time.now clock) press
+    in
+    let text = Answer.notice outcome in
+    let notify () =
+      match post_ephemeral ~channel_id:press.channel_id ~user_id:press.user_id
+              ?thread_ts:press.thread_ts ~text () with
+      | Ok () -> ()
+      | Error _ -> Log.Server.warn "Slack question notice unavailable keeper=%s" keeper_name
+    in
+    if Answer.closed outcome then (
+      let edit = Option.value edit_message ~default:(default_edit_message ~app ~clock) in
+      let section value =
+        `Assoc [ "type", `String "section"; "text",
+          `Assoc [ "type", `String "plain_text"; "text", `String value; "emoji", `Bool false ] ]
+      in
+      match edit ~channel_id:press.channel_id ~ts:press.message_ts ~text
+              ~blocks:[ section press.body; section text ] with
+      | Ok () -> ()
+      | Error _ ->
+        Log.Server.warn "Slack question settled but message edit failed keeper=%s" keeper_name;
+        notify ())
+    else notify ();
+    (match outcome with
+     | Recorded -> Ok Gw.Durable_accepted
+     | Already_answered | Withdrawn | Not_authorized | Not_this_message | Invalid_answer
+     | Retry | Unconfirmed -> Ok (Gw.Intentionally_ignored Gw.Observational_event))
   | Gw.Tool_approval_action
       { channel_id; message_ts; thread_ts; user_id; keeper_name = payload_keeper; approval_id
       ; decision; team_id = _; user_team_id } ->
@@ -1966,7 +2004,7 @@ let on_ambient ~app ~recover_triggered ?team_id ?user_directory ?bot_user_id ~cl
       ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id ~sender_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
-  | Gw.Agent_session_stopped _ | Gw.Feedback_given _ | Gw.Tool_approval_action _
+  | Gw.Agent_session_stopped _ | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _
   | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ ->
     (* Unreachable: the FSM emits control/observational events on the triggered
@@ -1999,7 +2037,7 @@ let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id
           (context_entities, files, sender_team_id)
         | Gw.App_mention { files; sender_team_id; _ } -> ([], files, sender_team_id)
         | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-        | Gw.Feedback_given _ | Gw.Tool_approval_action _
+        | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _
         | Gw.App_home_opened _ | Gw.App_context_changed _
         | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ([], [], None)
       in
@@ -2075,7 +2113,7 @@ let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory
   | Gw.Message_create { thread_ts = None; _ }
   | Gw.Message_create { bot_id = Some _; _ }
   | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-  | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+  | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
   | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
   | Gw.Ignored_event _ ->
     (* Unreachable: the FSM hands over only a person's channel thread reply

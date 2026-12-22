@@ -62,8 +62,10 @@ ACTIONS = {
     "project_keepers": action("project_keepers", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
     "set_keeper_access": action("set_keeper_access", {"project_id": TEXT, "keeper": NAME, "enabled": {"type": "boolean"}}),
 }
-READ_NOTES = closed({"project_id": TEXT, "part_id": TEXT, "revision": TEXT, "offset": OFFSET},
-                    ["project_id", "part_id", "revision"])
+TRACK = {"project_id": TEXT, "revision": TEXT, "part_id": TEXT}
+READ_NOTES = closed({**TRACK, "start_tick": OFFSET, "end_tick": OFFSET, "offset": OFFSET, "timing_offset": OFFSET}, list(TRACK))
+EDIT_NOTES = closed({**TRACK, "start_tick": OFFSET, "end_tick": OFFSET, "notes": {"type": "array", "items": NOTE}})
+EDIT_TRACK = closed({**TRACK, "name": NAME, "program": MIDI_BYTE, "level": MIDI_BYTE, "pan": MIDI_BYTE}, list(TRACK))
 READ_EVENTS = closed({"project_id": TEXT, "revision": TEXT, "track_index": OFFSET, "start_tick": OFFSET,
                       "end_tick": OFFSET, "offset": OFFSET}, ["project_id", "revision", "track_index"])
 READ_WAVEFORM = closed({"project_id": TEXT, "revision": TEXT, "track_index": OFFSET, "start_tick": OFFSET,
@@ -90,7 +92,8 @@ EXPORTS = {
     "music_projects": ("shared_projects", closed({"offset": OFFSET}, []),
                        "List Studio project IDs shared with you. Use music_inspect for titles, tracks and revisions."),
     "music_inspect": ("inspect", arguments_of("inspect"),
-                      "Open a shared Studio project to read its title, save revision, track IDs, PPQ and initial meter/tempo or WAV frame settings. "
+                      "Open a shared Studio project to read its title, save revision, tracks with their IDs, instrument, level and pan, PPQ and "
+                      "initial meter/tempo or WAV frame settings. An added drum part that names no instrument plays the file's kit. "
                       "A Cubase project also lists its arrangement tracks under cubase.tracks, paged by track_offset."),
     "music_read_events": ("read_events", READ_EVENTS,
                           "Read one Cubase track's events in project ticks at the inspected revision: audio events with clip, mute, "
@@ -112,13 +115,26 @@ EXPORTS = {
                             "Levels come from blocks of 1024 frames, about 21 ms at 48 kHz: a peak is placed at its frame, and the "
                             "RMS spreads a block evenly, so a column beside a loud block may show a little."),
     "music_read_notes": ("read_notes", READ_NOTES,
-                         "Read one track's notes in tick order at the inspected revision. Follow next_offset for more notes."),
+                         "Read one track's notes in tick order at the inspected revision, each with its bar and beat, counted from 1. "
+                         "Give start_tick and end_tick for the notes sounding in [start_tick,end_tick). timing gives the tempo and meter there "
+                         "and each change, paged by timing_offset. Follow next_offset for more notes."),
     "music_add_phrase": ("add_phrase", PHRASE,
                          "Add MIDI notes in project ticks at the inspected revision. Supply exactly one of part_id or new_part (name plus either General MIDI program 0–127 or percussion:true for drums). For a Guitar Pro score use a new part. On conflict inspect again."),
+    "music_edit_notes": ("edit_notes", EDIT_NOTES,
+                         "Change, add or remove notes of an editable track: the notes that start in [start_tick,end_tick) become exactly the ones you "
+                         "give. Read that range with music_read_notes first and give back every note that should start in it. One given back "
+                         "at its tick and pitch stays the same note; an empty list removes them all. Notes outside the range stay. On conflict inspect and read again."),
+    "music_edit_track": ("edit_track", EDIT_TRACK,
+                         "Set how a track sounds at the inspected revision: its General MIDI program 0–127 (a kit number for percussion), "
+                         "level 0–127 (100 is as loud as the file says) and pan 0–127 (0 left, 64 where the file says, 127 right). "
+                         "name renames an added part. Give only what should change; music_inspect shows the present settings."),
+    "music_remove_part": ("remove_part", closed(TRACK),
+                          "Remove an added part with its notes at the inspected revision. A track of the imported file stays; music_edit_notes can empty it."),
     "music_edit_audio": ("edit_audio", arguments_of("edit_audio"),
                          "Set the edit of a shared WAV at its inspected revision. Frame range is [start_frame,end_frame); fades are in frames and gain in dB."),
 }
-WRITE_ACTIONS = {"create", "edit_audio", "add_note", "add_phrase", "propose_arrangement", "apply_phrase"}
+WRITE_ACTIONS = {"create", "edit_audio", "add_note", "add_phrase", "propose_arrangement", "apply_phrase",
+                 "edit_notes", "edit_track", "remove_part"}
 SOURCES = {"type": "array", "items": closed({}), "maxItems": 0}
 OBSERVE = closed({"binding": closed({"sources": SOURCES}), "sources": SOURCES})
 OPERATOR = closed({"action": {"type": "object", "oneOf": list(ACTIONS.values())}})

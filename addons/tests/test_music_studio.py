@@ -77,7 +77,8 @@ class StudioLaneTest(unittest.TestCase):
         tools = self.rpc("tools/list")["tools"]
         self.assertEqual({tool["name"] for tool in tools}, {
             "lane_observe", "lane_operator", "lane_call", "music_projects", "music_inspect", "music_read_events",
-            "music_read_waveform", "music_read_notes", "music_add_phrase", "music_edit_audio", "music_get_arrangement", "music_propose_arrangement"})
+            "music_read_waveform", "music_read_notes", "music_add_phrase", "music_edit_notes", "music_edit_track", "music_remove_part",
+            "music_edit_audio", "music_get_arrangement", "music_propose_arrangement"})
         self.assertTrue(self.rpc("tools/call", name="lane_act", arguments={"action": {"kind": "create", "title": "hidden"}})["isError"])
         row = self.observe()["rows"][0]
         self.assertEqual(row["fields"]["total"], 0)
@@ -322,15 +323,18 @@ process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(scor
         pinned = {**target, "revision": inspected["revision"]}
         self.assertFalse(backing["editable"])
         read = self.music("music_read_notes", **pinned, part_id=backing["id"])["structuredContent"]["result"]
-        first = read["notes"]["items"][0]
-        self.assertEqual((first["pitch"], first["tick"], first["tempo_bpm"]), (40, 0, 80))
-        self.assertEqual(first["meter"], {"numerator": 4, "denominator": 4})
+        first, ppq = read["notes"]["items"][0], read["ppq"]
+        self.assertEqual((first["pitch"], first["tick"]), (40, 0))
+        self.assertEqual([(t["tick"], t["tempo_bpm"], t["meter"]["numerator"]) for t in read["timing"]["items"]][:2], [(0, 80, 4), (4 * ppq, 120, 3)])
+        # Bar 2 is played twice, and is bar 2 each time.
+        self.assertEqual([(n["bar"], n["beat"], n["tick"]) for n in read["notes"]["items"]],
+                         [(1, 1, 0), (2, 1, 4 * ppq), (1, 1, 7 * ppq), (2, 1, 11 * ppq)])
         self.assertNotIn(gp, json.dumps(read))
 
-        ppq = read["ppq"]
         notes = [{"tick": 0, "duration": 3 * ppq // 4, "pitch": 40, "velocity": 85},
                  {"tick": ppq, "duration": ppq // 3, "pitch": 43, "velocity": 80}]
         self.assertTrue(self.music("music_add_phrase", **pinned, part_id=backing["id"], notes=notes)["isError"])
+        self.assertTrue(self.music("music_edit_notes", **pinned, part_id=backing["id"], start_tick=0, end_tick=ppq, notes=[])["isError"])
         phrase = {**pinned, "new_part": {"name": "Bass", "program": 33}, "notes": notes}
         saved = self.music("music_add_phrase", **phrase)
         self.assertFalse(saved["isError"], saved)
@@ -390,6 +394,79 @@ process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(scor
         self.assertEqual(applied["revision"], settled["applied_revision"])
         self.assertEqual(applied["parts"][-1]["notes"], [{**notes[0], "tick": ppq * 4}])
         self.assertEqual(self.editor("export", id=song["id"], format="original")["data"], gp)
+
+    def test_keeper_corrects_a_song_and_leaves_the_rest_as_it_was(self):
+        make_song = r'''
+import { exportMidiSource, midiSourceFromTracks } from './midi-source.mjs'
+const channel = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+const riff = [[0, 40], [480, 40], [960, 43], [1440, 45], [1920, 40], [2880, 38], [3840, 40]]
+  .flatMap(([tick, key]) => [channel(tick, 0x91, key, 90), channel(tick + 240, 0x81, key, 40)])
+const end = { tick: 5760, kind: 'meta', type: 0x2f, data: [] }
+const song = midiSourceFromTracks([[channel(0, 0xc1, 33), ...riff, end], [channel(0, 0xc9, 25), channel(0, 0x99, 38, 90), channel(120, 0x89, 38, 0), end]], { ppq: 480 })
+process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
+'''
+        midi = subprocess.run([NODE, "--input-type=module", "-e", make_song], cwd=COMPANION, capture_output=True, text=True, check=True).stdout
+        song = self.editor("import", name="riff.mid", data=midi)
+        target = {"project_id": song["id"]}
+        self.act("set_keeper_access", **target, keeper="arranger", enabled=True)
+
+        def music(tool, revision, **arguments):
+            reply = self.music(tool, **target, revision=revision, **arguments)
+            self.assertFalse(reply["isError"], reply)
+            return reply["structuredContent"]["result"]
+
+        bass = self.music("music_inspect", **target)["structuredContent"]["result"]["tracks"]["items"][0]
+        self.assertEqual((bass["editable"], bass["instrument"], bass["level"], bass["pan"]), (True, "Electric Bass (finger)", 100, 64))
+        bar_two = {"part_id": bass["id"], "start_tick": 1920, "end_tick": 3840}
+        read = music("music_read_notes", song["revision"], **bar_two)
+        self.assertEqual([(n["bar"], n["beat"], n["pitch"]) for n in read["notes"]["items"]], [(2, 1, 40), (2, 3, 38)])
+        same, wrong = [{k: n[k] for k in ("tick", "duration", "pitch", "velocity")} for n in read["notes"]["items"]]
+        fixed = [same, {**wrong, "velocity": 110, "duration": 480}, {**same, "tick": 3360, "pitch": 45}]
+        for refused in ([{**same, "tick": 0}], [same, {**same, "tick": 2000}]):
+            self.assertTrue(self.music("music_edit_notes", **target, revision=song["revision"], **bar_two, notes=refused)["isError"])
+        self.assertTrue(self.music("music_edit_notes", keeper="other", **target, revision=song["revision"], **bar_two, notes=fixed)["isError"])
+        self.assertEqual(self.editor("open", id=song["id"])["revision"], song["revision"])
+
+        saved = music("music_edit_notes", song["revision"], **bar_two, notes=fixed)
+        self.assertEqual((saved["added"], saved["changed"], saved["removed"]), (1, 1, 0))
+        before = {note["id"]: note for note in song["tracks"][0]["notes"]}
+        after = {note["id"]: note for note in self.editor("open", id=song["id"])["tracks"][0]["notes"]}
+        changed = [note for id, note in before.items() if after[id] != note]
+        self.assertEqual([(note["tick"], after[note["id"]]["velocity"], after[note["id"]]["duration"]) for note in changed], [(2880, 110, 480)])
+        self.assertEqual([(after[id]["tick"], after[id]["pitch"]) for id in after.keys() - before.keys()], [(3360, 45)])
+        stale = self.music("music_edit_notes", **target, revision=song["revision"], **bar_two, notes=[])
+        self.assertEqual(stale["structuredContent"]["result"]["code"], "conflict")
+        # Giving a range back as it is saves nothing.
+        self.assertEqual(music("music_edit_notes", saved["revision"], **bar_two, notes=fixed)["revision"], saved["revision"])
+        # A note can come where one sounded that is not given back.
+        later = music("music_edit_notes", saved["revision"], **bar_two, notes=[{**same, "tick": same["tick"] + 60}])
+        self.assertEqual((later["added"], later["removed"]), (1, 3))
+        emptied = music("music_edit_notes", later["revision"], **bar_two, notes=[])
+        self.assertEqual(emptied["removed"], 1)
+
+        sounding = music("music_edit_track", emptied["revision"], part_id=bass["id"], program=35, level=80)
+        added = music("music_add_phrase", sounding["revision"], new_part={"name": "Pad", "program": 89},
+                      notes=[{"tick": 0, "duration": 1920, "pitch": 64, "velocity": 70}])
+        renamed = music("music_edit_track", added["revision"], part_id=added["part_id"], name="Strings", program=48, pan=20)
+        tracks = {t["id"]: t for t in self.music("music_inspect", **target)["structuredContent"]["result"]["tracks"]["items"]}
+        heard = [(tracks[id]["name"], tracks[id]["instrument"], tracks[id]["level"], tracks[id]["pan"]) for id in (added["part_id"], bass["id"])]
+        self.assertEqual(heard, [("Strings", "String Ensemble 1", 100, 20), (bass["name"], "Fretless Bass", 80, 64)])
+        for wrong_call in (("music_edit_track", {"name": "Other"}), ("music_remove_part", {})):
+            self.assertTrue(self.music(wrong_call[0], **target, revision=renamed["revision"], part_id=bass["id"], **wrong_call[1])["isError"])
+        removed = music("music_remove_part", renamed["revision"], part_id=added["part_id"])
+        opened = self.editor("open", id=song["id"])
+        self.assertEqual((opened["parts"], opened["tracks"][0]["sound"]), ([], {"program": 35, "level": 80}))
+        # At 100 a track of the file is as loud as the file says, so it has no level of its own.
+        plain = music("music_edit_track", removed["revision"], part_id=bass["id"], level=100)
+        self.assertEqual(self.editor("open", id=song["id"])["tracks"][0]["sound"], {"program": 35})
+
+        # Added drums play the kit of the file until they are given one.
+        drums = music("music_add_phrase", plain["revision"], new_part={"name": "Fill", "percussion": True},
+                      notes=[{"tick": 480, "duration": 120, "pitch": 38, "velocity": 80}])
+        fill = lambda: self.music("music_inspect", **target)["structuredContent"]["result"]["tracks"]["items"][0]
+        self.assertNotIn("instrument", fill())
+        music("music_edit_track", drums["revision"], part_id=drums["part_id"], program=0)
+        self.assertEqual((fill()["percussion"], fill()["program"]), (True, 0))
 
     def arrangement(self):
         song = self.editor("new", title="Practice")

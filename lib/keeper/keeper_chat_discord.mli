@@ -44,7 +44,8 @@ val adapter_loop :
 
     With [release_reply], no preview, typing activity, tool trail or public
     status is sent. At the end of the run, the selected answer and the
-    descriptions of its media are submitted together, once. Only [Ok ()]
+    descriptions of its media are submitted together, once. Filenames,
+    upload bodies and transport URLs stay with the adapter. Only [Ok ()]
     releases that delivery. A refused review, review exception or failed run
     discards the draft and sends one short public notice to the same target.
     [on_visible_reply] observes that notice with [answer = None]. The original

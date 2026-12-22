@@ -5,9 +5,13 @@ type destination =
   { base_path : string
   ; keeper_name : string }
 
+type file =
+  { upload : Discord.upload
+  ; description : string option }
+
 type write =
   | Embed of Discord.embed
-  | Upload of Discord.upload * Discord.upload list
+  | Upload of file * file list
   | Refused of Discord.error
 
 module Seen = Set.Make (String)
@@ -108,18 +112,28 @@ let upload (item : Media.item) =
       item.title
   in
   Discord.upload ~filename:item.filename ~media_type:item.content_type ?description item.bytes
+  |> Result.map (fun upload -> { upload; description })
 
 type pending = { embeds : int; uploads : int }
-
-let has_files t = Media.count t.files > 0
 
 (* Count the contents without opening the store, computing filenames or
    preparing an upload after the turn has failed. *)
 let pending t =
-  let uploads = Media.count t.files in
-  match t.writes_rev, uploads with
-  | [], 0 -> None
-  | writes, _ -> Some { embeds = List.length writes; uploads }
+  let count (embeds, uploads) = function
+    | Embed _ -> embeds + 1, uploads
+    | Refused _ -> embeds, uploads + 1
+    | Upload (_, rest) -> embeds, uploads + 1 + List.length rest
+  in
+  let files = Media.count t.files in
+  match List.fold_left count (0, files) t.writes_rev with
+  | 0, 0 -> None
+  | embeds, uploads -> Some { embeds; uploads }
+;;
+
+let has_files t =
+  match pending t with
+  | Some { uploads; _ } -> uploads > 0
+  | None -> false
 ;;
 
 let finish t =

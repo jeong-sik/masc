@@ -1522,7 +1522,24 @@ let test_stop_lost_after_text_keeps_the_media_error () =
        ~settles:(Error (Slack_rest_client.refusal_of_code "internal_error"))
        [ image; reply_details "Done."; run_finished ]);
   check (list (pair bool bool)) "the answer text has its own receipt"
-    [true, true] !visible
+    [true, true] !visible;
+  let missing = Masc.Keeper_chat_events.Audio_block
+      { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
+      ; message_text = "unavailable"; duration_sec = None } in
+  let lose_stop events =
+    stream_calls_of_run
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
+        Error (Slack_chat_stream.Server_error { error = "internal_error" }))
+      ~settles:(Error (Slack_rest_client.refusal_of_code "internal_error"))
+      (missing :: image :: events)
+  in
+  check (list string) "missing audio is reported once despite the lost image"
+    [ "start: text Done."; "stop s1 active:  +2 blocks"
+    ; "send: 전송되지 않은 첨부 파일이 있습니다." ]
+    (lose_stop [reply_details "Done."; run_finished]);
+  check (list string) "no extra message if the last words are also unconfirmed"
+    [ "start: text Hello"; "stop s1 active: text  world. +2 blocks" ]
+    (lose_stop [said 0 "Hello "; reply_details "Hello world."; run_finished])
 
 (* The person pressed stop. Slack takes no more cards; the run's end still
    stops the stream. *)
@@ -2664,6 +2681,20 @@ let test_local_media_delivery () =
         | Ok true -> ()
         | Ok false -> fail "missing chart fixture"
         | Error detail -> fail detail);
+       let check_wait id expected =
+         let waiting = reply_details ~turn_outcome:Outcome.Awaiting_gate_approval "" in
+         let blocks, outcomes =
+           run_with ~upload_file:no_upload [started; made id; waiting; run_finished]
+         in
+         check bool "approval sends only its status" true
+           (outcomes = [Ok ()] && List.length blocks = 1);
+         let wire = json_string (List.hd blocks) in
+         check bool "explain missing files but keep intentional exclusions silent"
+           expected (contains wire "작업을 승인해도 파일은 자동으로 전송되지 않습니다.");
+         check bool "no file identity on the status" false (contains wire id)
+       in
+       check_wait meta.id true;
+       check_wait tool_capture_meta.id false;
        let missing_voice = E.Audio_block
            { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
            ; message_text = "not stored"; duration_sec = None } in
@@ -3041,7 +3072,7 @@ let with_made_picture f =
 (* What one run does to a channel that could be shown all of it (a stream,
    approval buttons, files), with [release] to ask first: every call in order,
    how the run settles, and the blocks that were sent. *)
-let run_to_release ?base_url ?(review = ignore) ~base_path ~release events =
+let run_to_release ?upload_failure ?(review = ignore) ~base_path ~release events =
   let calls = ref [] and outcomes = ref [] and sent = ref [] in
   let note call = calls := call :: !calls in
   let noted call =
@@ -3054,10 +3085,9 @@ let run_to_release ?base_url ?(review = ignore) ~base_path ~release events =
        { run_id = "run-answer"; thread_id = "thread-answer" }
      :: events);
   Masc.Keeper_chat_events.close bus;
-  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path ?base_url
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path
     ~mentionable:[ "U060QL6SV1V" ]
     ~extra_mentionable:(fun () -> fail "guest reads no owner mention roster")
-    ~set_activity_status:(fun ~status:_ -> noted "session status")
     ~stream_transport:
       { S.start_stream =
           (fun ~chunks ->
@@ -3069,12 +3099,13 @@ let run_to_release ?base_url ?(review = ignore) ~base_path ~release events =
             noted ("stop: " ^ chunks_line chunks))
       ; delete_stream = (fun ~ts -> noted ("delete: " ^ ts))
       }
+    ~set_activity_status:(fun ~status:_ -> noted "session status")
     ~post_approval:(fun ~wait:_ ~content ~blocks:_ ->
       note ("buttons: " ^ content);
       Ok "1700000200.000001")
     ~upload_file:(fun ~filename ~title:_ ~content_type:_ ~bytes:_ ->
       note ("file: " ^ filename);
-      Ok "F_UP")
+      match upload_failure with None -> Ok "F_UP" | Some failure -> Error failure)
     ~send_plain:(fun ~content -> noted ("plain: " ^ content))
     ~send_blocks:(fun ~content ~blocks ->
       sent := blocks @ !sent;
@@ -3137,7 +3168,7 @@ let test_a_reply_to_release_leaves_whole () =
 let test_review_keeps_the_words_and_slack_keeps_the_destinations () =
   with_made_picture @@ fun ~base_path _ ->
   let module E = Masc.Keeper_chat_events in
-  let token = "voice_private" in
+  let token = Voice_bridge_core.fresh_audio_token () in
   let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) Voice_bridge_core.audio_dirname in
   Fs_compat.mkdir_p dir;
   let bytes = "ID3 audio" in
@@ -3152,21 +3183,20 @@ let test_review_keeps_the_words_and_slack_keeps_the_destinations () =
     match reply.blocks, reply.files with
     | [ Link { destination = Public link_url; title; description }
       ; Image { destination = Public image_url; caption } ],
-      [ { filename; title = spoken; content_type; size_bytes; stand_in = Some (Audio { message_text }) } ] ->
+      [ { filename; title = spoken; content_type; size_bytes; stand_in = None } ] ->
       check string "reviewable link" "https://example.org/hidden?sig=[REDACTED]" link_url;
       check string "reviewable image" image image_url;
       check string "link title" "Report" title;
       check (option string) "link description" (Some "Monthly totals") description;
       check (option string) "image caption" (Some "Map") caption;
       check (option string) "audio title" (Some "Narration") spoken;
-      check string "audio description" "Narration" message_text;
       check string "audio format" "audio/mpeg" content_type;
       check int "file size" (String.length bytes) size_bytes;
       check bool "no playback token in file name" false (contains filename token)
-    | _ -> fail "expected two described blocks and an audio file with its fallback"
+    | _ -> fail "expected two described blocks and one selected audio upload"
   in
   let calls, results, sent =
-    run_to_release ~base_path ~base_url:"https://example.org" ~release:(Ok ()) ~review
+    run_to_release ~base_path ~release:(Ok ()) ~review
       [ E.Link_block { url = link; title = "Report"; description = Some "Monthly totals"; image = None }
       ; E.Image_block { url = image; caption = Some "Map" }
       ; E.Audio_block { token; mime = "audio/mpeg"; message_text = "Narration"; duration_sec = None }
@@ -3174,9 +3204,98 @@ let test_review_keeps_the_words_and_slack_keeps_the_destinations () =
       ; run_finished ]
   in
   check bool "released" true (!reviewed && results = [ Ok () ]);
-  check bool "the original clip is sent" true (List.mem ("file: " ^ token ^ ".mp3") calls);
+  check bool "the clip is sent under its public name" true
+    (List.mem ("file: " ^ Voice_bridge_core.clip_attachment_filename Mp3) calls);
   check bool "the original links are sent" true (contains sent link && contains sent image)
 ;;
+
+(* Keep the file bytes outside the reviewer prompt. Only metadata is
+   reviewed, and the transport gets the same, already selected file. *)
+let test_guest_upload_uses_the_reviewed_snapshot () =
+  with_made_picture @@ fun ~base_path picture ->
+  let module E = Masc.Keeper_chat_events in
+  let id =
+    match picture with
+    | E.Attachment_emitted { attachment_id; _ } -> attachment_id
+    | _ -> fail "fixture should emit a generated attachment"
+  in
+  let store = Attachment_store.create ~base_path in
+  let original =
+    match Attachment_store.get_bytes store ~id with
+    | Ok (Some bytes) -> bytes
+    | Ok None | Error _ -> fail "fixture picture is missing"
+  in
+  let duplicate = E.Attachment_emitted
+    { attachment_id = id; role = E.Attachment_assistant; tool_call_id = None
+    ; caption = Some "Caption" }
+  in
+  let bus = E.create () in
+  List.iter (E.publish bus)
+    [ E.Run_started { run_id = "run-answer"; thread_id = "thread-answer" }
+    ; picture; duplicate; link_block
+    ; reply_details "Public reply xoxb-fake-guest-token"; run_finished ];
+  E.close bus;
+  let reviewed = ref None and uploads = ref 0 and posts = ref 0 in
+  let review () = match !reviewed with
+    | None -> fail "write before review"
+    | Some snapshot -> snapshot
+  in
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path
+    ~release_reply:(fun (draft : Masc.Keeper_chat_slack.outgoing_reply) ->
+      check bool "only one review" true (Option.is_none !reviewed);
+      check bool "the public text has already been masked" false
+        (contains draft.text "xoxb-fake-guest-token");
+      let file = match draft.files with
+        | [ file ] -> file
+        | _ -> fail "aliases must be combined before review"
+      in
+      check string "name" "made.png" file.filename;
+      check (option string) "caption" (Some "Caption") file.title;
+      check string "type" "image/png" file.content_type;
+      check int "size" (String.length original) file.size_bytes;
+      check bool "no unreviewed fallback" true (Option.is_none file.stand_in);
+      (* This temporary fixture has no persistent references. Remove it
+         during the review so a second lookup would find nothing. *)
+      let sha256 = match Attachment_store.parse_id id with
+        | Ok key -> key | Error why -> fail why
+      in
+      (match Attachment_store.delete_unreferenced store ~sha256 with
+       | Ok true -> ()
+       | Ok false | Error _ -> fail "failed to expire the temporary fixture");
+      Eio.Fiber.yield ();
+      let link =
+        match draft.blocks with
+        | [ Link { destination = Public url; title; description } ] ->
+          check string "reviewed destination" "https://example.com" url;
+          check string "reviewed title" "example" title;
+          check (option string) "reviewed description" None description;
+          S.link_block_json ~url ~title ~description
+        | _ -> fail "expected one described link"
+      in
+      reviewed := Some (draft.text, link, file);
+      Ok ())
+    ~upload_file:(fun ~filename ~title ~content_type ~bytes ->
+      let _, _, (metadata : Masc.Keeper_chat_slack.outgoing_file) = review () in
+      incr uploads;
+      check string "approved upload name" metadata.filename filename;
+      check (option string) "approved upload caption" metadata.title title;
+      check string "approved media type" metadata.content_type content_type;
+      check string "exact selected bytes" original bytes;
+      Ok "F_UP")
+    ~send_plain:(fun ~content:_ -> fail "unexpected plain post")
+    ~send_blocks:(fun ~content ~blocks ->
+      let text, link, _ = review () in
+      incr posts;
+      check string "approved text" text content;
+      check string "only the reviewed link follows the answer"
+        (json_string (`List [ link ])) (json_string (`List (List.tl blocks)));
+      Ok ())
+    ~on_send_result:(function
+      | Ok () -> ()
+      | Error error -> fail (Format.asprintf "%a" Masc.Keeper_chat_slack.pp_error error))
+    ();
+  check int "one upload" 1 !uploads;
+  check int "one post" 1 !posts
 
 (* A run that stopped to wait is over for this adapter, and another one sends
    the answer. *)
@@ -3212,6 +3331,22 @@ let test_a_waiting_turn_shows_no_status_before_release () =
     ; "a file alone", [ picture ], "asked:  + 0 blocks + files [made.png]"
     ; "a link alone", [ link_block ], "asked:  + 1 blocks + files []"
     ]
+
+let test_guest_delivery_never_adds_unreviewed_controls_or_file_notices () =
+  with_made_picture @@ fun ~base_path picture ->
+  let text = "See <@U060QL6SV1V> and <!subteam^S01EXR354RF>" in
+  let calls, outcomes, sent =
+    run_to_release ~base_path ~release:(Ok ())
+      ~upload_failure:(Slack_rest_client.Other "private file diagnostics")
+      [ picture; reply_details text; run_finished ]
+  in
+  check (list string) "only the approved answer follows the refused file"
+    [ "asked: " ^ text ^ " + 0 blocks + files [made.png]"
+    ; "file: made.png"; "sent: " ^ text; "seen" ] calls;
+  List.iter (fun raw -> check bool raw false (contains sent raw))
+    [ "<@U060QL6SV1V>"; "<!subteam^S01EXR354RF>"; "private file diagnostics"; "\"actions\"" ];
+  check bool "the operator still receives the file failure" true
+    (match outcomes with [ Error _ ] -> true | _ -> false)
 
 let test_guest_failure_never_releases_an_operator_notice () =
   with_made_picture @@ fun ~base_path picture ->
@@ -3470,10 +3605,14 @@ let () =
     ; ( "release"
       , [ test_case "a reply to release leaves whole" `Quick
             test_a_reply_to_release_leaves_whole
-        ; test_case "review sees typed descriptions while Slack retains the destinations" `Quick
+        ; test_case "review typed descriptions and keep transport details for Slack" `Quick
             test_review_keeps_the_words_and_slack_keeps_the_destinations
+        ; test_case "an upload uses the snapshot reviewed before the wait" `Quick
+            test_guest_upload_uses_the_reviewed_snapshot
         ; test_case "a waiting turn shows no status" `Quick
             test_a_waiting_turn_shows_no_status_before_release
+        ; test_case "a guest receives no controls, pings or file failure notice" `Quick
+            test_guest_delivery_never_adds_unreviewed_controls_or_file_notices
         ; test_case "guest failures and reconciliation stay private" `Quick
             test_guest_failure_never_releases_an_operator_notice
         ; test_case "a failed review settles once without publishing" `Quick

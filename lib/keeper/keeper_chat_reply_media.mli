@@ -44,6 +44,6 @@ val missing : 'error missing option -> loss -> 'error -> 'error missing option
 val settle_files :
   body:bool -> tell:(content:string -> (unit, 'error) result) ->
   'error missing option -> (unit, 'error) result -> (unit, 'error) result
-(** A confirmed text or status can stand with an explicit omission notice.
-    A file-only answer still needs its files. Preserve the original failure
-    when the notice also fails. No file metadata reaches the notice. *)
+(** [body] means the full text or status was confirmed. Report missing
+    files once even if another block failed, preserving that separate error.
+    A file-only answer still needs its files. No metadata reaches the notice. *)

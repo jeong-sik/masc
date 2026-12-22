@@ -221,8 +221,8 @@ val adapter_loop :
     and Keeper-generated attachments and voice as file uploads. A media-only
     reply sends them on their own. A restart or terminal external post
     sends none. A checkpoint can share the selected attempt's files.
-    An approval wait with queued files explains that they were withheld
-    and that approving the action will not automatically send them.
+    An approval wait explains that pending or unavailable attachments
+    were not sent and that approving the action will not send them.
     [Tool_context_block] stays out of the conversation.
 
     [base_url] identifies the local server for attachment URLs. The default

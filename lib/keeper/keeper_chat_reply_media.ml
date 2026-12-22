@@ -359,15 +359,16 @@ let missing prior evidence error =
 ;;
 
 let settle_files ~body ~tell missing delivery =
-  match delivery, missing with
-  | Error _, _ | Ok (), None -> delivery
-  | Ok (), Some { first; refused; unknown } ->
-    if not body then Error first
+  match missing with
+  | None -> delivery
+  | Some { first; refused; unknown } ->
+    let untold = match delivery with Ok () -> Error first | Error _ -> delivery in
+    if not body then untold
     else
       let content =
         (if refused then ["전송되지 않은 첨부 파일이 있습니다."] else [])
         @ (if unknown then ["전송 여부를 확인하지 못한 첨부 파일이 있습니다."] else [])
         |> String.concat "\n"
       in
-      match tell ~content with Ok () -> Ok () | Error _ -> Error first
+      match tell ~content with Ok () -> delivery | Error _ -> untold
 ;;

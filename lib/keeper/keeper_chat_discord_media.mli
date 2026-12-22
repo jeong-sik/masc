@@ -7,9 +7,13 @@ type destination =
   { base_path : string
   ; keeper_name : string }
 
+type file =
+  { upload : Discord_rest_client.upload
+  ; description : string option }
+
 type write =
   | Embed of Discord_rest_client.embed
-  | Upload of Discord_rest_client.upload * Discord_rest_client.upload list
+  | Upload of file * file list
   | Refused of Discord_rest_client.error
 
 val create : ?destination:destination -> ?base_url:string -> unit -> t
@@ -24,7 +28,8 @@ val embed : t -> Discord_rest_client.embed -> unit
 type pending = { embeds : int; uploads : int }
 
 val has_files : t -> bool
-(** At least one local file was eligible for delivery in this attempt. *)
+(** This attempt holds a local file or a file refusal to mention at
+    approval. Policy exclusions and remote embeds are never announced. *)
 
 val pending : t -> pending option
 (** Count the withheld payload without reading or sending any file. *)

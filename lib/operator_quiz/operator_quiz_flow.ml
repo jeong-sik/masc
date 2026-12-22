@@ -22,6 +22,7 @@ let with_writes = Store.with_writes
 let log_path = Store.log_path
 let sessions = Store.sessions
 let listing = Listing.listing
+let grade_request = Listing.grade_request
 
 let invalid_binding text = Error (`Invalid_binding text)
 

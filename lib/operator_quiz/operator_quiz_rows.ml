@@ -70,10 +70,25 @@ let session_row (session : Session.t) scope =
   let observed_at = match answer with Some answer -> answer.answered_at | None -> session.opened_at in
   Ok (Row.make Row.Sessions session.session_id ("퀴즈 세션 — " ^ title) observed_at fields)
 
-let grading_state session question_id =
+type delivery_issue =
+  | Exceeds_frame of { required_bytes : int; max_reply_bytes : int }
+  | Body_unavailable
+
+type grade_delivery = Event.Grade_requested.t -> delivery_issue option
+
+let delivery_json = function
+  | Exceeds_frame { required_bytes; max_reply_bytes } ->
+    `Assoc [ "state", `String "exceeds_frame"; "required_bytes", `Int required_bytes;
+             "max_reply_bytes", `Int max_reply_bytes ]
+  | Body_unavailable -> `Assoc [ "state", `String "body_unavailable" ]
+
+let grading_state ?grade_delivery session question_id =
   match List.rev (Session.grading_of session question_id) with
-  | Event.Grade_requested { request_id; _ } :: _ ->
-    `Assoc [ "state", `String "waiting"; "request_id", `String request_id ]
+  | Event.Grade_requested requested :: _ ->
+    let detail = match Option.bind grade_delivery (fun assess -> assess requested) with
+      | None -> []
+      | Some issue -> [ "delivery", delivery_json issue ] in
+    `Assoc (("state", `String "waiting") :: ("request_id", `String requested.request_id) :: detail)
   | Event.Grade_failed { request_id; kind; detail; _ } :: _ ->
     `Assoc [ "state", `String "failed"; "request_id", `String request_id;
              "kind", `String (Grade_failure.to_string kind); "detail", text_or_null detail ]
@@ -93,7 +108,7 @@ let header (posed : Event.Posed.t) =
   | Some ((`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other) -> Ok (Json.repr other)
   | None -> Error (`Log_error (Printf.sprintf "question %s of ask %s has no header" posed.question_id posed.ask_id))
 
-let question_rows (session : Session.t) =
+let question_rows ?grade_delivery (session : Session.t) =
   match session.state with
   | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok []
   | Session.Answered answer ->
@@ -108,7 +123,7 @@ let question_rows (session : Session.t) =
           "question_id", `String posed.question_id; "item_id", `String posed.item_id; "topic", `String posed.topic;
           "question", `Assoc posed.question; "response", Response.to_json response; "key", Key.to_json posed.key;
           "verdict", `String (Grading.verdict_name verdict); "by", by; "judgments", judgments_json judgments;
-          "grading", grading_state session posed.question_id;
+          "grading", grading_state ?grade_delivery session posed.question_id;
           "disputes", `List (List.map (fun (disputed : Event.Disputed.t) ->
               `Assoc [ "note", `String disputed.note; "action_request_id", `String disputed.action_request_id ])
               (Session.disputes_of session posed.question_id));

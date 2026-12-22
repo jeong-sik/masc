@@ -6,10 +6,6 @@ module S = Mcp_protocol.Mcp_types
 
 let text_result = Reply.text_result
 
-let count key output = match output with
-  | `Assoc fields -> (match List.assoc_opt key fields with Some (`List values) -> List.length values | Some _ | None -> 0)
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> 0
-
 let status output = match output with
   | `Assoc fields -> (match List.assoc_opt "status" fields with Some (`String status) -> status | Some _ | None -> "")
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> ""
@@ -28,7 +24,9 @@ let answer ?id worker name arguments =
     | Error refusal -> text_result ~is_error:true refusal in
   match name with
   | "lane_observe" ->
-    answered (fun output -> Printf.sprintf "%d rows" (count "rows" output)) (State.observe worker arguments)
+    (match State.observe ?id worker arguments with
+     | Ok output -> Reply.observation output
+     | Error refusal -> text_result ~is_error:true refusal)
   | "lane_act" -> answered status (Ok (State.act worker arguments))
   | "lane_host_requests" ->
     (match State.host_requests ?id worker arguments with

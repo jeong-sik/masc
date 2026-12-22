@@ -8,6 +8,9 @@ val text_result :
   ?structured:Yojson.Safe.t -> is_error:bool -> string -> Mcp_protocol.Mcp_types.tool_result
 (** One text content, with the output as structured content if given. *)
 
+val observation : Yojson.Safe.t -> Mcp_protocol.Mcp_types.tool_result
+(** The answer of [lane_observe], including the human-readable row count. *)
+
 val listing : Yojson.Safe.t list -> Mcp_protocol.Mcp_types.tool_result
 (** The answer of [lane_host_requests] for these requests:
     [{"requests": [...]}] with the text ["Pending (<n>)"]. *)

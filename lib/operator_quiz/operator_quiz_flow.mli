@@ -38,6 +38,11 @@ val log_path : t -> string
 val sessions : t -> (Operator_quiz_session.t list, [> error ]) result
 (** The fold of the log, redone only when the log grew. *)
 
+val grade_request :
+  t -> Operator_quiz_event.Grade_requested.t -> (Yojson.Safe.t, [> error ]) result
+(** The retained body of a grade request. Uses the same read as the host
+    listing, without reconstructing a prompt or consuming the request. *)
+
 (** {1 The binding} *)
 
 val language_of_binding : (string * Yojson.Safe.t) list -> (string, [> Addon_records.Errors.invalid_binding ]) result

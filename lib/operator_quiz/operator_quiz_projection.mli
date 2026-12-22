@@ -37,12 +37,15 @@ val output_to_json : output -> Yojson.Safe.t
     there is one. *)
 
 val observation :
-  scopes:(string -> Operator_quiz_parts.History_scope.t option) -> zone:Iana_zone.t -> now:float -> ?export:export ->
+  ?scopes:(string -> Operator_quiz_parts.History_scope.t option) ->
+  ?grade_delivery:Operator_quiz_rows.grade_delivery ->
+  zone:Iana_zone.t -> now:float -> ?export:export ->
   Session.t list -> (output, [> error ]) result
 (** The rows of one observation, in the 0.6.x Python worker's order: sessions,
     questions, topics, items, scorecard, review and last the
-    [quiz/measures] row. [scopes] gives each session's history scope by its
-    id. Items and topics come from answered sessions only: a question still
+    [quiz/measures] row. The session carries its own recorded scope unless
+    [scopes] supplies the historical projection fixture. [grade_delivery]
+    adds live diagnostics to waiting grades only. Items and topics come from answered sessions only: a question still
     open must not show its sources, because a citation can give the answer
     away. The measures row is observed at [now] with an export, which it
     names as evidence, and otherwise at the latest row time, so an

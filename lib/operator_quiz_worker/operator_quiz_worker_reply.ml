@@ -4,6 +4,13 @@ let text_result ?structured ~is_error text : S.tool_result =
   { content = [ S.TextContent { type_ = "text"; text; annotations = None } ];
     is_error = Some is_error; structured_content = structured; _meta = None }
 
+let count key output = match output with
+  | `Assoc fields -> (match List.assoc_opt key fields with Some (`List values) -> List.length values | Some _ | None -> 0)
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> 0
+
+let observation output =
+  text_result ~structured:output ~is_error:false (Printf.sprintf "%d rows" (count "rows" output))
+
 let with_count count requests =
   text_result ~structured:(`Assoc [ "requests", `List requests ]) ~is_error:false
     ("Pending (" ^ count ^ ")")

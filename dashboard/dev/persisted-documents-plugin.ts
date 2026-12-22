@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { basename, resolve } from 'node:path'
 import type { Plugin } from 'vite'
+import project from '../package.json' with { type: 'json' }
 
 /** The file Relay's persistConfig writes (package.json), and its name in the bundle. */
-export const PERSISTED_DOCUMENTS_FILE = 'persisted-documents.json'
+const manifest = resolve(import.meta.dirname, '..', project.relay.persistConfig.file)
+export const PERSISTED_DOCUMENTS_FILE = basename(manifest)
 
 /**
  * RFC the-registry-knows-who-reads-each-field §3.5 「보내기」: `vite build` reads
@@ -20,7 +23,7 @@ export function persistedDocumentsPlugin(): Plugin {
     name: 'masc-dashboard-persisted-documents',
     config(_config, { command }) {
       shipped = command === 'build'
-        ? readFileSync(new URL(`../src/__generated__/${PERSISTED_DOCUMENTS_FILE}`, import.meta.url))
+        ? readFileSync(manifest)
         : null
       const bundleHash = shipped === null ? null : createHash('sha256').update(shipped).digest('hex')
       return { define: { __MASC_DASHBOARD_BUNDLE_HASH__: JSON.stringify(bundleHash) } }

@@ -1,55 +1,59 @@
-// src/__generated__/persisted-documents.json holds the text of every operation
-// an artifact beside it holds, under the id the artifact gives it. `vite build`
-// ships the file (dev/persisted-documents-plugin.ts), and the server looks a
-// document id up in it.
-//
-// relay-compiler adds a text to the file when it compiles an operation and
-// never takes one out, does not start without the file, and its --validate
-// does not read it. So `pnpm relay` runs this twice: with --create before the
-// compiler, for a tree that lost the file, and after it to write the file from
-// the artifacts. `pnpm relay:check` runs it with --check: it fails when the
-// committed file is not the one the artifacts give.
+// Ask Relay to persist every operation into an empty file. That removes
+// deleted operations without parsing generated TypeScript or trusting a
+// previous build. Even --validate writes this file when --repersist is set.
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import compiler from 'relay-compiler'
+import project from '../package.json' with { type: 'json' }
 
-const generated = new URL('../src/__generated__/', import.meta.url)
-const file = new URL('persisted-documents.json', generated)
-// Only an operation's artifact has a kind, and it names its id in a comment.
-const OPERATION_KIND = /^ {4}"operationKind": "/m
-const REQUEST_ID = /^\/\/ @relayRequestID ([0-9a-f]{64})$/m
-const REQUEST_TEXT = /^ {4}"text": ("(?:[^"\\]|\\.)*")$/m
+const root = resolve(import.meta.dirname, '..')
+const { relay } = project
+const output = resolve(root, relay.persistConfig.file)
+const artifactDirectory = resolve(root, relay.artifactDirectory)
+const checking = process.argv.includes('--check')
 
-function fail(message) {
-  console.error(message)
-  process.exit(1)
-}
+function compile(directory) {
+  const file = join(directory, 'documents.json')
+  const config = join(directory, 'relay.config.json')
+  writeFileSync(file, '{}\n')
+  // A single-project config resolves paths relative to its own location.
+  writeFileSync(config, JSON.stringify({
+    ...relay,
+    src: resolve(root, relay.src),
+    schema: resolve(root, relay.schema),
+    artifactDirectory,
+    persistConfig: { ...relay.persistConfig, file },
+  }))
+  execFileSync(compiler, [config, '--noWatchman', '--repersist', ...(checking ? ['--validate'] : [])],
+    { cwd: root, stdio: 'inherit' })
 
-if (process.argv.includes('--create')) {
-  if (!existsSync(file)) writeFileSync(file, '{}\n')
-  process.exit(0)
-}
-
-const documents = []
-for (const name of readdirSync(generated)) {
-  if (!name.endsWith('.graphql.ts')) continue
-  const artifact = readFileSync(new URL(name, generated), 'utf8')
-  if (!OPERATION_KIND.test(artifact)) continue
-  const id = artifact.match(REQUEST_ID)?.[1]
-  if (id === undefined) fail(`${name}: the artifact names no request id`)
-  const text = artifact.match(REQUEST_TEXT)?.[1]
-  if (text === undefined) fail(`${name}: the artifact holds no request text`)
-  const document = JSON.parse(text)
-  if (createHash('sha256').update(document).digest('hex') !== id) {
-    fail(`${name}: the SHA-256 of the request text is not the id ${id}`)
+  const bytes = readFileSync(file)
+  // The server accepts only SHA-256 ids of the UTF-8 operation text.
+  for (const [id, text] of Object.entries(JSON.parse(bytes.toString('utf8')))) {
+    if (createHash('sha256').update(text).digest('hex') !== id) {
+      throw new Error(`Relay wrote an incompatible persisted document id ${id}`)
+    }
   }
-  documents.push([id, document])
+  if (existsSync(output) && readFileSync(output).equals(bytes)) return
+  if (checking) throw new Error(`${relay.persistConfig.file} is out of date. Run pnpm relay.`)
+  renameSync(file, output)
 }
-documents.sort(([a], [b]) => (a < b ? -1 : 1))
-// The compiler's own format: sorted keys, two-space indent, a final newline.
-const written = `${JSON.stringify(Object.fromEntries(documents), null, 2)}\n`
 
-if (!process.argv.includes('--check')) {
-  writeFileSync(file, written)
-} else if (readFileSync(file, 'utf8') !== written) {
-  fail('persisted-documents.json is not what the artifacts beside it hold. Run `pnpm relay`.')
+// Checks also work in read-only checkouts. During generation stage beside
+// the destination so that a completed manifest can be published atomically.
+if (!checking) {
+  mkdirSync(artifactDirectory, { recursive: true })
+  mkdirSync(dirname(output), { recursive: true })
+}
+const directory = mkdtempSync(join(checking ? tmpdir() : dirname(output), '.relay-'))
+try {
+  compile(directory)
+} catch (error) {
+  console.error(error.message)
+  process.exitCode = 1
+} finally {
+  rmSync(directory, { recursive: true, force: true })
 }

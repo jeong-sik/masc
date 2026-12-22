@@ -102,8 +102,19 @@ streaming = false
     account
 ;;
 
-(* No order can call a client that takes no tools, so the last lane is written
-   as the older tables are. *)
+(* No order can call a client that takes no tools, so this lane is written as
+   the older tables are. *)
+let client_without_tools_toml =
+  {|[models.no_tools]
+api-name = "tool-fixture"
+max-context = 200000
+tools-support = false
+[claude.no_tools]
+[runtime.lanes.client_without_tools]
+candidates = ["claude.no_tools"]
+|}
+;;
+
 let runtime_toml ~servers ~client =
   String.concat "" (List.map server_toml servers)
   ^ Printf.sprintf
@@ -141,16 +152,10 @@ steps = [
 ]
 [runtime.services.codex.models.tool-fixture]
 max-context = 200000
-[models.no_tools]
-api-name = "tool-fixture"
-max-context = 200000
-tools-support = false
-[claude.no_tools]
-[runtime.lanes.client_without_tools]
-candidates = ["claude.no_tools"]
 |}
       client
       client
+  ^ client_without_tools_toml
 ;;
 
 let model_row provider =

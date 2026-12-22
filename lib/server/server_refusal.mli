@@ -289,6 +289,9 @@ module Code : sig
         (** The route refused before it replaced runtime.toml, whatever the
             status: a client that reads a 5xx as an unknown outcome knows
             nothing was written. *)
+    | Model_settings_refused
+        (** A change of the model settings cannot stand. [refusals] lists each
+            place at fault, and nothing was written. *)
 
   type diagnostics =
     | Invalid_memprof_query

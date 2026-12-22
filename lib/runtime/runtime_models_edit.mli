@@ -1,0 +1,107 @@
+(** Changes to the model settings of runtime.toml: which model answers first,
+    the accounts of each service, and which Keeper walks which order (RFC
+    models-are-accounts-and-orders, D8).
+
+    A request is a list of changes, each made on what the ones before it left.
+    All of them come to one text or none does. *)
+
+type order =
+  { id : string
+  ; steps : Runtime_schema.order_step list
+  ; max_context : int option
+  }
+
+(** The step a model gives way to. A field left out keeps what the step
+    says. *)
+type replacement =
+  { service : Runtime_service.t
+  ; model : string
+  ; effort : Llm_provider.Reasoning_effort.t option option
+  ; thinking : bool option option
+  ; request : (string * Runtime_schema.request_value) list option
+  }
+
+type change =
+  | Set_order of order  (** Make the order, or replace all of it. *)
+  | Rename_order of
+      { order : string
+      ; name : string
+      }  (** Every place that names the order follows. *)
+  | Remove_order of string  (** Refused while a place names it. *)
+  | Set_default of string option
+  | Set_spare of string option
+  | Assign of
+      { keepers : string list
+      ; order : string option  (** [None] walks the default. *)
+      }
+  | Replace_model of
+      { service : Runtime_service.t
+      ; model : string
+      ; effort : Llm_provider.Reasoning_effort.t option
+        (** Only the steps that ask for this effort. [None] takes every step
+            that calls the model. *)
+      ; by : replacement
+      }
+  | Set_service of
+      { service : Runtime_service.t
+      ; accounts : string list option
+        (** [None] takes the statement out of the file. *)
+      ; start : Runtime_lane.order
+      }
+  | Describe_model of
+      { service : Runtime_service.t
+      ; model : string
+      ; max_context : int option
+      ; tools_support : bool option
+      }  (** What the catalog does not say of a model. *)
+  | Forget_model of
+      { service : Runtime_service.t
+      ; model : string
+      }  (** Refused while a step calls it. *)
+  | Set_account of
+      { account : string
+      ; enabled : bool option
+      ; label : string option
+      ; max_concurrent : int option option
+      }  (** Only the fields stated. *)
+  | Set_context_cap of int option
+
+type refusal =
+  | Order_absent of string
+  | Order_exists of string
+  | Order_in_use of
+      { order : string
+      ; references : Runtime_config_text.route_reference list
+      }
+  | Model_in_use of
+      { service : Runtime_service.t
+      ; model : string
+      ; orders : string list
+      }
+  | Accounts_undecided of
+      { service : Runtime_service.t
+      ; accounts : string list
+      }  (** Several accounts are on and the file does not say which answer. *)
+  | Nobody_answers of
+      { order : string
+      ; step : int option
+        (** A step this request writes, from 0. [None] when no step of the
+            order has an account that is on. *)
+      }
+  | Step_at_fault of Runtime_config_error.order_refusal
+  | Invalid of
+      { path : string
+      ; message : string
+      }
+
+type plan =
+  { text : string
+  ; undo : change list option
+    (** The changes that take these back. [None] when the file loses
+        something no change can write. *)
+  }
+
+val plan : content:string -> Runtime_schema.config -> change list -> (plan, refusal list) result
+(** [config] is [content] as the loader reads it. The text still has to pass
+    the loader: a value the parser or the catalog refuses is not looked at
+    here. *)

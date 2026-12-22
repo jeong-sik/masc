@@ -4488,6 +4488,76 @@ let remove_runtime_lane_if_revision ?runtime_config_path ~expected_source_revisi
       |> Result.map_error Lane_edit.error_to_string)
 ;;
 
+type models_edit =
+  { receipt : config_commit_receipt
+  ; undo : Runtime_models_edit.change list option
+  }
+
+type models_edit_error =
+  | Models_refused of Runtime_models_edit.refusal list
+  | Models_source_conflict of config_observation
+  | Models_edit_failed of string
+
+(* What the loader says of the new text that a screen can point at: a key with
+   its path, or a step with its fault. The commit judges the rest. *)
+let refuse_model_text text =
+  let refused refusals = Models_refused refusals in
+  let* config =
+    Runtime_toml.parse_string text
+    |> Result.map_error (fun errors ->
+      refused
+        (List.map
+           (fun ({ path; message } : Runtime_toml.parse_error) ->
+              Runtime_models_edit.Invalid { path; message })
+           errors))
+  in
+  let runtimes, _ = partition_bindings config config.bindings in
+  Runtime_order_admission.check config runtimes
+  |> Result.map_error (fun refusals ->
+    refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
+;;
+
+let edit_models ?runtime_config_path ~expected_source_revision changes =
+  let failed detail = Models_edit_failed detail in
+  let* path = runtime_config_path_result ?runtime_config_path () |> Result.map_error failed in
+  let* locked =
+    with_runtime_config_lock_using File_lock_eio.with_durable_lock_observed path (fun () ->
+      let* content = load_file_result path |> Result.map_error failed in
+      let current = config_observation ~path content in
+      let* () =
+        if String.equal
+             expected_source_revision
+             (config_source_revision_to_string current.source_revision)
+        then Ok ()
+        else Error (Models_source_conflict current)
+      in
+      let* () =
+        Keeper_config_journal.require_resolved ~runtime_config_path:path
+        |> Result.map_error failed
+      in
+      let* config =
+        Runtime_toml.parse_string content
+        |> Result.map_error (fun errors -> failed (runtime_parse_errors_to_string errors))
+      in
+      let* { Runtime_models_edit.text; undo } =
+        Runtime_models_edit.plan ~content config changes
+        |> Result.map_error (fun refusals -> Models_refused refusals)
+      in
+      let* () = refuse_model_text text in
+      let+ receipt = commit_runtime_config_text ~path text |> Result.map_error failed in
+      receipt, undo)
+    |> Result.map_error failed
+  in
+  match locked.value with
+  | Ok (receipt, undo) -> Ok { receipt = attach_lock_warnings locked.warnings receipt; undo }
+  | Error error ->
+    List.iter
+      (function Config_lock_release_unconfirmed detail ->
+        Log.Misc.warn "model settings edit lock release unconfirmed: %s" detail)
+      locked.warnings;
+    Error error
+;;
+
 let create_runtime_lane ?runtime_config_path ~lane_id ~runtime_ids () =
   edit_runtime_lanes ?runtime_config_path (Lane_edit.create ~lane_id ~runtime_ids)
 ;;

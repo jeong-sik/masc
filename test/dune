@@ -4340,6 +4340,7 @@
 (include stanzas/test_runtime_toml_namespace.inc)
 (include stanzas/test_runtime_order_admission.inc)
 (include stanzas/test_runtime_orders.inc)
+(include stanzas/test_runtime_models_edit.inc)
 (include stanzas/test_runtime_toml_source_reading.inc)
 
 (include stanzas/test_runtime_media_readers.inc)

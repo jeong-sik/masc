@@ -8,14 +8,10 @@ let accounts_key = "accounts"
 let start_key = "start"
 let models_key = "models"
 let services_path = Ns.(path Runtime) services_key
-
-let service_path service =
-  dotted [ services_path; Toml_line_editor.render_key (Runtime_service.name service) ]
-;;
-
-let model_path service name =
-  dotted [ service_path service; models_key; Toml_line_editor.render_key name ]
-;;
+let table_segments service = [ Ns.(key Runtime); services_key; Runtime_service.name service ]
+let model_segments service name = table_segments service @ [ models_key; name ]
+let service_path service = Toml_line_editor.render_path (table_segments service)
+let model_path service name = Toml_line_editor.render_path (model_segments service name)
 
 (* --- Accounts --- *)
 
@@ -58,7 +54,14 @@ let account_names ~path ~providers ~service tbl =
 
 (* --- Where a walk enters --- *)
 
-let starts = [ "first", Runtime_lane.Fixed; "by_keeper", Runtime_lane.Spread_by_keeper ]
+let start_name : Runtime_lane.order -> string = function
+  | Fixed -> "first"
+  | Spread_by_keeper -> "by_keeper"
+;;
+
+let starts =
+  List.map (fun start -> start_name start, start) [ Runtime_lane.Fixed; Spread_by_keeper ]
+;;
 
 let start_of ~path tbl =
   let* raw = typed_find "a string" path tbl start_key Otoml.get_string in

@@ -154,16 +154,6 @@ let optional_string ~path name fields =
   | Some _ -> Error (Wrong_type { path = member_path path name; expected = "a string or null" })
 ;;
 
-let map_result f items =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-      let* value = f item in
-      loop (value :: acc) rest
-  in
-  loop [] items
-;;
-
 (* Claude Code names the windows by key.  Only the two keys observed on the
    wire have names here; anything else keeps the provider's own label. *)
 let claude_window_kind = function
@@ -265,7 +255,7 @@ let decode_claude_rate_limit_event json =
     | Some unified ->
       let path = member_path path "unifiedWindows" in
       let* entries = fields_at ~path unified in
-      map_result (claude_window ~path) entries
+      Masc_result_list.map (claude_window ~path) entries
   in
   (* Always emit overage retractions here; [Observations.apply_report] decides
      whether to retire a held row or only retain its ordering, including
@@ -454,7 +444,7 @@ let decode_codex_rate_limits_read response =
     | Some (`Assoc buckets) ->
       let path = member_path path "rateLimitsByLimitId" in
       let* per_bucket =
-        map_result
+        Masc_result_list.map
           (fun (key, snapshot) ->
              codex_snapshot ~keyed_by:key ~path:(member_path path key) snapshot)
           buckets
@@ -481,9 +471,7 @@ let list_at ~path = function
 ;;
 
 let map_indexed ~path f items =
-  map_result
-    (fun (index, item) -> f ~path:(index_path path index) item)
-    (List.mapi (fun index item -> index, item) items)
+  Masc_result_list.mapi (fun index item -> f ~path:(index_path path index) item) items
 ;;
 
 (* A JSON number either way: these endpoints write whole values as integers

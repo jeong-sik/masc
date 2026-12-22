@@ -47,7 +47,7 @@ let configured =
   Printf.sprintf
     {|[graphql_hive]
 target = %S
-registry_url = "https://api.graphql-hive.com/graphql"
+registry_url = "https://app.graphql-hive.com/graphql"
 publish_retry_seconds = 300
 publish_timeout_seconds = 55
 |}

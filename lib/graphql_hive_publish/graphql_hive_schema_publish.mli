@@ -1,14 +1,20 @@
 (** The Hive registry's [schemaPublish] mutation, as data (RFC
     the-registry-knows-who-reads-each-field §3.2). No I/O here.
 
-    Read on 2026-12-21:
-    - Hive Console GraphQL API, https://the-guild.dev/graphql/hive/docs/api-reference/graphql-api :
-      endpoint [https://api.graphql-hive.com/graphql] (the example value of
-      [graphql_hive.registry_url]), [POST] with a JSON
-      body, [Authorization: Bearer <access token>], [Accept:
-      application/graphql-response+json] recommended.
-    - [@graphql-hive/cli] 0.70.2 on npm, [dist/commands/schema/publish.js]
-      and [dist/gql/graphql.d.ts]: the mutation, [SchemaPublishInput]
+    Read on 2026-12-21 and 2026-12-22 in [@graphql-hive/cli] 0.70.2 on npm:
+    - [dist/helpers/config.js:28]: the registry endpoint
+      [https://app.graphql-hive.com/graphql], the example value of
+      [graphql_hive.registry_url]. The public API of the Hive docs,
+      [https://api.graphql-hive.com/graphql], manages projects, tokens and
+      members; it has no [schemaPublish].
+    - [dist/base-command.js:125] and [dist/helpers/graphql-request.js:10]:
+      [POST] with a JSON body and [Authorization: Bearer <access token>].
+      The CLI accepts [application/json]; this client accepts
+      [application/graphql-response+json], with which an invalid document
+      gets an HTTP 400. Sent with these headers and no token on 2026-12-22,
+      every type, field and input of the document below was known.
+    - [dist/commands/schema/publish.js] and [dist/gql/graphql.d.ts]: the
+      mutation, [SchemaPublishInput]
       ([target: {byId}], [author], [commit], [schema: {sdl}],
       [supportsRetry]) and the seven members of the result union read
       below. [dist/helpers/graphql-request.js]: the registry also reports

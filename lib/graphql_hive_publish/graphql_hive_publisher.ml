@@ -53,7 +53,8 @@ let status_to_string = function
       next_in_seconds
       (Wire.retry_reason_to_string reason)
   | Stopped { reason; _ } ->
-    "stopped until the hive_registry record changes: " ^ Wire.stop_reason_to_string reason
+    "stopped until the hive_registry record changes or the server restarts: "
+    ^ Wire.stop_reason_to_string reason
 ;;
 
 (* Where the next tick stands. [Stopped_on stamp]: the stopped attempt used

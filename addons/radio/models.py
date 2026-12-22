@@ -54,7 +54,7 @@ TTS_HTTP_TIMEOUT_SECONDS = 25
 DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS = 5
 FFMPEG_ENCODE_TIMEOUT_SECONDS = 20
 LOCAL_TTS_TIMEOUT_SECONDS = 45
-# Pause between attempts to record an approved script.
+# First pause before an approved script is recorded again. Every failure adds as much.
 SPEECH_RETRY_SECONDS = 30
 # Defaults of `timed_window_seconds` and `timed_rest_seconds` in [station].
 TIMED_WINDOW_SECONDS = 8 * 60

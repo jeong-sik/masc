@@ -739,9 +739,12 @@ Keeper는 `radio_listeners`로 최근 168시간까지 채널별·전체 기록�
 `radio_scripts(script_id=...)`의 `history`로 수정 이유와 버전을 보고,
 `voice_status`와 `track_status`로 멘트와 곡의 재생 상태를 확인하세요. `queued`는 대기 중, `playing`은 재생 중입니다.
 승인한 원고가 `in_review`에 머물고 `awaiting_recording=true`가 보이면 답한 음성 합성 엔진이 없어 녹음만 남은 상태입니다.
-방송국은 예약할 때까지 다시 녹음하고, 시도 사이에 `[station]`의 `speech_retry_seconds`만큼 쉽니다(기본 30초, 5~600초).
-방송국을 다시 시작해도 승인은 남습니다. 그동안에도 검수자는 수정을 요청할 수 있고 작성자는 취소할 수 있습니다.
-회차가 끝나거나 신청이 닫히면 원고도 취소됩니다. 녹음이 남은 시간보다 길면 `cancellation_reason="no_airtime"`으로 취소됩니다.
+마지막 시도가 왜 안 됐는지는 `last_refusal`에 나옵니다. 방송국은 예약할 때까지 다시 녹음합니다.
+첫 시도 전에는 `[station]`의 `speech_retry_seconds`만큼 쉬고(기본 30초, 5~600초), 실패할 때마다 그만큼씩 더 쉽니다.
+다시 녹음하는 동안에도 진행자는 말할 수 있고 음악도 나갑니다. 방송국을 다시 시작해도 승인은 남습니다.
+그동안에도 검수자는 수정을 요청할 수 있고 작성자는 취소할 수 있습니다.
+회차가 끝나거나, 신청이 닫히거나, 초대한 게스트나 뉴스 진행자가 다른 채널을 맡으면 원고도 취소됩니다.
+녹음이 남은 시간보다 길면 `cancellation_reason="no_airtime"`으로 취소됩니다.
 다시 승인해도 같은 상태가 돌아오고, 검수가 끝났으므로 `radio_script_redispatch`는 거절됩니다.
 검수 요청의 `webhook_event_id`는 해당 버전을 검수하는 동안만 유효합니다.
 `next_before_revision`이 보이면 그 값을 `before_revision`에 넣어 이전 판본을 이어 읽으세요.

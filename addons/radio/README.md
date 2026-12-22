@@ -3044,15 +3044,18 @@ authorize a review. No editor name or group membership belongs in station data.
    A channel stop cancels outstanding copy. Old-show decisions cannot air
    in another show.
    If no speech engine answers, the approval stays with its revision. The
-   script keeps `state="in_review"` and shows `awaiting_recording=true`. The
-   station tries to record it again until it is queued, with a pause of
-   `speech_retry_seconds` under `[station]` between attempts (default 30,
-   from 5 to 600). A restart keeps the approval. The editor can still ask for
-   changes, the author can still cancel, and the end of the programme or a
-   closed request withdraws it as usual. A recording that turns out too long
-   for the time left withdraws it with `cancellation_reason="no_airtime"`.
-   Approving it again returns the same status, and `radio_script_redispatch`
-   refuses it because the review is over.
+   script keeps `state="in_review"` and shows `awaiting_recording=true`, with
+   the reason its last attempt failed in `last_refusal`. The station records
+   it again until it is queued. The first pause is `speech_retry_seconds`
+   under `[station]` (default 30, from 5 to 600), and each failure makes the
+   next pause that much longer. The presenter can speak and music plays on
+   during these attempts. A restart keeps the approval.
+   The editor can still ask for changes, and the author can still cancel. The
+   end of the programme, a closed request, or a guest or newsreader who starts
+   hosting another channel withdraws the script as usual. A recording that
+   turns out too long for the time left withdraws it with
+   `cancellation_reason="no_airtime"`. Approving it again returns the same
+   status, and `radio_script_redispatch` refuses it because the review is over.
 
 ### Cite a real report when opening a discussion
 

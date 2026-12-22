@@ -17,10 +17,15 @@ class SpeechUnavailable(Refusal):
 
 
 class NoAirtime(Refusal):
-    """The turn cannot finish in the time its programme has left."""
+    """The turn cannot finish in the time its programme has left.
 
-    def __init__(self, message: str):
+    `recorded` tells a finished recording that is too long from a queue that leaves no room yet.
+    A skipped song can still shorten the queue.
+    """
+
+    def __init__(self, message: str, *, recorded: bool = True):
         super().__init__("no_airtime", message)
+        self.recorded = recorded
 
 
 def fields(value, required=(), optional=()):

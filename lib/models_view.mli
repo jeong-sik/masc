@@ -120,8 +120,8 @@ type t =
   ; services : Models_account_view.t list
   ; keepers : keeper list
   ; jobs : job list
-    (** Every job of MASC and of its add-ons, but one that lists runtime ids in
-        place of steps. *)
+    (** Every job of MASC and of its add-ons, but one that lists runtime ids. A
+        change writes steps alone, so it could not put the ids back. *)
   ; media : seat list  (** Every seat, but one that names a runtime id. *)
   }
 

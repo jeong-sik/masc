@@ -782,6 +782,17 @@ type exact_output_lane_decl =
   }
 [@@deriving show, eq]
 
+(** What the file names to answer a job or a media seat. Steps come to runtime
+    ids as well, so the ids alone do not say which of the two it lists. *)
+type named_models =
+  | Steps of answered_step list
+  | Runtime_ids of string list
+  | No_model
+
+val models_of_job : exact_output_lane_decl -> named_models
+(** What a job without a step comes to is decided here alone: [No_model], and
+    the job does not run. *)
+
 (** {1 Top-level config} *)
 
 (** One System One server [\[typesafeai\] destinations] names. *)
@@ -859,11 +870,9 @@ type media_overrides =
 
 val empty_media_overrides : media_overrides
 
-val media_runtime : media_overrides -> media_seat -> string option
-(** The runtime that serves the seat, named by its id or called by its step. *)
-
-val media_step : media_overrides -> media_seat -> answered_step option
-(** The step of a seat written as one. *)
+val models_of_seat : media_overrides -> media_seat -> named_models
+(** One step or one runtime id. MASC finds a model for a seat of [No_model] by
+    itself. *)
 
 type config =
   { providers : provider list

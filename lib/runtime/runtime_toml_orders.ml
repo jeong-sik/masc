@@ -559,11 +559,13 @@ let call_or_refuse ~providers place steps =
 ;;
 
 let unanswered_jobs (config : Schema.config) =
+  let unanswered job =
+    match Schema.models_of_job job with
+    | Steps steps -> Option.is_none (first_call ~providers:config.providers steps)
+    | Runtime_ids _ | No_model -> false
+  in
   List.filter
-    (fun (job : Schema.exact_output_lane_decl) ->
-       job.enabled
-       && (not (List.is_empty job.steps))
-       && Option.is_none (first_call ~providers:config.providers job.steps))
+    (fun (job : Schema.exact_output_lane_decl) -> job.enabled && unanswered job)
     config.exact_output_lane_decls
 ;;
 

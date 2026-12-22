@@ -882,6 +882,18 @@ type exact_output_lane_decl =
   }
 [@@deriving show, eq]
 
+type named_models =
+  | Steps of answered_step list
+  | Runtime_ids of string list
+  | No_model
+
+let models_of_job (job : exact_output_lane_decl) =
+  match job.steps, job.slot_ids with
+  | (_ :: _ as steps), _ -> Steps steps
+  | [], (_ :: _ as ids) -> Runtime_ids ids
+  | [], [] -> No_model
+;;
+
 (** {1 Top-level config}
 
     Routes/aliases/profiles/system_targets/strategy from the deleted
@@ -955,13 +967,21 @@ let empty_media_overrides =
   }
 ;;
 
-let media_runtime media = function
-  | Reads_images -> media.vision_reader
-  | Makes_images -> media.image_generator
-;;
-
-let media_step (media : media_overrides) seat =
-  List.find_map (fun (known, step) -> if equal_media_seat known seat then Some step else None) media.steps
+let models_of_seat (media : media_overrides) seat =
+  let step =
+    List.find_map
+      (fun (known, step) -> if equal_media_seat known seat then Some step else None)
+      media.steps
+  in
+  let runtime_id =
+    match seat with
+    | Reads_images -> media.vision_reader
+    | Makes_images -> media.image_generator
+  in
+  match step, runtime_id with
+  | Some step, (Some _ | None) -> Steps [ step ]
+  | None, Some id -> Runtime_ids [ id ]
+  | None, None -> No_model
 ;;
 
 type config =

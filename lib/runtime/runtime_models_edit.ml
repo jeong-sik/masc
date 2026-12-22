@@ -968,25 +968,26 @@ let stated_order (order : Schema.order) : order =
 ;;
 
 let stated_job (job : Schema.exact_output_lane_decl) : job =
-  let steps =
-    match job.steps with
-    | [] -> None
-    | _ :: _ as steps -> Some (stated_steps steps)
+  let steps, lists_ids =
+    match Schema.models_of_job job with
+    | Steps steps -> Some (stated_steps steps), false
+    | Runtime_ids _ -> None, true
+    | No_model -> None, false
   in
   { owner = job.owner
   ; enabled = job.enabled
   ; max_output_tokens = job.max_output_tokens
   ; steps
-  ; names_runtimes =
-      Option.is_some job.thinking || (Option.is_none steps && not (List.is_empty job.slot_ids))
+  ; names_runtimes = lists_ids || Option.is_some job.thinking
   }
 ;;
 
 let stated_seat media seat : seat option =
-  match Schema.media_step media seat, Schema.media_runtime media seat with
-  | Some answered, (Some _ | None) -> Some (seat, Some answered.step)
-  | None, Some _ -> Some (seat, None)
-  | None, None -> None
+  match Schema.models_of_seat media seat with
+  | Steps steps ->
+    List.nth_opt (stated_steps steps) 0 |> Option.map (fun step -> seat, Some step)
+  | Runtime_ids _ -> Some (seat, None)
+  | No_model -> None
 ;;
 
 (* The loader counts an order among the lanes. Which orders there are by now is

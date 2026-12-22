@@ -617,19 +617,19 @@ let runtime_of_text text =
         (* Every field of the declaration is named, so a field added to it is a
            compile error here until the preset decides how to keep it. *)
         (fun
-          { Runtime_schema.owner
-          ; enabled
-          ; steps
-          ; slot_ids
-          ; max_output_tokens
-          ; thinking
-          }
+          ({ Runtime_schema.owner
+           ; enabled
+           ; steps = _
+           ; slot_ids
+           ; max_output_tokens
+           ; thinking
+           } as job)
         ->
-          match steps with
+          match Runtime_schema.models_of_job job with
           (* The runtime ids of such a job come from its steps. Saved as slots,
              they would be written beside the steps on restore. *)
-          | _ :: _ -> None
-          | [] ->
+          | Steps _ -> None
+          | Runtime_ids _ | No_model ->
             Some
               { owner = Current_lane owner; enabled; slots = slot_ids
               ; max_output_tokens = Recorded max_output_tokens; thinking = Recorded thinking })

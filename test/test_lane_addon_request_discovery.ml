@@ -128,6 +128,42 @@ let test_a_scope_is_read_in_one_read_with_its_bodies () = with_store (fun root s
    | Ok _ -> Alcotest.fail "a refused digest read a scope"
    | Error detail -> Alcotest.fail ("wrong refusal: " ^ detail)))
 
+(* A consumer that numbers its records reads its own chain and nothing else. *)
+let test_a_chain_is_read_to_its_first_missing_number () = with_store (fun root store ->
+  let link name number = Printf.sprintf "%s-%d" name number in
+  let input name number = `Assoc ["input", `String (link name number)] in
+  let retain name number = owned (Owner.retain ~store ~scope ~request_id:(link name number)
+    ~installation_id:"original-installation" ~package_id:"curator" ~tool:"classify" ~summary:`Null
+    ~request:(input name number)) in
+  let chain name = Owner.load_chain ~store ~scope ~request_id_at:(link name) in
+  let ids name = List.map (fun (original : Owner.retained) -> original.request_id) (owned (chain name)) in
+  Alcotest.(check (list string)) "a scope with no directory has no chain" [] (ids "a");
+  List.iter (retain "a") [0; 1; 2; 4];
+  retain "b" 0;
+  Alcotest.(check (list string)) "in number order, up to the first missing one"
+    [link "a" 0; link "a" 1; link "a" 2] (ids "a");
+  List.iteri (fun number (original : Owner.retained) ->
+    Alcotest.check json "each with its own request" (input "a" number) original.request) (owned (chain "a"));
+  Alcotest.(check (list string)) "no first record is no chain" [] (ids "c");
+  (match Owner.load_chain ~store ~scope:" " ~request_id_at:(link "a") with
+   | Error (Owner.Invalid_identity "scope") -> ()
+   | Ok _ | Error _ -> Alcotest.fail "a blank scope must be refused");
+  (* Records of other keys are not read: neither a broken one nor an entry the
+     namespace does not know stops this chain. *)
+  let record name number = Filename.concat (directory root) (Store.digest (link name number) ^ ".json") in
+  save (record "b" 0) "{";
+  save (Filename.concat (directory root) "unknown-entry") "not a record";
+  Alcotest.(check (list string)) "another chain's broken record changes nothing"
+    [link "a" 0; link "a" 1; link "a" 2] (ids "a");
+  fail_load (chain "b");
+  fail_load (Owner.load_scope ~store ~scope);
+  (* A record of the chain that is there and cannot be read is not its end. *)
+  let second = List.nth (owned (chain "a")) 1 in
+  Sys.remove (body_path store second.request_digest);
+  fail_load (chain "a");
+  save (record "a" 1) "{";
+  fail_load (chain "a"))
+
 let test_reload_keeps_the_verified_body_and_refuses_another_digest () = with_store (fun root store ->
   retain store "a";
   owned (Owner.retain ~store ~scope ~request_id:"b" ~installation_id:"original-installation"
@@ -882,6 +918,8 @@ let () =
   Alcotest.test_case "restart discovers original input and progress" `Quick test_restart_discovers_original_input_progress_and_scope;
   Alcotest.test_case "a scope is read in one read with its bodies" `Quick
     test_a_scope_is_read_in_one_read_with_its_bodies;
+  Alcotest.test_case "a chain is read to its first missing number" `Quick
+    test_a_chain_is_read_to_its_first_missing_number;
   Alcotest.test_case "reload keeps the verified body and refuses another digest" `Quick
     test_reload_keeps_the_verified_body_and_refuses_another_digest;
   Alcotest.test_case "absence requires owned settled authority and creates nothing" `Quick test_initial_absence_requires_existing_safe_anchor_without_creation;

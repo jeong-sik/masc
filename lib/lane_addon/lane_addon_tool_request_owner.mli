@@ -115,10 +115,6 @@ val fold_all_records :
     each record without its body. A caller that needs one original's request
     reads it with {!load_listed} inside [f]; an error [f] returns rejects the
     whole fold. Bodies [f] does not read are not validated. *)
-val check_body : request_digest:string -> string -> (Yojson.Safe.t, string) result
-(** Verify that [bytes] matches [request_digest] and is canonical JSON,
-    returning its decoded [Yojson.Safe.t]. Always hashes [bytes] against
-    [request_digest] before consulting any memoized canonicality verdict. *)
 val load_scope : store:Lane_addon_store.t -> scope:string -> (retained list, error) result
 (** Every original of the scope with the request body it names, in directory
     order, read in one read of the scope: the records and the bodies under one
@@ -127,17 +123,14 @@ val load_scope : store:Lane_addon_store.t -> scope:string -> (retained list, err
     during the read rejects the whole result. Unlike {!discover}, this reads
     every request body in the scope. This is not one snapshot across scopes or
     a lease: a caller that acts on a record reads it again first. *)
-val load_scope_matching :
-  store:Lane_addon_store.t ->
-  scope:string ->
-  keep:(Record.t -> bool) ->
-  verify_skipped:(Record.t -> request_digest:string -> string -> (unit, 'e) result) ->
-  ((retained list, 'e) result, error) result
-(** Same single-hold scope read and record/body validation as {!load_scope},
-    decoding full request bodies only for records where [keep record] is true.
-    For every other record, the on-disk body is still read and verified against
-    [record]'s SHA-256 digest before calling [verify_skipped]; any error
-    returned by [verify_skipped] rejects the entire read. *)
+val load_chain : store:Lane_addon_store.t -> scope:string ->
+  request_id_at:(int -> string) -> (retained list, error) result
+(** The originals a consumer numbers from zero, [request_id_at 0] first, up to
+    the first number that has no record. Each is checked as {!load} checks one,
+    and all are read in one read of the store. A record that is there and cannot
+    be read rejects the whole result; it is never taken for the end. Records of
+    other keys are not read, so what the call costs does not grow with the
+    scope, and one of them being malformed changes nothing here. *)
 val prepare_successor : store:Lane_addon_store.t -> scope:string -> request_id:string ->
   request:Yojson.Safe.t -> (Lane_addon_request_progress.successor, error) result
 (** Durably stage canonical input before retaining its digest-only successor

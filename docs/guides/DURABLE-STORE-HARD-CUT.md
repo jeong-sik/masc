@@ -316,7 +316,9 @@ under `.masc/lane-addons/tool-request-bodies/<scope digest>/`. The check
 decodes each record with its body and the consumer's payload decoder. It does
 not run a provider. Discovery reads a scope as a whole and fails it on one
 record it cannot read, so the `fresh state` line names the scope's owner
-records and request bodies that exist. A scope that no consumer of the build
+records and request bodies that exist. A completion review reads its own
+attempts by name instead, so a record it cannot read stops that review and no
+other. A scope that no consumer of the build
 reads is refused the same way, unless it is a retired scope
 `Server_tool_request_consumer` names; a record of a retired scope passes when
 its body restores.

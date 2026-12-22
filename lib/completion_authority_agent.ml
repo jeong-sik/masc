@@ -1062,11 +1062,11 @@ let with_original_publication_guard ~store ~verification_id ~attempt ~installati
 
 let preserve_original_publication ~store ~verification_id ~task_id ~producer =
   match Eio.Cancel.protect (fun () -> Verifier_review_owner.pending_commits
-    ~selection:(Verifier_review_owner.Verification verification_id)
+    ~verification_ids:[verification_id]
     ~terminal_pending:Verifier_review_publication.needs_publication ~store
     ~installation_id:host_installation_id ~package_id:host_package_id) with
-  | Error _ -> true
-  | Ok pending -> List.exists (fun retained ->
+  | Verifier_review_owner.{unreadable=_ :: _; pending=_} -> true
+  | {unreadable=[]; pending} -> List.exists (fun retained ->
       let original=Verifier_review_owner.original retained in
       let request=Verifier_review_original.review_request original in
       Verifier_review_original.verification_id original=verification_id
@@ -1142,8 +1142,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
   let defer_unavailable ~stage ~outlook ~detail =
     stop (Infrastructure_unavailable { stage; detail; outlook }) in
   try
-    match Verifier_review_owner.retained_commits ~store
-      ~selection:(Verifier_review_owner.Verification verification_id)
+    match Verifier_review_owner.retained_commits ~store ~verification_id
       ~installation_id:host_installation_id ~package_id:host_package_id with
     | Error error -> defer_unavailable ~stage:Verification_run_registry.Review_preparation
         ~outlook:(outlook_of_owner_load_error error)
@@ -1753,54 +1752,50 @@ let run_claimed (runtime : runtime) (key : review_key) turn =
          | Infrastructure_unavailable _ | Commit_failed _ | Not_reviewed _ | Raised _ -> disposition)
 ;;
 
-(* The retained commits one scope recovers. A scope that names verifications
-   reads only theirs, by name. That lookup is the recovery a wake goes on
-   without when it cannot read, so it does not verify the whole scope first. A
-   named verification whose record cannot be read is logged here and nothing
-   more is done for it in this wake; the others recover. That record stays
-   unread until it is repaired or the store comes back: a whole-scope read
-   fails on it too. A scope that names nothing (boot, a change of the reviewers)
-   reads the scope whole. A fresh attempt is allocated on neither:
-   [next_attempt] reads the scope. *)
-let pending_of_scope ~terminal_pending ~store ~scope ~installation_id ~package_id =
-  match scope with
-  | Whole_backlog ->
-      Verifier_review_owner.pending_commits ~terminal_pending ~store
-        ~selection:Verifier_review_owner.All_verifications ~installation_id ~package_id
-  | Targets keys ->
-      let kept, unreadable =
-        Verifier_review_owner.named_commits ~terminal_pending ~store
-          ~verification_ids:(List.map (fun (key : review_key) -> key.verification_id) keys)
-          ~installation_id ~package_id
-      in
-      let reason = function
-        | Verifier_review_owner.Not_found -> "no retained record"
-        | Verifier_review_owner.Load_store_unavailable detail
-        | Verifier_review_owner.Corrupt_original detail -> detail
-      in
-      List.iter
-        (fun (verification_id, error) ->
-           Log.Misc.error "retained commits of verification %s unavailable: %s"
-             verification_id (reason error))
-        unreadable;
-      Ok kept
+(* What the retained reviews of one scope leave to recover, each under the key
+   it reviews. A wake names its verifications. A sweep (boot, a change of the
+   reviewers) names none, so every record is asked. What cannot be read is
+   logged here and nothing more is done for it in this wake; the others
+   recover. A sweep that meets a file name the store does not know, or a record
+   it cannot open, recovers none. *)
+let pending_of_scope (runtime : runtime) ~scope =
+  let store = Lane_addon_store.of_config runtime.config in
+  let terminal_pending = Verifier_review_publication.needs_publication
+  and installation_id = host_installation_id and package_id = host_package_id in
+  let Verifier_review_owner.{pending; unreadable} = match scope with
+    | Targets keys ->
+      Verifier_review_owner.pending_commits ~terminal_pending ~store ~installation_id ~package_id
+        ~verification_ids:(List.map (fun (key : review_key) -> key.verification_id) keys)
+    | Whole_backlog ->
+      (match Verifier_review_owner.all_pending_commits ~terminal_pending ~store ~installation_id ~package_id with
+       | Ok (recovery, malformed) ->
+         if malformed > 0 then
+           Log.Misc.error "%d retained review records are malformed; their commits are not recovered"
+             malformed;
+         recovery
+       | Error error ->
+         Log.Misc.error "verifier original commit inventory unavailable; no commit recovery inferred: %s"
+           (owner_load_error_detail error);
+         Verifier_review_owner.{pending=[]; unreadable=[]})
+  in
+  List.iter
+    (fun (name, error) ->
+       Log.Misc.error "retained review commits unavailable, %s: %s" name (owner_load_error_detail error))
+    unreadable;
+  List.map (fun retained ->
+    let original = Verifier_review_owner.original retained in
+    { task_id = (Verifier_review_original.review_request original).Task.Anti_rationalization.task_id
+    ; verification_id = Verifier_review_original.verification_id original }, retained) pending
+  |> entries_in_scope ~scope
 
-let recover_terminal_publications (runtime:runtime) ~registry ~scope =
+let recover_terminal_publications (runtime:runtime) ~registry pending =
   let module O=Verifier_review_owner in
-  let module V=Verifier_review_original in
   let module P=Lane_addon_request_progress in
   let store=Lane_addon_store.of_config runtime.config in
-  let* pending=pending_of_scope ~terminal_pending:Verifier_review_publication.needs_publication
-    ~store ~scope ~installation_id:host_installation_id ~package_id:host_package_id
-    |> Result.map_error (function O.Not_found -> "review publication inventory absent"
-      | Load_store_unavailable detail | Corrupt_original detail -> detail) in
-  let terminal=List.filter_map (fun retained -> match P.phase (O.progress retained) with
-    | Finished _ | Conflicted _ ->
-      let original=O.original retained in
-      Some ({task_id=(V.review_request original).Task.Anti_rationalization.task_id;
-        verification_id=V.verification_id original},retained)
+  let terminal=List.filter (fun (_,retained) -> match P.phase (O.progress retained) with
+    | Finished _ | Conflicted _ -> true
     | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
-    | Commit_unknown _ | Rejected _ | Subdividing _ | Subdivided _ -> None) pending in
+    | Commit_unknown _ | Rejected _ | Subdividing _ | Subdivided _ -> false) pending in
   let count,failures=List.fold_left (fun (count,failures) (key,retained) ->
     if not (Completion_review_line.claim runtime.line key) then count,failures else
     let result=Fun.protect ~finally:(fun () -> ignore (release_review runtime key : bool)) (fun () ->
@@ -1808,8 +1803,8 @@ let recover_terminal_publications (runtime:runtime) ~registry ~scope =
     match result with
     | Ok _ -> count+1,failures
     | Error detail -> count,(key.verification_id ^ ": " ^ detail)::failures)
-    (0,[]) (entries_in_scope ~scope terminal) in
-  Ok (count,List.rev failures)
+    (0,[]) terminal in
+  count,List.rev failures
 ;;
 
 (* The verification and the producer of a judgment retained without a confirmed
@@ -1826,16 +1821,6 @@ let uncommitted_subject retained =
         ; verification_id = Verifier_review_original.verification_id original
         }
       , request.agent_name )
-;;
-
-let uncommitted_judgments (runtime : runtime) ~scope =
-  match pending_of_scope ~terminal_pending:Verifier_review_publication.needs_publication
-    ~store:(Lane_addon_store.of_config runtime.config) ~scope
-    ~installation_id:host_installation_id ~package_id:host_package_id with
-  | Error _ ->
-    Log.Misc.error "verifier original commit inventory unavailable; no commit recovery inferred";
-    []
-  | Ok pending -> List.filter_map uncommitted_subject pending
 ;;
 
 (* The Task and producer a turn reviews. They are read when the turn begins:
@@ -1856,8 +1841,8 @@ let subject_of_turn (runtime : runtime) (key : review_key) =
      | Masc_domain.InProgress _
      | Masc_domain.Done _
      | Masc_domain.Cancelled _ ->
-       let kept, unreadable =
-         Verifier_review_owner.named_commits
+       let Verifier_review_owner.{ pending; unreadable } =
+         Verifier_review_owner.pending_commits
            ~terminal_pending:Verifier_review_publication.needs_publication
            ~store:(Lane_addon_store.of_config runtime.config)
            ~verification_ids:[ key.verification_id ]
@@ -1867,7 +1852,7 @@ let subject_of_turn (runtime : runtime) (key : review_key) =
        (match unreadable with
         | (_, error) :: _ -> Error (owner_load_error_detail error)
         | [] ->
-          List.filter_map uncommitted_subject kept
+          List.filter_map uncommitted_subject pending
           |> List.find_opt (fun (judged, _) -> review_key_equal judged key)
           |> Option.map (fun (_, producer) -> task, producer)
           |> Result.ok))
@@ -1886,10 +1871,11 @@ let take_turn (runtime : runtime) (key : review_key) =
 ;;
 
 let process_scope (runtime : runtime) ~scope =
-  (match recover_terminal_publications runtime ~registry:(Verification_run_registry.global ()) ~scope with
-   | Ok (_,failures) -> List.iter (fun detail ->
-       Log.Misc.error "retained Task publication recovery unavailable: %s" detail) failures
-   | Error detail -> Log.Misc.error "retained Task publication inventory unavailable: %s" detail);
+  let pending = pending_of_scope runtime ~scope in
+  let _,failures =
+    recover_terminal_publications runtime ~registry:(Verification_run_registry.global ()) pending in
+  List.iter (fun detail ->
+    Log.Misc.error "retained Task publication recovery unavailable: %s" detail) failures;
   match Workspace_backlog.read_backlog_r runtime.config with
   | Error detail ->
     Log.Misc.error
@@ -1915,7 +1901,9 @@ let process_scope (runtime : runtime) ~scope =
            | Masc_domain.Cancelled _ -> None)
         backlog.tasks
     in
-    let uncommitted = List.map fst (uncommitted_judgments runtime ~scope) in
+    let uncommitted =
+      List.filter_map (fun (_, retained) -> Option.map fst (uncommitted_subject retained)) pending
+    in
     List.iter
       (fun (key, ()) ->
          if Completion_review_line.enter runtime.line key
@@ -2386,7 +2374,7 @@ module For_testing = struct
 
   let recover_original_publications ~registry ~config ~sw ~clock =
     let runtime=make_runtime ~config ~sw ~clock in
-    recover_terminal_publications runtime ~registry ~scope:Whole_backlog
+    recover_terminal_publications runtime ~registry (pending_of_scope runtime ~scope:Whole_backlog)
 
   let process_original_once ~registry ~config ~sw ~clock ~task ~assignee ~verification_id =
     let runtime=make_runtime ~config ~sw ~clock in

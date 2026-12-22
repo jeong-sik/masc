@@ -48,13 +48,6 @@ type load_error =
           the key names an attempt no original can have (a negative attempt).
           Reading again changes neither. *)
 
-type verification_scope = All_verifications | Verification of string
-(** [Verification id] isolates only records whose summary, body identity,
-    original key and verified digest independently agree. Routing metadata is
-    not an executable Original; selected records still decode strictly.
-    An unverifiable identity rejects the observation, never proves absence.
-    [All_verifications] retains strict full-inventory validation. *)
-
 val attempt_request_id : verification_id:string -> attempt:int -> (string, string) result
 (** The owner-record key for one attempt: ["<verification_id>:attempt-<n>"].
     Attempts are non-negative integers; a negative attempt is an error. *)
@@ -109,10 +102,10 @@ val next_attempt :
   store:store -> verification_id:string -> installation_id:string -> package_id:string ->
   lookup:(unit -> (Verifier_review_original.lookup, string) result) ->
   (int, next_attempt_error) result
-(** Select the exact retained frontier from the strictly validated durable
-    inventory for this verification. Independently bound foreign identities
-    are excluded before semantic Original decoding; target failures remain
-    errors and never authorize a fresh attempt.
+(** Select the exact retained frontier of this verification from its own
+    attempts, read strictly by name. A record of the chain that cannot be read
+    is an error and never authorizes a fresh attempt. The records of other
+    verifications are not read.
     New identities require a refused frontier: an {!execution_refusal}, or a
     before-dispatch refusal whose closed evidence says the lookup authority or
     answer format moved, and a durably linked successor that asks the parent's
@@ -121,8 +114,8 @@ val next_attempt :
     restoring an intended successor uses its pinned body and never prepares
     authority. A wake over a frontier that is not refused allocates nothing.
     The host holds its workspace process lease and serializes this verification
-    through allocation, retain and dispatch. Missing inventory starts at zero;
-    unreadable or malformed records never authorize a partial allocation.
+    through allocation, retain and dispatch. A verification with no attempt
+    starts at zero.
     An execution refusal whose evidence cannot be read is an error. One that
     names no runtime to review again opens the next attempt too: the runtimes
     it names say when the lane asks again by itself, not whether a wake may. *)
@@ -195,36 +188,42 @@ val no_reviewer_reached : Yojson.Safe.t
 
 val execution_refusal_of_json : Yojson.Safe.t -> (execution_refusal, string) result
 
-val retained_commits : store:store -> selection:verification_scope ->
+val retained_commits : store:store -> verification_id:string ->
   installation_id:string -> package_id:string ->
   (retained list, load_error) result
-(** Strict selected original commit inventory including acknowledged terminal facts, so
-    a queued stale Task snapshot cannot start another registry lifecycle. *)
+(** The attempts of [verification_id] that reached a judgment, acknowledged
+    terminal facts included, so a queued stale Task snapshot cannot start
+    another registry lifecycle. *)
+
+type recovery = {
+  pending : retained list;
+      (** Judgments and commits in flight, and the terminal facts whose
+          publication the host has not acknowledged. *)
+  unreadable : (string * load_error) list;
+      (** What was there and could not be read, or whose terminal fact the host
+          could not authenticate, by name and with why. It holds back nothing
+          else. *)
+}
+(** What reviews left to recover. The host's pure predicate [terminal_pending]
+    authenticates a terminal receipt before it is left out. A review with
+    nothing to recover is in neither part. Reading this does not allocate a
+    successor or authorize another provider. *)
 
 val pending_commits :
   terminal_pending:(retained -> (bool, string) result) ->
-  store:store -> selection:verification_scope -> installation_id:string -> package_id:string ->
-  (retained list, load_error) result
-(** Strict recovery discovery. Retained judgments/intents are returned, together
-    with terminal facts whose canonical host publication is not acknowledged.
-    The host's pure predicate authenticates the terminal receipt before omitting
-    it. This does not allocate a successor or authorize another provider. *)
-
-val named_commits :
-  terminal_pending:(retained -> (bool, string) result) ->
   store:store -> verification_ids:string list -> installation_id:string -> package_id:string ->
-  retained list * (string * load_error) list
-(** Recovery discovery for the verifications a review wake names, read by
-    name: attempt 0 of each and then each next attempt until a name holds
-    nothing. The scope is not verified whole, so this is not [pending_commits]:
-    it answers for its own verifications beside a record the whole scope could
-    not verify, and it never proves that nothing is retained. A fresh attempt
-    is allocated on [next_attempt], which reads the scope whole.
-    The first part is what [pending_commits] keeps of the records that were
-    read, sorted by verification id and by attempt. The second part names each
-    verification whose record is there and could not be read, or whose
-    terminal fact the host could not authenticate, with why; none of its
-    records is kept then. A verification that names nothing is in neither. *)
+  recovery
+(** What these verifications left, sorted by verification id and by attempt.
+    When one attempt of a verification cannot be read, none of its attempts is
+    kept. *)
+
+val all_pending_commits :
+  terminal_pending:(retained -> (bool, string) result) ->
+  store:store -> installation_id:string -> package_id:string ->
+  (recovery * int, load_error) result
+(** What every retained review left, in the order of [pending_commits], and
+    how many records are malformed. The records are listed without their
+    request bodies, and only an unsettled one is read whole. *)
 
 val judgment_to_json : original:Verifier_review_original.t -> notes:string ->
   Task.Anti_rationalization.review_result -> (Yojson.Safe.t, string) result

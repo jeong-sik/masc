@@ -82,10 +82,14 @@ let run ?(package=package_id) store authority attempt =
     ~base_path:(A.task_review_base_path authority) ~prepare_authority:(fun () -> Ok authority) ~provider_rest:(fun _ -> AR.No_stated_rest) ()
   |> Result.map snd
 
+(* What a sweep recovers. *)
 let pending ~store ~installation_id ~package_id =
-  O.pending_commits ~terminal_pending:Publication.needs_publication
-    ~selection:O.All_verifications
-    ~store ~installation_id ~package_id
+  Result.bind (O.all_pending_commits ~terminal_pending:Publication.needs_publication
+    ~store ~installation_id ~package_id) (fun (recovery,malformed) ->
+    Alcotest.(check int) "every retained record can be read" 0 malformed;
+    match recovery with
+    | O.{pending; unreadable=[]} -> Ok pending
+    | {pending=_; unreadable=(_,error)::_} -> Error error)
 
 let execution_observer ~clock ~started_at ~before ~original result =
   let outcome=match result.AR.verdict with
@@ -984,14 +988,6 @@ let test_pre_admission_configuration_reenters_same_original () = with_workspace 
     Alcotest.(check int) "same original owns the answer" 0
       (loaded (next_attempt store))))
 
-let test_bad_inventory_is_not_partial_authority () = with_workspace (fun _config store ->
-  get (Masc.Lane_addon_tool_request_owner.retain ~store ~scope:"verifier-reviews"
-    ~request_id:"malformed-inventory" ~installation_id ~package_id ~tool:"verifier_review"
-    ~summary:(`Assoc ["unexpected",`Bool true]) ~request:(`Assoc ["body",`String "unrelated"])
-    |> Result.map_error Masc.Lane_addon_tool_request_owner.error_to_string);
-  match next_attempt store with
-  | Error (O.Load (O.Corrupt_original _)) -> () | _ -> Alcotest.fail "malformed inventory authorized a fresh attempt")
-
 let with_observed_host f = with_workspace_runtime (fun config store clock ->
   Eio.Switch.run (fun sw ->
     let task=prepare_domain config in let a=authority config in let first=original a 0 in
@@ -1322,7 +1318,7 @@ let test_terminal_publication_cancel_then_boot_without_task () = with_observed_h
     (* Actual registry replay compacts retained history. The absent original
        may therefore be reconstructed from its immutable pending receipt. *)
     let restarted_registry=R.replay path in
-    let count,failures=get (Host.recover_original_publications ~registry:restarted_registry ~config ~sw ~clock) in
+    let count,failures=Host.recover_original_publications ~registry:restarted_registry ~config ~sw ~clock in
     Alcotest.(check int) "actual production boot discovers terminal original without Task" 1 count;
     Alcotest.(check (list string)) "boot publication failures" [] failures;
     assert_terminal_ack reopened;
@@ -1355,7 +1351,7 @@ let test_terminal_publication_cancel_then_boot_without_task () = with_observed_h
       after_compaction (Fs_compat.load_file path);
     (match R.get compacted_registry ~verification_id with
      | None -> () | Some _ -> Alcotest.fail "stale call recreated the pruned registry row");
-    let count,failures=get (Host.recover_original_publications ~registry:compacted_registry ~config ~sw ~clock) in
+    let count,failures=Host.recover_original_publications ~registry:compacted_registry ~config ~sw ~clock in
     Alcotest.(check int) "ACK prevents reactivation after registry compaction/pruning" 0 count;
     Alcotest.(check (list string)) "post-ACK boot failures" [] failures;
     Alcotest.(check string) "post-ACK discovery does not resurrect a pruned registry row"
@@ -1419,7 +1415,7 @@ let test_one_unpublishable_original_does_not_starve_boot () = with_observed_host
      | bad::_ when V.verification_id (O.original bad)=bad_id -> ()
      | _ -> Alcotest.fail "negative control must precede the healthy original in actual discovery");
     let path=Filename.concat (Workspace_core.masc_dir config) "independent-publications.jsonl" in
-    let count,failures=get (Host.recover_original_publications ~registry:(R.replay path) ~config ~sw ~clock) in
+    let count,failures=Host.recover_original_publications ~registry:(R.replay path) ~config ~sw ~clock in
     Alcotest.(check int) "bad first key does not suppress actual healthy publication" 1 count;
     Alcotest.(check int) "unprovable original remains an explicit failure" 1 (List.length failures);
     (match (P.observer (O.progress (load_host store))).completion with
@@ -1873,7 +1869,6 @@ let () =
     Alcotest.test_case "a slot never sent the turn keeps retained review rotating (walk contract)" `Quick test_rejected_before_dispatch_keeps_retained_review_rotating;
     Alcotest.test_case "pre-admission configuration repair reuses original" `Quick test_pre_admission_configuration_reenters_same_original;
     Alcotest.test_case "calibration uses the original on re-admission" `Quick test_calibration_uses_original_on_readmission;
-    Alcotest.test_case "invalid inventory refuses allocation" `Quick test_bad_inventory_is_not_partial_authority;
     Alcotest.test_case "Judged boot preserves terminal operator authority" `Quick test_judged_boot_respects_terminal_operator;
     Alcotest.test_case "actual typed refusal race never reapplies" `Quick test_actual_before_apply_authority_race;
     Alcotest.test_case "atomic judgment observation survives unconfirmed publication" `Quick test_atomic_judgment_observation_unconfirmed;

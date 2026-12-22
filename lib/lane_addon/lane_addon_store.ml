@@ -1262,31 +1262,27 @@ let tool_request_owner_inventory_with ~after_listing ~sync_file ~sync_parent t ~
 let tool_request_owner_inventory = tool_request_owner_inventory_with
   ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
 
-(* Every record of a scope with the body it names, under one hold of the
-   scope's serializer: a settle moves a record and its body under that hold,
-   so an original is read whole or found gone. Each file is read as
-   [load_tool_request] reads it. Each directory is inventoried once for the
-   whole scope; [load_tool_request] inventories both again for every record it
-   reads, which is what a whole scope cost one record at a time. A record whose
-   body is not there comes back with [None]; what that means is the reader's
-   to decide. *)
-let tool_request_scope_with_bodies t ~scope ~request_digest_of =
+(* The records [choose] names out of a scope's directory, each with the body it
+   names, under one hold of the scope's serializer: a settle moves a record and
+   its body under that hold, so an original is read whole or found gone. Each
+   file is read as [load_tool_request] reads it. Each directory is inventoried
+   once for the whole read; [load_tool_request] inventories both again for
+   every record. A record whose body is not there comes back with [None]; what
+   that means is the reader's to decide. *)
+let tool_requests_with_bodies t ~scope ~request_digest_of ~choose =
   let scratch = Bytes.create Sys.io_buffer_size in
   let read_records ~owner_uid held names =
+    let* chosen = choose names in
     let rec read acc = function
       | [] -> Ok (List.rev acc)
-      | name :: rest -> (
-          match tool_request_owner_entry name with
-          | Staged_entry -> read acc rest
-          | Unknown_entry -> Error "unknown entry in original request namespace"
-          | Record_entry ->
-            let* json =
-              read_owned_tool_request ~scratch ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
-            in
-            let* request_digest = request_digest_of json in
-            read ((name, json, request_digest) :: acc) rest)
+      | name :: rest ->
+        let* json =
+          read_owned_tool_request ~scratch ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
+        in
+        let* request_digest = request_digest_of json in
+        read ((name, json, request_digest) :: acc) rest
     in
-    read [] names
+    read [] chosen
   in
   let read_bodies ~owner_uid held names records =
     let present = Hashtbl.create (List.length names) in
@@ -1323,6 +1319,26 @@ let tool_request_scope_with_bodies t ~scope ~request_digest_of =
         | (Error _ as error) -> error
       in
       Ok (Some (List.map2 (fun (name, json, _) body -> name, json, body) records bodies)))
+
+let tool_request_scope_with_bodies t ~scope ~request_digest_of =
+  let choose names = List.fold_right (fun name records ->
+    let* records = records in
+    match tool_request_owner_entry name with
+    | Record_entry -> Ok (name :: records)
+    | Staged_entry -> Ok records
+    | Unknown_entry -> Error "unknown entry in original request namespace") names (Ok [])
+  in
+  tool_requests_with_bodies t ~scope ~request_digest_of ~choose
+
+let tool_request_chain_with_bodies t ~scope ~request_id_at ~request_digest_of =
+  let choose names =
+    let rec links number =
+      let name = digest (request_id_at number) ^ ".json" in
+      if List.mem name names then name :: links (number + 1) else []
+    in
+    Ok (links 0)
+  in
+  tool_requests_with_bodies t ~scope ~request_digest_of ~choose
 
 type owner_metadata_observation =
   | Published_owner_metadata of string * Yojson.Safe.t

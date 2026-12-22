@@ -796,12 +796,16 @@ let test_late_verdict_respects_actual_terminal_authority () =
           (match Masc.Lane_addon_request_progress.phase (Masc.Verifier_review_owner.progress retained) with
            | Conflicted _ -> ()
            | _ -> fail "competing authority must leave an exact retained commit conflict");
-          (match Masc.Verifier_review_owner.pending_commits
-             ~selection:Masc.Verifier_review_owner.All_verifications
+          (match Masc.Verifier_review_owner.all_pending_commits
              ~terminal_pending:Masc.Verifier_review_publication.needs_publication
              ~store ~installation_id ~package_id with
-           | Ok [] -> ()
-           | Ok (_::_) | Error _ -> fail "resolved conflict must not reopen on boot recovery");
+           | Ok ({pending=[]; unreadable=[]}, 0) -> ()
+           | Ok _ | Error _ -> fail "resolved conflict must not reopen on boot recovery");
+          (match Masc.Verifier_review_owner.pending_commits ~verification_ids:[verification_id]
+             ~terminal_pending:Masc.Verifier_review_publication.needs_publication
+             ~store ~installation_id ~package_id with
+           | {pending=[]; unreadable=[]} -> ()
+           | _ -> fail "a resolved conflict must not be recovered again");
           check bool "no shared retry batch was armed" false
             (Masc.Completion_authority_agent.For_testing.retry_pending ~task_id:task.id ~verification_id);
           match Workspace.read_task_status_r config ~task_id:task.id with

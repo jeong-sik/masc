@@ -546,6 +546,111 @@ let test_trust_cache ~compact () =
   Alcotest.(check (option string)) "the new trace cannot reuse that alert" None (shown next)
 ;;
 
+let test_current_decision_events () =
+  let module Outcome = Keeper_decision_outcome in
+  List.iter
+    (fun (outcome, expected_severity) ->
+      let wire = Outcome.to_string outcome in
+      let row = `Assoc
+        [ "event", `String "turn"; "outcome", `String wire
+        ; "ts_unix", `Float 1_700_000_000.5; "trace_id", `String "trace"; "turn_id", `Int 7 ]
+      in
+      let event = Option.get (Masc.Keeper_runtime_trust_timeline.decision_timeline_event row) in
+      let open Yojson.Safe.Util in
+      Alcotest.(check string) wire expected_severity (member "severity" event |> to_string);
+      Alcotest.(check int) "Keeper turn" 7 (member "keeper_turn_id" event |> to_int))
+    Outcome.[ Success, "ok"; Input_required, "ok"; Checkpoint, "ok"; Failed, "bad"; Rested, "warn" ]
+;;
+
+let test_terminal_event_wins_equal_times () =
+  with_turn_sources "receipt-tie" @@ fun _ trace append observe ->
+  append (effect_receipt ~trace ~turn:3 ~ended_at:"2026-06-01T00:00:03Z"
+    ~reason:"terminal_effect_failed" ~code:"opaque");
+  let summary, full = observe () in
+  List.iter (fun json ->
+    let open Yojson.Safe.Util in
+    let latest = member "latest_causal_event" json in
+    Alcotest.(check (option string)) "an equal-time receipt cannot hide its action"
+      (Some "review_effect_before_retry") (member "next_human_action" latest |> to_string_option))
+    [summary; full]
+;;
+
+let test_parallel_approval_events () =
+  let name = "two-simultaneous-approvals" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let meta = make_meta name in
+  let request id =
+    `Assoc [ "id", `String id; "requested_at", `Float 1_700_000_000.
+           ; "keeper_name", `String name; "tool_name", `String "work"
+           ; "task_id", `String ("task-" ^ id) ]
+  in
+  let full = K.For_testing.snapshot_json_inner_with_pending_reader ~config ~meta
+      ~read_pending:(fun ~base_path:_ -> Ok [ request "a"; request "b" ])
+  in
+  let open Yojson.Safe.Util in
+  let tasks =
+    full |> member "causal_timeline" |> to_list
+    |> List.filter_map (fun event ->
+      if member "kind" event = `String "approval_pending_live"
+      then to_string_option (member "task_id" event) else None)
+  in
+  Alcotest.(check (list string)) "distinct simultaneous requests keep queue order"
+    [ "task-a"; "task-b" ] tasks
+;;
+
+let with_tool_rows f =
+  let name = "simultaneous-tool-calls" in
+  with_turn_sources name @@ fun config trace _ observe ->
+  let module Log = Masc.Keeper_tool_call_log in
+  Log.reset_for_testing ();
+  Log.init ~base_path:config.base_path ();
+  Fun.protect ~finally:Log.reset_for_testing @@ fun () ->
+  let store = Option.get (Log.store ()) in
+  let append keeper task ts =
+    Dated_jsonl.append store
+      (`Assoc [ "keeper", `String keeper; "trace_id", `String trace; "ts", `Float ts
+              ; "tool", `String "work"; "task_id", `String task
+              ; "execution_id", `String task; "disposition", `String "completed"
+              ; "mcp_view", `String "not-in-model-status"
+              ; "mcp_images", `List [ `String "not-in-model-status" ] ])
+  in
+  f name append observe
+;;
+
+let test_tools_in_one_second () =
+  with_tool_rows @@ fun name append observe ->
+  append name "earlier" 1_700_000_000.125;
+  append name "later" 1_700_000_000.750;
+  let summary, full = observe () in
+  let open Yojson.Safe.Util in
+  let calls =
+    member "causal_timeline" full |> to_list
+    |> List.filter_map (fun event ->
+      if member "kind" event = `String "tool_call"
+      then to_string_option (member "task_id" event) else None)
+  in
+  Alcotest.(check (list string)) "every ledger entry occurs once in order"
+    [ "later"; "earlier" ] calls;
+  List.iter (fun json ->
+    Alcotest.(check string) "newest event" "later"
+      (json |> member "latest_causal_event" |> member "task_id" |> to_string))
+    [summary; full]
+;;
+
+let test_latest_outside_global_tail () =
+  with_tool_rows @@ fun name append observe ->
+  append name "own" 1_700_000_000.;
+  for i = 1 to 25 do append "neighbor" (string_of_int i) (1_700_000_000. +. float_of_int i) done;
+  let _, full = observe () in
+  let open Yojson.Safe.Util in
+  let last = member "latest_tool_call" full in
+  Alcotest.(check bool) "the indexed call remains available" true (last <> `Null);
+  Alcotest.(check string) "own Keeper" "own" (last |> member "task_id" |> to_string);
+  List.iter (fun field ->
+    Alcotest.(check bool) ("excluded " ^ field) true (member field last = `Null))
+    [ "mcp_images"; "mcp_view" ]
+;;
+
 let test_active_blocker_overrides_success_until_cleared () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1887,6 +1992,11 @@ let () =
         ; Alcotest.test_case "tool fallback respects trace" `Quick test_tool_trace_fallback
         ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)
         ; Alcotest.test_case "compact cache isolates traces" `Quick (test_trust_cache ~compact:true)
+        ; Alcotest.test_case "current decision events" `Quick test_current_decision_events
+        ; Alcotest.test_case "action on equal timestamps" `Quick test_terminal_event_wins_equal_times
+        ; Alcotest.test_case "same-second approval requests" `Quick test_parallel_approval_events
+        ; Alcotest.test_case "same-second tool calls" `Quick test_tools_in_one_second
+        ; Alcotest.test_case "a quiet Keeper outside the shared tail" `Quick test_latest_outside_global_tail
         ; Alcotest.test_case "historical candidate evidence survives trust and compact projections"
             `Quick test_historical_runtime_observation_projections
         ; Alcotest.test_case "trust follows structured blocker state" `Quick

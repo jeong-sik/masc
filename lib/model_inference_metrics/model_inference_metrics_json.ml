@@ -305,15 +305,11 @@ let compute_cost_latency_json ~base_path ~window_minutes =
       ]
   in
   (* global p50/p95 from all entry latencies *)
-  let all_latencies =
-    entries |> List.filter_map (fun (e : raw_entry) -> e.latency_ms) |> Array.of_list
-  in
-  Array.sort Float.compare all_latencies;
-  let global_p50 =
-    if Array.length all_latencies = 0 then None else Some (percentile all_latencies 50.0)
-  in
-  let global_p95 =
-    if Array.length all_latencies = 0 then None else Some (percentile all_latencies 95.0)
+  let global_p50, global_p95 =
+    entries
+    |> List.filter_map (fun (e : raw_entry) -> e.latency_ms)
+    |> Array.of_list
+    |> median_and_p95
   in
   (* total cost across all models *)
   let total_cost_usd =

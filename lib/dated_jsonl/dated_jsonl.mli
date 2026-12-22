@@ -474,6 +474,22 @@ val read_recent_lines_result :
     JSON is not parsed: a caller can compare exact already-validated source
     bytes before decoding them again. Malformed JSON still occupies a row. *)
 
+type directory_listing
+(** The directory names inspected by a range traversal. *)
+
+val directory_listing_unchanged : directory_listing -> bool
+(** All directories still enumerate the same names under the strict
+    listing rules. A failed inspection returns [false]. This says nothing
+    about the contents of a named file. *)
+
+val observe_day_file_paths :
+  ?refresh:bool -> t -> dates:string list ->
+  (string list list * directory_listing, read_error) result
+(** One list of files per requested date, in input order. Within a day
+    the oldest segment comes first. Read the root once and visit only
+    selected months. The returned listing covers exactly those reads.
+    An invalid date fails the request before any file is opened. *)
+
 val range_day_file_paths_result :
   ?refresh:bool -> t -> since:string -> until:string -> (string list, read_error) result
 (** Enumerate the complete selected dated paths, oldest first. A missing
@@ -526,11 +542,16 @@ type append_cursor
 (** File identities, observed sizes and complete-line boundaries from one
     successful strict incremental read. Owned by this module. *)
 
+val append_cursor_unchanged : append_cursor -> bool
+(** All captured files end at their last complete row and their identity,
+    metadata and permissions still match. Appended bytes return [false]. *)
+
 val check_append_cursor : append_cursor -> (unit, read_error) result
 (** Reinspect the paths behind a completed read before publishing a group
     of file cursors. A later append is compatible. Replacement, shrinkage,
     a same-size edit or an inspection failure invalidates the observation.
-    No rows are decoded or replayed. *)
+    No rows are decoded or replayed. A changed selection is reported as
+    [Check_selection]. [Inspect] is reserved for inspection failures. *)
 
 type 'a appended_read =
   | Appended of 'a * append_cursor

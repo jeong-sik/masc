@@ -10,8 +10,8 @@
 
     The value is immutable: {!refresh} returns a new one and leaves the one it
     was given as it was, so a reader that fails or is cancelled keeps the
-    last whole reading. When the ordered files, days, cursors and folded
-    values are unchanged, {!refresh} returns the original object. Readers
+    last whole reading. When the requested days, directory listings
+    and file cursors are unchanged, {!refresh} returns the original object. Readers
     may reuse projections only for this same immutable input. *)
 
 type day =
@@ -22,11 +22,13 @@ type day =
 val seconds_per_day : float
 
 val day_of : float -> day
-(** The UTC day holding the time. *)
+(** The UTC day holding the time.
+    @raise Invalid_argument for a nonfinite timestamp. *)
 
 val days_between : since:float -> until:float -> day list
 (** The UTC days from the one holding [since] to the one holding [until],
-    oldest first; empty when [since] is after [until]. *)
+    oldest first. Empty when [since] is after [until].
+    @raise Invalid_argument if either endpoint is nonfinite. *)
 
 type 'a t
 

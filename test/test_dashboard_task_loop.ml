@@ -324,6 +324,83 @@ let test_how_a_row_reads () =
      | E.Event _ | E.Unreadable_loop_row | E.Not_a_loop_row -> false)
 ;;
 
+let with_events f =
+  let base_path = Unix.realpath (Filename.temp_dir "masc-task-loop-cache-" "") in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let config = Masc.Workspace.default_config base_path in
+  Alcotest.(check string) "workspace stays in the fixture" base_path
+    (Unix.realpath config.Masc.Workspace.base_path);
+  let location =
+    Dated_jsonl.Store.at (Dated_jsonl.Store.root_of_base_path ~base_path)
+      Dated_jsonl.Store.Root.Events
+  in
+  f config location
+;;
+
+let read_ok config ~window_start ~window_end =
+  match L.read config ~window_start ~window_end with
+  | Ok reading -> reading
+  | Error err -> Alcotest.fail (Dated_jsonl.read_error_to_string err)
+;;
+
+let test_refresh_follows_segments_and_complete_rows () =
+  with_events @@ fun config location ->
+  let ts = Masc_domain.iso8601_of_unix_seconds t0 in
+  let line row = Yojson.Safe.to_string (`Assoc (("ts", `String ts) :: row)) in
+  let submitted =
+    line [ "type", `String "task_transition"; "task", `String "task-a"
+         ; "from_status", `String "in_progress"; "to_status", `String "awaiting_verification" ]
+  in
+  let verdict value =
+    line [ "type", `String "task_completion_verdict"; "task_id", `String "task-a"
+         ; "verdict", `String value ]
+  in
+  let view () = read_ok config ~window_start:t0 ~window_end:t0 in
+  Alcotest.(check int) "missing store" 0 (view ()).loop.approved;
+  let dated = Dated_jsonl.Store.dated_path location ~ts:t0 in
+  let dir = Filename.dirname dated.path in
+  Fs_compat.mkdir_p dir;
+  let replace body =
+    let tmp = dated.path ^ ".new" in
+    Out_channel.with_open_bin tmp (fun oc -> output_string oc body);
+    Unix.rename tmp dated.path
+  in
+  let append body =
+    Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 dated.path
+      (fun oc -> output_string oc body)
+  in
+  replace (submitted ^ "\n");
+  Alcotest.(check int) "new directory" 0 (view ()).loop.rejected;
+  let day_prefix = Dated_jsonl.Layout.day_number_of_day_file_name dated.day_file in
+  let segment = Dated_jsonl.Layout.rotated_segment_name ~day_prefix ~sequence:1 in
+  Unix.rename dated.path (Filename.concat dir segment);
+  replace (verdict "rejected" ^ "\n");
+  let rejected = (view ()).loop in
+  Alcotest.(check int) "rotated submission only once" 1 rejected.rejected;
+  Alcotest.check durations "segments retain order at the same instant"
+    (Some (1, 0., 0.)) (shown rejected.submit_to_verdict);
+  replace (verdict "approved" ^ "\n");
+  let approved = (view ()).loop in
+  Alcotest.(check int) "same-size replacement" 1 approved.approved;
+  Alcotest.(check int) "old verdict went away" 0 approved.rejected;
+  append "{broken\n{";
+  Alcotest.(check int) "incomplete line is visible" 2 (view ()).unreadable_rows;
+  append "}\n";
+  let repaired = view () in
+  Alcotest.(check int) "completed line counted once" 1 repaired.unreadable_rows;
+  Alcotest.(check int) "no replayed approval" 1 repaired.loop.approved
+;;
+
+let test_reject_invalid_windows () =
+  with_events @@ fun config _ ->
+  List.iter (fun (window_start, window_end) ->
+    match L.read config ~window_start ~window_end with
+    | Error (Dated_jsonl.Invalid_date_range _) -> ()
+    | Error err -> Alcotest.fail (Dated_jsonl.read_error_to_string err)
+    | Ok _ -> Alcotest.fail "invalid window must not fabricate an empty loop")
+    [ t0 +. 1., t0; Float.nan, t0; t0, Float.infinity; Float.neg_infinity, t0; t0, Float.max_float ]
+;;
+
 let with_task_log f =
   let base_path = Filename.temp_dir "masc-task-loop-rotation-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
@@ -383,13 +460,8 @@ let test_read_during_rotation () =
   Alcotest.(check int) "read the moved verdict once" 1 reading.L.loop.approved
 ;;
 
-let test_read_caches_settled_log_and_sees_appends_and_faults () =
-  let base_path = Filename.temp_dir "masc-task-loop-cache-" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
-  let config = Masc.Workspace.default_config base_path in
-  let location =
-    Dated_jsonl.Store.at (Masc.Workspace.dated_store_root config) Dated_jsonl.Store.Root.Events
-  in
+let test_read_reuses_projection_and_sees_appends_and_faults () =
+  with_events @@ fun config location ->
   let store = Dated_jsonl.open_store location in
   let now = t0 in
   let t1 = now -. 120.0 in
@@ -416,16 +488,14 @@ let test_read_caches_settled_log_and_sees_appends_and_faults () =
   in
   append_transition "t-a" t1;
   append_verdict "t-a" "approved" t2;
-  Unix.sleepf 0.08;
-  let read_ok ~window_start ~window_end =
-    match L.read config ~window_start ~window_end with
-    | Ok reading -> reading
-    | Error err -> Alcotest.fail (Dated_jsonl.read_error_to_string err)
-  in
+  let read_ok = read_ok config in
   let r1 = read_ok ~window_start:(now -. 600.0) ~window_end:(now +. 60.0) in
   Alcotest.(check int) "initial approved" 1 r1.L.loop.L.approved;
   Alcotest.(check int) "initial rejected" 0 r1.L.loop.L.rejected;
   let r2 = read_ok ~window_start:(now -. 590.0) ~window_end:(now +. 70.0) in
+  Alcotest.(check bool) "same positions reuse the measured distribution" true
+    (Option.is_some r1.loop.submit_to_verdict
+     && r1.loop.submit_to_verdict == r2.loop.submit_to_verdict);
   Alcotest.(check int) "warm hit keeps approved" 1 r2.L.loop.L.approved;
   Alcotest.(check (float 0.001)) "warm hit stamps requested window_end" (now +. 70.0) r2.L.loop.L.window_end;
   let before = read_ok ~window_start:t1 ~window_end:(t2 -. 0.5) in
@@ -497,8 +567,12 @@ let () =
         ; case "the report as JSON" test_the_report_as_json
         ] )
     ; "rows", [ case "how a row reads" test_how_a_row_reads ]
-    ; "store", [ case "rotation before a new file exists" test_read_during_rotation
-               ; case "a verdict requires a committed line" test_unterminated_verdict
-               ; case "settled read caches and invalidates on append or fault" test_read_caches_settled_log_and_sees_appends_and_faults ]
+    ; "store",
+      [ case "rotation before a new file exists" test_read_during_rotation
+      ; case "a verdict requires a committed line" test_unterminated_verdict
+      ; case "reuse and invalidate on append or fault" test_read_reuses_projection_and_sees_appends_and_faults
+      ; case "rotation, replacement and incomplete rows" test_refresh_follows_segments_and_complete_rows
+      ; case "invalid windows" test_reject_invalid_windows
+      ]
     ]
 ;;

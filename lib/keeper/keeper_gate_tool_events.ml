@@ -145,22 +145,6 @@ let tool_rejection_counts ~now_ts ~window_minutes () :
 
 (* ── Approval queue depth & latency ─────────────────────── *)
 
-(** Compute percentile (linear interpolation) on a sorted ascending array.
-    Returns [None] when the array is empty. *)
-let percentile_sorted arr p =
-  let n = Array.length arr in
-  if n = 0 then None
-  else if n = 1 then Some arr.(0)
-  else
-    let p = max 0.0 (min 1.0 p) in
-    let rank = p *. float_of_int (n - 1) in
-    let lo = int_of_float (Float.floor rank) in
-    let hi = int_of_float (Float.ceil rank) in
-    if lo = hi then Some arr.(lo)
-    else
-      let frac = rank -. float_of_int lo in
-      Some (arr.(lo) +. ((arr.(hi) -. arr.(lo)) *. frac))
-
 (** Approval queue snapshot: depth + wait-time percentiles. *)
 type approval_summary = {
   depth : int;
@@ -170,25 +154,22 @@ type approval_summary = {
 }
 
 let approval_queue_summary_of_entries ~now_ts entries : approval_summary =
-  let waits =
-    List.map
-      (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
-        Float.max 0.0 (now_ts -. entry.requested_at))
-      entries
-  in
-  let depth = List.length waits in
-  if depth = 0 then
-    { depth = 0; p50_wait_sec = None; p95_wait_sec = None;
+  let depth = List.length entries in
+  let waits = Measured_samples.create ~capacity:depth () in
+  List.iter
+    (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
+      Measured_samples.add waits (Float.max 0.0 (now_ts -. entry.requested_at)))
+    entries;
+  match Measured_samples.summary_in_place Linear ~tail:P95 waits with
+  | None ->
+    { depth; p50_wait_sec = None; p95_wait_sec = None;
       oldest_pending_sec = None }
-  else
-    let arr = Array.of_list waits in
-    Array.sort Float.compare arr;
-    let oldest = arr.(Array.length arr - 1) in
+  | Some { median; tail; maximum } ->
     {
       depth;
-      p50_wait_sec = percentile_sorted arr 0.50;
-      p95_wait_sec = percentile_sorted arr 0.95;
-      oldest_pending_sec = Some oldest;
+      p50_wait_sec = Some median;
+      p95_wait_sec = Some tail;
+      oldest_pending_sec = Some maximum;
     }
 
 (* ── Projection ──────────────────────────────────────────── *)

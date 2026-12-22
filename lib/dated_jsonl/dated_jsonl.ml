@@ -1820,8 +1820,59 @@ let iter_all_entries_result t f =
     ~f:(fun () path -> iter_json_file_entries_result path f)
 ;;
 
-let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
+type directory_listing = (string * bool * string list) list
+
+let directory_listing_unchanged directories =
+  List.for_all
+    (fun (path, missing_is_empty, previous) ->
+      match list_directory_result ~missing_is_empty path with
+      | Ok names -> names == previous || List.equal String.equal names previous
+      | Error _ -> false)
+    directories
+;;
+
+let fold_selected_paths ~refresh ~observe t ~month_in_range ~day_in_range ~init ~f =
   let open Result.Syntax in
+  let list ~missing_is_empty path =
+    let* entries = list_directory_result ~refresh ~missing_is_empty path in
+    (match observe with
+     | None -> ()
+     | Some save -> save (path, missing_is_empty, entries));
+    Ok entries
+  in
+  let rec iter_days acc month month_path = function
+    | [] -> Ok acc
+    | day :: rest ->
+      let* acc = f acc month day (Filename.concat month_path day) in
+      iter_days acc month month_path rest
+  in
+  let rec iter_months acc = function
+    | [] -> Ok acc
+    | (month, year, month_number) :: rest ->
+      let month_path = Filename.concat t.base_dir month in
+      let* days =
+        list ~missing_is_empty:false month_path
+      in
+      let selected_days =
+        selected_day_files ~year ~month:month_number ~include_day:(day_in_range month) days
+      in
+      let* acc = iter_days acc month month_path selected_days in
+      iter_months acc rest
+  in
+  let* entries =
+    list ~missing_is_empty:true t.base_dir
+  in
+  entries
+  |> List.filter_map (fun month ->
+    match year_and_month_of_directory_name month with
+    | Some (year, month_number) when month_in_range month ->
+      Some (month, year, month_number)
+    | Some _ | None -> None)
+  |> List.rev
+  |> iter_months init
+;;
+
+let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
   match parse_date since, parse_date until with
   | None, _ | _, None -> Error (Invalid_date_range { since; until })
   | Some (since_month, since_day), Some (until_month, until_day)
@@ -1839,42 +1890,58 @@ let fold_range_file_paths_result ?(refresh = false) t ~since ~until ~init ~f =
          || (String.equal month until_month
              && String.compare day_number until_day > 0))
     in
-    let rec iter_days acc month_path = function
-      | [] -> Ok acc
-      | day :: rest ->
-        let* acc = f acc (Filename.concat month_path day) in
-        iter_days acc month_path rest
-    in
-    let rec iter_months acc = function
-      | [] -> Ok acc
-      | (month, year, month_number) :: rest ->
-        let month_path = Filename.concat t.base_dir month in
-        let* days =
-          list_directory_result ~refresh ~missing_is_empty:false month_path
-        in
-        let selected_days =
-          selected_day_files ~year ~month:month_number ~include_day:(day_in_range month) days
-        in
-        let* acc = iter_days acc month_path selected_days in
-        iter_months acc rest
-    in
-    let* entries =
-      list_directory_result ~refresh ~missing_is_empty:true t.base_dir
-    in
-    entries
-    |> List.filter_map (fun month ->
-      match year_and_month_of_directory_name month with
-      | Some (year, month_number) when month_in_range month ->
-        Some (month, year, month_number)
-      | Some _ | None -> None)
-    |> List.rev
-    |> iter_months init
+    fold_selected_paths ~refresh ~observe:None t ~month_in_range ~day_in_range
+      ~init ~f:(fun acc _month _name path -> f acc path)
 ;;
 
 let range_day_file_paths_result ?refresh t ~since ~until =
   fold_range_file_paths_result ?refresh t ~since ~until ~init:[]
     ~f:(fun paths path -> Ok (path :: paths))
   |> Result.map List.rev
+;;
+
+(* A sparse selection visits the same layout as a range. Group requests
+   before touching the filesystem so a long history needs a single root
+   listing and one listing of each selected month. *)
+let observe_day_file_paths ?(refresh = false) t ~dates =
+  let open Result.Syntax in
+  let months = Hashtbl.create 0 in
+  let rec group keys = function
+    | [] -> Ok (List.rev keys)
+    | date :: rest ->
+      match parse_date date with
+      | None -> Error (Invalid_date_range { since = date; until = date })
+      | Some (month, day) ->
+        let days =
+          match Hashtbl.find_opt months month with
+          | Some days -> days
+          | None ->
+            let days = Hashtbl.create 0 in
+            Hashtbl.add months month days;
+            days
+        in
+        if not (Hashtbl.mem days day) then Hashtbl.add days day (ref []);
+        group ((month, day) :: keys) rest
+  in
+  let* keys = group [] dates in
+  if keys = [] then Ok ([], [])
+  else
+    let directories = ref [] in
+    let observe entry = directories := entry :: !directories in
+    let selected month = Hashtbl.find months month in
+    let* () =
+      fold_selected_paths t ~refresh ~observe:(Some observe)
+        ~month_in_range:(Hashtbl.mem months)
+        ~day_in_range:(fun month -> Hashtbl.mem (selected month))
+        ~init:()
+        ~f:(fun () month name path ->
+          let day = day_number_of_day_file_name name in
+          let files = Hashtbl.find (selected month) day in
+          files := path :: !files;
+          Ok ())
+    in
+    let paths (month, day) = List.rev !(Hashtbl.find (selected month) day) in
+    Ok (List.map paths keys, !directories)
 ;;
 
 let iter_range t ~since ~until f =
@@ -2442,6 +2509,24 @@ let fold_range_appended t ~since ~until ~cursors ~init ~f =
 
 type append_cursor = (string * Unix.stats * int) list
 
+let file_unchanged prior boundary inspected =
+  boundary = inspected.Unix.st_size
+  && Fs_compat.jsonl_append_only_successor prior inspected
+  && prior.Unix.st_perm = inspected.Unix.st_perm
+  && prior.Unix.st_uid = inspected.Unix.st_uid
+  && prior.Unix.st_gid = inspected.Unix.st_gid
+;;
+
+let append_cursor_unchanged cursor =
+  List.for_all
+    (fun (path, prior, boundary) ->
+      match inspect_path_result path with
+      | Ok inspected ->
+        inspected.Unix.st_kind = Unix.S_REG && file_unchanged prior boundary inspected
+      | Error _ -> false)
+    cursor
+;;
+
 let rec check_append_cursor = function
   | [] -> Ok ()
   | (path, captured, _) :: rest ->
@@ -2770,11 +2855,7 @@ let fold_file_appended source path ~incomplete_tail ~cursor ~init ~f =
     match previous with
     | [(prior_path, prior, boundary)] ->
       String.equal prior_path path
-      && boundary = inspected.Unix.st_size
-      && Fs_compat.jsonl_append_only_successor prior inspected
-      && prior.Unix.st_perm = inspected.Unix.st_perm
-      && prior.Unix.st_uid = inspected.Unix.st_uid
-      && prior.Unix.st_gid = inspected.Unix.st_gid
+      && file_unchanged prior boundary inspected
     | [] | _ :: _ :: _ -> false
   in
   if already_read then

@@ -379,6 +379,7 @@ suite 는 writer 와 `recall` 이 주어진 입력에서 하는 일을 증명한
   - 지금 시스템: t 의 프롬프트 기록(prompt capture)에 든 `memory_os_recall`, `librarian_working_context`, `recalled_memory_status`, `recalled_memory` 블록.
     connector 가 `dynamic_context` 에 넣는 사람별 기억은 프롬프트 기록이 빼고 저장한다. 그래서 기준선은 그것을 보지 못한다.
     범위가 `Actor a` 인 제약 탐침은 기준선에서 재지 않고 새 엔진에서만 잰다.
+    그런 탐침은 `a` 혼자 듣는 턴에 놓이는데, A 묶음의 Keeper 에는 그런 턴이 없다. B 묶음은 새 엔진만 잰다. 그래서 탐침 파일에 범위 칸을 두지 않는다.
   - 새 엔진: 녹화된 턴 로그를 재생했을 때 t 의 `recall` 결과.
 - 재생(층 4)은 t 시각의 조건을 따른다.
   - 쓰기는 t 가 열린 시각에 지금 Librarian 이 commit 해 둔 위치까지만 한다. 그래서 두 쪽이 같은 쓰기 지연을 겪는다. 층 1 이 탐침마다 그 위치를 적어 둔다.

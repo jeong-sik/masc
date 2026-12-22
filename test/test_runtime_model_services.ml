@@ -106,8 +106,9 @@ let test_every_service_connects () =
       Sys.remove path)
     (fun () ->
        Out_channel.with_open_bin path (fun out -> output_string out text);
-       (* Strict: a step the catalog refuses stops it. *)
-       match Runtime.init_default ~config_path:path with
+       (* Strict: a step the catalog refuses, or a model it does not know,
+          stops it. *)
+       match Runtime.init_default_strict ~config_path:path with
        | Ok () -> ()
        | Error detail -> failf "the server refuses it: %s" detail)
 ;;
@@ -149,7 +150,7 @@ let test_a_wrong_row_says_where () =
     match Services.of_string (text ^ "\n[own-server.account]\nprotocol = \"openai-compatible-http\"\n") with
     | Ok _ -> failf "%s was read" label
     | Error detail ->
-      check bool (label ^ " is named: " ^ detail) true (Astring.String.is_infix ~affix:at detail)
+      check bool (label ^ " is named: " ^ detail) true (String_util.contains_substring detail at)
   in
   refused "a misspelt key" ~at:"services.codex.first-stap"
     "[services.codex]\nfirst-stap = { model = \"m\" }\n[services.codex.account]\nprotocol = \"p\"";

@@ -21,17 +21,18 @@ let request_of_body body =
 (* --- A save that landed --- *)
 
 (* The folder of the key files serves every workspace of the computer, and
-   another one may name the file: it stays, and the answer says so. *)
+   another one may use the key: its file stays, and the answer says so. *)
 let keys_left ~before ~after =
   let files (config : Runtime_schema.config) =
     List.filter_map
       (fun (account : Runtime_schema.provider) ->
          match account.transport, account.credentials with
-         | Http _, Some (File path) -> Some path
+         | Http _, Some (File path) -> Some (path, account.display_name)
          | Http _, (Some (Env _ | Inline _) | None) | Cli _, (Some _ | None) -> None)
       config.providers
   in
-  List.filter (fun path -> not (List.mem path (files after))) (files before)
+  let kept = files after in
+  List.filter (fun (path, _) -> not (List.mem_assoc path kept)) (files before) |> List.map snd
 ;;
 
 (* What the save left behind the file. The write itself has landed. *)
@@ -49,7 +50,11 @@ let warnings
   in
   let keys =
     List.map
-      (fun path -> "No account uses this key file any more, and it was not deleted: " ^ path)
+      (fun label ->
+         Printf.sprintf
+           "The key of %s is still on this computer. If nothing else uses it, revoke it where \
+            it was made."
+           label)
       (keys_left ~before ~after)
   in
   let disk =

@@ -334,7 +334,9 @@ let test_a_change_is_the_same_in_json () =
          check bool "and is the same one" true (read = change)
        | Ok _ -> fail "one change came back as several"
        | Error message -> failf "%s: %s" (Yojson.Safe.to_string json) message)
-    (List.concat_map snd one_of_each @ undos)
+    (Edit.Disconnect_account { account = "second"; with_steps = true }
+     :: List.concat_map snd one_of_each
+     @ undos)
 ;;
 
 let test_a_key_nobody_knows_is_refused () =
@@ -739,6 +741,123 @@ steps = [{ service = "own", model = "small" }]
        ~path:"runtime.services.own")
 ;;
 
+(* --- Accounts that come and go --- *)
+
+let new_account ~text service entry =
+  match Runtime_model_services.find (Runtime_service.of_name service) with
+  | None -> failf "masc connects no %s" service
+  | Some row ->
+    (match Runtime_new_account.of_service (loaded text) row ~label:None entry with
+     | Ok account -> account
+     | Error detail -> failf "no account of %s: %s" service detail)
+;;
+
+let accounts_of_service text service =
+  List.find_map
+    (fun (known : Schema.service) ->
+       if Runtime_service.equal known.name service
+       then Some (Schema.show_service_accounts known.accounts)
+       else None)
+    (loaded text).orders.services
+;;
+
+let answered_by accounts = Some (Schema.show_service_accounts accounts)
+
+let test_a_new_account_answers_last () =
+  let one_codex =
+    file ^ {|
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+|}
+  in
+  let call : Edit.call = { order = "main"; model = "deepseek-flash"; effort = Some High } in
+  List.iter
+    (fun (label, text, service, (entry : Runtime_new_account.entry), call, accounts) ->
+       let account = new_account ~text service entry in
+       match Edit.connect ~content:text (loaded text) { account; call } with
+       | Error refusals -> failf "%s was refused: %s" label (refusals_text refusals)
+       | Ok plan ->
+         check (option string) label (answered_by accounts)
+           (accounts_of_service plan.text (Runtime_service.of_name service));
+         let steps = List.length (steps_of plan.text "main") in
+         check int (label ^ ", and is called where it was asked to")
+           (if Option.is_none call then 2 else 3)
+           steps;
+         let back = planned ~text:plan.text (Option.get plan.undo) in
+         check bool (label ^ ", and is taken back") true (settings back.text = settings text))
+    [ ( "behind the two the file puts in order"
+      , file
+      , "claude-code"
+      , Login_home "/nowhere/third"
+      , None
+      , Schema.In_order [ "first"; "second"; "claude-code" ] )
+    ; ( "behind the one the file did not have to name"
+      , one_codex
+      , "codex"
+      , Login_home "/nowhere/two"
+      , None
+      , Schema.In_order [ "codex"; "codex-2" ] )
+    ; ( "alone for a new service"
+      , file
+      , "deepseek"
+      , Key_variable "MASC_TEST_NOBODY_SETS_THIS"
+      , Some call
+      , Schema.Only "deepseek" )
+    ];
+  match
+    Edit.connect
+      ~content:file
+      (loaded file)
+      { account = new_account ~text:file "claude-code" Unstated; call = None }
+  with
+  | Error [ Already_connected "first" ] -> ()
+  | Error refusals -> failf "the login of the first was refused otherwise: %s" (refusals_text refusals)
+  | Ok _ -> fail "one login became two accounts"
+;;
+
+let test_an_account_leaves () =
+  let leaves account ~with_steps = [ Edit.Disconnect_account { account; with_steps } ] in
+  let gone = planned (leaves "first" ~with_steps:false) in
+  check (option string) "the other one still answers"
+    (answered_by (In_order [ "second" ]))
+    (accounts_of_service gone.text claude);
+  check bool "no order changes" true (steps_of gone.text "main" = steps_of file "main");
+  check bool "no change brings a login back" true (gone.undo = None);
+  refused "the only account of two orders" (leaves "own" ~with_steps:false)
+    [ Nobody_answers { order = "main"; step = Some 1 }
+    ; Nobody_answers { order = "spare"; step = Some 0 }
+    ; Nobody_answers { order = "spare"; step = None }
+    ];
+  refused "with its steps, it leaves an order empty" (leaves "own" ~with_steps:true)
+    [ Nobody_answers { order = "spare"; step = None } ];
+  let opus = step "claude-code" "claude-opus-5-6" in
+  let shared =
+    (planned
+       [ Set_order
+           { id = "spare"
+           ; steps =
+               [ step "own" "small"
+               ; { opus with accounts = Some [ "second"; "first" ] }
+               ; { opus with accounts = Some [ "first" ] }
+               ]
+           ; max_context = None
+           }
+       ])
+      .text
+  in
+  let left = (planned ~text:shared (leaves "own" ~with_steps:true)).text in
+  check (list step_testable) "the steps it alone answered are gone"
+    [ { opus with accounts = Some [ "second"; "first" ] }; { opus with accounts = Some [ "first" ] } ]
+    (steps_of left "spare");
+  check bool "and what the file said of its models" false
+    (Toml_line_editor.has_table left ~path:"runtime.services.own.models.small");
+  let left = (planned ~text:shared (leaves "first" ~with_steps:true)).text in
+  check (list step_testable) "a step that names it calls the others it names"
+    [ step "own" "small"; { opus with accounts = Some [ "second" ] } ]
+    (steps_of left "spare")
+;;
+
 (* A build can come with a catalog that refuses a step the file has. *)
 let test_a_step_the_catalog_refuses () =
   Eio_main.run
@@ -865,7 +984,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
     let narrow = [ Edit.Set_context_cap (Some 300000) ] in
     let saved =
       match edit ~on:file narrow with
-      | Ok { receipt; undo; comments_lost; unapplied } ->
+      | Ok { receipt; undo; comments_lost; unapplied; before = _; after = _ } ->
         check bool "no comment is lost" false comments_lost;
         check (list string) "nothing waits outside the file" [] unapplied;
         check
@@ -902,7 +1021,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
     let by_hand = String.concat "" [ read (); "\n# by hand\n" ] in
     write by_hand;
     match edit ~on:by_hand [] with
-    | Ok { receipt; undo = Some []; comments_lost = _; unapplied = _ } ->
+    | Ok { receipt; undo = Some []; comments_lost = _; unapplied = _; before = _; after = _ } ->
       check string "the text by hand is the one in force" by_hand receipt.observation.source_text
     | Ok { undo = Some (_ :: _) | None; _ } -> fail "no change has something to take back"
     | Error error -> failf "the file as it is was refused: %s" (failure error))
@@ -936,6 +1055,8 @@ let () =
             `Quick
             test_a_file_without_orders_gets_its_first
         ; test_case "a table written otherwise" `Quick test_a_table_written_otherwise
+        ; test_case "a new account answers last" `Quick test_a_new_account_answers_last
+        ; test_case "an account leaves" `Quick test_an_account_leaves
         ] )
     ; ( "saving"
       , [ test_case

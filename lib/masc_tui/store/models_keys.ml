@@ -93,7 +93,7 @@ let undo_connecting (store : Models_store.t) (panel : Models_panel.t) =
   | Check { since = Connected _; _ }, (Some { again = true; _ } | None)
   | Check { since = Asked_for | Got_into; _ }, _
   | ( ( Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _
-      | Disconnect _ )
+      | Disconnect _ | Remove_login _ )
     , _ ) ->
       []
 
@@ -161,7 +161,7 @@ let in_panel ~page event panel settings (store : Models_store.t) =
     , None
     , Some (Letter _ | Enter | Escape | Tab | Back_tab | Left | Right | Up | Down) ) ->
       Some (store, [])
-  | None, None, None -> (
+  | None, None, (Some Delete | None) -> (
       match event.key with
       | Backspace when writes && not (event.mods.ctrl || event.mods.alt) ->
           shown (Models_panel_keys.backspace panel)

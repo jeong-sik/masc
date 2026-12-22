@@ -20,5 +20,7 @@ type t =
   | Stop_login of { attempt : int; login : string }
       (** At once: after {!Hang_up} alone the server takes a while to notice. *)
   | Replace_key of { account : string; key : string; revision : string }
+  | Remove_login of { service : string; login : string }
+      (** One no account is on. *)
   | Open_page of string
   | Copy of string

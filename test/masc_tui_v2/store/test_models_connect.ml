@@ -28,6 +28,9 @@ let enter = plain Enter
 let down = plain Down
 let escape = plain Escape
 
+let ctrl letter : Keymap.Input.key_event =
+  { key = Char letter; mods = { ctrl = true; alt = false; shift = false } }
+
 let press keys store =
   List.fold_left
     (fun (store, sent) key ->
@@ -75,6 +78,7 @@ let shown : Models_request.t -> string = function
   | Write_to_login { attempt; login; _ } -> Printf.sprintf "write to %d, %s" attempt login
   | Stop_login { attempt; login } -> Printf.sprintf "stop %d, %s" attempt login
   | Replace_key { account; _ } -> "replace the key of " ^ account
+  | Remove_login { service; login } -> Printf.sprintf "remove %s of %s" login service
   | Open_page page -> "open " ^ page
   | Copy text -> "copy " ^ text
 
@@ -449,6 +453,29 @@ let test_an_account_is_taken_out () =
   let _, sent = press [ enter ] store in
   Alcotest.check requests "but not the last step of an order" [] sent
 
+(* {1 Removing a login} *)
+
+let test_a_login_no_account_is_on () =
+  let list = looking Fixture.settings in
+  let removes = [ ctrl "d" ] in
+  let store, sent = press (letters "second@example" @ removes) list in
+  Alcotest.check requests "it asks first" [] sent;
+  let store, sent = press [ enter ] store in
+  Alcotest.check requests "then it is removed"
+    [ Remove_login { service = "codex"; login = "codex-2" } ]
+    sent;
+  let why = Say.literal "an account is on it" in
+  let answered = Models_joining.login_removed (Error why) in
+  let after, sent = answered store in
+  Alcotest.check requests "the list is read again, whatever came of it" [ Connections ] sent;
+  Alcotest.(check bool) "with what kept it here" true (after.told = Some why);
+  let closed, _ = press [ escape ] store in
+  Alcotest.check requests "but not when nobody looks at it any more" []
+    (snd (answered closed));
+  let own, _ = press (letters "me@example") list in
+  Alcotest.(check bool) "the login of the client itself is not removed" true
+    (Models_keys.press ~page:10 (ctrl "d") own = None)
+
 (* {1 The connection to the server} *)
 
 let test_a_new_connection () =
@@ -463,6 +490,11 @@ let test_a_new_connection () =
     (match (checked (lost asking)).progress with
      | Broken _ -> true
      | Asking | Over -> false);
+  let removes = letters "second@example" @ [ ctrl "d"; enter ] in
+  Alcotest.(check bool) "nor a login to be gone" true
+    (match open_now (lost (fst (press removes (looking Fixture.settings)))) with
+     | Connect (Unread _) -> true
+     | _ -> false);
   let login = says (Begun { login = "l1" }) (fst (claude_login ())) in
   Alcotest.(check bool) "nor somebody who signs in" true
     (match (entry (lost login)).way with
@@ -494,6 +526,10 @@ let () =
           case "an order" test_an_order_is_asked;
           case "a step" test_a_step_is_asked_on_each_account;
         ] );
-      ("taking one out", [ case "an account" test_an_account_is_taken_out ]);
+      ( "taking one out",
+        [
+          case "an account" test_an_account_is_taken_out;
+          case "a login" test_a_login_no_account_is_on;
+        ] );
       ("the server", [ case "another connection" test_a_new_connection ]);
     ]

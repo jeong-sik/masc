@@ -294,6 +294,8 @@ type post_request =
       login : string;
       request : Wire_model_login.request;
     }
+  | Post_model_login_removal of { service : string; login : string }
+      (** of a login no account is on *)
   | Post_setup_account_key of {
       integration_id : string;
       key : string;

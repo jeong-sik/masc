@@ -221,6 +221,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_models _
   | Cmd.Post_model_account_key _
   | Cmd.Post_model_login _
+  | Cmd.Post_model_login_removal _
   | Cmd.Post_setup_account_key _
   | Cmd.Post_setup_account_removal_preview _
   | Cmd.Post_setup_account_remove _

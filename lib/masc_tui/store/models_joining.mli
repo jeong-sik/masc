@@ -22,6 +22,10 @@ val login_ended : attempt:int -> (unit, Say.t) result -> step
 val login_took : attempt:int -> (unit, Say.t) result -> step
 (** Whether what was written reached the client. *)
 
+val login_removed : (unit, Say.t) result -> step
+(** One no account was on, or what kept the server from removing it. The list is
+    read again either way: it may be gone by now, or somebody connected it. *)
+
 (** {1 A key and an answer} *)
 
 val key_replaced : account:string -> (unit, Say.t) result -> step

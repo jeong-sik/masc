@@ -10,7 +10,7 @@ let to_correct (remedies : Models_refusal.remedy list) : Models_panel.t -> Model
   | Get_in { entry; behind } when has Give_key ->
       Get_in { entry = Models_entry.without_text entry; behind }
   | ( Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Check _
-    | Disconnect _ ) as panel ->
+    | Disconnect _ | Remove_login _ ) as panel ->
       panel
 
 (* What stands in the way of taking an account out. *)
@@ -33,6 +33,7 @@ let after refusals (panel : Models_panel.t) =
   match panel, cost remedies with
   | Disconnect { account; cost = _ }, Some cost -> Asking (Disconnect { account; cost })
   | Disconnect _, None
-  | ( ( Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Check _ )
+  | ( ( Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Check _
+      | Remove_login _ )
     , (Some _ | None) ) ->
       As_it_was (to_correct remedies panel)

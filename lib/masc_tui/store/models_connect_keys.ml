@@ -89,15 +89,20 @@ let go settings connections page (next : Models_connect.next) =
 let look_again =
   on ~key:Tab "Tab" ~ko:"다시 찾기" ~en:"Look again" (look New_account)
 
+let removes connections choosing kept =
+  let behind = Models_connect.Open { connections; page = Choosing choosing } in
+  on ~key:Delete "Ctrl+D" ~ko:"지우기" ~en:"Remove"
+    (show (Remove_login { kept; behind; is_sent = false }))
+
 let choosing settings connections choosing =
-  let line =
-    Option.map
-      (fun item ->
-        go settings connections (Models_connect.Choosing choosing)
-          (Models_connect.next settings connections choosing item))
-      (Models_connect.current connections choosing)
+  let line item =
+    go settings connections (Models_connect.Choosing choosing)
+      (Models_connect.next settings connections choosing item)
+    :: Option.to_list
+         (Option.map (removes connections choosing) (Models_connect.kept item))
   in
-  Option.to_list line @ [ look_again; close ~ko:"닫기" ~en:"Close" ]
+  Option.fold ~none:[] ~some:line (Models_connect.current connections choosing)
+  @ [ look_again; close ~ko:"닫기" ~en:"Close" ]
 
 let back connections (from : Models_connect.choosing) =
   on ~key:Escape "Esc" ~ko:"다른 것 고르기" ~en:"Choose something else"
@@ -143,6 +148,21 @@ let connect settings : Models_connect.t -> Models_binding.t list = function
   | Open { connections; page = Choosing page } -> choosing settings connections page
   | Open { connections; page = Placing page } -> placing settings connections page
   | Open { connections; page = Own page } -> own connections page
+
+(* {1 Removing a login} *)
+
+let remove_login (kept : Models_connect.kept) ~behind ~is_sent =
+  if is_sent then [ close ~ko:"닫기" ~en:"Close" ]
+  else
+    let remove : act =
+     fun t ->
+      ( Models_store.show (Remove_login { kept; behind; is_sent = true }) t
+      , [ Models_request.Remove_login { service = kept.found.service; login = kept.id } ] )
+    in
+    [
+      enter ~ko:"지우기" ~en:"Remove" remove;
+      on ~key:Escape "Esc" ~ko:"그대로 두기" ~en:"Keep it" (show (Connect behind));
+    ]
 
 (* {1 Getting in} *)
 

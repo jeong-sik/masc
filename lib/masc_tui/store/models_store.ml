@@ -106,7 +106,7 @@ let hush t = { t with told = None }
 
 (* The others are about something in the list. *)
 let stands_alone : Models_panel.t -> bool = function
-  | Connect _ | Get_in _ -> true
+  | Connect _ | Get_in _ | Remove_login _ -> true
   | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Check _ | Disconnect _ -> false
 
 let over t =

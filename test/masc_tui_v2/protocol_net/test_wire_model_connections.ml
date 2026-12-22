@@ -226,6 +226,11 @@ let test_a_login_is_begun () =
     (sent (Account "codex-2")
      = json {|{"integration_id":"codex-2","terminal_size":{"rows":24,"columns":80}}|})
 
+let test_a_login_is_removed () =
+  Alcotest.(check bool) "by the name it was found under" true
+    (Wire_model_kept_login.body ~service:"codex" ~login:"codex-2"
+     = json {|{"service":"codex","kept_login":"codex-2"}|})
+
 let test_a_login_is_followed () =
   let read event text = Wire_model_login.decode ~event (json text) in
   Alcotest.(check bool) "from its start to its end" true
@@ -271,6 +276,7 @@ let () =
       ( "signing in",
         [
           Alcotest.test_case "it is begun" `Quick test_a_login_is_begun;
+          Alcotest.test_case "it is removed" `Quick test_a_login_is_removed;
           Alcotest.test_case "it is followed" `Quick test_a_login_is_followed;
         ] );
       ( "asking",

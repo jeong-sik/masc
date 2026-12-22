@@ -192,10 +192,12 @@ let still_there settings account =
   | Some ({ kind = Client; _ }, _) ->
       [
         Models_sentence.calm
-          ~ko:"되돌릴 수 없습니다. 로그인은 이 컴퓨터에 남아서 「계정 연결」에서 다시 고를 수 있습니다."
+          ~ko:
+            "되돌릴 수 없습니다. 로그인은 이 컴퓨터에 남아서 「계정 연결」에서 다시 고르거나 지울 수 \
+             있습니다."
           ~en:
-            "This cannot be undone. The login stays on this computer, so you can connect it \
-             again.";
+            "This cannot be undone. The login stays on this computer: you can connect it again \
+             or remove it under “Connect an account”.";
       ]
   | Some ({ kind = Api; _ }, _) | None ->
       [
@@ -274,3 +276,32 @@ let disconnect_about settings ~account : Models_panel.cost -> Models_sentence.t 
                "This would leave %s without a model that can be called. Add another one first."
                (String.concat ", " (List.map (Printf.sprintf "“%s”") orders)));
       ]
+
+(* {1 Removing a login} *)
+
+let remove_title ({ found; id = _ } : kept) =
+  match found.login with
+  | None ->
+      Say.make
+        ~ko:(found.label ^ "에 남은 로그인을 지울까요?")
+        ~en:(Printf.sprintf "Remove the login %s left here?" found.label)
+  | Some login ->
+      Say.make
+        ~ko:(Printf.sprintf "%s에 남은 %s 로그인을 지울까요?" found.label login)
+        ~en:(Printf.sprintf "Remove the %s login of %s?" found.label login)
+
+let remove_about ({ found; id = _ } : kept) ~is_sent =
+  if is_sent then [ Models_sentence.calm ~ko:"지우는 중입니다." ~en:"Removing it." ]
+  else
+    let removed =
+      Models_sentence.calm
+        ~ko:"이 컴퓨터에 남은 로그인을 지웁니다. 다시 쓰려면 새로 로그인해야 합니다."
+        ~en:"It is removed from this computer. To use it again you have to sign in anew."
+    in
+    let stays =
+      Models_sentence.calm
+        ~ko:"폴더만 지웁니다. Claude Code가 키체인에 넣은 토큰은 남습니다."
+        ~en:"Only its folder is removed. The token Claude Code put in the keychain stays."
+    in
+    if Wire_model_kept_login.leaves_token ~service:found.service then [ removed; stays ]
+    else [ removed ]

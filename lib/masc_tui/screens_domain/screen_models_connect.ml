@@ -215,3 +215,8 @@ let disconnect view ~account cost =
       sentences view ~most:(2 * most_said)
         (Words.disconnect_about view.settings ~account cost);
   }
+
+(* {1 Removing a login} *)
+
+let remove_login view kept ~is_sent =
+  says_only view (Words.remove_title kept) (Words.remove_about kept ~is_sent)

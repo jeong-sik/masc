@@ -40,6 +40,8 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
       post (Cmd.Post_model_login { attempt; login; request = Stop })
   | Replace_key { account; key; revision } ->
       post (Cmd.Post_model_account_key { account; key; revision })
+  | Remove_login { service; login } ->
+      post (Cmd.Post_model_login_removal { service; login })
   | Open_page page -> Cmd.Open_external_url page
   | Copy text -> Cmd.Copy_clipboard text
 
@@ -146,6 +148,18 @@ let login_took ~now ~attempt (request : Wire_model_login.request) result m =
   | Write _ ->
       take ~now ~ko:"로그인 창에 쓰기" ~en:"Writing to a login"
         (Models_joining.login_took ~attempt) result m
+
+let login_removed ~now (result : (unit, Msg.http_error) result) =
+  let result =
+    match result with
+    (* It was gone before this. *)
+    | Ok () | Error (Http_error { status = 404; _ }) -> Ok ()
+    | Error
+        ((Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _) as err) ->
+        Error err
+  in
+  take ~now ~ko:"남은 로그인 지우기" ~en:"Removing a login" Models_joining.login_removed
+    result
 
 let told ~now ~attempt (news : Msg.models_news) (m : Model.t) =
   match news with

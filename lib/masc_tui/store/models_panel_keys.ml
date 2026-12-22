@@ -229,6 +229,8 @@ let bindings settings : Models_panel.t -> Models_binding.t list = function
   | Get_in { entry; behind } -> Models_connect_keys.get_in settings entry ~behind
   | Check check -> Models_check_keys.check settings check
   | Disconnect { account; cost } -> Models_check_keys.disconnect ~account cost
+  | Remove_login { kept; behind; is_sent } ->
+      Models_connect_keys.remove_login kept ~behind ~is_sent
 
 (* {1 Writing and moving} *)
 
@@ -242,7 +244,7 @@ let type_text text : Models_panel.t -> Models_panel.t = function
   | Value { value; text = before } -> Value { value; text = before ^ text }
   | Connect connect -> Connect (Models_connect.type_text text connect)
   | Get_in { entry; behind } -> Get_in { entry = Models_entry.type_text text entry; behind }
-  | (Menu _ | Check _ | Disconnect _) as panel -> panel
+  | (Menu _ | Check _ | Disconnect _ | Remove_login _) as panel -> panel
 
 let backspace : Models_panel.t -> Models_panel.t = function
   | Model choice -> Model (Models_choice.backspace choice)
@@ -251,7 +253,7 @@ let backspace : Models_panel.t -> Models_panel.t = function
   | Value { value; text } -> Value { value; text = Models_words.without_last text }
   | Connect connect -> Connect (Models_connect.backspace connect)
   | Get_in { entry; behind } -> Get_in { entry = Models_entry.backspace entry; behind }
-  | (Menu _ | Check _ | Disconnect _) as panel -> panel
+  | (Menu _ | Check _ | Disconnect _ | Remove_login _) as panel -> panel
 
 let move settings by : Models_panel.t -> Models_panel.t =
   let within items cursor =
@@ -269,4 +271,4 @@ let move settings by : Models_panel.t -> Models_panel.t =
       Menu { row; cursor = within (Models_panel.menu settings row) cursor }
   | Connect connect -> Connect (Models_connect.move settings by connect)
   | Check check -> Check (Models_check.move by check)
-  | (Value _ | Get_in _ | Disconnect _) as panel -> panel
+  | (Value _ | Get_in _ | Disconnect _ | Remove_login _) as panel -> panel

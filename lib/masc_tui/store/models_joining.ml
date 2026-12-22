@@ -25,7 +25,7 @@ let connections result : step =
   | ( ( Some
           ( Connect (Unread _ | Open _)
           | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Get_in _ | Check _
-          | Disconnect _ )
+          | Disconnect _ | Remove_login _ )
       | None )
     , (Ok _ | Error _)
     , _ ) ->
@@ -42,7 +42,7 @@ let window ~attempt (t : Models_store.t) =
   | Some
       ( Get_in { entry = { way = Login _ | Key _ | Command _; _ }; _ }
       | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Check _
-      | Disconnect _ )
+      | Disconnect _ | Remove_login _ )
   | None ->
       None
 
@@ -100,6 +100,26 @@ let login_took ~attempt result : step =
       let not_sent = Say.make ~ko:"보내지 못했습니다." ~en:"That was not sent." in
       (Models_store.tell (Say.concat ~sep:" " [ not_sent; why ]) t, [])
 
+let login_removed result : step =
+ fun t ->
+  let says =
+    match result with
+    | Ok () ->
+        Say.make ~ko:"이 컴퓨터에 남은 로그인을 지웠습니다."
+          ~en:"The login is removed from this computer."
+    | Error why -> why
+  in
+  let t = Models_store.tell says t in
+  match t.panel with
+  | Some (Remove_login { is_sent = true; _ }) ->
+      (Models_store.show (Connect (Reading New_account)) t, [ Models_request.Connections ])
+  | Some
+      ( Remove_login { is_sent = false; _ }
+      | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Check _
+      | Disconnect _ )
+  | None ->
+      (t, [])
+
 (* {1 A key and an answer} *)
 
 (* The window whose key for this account is on its way. *)
@@ -113,7 +133,7 @@ let waits ~account (t : Models_store.t) =
   | Some
       ( Get_in { entry = { into = Again _ | New _; way = Key _ | Command _ | Login _ }; _ }
       | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Check _
-      | Disconnect _ )
+      | Disconnect _ | Remove_login _ )
   | None ->
       None
 
@@ -134,7 +154,7 @@ let check ~attempt change : step =
   | Some (Check check) when Int.equal check.attempt attempt -> show (Check (change check)) t
   | Some
       ( Check _ | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _
-      | Disconnect _ )
+      | Disconnect _ | Remove_login _ )
   | None ->
       (t, [])
 
@@ -154,10 +174,14 @@ let lost ~reason t =
       after (key_replaced ~account (Error reason) t)
   | Some (Check { attempt; progress = Asking; _ }) ->
       after (check_ended ~attempt (Error reason) t)
+  (* Whether the login is gone is not known until the list is read again. *)
+  | Some (Remove_login { is_sent = true; _ }) ->
+      Models_store.show (Connect (Unread { aim = New_account; why = reason })) t
   | Some
       ( Connect (Unread _ | Open _)
       | Get_in { entry = { way = Key _ | Command _; into = Again _ | New _ }; _ }
       | Check { progress = Over | Broken _; _ }
+      | Remove_login { is_sent = false; _ }
       | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Disconnect _ )
   | None ->
       t

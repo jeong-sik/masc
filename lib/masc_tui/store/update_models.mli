@@ -52,6 +52,10 @@ val login_took :
   Model.t * Cmd.t list
 (** What was written to a login reached it, or did not. *)
 
+val login_removed :
+  now:Clock.Mono.t -> (unit, Msg.http_error) result -> Model.t -> Model.t * Cmd.t list
+(** A login no account was on is gone, or could not be removed. *)
+
 val told :
   now:Clock.Mono.t -> attempt:int -> Msg.models_news -> Model.t -> Model.t * Cmd.t list
 (** What came over the stream of a login, or of asking for an answer. *)

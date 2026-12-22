@@ -13,6 +13,12 @@ type item =
   | Known of known
   | Own_server of { connected : int }  (** One the catalog does not know. *)
 
+type kept = {
+  found : Wire_model_connections.found;
+  id : string;  (** The login, as the server names it. *)
+}
+(** A login that stayed here when its account was taken out. *)
+
 type choosing = {
   query : string;
   cursor : int;
@@ -64,6 +70,7 @@ val items : Wire_model_connections.t -> query:string -> item list
 (** What is here already first, and then as the server lists them. *)
 
 val current : Wire_model_connections.t -> choosing -> item option
+val kept : item -> kept option
 val own_server : Say.t
 
 (** {1 What choosing one leads to} *)

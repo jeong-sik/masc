@@ -40,6 +40,11 @@ type t =
       (** [behind] is where a person goes back to. *)
   | Check of Models_check.t
   | Disconnect of { account : string; cost : cost }
+  | Remove_login of {
+      kept : Models_connect.kept;
+      behind : Models_connect.t;
+      is_sent : bool;
+    }  (** Nothing brings the login back, so this is asked first. *)
 
 val find_keepers : string option -> t
 (** Every Keeper, those of the order first. *)

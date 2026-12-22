@@ -5,6 +5,7 @@ module Connections = Wire_model_connections
 
 type known = Here of Connections.found | Listed of Connections.service
 type item = Known of known | Own_server of { connected : int }
+type kept = { found : Connections.found; id : string }
 type choosing = { query : string; cursor : int }
 
 type placing = {
@@ -66,6 +67,14 @@ let clamp ~last value = Int.max 0 (Int.min last value)
 let current connections ({ query; cursor } : choosing) =
   let items = items connections ~query in
   List.nth_opt items (clamp ~last:(List.length items - 1) cursor)
+
+let kept = function
+  | Known (Here ({ source = Kept_login id; _ } as found)) -> Some { found; id }
+  | Known
+      ( Here { source = Own_login | Environment _ | Local_server; _ }
+      | Listed _ )
+  | Own_server _ ->
+      None
 
 let listed (connections : Connections.t) name =
   List.find_map

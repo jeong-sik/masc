@@ -13,6 +13,9 @@ val again : service -> string -> Models_binding.t
 
 val connect : Wire_models.t -> Models_connect.t -> Models_binding.t list
 
+val remove_login :
+  Models_connect.kept -> behind:Models_connect.t -> is_sent:bool -> Models_binding.t list
+
 val get_in :
   Wire_models.t ->
   Models_entry.t ->

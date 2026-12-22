@@ -17,6 +17,7 @@ type key =
   | Right
   | Up
   | Down
+  | Delete  (** Ctrl+D too, for a keyboard without this key. *)
   | Letter of string
 
 type t = {
@@ -38,7 +39,7 @@ val refuses : string -> Say.t -> t
 (** A letter that does nothing here and says why. *)
 
 val read : Keymap.Input.key_event -> key option
-(** [None] for a key with Ctrl or Alt held, and for one no binding uses. *)
+(** [None] for another key with Ctrl or Alt held, and for one no binding uses. *)
 
 val find : t list -> key -> act option
 

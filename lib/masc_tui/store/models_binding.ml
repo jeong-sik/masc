@@ -4,7 +4,19 @@ open Masc_tui_protocol
 open Wire_models
 
 type act = Models_store.t -> Models_store.t * Models_request.t list
-type key = Enter | Escape | Tab | Back_tab | Left | Right | Up | Down | Letter of string
+
+type key =
+  | Enter
+  | Escape
+  | Tab
+  | Back_tab
+  | Left
+  | Right
+  | Up
+  | Down
+  | Delete
+  | Letter of string
+
 type t = { hint : (string * Say.t) option; keys : (key * act) list }
 
 let pair shown ~ko ~en keys = { hint = Some (shown, Say.make ~ko ~en); keys }
@@ -13,10 +25,12 @@ let on ?key shown ~ko ~en act =
   pair shown ~ko ~en [ (Option.value key ~default:(Letter shown), act) ]
 
 let read (event : Keymap.Input.key_event) =
-  if event.mods.ctrl || event.mods.alt then None
+  if event.mods.ctrl || event.mods.alt then
+    if event.key = Char "d" && not event.mods.alt then Some Delete else None
   else
     match event.key with
     | Char letter -> Some (Letter letter)
+    | Delete -> Some Delete
     | Enter -> Some Enter
     | Escape -> Some Escape
     | Tab -> Some (if event.mods.shift then Back_tab else Tab)
@@ -24,7 +38,7 @@ let read (event : Keymap.Input.key_event) =
     | Right -> Some Right
     | Up -> Some Up
     | Down -> Some Down
-    | Backspace | Delete | Insert | Home | End | Page_up | Page_down | Function _ -> None
+    | Backspace | Insert | Home | End | Page_up | Page_down | Function _ -> None
 
 let find bindings key = List.find_map (fun binding -> List.assoc_opt key binding.keys) bindings
 

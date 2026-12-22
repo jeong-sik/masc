@@ -46,3 +46,8 @@ val disconnect_title : Wire_models.t -> account:string -> Say.t
 
 val disconnect_about :
   Wire_models.t -> account:string -> Models_panel.cost -> Models_sentence.t list
+
+(** {1 Removing a login} *)
+
+val remove_title : Models_connect.kept -> Say.t
+val remove_about : Models_connect.kept -> is_sent:bool -> Models_sentence.t list

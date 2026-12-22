@@ -22,12 +22,17 @@ type t =
   | Get_in of { entry : Models_entry.t; behind : Models_connect.t option }
   | Check of Models_check.t
   | Disconnect of { account : string; cost : cost }
+  | Remove_login of {
+      kept : Models_connect.kept;
+      behind : Models_connect.t;
+      is_sent : bool;
+    }
 
 let takes_text = function
   | Model _ | Keepers _ | Orders _ | Value _ -> true
   | Connect connect -> Models_connect.takes_text connect
   | Get_in { entry; _ } -> Models_entry.takes_text entry
-  | Menu _ | Check _ | Disconnect _ -> false
+  | Menu _ | Check _ | Disconnect _ | Remove_login _ -> false
 
 (* {1 Lists} *)
 
@@ -109,7 +114,7 @@ let follow ~before ~after = function
       in
       Orders { finder with cursor }
   | Connect connect -> Connect (Models_connect.follow ~before ~after connect)
-  | (Menu _ | Value _ | Get_in _ | Check _ | Disconnect _) as panel -> panel
+  | (Menu _ | Value _ | Get_in _ | Check _ | Disconnect _ | Remove_login _) as panel -> panel
 
 (* {1 The menu of a line} *)
 

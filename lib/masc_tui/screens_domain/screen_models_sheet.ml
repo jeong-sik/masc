@@ -181,3 +181,5 @@ let window view : Models_panel.t -> Screen_models_window.t = function
   | Get_in { entry; behind = _ } -> Screen_models_connect.get_in view entry
   | Check check -> Screen_models_check.window view check
   | Disconnect { account; cost } -> Screen_models_connect.disconnect view ~account cost
+  | Remove_login { kept; is_sent; behind = _ } ->
+      Screen_models_connect.remove_login view kept ~is_sent

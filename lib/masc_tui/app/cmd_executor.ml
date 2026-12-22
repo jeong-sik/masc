@@ -3297,6 +3297,8 @@ let execute_post t ~epoch req =
         | Cmd.Post_model_login { attempt; request; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_model_login { attempt; request; result })
+        | Cmd.Post_model_login_removal _ ->
+            Some (Msg.Reply_model_login_removal (post_ack t ~path ~body))
         | Cmd.Post_setup_account_key { integration_id; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_setup_account_key { integration_id; result })

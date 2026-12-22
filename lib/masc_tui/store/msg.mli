@@ -433,6 +433,7 @@ type http_reply =
       request : Wire_model_login.request;
       result : (unit, http_error) result;
     }
+  | Reply_model_login_removal of (unit, http_error) result
   | Reply_runtime_accounts of
       (Wire_runtime.provider_usage_windows, http_error) result
   | Reply_keeper_costs of (Wire_runtime.keeper_costs_window, http_error) result

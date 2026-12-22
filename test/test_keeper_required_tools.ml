@@ -5,7 +5,23 @@ module Required = Keeper_required_tools
 let write path value = Out_channel.with_open_bin path (fun ch -> output_string ch value)
 let quoted s = "'" ^ String.concat "'\"'\"'" (String.split_on_char '\'' s) ^ "'"
 
-let test_required_candidate_delivery () =
+let good = "good.tool-fixture"
+let binding = "binding.tool-fixture"
+
+type candidates =
+  { env : Eio_unix.Stdenv.base
+  ; sw : Eio.Switch.t
+  ; root : string
+  ; unsupported : Exact_output_fixture.test_server
+  ; supported : Exact_output_fixture.test_server
+  ; native_marker : string
+  ; tool : Agent_core.Tool.t
+  }
+
+(* [binding] and [good] call one model name, whose catalog row takes no tools on
+   the first and takes them on the second. [more] adds tables, given the command
+   of an official client that leaves [native_marker] when it starts. *)
+let with_candidates ?(more = fun ~native_command:_ -> "") f =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   let previous = Runtime.For_testing.snapshot () in
@@ -34,35 +50,37 @@ let test_required_candidate_delivery () =
   (match Llm_provider.Model_catalog.load_file catalog_path with
    | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))) | Error e -> fail e);
   let config_path = Filename.concat root "runtime.toml" in
-  let config_text default = Printf.sprintf {|[runtime]
-default = %S
+  write config_path (Printf.sprintf {|[runtime]
+default = "required_tools_fixture"
 [providers.binding]
 protocol = "openai-compatible-http"
 endpoint = %S
 [providers.good]
 protocol = "openai-compatible-http"
 endpoint = %S
-[providers.native]
-protocol = "claude-code"
-command = %S
-[models.sample]
-api-name = "tool-fixture"
+[runtime.orders.required_tools_fixture]
+steps = [
+  { service = "binding", model = "tool-fixture" },
+  { service = "good", model = "tool-fixture" },
+]
+[runtime.orders.unsupported_tools_fixture]
+steps = [
+  { service = "binding", model = "tool-fixture" },
+  { service = "good", model = "no-tools-model" },
+]
+[runtime.services.binding.models.tool-fixture]
 max-context = 200000
 tools-support = true
 streaming = false
-[models.no_tools]
-api-name = "tool-fixture"
+[runtime.services.good.models.tool-fixture]
 max-context = 200000
-tools-support = false
-[binding.sample]
-[good.sample]
-[native.no_tools]
-[runtime.lanes.required_tools_fixture]
-candidates = ["native.no_tools", "binding.sample", "good.sample"]
-[runtime.lanes.unsupported_tools_fixture]
-candidates = ["native.no_tools", "binding.sample"]
-|} default unsupported.base_url supported.base_url native_command in
-  write config_path (config_text "good.sample");
+tools-support = true
+streaming = false
+[runtime.services.good.models.no-tools-model]
+max-context = 200000
+tools-support = true
+streaming = false
+%s|} unsupported.base_url supported.base_url (more ~native_command));
   (match Runtime.init_default_degraded_report ~config_path with
    | Ok Runtime.Initialized -> ()
    | Ok (Runtime.Initialized_degraded _) -> fail "fixture must resolve every candidate"
@@ -71,6 +89,54 @@ candidates = ["native.no_tools", "binding.sample"]
     ~descriptor:(Agent_core.Tool.ordinary_descriptor Agent_core.Tool_contract.Concurrent)
     ~name:"fixture_tool" ~description:"Offered callable tool." ~parameters:[]
     (fun _ -> Ok {Agent_core.Types.content="fixture result"; content_blocks = None; _meta = None}) in
+  f { env; sw; root; unsupported; supported; native_marker; tool }
+
+(* Only [models] and a binding table can say that the model of an official
+   client takes no tools. *)
+let test_a_client_whose_model_takes_no_tools_is_passed_over () =
+  let more ~native_command = Printf.sprintf {|[providers.native]
+protocol = "claude-code"
+command = %S
+[models.no_tools]
+api-name = "tool-fixture"
+max-context = 200000
+tools-support = false
+[native.no_tools]
+[runtime.lanes.client_without_tools_fixture]
+candidates = ["native.no_tools", "good.tool-fixture"]
+|} native_command in
+  with_candidates ~more
+  @@ fun { env; sw; root; supported; native_marker; tool; unsupported = _ } ->
+  let errors = ref [] in
+  (match
+     Keeper_turn_driver.run_named
+       ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "client-without-tools" })
+       ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+       ~runtime_id:"client_without_tools_fixture" ~keeper_name:"client-without-tools"
+       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
+       ~system_prompt:"Tool requirement dispatch fixture." ~goal:"Answer the request."
+       ~tools:[ tool ] ~agent_core_tools:[ tool ] ~tool_requirement:Required.Required
+       ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
+         errors := (runtime_id, dispatch, error) :: !errors)
+       ~sw ~net:env#net ()
+   with
+   | Ok result -> check string "the next candidate answers" good result.selected_runtime_id
+   | Error error -> fail (Agent_core.Error.to_string error));
+  (match !errors with
+   | [ (runtime_id, dispatch, error) ] ->
+     check string "the client is the one passed over" "native.no_tools" runtime_id;
+     check bool "it is refused before dispatch" true
+       (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
+     check bool "the refusal is about its model, not its binding" true
+       (Option.map (fun (failure : Required.failure) -> failure.reason) (Required.of_core_error error)
+        = Some Required.Model_tools_disabled)
+   | errors -> failf "expected one refusal, got %d" (List.length errors));
+  check bool "the client never launched" false (Sys.file_exists native_marker);
+  check int "the next candidate received one request" 1 (Exact_output_fixture.post_count supported)
+
+let test_required_candidate_delivery () =
+  with_candidates
+  @@ fun { env; sw; root; unsupported; supported; tool; native_marker = _ } ->
   let errors = ref [] in
   let run ?provider_config_transform ?output_contract ~tool_requirement ~tools runtime_id =
     Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id ~keeper_name:"required-tools-proof"
@@ -80,7 +146,7 @@ candidates = ["native.no_tools", "binding.sample"]
       ~on_runtime_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error -> errors := (runtime_id,dispatch,error) :: !errors)
       ~sw ~net:env#net () in
   (match run ~tool_requirement:Required.Required ~tools:[tool] "required_tools_fixture" with
-   | Ok result -> check string "declared supported candidate selected" "good.sample" result.selected_runtime_id
+   | Ok result -> check string "declared supported candidate selected" good result.selected_runtime_id
    | Error e -> fail (Agent_core.Error.to_string e));
   let classified = List.rev !errors |> List.map (fun (runtime_id,_dispatch,error) ->
     match Required.of_core_error error with
@@ -88,9 +154,8 @@ candidates = ["native.no_tools", "binding.sample"]
     | None -> fail "candidate lost typed tool support reason") in
   check bool "tool-surface refusals are reported as rejected before dispatch, never as the candidate's answer" true
     (List.for_all (fun (_,dispatch,_) -> dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch) !errors);
-  check bool "execution-owner and binding refusals remain distinct" true
-    (classified=["native.no_tools",Required.Model_tools_disabled;"binding.sample",Required.Binding_tools_unsupported]);
-  check bool "unsupported native owner never launched" false (Sys.file_exists native_marker);
+  check bool "the binding that takes no tools is the one refused" true
+    (classified=[binding,Required.Binding_tools_unsupported]);
   check int "unsupported binding performed no HTTP POST" 0 (Exact_output_fixture.post_count unsupported);
   check int "next declared provider received one request" 1 (Exact_output_fixture.post_count supported);
   let body = List.hd (Exact_output_fixture.request_bodies supported) |> Yojson.Safe.from_string in
@@ -111,24 +176,24 @@ candidates = ["native.no_tools", "binding.sample"]
        (Runtime.lanes ())
    with
    | Some lane -> check (list string) "all resolved candidates are actually unsupported"
-       ["native.no_tools";"binding.sample"] (Runtime_lane.ordered_candidates lane)
+       [binding;"good.no-tools-model"] (Runtime_lane.ordered_candidates lane)
    | None -> fail "unsupported fixture lane disappeared");
   run ~tool_requirement:Required.Required ~tools:[tool] "unsupported_tools_fixture"
   |> expect Required.Binding_tools_unsupported;
-  run ~tool_requirement:Required.Required ~tools:[] "good.sample" |> expect Required.No_tools_supplied;
+  run ~tool_requirement:Required.Required ~tools:[] good |> expect Required.No_tools_supplied;
   let transform (cfg:Llm_provider.Provider_config.t) =
     Ok {cfg with model_id="no-tools-model";model_capabilities_override=None} in
-  run ~provider_config_transform:transform ~tool_requirement:Required.Required ~tools:[tool] "good.sample"
+  run ~provider_config_transform:transform ~tool_requirement:Required.Required ~tools:[tool] good
   |> expect Required.Binding_tools_unsupported;
   check int "all refused attempts leave successful peer count unchanged" 1 (Exact_output_fixture.post_count supported);
-  (match run ~tool_requirement:Required.Optional ~tools:[] "binding.sample" with
+  (match run ~tool_requirement:Required.Optional ~tools:[] binding with
    | Ok _ -> () | Error e -> fail (Agent_core.Error.to_string e));
   check int "ordinary tool-free call remains valid" 1 (Exact_output_fixture.post_count unsupported);
   let preset_json (cfg:Llm_provider.Provider_config.t) =
     Ok {cfg with response_format=Agent_core.Types.JsonMode} in
   (match run ~provider_config_transform:preset_json
      ~output_contract:Keeper_turn_driver.Tool_verdict
-     ~tool_requirement:Required.Required ~tools:[tool] "good.sample" with
+     ~tool_requirement:Required.Required ~tools:[tool] good with
    | Ok _ -> () | Error e -> fail (Agent_core.Error.to_string e));
   let body = Exact_output_fixture.request_bodies supported |> List.rev |> List.hd
     |> Yojson.Safe.from_string in
@@ -138,14 +203,14 @@ candidates = ["native.no_tools", "binding.sample"]
      (workspace_metric_hooks.ml), so a requirement the wrapper drops is a
      requirement the verdict tool never had. The turn itself fails: Required
      refuses the only candidate before dispatch, which is the point -- left
-     Optional this runtime is dispatched with its tools replaced by [] and no
-     channel left to report a verdict on. *)
+     Optional this runtime is dispatched though its model takes no tools, and
+     no channel is left to report a verdict on. *)
   let rejected_dispatches = ref 0 in
   let invalid_schema_result =
     Keeper_turn_driver_wrappers.run_named_with_masc_tools
       ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "invalid-schema-wrapper" })
       ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
-      ~runtime_id:"native.no_tools" ~keeper_name:"invalid-schema-wrapper"
+      ~runtime_id:binding ~keeper_name:"invalid-schema-wrapper"
       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
       ~system_prompt:"Invalid schema fixture." ~goal:"Answer the request."
       ~masc_tools:[ { Masc_domain.name = "broken_tool"; description = "Bad schema"
@@ -165,7 +230,7 @@ candidates = ["native.no_tools", "binding.sample"]
   let wrapper_attempts = ref [] in
   ignore
     (Keeper_turn_driver_wrappers.run_named_with_masc_tools ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-wrapper" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
-       ~runtime_id:"native.no_tools" ~keeper_name:"required-tools-wrapper"
+       ~runtime_id:binding ~keeper_name:"required-tools-wrapper"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root) ~system_prompt:"Wrapper requirement fixture."
        ~goal:"Answer the request."
        ~masc_tools:
@@ -182,18 +247,17 @@ candidates = ["native.no_tools", "binding.sample"]
   (match List.rev !wrapper_attempts with
    | (runtime_id, dispatch, error) :: _ ->
      check string "the wrapper carries the requirement to the refused runtime"
-       "native.no_tools" runtime_id;
+       binding runtime_id;
      check bool "wrapper refusal is reported before dispatch" true
        (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
      (match Required.of_core_error error with
       | Some failure ->
         check bool "typed tool reason survives the wrapper" true
-          (failure.Required.reason = Required.Model_tools_disabled)
+          (failure.Required.reason = Required.Binding_tools_unsupported)
       | None -> fail "wrapper refusal lost its typed tool reason")
    | [] ->
      fail "the wrapper dropped tool_requirement: a tools-disabled runtime was admitted");
-  check bool "wrapper refusal never launched the native client" false
-    (Sys.file_exists native_marker)
+  check int "neither wrapper call reached the binding" 1 (Exact_output_fixture.post_count unsupported)
 
 let test_frozen_runtime_media_survives_registry_replacement () =
   List.iter (fun (label,initial,replacement,present) ->
@@ -225,16 +289,19 @@ let test_frozen_runtime_media_survives_registry_replacement () =
        Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers)
      | Error error -> fail error);
     let path=Filename.concat root "runtime.toml" in
+    let image_runtime = "image.frozen-image-model" in
     let config_text image present =
-      Printf.sprintf "[runtime]\ndefault=%S\n"
-        (if present then "image.sample" else "standby.sample")
-      ^ (if present then Printf.sprintf
-          "[providers.image]\nprotocol=\"openai-compatible-http\"\nendpoint=%S\n" server.base_url else "")
-      ^ Printf.sprintf "[providers.standby]\nprotocol=\"openai-compatible-http\"\nendpoint=%S\n" server.base_url
-      ^ "[models.sample]\napi-name=\"frozen-image-model\"\nmax-context=200000\ntools-support=true\nstreaming=false\n"
-      ^ (match image with None -> "" | Some value ->
-          "[models.sample.capabilities]\nsupports-image-input=" ^ string_of_bool value ^ "\n")
-      ^ (if present then "[image.sample]\n" else "") ^ "[standby.sample]\n" in
+      let services = if present then ["image";"standby"] else ["standby"] in
+      let step service = Printf.sprintf "{ service = %S, model = \"frozen-image-model\" }" service in
+      let tables service =
+        let model = Printf.sprintf "runtime.services.%s.models.frozen-image-model" service in
+        Printf.sprintf "[providers.%s]\nprotocol=\"openai-compatible-http\"\nendpoint=%S\n" service server.base_url
+        ^ Printf.sprintf "[%s]\nmax-context=200000\ntools-support=true\nstreaming=false\n" model
+        ^ (match image with None -> "" | Some value ->
+            Printf.sprintf "[%s.capabilities]\nsupports-image-input=%b\n" model value) in
+      Printf.sprintf "[runtime]\ndefault=\"main\"\n[runtime.orders.main]\nsteps=[%s]\n"
+        (String.concat ", " (List.map step services))
+      ^ String.concat "" (List.map tables services) in
     let reload image present =
       write path (config_text image present);
       match Runtime.init_default ~config_path:path with Ok () -> () | Error error -> fail error in
@@ -265,19 +332,19 @@ let test_frozen_runtime_media_survives_registry_replacement () =
     (match Keeper_turn_driver.run_named
        ~input_source:(Keeper_request_source.Keeper_history {trace_id="frozen-media-proof"})
        ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
-       ~runtime_id:"image.sample" ~keeper_name:"frozen-media-proof" ~base_path:root ~media_store
+       ~runtime_id:image_runtime ~keeper_name:"frozen-media-proof" ~base_path:root ~media_store
        ~system_prompt:"Keep the selected runtime's input contract."
        ~goal:"Inspect the image." ~goal_blocks:[image] ~tools:[image_tool] ~agent_core_tools:[image_tool]
        ~project_for_runtime ~provider_config_transform ~sw ~net:env#net () with
      | Error error -> failf "%s: %s" label (Agent_core.Error.to_string error)
-     | Ok result -> check string "dispatch remains attributed to the selected runtime" "image.sample" result.selected_runtime_id);
+     | Ok result -> check string "dispatch remains attributed to the selected runtime" image_runtime result.selected_runtime_id);
     let runtime=Option.get !selected in
     check bool "the captured runtime retains its model after reload" expected
       (Runtime_agent.runtime_accepts_image_input ~runtime);
     check (option bool) "the live registry really changed or removed the same runtime"
       (if present then Some (replacement=Some true) else None)
       (Option.map (fun runtime -> Runtime_agent.runtime_accepts_image_input ~runtime)
-         (Runtime.get_runtime_by_id "image.sample"));
+         (Runtime.get_runtime_by_id image_runtime));
     let bodies=Exact_output_fixture.request_bodies server in
     check int "only an admitted image reader executes" (if expected then 1 else 0) !tool_calls;
     check int "preflight reaches the fake provider with the frozen policy" (if expected then 2 else 1) (List.length bodies);
@@ -301,7 +368,7 @@ let test_frozen_runtime_media_survives_registry_replacement () =
     if not expected then (
       let config=Runtime_agent.default_config ~media_store ~name:"direct-frozen-media"
         ~provider_cfg:(Option.get !transformed) ~system_prompt:"Frozen preflight boundary" ~tools:[] in
-      let config={config with runtime_id=Some "image.sample";input_runtime=Some runtime} in
+      let config={config with runtime_id=Some image_runtime;input_runtime=Some runtime} in
       (match Runtime_agent.run_blocks ~sw ~net:env#net ~config
                ~execution_capture:(Runtime_agent.execution_capture config) [Agent_core.Types.Text "Inspect the image.";image]
              |> Result.map_error Runtime_agent.run_failure_error with
@@ -313,7 +380,7 @@ let test_frozen_runtime_media_survives_registry_replacement () =
     if initial=Some true && replacement=Some false && present then (
       let config=Runtime_agent.default_config ~media_store ~name:"id-only-media"
         ~provider_cfg:(Option.get !transformed) ~system_prompt:"Existing ID-only boundary" ~tools:[] in
-      let config={config with runtime_id=Some "image.sample"} in
+      let config={config with runtime_id=Some image_runtime} in
       (match Runtime_agent.run_blocks ~sw ~net:env#net ~config
                ~execution_capture:(Runtime_agent.execution_capture config) [Agent_core.Types.Text "Inspect the image.";image]
              |> Result.map_error Runtime_agent.run_failure_error with
@@ -384,15 +451,12 @@ let test_unclosed_native_candidate_skipped_when_accounts_present () =
 protocol = "claude-code"
 command = %S
 account-home = %S
-[models.claude_sample]
-api-name = "claude-fixture"
+[runtime.services.claude-code.models.claude-fixture]
 max-context = 400000
-tools-support = true
-[claude.claude_sample]
-|} codex_command home, "\"claude.claude_sample\", "
+|} codex_command home, {|{ service = "claude-code", model = "claude-fixture" }, |}
     in
     write config_path (Printf.sprintf {|[runtime]
-default = "good.sample"
+default = "good"
 [providers.codex]
 protocol = "codex-app-server"
 command = %S
@@ -400,30 +464,24 @@ command = %S
 [providers.good]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.codex_sample]
-api-name = "codex-fixture"
+[runtime.services.codex.models.codex-fixture]
 max-context = 400000
-tools-support = true
-[models.codex_second]
-api-name = "codex-fixture"
+[runtime.services.codex.models.codex-second]
 max-context = 400000
-tools-support = true
-[models.sample]
-api-name = "tool-fixture"
+[runtime.services.good.models.tool-fixture]
 max-context = 200000
 tools-support = true
 streaming = false
-[codex.codex_sample]
-[codex.codex_second]
-[good.sample]
-%s[runtime.lanes.native_fallback_fixture]
-candidates = ["codex.codex_sample", %s"good.sample"]
-[runtime.lanes.sole_codex_fixture]
-candidates = ["codex.codex_sample"]
-[runtime.lanes.all_unclosed_fixture]
-candidates = ["codex.codex_sample", "codex.codex_second"]
-[runtime.lanes.deferred_native_fallback_fixture]
-candidates = ["good.sample", "codex.codex_sample"]
+%s[runtime.orders.good]
+steps = [{ service = "good", model = "tool-fixture" }]
+[runtime.orders.native_fallback_fixture]
+steps = [{ service = "codex", model = "codex-fixture" }, %s{ service = "good", model = "tool-fixture" }]
+[runtime.orders.sole_codex_fixture]
+steps = [{ service = "codex", model = "codex-fixture" }]
+[runtime.orders.all_unclosed_fixture]
+steps = [{ service = "codex", model = "codex-fixture" }, { service = "codex", model = "codex-second" }]
+[runtime.orders.deferred_native_fallback_fixture]
+steps = [{ service = "good", model = "tool-fixture" }, { service = "codex", model = "codex-fixture" }]
 [runtime.assignments]
 unset-native-keeper = "native_fallback_fixture"
 sole-codex-keeper = "sole_codex_fixture"
@@ -491,16 +549,16 @@ explicit-full-keeper = "native_fallback_fixture"
   let unset_errors = ref [] in
   (match run_for ~errors:unset_errors "unset-native-keeper" with
    | Ok result ->
-     check string "unset profile skips codex and selects fallback" "good.sample" result.selected_runtime_id;
+     check string "unset profile skips codex and selects fallback" good result.selected_runtime_id;
      check string "projected runtime agrees with the admitted client" selected_unset result.selected_runtime_id
    | Error e -> fail (Agent_core.Error.to_string e));
   (match List.rev !unset_errors with
    | [ (runtime_id, dispatch, error) ] ->
-     check string "skipped runtime id" "codex.codex_sample" runtime_id;
+     check string "skipped runtime id" "codex.codex-fixture" runtime_id;
      check bool "skipped before dispatch" true (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
      (match Required.of_core_error error with
       | Some failure ->
-        check string "failure runtime id" "codex.codex_sample" failure.Required.runtime_id;
+        check string "failure runtime id" "codex.codex-fixture" failure.Required.runtime_id;
         check bool "failure reason is Native_tools_cannot_be_disabled" true
           (failure.Required.reason = Required.Native_tools_cannot_be_disabled)
       | None -> fail (Agent_core.Error.to_string error))
@@ -620,14 +678,14 @@ explicit-full-keeper = "native_fallback_fixture"
    | Ok result -> failf "all-unclosed lane unexpectedly ran on %s" result.selected_runtime_id);
   (match List.rev !all_unclosed_errors with
    | [ (first_id, first_dispatch, first_error); (second_id, second_dispatch, second_error) ] ->
-     check string "first unclosed candidate skipped" "codex.codex_sample" first_id;
+     check string "first unclosed candidate skipped" "codex.codex-fixture" first_id;
      check bool "first skip before dispatch" true
        (first_dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
      check bool "first skip reason is Native_tools_cannot_be_disabled" true
        (match Required.of_core_error first_error with
         | Some { Required.reason = Required.Native_tools_cannot_be_disabled; _ } -> true
         | Some _ | None -> false);
-     check string "second unclosed candidate terminal" "codex.codex_second" second_id;
+     check string "second unclosed candidate terminal" "codex.codex-second" second_id;
      check bool "second refusal before dispatch" true
        (second_dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
      check bool "second refusal is keeper.tools.native InvalidConfig" true
@@ -641,8 +699,8 @@ explicit-full-keeper = "native_fallback_fixture"
   let resumed_hint =
     Keeper_turn_driver.For_testing.make_deferred_runtime_lane
       ~assignment_id:"deferred_native_fallback_fixture"
-      ~failed_runtime_id:"good.sample"
-      ~next_runtime_id:"codex.codex_sample"
+      ~failed_runtime_id:good
+      ~next_runtime_id:"codex.codex-fixture"
       ~later_runtime_ids:[]
       ~failure:(Agent_core.Error.Internal "prior transient failure")
     |> Keeper_turn_driver.resumed_runtime_lane
@@ -666,12 +724,12 @@ explicit-full-keeper = "native_fallback_fixture"
        ~sw ~net:env#net ()
    with
    | Ok result ->
-     check string "deferred resumed walk skips untried codex for Failed_last good.sample"
-       "good.sample" result.selected_runtime_id
+     check string "deferred resumed walk skips untried codex for Failed_last good"
+       good result.selected_runtime_id
    | Error e -> fail (Agent_core.Error.to_string e));
   (match List.rev !deferred_errors with
    | [ (runtime_id, dispatch, error) ] ->
-     check string "deferred skipped runtime id" "codex.codex_sample" runtime_id;
+     check string "deferred skipped runtime id" "codex.codex-fixture" runtime_id;
      check bool "deferred skip before dispatch" true
        (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
      check bool "deferred skip reason is Native_tools_cannot_be_disabled" true
@@ -685,6 +743,7 @@ explicit-full-keeper = "native_fallback_fixture"
 
 let () = Alcotest.run "Required tool delivery across runtime candidates"
   ["actual-dispatch",[
-    test_case "skip unsupported owners and bindings before dispatch" `Quick test_required_candidate_delivery;
+    test_case "skip unsupported bindings before dispatch" `Quick test_required_candidate_delivery;
+    test_case "skip a client whose model takes no tools" `Quick test_a_client_whose_model_takes_no_tools_is_passed_over;
     test_case "selected media and tool policy survives registry replacement" `Quick test_frozen_runtime_media_survives_registry_replacement;
     test_case "skip unclosed native candidate when accounts exist" `Quick test_unclosed_native_candidate_skipped_when_accounts_present]]

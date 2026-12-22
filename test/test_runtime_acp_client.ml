@@ -310,24 +310,24 @@ command = "vibe-acp"
 strip-env = ["MISTRAL_API_KEY"]
 mode = "auto-approve"
 
-[models.m_agy]
-api-name = "gemini-4-neon-high"
-max-context = 1048576
-
-[models.m_kimi]
-api-name = "kimi-code/k3.1-pro"
-max-context = 1048576
-
-[models.m_vibe]
-api-name = "mistral-medium-3.5"
-max-context = 262144
-
-[agy_test.m_agy]
-[kimi_test.m_kimi]
-[vibe_test.m_vibe]
-
 [runtime]
-default = "agy_test.m_agy"
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "antigravity", model = "gemini-4-neon-high" },
+  { service = "kimi_code", model = "kimi-code/k3.1-pro" },
+  { service = "mistral_vibe", model = "mistral-medium-3.5" },
+]
+
+[runtime.services.antigravity.models.gemini-4-neon-high]
+max-context = 1048576
+
+[runtime.services.kimi_code.models."kimi-code/k3.1-pro"]
+max-context = 1048576
+
+[runtime.services.mistral_vibe.models."mistral-medium-3.5"]
+max-context = 262144
 |}
   in
   let cfg =
@@ -347,11 +347,11 @@ default = "agy_test.m_agy"
     | Some _ -> failf "%s did not materialize as Runtime_execution.Acp" id
     | None -> failf "missing materialized runtime %s" id
   in
-  let agy = find_acp "agy_test.m_agy" in
+  let agy = find_acp "agy_test.gemini-4-neon-high" in
   check bool "agy driver" true (Runtime_acp_client.equal_driver Antigravity agy.driver);
-  let kimi = find_acp "kimi_test.m_kimi" in
+  let kimi = find_acp "kimi_test.kimi-code-k3.1-pro" in
   check bool "kimi driver" true (Runtime_acp_client.equal_driver Kimi_code kimi.driver);
-  let vibe = find_acp "vibe_test.m_vibe" in
+  let vibe = find_acp "vibe_test.mistral-medium-3.5" in
   check bool "vibe driver" true (Runtime_acp_client.equal_driver Mistral_vibe vibe.driver);
   check (list string) "vibe strip_env" [ "MISTRAL_API_KEY" ] vibe.strip_env;
   check (option string) "vibe mode" (Some "auto-approve") vibe.mode
@@ -390,39 +390,33 @@ args = ["acp"]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[models.m_http]
-api-name = "test-model"
-max-context = 8192
-agent-compaction-threshold = 0.95
-
-[models.m_kimi]
-api-name = "kimi-code/k3.1-pro"
-max-context = 400000
-agent-compaction-threshold = 0.95
-
-[models.m_vibe]
-api-name = "mistral-large-4"
-max-context = 400000
-agent-compaction-threshold = 0.95
-
-[models.m_agy]
-api-name = "gemini-4-neon-high"
-max-context = 400000
-agent-compaction-threshold = 0.95
-
-[models.m_muse]
-api-name = "muse-spark-1.3"
-max-context = 400000
-agent-compaction-threshold = 0.95
-
-[kimi_test.m_kimi]
-[vibe_test.m_vibe]
-[agy_test.m_agy]
-[muse_test.m_muse]
-[http_test.m_http]
-
 [runtime]
-default = "muse_test.m_muse"
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "muse_code", model = "muse-spark-1.3", agent-compaction-threshold = 0.95 },
+  { service = "kimi_code", model = "m_kimi", agent-compaction-threshold = 0.95 },
+  { service = "mistral_vibe", model = "m_vibe", agent-compaction-threshold = 0.95 },
+  { service = "antigravity", model = "m_agy", agent-compaction-threshold = 0.95 },
+  { service = "http_test", model = "m_http", agent-compaction-threshold = 0.95 },
+]
+
+[runtime.services.muse_code.models."muse-spark-1.3"]
+max-context = 400000
+
+[runtime.services.kimi_code.models.m_kimi]
+max-context = 400000
+
+[runtime.services.mistral_vibe.models.m_vibe]
+max-context = 400000
+
+[runtime.services.antigravity.models.m_agy]
+max-context = 400000
+
+[runtime.services.http_test.models.m_http]
+max-context = 8192
+tools-support = false
 |}
   in
   let cfg =
@@ -435,17 +429,17 @@ default = "muse_test.m_muse"
   in
   let runtimes, dropped = Runtime_instance.partition_bindings cfg cfg.bindings in
   check (list string) "muse takes the point"
-    [ "muse_test.m_muse" ]
+    [ "muse_test.muse-spark-1.3-agent-compaction-threshold-0.95" ]
     (List.map (fun (rt : Runtime_instance.t) -> rt.id) runtimes);
   check (list string) "agy, kimi, vibe and an HTTP lane are dropped with the reason"
-    [ "model \"m_agy\" declares agent-compaction-threshold, but the antigravity host takes \
-       no compaction point"
-    ; "model \"m_http\" declares agent-compaction-threshold, but protocol \
-       openai-compatible-http starts no ACP host to take it"
-    ; "model \"m_kimi\" declares agent-compaction-threshold, but the kimi_code host takes \
-       no compaction point"
-    ; "model \"m_vibe\" declares agent-compaction-threshold, but the mistral_vibe host takes \
-       no compaction point"
+    [ "model \"m_agy-agent-compaction-threshold-0.95\" declares agent-compaction-threshold, \
+       but the antigravity host takes no compaction point"
+    ; "model \"m_http-agent-compaction-threshold-0.95\" declares agent-compaction-threshold, \
+       but protocol openai-compatible-http starts no ACP host to take it"
+    ; "model \"m_kimi-agent-compaction-threshold-0.95\" declares agent-compaction-threshold, \
+       but the kimi_code host takes no compaction point"
+    ; "model \"m_vibe-agent-compaction-threshold-0.95\" declares agent-compaction-threshold, \
+       but the mistral_vibe host takes no compaction point"
     ]
     (List.sort
        String.compare
@@ -1417,14 +1411,14 @@ driver = "muse_code"
 command = "muse"
 args = ["acp", "-c", "reasoning_effort=\"low\""]
 
-[models.m_muse]
-api-name = "muse-ember-1.0"
-max-context = 1007997
-
-[muse_test.m_muse]
-
 [runtime]
-default = "muse_test.m_muse"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "muse_code", model = "muse-ember-1.0" }]
+
+[runtime.services.muse_code.models."muse-ember-1.0"]
+max-context = 1007997
 |}
   in
   let cfg =
@@ -1446,7 +1440,7 @@ default = "muse_test.m_muse"
          exec.contributor_mode);
     check (list string) "operator args are kept as written"
       [ "acp"; "-c"; "reasoning_effort=\"low\"" ] exec.args;
-    check (list string) "a row that declares no effort adds none to the operator's"
+    check (list string) "a step that declares no effort adds none to the operator's"
       [ {|reasoning_effort="low"|} ] (effort_settings exec);
     check (option string) "model id" (Some "muse-ember-1.0")
       (Runtime_execution.model_id (Runtime_execution.Acp exec));
@@ -1455,6 +1449,46 @@ default = "muse_test.m_muse"
          (Runtime_instance.quota_scope_of_runtime runtime)
          (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Muse_code))
   | _ -> fail "expected a single materialized muse_code runtime"
+;;
+
+(* The host starts at the effort of the step that calls it. *)
+let test_muse_starts_at_the_effort_of_its_step () =
+  let parse effort =
+    Runtime_toml.parse_string
+      (Printf.sprintf
+         {|[providers.p]
+protocol = "acp"
+driver = "muse_code"
+command = "muse"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "muse_code", model = "m", effort = %S }]
+[runtime.services.muse_code.models.m]
+max-context = 1000
+|} effort)
+  in
+  List.iter
+    (fun effort ->
+       match parse effort with
+       | Error errs ->
+         failf "%s: %s" effort
+           (String.concat "; "
+              (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
+       | Ok cfg ->
+         (match Runtime_instance.partition_bindings cfg cfg.bindings with
+          | [ { execution = Runtime_execution.Acp exec; _ } ], [] ->
+            check (list string) effort [ Printf.sprintf "reasoning_effort=%S" effort ]
+              (effort_settings exec)
+          | _, _ -> failf "%s: expected one materialized muse_code runtime" effort))
+    [ "high"; "none" ];
+  (* [muse acp] starts with any string there, so MASC has to refuse it. *)
+  match parse "off" with
+  | Error (err :: _) ->
+    check string "a level Muse Code does not know is refused at load"
+      "runtime.orders.main.steps.1.effort" err.path
+  | Error [] -> fail "the unknown level was refused without a diagnostic"
+  | Ok _ -> fail "an unknown level reached the host"
 ;;
 
 (* Wherever an effort is declared, the host starts with it: the nearest
@@ -1581,12 +1615,6 @@ let test_unknown_driver_rejected () =
 protocol = "acp"
 driver = "nonexistent"
 command = "foo"
-[models.m]
-api-name = "m"
-max-context = 1000
-[bad_acp.m]
-[runtime]
-default = "bad_acp.m"
 |}
   in
   match Runtime_toml.parse_string bad with
@@ -1601,13 +1629,12 @@ let test_typed_acp_effort_and_model_selection_toml () =
 protocol = "acp"
 driver = "antigravity"
 command = "agy"
-effort = "ultra"
-[models.def]
-api-name = "default"
-max-context = 1000
-[agy_eff.def]
 [runtime]
-default = "agy_eff.def"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "antigravity", model = "default", effort = "ultra" }]
+[runtime.services.antigravity.models.default]
+max-context = 1000
 |}
   in
   (match Runtime_toml.parse_string valid_toml with
@@ -1634,6 +1661,25 @@ default = "agy_eff.def"
        check (option string) "Runtime_execution.model_id returns None for Keep_cli_default" None
          (Runtime_execution.model_id (Runtime_execution.Acp exec))
      | _ -> fail "expected single materialized ACP runtime");
+  (* ACP effort precedence SSOT: turn > step *)
+  let check_effort label expected actual =
+    check bool label true
+      (Option.equal Llm_provider.Reasoning_effort.equal expected actual)
+  in
+  let module E = Llm_provider.Reasoning_effort in
+  check_effort "turn_effort wins over the step's"
+    (Some E.Max)
+    (Runtime_acp_client.resolve_effective_effort ~turn_effort:E.Max ~model_effort:E.High ());
+  check_effort "the step's applies when the turn says nothing"
+    (Some E.High)
+    (Runtime_acp_client.resolve_effective_effort ~model_effort:E.High ());
+  check_effort "all unset resolves to None"
+    None
+    (Runtime_acp_client.resolve_effective_effort ())
+;;
+
+(* An effort in the account's own table. *)
+let test_an_acp_account_states_an_effort () =
   let invalid_effort =
     {|
 [providers.bad_eff]
@@ -1641,12 +1687,6 @@ protocol = "acp"
 driver = "antigravity"
 command = "agy"
 effort = "turbo"
-[models.m]
-api-name = "m"
-max-context = 1000
-[bad_eff.m]
-[runtime]
-default = "bad_eff.m"
 |}
   in
   (match Runtime_toml.parse_string invalid_effort with
@@ -1663,12 +1703,12 @@ protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
 effort = "off"
-[models.m]
-api-name = "m"
-max-context = 1000
-[vibe_off.m]
 [runtime]
-default = "vibe_off.m"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "mistral_vibe", model = "m" }]
+[runtime.services.mistral_vibe.models.m]
+max-context = 1000
 |}
   in
   (match Runtime_toml.parse_string vibe_off with
@@ -1693,12 +1733,6 @@ protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 effort = "off"
-[models.m]
-api-name = "m"
-max-context = 1000
-[kimi_off.m]
-[runtime]
-default = "kimi_off.m"
 |}
   in
   (match Runtime_toml.parse_string kimi_off with
@@ -1716,12 +1750,6 @@ protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
 effort = "auto"
-[models.m]
-api-name = "m"
-max-context = 1000
-[vibe_auto.m]
-[runtime]
-default = "vibe_auto.m"
 |}
   in
   (match Runtime_toml.parse_string vibe_auto with
@@ -1732,7 +1760,7 @@ default = "vibe_auto.m"
        err.message
    | Error [] -> fail "expected error list for mistral_vibe effort=\"auto\""
    | Ok _ -> fail "unknown effort=\"auto\" must remain fail-closed");
-  (* Unified ACP effort precedence SSOT: turn > binding/model > provider *)
+  (* The account's comes last: turn > step > account *)
   let check_effort label expected actual =
     check bool label true
       (Option.equal Llm_provider.Reasoning_effort.equal expected actual)
@@ -1750,10 +1778,7 @@ default = "vibe_auto.m"
     (Some E.Low)
     (Runtime_acp_client.resolve_effective_effort
        ~provider_effort:E.Low ());
-  check_effort "all unset resolves to None"
-    None
-    (Runtime_acp_client.resolve_effective_effort ());
-  (* End-to-end TOML binding > model > provider precedence check *)
+  (* End-to-end TOML step > account precedence check *)
   let layered_toml =
     {|
 [providers.kimi_prov]
@@ -1761,14 +1786,12 @@ protocol = "acp"
 driver = "kimi_code"
 command = "kimi"
 effort = "low"
-[models.m_high]
-api-name = "kimi-code/k3"
-max-context = 100000
-reasoning-effort = "high"
-[kimi_prov.m_high]
-effort = "max"
 [runtime]
-default = "kimi_prov.m_high"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "kimi_code", model = "kimi-code/k3", effort = "max" }]
+[runtime.services.kimi_code.models."kimi-code/k3"]
+max-context = 100000
 |}
   in
   match Runtime_toml.parse_string layered_toml with
@@ -1780,8 +1803,8 @@ default = "kimi_prov.m_high"
     check int "zero dropped for layered ACP effort TOML" 0 (List.length dropped);
     (match runtimes with
      | [ ({ execution = Runtime_execution.Acp exec; _ } as rt) ] ->
-       check_effort "binding effort overrides model reasoning_effort" (Some E.Max) rt.model.reasoning_effort;
-       check_effort "the runtime runs at its binding's effort" (Some E.Max) exec.effort
+       check_effort "the step's effort overrides the account's" (Some E.Max) rt.model.reasoning_effort;
+       check_effort "the runtime runs at its step's effort" (Some E.Max) exec.effort
      | _ -> fail "expected single materialized kimi_prov runtime")
 ;;
 
@@ -5097,16 +5120,24 @@ protocol = "acp"
 driver = "mistral_vibe"
 command = "vibe-acp"
 
-[models.m]
-api-name = "m"
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "antigravity", model = "m" },
+  { service = "kimi_code", model = "m" },
+  { service = "mistral_vibe", model = "m" },
+]
+
+[runtime.services.antigravity.models.m]
 max-context = 100000
 
-[agy_scope.m]
-[kimi_scope.m]
-[vibe_scope.m]
+[runtime.services.kimi_code.models.m]
+max-context = 100000
 
-[runtime]
-default = "agy_scope.m"
+[runtime.services.mistral_vibe.models.m]
+max-context = 100000
 |}
   in
   let cfg = Result.get_ok (Runtime_toml.parse_string source) in
@@ -10135,11 +10166,15 @@ let () =
             `Quick
             test_compaction_point_on_a_host_without_one_drops_the_binding
         ; test_case "muse_code row materializes" `Quick test_muse_toml_row
+        ; test_case "the Muse host starts at the effort of its step" `Quick
+            test_muse_starts_at_the_effort_of_its_step
         ; test_case "a declared effort reaches the Muse host" `Quick
             test_muse_declared_effort_reaches_the_host
         ; test_case "unknown driver rejected" `Quick test_unknown_driver_rejected
         ; test_case "typed ACP effort and default model_selection TOML boundary" `Quick
             test_typed_acp_effort_and_model_selection_toml
+        ; test_case "an ACP account states an effort" `Quick
+            test_an_acp_account_states_an_effort
         ] )
     ]
 ;;

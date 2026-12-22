@@ -313,7 +313,12 @@ let test_credential_failures_carry_the_dispatch_reason () =
       Runtime_toml.parse_string
         {|
 [runtime]
-default = "cloud.first"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "cloud", model = "first-model" }]
+[runtime.services.cloud.models.first-model]
+max-context = 4096
+tools-support = true
 [providers.cloud]
 display-name = "My endpoint"
 protocol = "openai-compatible-http"
@@ -321,13 +326,6 @@ endpoint = "https://example.invalid/v1"
 [providers.cloud.credentials]
 type = "inline"
 value = "placeholder"
-[models.first]
-api-name = "first-model"
-max-context = 4096
-tools-support = true
-streaming = true
-[models.first.capabilities]
-[cloud.first]
 |}
     with
     | Ok config -> config
@@ -417,8 +415,8 @@ streaming = true
 
 (* A loopback listener that accepts and stays silent stands in for an
    endpoint that takes the request and never answers; the runtime bound to
-   it is what the two cases below verify. [binding_keys] lands inside the
-   binding table, so a case can declare [max-concurrent]. *)
+   it is what the two cases below verify. [account_keys] lands inside the
+   account's table, so a case can declare [max-concurrent]. *)
 (* Reads whatever the peer sends and never answers; returns when the peer
    goes away, which is what the client's deadline does. *)
 let read_until_the_peer_leaves flow =
@@ -478,7 +476,7 @@ let answer_the_first_request_then_fall_silent ~clock ~first_answer_after_s =
     read_until_the_peer_leaves flow
 ;;
 
-let with_endpoint_runtime ~binding_keys ~handle f =
+let with_endpoint_runtime ~account_keys ~handle f =
   Eio_main.run (fun env ->
     Eio.Switch.run (fun sw ->
       let net = env#net in
@@ -510,25 +508,23 @@ let with_endpoint_runtime ~binding_keys ~handle f =
             (Printf.sprintf
                {|
 [runtime]
-default = "silent.first"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "silent", model = "first-model" }]
+[runtime.services.silent.models.first-model]
+max-context = 4096
+tools-support = true
 [providers.silent]
 display-name = "Silent endpoint"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d/v1"
+%s
 [providers.silent.credentials]
 type = "inline"
 value = "placeholder"
-[models.first]
-api-name = "first-model"
-max-context = 4096
-tools-support = true
-streaming = true
-[models.first.capabilities]
-[silent.first]
-%s
 |}
                port
-               binding_keys)
+               account_keys)
         with
         | Ok config -> config
         | Error _ -> fail "silent endpoint fixture parses"
@@ -544,8 +540,8 @@ streaming = true
       f ~env ~sw ~runtime))
 ;;
 
-let with_silent_endpoint_runtime ~binding_keys f =
-  with_endpoint_runtime ~binding_keys ~handle:(fun ~clock:_ flow -> read_until_the_peer_leaves flow) f
+let with_silent_endpoint_runtime ~account_keys f =
+  with_endpoint_runtime ~account_keys ~handle:(fun ~clock:_ flow -> read_until_the_peer_leaves flow) f
 ;;
 
 (* Runs [verify] with [timeout_s] under a guard that turns a hang into a
@@ -612,7 +608,7 @@ let guard_s = 10.0
    verdict is [Timed_out] inside the window the command declared, not the
    guard this test holds. *)
 let test_a_silent_http_endpoint_ends_at_the_declared_timeout () =
-  with_silent_endpoint_runtime ~binding_keys:"" @@ fun ~env ~sw ~runtime ->
+  with_silent_endpoint_runtime ~account_keys:"" @@ fun ~env ~sw ~runtime ->
   verify_under_guard ~env ~sw ~timeout_s:declared_timeout_s ~guard_s runtime
   |> check_timed_out_inside
        ~label:"silent endpoint"
@@ -629,7 +625,7 @@ let test_a_silent_http_endpoint_ends_at_the_declared_timeout () =
    past the timeout, so a bound on the round trip alone would wait for it
    first and return after the window. *)
 let test_a_queued_readiness_run_ends_at_the_declared_timeout () =
-  with_silent_endpoint_runtime ~binding_keys:"max-concurrent = 1" @@ fun ~env ~sw ~runtime ->
+  with_silent_endpoint_runtime ~account_keys:"max-concurrent = 1" @@ fun ~env ~sw ~runtime ->
   let provider_cfg =
     match runtime.Runtime_instance.execution with
     | Runtime_execution.Agent_core sealed -> Masc_test_deps.api_config sealed
@@ -700,7 +696,7 @@ let test_final_response_identity () =
            (String.length body) body)
         flow
     in
-    with_endpoint_runtime ~binding_keys:"" ~handle @@ fun ~env ~sw ~runtime ->
+    with_endpoint_runtime ~account_keys:"" ~handle @@ fun ~env ~sw ~runtime ->
     match fst (verify_under_guard ~env ~sw ~timeout_s:guard_s ~guard_s runtime) with
     | None -> fail "no verification result"
     | Some result ->
@@ -717,7 +713,7 @@ let test_final_response_identity () =
 
 let test_the_timeout_is_one_window_over_both_round_trips () =
   with_endpoint_runtime
-    ~binding_keys:""
+    ~account_keys:""
     ~handle:(fun ~clock flow ->
       answer_the_first_request_then_fall_silent ~clock ~first_answer_after_s flow)
   @@ fun ~env ~sw ~runtime ->
@@ -743,10 +739,13 @@ let test_the_timeout_is_one_window_over_both_round_trips () =
 ;;
 
 let test_inventory_keeps_all_models_and_no_secrets () =
+  let first = "cloud.first-model" and second = "cloud.second-model" in
   let config =
     {|
 [runtime]
-default = "cloud.first"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "cloud", model = "first-model" }, { service = "cloud", model = "second-model" }]
 [providers.cloud]
 display-name = "My endpoint"
 protocol = "openai-compatible-http"
@@ -754,19 +753,12 @@ endpoint = "https://example.com/v1"
 [providers.cloud.credentials]
 type = "inline"
 value = "must-not-leak"
-[models.first]
-api-name = "first-model"
+[runtime.services.cloud.models.first-model]
 max-context = 4096
 tools-support = true
-streaming = true
-[models.second]
-api-name = "second-model"
+[runtime.services.cloud.models.second-model]
 max-context = 8192
 tools-support = true
-streaming = true
-[cloud.first]
-wizard-default = true
-[cloud.second]
 |}
   in
   match Runtime_toml.parse_string config with
@@ -799,27 +791,27 @@ wizard-default = true
       [ Runtime_schema.File "/private/must-not-leak"; Inline "must-not-leak" ];
     let json = Runtime_wizard_inventory.to_json config in
     let open Yojson.Safe.Util in
-    let selected = {config with default_runtime_id=Some "cloud.first";
-      lane_decls=[{Runtime_schema.id="cloud.first"; steps=[{Runtime_lane.runtime_ids=["cloud.first";"cloud.third";"cloud.second"]; order=Fixed}]}]} in
+    let selected = {config with default_runtime_id=Some first;
+      lane_decls=[{Runtime_schema.id=first; steps=[{Runtime_lane.runtime_ids=[first;"cloud.third";second]; order=Fixed}]}]} in
     check (list string) "setup retains declared fallback order rather than binding order"
-      ["cloud.first";"cloud.third";"cloud.second"]
+      [first;"cloud.third";second]
       (Runtime_wizard_inventory.to_json selected |> member "default_runtime_selection" |> to_list |> List.map to_string);
     check (list string) "unrelated bindings do not become fallbacks"
-      ["cloud.first"]
+      [first]
       (Runtime_wizard_inventory.to_json {selected with lane_decls=[]}
        |> member "default_runtime_selection" |> to_list |> List.map to_string);
     let named = {selected with default_runtime_id=Some "conversation";
-      lane_decls=[{Runtime_schema.id="conversation";steps=[{Runtime_lane.runtime_ids=["cloud.second";"cloud.first"]; order=Fixed}]}]} in
+      lane_decls=[{Runtime_schema.id="conversation";steps=[{Runtime_lane.runtime_ids=[second;first]; order=Fixed}]}]} in
     let named_json = Runtime_wizard_inventory.to_json named in
     check string "named default route remains separate" "conversation"
       (named_json |> member "default_runtime_id" |> to_string);
     check (list string) "named default projects concrete candidates in route order"
-      ["cloud.second";"cloud.first"]
+      [second;first]
       (named_json |> member "default_runtime_selection" |> to_list |> List.map to_string);
-    let shadowed = {named with default_runtime_id=Some "cloud.first";
-      lane_decls=[{Runtime_schema.id="cloud.first";steps=[{Runtime_lane.runtime_ids=["cloud.second"]; order=Fixed}]}]} in
+    let shadowed = {named with default_runtime_id=Some first;
+      lane_decls=[{Runtime_schema.id=first;steps=[{Runtime_lane.runtime_ids=[second]; order=Fixed}]}]} in
     check (list string) "lane shadow does not prepend its concrete namesake"
-      ["cloud.second"]
+      [second]
       (Runtime_wizard_inventory.to_json shadowed |> member "default_runtime_selection" |> to_list |> List.map to_string);
     let integrations = json |> member "integrations" |> to_list in
     let integration rows id =
@@ -845,7 +837,7 @@ wizard-default = true
       [Runtime_schema.File "/private/must-not-leak"; Inline "must-not-leak"];
     let declared = integration integrations "cloud" in
     check (list string) "configured provider retains both selected models"
-      [ "cloud.first"; "cloud.second" ]
+      [ first; second ]
       (declared |> member "configured_runtime_ids" |> to_list |> List.map to_string);
     check string "configured connection remains distinct" "runtime_config"
       (declared |> member "origin" |> to_string);
@@ -1019,6 +1011,44 @@ for line in sys.stdin:
 |}
 ;;
 
+let official_runtime_id ~model ~effort =
+  String.concat "-" (("fixture." ^ model) :: Option.to_list effort)
+;;
+
+(* Claude Code has no flag for [minimal] or [ultra], so a step cannot ask for
+   them. Only a [models] table can. *)
+let official_model_table ~model ~effort =
+  Printf.sprintf {|[models.%s-%s]
+api-name = %S
+max-context = 272000
+tools-support = true
+reasoning-effort = %S
+[fixture.%s-%s]
+[runtime]
+default = %S
+|} model effort model effort model effort (official_runtime_id ~model ~effort:(Some effort))
+;;
+
+let official_order ~service ~model ~effort =
+  Printf.sprintf {|[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = %S, model = %S%s }]
+[runtime.services.%s.models.%S]
+max-context = 272000
+%s|}
+    service model
+    (Option.fold ~none:"" ~some:(Printf.sprintf ", effort = %S") effort)
+    service model
+    (match effort with
+     | Some "none" ->
+       (* A step turns thinking off only for a model that says it takes that. *)
+       Printf.sprintf {|[runtime.services.%s.models.%S.capabilities]
+accepted-reasoning-efforts = ["none", "low", "medium", "high", "xhigh", "max"]
+|} service model
+     | Some _ | None -> "")
+;;
+
 let official_probes_preserve_selected_effort ~colliding_model ~stages cases () =
   let snapshot = Runtime.For_testing.snapshot () in
   let eio_state = Eio_context.snapshot_state () in
@@ -1043,24 +1073,17 @@ let official_probes_preserve_selected_effort ~colliding_model ~stages cases () =
       Unix.chmod script 0o700;
       let runtime_path = Filename.concat directory "runtime.toml" in
       let load_config ~protocol ~model ~effort =
-        let effort_field = match effort with
-          | None -> ""
-          | Some effort -> Printf.sprintf "reasoning-effort = %S\n" effort in
+        let settings = match protocol, effort with
+          | "claude-code", Some (("minimal" | "ultra") as effort) -> official_model_table ~model ~effort
+          | "claude-code", (Some _ | None) -> official_order ~service:"claude-code" ~model ~effort
+          | _, (Some _ | None) -> official_order ~service:"codex" ~model ~effort in
         Out_channel.with_open_bin runtime_path (fun out ->
           Printf.fprintf out {|
 [providers.fixture]
 protocol = %S
 command = %S
 account-home = %S
-[models.selected]
-api-name = %S
-max-context = 272000
-tools-support = true
-%s
-[fixture.selected]
-[runtime]
-default = "fixture.selected"
-|} protocol script account_home model effort_field);
+%s|} protocol script account_home settings);
         match Runtime.init_default ~config_path:runtime_path with
         | Ok () -> ()
         | Error detail -> fail detail in
@@ -1092,7 +1115,7 @@ accepted_reasoning_efforts = ["low"]
       List.iter (fun (protocol, model, effort, expected) ->
         load_config ~protocol ~model ~effort;
         install_colliding_catalog ();
-        let selected = match Runtime.get_runtime_by_id "fixture.selected" with
+        let selected = match Runtime.get_runtime_by_id (official_runtime_id ~model ~effort) with
           | Some runtime -> runtime
           | None -> fail "selected official fixture must resolve" in
         List.iter (function
@@ -1251,22 +1274,21 @@ let claude_refusal_verifications ?(on_key_file = false) steps_per_case =
         let runtime_path = Filename.concat case_dir "runtime.toml" in
         Out_channel.with_open_bin runtime_path (fun out ->
           Printf.fprintf out {|
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5-5" }]
+[runtime.services.claude-code.models.claude-sonnet-5-5]
+max-context = 272000
 [providers.fixture]
 protocol = "claude-code"
 command = %S
 account-home = %S
-%s[models.selected]
-api-name = "claude-sonnet-5-5"
-max-context = 272000
-tools-support = true
-[fixture.selected]
-[runtime]
-default = "fixture.selected"
-|} script account_home credentials);
+%s|} script account_home credentials);
         (match Runtime.init_default ~config_path:runtime_path with
          | Ok () -> ()
          | Error detail -> fail detail);
-        let selected = match Runtime.get_runtime_by_id "fixture.selected" with
+        let selected = match Runtime.get_runtime_by_id "fixture.claude-sonnet-5-5" with
           | Some runtime -> runtime
           | None -> fail "selected claude fixture must resolve" in
         let private_dir =
@@ -1610,17 +1632,16 @@ let test_google_adc_cache_ttl_invalidation_and_single_flight () =
 let test_vertex_native_binding () =
   let contents = {|
 [runtime]
-default = "vertex.gemini"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "vertex", model = "gemini-3.7-flash" }]
 [providers.vertex]
 display-name = "Vertex AI"
 protocol = "vertex-gemini"
 endpoint = "https://aiplatform.googleapis.com/v1/projects/fixture-project/locations/global/publishers/google"
-[models.gemini]
-api-name = "gemini-3.7-flash"
+[runtime.services.vertex.models."gemini-3.7-flash"]
 max-context = 1048576
 tools-support = true
-streaming = true
-[vertex.gemini]
 |} in
   let config = match Runtime_toml.parse_string contents with
     | Ok config -> config | Error _ -> fail "native Vertex TOML must parse" in

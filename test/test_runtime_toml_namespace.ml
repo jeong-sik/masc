@@ -75,19 +75,23 @@ let test_a_name_no_reader_owns_is_a_provider () =
       (String.concat "; "
          (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
 
-(* A model id sits under [models] and inside [<provider>.<model>], and an SSH
-   endpoint under [exec.ssh.endpoints]; neither is a top-level table, so a
-   table's name is theirs to use. [vision] is a keeper-settings namespace and
-   a model id existing fixtures and scripts already declare. *)
+(* A model is named in a step and under its service, and an SSH endpoint under
+   [exec.ssh.endpoints]; neither is a top-level table, so a table's name is
+   theirs to use. [vision] is a keeper-settings namespace and a model id
+   existing fixtures and scripts already declare. *)
 let test_model_and_endpoint_ids_may_share_a_table_name () =
   let content =
-    {|[models.vision]
-api-name = "vision-model"
-max-context = 1024
+    provider_named "first"
+    ^ {|[runtime.orders.main]
+steps = [{ service = "first", model = "vision" }, { service = "first", model = "turn" }]
 
-[models.turn]
-api-name = "turn-model"
+[runtime.services.first.models.vision]
 max-context = 1024
+tools-support = true
+
+[runtime.services.first.models.turn]
+max-context = 1024
+tools-support = true
 
 [exec.ssh.endpoints.sandbox]
 host = "builder.local"
@@ -208,47 +212,51 @@ models = ["sol", { model = "wide", efforts = ["low", "high"] }]
 models = ["wide-low"]
 |})))
 
-let test_generated_bindings_materialize_and_route () =
-  let text = shared_providers ^ {|[models.sol]
-api-name = "gpt-6-sol"
-max-context = 272000
-tools-support = true
-streaming = true
-reasoning-effort = "high"
-[models.disabled]
-api-name = "gpt-6-sol"
-max-context = 272000
-[model_sets.codex]
-models = ["sol", "disabled"]
-[first.disabled]
-enabled = false
-[second.disabled]
-enabled = false
-[runtime]
-default = "first.sol"
+let codex_account name = Printf.sprintf {|[providers.%s]
+protocol = "codex-app-server"
+command = "codex"
+account-home = "/tmp/codex-%s"
+|} name name
+
+let test_a_step_runs_on_each_account_of_its_service () =
+  let text = codex_account "first" ^ codex_account "second" ^ {|[runtime]
+default = "main"
 [runtime.assignments]
-worker = "second.sol"
+worker = "second-only"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-6-sol", effort = "high" }]
+[runtime.orders.second-only]
+steps = [{ service = "codex", model = "gpt-6-sol", effort = "high", accounts = ["second"] }]
+[runtime.services.codex]
+accounts = ["first", "second"]
+[runtime.services.codex.models.gpt-6-sol]
+max-context = 272000
 |} in
   let path = Filename.temp_file "shared-model-runtime-" ".toml" in
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
     Out_channel.with_open_bin path (fun channel -> output_string channel text);
     match Runtime.load_list ~config_path:path with
     | Error failure -> Alcotest.fail (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-    | Ok (runtimes, default, assignments, _, _) ->
-      Alcotest.(check (list string)) "only the two enabled bindings materialize"
-        ["first.sol"; "second.sol"]
+    | Ok (runtimes, default, assignments, _, lanes) ->
+      Alcotest.(check (list string)) "each account has its runtime of the step"
+        ["first.gpt-6-sol-high"; "second.gpt-6-sol-high"]
         (List.sort String.compare (List.map (fun (r : Runtime_instance.t) -> r.id) runtimes));
-      Alcotest.(check string) "generated default resolves" "first.sol" default.id;
-      Alcotest.(check (option string)) "generated assignment resolves"
-        (Some "second.sol") (List.assoc_opt "worker" assignments);
+      Alcotest.(check string) "the default order starts at the first account"
+        "first.gpt-6-sol-high" default.id;
+      Alcotest.(check (option (list string))) "the assignment reaches the account its order names"
+        (Some ["second.gpt-6-sol-high"])
+        (Option.bind (List.assoc_opt "worker" assignments) (fun order ->
+           List.find_opt (fun lane -> String.equal (Runtime_lane.id lane) order) lanes)
+         |> Option.map Runtime_lane.ordered_candidates);
       List.iter (fun (id, expected_home) ->
         let runtime = List.find (fun (r : Runtime_instance.t) -> r.id = id) runtimes in
         match runtime.execution with
         | Runtime_execution.Codex_app_server client ->
           Alcotest.(check string) (id ^ " declared account home") expected_home
             (Runtime_account_access.home client.account_home)
-        | _ -> Alcotest.fail "generated binding changed execution protocol")
-        [ "first.sol", "/tmp/codex-first"; "second.sol", "/tmp/codex-second" ])
+        | _ -> Alcotest.fail "the step's runtime changed execution protocol")
+        [ "first.gpt-6-sol-high", "/tmp/codex-first"
+        ; "second.gpt-6-sol-high", "/tmp/codex-second" ])
 
 let test_explicit_binding_overrides_a_set_default () =
   let config = parse_config
@@ -313,23 +321,11 @@ codex = "sol"
 |}
     ]
 
-let model_set_provider key =
-  Printf.sprintf {|[providers.first]
-protocol = "codex-app-server"
-command = "codex"
-%s = "codex"
-|} key
-
-let model_set_members = {|[model_sets.codex]
-models = ["sol"]
-|}
-
 let test_provider_request_path_survives_unknown_key_validation () =
-  let config field = shared_model ^ Printf.sprintf {|[providers.first]
+  let config field = Printf.sprintf {|[providers.first]
 protocol = "openai-compatible-http"
 endpoint = "https://example.invalid"
 %s = "/v1/messages"
-[first.sol]
 |} field in
   let valid = parse_config (config "request-path") in
   Alcotest.(check (option string)) "valid provider request path reaches its decoder"
@@ -347,8 +343,8 @@ let healthcheck_or_fail = function
   | Error message -> Alcotest.fail message
 
 let test_provider_fields_are_declared_and_healthcheck_is_retained () =
-  let config extra = shared_model ^ provider_named "first" ^
-    "[providers.first.healthcheck]\npath = \"/health\"\n" ^ extra ^ "[first.sol]\n" in
+  let config extra = provider_named "first" ^
+    "[providers.first.healthcheck]\npath = \"/health\"\n" ^ extra in
   let valid = parse_config (config "") in
   Alcotest.(check (option healthcheck)) "healthcheck remains retained provider metadata"
     (Some (healthcheck_or_fail (Runtime_schema.healthcheck_path "/health")))
@@ -363,10 +359,7 @@ let test_provider_fields_are_declared_and_healthcheck_is_retained () =
    host. The probe sends the provider's key there, so plain http is refused,
    and a misspelled key is refused rather than falling back to the model list. *)
 let test_healthcheck_names_a_path_or_an_https_url () =
-  let config table =
-    shared_model ^ provider_named "first" ^ "[providers.first.healthcheck]\n" ^ table
-    ^ "[first.sol]\n"
-  in
+  let config table = provider_named "first" ^ "[providers.first.healthcheck]\n" ^ table in
   let declared text = (List.hd (parse_config text).providers).Runtime_schema.healthcheck in
   let status_url = "https://api.runpod.ai/v2/abc123/health" in
   let status = Some (healthcheck_or_fail (Runtime_schema.healthcheck_url status_url)) in
@@ -374,9 +367,7 @@ let test_healthcheck_names_a_path_or_an_https_url () =
     (declared (config (Printf.sprintf "url = %S\n" status_url)));
   Alcotest.(check (option healthcheck)) "an inline table is read the same way" status
     (declared
-       (shared_model ^ provider_named "first"
-        ^ Printf.sprintf "healthcheck = { url = %S }\n" status_url
-        ^ "[first.sol]\n"));
+       (provider_named "first" ^ Printf.sprintf "healthcheck = { url = %S }\n" status_url));
   Alcotest.(check (option healthcheck)) "an empty table declares no healthcheck" None
     (declared (config ""));
   (match Runtime_toml.parse_string
@@ -451,16 +442,14 @@ let test_unknown_provider_fields_are_refused_in_all_table_forms () =
       match Runtime_toml.parse_string text with
       | Ok _ -> Alcotest.failf "unknown provider field %s was accepted" path
       | Error errors -> Alcotest.(check bool) path true (refused_at path errors))
-    [ "providers.first.model_set",
-        "[providers]\nfirst = {protocol = \"codex-app-server\", command = \"codex\", model_set = \"codex\"}\n"
-    ; "providers.first.model_set",
-        "providers.first.protocol = \"codex-app-server\"\nproviders.first.command = \"codex\"\nproviders.first.model_set = \"codex\"\n"
+    [ "providers.first.account_home",
+        "[providers]\nfirst = {protocol = \"codex-app-server\", command = \"codex\", account_home = \"/tmp/codex\"}\n"
     ; "providers.first.account_home",
-        model_set_provider "model-set" ^ "account_home = \"/tmp/codex\"\n"
-        ^ shared_model ^ model_set_members
-    ; "providers.first.model_set",
-        model_set_provider "model-set" ^ "[providers.first.model_set]\nname = \"codex\"\n"
-        ^ shared_model ^ model_set_members
+        "providers.first.protocol = \"codex-app-server\"\nproviders.first.command = \"codex\"\nproviders.first.account_home = \"/tmp/codex\"\n"
+    ; "providers.first.account_home",
+        codex_account "first" ^ "account_home = \"/tmp/codex\"\n"
+    ; "providers.first.account_home",
+        codex_account "first" ^ "[providers.first.account_home]\npath = \"/tmp/codex\"\n"
     ];
   match Runtime_toml.parse_string "[providers]\nfirst = 1\n" with
   | Ok _ -> Alcotest.fail "scalar provider accepted"
@@ -471,17 +460,22 @@ let test_unknown_provider_fields_are_refused_in_all_table_forms () =
 let test_provider_typo_is_refused_by_file_loader () =
   let path = Filename.temp_file "provider-field-typo-" ".toml" in
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
-    let content = shared_model ^ model_set_provider "model_set" ^ model_set_members
-      ^ "[first.sol]\nenabled = true\n[runtime]\ndefault = \"first.sol\"\n" in
+    let content = codex_account "first" ^ "account_home = \"/tmp/codex\"\n" ^ {|[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-6-sol" }]
+[runtime.services.codex.models.gpt-6-sol]
+max-context = 272000
+|} in
     Out_channel.with_open_bin path (fun channel -> output_string channel content);
     match Runtime.load_list ~config_path:path with
-    | Ok _ -> Alcotest.fail "file loader silently dropped a misspelled model set"
+    | Ok _ -> Alcotest.fail "file loader silently dropped a misspelled account home"
     | Error failure ->
       let message = Runtime_config_error.to_diagnostic_text ~config_path:path failure in
       Alcotest.(check bool) "diagnostic includes the configuration file" true
         (String_util.contains_substring message path);
       Alcotest.(check bool) "diagnostic includes the misspelled field" true
-        (String_util.contains_substring message "providers.first.model_set"))
+        (String_util.contains_substring message "providers.first.account_home"))
 
 let test_parameterized_effort_on_models_and_bindings () =
   let toml =
@@ -785,8 +779,8 @@ let () =
             test_a_model_added_to_the_set_reaches_every_account
         ; Alcotest.test_case "an effort model keeps its table key" `Quick
             test_an_effort_model_keeps_its_table_key
-        ; Alcotest.test_case "generated bindings materialize and route" `Quick
-            test_generated_bindings_materialize_and_route
+        ; Alcotest.test_case "a step runs on each account of its service" `Quick
+            test_a_step_runs_on_each_account_of_its_service
         ; Alcotest.test_case "explicit binding overrides a set default" `Quick
             test_explicit_binding_overrides_a_set_default
         ; Alcotest.test_case "a binding remembers the table it was read from" `Quick

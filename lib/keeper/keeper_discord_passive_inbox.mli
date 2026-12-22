@@ -67,6 +67,32 @@ val replay_if_owned :
 (** Replay only while the owner still matches. The check runs under the same
     lock as transcript purge. [Owner_changed] means the replay was skipped. *)
 
+val capture_keeper : base_path:string -> keeper_name:string -> (unit -> bool)
+val with_admission : base_path:string -> keeper_name:string -> (unit -> 'a) -> ('a, string) result
+(** Serialize a first observation against replay and removal. No transcript
+    or stimulus write runs under the admission lock. *)
+
+(** Unconfirmed admissions share the inbox's durable first-write identity
+    and purge boundary. They are never passive transcript receipts. *)
+module Deferred : sig
+  type candidate =
+    { item : Keeper_external_attention.item
+    ; activity_text : string
+    ; authored_text : string option
+    ; binding : Channel_gate_discord_binding.row
+    ; user_message : bool
+    }
+  type t
+  val hold : base_path:string -> message_id:string -> candidate -> (unit, string) result
+  val pending : base_path:string -> keeper_name:string -> ?event_id:string -> unit ->
+    (t list, string) result
+  val message_id : t -> string
+  val candidate : t -> candidate
+  val mask : base_path:string -> candidate -> candidate
+  val current : base_path:string -> t -> (bool, string) result
+  val retire : base_path:string -> t -> (unit, string) result
+end
+
 val pending_keepers : base_path:string -> (string list, string) result
 (** Keepers with durable receipts or redacted admissions awaiting a storage retry. An unreadable store returns an error. *)
 

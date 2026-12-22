@@ -697,8 +697,7 @@ let restore_original ~keeper_name ~(conversation : Keeper_external_attention.con
 (* The append window cannot prove that a message is new. Look up the first
    recorded item even if a large intervening message pushed it out of the tail.
    A damaged or incomplete log cannot authorize a new admission. *)
-let original_attention ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
-      ~message_id ~author_id ~route =
+let check_message_coordinates ~keeper_name ~message_id ~author_id ~channel_id ~guild_id =
   let open Result.Syntax in
   let* _ = Keeper_id.Keeper_name.of_string keeper_name in
   let rec check_ids = function
@@ -707,17 +706,34 @@ let original_attention ~base_dir ~keeper_name ~conversation ~guild_id ~channel_i
       let* _ = Keeper_chat_delivery_identity.Request_id.of_string id in
       check_ids rest
   in
-  let* () = check_ids (message_id :: author_id :: channel_id :: Option.to_list guild_id) in
+  check_ids (message_id :: author_id :: channel_id :: Option.to_list guild_id)
+;;
+
+type original_error = Unavailable of string | Incompatible of string
+let original_error_detail = function Unavailable detail | Incompatible detail -> detail
+
+let original_attention ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
+      ~message_id ~author_id ~route =
+  let open Result.Syntax in
+  let* () = check_message_coordinates ~keeper_name ~message_id ~author_id ~channel_id ~guild_id
+      |> Result.map_error (fun e -> Incompatible e) in
   let event_id = discord_attention_event_id ~conversation ~message_id in
   let* originals = Keeper_external_attention.recorded_items_by_event_ids
       ~base_path:base_dir ~keeper_name ~event_ids:[event_id]
-    |> Result.map_error Keeper_external_attention.read_error_to_string in
+    |> Result.map_error (fun e -> Unavailable (Keeper_external_attention.read_error_to_string e)) in
   match originals with
   | [] -> Ok None
   | [_, original] ->
     restore_original ~keeper_name ~conversation ~guild_id ~channel_id ~message_id
-      ~author_id ~route original |> Result.map Option.some
-  | _ :: _ :: _ -> Error "Discord message has more than one original"
+      ~author_id ~route original |> Result.map_error (fun e -> Incompatible e) |> Result.map Option.some
+  | _ :: _ :: _ -> Error (Incompatible "Discord message has more than one original")
+;;
+
+let check_author ~author_id ~author_is_user_message ((original, _) as admission) =
+  let user = author_is_user_message && Connector_account_ref.is_discord_snowflake author_id in
+  if Bool.equal user (Option.is_some (Keeper_external_attention.original_message_account original))
+  then Ok admission
+  else Error "Discord message author classification changed during redelivery"
 ;;
 
 (* What the timeline lists for the message's files: never their address.
@@ -736,14 +752,104 @@ let attention_attachments ~author_is_user_message attachments =
        else file)
     attachments
 
+module Deferred = Keeper_discord_passive_inbox.Deferred
+
+let admission_binding (resolution : State.keeper_binding_resolution) =
+  { Channel_gate_discord_binding.target = resolution.bound
+  ; keeper_name = resolution.keeper_name; stance = resolution.stance }
+;;
+
+let observe_attention ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
+      ~message_id ~author_id ~author_name ~route (data : Deferred.candidate) =
+  let open Result.Syntax in
+  let incompatible detail = Incompatible detail in
+  let item = data.item and text = data.activity_text and authored_text = data.authored_text in
+  let* original = original_attention ~base_dir ~keeper_name ~conversation ~guild_id
+      ~channel_id ~message_id ~author_id ~route in
+  match original with
+  | Some original -> Ok original
+  | None ->
+    let* stored =
+      match Keeper_external_attention.record ~activity_text:text ?authored_text ~base_path:base_dir item with
+      | `Error detail -> Error (Unavailable detail)
+      | `Duplicate original -> Ok original
+      | `Recorded ->
+        Option.iter (fun name ->
+          Keeper_connector_names.remember ~base_dir ~connector:State.channel
+            ~scope:Keeper_connector_names.Person ~id:author_id ~name ()) author_name;
+        let* recorded = Keeper_external_attention.recent_recorded_item
+            ~base_path:base_dir ~keeper_name ~event_id:item.event_id
+            |> Result.map_error (fun detail -> Unavailable detail) in
+        match recorded with
+        | Some original -> Ok original
+        | None -> Error (Unavailable "Discord attention could not be confirmed after admission")
+    in
+    restore_original ~keeper_name ~conversation ~guild_id ~channel_id ~message_id
+      ~author_id ~route stored |> Result.map_error incompatible
+;;
+
+(* An unreadable log proves neither that an event is new nor that the
+   incoming edit is its original. Keep only the first candidate, outside
+   the set of admissions that can be projected into the transcript. *)
+let admit_observation ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
+      ~message_id ~author_id ~author_name ~route (data : Deferred.candidate) =
+  let open Result.Syntax in
+  let unavailable detail = Unavailable detail and incompatible detail = Incompatible detail in
+  let* () = check_message_coordinates ~keeper_name ~message_id ~author_id ~channel_id ~guild_id
+      |> Result.map_error incompatible in
+  let base_path = base_dir in
+  let* pending = Deferred.pending ~base_path ~keeper_name ~event_id:data.item.event_id ()
+      |> Result.map_error unavailable in
+  let* selected =
+    match pending with
+    | [] -> Ok data
+    | [held] ->
+      let first = Deferred.candidate held in
+      let* same = Deferred.current ~base_path held |> Result.map_error unavailable in
+      let* _ = restore_original ~keeper_name ~conversation ~guild_id ~channel_id ~message_id
+          ~author_id ~route first.item |> Result.map_error incompatible in
+      if same && first.binding = data.binding && first.user_message = data.user_message then
+        Ok (Deferred.mask ~base_path first)
+      else Error (Incompatible "Discord candidate changed Keeper, binding or author")
+    | _ :: _ :: _ -> Error (Incompatible "multiple deferred Discord admissions")
+  in
+  let save () = Deferred.hold ~base_path ~message_id selected |> Result.map_error unavailable in
+  (* A wake has two durable sinks after the log. A process exit between
+     committing its chat slot and enqueuing the stimulus must be repairable. *)
+  let* () = match route, pending with
+    | Wake_route, [] -> save ()
+    | (Triggered_route _ | Wake_route | Passive_route), _ -> Ok ()
+  in
+  let observed =
+    let* admission = observe_attention ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
+        ~message_id ~author_id ~author_name ~route selected in
+    check_author ~author_id ~author_is_user_message:data.user_message admission
+    |> Result.map_error incompatible
+  in
+  match observed, route, pending with
+  | Error (Unavailable _), Passive_route, [] ->
+    let* () = save () in
+    observed
+  | Error (Incompatible _), Wake_route, [] ->
+    (* The log already proved another producer or actor. Release the wake
+       reservation made by this call under the admission lock. *)
+    let* entries = Deferred.pending ~base_path ~keeper_name ~event_id:data.item.event_id ()
+        |> Result.map_error unavailable in
+    let* () = match entries with
+      | [held] -> Deferred.retire ~base_path held |> Result.map_error unavailable
+      | [] | _ :: _ :: _ -> Ok ()
+    in
+    observed
+  | (Ok _ | Error _), (Triggered_route _ | Passive_route | Wake_route), _ -> observed
+;;
+
 (* [content] is what the Keeper reads, with a line per file; [text] is the
    message before those lines, which the timeline shows beside the files. *)
-let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
+let record_external_attention ~resolution ~base_dir ~keeper_name ~guild_id ~channel_id
       ~(conversation : Keeper_external_attention.conversation_ref)
       ~message_id ~author_id ~author_name ~display_name ~content ~text ~rich_omitted ~authored_text ~attachments
       ~mentions_bot ~author_is_user_message ~route ~urgency
   =
-  let open Result.Syntax in
   let dedupe_key = discord_attention_dedupe_key ~conversation ~message_id in
   let event_id = discord_attention_event_id ~conversation ~message_id in
   let item : Keeper_external_attention.item =
@@ -786,35 +892,15 @@ let record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
     ; attachments = Some (attention_attachments ~author_is_user_message attachments)
     }
   in
-  let* original =
-    match route with
-    | Passive_route -> Ok None (* Already checked before retaining a receipt. *)
-    | Triggered_route _ | Wake_route ->
-      original_attention ~base_dir ~keeper_name ~conversation ~guild_id
-        ~channel_id ~message_id ~author_id ~route
-  in
-  match original with
-  | Some original -> Ok original
-  | None ->
-    Option.iter
-      (fun name ->
-        Keeper_connector_names.remember ~base_dir ~connector:State.channel
-          ~scope:Keeper_connector_names.Person ~id:author_id ~name ())
-      author_name;
-    let* stored =
-      match Keeper_external_attention.record ~activity_text:text ?authored_text ~base_path:base_dir item with
-      | `Error detail -> Error detail
-      | `Duplicate original -> Ok original
-      | `Recorded ->
-        (* Read back the redacted mention decision made by the store. *)
-        let* recorded = Keeper_external_attention.recent_recorded_item
-            ~base_path:base_dir ~keeper_name ~event_id in
-        (match recorded with
-         | Some original -> Ok original
-         | None -> Error "Discord attention could not be confirmed after admission")
-    in
-    restore_original ~keeper_name ~conversation ~guild_id ~channel_id ~message_id
-      ~author_id ~route stored
+  let data : Deferred.candidate =
+    { item; activity_text = text; authored_text; binding = admission_binding resolution
+    ; user_message = author_is_user_message } in
+  let open Result.Syntax in
+  let* result = Keeper_discord_passive_inbox.with_admission ~base_path:base_dir ~keeper_name
+      (fun () -> admit_observation ~base_dir ~keeper_name ~conversation ~guild_id ~channel_id
+        ~message_id ~author_id ~author_name ~route data)
+      |> Result.map_error (fun detail -> Unavailable detail) in
+  result
 ;;
 
 (* The relation is known to this process even when the cache file refuses it,
@@ -1013,11 +1099,11 @@ let accept_message_create
     (* Menu drafts and controls must never become Keeper input or attention.
        Only the confirmed question follows the ordinary admission boundary. *)
     let submit purpose ~dispatch ~content ~text ~rich_omitted ~authored_text =
-      match record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
+      match record_external_attention ~resolution ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
               ~message_id ~author_id ~author_name ~display_name ~content ~text ~rich_omitted
               ~authored_text:(Some authored_text) ~attachments ~mentions_bot ~author_is_user_message
               ~route:(Triggered_route { explicit_mentions_bot }) ~urgency with
-      | Error detail -> Some (Error (Channel_gate.Internal detail), purpose)
+      | Error detail -> Some (Error (Channel_gate.Internal (original_error_detail detail)), purpose)
       | Ok (original, mentioned) ->
         (* The structured bot ping is independent of mentions in the text.
            Both facts must come from the same recorded admission. *)
@@ -1240,10 +1326,39 @@ let external_speaker ~author_id ~display_name =
   ; speaker_authority = Keeper_chat_store.External
   }
 
+let project_wake ~base_dir ~keeper_name ~guild_id ~message_id ~author_id
+      ~channel ~still_current (original : Keeper_external_attention.item) =
+  let open Result.Syntax in
+  let* pending = Deferred.pending ~base_path:base_dir ~keeper_name ~event_id:original.event_id () in
+  let* () = still_current () in
+  let* id = Keeper_chat_delivery_identity.Request_id.of_string original.event_id in
+  let* _ = Keeper_chat_store.append_user_message_once
+      ~base_dir ~keeper_name ~content:original.content_preview
+      ~delivery_key:(Keeper_chat_delivery_identity.Connector_message id)
+      ~mention_policy:Keeper_chat_store.Supplied_mentions
+      ~extra_mentions:(Keeper_external_attention.authored_mentions original)
+      ~surface:original.conversation.surface
+      ~conversation_id:original.conversation.conversation_id
+      ~external_message_id:message_id ?workspace_id:guild_id
+      ~speaker:(external_speaker ~author_id ~display_name:original.actor.display_name)
+      ()
+  in
+  (* An existing transcript slot can still be missing its durable
+     stimulus. Retry delivery with the same event key in both cases. *)
+  let* () = still_current () in
+  let* () = Server_connector_attention_delivery.deliver ~base_path:base_dir
+    ~keeper_name ~event_id:original.event_id ~channel
+  in
+  match pending with
+  | [] -> Ok ()
+  | [held] -> Deferred.retire ~base_path:base_dir held
+  | _ :: _ :: _ -> Error "multiple Discord wake claims"
+;;
+
 (* A bound message that does not start a turn, on a row that wakes the
    Keeper, is still conversation the Keeper sits in: persist a single user
    line and queue it for the Keeper to judge. *)
-let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
+let handle_ambient ~current_owner ~(resolution : State.keeper_binding_resolution) ~base_dir
       ~(channel_id : string) ~(guild_id : string option) ~(message_id : string)
       ~(author_id : string) ~(author_name : string option)
       ~guild_nickname
@@ -1268,28 +1383,25 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~base_dir
             ~parent_channel_id:resolution.parent_channel_id ~thread_id
             ~reply_to_message_id:message_id ~user_id:author_id ()
         in
+        let still_current () =
+          if not (current_owner ()) then Error "Discord wake owner changed"
+          else
+            match State.resolve_keeper_for_recorded_channel_result ~guild_id ~channel_id
+                    ~parent_channel_id:resolution.parent_channel_id with
+            | Ok (Some live) when live = resolution -> Ok ()
+            | Ok None | Ok (Some _) -> Error "Discord wake binding changed"
+            | Error error -> Error (State.binding_lookup_error_to_string error)
+        in
+        let* () = still_current () in
         let* original, _ =
-          record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
+          record_external_attention ~resolution ~base_dir ~keeper_name ~guild_id ~channel_id ~conversation
             ~message_id ~author_id ~author_name ~display_name ~content ~text ~rich_omitted ~attachments
             ~authored_text:(Some authored_content) ~mentions_bot:false ~author_is_user_message
             ~route:Wake_route ~urgency:Keeper_external_attention.Ambient
+          |> Result.map_error original_error_detail
         in
-        let* id = Keeper_chat_delivery_identity.Request_id.of_string original.event_id in
-        let* _ = Keeper_chat_store.append_user_message_once
-            ~base_dir ~keeper_name ~content:original.content_preview
-            ~delivery_key:(Keeper_chat_delivery_identity.Connector_message id)
-            ~mention_policy:Keeper_chat_store.Supplied_mentions
-            ~extra_mentions:(Keeper_external_attention.authored_mentions original)
-            ~surface:original.conversation.surface
-            ~conversation_id:original.conversation.conversation_id
-            ~external_message_id:message_id ?workspace_id:guild_id
-            ~speaker:(external_speaker ~author_id ~display_name:original.actor.display_name)
-            ()
-        in
-        (* An existing transcript slot can still be missing its durable
-           stimulus. Retry delivery with the same event key in both cases. *)
-        Server_connector_attention_delivery.deliver ~base_path:base_dir
-          ~keeper_name ~event_id:original.event_id ~channel
+        project_wake ~base_dir ~keeper_name ~guild_id ~message_id ~author_id
+          ~channel ~still_current original
       in
       (match admit () with
        | Ok () -> Discord_observability.record_ambient Discord_observability.Ambient_recorded
@@ -1317,26 +1429,15 @@ let retain_passive ~(resolution : State.keeper_binding_resolution) ~base_dir
     | Ok { content; authored_content = _; text; rich_omitted; conversation; thread_id = _; display_name } ->
       let retain () =
         let open Result.Syntax in
-        let* original = original_attention ~base_dir ~keeper_name ~conversation ~guild_id
-            ~channel_id ~message_id ~author_id ~route:Passive_route in
-        let content, display_name, surface, record_attention =
-          match original with
-          | Some (item, _) ->
-            item.content_preview, item.actor.display_name, item.conversation.surface, (fun ~content:_ -> ())
-          | None ->
-            let record_attention ~content =
-              match record_external_attention ~base_dir ~keeper_name ~guild_id ~channel_id
-                ~conversation ~message_id ~author_id ~author_name ~display_name ~content ~text ~rich_omitted
-                ~authored_text:None ~attachments ~mentions_bot:false ~author_is_user_message
-                ~route:Passive_route ~urgency:Keeper_external_attention.Ambient with
-              | Ok _ -> ()
-              | Error detail -> Log.Server.warn "discord passive attention failed: %s" detail
-            in
-            content, display_name, conversation.surface, record_attention
-        in
+        let* original, _ = record_external_attention ~resolution ~base_dir ~keeper_name ~guild_id
+            ~channel_id ~conversation ~message_id ~author_id ~author_name ~display_name
+            ~content ~text ~rich_omitted ~authored_text:None ~attachments ~mentions_bot:false ~author_is_user_message
+            ~route:Passive_route ~urgency:Keeper_external_attention.Ambient
+            |> Result.map_error original_error_detail in
         Keeper_discord_passive_inbox.retain ~base_path:base_dir ~keeper_name ~current_owner
-          ~record_attention ~conversation_id:conversation.conversation_id ~message_id
-          ~surface ~author_id ~display_name ~content
+          ~record_attention:(fun ~content:_ -> ()) ~conversation_id:conversation.conversation_id
+          ~message_id ~surface:original.conversation.surface ~author_id
+          ~display_name:original.actor.display_name ~content:original.content_preview
       in
       (match retain () with
        | Error detail ->
@@ -1508,12 +1609,13 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
                     Discord_observability.Ambient_recorded_passive;
                   ignore (resolve_channel_name ~base_dir ~channel_id : string option)))
          | Channel_gate_discord_binding.Wake ->
+           let current_owner = passive_owner ~base_dir ~keeper_name:resolution.keeper_name in
            submit_ingress
              ingress
              ~lane
              ~event_id:{ source = "discord_ambient"; opaque_id = message_id }
              (fun () ->
-                handle_ambient ~resolution ~base_dir ~channel_id ~guild_id
+                handle_ambient ~current_owner ~resolution ~base_dir ~channel_id ~guild_id
                   ~message_id ~author_id ~author_name ~guild_nickname
                   ~rich_content ~raw_content ~resolved_mentions ~bot_user_id ~attachments
                   ~author_is_user_message ())))
@@ -1579,19 +1681,75 @@ let submit_message ?deliver ~models ingress ~dispatch_for_delivery ~passive_owne
 
 let passive_owner ~base_dir ~keeper_name =
   let same_lifetime = Keeper_discord_passive_inbox.until_purged ~base_path:base_dir ~keeper_name in
-  let expected = Keeper_registry.get ~base_path:base_dir keeper_name in
-  let path = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
-      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
-  let present () =
-    match expected, Keeper_registry.get ~base_path:base_dir keeper_name with
-    | Some previous, Some current when previous.fiber_stop == current.fiber_stop -> true
-    | Some _, Some _ | None, Some _ | (Some _ | None), None ->
-      (match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_dir path with
-       | Ok (Some meta) -> String.equal meta.name keeper_name
-       | Ok None | Error _ -> false)
-  in
-  let admitted_owner = present () in
-  fun () -> admitted_owner && same_lifetime () && present ()
+  let present = Keeper_discord_passive_inbox.capture_keeper ~base_path:base_dir ~keeper_name in
+  fun () -> same_lifetime () && present ()
+;;
+
+(* A cold start has no in-memory gateway callback. Recheck the original
+   owner, channel, parent, binding and actor before touching either sink.
+   An unreadable authority is retryable. A proved mismatch retires only
+   the captured sequence, never a later delivery under the same name. *)
+let replay_deferred ~base_dir ~keeper_name ~current_owner held =
+  let open Result.Syntax in
+  let base_path = base_dir in
+  let unavailable detail = Unavailable detail in
+  let message_id = Deferred.message_id held in
+  let data = Deferred.candidate held in
+  let conversation = data.item.conversation in
+  let retire () = Deferred.retire ~base_path held in
+  match data.item.actor.actor_id, conversation.surface with
+  | Some author_id, Surface_ref.Discord { channel_id; guild_id; parent_channel_id; thread_id; _ } ->
+    let authorize () =
+      let* same = Deferred.current ~base_path held |> Result.map_error unavailable in
+      if not same then Error (Incompatible "Discord recipient replaced")
+      else if not (current_owner ()) then Error (Unavailable "Discord recipient unavailable")
+      else
+        match State.resolve_keeper_for_recorded_channel_result ~channel_id ~guild_id ~parent_channel_id with
+        | Error e -> Error (Unavailable (State.binding_lookup_error_to_string e))
+        | Ok (Some resolution) when admission_binding resolution = data.binding -> Ok ()
+        | Ok (Some _) | Ok None -> Error (Incompatible "Discord binding changed")
+    in
+    let admit route =
+      let* () = authorize () in
+      let* current = Deferred.pending ~base_path ~keeper_name ~event_id:data.item.event_id ()
+          |> Result.map_error unavailable in
+      if current <> [held] then Error (Incompatible "Discord admission was already retired")
+      else
+        let* original, _ = admit_observation ~base_dir ~keeper_name ~conversation ~guild_id
+            ~channel_id ~message_id ~author_id ~author_name:None ~route data in
+        Ok original
+    in
+    let admit_locked route =
+      let* result = Keeper_discord_passive_inbox.with_admission ~base_path ~keeper_name
+          (fun () -> admit route) |> Result.map_error unavailable in
+      result
+    in
+    let still_current () = authorize () |> Result.map_error original_error_detail in
+    let resume () =
+      match data.binding.stance.unmentioned with
+      | Channel_gate_discord_binding.Ignore -> Error (Incompatible "Discord binding ignored")
+      | Wake ->
+        let* channel = Keeper_continuation_channel.discord ~guild_id ~channel_id
+            ~parent_channel_id ~thread_id ~reply_to_message_id:message_id ~user_id:author_id ()
+            |> Result.map_error (fun detail -> Incompatible detail) in
+        let* original = admit_locked Wake_route in
+        project_wake ~base_dir ~keeper_name ~guild_id ~message_id ~author_id
+          ~channel ~still_current original |> Result.map_error unavailable
+      | Passive ->
+        let* original = admit_locked Passive_route in
+        let current_owner () = Result.is_ok (authorize ()) in
+        let* _ = Keeper_discord_passive_inbox.retain ~base_path ~keeper_name ~current_owner
+            ~record_attention:(fun ~content:_ -> ()) ~conversation_id:conversation.conversation_id ~message_id ~author_id
+            ~surface:original.conversation.surface ~display_name:original.actor.display_name
+            ~content:original.content_preview |> Result.map_error unavailable in
+        Ok ()
+    in
+    (match resume () with
+     | Ok () -> Ok ()
+     | Error (Unavailable detail) -> Error detail
+     | Error (Incompatible _) -> retire ())
+  | None, _ | Some _, (Dashboard _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _) ->
+    Error "deferred Discord admission has no actor or Discord surface"
 ;;
 
 let replay_pending_passive ~base_dir =
@@ -1601,14 +1759,16 @@ let replay_pending_passive ~base_dir =
     List.iter
       (fun keeper_name ->
          let current_owner = passive_owner ~base_dir ~keeper_name in
-         match
-           Keeper_discord_passive_inbox.replay_if_owned ~base_path:base_dir
-             ~keeper_name ~scope:All ~current_owner
-         with
-         | Ok (Keeper_discord_passive_inbox.Replayed | Owner_changed) -> ()
-         | Error detail ->
-           Log.Server.warn "discord passive replay failed (keeper=%s): %s"
-             keeper_name detail)
+         let report detail =
+           Log.Server.warn "discord inbox replay failed (keeper=%s): %s" keeper_name detail in
+         (match Deferred.pending ~base_path:base_dir ~keeper_name () with
+          | Error detail -> report detail
+          | Ok pending ->
+            List.iter (fun held ->
+              replay_deferred ~base_dir ~keeper_name ~current_owner held
+              |> Result.iter_error report) pending);
+         Keeper_discord_passive_inbox.replay_if_owned ~base_path:base_dir
+           ~keeper_name ~scope:All ~current_owner |> Result.iter_error report)
       keepers
 ;;
 

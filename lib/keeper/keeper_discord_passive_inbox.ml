@@ -11,6 +11,43 @@ type scope =
 type receipt = Retained | Already_pending
 type replay_outcome = Replayed | Owner_changed
 
+type recipient = Identified of Keeper_id.Uid.t | Uidless | Transcript_only
+
+let recipient ~base_path ~keeper_name =
+  let of_id = function Some uid -> Identified uid | None -> Uidless in
+  match Keeper_registry.get ~base_path keeper_name with
+  | Some current -> Ok (of_id current.meta.keeper_id)
+  | None ->
+    let path = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
+        (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
+    match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_path path with
+    | Ok (Some meta) when String.equal meta.name keeper_name -> Ok (of_id meta.keeper_id)
+    | Ok None -> Ok Transcript_only
+    | Ok (Some _) | Error _ -> Error "cannot verify Discord Keeper metadata"
+;;
+
+type ownership = Current | Replaced | Unknown
+
+let ownership ~current expected =
+  match current, expected with
+  | Identified live, Identified original ->
+    if Keeper_id.Uid.equal live original then Current else Replaced
+  | Uidless, Uidless | Transcript_only, Transcript_only -> Current
+  | Transcript_only, (Identified _ | Uidless) -> Unknown
+  | Identified _, (Uidless | Transcript_only) | Uidless, (Identified _ | Transcript_only) -> Replaced
+;;
+
+let capture_keeper ~base_path ~keeper_name =
+  let read () = recipient ~base_path ~keeper_name in
+  match read () with
+  | Error _ | Ok Transcript_only -> Fun.const false
+  | Ok ((Identified _ | Uidless) as expected) ->
+    fun () ->
+      match read () with
+      | Ok current -> ownership ~current expected = Current
+      | Error _ -> false
+;;
+
 type payload =
   { surface : Surface_ref.t
   ; author_id : string
@@ -58,10 +95,11 @@ let on_cleanup ~operation ~detail =
 
 let journal = Sqlite_file.Delete
 
-let file_exists path =
+let file_exists ?(lookup = false) path =
   match Unix.lstat path with
   | stat ->
-    if stat.Unix.st_kind = Unix.S_REG && stat.st_nlink = 1 then Ok true
+    if lookup && stat.Unix.st_kind = Unix.S_DIR then Ok false
+    else if stat.Unix.st_kind = Unix.S_REG && stat.st_nlink = 1 then Ok true
     else Error "Discord passive inbox path is not a uniquely linked regular file"
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
   | exception Unix.Unix_error (code, _, _) -> Error (Unix.error_message code)
@@ -93,11 +131,11 @@ let schema_version db =
   | Some _ | None -> Error "unsupported passive inbox schema version"
 ;;
 
-let with_db ~base_path ~access ~missing f =
+let with_db ?(lookup = false) ~base_path ~access ~missing f =
   Eio_guard.run_in_systhread ~label:__FUNCTION__ (fun () ->
     let path = path ~base_path in
     let writable = access <> Read in
-    let* present = file_exists path in
+    let* present = file_exists ~lookup path in
     let before_open () =
       match access with
       | Read | Settle -> file_exists path |> Result.map (fun _ -> ())
@@ -297,7 +335,16 @@ let store_receipt db ~keeper_name ~conversation_id ~message_id ~identity encoded
          | Some _ | None -> Error "invalid passive receipt confirmation")
   in
   match receipts with
-  | [ receipt ] -> Ok receipt
+  | [ receipt ] ->
+    (* A passive candidate retires only once an admitted receipt exists.
+       The two can coexist across a crash and still share one event key. *)
+    let* () =
+      if String.equal identity (event_id ~conversation_id ~message_id Message) then
+        execute db ~operation:"confirm deferred passive admission"
+          "DELETE FROM pending WHERE keeper = ? AND conversation = ? AND identity = ?;"
+          [ text keeper_name; text conversation_id; text ("deferred:" ^ identity) ]
+      else Ok () in
+    Ok receipt
   | _ -> Error "expected one passive admission result"
 ;;
 
@@ -305,6 +352,175 @@ let store ~base_path ~keeper_name ~conversation_id ~message_id ~identity encoded
   with_db ~base_path ~access:Admit ~missing:Already_pending (fun db ->
     store_receipt db ~keeper_name ~conversation_id ~message_id ~identity encoded)
 ;;
+
+let text_column stmt index =
+  match Sqlite3.column stmt index with
+  | Sqlite3.Data.TEXT value -> Some value
+  | NONE | NULL | INT _ | FLOAT _ | BLOB _ -> None
+;;
+
+let with_admission ~base_path ~keeper_name f =
+  Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name (fun () ->
+    match Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name () with
+    | Error ({ purpose = Configuration_removal; _ } as removal) ->
+      Error (Keeper_lifecycle_reservation.snapshot_to_string removal)
+    | Ok () | Error { purpose = Paused_work_disposition | Keepalive_launch; _ } ->
+      Ok (Cross_context_mutex.with_lock (replay_owner ~base_path ~keeper_name).mutex f))
+;;
+
+module Deferred = struct
+  module Binding = Channel_gate_discord_binding
+  module Attention = Keeper_external_attention
+
+  type candidate =
+    { item : Keeper_external_attention.item
+    ; activity_text : string
+    ; authored_text : string option
+    ; binding : Channel_gate_discord_binding.row
+    ; user_message : bool
+    }
+
+  type t =
+    { candidate : candidate
+    ; sequence : int64
+    ; recipient : recipient
+    ; message_id : string
+    }
+
+  let candidate held = held.candidate
+  let message_id held = held.message_id
+  let identity id = "deferred:" ^ id
+
+  (* Both snapshots apply. A delayed write may discover a new secret,
+     but a removed secret must not reappear after a restart. *)
+  let mask ~base_path data =
+    let item = data.item in
+    let redact = Keeper_chat_store_redaction.redaction_for ~base_dir:base_path
+        ~keeper_name:item.keeper_name |> Keeper_secret_redaction.redact_text in
+    let mask = Option.map redact in
+    let file (a : Attention.attachment) =
+      let file = Attention.attachment ~name:(mask a.name)
+          ~media_type:(mask a.media_type) ~bytes:a.bytes in
+      match a.file_id with None -> file | Some id -> Attention.with_file_id id file
+    in
+    let surface = match item.conversation.surface with
+      | Surface_ref.Discord room -> Surface_ref.Discord { room with channel_name = mask room.channel_name }
+      | Dashboard _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _ -> item.conversation.surface
+    in
+    let external_message = Option.map
+      (fun (m : Attention.external_message_ref) -> { m with surface }) item.external_message in
+    let item =
+      { item with conversation = { item.conversation with surface }; external_message
+      ; content_preview = redact item.content_preview
+      ; actor = { item.actor with display_name = mask item.actor.display_name }
+      ; attachments = Option.map (List.map file) item.attachments }
+    in
+    { data with item; activity_text = redact data.activity_text
+    ; authored_text = mask data.authored_text }
+  ;;
+
+  let coordinates ~conversation_id ~message_id (binding : Binding.row) surface =
+    match binding.stance.unmentioned with
+    | Ignore -> Error "cannot defer an ignored Discord message"
+    | Passive -> check_coordinates ~conversation_id ~message_id surface
+    | Wake ->
+      (* Only passive history uses snowflake ordering. Wakes retain the
+         same connector request identity accepted on the live path. *)
+      let* _ = Keeper_chat_delivery_identity.Request_id.of_string message_id in
+      match surface with
+      | Surface_ref.Discord { guild_id; channel_id; _ }
+        when conversation_id = Keeper_discord_conversation.id ~guild_id ~channel_id -> Ok ()
+      | Discord _ | Dashboard _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _ ->
+        Error "Discord wake coordinates changed"
+  ;;
+
+  let hold ~base_path ~message_id data =
+    let keeper_name = data.item.keeper_name in
+    let conversation_id = data.item.conversation.conversation_id in
+    let* () = coordinates ~conversation_id ~message_id data.binding data.item.conversation.surface in
+    let* recipient = recipient ~base_path ~keeper_name in
+    let* owner = match recipient with
+      | Identified uid -> Ok (Keeper_id.uid_to_yojson uid)
+      | Uidless -> Ok `Null
+      | Transcript_only -> Error "cannot defer a Discord message without its Keeper"
+    in
+    let data = mask ~base_path data in
+    let encoded = Yojson.Safe.to_string (`Assoc [
+      "recipient", owner; "attention", Attention.item_to_json data.item;
+      "binding", Binding.encode [data.binding]; "user", `Bool data.user_message;
+      "activity", `String data.activity_text;
+      "authored", Json_util.string_opt_to_json data.authored_text ])
+    in
+    store ~base_path ~keeper_name ~conversation_id ~message_id
+      ~identity:(identity data.item.event_id) encoded |> Result.map ignore
+  ;;
+
+  let decode ~keeper_name stmt =
+    let column n = Option.to_result ~none:"invalid deferred Discord column" (text_column stmt n) in
+    let* conversation_id = column 1 in
+    let* message_id = column 2 in
+    let* key = column 3 in
+    let* raw = column 4 in
+    let malformed = Error "invalid deferred Discord admission" in
+    match Sqlite3.Data.to_int64 (Sqlite3.column stmt 0), Yojson.Safe.from_string raw with
+    | exception Yojson.Json_error _ -> malformed
+    | Some sequence, (`Assoc fields as json) ->
+      let field name = Option.to_result ~none:"missing deferred Discord field"
+          (List.assoc_opt name fields) in
+      let* owner = field "recipient" in
+      let* recipient = match owner with
+        | `Null -> Ok Uidless
+        | `String id -> Keeper_id.Uid.of_string id |> Result.map (fun uid -> Identified uid)
+                        |> Result.map_error (fun _ -> "invalid deferred Discord Keeper")
+        | _ -> malformed in
+      let* binding = field "binding" in
+      let* binding = match Binding.decode binding with
+        | Ok [row] -> Ok row
+        | Ok ([] | _ :: _ :: _) | Error _ -> malformed in
+      let* item = Result.bind (field "attention") Attention.item_of_json in
+      let* activity_text = Json_util.require_string json "activity" in
+      let* user_message = match List.assoc_opt "user" fields with
+        | Some (`Bool user) -> Ok user | _ -> malformed in
+      let* authored_text = match List.assoc_opt "authored" fields with
+        | Some `Null -> Ok None | Some (`String s) -> Ok (Some s) | _ -> malformed in
+      let* () = coordinates ~conversation_id ~message_id binding item.conversation.surface in
+      if binding.keeper_name <> keeper_name || item.keeper_name <> keeper_name
+         || item.conversation.conversation_id <> conversation_id
+         || key <> identity item.event_id || item.event_id <> event_id ~conversation_id ~message_id Message
+      then malformed
+      else Ok { candidate = {item; activity_text; authored_text; binding; user_message};
+                recipient; sequence; message_id }
+    | _ -> malformed
+  ;;
+
+  let pending ~base_path ~keeper_name ?event_id () =
+    let filter, params = match event_id with
+      | Some id -> "identity = ?", [text (identity id)]
+      | None -> "identity GLOB 'deferred:*'", [] in
+    (* A directory in place of the DB cannot contain an earlier claim.
+       A damaged regular file, a link or an I/O failure are not absence. *)
+    with_db ~lookup:true ~base_path ~access:Read ~missing:[] (fun db ->
+      rows db ~operation:"read deferred Discord admissions"
+        ("SELECT sequence, conversation, message, identity, payload FROM pending WHERE keeper = ? AND "
+         ^ filter ^ " ORDER BY sequence;") (text keeper_name :: params) (decode ~keeper_name))
+  ;;
+
+  let current ~base_path held =
+    let* current = recipient ~base_path ~keeper_name:held.candidate.item.keeper_name in
+    match ownership ~current held.recipient with
+    | Current -> Ok true
+    | Replaced -> Ok false
+    | Unknown -> Error "cannot verify deferred Discord Keeper"
+  ;;
+
+  let retire ~base_path held =
+    let item = held.candidate.item in
+    with_db ~base_path ~access:Settle ~missing:() (fun db ->
+      execute db ~operation:"settle deferred Discord admission"
+        "DELETE FROM pending WHERE keeper = ? AND identity = ? AND sequence = ?;"
+        [text item.keeper_name; text (identity item.event_id); Sqlite3.Data.INT held.sequence])
+  ;;
+end
 
 let until_purged ~base_path ~keeper_name =
   let owner = replay_owner ~base_path ~keeper_name in
@@ -412,12 +628,6 @@ let retry_unstored ~base_path ~keeper_name ~scope =
     Ok ()
 ;;
 
-let text_column stmt index =
-  match Sqlite3.column stmt index with
-  | Sqlite3.Data.TEXT value -> Some value
-  | NONE | NULL | INT _ | FLOAT _ | BLOB _ -> None
-;;
-
 let pending_of_row stmt =
   match Sqlite3.Data.to_int64 (Sqlite3.column stmt 0), text_column stmt 1,
         text_column stmt 2, text_column stmt 3, text_column stmt 4 with
@@ -444,7 +654,7 @@ let read_pending ~base_path ~keeper_name ~scope =
   let* pending =
     with_db ~base_path ~access:Read ~missing:[] (fun db ->
       rows db ~operation:"read passive receipts"
-        ("SELECT sequence, conversation, message, identity, payload FROM pending WHERE keeper = ?"
+        ("SELECT sequence, conversation, message, identity, payload FROM pending WHERE keeper = ? AND identity NOT GLOB 'deferred:*'"
          ^ filter ^ " ORDER BY sequence;")
         (text keeper_name :: bindings) pending_of_row)
   in

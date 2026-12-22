@@ -1059,6 +1059,47 @@ let queued_for_luna ~base_dir =
   | Error detail -> fail detail
 ;;
 
+let test_deferred_message_restart () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  let exercise unmentioned queued =
+    with_bound_luna ~rows:[row ~unmentioned (Channel "C123")] @@ fun ~base_dir ingress ->
+    let keeper_name = "luna" and base_path = base_dir in
+    let path = Keeper_external_attention.attention_path ~base_path ~keeper_name in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    let pending () = Inbox.pending_keepers ~base_path |> Result.get_ok in
+    let submit content =
+      G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn
+        (plain_message ~channel_id:"C123" ~message_id:"9701" ~content ());
+      drain_luna ingress
+    in
+    write_file path "{broken}\n";
+    submit "first @teammate";
+    check bool "a durable candidate exists before restart" true
+      (Sys.file_exists (Inbox.For_testing.path ~base_path));
+    check (list string) "discover the interrupted admission" ["luna"] (pending ());
+    check int "no transcript before confirmation" 0
+      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name));
+    check int "no premature wake" 0 (queued_for_luna ~base_dir);
+    submit "edited @luna";
+    G.replay_pending_passive ~base_dir;
+    check (list string) "a failed retry stays durable" ["luna"] (pending ());
+    write_file path "";
+    G.replay_pending_passive ~base_dir;
+    G.replay_pending_passive ~base_dir;
+    submit "another edit";
+    fun () ->
+      check (list string) "one original" ["9701"] (recorded_message_ids ~base_dir);
+      check (list string) "one transcript slot" ["first @teammate"]
+        (List.map (fun (m : Keeper_chat_store.chat_message) -> m.content)
+           (Keeper_chat_store.load_all ~base_dir ~keeper_name));
+      check int "only wake is queued" queued (queued_for_luna ~base_dir);
+      check (list string) "both sinks acknowledged" [] (pending ())
+  in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  exercise Channel_gate_discord_binding.Passive 0;
+  exercise Channel_gate_discord_binding.Wake 1
+;;
+
 let test_wake_retries_the_original_admission () =
   with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
   with_bound_luna ~rows:wake_rows @@ fun ~base_dir ingress ->
@@ -1944,6 +1985,7 @@ let () =
         ; test_case "direct, wake and passive reserve text and files" `Quick test_rich_ingress_limit
         ; test_case "wake retries finish the first admission exactly once" `Quick
             test_wake_retries_the_original_admission
+        ; test_case "deferred admissions survive a cold replay" `Quick test_deferred_message_restart
         ; test_case "unknown attention cannot dispatch" `Quick test_uncertain_attention_cannot_dispatch
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message

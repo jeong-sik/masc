@@ -48,21 +48,28 @@ let with_dispatch_fixture ?(refused_behavior = Fixture.Reply overflow_reply) bod
    | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))) | Error detail -> fail detail);
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path (Printf.sprintf {|[runtime]
-default = "accepted.sample"
+default = "main"
 [providers.refused]
 protocol = "openai-compatible-http"
 endpoint = %S
 [providers.accepted]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.sample]
-api-name = "continuity-model"
+[runtime.orders.main]
+steps = [{ service = "accepted", model = "continuity-model" }]
+[runtime.orders.continuity]
+steps = [
+  { service = "refused", model = "continuity-model" },
+  { service = "accepted", model = "continuity-model" },
+]
+[runtime.services.refused.models.continuity-model]
 max-context = 1048576
+tools-support = false
 streaming = false
-[refused.sample]
-[accepted.sample]
-[runtime.lanes.continuity]
-candidates = ["refused.sample", "accepted.sample"]
+[runtime.services.accepted.models.continuity-model]
+max-context = 1048576
+tools-support = false
+streaming = false
 |} refused.base_url accepted.base_url);
   (match Runtime.init_default_degraded_report ~config_path with
    | Ok Runtime.Initialized -> ()
@@ -148,7 +155,7 @@ let test_real_dispatch_preserves_pair_across_refusal () =
   check (option string) "the writer's view holds the committed working state"
     (Some working_state) (start_writer ~sw ~config).Librarian_writer.working_state;
   (match dispatch ~sw ~net ~base_path () with
-   | ("refused.sample", Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _)) :: _ -> ()
+   | ("refused.continuity-model", Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _)) :: _ -> ()
    | _ -> fail "first peer did not produce typed context overflow");
   check int "no truncated retry to refused peer" 1 (Fixture.post_count refused);
   check int "next runtime gets one complete request" 1 (Fixture.post_count accepted);

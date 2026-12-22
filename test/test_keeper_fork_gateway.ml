@@ -49,7 +49,7 @@ let settle lab ~confirmed =
     ~keeper ~trace ~now:(now ())) |> Option.get in
   let answer = "synthetic answer" in
   let draft : Keeper_fork.draft =
-    {text=answer;runtime=route;input_tokens=None;output_tokens=None} in
+    {text=answer;runtime=runtime_id;input_tokens=None;output_tokens=None} in
   let sending = require_db (S.change db ~now:(now ()) current (Begin_effect (draft, Authorized))) in
   let action = match current.input.source with
     | Dialogue d when confirmed -> S.Applied (require (D.receipt d ~answer ~posted:"202"))

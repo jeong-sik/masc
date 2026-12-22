@@ -37,8 +37,9 @@ export function exportMidiWave(source, path, { soundfontPath, pattern, cancelled
   midi.division = performance.timing.ppq
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midi)
   // Each MIDI port has sixteen channels of its own. AlphaSynth takes them all in
-  // one row, but plays its drum kit on channel 9 only.
-  const synthChannel = ({ port, bytes: [status] }) => (status & 15) === 9 ? 9 : port * 16 + (status & 15)
+  // one row, but plays its drum kit on channel 9 only and keeps the seventeenth
+  // for a metronome, silent here.
+  const synthChannel = ({ port, bytes: [status] }) => (status & 15) === 9 ? 9 : port * 17 + (status & 15)
   // General MIDI starts every channel on program 0 so AlphaSynth does not render
   // NaN samples when a file plays before emitting a Program Change.
   for (const channel of new Set(performance.events.filter(event => event.kind === 'channel').map(synthChannel))) {

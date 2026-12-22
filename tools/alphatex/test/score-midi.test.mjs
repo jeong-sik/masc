@@ -3,15 +3,16 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { exportWave } from '../audio.mjs'
-import { importMidiSource, exportMidiSource, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
+import { exportMidiWave, exportWave } from '../audio.mjs'
+import { importMidiSource, exportMidiSource, midiSourceFromEvents, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
 import { scoreMidi } from '../score-midi.mjs'
 
 const drumChannel = 9
 const route = ({ port, bytes }) => port * 16 + (bytes[0] & 15)
 
 // The written file as a plain MIDI player hears it: each note's pitch, bent by
-// the wheel of its channel, and the instrument its channel is set to.
+// the wheel of its channel over the range the channel is set to, and the
+// channel's instrument.
 function heard(text, options) {
   const performance = midiSourcePattern(importMidiSource(exportMidiSource(scoreMidi(text, options))))
   const channel = performance.events.filter(event => event.kind === 'channel')
@@ -20,7 +21,8 @@ function heard(text, options) {
     const last = (type, until) => channel.findLast((event, index) => route(event) === own && (event.bytes[0] & 0xf0) === type && until(event, index))
     const at = tick => {
       const wheel = last(0xe0, (event, index) => event.tick < tick || event.tick === tick && (tick > start || index < attack))
-      return pitch + (wheel ? (wheel.bytes[1] + wheel.bytes[2] * 128 - 8192) / 512 : 0)
+      const range = last(0xb0, (event, index) => index < attack && event.bytes[1] === 6).bytes[2]
+      return pitch + (wheel ? (wheel.bytes[1] + wheel.bytes[2] * 128 - 8192) * range / 8192 : 0)
     }
     return { track, start, end: start + duration, pitch, at, port, drums: number === drumChannel,
       program: last(0xc0, (_, index) => index < attack)?.bytes[1] }
@@ -32,7 +34,8 @@ function wave(t, text, options) {
   const directory = mkdtempSync(join(tmpdir(), 'score-midi-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const path = join(directory, 'score.wav')
-  exportWave(text, path, options)
+  if (typeof text === 'string') exportWave(text, path, options)
+  else exportMidiWave(text, path, options)
   return readFileSync(path)
 }
 // Without the list of differences, which takes minutes for a whole file.
@@ -56,6 +59,7 @@ function shaken(note, from, to) {
 
 test('what a legato slide arrives at moves on by itself', () => {
   near(heard(':4 5.3{sl} 7.3{sl} 9.3 r')[0].at(2400), 64, 'the end of two slides')
+  near(heard(':2 0.3{sl} 19.3')[0].at(3840), 74, 'a slide along the whole neck')
   near(heard(':2 5.3{sl} 7.3{b (0 4)}')[0].at(3840), 64, 'a bend')
   near(heard(':2 5.3{sl} 7.3{tb dive (0 -4)}')[0].at(3840), 60, 'a dive')
   near(heard(':4 5.3{sl} 7.3{b (0 4)} 7.3{t} r')[0].at(2400), 63.5, 'a bend that goes on over a tie')
@@ -75,9 +79,21 @@ test('a whammy bar bends its own beat once', () => {
   const [held] = heard(':2 7.3{tb dive (0 -4)} 7.3{t}{tb custom (-4 0)}')
   near(held.at(1920), 60, 'a tied note where the bar holds it')
   near(held.at(3840), 62, 'the bar let go')
-  const [, next] = heard(':2 7.3{tb dive (0 -8)} 7.3{b (0 4)}')
+  const [dive, next] = heard(':2 7.3{tb dive (0 -8)} 7.3{b (0 4)}')
   near(next.at(1920), 62, 'the note after a dive')
   near(next.at(next.end), 64, 'its bend')
+  near(dive.at(dive.end + 480), 58, 'the dive ringing on under the next note')
+})
+
+test('two notes of one pitch end by themselves', () => {
+  const { notes } = midiSourcePattern(scoreMidi(String.raw`\voice 5.2.1 \voice 0.1.4 r r r`))
+  assert.deepEqual(notes.map(note => note.pitch), [64, 64])
+  assert.notEqual(notes[0].channel, notes[1].channel)
+})
+
+test('a grace note before the first beat comes before it', () => {
+  const [grace, first] = heard(':4 3.3{gr} 5.3')
+  assert.ok(grace.start === 0 && first.start > 0, `${grace.start}, then ${first.start}`)
 })
 
 test('each part shakes by itself where two have beat vibrato at once', () => {
@@ -117,7 +133,8 @@ test('every part plays its own instrument, however many there are', () => {
 })
 
 test('a brush longer than its beat leaves no note sounding', () => {
-  for (const note of heard(':32 (0.1 0.2 0.3 0.4 0.5 0.6){bd 480} r')) assert.ok(note.end - note.start >= 10)
+  const lengths = heard(':32 (0.1 0.2 0.3 0.4 0.5 0.6){bd 480} r').map(note => note.end - note.start)
+  assert.ok(lengths.length === 6 && lengths.every(length => length >= 10), String(lengths))
 })
 
 test('some parts alone keep the timing, tempo and meter of the whole score', () => {
@@ -147,6 +164,19 @@ test('a tempo too slow for a MIDI file is refused, not written as another', () =
 test('the WAV plays a transposed staff at the pitch its MIDI has', t => {
   const staff = String.raw`\track "Flute" \instrument 73 \staff{score} \tuning piano `
   sameWave(wave(t, staff + String.raw`\transpose 12 :1 c4`), wave(t, staff + ':1 c5'), 'an octave up')
+})
+
+test('the WAV plays a part on the second MIDI port as it plays one on the first', t => {
+  for (const [channel, key] of [[0, 60], [drumChannel, 38]]) {
+    const on = port => wave(t, midiSourceFromEvents([{ tick: 0, kind: 'meta', type: 0x21, data: [port] },
+      { tick: 0, kind: 'channel', bytes: [0x90 | channel, key, 100] }, { tick: 480, kind: 'channel', bytes: [0x80 | channel, key, 0] },
+      { tick: 960, kind: 'meta', type: 0x2f, data: [] }], { ppq: 480 }))
+    sameWave(on(1), on(0), `channel ${channel} of each port`)
+  }
+})
+
+test('the WAV bends what its MIDI bends', t => {
+  assert.ok(!wave(t, ':1 7.3{tb predive (4 4)}').equals(wave(t, ':1 7.3')))
 })
 
 test('one drum part alone sounds as it does by itself', t => {

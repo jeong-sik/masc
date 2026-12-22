@@ -51,7 +51,8 @@ type read =
           [sha256] names that blob, so a quote from a post edited or expired
           later stays checkable. *)
   | Not_allowed of string
-      (** The source is not granted, or [after] is not a cursor this host gave. *)
+      (** The source is not granted, [after] is not a cursor this host gave, or
+          what it asks for is larger than the host reads. *)
   | Unavailable of string
       (** The source cannot be read now. The request waits for the next host event. *)
 
@@ -93,6 +94,10 @@ val read_records :
     [max_bytes]. A first record that does not fit alone is still the page. The
     host delivery retains that complete result JSON and supplies request-bound
     [read_result] continuations rather than skipping the record or its cursor.
+    A commit or a pull request that cannot be read ends the page before it,
+    with [complete] false. A read that starts at it is unavailable, or not
+    allowed for a commit larger than one process capture keeps
+    ({!Repo_git.run_git_read_only_raw}).
 
     Board records are posts (id, author, created and updated time,
     visibility, title, body) in the granted visibilities and the comments on
@@ -137,4 +142,4 @@ val read_file :
     "encoding", "content", "bytes", "sha256"}]. [encoding] is [utf-8] for text
     and [base64] otherwise. The bytes are retained as a blob first, and
     [sha256] names it. A [board], [wiki] or [github_pulls] source is not
-    allowed. *)
+    allowed, nor is a file larger than one process capture keeps. *)

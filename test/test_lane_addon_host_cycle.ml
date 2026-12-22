@@ -1689,6 +1689,35 @@ let test_commits_of_every_shape_keep_their_fields () =
       ; "add two files", "", [ odd; "plain.md" ] ]
       (member "records" (result_of "s1" worker) |> Yojson.Safe.Util.to_list |> List.map shape))
 
+(* A commit without a time, which [git log] prints and nothing can date. It is
+   read by the same git process as the one before it. *)
+let test_an_unreadable_commit_ends_the_page_before_it () =
+  with_installation ~declaration:repository_granted (fun clock config worker _ root ->
+    let _first, _second, third = repository root in
+    let dir = Filename.concat root "repos/masc" in
+    ignore (git dir [ "commit"; "-q"; "--allow-empty"; "-m"; "readable" ]);
+    let readable = git dir [ "rev-parse"; "HEAD" ] in
+    let content = Filename.concat root "commit-without-a-time" in
+    write content
+      (Printf.sprintf
+         "tree %s\nparent %s\nauthor A <a@example.com> 1 +0000\ncommitter A <a@example.com>\n\nno time\n"
+         (git dir [ "rev-parse"; "HEAD^{tree}" ]) readable);
+    ignore (git dir [ "update-ref"; "refs/heads/main"; git dir [ "hash-object"; "-t"; "commit"; "-w"; "--literally"; content ] ]);
+    worker.listing := [ read ~after:third "before" "masc-repo"; read ~after:readable "at" "masc-repo" ];
+    publish_lane_change ();
+    await clock (fun () -> delivered "before" worker && member "waiting" (host_requests config) <> `List []);
+    let page = result_of "before" worker in
+    check (list string) "the commit before it" [ "readable" ]
+      (member "records" page |> Yojson.Safe.Util.to_list |> List.map (text "subject"));
+    check string "the cursor stops there" readable (text "next_cursor" page);
+    check bool "and more is left" true (member "complete" page = `Bool false);
+    check bool "a read that starts at it waits" false (delivered "at" worker);
+    match member "waiting" (host_requests config) with
+    | `List [ waiting ] ->
+      check string "which one" "at" (text "request_id" waiting);
+      check string "and why" "source_unavailable" (text "reason" (member "reason" waiting))
+    | _ -> fail "a read whose first commit cannot be read must wait")
+
 let test_a_since_read_compares_commit_times () =
   with_installation ~declaration:repository_granted (fun clock _config worker _ root ->
     let first, _second, third = repository root in
@@ -2601,6 +2630,8 @@ let () =
             test_a_repository_is_read_by_first_parent_commits
         ; test_case "commits of every shape keep their fields" `Quick
             test_commits_of_every_shape_keep_their_fields
+        ; test_case "an unreadable commit ends the page before it" `Quick
+            test_an_unreadable_commit_ends_the_page_before_it
         ; test_case "a since read compares commit times" `Quick test_a_since_read_compares_commit_times
         ; test_case "a file under the grant is read at a commit" `Quick test_a_file_under_the_grant_is_read_at_a_commit
         ; test_case "an unregistered repository waits" `Quick test_an_unregistered_repository_waits

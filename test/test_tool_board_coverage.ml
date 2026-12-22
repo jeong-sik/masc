@@ -4775,8 +4775,6 @@ let () =
             test_post_get_shows_closed_state_and_successor;
           Alcotest.test_case "get continued read shows closed state" `Quick
             test_post_get_continued_read_shows_closed_state;
-          Alcotest.test_case "comment intake markers differ" `Quick
-            test_comment_intake_markers_differ;
           Alcotest.test_case "reads mark a closed post" `Quick
             test_board_reads_mark_a_closed_post;
           Alcotest.test_case

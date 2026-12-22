@@ -83,7 +83,7 @@ class ArgumentTest(unittest.TestCase):
     def accepted(self, argv):
         with mock.patch.object(smoke, 'run') as run, mock.patch('sys.stdout', new_callable=StringIO):
             smoke.main(argv)
-        args, _transition, _expected_guest = run.call_args.args
+        (args,) = run.call_args.args
         return args
 
     def refused(self, argv):
@@ -104,17 +104,6 @@ class ArgumentTest(unittest.TestCase):
         self.assertIsNone(self.accepted(self.docker).ssh_disk_free_min_kib)
         self.assertIn('must be 0 or more', self.refused(self.ssh + ['--ssh-disk-free-min-kib', '-1']))
         self.assertIn('use no SSH fixture options', self.refused(self.docker + ['--ssh-disk-free-min-kib', '0']))
-
-    def test_the_shared_ssh_entry_passes_the_disk_reserve_on(self):
-        # The BoxLite and CubeSandbox harnesses reach the smoke through this entry.
-        def argv(**reserve):
-            with mock.patch.object(smoke, 'main', return_value=0) as main:
-                smoke.run_ssh_workspace('masc', 'bootstrap', 'shim', 'endpoint.toml', 'evidence',
-                                        transition=None, **reserve)
-            return main.call_args.args[0]
-        given = argv(ssh_disk_free_min_kib=4096)
-        self.assertEqual(given[given.index('--ssh-disk-free-min-kib') + 1], '4096')
-        self.assertNotIn('--ssh-disk-free-min-kib', argv())
 
     def test_the_disk_reserve_key_is_one_the_build_ships(self):
         # config set refuses a key the registry does not hold; every registry

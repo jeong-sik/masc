@@ -67,11 +67,6 @@
  (libraries masc masc.masc_types masc.keeper_fork masc.keeper_scheduling_laws
   masc.fs_compat alcotest unix yojson))
 
-(executable
- (name bench_keeper_fork_recall)
- (modules bench_keeper_fork_recall)
- (libraries masc masc.keeper_runtime masc.keeper_fork unix yojson))
-
 (test
  (name test_keeper_fork_basis)
  (modules test_keeper_fork_basis)

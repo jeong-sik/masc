@@ -12,6 +12,7 @@ type node_type =
   | Board_sub_board_node
   | Keeper_ask_node
   | Lane_addon_ask_node
+  | Attachment_node
 [@@deriving enumerate]
 
 let type_name = function
@@ -28,6 +29,7 @@ let type_name = function
   | Board_sub_board_node -> "BoardSubBoard"
   | Keeper_ask_node -> "KeeperAsk"
   | Lane_addon_ask_node -> "LaneAddonAsk"
+  | Attachment_node -> "Attachment"
 
 module Keeper_group_ref = struct
   type t =
@@ -76,6 +78,7 @@ type node_ref =
   | Board of board
   | Keeper_ask of keeper_ask
   | Lane_addon of lane_addon
+  | Attachment of string
 
 let type_of_ref = function
   | Goal _ -> Goal_node
@@ -91,6 +94,7 @@ let type_of_ref = function
   | Board (Sub_board _) -> Board_sub_board_node
   | Keeper_ask _ -> Keeper_ask_node
   | Lane_addon (Ask _) -> Lane_addon_ask_node
+  | Attachment _ -> Attachment_node
 
 (* A field of two columns. Each column is written as one RFC 3986 path segment,
    which holds no ['/'], so the ['/'] between them is the only one. *)
@@ -113,7 +117,8 @@ let field_of_ref = function
   | Verification_run id
   | Goal_verification_review_run id
   | Keeper_tool_approval id
-  | Wiki_page id -> id
+  | Wiki_page id
+  | Attachment id -> id
   | Keeper_group group -> Keeper_group_ref.to_field group
   | Board (Post id) -> Board_types.Post_id.to_string id
   | Board (Comment id) -> Board_types.Comment_id.to_string id
@@ -161,6 +166,9 @@ let ref_of_field node_type field =
         (fun (declaration_id, ask_id) ->
           Lane_addon (Ask { declaration_id; ask_id }))
         (columns_of_field field)
+  | Attachment_node ->
+      Option.map (fun (_sha256 : string) -> Attachment field)
+        (Result.to_option (Attachment_store.parse_id field))
 
 let node_type_of_name name =
   List.find_opt

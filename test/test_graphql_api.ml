@@ -78,12 +78,13 @@ let read_schema_file () =
    operator. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?read_cache_stats ?keeper_costs ?runtime_probe ?tool_series ?models_metrics
-    ?allow_mutations ?reads_keeper ?board_reader ?variables_json
+    ?allow_mutations ?reads_keeper ?board_reader ?reads_attachment ?variables_json
     ?operation_name query =
   let response =
     Graphql_api.handle_query ~config ~caller ?read_cache_stats ?keeper_costs
       ?runtime_probe ?tool_series ?models_metrics ?allow_mutations
-      ?reads_keeper ?board_reader ?variables_json ?operation_name ~query ()
+      ?reads_keeper ?board_reader ?reads_attachment ?variables_json
+      ?operation_name ~query ()
   in
   (match response.status with
    | `OK -> ()
@@ -6754,7 +6755,9 @@ let test_node_answers_like_its_root () =
         "{ keeperToolApprovals { __typename } }"
     | Graphql_node_ref.Wiki_page_node ->
         {|{ wikiPages(slugs: ["no-such-page"]) { __typename } }|}
-    | Graphql_node_ref.Board_post_node | Graphql_node_ref.Board_comment_node ->
+    | Graphql_node_ref.Board_post_node
+    | Graphql_node_ref.Board_comment_node
+    | Graphql_node_ref.Attachment_node ->
         {|{ boardPost(id: "p-no-such-post") { __typename } }|}
     | Graphql_node_ref.Board_sub_board_node ->
         "{ boardSubBoards { __typename } }"
@@ -6797,6 +6800,8 @@ let test_node_answers_like_its_root () =
         Graphql_node_ref.Lane_addon
           (Graphql_node_ref.Ask
              { declaration_id = "no-such-declaration"; ask_id = "no-such-ask" })
+    | Graphql_node_ref.Attachment_node ->
+        Graphql_node_ref.Attachment ("att_" ^ String.make 64 '0')
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors
@@ -6815,7 +6820,8 @@ let test_node_answers_like_its_root () =
   in
   let run ?variables_json caller query =
     exec_ok ~config ~caller ~reads_keeper:(Fun.const true)
-      ~board_reader:Masc_board_handlers.Board_access.Operator ?variables_json
+      ~board_reader:Masc_board_handlers.Board_access.Operator
+      ~reads_attachment:(fun _ _ -> true) ?variables_json
       query
   in
   let error_messages json =

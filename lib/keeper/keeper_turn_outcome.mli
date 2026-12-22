@@ -25,6 +25,7 @@
     skipping the row, so dropping the variant would turn those rows into
     decode failures rather than retiring them. *)
 
+(** Re-export the same closed set as the extracted connector plan. *)
 type t = Connector_laws.turn_outcome =
   | Visible_reply
   | Continuation_checkpoint

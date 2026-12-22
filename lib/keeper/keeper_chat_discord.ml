@@ -350,7 +350,6 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   let private_refs = ref [] in
   let reviewing = Option.is_some release_reply in
   let protect token = if reviewing then private_refs := token :: !private_refs in
-  let media_disposition = ref Reply_media.Omit_media in
   (* An error notice can reach Discord while the failed attempt's media
      must stay private. Keep visible prose and delivery diagnostics separate.
      A discarded attempt leaves no uploads on a later attempt's receipt. *)
@@ -374,8 +373,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   let reset_payload () =
     ignore (abandon_payload `Restart);
     private_refs := [];
-    payload := fresh_payload ();
-    media_disposition := Reply_media.Omit_media
+    payload := fresh_payload ()
   in
   let flush_payload ~writes ~media_only =
     let write item =
@@ -594,20 +592,21 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         (* The reply is settled once, at Run_finished, from Reply_details. *)
         continue ()
     | Run_finished { run_id = _ } ->
+        let delivery = Keeper_chat_reply_draft.delivery draft in
         let trail = if reviewing then None else Keeper_chat_tool_trail.fenced !tool_trail in
-        let projection = match release_reply, Keeper_chat_reply_draft.answer_turn draft with
+        let projection = match release_reply, delivery.answer_turn with
           | Some _, None -> None
-          | None, _ | Some _, Some _ -> Keeper_chat_reply_draft.final draft
+          | None, _ | Some _, Some _ -> delivery.projection
         in
         let deliver text () =
-          deliver ~message ~nonce ~selected:(Keeper_chat_reply_draft.selected_response draft)
+          deliver ~message ~nonce ~selected:delivery.selected_response
             ~text ~trail
         in
         let terminal_step, reply_text, media_only =
           match projection with
           | Some (Keeper_chat_blocks.Connector_text text) ->
-            let content = match !media_disposition with
-              | Reply_media.Omit_media -> text
+            let content = match delivery.media with
+              | Connector_laws.Omit_media -> text
               | Include_media -> Rich.project !payload text
             in
             deliver content, Some text, false
@@ -632,8 +631,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         let released = match release_reply with
           | None -> Ok ()
           | Some review ->
-            let parts = match !media_disposition with
-              | Reply_media.Omit_media -> []
+            let parts = match delivery.media with
+              | Connector_laws.Omit_media -> []
               | Include_media -> add_embeds (); review_parts (Lazy.force writes)
             in
             let text = Option.value reply_text ~default:"" in
@@ -643,15 +642,15 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         let send_released () =
           let text_result = terminal_step () in
           let rich_delivery, missing, may_tell =
-            match !media_disposition with
-            | Reply_media.Omit_media -> Ok (), None, false
+            match delivery.media with
+            | Connector_laws.Omit_media -> Ok (), None, false
             | Include_media when not media_only && !receipt <> Reply_complete -> Ok (), None, false
             | Include_media ->
               if not reviewing then add_embeds ();
               flush_payload ~writes:(Lazy.force writes) ~media_only
           in
           (* Posting an explanation cannot undo the receipt for this answer. *)
-          finish_receipt ~answer:(Keeper_chat_reply_draft.answer_turn draft);
+          finish_receipt ~answer:delivery.answer_turn;
           let rich_delivery = Reply_media.settle_files ~body:may_tell ~tell:send_reply missing rich_delivery in
           on_send_result (combine_delivery_results text_result rich_delivery)
         in
@@ -698,7 +697,6 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         show ~wait_for_turn:held_narration ~ownership
           ~draft:(Keeper_chat_reply_draft.attempt_restarted draft) ()
     | Reply_details details ->
-        media_disposition := Reply_media.disposition details.turn_outcome;
         continue ~draft:(Keeper_chat_reply_draft.settle draft details) ()
     | Provider_retry_observed _ -> continue ()
     | Text_message_start _ -> continue ()

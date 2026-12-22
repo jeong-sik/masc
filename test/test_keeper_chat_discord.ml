@@ -1955,6 +1955,57 @@ let test_draft_unsettled_text_is_the_answer_only_when_the_server_wrote_it () =
   check string "model text before Reply_details is no answer" "none"
     (draft_final (Draft.append_text Draft.empty ~response:(observed 0) "narration"))
 
+let test_connector_delivery_decisions () =
+  let module B = Masc.Keeper_chat_blocks in
+  let module O = Masc.Keeper_turn_outcome in
+  let open Connector_laws in
+  let text = "  확정된 답\n" in
+  let turn_ref = Ids.Turn_ref.make ~trace_id:"decision" ~absolute_turn:4 in
+  let preview = Draft.append_text Draft.empty ~response:(observed 2) text in
+  let settle draft turn_outcome reply =
+    Draft.settle draft { Masc.Keeper_chat_events.reply; turn_outcome; turn_ref;
+                         terminal_stream_scope = Some 2 } in
+  let inspect (outcome, body, projection, media) =
+    let label = O.to_label outcome in
+    let draft = settle preview outcome body in
+    let delivery = Draft.delivery draft in
+    let answer = match projection with
+      | B.Connector_text _ -> true
+      | B.Connector_no_visible_reply | B.Connector_status _ -> false in
+    check bool (label ^ " keeps the public projection") true (delivery.projection = Some projection);
+    check bool (label ^ " admits just the intended files") true (delivery.media = media);
+    check bool (label ^ " selects only an answer stream") true
+      (delivery.selected_response = (if answer then Some (observed 2) else None));
+    check bool (label ^ " rates only an answer") true
+      (delivery.answer_turn = (if answer then Some turn_ref else None));
+    let retry = draft |> Draft.attempt_restarted |> Draft.attempt_restarted in
+    check bool (label ^ " a retry cannot reuse media") true
+      (let retired = Draft.delivery retry in
+       retired.media = Omit_media && retired.projection = delivery.projection
+       && retired.selected_response = delivery.selected_response
+       && retired.answer_turn = delivery.answer_turn);
+    let next = settle retry O.No_visible_reply "" |> Draft.delivery in
+    check bool (label ^ " the next settlement can own a new file") true
+      (next.media = Include_media && next.projection = Some B.Connector_no_visible_reply
+       && next.answer_turn = None && next.selected_response = None)
+  in
+  List.iter inspect
+    [ O.Visible_reply, text, B.Connector_text text, Include_media
+    ; O.Visible_reply, " \t", B.Connector_no_visible_reply, Include_media
+    ; O.No_visible_reply, text, B.Connector_no_visible_reply, Include_media
+    ; O.Input_restart, text, B.Connector_no_visible_reply, Omit_media
+    ; O.Terminal_effect_settled, text, B.Connector_no_visible_reply, Omit_media
+    ; O.Continuation_checkpoint, text, B.Connector_status {kind = Continuation_checkpoint}, Include_media
+    ; O.Awaiting_gate_approval, text, B.Connector_status {kind = Awaiting_gate_approval}, Omit_media ];
+  let server text = Draft.append_text Draft.empty ~response:Masc.Keeper_chat_events.Server_text text in
+  let blank = server " \t\n" in
+  check bool "a whitespace-only server stream cannot own the answer" true
+    (Draft.selected_response blank = None && Draft.final blank = None);
+  let live = Draft.delivery (server text) in
+  check bool "unsettled server text has no media or rating" true
+    (live.projection = Some (B.Connector_text text) && live.media = Omit_media
+     && live.answer_turn = None && live.selected_response = Some Server_text)
+
 let test_draft_attempt_restart_keeps_the_settled_answer () =
   let settled =
     Draft.settle
@@ -2435,6 +2486,7 @@ let () =
         ; test_case "unsettled text is the answer only when the server wrote it"
             `Quick
             test_draft_unsettled_text_is_the_answer_only_when_the_server_wrote_it
+        ; test_case "one delivery decision for every outcome" `Quick test_connector_delivery_decisions
         ; test_case "an attempt restart keeps the settled answer" `Quick
             test_draft_attempt_restart_keeps_the_settled_answer
         ; test_case "the answer turn names only an answer" `Quick

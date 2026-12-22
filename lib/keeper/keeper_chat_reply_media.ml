@@ -1,9 +1,5 @@
 let redact = Observability_redact.redact_text
 
-type disposition = Connector_laws.media_disposition = Include_media | Omit_media
-
-let disposition outcome = snd (Connector_laws.reply_plan outcome None)
-
 type item =
   { dedup_key : string
   ; filename : string

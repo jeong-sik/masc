@@ -170,7 +170,13 @@ GNU `timeout` (or `gtimeout` on macOS), Python,
 ripgrep and the OCaml test dependencies must be available. A local result records
 its platform and candidate; it does not substitute for a different platform's RC.
 
-The targeted runner runs every suite through a Dune alias. An OCaml suite runs
+The targeted runner runs every suite through a Dune alias, 25 aliases to one
+`dune build`, because starting Dune takes longer than most suites run. A group
+that exits 0 is done. Otherwise each of its aliases runs again alone, which
+names the one that failed or hung; the run still fails when a group failed and
+every alias then passed alone. The 600 s budget applies to each `dune build`, so
+a group whose suites add up to more than that also runs one by one, without
+failing for it. An OCaml suite runs
 as the nonrecursive `@@DIRECTORY/runtest-NAME` alias that Dune generates for each
 named test since 3.20, below this repository's 3.22 minimum (see the
 [Dune test reference](https://dune.readthedocs.io/en/latest/reference/dune/test.html)).

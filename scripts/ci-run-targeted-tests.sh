@@ -9,6 +9,10 @@ cd "${repo_root}"
 suite_timeout_sec=600
 # TERM first, KILL after the grace, in case the suite handles TERM itself.
 suite_kill_grace_sec=30
+# Starting dune takes seconds in this repository and most suites run in under
+# one, so this many aliases go to one `dune build`. Run 50956961141 took 81
+# minutes for 359 suites, 13 of them inside the tests.
+suite_group_size=25
 if [ -z "${CI_TEST_LOG_FILE:-}" ]; then
   CI_TEST_LOG_FILE=$(mktemp "${TMPDIR:-/tmp}/masc-targeted-tests.XXXXXX")
 fi
@@ -207,12 +211,72 @@ else
   log "[targeted] FAIL - GNU timeout is required (timeout or gtimeout)"
   exit 2
 fi
-log "[targeted] timeout=${suite_timeout_sec}s per suite"
+log "[targeted] timeout=${suite_timeout_sec}s per dune build of up to ${suite_group_size} suite(s); a group that does not pass runs again one by one"
 status="${resolution_status}"
+# One `dune build` of the given aliases under one suite's budget. Stream fixture
+# records directly to tee: buffered Dune output can truncate a successful suite
+# mid-JSON. Keep actions serial so their evidence records cannot interleave.
+build_aliases() {
+  "${timeout_command}" -s TERM -k "${suite_kill_grace_sec}" "${suite_timeout_sec}" \
+    env ALCOTEST_VERBOSE=1 opam exec -- dune build --root . --force --no-buffer --verbose -j 1 "$@" \
+    2>&1 | tee -a "${CI_TEST_LOG_FILE}"
+}
+# Runs one alias and names its verdict. Returns 1 and sets status on a failure.
+run_alone() {
+  local suite="$1" started elapsed rc=0
+  log "[targeted] ${suite}: start $(date -u +%Y-%m-%dT%H:%M:%SZ) (dune alias)"
+  started=$(date +%s)
+  build_aliases "${suite}" || rc=$?
+  elapsed=$(( $(date +%s) - started ))
+  # timeout(1) exits 124 when TERM ended the command and 137
+  # when it took the KILL after the grace.
+  case "${rc}" in
+    0)   log "[targeted] ${suite}: OK in ${elapsed}s"
+         return 0 ;;
+    124|137)
+         log "[targeted] ${suite}: TIMEOUT exit ${rc} after ${elapsed}s;" \
+             "the hung case is the one after the last [OK] line above" ;;
+    *)   log "[targeted] ${suite}: FAIL exit ${rc} in ${elapsed}s" ;;
+  esac
+  status=1
+  return 1
+}
+# A group passes as a whole: Dune exits 0 only when every alias in it did.
+# Otherwise each alias runs again alone, which names the one that failed or hung.
+run_group() {
+  local suite started elapsed rc=0 failed_alone=0
+  if [ "$#" -eq 1 ]; then
+    run_alone "$1" || true
+    return 0
+  fi
+  log "[targeted] group of $#: start $(date -u +%Y-%m-%dT%H:%M:%SZ): $*"
+  started=$(date +%s)
+  build_aliases "$@" || rc=$?
+  elapsed=$(( $(date +%s) - started ))
+  if [ "${rc}" -eq 0 ]; then
+    for suite in "$@"; do log "[targeted] ${suite}: OK (group of $#)"; done
+    log "[targeted] group of $#: OK in ${elapsed}s"
+    return 0
+  fi
+  log "[targeted] group of $#: exit ${rc} after ${elapsed}s; running each alone"
+  for suite in "$@"; do
+    run_alone "${suite}" || failed_alone=1
+  done
+  # The budget running out on a group says only that its suites add up to more
+  # than one suite's budget. Any other failure stays a failure even when every
+  # suite then passes alone.
+  case "${rc}" in
+    124|137) return 0 ;;
+  esac
+  if [ "${failed_alone}" -eq 0 ]; then
+    log "[targeted] FAIL - the group of $# exited ${rc} but each suite passed alone; its failure is above"
+    status=1
+  fi
+}
 # Build and run aliases[$1..$2). Sets status on a failure.
 run_batch() {
-  local first="$1" past="$2" i suite
-  local exes=() alias_deps=()
+  local first="$1" past="$2" i
+  local exes=() alias_deps=() selected=()
   # Compile selected OCaml executables before starting their alias budgets.
   for (( i = first; i < past; i++ )); do
     [ -z "${alias_exes[$i]}" ] || exes+=("${alias_exes[$i]}")
@@ -268,28 +332,9 @@ run_batch() {
       status=1
     fi
   fi
-  # Stream fixture records directly to tee: buffered Dune output can
-  # truncate a successful suite mid-JSON. Keep actions serial so their
-  # evidence records cannot interleave.
-  for suite in "${aliases[@]:first:past-first}"; do
-    log "[targeted] ${suite}: start $(date -u +%Y-%m-%dT%H:%M:%SZ) (dune alias)"
-    started=$(date +%s)
-    rc=0
-    "${timeout_command}" -s TERM -k "${suite_kill_grace_sec}" "${suite_timeout_sec}" \
-      env ALCOTEST_VERBOSE=1 opam exec -- dune build --root . --force --no-buffer --verbose -j 1 "${suite}" \
-      2>&1 | tee -a "${CI_TEST_LOG_FILE}" || rc=$?
-    elapsed=$(( $(date +%s) - started ))
-    # timeout(1) exits 124 when TERM ended the command and 137
-    # when it took the KILL after the grace.
-    case "${rc}" in
-      0)   log "[targeted] ${suite}: OK in ${elapsed}s" ;;
-      124|137)
-           log "[targeted] ${suite}: TIMEOUT exit ${rc} after ${elapsed}s;" \
-               "the hung case is the one after the last [OK] line above"
-           status=1 ;;
-      *)   log "[targeted] ${suite}: FAIL exit ${rc} in ${elapsed}s"
-           status=1 ;;
-    esac
+  selected=("${aliases[@]:first:past-first}")
+  for (( i = 0; i < ${#selected[@]}; i += suite_group_size )); do
+    run_group "${selected[@]:i:suite_group_size}"
   done
 }
 # remove_shard_executables clears _build/default/test. A selected suite outside

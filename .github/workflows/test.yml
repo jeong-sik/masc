@@ -234,8 +234,8 @@ jobs:
           #    backstop -- reached only if the suite script cannot enforce
           #    its own deadline.
           # 3. The job ends after 180 minutes from job start.
-          # The targeted path is not under these: each suite there runs
-          # under its own 600 s budget in ci-run-targeted-tests.sh.
+          # The targeted path is not under these: ci-run-targeted-tests.sh
+          # gives each `dune build` there, one suite or a group, 600 s.
           MASC_TEST_SUITE_DEADLINE: "5400"
           CI_TEST_TIMEOUT_SEC: "6000"
           CI_TEST_HEARTBEAT_SEC: "30"

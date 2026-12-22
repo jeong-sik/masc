@@ -10,6 +10,7 @@ decode.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,10 @@ from typing import Any, Callable, Generic, TypeVar
 
 class LogError(Exception):
     """The log cannot be read as this package's history."""
+
+
+class AppendUnconfirmed(OSError):
+    """Storage mutation began. Even a complete line may lack its required sync."""
 
 
 class InvalidResult(ValueError):
@@ -137,6 +142,12 @@ class Log(Generic[Event]):
                 raise LogError(problem)
         _, complete = self._read()
         payload = b"".join(_line(event, self._to_json) for event in events)
+        try:
+            self._append(payload, complete)
+        except OSError as error:
+            raise AppendUnconfirmed(str(error)) from error
+
+    def _append(self, payload: bytes, complete: int) -> None:
         created = not self.path.exists()
         _make_directory(self.directory)
         descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600)
@@ -144,8 +155,12 @@ class Log(Generic[Event]):
             os.ftruncate(descriptor, complete)  # cut off an unfinished write
             os.lseek(descriptor, complete, os.SEEK_SET)
             written = 0
+            data = memoryview(payload)
             while written < len(payload):
-                written += os.write(descriptor, payload[written:])
+                count = os.write(descriptor, data[written:])
+                if count == 0:
+                    raise OSError(errno.EIO, "log write made no progress")
+                written += count
             os.fsync(descriptor)
         finally:
             os.close(descriptor)

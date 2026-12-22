@@ -126,6 +126,13 @@ If the scene changed, read the new scene before deciding what to do.
 The operator acts through `masc_lane_act`: `open`, `sit`, `resolve`, `then`,
 `end`, `export`. `export` returns the log of the campaign opened last, or of
 the campaign its `campaign` names.
+
+A refused action that never reached a write returns `failed_before_effect`.
+If an append or sync failed, `outcome_unknown` means that the log may already
+contain the turn. Read the table and its exported log before deciding whether
+to act again. The worker loads `act-receipts.json`, generated from the same
+extracted decision as native workers by `test/emit_trpg_act_receipts.ml`.
+
 A row action, **Next scene**, on the table's row sends `resolve` for the round
 the row shows, on a screen that draws row actions. The Dashboard draws no
 row actions; its Add-ons action form sends `resolve`.

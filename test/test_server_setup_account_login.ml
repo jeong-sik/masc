@@ -262,20 +262,37 @@ let a_login_signs_in_to_the_account_of_its_row () =
     | Ok Client.Host_store -> "host store"
     | Error (_ : string) -> "refused" in
   let operator = Server_setup_account_login.Operator { actor = "admin" } in
-  let account owner integration_id client =
-    shown (Server_setup_account_login.For_testing.account_of owner cfg ~integration_id client) in
+  let account_of config subject client =
+    shown (Server_setup_account_login.For_testing.account_of operator config subject client) in
+  let account integration_id client =
+    account_of cfg (Row { integration_id; expected_scope_id = None }) client in
   check string "a declared provider signs in to its own home" "declared /srv/accounts/claude-a"
-    (account operator "claude_code_a" Client.Claude);
+    (account "claude_code_a" Client.Claude);
   check string "a provider without a home is refused" "refused"
-    (account operator "claude_code_ambient" Client.Claude);
+    (account "claude_code_ambient" Client.Claude);
   check string "a client row makes a new account" "new home"
-    (account operator "claude-code" Client.Claude);
+    (account "claude-code" Client.Claude);
   check string "a declared Codex provider signs in to its own home" "declared /srv/accounts/codex-b"
-    (account operator "codex_b" Client.Codex);
+    (account "codex_b" Client.Codex);
   check string "the Codex client row makes a new account" "new home"
-    (account operator "codex" Client.Codex);
+    (account "codex" Client.Codex);
   check string "an ACP provider signs in to the host store" "host store"
-    (account operator "vibe_acp" Client.Mistral_vibe)
+    (account "vibe_acp" Client.Mistral_vibe);
+  (* The first account of a service has the name of the service. *)
+  let named_as_its_service =
+    match Runtime_toml.parse_string {|
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+account-home = "/srv/accounts/codex"
+|} with
+    | Ok config -> config
+    | Error _ -> fail "valid config must parse" in
+  check string "the account of that name signs in to its own home" "declared /srv/accounts/codex"
+    (account_of named_as_its_service
+       (Row { integration_id = "codex"; expected_scope_id = None }) Client.Codex);
+  check string "another account of the service makes a new one" "new home"
+    (account_of named_as_its_service (New_account Codex) Client.Codex)
 
 (* A login replaces the refused credential. It says nothing about the
    account's credits, so that refusal stays until a call is answered. *)
@@ -290,8 +307,8 @@ let a_confirmed_login_ends_the_refusal_of_the_replaced_credential () =
   Refusal.note_refused ~scope ~at:refused_at Refusal.Credential_rejected;
   let sign_in ?(asked_at = refused_at +. 1.) integration_id observed =
     Server_setup_account_login.For_testing.note_signed_in
-      (Server_setup_account_login.Operator { actor = "admin" }) cfg ~integration_id ~asked_at
-      observed in
+      (Server_setup_account_login.Operator { actor = "admin" }) cfg
+      (Row { integration_id; expected_scope_id = None }) ~asked_at observed in
   let credential_refused label expected =
     check bool label expected (Option.is_some (Refusal.held_for_person ~scope)) in
   sign_in "claude-code" Client.Authenticated;

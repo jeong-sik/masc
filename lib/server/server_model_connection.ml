@@ -191,14 +191,7 @@ let kept_home ~base_path (row : Services.t) account_id =
   | Error (Unreadable _ as unread) -> Error (Unavailable (Homes.refusal_message unread))
 ;;
 
-let service_of_login : Runtime_setup_login_client.client -> Runtime_service.t = function
-  | Claude -> Claude_code
-  | Codex -> Codex
-  | Mistral_vibe -> Acp Mistral_vibe
-  | Kimi_code -> Acp Kimi_code
-  | Antigravity_acp -> Acp Antigravity
-;;
-
+(* A login of a new account is recorded under the name of its service. *)
 let finished_login ~base_path ~actor (row : Services.t) login_id =
   let* receipt =
     Receipt.load ~workspace:base_path ~actor:(Runtime_setup_login_session.Agent actor) ~login_id
@@ -206,16 +199,14 @@ let finished_login ~base_path ~actor (row : Services.t) login_id =
       | Receipt.Not_found -> Login_not_finished
       | Unavailable -> Unavailable "The record of the login could not be read.")
   in
-  let* config = settings ~base_path in
-  let* target =
-    Setup.login_target_of_config config ~integration_id:receipt.integration_id
-    |> Result.map_error setup_failed
-  in
-  if not (Runtime_service.equal (service_of_login target.client) row.service)
-  then Error (Unfit ("The login was not one of " ^ row.label ^ "."))
+  if not (String.equal receipt.integration_id (Runtime_service.name row.service))
+  then Error (Unfit ("The login was not one of a new account of " ^ row.label ^ "."))
   else (
     match receipt.status, receipt.account with
     | Complete Authenticated, Published reference ->
+      let* target =
+        Setup.login_target_of_service row.service |> Result.map_error setup_failed
+      in
       Runtime_setup_accounts.resolve
         ~workspace:base_path
         ~integration_id:receipt.integration_id

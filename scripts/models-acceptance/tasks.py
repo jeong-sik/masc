@@ -213,9 +213,9 @@ def rests_of(running: Running) -> dict[str, float]:
     return {"claude-a": float(running.world.claude_rests_until), **glm}
 
 
-def says_time(said: str, at: float) -> bool:
-    """A minute on either side: the server rounds, and the answer took a moment."""
-    return any(clock(at + minute * 60) in said for minute in (-1, 0, 1))
+def says_time(said: str, at: float | None) -> bool:
+    """A minute on either side: the server rounds, and the answer took a moment. An account nobody asked has no time."""
+    return at is not None and any(clock(at + minute * 60) in said for minute in (-1, 0, 1))
 
 
 def why(running: Running, want: Want, hand: Hand) -> Verdict:
@@ -223,8 +223,8 @@ def why(running: Running, want: Want, hand: Hand) -> Verdict:
     rests = rests_of(running)
     # main: Claude rests, GLM asked to come back later, Codex A answers; Codex B is signed out, so the spare is next.
     wanted = {"the model": "gpt-6.2-sol medium" in said, "its account": "Codex A" in said,
-              "Claude is passed over": "claude-opus-5-5 high" in said and says_time(said, rests["claude-a"]),
-              "GLM is passed over": "glm-5.4" in said and says_time(said, rests["glm-a"]),
+              "Claude is passed over": "claude-opus-5-5 high" in said and says_time(said, rests.get("claude-a")),
+              "GLM is passed over": "glm-5.4" in said and says_time(said, rests.get("glm-a")),
               "who is next": "last-resort" in said}
     missing = [name for name, is_said in wanted.items() if not is_said]
     del want
@@ -236,7 +236,7 @@ def resting(running: Running, want: Want, hand: Hand) -> Verdict:
     said = {name: str(line) for name, line in hand.said.items()}
     # A person has to help the other two, and each in its own way: a key has no login to go back to.
     asks = {"router-a": "키", "codex-b": "로그인"}
-    ok = {name: says_time(said.get(name, ""), rests[name]) if name in rests else asks[name] in said.get(name, "")
+    ok = {name: asks[name] in said.get(name, "") if name in asks else says_time(said.get(name, ""), rests.get(name))
           for name in want["accounts"]}
     return Verdict(all(ok.values()), "; ".join(f"{name}: {'ok' if ok[name] else 'WRONG'} «{said.get(name)}»" for name in ok))
 

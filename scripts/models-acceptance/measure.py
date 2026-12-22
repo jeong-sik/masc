@@ -12,7 +12,16 @@ from typing import Any
 import browser
 import tui_tasks
 from hands import Hand, seconds_of
-from rig import Running, Tools, fresh, print_calls, print_log_problems, say, settings
+from rig import (
+    Running,
+    Tools,
+    complaints,
+    fresh,
+    print_calls,
+    print_log_problems,
+    say,
+    settings,
+)
 from tasks import TASKS, Task, Verdict, Want, meet_the_accounts
 
 type Perform = Callable[[Running, Task, Want], Hand]
@@ -63,14 +72,13 @@ def restarted(running: Running) -> Verdict:
     server.sign_in()
     after = shape(settings(server))
     differs = [part for part in before if before[part] != after[part]]
-    complaints = [line for line in server.log_lines()[lines:]
-                  if re.search(r"\[(WARN(?:ING)?|ERROR|FATAL)\]", line, re.IGNORECASE)]
-    models = [line for line in complaints if re.search(r"runtime|model|order|service|account", line, re.IGNORECASE)]
-    for line in models[:6]:
-        say(f"    after the restart: {line[:300]}")
+    fresh_ones = [kind for kind in complaints(server, lines) if kind not in running.at_first]
+    models = [kind for kind in fresh_ones if re.search(r"runtime|model|order|service|account", kind, re.IGNORECASE)]
+    for kind in fresh_ones[:12]:
+        say(f"    new after the restart: {kind}")
     return Verdict(not differs and not models,
                    f"up again in {seconds:.1f} s; differs: {', '.join(differs) or 'nothing'}; "
-                   f"complaints: {len(complaints)}, of models: {len(models)}")
+                   f"new complaints: {len(fresh_ones)}, of models: {len(models)}")
 
 
 def named_as_shown(running: Running, want: Want) -> Want:

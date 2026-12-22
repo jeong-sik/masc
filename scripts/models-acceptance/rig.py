@@ -35,6 +35,8 @@ class Tools:
 class Running:
     world: worlds.World
     server: Server
+    # What the server complained of when it started on the untouched files.
+    at_first: frozenset[str] = frozenset()
 
 
 def say(text: str = "") -> None:
@@ -78,7 +80,7 @@ def fresh(tools: Tools, name: str) -> Iterator[Running]:
         seconds = server.start()
         account = server.sign_in()
         say(f"[{name}] ready in {seconds:.1f} s, signed in (admin={account.get('role')})")
-        yield Running(made, server)
+        yield Running(made, server, frozenset(complaints(server)))
     except BaseException:
         say(f"--- last lines of the server log ({name})")
         for line in server.log_lines()[-60:] if server.log.exists() else []:
@@ -129,18 +131,21 @@ def print_settings(view: Mapping[str, Any]) -> None:
         say(f"job {job['name']} enabled={job['enabled']} followsDefault={job['followsDefault']} lacks={job['lacks']} answersNow={job['answersNow']}")
 
 
-def print_log_problems(server: Server, since: int = 0) -> list[str]:
-    """Warnings and errors of the server log, each kind once."""
+def complaints(server: Server, since: int = 0) -> dict[str, int]:
+    """Warnings and errors of the server log, each kind once with how often it came."""
     seen: dict[str, int] = {}
     for line in server.log_lines()[since:]:
         if LEVEL.search(line):
             kind = re.sub(r"\d+", "#", line)[:300]
             seen[kind] = seen.get(kind, 0) + 1
-    for kind, count in seen.items():
+    return seen
+
+
+def print_log_problems(server: Server, since: int = 0) -> None:
+    for kind, count in complaints(server, since).items():
         say(f"    log x{count}: {kind}")
     channels = [line for line in server.log_lines()[since:] if CHANNELS.search(line)]
     say(f"    log lines of chat channels: {len(channels)}")
-    return list(seen)
 
 
 def step_of(view: Mapping[str, Any], order: str, index: int) -> dict[str, object]:

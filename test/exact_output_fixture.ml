@@ -464,6 +464,7 @@ let publish_registry
   let lane : Runtime_schema.exact_output_lane_decl =
     { owner
     ; enabled = true
+    ; steps = []
     ; slot_ids = slot_ids @ official_clients
     ; max_output_tokens
     ; thinking = None

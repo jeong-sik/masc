@@ -441,6 +441,11 @@ val thinking_request : model_spec -> bool option
     sends no thinking control at all. Every request built from a model row
     reads this, not [thinking_support]. *)
 
+val stated_thinking : model_spec -> bool option
+(** Whether a step turned thinking on or off. A step says so only where its
+    request can carry it, or the loader refuses the step. [None] when only the
+    model's own row speaks. *)
+
 (** {1 Layer 3: Binding} *)
 
 (** How long the provider keeps the request prefix it caches, declared as a
@@ -733,15 +738,38 @@ val exact_lane_slots_key : string
 (** ["slots"]: the one key of an exact lane table that lists its slots, in
     walk order (RFC exact-lane-walks-one-slot-list). *)
 
+(** What [\[runtime.media\]] names a model for. *)
+type media_seat =
+  | Reads_images
+  | Makes_images
+[@@deriving show, eq, enumerate]
+
+val media_table_path : string list
+(** [\[runtime.media\]], from the root of the runtime file. *)
+
+val media_seat_key : media_seat -> string
+(** The key of the seat in {!media_table_path}. *)
+
+(** Where the file writes steps. A media seat holds one step. *)
+type step_place =
+  | Order of string
+  | Job of exact_lane_owner
+  | Seat of media_seat
+[@@deriving show, eq]
+
 type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool
         (** Whether new work may acquire this lane. Omitting [enabled] in TOML
             means true. False preserves its candidates and request settings;
             already acquired immutable run snapshots are unaffected. *)
+  ; steps : answered_step list
+        (** [steps] — the models that do the job, as an order lists its own.
+            Empty when the table lists [slots]. *)
   ; slot_ids : string list
-        (** [slots] — the ids the lane walks, in walk order. An id names a
-            runtime of either kind ({!exact_slot_kind_of_api_format}). *)
+        (** [slots], or the calls of [steps] — the ids the lane walks, in walk
+            order. An id names a runtime of either kind
+            ({!exact_slot_kind_of_api_format}). *)
   ; max_output_tokens : int option
         (** [max_output_tokens] — the output budget the lane's requests
             declare as [max_tokens]. [None] means the declaration named no
@@ -757,6 +785,17 @@ type exact_output_lane_decl =
             and names the slot otherwise ([Lane_thinking_not_encodable]). *)
   }
 [@@deriving show, eq]
+
+(** What the file names to answer a job or a media seat. Steps come to runtime
+    ids as well, so the ids alone do not say which of the two it lists. *)
+type named_models =
+  | Steps of answered_step list
+  | Runtime_ids of string list
+  | No_model
+
+val models_of_job : exact_output_lane_decl -> named_models
+(** What a job without a step comes to is decided here alone: [No_model], and
+    the job does not run. *)
 
 (** {1 Top-level config} *)
 
@@ -827,10 +866,20 @@ type media_reader_decl =
 type media_overrides =
   { vision_reader : string option
   ; image_generator : string option
+  ; steps : (media_seat * answered_step) list
+    (** The seats written as a step. The field of such a seat holds the runtime
+        of the first account of the step that is on. *)
   }
 [@@deriving show, eq]
 
 val empty_media_overrides : media_overrides
+
+val runtime_of_seat : media_overrides -> media_seat -> string option
+(** The runtime the seat calls: the one it names, or the first of its step. *)
+
+val models_of_seat : media_overrides -> media_seat -> named_models
+(** One step or one runtime id. MASC finds a model for a seat of [No_model] by
+    itself. *)
 
 type config =
   { providers : provider list
@@ -898,6 +947,14 @@ type config =
 [@@deriving show, eq]
 
 (** {1 Lookups} *)
+
+val same_question : order_step -> order_step -> bool
+(** Whether the steps ask a service for the same thing. The accounts a step
+    states say who answers it, not what it asks. *)
+
+val steps_by_place : config -> (step_place * answered_step list) list
+(** Every step of the file, by the place that lists it. A job that lists
+    [slots] has none. *)
 
 val provider_of_id : config -> string -> provider option
 val model_of_id : config -> string -> model_spec option

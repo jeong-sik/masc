@@ -1,5 +1,6 @@
 (** Changes to the model settings of runtime.toml: which model answers first,
-    the accounts of each service, and which Keeper walks which order (RFC
+    the accounts of each service, which Keeper walks which order, and the
+    models of the internal jobs and the media seats (RFC
     models-are-accounts-and-orders, D8).
 
     A request is a list of changes, each made on what the ones before it left.
@@ -65,6 +66,24 @@ type change =
       ; label : string option
       ; max_concurrent : int option option
       }  (** Only the fields stated. *)
+  | Set_job of
+      { job : Runtime_schema.exact_lane_owner
+      ; steps : Runtime_schema.order_step list option option
+        (** Steps take the place of the runtime ids the job lists, and of its
+            own word on how those think. [Some None] takes the steps out of
+            the file. *)
+      ; enabled : bool option
+      ; max_output_tokens : int option option
+      }
+      (** Only the fields stated. The table of the job stays, with nothing in
+          it too: a job of an add-on is there by its table alone. *)
+  | Forget_job of Runtime_schema.exact_lane_owner
+    (** Takes the table of the job out of the file. *)
+  | Set_media of
+      { seat : Runtime_schema.media_seat
+      ; step : Runtime_schema.order_step option
+        (** [None] leaves the seat to the runtimes that can fill it. *)
+      }
   | Set_context_cap of int option
 
 type refusal =
@@ -79,18 +98,23 @@ type refusal =
   | Model_in_use of
       { service : Runtime_service.t
       ; model : string
-      ; orders : string list
+      ; places : Runtime_schema.step_place list
       }
   | Accounts_undecided of
       { service : Runtime_service.t
       ; accounts : string list
       }  (** Several accounts are on and the file does not say which answer. *)
   | Nobody_answers of
-      { order : string
+      { place : Runtime_schema.step_place
       ; step : int option
         (** A step this request writes, from 0. [None] when no step of the
-            order has an account that is on. *)
-      }
+            place has an account that is on. *)
+      }  (** A job that is off may have nobody. *)
+  | Count_missing of Runtime_config_error.exact_lane_cli_slot_seats_undeclared
+    (** A job starts a client of an account that does not say how many of them
+        may run at once. *)
+  | Deadline_missing of Runtime_config_error.exact_slot_body_deadline_gap
+    (** A job calls an account that does not say when to give up on an answer. *)
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string
@@ -107,6 +131,9 @@ type plan =
   ; comments_lost : bool
     (** A comment stood inside a value or a table these replace. [undo] does
         not bring it back. *)
+  ; order_names : (string * string) list
+    (** Each order the content had and that is still there: its name before and
+        its name now. *)
   }
 
 val plan : content:string -> Runtime_schema.config -> change list -> (plan, refusal list) result

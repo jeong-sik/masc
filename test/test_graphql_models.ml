@@ -1,6 +1,7 @@
-(* Query.modelSettings: who answers each order now, what every Keeper calls
-   next and what it passes over (RFC models-are-accounts-and-orders, D7). The
-   screens show these answers and work none of them out again. *)
+(* Query.modelSettings: who answers each order and each internal job now, what
+   every Keeper calls next and what it passes over (RFC
+   models-are-accounts-and-orders, D7). The screens show these answers and work
+   none of them out again. *)
 
 open Alcotest
 open Masc
@@ -115,6 +116,57 @@ let with_settings ?(text = settings_text) f =
        f ~config ~config_path)
 ;;
 
+(* The same settings with internal jobs. A client does a job only in the seats
+   its account declares. *)
+let settings_with_jobs =
+  with_part
+    {|account-home = "/nowhere/first"
+|}
+    {|account-home = "/nowhere/first"
+max-concurrent = 2
+|}
+  ^ {|
+[runtime.exact_output_lanes.board_attention_exact]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+]
+max_output_tokens = 4000
+
+[runtime.exact_output_lanes.hitl_auto_judge]
+steps = [
+  { service = "own", model = "big/model:1" },
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+]
+
+[runtime.exact_output_lanes.librarian_exact]
+enabled = false
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+]
+
+[runtime.exact_output_lanes.librarian_memory]
+slots = ["second.claude-opus-5-6-high"]
+max_output_tokens = 4000
+
+[runtime.addon_exact_lanes.quiz.grade]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "minimal" },
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high", accounts = ["second"] },
+]
+|}
+;;
+
+(* The server publishes the jobs once the settings are loaded. *)
+let with_jobs ?(text = settings_with_jobs) f =
+  with_settings ~text
+  @@ fun ~config ~config_path ->
+  Fun.protect
+    ~finally:(fun () -> ignore (Runtime.unpublish_exact_output_registry () : (unit, _) result))
+  @@ fun () ->
+  Server_runtime_bootstrap.publish_exact_output_registry ();
+  f config
+;;
+
 let query =
   {|{ modelSettings {
       generatedAt revision changedRevision contextCap defaultOrder spareOrder
@@ -133,6 +185,10 @@ let query =
         next { order step account runtimeId }
         skipped { order step account standing { state cause } }
         lastAnswered { runtimeId service model effort account at } }
+      jobs { name required enabled maxOutputTokens resumesAt
+        steps { refusal calls { account runtimeId } }
+        answersNow { step account runtimeId } }
+      media { seat step { refusal calls { account runtimeId } } }
     } }|}
 ;;
 
@@ -178,6 +234,7 @@ let refuse_credential id =
 let forgive id = Runtime_credential_refusal.note_answered ~scope:(scope id)
 let order_of settings name = settings |> member "orders" |> named name
 let keeper_of settings name = settings |> member "keepers" |> named name
+let job_of settings name = settings |> member "jobs" |> named name
 
 let position ?(step = 0) account id =
   parsed (Printf.sprintf {|{"step":%d,"account":%S,"runtimeId":%S}|} step account id)
@@ -367,32 +424,52 @@ key = "MASC_TEST_A_KEY_NOBODY_SET"
     (member "skipped" assigned)
 ;;
 
-let test_an_undeclared_key_stops_the_walk () =
-  let text = with_part "[providers.own]" "[providers.glm-coding]" in
-  let text = with_part ~text "[runtime.services.own.models." "[runtime.services.glm-coding.models." in
-  let call = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
-  with_settings
-    ~text:
-      (with_part
-         ~text
-         call
-         ({|{ service = "glm-coding", model = "big/model:1", temperature = 0.5 },|} ^ {|
-  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },|}))
-  @@ fun ~config ~config_path:_ ->
-  let check_stopped () =
-    let view = settings config in
-    let backup = order_of view "backup" in
-    let assigned = keeper_of view "assigned" in
-    check json "order has no answer" `Null (member "answersNow" backup);
-    check json "order has no resumption" `Null (member "resumesAt" backup);
-    check json "Keeper has no next account" `Null (member "next" assigned);
-    check json "Keeper has no resumption" `Null (member "resumesAt" assigned);
-    check json "neither account was passed over" (`List []) (member "skipped" assigned)
+(* This account needs a key and the file does not say where one is. The turn
+   ends there and says what to write. *)
+let test_an_account_that_names_no_key_ends_the_turn () =
+  let server = {|{ service = "own", model = "big/model:1", temperature = 0.5 },|} in
+  let unnamed = {|{ service = "deepseek", model = "deepseek-flash" },|} in
+  let assigned steps f =
+    with_settings
+      ~text:
+        (with_part
+           ~text:
+             (settings_text
+              ^ {|
+[providers.deepseek]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+|})
+           server
+           (String.concat "\n  " steps))
+    @@ fun ~config ~config_path:_ ->
+    f (fun () -> settings config)
   in
-  check_stopped ();
-  let resets_at = Unix.gettimeofday () +. 3600. in
-  List.iter (spend ~resets_at) [ first; second ];
-  check_stopped ()
+  let release = Unix.gettimeofday () +. 3600. in
+  assigned [ unnamed; server ] (fun read ->
+    let told = read () in
+    let keeper = keeper_of told "assigned" in
+    check json "nobody behind it answers" `Null (member "next" keeper);
+    check json "nor the order" `Null (member "answersNow" (order_of told "backup"));
+    check
+      json
+      "and it is the account to look at"
+      (parsed
+         {|[{"order":"backup","step":0,"account":"deepseek","standing":{"state":"BLOCKED_ACCOUNT","cause":"KEY_MISSING"}}]|})
+      (member "skipped" keeper);
+    spend ~resets_at:release own;
+    check json "a turn that starts when another comes back ends there too" `Null
+      (member "resumesAt" (order_of (read ()) "backup")));
+  assigned [ server; unnamed ] (fun read ->
+    spend ~resets_at:release own;
+    let told = read () in
+    check json "one ahead of it is waited for" `Null (member "answersNow" (order_of told "backup"));
+    List.iter
+      (fun (whose, row) ->
+         check (float 1.) whose release (member "resumesAt" row |> to_float))
+      [ "until its provider lets it answer", order_of told "backup"
+      ; "by the Keeper as well", keeper_of told "assigned"
+      ])
 ;;
 
 (* A Keeper calls again itself what it saw fail, and the others call it last. *)
@@ -585,6 +662,175 @@ let test_a_step_the_server_goes_past_says_why () =
   | steps -> failf "%d steps" (List.length steps)
 ;;
 
+let test_a_job_is_answered_where_it_calls () =
+  with_jobs
+  @@ fun config ->
+  let judge = job_of (settings config) "hitl_auto_judge" in
+  check bool "a server the catalog does not know cannot do a job, and its step says so" true
+    (judge |> member "steps" |> index 0 |> member "refusal" <> `Null);
+  check json "so the next step does" (position ~step:1 "first" first) (member "answersNow" judge);
+  Runtime_candidate_backpressure.note_failed_attempt
+    ~candidate:(runtime first).Runtime_instance.candidate_backpressure
+    ~failure:Server_error
+    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"follower");
+  let settings = settings config in
+  check json "a failure puts the account last in an order" (position "second" second)
+    (order_of settings "main" |> member "answersNow");
+  check json "and not in a job" (position "first" first)
+    (job_of settings "board_attention_exact" |> member "answersNow")
+;;
+
+(* MASC needs the job, and nobody it names can do it. *)
+let test_a_job_nobody_can_do_stops_alone () =
+  with_jobs
+    ~text:
+      (with_part
+         ~text:settings_with_jobs
+         {|  { service = "own", model = "big/model:1" },
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+|}
+         {|  { service = "own", model = "big/model:1" },
+|})
+  @@ fun config ->
+  let settings = settings config in
+  check json "nobody answers it" `Null
+    (job_of settings "hitl_auto_judge" |> member "answersNow");
+  check json "and the others are answered" (position "first" first)
+    (job_of settings "board_attention_exact" |> member "answersNow")
+;;
+
+let test_a_job_waits_for_the_time_a_provider_stated () =
+  with_jobs
+  @@ fun config ->
+  let now = Unix.gettimeofday () in
+  let read () = job_of (settings config) "board_attention_exact" in
+  spend ~resets_at:(now +. 7200.) first;
+  check json "the next account answers" (position "second" second) (member "answersNow" (read ()));
+  spend ~resets_at:(now +. 3600.) second;
+  let job = read () in
+  check json "with both held nobody does" `Null (member "answersNow" job);
+  check (float 1.) "until the first of them is called again" (now +. 3600.)
+    (job |> member "resumesAt" |> to_float)
+;;
+
+(* An account that rests with no stated time is called last, except by a review:
+   that one takes its accounts as the steps list them. *)
+let test_a_review_takes_its_accounts_as_listed () =
+  with_jobs
+    ~text:
+      (settings_with_jobs
+       ^ {|
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }]
+|})
+  @@ fun config ->
+  Runtime_candidate_backpressure.note_rate_limit
+    ~candidate:(runtime first).Runtime_instance.candidate_backpressure
+    ~retry_after:None;
+  let settings = settings config in
+  check json "another job calls its sibling first" (position "second" second)
+    (job_of settings "board_attention_exact" |> member "answersNow");
+  check json "the review does not" (position "first" first)
+    (job_of settings "verifier_exact" |> member "answersNow")
+;;
+
+(* Codex runs its own tools, and a judge must not. No save writes it as one, and
+   a server that finds it in the file goes past the step. *)
+let test_a_model_that_cannot_judge_answers_no_review () =
+  with_jobs
+    ~text:
+      (settings_with_jobs
+       ^ {|
+[providers.coder]
+display-name = "Coder"
+protocol = "codex-app-server"
+command = "/usr/bin/true"
+account-home = "/nowhere/coder"
+max-concurrent = 1
+
+[runtime.exact_output_lanes.candle_appraiser]
+steps = [{ service = "codex", model = "gpt-6.2-sol" }]
+
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ service = "codex", model = "gpt-6.2-sol" }]
+|})
+  @@ fun config ->
+  let settings = settings config in
+  check json "it does another job" (position "coder" "coder.gpt-6.2-sol")
+    (job_of settings "candle_appraiser" |> member "answersNow");
+  let review = job_of settings "verifier_exact" in
+  check bool "the step says why it does not judge" true
+    (review |> member "steps" |> index 0 |> member "refusal" <> `Null);
+  check json "nobody judges" `Null (member "answersNow" review);
+  check json "and waiting brings nobody" `Null (member "resumesAt" review)
+;;
+
+let test_the_jobs_of_masc_and_of_its_add_ons () =
+  with_jobs
+  @@ fun config ->
+  let settings = settings config in
+  check
+    (list (pair string (triple bool bool int)))
+    "whether MASC needs it, whether it is on, how many steps it has; not the one of runtime ids"
+    [ "librarian_exact", (false, false, 1)
+    ; "hitl_auto_judge", (true, true, 2)
+    ; "board_attention_exact", (true, true, 1)
+    ; "verifier_exact", (false, true, 0)
+    ; "candle_appraiser", (false, true, 0)
+    ; "workspace_memory_curator", (false, true, 0)
+    ; "quiz/grade", (false, true, 2)
+    ]
+    (settings
+     |> member "jobs"
+     |> to_list
+     |> List.map (fun job ->
+       ( job |> member "name" |> to_string
+       , ( job |> member "required" |> to_bool
+         , job |> member "enabled" |> to_bool
+         , job |> member "steps" |> to_list |> List.length ) )));
+  check int "the longest answer a job takes" 4000
+    (job_of settings "board_attention_exact" |> member "maxOutputTokens" |> to_int);
+  check json "nobody answers one that is off" `Null
+    (job_of settings "librarian_exact" |> member "answersNow");
+  let grade = job_of settings "quiz/grade" in
+  check bool "a step the catalog refuses says why" true
+    (grade |> member "steps" |> index 0 |> member "refusal" <> `Null);
+  check json "and the next one answers" (position ~step:1 "second" second)
+    (member "answersNow" grade)
+;;
+
+let test_the_media_seats () =
+  let seats reader =
+    with_settings
+      ~text:(Printf.sprintf "%s\n[runtime.media]\nvision_reader = %s\n" settings_text reader)
+    @@ fun ~config ~config_path:_ ->
+    settings config
+    |> member "media"
+    |> to_list
+    |> List.map (fun seat ->
+      ( seat |> member "seat" |> to_string
+      , match member "step" seat with
+        | `Null -> None
+        | step ->
+          Some
+            ( step |> member "calls" |> to_list
+              |> List.map (fun call -> call |> member "runtimeId" |> to_string)
+            , step |> member "refusal" = `Null ) ))
+  in
+  let seat = pair string (option (pair (list string) bool)) in
+  check (list seat) "one calls a model nobody says reads images, and MASC chooses for the other"
+    [ "READS_IMAGES", Some ([ own ], false); "MAKES_IMAGES", None ]
+    (seats {|{ service = "own", model = "big/model:1", temperature = 0.5 }|});
+  check (list seat) "the first account that is on is called, and no other"
+    [ ( "READS_IMAGES"
+      , Some ([ first; "resting.claude-opus-5-6-high" ], true) )
+    ; "MAKES_IMAGES", None
+    ]
+    (seats {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|});
+  check (list seat) "one that names a runtime id is not here" [ "MAKES_IMAGES", None ]
+    (seats (Printf.sprintf "%S" own))
+;;
+
 let test_a_file_changed_outside_says_so () =
   with_settings
   @@ fun ~config ~config_path ->
@@ -647,9 +893,9 @@ let () =
             `Quick
             test_an_account_without_its_key_is_passed_over
         ; test_case
-            "an undeclared key stops the walk"
+            "an account that names no key ends the turn"
             `Quick
-            test_an_undeclared_key_stops_the_walk
+            test_an_account_that_names_no_key_ends_the_turn
         ; test_case
             "a failure is read as the Keeper reads it"
             `Quick
@@ -682,6 +928,25 @@ let () =
             "a step the server goes past says why"
             `Quick
             test_a_step_the_server_goes_past_says_why
+        ; test_case "a job is answered where it calls" `Quick test_a_job_is_answered_where_it_calls
+        ; test_case "a job nobody can do stops alone" `Quick test_a_job_nobody_can_do_stops_alone
+        ; test_case
+            "a job waits for the time a provider stated"
+            `Quick
+            test_a_job_waits_for_the_time_a_provider_stated
+        ; test_case
+            "a model that cannot judge answers no review"
+            `Quick
+            test_a_model_that_cannot_judge_answers_no_review
+        ; test_case
+            "a review takes its accounts as listed"
+            `Quick
+            test_a_review_takes_its_accounts_as_listed
+        ; test_case
+            "the jobs of MASC and of its add-ons"
+            `Quick
+            test_the_jobs_of_masc_and_of_its_add_ons
+        ; test_case "the media seats" `Quick test_the_media_seats
         ; test_case
             "a file changed outside says so"
             `Quick

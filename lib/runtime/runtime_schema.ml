@@ -558,6 +558,12 @@ let thinking_request (model : model_spec) =
   | As_supported -> model.thinking_support
 ;;
 
+let stated_thinking (model : model_spec) =
+  match model.thinking_control with
+  | Switched on -> Some on
+  | Uncontrolled | As_supported -> None
+;;
+
 (** {1 Layer 3: Binding — provider × model} *)
 
 type cache_retention =
@@ -850,9 +856,30 @@ let exact_lane_table_name owner =
 
 let exact_lane_slots_key = "slots"
 
+(** What [\[runtime.media\]] names a model for. *)
+type media_seat =
+  | Reads_images
+  | Makes_images
+[@@deriving show, eq, enumerate]
+
+let media_table_path = [ Runtime_toml_namespace.(key Runtime); "media" ]
+
+let media_seat_key = function
+  | Reads_images -> "vision_reader"
+  | Makes_images -> "image_generator"
+;;
+
+(** Where the file writes steps. A media seat holds one step. *)
+type step_place =
+  | Order of string
+  | Job of exact_lane_owner
+  | Seat of media_seat
+[@@deriving show, eq]
+
 type exact_output_lane_decl =
   { owner : exact_lane_owner
   ; enabled : bool
+  ; steps : answered_step list
   ; slot_ids : string list
   ; max_output_tokens : int option
   ; thinking : bool option
@@ -860,6 +887,18 @@ type exact_output_lane_decl =
        lane; [None] keeps each slot's own catalog default. *)
   }
 [@@deriving show, eq]
+
+type named_models =
+  | Steps of answered_step list
+  | Runtime_ids of string list
+  | No_model
+
+let models_of_job (job : exact_output_lane_decl) =
+  match job.steps, job.slot_ids with
+  | (_ :: _ as steps), _ -> Steps steps
+  | [], (_ :: _ as ids) -> Runtime_ids ids
+  | [], [] -> No_model
+;;
 
 (** {1 Top-level config}
 
@@ -923,13 +962,32 @@ type media_reader_decl =
 type media_overrides =
   { vision_reader : string option
   ; image_generator : string option
+  ; steps : (media_seat * answered_step) list
   }
 [@@deriving show, eq]
 
 let empty_media_overrides =
   { vision_reader = None
   ; image_generator = None
+  ; steps = []
   }
+;;
+
+let runtime_of_seat (media : media_overrides) = function
+  | Reads_images -> media.vision_reader
+  | Makes_images -> media.image_generator
+;;
+
+let models_of_seat (media : media_overrides) seat =
+  let step =
+    List.find_map
+      (fun (known, step) -> if equal_media_seat known seat then Some step else None)
+      media.steps
+  in
+  match step, runtime_of_seat media seat with
+  | Some step, (Some _ | None) -> Steps [ step ]
+  | None, Some id -> Runtime_ids [ id ]
+  | None, None -> No_model
 ;;
 
 type config =
@@ -999,6 +1057,18 @@ type config =
 [@@deriving show, eq]
 
 (** {1 Lookups} *)
+
+let same_question (left : order_step) (right : order_step) =
+  equal_order_step { left with accounts = None } { right with accounts = None }
+;;
+
+let steps_by_place (cfg : config) =
+  List.map (fun (order : order) -> Order order.id, order.steps) cfg.orders.declared
+  @ List.map
+      (fun (job : exact_output_lane_decl) -> Job job.owner, job.steps)
+      cfg.exact_output_lane_decls
+  @ List.map (fun (seat, step) -> Seat seat, [ step ]) cfg.media.steps
+;;
 
 let provider_of_id (cfg : config) (id : string) : provider option =
   List.find_opt (fun (p : provider) -> String.equal p.id id) cfg.providers

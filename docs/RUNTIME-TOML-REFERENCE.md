@@ -102,7 +102,7 @@ Optional:
 | `driver` (+ `args`, `strip-env`, `skills-dirs`, `effort`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` (string arrays; `low`\|`medium`\|`high`; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `effort`, `mode` and `contributor-mode` are optional. An `acp` provider that declares `timeout-s` fails to load: no ACP request has a silence deadline. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
 | `account-home` | non-empty absolute path | accepted for `claude-code`/`codex-app-server`; refused elsewhere |
 | `admission-account` | string | Optional public name of an HTTP provider's upstream capacity. Capped bindings for the same name share one process-local queue across keys, endpoints and wire protocols. Use the same name when rotating a key. [Provider admission guide](guides/provider-admission-fairness.md) |
-| `max-concurrent` | positive int | how many calls the account may have running at once, over all its runtimes. A binding of the account that states another number is refused. When an order (§5) calls an HTTP account, a limit stated only in one of its bindings is refused too: state it here |
+| `max-concurrent` | positive int | how many calls the account may have running at once, over all its runtimes. A binding of the account that states another number is refused. When a step (§5) calls an HTTP account, a limit stated only in one of its bindings is refused too: state it here |
 | `admission-priority-run-limit` | positive int | bounds consecutive `Priority` grants while a `Standard` request waits, and combined `Priority`/`Standard` grants while `Background` work (`Librarian`, `Librarian_memory`, `Workspace_memory_curator`) waits. Omitted means strict `Priority` → `Standard` → `Background` ordering (FIFO within each class; `Background` runs only when `Priority` and `Standard` queues are empty). Set only to bound `Background`/`Standard` starvation on an intentionally shared account, not to protect Keepers. Refused on official-client providers and when none of the provider's bindings declares `max-concurrent`. See [provider admission fairness](guides/provider-admission-fairness.md) |
 
 Claude Code and Codex capture their selected home and permitted credential
@@ -626,7 +626,7 @@ assignments. Unknown keys are load errors.
 | --- | --- |
 | `default` | the runtime binding id used when nothing more specific applies. May name a lane or a runtime — lanes resolve first, and a lane name enters on the lane's head (`lib/runtime/runtime.ml`) |
 | `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a guest walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
-| `max-context` | optional. The widest context window an order may use; an order's own `max-context` takes its place. Needs `[runtime.orders]` |
+| `max-context` | optional. The widest context window a step may use, in an order, in an internal job (§7) or in a media seat. An order's own `max-context` takes its place. Refused in a file without steps |
 
 ### `[runtime.orders.<name>]` — which model answers first
 
@@ -659,7 +659,7 @@ steps = [
 | `effort` | optional reasoning level, one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
 | `thinking` | bool, optional, HTTP only: the switch by itself, for a model without levels |
 | `accounts` | optional account ids that answer this step, in order. Omitted, the service's accounts answer |
-| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4, `context-rollover-threshold`, `tail-window-messages`, `compaction-keep-ratio` and `agent-compaction-threshold`, as a model or a binding states them. An official client writes its own requests, so its step takes only the last four |
+| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4, `context-rollover-threshold`, `tail-window-messages`, `compaction-keep-ratio` and `agent-compaction-threshold`, as a model or a binding states them. An official client writes its own requests, so its step takes only the last four. An internal job takes fewer (§7) |
 
 - A step without `effort` and `thinking` sends no reasoning control: the
   provider does what it does on its own.
@@ -710,6 +710,17 @@ derived automatically from each configured binding's model catalog row,
 transport contract, live ACP probe, and explicit `[models.<id>.capabilities]`
 overrides. (`[runtime].media_failover` was removed and is rejected at load.)
 
+Either key may hold one step (the keys of an order's step, above) instead of a
+runtime binding id, as in
+`vision_reader = { service = "gemini", model = "gemini-3.5-flash" }`. The seat
+then calls the first account of that step that is on, and a file with none on is
+refused. A save refuses a model that nothing says reads images (`vision_reader`)
+or makes them (`image_generator`);
+`supports-image-input` and `supports-image-output` in the model's own table say
+it for one the catalog does not know. A server whose catalog refuses the step
+comes up without it. No other model reads images in place of the one chosen;
+images are made by the next model MASC finds.
+
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `vision_reader` | runtime binding id | optional explicit vision fallback binding for text-only runtimes (`keeper_analyze_image` and text-only attempt projection). When explicitly set, delegated vision fallback is **strictly pinned** to this binding so calls never spill over to unchosen paid providers. When omitted, MASC auto-discovers configured healthy vision-capable runtimes. |
@@ -735,9 +746,43 @@ name a lane instead of a single runtime.
 | Key | Meaning |
 | --- | --- |
 | `enabled` | bool, default `true` (a required lane cannot be disabled) |
-| `slots` | runtime ids, walked in the order written. HTTP and official-client ids share this one list |
+| `steps` | services and models, asked in the order written, with the keys of an order's step (§5). The walk calls every account of a step before the next step |
+| `slots` | runtime ids, walked in the order written. HTTP and official-client ids share this one list. Refused beside `steps` |
 | `max_output_tokens` | positive int output budget |
-| `thinking` | bool thinking control |
+| `thinking` | bool thinking control. Refused beside `steps`: a step says itself how its model thinks |
+
+```toml
+[runtime.exact_output_lanes.librarian_exact]
+steps = [
+  { service = "claude-code", model = "claude-haiku-5-5", effort = "low" },
+  { service = "glm-coding", model = "glm-5.3-flash" },
+]
+max_output_tokens = 8000
+```
+
+`[runtime].max-context` caps the window of these runtimes as it does for an
+order. A save refuses to leave an enabled lane without an account that is on for
+any of its steps; the steps of a disabled lane may wait for one. A server that
+comes up goes past a refused step (§5) and walks the lane's others. A lane left
+with nobody to call is unavailable by itself: the other lanes and the orders
+work, and other changes are still saved.
+
+A step of a lane needs more than a step of an order, and a save refuses one that
+does not have it:
+
+- A lane takes its answer in a form it states. At an HTTP service the catalog has
+  to know the provider, and the model too unless its table states `max-context`
+  and, under `capabilities`, `accepted-reasoning-efforts`,
+  `supports-response-format-json`, `supports-structured-output` and
+  `max-output-tokens`.
+- `verifier_exact` judges with the tools MASC hands it, so its model takes tools
+  and a system prompt. Codex runs tools of its own and cannot be kept to these.
+- MASC writes the request for the lane's one question. Of the request values a
+  step takes only `provider-only` and `provider-ignore`, and none at an official
+  client. A review goes out like a turn of a Keeper, so an HTTP step of
+  `verifier_exact` takes them all.
+
+A table may list runtime ids instead:
 
 ```toml
 [runtime.exact_output_lanes.librarian_exact]
@@ -777,15 +822,14 @@ not called before that time. A slot whose seats are full is passed, whatever
 its kind; when every remaining slot is full the walk waits for the first seat
 that frees.
 
-**Seats rule** (#53025): an enabled lane whose `slots` entry resolves to an
-official client whose binding declares no `max-concurrent` is refused at load,
-built-in and add-on lanes alike. The refusal is
+**Seats rule** (#53025): an enabled lane that walks an official client whose
+account declares no `max-concurrent` is refused at load, built-in and add-on
+lanes alike, whether `slots` or `steps` name it. The refusal is
 `Exact_lane_cli_slot_seats_undeclared`
-(`lib/runtime/runtime_config_error.ml`); it names the lane table, the slot and
-the provider, and tells you to add `max-concurrent = <seats>` to the binding
-table of that runtime. A raw-config save is refused the same way. A lane with
-`enabled = false` is not checked, nor is a slot whose binding or provider is
-switched off. See
+(`lib/runtime/runtime_config_error.ml`); it names the lane table and the key to
+add, `[providers.<account>].max-concurrent`. A raw-config save is refused the
+same way. A lane with `enabled = false` is not checked, nor is a slot whose
+binding or provider is switched off. See
 [lane add-on TOML](guides/lane-addon-toml.md) and
 [provider admission fairness](guides/provider-admission-fairness.md).
 
@@ -858,11 +902,14 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `reasoning-effort` + `reasoning-uncontrolled` together | two contradictory requests |
 | `max-concurrent` ≤ 0, `max-tokens` ≤ 0, non-positive `max-context` | meaningless values are rejected, not downgraded |
 | `admission-priority-run-limit` on an official-client provider, or with no `max-concurrent` binding | nothing waits in the permit queue it would order |
-| exact-output lane with an empty `slots`, while enabled | nothing to run |
+| exact-output lane with an empty `slots` and no `steps`, while enabled | nothing to run |
 | `cli_slots` key in an exact-output lane table | every slot goes in the one `slots` list; move the entries to the end of `slots` (§7) |
 | `[runtime].spare` naming no declared `[runtime.lanes]` table | `Spare_lane_refused` (`Spare_names_exact_lane`, `Spare_names_runtime`, `Spare_not_declared`): the spare is a conversation lane |
 | `[runtime].spare` that is not a string, a `[runtime.spare]` table included | the key holds one lane id |
-| official-client `slots` entry of an enabled exact-output lane whose binding declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
+| official client an enabled exact-output lane walks whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
+| `slots` or `thinking` beside `steps` in an exact-output lane table | a step names its model and says how it thinks (§7) |
+| the step of a media seat that no account that is on answers | nobody to call |
+| `steps` of an enabled exact-output lane that no account that is on answers | nobody to call. A save refuses a change that comes to this, and a server that comes up goes on without the lane (§7) |
 | `catalog-provider` naming no catalog row, beside the provider's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked only for an enabled provider named by an enabled binding |
 
 Discovery (not load-time): an uncatalogued provider with no credentials

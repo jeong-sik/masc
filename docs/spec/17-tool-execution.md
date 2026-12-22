@@ -9,7 +9,7 @@ status: reference
 Tool Calling has four different authorities that must not be conflated:
 
 1. A provider response admits a ToolUse into canonical history and execution.
-2. A producer declares execution resources and an optional per-batch concurrency limit.
+2. A producer declares execution resources.
 3. An owned job has a durable phase and a readable terminal result.
 4. Rocq proves pure decisions while OCaml adapters and Eio perform the actual effects.
 
@@ -17,8 +17,7 @@ A passing model-only test does not prove the shipped path, and an extracted func
 
 ## Non-Goals
 
-- No global, cross-batch or cross-turn concurrency cap is implied.
-- Undeclared tools do not acquire a hidden limit or a default of 1.
+- No per-batch, cross-batch, cross-turn or global concurrency cap is implied.
 - There is no exactly-once guarantee for arbitrary external effects. `Effect_outcome_unknown` needs its owning reconciliation path.
 - `result_ready` does not mean job success. A nonzero exit and unavailable output evidence are readable results.
 - No second completion queue, eager `Resource_scoped.prepare` redesign, Gate-policy change or durable journal migration is part of this contract.
@@ -69,7 +68,7 @@ A passing model-only test does not prove the shipped path, and an extracted func
   single ordered history. A given local index must denote the same node
   across both inputs of `Posting.combine`. Start a new index at each
   scoped region. The high-level planner handles this boundary.
-- The scoped public constructor remains source-compatible. Bounded producers use `ordinary_descriptor_scoped_with_limit`.
+- Every call of a plain concurrent batch starts together. In a scoped batch a call waits only for its conflicting predecessors.
 
 ### Owned jobs
 
@@ -78,53 +77,29 @@ A passing model-only test does not prove the shipped path, and an extracted func
 - Unfinished `Read_result` returns `Owned_job_result_wait` with the original job id and no backend effect.
 - Completion recovery uses the existing durable event queue and original continuation channel. Enqueue failure, restart, acknowledgement and cleanup are covered by `test_completion_delivery_failure_and_restart` and `test_completion_consumed_before_producer_ack` in `test/test_keeper_owned_jobs.ml`; no proof-only `guarded_resolve` is a production entry point.
 
-## Concurrency Limits
-
-Agent Core accepts an optional positive `max_concurrency` on an ordinary descriptor (`Agent_core.Tool.ordinary_descriptor`, `ordinary_descriptor_scoped_with_limit`). The scheduler applies the smallest limit declared in one plain or scoped batch.
-
-- A nonpositive limit raises `Invalid_argument` when the descriptor is built.
-- The limit applies per plain or scoped batch. It is not a cross-batch, cross-turn or process-wide bound.
-- No Keeper tool declares a limit, and Tool TOML has no key for one. Every shipped tool runs unbounded within its batch; calls that touch the same resource still wait for their conflicting predecessor.
-
 ## Proof-Model Relations
 
 - `ready_job_resolves_once` applies `guarded_resolve` to the actual `@result_ready H E current result` expression. The theorem is a model relation; production recovery is established separately by the queue integration above.
-- `effective_limit_some_least` gives the lower bound, `effective_limit_some_member` proves the chosen value is one of the declarations, and `effective_limit_some_positive` proves positivity under:
-
-```coq
-Forall
-  (fun limit =>
-     match limit with
-     | Some value => 0 < value
-     | None => True
-     end)
-  limits
-```
-
-Member-and-least alone cannot exclude `Some 0`. OCaml rejects nonpositive declarations before scheduling, while Rocq proves positivity for inputs satisfying this explicit hypothesis.
-
 - Store adapters map every durable phase and output constructor to the extracted representation. Async descriptor kind is a separate OCaml closed-action match and is not described as a Rocq-extracted decision.
 - Extraction must remain zero-axiom and byte-identical to the committed OCaml. Generated trailing whitespace is not manually trimmed because that would break parity.
 
 ## Invariants
 
 - **INV-TOOL-001:** Final response ToolUse admission is executable only at `StopToolUse`; provisional normal completion is reconciled before that decision.
-- **INV-TOOL-002:** Resource-conflict predecessors preserve their order and coordinates regardless of declared concurrency.
-- **INV-TOOL-003:** A declared limit is positive and is the least declared member. Absence never creates an implicit cap.
-- **INV-TOOL-004:** Only an uncancelled `Prepared` owned job can launch; terminal handles and exit codes cannot be rewritten.
-- **INV-TOOL-005:** A pending owned-job read defers with its original identity and no backend effect. Readiness is readable evidence, not success.
-- **INV-TOOL-006:** Non-executable canonical admission, stream occurrence inventory and the next provider request agree about removed ToolUse.
+- **INV-TOOL-002:** Resource-conflict predecessors preserve their order and coordinates regardless of concurrent execution.
+- **INV-TOOL-003:** Only an uncancelled `Prepared` owned job can launch; terminal handles and exit codes cannot be rewritten.
+- **INV-TOOL-004:** A pending owned-job read defers with its original identity and no backend effect. Readiness is readable evidence, not success.
+- **INV-TOOL-005:** Non-executable canonical admission, stream occurrence inventory and the next provider request agree about removed ToolUse.
 
 ## Failure Modes
 
-- Only ready scoped calls occupy the declared capacity through settlement. A known fatal failure blocks unstarted successors. The initial roots remain admitted and started calls settle under the switch, subject to cancellation. An unstarted successor has no fabricated result.
-- A proof chooses an invented lower value: membership and positivity reject that contract for valid declarations.
+- A known fatal failure blocks unstarted successors. The initial roots remain admitted and started calls settle under the switch, subject to cancellation. An unstarted successor has no fabricated result.
 - A provider mislabels complete ToolUse as normal completion: reconciliation upgrades it instead of discarding executable work.
 - A result is ready but the job failed: the original exit code and artifacts remain readable; success is not inferred.
 
 ## Verification Boundaries
 
-- `packages/agent_core/test/test_resource_scoped_execution.ml` establishes declared limits on actual scheduled calls, not just planner output.
+- `packages/agent_core/test/test_resource_scoped_execution.ml` establishes ordering and overlap on actual scheduled calls, not just planner output.
 - Real OpenAI JSON/SSE fixtures establish parser-to-admission and next-request behavior. Synthetic fixtures remain useful for states a provider cannot emit.
 - Rocq verification establishes pure decisions and composition, not Docker/provider availability or wall-clock scheduling.
 - CI results, real provider behavior, real Docker behavior and multi-OS timing require their own evidence and are not asserted by this document.

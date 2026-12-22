@@ -12,7 +12,7 @@ MASC의 Tool Calling은 이미 typed descriptor, pre-execution approval, resourc
 이번 작업은 다음 네 가지를 하나의 짧은 Native Stack으로 개선한다.
 
 1. 실행하지 않을 응답의 ToolUse가 canonical transcript에 남는 경로를 닫는다.
-2. 병렬 계획기를 Rocq에서 추출한 결정기로 대체하고, 자원 소유자가 선언한 동시 실행 한계를 적용한다.
+2. 병렬 계획기를 Rocq에서 추출한 결정기로 대체한다.
 3. owned-job의 결과 readiness와 재시작 금지 판정을 추출된 상태 결정기로 대체한다.
 4. owned-job descriptor가 closed action에서 async kind를 얻게 하고, receipt-wait 증명과 실제 cross-suite 정리로 연결한다.
 
@@ -30,13 +30,7 @@ MASC의 Tool Calling은 이미 typed descriptor, pre-execution approval, resourc
 
 다만 `test_pipeline.ml:test_terminal_stop_reason_owns_tool_content`는 현재 terminal ToolUse 보존을 명시적으로 기대한다. 따라서 이번 작업은 기존에 우연히 깨진 동작을 복원하는 것이 아니라, 결과 없는 `tool_calls`를 replay하지 않는 새 canonical transcript 계약으로의 의도적 migration이다. 해당 테스트의 기대값·이름·주석과 provider response/checkpoint/replay fixture를 같은 변경에서 갱신하며, 기존 검사가 요구하는 raw response identity와 no-effect/recovery 보장은 유지한다.
 
-### 2.2 병렬 실행 한계 부재
-
-`packages/agent_core/lib/agent/agent_tools.ml:1537-1650`의 scoped DAG와 plain concurrent batch는 모두 `Eio.Fiber.List.map`을 사용한다. 설치된 Eio interface와 구현은 `?max_fibers:int`를 지원하며, 입력 순서대로 fiber를 할당한다. 현재는 이 인자를 쓰지 않으므로 호출 수가 곧 최대 fiber 수다.
-
-`provider.max_concurrent_requests`는 LLM 요청용이므로 Tool 실행 한계로 재사용하지 않는다. 전역 상수도 도입하지 않는다.
-
-### 2.3 증명되지 않은 결정
+### 2.2 증명되지 않은 결정
 
 - `Agent_tool_batch_plan`은 terminal-mix admission, batch 분할, resource conflict predecessor, `batch_offset`/`batch_size`를 직접 OCaml로 계산한다.
 - `Keeper_owned_job_store.result_ready`는 phase와 outputs 조합을 직접 판정한다.
@@ -44,7 +38,7 @@ MASC의 Tool Calling은 이미 typed descriptor, pre-execution approval, resourc
 - `Keeper_owned_job_store.phase_transition`은 허용 phase 전이와 backend handle 보존을 직접 검사한다.
 - 기존 `tool_dispatch`와 `receipt_wait_state` suite는 위 세 결정을 다루지 않는다.
 
-### 2.4 결함이 아니거나 이번에 바꾸지 않는 동작
+### 2.3 결함이 아니거나 이번에 바꾸지 않는 동작
 
 - 최신 scoped DAG는 정적 wave 장벽이 아니다. successor는 실제 conflicting predecessor의 observer 완료까지 기다리고 disjoint node는 진행한다.
 - `Resource_scoped.prepare`는 scope 발견과 directory capability 고정을 함께 수행하며, denied call도 prepare하는 기존 테스트와 문서가 있다. 이를 곧바로 권한 우회 취약점이라고 부르지 않는다.
@@ -59,7 +53,6 @@ MASC의 Tool Calling은 이미 typed descriptor, pre-execution approval, resourc
 - `StopToolUse`가 아닌 응답은 ToolUse와 unreadable call을 executable admission inventory에 남기지 않는다.
 - raw provider trace는 원형대로 보존하고, canonical response/history/checkpoint/replay만 좁힌다.
 - 병렬 계획의 원래 입력 순서, terminal-mix 규칙, resource conflict 순서, acyclicity, durable schedule 좌표를 증명한다.
-- Tool 생산자가 양수 동시 실행 한계를 선언할 수 있게 하고 실제 Eio 실행에 적용한다.
 - owned-job의 결과 readiness, phase transition, launch-vs-reconcile 판정을 추출 코드로 대체한다.
 - 모든 새 정리가 `Closed under the global context`이고, 추출 코드가 byte parity와 warning-free OCaml 컴파일을 통과한다.
 
@@ -69,15 +62,13 @@ MASC의 Tool Calling은 이미 typed descriptor, pre-execution approval, resourc
 - 범용 async framework나 새 job system 도입.
 - `Resource_scoped` 준비 시점과 Keeper Gate 권한 모델의 전면 재설계.
 - 기존 durable journal schema, invocation schedule wire format, provider raw trace 형식 변경.
-- 모든 기존 Tool에 임의 한계를 강제 부여.
+- Tool 동시 실행 한계 도입.
 - CI watch/wait 또는 로컬 전체 Dune build.
 
 ### 반목표
 
 - 증명 전용 모형만 있고 실행 코드가 추출 결정기를 호출하지 않는 상태.
 - 잘린 호출을 실행하거나 누락된 ToolUse에 fake ToolResult를 만드는 상태.
-- 한계를 활성 queue 크기로 삼아 `batch_size`/`batch_offset`을 재계산해 replay를 깨는 상태.
-- 모든 병렬 실행이 bounded라고 과장하는 상태.
 - generic `Tool_masc_keeper_dispatch` 전체를 async로 표시하거나 이름 문자열로 async를 추정하는 상태.
 
 ## 4. 공통 설계: 순수 결정은 Rocq, 효과와 증거는 OCaml
@@ -156,7 +147,7 @@ Rocq은 총함수인 판정과 그 불변식을 소유한다. OCaml은 다음을
 - resource scopes는 `A -> option (list R)`로 받는다.
 - conflict는 `R -> R -> bool`로 받는다.
 - `scoped_node`, `scoped_group`, `execution_batch`, `t`를 추출한다.
-- `create`, `scoped_group`, `execution_batches`, `effective_limit`을 추출한다.
+- `create`, `scoped_group`, `execution_batches`를 추출한다.
 
 `Agent_tool_batch_plan`은 public/private 소비자가 쓰는 기존 OCaml 타입과 함수 시그니처를 유지하는 얇은 adapter가 된다. `Tool_contract.Concurrent/Serial`과 `Terminal_after_success _`를 변환하고, resource conflict에는 `Tool_contract.Resource_scope.conflicts`를 그대로 전달한다. 실행부는 새 library의 추출 타입을 adapter가 다시 기존 타입으로 변환하거나, 타입 동등성을 안전하게 유지하는 최소 wrapper를 사용한다. `Obj.magic`은 사용하지 않는다.
 
@@ -168,23 +159,6 @@ Rocq은 총함수인 판정과 그 불변식을 소유한다. OCaml은 다음을
 - 실제 conflict하는 앞 node는 뒤 node의 predecessor에 포함된다.
 - `batch_offset`은 predecessor의 최대 offset + 1이고 root는 0이다.
 - `batch_sizes`는 offset별 node 수다. 빈 scoped group에서는 빈 목록이며, synthetic zero-sized wave를 만들지 않는다. 이는 durable metadata이지 실행 한계가 아니다.
-- `effective_limit`은 선언된 양수 한계의 최소값이고, 선언이 없으면 legacy unbounded다.
-
-### 6.3 자원 소유자 선언 한계
-
-`Tool.descriptor`에 optional `max_concurrency`를 추가한다. 기존 descriptor 생성 함수에는 optional 인자를 추가해 호출부를 깨지 않고, 0 이하를 거부한다. 기존 `ordinary_descriptor_scoped ~call_effect ~prepare` 호출 계약은 그대로 유지하고, 한계가 필요한 생산자는 `ordinary_descriptor_scoped_with_limit ?max_concurrency ~call_effect ~prepare ()`를 사용한다. `map_handler`와 `with_defaults`는 이 값을 보존한다. `Tool.max_concurrency`로 읽는다.
-
-한 batch에 서로 다른 한계가 섞이면 가장 작은 선언값을 보수적으로 적용한다. 선언 없는 호출은 그 batch의 한계를 늘리지 않으며, 모든 호출이 미선언이면 기존 `Fiber.List.map` 호출을 유지한다. 미선언 호출도 선언된 최소값 아래로 함께 제한되는 것은 안전한 보수적 동작이다.
-
-실제 실행은 `Eio.Fiber.List.map ?max_fibers`를 사용한다.
-
-- plain concurrent batch: 선언된 최소 한계를 전달한다.
-- scoped group: 같은 규칙을 `run_node`에 적용한다.
-- predecessor는 항상 입력보다 앞에 있고 Eio가 입력 순서로 fiber를 할당하므로 뒤 node가 먼저 자리를 점유해 앞 node를 굶기는 cycle은 없다.
-- 한계는 fiber와 실제 effect 시작 수를 보수적으로 제한하지만, 미리 만든 promise 수나 durable 계획 좌표를 바꾸지 않는다.
-- root cohort와 이미 시작한 호출의 failure/cancellation 의미를 강화하지 않는다. scoped successor의 기존 known-failure gate만 유지한다.
-
-한계를 선언하지 않는 기존 생산자는 legacy unbounded다. 이번 변경만으로 전역 boundedness를 주장하지 않는다. 실제 endpoint/sandbox 소유자가 값을 제공할 수 있는 API와 실행 연결을 먼저 확정하고, 검증된 생산자 한계는 후속 작업에서 추가한다.
 
 ## 7. `tool_async` suite와 owned-job 결정기
 
@@ -251,10 +225,10 @@ Rocq은 총함수인 판정과 그 불변식을 소유한다. OCaml은 다음을
 ## 8. 실패, 취소, 복구 계약
 
 - **승인 거부**: 기존 outcome을 유지한다. 새 stop gate는 non-executable 응답에 승인 요청이나 거부 결과를 새로 만들지 않는다.
-- **동시 실행 실패**: 이미 시작한 호출과 observers는 settle한다. scoped successor만 기존 known-failure 규칙으로 skip한다. 한계 적용을 취소 기능으로 포장하지 않는다.
-- **Eio 취소**: `Fiber.List.map`의 switch와 기존 observer/resource 정리에 맡긴다. 한계 release는 Eio가 담당하고 별도 semaphore를 추가하지 않는다.
+- **동시 실행 실패**: 이미 시작한 호출과 observers는 settle한다. scoped successor만 기존 known-failure 규칙으로 skip한다.
+- **Eio 취소**: `Fiber.List.map`의 switch와 기존 observer/resource 정리에 맡긴다.
 - **prepare 예외**: 현재 `preparation_exception` 경로와 resource release 시점을 바꾸지 않는다.
-- **replay**: `planned_index`, `batch_index`, `batch_size`, execution mode와 response replay source indices를 보존한다. 동시 한계는 timing만 바꾸며 durable field가 아니다.
+- **replay**: `planned_index`, `batch_index`, `batch_size`, execution mode와 response replay source indices를 보존한다.
 - **job crash/recovery**: unconfirmed launch는 replacement launch가 아니라 reconcile한다. terminal/result-ready record는 다시 launch하지 않는다.
 - **unknown backend state**: `Backend_unconfirmed`/`Backend_error`를 success나 ready로 추정하지 않는다. 기존 hold와 unknown-effect semantics를 유지한다.
 
@@ -267,8 +241,7 @@ Rocq은 총함수인 판정과 그 불변식을 소유한다. OCaml은 다음을
 - `proofs/tool_async/*`, `lib/tool_async_laws/*`, `test/tool_async_laws/*`: 새 owned-job suite, extraction, composition tests.
 - `proofs/suites.tsv`: 정확한 `Print Assumptions` 수와 target 등록.
 - `packages/agent_core/lib/agent/agent_tool_batch_plan.ml`: 추출 계획기 adapter.
-- `packages/agent_core/lib/agent/agent_tools.ml{,i}`: stop-aware admission과 bounded Eio map.
-- `packages/agent_core/lib/base/tool.ml{,i}`: optional 생산자 한계.
+- `packages/agent_core/lib/agent/agent_tools.ml{,i}`: stop-aware admission.
 - `packages/agent_core/lib/pipeline/pipeline.ml`: 최종 stop reason 전달.
 - `packages/agent_core/lib/llm_provider/stop_reason_wire.ml{,i}` 및 `dune`: 추출 stop 판정 연결.
 - `lib/keeper/keeper_owned_job_store.ml{,i}`: phase/outputs adapter와 추출 판정 연결.
@@ -282,8 +255,8 @@ TDD로 기존 손 작성 결정기를 대체하기 전에 실패하는 행위 �
 
 1. non-executable ToolUse가 다음 request에 남는 실패 테스트를 재현한다.
 2. `tool_dispatch` stop 판정과 `stage_collect` 수정으로 통과시킨다.
-3. 기존 planner 결과를 고정하는 exhaustive small-input equivalence test와 한계 초과 실패 테스트를 만든다.
-4. 추출 planner와 `max_fibers`를 연결한다.
+3. 기존 planner 결과를 고정하는 exhaustive small-input equivalence test를 만든다.
+4. 추출 planner를 연결한다.
 5. owned-job readiness/transition/restart의 전이표 테스트를 먼저 만들고 추출 결정기로 대체한다. 이때 `Exited(id, 0) -> Exited(id, 0)`만 허용하고 같은 container의 다른 exit code는 거부하는 회귀를 포함한다.
 6. descriptor와 receipt-wait composition을 연결한다.
 
@@ -312,12 +285,11 @@ dune exec test/test_keeper_tool_kind.exe
 - 새 정리 수와 `Print Assumptions` 결과.
 - 실제 제품 코드가 호출하는 extraction 지점.
 - 실행하지 못한 검사와 남은 OCaml/외부 효과 책임.
-- 기존 미선언 Tool이 여전히 unbounded라는 제한.
 
 ## 11. 짧은 Native Stack 단위
 
 1. **응답 admission**: `tool_dispatch` stop 판정, `stage_collect` 연결, parser/pipeline/history/replay 회귀.
-2. **병렬 계획**: `tool_batch` 추출 planner, 기존 계획 동등성, 생산자 한계와 Eio 연결.
+2. **병렬 계획**: `tool_batch` 추출 planner, 기존 계획 동등성.
 3. **비동기 결정**: `tool_async` 추출 readiness/transition/start decision, descriptor kind, receipt-wait composition.
 
 각 층은 이전 층 위에 쌓되 독립적으로 설명 가능한 작은 PR로 유지한다. 사용자의 `go pr` 요청에 따라 Task별 commit과 `gh stack` PR 생성까지 수행하며, merge는 별도 승인 절차를 따른다.
@@ -331,8 +303,7 @@ dune exec test/test_keeper_tool_kind.exe
 - stop-aware gate는 parser가 아니라 `stage_collect`의 기존 response admission 경계에 둔다.
 - non-executable 응답의 ToolUse/unreadable은 raw trace에만 남기고 canonical replay에는 남기지 않는다.
 - `Resource_scoped.prepare`의 eager 의미는 이번 스택에서 바꾸지 않는다.
-- 한계는 Tool 생산자 선언의 최소값이고, 미선언은 legacy unbounded다.
-- `batch_offset`/`batch_size`는 실행 한계와 무관하게 유지한다.
+- `batch_offset`/`batch_size`는 계획 값을 그대로 유지한다.
 - owned-job domain adapter는 Store에 모아 중복 mapping을 피한다.
 - receipt-wait composition은 readiness와 resolve의 관계만 증명하며 backend 성공을 뜻하지 않는다.
 - 현재 브랜치가 뒤처진 사실은 기록하되, 사용자의 별도 요청 없이 rebase하거나 main을 merge하지 않는다.

@@ -281,6 +281,7 @@ let slack_message ?(user_name = Some "operator") ?(conversation = None) ?(files 
     ; user_id = "U123"
     ; user_name
     ; text = "wake the keeper"
+    ; figures = []
     ; ts
     ; parent_user_id = None
     ; mentioned_user_ids = []
@@ -1028,7 +1029,7 @@ let test_a_keeper_app_event_reaches_its_keeper_from_any_channel () =
       ~dispatch_for_delivery ~clock:(Eio.Stdenv.clock env) ~base_dir:base
       (Slack_gateway_state.Message_create
          { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
-         ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
+         ; text = "wake the keeper"; figures = []; ts; parent_user_id = None; mentioned_user_ids = []
          ; mentions_bot = true; bot_id = None; files = []; conversation = Some conversation
          ; team_id = Some "TAPP"; sender_team_id = None; context_entities = [] })
     |> expect_ingress
@@ -1080,7 +1081,7 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
   let message ~channel_id ~conversation ~ts =
     Slack_gateway_state.Message_create
       { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
-      ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
+      ; text = "wake the keeper"; figures = []; ts; parent_user_id = None; mentioned_user_ids = []
       ; mentions_bot = true; bot_id = None; files = []; conversation
       ; team_id = Some "TAPP"; sender_team_id = None; context_entities = [] }
   in
@@ -1097,8 +1098,8 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
   submit (message ~channel_id:"C915" ~conversation:None ~ts:"1710000915.000001");
   submit
     (Slack_gateway_state.App_mention
-       { channel_id = "C916"; thread_ts = None; user_id = "U123"; user_name = None
-       ; text = "<@BAPP> wake"
+       { channel_id = "C916"; thread_ts = None; user_id = "U123"; user_name = None; text = "<@BAPP> wake"
+       ; figures = []
        ; ts = "1710000916.000001"; bot_id = None; files = []; team_id = Some "TAPP"; sender_team_id = None });
   check (list (pair string bool)) "a fork candidate only from a channel or an app mention"
     [ ("C910", true); ("G911", true); ("G912", false); ("D913", false); ("D914", false)
@@ -1329,7 +1330,7 @@ let test_app_files_decide_which_apps_start () =
    which still reaches the Keeper's queue. *)
 let thread_reply ?parent_user_id ~thread_ts ts : Gw.slack_event =
   Gw.Message_create { channel_id = "C123"; thread_ts = Some thread_ts; user_id = "U123"
-    ; user_name = Some "operator"; text = "이어서 볼게요"; ts; parent_user_id
+    ; user_name = Some "operator"; text = "이어서 볼게요"; figures = []; ts; parent_user_id
     ; mentioned_user_ids = []; mentions_bot = false; bot_id = None
     ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = [] }
 
@@ -1379,7 +1380,7 @@ let test_a_reply_to_another_apps_bot_is_ambient () =
   let reply, _mention = thread_lanes env sw base ~dispatched in
   let to_other : Gw.slack_event =
     Gw.Message_create { channel_id = "C123"; thread_ts = Some "1710000700.000001"; user_id = "U123"
-      ; user_name = Some "operator"; text = "<@UTERRA> 봐 주세요"; ts = "1710000700.000002"
+      ; user_name = Some "operator"; text = "<@UTERRA> 봐 주세요"; figures = []; ts = "1710000700.000002"
       ; parent_user_id = Some "UBOT"; mentioned_user_ids = [ "UTERRA" ]; mentions_bot = false
       ; bot_id = None; files = []; conversation = None; team_id = None; sender_team_id = None
       ; context_entities = [] } in
@@ -1400,7 +1401,7 @@ let test_a_dropped_mention_still_joins_its_thread () =
   expect_ingress (reply (thread_reply ~thread_ts:"1710000600.000001" "1710000600.000002"));
   let long_mention : Gw.slack_event =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
-      ; user_name = Some "operator"; text = String.make 64 'x'; ts = "1710000601.000001"
+      ; user_name = Some "operator"; text = String.make 64 'x'; figures = []; ts = "1710000601.000001"
       ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]; mentions_bot = true
       ; bot_id = None; files = []; conversation = None; team_id = None; sender_team_id = None
       ; context_entities = [] } in
@@ -1494,33 +1495,59 @@ let test_own_bot_mention_reads_as_its_keeper () =
   let text = "<@UBOT> 듄 <@UBOT|KinoBot> <@U999>" in
   let message ts : Gw.slack_event =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
-      ; user_name = Some "operator"; text; ts; parent_user_id = None
+      ; user_name = Some "operator"; text; figures = []; ts; parent_user_id = None
       ; mentioned_user_ids = [ "UBOT"; "U999" ]; mentions_bot = true; bot_id = None
       ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = [] } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
     (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; user_name = None; text
+      ; figures = []
       ; ts = "1710000010.000002"; bot_id = None; files = []; team_id = None; sender_team_id = None });
   triggered (message "1710000010.000003");
   check (list string) "the Keeper reads its own mention as itself"
     [ "@luna 듄 @luna @Vincent"; "@luna 듄 @luna @Vincent"
     ; "@KinoBot 듄 @KinoBot @Vincent" ]
     (List.rev !delivered);
-  expect_ingress
+  let with_table ~event_type ~ts =
+    let payload =
+      `Assoc [ "channel", `String "C123"; "user", `String "U123"; "ts", `String ts;
+               "text", `String "&lt;summary&gt;";
+               "blocks", Yojson.Safe.from_string
+                 {|[{"type":"data_table","caption":"<@U999>","rows":[[{"type":"raw_text","text":"A"}],
+                     [{"type":"raw_text","text":"<test>"}]]},
+                   {"type":"table","rows":[[{"type":"raw_text","text":"private"}],
+                     [{"type":"raw_text","text":"masc-link-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]]}]|} ] in
+    match Gw.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type ~payload with
+    | Ok event -> event
+    | Error detail -> fail detail in
+  let expected = {wire|<summary>
+
+<@U999>
+
+| A |
+| --- |
+| \<test\> ||wire} in
+  List.iter (fun (event_type, ts) ->
+    triggered ~bot_user_id:"UBOT" (with_table ~event_type ~ts);
+    check string "wire rendering leaves table data intact" expected (List.hd !delivered))
+    ["message", "1710000010.000005"; "app_mention", "1710000010.000006"];
+  let record_ambient event = expect_ingress
     (G.For_testing.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~user_directory:directory
        ~bot_user_id:"UBOT" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
-       ~clock ~base_dir:base (message "1710000010.000004"));
+       ~clock ~base_dir:base event) in
+  record_ambient (message "1710000010.000004");
+  record_ambient (with_table ~event_type:"message" ~ts:"1710000010.000007");
   let ambient =
     Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna"
     |> List.filter_map (fun (Keeper_external_attention.Recorded item) ->
          match item.Keeper_external_attention.external_message with
-         | Some { Keeper_external_attention.message_id = "1710000010.000004"; _ } ->
+         | Some { Keeper_external_attention.message_id = ("1710000010.000004" | "1710000010.000007"); _ } ->
            Some item.Keeper_external_attention.content_preview
          | Some _ | None -> None)
   in
   check (list string) "the ambient record reads it the same way"
-    [ "@luna 듄 @luna @Vincent" ] ambient
+    [ "@luna 듄 @luna @Vincent"; expected ] ambient
 
 (* A mention [users.info] does not name reads by the name seen before, and a
    group by the handle [usergroups.list] gave: the record keeps what is
@@ -1569,7 +1596,7 @@ let test_ambient_mentions_read_by_names_seen_before () =
 let direct_message ?(conversation = Gw.Direct_message) ~team_id ~channel_id ~ts ()
   : Gw.slack_event =
   Gw.Message_create { channel_id; thread_ts = None; user_id = "U123"
-    ; user_name = Some "operator"; text = "오늘 일정 알려줘"; ts
+    ; user_name = Some "operator"; text = "오늘 일정 알려줘"; figures = []; ts
     ; parent_user_id = None; mentioned_user_ids = []
     ; mentions_bot = false; bot_id = None; files = []
     ; conversation = Some conversation
@@ -1823,7 +1850,7 @@ let test_viewing_context_metadata_and_observational_agent_events () =
   let dm_with_context =
     Gw.Message_create
       { channel_id = "D777"; thread_ts = None; user_id = "U123"
-      ; user_name = Some "operator"; text = "이 채널 봐줘"; ts = "1710000033.000001"
+      ; user_name = Some "operator"; text = "이 채널 봐줘"; figures = []; ts = "1710000033.000001"
       ; parent_user_id = None; mentioned_user_ids = []
       ; mentions_bot = false; bot_id = None; files = []
       ; conversation = Some Gw.Direct_message; team_id = Some "T123"; sender_team_id = None
@@ -1905,7 +1932,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
       (submit
          (Gw.Message_create
             { channel_id = "D777"; thread_ts = None; user_id
-            ; user_name = Some "operator"; text = "확인해줘"; ts
+            ; user_name = Some "operator"; text = "확인해줘"; figures = []; ts
             ; parent_user_id = None; mentioned_user_ids = []
             ; mentions_bot = false; bot_id = None; files = []
             ; conversation = Some Gw.Direct_message; team_id = Some "T123"; sender_team_id
@@ -1948,7 +1975,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
     (submit
        (Gw.Message_create
           { channel_id = "C123"; thread_ts = None; user_id = "U123"
-          ; user_name = Some "operator"; text = "공개 채널 질문"; ts = "1710000040.000026"
+          ; user_name = Some "operator"; text = "공개 채널 질문"; figures = []; ts = "1710000040.000026"
           ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]
           ; mentions_bot = true; bot_id = None; files = []
           ; conversation = Some Gw.Public_channel; team_id = Some "T123"; sender_team_id = None
@@ -2381,6 +2408,7 @@ let test_inbound_slack_files_ride_the_operation () =
       ; user_id = "U123"
       ; user_name = Some "alice"
       ; text = "look at this"
+      ; figures = []
       ; ts = "1765400100.000100"
       ; parent_user_id = None
       ; mentioned_user_ids = [ "U_BOT" ]

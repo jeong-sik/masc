@@ -902,13 +902,13 @@ let accept_event ~app ~writer ~bot_user_id ~context_cache ~dispatch_for_delivery
     ~base_dir ~team_id (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
-      { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
+      { channel_id; thread_ts; user_id; user_name; text; figures; ts; mentions_bot
       ; bot_id; files; conversation; team_id = event_team_id; parent_user_id = _
       ; mentioned_user_ids = _; context_entities; sender_team_id } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
-    let written_text = text in
-    let text = Gw.text_with_files ~text ~files in
+    let written_text = Keeper_chat_slack.with_figures ~figures text in
+    let text = Gw.text_with_files ~text:written_text ~files in
     match bot_id with
     | Some _ ->
       (* Bot/app author — skip to avoid connector loops (a bot replying to a
@@ -932,10 +932,10 @@ let accept_event ~app ~writer ~bot_user_id ~context_cache ~dispatch_for_delivery
       Slack_observability.Ignored;
     None
   | Gw.App_mention
-      { channel_id; thread_ts; user_id; text; ts; bot_id = None; files; team_id = event_team_id
+      { channel_id; thread_ts; user_id; text; figures; ts; bot_id = None; files; team_id = event_team_id
       ; sender_team_id } ->
-    let written_text = text in
-    let text = Gw.text_with_files ~text ~files in
+    let written_text = Keeper_chat_slack.with_figures ~figures text in
+    let text = Gw.text_with_files ~text:written_text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
     Some
@@ -1953,7 +1953,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
    turn later, so a writer turned away leaves no row, no stimulus, no name
    and no wake, and is told nothing. *)
 let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_user_id ~clock
-    ~base_dir ~team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts
+    ~base_dir ~team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~figures ~files ~ts
     ~parent_user_id ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id
     ~sender_team_id () =
   let keeper_name = app.keeper_name in
@@ -1968,7 +1968,8 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
        remembered_user_name ~base_dir ~user_id
          (resolved_user_name ?user_directory ~user_id user_name)
      in
-     let written_text = render_text ~app ~base_dir ?user_directory ?bot_user_id text in
+     let written_text = render_text ~app ~base_dir ?user_directory ?bot_user_id text
+       |> Keeper_chat_slack.with_figures ~figures in
      let text = Gw.text_with_files ~text:written_text ~files in
      if String.equal (String.trim text) "" then begin
        Slack_observability.record_ambient Slack_observability.Ambient_dropped_empty;
@@ -1996,11 +1997,11 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
 let on_ambient ~app ~recover_triggered ?team_id ?user_directory ?bot_user_id ~clock ~base_dir
     (ev : Gw.slack_event) =
   match ev with
-  | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; parent_user_id;
+  | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; figures; ts; parent_user_id;
       mentioned_user_ids; mentions_bot; bot_id=None; files; conversation; team_id=event_team_id;
       sender_team_id; context_entities = _} ->
     handle_ambient ~app ~recover_triggered ?user_directory ?bot_user_id ~clock ~base_dir ~team_id
-      ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~parent_user_id
+      ~channel_id ~thread_ts ~user_id ~user_name ~text ~figures ~files ~ts ~parent_user_id
       ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id ~sender_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
@@ -2046,7 +2047,7 @@ let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id
          wire text, it renders to itself instead of decoding twice. *)
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
-        text=Slack_wire_text.escape original.content_preview; ts=message.message_id; parent_user_id;
+        text=Slack_wire_text.escape original.content_preview; figures=[]; ts=message.message_id; parent_user_id;
         mentioned_user_ids; mentions_bot; bot_id=None; files=recovered_files; conversation;
         team_id=event_team_id; sender_team_id=recovered_sender_team_id;
         context_entities=recovered_context_entities} in

@@ -131,7 +131,7 @@ let an_invitation_with_figures_uses_only_its_wire_text () =
     check string "accepted invitation" "guest_code_sent" (Rig.receipt_label (rig.own_app event));
     check bool "only the code was redeemed" false (still_live code);
     check int "no turn" 0 !(rig.turns);
-    check int "no guest message" 0 (List.length (rig.guest_rows ()))
+    check int "no guest message" 0 (List.length !(rig.asked))
 ;;
 
 let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =

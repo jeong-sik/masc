@@ -193,7 +193,7 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
     let mention =
       Gw.App_mention
         { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"; user_name = None
-        ; text = "<@UBOT> " ^ text; ts = mention_ts; bot_id = None; files = []
+        ; text = "<@UBOT> " ^ text; figures = []; ts = mention_ts; bot_id = None; files = []
         ; team_id = Some Rig.host_team; sender_team_id = Some Rig.team }
     in
     check string "app mention containing a code" reason (Rig.receipt_label (rig.submit mention));

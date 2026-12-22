@@ -521,6 +521,19 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(restGroup.failedTurnsInWindow).toBe(5)
   })
 
+  it('prioritizes the active review over a previous receipt without rewriting the receipt', () => {
+    const active = makeKeeper({
+      name: 'check-effect', health: 'failing',
+      attention: { state: 'blocked', summary: 'check the published result' },
+      last_failure: { cause: 'effect_review_required', at_unix: 3 },
+      operator_disposition: 'operator_action_required', operator_disposition_reason: 'config_invalid',
+    })
+    const [row] = buildAttentionQueue({ approvals: [], asks: [], keepers: [active] })
+    expect(row?.detail).toContain('실행 결과 확인')
+    expect(row?.detail).not.toContain('operator_action_required')
+    expect(row?.raw).toMatchObject({ operator_disposition_reason: 'config_invalid' })
+  })
+
   it('says how many turns in a row a failing Keeper has failed, ahead of the cause', () => {
     const now = 1_780_000_000
     const failing = makeKeeper({

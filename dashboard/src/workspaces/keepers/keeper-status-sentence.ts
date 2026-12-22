@@ -9,6 +9,7 @@
  * word outside that set reads as unknown, never as fine.
  */
 
+import { EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
 import type { KeeperDeclaration, KeeperPreparationRequirement, KeeperRosterItem } from './types'
 import { parseKeeperHealth, type KeeperHealth } from './keeper-health'
@@ -38,6 +39,7 @@ export interface KeeperStatusReading {
     | 'directory_issue'
     | 'runtime_blocker_summary'
     | 'runtime_path_rest'
+    | 'last_failure'
     | 'operator_disposition'
     | 'operator_disposition_reason'
     | 'active_turn'
@@ -58,7 +60,7 @@ const DISPOSITIONS = [
   'retry_later',
   'pass_next_model',
   'operator_action_required',
-  'effect_review_required',
+  EFFECT_REVIEW,
   'user_cancelled',
   'skipped',
   'unknown',
@@ -148,8 +150,8 @@ function actionRequired(reason: ActionReason | null): KeeperStatusSentence {
   }
 }
 
-/** What the latest turn's receipt asks of a person, if anything. */
-function receiptFault(
+/** A current effect review takes precedence over an older receipt. */
+function operatorFault(
   disposition: Disposition | null,
   reasonRaw: string | null | undefined,
 ): KeeperStatusSentence | null {
@@ -157,8 +159,8 @@ function receiptFault(
   switch (disposition) {
     case 'operator_action_required':
       return actionRequired(oneOf(ACTION_REASONS, reasonRaw))
-    case 'effect_review_required':
-      return sentence('bad', '마지막 턴이 바깥에 무엇을 바꿨는지 알 수 없습니다.', '마지막 턴이 한 일을 직접 확인해 주세요.')
+    case EFFECT_REVIEW:
+      return sentence('bad', '이전 턴의 도구 실행 결과를 확인해야 합니다.', EFFECT_REVIEW_STEP)
     case 'pass':
     case 'fail_open_next_runtime':
     case 'retry_later':
@@ -200,10 +202,9 @@ function ready(reading: KeeperStatusReading, health: 'healthy' | 'idle'): Keeper
 
 function running(reading: KeeperStatusReading): KeeperStatusSentence {
   const { keeper } = reading
-  const rawDisposition = keeper.operator_disposition
-  // A receipt word outside the closed set reads as the server's own `unknown`.
-  const disposition = rawDisposition == null ? null : (oneOf(DISPOSITIONS, rawDisposition) ?? 'unknown')
-  const fault = receiptFault(disposition, keeper.operator_disposition_reason)
+  const action = keeperOperatorAction(keeper)
+  const disposition = action === null ? null : (oneOf(DISPOSITIONS, action.kind) ?? 'unknown')
+  const fault = operatorFault(disposition, action?.reason)
   if (fault !== null) return fault
   const health: KeeperHealth | null = parseKeeperHealth(keeper.health)
   if (health === 'failing' || keeper.runtime_blocker_summary !== null) {

@@ -8,6 +8,7 @@ const running: KeeperStatusReading['keeper'] = {
   declaration: null,
   directory_issue: null,
   runtime_blocker_summary: null,
+  last_failure: null,
   runtime_path_rest: null,
   operator_disposition: 'pass',
   operator_disposition_reason: 'healthy',
@@ -20,6 +21,23 @@ const read = (
 ) => keeperStatusSentence({ keeper: { ...running, ...keeper }, turnStatus: 'value', restartButton: 'none', ...rest })
 
 describe('the Keeper status sentence', () => {
+  it.each([null, 'pass', 'operator_action_required', 'retry_later'])(
+    'asks for the current effect check with a %s receipt',
+    operator_disposition => {
+      const current = {
+        health: 'failing',
+        last_failure: { cause: 'effect_review_required', at_unix: null },
+        operator_disposition,
+        operator_disposition_reason: 'authorization_refused',
+      }
+      const review = read({ operator_disposition: 'effect_review_required' })
+      expect(review.tone).toBe('bad')
+      expect(review.next).not.toBeNull()
+      expect(read(current)).toEqual(review)
+      expect(read({ ...current, paused: true })).toEqual(read({ paused: true }))
+    },
+  )
+
   it('reports a current route limit without treating an earlier failure as one or hiding active work', () => {
     const waiting_summary = {
       state: 'waiting' as const, count: 1, heads: [], due_at: null, primary_reason: null,
@@ -46,6 +64,7 @@ describe('the Keeper status sentence', () => {
   it('says it does not know when a reading is missing or outside the words the server writes', () => {
     expect(read({ phase: 'idle' })).toEqual({ tone: 'unknown', says: '지금 상태를 읽지 못했습니다.', next: null })
     expect(read({ health: 'degraded' }).tone).toBe('unknown')
+    expect(read({ operator_disposition: '' })).toEqual(read({ operator_disposition: 'unknown' }))
     expect(read({ operator_disposition: 'fresh_new_word' })).toEqual({ tone: 'unknown', says: '마지막 턴이 어떻게 끝났는지 알 수 없습니다.', next: null })
     expect(read({}, { turnStatus: 'failed' })).toEqual({ tone: 'unknown', says: '켜져 있지만 지금 일하는지는 읽지 못했습니다.', next: null })
   })

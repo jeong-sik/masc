@@ -172,6 +172,28 @@ export type KeeperAttention =
   | { readonly state: 'retrying' }
   | { readonly state: 'blocked'; readonly summary: string }
 
+export const EFFECT_REVIEW = 'effect_review_required'
+export const EFFECT_REVIEW_STEP = '다시 요청하기 전에 대상에 결과가 반영됐는지 확인해 주세요.'
+
+interface KeeperActionSource {
+  readonly last_failure: { readonly cause: string } | null
+  readonly operator_disposition?: string | null
+  readonly operator_disposition_reason?: string | null
+}
+
+/** The registry can report a failed write before a receipt is committed.
+ *  Never attach the reason from an earlier receipt to that observation. */
+export function keeperOperatorAction(row: KeeperActionSource) {
+  const currentReview = row.last_failure?.cause === EFFECT_REVIEW
+  const kind = currentReview ? EFFECT_REVIEW : row.operator_disposition
+  if (kind == null || kind === 'pass') return null
+  return {
+    kind,
+    label: kind === EFFECT_REVIEW ? '실행 결과 확인' : kind.trim() || 'unknown',
+    reason: currentReview ? null : asStr(row.operator_disposition_reason),
+  }
+}
+
 export const KEEPER_RETRYING_LABEL = '재시도 중'
 const KEEPER_ATTENTION_UNREADABLE = '이 Keeper 의 상태를 읽지 못했습니다'
 

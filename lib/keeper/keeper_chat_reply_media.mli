@@ -20,11 +20,21 @@ val has_files : batch -> bool
 (** Include unavailable attachments when explaining an approval wait.
     Deliberately excluded references alone do not warrant a notice. *)
 
-val items : base_path:string -> keeper_name:string -> batch -> item list
+type masking_failure = private { count : int; detail : string }
+type preparation = (item list, masking_failure) result
+
+val prepare : base_path:string -> keeper_name:string -> batch -> preparation
 (** Apply the Keeper's current masking policy once per batch at settlement.
     Ordered by first appearance across aliases, even when a later read
     recovers a missing file. Repeated content can add a missing title.
+    If masking fails, return only a count and a public-safe reason. The
+    count excludes earlier [refusals]. No upload has been attempted.
     Each transport enforces its own file count per request. *)
+
+module For_testing : sig
+  val prepare_with_snapshot :
+    snapshot:(unit -> Keeper_secret_redaction.t) -> batch -> preparation
+end
 
 type resolution = Ready of pending | Excluded | Unavailable of string
 (** [Excluded] is an intentional policy decision. [Unavailable] is a

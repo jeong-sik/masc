@@ -24,7 +24,7 @@ type t =
   ; base_url : string option
   ; mutable figures : (Visual.coverage * Discord.upload) list
   ; mutable files : Media.batch
-  ; mutable prepared : Media.item list option
+  ; mutable prepared : Media.preparation option
   ; mutable seen : Seen.t
   ; mutable writes_rev : write list }
 
@@ -116,15 +116,15 @@ let upload (item : Media.item) =
    A media-only reply can finish without calling [project]. *)
 let prepared_files t =
   match t.prepared, t.destination with
-  | Some items, _ -> items
-  | None, None -> []
+  | Some outcome, _ -> outcome
+  | None, None -> Ok []
   | None, Some { base_path; keeper_name } ->
-    let items = Media.items ~base_path ~keeper_name t.files in
-    t.prepared <- Some items;
-    items
+    let outcome = Media.prepare ~base_path ~keeper_name t.files in
+    t.prepared <- Some outcome;
+    outcome
 
 let project t ~reply_to_message_id text =
-  let items = prepared_files t in
+  let items = Result.value ~default:[] (prepared_files t) in
   let filenames = List.map (fun (file : Media.item) -> file.filename) items in
   let available_bytes =
     List.fold_left (fun n (file : Media.item) -> n - String.length file.bytes)
@@ -155,9 +155,15 @@ let pending t =
 ;;
 
 let finish t ~reply_to_message_id =
+  let items, unprepared =
+    match prepared_files t with
+    | Ok items -> items, []
+    | Error failure ->
+      [], List.init failure.count (fun _ -> refuse Visual.Complete_text failure.detail)
+  in
   let candidates =
     List.rev_append
-      (List.rev_map (fun item -> Visual.Complete_text, upload item) (prepared_files t))
+      (List.rev_map (fun item -> Visual.Complete_text, upload item) items)
       (List.map (fun (coverage, file) -> coverage, Ok (file, None)) t.figures)
   in
   let file (coverage, checked) =
@@ -192,5 +198,5 @@ let finish t ~reply_to_message_id =
   in
   let files = List.concat_map write (Connector_laws.group_uploads check candidates) in
   let missed = List.map (fun reason -> Unread (Discord.Request_refused reason)) (Media.refusals t.files) in
-  List.rev_append t.writes_rev (missed @ files)
+  List.rev_append t.writes_rev (missed @ unprepared @ files)
 ;;

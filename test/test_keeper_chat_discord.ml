@@ -1510,12 +1510,42 @@ let test_labels_use_the_policy_at_settlement () =
   check (result unit string) "masking changed while the stream was open" (Ok ())
     (Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
        ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
-  match M.items ~base_path ~keeper_name batch with
+  match Result.get_ok (M.prepare ~base_path ~keeper_name batch) with
   | [file; other] ->
     check string "the later file stays second after recovery" "second.txt" other.filename;
     check string "name at settlement" "late-[REDACTED].txt" file.filename;
     check (option string) "caption at settlement" (Some "caption [REDACTED]") file.title
   | _ -> fail "two distinct files should remain"
+;;
+
+let test_unavailable_file_labels () =
+  let open Masc in
+  let module M = Keeper_chat_reply_media in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let keeper_name = "atlas" in
+  let first = save Model_generated "first.txt" "text/plain" "one" in
+  let second = save Model_generated "second.txt" "text/plain" "two" in
+  let attach batch token =
+    M.collect batch ~token
+      (M.reply_attachment ~batch ~base_path ~keeper_name ~title:(Some "private") token)
+  in
+  let failed = M.collect M.empty ~token:"missing" (Unavailable "offline") in
+  let batch = attach (attach (attach failed first) second) first in
+  let calls = Atomic.make 0 in
+  let snapshot () = Atomic.incr calls; failwith "private" in
+  let prepare = M.For_testing.prepare_with_snapshot ~snapshot in
+  check bool "an unread file needs no policy" true (prepare failed = Ok []);
+  (match prepare batch with
+   | Ok _ -> fail "unmasked files reached delivery"
+   | Error failure ->
+     check int "each readable file counted once" 2 failure.count;
+     check bool "no exception details in the refusal" false (contains failure.detail "private"));
+  check int "one snapshot for the whole batch" 1 (Atomic.get calls);
+  check (list string) "the unread file stays separate" [ "offline" ] (M.refusals batch);
+  let cancel () = raise (Eio.Cancel.Cancelled Exit) in
+  (match M.For_testing.prepare_with_snapshot ~snapshot:cancel batch with
+   | exception Eio.Cancel.Cancelled Exit -> ()
+   | _ -> fail "cancellation was turned into a refusal")
 ;;
 
 let test_recovered_voice_clip () =
@@ -1544,7 +1574,7 @@ let test_recovered_voice_clip () =
   check (list string) "the recovered clip keeps the first position"
     ["voice.mp3"; "second.txt"]
     (List.map (fun (file : M.item) -> file.filename)
-       (M.items ~base_path ~keeper_name recovered));
+       (Result.get_ok (M.prepare ~base_path ~keeper_name recovered)));
   check (list string) "the clip is available now" [] (M.refusals recovered);
   (* The authorized clip fits by itself. The second file already occupies
      part of the reply, and the separate tool capture is excluded. *)
@@ -3341,6 +3371,7 @@ let () =
             test_final_derived_embed_affects_settlement
         ; test_case "mask generated labels with the final policy" `Quick
             test_labels_use_the_policy_at_settlement
+        ; test_case "a masking failure withholds the file set" `Quick test_unavailable_file_labels
         ; test_case "voice recovery preserves order and byte refusals" `Quick
             test_recovered_voice_clip
         ; test_case "mask generated labels and verify stored metadata" `Quick

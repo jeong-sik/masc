@@ -168,5 +168,5 @@ type pair_choice =
 | PC_second
 
 val settle_pair :
-  thresholds -> int -> int -> int -> bool -> edition_flags -> edition_flags ->
-  pair_choice
+  thresholds -> int -> int -> int -> bool -> edition_flags -> edition_flags
+  -> pair_choice

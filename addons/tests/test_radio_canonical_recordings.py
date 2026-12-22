@@ -1667,12 +1667,14 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             return {t["id"] for t in await search.resolve_track_bundle_async(APPLE_TRACK, country="KR", force=True)}
 
         with (
-            patch.object(search, "_lookup_spotify_by_isrc_sync", return_value=[spotify]),
-            patch.object(search, "_fetch_youtube_candidates", AsyncMock(return_value=[video])),
+            patch.object(search, "_lookup_spotify_by_isrc_sync", return_value=[spotify]) as by_code,
+            patch.object(search, "_fetch_youtube_candidates", AsyncMock(return_value=[video])) as videos,
         ):
             program.silent = True
             self.assertEqual(await linked(), {APPLE_TRACK})
             self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "error")
+            by_code.assert_not_called()
+            videos.assert_not_called()
             program.silent = False
             with patch.object(program, "select", AsyncMock(wraps=program.select)) as select:
                 self.assertEqual(await linked(), {APPLE_TRACK, SPOTIFY_TRACK, YT_ID})
@@ -1684,6 +1686,16 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             (ISRC, [(SPOTIFY_TRACK, None, None)]),
             (ISRC, [(YT_ID, "IU - Topic", "IU - Palette (Official Audio)")]),
         ])
+
+    @needs_the_program
+    async def test_a_video_titled_like_a_cover_finds_the_song_its_code_names(self):
+        track = self.store.upsert_track(track_id="COVERME0001", source=TrackSource.YOUTUBE, artist="Björk",
+                                        title="Cover Me", seconds=127, channel="Björk - Topic")
+        sold = {"apple_song": "1440857781", "artist": "Björk", "title": "Cover Me", "seconds": 126, "isrc": ISRC,
+                "duration_measured": True}
+        with patch.object(self.search, "_lookup_apple_by_isrc_checked_sync", return_value=[sold]):
+            found = await self.search.resolve_apple_song_for_storefront_async(track, country="JP", isrc_hint=ISRC)
+        self.assertEqual(found, {"apple_song": "1440857781", "seconds": 126, "storefront": "jp"})
 
     async def test_a_storefront_that_cannot_be_reached_is_tried_again(self):
         spotify = {"id": SPOTIFY_TRACK, "source": "spotify", "artist": "IU", "title": "Palette", "seconds": 217,

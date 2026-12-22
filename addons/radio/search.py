@@ -638,7 +638,7 @@ class TrackSearcher:
             bin_path = recording_bin or shutil.which("masc-radio-recording")
             self._recording_decider = RecordingDecider(bin_path) if bin_path else None
             if bin_path is None and self.allow_live_network:
-                LOG.error("masc-radio-recording is not installed, so no YouTube track is matched with a catalogue.")
+                LOG.error("masc-radio-recording is not installed, so no recording is linked with another service.")
 
     def _prune_cache(self, cache: dict[str, tuple[float, _Cached]], ttl: float, now: float):
         expired = [k for k, (ts, _) in cache.items() if now - ts > ttl]
@@ -1593,7 +1593,10 @@ class TrackSearcher:
             if rows is None:
                 saw_network_error = True
             else:
-                sold = await _judge(decider, reference, rows, key="apple_song", excluded_ids=excluded_ids)
+                # The code names a catalogue song, whatever plays it here. The title of a video
+                # linked to that song can read like a cover's ("Cover Me").
+                song = {**reference, "source": TrackSource.APPLE_MUSIC.value, "channel": None}
+                sold = await _judge(decider, song, rows, key="apple_song", excluded_ids=excluded_ids)
                 if sold is None:
                     return None, False
                 if sold.row is not None:
@@ -1757,46 +1760,51 @@ class TrackSearcher:
 
             decider = self._recording_decider
             reference = _reference(track, src, track["seconds"] if self._is_measured(track) else 0, isrc=isrc)
-            if isrc:
-                async def _find_other_apple():
-                    if TrackSource.APPLE_MUSIC in seen_sources or not self.has_apple_credentials():
-                        return []
-                    return await asyncio.to_thread(self._lookup_apple_by_isrc_checked_sync, isrc, country)
+            # Without the program nothing is linked, so nothing is looked up either.
+            plan = await decider.plan(reference) if decider is not None else None
+            if plan is None:
+                had_error = True
+            elif "rejected" not in plan:
+                if isrc:
+                    async def _find_other_apple():
+                        if TrackSource.APPLE_MUSIC in seen_sources or not self.has_apple_credentials():
+                            return []
+                        return await asyncio.to_thread(self._lookup_apple_by_isrc_checked_sync, isrc, country)
 
-                async def _find_other_spotify():
-                    if TrackSource.SPOTIFY in seen_sources or not self.has_spotify_credentials():
-                        return []
-                    return await asyncio.to_thread(self._lookup_spotify_by_isrc_sync, isrc, country)
+                    async def _find_other_spotify():
+                        if TrackSource.SPOTIFY in seen_sources or not self.has_spotify_credentials():
+                            return []
+                        return await asyncio.to_thread(self._lookup_spotify_by_isrc_sync, isrc, country)
 
-                apple_res, spotify_res = await asyncio.gather(
-                    _find_other_apple(), _find_other_spotify(), return_exceptions=True
-                )
-                for source, rows, commit in (
-                    (TrackSource.APPLE_MUSIC, apple_res, self._commit_apple_candidates),
-                    (TrackSource.SPOTIFY, spotify_res, self._commit_spotify_candidates),
-                ):
-                    same = await _judge(decider, reference, rows) if isinstance(rows, list) else None
-                    if same is None:
-                        had_error = True
-                    elif same.row is not None and (saved := commit([same.row], actor)):
-                        bundle_ids.append(saved[0]["id"])
-                        seen_sources.add(source)
-
-            if TrackSource.YOUTUBE not in seen_sources and self.allow_youtube and self.yt_dlp and self._is_measured(track):
-                try:
-                    yt_query = f"{track['artist']} {track['title']} Topic"
-                    yt_cands = await self._fetch_youtube_candidates(yt_query, 5, mixed=True)
-                    same = await _judge(decider, reference, yt_cands, excluded_ids=unavailable_youtube)
-                    if same is None:
-                        had_error = True
-                    elif same.row is not None:
-                        saved = self._commit_youtube_candidates([same.row], actor)
-                        if saved:
+                    apple_res, spotify_res = await asyncio.gather(
+                        _find_other_apple(), _find_other_spotify(), return_exceptions=True
+                    )
+                    for source, rows, commit in (
+                        (TrackSource.APPLE_MUSIC, apple_res, self._commit_apple_candidates),
+                        (TrackSource.SPOTIFY, spotify_res, self._commit_spotify_candidates),
+                    ):
+                        same = await _judge(decider, reference, rows) if isinstance(rows, list) else None
+                        if same is None:
+                            had_error = True
+                        elif same.row is not None and (saved := commit([same.row], actor)):
                             bundle_ids.append(saved[0]["id"])
-                            seen_sources.add(TrackSource.YOUTUBE)
-                except Exception as exc:
-                    LOG.debug("YouTube sibling lookup failed for %s: %s", track_id, exc)
-                    had_error = True
+                            seen_sources.add(source)
+
+                if TrackSource.YOUTUBE not in seen_sources and self.allow_youtube and self.yt_dlp and self._is_measured(track):
+                    try:
+                        yt_query = f"{track['artist']} {track['title']} Topic"
+                        yt_cands = await self._fetch_youtube_candidates(yt_query, 5, mixed=True)
+                        same = await _judge(decider, reference, yt_cands, excluded_ids=unavailable_youtube)
+                        if same is None:
+                            had_error = True
+                        elif same.row is not None:
+                            saved = self._commit_youtube_candidates([same.row], actor)
+                            if saved:
+                                bundle_ids.append(saved[0]["id"])
+                                seen_sources.add(TrackSource.YOUTUBE)
+                    except Exception as exc:
+                        LOG.debug("YouTube sibling lookup failed for %s: %s", track_id, exc)
+                        had_error = True
 
         elif src == TrackSource.YOUTUBE:
             if not self._is_measured(track):

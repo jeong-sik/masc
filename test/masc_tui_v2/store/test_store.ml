@@ -32759,10 +32759,13 @@ let () =
                      | _ -> false)
                    cmds_obs);
               let _, cmds_sl = press "D" m_ab in
-              Alcotest.(check bool) "[D] on Addons pane emits Get_lane_addon_slice" true
+              Alcotest.(check bool) "[D] on Addons pane reads the selected instance" true
                 (List.exists
                    (function
-                     | Cmd.Http_get { req = Cmd.Get_lane_addon_slice _; _ } -> true
+                     | Cmd.Http_get
+                         { req = Cmd.Get_lane_addon_slice
+                               { run_id = None; instance_id = Some "inst-1"; lane_id = None }; _ } ->
+                         true
                      | _ -> false)
                    cmds_sl);
               let refresh_addon (m : Model.t) =

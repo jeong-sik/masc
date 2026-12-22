@@ -22,7 +22,7 @@ let decode_slice_query fields =
       | [] -> Ok (`Assoc (List.rev acc))
       | (name, value) :: rest ->
           let* parsed = match name with
-            | "run_id" | "lane_id" ->
+            | "run_id" | "instance_id" | "lane_id" ->
                 if String.trim value = "" then Error (name ^ " must not be blank")
                 else Ok (`String value)
             | "since" | "until" ->

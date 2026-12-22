@@ -4017,6 +4017,9 @@ let snapshot m ~access ?instance_id () =
 (* On 2026-12-22 one workspace kept 621 instances and 14 of them were attached:
    the whole snapshot was 3 MB, and a reader saw the head of it. *)
 let live_listing m ~access =
+  (* First: it yields while it reads the declarations, and the instances below
+     have to be the ones it names. *)
+  let configuration = configuration_json ~detail:Brief m ~access in
   let readable = entries m |> List.filter (fun (e : entry) -> can_read access e.visibility) in
   let instance (e : entry) =
     `Assoc ["instance_id", `String e.instance_id;
@@ -4025,7 +4028,7 @@ let live_listing m ~access =
       "phase", phase_to_json (Lifecycle.project e.state); "stopping", `Bool e.stopping;
       "rows_count", `Int (List.length e.output.rows);
       "takes_actions", `Bool (Option.is_some e.package.action_tool)] in
-  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration_json ~detail:Brief m ~access]
+  `Assoc ["instances", `List (List.map instance readable); "configuration", configuration]
 (* An unreadable record has no recorded reader, so it cannot be shown to
    anyone but the operator. Every caller still learns that the reading is
    incomplete. *)
@@ -4051,22 +4054,42 @@ let slice m ~access args =
   let* run_id = request_result (optional_text "run_id") in let* lane_id = request_result (optional_text "lane_id") in
   let* since = request_result (optional_time "since") in let* until = request_result (optional_time "until") in
   let* () = match since, until with Some a, Some b when a > b -> Error (Request_rejected "since exceeds until") | _ -> Ok () in
-  let* reading = runtime_result (read_retained_bindings m) in
+  let* instance_id = request_result (optional_text "instance_id") in
   (* A row's lane is named by its instance and the package's own name for it
      ([e.instance_id ^ "/" ^ row.lane_id]), so one lane is in one record. The
      package's name alone matched no row, and finding that out read every
      record: 16 such calls took 3,105 seconds in the week to 2026-12-22. *)
-  let* selected = match lane_id with
-    | None -> Ok reading.readable
+  let* lane_instance = match lane_id with
+    | None -> Ok None
     | Some lane ->
-        let instance = match String.index_opt lane '/' with
-          | Some slash -> String.sub lane 0 slash | None -> lane in
+        (match String.index_opt lane '/' with
+         | Some slash -> Ok (Some (String.sub lane 0 slash))
+         | None -> Error (Request_rejected
+             "lane_id is \"<instance_id>/<lane>\", as a row carries it. For every lane of one instance pass instance_id; masc_lane_inspect lists the running instances.")) in
+  let* named = match instance_id, lane_instance with
+    | Some instance, Some of_lane when not (String.equal instance of_lane) ->
+        Error (Request_rejected "lane_id belongs to another instance than instance_id")
+    | Some instance, (Some _ | None) | None, Some instance -> Ok (Some instance)
+    | None, None -> Ok None in
+  let* reading = runtime_result (match named with
+    | None -> read_retained_bindings m
+    | Some instance_id -> read_retained_binding m ~instance_id) in
+  let* selected = match named with
+    | None -> Ok reading.readable
+    | Some instance ->
         (match List.filter (fun (binding : retained_binding) ->
            can_read access binding.read_visibility
            && List.assoc_opt "instance_id" binding.binding_fields = Some (`String instance)) reading.readable with
-         | [] -> Error (Request_rejected
-             "lane_id is \"<instance_id>/<lane>\", as a row carries it, and names no instance this caller can read. masc_lane_inspect lists the running instances.")
-         | _ :: _ as named -> Ok named) in
+         | _ :: _ as selected -> Ok selected
+         | [] ->
+             (* As in [snapshot]: only the operator is told that the record is
+                there and unreadable. *)
+             (match access, List.find_opt (fun fault -> fault.fault_instance = Some instance) reading.faults with
+              | Lane_addon_sources.Operator_configuration, Some fault ->
+                  Error (Runtime_failed (retained_fault_message fault.fault_reason))
+              | Lane_addon_sources.Operator_configuration, None
+              | (Keeper _ | Unauthenticated), (Some _ | None) ->
+                  Error (Request_rejected "Lane instance is unavailable to this caller"))) in
   let rec read acc statuses = function
     | [] -> Ok (List.rev acc, List.rev statuses)
     | (binding : retained_binding) :: rest ->
@@ -5951,7 +5974,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
     | List_live -> []
     | Inspect -> ["instance_id"]
     | Observe | Detach | Restart | Retain -> ["instance_id"]
-    | Slice -> ["run_id"; "lane_id"; "since"; "until"]
+    | Slice -> ["run_id"; "instance_id"; "lane_id"; "since"; "until"]
     | Evidence -> ["instance_id"; "row_ids"; "keeper_name"; "broadcast"; "request_id"]
     | Act -> ["instance_id"; "expected_incarnation"; "request_id"; "action"]
     | Action_status -> ["instance_id"; "request_id"] in

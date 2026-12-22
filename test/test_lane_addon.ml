@@ -867,6 +867,18 @@ let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ 
     check bool "the operator is told why the record is unreadable" true
       (refusal Lane_addon_sources.Operator_configuration retained_id
        <> refusal Lane_addon_sources.Operator_configuration "absent-instance")) unreadable_ids;
+  let slice_refusal access instance_id =
+    match Runtime.dispatch ~config ~access ~operation:Runtime.Slice
+      (`Assoc ["instance_id", `String instance_id]) with
+    | Error error -> Runtime.error_to_string error
+    | Ok _ -> fail "an unreadable or absent instance has no slice" in
+  List.iter (fun retained_id ->
+    check string "another caller's slice does not tell an unreadable record from an absent one"
+      (slice_refusal (Lane_addon_sources.Keeper "someone") "absent-instance")
+      (slice_refusal (Lane_addon_sources.Keeper "someone") retained_id);
+    check bool "the operator's slice says the record is unreadable" true
+      (slice_refusal Lane_addon_sources.Operator_configuration retained_id
+       <> slice_refusal Lane_addon_sources.Operator_configuration "absent-instance")) unreadable_ids;
   let slice access = unwrap (Runtime.dispatch ~config ~access ~operation:Runtime.Slice (`Assoc [])) in
   let coverage_sources access =
     slice access |> member "coverage" |> Yojson.Safe.Util.to_list |> List.map (text "source_id") in
@@ -1328,8 +1340,12 @@ let test_private_fusion_reads_survive_retirement () = with_fixture (fun env _sw 
   check (Alcotest.list string) "a lane named as its row carries it answers that row" [row_id]
     (unwrap (slice_of owner lane_id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
   check bool "the package's own lane name is refused" true (Result.is_error (slice_of owner package_lane));
-  check bool "another Keeper's lane is refused in the same words" true
-    (match slice_of foreign lane_id, slice_of owner package_lane with
+  check bool "an instance id alone is no lane" true (Result.is_error (slice_of owner id));
+  let slice_instance caller instance = call caller Runtime.Slice ["instance_id",`String instance] in
+  check (Alcotest.list string) "an instance answers its rows" [row_id]
+    (unwrap (slice_instance owner id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
+  check bool "another Keeper's instance is refused in the words of an absent one" true
+    (match slice_instance foreign id, slice_instance owner "absent-instance" with
      | Error hidden, Error absent -> hidden = absent
      | (Ok _ | Error _), (Ok _ | Error _) -> false);
   let unverified = Lane_addon_runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect (`Assoc [])

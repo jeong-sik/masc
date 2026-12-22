@@ -149,8 +149,13 @@ let lane_addon_action_status_path ~instance_id ~request_id =
     (percent_encode (String.trim instance_id))
     (percent_encode (String.trim request_id))
 
-let lane_addon_slice_path ?run_id ?lane_id () =
+let lane_addon_slice_path ?run_id ?instance_id ?lane_id () =
   let params =
+    (match instance_id with
+    | Some s when not (String.equal (String.trim s) "") ->
+        [ "instance_id=" ^ percent_encode (String.trim s) ]
+    | Some _ | None -> [])
+    @
     (match run_id with
     | Some s when not (String.equal (String.trim s) "") ->
         [ "run_id=" ^ percent_encode (String.trim s) ]

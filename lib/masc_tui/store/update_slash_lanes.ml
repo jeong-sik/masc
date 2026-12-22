@@ -378,7 +378,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
           Cmd.Http_get
             {
               epoch = m.epoch;
-              req = Cmd.Get_lane_addon_slice { run_id; lane_id };
+              req = Cmd.Get_lane_addon_slice { run_id; instance_id = None; lane_id };
             };
         ] )
   | Slash.Addon_asks { include_resolved } ->

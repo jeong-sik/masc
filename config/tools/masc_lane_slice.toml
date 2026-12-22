@@ -12,9 +12,14 @@ type = "string"
 description = "Optional exact recorded run scope."
 
 [[params]]
+name = "instance_id"
+type = "string"
+description = "Every lane of this one instance. masc_lane_inspect lists the running instances."
+
+[[params]]
 name = "lane_id"
 type = "string"
-description = "One lane, as a row carries it: `<instance_id>/<lane>`. The lane name alone is refused. masc_lane_inspect lists the running instances."
+description = "One lane, as a row carries it: `<instance_id>/<lane>`. The lane name alone is refused."
 
 [[params]]
 name = "since"

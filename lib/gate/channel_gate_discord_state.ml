@@ -600,8 +600,11 @@ let check_post_location ~base_path ~keeper_name ~channel_id =
   check_recipient ~base_path ~keeper_name ~channel_id ~parent_channel_id ~guild_id
   |> Result.map (fun () -> { guild_id; parent_channel_id })
 
+let current_post_location ~base_path ~keeper_name ~channel_id =
+  Result.to_option (check_post_location ~base_path ~keeper_name ~channel_id)
+
 let current_post_target ~base_path ~keeper_name ~channel_id =
-  Result.is_ok (check_post_location ~base_path ~keeper_name ~channel_id)
+  Option.is_some (current_post_location ~base_path ~keeper_name ~channel_id)
 
 let keeper_for_channel_result ~channel_id =
   resolve_keeper_for_channel_result ~channel_id ~guild_id:None

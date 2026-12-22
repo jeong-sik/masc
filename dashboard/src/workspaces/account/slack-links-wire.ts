@@ -10,6 +10,8 @@
  * - `POST /auth/slack/link/unlink` with `{ link_id }` answers 204.
  * - `POST /auth/slack/link/code` with `{}` answers `{ code, expires_at_ms }`: a one-time code for the person of the
  *   session, which the Slack account to link sends a Keeper app by direct message. It works without a Slack client.
+ * - `POST /auth/slack/link/owner-code` with `{ keeper }` answers the same shape: a one-time code that makes the Slack
+ *   account that sends it to that Keeper's app the Keeper's owner. It too works without a Slack client.
  *
  * The transport adds the session's CSRF header to every POST.
  */
@@ -35,8 +37,9 @@ export const SLACK_LINK_START_PATH = `${SLACK_LINK_PAGE}/start`
 export const SLACK_LINK_CALLBACK_PATH = `${SLACK_LINK_PAGE}/callback`
 export const SLACK_LINK_UNLINK_PATH = `${SLACK_LINK_PAGE}/unlink`
 export const SLACK_LINK_CODE_PATH = `${SLACK_LINK_PAGE}/code`
+export const SLACK_OWNER_CODE_PATH = `${SLACK_LINK_PAGE}/owner-code`
 
-/** A one-time link code and the instant it ends, in milliseconds since the epoch. */
+/** A one-time link or owner code and the instant it ends, in milliseconds since the epoch. */
 export interface SlackLinkCode {
   readonly code: string
   readonly expiresAtMs: number
@@ -101,6 +104,11 @@ export function listSlackLinks(signal?: AbortSignal, fetchImpl?: typeof fetch): 
 
 export function registerSlackOwner(keeper: string): Promise<Result<string, ApiError>> {
   return apiMutate<string>('POST', SLACK_LINK_START_PATH, { keeper }, { decode: decodeAuthorizationUrl })
+}
+
+/** Registers the owner without a Slack sign-in: the account that sends the code to the Keeper's app becomes the owner. */
+export function takeSlackOwnerCode(keeper: string): Promise<Result<SlackLinkCode, ApiError>> {
+  return apiMutate<SlackLinkCode>('POST', SLACK_OWNER_CODE_PATH, { keeper }, { decode: decodeSlackLinkCode })
 }
 
 export function startSlackLink(fetchImpl?: typeof fetch): Promise<Result<string, ApiError>> {

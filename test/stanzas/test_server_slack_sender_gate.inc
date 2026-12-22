@@ -9,9 +9,10 @@
 ; of the chat queue that the turn start judges a guest's, no fork takes it,
 ; and a thread a guest called is joined. A person's reaction on the bot's message
 ; opens a turn in that message's thread. The verdict of each decision on each path
-; is checked without the gateway. A link code sent by direct message links
-; the writer's account to the person who took it, and a guest code sent the
-; same way makes the writer a guest of the Keeper. A message that names no
+; is checked without the gateway. An owner code sent by direct message makes
+; the writer the Keeper's owner, a link code links the writer's account to
+; the person who took it, and a guest code makes the writer a guest of the
+; Keeper. A message that names no
 ; writer's workspace gets the one users.info names. No network.
 ;
 ; There is no (action ...) field, so the targeted CI runner builds the
@@ -25,6 +26,7 @@
   slack_sender_gate_verdict_cases
   slack_guest_gateway_cases
   slack_reaction_turn_cases
+  slack_owner_code_gateway_cases
   slack_link_code_gateway_cases
   slack_guest_code_gateway_cases
   slack_sender_team_lookup_cases)

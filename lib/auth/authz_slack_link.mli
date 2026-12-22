@@ -60,10 +60,12 @@ val link_if
   -> Slack_account.t
   -> ((Authz_types.Slack_link_id.t, 'reason) result, error) result
 
-(** Atomic first ownership of this Keeper through the verified Slack OIDC
-    callback. A generic account link or a DM linking code cannot claim it.
-    [guard] checks both the installation and the sealed session under the
-    writer locks, including when reusing an existing personal link. *)
+(** Atomic first ownership of this Keeper by an account Slack vouched for:
+    the one that signed in for this Keeper, or the one that sent this
+    Keeper's app an owner code ({!Slack_account.Owner_codes}). Neither a
+    generic account link nor a link code claims it.
+    [guard] checks both the installation and the session that asked under
+    the writer locks, including when reusing an existing personal link. *)
 val register_owner
   :  Authz_zone.t
   -> person:Authz_types.User_id.t
@@ -71,7 +73,7 @@ val register_owner
   -> app_id:Authz_types.Slack_app_id.t
   -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
   -> draw:(unit -> string)
-  -> Oidc_slack.verified_identity
+  -> Slack_account.t
   -> ((Authz_types.Slack_link_id.t, 'reason) result, error) result
 
 (** [unlink zone ~person link_id] ends a live link of [person], as the human

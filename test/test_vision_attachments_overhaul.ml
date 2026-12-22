@@ -72,11 +72,24 @@ let test_unified_capability_derivation_and_acp_probe () =
     Printf.sprintf
       {|
 [runtime]
-default = "openai.gpt4o"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "openai", model = "gpt-4o" }]
+
+[runtime.orders.others]
+steps = [
+  { service = "openai", model = "text-only" },
+  { service = "openai", model = "gpt-image-2" },
+  { service = "claude-code", model = "default" },
+  { service = "codex", model = "default" },
+  { service = "antigravity", model = "default" },
+  { service = "kimi_code", model = "default" },
+]
 
 [runtime.media]
-vision_reader = "openai.gpt4o"
-image_generator = "openai.img"
+vision_reader = "openai.gpt-4o"
+image_generator = "openai.gpt-image-2"
 
 [providers.openai]
 protocol = "openai-compatible-http"
@@ -100,56 +113,52 @@ protocol = "acp"
 driver = "kimi_code"
 command = "/fake/bin/kimi-probe-test"
 
-[models.gpt4o]
-api-name = "gpt-4o"
+[runtime.services.openai.models.gpt-4o]
 max-context = 128000
-[models.gpt4o.capabilities]
+tools-support = false
+[runtime.services.openai.models.gpt-4o.capabilities]
 supports-image-input = true
 
-[models.text_only]
-api-name = "text-only"
+[runtime.services.openai.models.text-only]
 max-context = 32000
-[models.text_only.capabilities]
+tools-support = false
+[runtime.services.openai.models.text-only.capabilities]
 supports-image-input = false
 
-[models.img]
-api-name = "gpt-image-2"
+[runtime.services.openai.models.gpt-image-2]
 max-context = 32000
-[models.img.capabilities]
+tools-support = false
+[runtime.services.openai.models.gpt-image-2.capabilities]
 supports-image-output = true
 
-[models.cli_default]
-api-name = "default"
+[runtime.services.claude-code.models.default]
 max-context = 200000
 
-[models.cli_no_vision]
-api-name = "default"
+[runtime.services.codex.models.default]
 max-context = 200000
-[models.cli_no_vision.capabilities]
+
+[runtime.services.antigravity.models.default]
+max-context = 200000
+
+[runtime.services.kimi_code.models.default]
+max-context = 200000
+[runtime.services.kimi_code.models.default.capabilities]
 supports-image-input = false
-
-[openai.gpt4o]
-[openai.text_only]
-[openai.img]
-[claude.cli_default]
-[codex.cli_default]
-[agy_acp.cli_default]
-[acp_forced_off.cli_no_vision]
 |}
   in
   let cfg, runtimes = parse_and_materialize_all toml in
-  check (option string) "media.vision_reader parsed" (Some "openai.gpt4o")
+  check (option string) "media.vision_reader parsed" (Some "openai.gpt-4o")
     cfg.media.vision_reader;
-  check (option string) "media.image_generator parsed" (Some "openai.img")
+  check (option string) "media.image_generator parsed" (Some "openai.gpt-image-2")
     cfg.media.image_generator;
 
-  let rt_vision = find_runtime runtimes "openai.gpt4o" in
-  let rt_text = find_runtime runtimes "openai.text_only" in
-  let rt_img = find_runtime runtimes "openai.img" in
-  let rt_claude = find_runtime runtimes "claude.cli_default" in
-  let rt_codex = find_runtime runtimes "codex.cli_default" in
-  let rt_agy_acp = find_runtime runtimes "agy_acp.cli_default" in
-  let rt_acp_forced_off = find_runtime runtimes "acp_forced_off.cli_no_vision" in
+  let rt_vision = find_runtime runtimes "openai.gpt-4o" in
+  let rt_text = find_runtime runtimes "openai.text-only" in
+  let rt_img = find_runtime runtimes "openai.gpt-image-2" in
+  let rt_claude = find_runtime runtimes "claude.default" in
+  let rt_codex = find_runtime runtimes "codex.default" in
+  let rt_agy_acp = find_runtime runtimes "agy_acp.default" in
+  let rt_acp_forced_off = find_runtime runtimes "acp_forced_off.default" in
 
   check bool "HTTP vision runtime accepts image input" true
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_vision);
@@ -210,15 +219,16 @@ let test_media_failover_hard_cut_refused () =
   let bad_toml =
     {|
 [runtime]
-default = "p.m"
+default = "main"
 media_failover = ["p.m"]
 [providers.p]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.m]
-api-name = "m"
+[runtime.orders.main]
+steps = [{ service = "p", model = "m" }]
+[runtime.services.p.models.m]
 max-context = 4096
-[p.m]
+tools-support = false
 |}
   in
   match Runtime_toml.parse_string bad_toml with
@@ -412,7 +422,7 @@ let test_generate_image_candidates_and_execution () =
   let toml =
     {|
 [runtime]
-default = "openai.chat"
+default = "main"
 
 [providers.openai]
 protocol = "openai-compatible-http"
@@ -428,26 +438,31 @@ endpoint = "https://generativelanguage.googleapis.com/v1beta"
 type = "inline"
 value = "fixture-gemini-key"
 
-[models.chat]
-api-name = "gpt-4o"
+[runtime.orders.main]
+steps = [{ service = "openai", model = "gpt-4o" }]
+
+[runtime.orders.flash]
+steps = [{ service = "gemini", model = "gemini-2.5-flash" }]
+
+[runtime.services.openai.models.gpt-4o]
 max-context = 128000
-[models.chat.capabilities]
+tools-support = false
+
+[runtime.services.openai.models.gpt-4o.capabilities]
 supports-image-input = true
 supports-image-output = false
 
-[models.flash]
-api-name = "gemini-2.5-flash"
+[runtime.services.gemini.models."gemini-2.5-flash"]
 max-context = 1000000
-[models.flash.capabilities]
+tools-support = false
+
+[runtime.services.gemini.models."gemini-2.5-flash".capabilities]
 supports-image-input = true
 supports-image-output = false
-
-[openai.chat]
-[gemini.flash]
 |}
   in
   let _, runtimes = parse_and_materialize_all toml in
-  let rt_openai = find_runtime runtimes "openai.chat" in
+  let rt_openai = find_runtime runtimes "openai.gpt-4o" in
   let targets =
     Runtime_agent.image_generator_candidates_of
       ~runtimes
@@ -476,20 +491,22 @@ supports-image-output = false
     check (option (list string)) "vision-only provider credentials do not select a private generator"
       None (selection toml);
     let with_painter = toml ^ {|
-[models.painter]
-api-name = "gpt-image-2"
+[runtime.orders.painter]
+steps = [{ service = "openai", model = "gpt-image-2" }]
+[runtime.services.openai.models.gpt-image-2]
 max-context = 32000
-[models.painter.capabilities]
+tools-support = false
+[runtime.services.openai.models.gpt-image-2.capabilities]
 supports-image-output = true
-[openai.painter]
 |} in
-    let painter = Some ["openai.painter"; "openai"; "gpt-image-2"] in
+    let painter_id = "openai.gpt-image-2" in
+    let painter = Some [painter_id; "openai"; "gpt-image-2"] in
     check (option (list string)) "a configured image-output model is automatically available"
       painter (selection with_painter);
     let pin id = with_painter ^ Printf.sprintf "\n[runtime.media]\nimage_generator = %S\n" id in
-    check (option (list string)) "explicit image-output binding" painter (selection (pin "openai.painter"));
+    check (option (list string)) "explicit image-output binding" painter (selection (pin painter_id));
     check (option (list string)) "an input-only pin cannot spend on a sibling"
-      None (selection (pin "openai.chat")));
+      None (selection (pin rt_openai.id)));
   (* Execute end-to-end against mocked endpoint + mocked in-turn + empty candidates *)
   with_temp_dir "gen-image-" @@ fun base_dir ->
   Eio_main.run @@ fun env ->
@@ -547,15 +564,15 @@ while IFS= read -r request; do :; done
 protocol = "codex-app-server"
 command = %S
 
-[models.official_image]
-api-name = "codex-fixture"
-max-context = 128000
+[runtime.orders.official_image]
+steps = [{ service = "codex", model = "codex-fixture" }]
 
-[codex.official_image]
+[runtime.services.codex.models.codex-fixture]
+max-context = 128000
 |} path)
     in
     Runtime_agent.Runtime_in_turn
-      { runtime = find_runtime configured "codex.official_image"
+      { runtime = find_runtime configured "codex.codex-fixture"
       ; contract = Llm_provider.Capabilities.In_turn_codex_item }
   in
   let check_official_fallback ~error_info ~partial ~expected_calls =
@@ -1313,22 +1330,22 @@ let test_catalog_false_not_overridden_by_acp_probe () =
   let toml =
     {|
 [runtime]
-default = "acp_text.text_model"
+default = "main"
 
 [providers.acp_text]
 protocol = "acp"
 driver = "kimi_code"
 command = "/fake/bin/acp-catalog-false-probe"
 
-[models.text_model]
-api-name = "glm-5"
-max-context = 128000
+[runtime.orders.main]
+steps = [{ service = "kimi_code", model = "glm-5" }]
 
-[acp_text.text_model]
+[runtime.services.kimi_code.models.glm-5]
+max-context = 128000
 |}
   in
   let _, runtimes = parse_and_materialize_all toml in
-  let rt = find_runtime runtimes "acp_text.text_model" in
+  let rt = find_runtime runtimes "acp_text.glm-5" in
   let catalog_caps =
     Llm_provider.Capabilities.for_model_id "glm-5"
   in
@@ -1345,7 +1362,7 @@ let test_vision_reader_strict_pin_and_exact_uri_host_derivation () =
   let toml =
     {|
 [runtime]
-default = "proxy_openai.chat"
+default = "main"
 
 [providers.proxy_openai]
 protocol = "openai-compatible-http"
@@ -1368,15 +1385,35 @@ endpoint = "https://api.z.ai/api/paas/v4"
 type = "inline"
 value = "fixture-zai-key"
 
-[models.chat]
-api-name = "gpt-4o"
+[runtime.orders.main]
+steps = [{ service = "proxy_openai", model = "gpt-4o" }]
+
+[runtime.orders.xyz_ai]
+steps = [{ service = "xyz_ai", model = "gpt-4o" }]
+
+[runtime.orders.real_zai]
+steps = [{ service = "real_zai", model = "gpt-4o" }]
+
+[runtime.services.proxy_openai.models.gpt-4o]
 max-context = 128000
-[models.chat.capabilities]
+tools-support = false
+
+[runtime.services.proxy_openai.models.gpt-4o.capabilities]
 supports-image-input = true
 
-[proxy_openai.chat]
-[xyz_ai.chat]
-[real_zai.chat]
+[runtime.services.xyz_ai.models.gpt-4o]
+max-context = 128000
+tools-support = false
+
+[runtime.services.xyz_ai.models.gpt-4o.capabilities]
+supports-image-input = true
+
+[runtime.services.real_zai.models.gpt-4o]
+max-context = 128000
+tools-support = false
+
+[runtime.services.real_zai.models.gpt-4o.capabilities]
+supports-image-input = true
 |}
   in
   let _, runtimes = parse_and_materialize_all toml in
@@ -1385,11 +1422,11 @@ supports-image-input = true
   let pinned =
     Runtime_agent.vision_reader_candidates_of
       ~runtimes
-      ~media:{ Runtime_schema.vision_reader = Some "real_zai.chat"; image_generator = None }
+      ~media:{ Runtime_schema.vision_reader = Some "real_zai.gpt-4o"; image_generator = None }
       ()
   in
   check (list string) "explicit vision_reader strictly pins to one runtime"
-    [ "real_zai.chat" ] (ids pinned);
+    [ "real_zai.gpt-4o" ] (ids pinned);
   (* Exact URI host derivation: xyz.ai and my-openai-proxy.internal must NOT derive siblings *)
   let targets =
     Runtime_agent.image_generator_candidates_of
@@ -1417,9 +1454,18 @@ let test_image_siblings_come_from_the_catalog () =
        [providers.%s.credentials]\ntype = \"inline\"\nvalue = \"fixture-%s-key\"\n\n"
       name protocol kind_line endpoint name name
   in
+  (* The only account of its service answers an order of its own. *)
+  let answers account model max_context =
+    Printf.sprintf
+      "[runtime.orders.%s]\nsteps = [{ service = %S, model = %S }]\n\n\
+       [runtime.services.%s.models.%S]\nmax-context = %d\ntools-support = false\n\n"
+      account account model account model max_context
+  in
+  let chat account = answers account "gpt-4o" 128000 in
+  let flash account = answers account "gemini-2.5-flash" 1000000 in
   let toml =
     String.concat ""
-      [ "[runtime]\ndefault = \"openai_bare.chat\"\n\n"
+      [ "[runtime]\ndefault = \"openai_bare\"\n\n"
       ; provider "openai_bare" "openai-compatible-http" "https://api.openai.com"
       ; provider "openai_v1" "openai-compatible-http" "https://api.openai.com/v1"
       ; provider "openai_other_port" "openai-compatible-http" "https://api.openai.com:8443/v1"
@@ -1433,31 +1479,17 @@ let test_image_siblings_come_from_the_catalog () =
           "openai-compatible-http"
           "https://generativelanguage.googleapis.com/v1beta/openai"
       ; provider "own_host" "openai-compatible-http" "https://images.example.com/v1"
-      ; {|[models.chat]
-api-name = "gpt-4o"
-max-context = 128000
-
-[models.flash]
-api-name = "gemini-2.5-flash"
-max-context = 1000000
-
-[models.painter]
-api-name = "gpt-image-2"
-max-context = 32000
-[models.painter.capabilities]
-supports-image-output = true
-
-[openai_bare.chat]
-[openai_v1.chat]
-[openai_other_port.chat]
-[zai_coding.chat]
-[zai_cn.chat]
-[xai.chat]
-[zai_anthropic.chat]
-[gemini.flash]
-[gemini_openai.flash]
-[own_host.painter]
-|}
+      ; chat "openai_bare"
+      ; chat "openai_v1"
+      ; chat "openai_other_port"
+      ; chat "zai_coding"
+      ; chat "zai_cn"
+      ; chat "xai"
+      ; chat "zai_anthropic"
+      ; flash "gemini"
+      ; flash "gemini_openai"
+      ; answers "own_host" "gpt-image-2" 32000
+      ; "[runtime.services.own_host.models.gpt-image-2.capabilities]\nsupports-image-output = true\n"
       ]
   in
   let _, runtimes = parse_and_materialize_all toml in
@@ -1694,7 +1726,7 @@ let test_generate_image_failover_partial_options_and_write_policy () =
   let toml =
     {|
 [runtime]
-default = "p1.img"
+default = "main"
 
 [providers.p1]
 protocol = "openai-compatible-http"
@@ -1710,19 +1742,30 @@ endpoint = "https://api.openai.com/v1"
 type = "inline"
 value = "fixture-key-2"
 
-[models.img]
-api-name = "gpt-image-2"
+[runtime.orders.main]
+steps = [{ service = "p1", model = "gpt-image-2" }]
+
+[runtime.orders.p2]
+steps = [{ service = "p2", model = "gpt-image-2" }]
+
+[runtime.services.p1.models.gpt-image-2]
 max-context = 32000
-[models.img.capabilities]
+tools-support = false
+
+[runtime.services.p1.models.gpt-image-2.capabilities]
 supports-image-output = true
 
-[p1.img]
-[p2.img]
+[runtime.services.p2.models.gpt-image-2]
+max-context = 32000
+tools-support = false
+
+[runtime.services.p2.models.gpt-image-2.capabilities]
+supports-image-output = true
 |}
   in
   let _, runtimes = parse_and_materialize_all toml in
-  let rt1 = find_runtime runtimes "p1.img" in
-  let rt2 = find_runtime runtimes "p2.img" in
+  let rt1 = find_runtime runtimes "p1.gpt-image-2" in
+  let rt2 = find_runtime runtimes "p2.gpt-image-2" in
   let t1 =
     Runtime_agent.Runtime_images_endpoint
       { runtime = rt1; dialect = Llm_provider.Capabilities.Openai_images_v1 }

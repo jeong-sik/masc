@@ -10,19 +10,29 @@
 
 open Alcotest
 
+(* A model no catalog knows, called by the only step of the only order. *)
+let model_without_capabilities = {|[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "own", model = "m" }]
+
+[providers.own]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+
+[runtime.services.own.models.m]
+max-context = 1000
+tools-support = true
+|}
+
+let model_with_capabilities lines =
+  model_without_capabilities
+  ^ "\n[runtime.services.own.models.m.capabilities]\n"
+  ^ String.concat "" (List.map (fun line -> line ^ "\n") lines)
+
 let toml_with_tcf tcf =
-  Printf.sprintf
-    {|[models.m]
-max-context = 1000
-
-[models.m.capabilities]
-thinking-control-format = "%s"
-|}
-    tcf
-
-let model_without_capabilities = {|[models.m]
-max-context = 1000
-|}
+  model_with_capabilities [ Printf.sprintf {|thinking-control-format = "%s"|} tcf ]
 
 let is_error = function Ok _ -> false | Error _ -> true
 let is_ok = function Ok _ -> true | Error _ -> false
@@ -33,16 +43,20 @@ let render_errors errs =
     Printf.sprintf "%s: %s" err.path err.message)
   |> String.concat "\n"
 
-let parsed_thinking_control_format raw =
-  match Runtime_toml.parse_string (toml_with_tcf raw) with
+(* The format of the model the step calls. *)
+let parsed_thinking_control_format raw toml =
+  match Runtime_toml.parse_string toml with
   | Error errs -> failf "expected %S to parse:\n%s" raw (render_errors errs)
   | Ok cfg ->
-    (match cfg.Runtime_schema.models with
-     | [ model ] ->
-       (match model.Runtime_schema.capabilities with
+    (match cfg.Runtime_schema.bindings with
+     | [ binding ] ->
+       (match
+          Option.bind (Runtime_schema.model_of_binding cfg binding)
+            (fun (model : Runtime_schema.model_spec) -> model.capabilities)
+        with
         | Some caps -> caps.Runtime_schema.thinking_control_format
         | None -> failf "expected capabilities for %S" raw)
-     | models -> failf "expected one model for %S, got %d" raw (List.length models))
+     | bindings -> failf "expected one binding for %S, got %d" raw (List.length bindings))
 
 let test_valid_values_load_and_map_to_agent_core_variants () =
   let cases =
@@ -71,7 +85,7 @@ let test_valid_values_load_and_map_to_agent_core_variants () =
     (fun (raw, expected) ->
        check bool ("thinking-control-format " ^ raw) true
          (Runtime_schema.equal_thinking_control_format
-            (parsed_thinking_control_format raw)
+            (parsed_thinking_control_format raw (toml_with_tcf raw))
             expected))
     cases
 
@@ -83,34 +97,20 @@ let test_unknown_value_fails_load () =
    requires a thinking-control-token key, blank/padded tokens fail, and an
    orphan token on another format fails. *)
 let toml_with_tcf_and_token tcf token =
-  Printf.sprintf
-    {|[models.m]
-max-context = 1000
-
-[models.m.capabilities]
-thinking-control-format = "%s"
-thinking-control-token = "%s"
-|}
-    tcf token
+  model_with_capabilities
+    [ Printf.sprintf {|thinking-control-format = "%s"|} tcf
+    ; Printf.sprintf {|thinking-control-token = "%s"|} token
+    ]
 
 let test_chat_template_token_roundtrip () =
   List.iter
     (fun raw ->
-      match Runtime_toml.parse_string (toml_with_tcf_and_token raw "<|think|>") with
-      | Error errs -> failf "expected %S to parse:\n%s" raw (render_errors errs)
-      | Ok cfg ->
-        (match cfg.Runtime_schema.models with
-         | [ model ] ->
-           (match model.Runtime_schema.capabilities with
-            | Some caps ->
-              check bool
-                ("thinking-control-token carried for " ^ raw)
-                true
-                (Runtime_schema.equal_thinking_control_format
-                   caps.Runtime_schema.thinking_control_format
-                   (Runtime_schema.Chat_template_token "<|think|>"))
-            | None -> failf "expected capabilities for %S" raw)
-         | models -> failf "expected one model, got %d" (List.length models)))
+      check bool
+        ("thinking-control-token carried for " ^ raw)
+        true
+        (Runtime_schema.equal_thinking_control_format
+           (parsed_thinking_control_format raw (toml_with_tcf_and_token raw "<|think|>"))
+           (Runtime_schema.Chat_template_token "<|think|>")))
     [ "chat_template_token"; "chat-template-token" ]
 
 let test_chat_template_token_without_token_fails () =
@@ -134,13 +134,10 @@ let test_orphan_token_fails () =
 
 let test_non_string_token_fails_as_parse_error () =
   let toml =
-    {|[models.m]
-max-context = 1000
-
-[models.m.capabilities]
-thinking-control-format = "chat-template-token"
-thinking-control-token = 123
-|}
+    model_with_capabilities
+      [ {|thinking-control-format = "chat-template-token"|}
+      ; "thinking-control-token = 123"
+      ]
   in
   check bool "non-string thinking-control-token fails as Error" true
     (is_error (Runtime_toml.parse_string toml))

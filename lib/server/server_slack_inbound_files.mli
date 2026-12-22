@@ -65,7 +65,7 @@ val load
   -> loaded
 (** Downloads the source's Slack files with the token of [keeper_name]'s own
     app ({!Server_slack_delivery_token.await}). The installation and the
-    owner's access are rechecked for each attempt, redirect and download
+    original writer's access are rechecked for each attempt, redirect and download
     result before retaining the bytes. Every file shares one
     deadline, so the sounds are read after the other files and the videos
     last; files of one kind keep the order they were posted in. Each failure

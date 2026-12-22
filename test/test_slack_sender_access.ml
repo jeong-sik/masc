@@ -479,6 +479,64 @@ let room_route ?sender_team_id account =
        ~channel_id:"C0ROOM" ~thread_ts:None ~user_id:account)
 ;;
 
+let files_follow_the_original_writer () =
+  with_installation @@ fun t ->
+  let keeper = operator_keeper and guest = "U0STRANGER" and owner = "U0ADMIN1" in
+  let environment = Runtime_account_access.Multi_account_zone t.zone in
+  let raw sender_team_id user_id =
+    get (Keeper_continuation_channel.slack ~sender_team_id ~team_id:(Some team)
+      ~channel_id:general ~thread_ts:None ~user_id)
+  in
+  let admitted ?(sender = team) user_id =
+    let sender_team_id = Some sender in
+    let route = raw sender_team_id user_id in
+    let registration =
+      match A.decide environment ~keeper ~sender_team_id ~sender_user_id:user_id ~place:in_general with
+      | Guest { grant; _ } -> Some (A.invitation_receipt ~keeper grant)
+      | Linked_and_allowed _ -> None
+      | decision -> failf "message refused: %s" (A.decision_code decision)
+    in
+    match registration with
+    | None -> route
+    | Some reference -> get (Keeper_continuation_channel.with_slack_registration route reference)
+  in
+  let token () = snd (Option.get (Slack_apps.open_keeper_bot ~keeper_name:keeper)) in
+  let read route = A.authorize_read ~keeper ~token:(token ()) route in
+  let owner_read = read (admitted owner) in
+  check bool "the owner can attach files" true (owner_read ());
+  check bool "a route without an invitation is checked for its owner"
+    true (read (raw (Some team) owner) ());
+  let invite generation = grant ~generation t ~author:t.admin_user_id ~keeper (person_subject guest) in
+  invite "initial-";
+  let route = admitted guest in
+  let read_first = read route in
+  check bool "an invited writer can attach files" true (read_first ());
+  check bool "the message must carry the invitation" false (read (raw (Some team) guest) ());
+  check bool "a file grants no general posting rights" false
+    (A.may_post_reply environment ~keeper ~app_workspace:(Some team) route);
+  let invitation = get (Authz_types.Slack_guest_grant_id.of_string ("initial-" ^ keeper)) in
+  get (Authz_slack_guest.revoke t.zone ~author:t.admin_user_id invitation);
+  check bool "a transport retry must observe revocation" false (read_first ());
+  invite "next-";
+  check bool "a new invitation does not reopen an old download" false (read_first ());
+  check bool "a new message uses the new invitation" true (read (admitted guest) ());
+  let partner = "T0PARTNER" and user = "U0PARTNER" in
+  grant ~generation:"connect-" t ~author:t.admin_user_id ~keeper
+    (Authz_slack_guest_event.Person
+      { team_id = get (Authz_types.Slack_team_id.of_string partner)
+      ; slack_user_id = get (Authz_types.Slack_user_id.of_string user) });
+  let connected = admitted ~sender:partner user in
+  check bool "a Slack Connect writer keeps their home team" true (read connected ());
+  let bot, _ = Option.get (Slack_apps.open_keeper_bot ~keeper_name:keeper) in
+  let bot = { bot with bot_app_id = "A0NEWAPP"; bot_user_id = "U0NEWBOT" } in
+  Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token = "replacement" });
+  get (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some bot.bot_app_id));
+  check bool "an old token cannot fetch files" false (owner_read ());
+  check bool "even a new token cannot borrow the previous app's invitation" false
+    (read connected ())
+;;
+
+
 (* The owner check of a queued Slack message's turn, which carries no
    dashboard person, or of the turn [woken_by] rows of the queue. *)
 let turn_owner ?route ?woken_by keeper =
@@ -1525,6 +1583,8 @@ let () =
     [ ( "decision"
       , [ test_case "an Admin, an Operator Keeper" `Quick an_admin_talks_to_an_operator_keeper
         ; test_case "app replacement and token rotation" `Quick access_follows_the_verified_app_and_not_its_token
+        ; test_case "inbound files belong to the original Slack writer" `Quick
+            files_follow_the_original_writer
         ; test_case "a member, an Operator Keeper" `Quick a_member_does_not_talk_to_an_operator_keeper
         ; test_case "not linked" `Quick an_unlinked_account_is_asked_to_link
         ; test_case "no turn permission" `Quick a_person_without_the_turn_permission_does_not_talk

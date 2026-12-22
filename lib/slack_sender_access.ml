@@ -335,7 +335,7 @@ let may_deliver purpose environment ~keeper ~app_workspace route =
 let may_post_approval = may_deliver `Approval
 let may_post_reply = may_deliver `Answer
 
-let may_post_notice environment ~keeper ~app_workspace route =
+let may_reach_writer environment ~keeper ~app_workspace route =
   match (route : Keeper_continuation_channel.t) with
   | Slack { registration = Some _; _ } ->
     may_post_guest_reply environment ~keeper ~app_workspace route
@@ -344,6 +344,8 @@ let may_post_notice environment ~keeper ~app_workspace route =
   | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
     false
 ;;
+
+let may_post_notice = may_reach_writer
 
 (* An observed channel message wakes the operator, never a person.
    Check the operator's ability to post without making the observation a
@@ -385,3 +387,11 @@ let may_act_from_turn environment ~keeper ~app_workspace route =
   | (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _ ->
     may_post_reply environment ~keeper ~app_workspace route
 ;;
+
+let authorize check ~keeper ~token route () =
+  Slack_apps.permits_delivery ~keeper_name:keeper ~token (fun ~app_workspace ->
+    check (Runtime_account_access.keeper_access_environment ())
+      ~keeper ~app_workspace:(Some app_workspace) route)
+;;
+
+let authorize_read = authorize may_reach_writer

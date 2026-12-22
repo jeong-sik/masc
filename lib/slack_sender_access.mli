@@ -226,3 +226,12 @@ val may_post_approval
   -> bool
 (** Tool approval details can be posted only in the registered owner's DM
     with this Operator Keeper's live app. Check anew at prompt time. *)
+
+val authorize_read
+  :  keeper:string
+  -> token:string
+  -> Keeper_continuation_channel.t
+  -> unit
+  -> bool
+(** Recheck the app token and the message's original writer before reading
+    a file. An invitation must still be the one that admitted the message. *)

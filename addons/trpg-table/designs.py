@@ -180,9 +180,9 @@ class DesignLogError(LogError):
 class DesignLog:
     """The log at `<state>/trpg-table/designs/log.jsonl`. One write is one line."""
 
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, *, state_dir: Path | None = None):
         self.path = folder / "log.jsonl"
-        self._log: AppendOnlyLog[Design] = AppendOnlyLog(folder, design_to_json, design_of_json)
+        self._log = AppendOnlyLog[Design](folder, design_to_json, design_of_json, state_dir=state_dir)
         # How many lines are folded, the last of them, and what they fold to. The
         # shared log hands back the lines it decoded before as the same objects,
         # and decodes every line again when the file changed under it.
@@ -204,6 +204,9 @@ class DesignLog:
             raise DesignLogError(f"the design log cannot be read: {error}") from error
         self._folded = (len(lines), lines[-1] if lines else None, designs)
         return designs
+
+    def require_synced(self) -> None:
+        self._log.require_synced()
 
     def append(self, design: Design) -> None:
         self._log.append([design])

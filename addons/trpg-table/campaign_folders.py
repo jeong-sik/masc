@@ -72,9 +72,13 @@ class Campaigns:
 
     def __init__(self, state: Path):
         # The Add-on's folder, which holds the campaign folders and the design log.
+        self.state_dir = state
         self.folder = state / FOLDER
         self.root = self.folder / CAMPAIGNS
         self._logs: dict[int, Log] = {}
+        # Closed campaigns discard their events. An answer to the last
+        # picture can still need its sync before the host stops seeing it.
+        self._picture_checks: dict[int, Log] = {}
         # The tally, ending and open pictures of each campaign below the highest.
         self._closed: dict[int, tuple[Tally, Ending, tuple[PictureAsk, ...]]] = {}
         # Each campaign's lines folded so far and the table they fold to.
@@ -84,16 +88,15 @@ class Campaigns:
 
     def log(self, campaign: int) -> Log:
         if campaign not in self._logs:
-            self._logs[campaign] = Log(self.root / str(campaign))
+            self._logs[campaign] = Log(self.root / str(campaign), state_dir=self.state_dir)
         return self._logs[campaign]
 
     def table(self, campaign: int) -> Table | None:
         """The table campaign [campaign]'s log folds to, None before its first
         complete line. Only the lines after those folded before are stepped.
         The worker is the log's only writer, so the lines it decoded stay as
-        they are: the log decodes the file again from its start only when the
-        file is shorter or its last line read is no longer where it was, and
-        lines that are not the ones held mean the whole log is folded again."""
+        they are. A file changed outside this writer is decoded again;
+        the new line identities cause a fresh fold."""
         lines = self.log(campaign).lines()
         held, table = self._tables.get(campaign, ([], None))
         if len(lines) < len(held) or (held and lines[len(held) - 1] is not held[-1]):
@@ -161,7 +164,10 @@ class Campaigns:
             self._closed[campaign] = kept
             self._tables.pop(campaign, None)
             self._tallies.pop(campaign, None)
-            self._logs.pop(campaign, None)
+            log = self._logs.pop(campaign)
+            if table.pictures and not table.drawing:
+                log.release_history()
+                self._picture_checks[campaign] = log
         return kept
 
     def open_picture(self) -> OpenPicture | None:
@@ -175,8 +181,18 @@ class Campaigns:
         for campaign in range(1, last + 1):
             open_asks = self._closed_tally(campaign)[2] if campaign < last else None
             if open_asks == ():
+                pending = self._picture_checks.get(campaign)
+                if pending is not None:
+                    pending.require_synced()
+                    del self._picture_checks[campaign]
                 continue
             table = self.table(campaign)
+            if campaign < last and table is not None:
+                # A failed sync may already have removed the oldest ask.
+                # Validate this log even when the new list is empty.
+                self.log(campaign).require_synced()
+                if open_asks != table.drawing:
+                    self.answered_picture(campaign)
             if table is not None and table.drawing:
                 return OpenPicture(campaign, table, table.drawing[0])
         return None

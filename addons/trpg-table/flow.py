@@ -150,7 +150,7 @@ class Flow:
         self.prompts = prompts
         self.fits = fits
         self.holds = holds
-        self.designs = DesignLog(campaigns.folder / DESIGNS)
+        self.designs = DesignLog(campaigns.folder / DESIGNS, state_dir=campaigns.state_dir)
 
     def table(self) -> Table | None:
         """The table of the last campaign opened. A log that cannot be read is
@@ -207,6 +207,9 @@ class Flow:
         # and the table's future-reply checks, before any storage mutation.
         if check_reply is not None:
             check_reply()
+        if current.log is not None and current.log is not log:
+            # A new campaign depends on the preceding one's ending.
+            current.log.require_synced()
         log.append(list(lines))
 
     def write_picture(self, campaign: int, lines: Lines) -> None:
@@ -355,6 +358,7 @@ class Flow:
         found = narrowed(self.designs.read(), current.opens, proposal, RULESETS)
         if isinstance(found, str):
             return Refused(found)
+        self.designs.require_synced()
         proposed, rules = found
         return self._opened(current.opens, request_id, proposed.premise, proposed.goal, rules, proposal, then, language,
                             party, now, theme, pictures)
@@ -534,7 +538,12 @@ class Flow:
         nothing is listed behind one. The picture may be of an earlier
         campaign: one that ended keeps its open pictures."""
         picture = self.campaigns.open_picture()
-        return self.listed(self.table(), None if picture is None else (picture.table, picture.ask))
+        current = self.campaigns.current()
+        # A visible request or answer must be durable before it can cause
+        # another host effect or make a redelivered result look superseded.
+        if current.log is not None:
+            current.log.require_synced()
+        return self.listed(current.table, None if picture is None else (picture.table, picture.ask))
 
     def listing_of(self, table: Table | None) -> tuple[dict[str, object], ...]:
         """The same for [table] alone, as a write that leaves it is measured:

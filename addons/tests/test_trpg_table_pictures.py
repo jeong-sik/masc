@@ -7,12 +7,15 @@ round's picture came to by the lines read by then (frames.py, watch.py)."""
 from __future__ import annotations
 
 import http.client
+import errno
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 from typing import Any
 import unittest
+from unittest.mock import patch
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 sys.path.insert(0, str(PACKAGE))
@@ -260,6 +263,36 @@ class Pictures(unittest.TestCase):
         # The second campaign did not move, and the answer is not taken twice.
         self.assertEqual((table.table().campaign_id != old.campaign_id, table.outputs()), (True, ["narrate"]))
         self.assertFalse(table.flow.deliver(late, answered(DRAWN), 9.0))
+
+    def test_unconfirmed_late_picture_cannot_disappear_from_the_host_on_recovery(self):
+        table = Harness(self.state)
+        table.narrate(written())
+        ended = table.flow.end(6.0)
+        assert not isinstance(ended, Refused)
+        table.flow.write(ended)
+        request = str(table.request(pictures.OUTPUT)["request_id"])
+        opened = table.flow.open("next", "다음", "탈출한다", Then.STOP, "ko", (BRIN,), 7.0)
+        assert not isinstance(opened, Refused)
+        table.flow.write(opened)
+        previous = table.flow.campaigns.log(1).path.stat()
+        sync = os.fsync
+
+        def fail(fd):
+            now = os.fstat(fd)
+            if os.path.samestat(previous, now) and now.st_size > previous.st_size:
+                raise OSError(errno.EIO, "earlier campaign cannot sync")
+            return sync(fd)
+
+        with patch("os.fsync", fail):
+            with self.assertRaises(OSError):
+                table.flow.deliver(request, answered(DRAWN), 8.0)
+            self.assertGreater(table.flow.campaigns.log(1).path.stat().st_size, previous.st_size)
+            for flow in (table.flow, Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)):
+                with self.subTest(restarted=flow is not table.flow), self.assertRaises(OSError):
+                    flow.listing()
+        self.assertEqual(table.outputs(), ["narrate"])
+        self.assertFalse(table.flow.deliver(request, answered(DRAWN), 9.0))
+        self.assertEqual(sum(isinstance(item, e.PictureDrawn) for item in Campaigns(self.state).log(1).read()), 1)
 
     def test_an_earlier_campaigns_picture_comes_before_the_next_ones(self):
         table = Harness(self.state)

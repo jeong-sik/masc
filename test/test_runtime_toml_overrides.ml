@@ -229,7 +229,7 @@ let test_unrelated_runtime_namespaces_are_not_claimed () =
   let report =
     Keeper_runtime_config.validate_doc
       (parse_or_fail
-         "[runtime]\ndefault = \"provider.model\"\n[models.sample]\napi-name = \"sample\"\n")
+         "[runtime]\ndefault = \"main\"\n[providers.sample]\nprotocol = \"claude-code\"\n")
   in
   check bool "other loader namespaces remain valid" true
     (Keeper_runtime_config.validation_report_is_valid report);

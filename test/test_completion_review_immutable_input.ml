@@ -72,14 +72,14 @@ let run_refusal ~body_limit () =
    | Error detail -> Alcotest.fail detail);
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path (Printf.sprintf
-    "[runtime]\ndefault = \"fixture.sample\"\n[providers.fixture]\nprotocol = \"openai-compatible-http\"\nendpoint = \"http://127.0.0.1:%d\"\n[models.sample]\napi-name = %S\nmax-context = 1048576\ntools-support = true\nstreaming = false\n[fixture.sample]\n"
-    port model_id);
+    "[runtime]\ndefault = \"main\"\n[providers.fixture]\nprotocol = \"openai-compatible-http\"\nendpoint = \"http://127.0.0.1:%d\"\n[runtime.orders.main]\nsteps = [{ service = \"fixture\", model = %S }]\n[runtime.services.fixture.models.%S]\nmax-context = 1048576\ntools-support = true\nstreaming = false\n"
+    port model_id model_id);
   (match Runtime.init_default ~config_path with
    | Ok () -> () | Error detail -> Alcotest.fail detail);
   let reads = ref 0 in
   let result = Keeper_turn_driver_wrappers.run_named_with_masc_tools
     ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review)
-    ~runtime_id:"fixture.sample" ~keeper_name:"completion-evidence"
+    ~runtime_id:"main" ~keeper_name:"completion-evidence"
     ~walk_owner:Keeper_turn_driver.One_shot_walk ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path) ~goal
     ~system_prompt:"Review the original evidence."
     ~raw_trace:None
@@ -176,8 +176,8 @@ let test_cache_system_prompt_defaults_false_and_forwards_true () =
    | Error detail -> Alcotest.fail detail);
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path (Printf.sprintf
-    "[runtime]\ndefault = \"fixture.sample\"\n[providers.fixture]\nprotocol = \"openai-compatible-http\"\nendpoint = \"http://127.0.0.1:%d\"\n[models.sample]\napi-name = %S\nmax-context = 1048576\ntools-support = true\nstreaming = false\n[fixture.sample]\n"
-    port model_id);
+    "[runtime]\ndefault = \"main\"\n[providers.fixture]\nprotocol = \"openai-compatible-http\"\nendpoint = \"http://127.0.0.1:%d\"\n[runtime.orders.main]\nsteps = [{ service = \"fixture\", model = %S }]\n[runtime.services.fixture.models.%S]\nmax-context = 1048576\ntools-support = true\nstreaming = false\n"
+    port model_id model_id);
   (match Runtime.init_default ~config_path with
    | Ok () -> () | Error detail -> Alcotest.fail detail);
   let run ?cache_system_prompt () =
@@ -185,7 +185,7 @@ let test_cache_system_prompt_defaults_false_and_forwards_true () =
     let res =
       Keeper_turn_driver_wrappers.run_named_with_masc_tools
         ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review)
-        ~runtime_id:"fixture.sample"
+        ~runtime_id:"main"
         ~keeper_name:"completion-review-cache"
         ~walk_owner:Keeper_turn_driver.One_shot_walk
         ~base_path

@@ -198,7 +198,7 @@ let with_turn ?(receipts = []) ?(reader = false) ?(counting = Per_byte) ~window 
     (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None);
   let runtime_path = Filename.concat base_path "runtime.toml" in
   Fs_compat.save_file runtime_path (Printf.sprintf {|[runtime]
-default = "fixture.consumer"
+default = "main"
 [providers.fixture]
 protocol = "messages-http"
 kind = "anthropic"
@@ -206,14 +206,13 @@ endpoint = %S
 [providers.fixture.credentials]
 type = "inline"
 value = "fixture-no-account"
-[models.consumer]
-api-name = %S
+[runtime.orders.main]
+steps = [{ service = "fixture", model = %S, max-tokens = %d }]
+[runtime.services.fixture.models.%S]
 max-context = %d
 tools-support = true
 streaming = false
-[fixture.consumer]
-max-tokens = %d
-|} base_url model_id window reserved_output_tokens);
+|} base_url model_id reserved_output_tokens model_id window);
   get (Runtime.init_default ~config_path:runtime_path);
   let session_dir = Filename.concat base_path session_id in
   Fs_compat.mkdir_p session_dir;
@@ -239,7 +238,7 @@ max-tokens = %d
     ; fixture_tool ~name:small_tool ~content:(labelled small_label 64) small_runs ]
     @ (if reader then [ artifact_reader base_path ] else []) in
   let terminal = ref None in
-  let result = Keeper_turn_driver.run_named ~runtime_id:"fixture.consumer" ~keeper_name ~base_path
+  let result = Keeper_turn_driver.run_named ~runtime_id:"main" ~keeper_name ~base_path
     ~on_runtime_lane_terminal_error:(fun error -> terminal := Some error)
     ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
     ~goal:"Read both fixture results, then answer."

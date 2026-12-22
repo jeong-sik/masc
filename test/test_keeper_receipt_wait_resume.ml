@@ -49,12 +49,12 @@ let with_workspace f =
   let toml = {|[providers.codex]
 protocol = "codex-app-server"
 command = "/bin/false"
-[models.codex]
-api-name = "gpt-fixture"
-max-context = 400000
-[codex.codex]
 [runtime]
-default = "codex.codex"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "codex" }]
+[runtime.services.codex.models.codex]
+max-context = 400000
 |} in
   Fun.protect
     ~finally:(fun () ->

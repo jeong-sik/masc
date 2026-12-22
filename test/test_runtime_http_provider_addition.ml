@@ -8,13 +8,11 @@ protocol = "codex-app-server"
 command = "codex"
 account-home = "/srv/accounts/codex-1"
 
-[models."gpt-6.2-sol"]
-api-name = "gpt-6.2-sol"
-max-context = 272000
-tools-support = true
+[runtime.orders.gpt-6-2-sol]
+steps = [{ service = "codex", model = "gpt-6.2-sol" }]
 
-[codex_acct1."gpt-6.2-sol"]
-wizard-default = true
+[runtime.services.codex.models."gpt-6.2-sol"]
+max-context = 272000
 |}
 ;;
 

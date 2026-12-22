@@ -193,17 +193,17 @@ let forecast_with_checkpoint_file ~name ~write =
   Out_channel.with_open_bin config_path (fun output ->
     output_string output
       {|[runtime]
-default = "forecast.seed"
+default = "main"
 [providers.forecast]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.seed]
-api-name = "forecast-test-model"
+max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "forecast", model = "forecast-test-model" }]
+[runtime.services.forecast.models.forecast-test-model]
 max-context = 8192
 tools-support = true
 streaming = false
-[forecast.seed]
-max-concurrent = 1
 |});
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
@@ -322,17 +322,17 @@ let test_a_superseded_checkpoint_forecasts_no_saved_history () =
   Out_channel.with_open_bin config_path (fun output ->
     output_string output
       {|[runtime]
-default = "forecast.seed"
+default = "main"
 [providers.forecast]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.seed]
-api-name = "forecast-test-model"
+max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "forecast", model = "forecast-test-model" }]
+[runtime.services.forecast.models.forecast-test-model]
 max-context = 8192
 tools-support = true
 streaming = false
-[forecast.seed]
-max-concurrent = 1
 |});
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
@@ -433,25 +433,23 @@ let test_the_recorders_forecast_walks_its_marked_head_first () =
     output_string output
       {|[runtime]
 default = "forecast_lane"
-[runtime.lanes.forecast_lane]
-candidates = [ "forecast.head", "forecast.fallback" ]
 [providers.forecast]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.head]
-api-name = "forecast-head-model"
+max-concurrent = 1
+[runtime.orders.forecast_lane]
+steps = [
+  { service = "forecast", model = "forecast-head-model" },
+  { service = "forecast", model = "fallback" },
+]
+[runtime.services.forecast.models.forecast-head-model]
 max-context = 8192
 tools-support = true
 streaming = false
-[models.fallback]
-api-name = "forecast-fallback-model"
+[runtime.services.forecast.models.fallback]
 max-context = 8192
 tools-support = true
 streaming = false
-[forecast.head]
-max-concurrent = 1
-[forecast.fallback]
-max-concurrent = 1
 |});
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
@@ -505,7 +503,7 @@ max-concurrent = 1
   let store = Keeper_types_support.keeper_turn_record_store config meta.name in
   Eio.Switch.on_release sw (fun () -> Dated_jsonl.prepare_for_directory_removal store);
   let mark_head ~keeper_name =
-    let head = Option.get (Runtime.get_runtime_by_id "forecast.head") in
+    let head = Option.get (Runtime.get_runtime_by_id "forecast.forecast-head-model") in
     Runtime_candidate_backpressure.note_failed_attempt
       ~candidate:head.Runtime_instance.candidate_backpressure
       ~failure:Runtime_candidate_backpressure.Provider_timeout
@@ -521,10 +519,10 @@ max-concurrent = 1
   in
   mark_head ~keeper_name:meta.name;
   Alcotest.(check (list string)) "the recorder's forecast walks its marked head first"
-    [ "forecast.head"; "forecast.fallback" ] (forecast_order ());
+    [ "forecast.forecast-head-model"; "forecast.fallback" ] (forecast_order ());
   mark_head ~keeper_name:"another-keeper";
   Alcotest.(check (list string)) "another Keeper's mark sends the head behind"
-    [ "forecast.fallback"; "forecast.head" ] (forecast_order ())
+    [ "forecast.fallback"; "forecast.forecast-head-model" ] (forecast_order ())
 
 let component component bytes : Turn_record.input_component = { component; bytes }
 

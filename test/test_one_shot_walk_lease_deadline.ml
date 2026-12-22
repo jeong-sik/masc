@@ -147,15 +147,15 @@ let test_a_reviewing_walk_outlives_the_deadline_turn_by_turn () =
     config_path
     (Printf.sprintf
        {|[runtime]
-default = "fixture.sample"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:%d"
-[models.sample]
-api-name = "fixture-model"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "fixture-model" }]
+[runtime.services.fixture.models.fixture-model]
 max-context = 200000
 tools-support = true
-[fixture.sample]
 |}
        port);
   (match Runtime.init_default ~config_path with
@@ -177,7 +177,7 @@ tools-support = true
     Keeper_turn_driver_wrappers.run_named_with_masc_tools ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review)
       ~raw_trace:None
       ~walk_owner:Keeper_turn_driver.One_shot_walk
-      ~runtime_id:"fixture.sample"
+      ~runtime_id:"fixture.fixture-model"
       ~keeper_name:"completion-review-lease-deadline"
       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~system_prompt:"Review the submission."

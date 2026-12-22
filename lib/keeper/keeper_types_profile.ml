@@ -210,6 +210,25 @@ let materialization_defaults_of_content ~path bytes =
   Result.bind (inspect_keeper_toml_content ~path bytes) (fun (name, defaults) ->
     load_keeper_instructions_for_file ~toml_path:path ~file_name name defaults)
 
+(* The names each declarations directory held when it was last listed. Adding,
+   removing or renaming a file gives a directory a new modification time, and
+   the names are kept for the version that time is part of. *)
+let listed_names : string list File_version_cache.t = File_version_cache.create ()
+
+(* Whether [path]'s directory spells its name as [path] does: a file system
+   that does not tell case apart opens [Alpha.toml] at [alpha.toml]. Every load
+   of one Keeper's settings asks this, and a walk over the fleet asks it for
+   each Keeper, so the directory is not listed again for a name the kept
+   listing holds. A name it lacks is looked for in the directory itself: two
+   changes within one tick of the file clock leave it one version. *)
+let spelled_in_directory ~list_dir path =
+  let dir = Filename.dirname path in
+  let holds = List.exists (String.equal (Filename.basename path)) in
+  match File_version_cache.load listed_names dir ~decode:(fun () -> list_dir dir) with
+  | Ok names when holds names -> Ok true
+  | Ok (_ : string list) -> Result.map holds (list_dir dir)
+  | Error detail -> Error detail
+
 let load_keeper_declaration_for_base_path
     ?(existing_file = Env_config_core.existing_file)
     ?(list_dir = Safe_ops.list_dir_safe)
@@ -220,9 +239,7 @@ let load_keeper_declaration_for_base_path
   let exact_file =
     if not (existing_file keeper_toml_path)
     then Ok false
-    else
-      list_dir (Filename.dirname keeper_toml_path)
-      |> Result.map (List.exists (String.equal (Filename.basename keeper_toml_path)))
+    else spelled_in_directory ~list_dir keeper_toml_path
   in
   match exact_file with
   | Ok false -> declaration_not_found ~expected_path:keeper_toml_path name

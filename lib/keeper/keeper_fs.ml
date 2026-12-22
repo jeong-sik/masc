@@ -22,7 +22,13 @@
    every call anyway, so a directory removed outside would be made again;
    one stat per call is what an existing directory costs now. [mkdir_p]
    accepts a directory that already exists, so two callers racing on one
-   path only stat twice. *)
+   path only stat twice.
+
+   The stat runs where it is called. The directories asked for are the ones
+   the server works in, and the kernel answers for those in 3 us (90% within
+   4 us). A system thread has to wait for the domain's runtime lock first: on
+   2026-12-22 that wait was 0.6 ms at the median and 57 ms at the 90th
+   percentile, and a walk over the fleet waited once for each Keeper. *)
 let note_ensure_dir_failure ~site path =
   Otel_metric_store.inc_counter
     Keeper_metrics.(to_string FsFailures)
@@ -30,7 +36,7 @@ let note_ensure_dir_failure ~site path =
     ()
 
 let ensure_dir (path : string) : string =
-  if Fs_compat.file_exists path
+  if Sys.file_exists path
   then path
   else
     match Fs_compat.mkdir_p path with

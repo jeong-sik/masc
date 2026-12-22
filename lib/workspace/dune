@@ -4,7 +4,7 @@
  (name masc_workspace)
  (public_name masc.masc_workspace)
  (wrapped false)
- (private_modules workspace_message_store workspace_document_presence workspace_verification_snapshot workspace_verdict_source workspace_task_number)
+ (private_modules workspace_state_document workspace_message_store workspace_document_presence workspace_verification_snapshot workspace_verdict_source workspace_task_number)
  (flags
   (:standard -w +4 -w +33 -w +37))
  (modules
@@ -29,6 +29,7 @@
   workspace_utils_ops
   workspace_utils_paths_backend
   workspace_agent_record
+  workspace_state_document
   workspace_state
   workspace_gc
   workspace_init
@@ -66,6 +67,7 @@
   masc.patchbay_task_input
   masc.lockfree_atomic
   masc_types
+  masc_string_util
   masc_core
   masc_config
   masc_log

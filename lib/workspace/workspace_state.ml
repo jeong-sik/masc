@@ -64,7 +64,7 @@ let recover_workspace_state ~defaults json =
     started_at = recover_started_at ~default:defaults.started_at json;
     (* Another invalid field can force recovery even with a readable
        counter. Preserve its high-water mark and every filed number. *)
-    message_seq = max defaults.message_seq (Safe_ops.json_int ~default:0 "message_seq" json);
+    message_seq = Workspace_state_document.recover_sequence ~floor:defaults.message_seq json;
     active_agents = recover_members ~default:defaults.active_agents json;
   }
 
@@ -110,7 +110,7 @@ let state_observation_to_yojson = function
 let decode_document = function
   | Ok None -> Ok None
   | Ok (Some document) ->
-    (match workspace_state_of_yojson document with
+    (match Workspace_state_document.decode document with
      | Ok state -> Ok (Some state)
      | Error reason -> Error (State_schema_fault { reason; document }))
   | Error error -> Error (State_document_fault error)
@@ -171,7 +171,6 @@ let state_cache : (string, int * state_file_stamp * workspace_state) Hashtbl.t =
 let state_cache_max = 64
 
 let invalidate_state_cache path =
-  note_workspace_state_written ();
   Stdlib.Mutex.protect state_cache_mu (fun () -> Hashtbl.remove state_cache path)
 
 let read_document_uncached config =
@@ -267,7 +266,7 @@ let read_state config =
 let write_state config state =
   let path = state_path config in
   let json = workspace_state_to_yojson state in
-  write_json config path json;
+  Workspace_state_document.commit config path json;
   invalidate_state_cache path
 
 let raw_snippet_max_bytes = 500
@@ -279,8 +278,13 @@ let state_to_overwrite = function
   | State_recovered { state; fault } ->
     let raw_snippet =
       match fault with
-      | State_document_fault _ -> ""
+      | State_document_fault (Json_doc_unreadable detail) ->
+        (* The original document can contain a higher counter and members
+           that no surviving message can reconstruct. *)
+        raise (Sys_error ("workspace state is unreadable: " ^ detail))
+      | State_document_fault (Json_doc_unparsable _ | Json_doc_blank) -> ""
       | State_schema_fault { reason = _; document } ->
+        Workspace_state_document.require_writable document;
         let s = Yojson.Safe.to_string document in
         if String.length s <= raw_snippet_max_bytes
         then s
@@ -307,7 +311,9 @@ let update_state config f =
 (* ============================================ *)
 
 let next_seq config =
-  let state = update_state config (fun s -> { s with message_seq = s.message_seq + 1 }) in
+  let state = update_state config (fun s ->
+    if s.message_seq = max_int then raise (Sys_error "workspace message sequence exhausted");
+    { s with message_seq = s.message_seq + 1 }) in
   state.message_seq
 
 (* Broadcast moved to Workspace_broadcast (exported via Workspace aggregator).

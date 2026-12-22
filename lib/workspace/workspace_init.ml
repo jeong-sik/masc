@@ -14,6 +14,7 @@ type initialization_error =
   | Backlog_seed_committed_with_mirror_error of string
   | Backlog_seed_lease_refused of Workspace_utils_ops.lease_commit_refusal
   | State_seed_failed of string
+  | State_repair_failed of string
   | State_seed_lease_refused of Workspace_utils_ops.lease_commit_refusal
   | Mirror_unverified of { path : string; detail : string }
 
@@ -31,6 +32,7 @@ let initialization_error_to_string = function
       "backlog seed committed but its local mirror failed: " ^ detail
   | Backlog_seed_lease_refused refusal ->
       "backlog seed refused: " ^ lease_commit_refusal_to_string refusal
+  | State_repair_failed detail -> "workspace state repair failed: " ^ detail
   | State_seed_failed detail -> "workspace state seed did not commit: " ^ detail
   | State_seed_lease_refused refusal ->
       "workspace state seed refused: " ^ lease_commit_refusal_to_string refusal
@@ -201,8 +203,10 @@ let seed_state_if_missing config =
             (Initialization_failed (State_present_without_backend_initialization path))
         else
           match
-            write_json_commit_result config path
-              (workspace_state_to_yojson (Workspace_bootstrap.default_workspace_state config))
+            (try
+               write_json_commit_result config path
+                 (workspace_state_to_yojson (Workspace_bootstrap.default_workspace_state config))
+             with Sys_error detail -> Error detail)
           with
           | Error detail -> raise (Initialization_failed (State_seed_failed detail))
           | Ok { mirror_error } ->
@@ -242,7 +246,9 @@ let init config ~agent_name =
   match state with
   | `Existing ->
     verify_local_mirror config ~lock_path:(state_path config) (state_path config);
-    Workspace_bootstrap.reconcile_message_seq config (state_path config);
+    (match Workspace_bootstrap.reconcile_message_seq config (state_path config) with
+     | () -> ()
+     | exception Sys_error detail -> raise (Initialization_failed (State_repair_failed detail)));
     "MASC already initialized."
   | `Seeded mirror_error ->
     let result =

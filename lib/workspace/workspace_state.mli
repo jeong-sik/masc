@@ -65,10 +65,14 @@ val update_state :
   Workspace_utils_backend_setup.config ->
   (Masc_domain.workspace_state -> Masc_domain.workspace_state) ->
   Masc_domain.workspace_state
-(** Under the state lock, apply the function and write the result. An
-    undecodable document is replaced: the function sees its recovered value.
-    Call from a fiber. *)
+(** Under the state lock, apply the function to the decoded or recovered
+    state and commit the result. A repeated counter or a failed read or
+    primary write raises [Sys_error]. An unreadable document is left
+    untouched. A mirror failure after a Memory commit is logged. Call
+    from a fiber. *)
 
 val next_seq : Workspace_utils_backend_setup.config -> int
+(** Return a committed positive sequence. Exhaustion raises [Sys_error]
+    without changing the counter. *)
 
 val take : int -> 'a list -> 'a list

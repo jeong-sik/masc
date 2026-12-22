@@ -14,6 +14,12 @@ type item = private
 type batch
 val empty : batch
 val count : batch -> int
+(** Number of readable files ready to send. *)
+
+val has_files : batch -> bool
+(** Include unavailable attachments when explaining an approval wait.
+    Deliberately excluded references alone do not warrant a notice. *)
+
 val items : base_path:string -> keeper_name:string -> batch -> item list
 (** Apply the Keeper's current masking policy once per batch at settlement.
     Ordered by first appearance across aliases, even when a later read
@@ -25,11 +31,13 @@ type resolution = Ready of pending | Excluded | Unavailable of string
     file must be accounted for if its attempt settles. *)
 
 val collect : batch -> token:string -> resolution -> batch
-(** Within a single attempt one attachment can arrive by ID, hash, local
-    URL, voice clip and tool event. Count an unavailable file once. A later
-    read or policy exclusion clears a provisional lookup failure. An excluded
-    reference cannot erase a byte-limit refusal for authorized content.
-    The byte limit applies across all requests in the reply. *)
+(** Repeated failures for one reference count once per attempt. An
+    attachment ID and its hash share a reference. A voice token and an
+    attachment ID count separately until a successful clip read links
+    them. A later read or policy exclusion clears a provisional failure
+    for that reference. An excluded reference cannot erase a byte-limit
+    refusal for authorized content. The byte limit applies across all
+    requests in the reply. *)
 
 val refusals : batch -> string list
 (** Outstanding file failures in first-observed order, without identifiers. *)
@@ -41,7 +49,7 @@ val load_local_audio_clip :
   batch:batch -> base_path:string -> keeper_name:string -> message_text:string -> string -> resolution
 
 val status_text : has_files:bool -> Keeper_chat_blocks.status_kind -> string
-(** Only an approval wait with actual queued files mentions withholding.
+(** An approval wait explains files withheld or unavailable this attempt.
     Includes no names, URLs or private approval details. *)
 
 type loss = Not_sent | Unconfirmed

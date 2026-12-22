@@ -113,24 +113,17 @@ let upload (item : Media.item) =
 
 type pending = { embeds : int; uploads : int }
 
+let has_files t = Media.has_files t.files
+
 (* Count the contents without opening the store, computing filenames or
    preparing an upload after the turn has failed. *)
 let pending t =
-  let count (embeds, uploads) = function
-    | Embed _ -> embeds + 1, uploads
-    | Refused _ -> embeds, uploads + 1
-    | Upload (_, _, rest) -> embeds, uploads + 1 + List.length rest
+  let uploads =
+    Media.count t.files + List.length (Media.refusals t.files) + List.length t.figures
   in
-  let files = Media.count t.files + List.length t.figures in
-  match List.fold_left count (0, files) t.writes_rev with
-  | 0, 0 -> None
-  | embeds, uploads -> Some { embeds; uploads }
-;;
-
-let has_files t =
-  match pending t with
-  | Some { uploads; _ } -> uploads > 0
-  | None -> false
+  match t.writes_rev, uploads with
+  | [], 0 -> None
+  | writes, _ -> Some { embeds = List.length writes; uploads }
 ;;
 
 (* Table planning and the payload must see exactly the same filenames.

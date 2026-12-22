@@ -1318,17 +1318,11 @@ let adapter_loop_with_transport
   let remember_missing ?(evidence = Reply_media.Not_sent) error =
     files_missing := Reply_media.missing !files_missing evidence error
   in
-  let refused_files = ref 0 in
   let media_error = ref None in
   let remember_media_error error =
     if Option.is_none !media_error then media_error := Some error
   in
-  let file_unavailable detail =
-    incr refused_files;
-    remember_missing (Other detail)
-  in
   let drop_pending_media ~because =
-    refused_files := 0;
     let count = Reply_media.count !acc_media in
     if count > 0 then
       Log.Keeper.info "keeper_chat_slack: %s drops %d reply files: %s" keeper_name count because;
@@ -1336,21 +1330,12 @@ let adapter_loop_with_transport
     files_missing := None;
     media_error := None
   in
-  let queue_media item =
-    match Reply_media.add !acc_media item with
-    | Ok batch -> acc_media := batch
-    | Error Reply_media.Total_bytes ->
-      file_unavailable "Slack reply exceeded its total file budget"
-  in
   let resolve_file ~token load =
     protect token;
-    match base_path with
-    | None -> file_unavailable "reply attachment store unavailable"
-    | Some base_path ->
-      match load ~base_path with
-      | Reply_media.Ready item -> queue_media item
-      | Excluded -> ()
-      | Unavailable reason -> file_unavailable reason
+    let resolution = match base_path with
+      | None -> Reply_media.Unavailable "reply attachment store unavailable"
+      | Some base_path -> load ~base_path in
+    acc_media := Reply_media.collect !acc_media ~token resolution
   in
   let attachment ~title token =
     resolve_file ~token (fun ~base_path ->
@@ -1370,8 +1355,9 @@ let adapter_loop_with_transport
       evidence := Upload.record_visibility !evidence report;
       on_upload report
     in
-    for _ = 1 to !refused_files do record (Upload.refused Slack ~required) done;
-    refused_files := 0;
+    List.iter (fun reason ->
+      remember_missing (Other reason);
+      record (Upload.refused Slack ~required)) (Reply_media.refusals !acc_media);
     let items =
       match Lazy.force items with
       | ready -> ready
@@ -2545,7 +2531,7 @@ let adapter_loop_with_transport
           | Some (Connector_text text) -> Some (Keeper_chat_blocks.Connector_text (redact text))
           | Some (Connector_status _ | Connector_no_visible_reply) | None -> final.projection
         in
-        let has_files = Reply_media.count !acc_media > 0 || Option.is_some !files_missing in
+        let has_files = Reply_media.has_files !acc_media in
         let selected_blocks =
           match final.media with
           | Connector_laws.Omit_media ->

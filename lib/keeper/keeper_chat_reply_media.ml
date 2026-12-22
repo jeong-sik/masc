@@ -41,6 +41,13 @@ let count batch =
     | Alias _ | Omitted | Missing _ | Over_limit -> n)
     batch.entries 0
 
+let has_files batch =
+  By_id.exists (fun _ entry ->
+    match entry with
+    | File _ | Missing _ | Over_limit -> true
+    | Alias _ | Omitted -> false)
+    batch.entries
+
 (* Visit each content key at its earliest reference. A recovered clip can
    point to a hash that also occurs directly, before or after the clip.
    Removing the visited key from this traversal counts it just once. *)

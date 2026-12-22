@@ -1,7 +1,7 @@
 module Key = Backend_file_key
 
 type path = Eio.Fs.dir_ty Eio.Path.t
-type lookup = Visible | Legacy_sidecar | Reserved | Absent
+type lookup = Visible | Legacy_sidecar | Reserved | Absent | Not_a_file
 
 let visibility : Key.role -> lookup = function
   | Payload | Lease -> Visible
@@ -43,7 +43,8 @@ let linked ~root path =
             match visibility (Key.classify_native ~root target) with
             | Visible -> Visible
             | Reserved | Legacy_sidecar -> Reserved
-            | Absent -> Absent)
+            | Absent -> Absent
+            | Not_a_file -> Not_a_file)
   | _ -> Reserved
 
 let follow path =
@@ -60,9 +61,11 @@ let lookup ~root ~key path =
       if visibility (Key.classify key) <> Visible then Reserved
       else begin match follow path with
         | Some { kind = `Regular_file; _ } -> linked ~root path
-        | _ -> Absent
+        | Some _ -> Not_a_file
+        | None -> Absent
       end
-  | _ -> Absent
+  | `Not_found -> Absent
+  | `Unknown | `Fifo | `Character_special | `Directory | `Block_device | `Socket -> Not_a_file
 
 (* Only a directory link can introduce a cycle. Compare identities on that
    path alone. A sibling spelling of the same directory remains valid. *)

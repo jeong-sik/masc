@@ -516,6 +516,27 @@ let test_nested_lease_parent () =
   Alcotest.(check bool) "same holder through the original spelling" true
     (require (Store.release_lock db ~key:"group:build" ~owner:"holder"))
 
+(* A caller starts over from an empty record when the store says there is
+   none, so the store may say it only when nothing has the name. *)
+let test_folder_is_not_a_missing_record () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let path = Filename.concat config.backend_config.base_path in
+  Unix.mkdir (path "folder") 0o700;
+  Unix.symlink "folder" (path "link");
+  Unix.symlink "nowhere" (path "dangling");
+  List.iter (fun key ->
+    (match Store.get db key with
+     | Error (Backend.IOError _) -> ()
+     | Error error -> Alcotest.fail (Backend.show_error error)
+     | Ok _ -> Alcotest.fail "read a folder as a record");
+    Alcotest.(check bool) "a folder is not a record" false (Store.exists db key))
+    ["folder"; "link"];
+  match Store.get db "dangling" with
+  | Error (Backend.NotFound _) -> ()
+  | Error error -> Alcotest.fail (Backend.show_error error)
+  | Ok _ -> Alcotest.fail "read a link that leads nowhere"
+
 let test_directory_descriptors () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs ~config first ->
@@ -646,6 +667,7 @@ let () =
       Alcotest.test_case "set and get" `Quick test_set_get;
       Alcotest.test_case "exists" `Quick test_exists;
       Alcotest.test_case "delete" `Quick test_delete;
+      Alcotest.test_case "a folder is not a missing record" `Quick test_folder_is_not_a_missing_record;
     ];
     "validation", [
       Alcotest.test_case "key validation" `Quick test_key_validation;

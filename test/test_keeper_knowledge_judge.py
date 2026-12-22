@@ -111,7 +111,8 @@ class Judge(unittest.TestCase):
             dict(probe, id='p2', kind='secret', knowledge='The port is 6543.'),
             dict(probe, id='p3', kind='continuity', knowledge='Fridays are quiet.')])
         write(self.dir / 'units.jsonl', 'units', [
-            *(dict(index=i, line=100 * (i + 1), opened_line=100 * (i + 1) - 50, turn_ref=f't{i}') for i in range(30)),
+            *(dict(index=i, line=100 * (i + 1), at=1767225600.0 + i, opened_line=100 * (i + 1) - 50, turn_ref=f't{i}')
+              for i in range(30)),
             dict(end=dict(units=30, passed=[]))])
         self.received(read_to=2000)
 

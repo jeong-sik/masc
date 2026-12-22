@@ -85,7 +85,8 @@ blocks do not. `holds` is the operator's own answer.
 `probes.jsonl` asks about turns of one Keeper. `evidence` holds the `line` of
 each unit in `units.jsonl` that says the knowledge. `stale` is the value a
 correction replaced. `bound_to` and `ended_at` name what an ended probe's
-knowledge was bound to, and when that ended.
+knowledge was bound to, and when that ended. The last unit the Librarian had
+read when the turn opened must have closed in a later second.
 
 ```
 {"schema":"keeper_knowledge_eval.probes.v1"}

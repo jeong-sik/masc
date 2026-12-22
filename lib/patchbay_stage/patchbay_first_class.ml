@@ -1,4 +1,4 @@
-type slug = string
+type slug = string [@@deriving eq, ord]
 
 let max_slug_length = 64
 
@@ -59,8 +59,6 @@ let validate_slug raw =
     check false 0
 
 let slug_to_string s = s
-let equal_slug a b = String.equal a b
-let compare_slug a b = String.compare a b
 
 let validate_plain_ident ~context ?(forbid_slash = false) raw =
   if is_blank raw then
@@ -115,10 +113,12 @@ let goal_component id =
 type goal_scope =
   | All_goals
   | Specific_goal of string
+[@@deriving eq, ord]
 
 type board_scope =
   | All_boards
   | Sub_board of slug
+[@@deriving eq, ord]
 
 type module_addr =
   | Mod_keeper of string
@@ -133,8 +133,7 @@ type module_addr =
   | Mod_tool of string
   | Mod_utility of slug
   | Mod_walk of slug
-
-let len_prefix s = Printf.sprintf "%d:%s" (String.length s) s
+[@@deriving eq, ord]
 
 (* A leading dot cannot occur in a plain identifier. Only this tagged form
    decodes percent escapes: the literal ID [radio%2Eam] stays distinct from
@@ -171,28 +170,6 @@ let module_addr_to_string = function
   | Mod_tool name -> "tool:" ^ name
   | Mod_utility id -> "utility:" ^ id
   | Mod_walk id -> "walk:" ^ id
-
-let module_addr_sort_key = function
-  | Mod_keeper name -> "01:" ^ len_prefix name
-  | Mod_group id -> "02:" ^ len_prefix id
-  | Mod_goal All_goals -> "03:0"
-  | Mod_goal (Specific_goal gid) -> "03:1:" ^ len_prefix gid
-  | Mod_tasks -> "04"
-  | Mod_verifier -> "05"
-  | Mod_fusion id -> "06:" ^ len_prefix id
-  | Mod_board All_boards -> "07:0"
-  | Mod_board (Sub_board sb) -> "07:1:" ^ len_prefix sb
-  | Mod_schedule id -> "08:" ^ len_prefix id
-  | Mod_addon { run_id; installation_id } ->
-      "10:" ^ len_prefix run_id ^ ":" ^ len_prefix installation_id
-  | Mod_tool name -> "11:" ^ len_prefix name
-  | Mod_utility id -> "14:" ^ len_prefix id
-  | Mod_walk id -> "15:" ^ len_prefix id
-
-let compare_module_addr a b =
-  String.compare (module_addr_sort_key a) (module_addr_sort_key b)
-
-let equal_module_addr a b = Int.equal (compare_module_addr a b) 0
 
 let schedule_id_of_module_addr = function
   | Mod_schedule id -> Some id
@@ -351,6 +328,7 @@ type out_port =
   | Out_check_failed
   | Out_check_stopped
   | Out_check_invalid
+[@@deriving eq]
 
 let out_port_to_string = function
   | Out_all -> "all"
@@ -399,58 +377,6 @@ let out_port_to_string = function
   | Out_check_stopped -> "check_stopped"
   | Out_check_invalid -> "check_invalid"
 
-let out_port_sort_key = function
-  | Out_all -> "01"
-  | Out_turn_closed -> "02"
-  | Out_task_submitted -> "03"
-  | Out_task_created -> "39"
-  | Out_task_claimed -> "04"
-  | Out_task_started -> "05"
-  | Out_task_done -> "06"
-  | Out_task_cancelled -> "07"
-  | Out_verdict_approved -> "08"
-  | Out_verdict_rejected -> "09"
-  | Out_verdict_stopped -> "10"
-  | Out_group_all_idle -> "11"
-  | Out_goal_phase_changed -> "13"
-  | Out_goal_executing -> "14"
-  | Out_goal_verifying -> "15"
-  | Out_goal_awaiting_confirmation -> "16"
-  | Out_goal_completed -> "17"
-  | Out_goal_blocked -> "18"
-  | Out_goal_paused -> "19"
-  | Out_goal_dropped -> "20"
-  | Out_goal_criterion_reviewed -> "21"
-  | Out_fusion_settled -> "22"
-  | Out_fusion_degraded -> "23"
-  | Out_board_post_published -> "24"
-  | Out_board_comment_published -> "25"
-  | Out_board_upvoted -> "26"
-  | Out_schedule_tick -> "27"
-  | Out_addon_output id -> "32:" ^ len_prefix id
-  | Out_addon_action_completed id -> "33:" ^ len_prefix id
-  | Out_tool_called -> "34"
-  | Out_tool_succeeded -> "35"
-  | Out_tool_failed -> "36"
-  | Out_utility_fire -> "38"
-  | Out_switch_branch br -> "39:" ^ len_prefix br
-  | Out_approval_requested -> "40"
-  | Out_approval_approved -> "41"
-  | Out_approval_rejected -> "42"
-  | Out_walk_answered -> "43"
-  | Out_walk_blocked -> "44"
-  | Out_walk_failed -> "45"
-  | Out_check_passed -> "46"
-  | Out_check_failed -> "47"
-  | Out_check_stopped -> "48"
-  | Out_check_invalid -> "49"
-  | Out_guest_message -> "50"
-
-let compare_out_port a b =
-  String.compare (out_port_sort_key a) (out_port_sort_key b)
-
-let equal_out_port a b = Int.equal (compare_out_port a b) 0
-
 type payload_ref_kind =
   | Task_ref
   | Goal_ref
@@ -461,6 +387,7 @@ type payload_ref_kind =
   | Schedule_occurrence_ref
   | Walk_result_ref
   | Check_ref
+[@@deriving eq]
 
 let all_payload_ref_kinds =
   [
@@ -499,22 +426,6 @@ let payload_ref_kind_of_string = function
   | "walk_result" -> Some Walk_result_ref
   | "check" -> Some Check_ref
   | _ -> None
-
-let payload_ref_kind_rank = function
-  | Task_ref -> 0
-  | Goal_ref -> 1
-  | Verification_ref -> 2
-  | Addon_output_ref -> 4
-  | Board_post_ref -> 5
-  | Fusion_run_ref -> 7
-  | Schedule_occurrence_ref -> 8
-  | Walk_result_ref -> 9
-  | Check_ref -> 10
-
-let compare_payload_ref_kind a b =
-  Int.compare (payload_ref_kind_rank a) (payload_ref_kind_rank b)
-
-let equal_payload_ref_kind a b = Int.equal (compare_payload_ref_kind a b) 0
 
 let produced_ref_kinds = function
   | Out_group_all_idle -> []
@@ -573,11 +484,7 @@ type payload_ref = {
   id : string;
   revision_digest : string;
 }
-
-let equal_payload_ref (a : payload_ref) (b : payload_ref) =
-  equal_payload_ref_kind a.kind b.kind
-  && String.equal a.id b.id
-  && String.equal a.revision_digest b.revision_digest
+[@@deriving eq]
 
 type ref_requirement =
   | Req_any
@@ -596,6 +503,7 @@ type in_port =
   | In_utility_trigger
   | In_walk_run
   | In_guest_reply
+[@@deriving eq, ord]
 
 let in_port_to_string = function
   | In_keeper_inbox -> "inbox"
@@ -609,24 +517,6 @@ let in_port_to_string = function
   | In_utility_trigger -> "trigger"
   | In_walk_run -> "run"
   | In_guest_reply -> "guest_reply"
-
-let in_port_sort_key = function
-  | In_keeper_inbox -> "01"
-  | In_group_dispatch_one -> "02"
-  | In_group_route_owner -> "03"
-  | In_group_broadcast -> "04"
-  | In_group_quorum k -> Printf.sprintf "05:%d" k
-  | In_fusion_deliberate -> "06"
-  | In_addon_refresh -> "07"
-  | In_addon_act id -> "08:" ^ len_prefix id
-  | In_utility_trigger -> "10"
-  | In_walk_run -> "11"
-  | In_guest_reply -> "12"
-
-let compare_in_port a b =
-  String.compare (in_port_sort_key a) (in_port_sort_key b)
-
-let equal_in_port a b = Int.equal (compare_in_port a b) 0
 
 let requires_operator_authority_in_port = function
   (* A walk runs a Keeper's persona and runtime on the event, as an add-on
@@ -662,6 +552,7 @@ type wake_mode =
   | Wake_now
   | Wake_at_tick
   | Wake_carry
+[@@deriving eq]
 
 let wake_mode_to_string = function
   | Wake_steer -> "steer"
@@ -675,17 +566,6 @@ let wake_mode_of_string = function
   | "at_tick" -> Some Wake_at_tick
   | "carry" -> Some Wake_carry
   | _ -> None
-
-let equal_wake_mode a b =
-  match (a, b) with
-  | Wake_steer, Wake_steer
-  | Wake_now, Wake_now
-  | Wake_at_tick, Wake_at_tick
-  | Wake_carry, Wake_carry -> true
-  | Wake_steer, (Wake_now | Wake_at_tick | Wake_carry)
-  | Wake_now, (Wake_steer | Wake_at_tick | Wake_carry)
-  | Wake_at_tick, (Wake_steer | Wake_now | Wake_carry)
-  | Wake_carry, (Wake_steer | Wake_now | Wake_at_tick) -> false
 
 type out_jack = {
   owner : module_addr;
@@ -2013,20 +1893,13 @@ let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
 (* Deterministic Tarjan SCC turnless-cycle validator                         *)
 (* ------------------------------------------------------------------------- *)
 
+(* The path that names a cycle starts at its least node. *)
 type turnless_node =
-  | Turnless_utility of { patch_id : string; utility_id : slug }
   | Turnless_addon of { run_id : string; installation_id : string }
   | Turnless_fusion of slug
+  | Turnless_utility of { patch_id : string; utility_id : slug }
   | Turnless_walk of { patch_id : string; walk_id : slug }
-
-let turnless_node_sort_key = function
-  | Turnless_utility { patch_id; utility_id } ->
-      "u:" ^ len_prefix patch_id ^ ":" ^ len_prefix utility_id
-  | Turnless_addon { run_id; installation_id } ->
-      "a:" ^ len_prefix run_id ^ ":" ^ len_prefix installation_id
-  | Turnless_fusion id -> "f:" ^ len_prefix id
-  | Turnless_walk { patch_id; walk_id } ->
-      "w:" ^ len_prefix patch_id ^ ":" ^ len_prefix walk_id
+[@@deriving eq, ord]
 
 let turnless_node_label ~multi_patch = function
   | Turnless_utility { patch_id; utility_id } ->
@@ -2046,14 +1919,11 @@ let turnless_node_label ~multi_patch = function
 module Turnless_key = struct
   type t = turnless_node
 
-  let compare a b =
-    String.compare (turnless_node_sort_key a) (turnless_node_sort_key b)
+  let compare = compare_turnless_node
 end
 
 module Turnless_map = Map.Make (Turnless_key)
 module Turnless_set = Set.Make (Turnless_key)
-
-let equal_turnless_node a b = Int.equal (Turnless_key.compare a b) 0
 
 let turnless_node_of_addr ~patch_id = function
   | Mod_utility uid -> Some (Turnless_utility { patch_id; utility_id = uid })
@@ -2134,6 +2004,7 @@ type cycle_error =
       patch_ids : string list;
       path : string list;
     }
+[@@deriving ord]
 
 let quoted_patch_ids patch_ids =
   patch_ids |> List.map (Printf.sprintf "'%s'") |> String.concat ", "
@@ -2153,28 +2024,6 @@ type patch_edges = {
   patch_id : string;
   edges : (module_addr * module_addr) list;
 }
-
-let rec compare_string_list xs ys =
-  match (xs, ys) with
-  | [], [] -> 0
-  | [], _ :: _ -> -1
-  | _ :: _, [] -> 1
-  | x :: xt, y :: yt ->
-      let c = String.compare x y in
-      if c <> 0 then c else compare_string_list xt yt
-
-let compare_cycle_error a b =
-  match (a, b) with
-  | ( Combinational_utility_cycle { patch_ids = i1; path = p1 },
-      Combinational_utility_cycle { patch_ids = i2; path = p2 } ) ->
-      let c = compare_string_list i1 i2 in
-      if c <> 0 then c else compare_string_list p1 p2
-  | Combinational_utility_cycle _, Turnless_async_cycle _ -> -1
-  | Turnless_async_cycle _, Combinational_utility_cycle _ -> 1
-  | ( Turnless_async_cycle { patch_ids = i1; path = p1 },
-      Turnless_async_cycle { patch_ids = i2; path = p2 } ) ->
-      let c = compare_string_list i1 i2 in
-      if c <> 0 then c else compare_string_list p1 p2
 
 let validate_turnless_cycles entries =
   let multi_patch = List.length entries > 1 in

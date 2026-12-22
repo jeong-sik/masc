@@ -236,12 +236,38 @@ let return_of_json (json : Yojson.Safe.t) =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> None
 ;;
 
+(* Pin only the public OAuth parameters. The secret is loaded by the
+   account server and never goes to the browser. *)
+type slack_source = Shared | App_specific
+
+type slack_client =
+  { source : slack_source
+  ; client_id : string
+  ; redirect_uri : string
+  }
+
+let slack_client_json { source; client_id; redirect_uri } =
+  let source = match source with Shared -> "shared" | App_specific -> "app" in
+  `Assoc [ "source", `String source; "id", `String client_id; "redirect", `String redirect_uri ]
+;;
+
+let slack_client_of_json (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc [ "source", `String kind; "id", `String client_id; "redirect", `String redirect_uri ] ->
+    let source =
+      match kind with "shared" -> Some Shared | "app" -> Some App_specific | _ -> None
+    in
+    Option.map (fun source -> { source; client_id; redirect_uri }) source
+  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+;;
+
 (* What a Slack link carries back ([Slack_link.taken]). *)
 type slack_link_taken =
   { nonce : string
   ; person : Authz_types.User_id.t
   ; session : Authz_types.Session_id.t
   ; return_to : slack_link_return
+  ; client : slack_client
   }
 
 let slack_link_json ~started_at_ms ~state (taken : slack_link_taken) : Yojson.Safe.t =
@@ -253,6 +279,7 @@ let slack_link_json ~started_at_ms ~state (taken : slack_link_taken) : Yojson.Sa
     ; person_field, `String (Authz_types.User_id.to_string taken.person)
     ; session_field, `String (Authz_types.Session_id.to_string taken.session)
     ; return_to_field, return_json taken.return_to
+    ; "client", slack_client_json taken.client
     ]
 ;;
 
@@ -334,6 +361,7 @@ let opened_of_json : Yojson.Safe.t -> opened option = function
       ; (person_name, `String person)
       ; (session_name, `String session)
       ; (return_to_name, return_to)
+      ; ("client", client)
       ]
     when String.equal flow_name flow_field
          && String.equal label slack_link_label
@@ -346,7 +374,8 @@ let opened_of_json : Yojson.Safe.t -> opened option = function
     let* person = Result.to_option (Authz_types.User_id.of_string person) in
     let* session = Result.to_option (Authz_types.Session_id.of_string session) in
     let* return_to = return_of_json return_to in
-    Some (Opened_slack_link { started_at_ms; state; taken = { nonce; person; session; return_to } })
+    let* client = slack_client_of_json client in
+    Some (Opened_slack_link { started_at_ms; state; taken = { nonce; person; session; return_to; client } })
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
@@ -466,19 +495,27 @@ module Slack_link = struct
     | Dashboard
     | Keeper of Authz_types.Engine_name.t * slack_installation
 
+  type source = slack_source = Shared | App_specific
+  type client = slack_client =
+    { source : source
+    ; client_id : string
+    ; redirect_uri : string
+    }
+
   type taken = slack_link_taken =
     { nonce : string
     ; person : Authz_types.User_id.t
     ; session : Authz_types.Session_id.t
     ; return_to : return_to
+    ; client : client
     }
 
-  let start t ~now_ms ~person ~session ~return_to =
+  let start t ~now_ms ~person ~session ~return_to ~client =
     let state = Random_id.hex ~bytes:random_bytes in
     let nonce = Random_id.hex ~bytes:random_bytes in
     match
       Sealed.of_string
-        (seal t (slack_link_json ~started_at_ms:now_ms ~state { nonce; person; session; return_to }))
+        (seal t (slack_link_json ~started_at_ms:now_ms ~state { nonce; person; session; return_to; client }))
     with
     | None -> Error Too_long
     | Some sealed -> Ok { sealed; state; nonce }

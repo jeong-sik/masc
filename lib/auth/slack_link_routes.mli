@@ -26,15 +26,16 @@
     Like {!Login_routes}, this module holds no HTTP type. No answer carries
     a token, a secret, a code or a Slack error. *)
 
-(** The Slack client of the installation, made once at boot. *)
+(** Immutable client choices made at boot, with a shared cache of
+    Slack's public issuer keys. *)
 type slack =
-  { client : Login_client.t
+  { clients : Slack_link_flow.clients
   ; cache : Oidc_slack_exchange.cache
   }
 
 (** What the routes share. [slack] is [None] when [config.json] names no
     Slack client: the page and the list still answer, so a person can see
-    and remove their links, and the start and the callback answer 404. *)
+    and remove their links. Personal sign-in and callback are unavailable. *)
 type t =
   { login : Login_routes.t
   ; slack : slack option
@@ -81,7 +82,9 @@ val list : t -> Authz_browser_request.request -> Login_routes.answer
 (** A manager starts registration with [{"keeper":"<engine>"}]. This
     seals the Keeper name, app ID and workspace from the verified
     installation and returns to its connection settings. It answers
-    503 with code [slack_keeper_app_unavailable] without a verified app.
+    503 with code [slack_keeper_app_unavailable] without a verified app
+    or [slack_keeper_login_unavailable] without a usable login client.
+    An app-specific client takes precedence over the shared client.
     A personal link takes an object with an optional ["return": "dashboard"]. The return names the screen the browser
     goes back to after the callback: the Slack tab of the dashboard
     ([/dashboard#/account/slack]) for ["dashboard"], and {!page_path} when it
@@ -89,8 +92,8 @@ val list : t -> Authz_browser_request.request -> Login_routes.answer
     ({!Oidc_login_transaction.Slack_link.return_to}) that {!Slack_link_page}
     maps to its constant paths, so no request names a place to go. The answer is a 200 [{"authorization_url": ...}] with the
     transaction cookie, which the caller then opens. A body that does not
-    parse, another member, or another return is a 400, a server without a
-    Slack client a 404. *)
+    parse, another member, or another return is a 400. Personal sign-in
+    without a shared Slack client is a 404. *)
 val start : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
 
 (** The transaction cookie and the query are what it reads: [state] once,

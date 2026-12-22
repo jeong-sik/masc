@@ -12,6 +12,15 @@
     The transport, the clock and the draws are arguments. This module does no
     I/O of its own; the zone writes the link. *)
 
+(** One shared client for personal links and installations without an
+    override. Each key in [apps] is the verified Slack app ID. *)
+type clients =
+  { shared : Login_client.t option
+  ; apps : (string * Login_client.t) list
+  }
+
+type start_error = Client_unavailable | Cookie_error of Oidc_login_transaction.start_error
+
 (** What a start gives the route: the sealed transaction for the cookie, and
     where to send the browser. *)
 type started =
@@ -23,12 +32,12 @@ type started =
     account that is linked is the one the ID token names. *)
 val start
   :  Oidc_login_transaction.t
-  -> Login_client.t
+  -> clients
   -> now:(unit -> Ptime.t)
   -> person:Authz_types.User_id.t
   -> session:Authz_types.Session_id.t
   -> return_to:Oidc_login_transaction.Slack_link.return_to
-  -> (started, Oidc_login_transaction.start_error) result
+  -> (started, start_error) result
 
 (** Why the browser that came back does not act for the person who started
     the link. *)
@@ -78,7 +87,9 @@ type opened =
     a trusted snapshot of the zone that the sealed session still acts for
     the sealed person, with the checks a browser session passes
     ({!Authz_browser_session.authenticate}) except the secret, which the
-    callback cannot read. It exchanges the code for the Slack account
+    callback cannot read. It checks the original installation, client
+    selection, client ID and redirect URI before exchanging a code. The
+    callback exchanges the code for the Slack account
     ({!Oidc_slack_exchange.identity}), checks the session again on a new
     snapshot, and links the account to the sealed person only if the
     session is still active at the record time.
@@ -105,7 +116,7 @@ val callback
   -> Oidc_slack_exchange.cache
   -> Oidc_login_transaction.t
   -> Authz_zone.t
-  -> Login_client.t
+  -> clients
   -> now:(unit -> Ptime.t)
   -> draw:(unit -> string)
   -> browser:Authz_types.User_id.t option

@@ -135,8 +135,8 @@ let readiness ~engine zone (_ : Httpun.Request.t) reqd =
     | Error (_ : Authz_zone.uncertain) -> not_ready ())
 ;;
 
-(* The owner signs in using the server's OpenID client. Only the app and
-   team from a currently available Keeper bot enter the transaction. *)
+(* Only a verified bot chooses the app-specific sign-in client and
+   the workspace. No browser-supplied app ID enters this choice. *)
 let slack_installation engine =
   let keeper_name = Authz_types.Engine_name.to_string engine in
   match Slack_apps.open_keeper_bot ~keeper_name with

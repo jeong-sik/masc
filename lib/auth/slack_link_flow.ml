@@ -7,6 +7,13 @@ module Transaction = Oidc_login_transaction
 module Subject = Authz_records.Subject
 module Revocation_state = Authz_records.Revocation_state
 
+type clients =
+  { shared : Login_client.t option
+  ; apps : (string * Login_client.t) list
+  }
+
+type start_error = Client_unavailable | Cookie_error of Transaction.start_error
+
 type started =
   { sealed : Transaction.Sealed.t
   ; authorization_url : string
@@ -16,12 +23,42 @@ type started =
    hundred thousand years. *)
 let ms_of instant = Float.to_int (Ptime.to_float_s instant *. 1000.)
 
-let start transactions client ~now ~person ~session ~return_to =
-  Transaction.Slack_link.start transactions ~now_ms:(ms_of (now ())) ~person ~session ~return_to
+module Link = Transaction.Slack_link
+
+(* A personal link always uses the shared client. The Keeper's verified
+   app ID is the only key into the operator's app registrations. *)
+let select clients return_to =
+  let app =
+    match return_to with
+    | Link.Keeper (_, app) -> List.assoc_opt app.app_id clients.apps
+    | Link.Page | Link.Dashboard -> None
+  in
+  match app with
+  | Some client -> Some (Link.App_specific, client)
+  | None -> Option.map (fun client -> Link.Shared, client) clients.shared
+;;
+
+let parameters source client : Link.client =
+  { source
+  ; client_id = Login_client.client_id client
+  ; redirect_uri = Login_client.redirect_uri client
+  }
+;;
+
+let start transactions clients ~now ~person ~session ~return_to =
+  let* source, client = Option.to_result ~none:Client_unavailable (select clients return_to) in
+  Link.start transactions ~now_ms:(ms_of (now ())) ~person ~session ~return_to
+    ~client:(parameters source client)
+  |> Result.map_error (fun error -> Cookie_error error)
   |> Result.map (fun (started : Transaction.Slack_link.started) ->
+    let team_id =
+      match return_to with
+      | Transaction.Slack_link.Keeper (_, app) -> Some app.team_id
+      | Page | Dashboard -> None
+    in
     { sealed = started.sealed
     ; authorization_url =
-        Exchange.authorization_url client ~state:started.state ~nonce:started.nonce
+        Exchange.authorization_url ?team_id client ~state:started.state ~nonce:started.nonce
     })
 ;;
 
@@ -60,7 +97,7 @@ let not_pending state subject error =
 let bound
   (state : Authz_state.t)
   ~now_ms
-  ({ person; session; nonce = _; return_to = _ } : Transaction.Slack_link.taken)
+  ({ person; session; nonce = _; return_to = _; client = _ } : Transaction.Slack_link.taken)
   ~browser
   =
   let* { Authz_session_state.user_id; secret_digest = _; issued_at_ms = _; status = _ } =
@@ -124,7 +161,7 @@ let link
   ~post
   cache
   zone
-  client
+  clients
   ~now
   ~draw
   ~browser
@@ -139,6 +176,23 @@ let link
     | Refused -> Error Refused_at_slack
   in
   let* () = still_bound zone ~now_ms taken ~browser in
+  (* The callback request cannot choose a client. In particular removing
+     an app-specific entry must not send its code to the shared client. *)
+  let* source, client =
+    Option.to_result ~none:Installation_changed (select clients taken.return_to)
+  in
+  let* () = check (parameters source client = taken.client) Installation_changed in
+  let installation_matches () =
+    match taken.return_to with
+    | Link.Page | Link.Dashboard -> true
+    | Link.Keeper (engine_name, expected) ->
+      (match installation engine_name with
+       | Some (current : Link.installation) ->
+         String.equal current.app_id expected.app_id
+         && Authz_types.Slack_team_id.equal current.team_id expected.team_id
+       | None -> false)
+  in
+  let* () = check (installation_matches ()) Installation_changed in
   let* identity =
     Exchange.identity ~get ~post cache ~now:instant ~now_ms client ~code ~nonce:taken.nonce
     |> Result.map_error (fun error -> Exchange_failed error)
@@ -157,13 +211,6 @@ let link
   let* (_ : Authz_types.Slack_link_id.t) =
     match taken.return_to with
     | Transaction.Slack_link.Keeper (engine_name, expected) ->
-      let installation_matches () =
-        match installation engine_name with
-        | Some (current : Transaction.Slack_link.installation) ->
-          String.equal current.app_id expected.app_id
-          && Authz_types.Slack_team_id.equal current.team_id expected.team_id
-        | None -> false
-      in
       let* () = check (installation_matches ()) Installation_changed in
       let* () =
         check (Authz_types.Slack_team_id.equal expected.team_id (Oidc_slack.team_id identity))
@@ -182,12 +229,12 @@ let link
   Ok ()
 ;;
 
-let callback ~installation ~get ~post cache transactions zone client ~now ~draw ~browser sealed ~state answer =
+let callback ~installation ~get ~post cache transactions zone clients ~now ~draw ~browser sealed ~state answer =
   let instant = now () in
   let now_ms = ms_of instant in
   Transaction.Slack_link.open_ transactions ~now_ms sealed ~state
   |> Result.map (fun (taken : Transaction.Slack_link.taken) ->
     { return_to = taken.return_to
-    ; linked = link ~installation ~get ~post cache zone client ~now ~draw ~browser ~instant ~now_ms taken answer
+    ; linked = link ~installation ~get ~post cache zone clients ~now ~draw ~browser ~instant ~now_ms taken answer
     })
 ;;

@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { saveProject, projectMidi } from './sequencer-files.mjs'
 import { validateProject } from './sequencer-project.mjs'
+import { validateSound } from './project-sound.mjs'
 import { editMidiSourceMeters, editMidiSourceTempos, midiSourceFromEvents, midiSourceInfo } from './midi-source.mjs'
 import { applySourceEdits, describePerformance, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
 
@@ -57,6 +58,7 @@ function boundedKind(doc) {
   if (doc.kind === 'midi-source') {
     const info = midiSourceInfo(doc)
     if (info.timing.kind !== 'ppq' || info.patterns > 1) throw new Error('Open this timing format in the native MIDI editor')
+    if (doc.sound !== undefined) validateSound(doc.sound)
     return 'midi'
   }
   throw new Error('Open this document in the native arrangement or MIDI2 editor')

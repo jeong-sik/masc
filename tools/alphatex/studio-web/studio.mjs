@@ -1424,6 +1424,8 @@ export function mountStudio(host, bridge) {
     const channel =
       kind === 'drums' ? 9 : Array.from({ length: 16 }, (_, i) => i).find((i) => i !== 9 && !channels.has(i))
     if (channel === undefined) throw new Error('새 파트에 쓸 MIDI 채널이 없습니다.')
+    // A phrase file keeps every part on a MIDI channel of its own, and drums have only one.
+    if (song.kind === 'phrase' && channels.has(channel)) throw new Error('이 곡에는 드럼 파트가 이미 있습니다. 그 파트에 음을 넣으세요.')
     // A drum overlay shares the source kit and must not send a program change.
     const patch = kind === 'drums' && channels.has(9) ? {} : { program }
     const part = { id: crypto.randomUUID(), name, ...patch, channel, notes: [] }

@@ -399,7 +399,9 @@ function readVlq(data: Uint8Array, start: number, end: number): { value: number;
   return { value, next: pos }
 }
 
-const GENERAL_MIDI_VOLUME = 100
+export const GENERAL_MIDI_VOLUME = 100
+const FULL_EXPRESSION = 127
+const PITCH_BEND_CENTER = 8192
 
 /**
  * Parse a Standard MIDI File (SMF Format 0 or 1) binary buffer into an
@@ -552,7 +554,15 @@ export function parseSmfBytes(
         if (cur + 1 >= chunkEnd) break
         const controller = bytes[cur++]! & 0x7f
         const value = bytes[cur++]! & 0x7f
-        handler.addControlChange(trackIdx, absTick, channel, controller as AlphaTabNs.midi.ControllerType, value)
+        const { ControllerType } = alphaTab.midi
+        if (controller === ControllerType.ResetControllers) {
+          // MIDI's reset (RP-015) keeps the channel's volume, pan, bank and bend
+          // range. AlphaSynth would set those too.
+          handler.addControlChange(trackIdx, absTick, channel, ControllerType.ExpressionControllerCoarse, FULL_EXPRESSION)
+          handler.addBend(trackIdx, absTick, channel, PITCH_BEND_CENTER)
+        } else {
+          handler.addControlChange(trackIdx, absTick, channel, controller as AlphaTabNs.midi.ControllerType, value)
+        }
       } else if (eventKind === 0xc0) {
         if (cur >= chunkEnd) break
         const program = bytes[cur++]! & 0x7f

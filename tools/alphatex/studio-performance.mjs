@@ -6,13 +6,14 @@ const endTrack = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
 
 // Edits of different notes are one change to the document. An edit starts a new
 // round when it needs the result of an earlier one: it names the same note, or
-// ties notes an earlier edit may have moved.
+// ties notes that an edit other than a tie may have moved.
 function editRounds(edits) {
   const rounds = []
   let round = null, named = new Set()
   for (const edit of edits) {
     const ids = [edit.id, edit.nextId].filter(id => id !== undefined)
-    if (!round || edit.kind === 'tie' || ids.some(id => named.has(id))) {
+    const moved = edit.kind === 'tie' && round?.some(({ kind }) => kind !== 'tie')
+    if (!round || moved || ids.some(id => named.has(id))) {
       rounds.push(round = [])
       named = new Set()
     }

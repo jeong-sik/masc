@@ -24,10 +24,8 @@ beforeEach(() => {
 })
 afterEach(() => { close?.(); close = undefined; document.body.replaceChildren(); vi.unstubAllGlobals() })
 
-it('plays, mutes and edits an opened song without asking the host again', async () => {
-  const midi = midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 })
-  const song = { id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
-    ...describePerformance({ kind: 'midi' }, midi) }
+/** The page with one opened song, and the pitches it played each time. */
+async function studio(song: { id: string }, firstTrack: string) {
   const heard: number[][] = []
   const host = document.createElement('main')
   document.body.append(host)
@@ -43,6 +41,7 @@ it('plays, mutes and edits an opened song without asking the host again', async 
     command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,
     remember() {}, recall() {}, playingState: playing,
     loadSoundFont: async () => new Uint8Array(),
+    previewMidi: () => ({ notes: [] }),
     readSmf: (bytes: Uint8Array) => midiSourcePattern(importMidiSource(bytes)),
     createSynth() {
       let changed: (event: { state: number }) => void = () => {}
@@ -50,13 +49,22 @@ it('plays, mutes and edits an opened song without asking the host again', async 
         positionChanged: { on() {} }, finished: { on() {} },
         stateChanged: { on(listener: typeof changed) { changed = listener } },
         loadSoundFont() {}, stop() {}, destroy() {}, pause() {},
-        loadMidiFile(file: { notes: { pitch: number }[] }) { heard.push(file.notes.map(note => note.pitch)) },
+        loadMidiFile(file: { notes: { pitch: number }[] }) {
+          if (file.notes.length) heard.push(file.notes.map(note => note.pitch))
+        },
         play() { changed({ state: playing }); return true },
       }
     },
   })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
-  await vi.waitFor(() => expect(field('trackName').textContent).toBe('Bass'))
+  await vi.waitFor(() => expect(field('trackName').textContent).toBe(firstTrack))
+  return { host, field, heard, command }
+}
+
+it('plays, mutes and edits an opened song without asking the host again', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 })
+  const { host, field, heard, command } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
   field('zoom').value = '4'
   field('zoom').dispatchEvent(new Event('change'))
   const roll = field('roll').querySelector('canvas')!
@@ -72,4 +80,26 @@ it('plays, mutes and edits an opened song without asking the host again', async 
   roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([61]))
   expect(new Set(command.mock.calls.map(([request]) => request.op))).toEqual(new Set(['list', 'open']))
+})
+
+it('plays a new part before it is saved, and gives a phrase no second drum part', async () => {
+  const kit = { id: 'kit', name: 'Kit', channel: 9, program: 0, level: 30, pan: 0, muted: false, solo: false,
+    notes: [{ id: 'snare', pitch: 38, tick: 0, duration: 240, velocity: 90 }] }
+  const midi = midiSourceFromTracks([[{ tick: 1920, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const { host, field, heard } = await studio({ id: 'phrase', title: 'Phrase', revision: 'r1', kind: 'phrase', source: null, midi,
+    ...describePerformance({ kind: 'midi' }, midi), tracks: [], parts: [kit] }, 'Kit')
+  const add = (instrument: string) => {
+    field('instrument').value = instrument
+    field('addTrack').click()
+  }
+  add('drums')
+  await vi.waitFor(() => expect(field('message').textContent).toContain('드럼 파트가 이미 있습니다'))
+  expect(host.querySelectorAll('[aria-label$="음소거"]')).toHaveLength(1)
+
+  add('bass')
+  await vi.waitFor(() => expect(field('trackName').textContent).toBe('Bass'))
+  field('pitch').value = '40'
+  field('insert').click()
+  field('play').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([38, 40]))
 })

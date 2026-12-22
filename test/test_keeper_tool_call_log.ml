@@ -3509,11 +3509,21 @@ let test_frontier_restarts_replaced_and_truncated_files () =
       (Index.equal_frontiers Index.empty_frontier replacement.retained))
 ;;
 
+(* Set the file's time apart from the write a test makes next. Two writes
+   within one tick of the file clock that keep the size read as one. *)
+let set_file_time_back path = Unix.utimes path 1. 1.
+
+(* Who reads the file after the rewrite. *)
+type second_reader =
+  | The_first_reader
+  | A_later_process  (** It took the file's recorded observation before the rewrite. *)
+  | A_later_process_that_read_it_all
+      (** The recorded observation no longer fit, so it read the file from its first byte. *)
+
 (* A rewrite that keeps the inode and the byte length of every row leaves the
    old frontier's offsets valid for the new rows. Only the generation tells
-   the two runs of the file apart. A [restarted] reader is a later process
-   that took the file's recorded observation before the rewrite. *)
-let test_frontier_restarts_a_same_inode_rewrite ~restarted ~grow ~rebuild () =
+   the two runs of the file apart. *)
+let test_frontier_restarts_a_same_inode_rewrite ~reader ~grow ~rebuild () =
   with_tmp_log (fun () ->
     let module Index = Keeper_tool_call_index in
     let store = log_store () in
@@ -3521,14 +3531,21 @@ let test_frontier_restarts_a_same_inode_rewrite ~restarted ~grow ~rebuild () =
       | Ok batch -> batch | Error detail -> Alcotest.fail detail in
     let names batch = tool_names (List.map (fun (row : _ Index.positioned) -> row.value) batch.Index.rows) in
     write_rows store ~keeper:"alice" ~count:4 ~base_ts:(Unix.gettimeofday ()) ~label:"aaa";
-    let first = read Index.empty_frontier in
-    Alcotest.(check int) "first read sees every row" 4 (List.length first.rows);
-    if restarted then (
-      Index.forget_for_ledger ~ledger_dir:(Dated_jsonl.base_dir store);
-      Alcotest.(check int) "the later process has nothing new to read" 0
-        (List.length (read first.frontier).rows));
     let path = match Keeper_tool_call_log.current_log_path () with
       | Some path -> path | None -> Alcotest.fail "missing fixture ledger path" in
+    set_file_time_back path;
+    let first = read Index.empty_frontier in
+    Alcotest.(check int) "first read sees every row" 4 (List.length first.rows);
+    let read_in_a_later_process () =
+      Index.forget_for_ledger ~ledger_dir:(Dated_jsonl.base_dir store);
+      Alcotest.(check int) "the later process has nothing new to read" 0
+        (List.length (read first.frontier).rows) in
+    (match reader with
+     | The_first_reader -> ()
+     | A_later_process -> read_in_a_later_process ()
+     | A_later_process_that_read_it_all ->
+       Unix.utimes path 2. 2.;
+       read_in_a_later_process ());
     let inode_before = (Unix.stat path).Unix.st_ino in
     let rewritten = String_util.replace_substring ~needle:"alice-aaa-" ~by:"alice-bbb-" (Fs_compat.load_file path) in
     let fd = Unix.openfile path [ Unix.O_WRONLY; Unix.O_TRUNC ] 0o600 in
@@ -3576,10 +3593,11 @@ let test_an_edited_line_in_an_append_only_file ~grow () =
     let read after = match Index.rows_after ~store ~keeper_name:"alice" ~after ~project:Option.some with
       | Ok batch -> batch | Error detail -> Alcotest.fail detail in
     write_rows store ~keeper:"alice" ~count:3 ~base_ts:(Unix.gettimeofday ()) ~label:"aaa";
-    let first = read Index.empty_frontier in
-    Alcotest.(check int) "first read sees every row" 3 (List.length first.rows);
     let path = match Keeper_tool_call_log.current_log_path () with
       | Some path -> path | None -> Alcotest.fail "missing fixture ledger path" in
+    set_file_time_back path;
+    let first = read Index.empty_frontier in
+    Alcotest.(check int) "first read sees every row" 3 (List.length first.rows);
     edit_first_row path;
     if grow then
       write_rows store ~keeper:"alice" ~count:1 ~base_ts:(Unix.gettimeofday ()) ~label:"new";
@@ -3752,7 +3770,10 @@ let test_a_read_hands_over_what_the_file_gained () =
    finished scanning. The scan's own reading cannot vouch for a prefix that
    changed under it, so the read that saw the change must not move the
    continuity on, and the next read takes every rewritten row as new
-   evidence. A row appended with the rewrite does not hide it. *)
+   evidence. A row appended with the rewrite does not hide it, and neither do
+   the rows appended before and after that read: had it moved the continuity
+   on, the next read would start from the last row it scanned, find that row
+   in place and hand over the last one alone. *)
 let test_frontier_restarts_a_rewrite_during_the_scan ~grow () =
   with_tmp_log (fun () ->
     let module Index = Keeper_tool_call_index in
@@ -3760,10 +3781,14 @@ let test_frontier_restarts_a_rewrite_during_the_scan ~grow () =
     let read after = match Index.rows_after ~store ~keeper_name:"alice" ~after ~project:Option.some with
       | Ok batch -> batch | Error detail -> Alcotest.fail detail in
     let names batch = tool_names (List.map (fun (row : _ Index.positioned) -> row.value) batch.Index.rows) in
-    write_rows store ~keeper:"alice" ~count:4 ~base_ts:(Unix.gettimeofday ()) ~label:"aaa";
+    let write ~count ~label =
+      write_rows store ~keeper:"alice" ~count ~base_ts:(Unix.gettimeofday ()) ~label in
+    write ~count:4 ~label:"aaa";
     let first = read Index.empty_frontier in
     let path = match Keeper_tool_call_log.current_log_path () with
       | Some path -> path | None -> Alcotest.fail "missing fixture ledger path" in
+    write ~count:1 ~label:"aaa-before";
+    set_file_time_back path;
     let grown = ref false in
     let rewrite_in_place ~path:_ =
       let rewritten =
@@ -3777,10 +3802,13 @@ let test_frontier_restarts_a_rewrite_during_the_scan ~grow () =
           (text_of_written_line (Row { name = "alice-new-0"; pad = 0 }) ^ "\n")) in
     (match Index.For_testing.recent_rows ~before_scan:rewrite_in_place ~store ~keeper_name:"alice" ~n:50 () with
      | Ok _ | Error _ -> ());
+    write ~count:1 ~label:"after";
     let second = read first.frontier in
     Alcotest.(check (list string)) "the rows rewritten during the scan are all new evidence"
-      ((if grow then [ "alice-new-0" ] else [])
-       @ [ "alice-bbb-3"; "alice-bbb-2"; "alice-bbb-1"; "alice-bbb-0" ]) (names second);
+      ([ "alice-after-0" ]
+       @ (if grow then [ "alice-new-0" ] else [])
+       @ [ "alice-bbb-before-0"; "alice-bbb-3"; "alice-bbb-2"; "alice-bbb-1"; "alice-bbb-0" ])
+      (names second);
     Alcotest.(check bool) "cached evidence of the old run is released" true
       (Index.equal_frontiers Index.empty_frontier second.retained))
 ;;
@@ -4438,13 +4466,20 @@ let () =
         ; eio_test "frontier restarts replaced and truncated files"
             test_frontier_restarts_replaced_and_truncated_files
         ; eio_test "frontier restarts a same-inode rewrite"
-            (test_frontier_restarts_a_same_inode_rewrite ~restarted:false ~grow:false ~rebuild:false)
+            (test_frontier_restarts_a_same_inode_rewrite ~reader:The_first_reader ~grow:false
+               ~rebuild:false)
         ; eio_test "frontier restarts a larger same-inode rewrite"
-            (test_frontier_restarts_a_same_inode_rewrite ~restarted:false ~grow:true ~rebuild:false)
+            (test_frontier_restarts_a_same_inode_rewrite ~reader:The_first_reader ~grow:true
+               ~rebuild:false)
         ; eio_test "a later process restarts a larger same-inode rewrite"
-            (test_frontier_restarts_a_same_inode_rewrite ~restarted:true ~grow:true ~rebuild:false)
+            (test_frontier_restarts_a_same_inode_rewrite ~reader:A_later_process ~grow:true
+               ~rebuild:false)
+        ; eio_test "a later process that read it all restarts a larger same-inode rewrite"
+            (test_frontier_restarts_a_same_inode_rewrite ~reader:A_later_process_that_read_it_all
+               ~grow:true ~rebuild:false)
         ; eio_test "frontier sees larger rewrite even after index loss"
-            (test_frontier_restarts_a_same_inode_rewrite ~restarted:false ~grow:true ~rebuild:true)
+            (test_frontier_restarts_a_same_inode_rewrite ~reader:The_first_reader ~grow:true
+               ~rebuild:true)
         ; eio_test "a grown file is checked from its last row"
             (test_an_edited_line_in_an_append_only_file ~grow:true)
         ; eio_test "a file that changed without growing is checked whole"

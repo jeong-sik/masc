@@ -95,7 +95,8 @@ type line_start =
 (* What this process last proved of a day file: while it reads as [stamp],
    [continuity]'s prefix is in it and no whole line lies past it. [stamp] is
    from before the scan: one from after it would also cover a row that landed
-   between the two, and no later read would look for that row. [last_row] is
+   between the two, and that row would not be read until the file changed
+   again. [last_row] is
    the last row of that prefix this process scanned, or the start of the file
    when it scanned none.
    [on_record] says whether the observation is also written beside its

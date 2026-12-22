@@ -89,10 +89,11 @@ val recent_rows :
 
     Advances the index over what the ledger gained since the last call, then
     reads and validates the rows it names back out of the ledger. A file that
-    was replaced or shortened, or that changed since the last read without
-    growing, is reindexed in full. In one that grew, an edit of an earlier
-    line is not looked for while the last row read is where it was, whichever
-    came first: the ledger is append-only.
+    was replaced or cut below what was read is reindexed in full. One that
+    changed without growing since the last read began is checked in full, and
+    reindexed when what was read is no longer there. In one that grew, an edit
+    of an earlier line is not looked for while the last row read is where it
+    was, whichever came first: the ledger is append-only.
 
     Reads take turns. An Eio caller waits for its turn as a suspended fiber:
     the wait takes no system thread, and no pool worker beyond the caller's

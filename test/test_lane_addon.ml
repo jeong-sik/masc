@@ -1208,6 +1208,45 @@ let test_activity_from_another_domain_reaches_the_owner () =
     detach config id;
     await_phase clock config id "detached")
 
+(* What makes an instance attached in run "world" private to [keeper]: its
+   binding reads a declaration whose webhook carries that Keeper's identity.
+   The declaration is off, so it needs no signing key and runs no worker. *)
+let private_source config dir keeper =
+  let directory = Filename.concat dir ".masc/config/lane-addons" in
+  Fs_compat.mkdir_p directory;
+  let package = Filename.concat dir "inbox.toml" in
+  write package {|id="inbox"
+revision="1"
+title="Inbox"
+image="fixture:1"
+command=["fixture"]
+contributions=["observe"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=4096
+[world.outputs.received]
+all_lanes=true
+|};
+  write (Filename.concat directory "inbox.toml") (Printf.sprintf {|id="inbox"
+enabled=false
+run_id="world"
+manifest_path=%S
+[binding]
+sources=[]
+[[webhooks]]
+id="receive"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="keeper",keeper=%S}
+output_id="received"
+secret_name="signing"
+|} package keeper);
+  ignore (unwrap (Runtime.reconcile_configuration ~config ~directory));
+  `Assoc ["sources",`List [`Assoc ["source_id",`String "inbox";"kind",`String "lane_output";
+    "installation_id",`String "inbox";"selection",`String "latest_completed"]]]
+
 let test_mcp_attribution_does_not_authorize_private_lane () =
   with_fixture (fun env sw config dir _state ->
     ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
@@ -1217,14 +1256,9 @@ let test_mcp_attribution_does_not_authorize_private_lane () =
     let meta_path = Keeper_types_profile.keeper_meta_path config owner in
     Fs_compat.mkdir_p (Filename.dirname meta_path);
     Fs_compat.save_file meta_path (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
-    let run_id = "mcp-private-" ^ Store.digest dir in
-    Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-      ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.;
     let id = unwrap (Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Attach
       (`Assoc ["manifest_path",`String (manifest dir "good");"run_id",`String "world";
-        "binding",`Assoc ["sources",`List [`Assoc ["source_id",`String "fusion";
-          "kind",`String "fusion_run";"run_id",`String run_id]]]])) |> text "instance_id" in
+        "binding",private_source config dir owner])) |> text "instance_id" in
     let clock = Eio.Stdenv.clock env in
     await clock (fun () -> int "observation_seq" (instance config id) = 1);
     let owner_view = unwrap (Runtime.dispatch ~caller:owner ~config
@@ -1266,70 +1300,11 @@ let test_mcp_attribution_does_not_authorize_private_lane () =
         detach config id;
         await_phase clock config id "detached"))
 
-let test_fusion_status_hint_wakes_only_its_bound_run () =
-  with_fixture (fun env _sw config dir _state ->
-    let watcher run_id =
-      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-        ~keeper:"fixture-owner" ~preset:"default" ~roster:Fusion_types.preset_roster
-        ~topology:Fusion_types.Simple ~started_at:1.;
-      unwrap (Runtime.dispatch ~caller:"fixture-owner" ~config ~operation:Runtime.Attach (`Assoc [
-        "manifest_path",`String (manifest dir "good");"run_id",`String "world";
-        "binding",`Assoc ["sources",`List [`Assoc [
-          "source_id",`String "fusion";"kind",`String "fusion_run";
-          "run_id",`String run_id]]]])) |> text "instance_id" in
-    let one = watcher "fusion-one" and two = watcher "fusion-two" in
-    let clock = Eio.Stdenv.clock env in
-    let request caller operation fields = Runtime.dispatch ~caller ~config ~operation (`Assoc fields) in
-    let inspect_owned id = unwrap (request "fixture-owner" Runtime.Inspect ["instance_id",`String id])
-      |> member "instances" |> Yojson.Safe.Util.to_list |> List.hd in
-    let seq id = int "observation_seq" (inspect_owned id) in
-    await clock (fun () -> seq one=1 && seq two=1);
-    let foreign = unwrap (request "another-keeper" Runtime.Inspect []) in
-    check Alcotest.int "foreign inspect enumerates no private instances" 0
-      (member "instances" foreign |> Yojson.Safe.Util.to_list |> List.length);
-    check Alcotest.int "foreign inspect exposes no private rows" 0
-      (member "rows" foreign |> Yojson.Safe.Util.to_list |> List.length);
-    let foreign_slice = unwrap (request "another-keeper" Runtime.Slice ["run_id",`String "world"]) in
-    check Alcotest.int "foreign retained slice exposes no private rows" 0
-      (member "rows" foreign_slice |> Yojson.Safe.Util.to_list |> List.length);
-    let denied operation fields =
-      match Lane_addon_runtime.dispatch ~caller:"another-keeper"
-          ~access:(Lane_addon_sources.Keeper "another-keeper") ~config ~operation
-          (`Assoc (("instance_id",`String one)::fields)) with
-      | Error (Runtime.Request_rejected detail) ->
-          check string "private instance is denied before read or mutation"
-            "Lane instance is unavailable to this caller" detail
-      | Error (Runtime.Policy_rejected detail) ->
-          failf "access denial became policy rejection: %s" detail
-      | Error (Runtime_failed detail) -> failf "access denial became runtime failure: %s" detail
-      | Ok _ -> fail "another Keeper read or mutated private evidence" in
-    List.iter (fun (operation,fields) -> denied operation fields)
-      [Runtime.Evidence,["row_ids",`List []]; Runtime.Observe,[]; Runtime.Detach,[];
-       Runtime.Act,["expected_incarnation",`String one;"request_id",`String "foreign";"action",`Assoc []];
-       Runtime.Action_status,["request_id",`String "foreign"]];
-    Runtime.notify_fusion_run ~run_id:"fusion-one";
-    await clock (fun () -> seq one=2);
-    check Alcotest.int "another Fusion binding did not run" 1 (seq two);
-    List.iter (fun id -> ignore (unwrap (request "fixture-owner" Runtime.Detach ["instance_id",`String id]))) [one;two];
-    List.iter (fun id -> await clock (fun () -> phase (inspect_owned id) = "detached")) [one;two];
-    Runtime.For_testing.reset ();
-    let owner_slice = unwrap (request "fixture-owner" Runtime.Slice ["run_id",`String "world"]) in
-    check bool "owner can read durable evidence after restart" true
-      (member "rows" owner_slice |> Yojson.Safe.Util.to_list <> []);
-    let foreign_slice = unwrap (request "another-keeper" Runtime.Slice ["run_id",`String "world"]) in
-    check Alcotest.int "durable ownership still hides private rows after restart" 0
-      (member "rows" foreign_slice |> Yojson.Safe.Util.to_list |> List.length))
-
-let test_private_fusion_reads_survive_retirement () = with_fixture (fun env _sw config dir _state ->
+let test_private_reads_survive_retirement () = with_fixture (fun env _sw config dir _state ->
   let owner = "private-owner" and foreign = "private-reader" in
-  let run_id = "private-fusion-" ^ Store.digest dir in
-  Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-    ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
-    ~topology:Fusion_types.Simple ~started_at:1.;
   let call caller operation fields = Runtime.dispatch ~caller ~config ~operation (`Assoc fields) in
   let id = unwrap (call owner Runtime.Attach ["manifest_path",`String (manifest dir "good");
-    "run_id",`String "private-world";"binding",`Assoc ["sources",`List [`Assoc [
-      "source_id",`String "fusion";"kind",`String "fusion_run";"run_id",`String run_id]]]])
+    "run_id",`String "world";"binding",private_source config dir owner])
     |> text "instance_id" in
   let clock = Eio.Stdenv.clock env in
   await clock (fun () -> int "observation_seq" (instance config id) = 1);
@@ -1415,17 +1390,10 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
     Fun.protect ~finally:(fun () ->
       List.iter Client_registry_eio.unregister_mcp_session
         [anonymous_session; owner_session; foreign_session; operator_session]) (fun () ->
-      let run_id = "mcp-private-" ^ Store.digest dir in
-      Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-        ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
-        ~topology:Fusion_types.Simple ~started_at:1.;
-      let binding = `Assoc ["sources", `List [`Assoc [
-        "source_id", `String "fusion"; "kind", `String "fusion_run";
-        "run_id", `String run_id]]] in
       let id = unwrap (Lane_addon_runtime.dispatch ~caller:owner
         ~access:(Lane_addon_sources.Keeper owner) ~config ~operation:Runtime.Attach
         (`Assoc ["manifest_path", `String (manifest dir "good");
-          "run_id", `String "mcp-private-world"; "binding", binding])
+          "run_id", `String "world"; "binding", private_source config dir owner])
         |> Result.map_error Lane_addon_runtime.error_to_string)
         |> text "instance_id" in
       let clock = Eio.Stdenv.clock env in
@@ -1502,14 +1470,9 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
 let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun env _ config dir _ ->
   let owner = "private-broadcast-owner" in
   ignore (Workspace.init config ~agent_name:(Some owner));
-  let run_id = "private-broadcast-" ^ Store.digest dir in
-  Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-    ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
-    ~topology:Fusion_types.Simple ~started_at:1.;
   let id = Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Attach
-    (`Assoc ["manifest_path",`String (manifest dir "good");"run_id",`String "private-world";
-      "binding",`Assoc ["sources",`List [`Assoc ["source_id",`String "fusion";
-        "kind",`String "fusion_run";"run_id",`String run_id]]]]) |> unwrap |> text "instance_id" in
+    (`Assoc ["manifest_path",`String (manifest dir "good");"run_id",`String "world";
+      "binding",private_source config dir owner]) |> unwrap |> text "instance_id" in
   let clock = Eio.Stdenv.clock env in
   await clock (fun () -> int "observation_seq" (instance config id) = 1);
   let selected = Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect
@@ -2942,11 +2905,9 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     test_broadcast_retry_reconciles_receipt_during_slow_fanout;
   test_case "Broadcast intention and failed commit retain exact evidence" `Quick
     test_broadcast_pending_commit_recovers_same_identity;
-  test_case "Fusion read ownership survives retirement and restart" `Quick test_private_fusion_reads_survive_retirement;
+  test_case "private read ownership survives retirement and restart" `Quick test_private_reads_survive_retirement;
   test_case "MCP attribution never grants private Lane authority" `Quick
     test_mcp_attributed_name_is_not_private_lane_authority;
-  test_case "Fusion state hint wakes only the exact run binding" `Quick
-    test_fusion_status_hint_wakes_only_its_bound_run;
   test_case "a human MSX press wakes machine watchers exactly once" `Quick
     test_human_press_wakes_machine_watchers_once;
   test_case "a human MSX load wakes machine watchers exactly once" `Quick

@@ -785,276 +785,69 @@ let test_snapshot_file_and_post_tool_use_agree () =
     await clock (fun () ->
       text "kind" (member "phase" (instance config id)) = "detached"))
 
-let fusion_source run_id = Printf.sprintf
-  {|[{source_id="fusion",kind="fusion_run",run_id=%S}]|} run_id
-let register_private_run root owner =
-  let run_id = "privacy-" ^ Store.digest root in
-  Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-    ~keeper:owner ~preset:"default" ~roster:Fusion_types.preset_roster
-    ~topology:Fusion_types.Simple ~started_at:1.; run_id
+(* A declaration only [keeper] may read: its webhook carries that Keeper's
+   identity. It is off, so it needs no signing key and runs no worker. What
+   reads its output is private to the same Keeper. *)
+let declare_private ?(run="world") root directory id keeper =
+  let package = manifest ~name:"inbox"
+    ~outputs:"[world.outputs.received]\nall_lanes=true\n" root in
+  let path = Filename.concat directory (id ^ ".toml") in
+  write path (Printf.sprintf {|id=%S
+enabled=false
+run_id=%S
+manifest_path=%S
+[binding]
+sources=[]
+[[webhooks]]
+id="receive"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="keeper",keeper=%S}
+output_id="received"
+secret_name="signing"
+|} id run package keeper); path
 let test_private_visibility_crosses_declared_output_graph () = with_fixture (fun clock config root directory received _ ->
-  let owner = "fusion-owner" in
-  let run_id = register_private_run root owner in
+  let owner = "inbox-owner" in
   let package = manifest root in
-  let source_path = declare directory package "z-private" (fusion_source run_id) in
+  let source_path = declare_private root directory "z-private" owner in
   (* The consumers inherit the owner's visibility through the graph, so only
      the operator's line attaches them (RFC lane-declaration-operator-authority
      3.2). They still read as the owner. *)
   ignore (declare ~operator_authority:true directory package "a-consumer" (edge "z-private"));
   ignore (declare ~operator_authority:true directory package "b-consumer" (edge "a-consumer"));
   reconcile config directory;
-  let ids = List.map (fun name -> active config name |> text "instance_id")
-    ["z-private";"a-consumer";"b-consumer"] in
-  List.iter (fun id -> await clock (fun () -> Option.is_some (completed received id))) (List.tl ids);
+  let first = active config "a-consumer" |> text "instance_id"
+  and second = active config "b-consumer" |> text "instance_id" in
+  await clock (fun () -> Option.is_some (completed received second));
   let view caller = Runtime.dispatch ~caller ~config ~operation:Runtime.Inspect (`Assoc []) |> unwrap in
-  check int "authoritative source owner sees all configured derivatives" 3 (view owner |> list "instances" |> List.length);
+  check int "the source's Keeper sees all configured derivatives" 2 (view owner |> list "instances" |> List.length);
   check int "foreign reader sees no private derivatives" 0 (view "foreign" |> list "instances" |> List.length);
   check int "foreign inventory omits private declaration identity" 0
     (view "foreign" |> member "configuration" |> list "declarations" |> List.length);
   List.iter (fun id ->
     let stored = view owner |> list "instances" |> List.find (fun row -> text "instance_id" row = id) in
-    check string "durable policy retains authoritative Fusion owner through graph" owner
-      (stored |> member "visibility" |> text "keeper")) ids;
+    check string "durable policy retains the source's Keeper through graph" owner
+      (stored |> member "visibility" |> text "keeper")) [first;second];
   let document access = Lane_addon_runtime.read_declaration ~access ~config
     (`Assoc ["source_path",`String source_path]) in
-  check bool "owner can read own saved declaration" true
+  check bool "the Keeper reads its own declaration" true
     (Result.is_ok (document (Lane_addon_sources.Keeper owner)));
   check bool "foreign declaration read is refused" true
-    (Result.is_error (document (Lane_addon_sources.Keeper "foreign")));
-  let new_source = Printf.sprintf {|id="keeper-saved"
-run_id="world"
-manifest_path=%S
-[binding]
-sources=%s
-|} package (fusion_source run_id) in
-  let save access = Lane_addon_runtime.save_declaration ~access ~config
-    (`Assoc ["mode",`String "create";"file_name",`String "keeper-saved.toml";"source_text",`String new_source]) in
-  check bool "unauthenticated access cannot save an owned-looking Fusion declaration" true
-    (Result.is_error (save Lane_addon_sources.Unauthenticated));
-  check bool "foreign Keeper cannot persist a private declaration" true
-    (Result.is_error (save (Lane_addon_sources.Keeper "foreign")));
-  check bool "actual owner can save the configuration" true
-    (Result.is_ok (save (Lane_addon_sources.Keeper owner)));
-  reconcile config directory;
-  let saved = active config "keeper-saved" |> text "instance_id" in
-  check bool "operator reconciliation preserves saving Keeper read access" true
-    (Result.is_ok (Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect
-      (`Assoc ["instance_id",`String saved])));
-  let saved_path = Filename.concat directory "keeper-saved.toml" in
-  write saved_path "id = [";
-  reconcile config directory;
-  let saved_document access = Lane_addon_runtime.read_declaration ~access ~config
-    (`Assoc ["source_path",`String saved_path]) in
-  let broken = saved_document (Lane_addon_sources.Keeper owner) in
-  let current_revision = Store.digest "id = [" in
-  check bool "prior ownership does not disclose unadmitted malformed bytes" true
-    (Result.is_error broken);
-  check bool "foreign Keeper cannot read malformed private bytes" true
-    (Result.is_error (saved_document (Lane_addon_sources.Keeper "foreign")));
-  let repair access = Lane_addon_runtime.save_declaration ~access ~config
-    (`Assoc ["mode",`String "save";"file_name",`String "keeper-saved.toml";
-      "expected_source_revision",`String current_revision;
-      "source_text",`String new_source]) in
-  check bool "foreign Keeper cannot repair another owner's malformed declaration" true
-    (Result.is_error (repair (Lane_addon_sources.Keeper "foreign")));
-  let unowned_path = Filename.concat directory "unowned.toml" in
-  write unowned_path "id = [";
-  check bool "malformed file without an applied owner grants no raw read" true
-    (Result.is_error (Lane_addon_runtime.read_declaration
-      ~access:(Lane_addon_sources.Keeper owner) ~config
-      (`Assoc ["source_path",`String unowned_path])));
-  check bool "malformed file without an applied owner grants no replacement" true
-    (Result.is_error (Lane_addon_runtime.save_declaration
-      ~access:(Lane_addon_sources.Keeper owner) ~config
-      (`Assoc ["mode",`String "save";"file_name",`String "unowned.toml";
-        "expected_source_revision",`String (Lane_addon_store.digest "id = [");
-        "source_text",`String new_source])));
-  check bool "applied owner can commit corrected declaration with exact CAS" true
-    (Result.is_ok (repair (Lane_addon_sources.Keeper owner)));
-  check string "repair wrote the authorized bytes" new_source
-    (In_channel.with_open_bin saved_path In_channel.input_all))
+    (Result.is_error (document (Lane_addon_sources.Keeper "foreign"))))
 
-let test_configured_fusion_rechecks_owner_before_capture () = with_fixture (fun clock config root directory received _ ->
-  let owner = "initial-owner" in
-  let run_id = register_private_run root owner in
-  ignore (declare directory (manifest root) "private-source" (fusion_source run_id));
-  reconcile config directory;
-  let id = active config "private-source" |> text "instance_id" in
-  await clock (fun () -> member "observation_seq" (instance config id) <> `Int 0);
-  let before = instance config id in
-  let sequence = member "observation_seq" before in
-  check string "configured capture is bound to retained private owner" owner
-    (before |> member "source_access" |> text "keeper");
-  Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-    ~keeper:"replacement-owner" ~preset:"default" ~roster:Fusion_types.preset_roster
-    ~topology:Fusion_types.Simple ~started_at:2.;
-  Runtime.notify_fusion_run ~run_id;
-  await clock (fun () -> member "observation_seq" (instance config id) <> sequence);
-  let denied = require_some "missing refused source envelope" (source received id) in
-  check bool "changed owner becomes explicitly incomplete input" false
-    (member "complete" denied |> Yojson.Safe.Util.to_bool);
-  check int "worker receives no replacement owner's observations" 0
-    (list "observations" denied |> List.length);
-  check string "the source reports its actual ownership refusal"
-    "Fusion run is unavailable to this caller" (text "detail" denied))
-
-let test_operator_attached_private_fusion_rechecks_owner () = with_fixture (fun clock config root _directory received _ ->
-  let owner = "dynamic-owner" in
-  let run_id = register_private_run root owner in
-  let binding = `Assoc ["sources",`List [`Assoc [
-    "source_id",`String "fusion";"kind",`String "fusion_run";
-    "run_id",`String run_id]]] in
-  let attached = Runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
-    ~config ~operation:Runtime.Attach (`Assoc [
-      "manifest_path",`String (manifest root);"run_id",`String "world";
-      "binding",binding]) |> unwrap in
-  let id = text "instance_id" attached in
-  await clock (fun () -> member "observation_seq" (instance config id) <> `Int 0);
-  let before = instance config id in
-  check string "operator attach retains private source owner" owner
-    (before |> member "source_access" |> text "keeper");
-  let sequence = member "observation_seq" before in
-  Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-    ~keeper:"replacement-owner" ~preset:"default" ~roster:Fusion_types.preset_roster
-    ~topology:Fusion_types.Simple ~started_at:2.;
-  Runtime.notify_fusion_run ~run_id;
-  await clock (fun () -> member "observation_seq" (instance config id) <> sequence);
-  let denied = require_some "missing dynamic refusal envelope" (source received id) in
-  let retained = Runtime.dispatch ~caller:owner ~config ~operation:Runtime.Inspect
-    (`Assoc ["instance_id",`String id]) |> unwrap in
-  check bool "original owner retains access to old private evidence" true
-    (list "instances" retained <> []);
-  check bool "replacement owner is not captured by old private attachment" false
-    (member "complete" denied |> Yojson.Safe.Util.to_bool);
-  check int "replacement owner's observations stay private" 0
-    (list "observations" denied |> List.length);
-  check string "dynamic worker names ownership refusal"
-    "Fusion run is unavailable to this caller" (text "detail" denied);
-  ignore (Runtime.dispatch ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
-    ~config ~operation:Runtime.Detach (`Assoc ["instance_id",`String id]) |> unwrap);
-  await clock (fun () -> text "kind" (member "phase" (instance config id)) = "detached"))
-
-let test_restart_refuses_a_run_whose_owner_changed () =
-  with_fixture (fun clock config root directory received _stopped ->
-    let run_id = register_private_run root "admitted-owner" in
-    let package = manifest root in
-    let path = declare directory package "restart-private" (fusion_source run_id) in
-    let bytes = Fs_compat.load_file path in
-    reconcile config directory;
-    let old = active config "restart-private" |> text "instance_id" in
-    await clock (fun () -> Option.is_some (completed received old));
-    ignore (dispatch config Runtime.Detach ["instance_id",`String old]);
-    await clock (fun () -> text "kind" (member "phase" (instance config old)) = "detached");
-    write path bytes;
-    Fusion_run_registry.register_running (Fusion_run_registry.global ()) ~run_id
-      ~keeper:"replacement-owner" ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:99.;
-    Runtime.For_testing.reset ();
-    (* The kept visibility names the admitted owner and the registry now names
-       another. The unchanged bytes name neither as their saver, and a marked
-       file would still read as the admitted owner, so nothing attaches (RFC
-       lane-declaration-operator-authority 3.2). *)
-    let status = Runtime.reconcile_configuration ~config ~directory |> unwrap in
-    let messages = list "issues" status |> List.filter_map (fun issue ->
-      if text "source_path" issue = path then Some (text "message" issue) else None) in
-    check Alcotest.(list string) "restart names the owner mismatch, not the operator's line"
-      ["none of the binding's Fusion runs belongs to the Keeper its visibility names"] messages;
-    check bool "restart attaches no worker for either owner" false
-      (inspect config |> list "instances" |> List.exists (fun json ->
-        text "kind" (member "phase" json) <> "detached"
-        && text "id" (member "configuration" json) = "restart-private")))
-
-let test_saved_document_keeps_repair_authority_after_source_eviction () =
-  with_fixture (fun clock config root directory _received _ ->
-    let owner = "repair-owner" in
-    let old_run = register_private_run root owner in
-    let package = manifest root in
-    let source run = Printf.sprintf {|id="owned-document"
-run_id="world"
-manifest_path=%S
-[binding]
-sources=%s
-|} package (fusion_source run) in
-    let save ?revision bytes = Lane_addon_runtime.save_declaration
-      ~access:(Lane_addon_sources.Keeper owner) ~config (`Assoc ([
-        "mode",`String (if Option.is_none revision then "create" else "save");
-        "file_name",`String "owned.toml"; "source_text",`String bytes] @
-        Option.fold ~none:[] ~some:(fun value -> ["expected_source_revision",`String value]) revision)) in
-    let require_document = function Ok value -> value | Error error -> fail error.Lane_addon_declaration.message in
-    ignore (save (source old_run) |> require_document);
-    let path = Filename.concat directory "owned.toml" in
-    let read keeper = Lane_addon_runtime.read_declaration
-      ~access:(Lane_addon_sources.Keeper keeper) ~config (`Assoc ["source_path",`String path]) in
-    let operator_path = declare directory package "operator-created" (fusion_source old_run) in
-    reconcile config directory;
-    let registry = Fusion_run_registry.global () in
-    Fusion_run_registry.mark_completed registry ~run_id:old_run ~outcome:Fusion_run_registry.Succeeded;
-    for index = 1 to Fusion_run_registry.max_completed_retained do
-      Eio.Time.sleep clock 0.001;
-      let run_id = old_run ^ "/newer/" ^ string_of_int index in
-      Fusion_run_registry.register_running registry ~run_id ~keeper:owner ~preset:"default"
-        ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:(float_of_int index +. 100.);
-      Fusion_run_registry.mark_completed registry ~run_id ~outcome:Fusion_run_registry.Succeeded
-    done;
-    check bool "original source has left bounded registry" true
-      (Option.is_none (Fusion_run_registry.get registry ~run_id:old_run));
-    check string "durable owner can read after source eviction" (source old_run)
-      (read owner |> require_document |> text "source_text");
-    check bool "foreign Keeper cannot read an owned document" true (Result.is_error (read "foreign"));
-    let foreign_run = register_private_run (root ^ "/foreign") "foreign" in
-    write path (source foreign_run);
-    check bool "unadmitted foreign Fusion source cannot inherit the old owner's read" true
-      (Result.is_error (read owner));
-    check bool "repair cannot submit another Keeper's live source" true
-      (Result.is_error (save ~revision:(Store.digest (source foreign_run)) (source foreign_run)));
-    write path (source old_run);
-    let malformed_foreign = source foreign_run ^ "\n[unrelated]\nvalue = [" in
-    write path malformed_foreign;
-    check bool "malformed foreign replacement cannot reveal current bytes" true
-      (Result.is_error (read owner));
-    let malformed = "id = \"unfinished" in
-    write operator_path malformed;
-    check bool "operator-created malformed replacement is not disclosed to prior owner" true
-      (Result.is_error (Lane_addon_runtime.read_declaration
-        ~access:(Lane_addon_sources.Keeper owner) ~config
-        (`Assoc ["source_path",`String operator_path])));
-    write path malformed;
-    check bool "unadmitted malformed source remains unreadable to prior owner" true
-      (Result.is_error (read owner));
-    let next_run = register_private_run (root ^ "/replacement") owner in
-    (match save ~revision:(Store.digest "stale") (source next_run) with
-     | Error error -> check bool "repair conflict does not return current bytes" true
-         (Option.is_none error.Lane_addon_declaration.current)
-     | Ok _ -> fail "stale repair replaced a changed document");
-    ignore (save ~revision:(Store.digest malformed) (source next_run) |> require_document);
-    check string "repair can replace a pruned source" (source next_run)
-      (read owner |> require_document |> text "source_text");
-    write path (source foreign_run);
-    let final_run = register_private_run (root ^ "/after-stale") owner in
-    let final_source = source final_run in
-    (match save ~revision:(Store.digest "stale") final_source with
-     | Error error -> check bool "failed repair keeps current body private" true
-         (Option.is_none error.Lane_addon_declaration.current)
-     | Ok _ -> fail "stale repair replaced a changed document");
-    check bool "stale repair never admits foreign bytes as readable prior" true
-      (Result.is_error (read owner));
-    ignore (save ~revision:(Store.digest (source foreign_run)) final_source |> require_document);
-    check string "exact repair after stale refusal restores owned bytes" final_source
-      (read owner |> require_document |> text "source_text"))
-
-let test_pending_document_owner_rejects_replaced_source () =
+let test_document_owner_reads_only_the_bytes_on_record () =
   with_fixture (fun _clock config root directory _received _ ->
     let package = manifest root in
-    let path = declare directory package "pending-owner" "[]" in
+    let path = declare directory package "owned-document" "[]" in
     let bytes = Fs_compat.load_file path in
     let store_root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
-    unwrap (Lane_addon_document_owner.prepare ~root:store_root ~source_path:path ~keeper:"owner"
-      ~prior_revision:None ~proposed_revision:(Store.digest bytes));
+    unwrap (Lane_addon_document_owner.assign ~root:store_root ~source_path:path ~keeper:"owner"
+      ~source_revision:(Store.digest bytes));
     let read () = Lane_addon_runtime.read_declaration
       ~access:(Lane_addon_sources.Keeper "owner") ~config (`Assoc ["source_path",`String path]) in
-    check bool "pending admission authorizes only exact proposed bytes" true (Result.is_ok (read ()));
+    check bool "the owner reads the bytes on record" true (Result.is_ok (read ()));
     write path (bytes ^ "\nforeign = true\n");
-    check bool "uncommitted ownership cannot adopt replacement bytes" true (Result.is_error (read ()));
+    check bool "ownership does not carry over to replacement bytes" true (Result.is_error (read ()));
     write path bytes;
     let journal = Filename.concat store_root (Filename.concat "declaration-owners" (Store.digest path ^ ".jsonl")) in
     Out_channel.with_open_gen [Open_wronly;Open_append;Open_binary] 0o600 journal (fun out -> output_string out "{");
@@ -1069,14 +862,13 @@ let test_shared_consumer_refuses_new_private_producer () = with_fixture (fun clo
   await clock (fun () -> Option.is_some (completed received consumer));
   let old = require_some "no initial shared producer" (completed received consumer) in
   let old_instance = text "instance_id" (member "producer" old) in
-  let run_id = register_private_run root "new-private-owner" in
-  ignore (declare directory package "z-producer" (fusion_source run_id));
+  ignore (declare_private root directory "z-source" "new-private-owner");
+  ignore (declare ~operator_authority:true directory package "z-producer" (edge "z-source"));
   reconcile config directory;
   await clock (fun () -> text "kind" (member "phase" (instance config old_instance)) = "detached");
   reconcile config directory;
   let replacement = active config "z-producer" |> text "instance_id" in
   await clock (fun () -> Option.is_some (source received replacement));
-  Runtime.notify_fusion_run ~run_id;
   ignore (Runtime.dispatch ~config ~operation:Runtime.Observe (`Assoc ["instance_id",`String consumer]) |> unwrap);
   await clock (fun () -> match source received consumer with
     | Some source -> member "complete" source = `Bool false && list "observations" source = []
@@ -1154,8 +946,8 @@ max_reply_bytes=16384
    under it, for the callers that read the declaration and for no one else.
    A refused declaration that is not a browser's is not named, and neither is
    a browser declaration that is switched off, whatever is recorded under it.
-   The private declaration reads a Fusion run of its owner, so only that
-   Keeper and the operator read it. *)
+   The private declaration reads another that only its Keeper may read, so only
+   that Keeper and the operator read it. *)
 let test_an_unapplied_browser_declaration_says_why () =
   with_fixture (fun _clock config root directory _received _stopped ->
     let nothing = "no browser Add-on is attached" in
@@ -1216,9 +1008,9 @@ sources=[]
       check string "neither is named: the plain sentence" nothing (connect operator));
     Unix.unlink off;
     Unix.unlink shared;
-    let owner = "fusion-owner" in
-    ignore (declare ~run:"browsers" directory (browser_manifest root) "private-browser"
-      (fusion_source (register_private_run root owner)));
+    let owner = "inbox-owner" in
+    ignore (declare_private ~run:"browsers" root directory "private-inbox" owner);
+    ignore (declare ~run:"browsers" directory (browser_manifest root) "private-browser" (edge "private-inbox"));
     reconcile config directory;
     List.iter (fun (who, access) ->
       check bool (who ^ " reads why the private declaration is not applied") true
@@ -1267,17 +1059,12 @@ let () = run "TOML cross-Lane composition" ["world inputs",[
     test_a_declaration_with_an_installation_is_not_named;
   test_case "namespaced output and oversized worker replies honor declared capacity" `Quick
     test_namespaced_output_fits_declared_capacity;
-  test_case "restart refuses a Fusion run whose owner changed" `Quick test_restart_refuses_a_run_whose_owner_changed;
-  test_case "admitted declarations survive source eviction without authorizing replacement bytes" `Quick
-    test_saved_document_keeps_repair_authority_after_source_eviction;
-  test_case "pending document owner cannot adopt replacement bytes" `Quick
-    test_pending_document_owner_rejects_replaced_source;
+  test_case "a document owner reads only the bytes on record" `Quick
+    test_document_owner_reads_only_the_bytes_on_record;
   test_case "private visibility survives declared output graph" `Quick test_private_visibility_crosses_declared_output_graph;
   test_case "shared consumer refuses replacement with private producer" `Quick test_shared_consumer_refuses_new_private_producer;
   test_case "host namespace expansion respects the declared observation envelope" `Quick
     test_namespace_expansion_respects_host_capacity;
-  test_case "configured Fusion capture rechecks its retained owner" `Quick test_configured_fusion_rechecks_owner_before_capture;
-  test_case "operator-attached private Fusion rechecks owner" `Quick test_operator_attached_private_fusion_rechecks_owner;
   test_case "native input history crosses worker and survives Detach" `Quick
     test_native_msx_history_crosses_worker_freeze_and_detach;
   test_case "named output feeds statistics and preserves mapping revisions" `Quick

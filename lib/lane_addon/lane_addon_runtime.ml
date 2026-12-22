@@ -3337,13 +3337,6 @@ let notify_activity ~config ~activity = Eio_context.run_on_owner_domain (fun () 
       if e.running && not e.stopping
         && Lane_addon_sources.interested e.refresh_interest activity
       then wake ~request:Refresh_sources e) m.entries)
-let notify_fusion_run ~run_id = Eio_context.run_on_owner_domain (fun () ->
-  Hashtbl.iter (fun _ m ->
-    Hashtbl.iter (fun _ e ->
-      if e.running && not e.stopping
-        && Lane_addon_sources.interested e.refresh_interest
-             (Lane_addon_sources.Fusion_changed run_id)
-      then wake ~request:Refresh_sources e) m.entries) managers)
 let find m args = let* id = text args "instance_id" in
   match Hashtbl.find_opt m.entries id with Some e -> Ok e | None -> Error "unknown active instance"
 let recovery_bindings m bindings =
@@ -3860,15 +3853,11 @@ let retain_unconfirmed m args =
    Read_auth callers already admitted by [reads_declaration]. Retains only
    source/record identifiers and target installation/port links ([sources],
    optional [records]) and omits unattached binding parameters
-   ([Snapshot_file.path], [Fusion_run.run_id], browser tab/request selectors,
-   record grant scopes, and package-specific [binding] keys). Declaration
-   [source_path], [package], and live/retained worker records keep their
-   existing read surface. *)
+   ([Snapshot_file.path], browser tab/request selectors, record grant scopes,
+   and package-specific [binding] keys). Declaration [source_path], [package],
+   and live/retained worker records keep their existing read surface. *)
 let declaration_binding_projection binding =
   let source_json = function
-    | Lane_addon_sources.Fusion_run { id; _ } ->
-        `Assoc ["source_id", `String id;
-          "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Fusion_run_kind)]
     | Lane_addon_sources.Snapshot_file { id; _ } ->
         `Assoc ["source_id", `String id;
           "kind", `String (Lane_addon_sources.kind_to_string Lane_addon_sources.Snapshot_file_kind)]
@@ -4181,8 +4170,6 @@ let binding_visibility_with ~access ~resolve_visibility ~shared_storage binding 
   List.fold_left (fun result source ->
     let* current = result in
     let* restriction = match source with
-      | Lane_addon_sources.Fusion_run {run_id;_} ->
-          Lane_addon_sources.fusion_owner ~access ~run_id |> Result.map (fun keeper -> Keeper_only keeper)
       | Lane_addon_sources.Lane_output {installation_id;_} ->
           let* visibility = resolve_visibility installation_id in
           let* () = require_read access visibility
@@ -4434,63 +4421,29 @@ let marked_file_is_operator_only =
   "only the operator can change or remove a declaration that carries operator_authority = true"
 let operator_sources_need_marker =
   "a binding that reads an operator-only source requires operator_authority = true"
-let inherited_keeper_needs_marker =
-  "a binding that only inherits Keeper visibility requires operator_authority = true"
-let fusion_run_has_another_owner =
-  "none of the binding's Fusion runs belongs to the Keeper its visibility names"
+let keeper_visibility_needs_marker =
+  "a declaration only one Keeper may read requires operator_authority = true"
 let marker_lifts_it = "; only the operator allows it, with operator_authority = true"
 
 type declared_authority = { executes_as : Lane_addon_sources.access; reads_as : Lane_addon_sources.access }
-
-(* What the binding's own Fusion runs say about one Keeper, by the owner the
-   registry names now. The save path admits a run only from its owner, so the
-   bytes name their saver through it; registering the same run id again
-   replaces that owner (RFC lane-declaration-operator-authority 8). *)
-type fusion_owner_evidence =
-  | Reads_keeper_run (* one of its Fusion runs is that Keeper's *)
-  | Reads_other_keeper_run (* it reads Fusion runs and none is that Keeper's *)
-  | Reads_no_fusion_run (* its Keeper visibility comes only from upstream Lanes *)
-
-let binding_fusion_owner_evidence ~binding keeper =
-  let* sources = Lane_addon_sources.parse binding in
-  List.fold_left (fun result source ->
-    let* evidence = result in
-    match source with
-    | Lane_addon_sources.Fusion_run {run_id;_} ->
-        let* owner = Lane_addon_sources.fusion_owner ~access:Lane_addon_sources.Operator_configuration ~run_id in
-        Ok (match evidence with
-          | Reads_keeper_run -> Reads_keeper_run
-          | Reads_other_keeper_run | Reads_no_fusion_run ->
-              if String.equal owner keeper then Reads_keeper_run else Reads_other_keeper_run)
-    | Lane_output _ | Snapshot_file _ | Msx_capture _ | Dos_capture _ | Browser_document _ -> Ok evidence)
-    (Ok Reads_no_fusion_run) sources
 
 (* RFC lane-declaration-operator-authority 3.2. A
    declaration file carries operator authority only when it says so, and the
    save path refuses that line from anyone else. An unmarked file may have
    been saved by anyone allowed to save its bytes, so its worker gets the least
    of those authorities. A Shared binding reads nothing an unauthenticated
-   caller cannot read. A Keeper_only binding reads as its Keeper only when one
-   of its own Fusion runs is that Keeper's: visibility inherited from an
-   upstream Lane can change after the save, so it names no saver. A binding
-   whose runs all belong to another Keeper than the visibility it kept is
-   refused without naming the line, since a marked file still reads as the
-   Keeper the visibility names. Nobody but the operator may save an
-   operator-only binding. A marked Keeper_only binding still reads as its
-   Keeper, since only that Keeper sees its output. *)
-let declared_authority ~binding (authority : Lane_addon_config.authority) visibility =
+   caller cannot read. A Keeper_only visibility comes from a webhook that
+   carries the Keeper's identity or from an upstream Lane, and an upstream's
+   can change after the save, so it names no saver. Nobody but the operator may
+   save an operator-only binding. A marked Keeper_only declaration still reads
+   as its Keeper, since only that Keeper sees its output. *)
+let declared_authority (authority : Lane_addon_config.authority) visibility =
   match authority, visibility with
   | Lane_addon_config.Operator_marked, Keeper_only keeper ->
       Ok {executes_as=Lane_addon_sources.Operator_configuration; reads_as=Lane_addon_sources.Keeper keeper}
   | Operator_marked, (Shared | Operator_only) ->
       Ok {executes_as=Lane_addon_sources.Operator_configuration; reads_as=Lane_addon_sources.Operator_configuration}
-  | Unmarked, Keeper_only keeper ->
-      let* evidence = binding_fusion_owner_evidence ~binding keeper in
-      (match evidence with
-       | Reads_keeper_run ->
-           Ok {executes_as=Lane_addon_sources.Keeper keeper; reads_as=Lane_addon_sources.Keeper keeper}
-       | Reads_other_keeper_run -> Error fusion_run_has_another_owner
-       | Reads_no_fusion_run -> Error inherited_keeper_needs_marker)
+  | Unmarked, Keeper_only _ -> Error keeper_visibility_needs_marker
   | Unmarked, Shared ->
       Ok {executes_as=Lane_addon_sources.Unauthenticated; reads_as=Lane_addon_sources.Unauthenticated}
   | Unmarked, Operator_only -> Error operator_sources_need_marker
@@ -4515,7 +4468,7 @@ let admit_declared ~workspace ~configuration (d : Lane_addon_config.declaration)
       let lifted = match d.authority with
         | Lane_addon_config.Operator_marked -> false
         | Unmarked ->
-            (match declared_authority ~binding:d.binding Lane_addon_config.Operator_marked visibility with
+            (match declared_authority Lane_addon_config.Operator_marked visibility with
              | Ok marked -> Result.is_ok (admit_with ~workspace ~configuration d marked)
              | Error _ -> false) in
       Error (if lifted then message ^ marker_lifts_it else message)
@@ -5196,31 +5149,20 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
   let directory = configuration_directory config in
   let m = manager config in
   Eio.Mutex.use_ro m.configuration_mutex (fun () ->
-    let* current = match offload (fun () -> Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory
+    let* () = match offload (fun () -> Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory
       ~source_path:(Filename.concat directory request.file_name)) with
       | Ok current ->
-          let* () = match access with
-            | Keeper keeper ->
-                let* ownership = offload (fun () -> Lane_addon_document_owner.read
-                  ~root:(Lane_addon_store.root m.store) ~source_path:current.source_path)
-                  |> Result.map_error (fun message -> {Lane_addon_declaration.code=Io_error;message;current=None}) in
-                (match ownership with
-                 | Some owner when not current.storage_private
-                     && Lane_addon_document_owner.repair_permits owner ~keeper -> Ok ()
-                 | Some _ | None -> authorize_document m ~workspace:config.Workspace.base_path ~access current)
-            | Operator_configuration | Unauthenticated ->
-                authorize_document m ~workspace:config.Workspace.base_path ~access current in
+          let* () = authorize_document m ~workspace:config.Workspace.base_path ~access current in
           (* Text that is not a TOML table carries no line, and the document
-             checks above already decided who may repair it. *)
-          let* () = match Lane_addon_config.source_authority current.source_text with
-            | Ok authority -> change_declaration_file ~access authority
-                |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None})
-            | Error _ -> Ok () in
-          Ok (Some current)
-      | Error {Lane_addon_declaration.code=Not_found;_} -> Ok None
+             check above already left it to the operator. *)
+          (match Lane_addon_config.source_authority current.source_text with
+           | Ok authority -> change_declaration_file ~access authority
+               |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None})
+           | Error _ -> Ok ())
+      | Error {Lane_addon_declaration.code=Not_found;_} -> Ok ()
       | Error ({Lane_addon_declaration.code=Invalid_request | Revision_conflict | Invalid_declaration | Io_error;_} as error) -> Error error in
-    let* candidate_owner = match access with
-      | Lane_addon_sources.Operator_configuration -> Ok None
+    let* () = match access with
+      | Lane_addon_sources.Operator_configuration -> Ok ()
       | Keeper _ | Unauthenticated ->
           let* declaration = offload (fun () -> Lane_addon_config.load_source ~packages:(carried_packages m)
             ~manifest_scope:(Lane_addon_config.Within_workspace config.Workspace.base_path)
@@ -5250,47 +5192,23 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
           (* Reconcile reads these unmarked bytes with the table's authority;
              a binding it refuses is refused before it is written. *)
           let* (_ : declared_authority) =
-            declared_authority ~binding:declaration.binding Lane_addon_config.Unmarked visibility
+            declared_authority Lane_addon_config.Unmarked visibility
             |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None}) in
-          (match access, visibility with
-           | Keeper keeper, Keeper_only owner when String.equal keeper owner -> Ok (Some keeper)
-           | (Keeper _ | Unauthenticated), Shared -> Ok None
-           | (Lane_addon_sources.Keeper _, Operator_only)
-           | (Lane_addon_sources.Unauthenticated, (Operator_only | Keeper_only _))
-           | (Lane_addon_sources.Operator_configuration, _) | (Keeper _, Keeper_only _) -> Error {Lane_addon_declaration.code=Invalid_request;
-               message="verified declaration owner required";current=None}) in
+          Ok () in
     let source_path = Filename.concat directory request.file_name in
     let ownership_error message = {Lane_addon_declaration.code=Io_error;message;current=None} in
-    let* () = match candidate_owner with
-      | None -> Ok ()
-      | Some keeper ->
-          offload (fun () ->
-            Lane_addon_document_owner.prepare ~root:(Lane_addon_store.root m.store)
-              ~source_path ~keeper
-              ~prior_revision:(Option.map (fun (d : Lane_addon_declaration.document) -> d.source_revision) current)
-              ~proposed_revision:(Lane_addon_store.digest request.source_text))
-          |> Result.map_error ownership_error in
     let* receipt = offload (fun () -> write ~packages:(carried_packages m) ~workspace:m.base_path ~directory request)
       |> Result.map_error (fun error -> match access with
           | Lane_addon_sources.Operator_configuration -> error
           | Keeper _ | Unauthenticated -> {error with Lane_addon_declaration.current=None}) in
-    let* () = match candidate_owner, receipt.durability with
-      | Some keeper, Lane_addon_declaration.Durable ->
-          offload (fun () ->
-            let* observed = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory ~source_path in
-            if observed.source_revision <> receipt.document.source_revision
-            then Error (ownership_error "declaration changed before ownership admission completed")
-            else Lane_addon_document_owner.complete ~root:(Lane_addon_store.root m.store)
-              ~source_path ~keeper ~source_revision:observed.source_revision
-              |> Result.map_error ownership_error)
-      | None, (Durable | Unconfirmed _) ->
-          offload (fun () ->
-            let* observed = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory ~source_path in
-            if observed.source_revision <> receipt.document.source_revision
-            then Error (ownership_error "declaration changed before shared ownership withdrawal")
-            else Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.store) ~source_path
-              |> Result.map_error ownership_error)
-      | Some _, Unconfirmed _ -> Ok () in
+    (* The owner on record was for the bytes this save replaced. Reconcile
+       names one again when only one Keeper may read the new ones. *)
+    let* () = offload (fun () ->
+      let* observed = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory ~source_path in
+      if observed.source_revision <> receipt.document.source_revision
+      then Error (ownership_error "declaration changed before shared ownership withdrawal")
+      else Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.store) ~source_path
+        |> Result.map_error ownership_error) in
     let* () = authorize_document m ~workspace:config.Workspace.base_path ~access receipt.document in
     m.configuration_nudge ();
     Ok (Lane_addon_declaration.receipt_to_json receipt)))
@@ -5949,17 +5867,7 @@ let attach_visibility_multi_account m ~access ~keeper_caller binding =
   List.fold_left (fun result source ->
     let* current = result in
     let* restriction = match source with
-      | Lane_addon_sources.Fusion_run { run_id; _ } ->
-          let* keeper =
-            Result.map_error (fun detail -> Request_rejected detail)
-              (Lane_addon_sources.fusion_run_keeper ~run_id)
-          in
-          let* () =
-            judge_keeper_visibility
-              ~caller:keeper_caller ~scope:Keeper_access_scope.Private_mutate ~keeper
-          in
-          Ok (Keeper_only keeper)
-      | Lane_output { installation_id; _ } ->
+      | Lane_addon_sources.Lane_output { installation_id; _ } ->
           let* visibility =
             match entries m |> List.filter (fun e -> match e.configuration with
                 | Some owner -> String.equal owner.id installation_id | None -> false) with
@@ -6223,9 +6131,9 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
           attach_visibility_multi_account
             m ~access:source_access ~keeper_caller:effective_keeper_caller binding
       in
-      (* A private attachment keeps its source owner for every later wake.
-         Operator authority may discover the binding, but must not remain the
-         worker's acquisition authority after its Fusion owner changes. *)
+      (* A private attachment reads as its Keeper on every later wake.
+         Operator authority may attach the binding, but must not remain the
+         worker's acquisition authority. *)
       let source_access = match visibility with
         | Keeper_only keeper -> Lane_addon_sources.Keeper keeper
         | Shared | Operator_only -> source_access in
@@ -6327,9 +6235,8 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ?keeper_call
    [Records_unsettled] and [Owner_write_failed] are faults of what the server
    already holds. [Connection_unresolved] is the connection the declaration
    asks for resolving to no read visibility: an upstream with no declaration,
-   a cycle, a Fusion run with no owner. A Fusion run history that could not be
-   read lands here too: [Lane_addon_sources.fusion_owner] answers one message
-   for an unknown run and for an unreadable history. *)
+   a cycle, a webhook that carries another Keeper's identity than the one the
+   binding reads as. *)
 type document_owner_fault =
   | Records_unsettled of string
   | Connection_unresolved of string
@@ -6342,20 +6249,12 @@ let retain_configured_document_owner m (d : Lane_addon_config.declaration) visib
   | Shared | Operator_only -> offload (fun () ->
       Lane_addon_document_owner.revoke ~root:(Lane_addon_store.root m.store) ~source_path:d.source_path)
   | Keeper_only keeper -> offload (fun () ->
-      let root = Lane_addon_store.root m.store in
-      let read () = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory:(Filename.dirname d.source_path)
+      let* document = Lane_addon_declaration.read ~packages:(carried_packages m) ~workspace:m.base_path ~directory:(Filename.dirname d.source_path)
         ~source_path:d.source_path |> Result.map_error (fun error -> error.Lane_addon_declaration.message) in
-      let* document = read () in
       if document.desired_revision <> Some d.revision
       then Error "declaration changed before ownership admission"
-      else
-        let* () = Lane_addon_document_owner.reassign ~root ~source_path:d.source_path ~keeper
-          ~source_revision:document.source_revision in
-        let* current = read () in
-        if current.source_revision <> document.source_revision
-        then Error "declaration changed before ownership admission completed"
-        else Lane_addon_document_owner.complete ~root ~source_path:d.source_path ~keeper
-          ~source_revision:current.source_revision)
+      else Lane_addon_document_owner.assign ~root:(Lane_addon_store.root m.store) ~source_path:d.source_path
+        ~keeper ~source_revision:document.source_revision)
 
 let configuration_event_packages m previous (current : configuration_reading) =
   let packages (reading : configuration_reading)=
@@ -6734,7 +6633,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
                (* Do not leave a previously granted worker active through a
                   refused change to its private owner or inputs. *)
                List.iter (fun e -> if e.package.shared_storage then retire sw e) (live_for d.id)
-           | Ok visibility -> match declared_authority ~binding:d.binding d.authority visibility with
+           | Ok visibility -> match declared_authority d.authority visibility with
            | Error message ->
                (* A worker this declaration no longer
                   authorizes stops; it keeps no authority from an earlier pass. *)

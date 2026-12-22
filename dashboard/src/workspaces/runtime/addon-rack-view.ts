@@ -121,7 +121,7 @@ function useDrawnCables(cables: readonly DisplayCable[], links: readonly Subscri
 
 const CONTRIBUTION_LABEL: Readonly<Record<RackContribution, string>> = { observe: '관측', derive: '가공', act: '조작' }
 const SOURCE_LABEL: Readonly<Record<Exclude<RackSourceKind, 'lane_output'>, string>> = {
-  snapshot_file: '파일', msx_capture: 'MSX 화면', dos_capture: 'DOS 화면', browser_document: '브라우저 문서', fusion_run: 'Fusion 실행',
+  snapshot_file: '파일', msx_capture: 'MSX 화면', dos_capture: 'DOS 화면', browser_document: '브라우저 문서',
 }
 const RECORD_LABEL: Readonly<Record<RackRecordKind, string>> = { board: 'Board', repository: '저장소', wiki: 'Wiki', github_pulls: 'GitHub PR' }
 const JOIN_LABEL: Readonly<Record<JoinState, string>> = {
@@ -140,7 +140,6 @@ const TRIGGER_LABEL: Readonly<Record<RackTrigger, string>> = {
   msx_change: 'MSX 조작이 끝날 때마다',
   dos_change: 'DOS 조작이 끝날 때마다',
   browser_change: 'Browser 조작이 끝날 때마다',
-  fusion_change: '그 Fusion 실행이 바뀔 때마다',
 }
 
 /** What a lane-output input does, in the words of the server's join. Each follows the name of the producer. */

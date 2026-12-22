@@ -265,19 +265,24 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     }
   })
 
-  it('keeps a prior unconfirmed file visible beside a successful upload of a different kind', async () => {
-    authSession.value = makeSignedInSession()
-    const sent = { ...record, kind: 'reply', state: 'confirmed',
-      uploads: [{ count: 1, state: 'confirmed', required: true }] }
-    const pending = { ...record, id: 'b'.repeat(64), ts: 400, kind: 'post', state: 'confirmed',
+  it('links a successful Slack post and an earlier reply with an unconfirmed file in personal history', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const slack = { ...record, service: 'slack', tenant_id: 'T0123ABC', state: 'confirmed' }
+    const post = { ...slack, kind: 'post',
+      uploads: [{ count: 1, state: 'confirmed', required: true, remote_ids: ['F123'] }] }
+    const reply = { ...slack, id: 'b'.repeat(64), ts: 400, kind: 'reply',
       uploads: [{ count: 2, state: 'unconfirmed', required: false }] }
-    wireChecks(async () => jsonResponse({}, 404), () => latest([sent, pending]))
-    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
-    const panel = await view.findByRole('region', { name: 'Discord 수발신' })
+    const records = vi.fn(() => latest([post, reply]))
+    wireChecks(async () => jsonResponse({}, 404), records)
+    const view = render(html`<${ConnectorsPanel} connector="slack" />`)
+    const panel = await view.findByRole('region', { name: 'Slack 수발신' })
     await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(2))
-    expect(panel.querySelector('[data-slot="outbound"] a')?.getAttribute('href')).toContain(sent.id)
-    expect(panel.querySelector('[data-slot="issue"] a')?.getAttribute('href')).toContain(pending.id)
-    expect(panel.querySelector('[data-slot="issue"] a')?.textContent).toContain('본문 확인 · 첨부 미확인')
+    expect(records).toHaveBeenCalledExactlyOnceWith('/api/v1/external-activity/mine/latest')
+    expect(panel.querySelector('[data-slot="outbound"] a')?.getAttribute('href'))
+      .toBe('#/keepers?view=connectors&receipt=' + post.id + '&scope=personal')
+    const issue = panel.querySelector('[data-slot="issue"] a')
+    expect(issue?.getAttribute('href')).toBe('#/keepers?view=connectors&receipt=' + reply.id + '&scope=personal')
+    expect(issue?.textContent).toContain('답변 확인 · 첨부 미확인')
   })
 
   it('retries activity on refresh even when connector status remains unavailable', async () => {

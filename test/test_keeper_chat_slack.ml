@@ -163,7 +163,22 @@ let sales_chart_fence =
 module Guest = Masc.Keeper_chat_slack.Guest_reply
 
 let guest_send ~post text =
-  Guest.send ~channel:"C1" ~thread_ts:"11.22" ~post ~text
+  Guest.send ~channel:"C1" ~thread_ts:"11.22" ~post ~text:(Guest.prepare text)
+
+let test_guest_chart_labels_are_escaped_once () =
+  let open Yojson.Safe.Util in
+  let post body =
+    let text = Yojson.Safe.from_string body |> member "text" |> to_string in
+    check string "a label remains readable without notifying anyone"
+      "Fees\n&lt;@U123&gt;\n&lt;!subteam^S1&gt; = 1" text;
+    Ok (Some "11.23")
+  in
+  let document =
+    {|```chart
+{"title":"Fees","labels":["<@U123>"],"series":[{"label":"<!subteam^S1>","values":[1]}]}
+```|}
+  in
+  check bool "figure acknowledged" true (Result.is_ok (guest_send ~post document))
 
 let test_guest_figures_stay_in_the_original_exchange () =
   let open Yojson.Safe.Util in
@@ -196,7 +211,7 @@ let test_guest_figures_stay_in_the_original_exchange () =
     check bool "guest mentions nobody" false (contains prose raw || contains fallback raw))
     [ "<@"; "<!" ];
   check bool "accessible table data" true (contains fallback "007");
-  check bool "accessible chart name" true (contains fallback "Sales");
+  check bool "accessible chart with values" true (contains fallback "Sales\nQ1, Q2\nA = 1, 2");
   check bool "no chart JSON in notifications" false (contains fallback "```chart");
   let rows = List.nth blocks 1 |> member "rows" |> to_list in
   let code = List.nth rows 1 |> to_list |> fun row -> List.nth row 1 in
@@ -1029,10 +1044,10 @@ let test_a_chart_streams_as_a_chart_at_the_end () =
     (List.exists (fun block -> contains (json_string block) "data_visualization") !stopped)
 
 (* An answer that is only a chart has no text to stream: it is posted
-   once, and its notification text is the chart's title, not its JSON. *)
+   once, with the chart values as accessible text. *)
 let test_an_answer_that_is_only_a_chart_is_posted_once () =
   check (list string) "no stream, one post"
-    [ "send blocks: Sales" ]
+    [ "send blocks: Sales\nQ1, Q2\nA = 1, 2" ]
     (stream_calls_of_run
        [ said 0 sales_chart_fence; reply_details sales_chart_fence; run_finished ])
 
@@ -3953,6 +3968,8 @@ let () =
         ; test_case "detects link" `Quick test_content_blocks_detects_link
         ; test_case "guest figures stay in the original exchange" `Quick
             test_guest_figures_stay_in_the_original_exchange
+        ; test_case "guest chart labels are escaped exactly once" `Quick
+            test_guest_chart_labels_are_escaped_once
         ; test_case "guest fallback requires a block refusal" `Quick
             test_guest_fallback_requires_a_block_refusal
         ; test_case "guest answers never send a prefix" `Quick

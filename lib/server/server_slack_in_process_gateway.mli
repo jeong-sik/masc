@@ -139,7 +139,7 @@ val send_reply :
   clock:_ Eio.Time.clock ->
   channel_id:string ->
   thread_ts:string ->
-  text:string ->
+  text:Keeper_chat_slack.Guest_reply.text ->
   (string, reply_failure) result
 (** Delivers [text] as a single answer with optional native tables and
     charts. A refusal of the blocks permits a text fallback under a fresh

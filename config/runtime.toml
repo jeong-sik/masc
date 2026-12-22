@@ -199,6 +199,20 @@ max_bytes = 10485760
 # these are build outputs.
 max_bytes = 67108864
 
+[result_filter]
+# keeper_artifact_read's filter runs a jq program over one whole stored result
+# in a process of its own. Memory one run may use, in bytes, from 16777216
+# (16 MiB) to 2147483648 (2 GiB). A run needs about nine times the result's
+# size, so 256 MiB takes a result of about 28 MB.
+memory_bytes = 268435456
+# WebAssembly instructions one run may execute, at least 1000000. Grouping
+# JSON Lines took about 312 million for each MB.
+fuel = 20000000000
+# Runs side by side, from 1 to 256; a further call waits its turn. Together
+# they can use this many times memory_bytes. Read at the first filter call, so
+# a change takes effect at the next server start.
+concurrent = 8
+
 [attachments]
 # Maximum non-video attachment payload size in bytes, at least 1 (20 MiB).
 max_bytes = 20971520

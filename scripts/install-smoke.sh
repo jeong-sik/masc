@@ -45,6 +45,7 @@ ASSETS=(
   "masc-native-addon-launcher-$ARCH"
   "masc-browser-addon-worker-$ARCH"
   "masc-addon-worker-$ARCH"
+  "masc-result-filter-$ARCH"
   "masc-dashboard-$ARCH.tar.gz"
   "masc-release-dashboard-bundle-$ARCH.py"
   "masc-runtime-$ARCH.tar.gz"
@@ -123,7 +124,7 @@ case "$ARCH" in
   macos-*) PATH="$(dirname "$(readlink "$prefix/masc")")/python/bin:$PATH"; export PATH ;;
 esac
 
-for a in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker; do
+for a in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker masc-result-filter; do
   [ -x "$prefix/$a" ] || { echo "install-smoke: installer did not place $a" >&2; exit 1; }
 done
 echo "install-smoke: installer placed all required executables"

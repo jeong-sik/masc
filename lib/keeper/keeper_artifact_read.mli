@@ -68,6 +68,14 @@ type invalid_request =
       (** [ignore_case] or [max_matches] without [contains]. *)
   | Max_bytes_with_contains
       (** [max_bytes] is the page size; a search returns lines. *)
+  | Filter_not_a_string of { kind : string }
+  | Filter_empty
+  | Filter_too_long of
+      { bytes : int
+      ; maximum : int
+      }
+  | Field_with_filter of { field : string }
+      (** A page or search field beside [filter], which reads it all. *)
 
 val invalid_request_to_string : invalid_request -> string
 (** Renders one rejection into the [message] field of the
@@ -103,9 +111,15 @@ type search =
   ; max_matches : int
   }
 
+type filter =
+  { sha256 : string
+  ; program : string
+  }
+
 type operation =
   | Read_page of request
   | Search_text of search
+  | Filter_whole of filter
 
 val page :
   ?envelope:(Yojson.Safe.t -> Yojson.Safe.t) -> request -> string ->

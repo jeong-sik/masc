@@ -325,6 +325,23 @@ jobs:
           "$MASC_BIN_DIR"/masc_tui.exe --help < /dev/null > /tmp/masc-tui-help.txt
           grep -q -- '--base-path' /tmp/masc-tui-help.txt
 
+      # The program keeper_artifact_read's filter runs in. It is Rust, so dune
+      # does not build it. Debian 11's glibc is below the floor the packaged
+      # assets are checked against.
+      - name: Build the stored-result filter
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/tmp/cargo \
+              -v "$PWD/tools/result-filter:/src" -w /src rust:1.92-bullseye \
+              sh -c 'export RUSTUP_HOME=/tmp/rustup PATH="/usr/local/cargo/bin:$PATH" &&
+                rustup toolchain install 1.92.0 --profile minimal --target wasm32-unknown-unknown &&
+                cargo +1.92.0 build --release --locked'
+          else
+            cd tools/result-filter
+            rustup toolchain install
+            cargo build --release --locked
+          fi
+
       - name: Package binary
         run: |
           mkdir -p dist
@@ -340,6 +357,8 @@ jobs:
             dist/masc-browser-addon-worker-${{ matrix.arch }}
           cp "$MASC_BIN_DIR"/masc_addon_worker.exe \
             dist/masc-addon-worker-${{ matrix.arch }}
+          cp tools/result-filter/target/release/masc-result-filter \
+            dist/masc-result-filter-${{ matrix.arch }}
           cp scripts/check-runtime-deployment-preflight.sh \
             dist/masc-check-runtime-deployment-preflight-${{ matrix.arch }}
           chmod +x dist/masc-${{ matrix.arch }}
@@ -350,7 +369,8 @@ jobs:
             dist/masc-exec-ssh-bootstrap-${{ matrix.arch }} \
             dist/masc-native-addon-launcher-${{ matrix.arch }} \
             dist/masc-browser-addon-worker-${{ matrix.arch }} \
-            dist/masc-addon-worker-${{ matrix.arch }}
+            dist/masc-addon-worker-${{ matrix.arch }} \
+            dist/masc-result-filter-${{ matrix.arch }}
 
       # The build step enforces the floor on what it produced; this enforces it
       # on what actually ships. The two differ if a copy goes wrong, if a step
@@ -373,7 +393,8 @@ jobs:
             dist/masc-exec-ssh-bootstrap-${{ matrix.arch }} \
             dist/masc-native-addon-launcher-${{ matrix.arch }} \
             dist/masc-browser-addon-worker-${{ matrix.arch }} \
-            dist/masc-addon-worker-${{ matrix.arch }}
+            dist/masc-addon-worker-${{ matrix.arch }} \
+            dist/masc-result-filter-${{ matrix.arch }}
 
       - name: Bundle relocatable macOS libraries and Python
         if: runner.os == 'macOS'
@@ -407,6 +428,7 @@ jobs:
             --companion masc-native-addon-launcher "dist/masc-native-addon-launcher-${{ matrix.arch }}" \
             --companion masc-browser-addon-worker "dist/masc-browser-addon-worker-${{ matrix.arch }}" \
             --companion masc-addon-worker "dist/masc-addon-worker-${{ matrix.arch }}" \
+            --companion masc-result-filter "dist/masc-result-filter-${{ matrix.arch }}" \
             --companion masc-deployment-preflight-helper "dist/masc-deployment-preflight-helper-${{ matrix.arch }}" \
             --companion masc-check-runtime-deployment-preflight "dist/masc-check-runtime-deployment-preflight-${{ matrix.arch }}" \
             ${runtime_args[@]+"${runtime_args[@]}"}
@@ -601,6 +623,7 @@ jobs:
               "masc-native-addon-launcher-$arch" \
               "masc-browser-addon-worker-$arch" \
               "masc-addon-worker-$arch" \
+              "masc-result-filter-$arch" \
               "masc-dashboard-$arch.tar.gz" \
               "masc-release-dashboard-bundle-$arch.py"; do
               if [ ! -f "dist/$asset" ]; then

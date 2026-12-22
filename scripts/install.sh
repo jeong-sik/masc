@@ -959,7 +959,7 @@ uninstall_masc() {
     die "unfinished installation transaction at $uninstall_prefix/.masc-install-transaction; recover or roll back that installation before uninstalling"
   fi
   local targets=()
-  for name in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker; do
+  for name in masc masc-tui masc-deployment-preflight-helper masc-check-runtime-deployment-preflight masc-exec-ssh-bootstrap masc-native-addon-launcher masc-browser-addon-worker masc-addon-worker masc-result-filter; do
     target="$uninstall_prefix/$name"
     [ ! -d "$target" ] || [ -L "$target" ] || die "refusing to remove unexpected executable directory: $target"
     targets+=("$target")
@@ -1158,6 +1158,7 @@ SSH_BOOTSTRAP_ASSET="masc-exec-ssh-bootstrap-$PLATFORM_SUFFIX"
 ADDON_LAUNCHER_ASSET="masc-native-addon-launcher-$PLATFORM_SUFFIX"
 BROWSER_ADDON_WORKER_ASSET="masc-browser-addon-worker-$PLATFORM_SUFFIX"
 ADDON_WORKER_ASSET="masc-addon-worker-$PLATFORM_SUFFIX"
+RESULT_FILTER_ASSET="masc-result-filter-$PLATFORM_SUFFIX"
 DASHBOARD_ASSET="masc-dashboard-$PLATFORM_SUFFIX.tar.gz"
 BUNDLE_HELPER_ASSET="masc-release-dashboard-bundle-$PLATFORM_SUFFIX.py"
 log "platform: $ASSET"
@@ -1294,6 +1295,7 @@ SSH_BOOTSTRAP_DEST="$PREFIX/masc-exec-ssh-bootstrap"
 ADDON_LAUNCHER_DEST="$PREFIX/masc-native-addon-launcher"
 BROWSER_ADDON_WORKER_DEST="$PREFIX/masc-browser-addon-worker"
 ADDON_WORKER_DEST="$PREFIX/masc-addon-worker"
+RESULT_FILTER_DEST="$PREFIX/masc-result-filter"
 
 model_catalog_env_value() {
   if [ -n "${AGENT_CORE_MODEL_CATALOG:-}" ]; then
@@ -1420,6 +1422,8 @@ install_release_companion "$BROWSER_ADDON_WORKER_ASSET" "$BROWSER_ADDON_WORKER_D
 # finds it only beside the real masc, never on PATH, so it lands in the
 # release directory with masc.
 install_release_companion "$ADDON_WORKER_ASSET" "$ADDON_WORKER_DEST"
+# The program keeper_artifact_read's filter runs in, found the same way.
+install_release_companion "$RESULT_FILTER_ASSET" "$RESULT_FILTER_DEST"
 
 # The guest exec shim. The release ships one static Linux
 # binary per guest architecture; the guest is arm64 on an Apple Silicon host

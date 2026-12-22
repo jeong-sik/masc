@@ -20,9 +20,14 @@ hit's offset to see around it. If eof=false the scan stopped early; call \
 again with offset = next_offset. skipped_lines counts lines over 1 MiB that \
 were not searched.
 
-To filter, count or reshape the whole result, or to search it by pattern, \
-pass its sha256 as stdin_result to Execute instead of paging through it: the \
-command reads all of it from stdin and you read only what it prints.
+Filter: pass filter, a jq program that runs over the whole result where it is \
+stored, and read only what it answers. Use it to count, group, select, search by \
+pattern or reshape instead of paging. A JSON result is `.`; JSON Lines are one \
+array; any other text is one string, so split("\\n")[] gives its lines. read_as \
+says which it was. An answer too long for one result is refused, never cut.
+
+When jq is not enough, pass the sha256 as stdin_result to Execute: the command \
+reads all of it from stdin and you read only what it prints.
 
 The runtime never re-inlines a stored artifact into model history. \
 A reply too large to show whole reaches the model with its beginning as a \
@@ -33,6 +38,13 @@ name = "sha256"
 type = "string"
 required = true
 description = "Exact sha256 from a [masc:blob ...] ToolResult, or from a _blob reference in a ToolResult or a ToolUse input. A marker can carry a second hash, answer_sha256=; it fingerprints the answer and names no artifact, so pass the value written sha256=."
+
+[[params]]
+name = "filter"
+type = "string"
+min_length = 1
+max_length = 8192
+description = "Filter instead of paging: a jq program over the whole result. Not allowed with offset, max_bytes, contains, ignore_case or max_matches."
 
 [[params]]
 name = "offset"

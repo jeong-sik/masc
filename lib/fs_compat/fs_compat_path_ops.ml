@@ -358,7 +358,20 @@ let mkdir_p (path : string) : unit =
   with_fs_or_fallback
     ~path
     ~fallback:(fun () -> mkdir_p_unix path)
-    (fun fs ->
-       let eio_path = Eio.Path.(fs / path) in
-       Eio.Path.mkdirs ~exists_ok:true ~perm:0o755 eio_path)
+    (fun _fs ->
+       (* One job. [Eio.Path.mkdirs] makes three for a directory that is
+          already there, the usual case: a store makes its directory before
+          each write.
+
+          No cancellation check follows the job, unlike [on_systhread]. A
+          caller that registers the removal of the directory it made has to
+          reach that line once the directory is there. *)
+       match
+         Fs_compat_internal.Systhread_host.run
+           ~label:(labelled "fs-compat-mkdir" path)
+           (fun () -> mkdir_p_unix path)
+       with
+       | () -> ()
+       | exception Unix.Unix_error (error, call, at) ->
+         raise (Sys_error (Printf.sprintf "%s: %s %s: %s" path call at (Unix.error_message error))))
 ;;

@@ -11,8 +11,9 @@ val subscribe : (change -> unit) -> (unit -> unit)
 val with_attempt :
   base_path:string -> keeper_name:string -> source:source ->
   ((unit -> unit) -> 'a) -> 'a
-(** Capture source ownership before entering the mutation. The operation marks
-    only its actual filesystem publication/recovery/purge attempt. Notification
+(** The operation marks only its actual filesystem publication/recovery/purge
+    attempt, right before it. The mark resolves the source's root, where the
+    operation runs: one that writes nothing resolves nothing. Notification
     runs after its existing lock/worker scope returns, also on uncertain
     failure/cancellation; rejected validation and unchanged reads do not mark.
     The final notification performs no filesystem, clock or transport work. *)

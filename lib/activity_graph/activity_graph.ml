@@ -53,11 +53,8 @@ let root_dir (config : Workspace_utils.config) = Dated_jsonl.Store.dir (location
    it out again, and it read the clock once for the month and once more for
    the day, so a write that crossed midnight on the last of a month could put
    the new day's file under the old month's directory (#27143). *)
-let current_dated_path (config : Workspace_utils.config) =
-  Dated_jsonl.Store.dated_path_now (location config)
-
 let day_path (config : Workspace_utils.config) =
-  (current_dated_path config).Dated_jsonl.Store.path
+  (Dated_jsonl.Store.dated_path_now (location config)).Dated_jsonl.Store.path
 
 let sequence_filename = "_seq"
 let stream_lock_key = "_stream"
@@ -71,12 +68,11 @@ let seq_path (config : Workspace_utils.config) =
 let lock_path (config : Workspace_utils.config) =
   Filename.concat (root_dir config) stream_lock_key
 
-(* Takes the path the caller is about to append to, so the directory made and
-   the file opened come from one reading of the clock. *)
-let ensure_dirs config (dated : Dated_jsonl.Store.dated_path) =
+(* A lock on the store's own sidecar, not the workspace's lease: a lease is a
+   file made and removed again for each holder, in some twenty file calls. *)
+let with_store_lock config f =
   Workspace_utils.mkdir_p (root_dir config);
-  (* [month_dir] is the directory name, not a path; the full one is here. *)
-  Workspace_utils.mkdir_p (Filename.dirname dated.Dated_jsonl.Store.path)
+  File_lock_eio.with_lock (lock_path config) f
 
 let read_current_seq config =
   match Safe_ops.read_file_safe (seq_path config) with
@@ -208,7 +204,7 @@ let repair_event_file_utf8_once config path =
   if String.is_valid_utf_8 content then
     content
   else
-    Workspace_utils.with_file_lock config (lock_path config) (fun () ->
+    with_store_lock config (fun () ->
         let latest = Fs_compat.load_file path in
         if String.is_valid_utf_8 latest then
           latest
@@ -906,9 +902,14 @@ let emit (config : Workspace_utils.config) ?actor ?subject ?(tags = []) ~kind ~p
   let value, json_line =
     Fun.protect ~finally:(fun () -> notify_written ~base_path:config.base_path)
       (fun () ->
-    Workspace_utils.with_file_lock config (lock_path config) (fun () ->
-        let dated = current_dated_path config in
-        ensure_dirs config dated;
+    (* The lock, the counter and the line are one job on a system thread. Each
+       job waits its turn, and a Keeper's tool call waits for its event. *)
+    Eio_guard.run_in_systhread ~label:"activity-event-append" (fun () ->
+      with_store_lock config (fun () ->
+        (* The directory made and the file opened come from one reading of the
+           clock. *)
+        let day_file = day_path config in
+        Workspace_utils.mkdir_p (Filename.dirname day_file);
         let seq = read_current_seq config + 1 in
         write_current_seq config seq;
         let value =
@@ -925,8 +926,8 @@ let emit (config : Workspace_utils.config) ?actor ?subject ?(tags = []) ~kind ~p
           |> sanitize_event_traced
         in
         let json_line = Yojson.Safe.to_string (event_to_yojson value) in
-        append_line dated.Dated_jsonl.Store.path (json_line ^ "\n");
-        (value, json_line)))
+        append_line day_file (json_line ^ "\n");
+        (value, json_line))))
   in
   let encoded = format_sse_event_data ~seq:value.seq json_line in
   let snapshot =

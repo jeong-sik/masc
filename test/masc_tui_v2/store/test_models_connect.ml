@@ -79,6 +79,7 @@ let shown : Models_request.t -> string = function
   | Stop_login { attempt; login } -> Printf.sprintf "stop %d, %s" attempt login
   | Replace_key { account; _ } -> "replace the key of " ^ account
   | Remove_login { service; login } -> Printf.sprintf "remove %s of %s" login service
+  | List_models { account } -> "list the models of " ^ account
   | Open_page page -> "open " ^ page
   | Copy text -> "copy " ^ text
 
@@ -184,7 +185,7 @@ let test_a_service_no_order_calls () =
       let settings = Fixture.with_account ~service:"deepseek" "deepseek-2" Fixture.settings in
       Alcotest.(check (option string)) "and the order waits for that model"
         (Some deepseek_model)
-        (Option.map Models_choice.model_of (Models_choice.current settings choice))
+        (Option.map Models_items.model_of (Models_choice.current settings choice))
   | _ -> Alcotest.fail "the list of models is open for the default order"
 
 let test_a_key () =
@@ -476,6 +477,83 @@ let test_a_login_no_account_is_on () =
   Alcotest.(check bool) "the login of the client itself is not removed" true
     (Models_keys.press ~page:10 (ctrl "d") own = None)
 
+(* {1 The models of a server} *)
+
+let on_the_server : Wire_model_listing.model list =
+  [
+    { model = "x-ai/grok-4.7"; window = Some 500_000; takes_tools = Some true };
+    { model = "x-ai/grok-9"; window = Some 2_000_000; takes_tools = Some true };
+    { model = "x-ai/grok-9-draws"; window = Some 64_000; takes_tools = Some false };
+    { model = "x-ai/grok-9-mini"; window = None; takes_tools = None };
+  ]
+
+let choice store =
+  match open_now store with
+  | Model choice -> choice
+  | _ -> Alcotest.fail "the list of models is open"
+
+let under_cursor store =
+  match Models_choice.under_cursor Fixture.settings (choice store) with
+  | Some (Line line) -> Models_items.model_of line
+  | Some (More { account; _ }) -> account.name
+  | None -> Alcotest.fail "the cursor is on a line"
+
+(* Somebody looks for a model the catalog does not know. *)
+let asked () = press (letters "+grok-9" @ [ enter ]) (on (Order "main"))
+let answers result = told (Models_joining.listed ~account:"openrouter-home" result)
+
+let test_a_server_is_asked () =
+  let store, sent = asked () in
+  let asks : Models_request.t list = [ List_models { account = "openrouter-home" } ] in
+  Alcotest.check requests "the server of an account is asked" asks sent;
+  let store = answers (Ok (Models on_the_server)) store in
+  Alcotest.(check string) "the cursor is on the first one it lists" "x-ai/grok-9"
+    (under_cursor store);
+  let _, sent = press [ enter ] store in
+  let edit : Models_edit.t =
+    Add_step
+      {
+        owner = In_order "main";
+        call =
+          {
+            spec =
+              {
+                service = "openrouter"; model = "x-ai/grok-9"; effort = None; thinking = None;
+                accounts = None; request = [];
+              };
+            describe = Some { max_context = 2_000_000; tools_support = Some true };
+          };
+      }
+  in
+  Alcotest.check requests "what the server said of it is saved with it"
+    [
+      Settings
+        (Write
+           {
+             expected_revision = "r1";
+             changes = Edit (Result.get_ok (Models_edit.changes Fixture.settings edit));
+           });
+    ]
+    sent;
+  let store, _ = press [ down ] store in
+  Alcotest.(check string) "one that takes no tools is not for an order" "x-ai/grok-9-mini"
+    (under_cursor store);
+  let store, sent = press [ enter ] store in
+  Alcotest.check requests "and what the server does not say is asked first" [] sent;
+  Alcotest.(check bool) "in the window" true (Option.is_some (choice store).question)
+
+let test_a_server_that_does_not_answer () =
+  let asks_again store =
+    Alcotest.(check string) "the cursor stays on the account" "openrouter-home"
+      (under_cursor store);
+    Alcotest.check requests "it can be asked again" (snd (asked ()))
+      (snd (press [ enter ] store))
+  in
+  let store = fst (asked ()) in
+  asks_again (answers (Ok (Declined [ Key_refused ])) store);
+  asks_again (answers (Error (Say.literal "it took too long")) store);
+  asks_again (Models_joining.lost ~reason:(Say.literal "the server changed") store)
+
 (* {1 The connection to the server} *)
 
 let test_a_new_connection () =
@@ -530,6 +608,11 @@ let () =
         [
           case "an account" test_an_account_is_taken_out;
           case "a login" test_a_login_no_account_is_on;
+        ] );
+      ( "the models of a server",
+        [
+          case "are listed" test_a_server_is_asked;
+          case "are not" test_a_server_that_does_not_answer;
         ] );
       ("the server", [ case "another connection" test_a_new_connection ]);
     ]

@@ -60,6 +60,14 @@ val told :
   now:Clock.Mono.t -> attempt:int -> Msg.models_news -> Model.t -> Model.t * Cmd.t list
 (** What came over the stream of a login, or of asking for an answer. *)
 
+val listed :
+  now:Clock.Mono.t ->
+  account:string ->
+  (Wire_model_listing.answer, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+(** Which models the server of an account has. *)
+
 (** {1 The rest} *)
 
 val lost : Model.t -> Model.t

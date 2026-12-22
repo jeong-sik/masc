@@ -22,5 +22,6 @@ type t =
   | Replace_key of { account : string; key : string; revision : string }
   | Remove_login of { service : string; login : string }
       (** One no account is on. *)
+  | List_models of { account : string }  (** What its own server has. *)
   | Open_page of string
   | Copy of string

@@ -8,10 +8,10 @@ type tools =
   | Has_to_have  (** An order calls it, and no Keeper can do without tools. *)
   | Not_known  (** Somebody has to say it. *)
 
-val tools : Wire_models.t -> Models_choice.t -> Models_choice.line -> tools
+val tools : Wire_models.t -> Models_choice.t -> Models_items.line -> tools
 (** What is known of the tools of a model nobody describes. *)
 
-val new_name : Wire_models.t -> string option -> Models_choice.line -> string
+val new_name : Wire_models.t -> string option -> Models_items.line -> string
 (** What a new order that starts with the line is called: {!Models_edit.first_order}
     when it is the first, or else a name after the model that no other order
     has. *)

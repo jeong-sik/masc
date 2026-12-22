@@ -278,6 +278,7 @@ type post_request =
       request : Wire_model_login.request;
     }
   | Post_model_login_removal of { service : string; login : string }
+  | Post_model_listing of { account : string }
   | Post_setup_account_key of {
       integration_id : string;
       key : string;
@@ -994,6 +995,7 @@ let post_request_path = function
   | Post_model_account_key _ -> Wire_runtime.setup_credential_path
   | Post_model_login { login; request; _ } -> Wire_model_login.path ~login request
   | Post_model_login_removal _ -> Wire_model_kept_login.path
+  | Post_model_listing _ -> Wire_model_listing.path
   | Post_setup_account_key _ -> Wire_runtime.setup_credential_path
   | Post_ma_setup_account_key _ -> Wire_account.setup_accounts_key_path
   | Post_setup_account_verify _ -> Wire_account.setup_accounts_verify_path
@@ -1142,6 +1144,7 @@ let mcp_tool_name_of_post_request = function
   | Post_model_account_key _
   | Post_model_login _
   | Post_model_login_removal _
+  | Post_model_listing _
   | Post_memory_act _
   | Post_setup_account_key _
   | Post_setup_account_removal_preview _
@@ -1232,6 +1235,7 @@ let post_request_body = function
   | Post_model_login { request; attempt = _; login = _ } -> Wire_model_login.body request
   | Post_model_login_removal { service; login } ->
       Wire_model_kept_login.body ~service ~login
+  | Post_model_listing { account } -> Wire_model_listing.body ~account
   | Post_setup_account_key { integration_id; key; source_revision; expected_scope_id } ->
       Wire_runtime.encode_setup_credential ~provider_id:integration_id
         ~secret:key ~source_revision ?expected_scope_id ()
@@ -1793,6 +1797,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_oauth_login _
   | Post_browser_tabs _
   | Post_models { changes = Connect _; _ }
+  | Post_model_listing _
   | Post_setup_login_start _
   | Post_repo_add _
   | Post_github_token _

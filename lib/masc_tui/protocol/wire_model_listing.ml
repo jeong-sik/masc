@@ -1,6 +1,7 @@
 open Json_decode_fields
 
 type model = { model : string; window : int option; takes_tools : bool option }
+type answer = Models of model list | Declined of Wire_models_answer.refusal list
 
 let ( let* ) = Result.bind
 let path = "/api/v1/runtime/models/listed"
@@ -14,4 +15,11 @@ let model json =
 
 let decode json =
   let* items = required_list_field json "models" in
-  decode_list "models" model items
+  let* models = decode_list "models" model items in
+  Ok (Models models)
+
+let decode_declined json =
+  let* answer = Wire_models_answer.decode_declined json in
+  match answer with
+  | Refused refusals -> Ok (Declined refusals)
+  | Saved _ | Revision_conflict -> Error "code: nothing was to be saved"

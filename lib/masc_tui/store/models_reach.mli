@@ -24,4 +24,4 @@ type places = {
 }
 
 val places : Wire_models.t -> service:string -> model:string -> places
-val choice : Wire_models.t -> Models_choice.t -> Models_choice.line -> Say.t list
+val choice : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list

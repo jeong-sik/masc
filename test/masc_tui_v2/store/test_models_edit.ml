@@ -83,11 +83,11 @@ let test_only_models_that_can_do_it_are_offered () =
   let settings = Fixture.settings in
   let is_offered model purpose =
     List.exists
-      (fun (line : Models_choice.line) ->
-        match line with
-        | Offered { offer; _ } -> String.equal offer.model model
-        | Written _ -> false)
-      (Models_choice.lines settings (Models_choice.start settings purpose))
+      (fun (item : Models_items.item) ->
+        match item with
+        | Line (Offered { offer; _ }) -> String.equal offer.model model
+        | Line (Listed _ | Written _) | More _ -> false)
+      (Models_choice.items settings (Models_choice.start settings purpose))
   in
   let everywhere model = Models_choice.Everywhere { service = "claude-code"; model } in
   let draws = "x-ai/grok-image-2" and cannot_see = "glm-5.3" in
@@ -259,11 +259,11 @@ let test_a_service_without_an_order_gets_one () =
    context. *)
 let unknown settings purpose =
   let typed = Models_choice.start settings purpose |> Models_choice.type_text "glm-6" in
-  let is_glm : Models_choice.line -> bool = function
-    | Written { service; _ } -> String.equal service.name "glm-coding"
-    | Offered _ -> false
+  let is_glm : Models_items.item -> bool = function
+    | Line (Written { service; _ }) -> String.equal service.name "glm-coding"
+    | Line (Offered _ | Listed _) | More _ -> false
   in
-  let index = List.find_index is_glm (Models_choice.lines settings typed) in
+  let index = List.find_index is_glm (Models_choice.items settings typed) in
   match
     Models_decision.decide settings (Models_choice.move settings (Option.get index) typed)
   with

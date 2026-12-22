@@ -254,10 +254,19 @@ let test_an_account_lists_its_models () =
           {|{"models":[{"model":"a/b","window":262144,"takes_tools":true},
                        {"model":"c","window":null,"takes_tools":null}]}|})
      = Ok
-         [
-           { model = "a/b"; window = Some 262_144; takes_tools = Some true };
-           { model = "c"; window = None; takes_tools = None };
-         ])
+         (Models
+            [
+              { model = "a/b"; window = Some 262_144; takes_tools = Some true };
+              { model = "c"; window = None; takes_tools = None };
+            ]));
+  let declined text = Wire_model_listing.decode_declined (json text) in
+  Alcotest.(check bool) "why there is no list is read as why a change is not saved" true
+    (declined
+       {|{"ok":false,"error":"refused","code":"model_settings_refused",
+          "refusals":[{"code":"key_refused","message":"refused"}]}|}
+     = Ok (Declined [ Key_refused ]));
+  Alcotest.(check bool) "another answer is told as it came" true
+    (Result.is_error (declined {|{"error":"no such account","code":"invalid_request"}|}))
 
 let () =
   Alcotest.run "wire model connections"

@@ -161,6 +161,39 @@ let check ~attempt change : step =
 let check_told ~attempt event = check ~attempt (Models_check.heard event)
 let check_ended ~attempt result = check ~attempt (Models_check.ended result)
 
+(* {1 The models of a server} *)
+
+(* The list of models has no field for a key. *)
+let not_listed settings refusal =
+  match Models_refusal.remedy refusal with
+  | Some Give_key ->
+      Say.make ~ko:"서버가 이 계정의 키를 받아 주지 않습니다. 계정 줄에서 l을 눌러 키를 바꾸세요."
+        ~en:
+          "The server does not accept the key of this account. Press l on the account to \
+           replace it."
+  | Some (Say_window | Drop_step _ | Fill_order _) | None ->
+      Models_refusal.refusal settings refusal
+
+let listed ~account (result : (Wire_model_listing.answer, Say.t) result) : step =
+ fun t ->
+  match t.panel, Observed.to_option t.settings with
+  | Some (Model choice), Some settings ->
+      let result =
+        match result with
+        | Ok (Models models) -> Ok models
+        | Ok (Declined refusals) ->
+            Error (Say.concat ~sep:" " (List.map (not_listed settings) refusals))
+        | Error why -> Error why
+      in
+      show (Model (Models_choice.heard settings ~account result choice)) t
+  | Some (Model _), None
+  | ( ( Some
+          ( Keepers _ | Orders _ | Menu _ | Value _ | Connect _ | Get_in _ | Check _
+          | Disconnect _ | Remove_login _ )
+      | None )
+    , (Some _ | None) ) ->
+      (t, [])
+
 (* {1 The connection} *)
 
 let lost ~reason t =
@@ -174,6 +207,8 @@ let lost ~reason t =
       after (key_replaced ~account (Error reason) t)
   | Some (Check { attempt; progress = Asking; _ }) ->
       after (check_ended ~attempt (Error reason) t)
+  | Some (Model choice) ->
+      Models_store.show (Model (Models_choice.lost ~reason choice)) t
   (* Whether the login is gone is not known until the list is read again. *)
   | Some (Remove_login { is_sent = true; _ }) ->
       Models_store.show (Connect (Unread { aim = New_account; why = reason })) t
@@ -182,6 +217,6 @@ let lost ~reason t =
       | Get_in { entry = { way = Key _ | Command _; into = Again _ | New _ }; _ }
       | Check { progress = Over | Broken _; _ }
       | Remove_login { is_sent = false; _ }
-      | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Disconnect _ )
+      | Keepers _ | Orders _ | Menu _ | Value _ | Disconnect _ )
   | None ->
       t

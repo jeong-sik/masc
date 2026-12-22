@@ -610,6 +610,10 @@ type http_reply =
       result : (unit, http_error) result;
     }
   | Reply_model_login_removal of (unit, http_error) result
+  | Reply_model_listing of {
+      account : string;
+      result : (Wire_model_listing.answer, http_error) result;
+    }
   | Reply_runtime_accounts of
       (Wire_runtime.provider_usage_windows, http_error) result
   | Reply_keeper_costs of (Wire_runtime.keeper_costs_window, http_error) result

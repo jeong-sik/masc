@@ -155,7 +155,7 @@ let replaced settings ~service ~model line =
                orders_en);
       ]
   in
-  let line_service = Models_choice.service_of line in
+  let line_service = Models_items.service_of line in
   let accounts =
     if String.equal line_service.name service then
       Say.make ~ko:"계정은 그대로 둡니다." ~en:"The accounts stay as they are."
@@ -182,7 +182,7 @@ let choice settings (choice : Models_choice.t) line =
     match choice.purpose, Models_choice.caller choice line with
     | Describe _, _ | _, Some _ -> []
     | (Change _ | Add _ | First_of _ | Everywhere _), None ->
-        settles (Models_choice.service_of line)
+        settles (Models_items.service_of line)
   in
   let reaches =
     match choice.purpose with

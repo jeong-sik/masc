@@ -2631,6 +2631,8 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_model_login { attempt; request; result } ->
       Update_models.login_took ~now ~attempt request result m
   | Msg.Reply_model_login_removal result -> Update_models.login_removed ~now result m
+  | Msg.Reply_model_listing { account; result } ->
+      Update_models.listed ~now ~account result m
   | Msg.Reply_runtime_config_raw (Ok meta) ->
       ( {
           m with

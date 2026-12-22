@@ -32,6 +32,11 @@ val key_replaced : account:string -> (unit, Say.t) result -> step
 val check_told : attempt:int -> Wire_model_check.event -> step
 val check_ended : attempt:int -> (unit, Say.t) result -> step
 
+(** {1 The models of a server} *)
+
+val listed : account:string -> (Wire_model_listing.answer, Say.t) result -> step
+(** For the list of models that asked the server of this account. *)
+
 (** {1 The connection} *)
 
 val lost : reason:Say.t -> Models_store.t -> Models_store.t

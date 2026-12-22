@@ -39,22 +39,44 @@ let title view (choice : Models_choice.t) =
         ~ko:(Printf.sprintf "%s 모델의 컨텍스트" model)
         ~en:(Printf.sprintf "Context of %s" model)
 
-let item view (line : Models_choice.line) =
+(* How far the question of this account has come. *)
+let listing view : Models_items.listing option -> string = function
+  | None -> ""
+  | Some Asked -> say view ~ko:"묻는 중" ~en:"asking"
+  | Some (Answered models) ->
+      let count = List.length models in
+      say view ~ko:(Printf.sprintf "모델 %d개" count) ~en:(Printf.sprintf "%d models" count)
+  | Some (Not_answered _) -> say view ~ko:"받지 못했습니다" ~en:"not answered"
+
+let item view (item : Models_items.item) =
   let name_width = if is_wide view then 44 else 34 in
   let before model words =
     [ T.gap margin; T.cell Plain name_width model; T.gap 2; words ]
   in
-  match line with
-  | Offered { service; offer } ->
-      let window =
-        match offer.window with
-        | Some window -> Models_words.tokens window
-        | None -> say view ~ko:"컨텍스트 모름" ~en:"context unknown"
-      in
+  let context window =
+    let words =
+      match window with
+      | Some window -> Models_words.tokens window
+      | None -> say view ~ko:"컨텍스트 모름" ~en:"context unknown"
+    in
+    [ T.text Faint words; T.gap 1 ]
+  in
+  match item with
+  | More { account; listing = now; _ } ->
+      let name = Models_words.account_of view.settings account.name in
+      T.line
+        ~right:[ T.text Faint (listing view now); T.gap 1 ]
+        [
+          T.gap margin;
+          T.text Soft
+            (say view ~ko:(name.ko ^ " 계정에서 더 찾기") ~en:("Find more on " ^ name.en));
+        ]
+  | Line (Listed { service; model }) ->
+      T.line ~right:(context model.window) (before model.model (T.text Soft service.label))
+  | Line (Offered { service; offer }) ->
       let off words = [ T.then_; T.text Resting words ] in
       let is_off = Models_rows.is_off service in
-      roomiest view
-        ~right:[ T.text Faint window; T.gap 1 ]
+      roomiest view ~right:(context offer.window)
         (before offer.model (T.text (if is_off then Faint else Soft) service.label))
         (if is_off then
            [
@@ -62,7 +84,7 @@ let item view (line : Models_choice.line) =
              off (say view ~ko:"꺼짐" ~en:"off");
            ]
          else [])
-  | Written { service; model } ->
+  | Line (Written { service; model }) ->
       roomiest view
         (before model
            (T.text Soft
@@ -92,7 +114,7 @@ let accounts view choice line =
   match Models_choice.callers choice line with
   | [] | [ _ ] -> []
   | _ :: _ :: _ as callers ->
-      let service = Models_choice.service_of line in
+      let service = Models_items.service_of line in
       let words = function
         | None -> say view ~ko:(service.label ^ " 순서대로") ~en:("As " ^ service.label ^ " says")
         | Some names ->
@@ -128,11 +150,38 @@ let reach view choice line =
   T.whole_sentences reach_lines ~width:(view.width - margin - 1) says
   |> List.map (fun words -> T.line [ T.gap margin; T.text Soft words ])
 
+(* {1 What the server of an account has} *)
+
+let further : Models_items.listing option -> Models_sentence.t = function
+  | None ->
+      Models_sentence.calm ~ko:"이 목록에 없는 모델이 있는지 이 계정의 서버에 물어봅니다."
+        ~en:"Asks the server of this account for the models that are not on this list."
+  | Some Asked ->
+      Models_sentence.calm ~ko:"서버에 모델 목록을 묻는 중입니다." ~en:"Asking the server for its models."
+  | Some (Answered []) ->
+      Models_sentence.calm ~ko:"이 서버에는 모델이 없습니다." ~en:"This server has no model."
+  | Some (Answered (_ :: _)) ->
+      Models_sentence.calm ~ko:"서버의 모델을 목록에 넣었습니다. 이름을 적어 찾으세요."
+        ~en:"The models of the server are on the list. Type a name to find one."
+  | Some (Not_answered why) ->
+      let failed =
+        Say.make ~ko:"모델 목록을 받지 못했습니다." ~en:"Could not get the list of models."
+      in
+      { urgent = true; says = Say.concat ~sep:" " [ failed; why ] }
+
 (* {1 A model nobody describes} *)
 
 let question view choice line ({ window; tools } : Models_choice.question) =
-  let service = Models_choice.service_of line in
-  let model = Models_choice.model_of line in
+  let service = Models_items.service_of line in
+  let model = Models_items.model_of line in
+  let whose =
+    match Models_choice.listed_as choice line with
+    | Some { window = Some _; _ } ->
+        say view ~ko:"이 서비스의 서버가 알려 준 값입니다." ~en:"This is what its server says."
+    | Some { window = None; _ } | None ->
+        say view ~ko:"이 서비스가 이 모델의 컨텍스트 크기를 알려 주지 않습니다."
+          ~en:"The service does not say it for this model."
+  in
   let ask_window =
     [
       T.line [ T.gap margin; T.text Bright model; T.gap 2; T.text Soft service.label ];
@@ -142,13 +191,7 @@ let question view choice line ({ window; tools } : Models_choice.question) =
           T.text Plain (say view ~ko:"컨텍스트 크기를 적어 주세요" ~en:"How large is its context?");
         ];
       Window.written view ~hint:"200k, 1M, 262144" window;
-      T.line
-        [
-          T.gap margin;
-          T.text Faint
-            (say view ~ko:"이 서비스가 이 모델의 컨텍스트 크기를 알려 주지 않습니다."
-               ~en:"The service does not say it for this model.");
-        ];
+      T.line [ T.gap margin; T.text Faint whose ];
     ]
   in
   let about_tools =
@@ -195,7 +238,7 @@ let window view (choice : Models_choice.t) : Window.t =
           choice.query
       in
       let foot =
-        match line with
+        match Models_choice.under_cursor view.settings choice with
         | None ->
             [
               T.line
@@ -204,7 +247,9 @@ let window view (choice : Models_choice.t) : Window.t =
                   T.text Resting (say view ~ko:"맞는 모델이 없습니다." ~en:"No model matches.");
                 ];
             ]
-        | Some line ->
+        | Some (More { listing; _ }) ->
+            Window.sentences view ~most:reach_lines [ further listing ]
+        | Some (Line line) ->
             List.concat
               [
                 manners view choice line; accounts view choice line; values view choice line;
@@ -213,7 +258,7 @@ let window view (choice : Models_choice.t) : Window.t =
       in
       {
         head = head @ [ search ];
-        items = List.map (item view) (Models_choice.lines view.settings choice);
+        items = List.map (item view) (Models_choice.items view.settings choice);
         cursor = choice.cursor;
         foot;
       }

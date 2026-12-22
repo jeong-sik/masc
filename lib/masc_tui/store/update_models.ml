@@ -42,6 +42,7 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
       post (Cmd.Post_model_account_key { account; key; revision })
   | Remove_login { service; login } ->
       post (Cmd.Post_model_login_removal { service; login })
+  | List_models { account } -> post (Cmd.Post_model_listing { account })
   | Open_page page -> Cmd.Open_external_url page
   | Copy text -> Cmd.Copy_clipboard text
 
@@ -171,6 +172,10 @@ let told ~now ~attempt (news : Msg.models_news) (m : Model.t) =
   | Check_ended result ->
       take ~now ~ko:"모델 불러 보기" ~en:"Asking models for an answer"
         (Models_joining.check_ended ~attempt) result m
+
+let listed ~now ~account =
+  take ~now ~ko:"서버의 모델 목록 묻기" ~en:"Asking a server for its models"
+    (Models_joining.listed ~account)
 
 (* {1 The rest} *)
 

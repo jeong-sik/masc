@@ -1,6 +1,7 @@
 open Masc_tui_protocol
 open Wire_models
 open Wire_models_write
+open Models_items
 open Models_choice
 
 type tools = Its_own | Has_to_have | Not_known
@@ -10,9 +11,23 @@ let tools settings choice line =
   | Client -> Its_own
   | Api -> if needs_tools settings choice then Has_to_have else Not_known
 
-let is_described = function
-  | Offered { offer; _ } -> Option.is_some offer.window
-  | Written _ -> false
+(* What has to be written down along with a model. *)
+type described =
+  | In_the_catalog
+  | As_its_server_says of Models_edit.description
+  | Has_to_be_asked
+
+let described settings choice line =
+  match line, listed_as choice line with
+  | Offered { offer = { window = Some _; _ }; _ }, _ -> In_the_catalog
+  | (Offered _ | Listed _ | Written _), (None | Some { window = None; _ }) -> Has_to_be_asked
+  | (Offered _ | Listed _ | Written _), Some { window = Some max_context; takes_tools; _ }
+    -> (
+      match tools settings choice line, takes_tools with
+      | Its_own, _ -> As_its_server_says { max_context; tools_support = None }
+      | (Has_to_have | Not_known), Some _ ->
+          As_its_server_says { max_context; tools_support = takes_tools }
+      | (Has_to_have | Not_known), None -> Has_to_be_asked)
 
 let new_name (settings : Wire_models.t) named line =
   let is_taken name =
@@ -109,8 +124,11 @@ let save settings (choice : Models_choice.t) line describe =
 let decide settings (choice : Models_choice.t) =
   match current settings choice, choice.question with
   | None, (Some _ | None) -> Nothing_chosen
-  | Some line, None ->
-      if is_described line then save settings choice line None else Ask_first (ask choice)
+  | Some line, None -> (
+      match described settings choice line with
+      | In_the_catalog -> save settings choice line None
+      | As_its_server_says description -> save settings choice line (Some description)
+      | Has_to_be_asked -> Ask_first (ask ?said:(listed_as choice line) choice))
   | Some line, Some { window; tools = said } -> (
       let with_tools max_context tools_support =
         save settings choice line (Some { max_context; tools_support })

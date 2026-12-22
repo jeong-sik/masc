@@ -1237,6 +1237,20 @@ let post_and_decode ~wait t ~path ~body ~decode =
   | Error err -> Error (msg_error_of_http err)
   | Ok raw -> decode_raw_json ~is_graphql:(is_graphql_path path) t ~decode raw
 
+(* A refusal is an answer: its body says what was wrong. *)
+let post_with_refusals ~wait t ~path ~body ~decode ~decode_declined =
+  let ep = Atomic.get t.endpoint in
+  match post_raw_for ~wait t ~body:(Yojson.Safe.to_string body) ep ~path with
+  | Ok raw -> decode_raw_json t ~decode raw
+  | Error (Http_client.Http_error { body = declined; _ } as err) -> (
+      match decode_raw_json t ~decode:decode_declined declined with
+      | Ok answer -> Ok answer
+      | Error _ -> Error (msg_error_of_http err))
+  | Error
+      (( Http_client.Transport _ | Http_client.Workspace_mismatch _
+       | Http_client.Decode_error _ ) as err) ->
+      Error (msg_error_of_http err)
+
 let post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode =
   let ep = Atomic.get t.endpoint in
   let body_str = Yojson.Safe.to_string body in
@@ -3272,25 +3286,18 @@ let execute_post t ~epoch req =
             in
             Some (Msg.Reply_memory_act { keeper; result })
         | Cmd.Post_models { changes; _ } ->
-            let ep = Atomic.get t.endpoint in
-            let body_str = Yojson.Safe.to_string body in
             let result =
-              match post_raw_for ~wait t ~body:body_str ep ~path with
-              | Ok raw ->
-                  decode_raw_json t ~decode:(Wire_models_answer.decode_saved changes) raw
-              | Error (Http_client.Http_error { body = declined; _ } as err) -> (
-                  match
-                    decode_raw_json t ~decode:Wire_models_answer.decode_declined declined
-                  with
-                  | Ok answer -> Ok answer
-                  | Error _ -> Error (msg_error_of_http err))
-              | Error
-                  (( Http_client.Transport _
-                   | Http_client.Workspace_mismatch _
-                   | Http_client.Decode_error _ ) as err) ->
-                  Error (msg_error_of_http err)
+              post_with_refusals ~wait t ~path ~body
+                ~decode:(Wire_models_answer.decode_saved changes)
+                ~decode_declined:Wire_models_answer.decode_declined
             in
             Some (Msg.Reply_models result)
+        | Cmd.Post_model_listing { account } ->
+            let result =
+              post_with_refusals ~wait t ~path ~body ~decode:Wire_model_listing.decode
+                ~decode_declined:Wire_model_listing.decode_declined
+            in
+            Some (Msg.Reply_model_listing { account; result })
         | Cmd.Post_model_account_key { account; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_model_account_key { account; result })

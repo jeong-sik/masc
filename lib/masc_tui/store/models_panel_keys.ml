@@ -97,10 +97,27 @@ let turns settings (choice : Models_choice.t) line =
   in
   manners @ accounts @ values
 
+(* Has the server of the account say which models it has. *)
+let look_further settings choice (account : account) listing =
+  let ko, en =
+    match (listing : Models_items.listing option) with
+    | None -> ("더 찾기", "Find more")
+    | Some (Asked | Answered _ | Not_answered _) -> ("다시 찾기", "Look again")
+  in
+  let ask : act =
+   fun t ->
+    let choice = Models_choice.ask_account settings ~account:account.name choice in
+    ( Models_store.show (Model choice) t
+    , [ Models_request.List_models { account = account.name } ] )
+  in
+  on ~key:Enter "Enter" ~ko ~en ask
+
 let model settings (choice : Models_choice.t) =
   let line = Models_choice.current settings choice in
-  match choice.question with
-  | None ->
+  match choice.question, Models_choice.under_cursor settings choice with
+  | None, Some (More { account; listing; _ }) ->
+      [ look_further settings choice account listing; give_up ]
+  | None, (Some (Line _) | None) ->
       List.concat
         [
           [ saves settings choice ];
@@ -108,7 +125,7 @@ let model settings (choice : Models_choice.t) =
           one_more settings choice;
           [ give_up ];
         ]
-  | Some _ ->
+  | Some _, _ ->
       let tools =
         match Option.map (Models_decision.tools settings choice) line with
         | Some Not_known ->

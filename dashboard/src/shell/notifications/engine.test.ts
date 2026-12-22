@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlKeeperAsksListData,
   gqlScheduleRequestFromRest,
@@ -25,7 +25,7 @@ const active = { schedule_id: 'daily', schedule_instance_id: 'run-1', status: 's
 const delivered = { ...active, last_wake: { attempt_id: 'a1', status: 'succeeded', finished_at: 1_796_960_000 } }
 
 function isFeedBoardPostsQuery(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('FeedBoardPostsQuery')
+  return graphqlOperation(url) === 'FeedBoardPostsQuery'
 }
 
 function scheduleReader() {

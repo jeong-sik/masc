@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { webcrypto } from 'node:crypto'
 import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
@@ -485,9 +486,9 @@ describe('Dashboard Discord reply', () => {
   it('derives Discord operator authority from Admin session accountId and shell paths without shell.auth', async () => {
     resetAuthStateForTests()
     resourceCache.clearAll()
-    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('DashboardShellPathsQuery')) {
+      if (graphqlOperation(url, init) === 'DashboardShellPathsQuery') {
         return json({
           data: {
             dashboardShell: {

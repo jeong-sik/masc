@@ -6,6 +6,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
 import { refreshGoalList } from './goals-tab-reads'
 
@@ -206,7 +207,6 @@ async function renderGoals(goals: readonly Fixture[], goalId: string, answers: R
     }
     return Response.json({})
   }))
-  const { GoalsTab } = await import('./index')
   const props = (entityId: string) => ({ subroute: 'goals', entityId, onNavigate: vi.fn(), onInspect: vi.fn() })
   const view = render(routed(GoalsTab, props(goalId)))
   return {

@@ -34,6 +34,10 @@ export function parseGraphqlRequest(input: RequestInfo | URL, init?: RequestInit
   return parsed && { op: parsed.op, vars: parsed.vars ?? {} }
 }
 
+export function graphqlOperation(input: RequestInfo | URL, init?: RequestInit): string | null {
+  return request(input, init)?.op || null
+}
+
 export function graphqlVariables(input: RequestInfo | URL, init?: RequestInit) {
   return request(input, init)?.vars ?? null
 }

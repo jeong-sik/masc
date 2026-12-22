@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { graphqlOperation } from '../test-support/graphql-request'
 import { commitLocalUpdate, type RecordProxy } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import mcpClientsQueryNode, {
@@ -53,8 +54,8 @@ function newRead(ttlMs = 15_000, topics: readonly string[] = ['t-x']) {
 /** Answers every GraphQL read of the query; `count` is how many were sent. */
 function stubReads(respond: (nth: number) => Promise<Response> | Response): { readonly count: () => number } {
   let sent = 0
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    if (!String(input).includes('ToolsTabMcpClientsQuery')) return jsonResponse({})
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (graphqlOperation(input, init) !== 'ToolsTabMcpClientsQuery') return jsonResponse({})
     sent += 1
     return respond(sent)
   }))

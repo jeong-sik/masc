@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,11 +20,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
-}
-
-function graphqlOp(url: string): string | null {
-  if (!url.includes('/graphql?')) return null
-  return new URL(url, 'http://localhost').searchParams.get('operationName')
 }
 
 function gqlIntegration(
@@ -97,8 +93,8 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
   })
 
   const drawWithInventory = async (integrations: readonly unknown[]) => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const op = graphqlOp(String(input))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const op = graphqlOperation(input, init)
       if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory(integrations))
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
       return jsonResponse({})
@@ -140,7 +136,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         adminPosts.push(url)
         return jsonResponse({ ok: true })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
         hostRawConfigRead = true
         return jsonResponse(gqlConfigRaw(''))
@@ -200,7 +196,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         })
         return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') {
         inventoryLoaded = true
         return jsonResponse(gqlSetupInventory([cliRow]))
@@ -260,7 +256,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         addBodies.push(JSON.parse(String(init.body)))
         return jsonResponse({ ok: true, provider_id: 'claude_code_1a2b3c4d', runtime_ids: ['claude_code_1a2b3c4d.claude-sonnet-5-5_aa'], commit: {} })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
           gqlIntegration('openai', 'OpenAI'),
@@ -337,7 +333,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
           models: [{ id: 'gpt-6.1-sol', max_context: 500_000, supports_image_input: true }],
         })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
           { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', hostLogin: 'ADD_ACCOUNT', enabled: null, apiKeyWritable: false },
@@ -371,9 +367,9 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
 
   it('surfaces a malformed Query.setupInventory payload as an alert instead of an empty inventory', async () => {
     let integrations: unknown = 'oops'
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory(integrations, []))
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
       return jsonResponse({})
@@ -400,9 +396,9 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
 
   it('gives an Admin the host inventory with a CLI login per provider, and sends no admin read for a Worker', async () => {
     const seenOps: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op) seenOps.push(op)
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
         return jsonResponse(gqlConfigRaw('rev-admin-1'))
@@ -460,7 +456,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         credentialBodies.push(JSON.parse(String(init.body)))
         return jsonResponse({ ok: true })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-save-1'))
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory())
@@ -497,7 +493,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         await pending
         return jsonResponse({ ok: true })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-a'))
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory(['alpha', 'beta'].map((id) => gqlIntegration(id, id))))
@@ -531,8 +527,8 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
   })
 
   it('gives focus to the register button when the line holding the opener was closed', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const op = graphqlOp(String(input))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const op = graphqlOperation(input, init)
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-a'))
       if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory([gqlIntegration('alpha', 'alpha')]))
       return jsonResponse({})
@@ -559,9 +555,9 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     })
     let inventoryReads = 0
     let revisionReads = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') {
         inventoryReads += 1
         return jsonResponse(gqlSetupInventory([gqlIntegration('openai', 'OpenAI', { enabled: inventoryReads === 1 })]))
@@ -610,7 +606,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
           ? jsonResponse({ error: 'Connection settings changed. Refresh before applying an API key.' }, 400)
           : jsonResponse({ ok: true })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
         revisionReads += 1
         return jsonResponse(gqlConfigRaw(revisionReads === 1 ? 'rev-old' : 'rev-new'))
@@ -666,7 +662,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         return new Promise<Response>((resolve) => { pending.push(resolve) })
       }
       if (url === '/api/v1/setup/host-accounts/unused') return jsonResponse({ accounts: [] })
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
           { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', hostLogin: 'ADD_ACCOUNT', enabled: null, apiKeyWritable: false },
@@ -805,7 +801,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
           commit: {},
         })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
           {
@@ -889,7 +885,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
           commit: {},
         })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory([gqlIntegration('openai', 'OpenAI')]))
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
       return jsonResponse({})
@@ -923,8 +919,8 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
 
   it('exposes runtime quick-navigation links to lanes, quotas, efficiency, and personal BYOK accounts', async () => {
     const onNavigate = vi.fn()
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const op = graphqlOp(String(input))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const op = graphqlOperation(input, init)
       if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory([gqlIntegration('openai', 'OpenAI')]))
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
       return jsonResponse({})
@@ -946,7 +942,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
 
   it('clears the entered secret when switching providers, keeps add_models for catalog providers, and gates nous vs ollama_cloud', async () => {
     const modelFetches: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.startsWith('/api/v1/setup/host-providers/models/')) {
         modelFetches.push(url)
@@ -960,7 +956,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
           models: [{ id: `${id}-model`, label: `${id}-model`, max_context: 128_000, default_reasoning_effort: null, supports_image_input: null }],
         })
       }
-      const op = graphqlOp(url)
+      const op = graphqlOperation(url, init)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
           gqlIntegration('openai', 'OpenAI'),

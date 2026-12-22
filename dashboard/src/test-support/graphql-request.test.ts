@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseGraphqlRequest } from './graphql-request'
+import { graphqlOperation, parseGraphqlRequest } from './graphql-request'
 import { isDashboardGateRead } from './gate-graphql'
 import { isKeepersRosterGqlUrl, parseKeepersGqlVariables } from './keepers-graphql'
 import { isKeeperSandboxGqlUrl, KEEPER_SANDBOX_GQL_OP } from './sandboxes-graphql'
@@ -17,6 +17,15 @@ describe('the Relay operation observed by dashboard fixtures', () => {
     expect(isDashboardGateRead(get('Other', { value: 'DashboardGateQuery' }))).toBe(false)
     expect(isLogsReadGqlUrl(get('LogsReadQueryHistory'))).toBe(false)
     expect(isPublishedArtifactDetailGqlUrl('/graphql-preview?operationName=PublishedArtifactDetailQuery')).toBe(false)
+  })
+
+  it('selects the actual operation on a workspace route or a JSON POST', () => {
+    const op = 'WorkflowsTabQuery'
+    const body = JSON.stringify({ operationName: op, variables: { title: 'PatchbayRelayQuery' } })
+    expect(graphqlOperation(`/ws/alpha${get(op)}`)).toBe(op)
+    expect(graphqlOperation('/graphql', { method: 'POST', body })).toBe(op)
+    expect(graphqlOperation('/graphql?query=WorkflowsTabQuery')).toBeNull()
+    expect(graphqlOperation(get('Other'), { method: 'POST', body: '{' })).toBeNull()
   })
 
   it('does not mistake a roster name in a POST variable for the requested read', () => {

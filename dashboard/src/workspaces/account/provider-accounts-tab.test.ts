@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -37,11 +38,6 @@ const CODEX_INTEGRATION_GQL = {
   models: ['gpt-5-codex'],
   calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
 } as const
-
-function graphqlOpName(url: string): string | null {
-  const parsed = new URL(url, 'http://localhost')
-  return parsed.pathname === '/graphql' ? parsed.searchParams.get('operationName') : null
-}
 
 function verifiedBody(runtimeId: string) {
   return {
@@ -133,7 +129,8 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
         if (url === '/api/v1/setup/accounts/verify') return jsonResponse(verifiedBody('pa-codex-01.gpt-5-codex'))
         return jsonResponse({ ok: true })
       }
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({
           data: {
             providerAccounts: {
@@ -153,7 +150,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
           },
         })
       }
-      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+      if (operation === 'IntegrationsReadQuery') {
         return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
       }
       return jsonResponse({})
@@ -239,7 +236,8 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({
           data: {
             providerAccounts: {
@@ -254,7 +252,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
           },
         })
       }
-      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+      if (operation === 'IntegrationsReadQuery') {
         return jsonResponse({
           data: {
             personIntegrations: [{
@@ -335,12 +333,13 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       role: 'worker',
       csrfToken: 'csrf-w',
     })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
       }
-      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+      if (operation === 'IntegrationsReadQuery') {
         return jsonResponse({ data: { personIntegrations: 'not-an-array' } })
       }
       return jsonResponse({})
@@ -362,9 +361,9 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       role: 'admin',
       csrfToken: 'csrf-r5',
     })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      if (graphqlOperation(url, init) === 'ProviderAccountsReadQuery') {
         return jsonResponse({
           data: {
             providerAccounts: {
@@ -404,10 +403,10 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     let sseController!: ReadableStreamDefaultController<Uint8Array>
     const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
     let listReads = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      if (graphqlOperation(url, init) === 'ProviderAccountsReadQuery') {
         listReads += 1
         return jsonResponse({
           data: {
@@ -466,7 +465,8 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
           { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
         )
       }
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({
           data: {
             providerAccounts: {
@@ -476,7 +476,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
           },
         })
       }
-      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+      if (operation === 'IntegrationsReadQuery') {
         // Every binding of the provider is withheld: the server lists no model.
         return jsonResponse({
           data: {
@@ -529,7 +529,8 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       if (url === '/api/v1/setup/accounts/login/login-once') {
         return jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' })
       }
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({
           data: {
             providerAccounts: {
@@ -539,7 +540,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
           },
         })
       }
-      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+      if (operation === 'IntegrationsReadQuery') {
         return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
       }
       return jsonResponse({})
@@ -611,7 +612,8 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
         return jsonResponse(verifyPayloads.shift() ?? {})
       }
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({
           data: {
             providerAccounts: {
@@ -626,7 +628,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
           },
         })
       }
-      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+      if (operation === 'IntegrationsReadQuery') {
         return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
       }
       return jsonResponse({})
@@ -694,13 +696,14 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       csrfToken: 'csrf-rt',
     })
     const seenUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
       }
-      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+      if (operation === 'IntegrationsReadQuery') {
         return jsonResponse({ data: { personIntegrations: [] } })
       }
       return jsonResponse({})
@@ -708,7 +711,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
 
     render(html`<${AccountWorkspace} subroute="providers" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => graphqlOpName(u) === 'ProviderAccountsReadQuery')).toBe(true)
+      expect(seenUrls.some((u) => graphqlOperation(u) === 'ProviderAccountsReadQuery')).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     // The personal tab holds no host inventory: that is Settings → Providers & Models.
@@ -837,12 +840,13 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
   })
 
   it('shows the host providers settings cross-link only to Admins and navigates to /settings/providers', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
       }
-      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+      if (operation === 'IntegrationsReadQuery') {
         return jsonResponse({ data: { personIntegrations: [] } })
       }
       return jsonResponse({})

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import {
@@ -922,7 +923,7 @@ function stubServer(server: StubServer = {}): void {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (server.gatewayDown?.() === true) return new Response('Bad Gateway', { status: 502 })
     if (url.startsWith('/graphql')) {
-      const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
+      const asked = graphqlOperation(url, init)
       if (isKeepersRosterGqlUrl(url, init)) {
         const status = server.keepersStatus?.()
         if (status !== undefined) return new Response('roster unavailable', { status })
@@ -931,8 +932,8 @@ function stubServer(server: StubServer = {}): void {
       if (isKeepersTurnsGqlUrl(url, init)) {
         return server.turns?.() ?? jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       }
-      if (asked.includes('PatchbayRelayQuery')) return server.patchbay?.(init?.signal ?? undefined) ?? patchbayResponse([])
-      if (asked.includes('TaskSourcesExecutionQuery')) {
+      if (asked === 'PatchbayRelayQuery') return server.patchbay?.(init?.signal ?? undefined) ?? patchbayResponse([])
+      if (asked === 'TaskSourcesExecutionQuery') {
         if (server.tasksDown?.() === true) return new Response('Bad Gateway', { status: 502 })
         return tasksResponse(await (server.tasks?.() ?? []))
       }
@@ -1633,8 +1634,8 @@ describe('WorkflowsTab DOM integration', () => {
     let mode: 'ok' | 'http_500' | 'incomplete_200' = 'ok'
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
-      if (url.startsWith('/graphql') && asked.includes('WorkflowsTabQuery')) {
+      const asked = graphqlOperation(url, init)
+      if (asked === 'WorkflowsTabQuery') {
         workflowsQueryCalls += 1
         if (mode === 'http_500') return jsonResponse({ error: 'boom' }, 500)
         // An answer without `planning` leaves the evicted field missing: the store stays short of what the query asks.
@@ -1643,7 +1644,7 @@ describe('WorkflowsTab DOM integration', () => {
       }
       if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
-      if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
+      if (asked === 'TaskSourcesExecutionQuery') return tasksResponse()
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(NO_ADDONS))
       if (url.startsWith('/graphql')) return patchbayResponse([])
       return jsonResponse({})
@@ -1729,14 +1730,14 @@ describe('WorkflowsTab DOM integration', () => {
     let workflowsQueryCalls = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
-      if (url.startsWith('/graphql') && asked.includes('WorkflowsTabQuery')) {
+      const asked = graphqlOperation(url, init)
+      if (asked === 'WorkflowsTabQuery') {
         workflowsQueryCalls += 1
         return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot' } } })
       }
       if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
-      if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
+      if (asked === 'TaskSourcesExecutionQuery') return tasksResponse()
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(NO_ADDONS))
       if (url.startsWith('/graphql')) return patchbayResponse([])
       return jsonResponse({})
@@ -1775,10 +1776,10 @@ describe('WorkflowsTab DOM integration', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.startsWith('/graphql')) {
-        const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
+        const asked = graphqlOperation(url, init)
         if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [rosterRow('k-rack')] }))
         if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
-        if (asked.includes('PatchbayRelayQuery')) {
+        if (asked === 'PatchbayRelayQuery') {
           return patchbayResponse([], {
             groups: [{
               id: 'builders',
@@ -1795,8 +1796,8 @@ describe('WorkflowsTab DOM integration', () => {
             configuredKeeperNames: ['k-rack'],
           })
         }
-        if (asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
-        if (asked.includes('WorkflowsTabQuery')) {
+        if (asked === 'TaskSourcesExecutionQuery') return tasksResponse()
+        if (asked === 'WorkflowsTabQuery') {
           workflowsQueryCalls += 1
           if (workflowsQueryCalls === 1) return pendingGraphql
         }

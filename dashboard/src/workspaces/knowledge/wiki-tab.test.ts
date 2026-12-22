@@ -2,6 +2,7 @@
 // jsdom: DOMPurify fails its smoke test under happy-dom and the renderer then
 // escapes the whole body, so no link would reach the DOM.
 
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { viewportWidth } from '../../shell/shell-state'
 import { render, act, fireEvent } from '@testing-library/react'
@@ -833,7 +834,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     document.body.appendChild(container)
     window.history.replaceState(null, '', '#/knowledge/wiki')
     requested.length = 0
-    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requested.push(url)
       if (url.startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|EmbedIndex)Query/.test(url)) {
@@ -866,7 +867,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
           },
         }))
       }
-      if (url.startsWith('/graphql') && url.includes('WikiPageDetailQuery')) {
+      if (graphqlOperation(url, init) === 'WikiPageDetailQuery') {
         return Promise.resolve(jsonResponse({
           data: {
             wikiPage: {
@@ -982,6 +983,6 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     expect(container.textContent).toContain('Body content for page A.')
     expect(buttonLabels().some((label) => label.includes('새 페이지') || label.includes('CAS 편집'))).toBe(false)
     expect(viewOptions()).toEqual(['pages'])
-    expect(requested.some((url) => /\/api\/v1\/wiki\/(lint|log)(?:\?|$)/.test(url) || url.includes('WikiTabLintQuery') || url.includes('WikiLogPanelQuery'))).toBe(false)
+    expect(requested.some((url) => /\/api\/v1\/wiki\/(lint|log)(?:\?|$)/.test(url) || graphqlOperation(url) === 'WikiTabLintQuery' || graphqlOperation(url) === 'WikiLogPanelQuery')).toBe(false)
   })
 })

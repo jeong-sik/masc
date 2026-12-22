@@ -7,7 +7,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { navigate, resetRouterForTests, resolveRoute } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlDashboardGateData,
   gqlDashboardGatePendingItem,
@@ -23,7 +23,7 @@ import {
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import { renderInShell as render } from '../../test-support/relay-shell'
 import { routed } from '../../test-support/routed-screen'
-import { GoalsTab } from './index'
+import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { InboxTab } from './inbox-tab'
 import { scheduleDate } from './schedule-observation'
 import { SchedulesTab } from './schedules-tab'
@@ -270,7 +270,7 @@ describe('work search and keyboard UX', () => {
   })
 
   it('InboxTab: `/` focuses search, filters open queue and 24h Decisions with count, Escape clears then blurs, Home/End move selection', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) {
         return Response.json({
@@ -343,7 +343,7 @@ describe('work search and keyboard UX', () => {
           }),
         })
       }
-      if (url.includes('InboxGoalConfirmationsQuery')) {
+      if (graphqlOperation(url, init) === 'InboxGoalConfirmationsQuery') {
         return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       }
       if (url.includes('/scheduled-automation/failures')) {
@@ -401,12 +401,13 @@ describe('work search and keyboard UX', () => {
   })
 
   it('TasksTab: `/` focuses search standalone, Escape clears non-empty then blurs, Home/End move selection', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('operationName=TaskSourcesPlanningQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'TaskSourcesPlanningQuery') {
         return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       }
-      if (url.includes('operationName=TaskSourcesExecutionQuery')) {
+      if (operation === 'TaskSourcesExecutionQuery') {
         return Response.json({
           data: {
             tasks: {
@@ -421,7 +422,7 @@ describe('work search and keyboard UX', () => {
           },
         })
       }
-      if (url.includes('TaskVerificationsReadQuery')) {
+      if (operation === 'TaskVerificationsReadQuery') {
         return Response.json({ data: { verificationRequests: { total: 0, truncated: false, backlogError: null, backlogRecovery: null, awaitingUnresolvedTotal: null, unreadableTotal: null, requests: [] } } })
       }
       return Response.json({})
@@ -458,8 +459,7 @@ describe('work search and keyboard UX', () => {
   it('GoalsTab: `/` focuses search standalone, Escape clears non-empty then blurs, Home/End move selection', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      const body = typeof init?.body === 'string' ? init.body : url
-      if (body.includes('GoalsTabReadsVerificationRequestsQuery')) {
+      if (graphqlOperation(url, init) === 'GoalsTabReadsVerificationRequestsQuery') {
         return Response.json({
           data: {
             verificationRequests: {

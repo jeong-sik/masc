@@ -6,6 +6,7 @@ let internal_error = Keeper_official_client_host.internal_error
 module Host = Keeper_official_client_host
 module Capacity = Keeper_context_overflow.Observation
 module Session_store = Keeper_official_client_session_store
+module Claim = Keeper_official_client_claim
 module Effect_cell = Keeper_official_client_attempt.Effect_cell
 
 let runtime_label = "Claude Code"
@@ -985,80 +986,6 @@ module For_testing = struct
   ;;
 end
 
-(* The same-run shrink
-   retry is the one re-entry an input rejection admits. [on_shrink_retry]
-   fires only after the sequence verified every authority condition — a typed
-   observation-free overflow (the only shape mapped to [Api ContextOverflow]
-   in [claude_error_to_core_error]) and a strictly smaller next capacity — so
-   consuming the just-written [Input_rejected] recovery with
-   an explicit recovery resolution cannot bypass the fence: a
-   next-cycle replay never passes through that callback, and [Effect_fenced]
-   recoveries are never resolved here because an effect-observed overflow is
-   never retry-safe. A failed resolution is not retried here; the next
-   attempt's claim surfaces the refusal instead. *)
-(* The retry is always a fresh start. A resume sends the vendor session the
-   same prompt at every capacity, so only a start carries the shrunk range;
-   an attempt bound to its previous session (a Gate continuation) is never
-   authorized to shrink-retry, see [context_overflow_retry_safe]. *)
-let resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id ()
-  =
-  match Session_store.load_for_runtime ~base_path ~keeper_name ~client_kind:Claude_code ~runtime_id with
-  | Error _ -> ()
-  | Ok
-      ( Some
-          ({ Session_store.phase = Recovery_required
-                           { failure = Input_rejected Bootstrap_floor_exceeded
-                           ; recovery_id
-                           ; _
-                           }
-             ; runtime_id = stored_runtime_id
-             ; _
-             } as expected ) )
-    when String.equal stored_runtime_id runtime_id ->
-    (match
-       Session_store.resolve_recovery
-         ~base_path
-         ~keeper_name
-         ~expected
-         ~recovery_id
-         ~resolution:Session_store.Restart_fresh
-         ~resolved_by:"context-overflow-shrink-retry"
-         ~resolved_at:(Time_compat.now ())
-     with
-     | Ok _ -> ()
-     | Error _ -> ())
-  | Ok None
-  | Ok
-      (Some
-        { Session_store.phase =
-            ( Ready | Start _ | Active _ | Turn_inflight _ | Settled _ )
-        ; _
-        })
-  | Ok
-      (Some
-        { Session_store.phase =
-            Recovery_required
-              { failure =
-                  ( Pre_dispatch_failed
-                  | Spawn_resources_busy
-                  | Spawn_refused_same_input
-                  | Spawn_failed_cause_unknown
-                  | Owner_stopped_turn
-                  | Retryable_turn_failed
-                  | Transport_interrupted
-                  | Protocol_failed
-                  | Provider_rejected
-                  | Input_rejected (Bootstrap_floor_exceeded | Effect_fenced)
-                  | Host_hook_failed
-                  | State_persistence_failed
-                  | Process_restarted
-                  | Vendor_session_full _ )
-              ; _
-              }
-        ; _
-        }) -> ()
-;;
-
 let recording_effect_attempt ~effect_cell =
   Keeper_official_client_attempt.fence_effect_capable_call
     ~observe_effect_attempted:(fun () -> Effect_cell.attempted effect_cell)
@@ -1184,25 +1111,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       | Some receipts -> Keeper_official_client_tool_receipts.hooks receipts hooks
       | None -> hooks
     in
-    let owner_epoch = Session_store.process_epoch () in
-    let* stored_session =
-      Session_store.load_reconciled_for_runtime
-        ~base_path
-        ~keeper_name
-        ~client_kind:Claude_code
-        ~runtime_id
-        ~current_owner_epoch:owner_epoch
-        ~required_at:(Time_compat.now ())
-    in
-    let* claim_plan =
-      match
-        Session_store.plan_claim
-          ~expected:stored_session
-          ~client_kind:Claude_code
-          ~runtime_id
-      with
-      | Ok plan -> Ok plan
-      | Error error -> Error (Session_store.core_error_of_claim_error error)
+    let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
+      Claim.find ~base_path ~keeper_name ~client_kind:Claude_code ~runtime_id
     in
     let superseded_rejection =
       Session_store.superseded_input_rejection
@@ -1280,7 +1190,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        no transcript of it: a guest walk's would hold the guest's words in
        the account home. It starts even when the store holds a settled
        session under this base path and name: a sessionless input continues
-       no earlier session. It settles nothing either ([release_unsaved]), so
+       no earlier session. It settles nothing either ([Claim.Unsaved]), so
        that session stays for the next Keeper history input. *)
     let session_mode =
       match input_source, claim_plan.previous_settlement with
@@ -1615,145 +1525,24 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let dynamic_tools =
       List.map (recording_effect_attempt ~effect_cell) host_dynamic_tools
     in
-    let* claimed_session =
-      match
-        Session_store.claim_with_context_frontier
-          ~context_frontier:(Some context_frontier)
-          ~base_path
-          ~keeper_name
-          ~expected:stored_session
-          ~client_kind:Claude_code
-          ~owner_epoch
-          ~runtime_id
-          ~tool_surface_sha256
-          ~updated_at:(Time_compat.now ())
-      with
-      | Ok session -> Ok session
-      | Error detail ->
-        let error = internal_error ("Claude Code session claim failed: " ^ detail) in
-        Host.finish_raw_error ~keeper_name raw_trace_run error;
-        Error error
+    let* claim =
+      Claim.take found
+        ~session:
+          (match session_mode with
+           | Runtime_claude_code.Start_unsaved -> Claim.Unsaved
+           | Runtime_claude_code.Start | Runtime_claude_code.Resume _ -> Claim.Saved)
+        ~tool_surface_sha256 ~context_frontier ~raw_trace_run
     in
-    let session_state = ref claimed_session in
     (* Set when the client reports it compacted the conversation this turn. *)
     let compacted = ref false in
     (* A compacted conversation holds a summary, not the copies it was sent,
        so the settlement records that it holds none and the next resume sends
        every carried context again. *)
     let settle_session ~session_id ~turn_id =
-      if !compacted
-      then
-        Session_store.settle_holding
-          ~held_context:[]
-          ~base_path
-          ~keeper_name
-          ~expected:!session_state
-          ~session_id
-          ~turn_id
-          ~updated_at:(Time_compat.now ())
-      else
-        Session_store.settle
-          ~base_path
-          ~keeper_name
-          ~expected:!session_state
-          ~session_id
-          ~turn_id
-          ~updated_at:(Time_compat.now ())
-    in
-    (* An unsaved start saved nothing a later launch can resume, so it settles
-       nothing. Settling it would name its session as the one to resume, and
-       the next Keeper history input on this base path and name would pass
-       [--resume] for a session the client never wrote. The binding goes back
-       to the one this claim found, byte for byte but its time, so that input
-       resumes the session it had before. With no binding before the claim it
-       goes back to [Ready] with no turn and no frontier, which a claim plans
-       as it plans no binding. Nothing is published as settled: no session of
-       this run can be continued. *)
-    let release_unsaved ~expected =
-      let restore =
-        match stored_session with
-        | Some binding -> binding
-        | None ->
-          { expected with
-            Session_store.phase = Ready
-          ; turn_count = 0
-          ; context_frontier = None
-          }
-      in
-      Session_store.revert_claim
-        ~base_path
-        ~keeper_name
-        ~expected
-        ~restore
-        ~reverted_at:(Time_compat.now ())
-    in
-    let end_session ~session_id ~turn_id =
-      match session_mode with
-      | Runtime_claude_code.Start_unsaved ->
-        Result.map
-          (fun released -> session_state := released)
-          (release_unsaved ~expected:!session_state)
-      | Runtime_claude_code.Start | Runtime_claude_code.Resume _ ->
-        Result.map
-          (fun settled ->
-             session_state := settled;
-             on_session_settled settled)
-          (settle_session ~session_id ~turn_id)
-    in
-    let recovery_failure = ref Session_store.Transport_interrupted in
-    let state_persistence_failed = ref false in
-    let update_session label transition =
-      match transition !session_state with
-      | Ok next ->
-        session_state := next;
-        Ok ()
-      | Error detail ->
-        state_persistence_failed := true;
-        recovery_failure := Session_store.State_persistence_failed;
-        Error (Printf.sprintf "Claude Code session %s failed: %s" label detail)
-    in
-    let require_recovery detail =
-      match !session_state with
-      | { Session_store.phase = (Ready | Settled _ | Recovery_required _); _ } ->
-        Ok ()
-      | ({ Session_store.phase = (Start _ | Active _ | Turn_inflight _); _ } as expected) ->
-        (match
-           Session_store.require_recovery
-             ~base_path
-             ~keeper_name
-             ~expected
-             ~failure:!recovery_failure
-             ~detail
-             ~required_at:(Time_compat.now ())
-         with
-         | Ok recovery ->
-           session_state := recovery;
-           Ok ()
-         | Error detail -> Error detail)
-    in
-    (* A transient failure of an unsaved run reverts its claim as the run's
-       end does: a transient release would keep this run's tool surface and
-       frontier on the session the claim found, and the next Keeper history
-       input would not resume it. *)
-    let settle_failed_claim detail =
-      match Session_store.failure_disposition !recovery_failure with
-      | Transient ->
-        (match !session_state with
-         | { phase = (Ready | Settled _ | Recovery_required _); _ } -> Ok ()
-         | ({ phase = (Start _ | Active _ | Turn_inflight _); _ } as expected) ->
-           let released =
-             match session_mode with
-             | Runtime_claude_code.Start_unsaved -> release_unsaved ~expected
-             | Runtime_claude_code.Start | Runtime_claude_code.Resume _ ->
-               Session_store.release_transient
-                 ~base_path
-                 ~keeper_name
-                 ~expected
-                 ~failure:!recovery_failure
-                 ~released_at:(Time_compat.now ())
-           in
-           Result.map (fun released -> session_state := released) released)
-      | Ambiguous | Fatal -> require_recovery detail
+      let holding = if !compacted then Some [] else None in
+      let* settled = Claim.settle ?holding claim ~session_id ~turn_id in
+      Option.iter on_session_settled settled;
+      Ok ()
     in
     (* Same gap #28101 closed for Codex, on the other official-client path. A
        claude_code turn resumes a server-side session, so the accumulated
@@ -1789,55 +1578,16 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       (Runtime_claude_code.dynamic_tool_bytes upfront_tools);
     let started_at = Time_compat.now () in
     let settle_host_stop ~latest_request_input stop =
-      match (!session_state).Session_store.phase with
+      match (Claim.held claim).Session_store.phase with
       | Turn_inflight { session_id; turn_id; _ } ->
-        let turn_id =
-          Option.value
-            turn_id
-            ~default:(host_stop_turn_identity ~session_id ~turn_count)
-        in
-        let* () =
-          match turn_id, (!session_state).phase with
-          | turn_id, Turn_inflight { turn_id = None; _ } ->
-            update_session "host-stop turn identity transition" (fun expected ->
-              Session_store.mark_turn_started
-                ~base_path
-                ~keeper_name
-                ~expected
-                ~session_id
-                ~turn_id
-                ~turn_count
-                ~updated_at:(Time_compat.now ()))
+        let* turn_id =
+          match turn_id with
+          | Some turn_id -> Ok turn_id
+          | None ->
+            let turn_id = host_stop_turn_identity ~session_id ~turn_count in
+            Claim.mark_turn_started claim ~session_id ~turn_id
+            |> Result.map (fun () -> turn_id)
             |> Result.map_error internal_error
-          | _, Turn_inflight { turn_id = Some _; _ } -> Ok ()
-          (* The phase carries six constructors and the entry guard admits
-             three, so this arm is reachable by [Start] and [Active] as well as
-             by anything a concurrent transition leaves behind. It was
-             [assert false]: a claim of unreachability the compiler cannot
-             check, in a chain that already returns [Error]. Returning one
-             loses nothing the assert provided and does not take the process
-             with it -- masc#28983's shape, where a wildcard promise became an
-             Assert_failure at run time. *)
-          | ( _
-            , (( Session_store.Ready
-               | Session_store.Start _
-               | Session_store.Active _
-               | Session_store.Recovery_required _
-               | Session_store.Settled _ ) as other) ) ->
-            let phase_name =
-              match other with
-              | Session_store.Ready -> "Ready"
-              | Session_store.Start _ -> "Start"
-              | Session_store.Active _ -> "Active"
-              | Session_store.Turn_inflight _ -> "Turn_inflight"
-              | Session_store.Recovery_required _ -> "Recovery_required"
-              | Session_store.Settled _ -> "Settled"
-            in
-            Error
-              (internal_error
-                 (Printf.sprintf
-                    "host-stop turn identity: expected Turn_inflight, phase is %s"
-                    phase_name))
         in
         let projected =
           Host.host_stop_result
@@ -1866,55 +1616,15 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
               ~hooks
               result.response
         in
-        recovery_failure := Session_store.State_persistence_failed;
-        (match end_session ~session_id ~turn_id with
-         | Error detail ->
-           Error
-             (internal_error
-                ("Claude Code host-stop settlement failed: " ^ detail))
-         | Ok () -> projected)
+        let* () = settle_session ~session_id ~turn_id in
+        projected
       | Ready | Start _ | Active _ | Recovery_required _ | Settled _ ->
         Error
           (internal_error
              "Claude Code host stop arrived without an acknowledged provider turn")
     in
-    let settle_cancellation exn =
-      let backtrace = Printexc.get_raw_backtrace () in
-      recovery_failure
-        := (if Keeper_owner_signals.is_owner_cancel_reason exn then
-              Session_store.Owner_stopped_turn
-            else Session_store.Transport_interrupted);
-      let detail = "Claude Code turn cancelled: " ^ Printexc.to_string exn in
-      (match Eio.Cancel.protect (fun () -> settle_failed_claim detail) with
-       | Ok () -> ()
-       | Error recovery_detail ->
-         Log.Keeper.error
-           ~keeper_name
-           "Claude Code cancellation recovery persistence failed: %s"
-           recovery_detail);
-      Eio.Cancel.protect (fun () ->
-        Host.finish_raw_error ~keeper_name raw_trace_run (internal_error detail));
-      Printexc.raise_with_backtrace exn backtrace
-    in
-    let settle_unexpected_exception exn =
-      let backtrace = Printexc.get_raw_backtrace () in
-      (match Session_store.failure_disposition !recovery_failure with
-       | Transient -> recovery_failure := Session_store.Transport_interrupted
-       | Ambiguous | Fatal -> ());
-      let detail = "Claude Code turn raised unexpected exception: " ^ Printexc.to_string exn in
-      (match Eio.Cancel.protect (fun () -> settle_failed_claim detail) with
-       | Ok () -> ()
-       | Error recovery_detail ->
-         Log.Keeper.error
-           ~keeper_name
-           "Claude Code unexpected-exception recovery persistence failed: %s"
-           recovery_detail);
-      Eio.Cancel.protect (fun () ->
-        Host.finish_raw_error ~keeper_name raw_trace_run (internal_error detail));
-      Printexc.raise_with_backtrace exn backtrace
-    in
     let turn_result =
-      try
+      Claim.run claim (fun () ->
         (* This scope owns one actual CLI invocation, not the routed candidate or
            its capacity retries. Input observations precede native registration. *)
         let task_binding = match on_native_task_observation, on_child_content_observation with
@@ -1991,7 +1701,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         match on_official_execution_ready () with
         | Error error ->
           if not !input_write_started then on_input_never_sent ();
-          recovery_failure := Session_store.Pre_dispatch_failed;
+          Claim.fails_as claim Session_store.Pre_dispatch_failed;
           Error error
         | Ok () ->
         let client_result =
@@ -2006,14 +1716,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              ?reasoning_effort:effective_reasoning_effort
              ~session_mode
              ~admitted_subscription
-             ~on_session_ready:(fun ~session_id ->
-               update_session "active transition" (fun expected ->
-                 Session_store.mark_active
-                   ~base_path
-                   ~keeper_name
-                   ~expected
-                   ~session_id
-                   ~updated_at:(Time_compat.now ())))
+             ~on_session_ready:(Claim.mark_active claim)
              ~on_prompt_sent:(fun () ->
                input_write_started := true;
                prompt_sent_at := Some (Mtime_clock.now ());
@@ -2022,24 +1725,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                  ~declared_servers:process_config.mcp_servers
                  effect_cell;
                report_transmitted_input ())
-             ~on_turn_starting:(fun ~session_id ->
-               update_session "turn-starting transition" (fun expected ->
-                 Session_store.mark_turn_starting
-                   ~base_path
-                   ~keeper_name
-                   ~expected
-                   ~session_id
-                   ~updated_at:(Time_compat.now ())))
-             ~on_turn_started:(fun ~session_id ~turn_id ->
-               update_session "turn-started transition" (fun expected ->
-                 Session_store.mark_turn_started
-                   ~base_path
-                   ~keeper_name
-                   ~expected
-                   ~session_id
-                   ~turn_id
-                   ~turn_count
-                   ~updated_at:(Time_compat.now ())))
+             ~on_turn_starting:(Claim.mark_turn_starting claim)
+             ~on_turn_started:(Claim.mark_turn_started claim)
              ~on_terminal_received:(fun () ->
                terminal_received_at := Some (Mtime_clock.now ());
                close_delivery_frontier ())
@@ -2051,7 +1738,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         in
         (match client_result with
          | Error (Runtime_claude_code.Stopped_by_host { stop; latest_request_input }) ->
-           recovery_failure := Session_store.Host_hook_failed;
+           Claim.fails_as claim Session_store.Host_hook_failed;
            (match stop, !terminal_error with
             | Host.Terminal_tool_boundary _, _
           when Option.is_some on_official_client_tool_boundary ->
@@ -2144,14 +1831,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                  have acted on it, so a retained review may move to its next
                  slot (#59302). *)
               if not !input_write_started then on_input_never_sent ());
-           if not !state_persistence_failed
-           then
-             recovery_failure :=
-               recovery_failure_of_attempt
-                 ~session_mode
-                 ~gate_continuation:(Option.is_some official_client_continuation)
-                 error
-               |> guard_pre_dispatch_phase ~phase:(!session_state).Session_store.phase;
+           Claim.fails_as claim
+             (recovery_failure_of_attempt
+                ~session_mode
+                ~gate_continuation:(Option.is_some official_client_continuation)
+                error
+              |> guard_pre_dispatch_phase ~phase:(Claim.held claim).Session_store.phase);
            (match !prompt_sent_at, !terminal_received_at, provider_http_failure_status error with
             | Some sent, Some received, Some status ->
                 let latency_ms =
@@ -2175,7 +1860,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              ~account error)
          | Ok turn ->
            natural_completion := true;
-           recovery_failure := Session_store.Protocol_failed;
+           Claim.fails_as claim Session_store.Protocol_failed;
            let expected_resumed =
              match session_mode with
              | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved -> false
@@ -2189,7 +1874,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                  (internal_error
                     "Claude Code reported a session mode different from the durable claim plan")
            in
-           recovery_failure := Session_store.Host_hook_failed;
+           Claim.fails_as claim Session_store.Host_hook_failed;
            let* () =
              match !terminal_error with
              | None -> Ok ()
@@ -2225,15 +1910,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                ~hooks
                response
            in
-           recovery_failure := Session_store.State_persistence_failed;
-           let* () =
-             match end_session ~session_id:turn.session_id ~turn_id:turn.turn_id with
-             | Ok () -> Ok ()
-             | Error detail ->
-               Error
-                 (internal_error
-                    ("Claude Code session settlement failed: " ^ detail))
-           in
+           let* () = settle_session ~session_id:turn.session_id ~turn_id:turn.turn_id in
            let capture =
              Runtime_observation.create_attempt_capture
                ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
@@ -2264,16 +1941,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              ; runtime_observation = Some runtime_observation
              ; cooperative_boundary = None
              ; stop_reason = Completed { provider_turn_ordinal = turn_count }
-             })
-      with
-      (* A stop the owner raised is not an ambiguity: it knows the turn did
-         not finish and why. Only an unexplained cancellation needs an
-         operator to adjudicate what the transport left behind (#28012). *)
-      | Eio.Cancel.Cancelled _ as exn -> settle_cancellation exn
-      | exn when Keeper_owner_signals.is_owner_cancel_reason exn ->
-        settle_cancellation exn
-      | (Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
-      | exn -> settle_unexpected_exception exn
+             }))
     in
     let turn_result =
       let* result = turn_result in
@@ -2281,23 +1949,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption (tool_outbox :: produced)));
       Ok result
     in
-    match turn_result with
-    | Ok result -> Ok (Host.finish_raw_success ~keeper_name raw_trace_run result)
-    | Error original_error ->
-      let original_detail = Agent_core.Error.to_string original_error in
-      let final_error =
-        match Eio.Cancel.protect (fun () -> settle_failed_claim original_detail) with
-        | Ok () -> original_error
-        | Error recovery_detail ->
-          internal_error
-            (Printf.sprintf
-               "Claude Code turn failed and recovery state persistence also failed: original=%s recovery=%s"
-               original_detail
-               recovery_detail)
-      in
-      Eio.Cancel.protect (fun () ->
-        Host.finish_raw_error ~keeper_name raw_trace_run final_error);
-      Error final_error
+    Result.map (Host.finish_raw_success ~keeper_name raw_trace_run) turn_result
 ;;
 
 let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_official_execution_ready = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks ~system_prompt
@@ -2385,7 +2037,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
       Keeper_context_overflow.retry
         ~on_memory_capacity_refusal
         ~on_memory_retry:(fun () ->
-          resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id ())
+          Claim.restart_after_size_refusal ~base_path ~keeper_name ~client_kind:Claude_code
+            ~runtime_id)
         (* The provider's typed overflow narrows the initially unbounded turn. *)
         ~starting_capacity:unbounded_model_input_capacity_bytes
         ~same_run_retry_authorized:(fun () ->
@@ -2399,11 +2052,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
         ~shrink_admits_history:(fun ~capacity:_ -> true)
         ~on_shrink_retry:
           (fun ~shrink_attempt ~previous_capacity:previous_capacity_bytes ~capacity:capacity_bytes ->
-            resolve_input_rejected_for_shrink_retry
-              ~base_path
-              ~keeper_name
-              ~runtime_id
-              ();
+            Claim.restart_after_size_refusal ~base_path ~keeper_name ~client_kind:Claude_code
+              ~runtime_id;
             rollover_eviction_active := true;
             shrink_trigger :=
               if capacity_bytes < unbounded_model_input_capacity_bytes / 2

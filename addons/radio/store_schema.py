@@ -85,7 +85,6 @@ CREATE TABLE IF NOT EXISTS tracks (
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_added ON tracks(added_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tracks_source_added ON tracks(source, added_at DESC);
-CREATE INDEX IF NOT EXISTS idx_tracks_song ON tracks(artist COLLATE NOCASE, title COLLATE NOCASE);
 
 CREATE TABLE IF NOT EXISTS recording_links (
     recording_key TEXT NOT NULL,
@@ -372,6 +371,7 @@ CREATE TABLE IF NOT EXISTS standby_offers (
 );
 CREATE INDEX IF NOT EXISTS idx_standby_channel_state ON standby_offers(channel, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_standby_relief ON standby_offers(relief_host, state, expires_at);
+CREATE INDEX IF NOT EXISTS idx_standby_open ON standby_offers(created_at) WHERE state = 'open';
 CREATE INDEX IF NOT EXISTS idx_standby_seg ON standby_offers(accepted_segment_id);
 
 CREATE TABLE IF NOT EXISTS programme_briefs (

@@ -468,26 +468,27 @@ class ReadingsStoreMixin(StoreSession):
 
     def song_start_times(self, channel: str, since: float, until: float) -> list[float]:
         """Boundaries at which the rolling set may change during a spoken lead-in."""
+        # The window is a few seconds long. Enter each table by its time, not by every segment of the channel.
         return [row[0] for row in self.db.execute(
             """SELECT started_at FROM segments
                WHERE channel=? AND kind='track' AND started_at>=? AND started_at<? AND started_at<ends_at
                UNION
-               SELECT i.music_at FROM interludes i JOIN segments s ON s.id=i.segment_id
+               SELECT i.music_at FROM interludes i CROSS JOIN segments s ON s.id=i.segment_id
                WHERE s.channel=? AND i.music_at>=? AND i.music_at<? AND i.music_at<s.ends_at
                UNION
-               SELECT l.music_at FROM listener_intervals l JOIN segments s ON s.id=l.segment_id
+               SELECT l.music_at FROM listener_intervals l CROSS JOIN segments s ON s.id=l.segment_id
                WHERE s.channel=? AND l.music_at>=? AND l.music_at<?
                UNION
-               SELECT s.started_at FROM station_plays p CROSS JOIN segments s ON s.id=p.segment_id
-               WHERE p.channel=? AND s.channel=p.channel AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
-                 AND p.category='signal' AND p.purpose='transition'
+               SELECT s.started_at FROM segments s CROSS JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.channel=? AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
+                 AND p.channel=s.channel AND p.category='signal' AND p.purpose='transition'
                ORDER BY 1""", (channel, since, until) * 4,
         )]
 
     def station_music_since(self, channel: str, since: float, until: float, now: float, *,
                             excerpt_since: float | None = None) -> list[tuple[str, str | None]]:
-        # Start from the music indexes. A long-running station has many more
-        # notices and voice segments than excerpts in either rotation window.
+        # Start from what is recent: excerpts by the time of their music, and
+        # signals by their start. The station keeps every signal it ever aired.
         rows = self.db.execute(
             """SELECT s.audio_file, p.original_sha256, p.broadcast_sha256 FROM interludes i
                CROSS JOIN segments s ON s.id=i.segment_id JOIN station_plays p ON p.segment_id=i.segment_id
@@ -497,9 +498,9 @@ class ReadingsStoreMixin(StoreSession):
                  AND (p.category='gap' OR (p.category='original' AND i.music_at>=?))
                  AND s.started_at IS NOT NULL
                UNION
-               SELECT s.audio_file, p.original_sha256, NULL FROM station_plays p CROSS JOIN segments s ON s.id=p.segment_id
-               WHERE p.channel=? AND s.channel=p.channel AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
-                 AND p.category='signal' AND p.purpose='transition'""",
+               SELECT s.audio_file, p.original_sha256, NULL FROM segments s CROSS JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.channel=? AND s.started_at>=? AND s.started_at<? AND s.started_at<s.ends_at
+                 AND p.channel=s.channel AND p.category='signal' AND p.purpose='transition'""",
             (since, until, channel, now, f"heard_song:{channel}",
              since if excerpt_since is None else excerpt_since, channel, since, until),
         )
@@ -701,13 +702,9 @@ class ReadingsStoreMixin(StoreSession):
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
-    # Use the artist prefix of idx_tracks_song once per artist, then test
-    # each candidate against the set of pairs, not once per prior start.
+    # One index search per credit. An artist's other songs are never read.
     _TRACKS_WITH_CREDITS = """
-        SELECT t.id FROM tracks t
-        WHERE t.artist COLLATE NOCASE IN (SELECT artist FROM credits)
-          AND (t.artist COLLATE NOCASE, radio_rotation_title(t.title) COLLATE NOCASE)
-               IN (SELECT artist, title FROM credits)
+        SELECT r.track_id FROM credits c CROSS JOIN rotation_credits r ON r.artist=c.artist AND r.title=c.title
     """
 
     def same_song_ids(self, ids: set[str]) -> set[str]:
@@ -716,9 +713,9 @@ class ReadingsStoreMixin(StoreSession):
             return set()
         rows = self.db.execute(
             """WITH credits(artist,title) AS (
-                 SELECT t.artist, radio_rotation_title(t.title)
-                   FROM json_each(?) wanted JOIN tracks t ON t.id=wanted.value
-                   WHERE t.artist<>'' AND t.title<>''
+                 SELECT DISTINCT r.artist, r.title
+                   FROM json_each(?) wanted CROSS JOIN rotation_credits r ON r.track_id=wanted.value
+                   WHERE r.artist<>'' AND r.title<>''
                )""" + self._TRACKS_WITH_CREDITS, (json.dumps(sorted(ids)),),
         )
         return ids.union(r[0] for r in rows)
@@ -762,7 +759,7 @@ class ReadingsStoreMixin(StoreSession):
                     WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
                       AND s.started_at<s.ends_at
                )
-               SELECT track_id FROM credits UNION ALL """ + self._TRACKS_WITH_CREDITS + " AND t.id IS NOT ?",
+               SELECT track_id FROM credits UNION ALL """ + self._TRACKS_WITH_CREDITS + " WHERE r.track_id IS NOT ?",
             (channel, since, until, replacing),
         )
         return {row[0] for row in rows if row[0]}

@@ -214,15 +214,12 @@ type post = {
       Empty when absent on read. *)
 }
 
-(** Whether a post takes another comment: its closed state, then the comment
-    cap. Derived on every read; nothing stores it. *)
+(** Whether a post takes another comment. Derived from its closed state on
+    every read; nothing stores it. *)
 type comment_intake =
   | Takes_comments
   | Closed_to_comments of post_close_state
       (** [post.closed] is [Some]. Carries the successor when one is named. *)
-  | Comment_cap_reached of { cap : int }
-      (** Open, and holding [cap] live comments or more. [cap] is
-          {!Limits.comment_count_cap} at the read. *)
 
 (** Replaced in [comments], never changed in place, as [post] is. *)
 type comment = {
@@ -360,16 +357,12 @@ module Limits : sig
       caller names no page: the newest comments, since a reader that does not
       know the thread yet wants its tail. *)
   val max_comment_page_limit : int
-  (** Maximum comments returned by one [masc_board_post_get] page. *)
+  (** Maximum comments returned by one [masc_board_post_get] page, and the
+      most a prompt that quotes a thread carries ({!Comment_page.newest}). *)
   val default_ttl_hours : int
   (** [0] — permanent (no expiry). *)
   val sweeper_interval_sec : int
   val sweeper_batch_size : int
-  val comment_count_cap : int
-  (** Once a post holds this many comments, the next comment is refused
-      with a successor hint ([#39356] scope extension). The count is the
-      live per-post comment list at the moment of the check, so expired
-      comments free slots again. *)
 end
 
 (** {1 Comment pages}
@@ -463,6 +456,11 @@ module Comment_page : sig
     ; next_offset : int option
       (** [None] when [items] reaches the last comment. *)
     }
+
+  val newest : 'a list -> 'a page
+  (** The last {!Limits.max_comment_page_limit} items: what a prompt that
+      quotes a thread carries. [offset] is the number of older items it
+      leaves out, and the prompt says that number. *)
 
   type 'a t =
     | Page of 'a page

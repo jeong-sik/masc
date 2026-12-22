@@ -270,7 +270,6 @@ type post = {
 type comment_intake =
   | Takes_comments
   | Closed_to_comments of post_close_state
-  | Comment_cap_reached of { cap : int }
 
 type comment = {
   patchbay_work : work_publication option;
@@ -423,10 +422,6 @@ module Limits = struct
   let default_ttl_hours = 0    (* 0 = permanent (no expiry) *)
   let sweeper_interval_sec = 10
   let sweeper_batch_size = 100
-  (* task-1758/#39356 scope extension: once a thread holds this many
-     comments, the next one is refused at the write boundary so a hot
-     thread becomes a chain of successor posts instead of one endless row. *)
-  let comment_count_cap = 100
 end
 
 module Comment_page = struct
@@ -630,6 +625,12 @@ module Comment_page = struct
         { comment_id : Comment_id.t
         ; total : int
         }
+
+  let newest items : _ page =
+    let total = List.length items in
+    let offset = max 0 (total - Limits.max_comment_page_limit) in
+    { offset; items = List.drop offset items; total; next_offset = None }
+  ;;
 
   let accept_every_page (_ : 'a page) = true
 

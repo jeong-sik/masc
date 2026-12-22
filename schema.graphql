@@ -187,11 +187,7 @@ type BoardCommentContextItem {
   comment: BoardComment!
 }
 
-union BoardCommentIntake = BoardCommentIntakeCapReached | BoardCommentIntakeClosed | BoardCommentIntakeOpen
-
-type BoardCommentIntakeCapReached {
-  cap: Int!
-}
+union BoardCommentIntake = BoardCommentIntakeClosed | BoardCommentIntakeOpen
 
 type BoardCommentIntakeClosed {
   closed: BoardPostCloseState!

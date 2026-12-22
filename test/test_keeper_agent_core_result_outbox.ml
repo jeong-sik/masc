@@ -66,16 +66,16 @@ let run_case ?(host=false) scenario () =
   (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
   let runtime_path = Filename.concat base_path "runtime.toml" in
   Fs_compat.save_file runtime_path (Printf.sprintf {|[runtime]
-default = "fixture.consumer"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.consumer]
-api-name = "result-consumer-fixture"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "result-consumer-fixture" }]
+[runtime.services.fixture.models.result-consumer-fixture]
 max-context = 200000
 tools-support = true
 streaming = false
-[fixture.consumer]
 |} server.base_url);
   (* A single binding is sufficient: the result producer belongs to the prior
      vendor session, independently of the current HTTP adapter. *)
@@ -127,7 +127,7 @@ streaming = false
       (* A range/caller projection cannot silently discard mandatory results. *)
       Ok (List.filter (fun message -> not (Outbox.is_context_message message)) messages) in
   let run ?checkpoint ?probe () =
-    Keeper_turn_driver.run_named ~runtime_id:"fixture.consumer" ~keeper_name ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+    Keeper_turn_driver.run_named ~runtime_id:"fixture.result-consumer-fixture" ~keeper_name ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal:"Continue from the original result and complete independent work."
       ~input_source:(match scenario with Review -> Keeper_request_source.(Sessionless Completion_review)
         | Completed | Deferred | Projection_failed | Provider_failed | Rejected | Save_failed

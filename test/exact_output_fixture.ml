@@ -378,14 +378,14 @@ let catalog_generation_fingerprint snapshot =
 (* Official-client runtime table for cli lane-slot tests: enough for
    [Fusion_official_client.is_official_client] to admit the two claude ids
    without executing a client (command is /usr/bin/true). Same shape as the
-   fusion panel fixture. Each binding declares [max-concurrent], as a binding
-   in an exact lane must (#53025), so the account publishes seats and a walk
+   fusion panel fixture. The account declares [max-concurrent], as the account
+   of a client in an exact lane must (#53025), so it publishes seats and a walk
    over [Exact_lane_slots] runs the client instead of passing the slot as
    unservable. *)
 let official_client_runtime_fixture =
   {|
 [runtime]
-default = "stub-http.stub-model"
+default = "main"
 
 [providers.stub-http]
 display-name = "Stub HTTP"
@@ -396,32 +396,27 @@ endpoint = "http://127.0.0.1:9/v1"
 display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = "/usr/bin/true"
+max-concurrent = 4
 
-[models.stub-model]
-api-name = "gpt-5.4"
+[runtime.orders.main]
+steps = [{ service = "stub-http", model = "stub-model" }]
+
+[runtime.orders.claude-sonnet-5]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[runtime.orders.claude-opus-5-5]
+steps = [{ service = "claude-code", model = "claude-opus-5-5" }]
+
+[runtime.services.stub-http.models.stub-model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[stub-http.stub-model]
-
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
 
-[claude_code."claude-sonnet-5"]
-max-concurrent = 4
-
-[models."claude-opus-5-5"]
-api-name = "claude-opus-5-5"
+[runtime.services.claude-code.models.claude-opus-5-5]
 max-context = 1000000
-tools-support = true
-streaming = true
-
-[claude_code."claude-opus-5-5"]
-max-concurrent = 4
 |}
 ;;
 

@@ -500,6 +500,13 @@ val current_vote_for_comment : reader:Board_access.reader ->
   comment_id:string ->
   (Board.vote_direction option, Board.board_error) Result.t
 
+val current_votes : reader:Board_access.reader ->
+  voter:string ->
+  targets:(Board.reaction_target_type * string) list ->
+  (Board.vote_direction option, Board.board_error) Result.t list
+(** One answer for each target, in the order given, from one reading of the
+    Board. *)
+
 val vote_comment :
   reader:Board_access.reader -> voter:string ->
   comment_id:string ->

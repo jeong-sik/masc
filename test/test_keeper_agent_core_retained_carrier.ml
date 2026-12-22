@@ -125,16 +125,16 @@ let with_carrier_run ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
     (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None);
   let runtime_path = Filename.concat base_path "runtime.toml" in
   Fs_compat.save_file runtime_path (Printf.sprintf {|[runtime]
-default = "fixture.consumer"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.consumer]
-api-name = "result-consumer-fixture"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "result-consumer-fixture" }]
+[runtime.services.fixture.models.result-consumer-fixture]
 max-context = 200000
 tools-support = true
 streaming = false
-[fixture.consumer]
 |} server.base_url);
   get (Runtime.init_default ~config_path:runtime_path);
   let session_dir = Filename.concat base_path session_id in
@@ -163,7 +163,7 @@ streaming = false
       Masc_test_deps.open_turn_log ~keepers_dir:(Workspace.keepers_runtime_dir config) ~keeper_name
         ~trace_id:session_id ~closed_messages:(List.length (completed @ failed));
       Some (completed @ failed @ [msg Agent_core.Types.User "Inspect the receipts without repeating them."]) in
-  ignore (core (Keeper_turn_driver.run_named ~runtime_id:"fixture.consumer" ~keeper_name ~base_path
+  ignore (core (Keeper_turn_driver.run_named ~runtime_id:"fixture.result-consumer-fixture" ~keeper_name ~base_path
     ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
     ~goal:"Continue from the retained results."
     ~input_source:(Keeper_request_source.Keeper_history {trace_id=session_id})

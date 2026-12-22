@@ -2871,15 +2871,15 @@ let test_source_resolution_preserves_prior_failure () =
    The walk calls a CLI slot after the HTTP slots before it fail. These drive
    the real worker flow against an unreachable HTTP slot and an injected cli
    runner; the runtime table below is what lets [is_official_client] admit
-   the cli ids, exactly like the fusion panel fixture. Each official client
-   binding declares [max-concurrent], as a binding in an exact lane must
-   (#53025), so its account publishes seats and the walk runs the client
+   the cli ids, exactly like the fusion panel fixture. Each official client's
+   account declares [max-concurrent], as the account of a client in an exact
+   lane must (#53025), so it publishes seats and the walk runs the client
    instead of passing the slot as unservable. *)
 
 let cli_runtime_fixture ~oauth_source =
   Printf.sprintf {|
 [runtime]
-default = "stub-http.stub-model"
+default = "main"
 
 [providers.stub-http]
 display-name = "Stub HTTP"
@@ -2890,31 +2890,6 @@ endpoint = "http://127.0.0.1:9/v1"
 display-name = "Claude Code Max Subscription"
 protocol = "claude-code"
 command = "/usr/bin/true"
-
-[models.stub-model]
-api-name = "gpt-5.4"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[stub-http.stub-model]
-
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-
-[claude_code."claude-sonnet-5"]
-max-concurrent = 4
-
-[models."claude-opus-5-5"]
-api-name = "claude-opus-5-5"
-max-context = 1000000
-tools-support = true
-streaming = true
-
-[claude_code."claude-opus-5-5"]
 max-concurrent = 4
 
 [providers.agy]
@@ -2923,11 +2898,33 @@ driver = "antigravity"
 command = "/usr/bin/true"
 args = ["acp"]
 credentials = { type = "file", path = %S }
-[models.gemini]
-api-name = "gemini-fixture"
-max-context = 128000
-[agy.gemini]
 max-concurrent = 4
+
+[runtime.orders.main]
+steps = [{ service = "stub-http", model = "gpt-5.4" }]
+
+[runtime.orders.claude-sonnet-5]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[runtime.orders.claude-opus-5-5]
+steps = [{ service = "claude-code", model = "claude-opus-5-5" }]
+
+[runtime.orders.gemini]
+steps = [{ service = "antigravity", model = "gemini" }]
+
+[runtime.services.stub-http.models."gpt-5.4"]
+max-context = 200000
+tools-support = true
+streaming = true
+
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
+
+[runtime.services.claude-code.models.claude-opus-5-5]
+max-context = 1000000
+
+[runtime.services.antigravity.models.gemini]
+max-context = 128000
 |} oauth_source
 ;;
 
@@ -3513,7 +3510,7 @@ let test_a_held_http_lane_settles_without_a_request () =
          (Masc_test_deps.source_path "config/prompts");
        with_cli_runtimes @@ fun () ->
        let server = F.start_server ~sw ~net ~clock (F.Reply "never-requested") in
-       let runtime = runtime_exn "stub-http.stub-model" in
+       let runtime = runtime_exn "stub-http.gpt-5.4" in
        let held_slot = "hitl-held" in
        publish_lane
          ~runtime_observations:

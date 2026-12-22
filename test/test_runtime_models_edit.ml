@@ -1619,7 +1619,7 @@ let () =
         ; test_case
             "a job of an add-on outlives its last word"
             `Quick
-            test_a_job_of_an_add_on_outlives_its_last_word
+            (with_catalog test_a_job_of_an_add_on_outlives_its_last_word)
         ; test_case
             "a job keeps what it cannot run without"
             `Quick

@@ -2289,7 +2289,6 @@ let board_post_detail_json ~reader ?(comment_request = default_board_comment_req
           Board.Comment_page.Position.to_yojson
             (Board.Comment_page.Position.of_page page)
         in
-        let current_vote = board_current_vote_for_post ~reader ~voter ~post_id in
         let reaction_targets =
           (Board.Reaction_post, post_id)
           :: List.map
@@ -2300,6 +2299,10 @@ let board_post_detail_json ~reader ?(comment_request = default_board_comment_req
         let reaction_rows =
           board_reactions_batch ~reader ~targets:reaction_targets ~voter:reaction_actor
         in
+        let current_vote_for =
+          board_current_vote_lookup ~reader ~voter ~targets:reaction_targets
+        in
+        let current_vote = current_vote_for (Board.Reaction_post, post_id) in
         let reactions_for = board_reactions_lookup reaction_rows in
         let reactions = reactions_for (Board.Reaction_post, post_id) in
         let post_json =
@@ -2308,7 +2311,7 @@ let board_post_detail_json ~reader ?(comment_request = default_board_comment_req
         in
         let comment_json (comment : Board.comment) =
           let comment_id = Board.Comment_id.to_string comment.id in
-          let current_vote = board_current_vote_for_comment ~reader ~voter ~comment_id in
+          let current_vote = current_vote_for (Board.Reaction_comment, comment_id) in
           let reactions = reactions_for (Board.Reaction_comment, comment_id) in
           board_comment_dashboard_json ?current_vote ?reactions comment in
         let context_comment_json (comment : Board.comment) =

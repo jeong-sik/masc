@@ -356,7 +356,7 @@ related: []
 - 스크립트: `scripts/keeper-first-turn-smoke.py:214-229`.
   - 지금은 수락 → `RUN_STARTED` → `KEEPER_REPLY_DETAILS` → `RUN_FINISHED` 순서를 단언한다.
   - 새 순서는 `RUN_STARTED` → `masc.KEEPER_TURN_STARTED` → `masc.KEEPER_REPLY_DETAILS` → `masc.KEEPER_TURN_FINISHED` → `RUN_FINISHED` 다.
-  - `scripts/install-smoke.sh` 와 `.github/workflows/kata-volume-smoke.yml` 이 이 스크립트를 쓴다.
+  - `scripts/install-smoke.sh` 가 이 스크립트를 쓴다.
 - 네이티브 앱: ATD 를 바꾸고 생성물을 다시 만든다.
 - 시험: 같은 이름을 쓰는 `test/` 파일 목록은 단계 2 의 PR 본문에 남긴다. 옛 끝 규칙을 고정한 두 시험은 기대를 바꾼다. `test/test_keeper_wire_terminal.ml` 의 `test_settle_is_silent_when_terminal_already_sent`(`:249`)와 "ordinary replay already includes this exact terminal"(`:872`)이다.
 

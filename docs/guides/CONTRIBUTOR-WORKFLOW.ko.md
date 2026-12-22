@@ -344,7 +344,7 @@ gh api --method POST "repos/$repo/pulls/$pr/reviews" \
 알 수 없으므로 원문과 해결 근거를 직접 확인합니다. Native Stack은 맨 위 PR 하나로 스택 전체를 한 번에 병합하며
 아래부터 한 층씩 넣지 않습니다. base와 head의 변경을 검토한 뒤 진행합니다.
 Native Stack이 아님이 확인된 일반 브랜치 체인만 부모부터 처리합니다.
-통합할 때는 현재 [CI·리뷰 안내](../CI-REVIEW-WORKFLOW.md)를 참고합니다. 일반 스택은 소스 리뷰를 기준으로 하며 merge-compile 기록은 참고 사항입니다.
+통합할 때는 현재 [CI·리뷰 안내](../CI-REVIEW-WORKFLOW.md)를 참고합니다. 일반 스택은 소스 리뷰를 기준으로 합니다.
 Release head는 완료된 전체 CI가 필요합니다. Fork 기여자는 maintainer에게 통합을 맡깁니다.
 소스 승인을 관측하지 않은 빌드·런타임 동작의 성공으로 기록하지 않습니다.
 

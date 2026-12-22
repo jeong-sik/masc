@@ -404,7 +404,7 @@ OpenClaw 의 「항상 허용」은 서버와 도구가 같으면 인자가 달�
 
 확인:
 
-- `.github/workflows/sandbox-image.yml`(손으로 돈다)이 base 이미지를 amd64·arm64 로 빌드한다.
+- base 이미지가 amd64·arm64 로 빌드된다.
 - 빌드한 이미지 안에서 변환을 돌리고 `identify` 로 확인한다. #60751 에서 arm64 로 했다. amd64 는 아직이다.
 - 실제 Keeper 가 Figma 화면을 주소로 받아 Slack 에 올리는 것을 한 번 본다. 아직 보지 못했다.
 

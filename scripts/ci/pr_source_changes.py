@@ -59,9 +59,9 @@ NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
 # Checked on 2026-12-13: no dune file names the file, no `source_tree` or
 # `glob_files` in a dune file reaches the root, and the `<package>.opam` file
 # that `(generate_opam_files true)` writes is a `write-file` action with no
-# file dependency (`dune rules` prints `(deps ())`). The compile receipts of
-# main-minimal-build.yml and merge-compile.yml leave the file out for the same
-# reason. A rule that starts reading the file has to take it off this list.
+# file dependency (`dune rules` prints `(deps ())`). The compile receipt of
+# main-minimal-build.yml leaves the file out for the same reason. A rule that
+# starts reading the file has to take it off this list.
 NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
 # The dashboard check type-checks and tests what sits under this directory,
 # and validates Relay queries against the root GraphQL schema.

@@ -3630,9 +3630,8 @@ let test_local_media_delivery () =
            { index = 0; media_type = "image/png"; source_type = Agent_core.Types.Base64_kind
            ; media_ref = local_url; response = { response_generation = 0; response_scope = 0 } } in
        let held = [started; made meta.id; delta; link_block] in
-       let control tail =
-         let blocks, outcomes = run_with ~base_url ~upload_files:no_upload
-             (held @ tail @ [run_finished]) in
+       let control ?(upload_files = no_upload) tail =
+         let blocks, outcomes = run_with ~base_url ~upload_files (held @ tail @ [run_finished]) in
          check bool "control turn settles once" true (outcomes = [Ok ()]);
          blocks
        in
@@ -3641,13 +3640,20 @@ let test_local_media_delivery () =
            0 (List.length (control tail)))
          [ []; [reply_details ~turn_outcome:Outcome.Input_restart ""]
          ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""; effect_completed] ];
-       List.iter (fun receipt ->
-         let blocks = control
-             (reply_details ~turn_outcome:Outcome.Continuation_checkpoint "" :: receipt) in
-         check int "checkpoint sends just its status" 1 (List.length blocks);
-         check bool "no duplicate link" false
-           (List.exists (fun block -> contains (json_string block) "https://example.com") blocks))
-         [ []; [effect_completed] ];
+       (* The run that made the picture ends here, and the one that goes on
+          does not announce it again: the status takes it along, once. *)
+       List.iter (fun outcome ->
+         List.iter (fun receipt ->
+           let uploads = ref 0 in
+           let blocks = control ~upload_files:(accept_files (fun _ -> incr uploads))
+               (reply_details ~turn_outcome:outcome "" :: receipt) in
+           check int "the picture is uploaded once" 1 !uploads;
+           check int "the link and the status" 2 (List.length blocks);
+           check int "the link once" 1
+             (List.length (List.filter (fun block ->
+                contains (json_string block) "https://example.com") blocks)))
+           [ []; [effect_completed] ])
+         [ Outcome.Continuation_checkpoint; Outcome.Awaiting_gate_approval ];
        (match Attachment_store.delete_unreferenced store ~sha256:meta.sha256 with
         | Ok true -> ()
         | Ok false -> fail "missing chart fixture"

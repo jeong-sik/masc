@@ -1478,13 +1478,29 @@ let test_uploads_resolve_at_the_keeper_boundary () =
     ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""] ];
   let completed_post = E.External_effect_completed
       { target = Masc.Keeper_surface_post.Delivered_to_discord { channel_id = "other" } } in
-  let status = Masc.Keeper_chat_blocks.status_kind_connector_text
-      Masc.Keeper_chat_blocks.Continuation_checkpoint in
-  List.iter (fun receipt ->
-    check_single_ok "a checkpoint keeps its status and omits the generated files"
-      (no_upload ~expected:[status]
-         (pending @ [reply_details ~turn_outcome:Outcome.Continuation_checkpoint ""] @ receipt)))
-    [ []; [completed_post] ];
+  (* The run that made the picture ends here, and the one that goes on does
+     not announce it again: the status takes it along, once. *)
+  List.iter (fun (turn_outcome, kind) ->
+    List.iter (fun receipt ->
+      let sent = ref [] in
+      let send what = sent := what :: !sent; Ok () in
+      check_single_ok "a status takes the files of its run along"
+        (run_adapter ~destination:{ base_path; keeper_name = "atlas" } ~base_url
+           ~post_message:(fun ~nonce:_ ~content:_ -> fail "unexpected draft")
+           ~edit_message:(fun ~message_id:_ ~content:_ -> fail "unexpected edit")
+           ~send_message:(fun ~content -> send content)
+           ~send_embed:(fun ~reply_to_message_id:_ _ -> send "embed")
+           ~send_files:(fun ~reply_to_message_id:_ ~files:(first, rest) ->
+             send (String.concat "," (List.map Rest.upload_filename (first :: rest))))
+           ((reply_started :: pending) @ [reply_details ~turn_outcome ""] @ receipt
+            @ [reply_finished]));
+      check (list string) "the status, the picture's link and the picture"
+        [ Masc.Keeper_chat_blocks.status_kind_connector_text kind; "embed"; "result.png" ]
+        (List.rev !sent))
+      [ []; [completed_post] ])
+    Masc.Keeper_chat_blocks.
+      [ Outcome.Continuation_checkpoint, Continuation_checkpoint
+      ; Outcome.Awaiting_gate_approval, Awaiting_gate_approval ];
   let sha256 = match Attachment_store.parse_id image with Ok sha -> sha | Error detail -> fail detail in
   (match Attachment_store.delete_unreferenced store ~sha256 with
    | Ok true -> ()
@@ -2392,8 +2408,8 @@ let test_connector_delivery_decisions () =
     ; O.No_visible_reply, text, B.Connector_no_visible_reply, Include_media
     ; O.Input_restart, text, B.Connector_no_visible_reply, Omit_media
     ; O.Terminal_effect_settled, text, B.Connector_no_visible_reply, Omit_media
-    ; O.Continuation_checkpoint, text, B.Connector_status {kind = Continuation_checkpoint}, Omit_media
-    ; O.Awaiting_gate_approval, text, B.Connector_status {kind = Awaiting_gate_approval}, Omit_media ];
+    ; O.Continuation_checkpoint, text, B.Connector_status {kind = Continuation_checkpoint}, Include_media
+    ; O.Awaiting_gate_approval, text, B.Connector_status {kind = Awaiting_gate_approval}, Include_media ];
   let server text = Draft.append_text Draft.empty ~response:Masc.Keeper_chat_events.Server_text text in
   let blank = server " \t\n" in
   check bool "a whitespace-only server stream cannot own the answer" true

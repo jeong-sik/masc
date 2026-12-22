@@ -516,8 +516,11 @@ Theorem confirmation_requires_pending {A} (answer : A) prior :
     Completed answer.
 Proof. split; [reflexivity|intros; reflexivity]. Qed.
 
-(** A restarted attempt or a status may leave text on a surface, but it
-    never grants permission to flush the media collected by that attempt. *)
+(** A restarted attempt may leave text on a surface, but it never grants
+    permission to flush the media it collected: the next attempt makes its
+    own. A checkpoint or a wait for approval ends the run that made the
+    media, and the run that goes on does not announce them again, so its
+    status takes them along. *)
 Inductive turn_outcome :=
   | Visible_reply | Continuation_checkpoint | Input_restart
   | Terminal_effect_settled | Awaiting_gate_approval | No_visible_reply.
@@ -539,8 +542,8 @@ Definition reply_plan {A : Type} (outcome : turn_outcome) (text : option A)
       (match text with Some value => Answer_text value | None => No_body end,
        Include_media)
   | No_visible_reply => (No_body, Include_media)
-  | Continuation_checkpoint => (Show_checkpoint, Omit_media)
-  | Awaiting_gate_approval => (Show_approval, Omit_media)
+  | Continuation_checkpoint => (Show_checkpoint, Include_media)
+  | Awaiting_gate_approval => (Show_approval, Include_media)
   | Input_restart | Terminal_effect_settled => (No_body, Omit_media)
   end.
 
@@ -585,7 +588,7 @@ Proof. intros A [[body media]|]; reflexivity. Qed.
 
 Theorem media_only_at_settlement : forall A outcome (text : option A),
   snd (reply_plan outcome text) = Include_media <->
-  outcome = Visible_reply \/ outcome = No_visible_reply.
+  outcome <> Input_restart /\ outcome <> Terminal_effect_settled.
 Proof. intros A [] []; simpl; intuition discriminate. Qed.
 
 (** Accumulate only the parts required for a particular receipt. A failed

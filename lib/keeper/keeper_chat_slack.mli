@@ -109,7 +109,10 @@ val send_message_with_blocks :
     to 40,000 characters, including the mentions. A [<@ID>] written in [content]
     stays a mention in the fallback when [ID] is in [mentionable] (nobody by
     default). Strict [<!subteam^S...>] tokens stay intact in [content] only
-    when [allow_subteam] is [true] ([false] by default). Logs errors via
+    when [allow_subteam] is [true] ([false] by default). If the message
+    includes a chart, its accessible description can contain literal ids.
+    In that case the fallback escapes all inline mentions. Explicit recipients
+    and mentions in authored Markdown blocks are unaffected. Logs errors via
     [Log.Keeper.warn]. [Some ts] identifies the posted message. [None]
     means Slack accepted the message without returning its timestamp. *)
 
@@ -344,6 +347,8 @@ module For_testing : sig
       {!adapter_loop}. *)
 
   val build_message_body :
+    ?allow_subteam:bool ->
+    ?mentionable:string list ->
     channel:string ->
     content:string ->
     blocks:Yojson.Safe.t list ->

@@ -525,11 +525,16 @@ let merge_mentionable base extra =
 let build_message_body
     ?thread_ts ?(allow_subteam = false) ?(mention_user_ids = []) ?(mentionable = [])
     ~channel ~content ~blocks () =
-  let effective_mentionable = merge_mentionable mentionable mention_user_ids in
   let fallback_content =
-    redact content
-    |> escape_keeping_mentions ~allow_subteam ~mentionable:effective_mentionable
-         ~escape:escape_mrkdwn_text
+    let plain = redact content in
+    (* A chart label can be a literal Slack id. The fallback combines
+       data with prose. Only the authored block can address a reader. *)
+    if List.exists (fun block ->
+        Json_util.assoc_string_opt "type" block = Some "data_visualization") blocks
+    then escape_mrkdwn_text plain
+    else
+      let mentionable = merge_mentionable mentionable mention_user_ids in
+      escape_keeping_mentions ~allow_subteam ~mentionable ~escape:escape_mrkdwn_text plain
   in
   let content =
     match mention_user_ids with
@@ -3056,8 +3061,8 @@ module For_testing = struct
   let build_session_status_body = build_session_status_body
   let task_display_mode_of_chunks = task_display_mode_of_chunks
   let make_initial_title_status_sender = make_initial_title_status_sender
-  let build_message_body ~channel ~content ~blocks ?thread_ts () =
-    build_message_body ~channel ~content ~blocks ?thread_ts ()
+  let build_message_body ?allow_subteam ?mentionable ~channel ~content ~blocks ?thread_ts () =
+    build_message_body ?allow_subteam ?mentionable ~channel ~content ~blocks ?thread_ts ()
 
   let adapter_loop ~keeper_name ?(mentionable = []) ?extra_mentionable ~events
       ?stream_transport ?(begin_post = fun signal -> signal Slack_rest_client.In_flight) ~send_plain

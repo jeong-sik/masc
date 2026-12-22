@@ -368,7 +368,15 @@ let drawn ~audience ~block_budget ~open_fence source =
     | (first, stop, Chart visual) :: rest ->
       let words = String.sub source cursor (first - cursor) in
       Buffer.add_string text words;
-      write (past_line_breaks stop) (width + utf_16_units words) slots chars_left (visual :: rev) rest
+      (match audience with
+       | Message ->
+         write (past_line_breaks stop) (width + utf_16_units words) slots chars_left (visual :: rev) rest
+       | Notification ->
+         (* Keep each description between the paragraphs it explains.
+            Slack screen readers may only read the top-level text. *)
+         let description = fst visual () in
+         Buffer.add_string text description;
+         write stop (width + utf_16_units words + utf_16_units description) slots chars_left rev rest)
     | (first, stop, Table { table; chars }) :: rest ->
       let words = String.sub source cursor (first - cursor) in
       Buffer.add_string text words;
@@ -401,9 +409,6 @@ let split ?(block_budget = Tool_shard_types.max_rich_blocks) ~open_fence source 
 ;;
 
 let fallback_text source =
-  match drawn ~audience:Notification ~block_budget:Tool_shard_types.max_rich_blocks
-          ~open_fence:Keep source with
-  | text, _ when String.trim text <> "" -> text
-  | text, [] -> text
-  | _, charts -> describe_visuals charts
+  fst (drawn ~audience:Notification ~block_budget:Tool_shard_types.max_rich_blocks
+         ~open_fence:Keep source)
 ;;

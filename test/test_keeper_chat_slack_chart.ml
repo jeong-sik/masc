@@ -225,7 +225,8 @@ let test_the_fallback_text_has_no_chart_json () =
     (Chart.fallback_text pair);
   check string "the preview counts the complete fallback"
     (Chart.fallback_text pair) (Chart.split ~open_fence:Hold (pair ^ "\n")).visual_fallback;
-  check string "an answer with text: the text" "Up.\n\nDone."
+  check string "the chart remains between the paragraphs that refer to it"
+    ("Up.\n\n" ^ bar_description ^ "\n\nDone.")
     (Chart.fallback_text ("Up.\n\n" ^ fence bar ^ "\n\nDone."))
 
 let test_chart_descriptions_fit_after_slack_escaping () =

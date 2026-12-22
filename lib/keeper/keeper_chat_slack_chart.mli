@@ -60,5 +60,5 @@ val table_pages :
 
 val fallback_text : string -> string
 (** The text Slack shows for a message in notifications and wherever it
-    cannot draw blocks. It keeps prose and all table data. When only drawn
-    charts remain, it describes their labels and values without the JSON. *)
+    cannot draw blocks. It keeps prose and table rows in source order
+    and replaces each drawn chart with its labels and values. *)

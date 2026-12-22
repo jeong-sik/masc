@@ -280,6 +280,23 @@ let test_content_blocks_draw_a_chart_after_the_text () =
        blocks);
   check bool "no JSON in the text" false (contains (json_string (List.hd blocks)) "```chart")
 
+let test_chart_descriptions_do_not_mention_people () =
+  let open Yojson.Safe.Util in
+  let mentionable = ["U123"] in
+  let chart = {|```chart
+{"type":"bar","title":"Revenue","labels":["<@U123>"],"series":[{"label":"<!subteam^S456>","values":[9]}]}
+```|} in
+  let source = "For <@U123>\n\n" ^ chart in
+  let blocks = S.content_blocks_of_text ~mentionable source in
+  let content = Masc.Keeper_chat_slack_chart.fallback_text source in
+  let wire = S.build_message_body ~allow_subteam:true ~mentionable
+      ~channel:"C1" ~content ~blocks () |> Yojson.Safe.from_string in
+  let text = wire |> member "text" |> to_string in
+  check string "the description is readable and addresses nobody"
+    "For &lt;@U123&gt;\n\nRevenue\n&lt;@U123&gt;\n&lt;!subteam^S456&gt; = 9" text;
+  check bool "the intended reader remains in the prose block" true
+    (contains (wire |> member "blocks" |> index 0 |> member "text" |> to_string) "<@U123>")
+
 let test_content_blocks_mixed_content () =
   let blocks =
     S.content_blocks_of_text
@@ -4375,6 +4392,8 @@ let () =
             test_guest_answer_never_sends_a_prefix
         ; test_case "draw a chart after the text" `Quick
             test_content_blocks_draw_a_chart_after_the_text
+        ; test_case "chart labels cannot mention a reader" `Quick
+            test_chart_descriptions_do_not_mention_people
         ; test_case "mixed content" `Quick test_content_blocks_mixed_content
         ; test_case "redacts text-derived image secrets" `Quick
             test_content_blocks_redacts_text_derived_image_secrets

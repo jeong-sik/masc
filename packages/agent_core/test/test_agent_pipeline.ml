@@ -553,9 +553,10 @@ data: [DONE]
      | requests -> failf "unexpected HTTP request count: %d" (List.length requests));
     (match idle_connections, cache with
      | Some idle, Some cache ->
-       (* The lost one is closed and the one the resend opened is parked. *)
+       (* Each resend opened its own; the requests that failed closed theirs. *)
        let stats = Llm_provider.Http_client.cache_stats cache in
-       check int "connections opened" (idle + 1) stats.create_count_total;
+       let resends = if switched then 2 else 1 in
+       check int "connections opened" (idle + resends) stats.create_count_total;
        check int "idle connections after the run" idle stats.total_idle
      | None, _ | _, None -> ());
     Eio.Switch.fail sw Exit
@@ -1320,6 +1321,8 @@ let () =
             (test_model_round_retry ~partial:true ~allowed:true)
         ; test_case "model round retry sends frozen input to next host candidate" `Quick
             (test_model_round_retry ~failover:true ~allowed:true)
+        ; test_case "the next host candidate passes over an idle connection too" `Quick
+            (test_model_round_retry ~failover:true ~idle_connections:2 ~allowed:true)
         ; test_case "declining an offered alternate opens no attempt" `Quick
             (test_model_round_retry ~failover:true ~allowed:true ~decline_alternate:true)
         ; test_case

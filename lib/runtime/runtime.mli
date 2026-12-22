@@ -953,11 +953,9 @@ val get_runtime_by_id : string -> t option
     fail fast rather than silently substituting the default. *)
 
 val temperature_of_runtime_id : string -> float option
-(** Per-model [temperature] override ([models.<id>.temperature] in runtime.toml)
-    for the model bound to runtime [id], or [None] when the id is not configured
-    or the model leaves it unset.  Consumed by
-    {!Runtime_inference.resolve_temperature}: a keeper turn uses this value when
-    set and its caller fallback ([turn] temperature) otherwise. *)
+(** {!Runtime_instance.temperature_of_runtime} of the runtime with that id, and
+    [None] for an id that is not configured. A Keeper turn sends it, and its
+    own default ([turn] temperature) when there is none. *)
 
 val reasoning_effort_of_runtime_id : string -> Llm_provider.Reasoning_effort.t option
 (** Per-model [reasoning-effort] from runtime.toml, or [None] when unset or

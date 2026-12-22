@@ -91,8 +91,8 @@ stall_retry_interval_sec = 10.0
 stall_retry_max = 10
 # Largest batch one Keeper cycle processes, from 10 to 2000.
 batch_limit = 200
-# Sampling temperature a Keeper turn sends when its runtime entry sets none,
-# from 0.0 to 2.0.
+# Sampling temperature a Keeper turn sends when neither its step nor the
+# catalog row of its model states one, from 0.0 to 2.0.
 temperature = 0.4
 # Durable queue selections admitted into one Keeper turn, from 1 to 256. The
 # rest stay pending for a later turn instead of being dropped (#29365).

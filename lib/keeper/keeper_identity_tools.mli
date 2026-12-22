@@ -587,8 +587,8 @@ type service_state =
 val service_states : base_path:string -> keeper_name:string -> service_state list
 (** Every declared service as this Keeper's turn finds it, in declaration
     order. A disk read of what was written down when each account attached,
-    not a call to a provider. {!for_turn} offers tools from what is read
-    here. *)
+    not a call to a provider. The whole read is one pool job. {!for_turn}
+    offers tools from what is read here. *)
 
 val offering_of_service : attached_service -> offering
 (** The tools a turn offers from one attached service, and what it could not

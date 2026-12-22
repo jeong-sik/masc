@@ -286,6 +286,57 @@ say = "Create the app"
   | Some (Declarations.Declared _) -> Alcotest.fail "symlinked client_setup guide was followed"
   | None -> Alcotest.fail "custom-group missing"
 
+(* A turn asks for the whole list. It is read again only when something it
+   was read from changes. *)
+let test_the_list_is_kept_until_a_file_changes () =
+  with_runtime_dirs @@ fun ~root:_ ~identity_dir ~overrides_dir ~client_setup_dir ->
+  let managed = Filename.concat identity_dir "corp.toml" in
+  let override = Filename.concat overrides_dir "corp.toml" in
+  let write_guide page =
+    write_file (Filename.concat client_setup_dir "corp.toml")
+      (Printf.sprintf
+         {|url = "https://console.example.com/%s"
+[[steps]]
+look = "press"
+field = "Create"
+say = "Create the app"
+|}
+         page)
+  in
+  let write_corp path label =
+    write_file path
+      (sample_provider_toml ~id:"corp" ~label ~client_setup:{|client_setup = "group"|} ())
+  in
+  let check_corp what ~label ~page =
+    let all = Declarations.all () in
+    (match List.find_opt (fun d -> String.equal (Declarations.id_of d) "corp") all with
+     | Some (Declarations.Declared { Provider.label = found; client_setup = Some { Provider.url; _ }; _ }) ->
+       Alcotest.(check string) (what ^ ": label") label found;
+       Alcotest.(check string) (what ^ ": setup guide") ("https://console.example.com/" ^ page) url
+     | Some (Declarations.Declared { Provider.client_setup = None; _ }) ->
+       Alcotest.failf "%s: corp has no setup guide" what
+     | Some (Declarations.Unreadable { problem; _ }) -> Alcotest.failf "%s: %s" what problem
+     | None -> Alcotest.failf "%s: corp is missing" what);
+    Alcotest.(check bool) (what ^ ": the list is kept") true (all == Declarations.all ())
+  in
+  write_guide "apps";
+  write_corp managed "Corp";
+  check_corp "first read" ~label:"Corp" ~page:"apps";
+  write_corp managed "Corp renamed";
+  check_corp "changed declaration" ~label:"Corp renamed" ~page:"apps";
+  write_guide "new-apps";
+  check_corp "changed setup guide" ~label:"Corp renamed" ~page:"new-apps";
+  write_corp override "Corp here";
+  check_corp "added override" ~label:"Corp here" ~page:"new-apps";
+  Sys.remove override;
+  check_corp "removed override" ~label:"Corp renamed" ~page:"new-apps"
+
+let test_a_list_with_an_unreadable_file_is_read_again () =
+  with_runtime_dirs @@ fun ~root:_ ~identity_dir ~overrides_dir:_ ~client_setup_dir:_ ->
+  write_file (Filename.concat identity_dir "corp.toml") "not = [valid";
+  let first = Declarations.all () in
+  Alcotest.(check bool) "the list is not kept" false (first == Declarations.all ())
+
 let test_promote_file_edit_and_managed_sync_end_to_end () =
   with_runtime_dirs @@ fun ~root ~identity_dir ~overrides_dir ~client_setup_dir ->
   let module Sync = Masc.Managed_asset_sync in
@@ -416,6 +467,10 @@ let () =
       ( "runtime sync and overrides",
         [ Alcotest.test_case "precedence, custom providers, client setup, and path safety" `Quick
             test_runtime_precedence_custom_providers_and_safety;
+          Alcotest.test_case "the list is kept until a file changes" `Quick
+            test_the_list_is_kept_until_a_file_changes;
+          Alcotest.test_case "a list with an unreadable file is read again" `Quick
+            test_a_list_with_an_unreadable_file_is_read_again;
           Alcotest.test_case "hard-cut sync and promote_file_edit end to end" `Quick
             test_promote_file_edit_and_managed_sync_end_to_end;
         ] );

@@ -421,7 +421,7 @@ let unspent_notice ~place (decision : Access.decision) code =
   let notice =
     match place with
     | Access.Channel _ -> "코드는 채널에 올리지 말고 이 앱의 DM으로 보내 주세요."
-    | Access.Direct_message ->
+    | Access.Direct_message _ ->
       match code with
       | Embedded _ -> "설명이나 서식을 빼고 코드만 이 앱의 DM으로 보내 주세요."
       | Alone Link ->

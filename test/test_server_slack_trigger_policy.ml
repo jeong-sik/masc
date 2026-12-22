@@ -1035,7 +1035,8 @@ let test_checked_slack_app_has_one_first_url () =
     in
     let expect_conflict = function
       | Error (Check.Already_assigned "other") -> ()
-      | Ok _ | Error _ -> fail "a second assignment was accepted"
+      | Ok _ | Error (Already_assigned _ | Token _ | Identification_pending) ->
+        fail "a second assignment was accepted"
     in
     expect_conflict (check_with (fun ~app_token:_ -> publish (); Ok "late"));
     calls := [];
@@ -1115,7 +1116,8 @@ let test_file_bot_reserves_app_before_hello_and_after_failure () =
     match Check.check api ~keeper_name:"live" tokens with
     | Error (Check.Already_assigned "file") ->
       check bool "the live app stays connected" true (Slack_apps.connected_for_keeper ~keeper_name:"live")
-    | Ok _ | Error _ -> fail "the file's registration was lost"
+    | Ok _ | Error (Already_assigned _ | Token _ | Identification_pending) ->
+      fail "the file's registration was lost"
   in
   Slack_apps.set_keeper_apps ~folder_problems:[]
     [ keeper_name, Starting { bot_token }; "live", Starting { bot_token = "live-token" } ];
@@ -1139,6 +1141,73 @@ let test_file_bot_reserves_app_before_hello_and_after_failure () =
   Slack_apps.remove_keeper_app ~keeper_name;
   check (option string) "removal releases the app" None
     (Slack_apps.app_claimant ~except_keeper:"live" ~app_id:"A")
+
+let test_reservations_cover_identification_and_legacy_rotations () =
+  let module Check = Server_slack_app_token_check in
+  let bot id : Slack_app.bot_identity =
+    { bot_app_id = id; bot_user_id = "U"; team_id = "T"; bot_name = None; team_name = None }
+  in
+  let starts =
+    [ "known", Slack_apps.Starting { bot_token = "old" }
+    ; "legacy", Slack_apps.Starting { bot_token = "legacy" }
+    ; "slow", Slack_apps.Starting { bot_token = "slow" } ]
+  in
+  let load () =
+    Slack_apps.set_keeper_apps ~reservations:[ "known", "A" ] ~folder_problems:[] starts
+  in
+  let calls = ref 0 in
+  let save ?(other_reservations = []) keeper_name bot_token id =
+    let slack : Check.slack =
+      { ask_bot = (fun ~bot_token:_ -> Ok { identity = bot id; granted_scopes = None })
+      ; ask_app = (fun ~app_token:_ -> incr calls; Ok "url") }
+    in
+    Check.check ~other_reservations slack ~keeper_name { app_token = "app"; bot_token }
+  in
+  let identify keeper_name bot_token id =
+    Slack_apps.verify_file_bot ~keeper_name ~bot_token
+      ~identify:(fun ~bot_token:_ ~on_scopes:_ -> Ok (bot id))
+  in
+  load ();
+  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
+  check bool "previous save blocks a different pair before auth.test" true
+    (save "new" "new-token" "A" = Error (Check.Already_assigned "known"));
+  check bool "orphan reserves an ID without a live slot" true
+    (save ~other_reservations:[ "orphan", "D" ] "new" "new-token" "D"
+     = Error (Check.Already_assigned "orphan"));
+  check bool "legacy file prevents new assignment before identity" true
+    (save "new" "new-token" "B" = Error Check.Identification_pending);
+  check int "no socket request for a duplicate or unknown assignment" 0 !calls;
+  check bool "an unrelated slow file permits known rotation" true
+    (Result.is_ok (save "known" "new-token" "A"));
+  check bool "an unchanged legacy bot can replace its socket token" true
+    (Result.is_ok (save "legacy" "legacy" "B"));
+  check bool "legacy token cannot stand in for another app" true
+    (save "legacy" "other" "B" = Error Check.Identification_pending);
+  check bool "mismatched file is not launched" true (Option.is_none (identify "known" "old" "C"));
+  check bool "mismatch closes the app" true
+    (Slack_apps.closed_by_other ~keeper_name:"known" = Some Slack_app.App_id_mismatch);
+  check bool "mismatch retains the original reservation" true
+    (save "new" "new-token" "A" = Error (Check.Already_assigned "known"));
+  check bool "verified legacy file" true (Option.is_some (identify "legacy" "legacy" "B"));
+  check bool "legacy file now blocks the exact ID" true
+    (save "new" "new-token" "B" = Error (Check.Already_assigned "legacy"));
+  Slack_apps.set_connection ~keeper_name:"slow" (Gw.Failed Slack_app.Gateway_unavailable);
+  check bool "a terminal unidentified file no longer blocks a new app" true
+    (Result.is_ok (save "new" "new-token" "C"));
+  load ();
+  check bool "saved identity alone cannot send" true
+    (Option.is_none (Slack_apps.open_keeper_bot ~keeper_name:"known"));
+  check bool "matching ID can proceed" true (Option.is_some (identify "known" "old" "A"));
+  check bool "wrong hello rejects the identified saved ID" true
+    (Slack_apps.claim_keeper_hello ~keeper_name:"known" ~bot:(bot "A") ~app_id:(Some "C")
+     = Error Slack_app.App_id_mismatch);
+  check bool "wrong socket does not release a saved app ID" true
+    (save "new" "new-token" "A" = Error (Check.Already_assigned "known"));
+  load ();
+  check bool "saved ID can reconnect with corrected tokens" true
+    (Option.is_some (identify "known" "old" "A"));
+  check bool "matching ID and hello open the socket" true
+    (Result.is_ok (Slack_apps.claim_keeper_hello ~keeper_name:"known" ~bot:(bot "A") ~app_id:(Some "A")))
 
 let test_an_opening_call_retries_only_what_may_pass () =
   let waits : Slack_gateway_state.reconnect_waits =
@@ -1443,6 +1512,8 @@ let test_an_app_file_needs_both_tokens () =
   in
   check string "both tokens" "read"
     (refusal_of "app_token = \"xapp-1\"\nbot_token = \"xoxb-1\"\n");
+  check string "blank saved ID cannot bypass reservations" "invalid"
+    (refusal_of "app_token = \"xapp-1\"\nbot_token = \"xoxb-1\"\napp_id = \" \"\n");
   check string "no bot token" "missing bot_token" (refusal_of "app_token = \"xapp-1\"\n");
   check string "an empty app token" "missing app_token"
     (refusal_of "app_token = \"\"\nbot_token = \"xoxb-1\"\n");
@@ -1478,13 +1549,15 @@ let test_app_files_decide_which_apps_start () =
   let module K = Server_slack_keeper_apps in
   let tokens app bot = Ok { K.app_token = app; bot_token = bot } in
   let decisions =
-    K.decide
+    K.decide ~reservations:[ "saved-a", "A"; "saved-b", "A"; "terra", "B" ]
       [ ("broken", Error (Slack_app.Missing_token Slack_app.Bot_token))
       ; ("garbled", Error (Slack_app.Invalid_file "not TOML"))
       ; ("twin-a", tokens "xapp-twin-a" "xoxb-twin")
       ; ("twin-b", tokens "xapp-twin-b" "xoxb-twin")
       ; ("pair-a", tokens "xapp-pair" "xoxb-pair-a")
       ; ("pair-b", tokens "xapp-pair" "xoxb-pair-b")
+      ; ("saved-a", tokens "xapp-saved-a" "xoxb-saved-a")
+      ; ("saved-b", tokens "xapp-saved-b" "xoxb-saved-b")
       ; ("terra", tokens "xapp-terra" "xoxb-terra")
       ]
   in
@@ -1501,6 +1574,8 @@ let test_app_files_decide_which_apps_start () =
     ; ("twin-b", "same token as twin-a")
     ; ("pair-a", "same token as pair-b")
     ; ("pair-b", "same token as pair-a")
+    ; ("saved-a", "invalid file")
+    ; ("saved-b", "invalid file")
     ; ("terra", "starts with xoxb-terra")
     ]
     (List.map (fun (name, decision) -> (name, label decision)) decisions)
@@ -3718,6 +3793,8 @@ let () =
             test_file_bot_reserves_app_before_hello_and_after_failure
         ; test_case "only a failed first handshake releases a provisional app ID" `Quick
             test_a_failed_handshake_releases_only_the_provisional_app_id
+        ; test_case "saved and legacy Slack apps during restart" `Quick
+            test_reservations_cover_identification_and_legacy_rotations
         ; test_case "an opening call retries only what may pass" `Quick
             test_an_opening_call_retries_only_what_may_pass
         ; test_case "a Keeper app's event reaches its Keeper from any channel" `Quick

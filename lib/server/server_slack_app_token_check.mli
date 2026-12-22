@@ -32,16 +32,19 @@ type checked = private
   ; bot : Server_slack_open_call.checked_bot
   ; opening : Slack_socket_client.opening
   }
-(** One assignment to save and start. Do not serialize this record.
-    Only the two supplied tokens belong in the existing private app file. *)
+(** One assignment to save and start. Only the two supplied tokens and
+    the app ID verified by Slack belong in the private app file. *)
 
 type refusal =
   | Token of failure
   | Already_assigned of string
+  | Identification_pending
 
 val slack_api : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> slack
 
-val check : slack -> keeper_name:string -> Server_slack_keeper_apps.tokens -> (checked, refusal) result
+val check :
+  ?other_reservations:(string * string) list ->
+  slack -> keeper_name:string -> Server_slack_keeper_apps.tokens -> (checked, refusal) result
 (** Bot token first. A known app conflict cannot open a second socket or
     replace an unrelated app file. Check again after the network call. *)
 

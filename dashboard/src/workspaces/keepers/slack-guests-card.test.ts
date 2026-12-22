@@ -5,6 +5,7 @@ import * as clipboard from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import * as observer from '../../core/observer'
+import { patchbayPath } from '../../routes/paths'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
@@ -119,6 +120,24 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(view.container.querySelectorAll('[data-action="revoke"]')).toHaveLength(2)
   })
 
+  it('opens the Rack separately without issuing a code or exposing one in the link', async () => {
+    const { sent } = guestServer({ code: () => jsonResp(issued) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    const rack = () => view.getByRole('link')
+    await waitFor(() => expect(button(view.container, 'take-code')).toBeTruthy())
+    expect(rack().getAttribute('href')).toBe(`#${patchbayPath()}`)
+    expect(rack().getAttribute('target')).toBe('_blank')
+    expect(rack().getAttribute('rel')?.split(' ')).toEqual(expect.arrayContaining(['noopener', 'noreferrer']))
+    // Exercise the link without letting happy-dom navigate away from the test.
+    rack().addEventListener('click', event => event.preventDefault(), { once: true })
+    fireEvent.click(rack())
+    expect(sent.map(r => r.method)).toEqual(['GET'])
+    fireEvent.click(button(view.container, 'take-code')!)
+    await waitFor(() => expect(view.getByTestId('slack-guest-code')).toBeTruthy())
+    expect(rack().getAttribute('href')).toBe(`#${patchbayPath()}`)
+    expect(sent.filter(r => r.method === 'POST').map(r => r.url)).toEqual([SLACK_GUEST_CODES_PATH])
+  })
+
   it('registers the owner only for the named Keeper and never sends a Slack ID', async () => {
     const { sent } = guestServer({ owner: { state: 'unregistered' } })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
@@ -183,10 +202,41 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(button(view.container, 'take-code')).toBeNull()
   })
 
+  it('can retry the first registration after a refusal if the manager still has access', async () => {
+    const { sent } = guestServer({
+      owner: { state: 'unregistered' }, register: () => jsonResp({ error: 'forbidden' }, 403),
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'register-owner')).toBeTruthy())
+    fireEvent.click(button(view.container, 'register-owner')!)
+    await waitFor(() => expect(view.getByTestId('slack-guest-banner').textContent).toContain('관리할 권한'))
+    await waitFor(() => expect(button(view.container, 'register-owner')?.disabled).toBe(false))
+    expect(button(view.container, 'take-code')).toBeNull()
+    expect(sent.filter(r => r.method === 'GET' && r.url === LIST)).toHaveLength(2)
+  })
+
+  it('drops registration controls when the Keeper can no longer be managed', async () => {
+    let allowed = true
+    const refused = () => jsonResp({ error: 'forbidden' }, 403)
+    const { sent } = guestServer({
+      list: () => allowed ? jsonResp({ owner: { state: 'unregistered' }, grants: [], invitations: [] }) : refused(),
+      register: () => { allowed = false; return refused() },
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'register-owner')).toBeTruthy())
+    fireEvent.click(button(view.container, 'register-owner')!)
+    await waitFor(() => expect(view.getByTestId('slack-guest-read-failed')).toBeTruthy())
+    expect(button(view.container, 'register-owner')).toBeNull()
+    expect(button(view.container, 'take-code')).toBeNull()
+    expect(sent.filter(r => r.method === 'POST').map(r => r.url)).toEqual(['/auth/slack/link/start'])
+    expect(view.getByTestId('slack-guest-read-failed').textContent).toContain('관리할 권한')
+    expect(view.queryByTestId('slack-guest-banner')).toBeNull()
+  })
+
   it('does not offer ownership or guest management to a second manager', async () => {
     guestServer({ owner: { state: 'another' } })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
-    await waitFor(() => expect(view.getByText(/다른 관리자/)).toBeTruthy())
+    await waitFor(() => expect(view.getByText(/다른 사람이 Slack 주인/)).toBeTruthy())
     expect(button(view.container, 'take-code')).toBeNull()
     expect(button(view.container, 'register-owner')).toBeNull()
   })

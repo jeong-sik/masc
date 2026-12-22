@@ -1,5 +1,5 @@
 // Slack connector section for Settings → 외부 연결.
-// Step 1: Connection status + Manifest copy + 3-step setup guide
+// Step 1: Connection status + Manifest copy + owner setup
 // Step 2: Live trigger policy editor (ConnectorPolicyEditor)
 // Step 3: Each Keeper's own bot as a read-only list. Slack reaches a Keeper
 //         only through that Keeper's own app; each Keeper's config tab
@@ -23,7 +23,7 @@ import {
   SLACK_AGENT_BOT_SCOPE_COUNT,
   SLACK_AGENT_MANIFEST_JSON,
 } from '../runtime/slack-agent-manifest'
-import { slackAppMeta, slackAppMissingScopesNote, slackAppPhaseView } from '../runtime/slack-app-meta'
+import { slackAppMeta, slackAppMissingScopesNote, slackAppPhaseView, slackOwnerRegistration, slackOwnerSetup } from '../runtime/slack-app-meta'
 import { keeperSlackBotPath } from '../../routes/paths'
 import { visibleConnectorRowError, type ConnectorSectionProps } from './connectors-shared'
 
@@ -186,7 +186,7 @@ export function SlackConnectorSection({
 
   return html`
     <div className="set-inspector" data-testid="slack-connector-section" style=${{ padding: 0, border: 0, background: 'transparent' }}>
-      <!-- Step 1: Slack connection status + manifest copy + 3-step guide -->
+      <!-- Step 1: Slack connection status + manifest copy + owner setup -->
       <div className="conn-block" data-testid="slack-step-status">
         <div className="conn-block-title">
           <div className="kp-pill-row">
@@ -316,7 +316,7 @@ export function SlackConnectorSection({
 
         <details className="ap-disclosure" data-testid="slack-setup-guide">
           <summary className="ap-disclosure-trigger">
-            <span>처음 연결하십니까? Slack Agent 앱(<code>agent_view</code>) 3단계 만들기 가이드</span>
+            <span>Slack 앱 연결과 주인 인증</span>
             <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
           </summary>
           <div className="ap-disclosure-body">
@@ -324,22 +324,27 @@ export function SlackConnectorSection({
               <li>
                 위 <strong>[앱 설정 템플릿 복사]</strong>를 누른 뒤 <code>api.slack.com/apps</code> →
                 <strong> Create New App → From a manifest</strong>에 그대로 붙여넣으세요.
-                (구형 <code>assistant_view</code> 대신 최신 <code>features.agent_view</code> + <code>agent_tasks_enabled</code>·Socket Mode·${SLACK_AGENT_BOT_SCOPE_COUNT}개 Bot Scope·${SLACK_AGENT_BOT_EVENT_COUNT}개 이벤트를 자동 설정합니다.)
+                ${' '}<code>features.agent_view</code>와 <code>agent_tasks_enabled</code>, Socket Mode, ${SLACK_AGENT_BOT_SCOPE_COUNT}개 Bot Scope·${SLACK_AGENT_BOT_EVENT_COUNT}개 이벤트가 포함됩니다.
               </li>
               <li>
                 <strong>Socket Mode</strong>에서 <code>connections:write</code> 권한으로 <strong>앱 연결 토큰(<code>xapp-...</code>)</strong>을 만들고,
-                워크스페이스에 설치해 <strong>봇 토큰(<code>xoxb-...</code>)</strong>을 복사하세요. (공인 URL·OAuth 콜백 불필요)
+                워크스페이스에 설치해 <strong>봇 토큰(<code>xoxb-...</code>)</strong>을 복사하세요.
               </li>
               <li>
-                두 토큰을 그 Keeper 설정 탭의 <strong>Slack 전용 봇</strong> 칸에 붙여넣으세요.
-                저장하면 재시작 없이 바로 연결됩니다. Keeper마다 앱을 하나씩 만듭니다.
+                <strong>MASC 관리자</strong>가 Keeper 설정의 <strong>Slack 전용 봇</strong>에 두 토큰을 저장합니다.
+                같은 앱에서 발급한 토큰인지 확인되면 연결됩니다.
               </li>
+              ${slackOwnerSetup()}
+              ${slackOwnerRegistration()}
             </ol>
             <p className="conn-muted" data-testid="slack-agent-features-note">
-              <strong>자동 지원 Agent 기능:</strong> 실시간 스트리밍(<code>chat.startStream</code>) · 도구 실행 계획 카드(<code>plan</code>) ·
+              <strong>앱 기능</strong> · 실시간 스트리밍(<code>chat.startStream</code>) · 작업 계획(<code>plan</code>) ·
               진행 중 Stop 버튼 중단(<code>agent_session_stopped</code>) · 보고 있는 채널 문맥(<code>app_context_changed</code>) ·
-              맞춤 추천 프롬프트 4개 · 이미지 입력/파일 업로드(<code>files:read/write</code>) ·
-              Operator Keeper의 Slack 내 도구 승인 버튼(Slack 계정을 이은 Admin이 누릅니다).
+              맞춤 추천 프롬프트 · 이미지 입력과 파일 업로드(<code>files:read/write</code>)
+            </p>
+            <p className="conn-muted">
+              손님이 요청한 작업의 도구 승인은 등록된 주인이 대시보드나 TUI에서 처리합니다.
+              ${' '}Slack 승인 버튼은 주인이 운영 Keeper에 직접 보낸 DM에만 표시될 수 있습니다.
             </p>
           </div>
         </details>
@@ -361,8 +366,7 @@ export function SlackConnectorSection({
         </div>
         <div style=${KEEPER_LIST_STYLE} data-testid="slack-keeper-apps">
           <p className="conn-desc" data-testid="slack-mode-desc">
-            각 Keeper가 자기 이름의 별도 Slack 앱으로 활동하며 DM, 실시간 스트리밍, 파일, 버튼 승인을 지원합니다.
-            전용 봇은 관리자가 각 Keeper 설정 탭의 Slack 전용 봇 칸에서 등록·교체·제거합니다.
+            Keeper마다 별도 Slack 앱을 하나씩 연결합니다. 주인 인증을 마친 뒤 주인과 초대 코드를 사용한 사람에게 답합니다.
           </p>
 
           ${slackApps?.folder_error && html`

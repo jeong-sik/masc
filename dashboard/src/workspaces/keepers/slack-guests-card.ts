@@ -5,6 +5,7 @@ import { type ReactElement, useCallback, useEffect, useRef, useState } from 'rea
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { followReads } from '../../core/observer-notice'
 import type { ApiError } from '../../core/transport'
+import { patchbayPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   listSlackGuests,
@@ -98,6 +99,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     } else if (!isMoot(res.error)) {
       setCode(null)
       setConfirming(null)
+      if (res.error.kind === 'forbidden') setBanner(null)
       setRead({ kind: 'failed', words: slackGuestFailureWords('read', res.error) })
     }
   }, [keeperName])
@@ -315,7 +317,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       </div>
       <p className="kp-roster-sub kp-wrap-text">${words.lead}</p>
 
-      ${owner?.state === 'another' && html`<p>이 앱은 이미 다른 관리자가 등록했습니다.</p>`}
+      ${owner?.state === 'another' && html`<p>이 Keeper에는 다른 사람이 Slack 주인으로 등록되어 있습니다.</p>`}
       ${owner?.state === 'disconnected' && html`
         <p role="status">Slack 앱 연결을 확인할 수 없습니다. 앱을 다시 연결하고 새로 읽기를 눌러 주세요. 기존 초대와 손님은 취소할 수 있습니다.</p>
       `}
@@ -325,10 +327,10 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       ${(owner?.state === 'unregistered' || owner?.state === 'suspended' || owner?.state === 'app_changed') && html`
         <div className="ap-inline-panel">
           <span>${owner.state === 'unregistered'
-            ? '이 Keeper의 앱을 설치한 워크스페이스로 로그인하세요. 처음 인증을 마친 관리자의 Slack 계정이 주인으로 고정됩니다.'
+            ? '이 Keeper의 앱을 설치한 워크스페이스로 로그인하세요. 처음 등록한 MASC 계정과 Slack 계정이 이 Keeper의 주인으로 고정됩니다.'
             : owner.state === 'app_changed'
               ? '연결한 앱이 바뀌었습니다. 처음 등록한 Slack 계정으로 새 앱을 인증한 뒤 손님을 다시 초대해 주세요.'
-              : '연결이 중단되었습니다. 처음 등록한 Slack 계정으로 다시 인증해 주세요.'}</span>
+              : '주인 연결과 관리 권한을 확인한 뒤 처음 등록한 Slack 계정으로 다시 인증해 주세요.'}</span>
           <button type="button" className="btn-primary" data-action="register-owner"
             disabled=${busy !== null} onClick=${() => { void register() }}>
             ${busy?.kind === 'registering' ? 'Slack으로 이동 중…' : 'Slack으로 주인 인증'}
@@ -336,10 +338,14 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
         </div>
       `}
       ${owner?.state === 'active' && html`
-      <div className="ap-inline-panel" data-testid="slack-guest-code-panel">
+      <div className="ap-inline-panel ap-inline-panel--col" data-testid="slack-guest-code-panel">
         <span>주인 <code className="mono">${owner.teamId} / ${owner.slackUserId}</code></span>
         <span className="kp-wrap-text">${words.codeLead}</span>
+        <span className="kp-wrap-text">${words.personalRules}</span>
         <div className="ap-acct-actions">
+          <a className="btn-ghost btn-sm" href=${`#${patchbayPath()}`} target="_blank" rel="noopener noreferrer">
+            ${words.reviewTools}
+          </a>
           <button type="button" className="btn-primary" data-action="take-code" disabled=${busy !== null}
             onClick=${() => { void takeCode() }}>
             ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}

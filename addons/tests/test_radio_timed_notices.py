@@ -9,7 +9,7 @@ import sqlite3
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
@@ -226,6 +226,27 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.now = end - 180
         self.assertFalse(self.observe().world.occurrence.paid)
         self.assertEqual([s["title"] for s in await self.broadcast(self.now + STEP_SECONDS)], ["bumper"])
+
+    async def test_a_campaign_too_long_for_the_programme_does_not_silence_its_notice(self):
+        self.use(timed_minutes=[59])
+        self.reel()
+        self.add_clip(StationClip("Campaign", "C", "campaign.mp3", 45, None, Rotation("campaign", minute=59)))
+        self.now = _kst_ts(23, 59) + 40
+        self.assertFalse(self.observe().world.occurrence.paid)
+        await self.air.tick()
+        self.assertEqual((self.store.current_segment() or {}).get("audio_file"), "station-bumper.mp3")
+
+    async def test_a_campaign_cannot_displace_an_approved_request_or_the_short_notice(self):
+        self.use(timed_minutes=[57])
+        song, *_ = await self.stock(170)
+        self.add_clip(StationClip("Campaign", "C", "campaign.mp3", 45, None, Rotation("campaign", minute=57)))
+        end = _kst_ts(23, 59) + 86400 + 60
+        self.now = end - 220
+        await self.approve_without_audio(song, requested=True)
+        self.now = end - 180
+        self.assertFalse(self.observe().world.occurrence.paid)
+        await self.air.tick()
+        self.assertEqual((self.store.current_segment() or {}).get("audio_file"), "station-bumper.mp3")
 
     async def test_the_longest_rested_song_returns_when_no_fresh_one_is_left(self):
         self.use(timed_minutes=[0, 30])
@@ -565,10 +586,10 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         return self.store.question_for_segment(line)
 
     async def waiting_panel(self, *, missing=0, paired=0, repeated=False, hour=16, minute=30,
-                            review=False, unanswered=False, timed=True):
+                            review=False, unanswered=False, timed=True, **station):
         options = dict(review_prepared_replies="true", panel_review_seconds=240) if review or unanswered else {}
         self.use(timed_minutes=[minute] if timed else [], panel_buffer_seconds=60,
-                 panel_ask_timeout_seconds=900, **options)
+                 panel_ask_timeout_seconds=900, **options, **station)
         self.reel()
         self.campaign(minute=minute)
         self.now = _kst_ts(hour, minute)
@@ -604,6 +625,36 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.now += 51
         self.store.finish_segment(song["id"], now=self.now)
         return submission
+
+    async def pending_panel_copy(self):
+        self.configure(channels=["cinema"])
+        await self.waiting_panel(review=True, hour=23, minute=57, handover_seconds=30)
+        draft = await self.air.speak(actor="host-a", channel="main", delivery="scripted", consent=True,
+                                     text=("창문을 살짝 열었더니 골목 끝에서 자전거가 멈추는 소리가 들려요. " * 14).strip())
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        self.voice.synthesize = AsyncMock(return_value=(None, 0.0))
+        await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, lambda: None)
+        self.now = self.air.scripts.fill_deadline("main", self.now) - 5
+        self.member = self.config.station.channel("main")
+
+    async def test_a_panel_campaign_leaves_time_for_approved_copy(self):
+        await self.pending_panel_copy()
+        reading = self.observe()
+        await self.air.tick()
+        self.assertTrue(reading.asked_ahead)
+        self.assertEqual((reading.world.occurrence.paid, self.store.current_segment()["audio_file"]),
+                         (False, "station-bumper.mp3"))
+
+    async def test_a_panel_report_leaves_time_for_approved_copy(self):
+        await self.pending_panel_copy()
+        self.reel()
+        self.add_weather()
+        reading = self.observe()
+        self.assertTrue(reading.asked_ahead)
+        self.assertIsNone(reading.world.report)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-bumper.mp3")
 
     async def test_observed_panel_deadline_survives_a_lost_recording(self):
         await self.waiting_panel(missing=6)
@@ -835,16 +886,61 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertIsNone(self.observe().world.occurrence)
 
     def test_individual_bookings_report_the_first_outstanding_minute_without_a_draw(self):
-        self.use(timed_minutes=[])
-        self.now = _kst_ts(16, 31)
-        self.reel()
-        self.campaign(minute=31)
-        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 10, None, Rotation("ad", minute=30)))
+        self.overlapping_bookings()
         with patch("station_breaks.secrets.choice", wraps=secrets.choice) as draw:
             reading = self.observe()
         self.assertEqual(reading.world.occurrence.slot, _kst_ts(16, 30))
         draw.assert_not_called()
         self.assertFalse(self.air.breaks.recent)
+
+    def overlapping_bookings(self):
+        self.use(timed_minutes=[])
+        self.now = _kst_ts(16, 31)
+        self.reel()
+        self.campaign(minute=31)
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 9, None, Rotation("ad", minute=30)))
+
+    async def test_rotation_cannot_spend_a_later_booking_first(self):
+        self.overlapping_bookings()
+        due = self.observe().world.occurrence
+        self.assertEqual(due.slot, _kst_ts(16, 30))
+        # The first item in the reel belongs to the newer slot.
+        with patch("station_breaks.secrets.choice", side_effect=lambda clips: clips[0]):
+            await self.air.tick()
+        self.assertEqual(self.store.last_station_slot("main"), due.slot)
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-spot-a.mp3")
+        self.now += 10
+        self.assertEqual(self.observe().world.occurrence.slot, _kst_ts(16, 31))
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "campaign.mp3")
+
+    def test_rotation_accepts_a_preference_only_in_the_selected_minute(self):
+        self.overlapping_bookings()
+        self.add_clip(StationClip("B", "B", "station-spot-b.mp3", 10, None, Rotation("ad", minute=30)))
+        service = StationService(self.store, "main", self.config.station, self.now)
+        reel = self.air.breaks
+        first = reel.by_filename["station-spot-a.mp3"]
+        second = reel.by_filename["station-spot-b.mp3"]
+        later = reel.by_filename["campaign.mp3"]
+        self.assertIs(reel.choose_spot("main", service.playable(reel, None), second), second)
+        reel.recent["main", False] = [first.filename]
+        self.assertIs(reel.choose_spot("main", service.playable(reel, None), later), second)
+        self.assertFalse(list(service.playable(reel, 8)))
+
+    async def test_missing_material_cannot_block_a_later_booking(self):
+        self.overlapping_bookings()
+        (self.store.audio_dir / "station-spot-a.mp3").unlink()
+        self.assertEqual(self.observe().world.occurrence.slot, _kst_ts(16, 31))
+        await self.air.tick()
+        self.assertEqual(self.store.last_station_slot("main"), _kst_ts(16, 31))
+
+    async def test_private_wait_uses_the_same_first_booking(self):
+        await self.waiting_panel(minute=31, timed=False, review=True)
+        self.add_clip(StationClip("A", "A", "station-spot-a.mp3", 9, None, Rotation("ad", minute=30)))
+        self.assertEqual(self.observe().world.occurrence.slot, _kst_ts(16, 30))
+        with patch("station_breaks.secrets.choice", side_effect=lambda clips: clips[0]):
+            await self.air.tick()
+        self.assertEqual(self.store.last_station_slot("main"), _kst_ts(16, 30))
 
     def test_individual_booking_starts_at_the_first_valid_hour(self):
         self.use(timed_minutes=[])
@@ -1051,7 +1147,7 @@ class TimedNotices(test_radio_reserve.ReserveStation):
             self.assertIsNone(self.air._waiting_for_notice(self.member, self.now))
             self.assertFalse(self.air.breaks.notice_order)
             self.campaign()
-            self.assertFalse(self.air._notice_due(self.member, station, self.now))
+            self.assertIsNotNone(self.air._recent_notices(self.member, station, self.now))
         draw.assert_not_called()
 
     def test_observing_recoverable_material_neither_repairs_the_cache_nor_draws_a_clip(self):

@@ -222,15 +222,11 @@ class _Booking:
     def occurrence(self, ch: ChannelConfig, st: StationConfig, now: float) -> Occurrence | None:
         """Check the files after releasing the queue snapshot. An ID cut to a handover is not a whole notice."""
         reel = self.reel
-        # A station window is identified by the same minute as "served",
-        # even when an offset change lets a prior campaign finish late.
-        # With only per-clip minutes report the oldest open booking. The
-        # actual rotation choice is recorded only when playout starts.
-        openings = self.bookings if self.slot is not None else sorted(self.bookings, key=lambda entry: entry.slot)
-        for entry in openings:
-            if (entry.due(remaining=self.remaining, last_slot=self.last, recent=self.recent)
-                    and reel.can_supply(entry.clip.filename)):
-                return Occurrence(entry.slot if self.slot is None else self.slot, True)
+        candidates = reel.playable_bookings(self.bookings, station_slot=self.slot, remaining=self.remaining,
+                                            last_slot=self.last, recent=self.recent, observe=True)
+        first = next(candidates, None)
+        if first is not None:
+            return Occurrence(first.slot if self.slot is None else self.slot, True)
         if self.slot is None:
             return None
         notices = reel.notices(ch.id, now, st.tz(), remaining=self.notice_remaining, observe=True)
@@ -247,12 +243,8 @@ def _booking(air: AirEngine, ch: ChannelConfig, now: float, slot_end: int, *,
     if (slot is None and not bookings) or reel is None or reel.suspended:
         return served, None
     recent = frozenset(service.recent)
-    # A panel lead already reserves the queued conversation and handover.
-    room = notice_room = panel_lead
-    if panel_lead is None:
-        room = air._booking_room(ch, now, slot_end, queued=queued, skipped=skipped)
-        notice_room = air._booking_room(ch, now, slot_end, queued=queued, skipped=skipped, notice=True)
-    return served, _Booking(reel, slot, bookings, last, recent, room, notice_room)
+    room = air._booking_room(ch, now, slot_end, queued=queued, skipped=skipped, panel_lead=panel_lead)
+    return served, _Booking(reel, slot, bookings, last, recent, room.material, room.notice)
 
 
 def _song(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, room: float) -> int | None:
@@ -342,7 +334,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     with air.store.observe_queue(ch.id) as (queued, segments):
         service = StationService(air.store, ch.id, st, now)
         slot = service.slot
-        bookings = (tuple(air.breaks.bookings(ch.id, now, tz, st.timed_window_seconds))
+        bookings = (tuple(service.bookings(air.breaks))
                     if air.breaks and (slot is not None or not st.timed_minutes) else ())
         pending = ((show is None or show.format is not SlotFormat.READING)
                    and air.store.has_pending_listener_request(ch.id))

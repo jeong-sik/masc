@@ -1271,6 +1271,12 @@ reports whether the recording decider is active via `"recording_decider"`.
 
 ### Waiting for station material
 
+When several individual booking windows overlap, the first playable minute
+gets the next start. The station rotates among clips for that minute. A
+missing file, a rest or insufficient time can rule out a whole minute.
+In a shared station window, a notice or campaign that starts in the window
+has served it. A later start in the same window cannot spend it again.
+
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than
 the combined length of currently eligible notices. The interval never grants

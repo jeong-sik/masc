@@ -20,7 +20,7 @@ from audio_files import AudioStamp
 from models import (AIR_TICK_SECONDS, LIVE_QUEUE, PanelQueue, PlaybackMode, SegmentKind, ShiftStatus, SlotFormat,
                     TrackSource, handle, identity, plain, read_private_file, slug, speech_label, spoken)
 from song_rotation import expand, used_in_rotation
-from station_breaks import Rotation, StationClip, StationService
+from station_breaks import Rotation, StationClip, StationRoom, StationService
 from voice import voice_stamp
 
 LOG = logging.getLogger("radio.reserve")
@@ -242,11 +242,14 @@ class MusicReserve:
                 or air.pickup_holds_floor(ch.id, key, now)):
             return None
         day, midnight = st.broadcast_day(now)
-        # Notices that never rest cover the wait. A song there leaves the presenter's pick whole.
-        approved = air.scripts.fill_deadline(ch.id, now, whole_picks=not st.rests_notices)
-        deadline = min(end if ch.shows else midnight, midnight, approved)
-        if timed := air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds):
-            deadline = min(deadline, timed)
+        deadline = min(end, midnight) if ch.shows else midnight
+        if not booking:
+            # Only reserve songs wait behind the next booking or a whole
+            # presenter pick. A campaign uses the same room as playout.
+            approved = air.scripts.fill_deadline(ch.id, now, whole_picks=not st.rests_notices)
+            deadline = min(deadline, approved)
+            if timed := air.breaks.next_timed_at(ch.id, now, tz, st.timed_window_seconds):
+                deadline = min(deadline, timed)
         head = probe.question if probe else air.store.next_queued(ch.id)
         if head:
             if (not head["thread_id"]
@@ -480,14 +483,16 @@ class MusicReserve:
             return pick.clip
         return None
 
-    def panel_booking(self, air, ch, now, remaining, *, probe: PanelProbe | None = None):
+    def panel_booking(self, air, ch, now, room: StationRoom, *, probe: PanelProbe | None = None):
         """A due spot has first claim on the same private opening window."""
         window = self._opening(air, ch, now, booking=True, probe=probe)
         if not window or not window.question:
             return None
-        spots = self._spots(air, ch, now, remaining)
+        service = StationService(air.store, ch.id, air.config.station, now)
+        spots = service.playable(air.breaks, room.material, observe=bool(probe))
         if probe:
-            return next((clip for clip in spots if air.breaks.can_supply(clip.filename)), None)
+            first = next(spots, None)
+            return first.clip if first is not None else None
         return air.breaks.choose_spot(ch.id, spots)
 
     def panel_song(self, air, ch, key, now, *, probe: PanelProbe | None = None):
@@ -502,18 +507,9 @@ class MusicReserve:
             return clip
         return None
 
-    @staticmethod
-    def _spots(air, ch, now, remaining, *, service: StationService | None = None):
-        st = air.config.station
-        service = service or StationService(air.store, ch.id, st, now)
-        return air.breaks.due_spots(
-            ch.id, remaining=remaining, now=now, tz=st.tz(), window=st.timed_window_seconds,
-            last_slot=service.served, recent=service.recent,
-        )
-
     def has_due_spot(self, air, ch, now, remaining, *, observe=False, service: StationService | None = None):
-        supply = air.breaks.can_supply if observe else air.breaks.available
-        return any(supply(c.filename) for c in self._spots(air, ch, now, remaining, service=service))
+        service = service or StationService(air.store, ch.id, air.config.station, now)
+        return next(service.playable(air.breaks, remaining, observe=observe), None) is not None
 
     @staticmethod
     def _fits(air, ch, now, duration, deadline):

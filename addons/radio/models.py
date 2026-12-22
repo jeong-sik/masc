@@ -21,7 +21,7 @@ from pathlib import Path
 import re
 import stat
 import tomllib
-from typing import Literal
+from typing import Literal, TypeGuard
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -493,7 +493,7 @@ def read_private_file(path: Path, *, max_bytes: int = MAX_CONFIG_BYTES, secret: 
 
 # ---- Explicit Safe Projections (never leak host paths or internal handles) ----
 
-def playing_at(segment: dict | None, now: float) -> bool:
+def playing_at(segment: dict | None, now: float) -> TypeGuard[dict]:
     """Listeners only see the airing interval. The clock still owns unfinished rows."""
     return (segment is not None and segment.get("started_at") is not None
             and segment.get("ends_at") is not None and segment["started_at"] <= now < segment["ends_at"])

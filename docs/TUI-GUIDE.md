@@ -554,18 +554,33 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `+` | Add a model after the last one |
    | `<` / `>` | Move the model or the account earlier / later |
    | `m` | Replace this model everywhere it is used |
-   | `d` | Take the model out, or remove the order |
+   | `d` | Take the model or the account out, or remove the order |
    | `x` | Stop sending the values set on this model, such as a temperature |
    | `n` | Make a new order |
    | `w` | Move Keepers to another order |
+   | `a` | Connect an account |
+   | `l` | Sign in to the account again, or replace its key |
+   | `t` | Ask the models of the order, or the account, for one short answer |
    | `u` | Undo the last change |
 
    Models, Keepers and orders are picked from a list, and typing narrows it.
    A change is saved at once. One that is refused stays on its line with the
    reason. If somebody else saved first, the screen reads the new settings and
-   offers the same change again. Press `@` to connect an account or to sign in
-   again. The screen reads `Query.modelSettings` and writes
-   `POST /api/v1/runtime/models`, both for operators only.
+   offers the same change again. When the list of models misses one, its line
+   `Find more on …` asks the server of that account which models it has.
+
+   `a` lists what can be connected: first the logins, keys and model servers
+   that are on this computer already, which `Enter` connects, and then every
+   service. A client's login opens in the window, or the window names the
+   command that signs in. A key is pasted there. When no order calls the service
+   yet, the window asks where to put it. The new account is asked for one short
+   answer right away. The window says what came of it and what calls the account
+   now, and `u` takes the connection back. A login that was made here stays on
+   this computer when its account is taken out: `a` lists it again, and `Ctrl+D`
+   on it removes it.
+
+   The screen reads `Query.modelSettings` and `Query.modelConnections`, and
+   writes under `/api/v1/runtime/models`, for operators only.
 2. **Efficiency & Spend**: 4-KPI summary strip, 24h **Prompt Cache Hit Rate
    (%)** Braille chart, 24h dual-axis throughput/spend chart, and group/keeper
    cost efficiency table (live updates via view-scoped `models/metrics/stream`

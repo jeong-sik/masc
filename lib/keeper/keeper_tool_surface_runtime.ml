@@ -2695,13 +2695,16 @@ module Make (Gate : GATE) = struct
              default_slack_session_exec
                ~authorize:(authorize_slack_tool ~keeper:meta.name ~token ~continuation_channel)
          in
-         (match exec ~token control with
+         let send () = exec ~token control in
+         let result =
+           match control.action with
+           | Keeper_surface_slack_session.Close ->
+             Slack_session_turn.close ~keeper_name:meta.name ~token
+               ~channel_id:control.channel_id ~thread_ts:control.thread_ts send
+           | Keeper_surface_slack_session.Rename _ -> send ()
+         in
+         (match result with
           | Ok () ->
-            (match control.action with
-             | Keeper_surface_slack_session.Close ->
-               Keeper_chat_slack.mark_session_closed ~keeper_name:meta.name
-                 ~channel_id:control.channel_id ~thread_ts:control.thread_ts
-             | Keeper_surface_slack_session.Rename _ -> ());
             Keeper_tool_execution.success
               (Keeper_surface_slack_session.result_json control)
           | Error stream_error ->

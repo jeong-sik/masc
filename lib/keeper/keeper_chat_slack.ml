@@ -516,57 +516,6 @@ let set_session_status ?authorize ?clock
     ~thread_ts ?title ~status ()
   |> Result.map_error error_of_stream
 
-module Closed_session_key = struct
-  type t = string * string * string
-
-  let compare (k1, c1, t1) (k2, c2, t2) =
-    match String.compare k1 k2 with
-    | 0 ->
-      (match String.compare c1 c2 with
-       | 0 -> String.compare t1 t2
-       | c -> c)
-    | c -> c
-end
-
-module Closed_session_map = Map.Make (Closed_session_key)
-
-let max_closed_session_markers = 256
-let closed_sessions_mu = Mutex.create ()
-let closed_sessions : int Closed_session_map.t ref = ref Closed_session_map.empty
-let closed_sessions_seq = ref 0
-
-let mark_session_closed ~keeper_name ~channel_id ~thread_ts =
-  let key = (keeper_name, channel_id, thread_ts) in
-  Mutex.protect closed_sessions_mu (fun () ->
-    if not (Closed_session_map.mem key !closed_sessions)
-       && Closed_session_map.cardinal !closed_sessions >= max_closed_session_markers
-    then begin
-      let oldest =
-        Closed_session_map.fold
-          (fun k seq best ->
-             match best with
-             | None -> Some (k, seq)
-             | Some (_, best_seq) when seq < best_seq -> Some (k, seq)
-             | Some _ -> best)
-          !closed_sessions None
-      in
-      match oldest with
-      | Some (victim, _) ->
-        closed_sessions := Closed_session_map.remove victim !closed_sessions
-      | None -> ()
-    end;
-    incr closed_sessions_seq;
-    closed_sessions := Closed_session_map.add key !closed_sessions_seq !closed_sessions)
-
-let is_session_closed ~keeper_name ~channel_id ~thread_ts =
-  Mutex.protect closed_sessions_mu (fun () ->
-    Closed_session_map.mem (keeper_name, channel_id, thread_ts) !closed_sessions)
-
-let clear_session_closed ~keeper_name ~channel_id ~thread_ts =
-  Mutex.protect closed_sessions_mu (fun () ->
-    closed_sessions :=
-      Closed_session_map.remove (keeper_name, channel_id, thread_ts) !closed_sessions)
-
 let merge_mentionable base extra =
   match extra with
   | [] -> base
@@ -1142,7 +1091,7 @@ let adapter_loop_with_transport
     ?update_approval
     ?approval_context
     ?set_activity_status
-    ?(session_closed = fun () -> false)
+    ?session_turn
     ?now
     ?base_path
     ?upload_files
@@ -1266,6 +1215,7 @@ let adapter_loop_with_transport
      bypasses [with_pause]'s result, so cleanup must still see the pending
      stop retry. A new attempt or a returned result ends that wait. *)
   let awaiting_stop_retry = ref false in
+  let last_activity_status = ref None in
   let stream_transport =
     Option.map (fun make ->
         let on_stop_post state =
@@ -1280,7 +1230,12 @@ let adapter_loop_with_transport
         and stop_stream ~wait ~ts ~chunks ~blocks ~session_status =
           let result =
             with_pause stop_pacing (fun () ->
-              transport.stop_stream ~wait ~ts ~chunks ~blocks ~session_status)
+              Slack_session_turn.stop session_turn ~requested:session_status (fun ~status ->
+                let result =
+                  transport.stop_stream ~wait ~ts ~chunks ~blocks ~session_status:status
+                in
+                Result.iter (fun () -> last_activity_status := Some status) result;
+                result))
           in
           awaiting_stop_retry := false;
           (match result with
@@ -1473,28 +1428,29 @@ let adapter_loop_with_transport
     awaiting_approval := false;
     retire_approval_messages ~outcome_label ()
   in
+  (* The close decision is made at each write, including stream
+     replacements, after pacing and under the thread's status lock. *)
   let terminal_session_status () =
-    if session_closed () then Session_closed
-    else if !awaiting_approval then Session_suspended
-    else Session_active
+    if !awaiting_approval then Session_suspended else Session_active
   in
   let activity_error_logged = ref false in
-  let last_activity_status = ref None in
-  let update_activity status =
-    if !last_activity_status <> Some status then begin
-      last_activity_status := Some status;
-      match set_activity_status with
-      | None -> ()
-      | Some set_status ->
-          (match set_status ~status with
-           | Ok () -> ()
-           | Error error when not !activity_error_logged ->
-               activity_error_logged := true;
-               Log.Keeper.warn
-                 "keeper_chat_slack: agent session status update failed: %s"
-                 (Format.asprintf "%a" pp_error error)
-           | Error _ -> ())
-    end
+  let update_activity requested =
+    let result =
+      Slack_session_turn.update session_turn ~previous:!last_activity_status ~requested
+        (fun ~status ->
+          last_activity_status := Some status;
+          match set_activity_status with
+          | None -> Ok ()
+          | Some set_status -> set_status ~status)
+    in
+    match result with
+    | Ok () -> ()
+    | Error error when not !activity_error_logged ->
+      activity_error_logged := true;
+      Log.Keeper.warn
+        "keeper_chat_slack: agent session status update failed: %s"
+        (Format.asprintf "%a" pp_error error)
+    | Error _ -> ()
   in
   (* The session stays [processing], and its stop button shown, until the
      turn ends: Slack does not end it when a reply arrives. While a mid-turn
@@ -1508,8 +1464,6 @@ let adapter_loop_with_transport
       update_activity (terminal_session_status ())
     | Some (Session_active | Session_closed) | None -> ()
   in
-  (* [chat.stopStream] left the session in [status]. *)
-  let stopped_as status = last_activity_status := Some status in
   let stream_failed ~call error =
     Log.Keeper.warn "keeper_chat_slack: %s failed: %s" call
       (Format.asprintf "%a" Slack_chat_stream.pp_error error)
@@ -1733,7 +1687,6 @@ let adapter_loop_with_transport
                ~session_status:rollover_status
            with
            | Ok () ->
-             stopped_as rollover_status;
              mark_sent held;
              roll_over ~also:[]
            | Error Slack_chat_stream.Stopped_by_user ->
@@ -1758,7 +1711,7 @@ let adapter_loop_with_transport
                 transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
                   ~chunks:[] ~blocks:[] ~session_status:rollover_status
               with
-              | Ok () -> stopped_as rollover_status
+              | Ok () -> ()
               | Error error -> stream_failed ~call:"chat.stopStream" error);
              roll_over ~also:(closed_cards held)
            | Error
@@ -2036,7 +1989,7 @@ let adapter_loop_with_transport
              transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
                ~blocks:[] ~session_status:(terminal_session_status ())
            with
-           | Ok () -> stopped_as (terminal_session_status ())
+           | Ok () -> ()
            | Error error -> stream_failed ~call:"chat.stopStream" error);
           [ ts ]
         | None -> []
@@ -2067,7 +2020,6 @@ let adapter_loop_with_transport
     with
     | Ok () ->
       stream := Finished;
-      stopped_as final_status;
       Ended_as_asked
     | Error error ->
       stream_failed ~call:"chat.stopStream" error;
@@ -2086,7 +2038,6 @@ let adapter_loop_with_transport
           with
           | Ok () ->
             stream := Finished;
-            stopped_as final_status;
             Refused
           | Error error ->
             stream_failed ~call:"chat.stopStream" error;
@@ -2428,8 +2379,7 @@ let adapter_loop_with_transport
             ~blocks:[] ~session_status:final_status
         with
         | Ok () ->
-          stream := Finished;
-          stopped_as final_status
+          stream := Finished
         | Error error -> stream_failed ~call:"chat.stopStream" error)
      | None, _ | Some _, None -> ());
     end_activity ()
@@ -2877,7 +2827,7 @@ let initial_session_title_of_turn ~direct_messages_team_id ~thread_ts
     ~external_message_id ~prompt =
   match direct_messages_team_id, thread_ts, external_message_id with
   | Some _, Some t_ts, Some msg_ts when String.equal t_ts msg_ts ->
-    Slack_chat_stream.session_title_of_prompt prompt
+    Slack_chat_stream.session_title_of_prompt (redact prompt)
   | (Some _ | None), (Some _ | None), (Some _ | None) -> None
 
 let task_display_mode_of_chunks chunks =
@@ -2910,14 +2860,6 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
     ?base_url ?on_upload ?on_visible_reply ?on_send_result () =
   let current_mentionable () =
     merge_mentionable mentionable (extra_mentionable ())
-  in
-  let session_closed, clear_closed =
-    match thread_ts with
-    | Some thread_ts ->
-      clear_session_closed ~keeper_name ~channel_id:channel ~thread_ts;
-      ( (fun () -> is_session_closed ~keeper_name ~channel_id:channel ~thread_ts)
-      , fun () -> clear_session_closed ~keeper_name ~channel_id:channel ~thread_ts )
-    | None -> (fun () -> false), fun () -> ()
   in
   let upload_files =
     match base_path with
@@ -2977,7 +2919,8 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
   let update_approval ~ts ~content ~blocks =
     edit_message_with_blocks ~authorize:interactive_tool_approval ~clock ~token ~channel ~ts ~content ~blocks ()
   in
-  Fun.protect ~finally:clear_closed (fun () ->
+  Slack_session_turn.with_turn ~keeper_name ~token ~channel_id:channel ~thread_ts
+  @@ fun session_turn ->
     adapter_loop_with_transport ?stream_transport
       ~send_plain:(fun ~on_post ~content ->
         send_message ~on_post ~authorize ~clock ?thread_ts ~token ~channel ~content ())
@@ -2993,8 +2936,8 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
           ~blocks () |> Result.map ignore)
       ~post_approval ~update_approval ~approval_context:{ channel_id = channel; thread_ts }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
-      ~session_closed
-      ?base_path ?upload_files ?base_url ?on_upload ?on_visible_reply ?on_send_result ())
+      ?session_turn
+      ?base_path ?upload_files ?base_url ?on_upload ?on_visible_reply ?on_send_result ()
 
 module For_testing = struct
   type nonrec stream_transport = stream_transport =
@@ -3028,13 +2971,11 @@ module For_testing = struct
   let make_initial_title_status_sender = make_initial_title_status_sender
   let build_message_body ~channel ~content ~blocks ?thread_ts () =
     build_message_body ~channel ~content ~blocks ?thread_ts ()
-  let is_session_closed = is_session_closed
-  let clear_session_closed = clear_session_closed
 
   let adapter_loop ~keeper_name ?(mentionable = []) ?extra_mentionable ~events
       ?stream_transport ?(begin_post = fun signal -> signal Slack_rest_client.In_flight) ~send_plain
       ~send_blocks ?post_approval ?update_approval ?approval_channel_id
-      ?set_activity_status ?session_closed ?now ?base_path ?upload_files
+      ?set_activity_status ?session_turn ?now ?base_path ?upload_files
       ?base_url ?on_upload ?on_visible_reply ?on_send_result () =
     let approval_context =
       Option.map
@@ -3055,6 +2996,6 @@ module For_testing = struct
     adapter_loop_with_transport ~keeper_name ~mentionable ?extra_mentionable
       ~events ?stream_transport
       ~send_plain ~send_blocks ~post_approval:(fun () -> post_approval) ?update_approval
-      ?approval_context ?set_activity_status ?session_closed ?now ?base_path
+      ?approval_context ?set_activity_status ?session_turn ?now ?base_path
       ?upload_files ?base_url ?on_upload ?on_visible_reply ?on_send_result ()
 end

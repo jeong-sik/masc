@@ -629,12 +629,19 @@ A Slack turn marks its reply's agent session `processing` with
 `agents.sessions.setStatus` (scope `chat:write`) when it starts, `suspended`
 while paused for operator tool approval (`Tool_approval_requested`, returning
 to `processing` on `Tool_approval_settled`), and `active` when it finishes,
-errors, or is interrupted. Keepers can also rename an active Slack agent session
-(`agents.sessions.rename`) or explicitly close it (`Session_closed`). On a newly
-opened root DM thread, the initial `agents.sessions.setStatus` (`processing`)
-call also includes an optional `title` derived from the opening prompt (at most
-80 UTF-8 codepoints) so the session is created and titled atomically without
-overwriting later user edits.
+errors, or is interrupted. The first `processing` request for a root DM can
+include a title derived from the redacted prompt. The [initial title](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/)
+and [renames](https://docs.slack.dev/reference/methods/agents.sessions.rename/)
+share the 200-character limit. Only generated titles are shortened.
+
+For thread sessions, `keeper_surface_slack_session` can rename a session or
+request `closed`. Each live turn belongs to one Keeper, verified app,
+installation workspace, channel and thread. A confirmed close retires the
+status writers already attached to that thread. A later turn can set its own
+status. Even a replacement [stream stop](https://docs.slack.dev/reference/methods/chat.stopStream/)
+from an older turn preserves the last acknowledged status. This ordering is
+local to the process. Slack can reset a stream to `active` on [expiry](https://docs.slack.dev/ai/agent-sessions/).
+Closing a session leaves the underlying work running.
 
 `app_context_changed` and `app_home_opened` update viewing context for a
 verified owner. Missing workspace or actor data cannot populate the cache.

@@ -280,3 +280,15 @@ val record_upload :
 
 val record_upload_visibility :
   effect_evidence -> 'a1 upload_status -> effect_evidence
+
+type session_status =
+| Session_processing
+| Session_active
+| Session_suspended
+| Session_closed
+
+val session_activity :
+  session_status option -> session_status option -> session_status ->
+  session_status option
+
+val session_stop : session_status option -> session_status -> session_status

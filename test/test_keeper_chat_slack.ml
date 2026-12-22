@@ -365,7 +365,7 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) ?term
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope }
 
 let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status
-    ?session_closed ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
+    ?session_turn ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
   List.iter (Masc.Keeper_chat_events.publish stream) events;
@@ -373,7 +373,7 @@ let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
   S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
-    ?stream_transport ?set_activity_status ?session_closed ?now
+    ?stream_transport ?set_activity_status ?session_turn ?now
     ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
@@ -928,12 +928,12 @@ let stream_calls_of_run
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
     ?(delete = fun ~ts:_ -> Ok ())
     ?(plain_result = Ok ()) ?(blocks_result = Ok ()) ?(on_blocks = fun _ -> ())
-    ?(settles = Ok ()) ?on_visible_reply ?session_closed ?now ?mentionable ?extra_mentionable events =
+    ?(settles = Ok ()) ?on_visible_reply ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let started = ref 0 in
   let outcomes =
-    run_adapter ?on_visible_reply ?session_closed ?now ?mentionable ?extra_mentionable
+    run_adapter ?on_visible_reply ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable
       ~stream_transport:
         { S.start_stream =
             (fun ~chunks ->
@@ -2296,22 +2296,22 @@ let test_stream_plan_mode_and_session_title_builders () =
   check (option string) "multiline prompt collapses to single line"
     (Some "배포 현황 정리해줘")
     (Slack_chat_stream.session_title_of_prompt "  배포 현황\n  정리해줘  ");
-  let exact_80 = String.make 80 'a' in
-  check (option string) "exact 80 codepoints fits without ellipsis"
-    (Some exact_80)
-    (Slack_chat_stream.session_title_of_prompt exact_80);
-  (match Slack_chat_stream.session_title_of_prompt (String.make 81 'b') with
-   | Some truncated ->
-     check int "81 ASCII chars truncates to 80 codepoints" 80
-       (count_utf8_codepoints truncated);
-     check bool "truncated ASCII ends with ellipsis" true
-       (String.ends_with ~suffix:"…" truncated)
-   | None -> fail "expected truncated ASCII title");
-  let long_hangul = String.concat "" (List.init 85 (fun _ -> "가")) in
+  let limit = Slack_limits.session_title_chars in
+  let exact = String.make limit 'a' in
+  check (option string) "a full title needs no ellipsis"
+    (Some exact) (Slack_chat_stream.session_title_of_prompt exact);
+  check (option string) "trailing spaces do not overflow an exact title"
+    (Some exact) (Slack_chat_stream.session_title_of_prompt (exact ^ "  "));
+  check (option string) "the last title position can mark an omitted word"
+    (Some (String.make (limit - 1) 'b' ^ "…"))
+    (Slack_chat_stream.session_title_of_prompt (String.make (limit - 1) 'b' ^ " word"));
+  check (option string) "control character prevents a malformed title" None
+    (Slack_chat_stream.session_title_of_prompt "do\000not use");
+  let long_hangul = String.concat "" (List.init (limit + 1) (fun _ -> "가")) in
   (match Slack_chat_stream.session_title_of_prompt long_hangul with
    | Some truncated ->
-     check int "85 Hangul chars truncates to 80 codepoints" 80
-       (count_utf8_codepoints truncated);
+     check int "Hangul fits in the wire limit" limit (count_utf8_codepoints truncated);
+     check bool "truncated Hangul is valid" true (String.is_valid_utf_8 truncated);
      check bool "truncated Hangul ends with ellipsis" true
        (String.ends_with ~suffix:"…" truncated)
    | None -> fail "expected truncated Hangul title");
@@ -2451,15 +2451,173 @@ let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
        ; run_finished
        ])
 
-(* Layer 5: when the Keeper explicitly closes the active Slack session during a
-   turn, stopStream preserves session_status=closed instead of reopening it. *)
+let session_token = "xoxb-session-test"
+let session_channel = "DSESSION"
+let session_root = "1712345678.000500"
+
+let install_session_app ~team_id ~bot_app_id =
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ feedback_keeper, Slack_apps.Starting { bot_token = session_token } ];
+  let bot =
+    { Slack_app.bot_user_id = "USESSION"; team_id; bot_app_id
+    ; bot_name = None; team_name = None }
+  in
+  match Slack_apps.claim_keeper_hello ~keeper_name:feedback_keeper ~bot ~app_id:(Some bot_app_id) with
+  | Ok () -> ()
+  | Error _ -> fail "test app was not verified"
+
+let watch_session ?(thread_ts = session_root) run =
+  Slack_session_turn.with_turn ~keeper_name:feedback_keeper ~token:session_token
+    ~channel_id:session_channel ~thread_ts:(Some thread_ts) (function
+      | None -> fail "missing verified thread"
+      | Some turn -> run turn)
+
+let with_session_app run =
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Slack_apps.set_connection ~keeper_name:feedback_keeper Slack_gateway_state.Disconnected)
+    (fun () ->
+      install_session_app ~team_id:"TSESSION" ~bot_app_id:"ASESSION";
+      watch_session run)
+
+let close_session send =
+  Slack_session_turn.close ~keeper_name:feedback_keeper ~token:session_token
+    ~channel_id:session_channel ~thread_ts:session_root send
+  |> function
+  | Ok () -> ()
+  | Error error -> fail (Format.asprintf "%a" Slack_chat_stream.pp_error error)
+
+let session_closed turn =
+  let would_send = ref false in
+  let _ =
+    Slack_session_turn.update (Some turn) ~previous:None ~requested:Session_processing
+      (fun ~status:_ -> would_send := true; Error ())
+  in
+  not !would_send
+
 let test_explicit_session_close_preserves_closed_terminal_status () =
-  let closed = ref false in
+  with_session_app @@ fun session_turn ->
+  let start ~chunks:_ = close_session (fun () -> Ok ()); Ok () in
   check (list string) "stopStream sends session_status=closed"
     [ "start: text Goodbye."; "stop s1 closed:  +1 blocks" ]
-    (closed := true;
-     stream_calls_of_run ~session_closed:(fun () -> !closed)
+    (stream_calls_of_run ~session_turn ~start
        [ reply_details "Goodbye."; run_finished ])
+
+let test_session_close_dominates_replacement_and_approval () =
+  with_session_app @@ fun session_turn ->
+  let statuses = ref [] in
+  let set_activity_status ~status = statuses := status :: !statuses; Ok () in
+  let start ~chunks:_ =
+    if not (session_closed session_turn) then close_session (fun () -> Ok ());
+    Ok ()
+  in
+  let calls =
+    stream_calls_of_run ~session_turn ~set_activity_status ~start
+      ([ said 0 "Checking. " ] @ tool_call 1 "Read"
+       @ [ reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
+             "approval needed"
+         ; Masc.Keeper_chat_events.Status_block
+             { kind = Masc.Keeper_chat_blocks.Awaiting_gate_approval }
+         ; run_finished ])
+  in
+  check bool "an intermediate replacement preserves close" true
+    (List.exists (fun call -> contains call "stop s1 closed:") calls);
+  check bool "the terminal stop preserves close during approval" true
+    (List.exists (fun call -> contains call "stop s2 closed:") calls);
+  check (list string) "no setStatus after confirmation" [ "processing" ]
+    (List.rev_map session_status_name !statuses)
+
+let test_close_targets_only_live_turns () =
+  Eio_main.run @@ fun _ ->
+  with_session_app @@ fun first ->
+  watch_session ~thread_ts:"1712345679.000500" @@ fun unrelated ->
+  watch_session (fun overlapping ->
+    let sent, on_sent = Eio.Promise.create () in
+    let release, acknowledge = Eio.Promise.create () in
+    Eio.Switch.run (fun sw ->
+      Eio.Fiber.fork ~sw (fun () ->
+        close_session (fun () ->
+          Eio.Promise.resolve on_sent ();
+          Eio.Promise.await release;
+          Ok ()));
+      Eio.Promise.await sent;
+      check bool "unrelated thread keeps moving" false (session_closed unrelated);
+      watch_session (fun newer ->
+        let decision = Eio.Fiber.fork_promise ~sw (fun () -> session_closed newer) in
+        check bool "the next write waits for the close" false (Eio.Promise.is_resolved decision);
+        Eio.Promise.resolve acknowledge ();
+        check bool "a late close cannot end a new turn" false (Eio.Promise.await_exn decision);
+        check bool "the overlapping turn also saw the close" true (session_closed overlapping))));
+  check bool "one adapter ending keeps its peer closed" true (session_closed first);
+  check bool "another thread stays open" false (session_closed unrelated);
+  watch_session (fun next ->
+    let send ~status:_ = Ok () in
+    check bool "new turn starts open" false (session_closed next);
+    check bool "new turn starts processing" true
+      (Slack_session_turn.update (Some next) ~previous:None ~requested:Session_processing send = Ok ());
+    let seen = ref None in
+    let _ =
+      Slack_session_turn.stop (Some first) ~requested:Session_active (fun ~status ->
+        seen := Some status;
+        Ok ())
+    in
+    check (option string) "late cleanup respects newer processing" (Some "processing")
+      (Option.map session_status_name !seen))
+
+let test_close_rechecks_app_when_a_status_write_finishes () =
+  Eio_main.run @@ fun _ ->
+  with_session_app @@ fun turn ->
+  Eio.Switch.run @@ fun sw ->
+  let entered, notify = Eio.Promise.create () in
+  let release, resume = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let _ =
+      Slack_session_turn.update (Some turn) ~previous:None ~requested:Session_processing
+        (fun ~status:_ ->
+          Eio.Promise.resolve notify ();
+          Eio.Promise.await release;
+          Ok ())
+    in
+    ());
+  Eio.Promise.await entered;
+  let waiting, signal = Eio.Promise.create () in
+  let pending =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Eio.Promise.resolve signal ();
+      Slack_session_turn.close ~keeper_name:feedback_keeper ~token:session_token
+        ~channel_id:session_channel ~thread_ts:session_root
+        (fun () -> fail "a replaced installation cannot receive a queued close"))
+  in
+  Eio.Promise.await waiting;
+  install_session_app ~team_id:"TSESSION" ~bot_app_id:"AREPLACED";
+  Eio.Promise.resolve resume ();
+  match Eio.Promise.await_exn pending with
+  | Error (Slack_chat_stream.Transport Slack_rest_client.Delivery_withdrawn) ->
+    check bool "delivery was withdrawn before closing" false (session_closed turn)
+  | Ok () | Error _ -> fail "close must recheck the installation after waiting"
+
+let test_interrupted_close_leaves_the_thread_writable () =
+  Eio_main.run @@ fun _ ->
+  with_session_app @@ fun turn ->
+  (match close_session (fun () -> raise Exit) with
+   | exception Exit -> ()
+   | () -> fail "close should have been interrupted");
+  check bool "the failed close did not retire the turn" false (session_closed turn);
+  close_session (fun () -> Ok ());
+  check bool "a later close can still acquire the lock" true (session_closed turn)
+
+let test_close_respects_the_verified_installation () =
+  Eio_main.run @@ fun _ ->
+  with_session_app @@ fun original ->
+  install_session_app ~team_id:"TOTHER" ~bot_app_id:"ASESSION";
+  watch_session @@ fun moved ->
+  install_session_app ~team_id:"TSESSION" ~bot_app_id:"AOTHER";
+  watch_session @@ fun replaced ->
+  close_session (fun () -> Ok ());
+  check bool "first app" false (session_closed original);
+  check bool "other workspace" false (session_closed moved);
+  check bool "new app" true (session_closed replaced)
 
 (* Layer 5: once start_stream fails after narration replacement (stream becomes
    Unavailable), a subsequent Event_error delivers via send_plain directly
@@ -2689,6 +2847,13 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
        ~thread_ts:(Some "1710000001.000100")
        ~external_message_id:(Some "1710000001.000100")
        ~prompt:"  배포 현황\n  정리해줘  ");
+  check (option string) "redaction precedes any title truncation"
+    (Some "check [REDACTED]")
+    (Masc.Keeper_chat_slack.initial_session_title_of_turn
+       ~direct_messages_team_id:(Some "T123")
+       ~thread_ts:(Some "1710000001.000100")
+       ~external_message_id:(Some "1710000001.000100")
+       ~prompt:"check xoxb-fake-guest-token");
   check (option string) "DM thread reply omits initial session title" None
     (Masc.Keeper_chat_slack.initial_session_title_of_turn
        ~direct_messages_team_id:(Some "T123")
@@ -4101,6 +4266,16 @@ let () =
             test_plan_update_emitted_across_tool_and_approval_lifecycle
         ; test_case "explicit session close preserves closed terminal status" `Quick
             test_explicit_session_close_preserves_closed_terminal_status
+        ; test_case "explicit close survives replacement and approval" `Quick
+            test_session_close_dominates_replacement_and_approval
+        ; test_case "a pending close applies only to its live turns" `Quick
+            test_close_targets_only_live_turns
+        ; test_case "session writes are scoped to verified app and workspace" `Quick
+            test_close_respects_the_verified_installation
+        ; test_case "queued close rechecks app after status write" `Quick
+            test_close_rechecks_app_when_a_status_write_finishes
+        ; test_case "interrupted close leaves the thread writable" `Quick
+            test_interrupted_close_leaves_the_thread_writable
         ; test_case "Unavailable stream delivers error notice plainly without restarting" `Quick
             test_unavailable_stream_error_notice_goes_plain_without_restarting
         ] )

@@ -15,13 +15,15 @@ let error_to_string = function
   | Transcript_unavailable detail -> "failed operation transcript: " ^ detail
   | Journal_unavailable detail -> "failed operation journal: " ^ detail
 
-let summary = function
-  | Operation.Interrupted_by_restart ->
+let summary (failure : Operation.failure) =
+  match failure.kind, failure.issue with
+  | Operation.Interrupted_by_restart, None ->
     Keeper_request_failure.summary
       { Keeper_request_failure.cause = Keeper_request_failure.Server_restarted }
+  | Operation.Interrupted_by_restart, Some _
   | (Operation.Turn_cancelled | Turn_exception | Store_unavailable
-    | No_queued_operation | Invalid_input | Turn_invariant | Delivery_failed) as kind ->
-    Operation.public_failure_message kind
+    | No_queued_operation | Invalid_input | Turn_invariant | Delivery_failed), _ ->
+    Operation.public_failure_detail failure
 
 let request_failure_kind_of_operation_kind = function
   | Operation.Interrupted_by_restart ->
@@ -43,6 +45,8 @@ type failed =
   ; created_at : float
   ; completed_at : float
   ; failure_kind : Operation.failure_kind
+  ; issue : Keeper_chat_notice.t option
+  ; message : string
   ; turn_ref : Ids.Turn_ref.t option
   ; source : (Keeper_chat_operation_payload.decoded_source, string) result Lazy.t
   ; route : Keeper_chat_store.Row_route.t Lazy.t
@@ -57,6 +61,7 @@ let prepare (operation : Operation.t) =
     (match Keeper_chat_delivery_identity.Request_id.of_string operation_id with
      | Error detail -> Error (Invalid_identity detail)
      | Ok request_id ->
+       let message = summary failure in
        let source = lazy (Keeper_chat_operation_payload.source_of_json operation.source) in
        let route = lazy (match Lazy.force source with
          | Ok source -> { Keeper_chat_store.Row_route.surface=Some source.surface;
@@ -68,17 +73,19 @@ let prepare (operation : Operation.t) =
                 ; created_at = operation.created_at
                 ; completed_at
                 ; failure_kind = failure.kind
+                ; issue = failure.issue
+                ; message
                 ; turn_ref = Option.bind failure.outcome_ref Ids.Turn_ref.of_string
                 ; source
                 ; route
                 ; content =
                     Keeper_request_failure.sanitize_person_text
-                      ("Keeper request failed: " ^ summary failure.kind) }))
+                      ("Keeper request failed: " ^ message) }))
 
 (* The transcript answer is already in; the journal and any Keeper delegation
    failure wake are attempted either way so cancellations, exceptions, and
    restart-recovered failures always notify a waiting delegating Keeper. *)
-let finish ?issue ~base_path ~keeper_name (failed : failed) appended =
+let finish ~base_path ~keeper_name (failed : failed) appended =
   let source_decoded = Lazy.force failed.source in
   let transcript = appended
     |> Result.map_error (fun detail -> Transcript_unavailable detail)
@@ -102,7 +109,7 @@ let finish ?issue ~base_path ~keeper_name (failed : failed) appended =
           ~asked_by
           ~operation_id:failed.operation_id
           ~delegate:keeper_name
-          ~terminal:(Keeper_event_queue.Delegate_failed (summary failed.failure_kind))
+          ~terminal:(Keeper_event_queue.Delegate_failed failed.message)
           ()
       with
       | Ok () -> ()
@@ -124,16 +131,13 @@ let finish ?issue ~base_path ~keeper_name (failed : failed) appended =
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name
       ~operation_id:failed.operation_id () in
   let settlement = { Journal.operation_id = failed.operation; completed_at = failed.completed_at } in
-  let message = match issue with
-    | Some issue -> Keeper_chat_notice.message issue
-    | None -> summary failed.failure_kind
-  in
-  let journal = Journal.record_terminal_error ?issue ~segment:(Journal.Operation_settlement settlement)
-    journal ~ts:failed.completed_at ~message
+  let journal = Journal.record_terminal_error ?issue:failed.issue
+    ~segment:(Journal.Operation_settlement settlement)
+    journal ~ts:failed.completed_at ~message:failed.message
   |> Result.map_error (fun detail -> Journal_unavailable detail) in
   Projected {transcript; journal}
 
-let persist ?issue ~base_path ~keeper_name (operation : Operation.t) =
+let persist ~base_path ~keeper_name (operation : Operation.t) =
   match prepare operation with
   | Error _ as error -> error
   | Ok None -> Ok Not_failed
@@ -142,7 +146,7 @@ let persist ?issue ~base_path ~keeper_name (operation : Operation.t) =
       ~base_dir:base_path ~keeper_name ~delivery_key:failed.delivery_key
       ~failure_kind:(request_failure_kind_of_operation_kind failed.failure_kind)
       ?turn_ref:failed.turn_ref ~route:failed.route ~content:failed.content () in
-    Ok (finish ?issue ~base_path ~keeper_name failed appended)
+    Ok (finish ~base_path ~keeper_name failed appended)
 
 let persist_all ~base_path ~keeper_name (operations : Operation.t list) =
   let prepared = List.map (fun (operation : Operation.t) -> operation, prepare operation) operations in

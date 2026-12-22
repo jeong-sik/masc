@@ -233,17 +233,11 @@ type error =
 type operation_execution =
   | Operation_deferred
   | Operation_succeeded of { outcome_ref : string }
-  | Operation_failed of
-      { kind : Chat_operation.failure_kind
-      ; detail : string
-      ; issue : Connector_laws.issue option
-          (** The current execution's own classified turn failure, if published.
-              An Owner failure or a restart carries no such evidence. *)
-      ; outcome_ref : string option
-          (** An existing producer reference is retained. When absent, Owner
-              preserves the unambiguous original turn observed by this actual
-              invocation, including exception/cancellation settlement. *)
-      }
+  | Operation_failed of Chat_operation.failure
+      (** The same facts are read back from the accepted operation on
+          settlement and recovery. Before committing them, the Owner fills
+          an absent outcome reference from this invocation's unambiguous
+          turn and accounts for unresolved native calls. *)
 
 type operation_executor =
   sw:Eio.Switch.t ->

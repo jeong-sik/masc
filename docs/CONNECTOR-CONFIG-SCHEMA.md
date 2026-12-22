@@ -807,7 +807,24 @@ connectivity are separate observations.
 The turn journal carries typed failure information. External readers get
 the actionable result. Provider labels, raw tool arguments, private reasoning,
 exception text and machine paths are excluded from terminal notices.
-See `lib/keeper/keeper_chat_notice.ml` and `proofs/connector/ConnectorLaws.v`.
+The operation records the public `issue` with its failure, including every
+member of a shared execution. A restart can then restore a missing journal
+entry without interpreting a provider error or an earlier turn. `failure_kind`
+still describes the operation. `failure_detail` on the public API and the
+run's final message include the advice associated with `issue`. If a native
+call has an unknown outcome, check the result before retrying. A confirmed
+action keeps its warning against repetition.
+See `lib/core/connector_notice.ml`, `lib/keeper/keeper_chat_notice.ml` and
+`proofs/connector/ConnectorLaws.v`.
+
+**Storage and rollback.** Keep a consistent backup of each Keeper's
+`chat-operations.sqlite3` before upgrading. New stores include the nullable
+`failure_issue` column. An existing v3 store acquires it when the first
+classified failure commits. Opening or inspecting a store leaves the layout
+unchanged. A rolled-back write also rolls back the column addition. An
+executable that only accepts the original table definition will refuse the
+extended store. Use an executable that understands the column for recovery.
+Restoring an older backup can lose subsequent operations and their receipts.
 
 | Evidence | What to do |
 |---|---|

@@ -393,13 +393,19 @@ val succeed_running
   -> (Operation.t, error) result
 
 val fail_running
-  :  t
+  :  ?issue:Connector_laws.issue
+  -> t
   -> now:float
   -> operation_id:Operation.Operation_id.t
   -> kind:Operation.failure_kind
   -> detail:string
   -> outcome_ref:string option
   -> (Operation.t, error) result
+(** Commit [issue], when supplied, with the failure of this operation and all
+    members of the same batch. Omission stores an unclassified failure.
+    In a v3 store without the issue column, the first classified failure adds
+    that column in the same transaction. Older binaries validate the original
+    table definition exactly and will refuse the extended store. *)
 
 (** Durable cooperative checkpoint continuation, independent of provider retry. *)
 val direct_checkpoint : t -> operation_id:Operation.Operation_id.t -> (Keeper_semantic_execution.gate_checkpoint option, error) result
@@ -635,7 +641,6 @@ module For_testing : sig
   val clear_preparation_retry_read_fault : unit -> unit
   val database_file : string
   val database_application_id : int64
-  val table_column_counts : (string * int) list
   val owning_semantic_executions : t -> (Semantic.t list, error) result
   (** The executions a commit's release reads as live, selected partly in SQL. *)
 end

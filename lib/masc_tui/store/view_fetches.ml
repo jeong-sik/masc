@@ -624,36 +624,15 @@ let fetches_for_overlay ~force (m : Model.t) =
         [ Cmd.Get_schedules { cursor = None } ]
       else []
   | Some Nav.Account ->
-      let own =
-        if may_read_own_providers ~force m then
-          []
-          |> add_if
-               (needs_fetch ~force m.account.provider_accounts)
-               (Cmd.provider_accounts_read m.account)
-          |> add_if
-               (needs_fetch ~force m.account.integrations)
-               (Cmd.integrations_read m.account)
-        else []
-      in
-      (* An admin also sees the operator accounts, the Keepers on them
-         (runtime/resolved lanes) and their login email and plan (setup
-         inventory); RFC operator-quota-under-accounts §4.3. *)
-      own
-      |> add_runtime_accounts ~force m
-      |> add_if
-           (Operator_accounts.readable m
-           && needs_fetch ~force m.runtime.runtime_resolved)
-           Cmd.Get_runtime_resolved
-      |> add_if
-           (Rbac_policy.can_fetch_get m.auth_session Cmd.Get_setup_inventory
-           && needs_fetch ~force m.runtime.setup_inventory)
-           Cmd.Get_setup_inventory
-      (* [u] on an operator account submits its key against this revision. *)
-      |> add_if
-           (Operator_accounts.readable m
-           && Rbac_policy.can_fetch_get m.auth_session Cmd.Get_runtime_config_raw
-           && needs_fetch ~force m.runtime.runtime_config_raw)
-           Cmd.Get_runtime_config_raw
+      if may_read_own_providers ~force m then
+        []
+        |> add_if
+             (needs_fetch ~force m.account.provider_accounts)
+             (Cmd.provider_accounts_read m.account)
+        |> add_if
+             (needs_fetch ~force m.account.integrations)
+             (Cmd.integrations_read m.account)
+      else []
   | Some
       ( Nav.Palette
       | Nav.Incidents
@@ -1449,9 +1428,8 @@ let fetches_for_workspace ~force (m : Model.t) =
         |> add_if
              (needs_fetch ~force m.runtime.runtime_resolved)
              Cmd.Get_runtime_resolved
-        (* The runtime label names the account its provider runs on. The
-           setup inventory holds it; it is the Runtime screen's own read,
-           shared through the store. *)
+        (* The runtime label names the account its provider runs on, which
+           the setup inventory holds. *)
         |> add_if
              (needs_fetch ~force m.runtime.setup_inventory)
              Cmd.Get_setup_inventory)
@@ -1464,10 +1442,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Rbac_policy.can_fetch_get m.auth_session Cmd.Get_model_settings
                && needs_read ~force m m.runtime.models.settings)
                Cmd.Get_model_settings
-          (* [K] offers the integrations this holds. *)
-          |> add_if
-               (needs_fetch ~force m.runtime.setup_inventory)
-               Cmd.Get_setup_inventory
       | Nav.Runtime_efficiency_spend ->
           []
           |> add_if

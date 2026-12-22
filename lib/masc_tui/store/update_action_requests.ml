@@ -780,20 +780,7 @@ let configure_provider_key (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
   | Some keeper ->
       Update_nav.open_inline_modal m (Nav.Github_token_form keeper)
-  | None ->
-  if Option.is_some m.nav.overlay || Option.is_some (Model.active_inspector m)
-  then (m, [])
-  else
-    match m.nav.workspace with
-    | Nav.Runtime ->
-        let integration_default =
-          match Observed.to_option m.runtime.setup_inventory with
-          | Some { integrations = first :: _; _ } -> first.id
-          | Some { integrations = []; _ } | None -> ""
-        in
-        open_setup_account_key_modal m ~integration_default ()
-    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra ->
-        (m, [])
+  | None -> (m, [])
 
 let account_login ~now (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
@@ -850,14 +837,7 @@ let account_login ~now (m : Model.t) =
                 };
             ] )
       | None -> (m, []))
-  | None ->
-  if Option.is_some m.nav.overlay || Option.is_some (Model.active_inspector m)
-  then (m, [])
-  else
-    match m.nav.workspace with
-    | Nav.Runtime -> open_setup_login_modal m ()
-    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra ->
-        (m, [])
+  | None -> (m, [])
 
 let poll_account_login ~now (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
@@ -901,34 +881,7 @@ let poll_account_login ~now (m : Model.t) =
     match selected_keeper_name_for_lifecycle m with
     | Some keeper ->
         open_keeper_lifecycle_modal m ~keeper ~default_action:"boot"
-    | None ->
-        if Option.is_some (Model.active_inspector m) then (m, [])
-        else
-          match m.nav.workspace with
-          | Nav.Runtime -> (
-              match Rbac.decide m.auth_session Rbac.Provider_login with
-              | Rbac.Denied reason -> rbac_denied_toast ~now reason m
-              | Rbac.Allowed ->
-              match m.runtime.setup_login with
-              | Some { Runtime_store.login_owner; login_receipt = r } ->
-                  ( Model.with_toast ~now ~level:Model.Toast_info
-                      (Say.make
-                         ~ko:("로그인 영수증 상태 조회: " ^ r.login_id)
-                         ~en:("Polling login status: " ^ r.login_id))
-                      m
-                  , [
-                      Cmd.Http_get
-                        {
-                          epoch = m.epoch;
-                          req =
-                            Cmd.Get_setup_login_status
-                              { owner = login_owner; login_id = r.login_id };
-                        };
-                    ] )
-              | None -> open_setup_login_modal m ())
-          | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra
-            ->
-              (m, [])
+    | None -> (m, [])
 
 let dismiss_errors ~now (m : Model.t) =
   if Option.is_some m.nav.overlay then (m, [])

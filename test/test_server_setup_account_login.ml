@@ -158,8 +158,9 @@ max-context = 1000000
         let scope path = Runtime_quota_window.(scope_id (scope_of_key_file path)) in
         let start id expected_scope_id =
           let body =
-            Masc_tui_protocol.Wire_runtime.encode_setup_account_login_start
-              ~integration_id:id ~expected_scope_id () |> Yojson.Safe.to_string
+            `Assoc
+              [ "integration_id", `String id; "expected_scope_id", `String expected_scope_id ]
+            |> Yojson.Safe.to_string
           in
           request router ~headers:admin_post ~method_:"POST"
             ~path:"/api/v1/setup/host-accounts/login" ~body in

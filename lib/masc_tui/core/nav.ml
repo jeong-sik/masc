@@ -92,8 +92,6 @@ type inline_action_kind =
   | Goal_confirmation_proof
   | Memory_act_form
   | Wiki_edit_form
-  | Setup_account_key_form
-  | Setup_login_start_form
   | Board_comment of { post_id : string; parent_id : string option }
   | Github_token_form of string
   | Code_finder_form
@@ -586,8 +584,6 @@ let inline_action_tag = function
   | Goal_confirmation_proof -> 46
   | Memory_act_form -> 47
   | Wiki_edit_form -> 48
-  | Setup_account_key_form -> 51
-  | Setup_login_start_form -> 52
   | Discord_reply_form _ -> 53
   | Ma_provider_login_form -> 54
   | Ma_provider_key_add_form -> 55
@@ -610,8 +606,6 @@ let equal_inline_action_kind a b =
     | Goal_confirmation_proof, Goal_confirmation_proof
     | Memory_act_form, Memory_act_form
     | Wiki_edit_form, Wiki_edit_form
-    | Setup_account_key_form, Setup_account_key_form
-    | Setup_login_start_form, Setup_login_start_form
     | Ma_provider_login_form, Ma_provider_login_form
     | Ma_provider_key_add_form, Ma_provider_key_add_form
     | Ma_keeper_create_form, Ma_keeper_create_form
@@ -716,8 +710,6 @@ let equal_inline_action_kind a b =
       | Goal_confirmation_proof
       | Memory_act_form
       | Wiki_edit_form
-      | Setup_account_key_form
-      | Setup_login_start_form
       | Ma_provider_login_form
       | Ma_provider_key_add_form
       | Ma_provider_key_replace_form _

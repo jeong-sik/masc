@@ -192,18 +192,6 @@ let execute_post t ~epoch req =
         | Cmd.Post_model_login_removal { attempt; service; login = _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_model_login_removal { attempt; service; result })
-        | Cmd.Post_setup_account_key { integration_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some (Msg.Reply_setup_account_key { integration_id; result })
-        | Cmd.Post_setup_account_removal_preview { request_id; scope_id; _ } ->
-            let result =
-              post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_account_removal_preview
-            in
-            Some (Msg.Reply_setup_account_removal_preview { request_id; scope_id; result })
-        | Cmd.Post_setup_account_remove { request_id; scope_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some (Msg.Reply_setup_account_remove { request_id; scope_id; result })
         | Cmd.Post_ma_setup_account_key { integration_id; _ } ->
             let result =
               post_and_decode t ~path ~body
@@ -219,9 +207,9 @@ let execute_post t ~epoch req =
             in
             Some
               (Msg.Reply_setup_account_verify { request; result })
-        | Cmd.Post_setup_login_cancel { owner; login_id } ->
+        | Cmd.Post_setup_login_cancel { login_id } ->
             let result = post_ack t ~path ~body in
-            Some (Msg.Reply_setup_login_cancel { owner; login_id; result })
+            Some (Msg.Reply_setup_login_cancel { login_id; result })
         | Cmd.Post_auth_keeper_create { keeper_id } ->
             let result =
               post_and_decode t ~path ~body
@@ -257,7 +245,7 @@ let execute_post t ~epoch req =
                      ~expected_keeper_id:keeper_id)
             in
             Some (Msg.Reply_auth_keeper_turn { keeper_id; message; result })
-        | Cmd.Post_setup_login_start { owner; attempt; _ } ->
+        | Cmd.Post_setup_login_start { attempt; _ } ->
             let ep = Atomic.get t.Executor_state.endpoint in
             let body_str = Yojson.Safe.to_string body in
             let publish result =
@@ -267,7 +255,7 @@ let execute_post t ~epoch req =
                      epoch;
                      reply =
                        Msg.Reply_setup_login_receipt
-                         { owner; origin = Msg.Login_stream { attempt }; result };
+                         { origin = Msg.Login_stream { attempt }; result };
                    })
             in
             let on_output ~text ~auth_url ~device_code =

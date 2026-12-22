@@ -914,6 +914,41 @@ let test_a_row_that_opens_no_turn_asks_for_no_cycle () =
         (decisions ())))
 ;;
 
+(* The same rule during the startup delay, where an immediate cable is the only
+   row that starts a cycle. A patch without authority over a person's Keeper
+   leaves its row queued, and the row would start one empty cycle after
+   another until the delay is over. *)
+let test_a_cable_that_opens_no_turn_ends_no_startup_delay () =
+  let cable id ~admitted : Q.stimulus =
+    let event : Q.patchbay_event =
+      { pe_event_id = "webhook:" ^ String.make 64 id
+      ; pe_sentence = "The add-on live committed an output."
+      ; pe_operator_summary = None
+      ; pe_outcome = None
+      ; pe_receiver_admitted = admitted
+      ; pe_cue = None
+      }
+    in
+    { post_id = Q.patchbay_event_post_id event
+    ; urgency = Q.Immediate
+    ; arrived_at = 1.
+    ; payload = Q.Patchbay_event event
+    }
+  in
+  with_ctx "cable-at-a-persons" (fun ~base_path ~keeper_name ~meta:_ ~ctx ->
+    let waiting () =
+      Keeper_heartbeat_stimulus_intake.immediate_patchbay_pending ~ctx ~keeper_name
+    in
+    enqueue_exn ~base_path keeper_name (cable 'e' ~admitted:false);
+    check bool "an operator's Keeper starts for it" true (waiting ());
+    Masc_test_rbac_fixture.with_fixture ~base_path (fun people ->
+      Masc_test_rbac_fixture.create_person_keeper people ~owner:people.worker_user_id
+        ~keeper_id:"reviewer" ~engine_name:keeper_name;
+      check bool "a person's Keeper does not" false (waiting ());
+      enqueue_exn ~base_path keeper_name (cable 'f' ~admitted:true);
+      check bool "it starts for the owner's patch behind it" true (waiting ())))
+;;
+
 let test_checkpoint_releases_a_withdrawn_schedule () =
   let module Loop = Keeper_heartbeat_loop in
   let module Batch = Keeper_heartbeat_source_batch in
@@ -2684,6 +2719,8 @@ let () =
             test_clock_after_settlement
         ; test_case "a row that opens no turn asks a person's Keeper for no cycle" `Quick
             test_a_row_that_opens_no_turn_asks_for_no_cycle
+        ; test_case "a cable that opens no turn ends no startup delay" `Quick
+            test_a_cable_that_opens_no_turn_ends_no_startup_delay
         ; test_case "withdrawal during a checkpoint releases the immediate follow-up" `Quick
             test_checkpoint_releases_a_withdrawn_schedule
         ; test_case "checkpoint yields preserve requests until exact settlement" `Quick

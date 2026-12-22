@@ -318,7 +318,8 @@ val intake_for_wake :
     [heartbeat_event_intake] above reads at the periodic boundary. *)
 
 (** A [now] or [steer] cable may already have delivered before the Keeper's
-    fiber started. This read is a wake hint only and admits no sources. *)
+    fiber started. This read is a wake hint only and admits no sources. A row
+    that opens no turn of this Keeper ({!Keeper_person_wake}) is no hint. *)
 val immediate_patchbay_pending : ctx:'a context -> keeper_name:string -> bool
 
 (** During the proactive startup delay, take only currently ready immediate

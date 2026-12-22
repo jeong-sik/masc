@@ -1,37 +1,33 @@
 name = "keeper_artifact_read"
 domain = "knowledge"
 description = """
-Restore a [masc:blob ...] ToolResult, or a normalized _blob reference in a \
-ToolResult or a ToolUse input, by its sha256. Completed tool-call arguments are stored as application/json; \
-read and parse the original JSON to inspect, compare or reuse those arguments. \
-The reference's bytes field is the artifact's total size. Copy its full 64-digit \
-sha256, not answer_sha256, a display prefix, a published artifact ID, or a tool-use ID. \
-If artifact_not_found, check the originating reference and use the source surface \
-when the blob is unavailable. For published source, use keeper_artifact_draft action=published.
+Read a stored result by its sha256: a [masc:blob ...] ToolResult, or a _blob \
+reference in a ToolResult or a ToolUse input.
 
-Page: max_bytes defaults to the 16384 maximum, the largest page that never \
-itself becomes an unreadable spilled file. If eof=false, continue from \
-next_offset until eof=true. The last page starts at offset = bytes - 16384. \
-Text pages use UTF-8; arbitrary bytes use base64.
+Choose by what you need. A count, group, selection or pattern: filter. Where \
+one exact text is: contains. The whole text: page. What jq cannot do: give \
+the sha256 to Execute as stdin_result, and read only what the command prints.
 
-Search: pass contains with optional offset and max_matches; omit max_bytes. content holds one \
-"<byte offset><TAB><line>" per matching line, up to max_matches. Page at a \
+Filter: filter is a jq program that runs over the whole result where it is \
+stored. A JSON result is `.`; JSON Lines are one array; any other text is one \
+string, so split("\\n")[] gives its lines. read_as says which it was. An \
+answer too long for one result is refused, never cut.
+
+Search: pass contains with optional offset and max_matches; omit max_bytes. \
+content holds one "<byte offset><TAB><line>" per matching line. Page at a \
 hit's offset to see around it. If eof=false the scan stopped early; call \
 again with offset = next_offset. skipped_lines counts lines over 1 MiB that \
 were not searched.
 
-Filter: pass filter, a jq program that runs over the whole result where it is \
-stored, and read only what it answers. Use it to count, group, select, search by \
-pattern or reshape instead of paging. A JSON result is `.`; JSON Lines are one \
-array; any other text is one string, so split("\\n")[] gives its lines. read_as \
-says which it was. An answer too long for one result is refused, never cut.
+Page: max_bytes defaults to its 16384 maximum. If eof=false, continue from \
+next_offset. The reference's bytes field is the total size, so the last page \
+starts at offset = bytes - 16384. Text pages use UTF-8; other bytes use base64.
 
-When jq is not enough, pass the sha256 as stdin_result to Execute: the command \
-reads all of it from stdin and you read only what it prints.
-
-The runtime never re-inlines a stored artifact into model history. \
-A reply too large to show whole reaches the model with its beginning as a \
-text block of its own; this tool is the only way to read all of it."""
+Completed tool-call arguments are stored as application/json; read the \
+original JSON to compare or reuse them. If artifact_not_found, check the \
+reference, then use the surface it came from. For published source, use \
+keeper_artifact_draft action=published. A stored result is never put back into \
+model history whole; a large reply shows only its beginning."""
 
 [[params]]
 name = "sha256"

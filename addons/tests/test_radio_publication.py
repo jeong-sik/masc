@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import socket
@@ -271,7 +272,11 @@ class PublishTests(unittest.TestCase):
         pkg_dir = Path(result["manifest_path"]).parent
         self.assertTrue((pkg_dir / "new_helper.py").is_file())
         self.assertTrue((pkg_dir / "site/new_widget.js").is_file())
-        self.assertTrue((pkg_dir / "skills/radio/SKILL.md").is_file())
+        skill = pkg_dir / "skills/radio/SKILL.md"
+        named = set(re.findall(r"references/[a-z-]+\.md", skill.read_text(encoding="utf-8")))
+        shipped = {f"references/{path.name}" for path in (skill.parent / "references").glob("*.md")}
+        self.assertTrue(named)
+        self.assertEqual(named, shipped)
         self.assertFalse((pkg_dir / "README.md").exists())
         self.assertFalse((pkg_dir / "VOICE-MODELS.md").exists())
         self.assertFalse((pkg_dir / "site/.ruff_cache").exists())

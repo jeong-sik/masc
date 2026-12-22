@@ -1,41 +1,44 @@
 name = "keeper_memory_search"
 domain = "memory"
 description = """
-Search durable Memory OS facts or raw conversation history, \
-case-insensitively. Short ASCII alphanumeric terms (1-2 characters) match \
-ASCII word boundaries (Korean suffixes remain searchable); other terms \
-retain substring matching. \
-Facts: whole-query matches first in store order, then \
-claims holding any whitespace-separated term (3+ characters match inside \
-words) by BM25. If ranking_unavailable=true, results come from a partial text scan in store order. \
-An empty partial search is inconclusive. History needs a non-empty query, matched whole or by every \
-term, newest first. The default reads only current facts; source='all' \
-adds absorbed originals, dropped history and conversation history. A file claim also matches its \
-exact, case-sensitive path or basename as the full query or one query term. Source-bound files are revalidated \
-only for query-matching candidates; unrelated claims remain stored and \
-unverified. source_verification.invalidated_sources records files removed by this lookup with their \
-previous_sha256 and reason. If invalidated_sources_total exceeds limit, use keeper_artifact_read \
-with invalidated_sources_artifact for the full receipt. source_verification.status='incomplete' means matching claims \
-were withheld because their sources could not be verified; it is not proof \
-of no relevant memory. total_candidates counts stored claims, not verified results. \
-Current results are paged: when truncated=true, pass next_cursor as cursor \
-with the same query and source=current to read the rest. A change to the current corpus, query, \
-or ranking coverage rejects the cursor; restart without it. Historical scopes \
-do not accept cursors. Fact results name their store and \
-original basis. Ordinary current facts include exact memory_id, category, \
-origin and last_seen (latest re-observation, UTC ISO 8601). Use that ID to supersede an \
-ordinary current claim regardless of its origin. File-bound facts return both \
-source_path and source_sha256. Current facts carry first_seen in UTC ISO 8601. \
-Use a memory_id as a derived \
-conclusion's premise_id only for store='current_memory_snapshot'. \
-source='absorbed' finds facts that left for another fact (how: merged, revised \
-or superseded): into is the claim now holding it; into_current=false if not \
-current. source='dropped' retrieves removed claims that nothing replaced, with \
-the removal and its reason; these are not current facts. Check the reason and \
-original evidence before using or writing a new current claim. Search never \
-restores memory. Both read the Memory commit log: a fact removed before the \
-log started is not there, and memory_log_unreadable_lines means an empty \
-answer is not proof."""
+Search durable Memory OS facts or raw conversation history, case-insensitively.
+
+Scope: source=current, the default, reads only current facts. absorbed finds \
+facts that left for another one (how: merged, revised or superseded): into is \
+the claim now holding it, and into_current=false means that claim is not \
+current either. dropped finds removed claims that nothing replaced, with the \
+removal and its reason; check that reason and the original evidence before \
+using one or writing it again. history reads raw messages. all reads every \
+scope. Search never restores memory.
+
+Matching: whole-query matches come first in store order, then claims holding \
+any whitespace-separated term, by BM25. Terms match inside words, except that \
+ASCII terms of 1-2 characters match at ASCII word boundaries. A file claim also matches its exact, \
+case-sensitive path or basename. History needs a non-empty query, matched \
+whole or by every term, newest first.
+
+Using a fact: each names its store and original basis. Current facts carry \
+first_seen (UTC ISO 8601). Ordinary ones also carry memory_id, category, \
+origin and last_seen (latest re-observation); use that ID to supersede the \
+claim, whatever its origin. File-bound ones carry source_path and \
+source_sha256. Use a memory_id as a derived conclusion's premise_id only for \
+store='current_memory_snapshot'.
+
+Paging: source=current only. When truncated=true, pass next_cursor as cursor \
+with the same query. If the corpus, query or ranking coverage changed, the \
+cursor is rejected; restart without it.
+
+An empty answer is not always proof. ranking_unavailable=true means a partial \
+text scan in store order. source_verification.status='incomplete' means \
+matching file-bound claims were withheld because their sources could not be \
+verified. absorbed and dropped read the Memory commit log, which lacks facts \
+removed before it started and may have memory_log_unreadable_lines. \
+total_candidates counts stored claims, not verified results.
+
+Only matching file-bound claims are checked against their files. \
+source_verification.invalidated_sources lists the ones this lookup removed, \
+with previous_sha256 and reason; when invalidated_sources_total exceeds limit, \
+read invalidated_sources_artifact with keeper_artifact_read."""
 
 [[params]]
 name = "query"

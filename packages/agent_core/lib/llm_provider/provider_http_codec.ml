@@ -138,12 +138,23 @@ module Field = struct
     | _ -> Invalid
   ;;
 
-  let count json name =
-    match member name json with
+  let as_count = function
     | Reported (`Int n) when n >= 0 -> Reported n
     | Absent -> Absent
     | Invalid | Reported _ -> Invalid
   ;;
+
+  let count json name = as_count (member name json)
+
+  (* Resolve key uniqueness before interpreting a nullable provider field.
+     A duplicate null is still ambiguous. *)
+  let optional_member name json =
+    match member name json with
+    | Absent | Reported `Null -> Absent
+    | (Reported _ | Invalid) as field -> field
+  ;;
+
+  let optional_count json name = as_count (optional_member name json)
 
   let agree a b =
     match a, b with
@@ -202,18 +213,21 @@ module Cache_usage = struct
 
   (* [short] and [long] are the provider's two lifetime counters. Only
      Anthropic defines a creation total in terms of those counters. *)
+  let write_buckets ~read name usage =
+    match optional_member name usage with
+    | Absent -> fun _ -> Absent
+    | Invalid -> fun _ -> Invalid
+    | Reported counters -> read counters
+  ;;
+
   let openai_fields key usage =
-    match member key usage with
-    | Absent | Reported `Null -> empty
+    match optional_member key usage with
+    | Absent -> empty
     | Invalid -> invalid
     | Reported details ->
-      let bucket = match member "cache_write_tokens_details" details with
-        | Absent -> fun _ -> Absent
-        | Invalid -> fun _ -> Invalid
-        | Reported counters -> count counters
-      in
+      let bucket = write_buckets ~read:optional_count "cache_write_tokens_details" details in
       { empty with read = count details "cached_tokens"
-      ; creation = count details "cache_write_tokens"
+      ; creation = optional_count details "cache_write_tokens"
       ; short = bucket "ttl_30m_tokens"; long = bucket "ttl_12h_tokens" }
   ;;
 
@@ -227,10 +241,13 @@ module Cache_usage = struct
   let anthropic_read_field usage = count usage "cache_read_input_tokens"
 
   let anthropic_fields usage =
+    (* The creation total and object are nullable. A counter supplied
+       inside CacheCreation must still be a nonnegative integer. *)
+    let bucket = write_buckets ~read:count "cache_creation" usage in
     { empty with read = anthropic_read_field usage
-    ; creation = count usage "cache_creation_input_tokens"
-    ; short = nested usage "cache_creation" "ephemeral_5m_input_tokens"
-    ; long = nested usage "cache_creation" "ephemeral_1h_input_tokens"
+    ; creation = optional_count usage "cache_creation_input_tokens"
+    ; short = bucket "ephemeral_5m_input_tokens"
+    ; long = bucket "ephemeral_1h_input_tokens"
     }
   ;;
 

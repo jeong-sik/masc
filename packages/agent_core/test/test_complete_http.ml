@@ -7385,16 +7385,21 @@ let masked_lifetimes =
     {|"cache_creation":{"ephemeral_5m_input_tokens":0}|}, (0, 10) ]
 
 let test_cache_write_price_sync () =
-  let directly fields priced =
+  let directly ?(total = Some 10) fields priced =
     let body =
       {|{"id":"id","type":"message","model":"m","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2,|}
       ^ fields ^ "}}"
     in
-    exercise_token_usage ~cache_priced:priced ~cache_evidence:(Some 10, None)
-      ~compatibility:(Some (13, 2)) false "Anthropic lifetime"
-      (fun url -> make_config url) body [ Some 13, Some 2 ]
+    let input = 3 + Option.value total ~default:0 in
+    exercise_token_usage ~cache_priced:priced ~cache_evidence:(total, None)
+      ~compatibility:(Some (input, 2)) false "Anthropic lifetime"
+      (fun url -> make_config url) body [ Some input, Some 2 ]
   in
   directly cache_write_snapshot true;
+  directly ~total:None {|"cache_creation_input_tokens":null,"cache_creation":null|} true;
+  directly ~total:(Some 0) {|"cache_creation_input_tokens":0,"cache_creation":null|} true;
+  directly (cache_write_snapshot ^ {|,"cache_creation":null|}) true;
+  directly {|"cache_creation_input_tokens":null,"cache_creation":{"ephemeral_5m_input_tokens":10}|} true;
   List.iter (fun (fields, _, _) -> directly (cache_write_snapshot ^ "," ^ fields) false)
     masked_lifetimes;
   directly (cache_write_snapshot ^ "," ^ invalid_cache_bucket) false;
@@ -7514,6 +7519,58 @@ data: {"id":"c","model":"m","choices":[],"usage":{"completion_tokens":2,"prompt_
   in
   exercise_token_usage ~cache_evidence:(Some 10, None) ~cache_priced:priced
     true "Chat cache update" make_openai_config body [ Some 10, Some 2 ]
+;;
+
+let test_nullable_cache_writes () =
+  let chat fields priced =
+    let body =
+      {|{"id":"c","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{|}
+      ^ fields ^ "}}}"
+    in
+    exercise_token_usage ~cache_priced:priced false "Chat optional writes"
+      make_openai_config body [Some 10, Some 2]
+  in
+  List.iter (fun fields -> chat fields true)
+    [ {|"cache_write_tokens":null,"cache_write_tokens_details":null|}
+    ; {|"cache_write_tokens":10,"cache_write_tokens_details":null|}
+    ; {|"cache_write_tokens":10,"cache_write_tokens_details":{"ttl_30m_tokens":10,"ttl_12h_tokens":null}|} ];
+  List.iter (fun fields -> chat fields false)
+    [ {|"cache_write_tokens":null,"cache_write_tokens":null|}
+    ; {|"cache_write_tokens_details":null,"cache_write_tokens_details":{}|}
+    ; {|"cache_write_tokens":"10"|}
+    ; {|"cache_write_tokens_details":{"ttl_12h_tokens":-1}|} ]
+;;
+
+let test_nullable_chat_write_stream () =
+  let missing = {|"cache_write_tokens":null,"cache_write_tokens_details":null|} in
+  chat_writes ~start:{|"cache_write_tokens":10|} ~update:missing ~priced:true;
+  chat_writes ~start:openai_bad_bucket ~update:missing ~priced:false;
+  chat_writes ~start:missing
+    ~update:{|"cache_write_tokens":10,"cache_write_tokens_details":{"ttl_30m_tokens":10,"ttl_12h_tokens":null}|}
+    ~priced:true
+;;
+
+let test_nullable_anthropic_write_stream () =
+  let missing = {|"cache_creation_input_tokens":null,"cache_creation":null|} in
+  let full = cache_write_snapshot ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":10}|} in
+  exercise_anthropic_lifetimes ~start:missing ~update:full ~total:10 ~priced:true (10, 0);
+  exercise_anthropic_lifetimes ~start:full ~middle:missing ~update:cache_write_snapshot
+    ~total:10 ~priced:true (10, 0)
+;;
+
+let test_nullable_response_writes () =
+  let usage = {|{"input_tokens":12,"output_tokens":3,"input_tokens_details":{"cache_write_tokens":null,"cache_write_tokens_details":null}}|} in
+  let body =
+    {|{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":|} ^ usage ^ "}"
+  in
+  let check stream body =
+    exercise_token_usage ~cache_priced:true stream "nullable Responses write"
+      (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+      body [Some 12, Some 3]
+  in
+  check false body;
+  check true (responses_sse_frame_created ^ responses_sse_frame_text_delta "ok" ^
+    "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" ^ body ^ "}\n\n")
 ;;
 
 let test_chat_corrected_total () =
@@ -8132,6 +8189,10 @@ let () =
         ; test_case "a valid Chat total replaces a rejected total" `Quick test_chat_corrected_total
         ; test_case "Chat reconciles lifetimes independently" `Quick test_chat_partial_lifetime
         ; test_case "Responses retains initial lifetime evidence" `Quick test_responses_initial_lifetimes
+        ; test_case "nullable cache writes agree with omission" `Quick test_nullable_cache_writes
+        ; test_case "nullable Chat writes preserve preceding evidence" `Quick test_nullable_chat_write_stream
+        ; test_case "nullable Anthropic writes preserve preceding evidence" `Quick test_nullable_anthropic_write_stream
+        ; test_case "nullable Responses writes still price" `Quick test_nullable_response_writes
         ; test_case "invalid Chat write removes prior count" `Quick test_chat_invalidates_prior_cache_write
         ; test_case "invalid flat preserves derived writes" `Quick test_bad_flat_after_valid_lifetime
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)

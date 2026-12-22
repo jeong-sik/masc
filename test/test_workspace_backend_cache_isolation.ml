@@ -582,12 +582,77 @@ let disputed_marker conflict config =
     save marker changed;
     deliveries := 0;
     let report = B.reconcile_pending_mentions config |> Result.get_ok in
-    if conflict = `Retry then ignore (send ());
+    check int "recovery left the disputed delivery alone" 0 !deliveries;
+    ignore (send ());
     check int "no disputed wake" 0 !deliveries;
     check int "reported conflict" 1 report.corrupt_rows;
     check bool "no new row or status overwrite" true (messages () = [committed]);
     check int "disputed marker retained" 1
       (B.reconcile_pending_mentions config |> Result.get_ok).outbox_rows)
+
+let terminal_replay config =
+  let module B = Workspace_broadcast in
+  let initially = ref true and wakes = ref 0 and projected = ref 0 in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun delivery ->
+      if !initially then B.Rejected Target_not_configured
+      else match delivery.mention_delivery with
+        | Rejected _ -> incr projected; delivery.mention_delivery
+        | Pending | Accepted | Already_accepted | Deferred _ | Passive ->
+            incr wakes; B.Accepted) in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let id () = Workspace_request_id.(create () |> to_string) in
+    let primary = id () and extra = id () and exact = id () in
+    let from_agent = "sender" in
+    let check_rejected result =
+      let delivery : B.broadcast_delivery = Result.get_ok result in
+      match delivery.mention_delivery with
+      | Rejected _ -> ()
+      | Accepted | Already_accepted | Deferred _ | Pending | Passive ->
+          fail "a rejected request changed its decision" in
+    let send () =
+      let named = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+      B.broadcast_once ~request_id:primary config ~from_agent ~content:"@alpha hello"
+      |> check_rejected;
+      B.broadcast_once ~request_id:extra config ~from_agent ~content:"@alpha @beta hello"
+      |> check_rejected;
+      B.broadcast_once_to_keeper ~request_id:exact ~recipient:named config ~from_agent ~content:"hello"
+      |> check_rejected in
+    send ();
+    initially := false;
+    send ();
+    check int "a later registration cannot revive an old rejection" 0 !wakes;
+    check int "the context recipient still has a projection" 1 !projected)
+
+let disputed_predecessor config =
+  let module B = Workspace_broadcast in
+  let wakes = ref [] in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun receipt ->
+    wakes := receipt.request_id :: !wakes;
+    B.Deferred Handler_unavailable) in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let from_agent = "sender" in
+    let send request_id content =
+      B.broadcast_once ~request_id config ~from_agent ~content |> Result.get_ok in
+    let id () = Workspace_request_id.(create () |> to_string) in
+    let first = id () and second = id () in
+    ignore (send first "@alpha first");
+    let row = match Workspace.get_all_messages_raw config ~since_seq:0 with
+      | [message] -> message
+      | _ -> fail "one pending row" in
+    let marker = Filename.concat
+      (Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname)
+      (first ^ ".json") in
+    let changed = {row with mention = Some "beta"; seq = row.seq + 2} in
+    Workspace_utils.write_json_result config marker (Masc_domain.message_to_yojson changed)
+    |> Result.get_ok;
+    wakes := [];
+    ignore (send second "@alpha later");
+    ignore (send second "@alpha later");
+    ignore (send (id ()) "@beta later");
+    check (list string) "neither disputed recipient can be overtaken" [] !wakes;
+    let third = id () in
+    ignore (send third "@gamma independent");
+    check (list string) "unrelated recipient can proceed" [third] !wakes)
 
 let dispute_cases =
   List.concat_map (fun (name, conflict) ->
@@ -723,7 +788,14 @@ let () =
           prepared_reads_follow_the_cached_filesystem_snapshot
       ]
     ; "messages",
-      dispute_cases @ [ test_case "latest from the selected store" `Quick one_backend_per_message_window
+      dispute_cases @
+      [ test_case "terminal replay in memory" `Quick (fun () -> gc_with_memory terminal_replay)
+      ; test_case "terminal replay on disk" `Quick
+          (fun () -> with_workspace (fun _ config -> terminal_replay config))
+      ; test_case "disputed ordering in memory" `Quick (fun () -> gc_with_memory disputed_predecessor)
+      ; test_case "disputed ordering on disk" `Quick
+          (fun () -> with_workspace (fun _ config -> disputed_predecessor config))
+      ; test_case "latest from the selected store" `Quick one_backend_per_message_window
       ; test_case "cursor and filter" `Quick memory_message_cursors
       ; test_case "dashboard observation" `Quick memory_message_overview
       ; test_case "changed message retained" `Quick replacement_while_expiring

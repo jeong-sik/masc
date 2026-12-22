@@ -398,9 +398,13 @@ let persist_delivery_status config message mention_delivery =
       Deferred Workspace_status_unavailable)
 
 let deliver_committed_mention ~audience config message =
-  delivery_of_message ~audience message
-  |> deliver_delivery
-  |> persist_delivery_status config message
+  let result = delivery_of_message ~audience message |> deliver_delivery in
+  match message.mention_delivery with
+  | Mention_pending -> persist_delivery_status config message result
+  | Mention_passive | Mention_accepted | Mention_rejected ->
+      (* Projection replay can fail independently of an earlier receipt.
+         It does not turn a terminal delivery back into a pending one. *)
+      result
 
 let reconcile_persisted_mention config message =
   match message.Masc_domain.mention_delivery with
@@ -495,7 +499,9 @@ let empty_reconciliation_report =
   ; global_barrier = false
   }
 
-let mention_delivery_mutex = Cross_context_mutex.create ()
+let with_broadcast_lock config f =
+  Store.with_delivery_lock config
+    ~unavailable:(fun detail -> Error (Broadcast_dependency_unavailable detail)) f
 
 let expire_if_settled config ~root ~name (message : Masc_domain.message) ~remove =
   let expire () =
@@ -529,7 +535,7 @@ let expire_if_settled config ~root ~name (message : Masc_domain.message) ~remove
       | Ok _ ->
           if not (String.equal name (Filename.basename (message_file config message)))
           then `Unconfirmed
-          else Cross_context_mutex.with_lock mention_delivery_mutex decide
+          else Store.with_delivery_mutex config decide
       | Error _ ->
           (* A legacy passive row has no current identity in either place.
              A current filename with somebody else's body is disputed. *)
@@ -571,9 +577,9 @@ let read_claim config ~request_id = function
           then Ok (Some message)
           else Error (Committed_message_corrupt "committed Broadcast filename and content disagree")
 
-let rematerialize_committed_message config message =
+let record_mention_row write config message =
   match
-    write_json_commit_result config (message_file config message)
+    write config (message_file config message)
       (message_to_yojson message)
   with
   | Error detail -> Error detail
@@ -614,21 +620,29 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
               name (mention_outbox_quarantine_reason_to_string reason) detail;
             let* receipt = quarantine_outbox_source config ~name ~reason ~detail ~raw in
             Ok (messages, receipt :: receipts)
-        | Ok message ->
-            match before_seq with
-            | Some seq when message.seq >= seq -> Ok (messages, receipts)
-            | Some _ | None -> Ok ((message, name) :: messages, receipts))
-    |> Result.map (fun (messages, receipts) ->
-      ( List.sort
-          (fun ((left : Masc_domain.message), left_name)
-               ((right : Masc_domain.message), right_name) ->
-             let by_seq = Int.compare left.seq right.seq in
-             if by_seq <> 0 then by_seq else String.compare left_name right_name)
-          messages
-      , List.rev receipts ))
+        | Ok message -> Ok (message :: messages, receipts))
   in
+  let quarantine_receipts = List.rev quarantine_receipts in
   let* claims = Store.committed_names config
-    (List.map (fun ((item : Masc_domain.message), _) -> item.request_id) current) in
+    (List.map (fun (item : Masc_domain.message) -> item.request_id) current) in
+  let current = current
+    |> List.filter_map (fun (marker : Masc_domain.message) ->
+        let claim = claims marker.request_id in
+        (* A disputed marker cannot move its committed row past the
+           predecessor cutoff. If either number precedes the current
+           request, consider the dispute first. Unorderable rows go first. *)
+        let position = match claim with
+          | String_assoc.Missing -> Some marker.seq
+          | Duplicate -> None
+          | One name -> Option.map (min marker.seq) (message_seq_of_filename name) in
+        match before_seq, position with
+        | Some cutoff, Some seq when seq >= cutoff -> None
+        | _ -> Some (position, marker, claim))
+    |> List.sort (fun (left_seq, (left : Masc_domain.message), _)
+                      (right_seq, (right : Masc_domain.message), _) ->
+        let by_seq = Option.compare Int.compare left_seq right_seq in
+        if by_seq <> 0 then by_seq else String.compare left.request_id right.request_id)
+  in
   let initial_report =
     { empty_reconciliation_report with
       outbox_rows = List.length current + List.length quarantine_receipts
@@ -639,53 +653,46 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
   let report, blocked_targets =
     List.fold_left
       (fun (report, blocked_targets)
-           ((outbox_message : Masc_domain.message), _name) ->
+           (position, (outbox_message : Masc_domain.message), claim) ->
            let target = outbox_message.mention in
-           let block scope = match target with
-             | None -> blocked_targets
+           let block_target target scope previous = match target with
+             | None -> previous
              | Some name ->
-                 (name, scope) :: List.filter (fun (other, _) -> not (same_target name other)) blocked_targets
+                 (name, scope) :: List.filter (fun (other, _) -> not (same_target name other)) previous
            in
+           let block scope = block_target target scope blocked_targets in
            let request_id = outbox_message.request_id in
            let committed =
-             let* row = read_claim config ~request_id (claims request_id) in
+             let* row = read_claim config ~request_id claim in
              match Store.read_outbox config ~request_id with
              | Ok (Some marker) when marker = outbox_message ->
                  (match row with
                   | Some message -> Ok message
                   | None ->
-                      rematerialize_committed_message config marker
+                      record_mention_row Store.create_receipt config marker
                       |> Result.map_error (fun detail -> Committed_message_unavailable detail))
              | Ok (Some _) | Ok None ->
                  Error (Committed_message_unavailable "outbox changed during recovery")
              | Error detail -> Error (Committed_message_unavailable detail)
            in
              (match committed with
-              | Error (Committed_message_unavailable detail) ->
+              | Error (Committed_message_unavailable detail | Committed_message_corrupt detail) ->
                 Log.Misc.error
-                  "workspace mention recovery committed read failed request_id=%s: %s"
-                  outbox_message.request_id detail;
-                ( { report with corrupt_rows = report.corrupt_rows + 1 }
+                  "workspace mention recovery unavailable request_id=%s: %s" request_id detail;
+                ( { report with corrupt_rows = report.corrupt_rows + 1;
+                    global_barrier = report.global_barrier || Option.is_none position }
                 , block All_routes )
-              | Error (Committed_message_corrupt detail) ->
-                   Log.Misc.error
-                     "workspace mention recovery committed decode failed request_id=%s: %s"
-                     outbox_message.request_id detail;
-                   ( { report with corrupt_rows = report.corrupt_rows + 1 }
-                   , block All_routes )
-              | Ok message when
-                     not (Store.same_submission ~marker:outbox_message ~committed:message) ->
-                   Log.Misc.error
-                     "workspace mention recovery committed identity mismatch outbox_request_id=%s request_id=%s"
-                     outbox_message.request_id message.request_id;
-                   ( { report with corrupt_rows = report.corrupt_rows + 1 }
-                   , block All_routes )
+              | Ok message when not (Store.same_submission ~marker:outbox_message ~committed:message) ->
+                  Log.Misc.error "workspace mention recovery disputed request_id=%s" request_id;
+                  ( { report with corrupt_rows = report.corrupt_rows + 1 }
+                  , block_target message.mention All_routes (block All_routes) )
               (* A retry may have bound the committed row while the marker
                  still lacks a route. Only the committed route decides order. *)
               | Ok message when message.mention_delivery = Mention_pending
-                  && Option.fold ~none:false
-                       ~some:(fun name -> predecessor_blocks ~routing:(routing_for_delivery message) name blocked_targets)
-                       target ->
+                  && (report.global_barrier ||
+                      Option.exists (fun name ->
+                        predecessor_blocks ~routing:(routing_for_delivery message) name blocked_targets)
+                        target) ->
                 let blocked = match routing_for_delivery message with
                   | Routing_unrecorded -> block All_routes
                   | Resolve_mentions _ | Exact_keeper -> blocked_targets
@@ -720,7 +727,7 @@ let reconcile_pending_mentions_unlocked ?before_seq config =
   Ok ({ report with blocked_targets = List.rev_map fst blocked_targets }, blocked_targets)
 
 let reconcile_pending_mentions config =
-  Cross_context_mutex.with_lock mention_delivery_mutex (fun () ->
+  Store.with_delivery_lock config ~unavailable:Result.error (fun () ->
     Result.map fst (reconcile_pending_mentions_unlocked config))
 
 let deferred_by_predecessor ?before_seq config ~routing target =
@@ -1001,7 +1008,7 @@ let broadcast_addresses ~audience ~sender_origin ~explicit_mention content =
          "Nothing was published or delivered. Use one @ for a Keeper name or alias. Only @@all addresses the fleet. Put literal selectors in backticks."))
 ;;
 
-let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery=Immediate_fleet) ?(msg_type = Msg_broadcast) ?task_cache_signal
+let with_broadcast_submission ~admit ?trace_context ?request_id ?on_committed ?(fleet_delivery=Immediate_fleet) ?(msg_type = Msg_broadcast) ?task_cache_signal
       ?sender_origin ?explicit_mention
       ~audience config ~from_agent ~content =
   ensure_initialized config;
@@ -1031,13 +1038,14 @@ let broadcast_internal ?trace_context ?request_id ?on_committed ?(fleet_delivery
         ~deferred_by_predecessor
     in
     (match mention with
-     | None -> run None
+     | None -> admit (fun () -> run None)
      | Some target ->
-       Cross_context_mutex.with_lock mention_delivery_mutex (fun () ->
-         run (deferred_by_predecessor config ~routing target)))
+       with_broadcast_lock config (fun () ->
+         admit (fun () -> run (deferred_by_predecessor config ~routing target))))
 
 let broadcast ?trace_context ?msg_type ?task_cache_signal ?sender_origin ~audience config ~from_agent ~content =
-  broadcast_internal ?trace_context ?msg_type ?task_cache_signal ?sender_origin
+  with_broadcast_submission ~admit:(fun publish -> publish ())
+    ?trace_context ?msg_type ?task_cache_signal ?sender_origin
     ~audience config ~from_agent ~content
 
 (* The active operation owns message creation and fanout, but retries wait
@@ -1116,15 +1124,12 @@ type keeper_delivery =
   ; result : (broadcast_delivery, broadcast_error) result
   }
 
-let confirm_pending_marker config (message : Masc_domain.message) =
-  match message.mention_delivery with
-  | Mention_accepted | Mention_passive | Mention_rejected -> Ok ()
-  | Mention_pending ->
-      match Store.read_outbox config ~request_id:message.request_id with
-      | Ok None -> Ok ()
-      | Ok (Some marker) when Store.same_submission ~marker ~committed:message -> Ok ()
-      | Ok (Some _) -> Error (Broadcast_dependency_unavailable "disputed mention outbox marker")
-      | Error detail -> Error (Broadcast_dependency_unavailable detail)
+let confirm_replay_marker config (message : Masc_domain.message) =
+  match Store.read_outbox config ~request_id:message.request_id with
+  | Ok None -> Ok ()
+  | Ok (Some marker) when Store.same_submission ~marker ~committed:message -> Ok ()
+  | Ok (Some _) -> Error (Broadcast_dependency_unavailable "disputed mention outbox marker")
+  | Error detail -> Error (Broadcast_dependency_unavailable detail)
 
 let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) ~request_id config ~from_agent ~content =
   let audience = Fleet_conversation in
@@ -1148,29 +1153,35 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
      exact Keeper. A matching retry supplies that fact. Reread under the
      delivery lock before recording it: recovery may have committed or
      settled the row since the initial read. Never bind on a status query. *)
-  let lookup () =
-    let needs_route = function
-      | Some (Committed_broadcast (m, _) | Deferred_outbox (m, _)) ->
-        m.routing = Routing_unrecorded && m.mention_delivery = Mention_pending
-      | None -> false
-    in
-    let* existing = read_existing () in
-    if Option.is_none explicit_mention || not (needs_route existing) then Ok existing
-    else Cross_context_mutex.with_lock mention_delivery_mutex (fun () ->
-      let* current = read_existing () in
+  let needs_route = function
+    | Some (Committed_broadcast (m, _) | Deferred_outbox (m, _)) ->
+        Option.is_some explicit_mention && m.routing = Routing_unrecorded
+        && m.mention_delivery = Mention_pending
+    | None -> false
+  in
+  let bind_route current =
       let routing = Exact_keeper in
       let unavailable detail = Broadcast_dependency_unavailable detail in
       match current with
       | Some (Committed_broadcast (m, delivery)) when needs_route current ->
-        let* () = confirm_pending_marker config m in
-        let* updated = rematerialize_committed_message config {m with routing}
+        let* () = confirm_replay_marker config m in
+        let* updated = record_mention_row write_json_commit_result config {m with routing}
           |> Result.map_error unavailable in
         Ok (Some (Committed_broadcast (updated, {delivery with routing})))
       | Some (Deferred_outbox (m, delivery)) when needs_route current ->
         let updated = {m with routing} in
         let* () = write_outbox_marker config updated |> Result.map_error unavailable in
         Ok (Some (Deferred_outbox (updated, {delivery with routing})))
-      | Some (Committed_broadcast _ | Deferred_outbox _) | None -> Ok current)
+      | Some (Committed_broadcast _ | Deferred_outbox _) | None -> Ok current
+  in
+  let locked_lookup () =
+    let* current = read_existing () in
+    bind_route current
+  in
+  let lookup () =
+    let* existing = read_existing () in
+    if needs_route existing then with_broadcast_lock config locked_lookup
+    else Ok existing
   in
   let replay (message : Masc_domain.message) delivery =
     (* Each Keeper's transcript projects by the persisted request ID. Replaying
@@ -1179,17 +1190,26 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
     let run (message : Masc_domain.message) delivery =
       match fleet_delivery, message.routing, message.mention_delivery with
       | Deferred_fleet, _, _ -> Ok {delivery with fanout_state=Fanout_not_started}
-      | Immediate_fleet, Routing_unrecorded, (Mention_accepted | Mention_rejected) ->
+      | Immediate_fleet, _, Mention_rejected ->
+        (* A newly registered Keeper must not acquire an old, rejected
+           request. Only independent context projections can be retried. *)
+        (match message.routing with
+         | Resolve_mentions (_ :: _) -> ignore (deliver_delivery delivery)
+         | Exact_keeper | Routing_unrecorded | Resolve_mentions [] -> ());
+        Ok {delivery with fanout_state=Fanout_finished}
+      | Immediate_fleet, Routing_unrecorded, Mention_accepted ->
         (* A terminal receipt predating routing is evidence of the previous
            outcome, not permission to dispatch again under today's aliases. *)
         Ok {delivery with fanout_state=Fanout_finished}
       | Immediate_fleet, Routing_unrecorded, (Mention_passive | Mention_pending)
-      | Immediate_fleet, (Resolve_mentions _ | Exact_keeper), _ ->
+      | Immediate_fleet, (Resolve_mentions _ | Exact_keeper), (Mention_pending | Mention_passive | Mention_accepted) ->
         Ok {delivery with mention_delivery=deliver_committed_mention ~audience config message;
           fanout_state=Fanout_finished} in
     match message.mention with
-    | None -> run message delivery
-    | Some target -> Cross_context_mutex.with_lock mention_delivery_mutex (fun () ->
+    | None ->
+        let* () = confirm_replay_marker config message in
+        run message delivery
+    | Some target -> with_broadcast_lock config (fun () ->
         (* A producer may have bound this row since an ordinary retry read
            it. That retry cannot overwrite the newly established route. *)
         let* message, delivery =
@@ -1202,7 +1222,7 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
             | Some row -> Ok row
             | None -> Error (Broadcast_dependency_unavailable "Pending broadcast disappeared")
         in
-        let* () = confirm_pending_marker config message in
+        let* () = confirm_replay_marker config message in
         (* A retry of a queued row cannot overtake an earlier pending
            delivery or reconcile its own outbox entry twice. *)
         let blocked = match message.mention_delivery with
@@ -1234,17 +1254,25 @@ let broadcast_once_internal ?explicit_mention ?(fleet_delivery=Immediate_fleet) 
              await_exact_request request_id operation;
              send ()
          | Own_request operation -> own operation (fun () ->
-             (* Another process may have committed between our first read and
-                admission. Read again before creating any authoritative row. *)
-             let* existing = lookup () in
-             match existing with
-             | Some (Deferred_outbox (_, delivery)) -> Ok delivery
-             | Some (Committed_broadcast (message, delivery)) ->
-                 signal_exact_request operation Row_visible;
-                 replay message delivery
-             | None -> broadcast_internal ~request_id ?explicit_mention ~fleet_delivery ~audience
+             (* Another process may win while we wait. For an addressed
+                submission the second lookup and the outbox commit share
+                the very same lock. Release it before any idempotent replay. *)
+             let admit publish =
+               let* existing = locked_lookup () in
+               match existing with
+               | Some accepted -> Ok (`Existing accepted)
+               | None ->
+                   let+ receipt = publish () in
+                   `Published receipt in
+             let* outcome =
+               with_broadcast_submission ~admit ~request_id ?explicit_mention ~fleet_delivery ~audience
                  ~on_committed:(fun () -> signal_exact_request operation Row_visible)
-                 config ~from_agent ~content))
+                 config ~from_agent ~content in
+             match outcome with
+             | `Published delivery | `Existing (Deferred_outbox (_, delivery)) -> Ok delivery
+             | `Existing (Committed_broadcast (message, delivery)) ->
+                 signal_exact_request operation Row_visible;
+                 replay message delivery))
   in
   send ()
 

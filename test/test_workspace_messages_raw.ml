@@ -444,6 +444,25 @@ let test_quarantine_removes_the_literal_leaf () =
     let again = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
     Alcotest.(check int) "no second quarantine" 0 again.corrupt_rows)
 
+let test_delivery_requires_a_workspace_writer () =
+  with_test_env (fun config ->
+    let module B = Workspace_broadcast in
+    let dir = Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname in
+    let sidecar = File_lock_eio.lock_file_path dir in
+    let before = (Workspace_state.read_state config).message_seq in
+    Unix.mkfifo sidecar 0o600;
+    Fun.protect ~finally:(fun () -> Unix.unlink sidecar) (fun () ->
+      let result = B.broadcast ~audience:B.System_record config ~from_agent:"claude"
+          ~content:"@gemini cannot enter delivery" in
+      (match result with
+       | Error (B.Broadcast_dependency_unavailable _) -> ()
+       | Ok _ | Error _ -> Alcotest.fail "an unavailable writer must not publish");
+      Alcotest.(check bool) "recovery refused" true
+        (Result.is_error (B.reconcile_pending_mentions config));
+      Alcotest.(check int) "no sequence consumed" before (Workspace_state.read_state config).message_seq);
+    Alcotest.(check int) "no phantom obligation" 0
+      (B.reconcile_pending_mentions config |> Result.get_ok).outbox_rows)
+
 let test_terminal_delivery_cannot_remove_a_replacement () =
   with_test_env (fun config ->
     let module B = Workspace_broadcast in
@@ -1065,6 +1084,7 @@ let () =
         test_accepted_outbox_reserves_its_sequence;
       Alcotest.test_case "durable outbox defers failed message commit" `Quick
         test_durable_outbox_defers_failed_message_commit;
+      Alcotest.test_case "unavailable delivery writer" `Quick test_delivery_requires_a_workspace_writer;
       Alcotest.test_case "literal outbox leaves" `Quick test_quarantine_removes_the_literal_leaf;
       Alcotest.test_case "replacement during acceptance" `Quick test_terminal_delivery_cannot_remove_a_replacement;
       Alcotest.test_case "malformed outbox quarantines before successor" `Quick

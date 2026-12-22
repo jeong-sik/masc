@@ -649,13 +649,13 @@ let deliver_workspace_message
   =
   let base_path = config.Workspace.base_path in
   let mention_outcome =
-    deliver_broadcast_mention
-      ~config
-      ~base_path
-      ~is_running
-      ~is_registered_keeper
-      ~wakeup
-      delivery
+    match delivery.mention_delivery with
+    | Workspace_broadcast.Rejected _ as rejection ->
+        (* Only the named context recipients remain eligible on replay. *)
+        rejection
+    | Passive | Pending | Accepted | Already_accepted | Deferred _ ->
+        deliver_broadcast_mention
+          ~config ~base_path ~is_running ~is_registered_keeper ~wakeup delivery
   in
   (* An additional name can be an alias of the first. Do not let an
      unstamped copy claim its key while the primary is still pending. *)

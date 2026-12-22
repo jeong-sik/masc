@@ -55,6 +55,33 @@ let committed_names config requested =
 
 let outbox_dirname = "message-mention-outbox"
 let outbox_dir config = Filename.concat (masc_dir config) outbox_dirname
+let with_delivery_mutex config f = File_lock_eio.with_mutex (outbox_dir config) f
+
+let with_delivery_lock config ~unavailable f =
+  let acquired = ref false in
+  let run () = acquired := true; f () in
+  try
+    match config.backend with
+    | Memory _ -> with_delivery_mutex config run
+    | FileSystem _ -> File_lock_eio.with_lock (outbox_dir config) run
+  with
+  | (Unix.Unix_error _ | Sys_error _ | File_lock_eio.Flock_timeout _) as exn
+    when not !acquired -> unavailable (Printexc.to_string exn)
+
+let create_receipt config path json =
+  match config.backend, key_of_path config path with
+  | _, None -> Error "message has no storage key"
+  | FileSystem storage, Some key ->
+      let value = (encode_json_pretty json :> string) in
+      (match Backend.FileSystem.set_if_not_exists storage key value with
+       | Ok true -> Ok {mirror_error = None}
+       | Ok false -> Error "another writer committed the message"
+       | Error error -> Error (Backend_types.show_error error))
+  | Memory storage, Some key ->
+      (* Every writer of an addressed Memory row takes the same local lock. *)
+      if Backend.Memory.exists storage key then Error "another writer committed the message"
+      else write_json_commit_result config path json
+
 let suffix = ".json"
 let filename request_id = request_id ^ suffix
 let file config request_id = Filename.concat (outbox_dir config) (filename request_id)

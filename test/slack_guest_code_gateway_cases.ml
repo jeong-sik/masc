@@ -116,35 +116,63 @@ let a_linked_writer_s_code_stays_private () =
 let a_turned_away_writer_is_told_whom_to_ask () =
   Rig.with_rig @@ fun rig ->
   let told send message =
+    rig.ephemerals := [];
     check string "turned away" "sender_not_linked" (Rig.receipt_label (send message));
     rig.drain ();
     match !(rig.ephemerals) with
-    | newest :: (_ : string list) -> newest
-    | [] -> fail "nothing was told"
+    | [ notice ] -> notice
+    | notices -> failf "expected one notice, got %d" (List.length notices)
   in
-  let mention ?(channel_id = Rig.channel) ?(sender_team_id = Some Rig.team) ~ts () =
-    Rig.message ~channel_id ~thread_ts:None ~sender_team_id ~user_id:stranger ~ts ()
+  let mention ?(channel_id = Rig.channel) ?(team = Rig.team) ?(sender_team_id = Some Rig.team) ~ts () =
+    Rig.message ~channel_id ~team_id:(Some team) ~thread_ts:None ~sender_team_id ~user_id:stranger ~ts ()
   in
   let ask givers ~by_direct_message = Server_slack_sender_gate.ask_notice { Server_slack_sender_gate.givers; by_direct_message } in
-  check string "in a channel, no direct message reaches the Keeper"
-    (ask Rig.keeper_givers ~by_direct_message:false)
-    (told rig.submit (mention ~ts:"1710000000.000901" ()));
+  check string "in a channel, direct messages reach the open app"
+    (ask Rig.keeper_givers ~by_direct_message:true)
+    (told rig.own_app (mention ~ts:"1710000000.000901" ()));
   check string "from another workspace"
-    (ask (Slack_sender_access.Granters []) ~by_direct_message:false)
-    (told rig.submit (mention ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902" ()));
+    (ask (Slack_sender_access.Granters []) ~by_direct_message:true)
+    (told rig.own_app (mention ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902" ()));
   check string "to a Keeper no one may grant on"
-    (ask Slack_sender_access.No_one_grants ~by_direct_message:false)
-    (told rig.submit_other (mention ~channel_id:Rig.other_channel ~ts:"1710000000.000903" ()));
+    (ask Slack_sender_access.No_one_grants ~by_direct_message:true)
+    (told rig.submit_other (mention ~team:Rig.host_team ~channel_id:Rig.other_channel ~ts:"1710000000.000903" ()));
   check string "in a direct message to the Keeper's own app"
     (ask Rig.keeper_givers ~by_direct_message:true)
     (told rig.own_app (direct ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000904"));
   Rig.install_apps ~workspace:Rig.host_team;
   check string "another installation cannot use this owner"
-    "sender_not_allowed" (Rig.receipt_label (rig.submit (mention ~ts:"1710000000.000905" ())))
+    "sender_not_allowed" (Rig.receipt_label (rig.submit (mention ~team:Rig.host_team ~ts:"1710000000.000905" ())))
+;;
+
+let another_app_in_the_same_team_does_not_inherit_the_owner () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig rig.fixture.admin_user_id in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "UNEWBOT"; team_id = Rig.team; bot_app_id = "AOTHERAPP"
+    ; bot_name = None; team_name = None }
+  in
+  Slack_apps.upsert_keeper_app ~keeper_name:Rig.keeper
+    (Slack_apps.Starting { bot_token = "xoxb-fixture" });
+  ignore (Result.get_ok
+    (Slack_apps.claim_keeper_hello ~keeper_name:Rig.keeper ~bot ~app_id:(Some bot.bot_app_id)));
+  check string "owner" "sender_not_allowed"
+    (sent rig ~user_id:"U0ADMIN1" ~text:"hello" ~ts:"1710000000.000911");
+  check string "guest" "sender_not_allowed"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000912");
+  rig.drain ();
+  check int "no turn" 0 !(rig.turns);
+  check (list string) "no disclosure" [] !(rig.ephemerals);
+  Rig.install_apps ~workspace:Rig.team;
+  check string "the original app can still use the invitation" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000913");
+  rig.drain ();
+  check (list string) "the original app grants access" [ welcomed ] !(rig.ephemerals);
+  check bool "only the original app spent the code" false (still_live code)
 ;;
 
 let cases =
-  [ test_case "a stranger becomes a guest by sending a code" `Quick
+  [ test_case "same workspace, different app" `Quick another_app_in_the_same_team_does_not_inherit_the_owner
+  ; test_case "a stranger becomes a guest by sending a code" `Quick
       a_stranger_becomes_a_guest_by_sending_a_code
   ; test_case "a code of another Keeper is not read" `Quick a_code_of_another_keeper_is_not_read
   ; test_case "a code whose taker may not change the Keeper grants nothing" `Quick

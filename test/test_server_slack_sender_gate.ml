@@ -33,11 +33,12 @@ let named (rig : Rig.t) account =
 let an_unlinked_writer_is_told_to_ask_for_a_guest_code_and_no_turn_runs () =
   Rig.with_rig @@ fun rig ->
   check string "turned away" "sender_not_linked"
-    (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0STRANGER" ~ts:"1710000000.000002" ())));
+    (Rig.receipt_label (rig.own_app
+       (Rig.message ~team_id:(Some Rig.team) ~user_id:"U0STRANGER" ~ts:"1710000000.000002" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "nothing of the message is kept" (0, 0) (rig.kept ());
-  check (list string) "told to ask the Admin to be let in" [ told ~by_direct_message:false Access.Not_linked ]
+  check (list string) "told to ask the Admin for a DM code" [ told ~by_direct_message:true Access.Not_linked ]
     !(rig.ephemerals);
   nothing_kept_of rig "U0STRANGER"
 ;;
@@ -80,11 +81,12 @@ let a_turn_is_asked_for_under_the_name_admission_keeps () =
 let a_linked_writer_who_may_not_talk_is_told_so () =
   Rig.with_rig @@ fun rig ->
   check string "turned away" "sender_not_allowed"
-    (Rig.receipt_label (rig.submit (Rig.message ~user_id:"U0MEMBER1" ~ts:"1710000000.000004" ())));
+    (Rig.receipt_label (rig.own_app
+       (Rig.message ~team_id:(Some Rig.team) ~user_id:"U0MEMBER1" ~ts:"1710000000.000004" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
-  check (list string) "told to ask the Admin to be let in"
-    [ told ~by_direct_message:false (Access.Guest_refused { linked = true; refusal = Authz_slack_guest.Not_a_guest }) ]
+  check (list string) "told to ask the Admin for a DM code"
+    [ told ~by_direct_message:true (Access.Guest_refused { linked = true; refusal = Authz_slack_guest.Not_a_guest }) ]
     !(rig.ephemerals);
   nothing_kept_of rig "U0MEMBER1"
 ;;

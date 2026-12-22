@@ -449,16 +449,14 @@ val stated_thinking : model_spec -> bool option
 (** {1 Layer 3: Binding} *)
 
 (** How long the provider keeps the request prefix it caches, declared as a
-    binding's [cache-retention]. *)
+    binding's [cache-retention]. Re-exported from AGENT_CORE, whose catalog
+    gives a provider's default in the same words. *)
 type cache_retention =
-  | Five_minutes  (** ["5m"]: the provider's default lifetime (Anthropic/Kimi/OpenRouter). *)
+  Llm_provider.Capability_vocab.cache_retention =
+  | Five_minutes
   | One_hour
-      (** ["1h"]: one-hour lifetime (Anthropic/Kimi/OpenRouter); every cache
-          write is priced above a five-minute one. *)
   | In_memory
-      (** ["in_memory"]: OpenAI Responses API in-memory prompt cache retention. *)
   | Twenty_four_hours
-      (** ["24h"]: OpenAI Responses API extended 24-hour prompt cache retention. *)
 [@@deriving show, eq, enumerate]
 
 val cache_retention_to_string : cache_retention -> string
@@ -499,10 +497,10 @@ type binding =
             this policy and refuse [true]. *)
   ; cache_retention : cache_retention option
         (** Request policy for this binding: the lifetime of every cache
-            breakpoint a request writes. Absent keeps the provider's default
-            (five minutes on Anthropic). Only a Messages runtime whose catalog
-            provider row declares [supports_extended_cache_ttl] carries it;
-            any other refuses a declared value at load time. *)
+            breakpoint a request writes. Absent asks for the
+            [default_cache_retention] of the catalog provider row, and without
+            one keeps the provider's default (five minutes on Anthropic). A
+            wire that cannot carry a declared value refuses it at load time. *)
   ; provider_only : string list
         (** Optional upstream provider allowlist ([provider-only], e.g.
             OpenRouter [provider.only] including sub-tags such as

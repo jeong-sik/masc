@@ -153,7 +153,9 @@ val materialize_provider_binding
     [supports_explicit_cache_opt_out] (models that declare
     [supports_explicit_cache_opt_out] use [prompt_cache_options] instead and
     fail closed on legacy [prompt_cache_retention]). Every other combination
-    fails closed.
+    fails closed. A binding that states none asks for the
+    [default_cache_retention] of its catalog provider row, where the model
+    carries that lifetime.
 
     OpenAI Responses [store] and [truncation] on [provider] are accepted only
     on Responses API targets. Gemini/Vertex [explicit-context-cache-ttl-s] on

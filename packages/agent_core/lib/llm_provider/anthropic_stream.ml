@@ -23,7 +23,12 @@ type frame =
 
 let single event = { event; cache_write_lifetime = None; cache_write_breakdown = None }
 
-let parse_frame ?on_start ?on_usage_json event_type data_str =
+let one_frame json =
+  let module Usage = Provider_http_codec.Token_usage in
+  snd (Usage.anthropic_event Usage.empty json)
+;;
+
+let parse_frame ?on_start ?(observe_usage = one_frame) event_type data_str =
   let open Yojson.Safe.Util in
   try
     let json = Json_util.from_string_bounded_exn data_str in
@@ -34,7 +39,7 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
        | "message_start" ->
          let msg = json |> member "message" in
          Option.iter (fun observe -> observe json) on_start;
-         Option.iter (fun observe -> observe msg) on_usage_json;
+         ignore (observe_usage msg);
          let id = msg |> member "id" |> to_string in
          let model = msg |> member "model" |> to_string in
          let usage, cache_write_lifetime, cache_write_breakdown =
@@ -57,19 +62,9 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
                Cli_common_json.member_int "output_tokens" u
                |> Json_util.clamp_non_negative
              in
-             (* The start snapshot seeds every counter; a later cumulative
-                message_delta replaces the ones it reports (#28903). *)
-             let inclusive_input_tokens =
-               Provider_http_codec.Cache_usage.anthropic_input ~exclusive:input_tokens
-                 ~creation:cache_creation_input_tokens ~read:cache_read_input_tokens
-             in
              let usage =
-               { Types.input_tokens = inclusive_input_tokens
-               ; output_tokens
-               ; cache_creation_input_tokens
-               ; cache_read_input_tokens
-               ; cost_usd = None
-               }
+               Backend_anthropic.usage_of_wire_counts ~input_tokens ~output_tokens
+                 ~cache_creation_input_tokens ~cache_read_input_tokens
              in
              Some usage, cache_breakdown.inferred_write_lifetime,
              cache_breakdown.cache_write_breakdown)
@@ -136,47 +131,11 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
            |> to_string_option
            |> Option.map stop_reason_of_string
          in
-         Option.iter (fun observe -> observe json) on_usage_json;
-         let usage : Types.delta_usage option =
-           let u = json |> member "usage" in
-           if u = `Null
-           then None
-           else (
-             (* message_delta usage is wire-cumulative (official streaming
-                contract): every reported field is the message's running
-                total, so each is carried as present-or-absent for the
-                accumulator to replace, never add (#28903). A single event
-                can describe only its own counters. The HTTP observer joins
-                sparse frames before normalizing the final response. *)
-             let output_tokens =
-               u |> member "output_tokens" |> to_int |> Json_util.clamp_non_negative
-             in
-             let cache_breakdown = Backend_anthropic.parse_cache_creation_usage u in
-             let cache_creation_input_tokens =
-               Option.map Json_util.clamp_non_negative cache_breakdown.total_input_tokens
-             in
-             let cache_read_input_tokens = Provider_http_codec.Cache_usage.anthropic_read u in
-             let input_tokens =
-               u
-               |> member "input_tokens"
-               |> to_int_option
-               |> Option.map (fun exclusive_input ->
-                 let exclusive_input = Json_util.clamp_non_negative exclusive_input in
-                 Provider_http_codec.Cache_usage.anthropic_input ~exclusive:exclusive_input
-                   ~creation:(Option.value cache_creation_input_tokens ~default:0)
-                   ~read:(Option.value cache_read_input_tokens ~default:0))
-             in
-             Some
-               { Types.input_tokens
-               ; output_tokens = Some output_tokens
-               ; cache_creation_input_tokens
-               ; cache_read_input_tokens
-               ; cost_usd = None
-               ; reasoning_tokens = None
-               ; cache_write_lifetime = cache_breakdown.inferred_write_lifetime
-               ; gateway_spend = None
-               ; cache_write_breakdown = cache_breakdown.cache_write_breakdown
-               })
+         let usage =
+           match json |> member "usage" with
+           | `Null -> None
+           | `Assoc _ -> Some (observe_usage json)
+           | other -> raise (Type_error ("expected Anthropic usage object", other))
          in
          single (MessageDelta { stop_reason; usage })
        | "message_stop" -> single MessageStop
@@ -207,8 +166,8 @@ let parse_frame ?on_start ?on_usage_json event_type data_str =
 
 let parse_event event_type raw = (parse_frame event_type raw).event
 
-let parse_events ?on_start ?on_usage_json event_type raw =
-  let frame = parse_frame ?on_start ?on_usage_json event_type raw in
+let parse_events ?on_start ?observe_usage event_type raw =
+  let frame = parse_frame ?on_start ?observe_usage event_type raw in
   match frame.cache_write_lifetime, frame.cache_write_breakdown with
   | None, None -> [ frame.event ]
   | _ ->

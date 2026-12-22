@@ -4405,7 +4405,9 @@ let test_complete_sync_uses_only_outer_body_timeout () =
          ()).Llm_provider.Completion_outcome.result
      with
      | Ok response -> check string "body" "slow body" (text_of_response response)
-     | Error _ -> fail "nested connect timeout incorrectly capped sync body");
+     | Error (Http_client.TimeoutError { phase; message }) ->
+       failf "sync timeout during %s (%s)" (Http_client.timeout_phase_to_label phase) message
+     | Error error -> fail (Llm_provider.Error.to_string (Llm_provider.Error.of_http_error error)));
     Eio.Switch.fail sw Exit
   with
   | Exit -> ()
@@ -6957,12 +6959,14 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
   Gemini_context_cache.clear_for_tests ()
 ;;
 
-let exercise_token_usage ?prefill_hit ?cache_evidence ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
+let exercise_token_usage ?stream_input ?lifetimes ?prefill_ms ?prefill_hit ?cache_evidence
+    ?models ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
     Eio_main.run (fun env ->
       try Eio.Switch.run (fun sw ->
         let url = start_mock_server ~sw ~net:env#net body in
         let config = config_of url in
         let reports = ref [] and prefill = ref None in
+        let last_delta = ref None in
         let metrics =
           { Metrics.noop with on_token_usage = (fun reading -> reports := reading :: !reports) }
         in
@@ -6972,12 +6976,30 @@ let exercise_token_usage ?prefill_hit ?cache_evidence ?models ?reasoning ?compat
               ~on_telemetry:(function
                 | Telemetry_event.Prefill_complete { cache_hit; _ } -> prefill := Some cache_hit
                 | _ -> ())
-              ~on_event:ignore ()
+              ~on_event:(function
+                | Types.MessageDelta { usage = Some delta; _ } -> last_delta := Some delta
+                | _ -> ()) ()
           else Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()
         in
         (match outcome.Completion_outcome.result with
          | Error _ -> failf "%s failed to complete" label
          | Ok response ->
+           Option.iter (fun expected ->
+             check (option int) (label ^ " stream inclusive input") (Some expected)
+               (Option.bind !last_delta (fun (d : Types.delta_usage) -> d.input_tokens))) stream_input;
+           Option.iter (fun expected ->
+             let breakdown = Option.map (fun (b : Types.cache_write_breakdown) ->
+               b.provider_default_input_tokens, b.one_hour_input_tokens) in
+             let verify source actual =
+               check (option (pair int int)) (label ^ " lifetimes " ^ source) (Some expected)
+                 (breakdown actual)
+             in
+             verify "delta" (Option.bind !last_delta (fun (d : Types.delta_usage) -> d.cache_write_breakdown));
+             verify "response" (Option.bind response.telemetry (fun t -> t.cache_write_breakdown)))
+             lifetimes;
+           Option.iter (fun expected ->
+             check (option (float 1e-9)) (label ^ " retained prefill") (Some expected)
+               (Option.bind response.telemetry (fun t -> t.prefill_ms))) prefill_ms;
            Option.iter (fun hit -> check (option (option bool)) (label ^ " prefill") (Some hit) !prefill)
              prefill_hit;
            check (list (pair (option int) (option int))) label expected
@@ -7175,7 +7197,7 @@ let test_split_chat_cache () =
 ;;
 
 let test_sparse_timing_observations () =
-  let run timing expected =
+  let run ?prefill_ms ?prefill_hit timing expected =
     let body =
       {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10},|} ^
       timing ^ "}\n\n" ^
@@ -7184,10 +7206,11 @@ let test_sparse_timing_observations () =
 data: [DONE]
 
 |} in
-    exercise_token_usage ~cache_evidence:(None, expected) true "cache timing"
+    exercise_token_usage ?prefill_ms ?prefill_hit ~cache_evidence:(None, expected) true "cache timing"
       make_openai_config body [ Some 10, Some 2 ]
   in
-  run {|"timings":{"cache_n":6}|} (Some 6);
+  run ~prefill_ms:1.0 ~prefill_hit:(Some true)
+    {|"timings":{"cache_n":6,"prompt_n":4,"prompt_ms":1}|} (Some 6);
   run {|"timings":{"cache_n":6,"cache_n":0}|} None;
   run {|"timings":{"cache_n":6},"timings":{"cache_n":0}|} None
 ;;
@@ -7233,12 +7256,35 @@ data: {"type":"message_stop"}
 |}
     in
     exercise_token_usage ~cache_evidence:(None, expected) ~cache:(Option.value ~default:0 expected)
-      ~compatibility:(Some (tokens, 2)) true "cumulative Anthropic"
+      ~stream_input:tokens ~compatibility:(Some (tokens, 2)) true "cumulative Anthropic"
       (fun url -> make_config url) body [ Some tokens, Some 2 ]
   in
   run {|{"input_tokens":4,"output_tokens":2}|} (Some 5) 9;
   run {|{"output_tokens":2,"cache_read_input_tokens":0}|} (Some 0) 3;
   run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} None 3
+;;
+
+let test_split_anthropic_lifetimes () =
+  let body =
+    {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"cache_creation":{"ephemeral_5m_input_tokens":5}}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2,"cache_creation":{"ephemeral_1h_input_tokens":7}}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+|} in
+  exercise_token_usage ~stream_input:15 ~lifetimes:(5, 7) ~cache_evidence:(Some 12, None)
+    ~compatibility:(Some (15, 2)) true "Anthropic lifetimes" (fun url -> make_config url)
+    body [ Some 15, Some 2 ]
 ;;
 
 let test_anthropic_cache_observations () =
@@ -7799,6 +7845,7 @@ let () =
         ; test_case "Responses terminal model" `Quick test_terminal_response_model
         ; test_case "sparse cache timing" `Quick test_sparse_timing_observations
         ; test_case "prefill explicit miss" `Quick test_prefill_explicit_miss
+        ; test_case "sparse cache lifetimes" `Quick test_split_anthropic_lifetimes
         ; test_case "cumulative cache" `Quick test_cumulative_anthropic_cache
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)

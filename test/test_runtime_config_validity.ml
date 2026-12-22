@@ -2392,7 +2392,7 @@ let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
   in
   let lane_decl ?(slot_ids = []) id =
     { Runtime_schema.owner = Option.get (Runtime_schema.exact_lane_owner_of_key id)
-    ; enabled = true; slot_ids; max_output_tokens = None; thinking = None }
+    ; enabled = true; steps = []; slot_ids; max_output_tokens = None; thinking = None }
   in
   match lane_ids with
   | [] | [ _ ] -> fail "this case needs at least two mandatory lanes"

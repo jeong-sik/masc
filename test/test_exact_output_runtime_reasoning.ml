@@ -493,6 +493,7 @@ let publish_thinking_lane ~binding ~thinking =
     ~lanes:
       [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Board_attention
         ; enabled = true
+        ; steps = []
         ; slot_ids = [ target.target_ref ]
         ; max_output_tokens = None
         ; thinking } ]

@@ -1,6 +1,7 @@
-(* What loading says of [runtime.orders] against the catalog: every step names
-   a service that exists, a model whose window somebody states, and an effort
-   the model takes (RFC models-are-accounts-and-orders, D4, D5 and D8). *)
+(* What loading says of the steps of a file against the catalog: every one
+   names a service that exists, a model whose window somebody states, and an
+   effort the model takes (RFC models-are-accounts-and-orders, D4, D5, D7 and
+   D8). *)
 
 open Alcotest
 
@@ -303,6 +304,104 @@ let test_a_binding_keeps_to_the_client's_window () =
               [runtime]\ndefault = \"codex-one.short\"\n")))
 ;;
 
+(* The same faults, sent to the job and its step or to the seat. *)
+let test_a_fault_names_its_job_or_seat () =
+  let librarian = "runtime.exact_output_lanes.librarian_exact" in
+  check
+    (list string)
+    "every fault at once, a job that is off included"
+    [ librarian ^ ".steps.2.service"
+    ; librarian ^ ".steps.3.model"
+    ; librarian ^ ".steps.4.effort"
+    ; "runtime.exact_output_lanes.verifier_exact.steps.1.model"
+    ; "runtime.media.vision_reader.effort"
+    ]
+    (refused
+       (config [ roomy ]
+        ^ Printf.sprintf
+            {|
+[runtime.exact_output_lanes.librarian_exact]
+steps = [
+  { %s },
+  { service = "nobody", model = "roomy" },
+  { service = "own", model = "short" },
+  { %s, effort = "high" },
+]
+
+[runtime.exact_output_lanes.verifier_exact]
+enabled = false
+steps = [{ service = "claude-code", model = "unheard-of" }]
+
+[runtime.media]
+vision_reader = { %s, effort = "medium" }
+|}
+            roomy
+            short
+            wired));
+  check
+    (list string)
+    "a window below the client's least"
+    [ librarian ^ ".steps.1" ]
+    (refused
+       (accounts
+        ^ Printf.sprintf "[runtime]\nmax-context = 50000\n[%s]\nsteps = [{ %s }]\n" librarian roomy))
+;;
+
+(* The catalog knows the service, and the file has no account of it. *)
+let absent = {|service = "claude", model = "roomy"|}
+
+let test_a_job_that_is_on_needs_an_account () =
+  let librarian = "runtime.exact_output_lanes.librarian_exact" in
+  let text head =
+    config [ roomy ] ^ Printf.sprintf "\n[%s]\n%ssteps = [{ %s }]\n" librarian head absent
+  in
+  check (list string) "one that is on" [ librarian ] (refused (text ""));
+  check int "one that is off may wait" 1 (List.length (windows (text "enabled = false\n")))
+;;
+
+(* Each call of a job starts a client process, and the account says how many
+   may run. One that is off starts none. *)
+let test_a_job_starts_a_client_within_its_seats () =
+  let text seats =
+    Printf.sprintf
+      {|
+[providers.resting]
+protocol = "claude-code"
+command = "claude"
+enabled = false
+
+[providers.subscription]
+protocol = "claude-code"
+command = "claude"
+%s
+[runtime]
+default = "subscription.roomy"
+
+[runtime.services.claude-code]
+accounts = ["resting", "subscription"]
+
+[runtime.exact_output_lanes.librarian_exact]
+steps = [{ %s }]
+|}
+      seats
+      roomy
+  in
+  (match load (text "") with
+   | Error (Runtime_config_error.Exact_lane_cli_slot_seats_undeclared undeclared) ->
+     check
+       string
+       "the refusal names the key of the account"
+       "providers.subscription.max-concurrent"
+       (Runtime_config_error.error_of_undeclared_seats undeclared).path
+   | Error failure -> failf "refused for another reason: %s" (describe failure)
+   | Ok _ -> fail "a job was given a client with no seats");
+  check
+    (list (pair string int))
+    "with seats the job has its runtime"
+    [ "subscription.roomy", 1000000 ]
+    (windows (text "max-concurrent = 2\n"))
+;;
+
 let test_a_step_is_judged_before_its_account_comes () =
   check
     (list string)
@@ -344,6 +443,13 @@ let with_file use =
 
 let step_path number key = Printf.sprintf "runtime.orders.main.steps.%d%s" number key
 
+let passed_over () =
+  List.map
+    (fun refusal -> (Runtime_config_error.error_of_order_refusal refusal).path)
+    (Runtime.steps_passed_over ())
+  |> List.sort String.compare
+;;
+
 (* The server walks past the step as long as the order has another. *)
 let test_a_server_comes_up_past_a_refused_step () =
   with_file (fun ~path ~write ->
@@ -367,9 +473,7 @@ let test_a_server_comes_up_past_a_refused_step () =
          (list string)
          "and the server can say which step it goes past"
          [ step_path 1 ".model" ]
-         (List.map
-            (fun refusal -> (Runtime_config_error.error_of_order_refusal refusal).path)
-            (Runtime.steps_passed_over ())));
+         (passed_over ()));
     match come_up [ gone ] with
     | Ok (Runtime.Initialized | Initialized_degraded _) ->
       fail "an order with nobody to answer came up"
@@ -381,6 +485,61 @@ let test_a_server_comes_up_past_a_refused_step () =
         (String_util.contains_substring
            (Runtime.strict_init_error_to_string error)
            (step_path 1 ".model")))
+;;
+
+(* The same for a job and a seat. A job left with nobody to call is unavailable
+   by itself, and the others work. A seat has no other step, so the file is
+   refused. *)
+let test_a_server_comes_up_without_a_job () =
+  with_file (fun ~path ~write ->
+    let come_up text =
+      write (config [ roomy ] ^ text);
+      Runtime.init_default_degraded_report ~config_path:path
+    in
+    let jobs =
+      Printf.sprintf
+        {|
+[runtime.exact_output_lanes.librarian_exact]
+steps = [{ %s }]
+
+[runtime.exact_output_lanes.verifier_exact]
+steps = [{ %s }]
+
+[runtime.exact_output_lanes.board_attention_exact]
+steps = [{ %s }, { %s }]
+|}
+        gone
+        absent
+        gone
+        short
+    in
+    (match come_up jobs with
+     | Error error ->
+       failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
+     | Ok (Runtime.Initialized | Initialized_degraded _) ->
+       check
+         (list string)
+         "the job with no other step, and the one no account answers"
+         [ "librarian_exact"; "verifier_exact" ]
+         (List.sort String.compare (Runtime.exact_slot_degradation ()).emptied_lane_ids);
+       check
+         (list string)
+         "the steps it goes past are the ones the catalog refuses"
+         [ "runtime.exact_output_lanes.board_attention_exact.steps.1.model"
+         ; "runtime.exact_output_lanes.librarian_exact.steps.1.model"
+         ]
+         (passed_over ()));
+    match come_up (Printf.sprintf "\n[runtime.media]\nvision_reader = { %s }\n" gone) with
+    | Ok (Runtime.Initialized | Initialized_degraded _) ->
+      fail "a seat with nobody to answer came up"
+    | Error error ->
+      check
+        bool
+        "the refusal names the seat"
+        true
+        (String_util.contains_substring
+           (Runtime.strict_init_error_to_string error)
+           "runtime.media.vision_reader.model"))
 ;;
 
 (* Every writer of the file commits through one check, so a step it held
@@ -410,7 +569,14 @@ let test_a_save_answers_for_the_faults_it_adds () =
       (config ~runtime:"max-context = 200000\n" [ gone; short ]);
     saved "another place for the step" (config [ short; gone ]);
     saved "the step's repair" (config [ roomy; short ]);
-    refused "a second one" ~names:3 ~not_names:1 (config [ gone; short; unheard_of ]))
+    refused "a second one" ~names:3 ~not_names:1 (config [ gone; short; unheard_of ]);
+    let waiting =
+      Printf.sprintf "\n[runtime.exact_output_lanes.librarian_exact]\nsteps = [{ %s }]\n" absent
+    in
+    write (config [ short ] ^ waiting);
+    saved
+      "a cap, beside a job nobody answered already"
+      (config ~runtime:"max-context = 200000\n" [ short ] ^ waiting))
 ;;
 
 (* The shipped catalog, not the one above: what a client offers in the model
@@ -447,9 +613,12 @@ let () =
   let case name test = test_case name `Quick (with_catalog test) in
   run
     "runtime_order_admission"
-    [ ( "orders against the catalog"
+    [ ( "steps against the catalog"
       , [ case "each service has its own window" test_each_service_has_its_own_window
         ; case "a fault names its step" test_a_fault_names_its_step
+        ; case "a fault names its job or seat" test_a_fault_names_its_job_or_seat
+        ; case "a job that is on needs an account" test_a_job_that_is_on_needs_an_account
+        ; case "a job starts a client within its seats" test_a_job_starts_a_client_within_its_seats
         ; case "a step is judged before its account comes" test_a_step_is_judged_before_its_account_comes
         ; case "thinking the request cannot carry" test_thinking_the_request_cannot_carry
         ; case "Claude Code has levels of its own" test_claude_code_has_levels_of_its_own
@@ -458,6 +627,7 @@ let () =
         ; case "a window the client does not take" test_a_window_the_client_does_not_take
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
+        ; case "a server comes up without a job" test_a_server_comes_up_without_a_job
         ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds
         ; test_case
             "a model a client offers is a step"

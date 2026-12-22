@@ -280,14 +280,20 @@ let turned_off_slot = "openai-responses.off"
 
 let mixed_runtime_toml
     ?(emptied_slots = [ "nodeadline.other" ])
+    ?emptied_step
     ?(mixed_slots = [ "nodeadline.other"; "openai-responses.probe" ])
     ~emptied ~keyed () =
   let slot_list ids = String.concat ", " (List.map (Printf.sprintf "%S") ids) in
+  let emptied_calls =
+    match emptied_step with
+    | Some step -> Printf.sprintf "steps = [%s]" step
+    | None -> Printf.sprintf "slots = [%s]" (slot_list emptied_slots)
+  in
   Printf.sprintf {|[runtime]
 default = "openai-responses.probe"
 
 [runtime.exact_output_lanes.%s]
-slots = [%s]
+%s
 max_output_tokens = 4096
 
 [runtime.exact_output_lanes.%s]
@@ -322,7 +328,7 @@ max-context = 8192
 [nodeadline.other]
 |}
     emptied
-    (slot_list emptied_slots)
+    emptied_calls
     keyed
     lane_id
     (slot_list mixed_slots)
@@ -372,16 +378,12 @@ let test_a_lane_emptied_by_gaps_is_unavailable_alone () =
    mandatory lane whose every slot is a gap or turned off is left empty and
    excused as a lane the gaps empty is: boot publishes, the lane alone is
    unavailable and reported, the other mandatory lane works. *)
-let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
-  let emptied, keyed =
-    match Standalone_lane.required_ids with
-    | [ emptied; keyed ] -> emptied, keyed
-    | _ -> fail "this case is written for two mandatory lanes"
-  in
-  Fs_compat.save_file path (mixed_runtime_toml ~emptied_slots ?mixed_slots ~emptied ~keyed ());
-  (match Runtime.init_default ~config_path:path with
-   | Ok () -> ()
-   | Error detail -> failf "boot must not refuse the file: %s" detail);
+let two_mandatory_lanes () =
+  match Standalone_lane.required_ids with
+  | [ emptied; keyed ] -> emptied, keyed
+  | _ -> fail "this case is written for two mandatory lanes"
+
+let publishes_without ~path ~emptied ~keyed =
   check (list string) "the lane left empty is reported"
     [ emptied ] (Runtime.exact_slot_degradation ()).emptied_lane_ids;
   Server_runtime_bootstrap.For_testing.configure_exact_output_registry
@@ -394,8 +396,43 @@ let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
    | Ok resolved ->
      check (list string) "the other mandatory lane works" [ "openai-responses.probe" ]
        (List.map Registry.lane_slot_id resolved.slots)
-   | Error _ -> failf "lane %s must resolve" keyed);
+   | Error _ -> failf "lane %s must resolve" keyed)
+
+let boots_with_a_lane_left_empty ?mixed_slots ~path ~emptied_slots () =
+  let emptied, keyed = two_mandatory_lanes () in
+  Fs_compat.save_file path (mixed_runtime_toml ~emptied_slots ?mixed_slots ~emptied ~keyed ());
+  (match Runtime.init_default ~config_path:path with
+   | Ok () -> ()
+   | Error detail -> failf "boot must not refuse the file: %s" detail);
+  publishes_without ~path ~emptied ~keyed;
   emptied
+
+(* No save leaves a lane that is on without an answer, but an account can be
+   taken out of the file by hand. An install and the next save go on without
+   the lane as boot does. *)
+let test_a_mandatory_lane_nobody_answers_is_excused () =
+  with_runtime_fixture @@ fun ~path ~boot:_ ~save ->
+  let emptied, keyed = two_mandatory_lanes () in
+  let text =
+    mixed_runtime_toml
+      ~emptied_step:{|{ service = "codex", model = "gpt-5.6-luna" }|}
+      ~mixed_slots:[ "openai-responses.probe" ]
+      ~emptied ~keyed ()
+  in
+  Fs_compat.save_file path text;
+  (match Runtime.init_default_degraded_report ~config_path:path with
+   | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+   | Error error ->
+     failf "boot must not refuse the file: %s" (Runtime.strict_init_error_to_string error));
+  publishes_without ~path ~emptied ~keyed;
+  Server_runtime_bootstrap.check_exact_output_registry ~config_root:(Filename.dirname path) ();
+  match save (text ^ "# an unrelated edit\n") with
+  | Ok { Runtime.exact_output_registry = Exact_output_registry_replaced _; _ } ->
+    let registry = Registry.current () |> require_ok "registry after the save" in
+    check bool "the lane is unavailable after the save too" true
+      (lane_unavailable registry emptied)
+  | Ok _ -> fail "the save did not reach the registry"
+  | Error detail -> failf "a save beside the lane was refused: %s" detail
 
 let test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused () =
   with_runtime_fixture @@ fun ~path ~boot:_ ~save:_ ->
@@ -937,6 +974,8 @@ let () =
           test_a_mandatory_lane_of_a_gap_and_a_turned_off_slot_is_excused;
         test_case "a mandatory lane of turned-off slots alone is excused" `Quick
           test_a_mandatory_lane_of_turned_off_slots_alone_is_excused;
+        test_case "a mandatory lane nobody answers is excused" `Quick
+          test_a_mandatory_lane_nobody_answers_is_excused;
         test_case "missing body deadline refusal names provider and key" `Quick
           test_missing_body_deadline_refusal_names_provider_and_key ];
       "config commit", [

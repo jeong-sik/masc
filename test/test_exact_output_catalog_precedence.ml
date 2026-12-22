@@ -406,6 +406,7 @@ let test_registry_preserves_admitted_slots_without_resolving_credentials () =
   let lanes : Runtime_schema.exact_output_lane_decl list =
     [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian
       ; enabled = true
+      ; steps = []
       ; slot_ids =
           [ "credential-missing"
           ; "credential-available"
@@ -416,6 +417,7 @@ let test_registry_preserves_admitted_slots_without_resolving_credentials () =
       }
     ; { owner = Runtime_schema.Builtin Standalone_lane.Board_attention
       ; enabled = true
+      ; steps = []
       ; slot_ids = credential_constrained
       ; max_output_tokens = Some 4_096; thinking = None
       }
@@ -471,7 +473,7 @@ let test_lane_activity_publication_preserves_acquired_work () =
   let snapshot = load_control_snapshot (Exact_output.Full_replacement
       {source="activity";contents=replacement_catalog}) in
   let lane : Runtime_schema.exact_output_lane_decl =
-    {owner = Runtime_schema.Builtin Standalone_lane.Verifier;enabled=true;
+    {owner = Runtime_schema.Builtin Standalone_lane.Verifier;enabled=true;steps=[];
      slot_ids=[replacement_target; "official.verifier"];max_output_tokens=None;thinking=None} in
   let unwrap = function Ok value -> value
     | Error error -> Alcotest.fail (Registry.publication_error_to_string error) in
@@ -533,7 +535,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
   in
   let cli = [ "official.verifier" ] in
   (match Registry.publish
-     ~lanes:[{owner = Runtime_schema.Builtin Standalone_lane.Librarian;enabled = true; slot_ids=[replacement_target; replacement_target];max_output_tokens=Some 4_096; thinking = None}]
+     ~lanes:[{owner = Runtime_schema.Builtin Standalone_lane.Librarian;enabled = true; steps = []; slot_ids=[replacement_target; replacement_target];max_output_tokens=Some 4_096; thinking = None}]
      snapshot with
    | Error (Registry.Duplicate_lane_slot {slot_id; _}) ->
      Alcotest.(check string) "an id is written once in the one list" replacement_target slot_id
@@ -541,7 +543,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
    | Ok _ -> Alcotest.fail "a duplicate slot was admitted");
   (match
      Registry.publish
-       ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; slot_ids = replacement_target :: cli; max_output_tokens = Some 4_096; thinking = None } ]
+       ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = []; slot_ids = replacement_target :: cli; max_output_tokens = Some 4_096; thinking = None } ]
        snapshot
    with
    | Error error ->
@@ -565,7 +567,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
           (Registry.lane_resolution_error_to_string error)));
   (match Registry.publish
       ~required_lane_ids:[ "verifier_exact" ]
-      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; slot_ids = cli; max_output_tokens = None; thinking = None } ]
+      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = []; slot_ids = cli; max_output_tokens = None; thinking = None } ]
       snapshot with
    | Error error -> Alcotest.failf "CLI-only required lane must publish: %s"
        (Registry.publication_error_to_string error)
@@ -576,7 +578,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
       | _ -> Alcotest.fail "required CLI-only lane must resolve"));
   (match Registry.publish
       ~required_lane_ids:[ "verifier_exact" ]
-      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; slot_ids = cli; max_output_tokens = None; thinking = None } ]
+      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = []; slot_ids = cli; max_output_tokens = None; thinking = None } ]
       snapshot with
    | Error error -> Alcotest.fail (Registry.publication_error_to_string error)
    | Ok _ ->
@@ -599,7 +601,7 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
      none, and drops it; the lane has nothing left to judge with. *)
   let unmaterialized = "official.unmaterialized" in
   (match Registry.publish
-      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; slot_ids = [ unmaterialized ]; max_output_tokens = None; thinking = None } ]
+      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Verifier; enabled = true; steps = []; slot_ids = [ unmaterialized ]; max_output_tokens = None; thinking = None } ]
       snapshot with
    | Error error -> Alcotest.fail (Registry.publication_error_to_string error)
    | Ok registry ->
@@ -611,13 +613,13 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
      Alcotest.(check bool) "readiness refuses a lane with nothing to judge with" true
        (Result.is_error (Runtime.verifier_exact_lane_readiness ())));
   (match Registry.publish
-      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; slot_ids = []; max_output_tokens = None; thinking = None } ] snapshot with
+      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = []; slot_ids = []; max_output_tokens = None; thinking = None } ] snapshot with
    | Error (Registry.Empty_lane _) -> ()
    | _ -> Alcotest.fail "a lane with no slot must remain invalid");
   match
     Registry.publish
       ~lanes:
-        [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; slot_ids = "not-in-frozen-catalog" :: cli; max_output_tokens = Some 4_096; thinking = None } ]
+        [ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = []; slot_ids = "not-in-frozen-catalog" :: cli; max_output_tokens = Some 4_096; thinking = None } ]
       snapshot
   with
   | Error error ->
@@ -650,7 +652,7 @@ let test_addon_lanes_publish_beside_builtin_lanes () =
   let author = Runtime_schema.Addon (Result.get_ok (Runtime_schema.addon_lane ~declaration_id:"operator-quiz" ~output:"author")) in
   let grade = Runtime_schema.Addon (Result.get_ok (Runtime_schema.addon_lane ~declaration_id:"operator-quiz" ~output:"grade")) in
   let lane owner enabled : Runtime_schema.exact_output_lane_decl =
-    { owner; enabled; slot_ids = [ replacement_target ]
+    { owner; enabled; steps = []; slot_ids = [ replacement_target ]
     ; max_output_tokens = Some 4_096; thinking = None }
   in
   match
@@ -694,7 +696,7 @@ let test_addon_lane_serves_required_service () =
     | Error detail -> Alcotest.fail detail
   in
   let lane owner slot_ids : Runtime_schema.exact_output_lane_decl =
-    { owner; enabled = true; slot_ids; max_output_tokens = Some 4_096; thinking = None }
+    { owner; enabled = true; steps = []; slot_ids; max_output_tokens = Some 4_096; thinking = None }
   in
   let admission ?(served = [ required ]) lanes =
     Registry.check_publication ~required_lane_ids:[ required ] ~addon_served_lane_ids:served ~lanes snapshot
@@ -799,7 +801,7 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
   let optional_registry =
     match
       Registry.publish
-        ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (optional_lane)); enabled = true; slot_ids = [ unknown_target ]; max_output_tokens = Some 4_096; thinking = None } ]
+        ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (optional_lane)); enabled = true; steps = []; slot_ids = [ unknown_target ]; max_output_tokens = Some 4_096; thinking = None } ]
         snapshot
     with
     | Ok registry -> registry
@@ -828,7 +830,7 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
     match
       Registry.publish
         ~required_lane_ids:[ required_lane ]
-        ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (required_lane)); enabled = true; slot_ids = [ replacement_target ]; max_output_tokens = Some 4_096; thinking = None } ]
+        ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (required_lane)); enabled = true; steps = []; slot_ids = [ replacement_target ]; max_output_tokens = Some 4_096; thinking = None } ]
         snapshot
     with
     | Ok registry -> registry
@@ -841,7 +843,7 @@ let test_unknown_slots_degrade_locally_and_preserve_required_lane_atomicity () =
   (match
      Registry.publish
        ~required_lane_ids:[ required_lane ]
-       ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (required_lane)); enabled = true; slot_ids = [ unknown_target ]; max_output_tokens = Some 4_096; thinking = None } ]
+       ~lanes:[ { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (required_lane)); enabled = true; steps = []; slot_ids = [ unknown_target ]; max_output_tokens = Some 4_096; thinking = None } ]
        snapshot
    with
    | Error (Registry.Required_lane_unavailable { lane_id }) ->
@@ -1106,7 +1108,7 @@ let test_published_registry_value_is_generation_stable () =
   let publish slot_ids =
     match
       Runtime.publish_exact_output_registry ~cli_runtime_ids:Registry.cli_runtime_ids
-        ~lanes:[ Runtime_schema.{ owner = Option.get (Runtime_schema.exact_lane_owner_of_key (lane_id)); enabled = true; slot_ids; max_output_tokens = Some 4_096; thinking = None } ]
+        ~lanes:[ Runtime_schema.{ owner = Option.get (Runtime_schema.exact_lane_owner_of_key (lane_id)); enabled = true; steps = []; slot_ids; max_output_tokens = Some 4_096; thinking = None } ]
         resolver_snapshot
     with
     | Ok registry -> registry
@@ -1335,6 +1337,7 @@ let test_lane_output_budget_is_optional_and_never_the_catalog_ceiling () =
             [ Runtime_schema.
                 { owner = Option.get (Runtime_schema.exact_lane_owner_of_key (lane_id))
                 ; enabled = true
+                ; steps = []
                 ; slot_ids = [ replacement_target ]
                 ; max_output_tokens; thinking = None
                 }

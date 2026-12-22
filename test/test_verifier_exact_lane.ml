@@ -787,12 +787,14 @@ let test_lane_resolution_preserves_frozen_order_and_drops_rejected_slots () =
        ~lanes:
          [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
            ; enabled = true
+           ; steps = []
            ; slot_ids =
                [ "http.verifier-b"; "verifier-missing"; "http.verifier-a"; "official.verifier" ]
            ; max_output_tokens = Some 4_096; thinking = None
            }
          ; { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
            ; enabled = true
+           ; steps = []
            ; slot_ids = [ "http.verifier-a" ]
            ; max_output_tokens = Some 4_096; thinking = None
            }
@@ -857,6 +859,7 @@ let test_rejected_slot_diagnosis_names_a_runtime_id () =
        ~lanes:
          [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
            ; enabled = true
+           ; steps = []
            ; slot_ids = [ "http.verifier-a"; "verifier-missing" ]
            ; max_output_tokens = Some 4_096; thinking = None
            }
@@ -969,6 +972,7 @@ let publish_verifier_lane ~slot_ids ~official_clients =
       ~lanes:
         [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
           ; enabled = true
+          ; steps = []
           ; slot_ids = slot_ids @ official_clients
           ; max_output_tokens = Some 4_096; thinking = None
           }

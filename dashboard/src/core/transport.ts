@@ -451,15 +451,26 @@ function decodeWirePayload<T>(
 }
 
 export function apiRequest<T>(opts: ApiRequestOptions<T>): Promise<Result<T, ApiError>> {
-  return executeRequest(opts)
+  const method = opts.method ?? 'GET'
+  return method === 'GET'
+    ? executeRequest<T>({ ...opts, method, kind: 'shared-get' })
+    : executeRequest<T>({ ...opts, method, kind: 'mutation' })
 }
 
-async function executeRequest<T>(
-  opts: ApiRequestOptions<T>,
-  readMutationBody?: (response: Response) => Promise<T>,
-  getBodyFormat: 'auto' | 'text' = 'auto',
-): Promise<Result<T, ApiError>> {
-  const method: HttpMethod = opts.method ?? 'GET'
+type IndependentRead =
+  | { method: 'GET'; path: string; cache: 'no-store' }
+  | { method: 'POST'; path: string; body: unknown; cache?: RequestCache }
+
+type Transfer<T> = ApiRequestOptions<T> & (
+  | { kind: 'shared-get'; method: 'GET'; bodyFormat?: 'auto' | 'text' }
+  | ({ kind: 'independent-read' } & IndependentRead)
+  | { kind: 'mutation'; method: Exclude<HttpMethod, 'GET'>; readBody?: (response: Response) => Promise<T> }
+)
+
+async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>> {
+  const readMutationBody = opts.kind === 'mutation' ? opts.readBody : undefined
+  const getBodyFormat = opts.kind === 'shared-get' ? opts.bodyFormat ?? 'auto' : 'auto'
+  const { method } = opts
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const startEpoch = currentSessionEpoch()
   const controller = new AbortController()
@@ -807,9 +818,7 @@ async function executeRequest<T>(
         return err(httpFailure(response.status, parsedBody))
       }
 
-      if (UNSAFE_METHODS.has(method)) {
-        bumpMutationGenFor(fetchImpl)
-      }
+      if (opts.kind === 'mutation') bumpMutationGenFor(fetchImpl)
 
       return decodeWirePayload(response.status, parsedBody, opts, response.headers.get(OBSERVER_INSTANCE_HEADER))
     } finally {
@@ -820,7 +829,7 @@ async function executeRequest<T>(
 
   try {
     const prevCsrf = method === 'GET' ? null : getActiveCsrfToken()
-    const first = method === 'GET' ? await executeCoalescedGet() : await executeOnce()
+    const first = opts.kind === 'shared-get' ? await executeCoalescedGet() : await executeOnce()
     if (
       !first.ok
       && first.error.kind === 'csrf_rejected'
@@ -854,7 +863,17 @@ export function apiGet<T>(
   path: string,
   opts: Omit<ApiRequestOptions<T>, 'method' | 'path' | 'body'> & { readonly bodyFormat?: 'auto' | 'text' } = {},
 ): Promise<Result<T, ApiError>> {
-  return executeRequest<T>({ ...opts, method: 'GET', path }, undefined, opts.bodyFormat)
+  return executeRequest<T>({ ...opts, method: 'GET', path, kind: 'shared-get' })
+}
+
+/** A private GET or a query too large for a URL. A read sent by POST
+ * still follows POST header and retry rules. Its answer changes no data,
+ * so other readers can keep their pending GETs and validators. */
+export function apiReadOnce<T>(
+  request: IndependentRead,
+  options: Pick<ApiRequestOptions<T>, 'headers' | 'signal' | 'timeoutMs' | 'fetchImpl'> = {},
+): Promise<Result<T, ApiError>> {
+  return executeRequest<T>({ ...options, ...request, kind: 'independent-read' })
 }
 
 export function apiGetV2<T>(
@@ -880,11 +899,14 @@ export function apiMutateText(
   body: unknown,
   opts: Pick<ApiRequestOptions<unknown>, 'headers' | 'signal' | 'timeoutMs'> = {},
 ): Promise<Result<{ status: number; contentType: string | null; text: string }, ApiError>> {
-  return executeRequest({ ...opts, method, path, body }, async response => ({
-    status: response.status,
-    contentType: response.headers.get('content-type'),
-    text: await response.text(),
-  }))
+  return executeRequest({
+    ...opts, method, path, body, kind: 'mutation',
+    readBody: async response => ({
+      status: response.status,
+      contentType: response.headers.get('content-type'),
+      text: await response.text(),
+    }),
+  })
 }
 
 export function apiMutateV2<T>(

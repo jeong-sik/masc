@@ -133,13 +133,6 @@ val file_comment_text : mention_user_ids:string list -> string -> string
     and [<!...>] escaped so only validated mentions and strict subteam tokens
     reach Slack. *)
 
-val mark_session_closed :
-  keeper_name:string -> channel_id:string -> thread_ts:string -> unit
-(** Record that [keeper_name] explicitly closed Slack agent session
-    [(channel_id, thread_ts)] during an active turn so the turn's terminal
-    [chat.stopStream] / [agents.sessions.setStatus] preserves [Session_closed]
-    instead of moving the session back to [Session_active]. *)
-
 val stream_recipient :
   direct_messages_team_id:string option ->
   team_id:string option ->
@@ -204,12 +197,22 @@ val adapter_loop :
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
-(** [authorize] rechecks the live owner and the Keeper app before
-    every write, including rate-limit retries and each file upload step.
+(** [authorize] rechecks the live recipient and Keeper app before sending
+    content, including rate-limit retries and each file upload step. Required
+    writes wait while the app is being verified again. Empty stream stops and
+    deletes require the original verified app, workspace and [token].
+    After withdrawal the adapter attempts to remove the incomplete draft
+    and reports possible visibility if deletion fails. An acknowledged
+    complete answer survives withdrawal of the final feedback controls.
     [adapter_loop ~token ~channel ~events ?base_url ?on_send_result ()]
     blocks on the event stream until [Run_finished] or [Error].
 
-    With [thread_ts] and [recipient] the reply streams text and task cards.
+    Session status and streams require a verified thread registration at
+    adapter startup. If verification is pending, a later hello can authorize
+    ordinary replies and file uploads in the original thread, but cannot
+    enable session writes for this turn.
+
+    With a registered thread and [recipient] the reply streams text and task cards.
     Each card shows the tool name and turns [complete] or [error] when the
     call ends. Arguments and results stay private. The adapter replaces a
     stream carrying retired narration. It closes the current stream with
@@ -285,9 +288,10 @@ val adapter_loop :
     or a 429 wait preserves earlier evidence. Only an issued request with no
     result adds uncertainty. Intermediate diagnostics, discarded
     drafts and silent turns have no such result. [answer] is the turn whose
-    answer text the channel received in full
-    ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
-    status, a rich message alone and an error notice carry [None].
+    answer the channel received in full, including tables and charts
+    extracted from its text ({!Keeper_chat_reply_draft.answer_turn}).
+    A failed or partial send, a status, a rich message alone and an error
+    notice carry [None].
     A supplementary file failure leaves the received text and its [answer]
     intact. After Slack acknowledges the entire text or notice, interrupting
     a stop that adds only feedback, supplementary blocks or session cleanup
@@ -379,12 +383,6 @@ module For_testing : sig
   (** Pure chat.postMessage JSON builder used to prove deferred replies retain
       the originating Slack thread. *)
 
-  val is_session_closed :
-    keeper_name:string -> channel_id:string -> thread_ts:string -> bool
-
-  val clear_session_closed :
-    keeper_name:string -> channel_id:string -> thread_ts:string -> unit
-
   type stream_transport =
     { start_stream :
         chunks:Slack_chat_stream.chunk list -> (string, Slack_chat_stream.error) result
@@ -418,7 +416,7 @@ module For_testing : sig
       (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?approval_channel_id:string ->
     ?set_activity_status:(status:session_status -> (unit, error) result) ->
-    ?session_closed:(unit -> bool) ->
+    ?session_turn:Slack_session_turn.t ->
     ?now:(unit -> float) ->
     ?base_path:string ->
     ?upload_files:

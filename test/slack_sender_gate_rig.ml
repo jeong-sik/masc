@@ -76,6 +76,8 @@ type t =
   { fixture : F.t
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
   ; submit : Gw.slack_event -> receipt
+        (** Through [keeper]'s registered workspace, with a gateway team. *)
+  ; reinstalled : Gw.slack_event -> receipt
         (** Through [keeper]'s own app, in [host_team]. *)
   ; submit_other : Gw.slack_event -> receipt
         (** Through [other_keeper]'s own app, in [host_team]. *)
@@ -162,7 +164,7 @@ let with_rig ?(on_lookup = fun () -> ()) f =
       | Ok (_ : Authz_types.Slack_link_id.t) -> ()
       | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error))
     [ fixture.admin_user_id, "U0ADMIN1"; fixture.worker_user_id, "U0MEMBER1" ];
-  ignore (F.register_slack_owner fixture ~app_id:"AOWN" ~keeper ~owner:fixture.admin_user_id ~team ~user:"U0ADMIN1");
+  ignore (F.register_slack_owner ~app_id:"AOWN" fixture ~keeper ~owner:fixture.admin_user_id ~team ~user:"U0ADMIN1");
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
   let base_dir = Env_config_core.base_path () in
@@ -253,6 +255,10 @@ let with_rig ?(on_lookup = fun () -> ()) f =
     { fixture
     ; clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t)
     ; submit =
+        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:ignore
+          ~user_directory ~post_ephemeral ingress
+          ~dispatch_for_delivery ~clock ~base_dir
+    ; reinstalled =
         G.For_testing.submit_event ~app:host_app ~context_cache ~team_id:host_team ~deliver:ignore
           ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
@@ -273,11 +279,11 @@ let with_rig ?(on_lookup = fun () -> ()) f =
           ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; thread =
-        G.For_testing.submit_thread_message ~app:host_app ~context_cache ~team_id:host_team
+        G.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~team_id:team
           ~deliver:ignore ~user_directory ~post_ephemeral ingress ~dispatch_for_delivery ~clock
           ~base_dir
     ; ambient =
-        G.For_testing.submit_ambient_event ~app:host_app ~context_cache ~team_id:host_team
+        G.For_testing.submit_ambient_event ~app:own_app_gateway ~context_cache ~team_id:team
           ~user_directory ingress ~dispatch_for_delivery ~clock ~base_dir
     ; react =
         (fun ~reads ->
@@ -304,30 +310,6 @@ let with_rig ?(on_lookup = fun () -> ()) f =
             ~scope:Keeper_connector_names.Person ~id)
     ; marked
     }
-;;
-
-let with_open_app f =
-  with_rig @@ fun rig ->
-  let previous = Env_config_slack.connector_state () in
-  Fun.protect ~finally:(fun () ->
-    Slack_apps.set_keeper_apps ~folder_problems:[] [];
-    Env_config_slack.configure_connector previous)
-  @@ fun () ->
-  Env_config_slack.configure_connector Env_config_slack.Enabled;
-  Slack_apps.set_keeper_apps ~folder_problems:[]
-    [ keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" }
-    ; other_keeper, Slack_apps.Starting { bot_token = "xoxb-fixture-other" } ];
-  let claim keeper_name team_id bot_user_id bot_app_id =
-    let bot : Slack_app.bot_identity =
-      { bot_user_id; team_id; bot_app_id; bot_name = None; team_name = None }
-    in
-    match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot_app_id) with
-    | Ok () -> ()
-    | Error _ -> fail "the Keeper's app did not open"
-  in
-  claim keeper team own_bot "AOWN";
-  claim other_keeper host_team "UOTHERBOT" "AOTHER";
-  f rig
 ;;
 
 let notice_check rig =
@@ -377,7 +359,7 @@ let stop_the_log (rig : t) =
 ;;
 
 let message ?(channel_id = channel) ?(thread_ts = Some "1710000000.000001")
-    ?(conversation = None) ?(team_id = Some host_team) ?(text = "wake the keeper")
+    ?(conversation = None) ?(team_id = Some team) ?(text = "wake the keeper")
     ?(sender_team_id = Some team) ?(mentions_bot = true) ~user_id ~ts () =
   Gw.Message_create
     { channel_id; thread_ts; user_id; user_name = None

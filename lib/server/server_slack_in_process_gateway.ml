@@ -702,6 +702,10 @@ let same_installation (app : gateway_app) check () =
 let installation_current app = same_installation app (fun () -> true)
 let refusal_notice = installation_current
 
+let from_current_socket ~app submit =
+  if installation_current app () then submit ()
+  else Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
+
 (* Controls are not new messages. The caller is the event actor, never the
    app's bot. A missing team in a block action cannot be filled with the
    installation's workspace. Check again after waiting for the Owner. *)
@@ -1401,12 +1405,18 @@ let tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~ev
     Log.Server.warn "Slack sender notice handoff failed keeper=%s event=%s: %s"
       keeper_name event_id (Connector_ingress_lane.submit_error_to_string error)
 
+let receiver_team (app : gateway_app) ~event_team_id ~gateway_team_id =
+  let agrees = Option.fold ~none:true ~some:(String.equal app.team_id) in
+  if agrees event_team_id && agrees gateway_team_id && not (String.equal app.team_id "")
+  then Some app.team_id
+  else None
+
 let guest_place ~app ~conversation ~event_team_id ~gateway_team_id ~channel_id =
+  let team_id = receiver_team app ~event_team_id ~gateway_team_id in
   match conversation with
-  | Some (Gw.Direct_message | Gw.App_home_messages) -> Slack_sender_access.Direct_message
+  | Some (Gw.Direct_message | Gw.App_home_messages) -> Slack_sender_access.Direct_message team_id
   | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) | None ->
-    Slack_sender_access.Channel
-      { team_id = effective_team_id ~app ~event_team_id ~gateway_team_id; channel_id }
+    Slack_sender_access.Channel { team_id; channel_id }
 
 (* A reaction the Keeper is to be asked about, with everything read from
    Slack for it. *)
@@ -1907,7 +1917,10 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
      supplies a missing identity. Context changes have no channel id. *)
   let viewer_admitted ~user_id ~sender_team_id =
     let environment = Runtime_account_access.keeper_access_environment () in
-    let place = Slack_sender_access.Direct_message in
+    let place =
+      Slack_sender_access.Direct_message
+        (receiver_team app ~event_team_id:sender_team_id ~gateway_team_id:team_id)
+    in
     let decision =
       Slack_sender_access.decide environment ~keeper:keeper_name ~sender_team_id
         ~sender_user_id:user_id ~place
@@ -1940,7 +1953,8 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     let tell notice =
       let authorize =
         same_installation app (fun () ->
-          Server_slack_sender_gate.notice_current ~keeper_name ~sender_team_id ~user_id notice)
+          Server_slack_sender_gate.notice_current ~keeper_name ~app_workspace:app.team_id
+            ~sender_team_id ~user_id notice)
       in
       (* Resolve an invited person's display name only after their welcome,
          on this lane. A revoked grant or a replaced app cannot supply it. *)
@@ -2369,6 +2383,7 @@ let keeper_bot_identity ~clock ~bot_token ~on_scopes =
   |> Result.map (fun bot -> bot.Server_slack_open_call.identity)
 
 module For_testing = struct
+  let from_current_socket = from_current_socket
   let submit_event = submit_event
   let with_sender_team = with_sender_team
   let submit_ambient_event = submit_ambient_event
@@ -2400,7 +2415,10 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
     if not (String.equal config.Workspace.base_path gateway_base_path) then
       ingress_refusal workspace_moved
     else
+      from_current_socket ~app @@ fun () ->
       let* ev = with_sender_team ~clock ?user_directory ev in
+      (* A users.info lookup may have yielded during an app replacement. *)
+      from_current_socket ~app @@ fun () ->
       submit
         ~dispatch_for_delivery:(fun delivery ->
           Gate_keeper_backend.accept_connector ~delivery ~clock ~config)

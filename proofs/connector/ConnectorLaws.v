@@ -620,6 +620,29 @@ Definition confirm_reply {A} (answer : A) (pending : pending_reply A) :=
   | No_pending_reply | Confirmed_reply _ => pending
   end.
 
+(** A stream can acknowledge prose before the stop carrying its charts
+    or table rows. Those blocks replace part of the source. Feedback and
+    supplementary attachments do not. A block failure prevents later
+    pages only when the current page needs those blocks. *)
+Inductive head_remainder := Pending_blocks | Pending_pages | Head_complete.
+
+Definition after_prose (has_prose has_visuals has_pages : bool) : head_remainder :=
+  match has_prose, has_visuals, has_pages with
+  | false, _, _ | true, true, _ => Pending_blocks
+  | true, false, true => Pending_pages
+  | true, false, false => Head_complete
+  end.
+
+Theorem head_complete_exact : forall prose visuals pages,
+  after_prose prose visuals pages = Head_complete <->
+    prose = true /\ visuals = false /\ pages = false.
+Proof. destruct prose, visuals, pages; simpl; intuition discriminate. Qed.
+
+Theorem pending_blocks_exact : forall prose visuals pages,
+  after_prose prose visuals pages = Pending_blocks <->
+    prose = false \/ visuals = true.
+Proof. destruct prose, visuals, pages; simpl; intuition discriminate. Qed.
+
 Definition retract_preview {A} (pending : pending_reply A) :=
   match pending with
   | Awaiting_reply _ => Awaiting_reply No_evidence
@@ -1145,3 +1168,45 @@ Section UploadReceipts.
       Forall (fun part => part = No_evidence) (required_parts reports).
   Proof. rewrite account_required. apply refusal_exact. Qed.
 End UploadReceipts.
+
+(** Only a turn's own activity may change Slack session status. A confirmed
+    close retires all turns already attached to the thread. They still have
+    to stop their streams, but must preserve the last acknowledged status
+    (the close, or a status from a later turn). *)
+Inductive session_status :=
+| Session_processing | Session_active | Session_suspended | Session_closed.
+
+Definition session_activity (preserve previous : option session_status)
+    (requested : session_status) : option session_status :=
+  match preserve, previous, requested with
+  | Some _, _, _
+  | None, Some Session_processing, Session_processing
+  | None, Some Session_active, Session_active
+  | None, Some Session_suspended, Session_suspended
+  | None, Some Session_closed, Session_closed => None
+  | None, _, _ => Some requested
+  end.
+
+Definition session_stop (preserve : option session_status) (requested : session_status) :=
+  match preserve with
+  | Some latest => latest
+  | None => requested
+  end.
+
+Theorem retired_turn_preserves_status latest previous requested :
+  session_activity (Some latest) previous requested = None /\
+  session_stop (Some latest) requested = latest.
+Proof. split; reflexivity. Qed.
+
+Theorem session_activity_exact preserve previous requested sent :
+  session_activity preserve previous requested = Some sent <->
+  preserve = None /\ previous <> Some requested /\ sent = requested.
+Proof.
+  destruct preserve as [held|].
+  - simpl; intuition congruence.
+  - destruct previous as [prior|], requested, sent;
+      try destruct prior; simpl; intuition congruence.
+Qed.
+
+Theorem open_session_stop requested : session_stop None requested = requested.
+Proof. reflexivity. Qed.

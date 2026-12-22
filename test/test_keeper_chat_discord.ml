@@ -3359,9 +3359,10 @@ let () =
             test_ambiguous_patch_requires_retirement
         ; test_case "rebind during a provider wait" `Quick
             test_rebinding_retires_writes_after_a_wait
+        ; test_case "a rebind takes back the draft" `Quick
+            test_rebinding_takes_back_the_draft
         ; test_case "rebind after one reply part" `Quick
             test_rebinding_after_first_part_preserves_the_receipt
-        ; test_case "withdrawal takes back a draft" `Quick test_rebinding_takes_back_the_draft
         ; test_case "draft and rich message POSTs share backoff" `Quick
             test_draft_and_rich_messages_share_backoff
         ; test_case "the answer waits out a long pause" `Quick

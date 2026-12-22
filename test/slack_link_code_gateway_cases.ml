@@ -74,7 +74,7 @@ let an_unlinked_writer_links_by_sending_a_code () =
 ;;
 
 let relinking_the_same_person_withdraws_the_original_notice () =
-  Rig.with_open_app @@ fun rig ->
+  Rig.with_rig @@ fun rig ->
   let person = rig.fixture.player_user_id in
   let code = take_code person in
   check string "link code handled" "link_code_sent"

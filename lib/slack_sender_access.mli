@@ -73,7 +73,8 @@ type decision =
   | No_access_environment
       (** The process published no access to judge with. *)
   | Wrong_installation
-      (** No verified app matches the Keeper’s owner registration. *)
+      (** The receiving workspace is unknown or differs from the one
+          reserved by the Keeper's first registration. No code is spent. *)
 
 (** Project the trusted decision to the role accepted by the extracted
     connector policy. All refusal and unknown states have no authority. *)
@@ -82,20 +83,18 @@ val role : decision -> Connector_laws.role
 (** A short code for a log line. It names no person and no text. *)
 val decision_code : decision -> string
 
-(** Where the app received the message. Only DMs can redeem codes. *)
+(** Where the app received the message. Both forms carry the verified
+    receiving workspace, or [None] when the route cannot establish it.
+    Only DMs can redeem codes. *)
 type place =
-  | Direct_message
+  | Direct_message of string option
       (** A direct message with the app, or a message in the app's Messages
           tab. Its channel id is made for one pair of people, so no channel
           grant names it. *)
   | Channel of
       { team_id : string option
-            (** The workspace the Events API wrapper names
-                ([payload.team_id]): the one the app was installed in. The
-                [message] and the [app_mention] of one mention name the same
-                one. When the wrapper names none, the gateway's own. Through
-                Slack Connect it is neither the writer's nor always the
-                channel's host. *)
+            (** The verified app's workspace. Through Slack Connect this
+                can differ from the writer's workspace. *)
       ; channel_id : string
       }
 
@@ -106,17 +105,21 @@ val account :
   sender_user_id:string ->
   (Authz_types.Slack_team_id.t * Authz_types.Slack_user_id.t) option
 
+(** The workspace of the verified, open bot, provided its App ID and
+    workspace still match this Keeper's registration if one exists. *)
+val installed_workspace : Authz_zone.trusted -> keeper:string -> string option
+
 (** Reuse the trusted snapshot when checking a session writer. *)
 val judge
   :  Authz_zone.trusted
   -> keeper:string
   -> sender_team_id:string option
   -> sender_user_id:string
-  -> place:place
   -> decision
 
-(** The writer's team and account determine admission. The place is
-    relevant only to registration and routing, never proof of identity. *)
+(** The place must match the reserved registration even during an unlink.
+    The writer's own team and account independently determine admission.
+    A Slack Connect visitor can therefore use a personal invitation. *)
 val decide
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string
@@ -173,8 +176,13 @@ val decide_presser
   -> sender_user_id:string
   -> presser
 
-(** No access on a disconnected app or a changed installation. *)
-val installed_workspace : Authz_zone.trusted -> keeper:string -> string option
+val route_matches
+  :  workspace:string
+  -> direct_messages_team_id:string option
+  -> team_id:string option
+  -> bool
+(** At least one saved coordinate must identify the live installation.
+    When both coordinates are present they must agree. *)
 
 val same_workspace
   :  workspace:string

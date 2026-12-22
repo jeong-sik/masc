@@ -492,6 +492,20 @@ let confirm_reply answer0 pending = match pending with
 | Awaiting_reply _ -> Confirmed_reply answer0
 | Confirmed_reply _ -> pending
 
+type head_remainder =
+| Pending_blocks
+| Pending_pages
+| Head_complete
+
+(** val after_prose : bool -> bool -> bool -> head_remainder **)
+
+let after_prose has_prose has_visuals has_pages =
+  if has_prose
+  then if has_visuals
+       then Pending_blocks
+       else if has_pages then Pending_pages else Head_complete
+  else Pending_blocks
+
 (** val retract_preview : 'a1 pending_reply -> 'a1 pending_reply **)
 
 let retract_preview pending = match pending with
@@ -808,3 +822,54 @@ let restore_table withdrawn = function
 | Unshared -> negb withdrawn
 | Share_unknown -> false
 | Shared _ -> false
+
+type session_status =
+| Session_processing
+| Session_active
+| Session_suspended
+| Session_closed
+
+(** val session_activity :
+    session_status option -> session_status option -> session_status ->
+    session_status option **)
+
+let session_activity preserve previous requested =
+  match preserve with
+  | Some _ -> None
+  | None ->
+    (match previous with
+     | Some s ->
+       (match s with
+        | Session_processing ->
+          (match requested with
+           | Session_processing -> None
+           | Session_active -> Some requested
+           | Session_suspended -> Some requested
+           | Session_closed -> Some requested)
+        | Session_active ->
+          (match requested with
+           | Session_processing -> Some requested
+           | Session_active -> None
+           | Session_suspended -> Some requested
+           | Session_closed -> Some requested)
+        | Session_suspended ->
+          (match requested with
+           | Session_processing -> Some requested
+           | Session_active -> Some requested
+           | Session_suspended -> None
+           | Session_closed -> Some requested)
+        | Session_closed ->
+          (match requested with
+           | Session_processing -> Some requested
+           | Session_active -> Some requested
+           | Session_suspended -> Some requested
+           | Session_closed -> None))
+     | None -> Some requested)
+
+(** val session_stop :
+    session_status option -> session_status -> session_status **)
+
+let session_stop preserve requested =
+  match preserve with
+  | Some latest -> latest
+  | None -> requested

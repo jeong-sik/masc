@@ -3465,6 +3465,9 @@ let test_slack_session_args_and_gate_input () =
     | Error (_ : string) -> ()
     | Ok _ -> fail (label ^ " was accepted")
   in
+  let title = String.concat "" (List.init 200 (fun _ -> "감")) in
+  check (result string string) "Slack's full rename limit is accepted"
+    (Ok title) (SS.normalize_title title);
   refused "non-object args" (`String "close");
   refused "missing action" (`Assoc []);
   refused "unknown action" (`Assoc [ "action", `String "archive" ]);
@@ -3561,8 +3564,6 @@ let test_slack_session_own_app_routing_and_exec () =
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
       Slack_apps.set_connection ~keeper_name:"alice" Slack_gateway_state.Disconnected;
-      Masc.Keeper_chat_slack.For_testing.clear_session_closed
-        ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500";
       Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
       Fs_compat.remove_tree base_path)
     (fun () ->
@@ -3635,6 +3636,19 @@ let test_slack_session_own_app_routing_and_exec () =
           failf "own-app rename replay failed: %s" ok_res.raw_output);
        check (list string) "own-app uses its own bot token" [ "xoxb-alice-own" ]
          !seen_tokens;
+       Slack_session_turn.with_turn ~keeper_name:"alice" ~token:"xoxb-alice-own"
+         ~channel_id:"D888" ~thread_ts:(Some "1712345678.000500")
+       @@ fun turn ->
+       check bool "adapter attached to own app" true (Option.is_some turn);
+       let stop_status () =
+         let sent = ref None in
+         let _ =
+           Slack_session_turn.stop turn ~requested:Session_active (fun ~status ->
+             sent := Some status;
+             Ok ())
+         in
+         Option.map Slack_chat_stream.session_status_wire !sent
+       in
        let rejected_close : SS.session_control =
          { channel_id = "D888"; thread_ts = "1712345678.000500"; action = SS.Close }
        in
@@ -3660,9 +3674,8 @@ let test_slack_session_own_app_routing_and_exec () =
         | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
           failf "a 503 leaves the close uncertain: %s" uncertain.raw_output);
-       check bool "failed close does not mark session closed" false
-         (Masc.Keeper_chat_slack.For_testing.is_session_closed
-            ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500");
+       check (option string) "failed close leaves status alone" (Some "active")
+         (stop_status ());
        let closed_res =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
            ~config ~meta
@@ -3677,9 +3690,8 @@ let test_slack_session_own_app_routing_and_exec () =
           failf "own-app close replay failed: %s" closed_res.raw_output);
        check (list string) "the close also uses the app's own token"
          [ "xoxb-alice-own"; "xoxb-alice-own" ] !seen_tokens;
-       check bool "a sent close marks the session closed for the turn adapter" true
-         (Masc.Keeper_chat_slack.For_testing.is_session_closed
-            ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500"))
+       check (option string) "a sent close marks the session closed for the turn adapter"
+         (Some "closed") (stop_status ()))
 ;;
 
 let () =

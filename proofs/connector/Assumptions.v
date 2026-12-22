@@ -55,6 +55,8 @@ Print Assumptions suggestions_authority.
 Print Assumptions nothing_visible_exact.
 Print Assumptions silent_exact.
 Print Assumptions completed_exact.
+Print Assumptions head_complete_exact.
+Print Assumptions pending_blocks_exact.
 Print Assumptions either_copy_prevents_repost.
 Print Assumptions only_selected_prefix_commits.
 Print Assumptions copy_visible_on_removal.
@@ -99,6 +101,9 @@ Print Assumptions nothing_visible_after_upload_exact.
 Print Assumptions supplementary_before_refusal.
 Print Assumptions complete_uploads_exact.
 Print Assumptions unshared_uploads_exact.
+Print Assumptions retired_turn_preserves_status.
+Print Assumptions session_activity_exact.
+Print Assumptions open_session_stop.
 Print Assumptions report_missing_exact.
 Print Assumptions reviewed_reply_excludes_missing_notice.
 Print Assumptions missing_notice_after_text.

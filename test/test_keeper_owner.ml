@@ -8158,6 +8158,57 @@ let test_run_next_revokes_an_unspent_claim () =
     ["kmsg-promoted";"kmsg-previous"] (List.rev !order)
 ;;
 
+(* The first executor has returned, but its adapter is still releasing.
+   A second ordinary chat must wait for that switch to finish. *)
+let test_next_chat_waits_for_child_release () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let releasing, mark_releasing = Eio.Promise.create () in
+  let finish, allow_finish = Eio.Promise.create () in
+  let settled, mark_settled = Eio.Promise.create () in
+  let released = ref false and second_started = ref None in
+  let first = "kmsg-release-first" and second = "kmsg-release-second" in
+  let execute ~sw:child_sw ~keeper_name:_ ~claim =
+    let after_release = !released in
+    let operation : Chat_operation.t = claim () |> owner_ok |> Option.get in
+    let id = Chat_operation.Operation_id.to_string operation.operation_id in
+    if String.equal id first then
+      Eio.Switch.on_release child_sw (fun () ->
+        Eio.Promise.resolve mark_releasing ();
+        Eio.Promise.await finish;
+        released := true)
+    else second_started := Some after_release;
+    Owner.Operation_succeeded { outcome_ref = id }
+  in
+  let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution =
+    if Option.equal Chat_operation.Operation_id.equal claimed_operation_id (Some (operation_id second))
+    then Eio.Promise.resolve mark_settled execution
+  in
+  let name = "chat-release" in
+  let owner =
+    start_owner_with_executor ~sw ~on_execution_settled
+      ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+      ~operation_executor:(Some execute) ~keeper_name:name
+      ~initial_meta:(Some (make_meta name)) () |> owner_ok
+  in
+  submit_message owner first;
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve allow_finish ()) (fun () ->
+    Eio.Promise.await releasing;
+    submit_message owner second;
+    let state id =
+      let row = Owner.exact_operation owner (operation_id id) |> owner_ok |> Option.get in
+      row.Chat_operation.state
+    in
+    match state first, state second with
+    | Chat_operation.Running _, Chat_operation.Queued -> ()
+    | _ -> fail "the second chat must remain queued while the first adapter releases");
+  (match Eio.Promise.await settled with
+   | Owner.Operation_succeeded { outcome_ref } -> check string "the next chat runs" second outcome_ref
+   | _ -> fail "the next chat did not finish successfully");
+  check (option bool) "child release precedes entry to the next executor" (Some true) !second_started
+;;
+
+
 let test_teardown_cannot_claim_work () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let attempted, record_attempt = Eio.Promise.create () in
@@ -9264,6 +9315,8 @@ let () =
             test_run_next_gives_chat_the_next_turn
         ; test_case "run-next revokes a protected claim before signaling" `Quick
             test_run_next_revokes_an_unspent_claim
+        ; test_case "a second chat waits for the first child switch to release" `Quick
+            test_next_chat_waits_for_child_release
         ; test_case "switch teardown cannot claim an operation" `Quick
             test_teardown_cannot_claim_work
         ; test_case

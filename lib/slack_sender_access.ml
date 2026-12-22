@@ -280,7 +280,8 @@ let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
 
 let may_post_approval environment ~keeper ~app_workspace route =
   match (route : Keeper_continuation_channel.t) with
-  | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; _ } ->
+  | Slack { registration = Some _; _ } -> false
+  | Slack { user_id; sender_team_id; direct_messages_team_id; team_id; registration = None; _ } ->
     let private_room =
       match direct_messages_team_id, app_workspace with
       | Some direct, Some app ->

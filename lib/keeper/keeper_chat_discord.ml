@@ -664,15 +664,15 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            nothing for this channel; a checkpoint that also posted still
            leaves its status here. *)
         continue ()
-    | Event_error _ when reviewing ->
+    | Event_error { issue; _ } when reviewing ->
         ignore (withhold_posts pending_posts `Turn_failed);
-        withhold ~text:Keeper_chat_run_signal.answer_not_sent_notice
+        withhold ~text:(Keeper_chat_notice.message issue)
           (Discord_rest_client.Other
              { request_id = "keeper_chat_discord.not_released"
              ; reason = "Discord run failed before review"; body_bytes = 0 });
         Keeper_chat_events.reader_gone events
-    | Event_error { message = error_message } ->
-        let content = Keeper_chat_run_signal.failure_notice error_message in
+    | Event_error { issue; _ } ->
+        let content = Keeper_chat_run_signal.failure_notice issue in
         let result =
           match message with
           | Created mid ->

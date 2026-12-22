@@ -1345,7 +1345,7 @@ let adapter_loop_with_transport
   let stream_transport, set_activity_status,
       post_approval, update_approval, approval_context, mentionable, extra_mentionable =
     if reviewing then
-      None, None, None, None, None, [], (fun () -> [])
+      None, None, (fun () -> None), None, None, [], (fun () -> [])
     else
       stream_transport, set_activity_status,
       post_approval, update_approval, approval_context, mentionable, extra_mentionable
@@ -2734,9 +2734,9 @@ let adapter_loop_with_transport
         drop_pending_media ~because:"the reviewed turn failed";
         settle_delivery (Error (Other "Slack turn ended before releasing an answer"));
         Keeper_chat_events.reader_gone events
-    | Event_error { message } ->
+    | Event_error { issue; _ } ->
         clear_approval_waits ~outcome_label:"오류로 취소됨" ();
-        let result = deliver_notice (Keeper_chat_run_signal.failure_notice message) in
+        let result = deliver_notice (Keeper_chat_run_signal.failure_notice issue) in
         settle_delivery result;
         on_visible_reply ~answer:None result;
         end_activity ();

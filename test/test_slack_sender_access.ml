@@ -799,6 +799,27 @@ let a_person_keeper_s_turn_from_another_connector_starts_no_turn () =
     check string "a Discord route" "refused" (turn_owner ~route person_keeper))
 ;;
 
+let approvals_are_private_to_the_live_owner () =
+  with_installation (fun t ->
+    let may_post ?(keeper = operator_keeper) ?(workspace = Some team) route =
+      A.may_post_approval (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper ~app_workspace:workspace route
+    in
+    let owner = dm_route "U0ADMIN1" in
+    check bool "owner DM" true (may_post owner);
+    check bool "another workspace" false (may_post ~workspace:(Some "TOTHER") owner);
+    check bool "installation unavailable" false (may_post ~workspace:None owner);
+    check bool "no sender workspace" false (may_post (dm_route ~sender_team_id:None "U0ADMIN1"));
+    check bool "other account" false (may_post (dm_route "U0STRANGER"));
+    check bool "person Keeper" false (may_post ~keeper:person_keeper (dm_route "U0MEMBER1"));
+    let shared = get (Keeper_continuation_channel.slack ~sender_team_id:(Some team)
+        ~team_id:(Some team) ~channel_id:"C0ROOM" ~thread_ts:None ~user_id:"U0ADMIN1") in
+    check bool "owner in a shared channel" false (may_post shared);
+    ignore (get (Authz_slack_link.unlink t.zone ~person:t.admin_user_id
+      (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))));
+    check bool "disconnect after the turn started" false (may_post owner))
+;;
+
 let operator_slack_turn_rechecks_owner () =
   with_installation (fun t ->
     let run () = turn_owner ~route:(dm_route "U0ADMIN1") operator_keeper in
@@ -1458,6 +1479,7 @@ let () =
       , [ test_case "the owner's DM" `Quick the_owner_s_slack_message_starts_their_keeper_s_turn
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
+        ; test_case "private approval prompt" `Quick approvals_are_private_to_the_live_owner
         ; test_case "another Slack account" `Quick operator_slack_turn_rechecks_owner
         ; test_case "a wake with a Slack route" `Quick
             a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn

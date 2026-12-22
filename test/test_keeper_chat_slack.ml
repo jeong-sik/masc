@@ -3008,7 +3008,7 @@ let run_to_release ?base_url ?(review = ignore) ~base_path ~release events =
             noted ("stop: " ^ chunks_line chunks))
       ; delete_stream = (fun ~ts -> noted ("delete: " ^ ts))
       }
-    ~post_approval:(fun ~content ~blocks:_ ->
+    ~post_approval:(fun ~wait:_ ~content ~blocks:_ ->
       note ("buttons: " ^ content);
       Ok "1700000200.000001")
     ~upload_file:(fun ~filename ~title:_ ~content_type:_ ~bytes:_ ->
@@ -3157,7 +3157,7 @@ let test_guest_failure_never_releases_an_operator_notice () =
   let calls, outcomes, (_ : string) =
     run_to_release ~base_path ~release:(Ok ())
       [ said 0 "Unfinished. "; picture; link_block
-      ; Masc.Keeper_chat_events.Event_error { message = "internal provider diagnostics" } ]
+      ; Masc.Keeper_chat_events.event_error "internal provider diagnostics" ]
   in
   check (list string) "no draft, notice, upload or receipt" [] calls;
   check bool "operator sees the failure" true

@@ -1680,10 +1680,10 @@ let test_reviewed_run_failure () =
       ~note_target:(fun target -> targets := target :: !targets)
       (fun ~draft:_ -> fail "no draft to release")
       [reply_started; said 1 "unpublished "; reviewed_link "private";
-       E.Event_error { message = "internal error" }]
+       E.event_error ~issue:Masc.Keeper_chat_notice.uncertain "internal error"]
   in
   check (list (option string)) "original reply target once" [Some "203"] !targets;
-  check (list string) "only the public failure" [not_sent] sent;
+  check (list string) "only the public failure" [Masc.Keeper_chat_notice.message Masc.Keeper_chat_notice.uncertain] sent;
   check int "no draft review" 0 (List.length reviews);
   check (list (pair bool bool)) "the notice is not the answer" [false, true] seen;
   check (list bool) "one failed settlement" [true] (List.map Result.is_error outcomes)

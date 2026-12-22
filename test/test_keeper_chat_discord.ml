@@ -1478,12 +1478,27 @@ let test_uploads_resolve_at_the_keeper_boundary () =
     ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""] ];
   let completed_post = E.External_effect_completed
       { target = Masc.Keeper_surface_post.Delivered_to_discord { channel_id = "other" } } in
-  let status = Masc.Keeper_chat_blocks.status_kind_connector_text
-      Masc.Keeper_chat_blocks.Continuation_checkpoint in
+  let status = Masc.Keeper_chat_blocks.status_kind_connector_text in
   List.iter (fun receipt ->
-    check_single_ok "a checkpoint keeps its status and omits the generated files"
-      (no_upload ~expected:[status]
-         (pending @ [reply_details ~turn_outcome:Outcome.Continuation_checkpoint ""] @ receipt)))
+    let sent = ref [] in
+    let send what = sent := what :: !sent; Ok () in
+    check_single_ok "a checkpoint publishes this run's files"
+      (run_adapter ~destination:{ base_path; keeper_name = "atlas" } ~base_url
+         ~post_message:(fun ~nonce:_ ~content:_ -> fail "unexpected draft")
+         ~edit_message:(fun ~message_id:_ ~content:_ -> fail "unexpected edit")
+         ~send_message:(fun ~content -> send content)
+         ~send_embed:(fun ~reply_to_message_id:_ _ -> send "embed")
+         ~send_files:(fun ~reply_to_message_id:_ ~files:(first, rest) ->
+           send (String.concat "," (List.map Rest.upload_filename (first :: rest))))
+         ((reply_started :: pending)
+          @ [reply_details ~turn_outcome:Outcome.Continuation_checkpoint ""] @ receipt
+          @ [reply_finished]));
+    check (list string) "each part arrives once"
+      [ status Masc.Keeper_chat_blocks.Continuation_checkpoint; "embed"; "result.png" ]
+      (List.rev !sent);
+    check_single_ok "a recorded approval releases no files"
+      (no_upload ~expected:[status Masc.Keeper_chat_blocks.Awaiting_gate_approval]
+         (pending @ [reply_details ~turn_outcome:Outcome.Awaiting_gate_approval ""] @ receipt)))
     [ []; [completed_post] ];
   let sha256 = match Attachment_store.parse_id image with Ok sha -> sha | Error detail -> fail detail in
   (match Attachment_store.delete_unreferenced store ~sha256 with
@@ -2359,7 +2374,7 @@ let test_connector_delivery_decisions () =
     ; O.No_visible_reply, text, B.Connector_no_visible_reply, Include_media
     ; O.Input_restart, text, B.Connector_no_visible_reply, Omit_media
     ; O.Terminal_effect_settled, text, B.Connector_no_visible_reply, Omit_media
-    ; O.Continuation_checkpoint, text, B.Connector_status {kind = Continuation_checkpoint}, Omit_media
+    ; O.Continuation_checkpoint, text, B.Connector_status {kind = Continuation_checkpoint}, Include_media
     ; O.Awaiting_gate_approval, text, B.Connector_status {kind = Awaiting_gate_approval}, Omit_media ];
   let server text = Draft.append_text Draft.empty ~response:Masc.Keeper_chat_events.Server_text text in
   let blank = server " \t\n" in

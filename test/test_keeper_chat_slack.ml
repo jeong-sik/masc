@@ -3273,8 +3273,8 @@ let test_local_media_delivery () =
            { index = 0; media_type = "image/png"; source_type = Agent_core.Types.Base64_kind
            ; media_ref = local_url; response = { response_generation = 0; response_scope = 0 } } in
        let held = [started; made meta.id; delta; link_block] in
-       let control tail =
-         let blocks, outcomes = run_with ~base_url ~upload_files:no_upload
+       let control ?(upload_files = no_upload) tail =
+         let blocks, outcomes = run_with ~base_url ~upload_files
              (held @ tail @ [run_finished]) in
          check bool "control turn settles once" true (outcomes = [Ok ()]);
          blocks
@@ -3285,11 +3285,17 @@ let test_local_media_delivery () =
          [ []; [reply_details ~turn_outcome:Outcome.Input_restart ""]
          ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""; effect_completed] ];
        List.iter (fun receipt ->
-         let blocks = control
+         let uploads = ref 0 in
+         let blocks = control ~upload_files:(accept_files (fun _ -> incr uploads))
              (reply_details ~turn_outcome:Outcome.Continuation_checkpoint "" :: receipt) in
-         check int "checkpoint sends just its status" 1 (List.length blocks);
-         check bool "no duplicate link" false
-           (List.exists (fun block -> contains (json_string block) "https://example.com") blocks))
+         check int "a checkpoint uploads its image once" 1 !uploads;
+         check int "the link and the status" 2 (List.length blocks);
+         check int "the link once" 1
+           (List.length (List.filter (fun block ->
+              contains (json_string block) "https://example.com") blocks));
+         let blocks = control
+             (reply_details ~turn_outcome:Outcome.Awaiting_gate_approval "" :: receipt) in
+         check int "a recorded approval releases no media" 1 (List.length blocks))
          [ []; [effect_completed] ];
        (match Attachment_store.delete_unreferenced store ~sha256:meta.sha256 with
         | Ok true -> ()

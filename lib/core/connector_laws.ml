@@ -480,7 +480,7 @@ let reply_plan outcome text =
     ((match text with
       | Some value -> Answer_text value
       | None -> No_body), Include_media)
-  | Continuation_checkpoint -> (Show_checkpoint, Omit_media)
+  | Continuation_checkpoint -> (Show_checkpoint, Include_media)
   | Input_restart -> (No_body, Omit_media)
   | Terminal_effect_settled -> (No_body, Omit_media)
   | Awaiting_gate_approval -> (Show_approval, Omit_media)

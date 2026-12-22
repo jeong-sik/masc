@@ -1103,8 +1103,7 @@ class AirPlayoutMixin:
         for cue in self.music.gap_songs(ch.id, elapsed):
             # Leave the full recording room, even though a newly admitted
             # conversation or request can bring the next handoff forward.
-            limit = min(self._music_deadline(ch, st, now, end, cue), st.broadcast_day(now)[1],
-                        self.scripts.fill_deadline(ch.id, now))
+            limit = min(self._music_deadline(ch, st, now, end, cue), st.broadcast_day(now)[1])
             if now + cue.seconds > limit:
                 continue
             if used is None:

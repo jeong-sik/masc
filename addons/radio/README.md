@@ -1732,8 +1732,8 @@ The request remains pending and visible to its presenter, even when the
 panel preparation and request reminders appear together. Replies in review,
 revision, live synthesis or the queue still take priority over station filler.
 An approved reply that no speech engine has recorded yet keeps the request but
-not the air. Station songs cover its wait while they leave time for the reply
-and the requested song before the programme ends.
+not the air. Station songs, spots and reports cover its wait while they leave
+time for the reply and the requested song before the programme ends.
 Reserve music skips recordings explicitly selected in
 pending requests, including known equivalents. The presenter still handles
 free-text requests. Reserve music never marks a request as answered.
@@ -3053,14 +3053,17 @@ authorize a review. No editor name or group membership belongs in station data.
    under `[station]` (default 30, from 5 to 600), and each failure makes the
    next pause that much longer. The presenter can speak during these
    attempts. On a scheduled channel station songs can cover the wait, even
-   with `one_song_ahead`, if they leave time for the script before its
-   programme ends. A restart keeps the approval.
+   with `one_song_ahead`, if they leave time for the script and its song
+   before the programme ends. Once the presenter's own pick can no longer play
+   in full, they leave time for its introduction only. A restart keeps the
+   approval.
    The editor can still ask for changes, and the author can still cancel. The
    end of the programme, a closed request, or a guest or newsreader who starts
    hosting another channel withdraws the script as usual. A recording that
    turns out too long for the time left withdraws it with
    `cancellation_reason="no_airtime"`. Approving it again skips the pause and
-   replaces the feedback if there is new feedback. `radio_script_redispatch`
+   needs the same confirmations as the first time. New feedback replaces the
+   decision on record, with its reviewer and time. `radio_script_redispatch`
    refuses it because the review is over.
 
 ### Cite a real report when opening a discussion

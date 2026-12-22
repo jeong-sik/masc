@@ -189,11 +189,17 @@ bpm = 120
     async def test_gap_covers_an_approved_next_song_that_has_no_audio_yet(self):
         self.assertEqual(await self.gap_beside_an_unrecorded_song(221, requested=False), "First")
 
-    async def test_gap_leaves_room_for_the_whole_song_of_an_approved_request(self):
+    async def test_gap_makes_way_for_an_approved_request_that_barely_fits(self):
         # When the gap opens at 16:12:27, the requested song leaves 30 seconds of the programme.
-        # The gap song would take 26 of them, and the introduction needs about ten.
-        left = _kst_ts(18, 0) - (_kst_ts(16, 12) + 27)
-        self.assertEqual(await self.gap_beside_an_unrecorded_song(int(left) - 30, requested=True), "Usual")
+        opens, end, speak = _kst_ts(16, 12) + 27, _kst_ts(18, 0), self.air.voice.synthesize
+        self.assertEqual(await self.gap_beside_an_unrecorded_song(int(end - opens) - 30, requested=True), "First")
+        self.air.voice.synthesize = speak
+        for second in range(1, 31):
+            await self.at(opens + second)
+            await asyncio.gather(*self.air.scripts.recordings.values())
+        song = self.store.current_segment("cinema")
+        self.assertEqual(song["track_id"], "ABCDEFGHIJK")
+        self.assertLessEqual(song["ends_at"], end)
 
     async def test_elapsed_request_hold_does_not_spend_the_requested_master(self):
         t = await self.gap_reel()

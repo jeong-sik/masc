@@ -10471,7 +10471,11 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.voice.synthesize.assert_awaited_once()
 
     async def approve_again(self, ref, *, first, second, meanwhile=lambda: None):
-        """No engine answers the first approval or one more attempt. The same editor approves once more."""
+        """No engine answers the first approval or one more attempt. Another editor approves once more.
+
+        Returns the decision on record and its age at that second approval.
+        """
+        decided = self.now
         self.engine, self.voice.synthesize = self.voice.synthesize, AsyncMock(return_value=(None, 0.0))
         await self.review(EDITOR, **ref, decision="approve", **first)
         meanwhile()
@@ -10479,10 +10483,13 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.voice.synthesize = self.engine
         await self.air.tick()
         self.assertFalse(self.air.scripts.recordings)  # The pause has grown to a minute.
-        self.assertTrue((await self.review(EDITOR, **ref, decision="approve", **second))["awaiting_recording"])
+        self.assertTrue((await self.review("editor-c", **ref, decision="approve", **second))["awaiting_recording"])
         await self.air.tick()
         await asyncio.gather(*self.air.scripts.recordings.values())
-        return await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        done = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(done["state"], "queued")
+        record = done["history"][0]
+        return record["reviewer"], record["feedback"], record["reviewed_at"] - decided
 
     async def question_for_a_guest(self):
         self.air.prepare_panel = True
@@ -10495,15 +10502,28 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.cfg.write_text(STATION.replace("[station]", "[station]\nreview_prepared_replies = true"))
         self.cfg_live.reload_strict()
 
-    async def test_approving_again_records_at_once_and_keeps_the_feedback(self):
+    async def test_approving_again_records_at_once_and_keeps_the_first_decision(self):
         self.review_answers_too()
-        done = await self.approve_again(await self.question_for_a_guest(), first={"feedback": "듣는 법을 묻습니다."}, second={})
-        self.assertEqual((done["state"], done["history"][0]["feedback"]), ("queued", "듣는 법을 묻습니다."))
+        kept = await self.approve_again(await self.question_for_a_guest(), first={"feedback": "듣는 법을 묻습니다."}, second={})
+        self.assertEqual(kept, (EDITOR, "듣는 법을 묻습니다.", 0))
 
     async def test_approving_again_can_add_the_feedback_that_a_new_rule_asks_for(self):
-        done = await self.approve_again(await self.question_for_a_guest(), first={},
-                                        second={"feedback": "듣는 법을 묻습니다."}, meanwhile=self.review_answers_too)
-        self.assertEqual((done["state"], done["history"][0]["feedback"]), ("queued", "듣는 법을 묻습니다."))
+        new = await self.approve_again(await self.question_for_a_guest(), first={},
+                                       second={"feedback": "듣는 법을 묻습니다."}, meanwhile=self.review_answers_too)
+        self.assertEqual(new, ("editor-c", "듣는 법을 묻습니다.", self.cfg_live.station.speech_retry_seconds))
+
+    async def test_approving_again_skips_the_pause_of_an_attempt_under_way(self):
+        ref = await self.draft()
+        answer = await self.hang_recording(ref)
+        await self.review(EDITOR, **ref, decision="approve")
+        engine, self.engine = self.engine, AsyncMock(return_value=(None, 0.0))
+        answer.set()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        self.engine.assert_awaited_once()  # That attempt failed.
+        self.voice.synthesize = engine
+        await self.air.tick()
+        await asyncio.gather(*self.air.scripts.recordings.values())
+        self.assertEqual((await self.call("host-a", "radio_scripts", script_id=ref["script_id"]))["state"], "queued")
 
     async def test_an_attempt_under_way_does_not_undo_a_later_approval(self):
         ref = await self.draft()
@@ -10649,11 +10669,24 @@ models = ["runtime", "eleven_flash_v2_5"]
         limit = self.air.scripts.fill_deadline
         self.assertEqual(limit("main", self.now), math.inf)  # Under review it holds the air by itself.
         await self.approve_in_silence(ref)
-        room = end - self.track["seconds"] - limit("main", self.now)
-        self.assertTrue(6 < room < 20, room)  # The engine will take six seconds for these words.
+        song = end - self.track["seconds"]
+        words = song - limit("main", self.now)
+        self.assertTrue(6 < words < 20, words)  # The engine will take six seconds for these words.
         self.assertEqual(limit("cinema", self.now), math.inf)
+        # The estimate is on the long side, so the limit holds as long as the song alone fits.
+        self.assertEqual(limit("main", song), song - words)
         # A copy that is too late anyway must not cost the station its music as well.
-        self.assertEqual(limit("main", end - self.track["seconds"] - 5), math.inf)
+        self.assertEqual(limit("main", song + 1), math.inf)
+
+    async def test_a_station_song_leaves_time_for_the_presenters_whole_pick_while_it_can(self):
+        end = _kst_ts(23, 59) + 60
+        await self.approve_in_silence(await self.draft())
+        limit = self.air.scripts.fill_deadline
+        song = end - self.track["seconds"]
+        words = song - limit("main", song)
+        self.assertTrue(6 < words < 20, words)
+        # From here on the end of the programme cuts the song. Its introduction still needs time.
+        self.assertEqual(limit("main", song + 1), end - words)
 
     async def test_an_attempt_the_station_refuses_says_why_and_is_repeated(self):
         ref = await self.draft()

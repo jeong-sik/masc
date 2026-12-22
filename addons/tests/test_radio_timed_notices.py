@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 import sqlite3
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -146,6 +147,37 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.now = _kst_ts(23, 59) + 86400 + 60 - 400
         waiting, later = await self.songs_around_a_silent_engine(song, requested=True, silent=60)
         self.assertEqual((waiting, later[:1]), ([], [song]))
+
+    async def request_beside(self, offer, *, left):
+        """A 200 second request is approved with `left` seconds to go, and one recording fails.
+
+        `offer` gives the station something else it could air meanwhile.
+        """
+        self.use(timed_minutes=[0, 30])
+        song, *_ = await self.stock(*[200] * 4)
+        offer()
+        self.now = _kst_ts(23, 59) + 86400 + 60 - left
+        _, later = await self.songs_around_a_silent_engine(song, requested=True, silent=20)
+        self.assertEqual(later[:1], [song])
+
+    async def test_a_station_original_leaves_an_approved_request_its_time(self):
+        theme = StationClip("theme", "T", "main-theme.mp3", 200, 2, Rotation("original", channels=("main",)))
+        await self.request_beside(lambda: self.add_clip(theme), left=300)
+
+    async def test_a_booked_campaign_leaves_an_approved_request_its_time(self):
+        campaign = StationClip("Campaign", "C", "campaign.mp3", 45, None, Rotation("campaign", minute=56))
+        await self.request_beside(lambda: self.add_clip(campaign), left=250)
+
+    async def test_a_report_leaves_an_approved_request_its_time(self):
+        def offer():
+            expires = self.now + 86400
+            clip = StationClip("Weather", "W", "weather-report.mp3", 45, None, Rotation("weather", end=expires))
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3" + bytes(512))
+            self.air.weather.channels = frozenset({"main"})
+            self.air.weather.latest = SimpleNamespace(
+                current=lambda now: now < expires, report=SimpleNamespace(expires=expires),
+                audio=SimpleNamespace(clip=clip), catalog=dict, on_air=dict)
+        await self.request_beside(offer, left=250)
 
     async def test_the_longest_rested_song_returns_when_no_fresh_one_is_left(self):
         self.use(timed_minutes=[0, 30])

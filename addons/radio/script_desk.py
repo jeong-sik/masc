@@ -1517,25 +1517,28 @@ class ScriptDesk:
         return any(self._request_pending(rid) for rid in ids)
 
     def fill_deadline(self, channel: str, now: float) -> float:
-        """When a station song must be over to leave every approved copy without audio its airtime.
-
-        A copy that is too late even without that song sets no limit.
-        """
-        starts = (self._latest_start(row) for row in self._unrecorded(channel))
-        return min((start for start in starts if start >= now), default=math.inf)
+        """When the station's own material must be over to leave every approved copy without audio its airtime."""
+        return min((self._latest_start(row, now) for row in self._unrecorded(channel)), default=math.inf)
 
     @staticmethod
-    def _latest_start(row: Row) -> float:
-        """The last moment this copy can start. It has no recording to measure, so its length is an estimate."""
+    def _latest_start(row: Row, now: float) -> float:
+        """The last moment this copy can start and still play its whole song.
+
+        The words have no recording to measure, so their length is an estimate. It can pass
+        while the real recording would still fit, so the limit holds until the song alone is too long.
+        """
         copy = json.loads(row["copy_json"])
         offer = copy.get("music_offer")
         end = offer["deadline"] if offer else json.loads(row["context_json"]).get("end")
         if end is None:
             return math.inf  # A continuous channel has no deadline.
-        seconds = len(copy["text"]) / SLOWEST_SPEECH_CHARS_PER_SECOND + SPEECH_PADDING_SECONDS + AIR_TICK_SECONDS
-        if copy["recording"] and (offer or copy["request_id"]):
-            seconds += copy["recording"]["seconds"]  # The whole song must fit, not only its introduction.
-        return end - seconds
+        words = len(copy["text"]) / SLOWEST_SPEECH_CHARS_PER_SECOND + SPEECH_PADDING_SECONDS + AIR_TICK_SECONDS
+        song = copy["recording"]["seconds"] if copy["recording"] else 0
+        if now <= end - song:
+            return end - song - words
+        if offer or copy["request_id"]:
+            return math.inf  # This song plays whole or not at all. Nothing is left to protect.
+        return end - words  # The end of the programme can cut the presenter's own pick short.
 
     def check_request_available(self, channel: str, request_id: str, now: float):
         if self.reserved_requests(channel, now, only=request_id):
@@ -1964,7 +1967,7 @@ class ScriptDesk:
         approval = Approval(script_id, revision, actor, grant, note)
         if self._awaiting_recording(row):
             # Approving again asks for the next attempt now. The pause may have grown long.
-            self._keep_approval(approval).due = 0.0
+            self._keep_approval(approval)
             mark_effect()
             return self._summary(self._get(script_id))
         try:
@@ -2028,15 +2031,16 @@ class ScriptDesk:
         now = float(self.air.clock())
         with self.store.transaction():
             row = self.check_approval(approval, now)
-            self._save_approval(approval, now)
-        return self._retakes.setdefault(row["channel"], {}).setdefault(
-            (approval.script_id, approval.revision), _Retake())
+            # Approving again without a word leaves the first decision as it is.
+            if approval.feedback or not self._awaiting_recording(row):
+                self._save_approval(approval, now)
+        # A new entry is due at once. An attempt under way puts its own pause on the old one.
+        retake = self._retakes.setdefault(row["channel"], {})[approval.script_id, approval.revision] = _Retake()
+        return retake
 
     def _save_approval(self, approval: Approval, now: float) -> None:
-        # Approving again keeps the time of the decision, and its feedback unless there is new feedback.
         self.db.execute(
-            """UPDATE radio_script_versions
-               SET reviewer=?, decision=?, feedback=COALESCE(?, feedback), reviewed_at=COALESCE(reviewed_at, ?)
+            """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, reviewed_at=?
                WHERE script_id=? AND revision=?""",
             (approval.reviewer, Verdict.APPROVE, approval.feedback, now, approval.script_id, approval.revision),
         )

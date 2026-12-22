@@ -305,7 +305,7 @@ TOOL_SPECS = {
         "verified_excerpt_id after verifying the source, timing and permission. Approval queues only this revision. "
         "If no speech engine answers, awaiting_recording=true means the approval stands and the station keeps "
         "trying to record it. last_refusal tells why it is not queued yet. There is no need to approve it again. "
-        "Doing so only skips the pause before the next attempt.",
+        "Doing so skips the pause before the next attempt. New feedback then replaces the decision on record.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "verified_excerpt_id": {**STR, "maxLength": 64},
                 "verified_source": BOOL,

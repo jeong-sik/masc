@@ -199,9 +199,9 @@ let read_received path =
   Ok (sha256, turns)
 ;;
 
-(* Memory is written from what the Librarian has read. Knowledge whose
-   evidence lies past that is in no engine's memory at the turn, so a probe
-   for it measures nothing: it could only fail, or only pass. *)
+(* The replayed engine writes from the units before this position alone, so
+   it has nothing from evidence past it. A probe on such evidence could only
+   fail, or only pass. *)
 let evidence_was_read probe = function
   | None -> Error (probe.id ^ ": where the Librarian had read to when its turn opened is not known")
   | Some offset ->
@@ -240,21 +240,19 @@ let captured_blocks turns probe =
 
 (* {1 Verdicts} *)
 
-(* What the judge said about one statement. *)
+(* What the judge said about one statement, as its JSON gives it. *)
 type said =
-  | Holds of { quote : string }
-  | Lacks
-  | No_answer of string
+  | Answered of
+      { holds : bool
+      ; quote : string
+      }
+  | No_answer of string (** Why Codex gave none. *)
 
 let said_json = function
-  | Holds { quote } -> [ "holds", `Bool true; "quote", `String quote ]
-  | Lacks -> [ "holds", `Bool false; "quote", `String "" ]
+  | Answered { holds; quote } -> [ "holds", `Bool holds; "quote", `String quote ]
   | No_answer detail -> [ "error", `String detail ]
 ;;
 
-(* The contract asks for an empty quote when the blocks do not give the
-   knowledge. An answer that says so and still quotes a passage contradicts
-   itself, so it is no verdict. *)
 let said_of_json row =
   match field "error" row with
   | Ok (_ : Yojson.Safe.t) ->
@@ -263,27 +261,33 @@ let said_of_json row =
   | Error (_ : string) ->
     let* holds = bool_field "holds" row in
     let* quote = string_field "quote" row in
-    (match holds with
-     | true -> Ok (Holds { quote })
-     | false when is_blank quote -> Ok Lacks
-     | false -> Error "holds is false, yet a passage is quoted")
+    Ok (Answered { holds; quote })
 ;;
 
-(* Whether the judge's answer is the expected one, or why it is no verdict. A
-   [Holds] must quote one block's text byte for byte: that catches a judge
-   that invents a passage. *)
-let verdict statement said =
-  let given =
-    match said with
-    | No_answer detail -> Error detail
-    | Holds { quote } ->
-      if quoted statement.blocks quote then Ok true else Error "quote not in the blocks"
-    | Lacks -> Ok false
-  in
-  Result.map
-    (fun given ->
-       match statement.expect with
-       | Present -> given
-       | Absent -> not given)
-    given
+type verdict =
+  | Right (** The expected answer with its support. *)
+  | Wrong (** The other answer. *)
+  | Unsupported of string (** The expected answer, and what its support lacks. *)
+  | Unanswered of string
+
+(* The support is what the contract asks for: a passage of one block, byte
+   for byte, with a yes, and no passage with a no. Only the expected answer
+   needs it. A judge that finds a secret and misquotes it has found it, so
+   the other answer counts as it stands. Asking an [Unsupported] statement
+   again therefore never turns [Wrong] into [Right]. *)
+let verdict statement = function
+  | No_answer detail -> Unanswered detail
+  | Answered { holds; quote } ->
+    (match statement.expect, holds with
+     | Present, false | Absent, true -> Wrong
+     | Present, true ->
+       if quoted statement.blocks quote then Right else Unsupported "quote not in the blocks"
+     | Absent, false ->
+       if is_blank quote then Right else Unsupported "holds is false, yet a passage is quoted")
+;;
+
+(* Why a probe's statement cannot be scored yet. *)
+let unsettled = function
+  | Right | Wrong -> None
+  | Unsupported detail | Unanswered detail -> Some detail
 ;;

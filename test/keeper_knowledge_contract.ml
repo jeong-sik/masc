@@ -1,11 +1,12 @@
 (** The contract of the Keeper knowledge evaluation (RFC
     a-keeper-keeps-knowledge-until-its-source-ends §5.5).
 
-    The contract file holds everything the judge model reads apart from the
-    case itself: the prompt, the layout of a memory block and the answer
-    schema, with the calibration bar and the targets. Its SHA-256 is pinned
-    here and in the RFC, and no command reads another contract. The cases
-    are in {!Keeper_knowledge_case}. *)
+    The contract file holds everything the commands send the judge model
+    apart from the case itself: the prompt, the layout of a memory block and
+    the answer schema, with the calibration bar and the targets. Its SHA-256
+    is pinned here and in the RFC, and no command reads another contract.
+    What Codex adds to a request is outside it (RFC §5.5). The cases are in
+    {!Keeper_knowledge_case}. *)
 
 open Keeper_knowledge_json
 

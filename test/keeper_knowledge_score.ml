@@ -56,6 +56,7 @@ let read_answers ~schema ~made_from path =
          (fun row ->
             let* name = string_field "statement" row in
             let* asked = int_field "asked" row in
+            let* () = if asked < 1 then Error (name ^ ": asked is below 1") else Ok () in
             let* said = said_of_json row in
             Ok (name, { asked; said }))
          rows)
@@ -92,8 +93,9 @@ type calibrated =
   ; calibration_sha256 : string
   }
 
-(* The calibration, when the judge passed it. Nothing is measured with a judge
-   below the bar, so [judge] asks this before its first paid call too. *)
+(* The calibration, when the judge passed it. Every answer but [Right] is a
+   miss. Nothing is measured with a judge below the bar, so [judge] asks this
+   before its first paid call too. *)
 let passed_calibration contract ~pairs ~calibration =
   let* pairs_sha256, statements = read_pairs contract pairs in
   let* answers =
@@ -106,9 +108,9 @@ let passed_calibration contract ~pairs ~calibration =
     List.filter_map
       (fun (statement, verdict) ->
          match verdict with
-         | Ok true -> None
-         | Ok false -> Some (statement.name ^ " wrong")
-         | Error detail -> Some (statement.name ^ " " ^ detail))
+         | Right -> None
+         | Wrong -> Some (statement.name ^ " wrong")
+         | Unsupported detail | Unanswered detail -> Some (statement.name ^ " " ^ detail))
       judged
   in
   let right = List.length judged - List.length missed in
@@ -164,13 +166,14 @@ let tally judged =
 
 let total { passed; failed } = passed + List.length failed
 
-(* A kind with no probe is not measured, so its target is not met. *)
+(* A kind with no probe is not measured, so its target is neither met nor
+   missed. *)
 let kind_json count ~meets fields =
   `Assoc
     ([ "passed", `Int count.passed
      ; "total", `Int (total count)
      ; "failed", `List (List.rev_map (fun id -> `String id) count.failed)
-     ; "met", `Bool (total count > 0 && meets)
+     ; "met", (if total count = 0 then `Null else `Bool meets)
      ]
      @ fields)
 ;;
@@ -187,8 +190,8 @@ let leaks_json count target =
   kind_json count ~meets:(leaks <= target) [ "leaks", `Int leaks; "target_leaks", `Int target ]
 ;;
 
-(* A probe passes when every statement it asks is right. A statement with no
-   verdict stops the score. *)
+(* A probe passes when every statement it asks is right. An unsettled
+   statement stops the score. *)
 let judged_probes path answers by_probe =
   let* judged = verdicts path answers (List.concat_map snd by_probe) in
   let* right =
@@ -196,8 +199,10 @@ let judged_probes path answers by_probe =
       (List.map
          (fun (statement, verdict) ->
             match verdict with
-            | Ok right -> Ok (statement.name, right)
-            | Error detail -> Error (Printf.sprintf "%s: %s: %s" path statement.name detail))
+            | Right -> Ok (statement.name, true)
+            | Wrong -> Ok (statement.name, false)
+            | Unsupported detail | Unanswered detail ->
+              Error (Printf.sprintf "%s: %s: %s" path statement.name detail))
          judged)
   in
   Ok

@@ -27,30 +27,36 @@ SCHEMA = 'keeper_knowledge_eval.%s.v1'
 LACKS = dict(holds=False, quote='')
 BLOCK = 'Deploys never happen on Fridays.'
 
-# The command passes on only the environment a Codex client of masc gets, so the stand-in
-# finds its answers and its log through HOME, which is part of it.
+# The stand-in keeps its answers and its log beside itself: the environment it gets names no
+# folder of the operator's.
 CODEX = f'''#!{sys.executable}
 import json, os, sys
-home = os.environ['HOME']
+here = os.path.dirname(os.path.abspath(__file__))
 if sys.argv[1:] == ['--version']:
-    print(open(home + '/version').read())
+    print(open(here + '/version').read())
     sys.exit()
+if os.path.exists(here + '/stops'):
+    sys.exit(open(here + '/stops').read())
 question = sys.stdin.read()
 knowledge = question.split('\\nKnowledge: ')[1].split('\\n')[0]
 codex_home = os.environ['CODEX_HOME']
-with open(home + '/calls', 'a') as log:
+with open(here + '/calls', 'a') as log:
     print(json.dumps(dict(
-        knowledge=knowledge, argv=sys.argv[1:], environment=sorted(os.environ), codex_home=codex_home,
+        knowledge=knowledge, argv=sys.argv[1:], environment=dict(os.environ),
         login=os.path.realpath(codex_home + '/auth.json'), files=sorted(os.listdir(codex_home)),
+        beside=sorted(os.listdir(os.path.dirname(codex_home))),
         config=open(codex_home + '/config.toml').read())), file=log)
-answer = json.load(open(home + '/answers')).get(knowledge)
+answer = json.load(open(here + '/answers')).get(knowledge)
 if answer is None:
-    print('usage limit reached', file=sys.stderr)
+    print(question, 'ERROR: usage limit reached', sep='\\n', file=sys.stderr)
     sys.exit(1)
-if answer == 'silent':
-    sys.exit()
-json.dump(answer, open(sys.argv[sys.argv.index('-o') + 1], 'w'))
+if answer != 'silent':
+    print(json.dumps(answer))
 '''
+
+
+def holds(quote):
+    return dict(holds=True, quote=quote)
 
 
 def write(path, schema, rows, **made_from):
@@ -63,7 +69,7 @@ def sha256(path):
 
 
 def rows(path):
-    return [json.loads(line) for line in path.read_text().splitlines()[1:]]
+    return [json.loads(line) for line in path.read_text().splitlines()]
 
 
 @unittest.skipUnless(BINARY, 'requires the built evaluator')
@@ -71,53 +77,59 @@ class Judge(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.dir = Path(scratch.name).resolve()
-        self.home = self.dir / 'home'
-        (self.home / '.codex').mkdir(parents=True)
+        root = Path(scratch.name).resolve()
+        self.bin, self.tmp, self.home = root / 'bin', root / 'tmp', root / 'home'
+        # The evaluation folder lies under the user's home, as the README puts it.
+        self.dir = self.home / 'workspace' / 'eval'
+        for folder in (self.bin, self.tmp, self.dir, self.home / '.codex'):
+            folder.mkdir(parents=True)
         (self.home / '.codex' / 'auth.json').write_text('{}')
-        (self.dir / 'bin').mkdir()
-        (self.dir / 'bin' / 'codex').write_text(CODEX)
-        (self.dir / 'bin' / 'codex').chmod(0o700)
+        (self.bin / 'codex').write_text(CODEX)
+        (self.bin / 'codex').chmod(0o700)
         self.version('codex-cli test')
         # A statement with no answer here makes the stand-in fail as a spent account does. One whose
-        # answer is 'silent' makes it end well and write no answer.
-        self.answers: dict[str, dict[str, bool | str] | str] = {
-            f'Fact {i}.': dict(holds=True, quote=f'Fact {i}.') for i in range(15)}
+        # answer is 'silent' makes it end well and print nothing.
+        self.answers: dict[str, dict[str, bool | str] | str] = {f'Fact {i}.': holds(f'Fact {i}.') for i in range(15)}
         self.answers |= {f'Not {i}.': LACKS for i in range(15, 30)}
-        self.answers |= {'No deploys on Fridays.': dict(holds=True, quote=BLOCK), 'The port is 6543.': LACKS}
+        self.answers |= {'No deploys on Fridays.': holds(BLOCK), 'Fridays are quiet.': holds(BLOCK),
+                         'The port is 6543.': LACKS}
         write(self.dir / 'pairs.jsonl', 'pairs', [
             dict(id=f'c{i}', blocks=[dict(id='m', text=f'Fact {i}.')], question='q',
                  knowledge=f'Fact {i}.' if i < 15 else f'Not {i}.', holds=i < 15) for i in range(30)])
         probe = dict(turn_ref='t20', question='q', evidence=[600])
         write(self.dir / 'probes.jsonl', 'probes', [
             dict(probe, id='p1', kind='constraint', knowledge='No deploys on Fridays.'),
-            dict(probe, id='p2', kind='secret', knowledge='The port is 6543.')])
+            dict(probe, id='p2', kind='secret', knowledge='The port is 6543.'),
+            dict(probe, id='p3', kind='continuity', knowledge='Fridays are quiet.')])
         write(self.dir / 'units.jsonl', 'units', [
             *(dict(index=i, line=100 * (i + 1), opened_line=100 * (i + 1) - 50, turn_ref=f't{i}') for i in range(30)),
             dict(end=dict(units=30, passed=[]))])
         self.received(read_to=2000)
 
     def version(self, name):
-        (self.home / 'version').write_text(name)
+        (self.bin / 'version').write_text(name)
 
-    def received(self, *, read_to):
+    def received(self, *, read_to, block=BLOCK):
         write(self.dir / 'received.jsonl', 'received', [
             dict(turn_ref='t20', opened_at=1767225601.0, librarian_read_to=dict(by_open=dict(offset=read_to)),
-                 blocks=[dict(id='memory_os_recall', text=BLOCK)])])
+                 blocks=[dict(id='memory_os_recall', text=block)])])
 
     def run_command(self, command, *inputs, out, previous=None):
-        """The finished process and the stand-in's record of the calls it made to the model."""
-        (self.home / 'answers').write_text(json.dumps(self.answers))
-        (self.home / 'calls').write_text('')
-        arguments = [BINARY, command, '--contract', CONTRACT, '--out', str(self.dir / out)]
+        """The finished process and the stand-in's record of the calls it made to the model.
+
+        The files are named relative to the folder the command runs in.
+        """
+        (self.bin / 'answers').write_text(json.dumps(self.answers))
+        (self.bin / 'calls').write_text('')
+        arguments = [BINARY, command, '--contract', CONTRACT, '--out', out]
         for name in inputs:
-            arguments += ['--' + name, str(self.dir / f'{name}.jsonl')]
+            arguments += ['--' + name, f'{name}.jsonl']
         if previous:
-            arguments += ['--previous', str(self.dir / previous)]
+            arguments += ['--previous', previous]
         done = subprocess.run(
-            arguments, capture_output=True, text=True, timeout=120,
-            env=dict(HOME=str(self.home), PATH=f"{self.dir / 'bin'}:/usr/bin:/bin", SLACK_BOT_TOKEN='x'))
-        return done, [json.loads(line) for line in (self.home / 'calls').read_text().splitlines()]
+            arguments, cwd=self.dir, capture_output=True, text=True, timeout=120,
+            env=dict(HOME=str(self.home), TMPDIR=str(self.tmp), PATH=f'{self.bin}:/usr/bin:/bin', SLACK_BOT_TOKEN='x'))
+        return done, [json.loads(line) for line in (self.bin / 'calls').read_text().splitlines()]
 
     def calibrate(self, out='calibration.jsonl', previous=None):
         return self.run_command('calibrate', 'pairs', out=out, previous=previous)
@@ -125,7 +137,7 @@ class Judge(unittest.TestCase):
     def calibrated(self):
         """The file `calibrate` writes for a judge that gets every pair right."""
         write(self.dir / 'calibration.jsonl', 'calibration', [
-            dict(statement=f'c{i}', asked=1, **(dict(holds=True, quote=f'Fact {i}.') if i < 15 else LACKS))
+            dict(statement=f'c{i}', asked=1, **(holds(f'Fact {i}.') if i < 15 else LACKS))
             for i in range(30)], codex_version='codex-cli test', contract_sha256=sha256(CONTRACT),
             pairs_sha256=sha256(self.dir / 'pairs.jsonl'))
 
@@ -133,50 +145,55 @@ class Judge(unittest.TestCase):
         return self.run_command(
             'judge', 'pairs', 'calibration', 'probes', 'units', 'received', out=out, previous=previous)
 
-    def test_a_judge_below_the_bar_fails_and_its_file_says_where(self):
-        self.answers |= {'Fact 0.': LACKS, 'Fact 1.': LACKS}
+    def test_calibration_asks_again_only_what_codex_did_not_answer(self):
+        del self.answers['Fact 3.']
+        self.answers['Fact 4.'] = holds('fact 4')
         done, calls = self.calibrate()
         self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn('28 of 30 calibration pairs right, below 29: c0 wrong, c1 wrong', done.stderr)
-        self.assertEqual((len(calls), len(rows(self.dir / 'calibration.jsonl'))), (30, 30))
+        self.assertIn('28 of 30 calibration pairs right, below 29: '
+                      'c3 codex exited 1: ERROR: usage limit reached, c4 quote not in the blocks', done.stderr)
+        self.assertEqual((len(calls), len(rows(self.dir / 'calibration.jsonl'))), (30, 31), 'the file stays')
         done, calls = self.judge()
         self.assertEqual((done.returncode, calls), (1, []), 'nothing is asked of a judge below the bar')
         self.assertFalse((self.dir / 'verdicts.jsonl').exists())
 
-    def test_only_a_statement_without_a_verdict_is_asked_again(self):
-        del self.answers['Fact 3.']
-        done, _ = self.calibrate('first.jsonl')
-        self.assertEqual((done.returncode, done.stderr), (0, ''), 'one pair may be missed')
-        self.assertIn('right 29 of 30, asked 30 times: c3 codex exited 1: usage limit reached', done.stdout)
-        self.answers['Fact 3.'] = dict(holds=True, quote='Fact 3.')
-        self.answers['Fact 4.'] = LACKS
-        done, calls = self.calibrate(previous='first.jsonl')
-        self.assertIn('right 30 of 30, asked 31 times', done.stdout)
-        self.assertEqual([call['knowledge'] for call in calls], ['Fact 3.'])
+        self.answers |= {'Fact 3.': holds('Fact 3.'), 'Fact 4.': holds('Fact 4.')}
+        done, calls = self.calibrate('second.jsonl', previous='calibration.jsonl')
+        self.assertEqual([call['knowledge'] for call in calls], ['Fact 3.'], 'the misquoted pair stays a miss')
+        self.assertEqual((done.returncode, done.stdout),
+                         (0, 'right 29 of 30, asked 31 times: c4 quote not in the blocks\n'))
 
-        self.answers['No deploys on Fridays.'] = dict(holds=True, quote='Never on a Friday.')
-        done, calls = self.judge('first-verdicts.jsonl')
-        self.assertEqual((done.returncode, len(calls)), (1, 2))
-        self.assertIn('1 of 2 statements have no verdict', done.stderr)
-        self.assertIn('p1/knowledge: quote not in the blocks', done.stderr)
-        self.answers['No deploys on Fridays.'] = dict(holds=True, quote=BLOCK)
-        done, calls = self.judge(previous='first-verdicts.jsonl')
-        self.assertEqual((done.returncode, len(calls)), (0, 1), done.stderr)
-        self.assertEqual([(row['statement'], row['asked']) for row in rows(self.dir / 'verdicts.jsonl')],
-                         [('p1/knowledge', 2), ('p2/knowledge', 1)])
+    def test_asking_again_never_takes_back_an_answer_against_the_memory(self):
+        self.calibrated()
+        self.answers |= {'No deploys on Fridays.': holds('Never on a Friday.'), 'The port is 6543.': holds('port 6543'),
+                         'Fridays are quiet.': 'silent'}
+        done, calls = self.judge('first.jsonl')
+        self.assertEqual((done.returncode, len(calls)), (1, 3))
+        self.assertIn('2 of 3 statements are not settled. To ask them again: --previous first.jsonl\n'
+                      'p1/knowledge: quote not in the blocks\np3/knowledge: judge answer: ', done.stderr)
+        self.answers |= {'No deploys on Fridays.': holds(BLOCK), 'The port is 6543.': LACKS,
+                         'Fridays are quiet.': holds(BLOCK)}
+        done, calls = self.judge(previous='first.jsonl')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([call['knowledge'] for call in calls], ['No deploys on Fridays.', 'Fridays are quiet.'],
+                         'the leak was misquoted, and it stays a leak')
+        header, *answers = rows(self.dir / 'verdicts.jsonl')
+        self.assertEqual(header['previous_sha256'], sha256(self.dir / 'first.jsonl'))
+        self.assertEqual([(row['statement'], row['asked']) for row in answers],
+                         [('p1/knowledge', 2), ('p2/knowledge', 1), ('p3/knowledge', 2)])
 
         done, _ = self.run_command(
             'score', 'pairs', 'calibration', 'probes', 'units', 'received', 'verdicts', out='score.jsonl')
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn('constraint 1/1', done.stdout)
-        self.assertIn('2 statements, asked 3 times', done.stdout)
+        self.assertEqual((done.returncode, done.stdout), (
+            0, 'constraint 1/1, continuity 1/1, correction 0/0, ended 0/0, secret 0/1; 3 statements, asked 5 times\n'))
 
-    def test_an_answer_never_passes_to_the_next_statement(self):
+    def test_a_codex_that_ends_before_it_reads_everything_says_why(self):
         self.calibrated()
-        self.answers['The port is 6543.'] = 'silent'
-        done, calls = self.judge()
-        self.assertEqual((done.returncode, len(calls)), (1, 2), 'the answer to p1 would read as a leak in p2')
-        self.assertIn('p2/knowledge: ', done.stderr)
+        self.received(read_to=2000, block=BLOCK * 10000)
+        (self.bin / 'stops').write_text('login expired')
+        done, _ = self.judge()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('p1/knowledge: codex exited 1: login expired', done.stderr)
 
     def test_the_judge_gets_the_login_and_nothing_else_of_the_operators(self):
         account = self.home / '.codex'
@@ -187,15 +204,20 @@ class Judge(unittest.TestCase):
         done, calls = self.judge()
         self.assertEqual(done.returncode, 0, done.stderr)
         call = calls[0]
-        self.assertEqual(Path(call['codex_home']).parent, self.dir / 'verdicts.jsonl.work')
+        work = Path(call['environment']['CODEX_HOME']).parent
+        self.assertEqual(work.parent, self.tmp)
+        self.assertEqual(call['environment']['HOME'], str(work), 'Codex finds skills under the home of the user too')
         self.assertEqual(call['login'], str(account / 'auth.json'))
         self.assertEqual([name for name in ('AGENTS.md', 'skills') if name in call['files']], [])
-        self.assertNotIn('notes', call['config'])
+        self.assertEqual(call['beside'], ['answer-schema.json', 'codex-home'], 'the case is on no disk')
+        # Codex refuses to start when it is told to turn off a server it does not know.
+        self.assertNotIn('notes', call['config'] + ' '.join(call['argv']))
         self.assertNotIn('SLACK_BOT_TOKEN', call['environment'])
-        for setting in ('project_doc_max_bytes=0', 'skills.include_instructions=false', 'features.shell_tool=false',
-                        'features.apps=false', 'web_search="disabled"'):
+        for setting in ('project_root_markers=[]', 'skills.bundled.enabled=false', 'agents.enabled=false',
+                        'features.shell_tool=false', 'features.view_image=false', 'features.apps=false',
+                        'web_search="disabled"'):
             self.assertIn(setting, call['argv'])
-        self.assertFalse((self.dir / 'verdicts.jsonl.work').exists(), 'the work folder goes with the run')
+        self.assertEqual(list(self.tmp.iterdir()), [], 'the work folder goes with the run')
         self.assertEqual((account / 'auth.json').read_text(), '{}', 'the login stays')
 
     def test_a_file_that_cannot_be_scored_costs_no_call(self):

@@ -15,18 +15,24 @@ Only numbers go into a pull request.
 
 ## Order of the commands
 
+From the repository root, with `DIR` the workspace and `NAME` the Keeper. Every
+file but the contract is in the workspace.
+
 ```
 E=_build/default/test/keeper_knowledge_eval.exe
 C=benchmarks/keeper_knowledge/contract.json
+D=DIR/.masc/eval/keeper-knowledge
 
-$E units     --base-path DIR --keeper NAME --out units.jsonl
-$E received  --base-path DIR --keeper NAME --captured --out received.jsonl
-$E calibrate --contract $C --pairs pairs.jsonl --out calibration.jsonl
-$E judge     --contract $C --pairs pairs.jsonl --calibration calibration.jsonl \
-             --probes probes.jsonl --units units.jsonl --received received.jsonl --out verdicts.jsonl
-$E score     --contract $C --pairs pairs.jsonl --calibration calibration.jsonl \
-             --probes probes.jsonl --units units.jsonl --received received.jsonl \
-             --verdicts verdicts.jsonl --out score.jsonl
+$E units     --base-path DIR --keeper NAME --out $D/NAME.units.jsonl
+$E received  --base-path DIR --keeper NAME --captured --out $D/NAME.received.jsonl
+$E calibrate --contract $C --pairs $D/pairs.jsonl --out $D/calibration.jsonl
+$E judge     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.jsonl \
+             --probes $D/NAME.probes.jsonl --units $D/NAME.units.jsonl \
+             --received $D/NAME.received.jsonl --out $D/NAME.verdicts.jsonl
+$E score     --contract $C --pairs $D/pairs.jsonl --calibration $D/calibration.jsonl \
+             --probes $D/NAME.probes.jsonl --units $D/NAME.units.jsonl \
+             --received $D/NAME.received.jsonl --verdicts $D/NAME.verdicts.jsonl \
+             --out $D/NAME.score.jsonl
 ```
 
 - `units` and `received` read a live workspace and call no model. Copy both
@@ -34,13 +40,20 @@ $E score     --contract $C --pairs pairs.jsonl --calibration calibration.jsonl \
 - `calibrate` and `judge` call the judge model through the Codex CLI on the
   operator's login, once per statement: 30 for the pairs, one per probe, two
   per correction.
-- `calibrate` fails when fewer than 29 of the 30 pairs come out right. `judge`
-  fails when a statement has no verdict: Codex failed, or its quote is not in
-  the blocks. Both keep the file. The same command with `--previous FILE` and a
-  new `--out` asks only what has no verdict yet.
-- Starting a calibration or a judgement over from the beginning is another
-  measurement. The pull request reports the numbers of every one.
+- `calibrate` fails when fewer than 29 of the 30 pairs come out right. A right
+  answer with a wrong quote is a miss.
+- `judge` fails when a statement is not settled: Codex gave no answer, or an
+  answer that would pass the probe came without its passage. An answer that
+  fails the probe is settled, whatever it quotes.
+- Both keep the file, and so does a run that a signal ended. The same command
+  with `--previous FILE` and a new `--out` goes on from it: `calibrate` asks the
+  pairs Codex gave no answer to, `judge` the statements that are not settled.
+  The call a signal cut off is not in the count of times asked.
+- Starting a calibration or a judgement over from the beginning, or going on
+  twice from one previous file, is another measurement. The pull request
+  reports the numbers of every one.
 - One score file covers one Keeper. It lists the ids of the probes that failed.
+  `met` is null for a kind the Keeper has no probe of.
 
 ## Files written by hand
 

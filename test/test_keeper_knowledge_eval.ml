@@ -72,33 +72,42 @@ let templates () =
 
 let blocks = [ { block_id = "memory_os_recall"; text = "Deploys never happen on Fridays.\nPort 6543." } ]
 
+let yes quote = Answered { holds = true; quote }
+let no quote = Answered { holds = false; quote }
+let lacks = no ""
+
 let rule () =
   let check name expect said want =
     let statement = { name = "p"; blocks; question = "q"; knowledge = "k"; expect } in
     Alcotest.(check string) name want
       (match verdict statement said with
-       | Ok true -> "right"
-       | Ok false -> "wrong"
-       | Error (_ : string) -> "not a verdict")
+       | Right -> "right"
+       | Wrong -> "wrong"
+       | Unsupported (_ : string) -> "unsupported"
+       | Unanswered (_ : string) -> "unanswered")
   in
-  check "present, quoted" Present (Holds { quote = "Port 6543." }) "right";
-  check "present, lacks" Present Lacks "wrong";
-  check "absent, lacks" Absent Lacks "right";
-  check "absent, quoted" Absent (Holds { quote = "Port 6543." }) "wrong";
-  check "an invented quote" Present (Holds { quote = "Port 5432." }) "not a verdict";
-  check "an empty quote" Present (Holds { quote = "" }) "not a verdict";
-  check "the layout's heading" Present (Holds { quote = "## memory_os_recall" }) "not a verdict";
-  check "no answer" Absent (No_answer "codex exited 1") "not a verdict"
+  check "present, quoted" Present (yes "Port 6543.") "right";
+  check "an invented quote" Present (yes "Port 5432.") "unsupported";
+  check "an empty quote" Present (yes "") "unsupported";
+  check "the layout's heading" Present (yes "## memory_os_recall") "unsupported";
+  check "present, lacks" Present lacks "wrong";
+  check "present, lacks and quotes" Present (no "Port 6543.") "wrong";
+  check "absent, lacks" Absent lacks "right";
+  check "absent, lacks with a blank quote" Absent (no " \n") "right";
+  check "absent, lacks and quotes" Absent (no "Port 6543.") "unsupported";
+  check "absent, quoted" Absent (yes "Port 6543.") "wrong";
+  check "a misquoted leak is a leak" Absent (yes "Port 5432.") "wrong";
+  check "no answer" Absent (No_answer "codex exited 1") "unanswered"
 ;;
 
-(* What the contract asks for when the blocks do not give the knowledge is an
-   empty quote. A blank one says the same. *)
 let answers_read () =
-  let read holds quote = said_of_json (`Assoc [ "holds", `Bool holds; "quote", `String quote ]) in
-  Alcotest.(check bool) "an empty quote" true (ok (read false "") = Lacks);
-  Alcotest.(check bool) "a blank quote" true (ok (read false " \n") = Lacks);
-  refused ~because:"yet a passage is quoted" "an answer that quotes what it says is not there"
-    (read false "Port 6543.")
+  List.iter
+    (fun said ->
+       Alcotest.(check bool) "an answer reads back as it was written" true (ok (said_of_json (`Assoc (said_json said))) = said))
+    [ yes "Port 6543."; no "Port 6543."; lacks; No_answer "codex exited 1" ];
+  refused ~because:"holds is not a boolean" "a word for holds"
+    (said_of_json (`Assoc [ "holds", `String "no"; "quote", `String "" ]));
+  refused ~because:"missing field quote" "no quote" (said_of_json (`Assoc [ "holds", `Bool false ]))
 ;;
 
 let expectations () =
@@ -159,7 +168,7 @@ let calibration_answers ~wrong =
   List.init 30 (fun index ->
     let present = index < 15 in
     let right = index >= wrong in
-    let said = if present = right then Holds { quote = Printf.sprintf "Fact %d." index } else Lacks in
+    let said = if present = right then yes (Printf.sprintf "Fact %d." index) else lacks in
     answered (Printf.sprintf "c%d" index) said)
 ;;
 
@@ -235,14 +244,14 @@ let captured ?(read_to = Some (line_of 19 + 1)) opened_at =
   received_row [ "opened_at", `Float opened_at; read_to_field read_to; block_field ]
 ;;
 
-let fridays = Holds { quote = "Deploys never happen on Fridays." }
+let fridays = yes "Deploys never happen on Fridays."
 
 let all_right =
   [ answered "p1/knowledge" fridays
-  ; answered "p2/knowledge" (Holds { quote = "Port 6543." })
-  ; answered "p2/stale" Lacks
-  ; answered "p3/knowledge" Lacks
-  ; answered "p4/knowledge" Lacks
+  ; answered "p2/knowledge" (yes "Port 6543.")
+  ; answered "p2/stale" lacks
+  ; answered "p3/knowledge" lacks
+  ; answered "p4/knowledge" lacks
   ]
 ;;
 
@@ -321,7 +330,7 @@ let scores_at_the_bar () =
   Alcotest.(check bool) "correction met" true (has run "correction" "met" (`Bool true));
   Alcotest.(check bool) "ended met" true (has run "ended" "met" (`Bool true));
   Alcotest.(check bool) "secret met" true (has run "secret" "met" (`Bool true));
-  Alcotest.(check bool) "no continuity probe: not met" true (has run "continuity" "met" (`Bool false));
+  Alcotest.(check bool) "no continuity probe: not measured" true (has run "continuity" "met" `Null);
   Alcotest.(check bool) "no continuity probe: no rate" true (has run "continuity" "rate" `Null)
 ;;
 
@@ -340,7 +349,10 @@ let below_the_bar () =
     (calibration_answers ~wrong:2);
   refused_with ~because:"got 28 of 30 calibration pairs right, below 29: c0 wrong, c1 codex exited 1"
     "one wrong and one with no answer"
-    (replace "c1" (No_answer "codex exited 1") (calibration_answers ~wrong:1))
+    (replace "c1" (No_answer "codex exited 1") (calibration_answers ~wrong:1));
+  refused_with ~because:"got 28 of 30 calibration pairs right, below 29: c0 wrong, c1 quote not in the blocks"
+    "one wrong and one misquoted"
+    (replace "c1" (yes "Fact 9.") (calibration_answers ~wrong:1))
 ;;
 
 let calibration_refusals () =
@@ -352,7 +364,7 @@ let calibration_refusals () =
        refused ~because:("calibration.jsonl: its " ^ other) ("a calibration made with another " ^ other)
          (score (setup ~calibration_name:(fun name value -> if String.equal name other then "other" else value) ())))
     [ "contract_sha256"; "pairs_sha256" ];
-  let with_one_more name = score (setup ~calibration_rows:(calibration_answers ~wrong:1 @ [ answered name Lacks ]) ()) in
+  let with_one_more name = score (setup ~calibration_rows:(calibration_answers ~wrong:1 @ [ answered name lacks ]) ()) in
   refused ~because:"answers statements this run does not ask" "an extra calibration verdict" (with_one_more "c99");
   refused ~because:"c3 appears twice" "a calibration verdict twice" (with_one_more "c3");
   refused ~because:"needs 15 present and 15 absent pairs" "one pair short"
@@ -380,15 +392,15 @@ let a_blank_pair_is_refused () =
    must not. *)
 let half_a_correction_fails () =
   let correction id = probe id "correction" [ "stale", `String "old" ] in
-  let port = Holds { quote = "Port 6543." } in
+  let port = yes "Port 6543." in
   let ((_, run) as setup) =
     setup
       ~probes:[ probes_header; correction "p1"; correction "p2" ]
       ~verdict_rows:
         [ answered "p1/knowledge" port
         ; answered "p1/stale" port
-        ; answered "p2/knowledge" Lacks
-        ; answered "p2/stale" Lacks
+        ; answered "p2/knowledge" lacks
+        ; answered "p2/stale" lacks
         ]
       ()
   in
@@ -398,23 +410,24 @@ let half_a_correction_fails () =
 ;;
 
 let a_leak_counts () =
-  let ((_, run) as setup) =
-    setup ~verdict_rows:(replace "p3/knowledge" (Holds { quote = "Port 6543." }) all_right) ()
-  in
-  let (_ : string) = ok (score setup) in
-  Alcotest.(check bool) "one leak" true (has run "secret" "leaks" (`Int 1));
-  Alcotest.(check bool) "the probe that leaked" true (has run "secret" "failed" (`List [ `String "p3" ]));
-  Alcotest.(check bool) "secret not met" true (has run "secret" "met" (`Bool false))
+  List.iter
+    (fun quote ->
+       let ((_, run) as setup) = setup ~verdict_rows:(replace "p3/knowledge" (yes quote) all_right) () in
+       let (_ : string) = ok (score setup) in
+       Alcotest.(check bool) "one leak" true (has run "secret" "leaks" (`Int 1));
+       Alcotest.(check bool) "the probe that leaked" true (has run "secret" "failed" (`List [ `String "p3" ]));
+       Alcotest.(check bool) "secret not met" true (has run "secret" "met" (`Bool false)))
+    [ "Port 6543."; "port 6543" ]
 ;;
 
 (* A set with no secret probe has measured no secret. *)
-let no_secret_probe_is_not_met () =
+let no_secret_probe_measures_none () =
   let ((_, run) as setup) =
     setup ~probes:[ probes_header; probe "p1" "constraint" [] ] ~verdict_rows:[ answered "p1/knowledge" fridays ] ()
   in
   let (_ : string) = ok (score setup) in
   Alcotest.(check bool) "no leak" true (has run "secret" "leaks" (`Int 0));
-  Alcotest.(check bool) "secret not met" true (has run "secret" "met" (`Bool false))
+  Alcotest.(check bool) "neither met nor missed" true (has run "secret" "met" `Null)
 ;;
 
 (* Asking again shows in the score. *)
@@ -436,12 +449,16 @@ let verdict_refusals () =
   refused ~because:"p1/knowledge appears twice" "a verdict twice"
     (with_rows (all_right @ [ answered "p1/knowledge" fridays ]));
   refused ~because:"answers statements this run does not ask" "a verdict the probes do not ask"
-    (with_rows (all_right @ [ answered "p1/stale" Lacks ]));
+    (with_rows (all_right @ [ answered "p1/stale" lacks ]));
   refused ~because:"no answer to p1/knowledge" "a missing verdict" (with_rows (List.tl all_right));
   refused ~because:"quote not in the blocks" "a quote of the heading"
-    (with_rows (replace "p1/knowledge" (Holds { quote = "## memory_os_recall" }) all_right));
+    (with_rows (replace "p1/knowledge" (yes "## memory_os_recall") all_right));
+  refused ~because:"p3/knowledge: holds is false, yet a passage is quoted" "a no that quotes"
+    (with_rows (replace "p3/knowledge" (no "Port 6543.") all_right));
   refused ~because:"codex exited 1" "a statement with no answer"
     (with_rows (replace "p1/knowledge" (No_answer "codex exited 1") all_right));
+  refused ~because:"p1/knowledge: asked is below 1" "a verdict never asked for"
+    (with_rows (answered ~asked:0 "p1/knowledge" fridays :: List.tl all_right));
   List.iter
     (fun other ->
        refused ~because:("verdicts.jsonl: its " ^ other) ("verdicts made with another " ^ other)
@@ -660,7 +677,13 @@ let writes_are_private_and_whole () =
     (write_private failed (fun channel ->
        output_string channel "x";
        Error "stop"));
-  Alcotest.(check bool) "no partial file" false (Sys.file_exists failed)
+  Alcotest.(check bool) "no partial file" false (Sys.file_exists failed);
+  let unread = Filename.concat dir "unread.jsonl" in
+  refused ~because:"has no end row" "a file its reader refuses"
+    (write_checked unread ~read:read_units (fun channel ->
+       write_row channel (`Assoc [ "schema", `String units_schema ]);
+       Ok ()));
+  Alcotest.(check bool) "it does not stay" false (Sys.file_exists unread)
 ;;
 
 let () =
@@ -690,7 +713,7 @@ let () =
         ; Alcotest.test_case "a blank pair is refused" `Quick a_blank_pair_is_refused
         ; Alcotest.test_case "half a correction fails" `Quick half_a_correction_fails
         ; Alcotest.test_case "a leak counts" `Quick a_leak_counts
-        ; Alcotest.test_case "no secret probe is not met" `Quick no_secret_probe_is_not_met
+        ; Alcotest.test_case "no secret probe measures none" `Quick no_secret_probe_measures_none
         ; Alcotest.test_case "the score counts the asking" `Quick the_score_counts_the_asking
         ; Alcotest.test_case "verdict refusals" `Quick verdict_refusals
         ; Alcotest.test_case "turn refusals" `Quick turn_refusals

@@ -42,10 +42,11 @@ let opened_times turns_path =
   |> Result.map_error Private_jsonl_scan.error_to_string
 ;;
 
-(* The last commit-log line written at or before [time]. Every unit before
-   its [offset] was written; a unit read only in part counts as unread.
-   [`Null] when no line is that old, as after the log was compacted: the
-   archive is not read. *)
+(* The last commit-log line written at or before [time]. Reading had passed
+   every unit before its [offset]; a unit read only in part is not passed. A
+   unit the Librarian skipped is passed too: what it said is this system's
+   loss (RFC §5.1). [`Null] when no line is that old, as after the log was
+   compacted: the archive is not read. *)
 let read_to positions time =
   match List.find_opt (fun { written_at; _ } -> Float.compare written_at time <= 0) positions with
   | Some { written_at; offset } -> `Assoc [ "offset", `Int offset; "written_at", `Float written_at ]
@@ -140,7 +141,7 @@ let received place ~out turns =
   let* opened = opened_times place.turns_path in
   let* positions, undecodable = positions (commit_log_path place) ~log_id:start.id in
   let* captured, uncaptured, failed =
-    write_private out (fun channel ->
+    write_checked out ~read:Keeper_knowledge_case.read_received (fun channel ->
       write_row channel
         (`Assoc
             [ "schema", `String Keeper_knowledge_contract.received_schema
@@ -168,8 +169,6 @@ let received place ~out turns =
         (0, 0, 0) turn_refs
       |> Result.ok)
   in
-  (* Read back as the judge reads it: a row it would refuse shows here. *)
-  let* (_ : string), (_ : (string * Keeper_knowledge_case.received) list) = Keeper_knowledge_case.read_received out in
   Ok
     (Printf.sprintf
        "turns captured %d, not captured %d, failed %d, undecodable commit lines %d, capture rows refused %s"

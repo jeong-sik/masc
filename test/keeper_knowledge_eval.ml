@@ -14,10 +14,11 @@
     [benchmarks/keeper_knowledge/README.md].
 
     Every command reads only the pinned contract and writes only [--out],
-    created 0600; a path that exists is refused. A run that stops before it
-    has asked or read everything leaves no output. [calibrate] and [judge]
-    also fail when the judge is below the bar or left a statement without a
-    verdict, and then the file stays, for [--previous].
+    created 0600; a path that exists is refused. A run that fails while it
+    reads or writes leaves no output. [calibrate] and [judge] also fail when
+    the judge is below the bar or left a statement unsettled, and then the
+    file stays, for [--previous]. So does what a run had written when a
+    signal ended it.
 
     Output files hold conversation content and belong in the operator's
     private evaluation directory. Standard output carries counts and the ids

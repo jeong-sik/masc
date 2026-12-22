@@ -158,7 +158,7 @@ let units place ~out =
   (* Read after the units, so every [Opened] they name is in the map. *)
   let* refs = turn_refs turns_path in
   let* tally =
-    write_private out (fun channel ->
+    write_checked out ~read:Keeper_knowledge_evidence.read_units (fun channel ->
       write_row channel
         (`Assoc
             [ "schema", `String Keeper_knowledge_contract.units_schema
@@ -180,8 +180,6 @@ let units place ~out =
             [ "end", `Assoc [ "units", `Int units; "passed", `List (List.map passed_json passed) ] ]);
       Ok tally)
   in
-  (* Read back as the judge reads it: a row it would refuse shows here. *)
-  let* (_ : string), (_ : Keeper_knowledge_evidence.unit_row list) = Keeper_knowledge_evidence.read_units out in
   Ok
     (Printf.sprintf "units %d (%d lack parts), unreadable %d, unread %d, lines passed %d" tally.shown
        tally.lacking tally.unreadable tally.unread (List.length passed))

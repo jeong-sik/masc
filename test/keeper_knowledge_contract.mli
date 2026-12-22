@@ -1,8 +1,9 @@
 (** The contract of the Keeper knowledge evaluation (RFC
     a-keeper-keeps-knowledge-until-its-source-ends §5.5).
 
-    The contract file holds everything the judge model reads apart from the
-    case itself, with the calibration bar, the probe rule and the targets.
+    The contract file holds everything the commands send the judge model
+    apart from the case itself, with the calibration bar, the probe rule and
+    the targets.
     A {!contract} comes only from {!read_contract}, which reads only the
     file whose SHA-256 is {!contract_sha256}: the value the RFC names. *)
 

@@ -123,16 +123,18 @@ let read_rows ~schema path =
      | Error (_ : string) -> Error (Printf.sprintf "%s has no header naming %s" path schema))
 ;;
 
+(* Fails with [detail] and takes back the file it was found in. *)
+let discard path detail =
+  match Sys.remove path with
+  | () -> Error detail
+  | exception Sys_error removal -> Error (detail ^ "; the file stays: " ^ removal)
+;;
+
 (* Creates [path] 0600 and writes it through [f]. An existing file or link
    at [path] is refused, so the mode holds and no link is followed. When [f]
    or the close fails, the file is removed: no cut file stays to be read as
    complete. *)
 let write_private path f =
-  let remove detail =
-    match Sys.remove path with
-    | () -> Error detail
-    | exception Sys_error removal -> Error (detail ^ "; the partial file stays: " ^ removal)
-  in
   match open_out_gen [ Open_wronly; Open_creat; Open_excl; Open_binary ] 0o600 path with
   | exception Sys_error detail -> Error detail
   | channel ->
@@ -140,13 +142,13 @@ let write_private path f =
      | Ok value ->
        (match close_out channel with
         | () -> Ok value
-        | exception Sys_error detail -> remove detail)
+        | exception Sys_error detail -> discard path detail)
      | Error detail ->
        close_out_noerr channel;
-       remove detail
+       discard path detail
      | exception Sys_error detail ->
        close_out_noerr channel;
-       remove detail
+       discard path detail
      | exception exn ->
        let backtrace = Printexc.get_raw_backtrace () in
        close_out_noerr channel;
@@ -154,6 +156,15 @@ let write_private path f =
         | () -> ()
         | exception Sys_error removal -> prerr_endline ("the partial file stays: " ^ removal));
        Printexc.raise_with_backtrace exn backtrace)
+;;
+
+(* {!write_private}, then [read], which reads the file the way the judge
+   will. A file it refuses is removed. *)
+let write_checked path ~read f =
+  let* value = write_private path f in
+  match read path with
+  | Ok (_ : _) -> Ok value
+  | Error detail -> discard path detail
 ;;
 
 let write_row channel json =

@@ -1,0 +1,41 @@
+---
+name: discord-keeper
+description: "Answer on Discord with Keeper choices, buttons, selection menus, free-text modals, charts and tables, files or a voice message. Use when a Discord turn needs rich content, a decision, or delivery recovery."
+---
+
+# Discord 대화에 답하기
+
+일반적인 설명은 턴 마지막 답에 쓴다. 도구를 쓰는 동안 표시된 초안은 최종 답으로 교체된다. 상태만 남기는 턴에서는 파일을 보내지 않는다. 나중에 깨어난 턴은 운영 화면에 답이 남는다. 원래 대화에 게시할 때만 `keeper_surface_post`를 사용한다.
+
+## 선택 받기
+
+직접 대화를 시작한 사람이 답해야 할 결정은 `masc_ask`에 질문 하나로 보낸다. 운영 Keeper가 받은 대화에서 최초 요청자가 선택을 확정한다. Slack 등록 절차는 적용되지 않는다. 채널에 있는 모든 사람이 읽을 수 있으니 공개 가능한 질문만 담는다.
+
+```json
+{"questions":[{"header":"보고 기간","prompt":"어느 기간을 보여드릴까요?","mode":"single","choices":[{"label":"이번 주"},{"label":"지난주"}],"free_text":true}]}
+```
+
+- 짧은 단일 선택지는 버튼으로 표시된다. 한 줄에 5개까지다. 한 번에 여러 항목을 고르려면 `multi`로 설정한다. 메뉴에는 서로 다른 선택지 25개까지 넣는다.
+- `free_text`를 켜면 글로 답하는 모달도 쓸 수 있다. 임의의 `custom_id`를 작성할 필요가 없다. 도구 승인은 별도 게이트가 처리한다.
+- `discord_post`가 승인 대기 상태이면 기다린다. 결과가 불명확하면 기존 대화와 영수증을 확인한다. 같은 질문을 직접 한 번 더 게시하지 않는다. 지원 범위를 넘는 질문은 대시보드에서 받는다.
+
+## 데이터와 파일
+
+표 각 줄의 양끝에 `|`를 쓰고 열 개수를 맞춘다. `chart` 울타리에 `line`, `bar`, `area` 또는 `pie`를 넣는다. 이미지는 첨부되고 번호별 이름과 값은 메시지에도 남는다. 파일 공간이 부족하거나 그림을 만들지 못하면 원문이 남는다.
+
+````markdown
+| 구분 | 1월 | 2월 |
+| --- | --- | --- |
+| 완료 | 12 | 34 |
+
+```chart
+{"type":"line","title":"월별 완료","labels":["1월","2월"],"series":[{"label":"완료","values":[12,34]}]}
+```
+````
+
+- 생성한 이미지와 음성은 일반 답에 첨부할 수 있다. 입력으로 받은 파일, 화면 캡처, 과거 자료는 공유 요청과 대상 대화를 확인한 뒤 읽을 수 있는 `attachment_ids`를 명시한다. 샌드박스 파일은 `keeper_artifact_transfer`에 `action = "attach"`를 주어 얻은 ID를 쓴다.
+- `keeper_surface_post`에 `surface = "discord"`를 주고 원래 대화에 답하면 채널 ID를 생략할 수 있다. 멘션은 대화에서 확인한 사용자 ID를 `mention_user_ids`에 넣는다. 게시에 성공하면 턴은 끝난다.
+- 파일과 차트를 더해 한 메시지에 10개까지다. 음성 메시지는 오디오 파일 하나에 `as_voice_message = true`를 사용한다. 음성을 다른 이미지와 함께 보내려면 일반 파일로 첨부한다.
+- 서명된 첨부 링크나 로컬 미디어 경로를 대화에 복사하지 않는다. 파일은 보관된 ID로 참조한다. 도구 인자, 장애 원문, 계정 정보는 운영 화면에 남긴다.
+
+[컴포넌트](https://docs.discord.com/developers/components/reference) · [상호작용](https://docs.discord.com/developers/interactions/receiving-and-responding) · [메시지와 파일](https://docs.discord.com/developers/resources/message)

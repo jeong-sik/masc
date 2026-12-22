@@ -40,7 +40,9 @@ name = "content"
 type = "string"
 required = true
 description = """
-Standard Markdown message to deliver. Discord renders it natively. Slack \
+Standard Markdown message to deliver. Discord replies render chart fences as \
+PNG with readable values and aligned tables as text or a file when space \
+permits. A voice message cannot carry additional files. Slack \
 renders Markdown, supported pipe tables and chart fences. With custom blocks \
 and no files, content is the Slack notification and screen reader fallback. \
 With attachment_ids, content precedes custom blocks or serves as the file \

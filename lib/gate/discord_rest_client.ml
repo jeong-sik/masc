@@ -801,6 +801,37 @@ type embed =
     (* (name, value, inline) tuples. Max 25. *)
   }
 
+(* https://docs.discord.com/developers/resources/message#embed-limits *)
+let embed_title_limit = 256
+let embed_description_limit = 4096
+
+let fit_embed_text ~limit text =
+  if limit <= 0 then ""
+  else if String_util.utf8_length text <= limit then text
+  else if limit = 1 then "…"
+  else fst (split_at_codepoint text ~limit:(limit-1)) ^ "…"
+
+let validate_embeds embeds =
+  let length = String_util.utf8_length in
+  let rec check total = function
+    | [] -> Ok ()
+    | (item : embed) :: rest ->
+      let title = length item.title in
+      let description = Option.fold ~none:0 ~some:length item.description in
+      if title > embed_title_limit || description > embed_description_limit
+      then Error "Discord embed title or description exceeds its character limit"
+      else if List.compare_length_with item.fields 25 > 0 ||
+        List.exists (fun (name, value, _) -> length name > 256 || length value > 1024) item.fields
+      then Error "Discord embed fields exceed their count or character limits"
+      else
+        let next = List.fold_left (fun sum (name,value,_) -> sum + length name + length value)
+          (total + title + description) item.fields in
+        if next > 6000 then Error "Discord embeds exceed their shared character limit"
+        else check next rest
+  in
+  if List.compare_length_with embeds 10 > 0 then Error "A message supports at most ten Discord embeds"
+  else check 0 embeds
+
 let embed_to_json (e : embed) : Yojson.Safe.t =
   let base =
     [ ("title", `String e.title)
@@ -842,11 +873,10 @@ let embed_to_json (e : embed) : Yojson.Safe.t =
 (* Embed colors *)
 let color_blue = 0x3498DB    (* Running / in progress *)
 let color_green = 0x2ECC71   (* Success *)
-(* Discord embed field value limit is 1024 characters. *)
 
 let link_embed ~url ~title ~description ~image =
-  { title
-  ; description
+  { title = fit_embed_text ~limit:embed_title_limit title
+  ; description = Option.map (fit_embed_text ~limit:embed_description_limit) description
   ; url = Some url
   ; color = color_blue
   ; image
@@ -855,7 +885,7 @@ let link_embed ~url ~title ~description ~image =
 
 let image_embed ~url ~caption =
   { title = "Image"
-  ; description = caption
+  ; description = Option.map (fit_embed_text ~limit:embed_description_limit) caption
   ; url = None
   ; color = color_green
   ; image = Some url
@@ -907,6 +937,10 @@ let send_embed_message ?clock
     match reply_to_message_id with
     | None -> Ok None
     | Some id -> parse_id id |> Result.map Option.some
+  in
+  let* () =
+    validate_embeds (Option.value embeds ~default:[])
+    |> Result.map_error (fun reason -> Other { request_id = "discord.embed"; reason; body_bytes = 0 })
   in
   let url, headers, body =
     build_embed_request ~token ~channel_id ~content ?reply_to_message_id ?embeds ()

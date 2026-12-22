@@ -161,6 +161,7 @@ let keeper_context_direct_input_source = "keeper.context.direct_input_source"
 let keeper_context_input_entry_tag = "keeper.context.input_entry_tag"
 let keeper_context_reply_delivery = "keeper.context.reply_delivery"
 let keeper_context_slack_drawing = "keeper.context.slack_drawing"
+let keeper_context_discord_drawing = "keeper.context.discord_drawing"
 let keeper_context_wake_slack_drawing = "keeper.context.wake_slack_drawing"
 let keeper_context_wake_reply_delivery_operator_view =
   "keeper.context.wake_reply_delivery_operator_view"

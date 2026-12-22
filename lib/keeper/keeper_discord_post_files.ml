@@ -93,6 +93,26 @@ let prepare ~base_path files =
     in
     Ok (Some (Channel_gate_discord_state.Voice clip))
 
+let with_figures ~content attachments =
+  let module Channel = Channel_gate_discord_state in
+  let module Rest = Discord_rest_client in
+  let combine uploads =
+    let filenames = List.map Rest.upload_filename uploads in
+    let available_bytes =
+      List.fold_left (fun n file -> n - Rest.upload_byte_size file)
+        (Attachment_store.max_video_bytes ()) uploads
+    in
+    let answer = Keeper_chat_discord_visuals.project ~filenames ~available_bytes content in
+    match uploads @ answer.files with
+    | [] -> answer.content, None
+    | first :: rest -> answer.content, Some (Channel.Uploads (first, rest))
+  in
+  match attachments with
+  | Some (Channel.Voice _) -> content, attachments
+  | Some (Channel.Uploads (first, rest)) -> combine (first :: rest)
+  | None -> combine []
+;;
+
 let sent_files = function
   | Channel_gate_discord_state.Uploads (first, rest) -> first :: rest
   | Channel_gate_discord_state.Voice clip -> [ Discord_rest_client.voice_clip_upload clip ]

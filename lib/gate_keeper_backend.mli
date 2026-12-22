@@ -88,7 +88,8 @@ type connector_turn_context =
   { guidance : string list
       (** Host guidance for the whole turn, one line each: the channel
           metadata, how the channel keeps a reply ([context.reply_delivery])
-          and, for Slack, what it draws ([context.slack_drawing]). A
+          and how to present rich content on Slack ([context.slack_drawing])
+          or Discord ([context.discord_drawing]). A
           metadata value such as a channel name stays on its one line,
           whatever line break it carries. *)
   ; quoted : Keeper_input_entry.quoted list
@@ -118,10 +119,10 @@ val contextualize_message :
     user message so keeper memory can retain actor/channel metadata.
     [quoted] is what the message answers, one line each; it sits between the
     metadata and the message. The [context.reply_delivery] section of
-    config/prompts/keeper.md comes last before the message: it tells the
-    Keeper which of its text the channel keeps. A Slack [channel] adds the
-    [context.slack_drawing] section after it: what Slack draws beyond text
-    and the Skill that holds the block shapes. *)
+    config/prompts/keeper.md tells the Keeper which text the channel keeps.
+    Slack and Discord then add [context.slack_drawing] or
+    [context.discord_drawing], with the channel's supported formats and
+    the Skill to consult for examples. *)
 
 val surface_context_for_metadata :
   channel:string -> (string * string) list -> Yojson.Safe.t option

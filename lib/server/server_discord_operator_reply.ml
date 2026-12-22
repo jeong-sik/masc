@@ -456,11 +456,19 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
          match prepare_files ~base_path ~keeper:request.keeper_name request.files with
          | Error detail -> error `Bad_request detail
          | Ok attachments ->
+         (* The operation digest and history keep the operator's source.
+            A single receipt must still correspond to one Discord message. *)
+         let wire_content, wire_attachments =
+           let content, files =
+             Keeper_discord_post_files.with_figures ~content:request.content attachments in
+           if String_util.utf8_length content > Discord_rest_client.message_content_limit
+           then request.content, attachments else content, files
+         in
          let sent =
            { operator; content = request.content
            ; blocks =
                Keeper_chat_blocks.with_sent_files request.content
-                 (Option.fold ~none:[] ~some:sent_file_blocks attachments) }
+                 (Option.fold ~none:[] ~some:sent_file_blocks wire_attachments) }
          in
          let admission =
            { actor; keeper_name = request.keeper_name; chat_id = request.chat_id
@@ -495,7 +503,7 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
                if dispatch ~sw ~root ~base_path ~path ~operation_id:request.operation_id ~guild_id
                     ~place ~sent admission (fun () ->
                     if is_current ~keeper_name:request.keeper_name ~guild_id origin
-                    then send ~content:request.content ~attachments origin
+                    then send ~content:wire_content ~attachments:wire_attachments origin
                     else Refused Binding_changed)
                then `Accepted, public_receipt request.operation_id receipt
                else (

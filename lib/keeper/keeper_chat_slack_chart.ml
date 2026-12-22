@@ -52,27 +52,8 @@ let rec all_ok = function
   | Error reason :: _ -> Error reason
 ;;
 
-(* The name the dashboard draws for a point with no label: #1, #2, ... *)
-let unlabelled index = Printf.sprintf "#%d" (index + 1)
-
-let label_at labels index =
-  match Option.bind labels (fun labels -> List.nth_opt labels index) with
-  | Some label -> label
-  | None -> unlabelled index
-;;
-
 let pie_segments (chart : Blocks.chart_block) =
-  let slices =
-    match chart.series with
-    | [ only ] when List.length only.values > 1 ->
-      List.mapi (fun index value -> label_at chart.labels index, value) only.values
-    | series ->
-      List.map
-        (fun (series : Blocks.chart_series) ->
-           series.label, List.fold_left (fun sum value -> sum +. Float.max 0. value) 0. series.values)
-        series
-  in
-  match List.filter (fun (_, value) -> value > 0.) slices with
+  match Blocks.pie_slices chart with
   | [] -> Error "a pie needs a slice above zero"
   | slices when List.exists (fun (_, value) -> not (Float.is_finite value)) slices ->
     Error "a slice adds up past the largest number Slack can take"
@@ -92,12 +73,7 @@ let pie_segments (chart : Blocks.chart_block) =
 ;;
 
 let axis_chart ~kind (chart : Blocks.chart_block) =
-  let points = List.fold_left (fun most (s : Blocks.chart_series) -> Int.max most (List.length s.values)) 0 chart.series in
-  let categories =
-    match chart.labels with
-    | Some labels -> labels
-    | None -> List.init points unlabelled
-  in
+  let categories = Blocks.chart_categories chart in
   let names = List.map (fun (s : Blocks.chart_series) -> s.label) chart.series in
   let* () =
     if List.length chart.series > max_series

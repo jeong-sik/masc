@@ -15,6 +15,8 @@
     - A rectangular pipe table with a single header and text cells becomes a
       Table. Retain Markdown for links, images and multi-header tables.
     - Matched fenced code blocks become code blocks with escaped HTML and raw source.
+      A chart fence keeps its source when a JSON integer in the series or
+      axis maximum cannot be represented exactly by the chart's floats.
     - Mermaid fenced code blocks become mermaid blocks with raw source.
     - Markdown images with HTTP(S) destinations, including reference images
       resolved against the whole document, become image blocks.
@@ -244,6 +246,14 @@ type chart_block = {
   y_max : float option;
 }
 
+val chart_categories : chart_block -> string list
+(** The horizontal labels, numbered from one if omitted. *)
+
+val pie_slices : chart_block -> (string * float) list
+(** One series with several points gives one slice per point. Otherwise
+    each series contributes the sum of its positive points. Empty and
+    nonpositive slices are omitted. *)
+
 type chat_block =
   | Text of text_block
   | Heading of text_block
@@ -266,6 +276,7 @@ type chat_block =
 type dropped_http_url_reason =
   | Missing_scheme
   | Unsupported_scheme of string
+  | Invalid_authority
 
 val dropped_http_url_reason_to_string : dropped_http_url_reason -> string
 

@@ -225,6 +225,32 @@ type chart_block = {
   y_max : float option;
 }
 
+let unlabelled index = Printf.sprintf "#%d" (index + 1)
+
+let chart_categories (chart : chart_block) =
+  match chart.labels with
+  | Some labels -> labels
+  | None ->
+    let count = List.fold_left (fun n (s : chart_series) ->
+      Int.max n (List.length s.values)) 0 chart.series in
+    List.init count unlabelled
+;;
+
+let pie_slices (chart : chart_block) =
+  let slices =
+    match chart.series with
+    | [ { values = (_ :: _ :: _) as values; _ } ] ->
+      let labels = Array.of_list (Option.value chart.labels ~default:[]) in
+      List.mapi (fun i value ->
+        (if i < Array.length labels then labels.(i) else unlabelled i), value) values
+    | series ->
+      List.map (fun (s : chart_series) ->
+        s.label, List.fold_left (fun sum point -> sum +. Float.max 0. point) 0. s.values)
+        series
+  in
+  List.filter (fun (_, value) -> value > 0.) slices
+;;
+
 type chat_block =
   | Text of text_block
   | Heading of text_block
@@ -301,9 +327,11 @@ let is_http_url url =
 type dropped_http_url_reason =
   | Missing_scheme
   | Unsupported_scheme of string
+  | Invalid_authority
 
 let dropped_http_url_reason_to_string = function
   | Missing_scheme -> "missing_scheme"
+  | Invalid_authority -> "invalid_authority"
   | Unsupported_scheme scheme -> "unsupported_scheme:" ^ scheme
 ;;
 
@@ -313,8 +341,12 @@ let redacted_http_url_opt ?on_drop url =
     Option.iter (fun f -> f reason) on_drop;
     None
   in
-  match Uri.scheme (Uri.of_string url) with
-  | Some "http" | Some "https" -> Some url
+  let parsed = Uri.of_string url in
+  match Uri.scheme parsed with
+  | Some ("http" | "https") ->
+    (match Uri.host parsed, Uri.userinfo parsed with
+     | Some host, None when String.trim host <> "" -> Some url
+     | (Some _ | None), (Some _ | None) -> drop Invalid_authority)
   | Some scheme -> drop (Unsupported_scheme scheme)
   | None -> drop Missing_scheme
 ;;
@@ -635,14 +667,17 @@ let top_level_spans ~length doc =
   walk [] (Cmarkit.Doc.block doc) |> List.rev
 ;;
 
+let chart_number = function
+  | `Float value when Float.is_finite value -> Some value
+  | `Int value ->
+    let point = float_of_int value in
+    (* A rounded [max_int] can exceed the native int range. *)
+    if Int64.equal (Int64.of_float point) (Int64.of_int value) then Some point else None
+  | _ -> None
+;;
+
 let finite_float_list_of_yojson = function
-  | `List items ->
-    list_all_map
-      (function
-        | `Float value when Float.is_finite value -> Some value
-        | `Int value -> Some (float_of_int value)
-        | _ -> None)
-      items
+  | `List items -> list_all_map chart_number items
   | _ -> None
 ;;
 
@@ -672,14 +707,10 @@ let chart_block_of_fields fields =
     | _ -> None
   in
   let get_first_str keys = List.find_map get_str keys in
-  let get_finite_float keys =
-    List.find_map
-      (fun key ->
-         match List.assoc_opt key fields with
-         | Some (`Float f) when Float.is_finite f -> Some f
-         | Some (`Int i) -> Some (float_of_int i)
-         | _ -> None)
-      keys
+  let y_max =
+    match List.find_map (fun key -> List.assoc_opt key fields) [ "yMax"; "y_max" ] with
+    | None -> Some None
+    | Some value -> Option.map Option.some (chart_number value)
   in
   let chart_type_res =
     match get_first_str [ "chart_type"; "type"; "kind" ] with
@@ -689,9 +720,9 @@ let chart_block_of_fields fields =
        | Some k -> Ok (Some k)
        | None -> Error ())
   in
-  match chart_type_res with
-  | Error () -> None
-  | Ok chart_type ->
+  match chart_type_res, y_max with
+  | Error (), _ | Ok _, None -> None
+  | Ok chart_type, Some y_max ->
     Option.bind (get_str "title") (fun title ->
       Option.bind (List.assoc_opt "series" fields) (fun series_json ->
         match series_json with
@@ -718,7 +749,7 @@ let chart_block_of_fields fields =
                   ; labels
                   ; x_label = get_first_str [ "xLabel"; "x_label" ]
                   ; y_label = get_first_str [ "yLabel"; "y_label" ]
-                  ; y_max = get_finite_float [ "yMax"; "y_max" ]
+                  ; y_max
                   }))
         | _ -> None))
 ;;

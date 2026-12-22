@@ -184,11 +184,8 @@ let test_rich_embeds_includes_code_and_mermaid () =
   check bool "mermaid body" true
     (contains mermaid_json "```mermaid\\nflowchart TD\\nA-->B\\n```")
 
-(* 1,500 Hangul syllables are 4,500 bytes, past the 3,800-byte source budget,
-   and the kept 3,799 bytes are not a multiple of 3. The byte cut split a
-   syllable, the body was not valid UTF-8, and Discord refused the embed. *)
 let test_rich_embeds_cut_long_hangul_between_characters () =
-  let hangul = String.concat "" (List.init 1_500 (fun _ -> "\xea\xb0\x80")) in
+  let hangul = String.concat "" (List.init Discord_rest_client.embed_description_limit (fun _ -> "가")) in
   let embeds =
     D.rich_embeds_of_text
       ("```ocaml\n" ^ hangul ^ "\n```\n```mermaid\n" ^ hangul ^ "\n```")
@@ -201,6 +198,8 @@ let test_rich_embeds_cut_long_hangul_between_characters () =
        | Some description ->
          check bool (embed.title ^ " decodes as UTF-8") true
            (String_util.is_valid_utf8 description);
+         check int (embed.title ^ " uses the description budget")
+           Discord_rest_client.embed_description_limit (String_util.utf8_length description);
          check bool (embed.title ^ " marks the cut") true
            (contains description "\xe2\x80\xa6\n```"))
     embeds
@@ -915,6 +914,166 @@ let test_rich_attempt_boundary () =
   check (list (option string)) "a settled post owns the reply" []
     (run [reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled "";
           reply_finished])
+;;
+
+let chart_answer kind =
+  Printf.sprintf
+    "결과\n\n```chart\n{\"type\":\"%s\",\"title\":\"월별 주문\",\"labels\":[\"1월\",\"2월\"],\"series\":[{\"label\":\"완료\",\"values\":[12,34]}]}\n```\n\n끝" kind
+;;
+
+let test_negative_chart_baseline () =
+  let module Plot = Masc.Keeper_chat_plot in
+  let draw chart =
+    match Plot.draw chart with
+    | Ok plot -> plot.png
+    | Error reason -> fail reason
+  in
+  List.iter (fun kind ->
+    let source = Printf.sprintf
+      "```chart\n{\"type\":\"%s\",\"title\":\"Loss\",\"yMax\":-10,\"series\":[{\"label\":\"A\",\"values\":[-12,-11]}]}\n```" kind
+    in
+    match Masc.Keeper_chat_blocks.parse_text_to_blocks source with
+    | [ Chart ({ y_max = Some (-10.); _ } as chart) ] ->
+      check bool (kind ^ " includes zero for a negative maximum") true
+        (String.equal (draw chart) (draw { chart with y_max = None }))
+    | _ -> fail "expected a chart with a negative maximum")
+    [ "bar"; "area" ]
+;;
+
+let test_discord_figures () =
+  let module Figures = Masc.Keeper_chat_discord_visuals in
+  let module Plot = Masc.Keeper_chat_plot in
+  let module Rest = Discord_rest_client in
+  let project ?(filenames = []) ?(available_bytes = Attachment_store.max_video_bytes ()) answer =
+    Figures.project ~filenames ~available_bytes answer
+  in
+  List.iter (fun kind ->
+    let answer = chart_answer kind in
+    match Masc.Keeper_chat_blocks.parse_text_to_blocks answer with
+    | [ Text _; Chart chart; Text _ ] ->
+      (match Plot.draw chart with
+       | Error detail -> fail detail
+       | Ok plot ->
+         check bool "complete image" true (Rgb_png.has_complete_chunks plot.png);
+         check bool "point labels remain readable" true (contains plot.summary "2월");
+         check bool "exact values remain readable" true (contains plot.summary "34"))
+    | _ -> fail "expected typed chart")
+    [ "bar"; "area"; "line"; "pie" ];
+  let answer = chart_answer "bar" in
+  let numbers values upper =
+    Printf.sprintf
+      "```chart\n{\"title\":\"Balance\",\"yMax\":%s,\"series\":[{\"label\":\"A\",\"values\":[%s]}]}\n```"
+      upper values
+  in
+  let exact = "9007199254740992" and rounded = "9007199254740993" in
+  List.iter (fun source ->
+    let result = project source in
+    check string "preserve integers the chart would round" source result.content;
+    check bool "no misleading chart" true (result.files = []))
+    [ numbers (exact ^ "," ^ rounded) exact; numbers exact rounded ];
+  check (list string) "an exactly representable large integer still plots" [ "image/png" ]
+    (List.map Rest.upload_media_type (project (numbers exact exact)).files);
+  let shown = project ~filenames:["chart-1.png"] answer in
+  check (list string) "avoid explicit file names" [ "chart-2.png" ]
+    (List.map Rest.upload_filename shown.files);
+  check bool "chart JSON replaced with source values" true
+    (not (contains shown.content "```") && contains shown.content "월별 주문" &&
+     String.starts_with ~prefix:"결과" shown.content && String.ends_with ~suffix:"끝" shown.content);
+  let exhausted = List.init Rest.max_files_per_message string_of_int in
+  check string "no free file slot" answer (project ~filenames:exhausted answer).content;
+  check string "no byte budget" answer (project ~available_bytes:0 answer).content;
+  check string "open fence holds JSON" "before\n\n" (Figures.preview "before\n\n```chart\n{\"title\": ");
+  let table = "| 제품 | 코드 |\n| --- | --- |\n| A | 005 |\n| 커피 | 7 |" in
+  let small = project table in
+  check bool "aligned code without numeric coercion" true
+    (contains small.content "A    │ 005" && contains small.content "커피 │ 7");
+  let large = project (table ^ "\n| " ^ String.make Rest.message_content_limit 'z' ^ " | 7 |") in
+  check (list string) "retain large tables as readable files" ["text/plain"]
+    (List.map Rest.upload_media_type large.files)
+;;
+
+let expanding_table =
+  let rows = List.init 12 (fun _ -> "| A | 1 |") in
+  String.concat "\n"
+    ("| A | B |" :: "| --- | --- |" :: ("| " ^ String.make 80 'x' ^ " | 1 |") :: rows)
+;;
+
+let test_combined_figure_lengths () =
+  let module Rest = Discord_rest_client in
+  let check_message source expected =
+    let projected = Masc.Keeper_chat_discord_visuals.project ~filenames:[]
+      ~available_bytes:(Attachment_store.max_video_bytes ()) source in
+    check (list string) "uploaded in source order" expected
+      (List.map Rest.upload_media_type projected.files);
+    check (list string) "no split within an aligned table" [ projected.content ]
+      (D.final_messages ~text:projected.content ~trail:None);
+    projected.content
+  in
+  let together = check_message (expanding_table ^ "\n\n" ^ expanding_table) [ "text/plain" ] in
+  check bool "the first table is inline" true (String.starts_with ~prefix:"```\n" together);
+  let values = List.init 100 string_of_int |> String.concat "," in
+  let chart = Printf.sprintf
+    "```chart\n{\"title\":\"Trend\",\"series\":[{\"label\":\"A\",\"values\":[%s]}]}\n```" values in
+  let mixed = check_message (expanding_table ^ "\n\n" ^ chart) [ "text/plain"; "image/png" ] in
+  check bool "the later chart's full key stays readable" true (contains mixed "100. #100")
+;;
+
+let test_table_upload_is_part_of_answer () =
+  let module Rest = Discord_rest_client in
+  let body = "| A | B |\n| --- | --- |\n| " ^ String.make Rest.message_content_limit 'x' ^ " | 1 |" in
+  let run ?release_reply ~upload ~expected_answer notices =
+    let receipts = ref [] and posts = ref [] and uploads = ref 0 in
+    let result =
+      run_adapter ?release_reply ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+        ~send_message:(fun ~content -> posts := content :: !posts; Ok ())
+        ~send_embed:(fun ~reply_to_message_id:_ _ -> Error (Rest.Network "optional embed"))
+        ~send_files:(fun ~reply_to_message_id:_ ~files:(file, rest) ->
+          incr uploads;
+          check (list string) "the body goes in this upload" [ "text/plain" ]
+            (List.map Rest.upload_media_type (file :: rest));
+          upload)
+        ~on_visible_reply:(fun ~answer outcome ->
+          receipts := (Option.is_some answer, outcome) :: !receipts)
+        [ reply_started; reply_details ("![logo](https://example.com/logo.png)\n\n" ^ body)
+        ; reply_finished ]
+    in
+    check_single_network_error "first rich failure is reported" "optional embed" result;
+    check int "the table is uploaded once" 1 !uploads;
+    (match List.rev !posts with
+     | summary :: rest ->
+       check bool "the post is a summary" true (contains summary "A · B (1)");
+       check (list string) "only a permitted notice follows the summary" notices rest
+     | [] -> fail "missing summary");
+    match !receipts with
+    | [ (has_answer, outcome) ] ->
+      check bool "only the full answer names the turn" expected_answer has_answer;
+      check bool "the visible receipt follows the table upload" true (outcome = upload)
+    | _ -> fail "expected one visible reply receipt"
+  in
+  let lost = Error (Rest.Network "private upload detail") in
+  let refused = Error (Rest.Http_status { request_id = "files"; code = 403; body_bytes = 0 }) in
+  run ~upload:lost ~expected_answer:false ["전송 여부를 확인하지 못한 첨부 파일이 있습니다."];
+  run ~upload:refused ~expected_answer:false ["전송되지 않은 첨부 파일이 있습니다."];
+  run ~release_reply:(fun ~draft:_ -> Ok ()) ~upload:lost ~expected_answer:false [];
+  run ~upload:(Ok ()) ~expected_answer:true []
+;;
+
+let test_chart_delivery_uses_the_settled_answer () =
+  let module Rest = Discord_rest_client in
+  let sent = ref [] in
+  let outcome =
+    run_adapter ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no edit")
+      ~send_message:(fun ~content ->
+        check bool "no source JSON" false (contains content "\"series\"");
+        sent := "text" :: !sent; Ok ())
+      ~send_files:(fun ~reply_to_message_id:_ ~files:(first, rest) ->
+        sent := List.map Rest.upload_media_type (first::rest) @ !sent; Ok ())
+      [ reply_started; reply_details (chart_answer "area"); reply_finished ]
+  in
+  check_single_ok "chart posted" outcome;
+  check (list string) "text first, a single image at settlement" ["text";"image/png"] (List.rev !sent)
 ;;
 
 let test_final_derived_embed_affects_settlement () =
@@ -2025,6 +2184,11 @@ let () =
         ; test_case "one-shot POST keeps the reply target" `Quick
             test_single_post_preserves_the_reply_target
         ; test_case "media waits for the selected attempt" `Quick test_rich_attempt_boundary
+        ; test_case "tables, chart images and bounded fallback" `Quick test_discord_figures
+        ; test_case "negative bars and areas retain zero" `Quick test_negative_chart_baseline
+        ; test_case "tables reserve all figure text" `Quick test_combined_figure_lengths
+        ; test_case "a table file carries part of the answer" `Quick test_table_upload_is_part_of_answer
+        ; test_case "settled chart uploads exactly once" `Quick test_chart_delivery_uses_the_settled_answer
         ; test_case "derived embed failure settles with the text receipt" `Quick
             test_final_derived_embed_affects_settlement
         ; test_case "generated files stay scoped to the Keeper" `Quick

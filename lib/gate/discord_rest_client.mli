@@ -360,7 +360,14 @@ type embed =
 val embed_to_json : embed -> Yojson.Safe.t
 (** Convert an embed to its JSON representation. Exposed for testing. *)
 
-(** Discord embed field value limit, in characters. *)
+val embed_title_limit : int
+val embed_description_limit : int
+val fit_embed_text : limit:int -> string -> string
+(** Count scalar values and reserve one for an ellipsis on truncation. *)
+
+val validate_embeds : embed list -> (unit, string) result
+(** Individual field limits, number of embeds and shared character limit
+    from https://docs.discord.com/developers/resources/message#embed-limits. *)
 
 val color_blue : int
 val color_green : int

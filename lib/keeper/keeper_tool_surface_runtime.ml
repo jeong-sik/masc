@@ -1307,6 +1307,14 @@ module Make (Gate : GATE) = struct
         fail Keeper_surface_post.discord_label
           ~effect_disposition:Tool_result.Proven_pre_effect detail
       | Ok attachments ->
+      (* Derive the projection from the approved source after approval. The
+         local history keeps the source, or actual fragments on partial sends. *)
+      let wire_content, wire_attachments =
+        match replay with
+        | Replay_discord_post _ -> Keeper_discord_post_files.with_figures ~content attachments
+        | Replay_discord_ask_post _ | Replay_slack_post _ | Replay_native_post _ ->
+          content, attachments
+      in
       (* The text in the channel goes into the Keeper's conversation, with the
          files when the whole message went out. *)
       let record_posted_text ?blocks content =
@@ -1337,6 +1345,7 @@ module Make (Gate : GATE) = struct
       let send_result =
         sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
         @@ fun () ->
+        let content = wire_content and attachments = wire_attachments in
         match discord_send, attachments, question with
         | Some send, _, _ ->
           send ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments ~on_posted
@@ -1400,7 +1409,7 @@ module Make (Gate : GATE) = struct
           | Ok () -> fail_partial Keeper_surface_post.discord_label detail)
        | Ok message_id ->
          let sent =
-           Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments
+           Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files wire_attachments
            |> List.map (fun upload ->
              Keeper_chat_blocks.sent_file
                ~name:(Discord_rest_client.upload_filename upload)

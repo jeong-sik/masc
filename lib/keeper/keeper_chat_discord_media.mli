@@ -13,7 +13,8 @@ type file =
 
 type write =
   | Embed of Discord_rest_client.embed
-  | Upload of file * file list
+  | Upload of Keeper_chat_discord_visuals.coverage
+              * file * file list
   | Refused of Discord_rest_client.error
 
 val create : ?destination:destination -> ?base_url:string -> unit -> t
@@ -33,5 +34,9 @@ val has_files : t -> bool
 
 val pending : t -> pending option
 (** Count the withheld payload without reading or sending any file. *)
+
+val project : t -> string -> string
+(** Replace supported figures with their accessible message text and
+    queue their files in this attempt. Invoke once at settlement. *)
 
 val finish : t -> write list

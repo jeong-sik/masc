@@ -27,17 +27,17 @@ let test_nonblocking_hitl_is_available () =
 let test_default_on_effort_inventory_roundtrip () =
   let source format = Printf.sprintf
     {|[runtime]
-default = "test_provider.test_model"
+default = "main"
 [providers.test_provider]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.test_model]
-api-name = "test-model"
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+[runtime.services.test_provider.models.test_model]
 max-context = 8192
-[models.test_model.capabilities]
+tools-support = false
+[runtime.services.test_provider.models.test_model.capabilities]
 thinking-control-format = "%s"
-[test_provider.test_model]
-is-default = true
 |} format in
   let path = Filename.temp_file "runtime-effort-" ".toml" in
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->

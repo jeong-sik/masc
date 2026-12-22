@@ -20,7 +20,7 @@ let sibling_id = "standing_claude.haiku"
 (* A provider whose declared key is not in the environment. Loading leaves out
    an HTTP runtime whose capabilities the model catalogue cannot name, so the
    provider names the catalogue's row and a model that row has. *)
-let keyed_id = "standing_keyed.catalogued_haiku"
+let keyed_id = "standing_keyed.claude-haiku-5-5"
 let absent_key = "MASC_RUNTIME_STANDING_TEST_ABSENT_KEY"
 
 let runtime_toml =
@@ -28,22 +28,6 @@ let runtime_toml =
    display-name = \"Standing fixture\"\n\
    protocol = \"claude-code\"\n\
    command = \"/usr/bin/true\"\n\
-   \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
-   max-context = 200000\n\
-   \n\
-   [models.haiku]\n\
-   api-name = \"haiku\"\n\
-   max-context = 200000\n\
-   \n\
-   [models.catalogued_haiku]\n\
-   api-name = \"claude-haiku-5-5\"\n\
-   max-context = 200000\n\
-   \n\
-   [standing_claude.sonnet]\n\
-   \n\
-   [standing_claude.haiku]\n\
    \n\
    [providers.standing_keyed]\n\
    protocol = \"messages-http\"\n\
@@ -54,10 +38,27 @@ let runtime_toml =
    type = \"env\"\n\
    key = \"MASC_RUNTIME_STANDING_TEST_ABSENT_KEY\"\n\
    \n\
-   [standing_keyed.catalogued_haiku]\n\
-   \n\
    [runtime]\n\
-   default = \"standing_claude.sonnet\"\n"
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.haiku]\n\
+   steps = [{ service = \"claude-code\", model = \"haiku\" }]\n\
+   \n\
+   [runtime.orders.catalogued_haiku]\n\
+   steps = [{ service = \"claude\", model = \"claude-haiku-5-5\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
+   max-context = 200000\n\
+   \n\
+   [runtime.services.claude-code.models.haiku]\n\
+   max-context = 200000\n\
+   \n\
+   [runtime.services.claude.models.claude-haiku-5-5]\n\
+   max-context = 200000\n\
+   tools-support = false\n"
 
 let with_temp_file ~suffix content f =
   let path = Filename.temp_file "runtime-standing-projection" suffix in

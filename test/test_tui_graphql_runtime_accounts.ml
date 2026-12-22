@@ -59,20 +59,20 @@ let runtime_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
+   [runtime]\n\
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.sol]\n\
+   steps = [{ service = \"codex\", model = \"gpt-5.6-sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
    max-context = 200000\n\
    \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   \n\
-   [tr_claude.sonnet]\n\
-   \n\
-   [tr_codex.sol]\n\
-   \n\
-   [runtime]\n\
-   default = \"tr_claude.sonnet\"\n"
+   [runtime.services.codex.models.\"gpt-5.6-sol\"]\n\
+   max-context = 400000\n"
 
 let test_query_fits_get_budget () =
   Alcotest.(check bool)
@@ -132,11 +132,11 @@ let test_live_roundtrip_via_atdgen () =
             ]
         };
       let refused_at = Unix.gettimeofday () in
-      (match Runtime.quota_scope_of_runtime_id "tr_codex.sol" with
+      (match Runtime.quota_scope_of_runtime_id "tr_codex.gpt-5.6-sol" with
        | Some scope ->
            Runtime_quota_window.note_observed_exhausted_at ~now:refused_at ~scope
              ~source:Runtime_quota_window.Payment_refused
-       | None -> Alcotest.fail "tr_codex.sol has no quota scope");
+       | None -> Alcotest.fail "tr_codex.gpt-5.6-sol has no quota scope");
       let resp =
         Graphql_api.handle_query ~config
           ~caller:(Masc_test_deps.operator_caller ())
@@ -185,7 +185,7 @@ let test_live_roundtrip_via_atdgen () =
              (ninety.limit_id = Some "extra"
               && ninety.utilization = Wire_runtime.Util_credit_unlimited)
        | _ -> Alcotest.fail "expected the Claude account to carry two windows");
-      let codex = account "tr_codex.sol" in
+      let codex = account "tr_codex.gpt-5.6-sol" in
       Alcotest.(check bool) "the Codex account has not reported" true
         (codex.state = Wire_runtime.Account_not_reported_since_start);
       Alcotest.(check string) "an unreported account draws as unreported"

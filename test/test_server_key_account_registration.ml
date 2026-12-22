@@ -90,7 +90,7 @@ let the_key = "made-up-key-of-alice"
    one that is called over HTTP. The commands name no file. *)
 let runtime_toml =
   {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 display-name = "Claude Code"
@@ -107,29 +107,25 @@ display-name = "Local server"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[runtime.orders.gpt-5-5]
+steps = [{ service = "codex", model = "gpt-5.5" }]
+
+[runtime.orders.local-model]
+steps = [{ service = "local", model = "local-model" }]
+
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 1000000
-tools-support = true
-streaming = true
 
-[models."gpt-5.5"]
-api-name = "gpt-5.5"
+[runtime.services.codex.models."gpt-5.5"]
 max-context = 400000
-tools-support = true
-streaming = true
 
-[models.local-model]
-api-name = "local-model"
+[runtime.services.local.models.local-model]
 max-context = 32000
 tools-support = true
 streaming = true
-
-[claude_code."claude-sonnet-5"]
-
-[codex."gpt-5.5"]
-
-[local.local-model]
 |}
 ;;
 
@@ -1509,7 +1505,7 @@ let test_http_provider_key_lifecycle =
       output_string
         out
         {|[runtime]
-default = "openrouter.sonnet"
+default = "main"
 
 [providers.openrouter]
 display-name = "OpenRouter"
@@ -1526,13 +1522,13 @@ display-name = "Local server"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[models.sonnet]
-api-name = "anthropic/claude-sonnet-5"
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "anthropic/claude-sonnet-5" }]
+
+[runtime.services.openrouter.models."anthropic/claude-sonnet-5"]
 max-context = 200000
 tools-support = true
 streaming = true
-
-[openrouter.sonnet]
 |});
     let alice = admit zone ~name:"alice" ~hex:'a' in
     let runtime_root = runtime_root_of ~base_path alice in

@@ -12,8 +12,7 @@
     [Persistence_failed], and a worker that cannot start marks it [Lost].
     The worker marks the request [Running], runs [f] and writes the outcome:
     [Done] for a finished result and [Lost] for an interrupted worker. A
-    cancelled worker calls [on_worker_aborted] before its status is written,
-    and [on_worker_settled] is called with each settlement.
+    cancelled worker calls [on_worker_aborted] before its status is written.
     [submit_worker_with_request_id] takes a function that returns a
     [worker_outcome]. [submit_with_request_id] and [submit] take a function
     that returns a [Tool_result.result], and the function of [submit] does not
@@ -29,7 +28,6 @@ val submit_worker_with_request_id :
   ?on_accepted:(string -> (unit, string) result) ->
   ?on_worker_aborted:(worker_abort_reason ->
                       (unit, string) result) ->
-  ?on_worker_settled:(worker_settlement -> unit) ->
   background_sw:Eio.Switch.t ->
   base_path:string ->
   caller:string ->
@@ -47,7 +45,6 @@ val submit_with_ops :
   ?on_accepted:(string -> (unit, string) result) ->
   ?on_worker_aborted:(worker_abort_reason ->
                       (unit, string) result) ->
-  ?on_worker_settled:(worker_settlement -> unit) ->
   background_sw:Eio.Switch.t ->
   base_path:string ->
   caller:string ->
@@ -63,7 +60,6 @@ val submit_with_request_id :
   ?on_accepted:(string -> (unit, string) result) ->
   ?on_worker_aborted:(worker_abort_reason ->
                       (unit, string) result) ->
-  ?on_worker_settled:(worker_settlement -> unit) ->
   background_sw:Eio.Switch.t ->
   base_path:string ->
   caller:string ->
@@ -79,7 +75,6 @@ val submit :
   ?on_accepted:(string -> (unit, string) result) ->
   ?on_worker_aborted:(worker_abort_reason ->
                       (unit, string) result) ->
-  ?on_worker_settled:(worker_settlement -> unit) ->
   background_sw:Eio.Switch.t ->
   base_path:string ->
   caller:string ->

@@ -12,6 +12,9 @@ val of_route : keeper_name:string -> Keeper_continuation_channel.t option -> t
     connector-requests-and-human-approval §3.2): the input speaker,
     the turn owner and the principal all take the value the server read. *)
 
+val for_queued_turn : keeper_name:string -> Keeper_continuation_channel.t -> t
+(** An old non-guest request cannot acquire a later guest invitation. *)
+
 (** Why the Keeper's own posts stay out of a conversation (RFC
     connector-requests-and-human-approval §3.5). *)
 type no_posts =

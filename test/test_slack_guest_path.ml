@@ -40,7 +40,7 @@ type keeper =
   ; real_clock : float Eio.Time.clock_ty Eio.Resource.t
   }
 
-let grant_guest (fx : F.t) =
+let grant_guest ?(id = "grant-guest") (fx : F.t) =
   let subject =
     Authz_slack_guest_event.Person
       { team_id = get (Authz_types.Slack_team_id.of_string team)
@@ -49,7 +49,7 @@ let grant_guest (fx : F.t) =
   in
   Authz_slack_guest.grant fx.zone ~author:fx.admin_user_id
     ~engine_name:(get (Authz_types.Engine_name.of_string keeper_name))
-    ~subject ~draw:(fun () -> "grant-guest")
+    ~subject ~draw:(fun () -> id)
   |> require Authz_slack_guest.error_to_string
 ;;
 
@@ -81,7 +81,7 @@ let with_keeper f =
       Keeper_meta_store.replace_snapshot config meta |> require Fun.id;
       let clock = (Eio_mock.Clock.make () :> float Eio.Time.clock_ty Eio.Resource.t) in
       let told = ref [] and ready = ref false in
-      let post ~keeper_name { Reactions.channel_id; thread_ts } ~text =
+      let post ~keeper_name { Reactions.channel_id; thread_ts; _ } ~text =
         told :=
           String.concat " | "
             [ keeper_name; channel_id; Option.value thread_ts ~default:"no thread"; text ]
@@ -122,11 +122,17 @@ let conversation () =
   |> require Fun.id
 ;;
 
+let invited grant =
+  Keeper_continuation_channel.with_slack_registration (conversation ())
+    (Slack_sender_access.invitation_receipt ~keeper:keeper_name grant)
+  |> require Fun.id
+;;
+
 (* A message of the guest, queued as the Slack gateway queues it. Its id is
    its Slack [ts], so the same [ts] again is Slack sending it a second time.
    True when the queue had it already. *)
 let write keeper ts text =
-  let continuation_channel = conversation () in
+  let continuation_channel = invited keeper.let_in in
   let source =
     Keeper_chat_operation_payload.source_to_json ~submitted_by:guest ~thread_id:keeper_name
       ~continuation_channel
@@ -364,6 +370,9 @@ let a_queued_batch_needs_current_admission_and_an_open_gate () =
       check (list string) "only a current guest can receive the notice" notices (told keeper))
   in
   batch revoke [];
+  batch (fun keeper ->
+    revoke keeper;
+    ignore (grant_guest ~id:"replacement" keeper.fx : Authz_types.Slack_guest_grant_id.t)) [];
   batch (fun keeper -> save_patch keeper ~name:"guests" ~message_gate:"false" ()) [ the_notice ]
 ;;
 
@@ -590,7 +599,7 @@ let asked ?(ground = nobody_judges) ?(chat_writer = Slack_turn_admission_laws.Gu
   let told = ref [] in
   let release =
     Path.release_answer ~ground ~config:keeper.config ~keeper_name ~chat_writer
-      ~operation_id:"answer-1" ~message ~route:(conversation ())
+      ~operation_id:"answer-1" ~message ~route:(invited keeper.let_in)
       ~tell:(fun text -> told := text :: !told)
   in
   let decided =
@@ -671,7 +680,7 @@ let revocation_before_review_keeps_the_draft_private () =
     let release =
       Path.release_answer ~ground:nobody_judges ~config:keeper.config ~keeper_name
         ~chat_writer:Guest ~operation_id:"answer-2" ~message:"When do we meet?"
-        ~route:(conversation ()) ~tell:(fun _ -> fail "the guest is no longer admitted")
+        ~route:(invited keeper.let_in) ~tell:(fun _ -> fail "the guest is no longer admitted")
     in
     revoke keeper;
     match release with
@@ -855,6 +864,65 @@ let the_reviewer_never_receives_channel_resources () =
         [ "secret-input"; "user:pass"; "secret-query"; "private-audio"; "private-image"; "private-source"
         ; "private-header"; "internal-storage"; String.make 64 'd' ]
     | _ -> fail "one complete review was expected")
+;;
+
+let a_late_notice_belongs_to_the_original_invitation () =
+  with_keeper (fun keeper ->
+    let queued keeper ts =
+      send keeper ts "hello";
+      match Keeper_owner_registry.exact_operation ~base_path:keeper.config.base_path ~keeper_name
+              (get (Op.Operation_id.of_string ts))
+            |> require Keeper_owner_registry.command_error_to_string with
+      | Some operation -> operation
+      | None -> fail "no queued message"
+    in
+    let old = queued keeper "1710000000.000981" in
+    let started, start = Eio.Promise.create () and resume, release = Eio.Promise.create () in
+    let drained, finish = Eio.Promise.create () and posted = ref [] in
+    let post ~keeper_name:_ _ ~text =
+      if String.equal text "first" then (
+        Eio.Promise.resolve start ();
+        Eio.Promise.await resume);
+      posted := text :: !posted;
+      if String.equal text "current" then Eio.Promise.resolve finish ();
+      Ok ()
+    in
+    Eio.Switch.run @@ fun sw ->
+    let reactions = Reactions.start_with ~post ~sw ~clock:keeper.real_clock in
+    let tell = Reactions.tell reactions ~keeper_name in
+    let await barrier =
+      match Eio.Time.with_timeout keeper.real_clock 20. (fun () -> Ok (Eio.Promise.await barrier)) with
+      | Ok () -> ()
+      | Error `Timeout -> fail "notice queue did not advance"
+    in
+    tell old "first";
+    await started;
+    tell old "old";
+    revoke keeper;
+    let fresh = { keeper with let_in = grant_guest ~id:"replacement" keeper.fx } in
+    tell (queued fresh "1710000000.000982") "current";
+    Eio.Promise.resolve release ();
+    await drained;
+    check (list string) "the notice queued before withdrawal was never posted"
+      [ "first"; "current" ] (List.rev !posted))
+;;
+
+let a_new_invitation_cannot_inherit_a_review_or_a_batch () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"guests" ~reviewed:true ();
+    let before = invited keeper.let_in in
+    let meanwhile () =
+      revoke keeper;
+      let after = invited (grant_guest ~id:"replacement" keeper.fx) in
+      check bool "a fresh grant may start a turn" true
+        (Keeper_chat_writer.for_queued_turn ~keeper_name after = Slack_turn_admission_laws.Guest);
+      check bool "same grant" true
+        (Keeper_continuation_channel.same_route before (invited keeper.let_in));
+      check bool "do not batch old and fresh grants" false
+        (Keeper_continuation_channel.same_route before after)
+    in
+    check outcome "no answer or notice from the previous request" ("held", [])
+      (asked ~ground:(judged_by ~meanwhile keeper passes) keeper))
 ;;
 
 let a_guest_let_out_meanwhile_gets_nothing () =
@@ -1205,6 +1273,10 @@ let () =
             the_reviewer_reads_all_the_guest_would_be_shown
         ; test_case "the review keeps link labels and omits channel resources" `Quick
             the_reviewer_never_receives_channel_resources
+        ; test_case "a late notice does not follow a new invitation" `Quick
+            a_late_notice_belongs_to_the_original_invitation
+        ; test_case "a replacement grant cannot accept an earlier review" `Quick
+            a_new_invitation_cannot_inherit_a_review_or_a_batch
         ; test_case "a guest let out meanwhile gets nothing" `Quick
             a_guest_let_out_meanwhile_gets_nothing
         ; test_case "an unreadable zone holds the answer and notice"

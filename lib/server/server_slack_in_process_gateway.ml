@@ -190,7 +190,27 @@ let fork_conversation ~conversation ~is_app_mention =
    connector-requests-and-human-approval §3.1). *)
 type fork_offer =
   | Fork_may_answer
-  | Queue_only
+  | Queue_only of Authz_types.Slack_guest_grant_id.t
+
+let invitation_key = "slack_invitation"
+
+(* Attention may be visible to other readers. Compare an event-specific
+   value so its metadata carries neither the grant nor a reusable receipt. *)
+let original_invitation ~keeper_name ~operation ~sender_team_id ~user_id = function
+  | Fork_may_answer -> []
+  | Queue_only grant ->
+    let receipt = Slack_sender_access.invitation_receipt ~keeper:keeper_name grant in
+    let evidence =
+      `List [ `String operation; `String receipt; `String user_id
+            ; Option.fold ~none:`Null ~some:(fun t -> `String t) sender_team_id ]
+      |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+    in
+    [ invitation_key, evidence ]
+
+(* A retry owns the first admission, even when the attention was committed
+   and the process stopped before it could enqueue the message. *)
+let same_original_invitation ~expected metadata =
+  List.filter (fun (key, _) -> String.equal key invitation_key) metadata = expected
 
 let slack_delivery ~app ~bot_user_id ~fork_offer ~conversation ~is_app_mention ~team_id
     ~channel_id ~channel_name ~reply_to_thread_ts ~user_id ~sender_team_id ~ts
@@ -201,7 +221,7 @@ let slack_delivery ~app ~bot_user_id ~fork_offer ~conversation ~is_app_mention ~
   let offered =
     match fork_offer with
     | Fork_may_answer -> true
-    | Queue_only -> false
+    | Queue_only _ -> false
   in
   let eligible =
     offered
@@ -220,9 +240,18 @@ let slack_delivery ~app ~bot_user_id ~fork_offer ~conversation ~is_app_mention ~
         |> Result.map Option.some
       | Some _, None | None, _ -> Ok None
   in
-  Result.map
-    (fun continuation_channel ->
-       { Gate_keeper_backend.continuation_channel
+  let* channel =
+    slack_continuation ~app ~conversation ~team_id ~channel_id
+      ~thread_ts:(Some reply_to_thread_ts) ~user_id ~sender_team_id
+  in
+  let* continuation_channel =
+    match fork_offer with
+    | Fork_may_answer -> Ok channel
+    | Queue_only grant ->
+      Keeper_continuation_channel.with_slack_registration channel
+        (Slack_sender_access.invitation_receipt ~keeper:app.keeper_name grant)
+  in
+  Ok { Gate_keeper_backend.continuation_channel
        ; fork_candidate
        ; surface =
            Surface_ref.Slack
@@ -235,9 +264,7 @@ let slack_delivery ~app ~bot_user_id ~fork_offer ~conversation ~is_app_mention ~
        ; external_message_id = Some ts
        ; attachments
        ; workspace_id = team_id
-       })
-    (slack_continuation ~app ~conversation
-       ~team_id ~channel_id ~thread_ts:(Some reply_to_thread_ts) ~user_id ~sender_team_id)
+     }
 
 (* ---------------------------------------------------------------- *)
 (* Ambient lane (parity with the Discord gateway)                   *)
@@ -331,7 +358,7 @@ let record_original_attention ~activity_team_id ~activity_text ~base_dir ~channe
 
 (* [content] is what the Keeper reads, with a line per file; [text] is the
    message before those lines, which the timeline shows beside the files. *)
-let record_external_attention ~activity_team_id ~base_dir ~keeper_name ~team_id ~channel_id
+let record_external_attention ~invitation ~activity_team_id ~base_dir ~keeper_name ~team_id ~channel_id
     ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content ~text ~files ~mentions_bot
     ~route ~urgency =
   let surface =
@@ -369,6 +396,7 @@ let record_external_attention ~activity_team_id ~base_dir ~keeper_name ~team_id 
         ]
         @ metadata_opt "slack_team_id" team_id
         @ metadata_opt "slack_thread_ts" thread_ts
+        @ invitation
     ; attachments = Some (attention_attachments files)
     }
   in
@@ -483,7 +511,7 @@ type accepted_inbound =
   { channel_id : string
   ; message_ts : string
   ; keeper_name : string
-  ; attention_event_id : (Keeper_external_attention.item, string) result
+  ; attention_event_id : (Keeper_external_attention.item option, string) result
   ; operation_id : string
   ; outcome : (Channel_gate.outbound_message, Channel_gate.gate_error) result
   }
@@ -742,18 +770,25 @@ let accept_inbound ~(app : gateway_app) ~bot_user_id ~fork_offer ~context_cache
       Keeper_external_attention.Ambient
   in
   let channel_name = resolve_channel_name ~clock ~base_dir ~app ~channel_id in
+  let invitation =
+    original_invitation ~keeper_name ~operation:msg.idempotency_key ~sender_team_id ~user_id fork_offer
+  in
   let attention_event_id =
-    record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
+    record_external_attention ~invitation ~base_dir ~keeper_name ~team_id ~channel_id
       ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
       ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~text:written_text ~files
       ~mentions_bot:(mentions_bot || is_app_mention) ~route:"triggered"
       ~urgency
+    |> Result.map (fun (original : Keeper_external_attention.item) ->
+         if same_original_invitation ~expected:invitation original.metadata
+         then Some original else None)
   in
   let refused detail = msg.idempotency_key, Error (Channel_gate.Internal detail) in
   let operation_id, outcome =
     match attention_event_id with
     | Error detail -> refused detail
-    | Ok original ->
+    | Ok None -> refused "the original Slack invitation changed"
+    | Ok (Some original) ->
       (match original_route original with
        | Error (Gw.Retryable_refusal detail) -> refused detail
        | Ok Ambient_route -> refused "original Slack event belongs to ambient admission"
@@ -1704,11 +1739,11 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
           ~bot_token:app.bot_token ~authorize ~directory:user_directory ~name
           { keeper_name; grant_id; sender_team_id; user_id })
     in
-    let admit ?grant_id fork_offer =
+    let admit fork_offer =
       let ev =
-        match grant_id with
-        | None -> named ev
-        | Some id -> map_event_name (guest_name id ~authorize:(fun () -> true)) ev
+        match fork_offer with
+        | Fork_may_answer -> named ev
+        | Queue_only id -> map_event_name (guest_name id ~authorize:(fun () -> true)) ev
       in
       let ev = render_event_text ~app ~base_dir ?user_directory ?bot_user_id ev in
       match
@@ -1719,7 +1754,8 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
       | Some accepted ->
         let* receipt = match accepted.attention_event_id with
           | Error detail -> ingress_refusal detail
-          | Ok original ->
+          | Ok None -> Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed)
+          | Ok (Some original) ->
             let* route = original_route original in
             match route with
             | Triggered_route ->
@@ -1743,7 +1779,8 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
          | Gw.Intentionally_ignored _ -> ()
          | Gw.Durable_accepted ->
            (match accepted.attention_event_id with
-            | Ok original ->
+            | Ok None -> ()
+            | Ok (Some original) ->
               (match original_route original with
                | Ok Ambient_route | Error _ -> ()
                | Ok Triggered_route ->
@@ -1782,12 +1819,12 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     with
     | Server_slack_sender_gate.Admitted -> admit Fork_may_answer
     | Server_slack_sender_gate.Guest_admitted grant_id ->
-      let receipt = admit ~grant_id Queue_only in
+      let receipt = admit (Queue_only grant_id) in
       (match receipt with
        | Ok Gw.Durable_accepted ->
          Log.Server.info
-           "Slack guest message taken by the chat queue keeper=%s channel=%s event=%s grant=%s"
-           keeper_name channel_id event_id (Authz_types.Slack_guest_grant_id.to_string grant_id)
+           "Slack guest message taken by the chat queue keeper=%s channel=%s event=%s"
+           keeper_name channel_id event_id
        | Ok (Gw.Intentionally_ignored (_ : Gw.ignored_reason))
        | Error (Gw.Retryable_refusal (_ : string)) -> ());
       receipt
@@ -1971,7 +2008,7 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
        Ok (Gw.Intentionally_ignored Gw.Oversized_message)
      end else
        let channel_name = resolve_channel_name ~clock ~base_dir ~app ~channel_id in
-       let* original = record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
+       let* original = record_external_attention ~invitation:[] ~base_dir ~keeper_name ~team_id ~channel_id
          ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
          ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~text:written_text ~files
          ~mentions_bot ~route:"ambient" ~urgency:Keeper_external_attention.Ambient
@@ -2204,7 +2241,7 @@ module For_testing = struct
   (* A message without files: the Keeper reads what was written. *)
   let record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id ~channel_name
       ~thread_ts ~ts ~user_id ~user_name ~content ~mentions_bot ~route ~urgency =
-    record_external_attention ~activity_team_id:None ~base_dir ~keeper_name ~team_id
+    record_external_attention ~invitation:[] ~activity_team_id:None ~base_dir ~keeper_name ~team_id
       ~channel_id ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content ~text:content
       ~files:[] ~mentions_bot ~route ~urgency
   let resolve_event_identity = resolve_event_identity

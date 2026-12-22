@@ -133,6 +133,14 @@ val decide
   -> place:place
   -> decision
 
+val invitation_receipt : keeper:string -> Authz_types.Slack_guest_grant_id.t -> string
+(** Private binding of the admitted grant to its Keeper. *)
+
+val same_invitation :
+  keeper:string -> string option -> decision -> bool
+(** A saved invitation requires the very same live guest grant. A route
+    that did not rely on an invitation retains its normal access checks. *)
+
 (** Whom a writer the Keeper does not answer is told to ask to be let in
     (user decision 2026-12-18). *)
 type givers =

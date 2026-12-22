@@ -173,7 +173,7 @@ let resend_after_rate_limit ~wait ~pause ~timeout_sec post =
      | (Ok _ | Error _) as answer -> answer)
 ;;
 
-let send ?clock ~wait ~timeout_sec (url, headers, body) =
+let send_checked ?(authorize = fun () -> true) ?clock ~wait ~timeout_sec (url, headers, body) =
   resend_after_rate_limit ~wait ~timeout_sec
     ~pause:
       (Option.map
@@ -181,13 +181,18 @@ let send ?clock ~wait ~timeout_sec (url, headers, body) =
             { now = (fun () -> Eio.Time.now clock); sleep = Eio.Time.sleep clock })
          clock)
     (fun ~timeout_sec ->
-       Masc_http_client.request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body ())
-  |> Result.map_error (fun failure -> Network failure)
+       if not (authorize ()) then Error (Other "Slack delivery no longer authorized")
+       else
+         Masc_http_client.request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body ()
+         |> Result.map_error (fun failure -> Network failure))
+;;
+
+let send ?clock = send_checked ?clock ?authorize:None
 ;;
 
 (* Every method below waits once; a parse reads Slack's answer. *)
-let call ?clock ~timeout_sec ~parse request =
-  match send ?clock ~wait:Wait_once ~timeout_sec request with
+let call ?authorize ?clock ~timeout_sec ~parse request =
+  match send_checked ?authorize ?clock ~wait:Wait_once ~timeout_sec request with
   | Error _ as error -> error
   | Ok (response : Masc_http_client.response) ->
     parse ~status:response.status ~body:response.body
@@ -247,12 +252,12 @@ let parse_post_response ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else parse_post_json_response ~body
 
-let send_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let send_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~text ?thread_ts () =
   let (url, headers, body) =
     build_post_message_request ~token ~channel_id ~text ?thread_ts ()
   in
-  call ?clock ~timeout_sec ~parse:parse_post_response (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:parse_post_response (url, headers, body)
 
 let build_edit_message_request ~token ~channel_id ~ts ~text ?blocks () =
   let url = Slack_web_method.(url Chat_update) in
@@ -343,12 +348,12 @@ let build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
 let parse_post_ephemeral_response ~status ~body =
   parse_ok_unit_response ~status ~body
 
-let post_ephemeral ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let post_ephemeral ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~user_id ~text ?thread_ts () =
   let (url, headers, body) =
     build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
   in
-  call ?clock ~timeout_sec ~parse:parse_post_ephemeral_response (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:parse_post_ephemeral_response (url, headers, body)
 
 (* auth.test — resolve the bot's own identity. [user_id] gates inbound mention
    detection ([Slack_gateway_state.parse_envelope ~bot_user_id]) and [team_id]

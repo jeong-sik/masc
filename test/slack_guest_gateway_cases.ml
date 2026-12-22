@@ -271,10 +271,37 @@ let a_guest_s_unmentioned_channel_message_is_not_kept () =
   check (list string) "nobody is told" [] !(rig.ephemerals)
 ;;
 
+let an_old_message_is_not_requeued_on_a_different_invitation () =
+  Rig.with_open_app @@ fun rig ->
+  let first = Rig.grant_guest rig guest_subject in
+  let submit ts =
+    let dm = Rig.message ~channel_id:"D0GUEST" ~thread_ts:None
+        ~conversation:(Some Gw.Direct_message) ~team_id:(Some Rig.team)
+        ~mentions_bot:false ~user_id:guest ~ts () in
+    Rig.receipt_label (rig.own_app dm)
+  in
+  let old_ts = "1710000000.000941" in
+  check string "first admission" "durable" (submit old_ts);
+  let fx = rig.fixture in
+  (match Authz_slack_guest.revoke fx.zone ~author:fx.admin_user_id
+           (ok_or_fail (Authz_types.Slack_guest_grant_id.of_string first)) with
+   | Ok () -> ()
+   | Error error -> fail (Authz_slack_guest.error_to_string error));
+  let (_ : string) = Rig.grant_guest ~draw:"different-grant" rig guest_subject in
+  check string "old message" "sender_not_allowed" (submit old_ts);
+  check string "fresh message" "durable" (submit "1710000000.000942");
+  rig.drain ();
+  check int "no dispatch for the old retry" 2 (List.length !(rig.asked));
+  check (list string) "the queued operations have separate invitations"
+    [ "refused"; "guest" ] (judged_at_turn_start rig)
+;;
+
 let cases =
   [ test_case "a direct message" `Quick a_guest_s_direct_message_is_a_turn
   ; test_case "the Messages tab" `Quick the_messages_tab_is_a_guest_s_turn
   ; test_case "one operation per mention" `Quick both_events_of_a_guest_s_mention_are_one_operation
+  ; test_case "the original attention binds a retried message" `Quick
+      an_old_message_is_not_requeued_on_a_different_invitation
   ; test_case "a channel grant" `Quick a_channel_grant_admits_its_channel_and_no_direct_message
   ; test_case "a Slack Connect channel" `Quick a_slack_connect_channel_is_judged_in_the_gateway_s_team
   ; test_case "no fork" `Quick no_fork_takes_a_guest_s_message

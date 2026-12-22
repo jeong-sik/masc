@@ -426,58 +426,111 @@ let verify_tree ~path files =
   | Unix.Unix_error (error, call, arg) ->
       reject (Unreadable (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
 
-(* Installation excludes competing writers. Keep the checked package and
-   parent handles through the eligibility decision. Older installations can
-   include read-only directories. Only change permissions through handles
-   retained from the inspected tree, after the entire tree has qualified. *)
+module Cleanup = Fs_compat_internal.Owned_tree_cleanup
+
+let cleanup_directory path (stat : Unix.stats) : Cleanup.directory =
+  { path; device = stat.st_dev; inode = stat.st_ino;
+    owner_uid = stat.st_uid; permissions = stat.st_perm }
+
+(* Moving the root changes its ctime. The contents are comparable by name
+   and version across that move, including directories and empty folders. *)
+let inventory ~parent ~on_directory folder =
+  let rec visit entries relative fd =
+    let stat = Unix.fstat fd in
+    if stat.st_uid <> Unix.geteuid () || stat.st_dev <> parent.Unix.st_dev
+    then raise End_of_file;
+    let entries =
+      if relative = "" then entries
+      else (relative, Version.version_of_stats stat) :: entries in
+    match stat.st_kind with
+    | Unix.S_DIR ->
+        on_directory fd stat.st_perm;
+        List.fold_left (fun entries child ->
+          let relative = if relative = "" then child else Filename.concat relative child in
+          use (Chain.open_entry fd child) (visit entries relative))
+          entries (sorted_names fd)
+    | Unix.S_REG -> entries
+    | Unix.S_LNK | Unix.S_FIFO | Unix.S_CHR | Unix.S_BLK | Unix.S_SOCK -> raise End_of_file
+  in
+  visit [] "" folder
+
+let same_inventory = List.equal (fun (name, before) (other, after) ->
+  String.equal name other && Version.same_version before after)
+
+(* Only the held directories from the original inspection receive write
+   permission. Even a successful cleanup does not prove that every opened
+   directory was unlinked, so restore any surviving handles on every exit. *)
+let with_writable_directories f =
+  let held = ref [] in
+  let remember fd permissions =
+    if permissions land 0o700 <> 0o700 then
+      held := (Unix.dup ~cloexec:true fd, permissions) :: !held in
+  let close () = List.iter (fun (fd, _) -> Unix.close fd) !held in
+  let write work =
+    let changed = ref [] in
+    let restore () = List.iter (fun (fd, permissions) ->
+      try Unix.fchmod fd permissions with Unix.Unix_error _ -> ()) !changed in
+    Fun.protect ~finally:restore (fun () ->
+      List.iter (fun ((fd, permissions) as item) ->
+        Unix.fchmod fd (permissions lor 0o700);
+        changed := item :: !changed) !held;
+      work ())
+  in
+  Fun.protect ~finally:close (fun () -> f ~remember ~write)
+
 let retire ~packages ~name ~eligible =
-  let read_only = ref [] in
-  let release_handles () =
-    List.iter (fun (fd, _) -> Unix.close fd) !read_only in
-  let retire_under_lock () =
+  let run () =
     let root = Unix.realpath packages in
-    let path = Filename.concat root name in
-    let owner_uid = Unix.geteuid () in
-    let directory path (stat : Unix.stats) : Fs_compat.cleanup_directory =
-      {path; device=stat.st_dev; inode=stat.st_ino; owner_uid=stat.st_uid; permissions=stat.st_perm} in
     use (Chain.open_root root) @@ fun parent ->
     let parent_stat = Unix.fstat parent in
-    let check (stat : Unix.stats) =
-      if stat.st_uid <> owner_uid || stat.st_dev <> parent_stat.st_dev then raise End_of_file in
-    check parent_stat;
+    let owned stat =
+      stat.Unix.st_uid = Unix.getuid () && stat.st_uid = Unix.geteuid ()
+      && stat.st_perm land 0o022 = 0 in
+    if not (owned parent_stat) then raise End_of_file;
     use (Chain.open_child parent name) @@ fun folder ->
     let original = Unix.fstat folder in
-    let inputs = ref [Resolution (packages, Some root); Observed (observe_entry root parent_stat)] in
-    let rec inspect path fd stat =
-      check stat;
-      inputs := Observed (observe_entry path stat) :: !inputs;
-      match stat.st_kind with
-      | Unix.S_DIR ->
-          if stat.st_perm land 0o700 <> 0o700 then
-            read_only := (Unix.dup ~cloexec:true fd, stat.st_perm) :: !read_only;
-          observe_listing inputs path fd |> List.iter (fun entry ->
-            use (Chain.open_entry fd entry) (fun child ->
-              inspect (Filename.concat path entry) child (Unix.fstat child)))
-      | Unix.S_REG -> ()
-      | Unix.S_LNK | Unix.S_FIFO | Unix.S_CHR | Unix.S_BLK | Unix.S_SOCK -> raise End_of_file
-    in
-    inspect path folder original;
-    if not (eligible original && current !inputs) then false
+    if not (owned original) then raise End_of_file;
+    with_writable_directories @@ fun ~remember ~write ->
+    let inspect on_directory = inventory ~parent:parent_stat ~on_directory folder in
+    let before = inspect (fun fd permissions ->
+      if fd <> folder then remember fd permissions) in
+    let matches path expected =
+      let stat = Unix.lstat path in
+      stat.st_kind = Unix.S_DIR && identity stat = identity expected in
+    if not (eligible original && matches root parent_stat
+            && matches (Filename.concat root name) original) then false
     else
-      let changed = ref [] in
-      Fun.protect ~finally:(fun () ->
-        List.iter (fun (fd, permissions) ->
-          try Unix.fchmod fd permissions with Unix.Unix_error _ -> ()) !changed)
-        (fun () ->
-          List.iter (fun ((fd, permissions) as item) ->
-            Unix.fchmod fd (permissions lor 0o700);
-            changed := item :: !changed) !read_only;
-          match Fs_compat.remove_owned_tree
-              [directory root parent_stat; directory path (Unix.fstat folder)] with
-          | Ok () -> changed := []; true
-          | Error _ -> false)
+      (* Moving a 0555 directory to a different parent can require
+         permission to update its [..] entry. A same-parent rename can
+         isolate it before the first permission change. *)
+      let capture = ".retiring-" ^ Random_id.uuid_v7 () in
+      let captured = Filename.concat root capture in
+      Chain.rename_noreplace parent name parent capture;
+      let deleting = ref false in
+      let restore () =
+        if not !deleting then
+          try Chain.rename_noreplace parent capture parent name
+          with Unix.Unix_error _ ->
+            Log.Misc.warn "package name unavailable while restoring %s from %s" name captured in
+      Fun.protect ~finally:restore (fun () ->
+        if not (matches captured original) then false
+        else (
+          Unix.fchmod folder 0o700;
+          Fun.protect ~finally:(fun () ->
+            try Unix.fchmod folder original.st_perm with Unix.Unix_error _ -> ())
+            (fun () ->
+              if not (eligible original && matches captured original
+                      && same_inventory before (inspect (fun _ _ -> ()))) then false
+              else write (fun () ->
+                let chain = [cleanup_directory root parent_stat;
+                             cleanup_directory captured (Unix.fstat folder)] in
+                deleting := true;
+                match Cleanup.remove_observed chain with
+                | Ok Removed -> true
+                | Ok Already_absent -> false
+                | Error detail ->
+                    Log.Misc.warn "unfinished retirement of %s at %s: %s" name captured detail;
+                    false))))
   in
-  try
-    Fs_compat_internal.Capability_leaf.is_valid name
-    && Fun.protect ~finally:release_handles retire_under_lock
+  try Fs_compat_internal.Capability_leaf.is_valid name && run ()
   with Unix.Unix_error _ | Sys_error _ | End_of_file -> false

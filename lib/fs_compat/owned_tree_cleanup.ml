@@ -1,9 +1,11 @@
 type directory =
   { path : string; device : int; inode : int; owner_uid : int; permissions : int }
 
-external remove_bound_tree : directory array -> unit = "caml_masc_owned_tree_remove"
+type removal = Removed | Already_absent
 
-let remove chain =
+external remove_bound_tree : directory array -> bool = "caml_masc_owned_tree_remove_observed"
+
+let remove_observed chain =
   let valid_directory directory =
     not (Filename.is_relative directory.path)
     && not (String.contains directory.path '\000')
@@ -26,6 +28,9 @@ let remove chain =
     if not (canonical_spelling && valid_directory root && valid_children root children)
     then Error "cleanup directory chain is not a private owned descendant"
     else
-      try remove_bound_tree (Array.of_list chain); Ok () with
+      try Ok (if remove_bound_tree (Array.of_list chain) then Removed else Already_absent) with
       | Unix.Unix_error (error, operation, path) ->
         Error (Printf.sprintf "%s(%s): %s" operation path (Unix.error_message error))
+
+
+let remove chain = Result.map (fun _ -> ()) (remove_observed chain)

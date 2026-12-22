@@ -447,6 +447,64 @@ let retired_tree_replacement ~nested () =
     check string "the displaced package is intact" "original" (read (Filename.concat saved "input.json")))
 ;;
 
+let retained_package_after_capture ~reoccupied () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let parent = Filename.concat packages name in
+    let file dir = Filename.concat dir "input.json" in
+    Fs_compat.mkdir_p parent;
+    Unix.chmod parent 0o755;
+    write (file parent) "original";
+    let original = (Unix.stat parent).st_ino in
+    let isolated = ref None in
+    let eligible stat =
+      if Sys.file_exists parent then true
+      else (
+        let held = Sys.readdir packages |> Array.to_list
+          |> List.find_map (fun entry ->
+               let candidate = Filename.concat packages entry in
+               if Sys.file_exists candidate && (Unix.stat candidate).st_ino = stat.Unix.st_ino
+               then Some candidate else None) in
+        Option.iter (fun path ->
+          check int "access is limited while held" 0o700 (Unix.stat path).st_perm) held;
+        isolated := held;
+        if reoccupied then (
+          Unix.mkdir parent 0o755;
+          write (file parent) "new occupant");
+        false) in
+    check bool "a new reference cancels retirement" false
+      (Lane_addon_package_files.retire ~packages ~name ~eligible);
+    let held = match !isolated with Some path -> path | None -> fail "expected a private capture" in
+    if reoccupied then (
+      check string "preserve new occupant" "new occupant" (read (file parent));
+      check string "retain original for inspection" "original" (read (file held));
+      check int "captured source identity" original (Unix.stat held).st_ino;
+      check int "the retained release recovers its mode" 0o755 (Unix.stat held).st_perm)
+    else (
+      check int "return the inspected directory" original (Unix.stat parent).st_ino;
+      check string "original contents survive" "original" (read (file parent));
+      check int "no empty staging area" 1 (Array.length (Sys.readdir packages))))
+;;
+
+let preserve_a_replacement_after_capture () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let folder = Filename.concat packages name in
+    let file = Filename.concat folder "input.json" in
+    Fs_compat.mkdir_p folder;
+    write file "previous";
+    let eligible _ =
+      if not (Sys.file_exists folder) then (
+        Unix.mkdir folder 0o755;
+        write file "new");
+      true in
+    check bool "remove only the observed release" true
+      (Lane_addon_package_files.retire ~packages ~name ~eligible);
+    check string "new release survives" "new" (read file))
+;;
+
 let retained_tree_keeps_permissions () =
   with_workspace (fun ~base_path ~docker:_ ~state:_ ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
@@ -670,6 +728,11 @@ let () =
           test_case "retain a replacement package" `Quick (retired_tree_replacement ~nested:false);
           test_case "retain a replaced subdirectory" `Quick (retired_tree_replacement ~nested:true);
           test_case "validate the full tree before changing permissions" `Quick retained_tree_keeps_permissions;
+          test_case "restore the same release on a late refusal" `Quick
+            (retained_package_after_capture ~reoccupied:false);
+          test_case "preserve both releases on a conflicting restore" `Quick
+            (retained_package_after_capture ~reoccupied:true);
+          test_case "isolate the released name during retirement" `Quick preserve_a_replacement_after_capture;
           test_case "exclude a second process during setup" `Quick
             (excludes_another_installer ~linked:false);
           test_case "a package root alias shares its physical writer" `Quick

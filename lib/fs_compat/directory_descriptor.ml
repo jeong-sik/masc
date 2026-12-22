@@ -15,6 +15,15 @@ let child open_at directory name =
 let open_child = child open_child
 let open_entry = child open_entry
 
+external rename_noreplace_at : Unix.file_descr -> string -> Unix.file_descr -> string -> unit
+  = "caml_masc_rename_noreplace_at"
+
+let rename_noreplace parent source destination leaf =
+  if not (Capability_leaf.is_valid source && Capability_leaf.is_valid leaf)
+  then invalid_arg "expected two leaf names";
+  rename_noreplace_at parent source destination leaf
+;;
+
 external search_root : string -> Unix.file_descr = "caml_masc_owned_directory_search_root"
 
 let with_directory path f =

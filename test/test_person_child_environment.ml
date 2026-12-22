@@ -246,12 +246,13 @@ let test_runtime_adapter_strips_extended_auth_headers () =
     (Runtime_adapter.is_auth_header_key "x-trace-hint");
   let content =
     {|[runtime]
-default = "runpod_mtp.qwen"
+default = "main"
 
 [providers.runpod_mtp]
 display-name = "RunPod"
 protocol = "openai-compatible-http"
 endpoint = "https://example-runpod.proxy.runpod.net/v1"
+max-concurrent = 4
 
 [providers.runpod_mtp.headers]
 "api-key" = "sk-declared-secret"
@@ -265,14 +266,12 @@ endpoint = "https://example-runpod.proxy.runpod.net/v1"
 type = "inline"
 value = "rp-test-token"
 
-[models.qwen]
-api-name = "qwen"
+[runtime.orders.main]
+steps = [{ service = "runpod_mtp", model = "qwen" }]
+
+[runtime.services.runpod_mtp.models.qwen]
 max-context = 160000
 tools-support = true
-
-[runpod_mtp.qwen]
-is-default = true
-max-concurrent = 4
 |}
   in
   match Runtime_toml.parse_string content with

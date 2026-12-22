@@ -143,7 +143,7 @@ let write_runtime_toml path ~cli_script ~operator_home =
     Printf.sprintf
       {|
 [runtime]
-default = "operator_cli.first"
+default = "main"
 
 [providers.operator_cli]
 display-name = "Operator"
@@ -157,21 +157,17 @@ protocol = "claude-code"
 command = %S
 account-home = %S
 
-[models.first]
-api-name = "first-model"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "first-model", accounts = ["operator_cli"] }]
+
+[runtime.orders.claude-sonnet-5]
+steps = [{ service = "claude-code", model = "claude-sonnet-5", accounts = ["claude_code"] }]
+
+[runtime.services.claude-code.models.first-model]
 max-context = 200000
-tools-support = true
-streaming = true
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = 200000
-tools-support = true
-streaming = true
-
-[operator_cli.first]
-
-[claude_code."claude-sonnet-5"]
 |}
       cli_script
       operator_home
@@ -1101,7 +1097,7 @@ let test_a2_2_person_turn_seams () =
                  with
                  | Ok () -> ()
                  | Error _ -> Alcotest.fail "fixture person key write failed");
-                let rt_id = get (Runtime_id.of_string (acct_name ^ ".first")) in
+                let rt_id = get (Runtime_id.of_string (acct_name ^ ".first-model")) in
                 (match
                    Authz_runtime.make
                      zone
@@ -1149,7 +1145,7 @@ let test_a2_2_person_turn_seams () =
                 Printf.sprintf
                   {|
 [runtime]
-default = "operator_cli.first"
+default = "main"
 
 [providers.operator_cli]
 display-name = "Operator"
@@ -1175,15 +1171,27 @@ endpoint = "http://127.0.0.1:%d/v1"
 type = "inline"
 value = "op-unused"
 
-[models.first]
-api-name = "first-model"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "first-model" }]
+
+[runtime.orders.http_401]
+steps = [{ service = "http_401", model = "first-model" }]
+
+[runtime.orders.http_403]
+steps = [{ service = "http_403", model = "first-model" }]
+
+[runtime.services.claude-code.models.first-model]
+max-context = 200000
+
+[runtime.services.http_401.models.first-model]
 max-context = 200000
 tools-support = true
 streaming = true
 
-[operator_cli.first]
-[http_401.first]
-[http_403.first]
+[runtime.services.http_403.models.first-model]
+max-context = 200000
+tools-support = true
+streaming = true
 |}
                   cli_script
                   operator_home

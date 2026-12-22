@@ -90,6 +90,37 @@ let with_delivery_lock config ~unavailable f =
   | (Unix.Unix_error _ | Sys_error _ | File_lock_eio.Flock_timeout _) as exn
     when not !acquired -> unavailable (Printexc.to_string exn)
 
+(* A Memory mirror may be absent, already current, or the exact predecessor
+   of this transition. An unrelated local document never grants permission
+   to replace it. Compare JSON objects independently of their key order. *)
+let mirror_plan ?previous path next =
+  let* local = Workspace_document_presence.local_contents path in
+  match local with
+  | None -> Ok `Write
+  | Some raw ->
+      let* _, current = decode_document ~context:path raw
+        |> Result.map_error (function Malformed detail | Incompatible detail -> detail) in
+      if Yojson.Safe.equal current next then Ok `Current
+      else if Option.exists (Yojson.Safe.equal current) previous then Ok `Write
+      else Error "local receipt disagrees with the expected transition"
+
+let repair_mirror ~previous path next =
+  let* plan = mirror_plan ~previous path next in
+  match plan with `Current -> Ok () | `Write -> write_json_local path next
+
+let commit_document ?previous config path json =
+  match config.backend with
+  | FileSystem _ -> write_json_commit_result config path json
+  | Memory _ ->
+      let* plan = mirror_plan ?previous path json in
+      match plan with
+      | `Write -> write_json_commit_result config path json
+      | `Current ->
+          let* key = key_of_path config path |> Option.to_result ~none:"missing storage key" in
+          let+ () = backend_set config ~key ~value:(encode_json_pretty json :> string)
+            |> Result.map_error Backend_types.show_error in
+          {mirror_error = None}
+
 let create_receipt config path json =
   match config.backend, key_of_path config path with
   | _, None -> Error "message has no storage key"
@@ -102,7 +133,7 @@ let create_receipt config path json =
   | Memory storage, Some key ->
       (* Every writer of an addressed Memory row takes the same local lock. *)
       if Backend.Memory.exists storage key then Error "another writer committed the message"
-      else write_json_commit_result config path json
+      else commit_document config path json
 
 let suffix = ".json"
 let filename request_id = request_id ^ suffix
@@ -331,40 +362,33 @@ let update_field key value = function
   | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
   | _ -> invalid_arg "workspace message envelope"
 
-let settle config (message : Masc_domain.message) status =
-  let path = message_file config message in
-  let* current, fields = read_receipt config path in
-  if current <> message then Error "pending workspace message changed"
-  else write_json_commit_result config path
-      (update_field "mention_delivery" (Masc_domain.message_mention_delivery_to_yojson status) fields)
+let with_status status =
+  update_field "mention_delivery" (Masc_domain.message_mention_delivery_to_yojson status)
 
-(* A Memory commit can outlive a failed local write. No chat append is
-   permitted until a restart from either store sees the same assignment.
-   Never repair an unrelated local request. *)
+let settle config (message : Masc_domain.message) status =
+  let* _, marker, current, receipt = read_pair config ~request_id:message.request_id in
+  let* owner = assignment marker in
+  let* recorded = assignment receipt in
+  if current <> message || owner <> recorded then Error "pending workspace assignment changed"
+  else commit_document ~previous:receipt config (message_file config message) (with_status status receipt)
+
+(* Failure after the Memory key has advanced must be repeatable. Before
+   appending to chat, repair only a missing or still-unassigned mirror of
+   the same request. An already verified projection requires no write. *)
 let bind config path json owner =
   let* previous = assignment json in
-  if Option.exists (fun name -> name <> owner) previous then Error "Keeper assignment changed"
-  else
-    let bound = update_field owner_key (`String (Name.to_string owner)) json in
-    let* () = match config.backend with
-      | FileSystem _ -> Ok ()
-      | Memory _ ->
-          let* local = Workspace_document_presence.local_contents path in
-          (match local with
-           | None -> Ok ()
-           | Some raw ->
-               let* _, mirror = decode_document ~context:path raw
-                 |> Result.map_error (function Malformed detail | Incompatible detail -> detail) in
-               let* local_owner = assignment mirror in
-               let without = update_field owner_key `Null in
-               if without mirror = without bound
-                    && Option.for_all (fun name -> name = owner) local_owner
-               then Ok () else Error "disputed local assignment")
-    in
-    match previous, config.backend with
-    | Some _, FileSystem _ -> Ok ()
-    | Some _, Memory _ -> write_json_local path bound
-    | None, _ -> write_json_result config path bound
+  match previous, config.backend with
+  | Some name, _ when name <> owner -> Error "Keeper assignment changed"
+  | Some _, FileSystem _ -> Ok ()
+  | Some _, Memory _ ->
+      let previous = match json with
+        | `Assoc fields -> `Assoc (List.remove_assoc owner_key fields)
+        | _ -> invalid_arg "workspace assignment" in
+      repair_mirror ~previous path json
+  | None, _ ->
+      let bound = update_field owner_key (`String (Name.to_string owner)) json in
+      let* written = commit_document ~previous:json config path bound in
+      match written.mirror_error with None -> Ok () | Some detail -> Error detail
 
 let pending_owner config ~request_id =
   let* _ = Workspace_request_id.of_string request_id in
@@ -389,11 +413,15 @@ let pending_owner config ~request_id =
     | None, Some _ | Some _, _ -> Error "disputed assigned Keeper"
 
 let remove_settled config (message : Masc_domain.message) =
-  let* current, receipt = read_receipt config (message_file config message) in
-  if not (same_submission ~marker:message ~committed:current)
+  let path = message_file config message in
+  let* current, receipt = read_receipt config path in
+  if current <> message || current.mention_delivery = Mention_pending
   then Error "settled receipt changed"
   else
     let* owner = assignment receipt in
+    let* () = match config.backend with
+      | FileSystem _ -> Ok ()
+      | Memory _ -> repair_mirror ~previous:(with_status Mention_pending receipt) path receipt in
     let name = filename message.request_id in
     retire_marker config name ~missing:(Ok ()) ~matches:(fun raw ->
       match document name raw with

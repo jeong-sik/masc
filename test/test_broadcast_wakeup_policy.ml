@@ -1630,41 +1630,7 @@ let test_interrupted_acceptance_does_not_move_to_a_new_alias_owner () =
   check (list int) "the retry cannot transfer it either" [1;0;1] (List.map rows listeners)
 ;;
 
-let test_replaced_owner_survives_terminal_cleanup () =
-  with_workspace @@ fun config ->
-  configure_mention_targets config "alpha" [ "review" ];
-  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
-  let request_id = Workspace_request_id.(create () |> to_string) in
-  let path = Filename.concat
-      (Filename.concat (Workspace_utils.masc_dir config) Workspace_broadcast.mention_outbox_dirname)
-      (request_id ^ ".json") in
-  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
-      (fun _ -> fail "uninstalled handler") in
-  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
-    let result = original delivery in
-    let fields = Workspace_utils.read_json config path |> Yojson.Safe.Util.to_assoc in
-    Workspace_utils.write_json config path
-      (`Assoc (("resolved_primary_keeper", `String "beta") ::
-             List.remove_assoc "resolved_primary_keeper" fields));
-    result);
-  let receipt = Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
-      (fun () -> Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
-           ~content:"@review original" |> committed) in
-  check bool "original delivery was received" true (receipt.mention_delivery = Accepted);
-  let check_new () =
-    check bool "changed owner survives settlement" true (Sys.file_exists path);
-    check string "replacement owner" "beta"
-      (Workspace_utils.read_json config path |> Yojson.Safe.Util.member "resolved_primary_keeper"
-        |> Yojson.Safe.Util.to_string)
-  in
-  check_new ();
-  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
-  check int "changed owner conflicts with the final receipt" 1 report.corrupt_rows;
-  check_new ()
-;;
-
-let test_assignment_mirror_failure () =
-  with_workspace @@ fun disk ->
+let delivery_memory disk =
   let backend = Backend.Memory.create () in
   let config = { disk with Workspace_utils.backend = Workspace_utils.Memory backend } in
   List.iter (fun path ->
@@ -1672,6 +1638,169 @@ let test_assignment_mirror_failure () =
       let raw = In_channel.with_open_bin path In_channel.input_all in
       Backend.Memory.set backend key raw |> Result.get_ok)
     [Workspace_utils.state_path disk; Workspace_utils.backlog_path disk];
+  config
+
+let marker_file config request_id =
+  Filename.concat
+    (Filename.concat (Workspace_utils.masc_dir config) Workspace_broadcast.mention_outbox_dirname)
+    (request_id ^ ".json")
+
+let receipt_file config request_id =
+  let dir = Workspace_utils.messages_dir config in
+  let suffix = request_id ^ Workspace_utils.committed_message_suffix in
+  let name = Sys.readdir dir |> Array.to_list
+      |> List.find (fun name -> Filename.check_suffix name suffix) in
+  Filename.concat dir name
+
+let with_intake_transform transform f =
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ -> fail "uninstalled handler") in
+  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
+      let result = original delivery in
+      transform result);
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original) f
+
+let test_replaced_owner_survives_terminal_cleanup ~marker () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let path () = if marker then marker_file config request_id else receipt_file config request_id in
+  let replace result =
+    let fields = Workspace_utils.read_json config (path ()) |> Yojson.Safe.Util.to_assoc in
+    Workspace_utils.write_json config (path ())
+      (`Assoc (("resolved_primary_keeper", `String "beta") ::
+             List.remove_assoc "resolved_primary_keeper" fields));
+    result in
+  let receipt = with_intake_transform replace
+      (fun () -> Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+           ~content:"@review original" |> committed) in
+  check int "the original Keeper received it" 1
+    (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"alpha" ~request_id);
+  check bool "a changed owner cannot receive the terminal result" true
+    (receipt.mention_delivery = Deferred Workspace_status_unavailable);
+  let check_new () =
+    check bool "changed owner survives settlement" true (Sys.file_exists (path ()));
+    check string "replacement owner" "beta"
+      (Workspace_utils.read_json config (path ()) |> Yojson.Safe.Util.member "resolved_primary_keeper"
+        |> Yojson.Safe.Util.to_string)
+  in
+  check_new ();
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "one-sided ownership cannot authorize a new intake" 1 report.deferred;
+  check_new ();
+  check int "no transfer" 0
+    (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"beta" ~request_id)
+;;
+
+let test_terminal_mirror_failure ~retry_memory () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let marker = marker_file disk request_id in
+  let restore = ref (fun () -> ()) in
+  let refuse result =
+    let path = receipt_file disk request_id in
+    let saved = path ^ ".held" in
+    Unix.rename path saved;
+    Unix.mkdir path 0o700;
+    restore := (fun () -> Unix.rmdir path; Unix.rename saved path);
+    result in
+  Fun.protect ~finally:(fun () -> !restore ()) (fun () ->
+      with_intake_transform refuse (fun () ->
+        ignore (Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+                  ~content:"@review hold until settled" |> committed));
+      check bool "a failed terminal mirror cannot retire the marker" true (Sys.file_exists marker);
+      ignore (Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok);
+      check bool "repeated failure keeps the recovery path" true (Sys.file_exists marker));
+  if retry_memory then ignore (Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok);
+  configure_mention_targets disk "alpha" [ "alpha" ];
+  configure_mention_targets disk "beta" [ "review" ];
+  with_broadcast_handler disk [ "alpha"; "beta" ] @@ fun () ->
+  ignore (Workspace_broadcast.reconcile_pending_mentions disk |> Result.get_ok);
+  let stored = Workspace_utils.read_json disk (receipt_file disk request_id)
+      |> Masc_domain.message_of_yojson |> Result.get_ok in
+  check bool "disk has the accepted receipt" true (stored.mention_delivery = Mention_accepted);
+  check bool "the matching marker can now retire" false (Sys.file_exists marker);
+  let rows keeper_name =
+    count_delivery_rows ~base_path:disk.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "only the first Keeper accepted" [ 1; 0 ] (List.map rows [ "alpha"; "beta" ])
+;;
+
+let test_pending_replacement_survives_notification () =
+  with_workspace @@ fun config ->
+  with_broadcast_handler config [ "alpha" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let path = marker_file config request_id in
+  let replace config ~request_id ~mention_delivery =
+    if mention_delivery = Masc_domain.Mention_accepted then
+      Workspace_utils.write_json config (receipt_file config request_id)
+        (Workspace_utils.read_json config path) in
+  let observer = Workspace_hooks.on_workspace_message_mutation_fn in
+  let previous = Atomic.exchange observer replace in
+  Fun.protect ~finally:(fun () -> Atomic.set observer previous)
+    (fun () -> ignore (Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+          ~content:"@alpha interrupted notification" |> committed));
+  check bool "a pending replacement still needs the marker" true (Sys.file_exists path);
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "the same Keeper can repair it" 1 report.already_accepted;
+  check bool "the repaired row is terminal" false (Sys.file_exists path)
+;;
+
+let test_divergent_receipt_mirror ~during_recovery () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  with_broadcast_handler config [ "alpha" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@alpha preserve other evidence" |> committed in
+  let other = "different local obligation" in
+  let damage () = write_file (receipt_file disk request_id) other in
+  if during_recovery then (
+    let previous = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+        (fun _ -> Workspace_broadcast.Deferred Handler_unavailable) in
+    Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention previous)
+      (fun () -> ignore (send ()));
+    let path = receipt_file disk request_id in
+    let key = Workspace_utils.key_of_path config path |> Option.get in
+    Workspace_utils.backend_delete config ~key |> Result.get_ok |> ignore;
+    damage ();
+    let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+    check int "a divergent mirror blocks reconstruction" 1 report.corrupt_rows)
+  else
+    ignore (with_intake_transform (fun result -> damage (); result) send);
+  check string "no overwrite of a divergent receipt" other
+    (In_channel.with_open_bin (receipt_file disk request_id) In_channel.input_all);
+  check bool "the recovery path is retained" true
+    (Sys.file_exists (marker_file disk request_id))
+;;
+
+let test_assigned_retry_preserves_current_mirrors () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@review retry" |> committed in
+  with_intake_transform (fun _ -> Workspace_broadcast.Deferred Handler_unavailable) (fun () ->
+    ignore (send ());
+    let files = [marker_file disk request_id; receipt_file disk request_id] in
+    let held = List.map (fun path -> Unix.openfile path [Unix.O_RDONLY] 0) files in
+    Fun.protect ~finally:(fun () -> List.iter Unix.close held) (fun () ->
+      ignore (send ());
+      List.iter2 (fun fd path ->
+        check int "an unchanged obligation retains its file" (Unix.fstat fd).st_ino (Unix.stat path).st_ino)
+        held files))
+;;
+
+let test_assignment_mirror_failure () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  let backend = match config.Workspace_utils.backend with
+    | Memory backend -> backend | FileSystem _ -> fail "expected memory fixture" in
   configure_mention_targets config "alpha" [ "review" ];
   with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
   let request_id = Workspace_request_id.(create () |> to_string) in
@@ -2165,7 +2294,21 @@ let () =
         ; test_case "assigned mentions retain unavailable and damaged owners" `Quick
             test_pending_owner_evidence
         ; test_case "a replacement owner survives terminal cleanup" `Quick
-            test_replaced_owner_survives_terminal_cleanup
+            (test_replaced_owner_survives_terminal_cleanup ~marker:true)
+        ; test_case "a replacement receipt cannot inherit a previous result" `Quick
+            (test_replaced_owner_survives_terminal_cleanup ~marker:false)
+        ; test_case "reopen a failed terminal mirror directly on disk" `Quick
+            (test_terminal_mirror_failure ~retry_memory:false)
+        ; test_case "repair a terminal mirror before retiring it in memory" `Quick
+            (test_terminal_mirror_failure ~retry_memory:true)
+        ; test_case "a current assignment mirror needs no write" `Quick
+            test_assigned_retry_preserves_current_mirrors
+        ; test_case "recheck terminal state after mutation observers" `Quick
+            test_pending_replacement_survives_notification
+        ; test_case "preserve a divergent local receipt on settlement" `Quick
+            (test_divergent_receipt_mirror ~during_recovery:false)
+        ; test_case "preserve a divergent local receipt on reconstruction" `Quick
+            (test_divergent_receipt_mirror ~during_recovery:true)
         ; test_case "an unassigned mirror cannot publish a transferable intake" `Quick
             test_assignment_mirror_failure
         ; test_case "owner assignment cannot replace a changed outbox" `Quick

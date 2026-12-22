@@ -370,7 +370,7 @@ let persist_delivery_status config message mention_delivery =
       notify_workspace_message_mutation config settled;
       (match status with
        | Mention_accepted | Mention_rejected ->
-         Store.remove_settled config message
+         Store.remove_settled config settled
          |> Result.iter_error (fun detail ->
            Log.Misc.warn
              "workspace mention terminal outbox cleanup failed request_id=%s: %s"

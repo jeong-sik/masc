@@ -165,17 +165,14 @@ type backlog =
   | Unavailable
   | Uninitialized
 
-let read_tasks config =
-  if not (Workspace.is_initialized config) then Uninitialized
-  else
-    match Workspace.read_backlog_observation_with_source_r config with
-    | Error _ -> Unavailable
-    | Ok { observed_backlog; recovered_from } ->
-        let tasks = observed_backlog.tasks in
-        let summary = { tasks; counts = task_counts tasks } in
-        match recovered_from with
-        | None -> Primary summary
-        | Some _ -> Recovered (observed_backlog.version, summary)
+let summarize_tasks = function
+  | Error _ -> Unavailable
+  | Ok { Workspace_backlog.observed_backlog; recovered_from } ->
+      let tasks = observed_backlog.tasks in
+      let summary = { tasks; counts = task_counts tasks } in
+      match recovered_from with
+      | None -> Primary summary
+      | Some _ -> Recovered (observed_backlog.version, summary)
 
 let recovery_label version = Printf.sprintf "recovery snapshot r%d" version
 
@@ -206,15 +203,19 @@ type work =
   ; attention : Dashboard_attention.attention_item list
   }
 
-let observe_work config ~now =
-  let rows, failures = Workspace.get_active_agent_sources_observed config in
+let observe_work ?message_limit config ~now =
+  let rows, failures, backlog, messages =
+    match Workspace.observe_overview ?message_limit config with
+    | Workspace_absent failures -> [], failures, Uninitialized, []
+    | Workspace_observed { agent_sources; roster_failures; backlog; recent_messages } ->
+        agent_sources, roster_failures, summarize_tasks backlog, recent_messages
+  in
   let roster = Dashboard_labels.roster ~now rows in
-  let backlog = read_tasks config in
   let incomplete_roster = failures <> [] in
   let attention =
     Dashboard_attention.collect_work ~roster ~incomplete_roster ~tasks:(task_evidence config backlog)
   in
-  { roster; backlog; agent_count = List.length rows; incomplete_roster; attention }
+  { roster; backlog; agent_count = List.length rows; incomplete_roster; attention }, messages
 
 let agents_section now (agents : Masc_domain.agent list) : section =
   let content = agent_lines now agents in
@@ -391,7 +392,7 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
       (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
       tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
   in
-  let work = observe_work config ~now in
+  let work, messages = observe_work ~message_limit:(max_recent_messages ()) config ~now in
   let workspace_id = active_workspace_id in
   let header =
     Printf.sprintf
@@ -410,12 +411,7 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
         keepers_section_for ~base_path:config.base_path now;
       ]
   in
-  let after_tasks =
-    let messages =
-      Workspace.get_messages_raw config ~since_seq:0 ~limit:(max_recent_messages ())
-    in
-    [ format_section (messages_section messages) ]
-  in
+  let after_tasks = [ format_section (messages_section messages) ] in
   let task_row_list, pending_more, empty_tasks =
     match work.backlog with
     | Primary { tasks; _ } | Recovered (_, { tasks; _ }) ->
@@ -434,7 +430,7 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
 
 let generate_compact (config : Workspace_utils.config) : string =
   let now = Time_compat.now () in
-  let work = observe_work config ~now in
+  let work, _ = observe_work config ~now in
   let workspace_id = active_workspace_id in
   let agents = work.roster in
   let total, breakdown = compact_backlog work.backlog in

@@ -7,7 +7,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useMemo, useState } from 'react'
+import { type KeyboardEvent, useMemo, useState } from 'react'
 import type { ChatChartBlock, ChatChartSeries } from '../../types/core'
 import './rich-code-preview.css'
 import {
@@ -32,13 +32,13 @@ function runs(values: PlotSeries['values']) {
 }
 
 const CHART_PALETTE: readonly string[] = [
-  'var(--chart-series-1, var(--accent-brass-bright, var(--accent)))',
+  'var(--chart-series-1, var(--brass-1))',
   'var(--chart-series-2, var(--ok))',
-  'var(--chart-series-3, var(--info, var(--accent)))',
-  'var(--chart-series-4, var(--warn))',
-  'var(--chart-series-5, var(--bad))',
+  'var(--chart-series-3, var(--info))',
+  'var(--chart-series-4, var(--stalled))',
+  'var(--chart-series-5, var(--err))',
   'var(--chart-series-6, var(--fg-2))',
-  'var(--chart-series-7, var(--accent-brass, var(--accent)))',
+  'var(--chart-series-7, var(--k-7))',
   'var(--chart-series-8, var(--fg-1))',
 ]
 
@@ -125,6 +125,13 @@ function formatTickValue(value: number): string {
   if (Number.isInteger(value)) return String(value)
   if (Math.abs(value) >= 10) return value.toFixed(1)
   return value.toFixed(2).replace(/\.?0+$/, '')
+}
+
+function scrollToEdge(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'Home' && event.key !== 'End') return
+  event.preventDefault()
+  const viewport = event.currentTarget
+  viewport.scrollLeft = event.key === 'Home' ? 0 : viewport.scrollWidth - viewport.clientWidth
 }
 
 function seriesColor(series: { color?: string }, index: number): string {
@@ -300,14 +307,22 @@ export function StructuredChartView({ block, tickLabels }: {
   const normalizedMin = minVal / magnitude
   const normalizedRange = maxVal / magnitude - normalizedMin
   const k = box.labelPx / BASE_LABEL_PX
-  const w = box.width
   const padR = 14
   const padT = 14
   const padB = (block.labels && block.labels.length > 0 ? 35.5 : 22) * k
   // A narrow chart keeps a plot area; the 440:190 shape alone would leave it none.
-  const h = Math.min(Math.max(Math.round(w * BASE_HEIGHT / BASE_WIDTH), Math.round(padT + padB + MIN_PLOT_PX)), box.maxHeight)
+  const h = Math.min(Math.max(Math.round(box.width * BASE_HEIGHT / BASE_WIDTH), Math.round(padT + padB + MIN_PLOT_PX)), box.maxHeight)
   const yTicks = [...new Set([minVal, minVal * 0.5 + maxVal * 0.5, maxVal])]
   const padL = Math.max(44, ...yTicks.map(tick => formatTickValue(tick).length * 6 * k + 8))
+  const groupFill = 0.72
+  const seriesCount = block.series.length
+  // Keep the same minimum slot on dense charts by widening the drawing,
+  // never a rectangle within it. The title, legend and table stay in view.
+  const minBarWidth = 2
+  const minSlotPx = minBarWidth / groupFill
+  const minPlotWidth = chartType === 'bar' ? maxPoints * seriesCount * minSlotPx / groupFill : 0
+  const w = Math.max(box.width, Math.ceil(padL + minPlotWidth + padR))
+  const scrollable = w > box.width
   const innerW = Math.max(1, w - padL - padR)
   const innerH = Math.max(1, h - padT - padB)
 
@@ -343,8 +358,11 @@ export function StructuredChartView({ block, tickLabels }: {
     setHover({ label, entries })
   }
 
-  const groupWidth = innerW / Math.max(maxPoints, 1)
-  const barSlotWidth = Math.max(4, (groupWidth * 0.72) / Math.max(block.series.length, 1))
+  // Fit the entire group inside its category. A pixel minimum on each
+  // rectangle would push later series into the next category on narrow plots.
+  const groupWidth = innerW / maxPoints
+  const slot = groupWidth * groupFill / Math.max(seriesCount, 1)
+  const barWidth = slot - Math.min(1.5, slot * (1 - groupFill))
 
   return html`
     <div className="chat-block-chart" data-chart-type=${chartType} data-testid="structured-chart">
@@ -373,8 +391,16 @@ export function StructuredChartView({ block, tickLabels }: {
         </div>
       `}
 
+      <div
+        className="chat-block-chart-plot"
+        role=${scrollable ? 'region' : undefined}
+        aria-label=${scrollable ? block.title : undefined}
+        tabIndex=${scrollable ? 0 : undefined}
+        onKeyDown=${scrollable ? scrollToEdge : undefined}
+      >
       <svg
         ref=${setSvg}
+        style=${scrollable ? { minWidth: w } : undefined}
         viewBox=${`0 0 ${w} ${h}`}
         className="chat-block-chart-svg"
         role="img"
@@ -424,17 +450,15 @@ export function StructuredChartView({ block, tickLabels }: {
                 <g key=${si}>
                   ${s.values.map((v, vi) => {
                     if (v === null) return null
-                    const groupLeft = padL + vi * groupWidth + groupWidth * 0.14
-                    const x = groupLeft + si * barSlotWidth
-                    const yTop = Math.min(yAt(v), baselineY)
-                    const barH = Math.max(1.5, Math.abs(yAt(v) - baselineY))
+                    const center = xAtIndex(vi) + (si - (seriesCount - 1) / 2) * slot
+                    const y = yAt(v)
                     return html`
                       <rect
                         key=${vi}
-                        x=${x.toFixed(1)}
-                        y=${yTop.toFixed(1)}
-                        width=${Math.max(2, barSlotWidth - 1.5).toFixed(1)}
-                        height=${barH.toFixed(1)}
+                        x=${center - barWidth / 2}
+                        y=${Math.min(y, baselineY)}
+                        width=${barWidth}
+                        height=${Math.abs(y - baselineY)}
                         rx="2"
                         fill=${color}
                         onMouseEnter=${() => handlePointHover(vi)}
@@ -521,6 +545,7 @@ export function StructuredChartView({ block, tickLabels }: {
           </text>
         `}
       </svg>
+      </div>
     </div>
   `
 }

@@ -100,9 +100,13 @@ export function useDrawnBox(svg: SVGSVGElement | null): DrawnBox {
   const [box, setBox] = useState<DrawnBox>(UNMEASURED_BOX)
   useLayoutEffect(() => {
     if (!svg || typeof ResizeObserver === 'undefined') return
+    const viewport = svg.parentElement
+    if (!viewport) return
     const measure = () => {
       const style = getComputedStyle(svg)
-      const width = Math.round(svg.getBoundingClientRect().width)
+      // A dense bar chart can be wider than the column. Read the column
+      // so it can shrink back on resize without feeding its own width back.
+      const width = Math.round(viewport.getBoundingClientRect().width)
       const labelPx = Number.parseFloat(style.fontSize)
       if (width <= 0 || !Number.isFinite(labelPx)) return
       // A percentage max-height stays a percentage when computed; only a px cap is read.
@@ -112,7 +116,7 @@ export function useDrawnBox(svg: SVGSVGElement | null): DrawnBox {
     }
     measure()
     const observer = new ResizeObserver(measure)
-    observer.observe(svg)
+    observer.observe(viewport)
     // The UI scale lives on the root's style and changes the label size without
     // changing the chart's width.
     const rootStyle = new MutationObserver(measure)

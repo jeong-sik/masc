@@ -245,6 +245,7 @@ let validate use files =
   in
   let check_membership = function
     | Observed {parents; _} -> agrees parents
+    | Component entry -> agrees [entry]
     | Absent _ | Resolution _ | Listing _ -> true
   in
   try List.for_all check files && List.for_all check_membership files
@@ -282,7 +283,7 @@ let referenced_directories ~manifests ~bindings =
       | Unix.S_DIR ->
           let id = identity leaf in
           Hashtbl.replace protected id ();
-          remember (Component (path, id))
+          remember (Component (path, Directory leaf))
       | Unix.S_REG ->
           remember (Observed {path; resolved = None; version = Version.version_of_stats leaf; parents = []})
       | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> raise End_of_file)

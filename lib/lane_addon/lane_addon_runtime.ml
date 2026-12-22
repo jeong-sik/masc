@@ -4096,7 +4096,12 @@ let slice m ~access args =
                   Error (Runtime_failed (retained_fault_message fault.fault_reason))
               | Lane_addon_sources.Operator_configuration, []
               | (Keeper _ | Unauthenticated), _ ->
-                  Error (Request_rejected "Lane instance is unavailable to this caller"))) in
+                  (* A package names its own lanes, and such a name can hold a
+                     slash ("outputs/producer/count"), so what stood before the
+                     slash may be no instance at all. *)
+                  Error (Request_rejected (match lane_instance with
+                    | None -> "Lane instance is unavailable to this caller"
+                    | Some _ -> "the part of lane_id before its first slash names no instance this caller can read; lane_id is \"<instance_id>/<lane>\", as a row carries it")))) in
   let rec read acc statuses = function
     | [] -> Ok (List.rev acc, List.rev statuses)
     | (binding : retained_binding) :: rest ->

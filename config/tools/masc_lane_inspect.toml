@@ -3,7 +3,7 @@ domain = "lanes"
 description = """
 List the Lane Add-on instances that run now, or read one instance whole.
 
-Without `instance_id` the answer names each running instance and each declaration, whose `application` says whether it runs; the operator also reads why not. Detached instances and those of an earlier server process are not listed. With it, the answer is that instance's package, action schema, rows and coverage, also for a detached one. Observations and source coverage remain explicit. Does not wait for workers or alter existing activities. Pending, unknown and incomplete observations remain explicit."""
+Without `instance_id` the answer names each running instance and each declaration, whose `application` says whether it runs; the operator also reads why not. Detached instances and those of an earlier server process are not listed. With it, the answer is that instance's package, action schema, rows and coverage. A detached instance answers its package and state without rows; read its rows with masc_lane_slice and the same `instance_id`. Observations and source coverage remain explicit. Does not wait for workers or alter existing activities. Pending, unknown and incomplete observations remain explicit."""
 defer_loading = true
 
 [[params]]

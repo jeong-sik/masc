@@ -1341,6 +1341,10 @@ let test_private_fusion_reads_survive_retirement () = with_fixture (fun env _sw 
     (unwrap (slice_of owner lane_id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));
   check bool "the package's own lane name is refused" true (Result.is_error (slice_of owner package_lane));
   check bool "an instance id alone is no lane" true (Result.is_error (slice_of owner id));
+  check bool "a package lane with a slash is told the form of a lane_id" true
+    (match slice_of owner "outputs/producer/count" with
+     | Error message -> String.ends_with ~suffix:"as a row carries it" message
+     | Ok _ -> false);
   let slice_instance caller instance = call caller Runtime.Slice ["instance_id",`String instance] in
   check (Alcotest.list string) "an instance answers its rows" [row_id]
     (unwrap (slice_instance owner id) |> member "rows" |> Yojson.Safe.Util.to_list |> List.map (text "id"));

@@ -1,9 +1,4 @@
-(** Tests for [Dashboard_agent_core_bridge].
-
-    Per-call telemetry collector for I1 telemetry pipeline (#11924). Covers
-    ring-buffer semantics (record/recent/clear), runtime-lane compatibility
-    filters, and the nearest-rank percentile in {!Dashboard_agent_core_bridge.summary},
-    plus provider-error count aggregation for I2 (#11925). *)
+(** Dashboard timing populations and wire measurements. *)
 
 module DOB = Dashboard_agent_core_bridge
 module Json = Yojson.Safe.Util
@@ -27,17 +22,18 @@ let make_sample
   =
   { provider_id = provider
   ; model_id = model
-  ; ttfb_ms = ttfb
-  ; total_duration_ms = dur
-  ; serialization_ms = serialization
+  ; ttfb_ms = Some ttfb
+  ; total_duration_ms = Some dur
+  ; run_duration_ms = None
+  ; serialization_ms = Some serialization
   ; usage_reported
   ; input_tokens = (if usage_reported then Some input else None)
   ; output_tokens = (if usage_reported then Some output else None)
-  ; throughput_tokens_per_s = (if usage_reported then Some throughput else None)
+  ; throughput = (if usage_reported then Some (DOB.Native_decode throughput) else None)
   ; cost_usd = (if usage_reported then Some cost else None)
   ; cache_hit = (if usage_reported then Some cache else None)
   ; status
-  ; retry_count = retry
+  ; retry_count = Some retry
   }
 ;;
 
@@ -54,13 +50,13 @@ let make_usage ?cost ?(cache_creation = 0) ?(cache_read = 0) ~input ~output ()
   }
 ;;
 
-let make_telemetry ?timings ?(request_latency_ms = 0) ?ttfrc_ms ?prefill_ms ()
+let make_telemetry ?timings ?request_latency_ms ?ttfrc_ms ?prefill_ms ()
   : Agent_core.Types.inference_telemetry
   =
   { system_fingerprint = None
   ; timings
   ; reasoning_tokens = None
-  ; request_latency_ms = Some request_latency_ms
+  ; request_latency_ms
   ; peak_memory_gb = None
   ; provider_kind = None
   ; reasoning_effort = None
@@ -143,7 +139,9 @@ let test_summary_empty () =
   setup ();
   let r = DOB.summary () in
   Alcotest.(check int) "sample_count" 0 r.DOB.sample_count;
-  Alcotest.(check (float 1e-9)) "ttfb_p50" 0.0 r.DOB.ttfb_p50_ms
+  Alcotest.(check bool) "empty populations" true
+    (r.first_chunk = None && r.request = None && r.run = None
+     && r.cache_hit_ratio = None && r.total_cost_usd = None && r.error_ratio = None)
 ;;
 
 let test_summary_percentile_nearest_rank () =
@@ -154,10 +152,32 @@ let test_summary_percentile_nearest_rank () =
   done;
   let r = DOB.summary () in
   Alcotest.(check int) "n=10" 10 r.DOB.sample_count;
-  (* nearest-rank: idx_p50 = ceil(0.5 * 10) - 1 = 4 -> sorted[4] = 400. *)
-  Alcotest.(check (float 1e-9)) "p50 = 400" 400.0 r.DOB.ttfb_p50_ms;
-  (* idx_p95 = ceil(0.95 * 10) - 1 = 9 -> sorted[9] = 900. *)
-  Alcotest.(check (float 1e-9)) "p95 = 900" 900.0 r.DOB.ttfb_p95_ms
+  let dist = Option.get r.first_chunk in
+  Alcotest.(check (float 1e-9)) "p50" 400.0 dist.p50_ms;
+  Alcotest.(check (float 1e-9)) "p95" 900.0 dist.p95_ms;
+  Alcotest.(check (float 1e-9)) "p99" 900.0 dist.p99_ms
+;;
+
+let test_sparse_populations () =
+  setup ();
+  let missing = { (make_sample ~usage_reported:false ()) with
+    ttfb_ms = None; total_duration_ms = None; serialization_ms = None; retry_count = None } in
+  DOB.record missing;
+  DOB.record { missing with ttfb_ms = Some 0.; run_duration_ms = Some 80.; cache_hit = Some false };
+  DOB.record { missing with total_duration_ms = Some 15.; cost_usd = Some 0. };
+  let r = DOB.summary () in
+  Alcotest.(check int) "three outcomes" 3 r.sample_count;
+  let check name expected dist =
+    let (d : DOB.distribution) = Option.get dist in
+    Alcotest.(check int) (name ^ " coverage") 1 d.count;
+    Alcotest.(check (float 0.)) name expected d.p50_ms
+  in
+  check "first chunk" 0. r.first_chunk;
+  check "request" 15. r.request;
+  check "run" 80. r.run;
+  Alcotest.(check (pair int int)) "separate denominators" (1, 1) (r.cache_count, r.cost_count);
+  Alcotest.(check (option (float 0.))) "measured zero" (Some 0.) r.total_cost_usd;
+  Alcotest.(check (option (float 0.))) "observed miss" (Some 0.) r.cache_hit_ratio
 ;;
 
 let test_summary_cache_and_cost () =
@@ -166,8 +186,8 @@ let test_summary_cache_and_cost () =
   DOB.record (make_sample ~cache:false ~cost:0.20 ());
   DOB.record (make_sample ~cache:true ~cost:0.30 ());
   let r = DOB.summary () in
-  Alcotest.(check (float 1e-9)) "cache_hit_ratio" (2.0 /. 3.0) r.DOB.cache_hit_ratio;
-  Alcotest.(check (float 1e-9)) "total_cost_usd" 0.60 r.DOB.total_cost_usd
+  Alcotest.(check (option (float 1e-9))) "cache_hit_ratio" (Some (2.0 /. 3.0)) r.DOB.cache_hit_ratio;
+  Alcotest.(check (option (float 1e-9))) "total_cost_usd" (Some 0.60) r.DOB.total_cost_usd
 ;;
 
 let test_summary_status_counts () =
@@ -177,7 +197,7 @@ let test_summary_status_counts () =
   DOB.record (make_sample ~status:(DOB.Error { transient = false }) ());
   DOB.record (make_sample ~status:(DOB.Cancelled { reason = "user" }) ());
   let r = DOB.summary () in
-  Alcotest.(check (float 1e-9)) "error_ratio" 0.5 r.DOB.error_ratio;
+  Alcotest.(check (option (float 1e-9))) "error_ratio" (Some 0.5) r.DOB.error_ratio;
   Alcotest.(check int) "cancelled_count" 1 r.DOB.cancelled_count
 ;;
 
@@ -282,7 +302,7 @@ let test_partial_usage () =
   let sample = observed_sample ~usage (Some 0) None in
   Alcotest.(check (option int)) "measured input zero" (Some 0) sample.input_tokens;
   Alcotest.(check (option int)) "omitted output" None sample.output_tokens;
-  Alcotest.(check (option (float 0.))) "no derived rate" None sample.throughput_tokens_per_s;
+  Alcotest.(check bool) "no derived rate" true (Option.is_none sample.throughput);
   Alcotest.(check bool) "JSON null" true
     (DOB.sample_to_yojson sample |> Json.member "output_tokens" = `Null);
   let invalid = observed_sample ~usage (Some (-1)) (Some 9) in
@@ -373,12 +393,12 @@ let test_sample_of_response_uses_usage_and_native_telemetry () =
   Alcotest.(check bool) "usage reported" true sample.usage_reported;
   Alcotest.(check bool) "input tokens" true (sample.input_tokens = Some 11);
   Alcotest.(check bool) "output tokens" true (sample.output_tokens = Some 5);
-  Alcotest.(check (float 1e-9)) "ttfb" 510.0 sample.ttfb_ms;
-  Alcotest.(check (float 1e-9)) "duration" 620.0 sample.total_duration_ms;
+  Alcotest.(check (option (float 1e-9))) "prompt timing is independent" None sample.ttfb_ms;
+  Alcotest.(check (option (float 1e-9))) "duration" (Some 620.0) sample.total_duration_ms;
   Alcotest.(check bool)
     "native throughput"
     true
-    (sample.throughput_tokens_per_s = Some 81.56);
+    (sample.throughput = Some (DOB.Native_decode 81.56));
   Alcotest.(check bool) "cost" true (sample.cost_usd = Some 0.12);
   Alcotest.(check bool) "cache hit" true (sample.cache_hit = Some true)
 ;;
@@ -394,11 +414,11 @@ let test_sample_of_response_derives_wall_throughput () =
       ~status:DOB.Success
       response
   in
-  Alcotest.(check (float 1e-9)) "duration" 250.0 sample.total_duration_ms;
+  Alcotest.(check (option (float 1e-9))) "duration" (Some 250.0) sample.total_duration_ms;
   Alcotest.(check bool)
     "wall throughput"
     true
-    (sample.throughput_tokens_per_s = Some 200.0)
+    (sample.throughput = Some (DOB.Request_average 200.0))
 ;;
 
 let test_sample_of_response_prefers_ttfrc_for_ttfb () =
@@ -424,86 +444,40 @@ let test_sample_of_response_prefers_ttfrc_for_ttfb () =
       ~status:DOB.Success
       response
   in
-  Alcotest.(check (float 1e-9))
-    "ttfrc drives first response latency"
-    42.0
-    sample.ttfb_ms;
-  Alcotest.(check (float 1e-9))
-    "request latency still drives total duration"
-    750.0
-    sample.total_duration_ms
+  Alcotest.(check (option (float 0.))) "first response chunk" (Some 42.) sample.ttfb_ms;
+  Alcotest.(check (option (float 0.))) "request" (Some 750.) sample.total_duration_ms
 ;;
 
-let test_sample_of_response_derives_duration_from_timing_components () =
-  let usage = make_usage ~input:100 ~output:88 () in
+let test_distinct_clocks () =
+  let usage = make_usage ~input:100 ~output:8 () in
+  let read ?timings ?request_latency_ms ?ttfrc_ms ?prefill_ms ?run_duration_ms () =
+    let telemetry = make_telemetry ?timings ?request_latency_ms ?ttfrc_ms ?prefill_ms () in
+    DOB.sample_of_response ~provider_id:"p" ~model_id:"m" ?run_duration_ms
+      ~status:DOB.Success (make_response ~usage ~telemetry ())
+  in
+  let missing = read ~prefill_ms:750. () in
+  Alcotest.(check bool) "prompt time cannot supply a latency" true
+    (missing.total_duration_ms = None && missing.ttfb_ms = None && missing.throughput = None);
+  let zero = read ~ttfrc_ms:0. ~request_latency_ms:0 () in
+  Alcotest.(check bool) "zero cannot be used as the rate denominator" true
+    (zero.ttfb_ms = Some 0. && zero.total_duration_ms = Some 0. && zero.throughput = None);
+  let run = read ~request_latency_ms:100 ~ttfrc_ms:100. ~run_duration_ms:2000. () in
+  Alcotest.(check bool) "one call within a run" true
+    (run.throughput = Some (DOB.Request_average 80.) && run.total_duration_ms = Some 100.
+     && run.run_duration_ms = Some 2000.);
+  let invalid = read ~request_latency_ms:(-1) ~ttfrc_ms:nan ~run_duration_ms:infinity () in
+  Alcotest.(check bool) "invalid inputs excluded" true
+    (invalid.ttfb_ms = None && invalid.total_duration_ms = None && invalid.run_duration_ms = None);
   let timings : Agent_core.Types.inference_timings =
-    { prompt_n = None
-    ; prompt_ms = Some 120.0
-    ; prompt_per_second = None
-    ; predicted_n = None
-    ; predicted_ms = Some 880.0
-    ; predicted_per_second = None
-    ; cache_n = None
-    }
+    { prompt_n = None; prompt_ms = Some 120.; prompt_per_second = None
+    ; predicted_n = Some 6; predicted_ms = Some 0.5; predicted_per_second = None; cache_n = None }
   in
-  let telemetry = make_telemetry ~timings ~request_latency_ms:0 () in
-  let response = make_response ~usage ~telemetry ~model:"ollama:qwen" () in
-  let sample =
-    DOB.sample_of_response
-      ~provider_id:"ollama"
-      ~model_id:"ollama:qwen"
-      ~status:DOB.Success
-      response
-  in
-  Alcotest.(check (float 1e-9))
-    "duration falls back to prompt+decode timings"
-    1000.0
-    sample.total_duration_ms;
-  Alcotest.(check (float 1e-9)) "ttfb still uses prompt timing" 120.0 sample.ttfb_ms;
-  match sample.throughput_tokens_per_s with
-  | Some throughput ->
-    Alcotest.(check (float 1e-9))
-      "wall throughput uses derived decode time"
-      100.0
-      throughput
-  | None -> Alcotest.fail "expected derived throughput"
-;;
-
-let test_sample_of_response_uses_ttfrc_for_duration_fallback () =
-  let usage = make_usage ~input:100 ~output:88 () in
-  let timings : Agent_core.Types.inference_timings =
-    { prompt_n = None
-    ; prompt_ms = Some 120.0
-    ; prompt_per_second = None
-    ; predicted_n = None
-    ; predicted_ms = Some 880.0
-    ; predicted_per_second = None
-    ; cache_n = None
-    }
-  in
-  let telemetry =
-    make_telemetry ~timings ~request_latency_ms:0 ~ttfrc_ms:450.0 ()
-  in
-  let response = make_response ~usage ~telemetry ~model:"ollama:qwen" () in
-  let sample =
-    DOB.sample_of_response
-      ~provider_id:"ollama"
-      ~model_id:"ollama:qwen"
-      ~status:DOB.Success
-      response
-  in
-  Alcotest.(check (float 1e-9))
-    "duration falls back to ttfrc+decode timings"
-    1330.0
-    sample.total_duration_ms;
-  Alcotest.(check (float 1e-9)) "ttfb uses ttfrc" 450.0 sample.ttfb_ms;
-  match sample.throughput_tokens_per_s with
-  | Some throughput ->
-    Alcotest.(check (float 1e-9))
-      "wall throughput uses decode duration after ttfrc"
-      100.0
-      throughput
-  | None -> Alcotest.fail "expected derived throughput"
+  let decoded = read ~timings () in
+  Alcotest.(check bool) "the native count and submillisecond interval stay paired" true
+    (decoded.throughput = Some (DOB.Timed_decode 12000.) && decoded.total_duration_ms = None);
+  let orphan = read ~timings:{ timings with predicted_n = None } () in
+  Alcotest.(check bool) "a decode interval needs its own token count" true
+    (orphan.throughput = None)
 ;;
 
 let test_record_response_records_missing_usage_as_unknown_sample () =
@@ -526,50 +500,26 @@ let test_record_response_records_missing_usage_as_unknown_sample () =
     Alcotest.(check bool) "usage reported" false sample.usage_reported;
     Alcotest.(check bool) "input tokens unknown" true (sample.input_tokens = None);
     Alcotest.(check bool) "output tokens unknown" true (sample.output_tokens = None);
-    Alcotest.(check bool) "throughput unknown" true (sample.throughput_tokens_per_s = None);
+    Alcotest.(check bool) "throughput unknown" true (sample.throughput = None);
     Alcotest.(check bool) "cost unknown" true (sample.cost_usd = None);
-    Alcotest.(check (float 1e-9)) "duration" 33.0 sample.total_duration_ms;
+    Alcotest.(check (option (float 1e-9))) "duration" (Some 33.0) sample.total_duration_ms;
     Alcotest.(check bool) "cache hit unknown" true (sample.cache_hit = None)
   | xs -> Alcotest.failf "expected one sample, got %d" (List.length xs)
 ;;
 
-(* --- signal coverage ratchet --- *)
-
-(** Verify that all telemetry signals are present as keys in the JSON output
-    of [sample_to_yojson].  This ratchet fails CI if any signal is dropped from
-    the serialization layer. *)
-let expected_signal_keys =
-  [ "provider_id"
-  ; "model_id"
-  ; "ttfb_ms"
-  ; "total_duration_ms"
-  ; "serialization_ms"
-  ; "usage_reported"
-  ; "input_tokens"
-  ; "output_tokens"
-  ; "throughput_tokens_per_s"
-  ; "cost_usd"
-  ; "cache_hit"
-  ; "status"
-  ; "retry_count"
-  ]
-;;
-
-let test_signal_json_keys_all_present () =
-  let json = DOB.sample_to_yojson (make_sample ()) in
-  let keys =
-    match json with
-    | `Assoc pairs -> List.map fst pairs
-    | _ -> Alcotest.fail "expected Assoc"
-  in
-  List.iter
-    (fun expected_key ->
-       Alcotest.(check bool)
-         (Printf.sprintf "signal key '%s' present" expected_key)
-         true
-         (List.mem expected_key keys))
-    expected_signal_keys;
-  Alcotest.(check int) "exactly 13 signal keys" 13 (List.length keys)
+let test_sparse_sample_json () =
+  let sample = DOB.sample_of_response ~provider_id:"p" ~model_id:"m"
+      ~run_duration_ms:17. ~status:DOB.Success (make_response ()) in
+  let fields = Json.to_assoc (DOB.sample_to_yojson sample) in
+  List.iter (fun key ->
+    Alcotest.(check bool) (key ^ " explicitly unavailable") true
+      (List.assoc_opt key fields = Some `Null))
+    ["ttfb_ms"; "total_duration_ms"; "serialization_ms"; "retry_count";
+     "throughput_tokens_per_s"; "throughput_basis"];
+  Alcotest.(check bool) "run duration retained" true
+    (List.assoc_opt "run_duration_ms" fields = Some (`Float 17.));
+  let rate = DOB.sample_to_yojson (make_sample ()) in
+  Alcotest.(check string) "measured basis" "native_decode" (Json.member "throughput_basis" rate |> Json.to_string)
 ;;
 
 let test_serialization_ms_propagates_through_sample_of_response () =
@@ -583,22 +533,7 @@ let test_serialization_ms_propagates_through_sample_of_response () =
       ~status:DOB.Success
       response
   in
-  Alcotest.(check (float 1e-9)) "serialization_ms preserved" 7.5 sample.serialization_ms
-;;
-
-let test_serialization_ms_defaults_to_zero () =
-  let response = make_response () in
-  let sample =
-    DOB.sample_of_response
-      ~provider_id:"anthropic"
-      ~model_id:"claude"
-      ~status:DOB.Success
-      response
-  in
-  Alcotest.(check (float 1e-9))
-    "serialization_ms defaults to 0"
-    0.0
-    sample.serialization_ms
+  Alcotest.(check (option (float 1e-9))) "serialization_ms preserved" (Some 7.5) sample.serialization_ms
 ;;
 
 let test_record_response_serialization_ms_round_trips () =
@@ -614,9 +549,9 @@ let test_record_response_serialization_ms_round_trips () =
     response;
   match DOB.recent ~provider:"anthropic" () with
   | [ (sample, _) ] ->
-    Alcotest.(check (float 1e-9))
+    Alcotest.(check (option (float 1e-9)))
       "serialization_ms round-trips"
-      3.14
+      (Some 3.14)
       sample.serialization_ms
   | xs -> Alcotest.failf "expected one sample, got %d" (List.length xs)
 ;;
@@ -673,31 +608,20 @@ let () =
             `Quick
             test_sample_of_response_prefers_ttfrc_for_ttfb
         ; Alcotest.test_case
-            "timing components avoid zero duration"
-            `Quick
-            test_sample_of_response_derives_duration_from_timing_components
+            "independent run, request, and decode clocks" `Quick test_distinct_clocks
         ; Alcotest.test_case
-            "ttfrc duration fallback"
-            `Quick
-            test_sample_of_response_uses_ttfrc_for_duration_fallback
+            "each signal has its own population" `Quick test_sparse_populations
         ; Alcotest.test_case
             "missing usage records unknown sample"
             `Quick
             test_record_response_records_missing_usage_as_unknown_sample
         ] )
-    ; ( "signal_ratchet"
-      , [ Alcotest.test_case
-            "all 13 JSON keys present"
-            `Quick
-            test_signal_json_keys_all_present
+    ; ( "signal values"
+      , [ Alcotest.test_case "missing signals and rate basis" `Quick test_sparse_sample_json
         ; Alcotest.test_case
             "serialization_ms via sample_of_response"
             `Quick
             test_serialization_ms_propagates_through_sample_of_response
-        ; Alcotest.test_case
-            "serialization_ms defaults to zero"
-            `Quick
-            test_serialization_ms_defaults_to_zero
         ; Alcotest.test_case
             "serialization_ms round-trips via record_response"
             `Quick

@@ -1,185 +1,109 @@
-(** Per-call AGENT_CORE telemetry collector backing the [/agent_core/telemetry] dashboard.
+(** Recent agent outcomes and the provider readings available at each
+    outcome. The caller supplies the public labels. [Runtime_agent] applies
+    boundary redaction before recording. A mutex protects bounded per-label
+    windows across domains. Observer callbacks run outside the mutex. *)
 
-    Layer 4 collector for {b I1 Telemetry pipeline} (#11924, Phase 1, Track T1)
-    of the [Meta] MASC × AGENT_CORE root improvement plan (#11923).
-
-    Per-call signals are recorded so the dashboard can derive TTFB
-    distribution, throughput, cost, cache-hit ratio, and the bimodal
-    hang signature (100–200s normal vs 2,000–3,000s zombie tail). The
-    collector is intentionally additive — existing metric paths remain
-    untouched until I7 (string elimination) and I2 (provider_error variant)
-    converge into a Type Triad SSOT.
-
-    In-process, mutex-protected ring buffer keyed by concrete [provider_id].
-    Each provider keeps its own bounded FIFO window so recording is O(1)
-    amortized, memory stays bounded regardless of emit volume, and per-provider
-    snapshot/clear queries stay isolated.
-
-    AGENT_CORE workers call {!record} after each LLM turn (tool path or chat path).
-    Each recorded sample is emitted to Observer SSE sessions as an additive
-    [agent_core_telemetry_sample] dashboard event.
-
-    Cross-domain: guarded by [Stdlib.Mutex]. Eio fibers may call these
-    functions directly; the critical section is short (queue push or fold)
-    and never yields to Eio. Same lock-discipline rationale as the
-    {!Dashboard_attribution} collector.
-
-    @since unreleased *)
-
-(** Outcome status of a single AGENT_CORE call. Mirrors the variant intent of
-    {!Provider_error} (I2 #11925) but stays local because telemetry
-    samples and provider-error event counts have different lifecycles. *)
 type status =
   | Success
   | Error of { transient : bool }
   | Cancelled of { reason : string }
 
-(** Telemetry sample for a single AGENT_CORE LLM call.
+type throughput =
+  | Native_decode of float
+  | Timed_decode of float
+  | Request_average of float
 
-    Naming follows OpenTelemetry GenAI semantic convention [gen_ai.*]. The
-    bridge does not commit to that namespace at the OCaml type level — the
-    naming alignment happens at the dashboard JSON serialization layer in
-    a later cycle. *)
 type sample = {
   provider_id : string;
-      (** Concrete provider identifier retained per sample. *)
   model_id : string;
-      (** Concrete model identifier retained per sample. *)
-  ttfb_ms : float;
-      (** Time-to-first-byte (or first token) in milliseconds. *)
-  total_duration_ms : float;  (** Full call duration in milliseconds. *)
-  serialization_ms : float;
-      (** Request serialize + response parse overhead in milliseconds.
-          Captures the adapter cost the docx flagged as currently invisible. *)
+  ttfb_ms : float option;
+  total_duration_ms : float option;
+  run_duration_ms : float option;
+  serialization_ms : float option;
   usage_reported : bool;
-      (** [true] when AGENT_CORE supplied usage or reported a token count.
-          A decoder can report zero without a compatibility usage record. *)
-  input_tokens : int option;  (** Prompt tokens consumed, when reported. *)
+  input_tokens : int option;
   output_tokens : int option;
-      (** Completion tokens produced, when reported. *)
-  throughput_tokens_per_s : float option;
-      (** [output_tokens / max(total_duration_ms - ttfb_ms, 1.0) * 1000.0]. *)
+  throughput : throughput option;
   cost_usd : float option;
-      (** Dollar cost, when reported — CLI providers (codex_cli, gemini_cli,
-          kimi_cli) intentionally strip usage metadata. *)
   cache_hit : bool option;
-      (** Prefix or implicit cache hit detected by the provider. *)
-  status : status;  (** Outcome of the call. *)
-  retry_count : int;
-      (** Number of runtime retries attempted before this sample (0 for the
-          first attempt). *)
+  status : status;
+  retry_count : int option;
 }
+(** [ttfb_ms] is the historical name for time to the first response chunk.
+    [total_duration_ms] is the duration of the individual provider request.
+    [run_duration_ms] covers the enclosing run, which can involve several
+    requests, tools and retries. Either interval can be unavailable.
+
+    [throughput] carries its measurement basis. A provider rate takes
+    precedence over a matched decode count and interval, followed by the
+    average across a complete request. Missing measurements remain [None].
+    An observed zero is retained, including a zero token count. *)
 
 val set_broadcast_hook : (about:Sse_about.t -> Yojson.Safe.t -> unit) -> unit
-(** [set_broadcast_hook f] registers a function to broadcast telemetry samples
-    via SSE. Used to decouple the [Sse] module. A sample names no agent, so it
-    is sent about [Workspace]. *)
 
 val record : sample -> unit
-(** [record s] appends [s] to the runtime-lane ring after normalizing
-    [provider_id] and [model_id]. Thread-safe. When the cap is reached, the
-    oldest entry is dropped. *)
+(** Append a sample, retaining the newest entries per provider label. *)
 
 val sample_of_response :
   provider_id:string ->
   model_id:string ->
   ?total_duration_ms:float ->
+  ?run_duration_ms:float ->
   ?serialization_ms:float ->
   ?retry_count:int ->
   status:status ->
   Agent_core.Types.api_response ->
   sample
-(** [sample_of_response ~provider_id ~model_id ?total_duration_ms
-    ?serialization_ms response] projects an AGENT_CORE [api_response] into the
-    twelve-signal bridge sample.
-
-    - [usage] fields become token, cost, and cache-hit signals.
-    - [response.telemetry.ttfrc_ms] is preferred for TTFB when AGENT_CORE reports
-      wall-clock time-to-first-response-chunk. Otherwise positive
-      [prefill_ms] / [prompt_ms] timing is used as the compatibility
-      fallback.
-    - [response.telemetry.request_latency_ms] is used as duration when the
-      caller does not provide [total_duration_ms]. If that aggregate latency
-      is missing/zero, positive [ttfrc_ms] + [predicted_ms] timing components
-      are used as a non-zero duration instead, falling back to
-      [prefill_ms] / [prompt_ms] plus decode timing when [ttfrc_ms] is absent.
-    - native decode throughput is preferred when AGENT_CORE telemetry exposes it;
-      otherwise wall-clock throughput is derived from output tokens and
-      duration.
-    - [provider_id] and [model_id] are accepted for source compatibility but
-      are not retained; returned samples carry the neutral ["runtime"] lane.
-    - [serialization_ms] carries request-serialize + response-parse overhead
-      measured at the adapter boundary; defaults to [0.0] when not provided.
-
-    Missing AGENT_CORE usage is represented with [usage_reported = false] and
-    nullable usage-derived fields rather than synthetic zeroes. Missing
-    telemetry remains nullable where the signal cannot be derived. *)
+(** [total_duration_ms] overrides the response's request latency when the
+    caller measured that same request. The run duration cannot replace it. *)
 
 val record_response :
   provider_id:string ->
   model_id:string ->
   ?total_duration_ms:float ->
+  ?run_duration_ms:float ->
   ?serialization_ms:float ->
   ?retry_count:int ->
   status:status ->
   Agent_core.Types.api_response ->
   unit
-(** Convert an AGENT_CORE response with {!sample_of_response}, then {!record} it. *)
 
-val recent :
-  ?provider:string -> ?limit:int -> unit -> (sample * float) list
-(** [recent ?provider ?limit ()] returns up to [limit] most recent samples,
-    newest first. Each tuple is [(sample, recorded_at)] where
-    [recorded_at] is [Unix.gettimeofday] at {!record} time.
+val recent : ?provider:string -> ?limit:int -> unit -> (sample * float) list
+(** Up to [limit] entries, newest timestamp first. The default window is
+    50 entries. Filtering matches the supplied label exactly. *)
 
-    - Default [limit] is [50].
-    - When [provider] is provided, it selects the same neutral runtime lane
-      used for storage. Concrete provider-specific filtering is intentionally
-      unavailable on the MASC side.
-    - When [provider] is absent, samples are merged across providers and
-      sorted by [recorded_at] descending. *)
-
-(** Aggregate over a sliding window of samples.
-
-    All percentile fields use the nearest-rank method without
-    interpolation, including for very small windows. *)
-type summary = {
-  sample_count : int;
-  ttfb_p50_ms : float;
-  ttfb_p95_ms : float;
-  total_duration_p50_ms : float;
-  total_duration_p95_ms : float;
-  total_duration_p99_ms : float;
-      (** Zombie-tail detector — bimodal hang shows up here. *)
-  cache_hit_ratio : float;  (** In [\[0.0, 1.0\]]. *)
-  total_cost_usd : float;  (** Sum across the window. *)
-  error_ratio : float;
-      (** [Error / sample_count] — Cancelled is excluded. *)
-  cancelled_count : int;  (** Explicit cancellation count. *)
+type distribution = {
+  count : int;
+  p50_ms : float;
+  p95_ms : float;
+  p99_ms : float;
 }
 
-val summary : ?provider:string -> ?limit:int -> unit -> summary
-(** [summary ?provider ?limit ()] aggregates over the same window as
-    {!recent}.
+type summary = {
+  sample_count : int;
+  first_chunk : distribution option;
+  request : distribution option;
+  run : distribution option;
+  cache_count : int;
+  cache_hit_ratio : float option;
+  cost_count : int;
+  total_cost_usd : float option;
+  error_ratio : float option;
+  cancelled_count : int;
+}
+(** Each distribution uses nearest ranks over its own finite nonnegative
+    readings. Its count is the denominator. An empty population gives
+    [None]. [cache_count] and [cost_count] describe coverage of the hit
+    ratio and sum. The error ratio uses all recorded outcomes, including
+    cancellations in the denominator. *)
 
-    Returns a zero-valued summary (all fields [0]) when no samples match
-    the filter. Otherwise the percentile fields use the nearest-rank
-    method (no interpolation): for [n] sorted samples and probability
-    [p], the percentile is the value at index [ceil(p*n) - 1], clamped
-    to [\[0, n-1\]]. The choice keeps the dashboard deterministic with
-    very small windows (e.g. one sample → p50 = p95 = the only value). *)
+val summary : ?provider:string -> ?limit:int -> unit -> summary
 
 val status_to_yojson : status -> Yojson.Safe.t
-(** JSON projection used by the dashboard SSE event. *)
-
 val sample_to_yojson : sample -> Yojson.Safe.t
-(** JSON projection of the twelve-signal sample fields. *)
+(** Emit [null] for missing observations. A rate and its basis travel together. *)
+
+val valid_throughput : value:Yojson.Safe.t -> basis:Yojson.Safe.t option -> bool
+(** The observer also accepts historical samples without a basis field. *)
 
 val clear : ?provider:string -> unit -> unit
-(** [clear ?provider ()] drops samples and provider-error counts. With
-    [provider], the neutral runtime lane is cleared; concrete
-    provider-specific state is not retained. Without [provider] the entire
-    telemetry table is reset.
-
-    Intended for test fixtures and dashboard reset; do not call from
-    production code. *)

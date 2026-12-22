@@ -192,10 +192,7 @@ let get_tasks_with_unanswered_rejections_safe config =
 
 let list_leaf_json_names config dir =
   list_dir_result config dir
-  |> Result.map (List.filter (fun name ->
-         name <> ""
-         && not (String.contains name '/')
-         && Filename.check_suffix name ".json"))
+  |> Result.map (List.filter (fun name -> Filename.check_suffix name ".json"))
 
 let agents_persistence_surface = "workspace_agents"
 

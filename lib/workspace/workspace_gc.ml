@@ -349,24 +349,23 @@ let gc config ~days () =
 
   let pending = ref 0 and uncertain = ref 0 in
   let inspect copies name =
-    if not (String.contains name '/') then
-      match message_seq_of_filename name with
-      | None ->
-          if Filename.check_suffix name capture_suffix then incr uncertain
-      | Some seq ->
-          let path = Filename.concat messages_path name in
-          match message_for_retention config root copies ~name ~path with
-          | None -> incr uncertain
-          | Some (bytes, remove) ->
-              match observed_message ~path ~seq bytes with
-              | None -> incr uncertain
-              | Some (_, time) when time >= window.cutoff -> ()
-              | Some (msg, _) when mentions_open_task msg.content -> incr preserved_count
-              | Some (msg, _) ->
-                  match Workspace_broadcast.expire_if_settled config ~root ~name msg ~remove with
-                  | `Removed -> incr old_msg_count
-                  | `Delivery_pending -> incr pending
-                  | `Unconfirmed -> incr uncertain
+    match message_seq_of_filename name with
+    | None ->
+        if Filename.check_suffix name capture_suffix then incr uncertain
+    | Some seq ->
+        let path = Filename.concat messages_path name in
+        match message_for_retention config root copies ~name ~path with
+        | None -> incr uncertain
+        | Some (bytes, remove) ->
+            match observed_message ~path ~seq bytes with
+            | None -> incr uncertain
+            | Some (_, time) when time >= window.cutoff -> ()
+            | Some (msg, _) when mentions_open_task msg.content -> incr preserved_count
+            | Some (msg, _) ->
+                match Workspace_broadcast.expire_if_settled config ~root ~name msg ~remove with
+                | `Removed -> incr old_msg_count
+                | `Delivery_pending -> incr pending
+                | `Unconfirmed -> incr uncertain
   in
   let visit copies name =
     Eio_guard.fair_yield ();

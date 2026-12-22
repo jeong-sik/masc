@@ -62,7 +62,9 @@ let recover_workspace_state ~defaults json =
       String_util.option_trim (Safe_ops.json_string_opt "project" json)
       |> Option.value ~default:defaults.project;
     started_at = recover_started_at ~default:defaults.started_at json;
-    message_seq = Safe_ops.json_int ~default:defaults.message_seq "message_seq" json;
+    (* Another invalid field can force recovery even with a readable
+       counter. Preserve its high-water mark and every filed number. *)
+    message_seq = max defaults.message_seq (Safe_ops.json_int ~default:0 "message_seq" json);
     active_agents = recover_members ~default:defaults.active_agents json;
   }
 

@@ -21,16 +21,21 @@ open Workspace_utils
    could see they were owed. Seven sequence numbers were issued twice. *)
 let resume_message_seq config =
   let dir = messages_dir config in
-  match Sys.readdir dir with
-  | exception Sys_error _ -> 0
-  | names ->
-    Array.fold_left
-      (fun highest name ->
-         match message_seq_of_filename name with
-         | Some seq -> max highest seq
-         | None -> highest)
-      0
-      names
+  let highest floor = function
+    | Error detail -> raise (Sys_error ("message inventory: " ^ detail))
+    | Ok names ->
+        List.fold_left (fun highest name ->
+          match message_seq_of_filename name with
+          | Some seq -> max highest seq
+          | None -> highest) floor names
+  in
+  let filed = highest 0 (list_dir_result config dir) in
+  match config.backend with
+  | FileSystem _ -> filed
+  | Memory _ ->
+      (* A restart can leave a disk copy beyond the volatile store. Reserve
+         those numbers too, without admitting the copy as a message. *)
+      highest filed (Workspace_document_presence.local_names dir)
 ;;
 
 let default_workspace_state config = {

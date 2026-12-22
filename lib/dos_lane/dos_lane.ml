@@ -212,17 +212,7 @@ let rest_readings = 24
 
 type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
 
-(* The sound a machine makes, from when it was made. Every completed run hands
-   the core's new samples to [pending]; an observation seals them into the clip
-   of the change count it reads, so one count names one sound. [taken] counts
-   every sample handed over, sealed or not. *)
-type recorder = {
-  sound_origin : int;
-  sound_rate : int;
-  mutable taken : int;
-  pending : Buffer.t;
-  mutable sealed : (int * sound_clip) option;
-}
+type recorder = sound_clip Machine_pcm.t
 
 type machine = {
   m : Dos_machine.t;
@@ -387,8 +377,9 @@ let recent_ints_json () =
 let attach_observers m =
   Dos_machine.on_int m record_int;
   Dos_machine.start_audio m ~rate:Dos_audio.opl2_rate;
-  { sound_origin = Cpu86.cycles (Dos_machine.cpu_of m); sound_rate = Dos_audio.opl2_rate;
-    taken = 0; pending = Buffer.create 0; sealed = None }
+  let origin = Cpu86.cycles (Dos_machine.cpu_of m) in
+  Machine_pcm.create ~clip:(fun ~first_sample ~pcm ->
+    { origin; first_sample; rate = Dos_audio.opl2_rate; pcm })
 
 (* The most samples one observation can carry, from the worker's reply limit.
    [Some n] with [n <= 0] drops every waiting sample. [None] keeps every
@@ -396,41 +387,12 @@ let attach_observers m =
 let sound_keep : int option Atomic.t = Atomic.make None
 let install_sound_keep keep = Atomic.set sound_keep keep
 
-(* The samples a run made wait for the next observation. A machine's sound
-   starts when the machine is made, so the core always has samples to give.
-   Waiting samples older than one observation can carry go now: no reply
-   could send them, and [taken] still counts them, so the next clip's
-   [first_sample] shows the gap. *)
 let record_sound st =
   match Dos_machine.take_audio st.m with
-  | Some pcm ->
-    let pending = st.sound.pending in
-    st.sound.taken <- st.sound.taken + (Bytes.length pcm / 2);
-    (match Atomic.get sound_keep with
-     | Some keep when keep <= 0 -> Buffer.reset pending
-     | Some keep ->
-       Buffer.add_bytes pending pcm;
-       if Buffer.length pending > 2 * keep then (
-         let newest = Buffer.sub pending (Buffer.length pending - (2 * keep)) (2 * keep) in
-         Buffer.reset pending;
-         Buffer.add_string pending newest)
-     | None -> Buffer.add_bytes pending pcm)
+  | Some pcm -> Machine_pcm.record st.sound ~keep:(Atomic.get sound_keep) pcm
   | None -> invalid_arg "Dos_lane: a machine's sound starts when the machine is made"
 
-(* The clip of change count [count]: what the machine played since the last
-   clip was sealed. A second observation of the same count gets the same clip.
-   Samples a later run makes while the count stays wait for the next count. *)
-let seal_sound st ~count =
-  let r = st.sound in
-  match r.sealed with
-  | Some (sealed, clip) when sealed = count -> clip
-  | Some _ | None ->
-    let pcm = Buffer.contents r.pending in
-    Buffer.reset r.pending;
-    let clip = { origin = r.sound_origin; first_sample = r.taken - (String.length pcm / 2);
-                 rate = r.sound_rate; pcm } in
-    r.sealed <- Some (count, clip);
-    clip
+let seal_sound st ~count = Machine_pcm.seal st.sound ~count
 
 (* 도구 스레드가 부르는 읽기 입구. 기록은 레인 잠금 안에서만 일어나므로
    읽기도 같은 잠금을 짧게 잡는다 — 잠금 없이 읽으면 진행 중인 실행의
@@ -1566,10 +1528,10 @@ let live_with_sound () =
       Some (mark, { width; height; rgb = Dos_machine.frame_rgb st.m }, seal_sound st ~count:mark.count))
 ;;
 
-let sound_samples clip = String.length clip.pcm / 2
+let sound_samples clip = Machine_pcm.samples clip.pcm
 
 let sound_wav clip =
-  Bytes.to_string (Dos_audio.wav_header ~rate:clip.rate ~data_bytes:(String.length clip.pcm)) ^ clip.pcm
+  Machine_pcm.wav ~header:Dos_audio.wav_header ~rate:clip.rate clip.pcm
 ;;
 
 let step ~who ~steps ~until_ready =

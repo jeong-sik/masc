@@ -208,6 +208,11 @@ val slack_sender_team_id : t -> string option
     destination to share). *)
 val same_route : t -> t -> bool
 
+type slack_location
+val slack_location : t -> slack_location option
+(** Workspace, channel, thread and DM binding, independent of admission.
+    Use only for scheduling. Batching still requires [same_conversation]. *)
+
 (** [same_conversation a b] is [true] when two channels identify the same
     connector conversation for stimulus-batching purposes: same
     channel/thread location, regardless of which specific message a reply

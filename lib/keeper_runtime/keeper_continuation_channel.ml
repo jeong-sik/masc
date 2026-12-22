@@ -379,6 +379,16 @@ let same_route a b =
     , (Dashboard _ | Discord _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _) )
     -> false
 
+(* The delivery location is enough to hold the order of a Slack thread
+   while its app is being verified. It never authorizes another message. *)
+type slack_location = string option * string * string option * string option
+
+let slack_location = function
+  | Slack s -> Some (s.team_id, s.channel_id, s.thread_ts, s.direct_messages_team_id)
+  | Dashboard _ | Discord _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ ->
+    None
+;;
+
 (* [conversation_id] groups Slack history at channel level. A batch has
    one reply destination, so its Slack root and DM workspace also matter.
    Discord gives each thread its own globally unique channel id. *)
@@ -389,12 +399,9 @@ let same_conversation a b =
   | ( Discord { channel_id = left_channel; _ }
     , Discord { channel_id = right_channel; _ } ) ->
     String.equal left_channel right_channel
-  | Slack a, Slack b ->
-    same_string_option a.team_id b.team_id
-    && String.equal a.channel_id b.channel_id
-    && same_string_option a.thread_ts b.thread_ts
-    && same_string_option a.direct_messages_team_id b.direct_messages_team_id
-    && same_string_option a.registration b.registration
+  | Slack left, Slack right ->
+    slack_location a = slack_location b
+    && same_string_option left.registration right.registration
   (* [chat_identifier] is the conversation and [chat_guid] is that same
      conversation's Messages.app handle, so comparing the identifier alone is
      exact rather than loose. [user_id] is the author, not the location. *)

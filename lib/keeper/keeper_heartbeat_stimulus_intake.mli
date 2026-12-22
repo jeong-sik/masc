@@ -132,6 +132,8 @@ type heartbeat_event_intake = {
   diagnostic_selection : Keeper_event_queue_state.pending_selection option;
   event_queue_intake_error : event_queue_intake_error option;
   event_queue_triggers : Keeper_world_observation.event_queue_trigger list;
+  waiting_for_slack : bool;
+      (** This snapshot held work pending app verification. *)
 }
 
 (** [observe_single_heartbeat_stimulus ~ctx ~meta_after_triage stim]
@@ -165,6 +167,13 @@ val observe_single_heartbeat_stimulus
   -> ?ask_rows:(Keeper_ask_store.rows_snapshot, Keeper_ask_store.read_error) result
   -> Keeper_event_queue.stimulus
   -> stimulus_intake_result
+
+val available_selections
+  :  base_path:string
+  -> keeper_name:string
+  -> (Keeper_event_queue_state.pending_selection list * bool, string) result
+(** A stable subsequence of the ranked delivery snapshot and whether Slack
+    verification held any conversation. No queue entry is consumed. *)
 
 val stimulus_ready_for_intake
   :  base_path:string

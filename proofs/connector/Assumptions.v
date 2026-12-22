@@ -117,3 +117,9 @@ Print Assumptions dashboard_hint_exact.
 Print Assumptions card_hint_exact.
 Print Assumptions restore_table_exact.
 Print Assumptions unconfirmed_table_after_summary.
+Print Assumptions verification_settled.
+Print Assumptions wake_wait_exact.
+Print Assumptions held_location_exact.
+Print Assumptions ranked_wake_order.
+Print Assumptions independent_wake_progress.
+Print Assumptions bound_location_waits.

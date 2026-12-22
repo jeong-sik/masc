@@ -165,11 +165,8 @@ let await_continuation_channel_of_wake ~keeper_name ~clock wake =
         | Verification_timed_out -> Error `Verification_pending
         | App_ready | App_unavailable -> choose ())
      | None ->
-       (match Slack_apps.bot_token_for ~keeper_name with
-        | Error (Slack_app.App_unreachable Slack_app.App_verifying) -> Error `Verification_pending
-        | Ok _ | Error (Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _
-                       | Slack_app.App_unreachable (No_app_file | App_not_started _ | App_closed _)) ->
-          choose ()))
+       if Slack_apps.verification_pending ~keeper_name then Error `Verification_pending
+       else choose ())
   | None | Some ((Slack { registration = None; _ } | Dashboard _ | Discord _
                  | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _) ->
     choose ()
@@ -197,7 +194,9 @@ let run_keeper_cycle
   let wake = Keeper_heartbeat_source_batch.wake turn_input in
   match await_continuation_channel_of_wake ~keeper_name:meta.name
           ~clock:(Eio_context.get_clock_opt ()) wake with
-  | Error `Verification_pending -> Ok (Turn_skipped meta)
+  | Error `Verification_pending ->
+    Keeper_heartbeat_source_batch.verification_pending turn_input;
+    Ok (Turn_skipped meta)
   | Ok continuation_channel ->
   match
     Keeper_publication_recovery_scope.resolve_turn_resources

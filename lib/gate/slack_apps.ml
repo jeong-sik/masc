@@ -604,6 +604,14 @@ let permits_delivery ~keeper_name ~token check =
   | Some (bot, live) when String.equal token live -> check ~app_workspace:bot.team_id
   | Some _ | None -> false
 
+let verification_pending ~keeper_name =
+  match bot_token_for ~keeper_name with
+  | Error (Slack_app.App_unreachable Slack_app.App_verifying) -> true
+  | Ok _ | Error (Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _
+                 | Slack_app.App_unreachable (No_app_file | App_not_started _ | App_closed _)) ->
+    false
+;;
+
 (* Register before reading the snapshot. A hello concurrent with the read
    cannot be lost, and cancelling the operation also cancels the wait. *)
 let await_verification ~keeper_name =

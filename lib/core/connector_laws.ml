@@ -5,6 +5,11 @@ let negb = function
 | true -> false
 | false -> true
 
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
 (** val app : 'a1 list -> 'a1 list -> 'a1 list **)
 
 let app x =
@@ -424,6 +429,50 @@ let settlement_issue current = function
       | Already_done -> Some Already_done)
    | None -> Some Check_effect)
 | false -> current
+
+(** val waiting_step :
+    ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> 'a3) -> ('a3 * bool) ->
+    'a1 -> 'a3 * bool **)
+
+let waiting_step scope add s item =
+  match scope item with
+  | Some p -> let (dest, b) = p in if b then ((add dest (fst s)), true) else s
+  | None -> s
+
+(** val waiting_index :
+    ('a1 -> ('a2 * bool) option) -> 'a3 -> ('a2 -> 'a3 -> 'a3) -> 'a1 list ->
+    'a3 * bool **)
+
+let waiting_index scope empty add rows =
+  fold_left (waiting_step scope add) rows (empty, false)
+
+(** val eligible :
+    ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> bool) -> 'a3 -> 'a1 -> bool **)
+
+let eligible scope member held item =
+  match scope item with
+  | Some p -> let (dest, _) = p in negb (member dest held)
+  | None -> true
+
+(** val keep_wake :
+    ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> bool) -> 'a3 -> 'a1 list
+    -> 'a1 -> 'a1 list **)
+
+let keep_wake scope member held acc item =
+  if eligible scope member held item then item :: acc else acc
+
+(** val available_wakes :
+    ('a1 -> ('a2 * bool) option) -> 'a3 -> ('a2 -> 'a3 -> 'a3) -> ('a2 -> 'a3
+    -> bool) -> bool -> 'a1 list -> 'a1 list * bool **)
+
+let available_wakes scope empty add member checking rows =
+  if checking
+  then let (held, waiting) = waiting_index scope empty add rows in
+       if waiting
+       then ((rev_append (fold_left (keep_wake scope member held) rows []) []),
+              true)
+       else (rows, false)
+  else (rows, false)
 
 (** val show_approval : role -> bool -> bool -> bool **)
 

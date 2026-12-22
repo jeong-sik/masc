@@ -758,7 +758,7 @@ let test_scheduled_continuation_withdrawal_and_reinsertion () =
         (Queue.pending_selections_result ~base_path keeper_name |> require = current);
       check int "conflict does not become a new turn" 0 (Batch.count (intake ()).source_batch);
       check bool "no immediate wake loop" false
-        (Keeper_heartbeat_loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name);
+        (Keeper_heartbeat_loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false);
       check bool "a turn captured before upgrade must recheck" true
         (Result.is_error (validate (Batch.of_selections current)));
       check bool "checkpoint cannot retain a conflicting generation" true
@@ -867,8 +867,8 @@ let test_clock_after_settlement () =
     let legacy = { valid with post_id = Q.task_outcome_post_id row; payload = Q.Task_outcome row } in
     List.iter (enqueue_exn ~base_path keeper_name) [wake; damaged; legacy; valid];
     let decisions () =
-      Loop.pending_stimulus_remains ~ctx ~keeper_name,
-      Loop.pending_at_tick_stimulus_remains ~ctx ~keeper_name
+      Loop.pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false,
+      Loop.pending_at_tick_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false
     in
     check (pair bool bool) "a healthy Immediate input still wakes" (true, true) (decisions ());
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
@@ -895,8 +895,8 @@ let test_a_row_that_opens_no_turn_asks_for_no_cycle () =
     enqueue_exn ~base_path keeper_name (scheduled_wake_stimulus ~occurrence:1 ~arrived_at:1.);
     let decisions () =
       let module Loop = Keeper_heartbeat_loop.For_testing in
-      [ "follow-up", Loop.pending_stimulus_remains ~ctx ~keeper_name
-      ; "tick", Loop.pending_at_tick_stimulus_remains ~ctx ~keeper_name
+      [ "follow-up", Loop.pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false
+      ; "tick", Loop.pending_at_tick_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false
       ; ( "busy"
         , match Patchbay_runtime.keeper_status ~base_path keeper_name with
           | Patchbay_engine.Member_busy -> true
@@ -1020,7 +1020,7 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
           ~after_failure:None ~rollover:Loop.No_rollover ~stimuli_acked:released
           ~pending_stimulus:(fun () ->
             incr reads;
-            Loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name) in
+            Loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false) in
       check bool "a settled batch still needs an immediate follow-up"
         (immediate && admission = `Withdrawn) starts;
       check int "inspect the next row exactly when released"
@@ -1820,6 +1820,143 @@ let test_discord_approvals_keep_their_sender () =
 
 let hitl_queue ~base_path ~keeper_name =
   Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> hitl_ok |> Q.to_list
+;;
+
+let with_verifying_slack keeper_name f =
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper_name, Slack_apps.Starting { bot_token = "fixture" } ];
+  let team_id = "TQUEUE" and channel_id = "CQUEUE" in
+  let route root =
+    Keeper_continuation_channel.slack ~sender_team_id:(Some team_id)
+      ~team_id:(Some team_id) ~channel_id ~thread_ts:(Some root) ~user_id:"UQUEUE"
+    |> hitl_ok
+  in
+  let original = route "100.000001" in
+  let registration = Agent_core_sha256.(digest_string "original invitation" |> to_hex) in
+  let registered =
+    Keeper_continuation_channel.with_slack_registration original registration |> hitl_ok
+  in
+  let hello () =
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "UBOT"; team_id; bot_app_id = "AQUEUE"; bot_name = None; team_name = None }
+    in
+    Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) |> Result.get_ok
+  in
+  f ~registered ~original ~other:(route "200.000001") ~hello
+;;
+
+let test_verifying_slack_does_not_own_the_next_turn () =
+  with_ctx "slack-verifying-board" @@ fun ~base_path ~keeper_name ~meta ~ctx ->
+  with_verifying_slack keeper_name @@ fun ~registered ~original ~other ~hello ->
+  let module Batch = Keeper_heartbeat_source_batch in
+  let take ?(waiting = false) label expected =
+    let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+    check bool (label ^ ": waiting") waiting intake.waiting_for_slack;
+    let stimuli = Batch.stimuli intake.source_batch in
+    check (list string) label expected (List.map (fun (s : Q.stimulus) -> s.post_id) stimuli);
+    complete_batch ~base_path ~keeper_name ~meta intake.source_batch;
+    stimuli
+  in
+  let board label arrived_at =
+    let source = board_attention_stimulus ~label ~arrived_at in
+    enqueue_exn ~base_path keeper_name source;
+    source.post_id
+  in
+  let queue channel event_id arrived_at =
+    let surface, conversation_id, actor_id =
+      match channel with
+      | Keeper_continuation_channel.Slack { team_id; channel_id; thread_ts; user_id; _ } ->
+        Surface_ref.Slack { team_id; channel_id; thread_ts; channel_name = None },
+        "slack:channel:" ^ channel_id, Some user_id
+      | _ -> fail "expected a Slack route"
+    in
+    let item : A.item =
+      { event_id; dedupe_key = event_id; keeper_name
+      ; conversation = { conversation_id; surface }
+      ; external_message = None; source_label = "slack"
+      ; actor = { actor_id; display_name = None
+                ; authority = Keeper_chat_store.External; account = None }
+      ; urgency = A.Ambient; content_preview = event_id; content_ref = None
+      ; received_at = arrived_at; metadata = []; attachments = None }
+    in
+    (match A.record ~base_path item with
+     | `Recorded -> ()
+     | `Duplicate _ -> fail "unexpected duplicate Slack attention"
+     | `Error detail -> fail detail);
+    enqueue_exn ~base_path keeper_name
+      Q.{ post_id = event_id; urgency = Low; arrived_at; payload = Connector_attention { event_id; channel } }
+  in
+  (* The previous Normal ACK gives Low first pick. Skipping the same
+     registered conversation must not keep taking that pick from Board. *)
+  ignore (take "serve Normal" [board "first" 1.]);
+  queue registered "slack-1" 2.;
+  queue registered "slack-2" 3.;
+  ignore (take ~waiting:true "Board progresses while Slack is verifying" [board "next" 4.]);
+  queue original "same-thread" 5.;
+  queue other "other-thread" 6.;
+  ignore (take ~waiting:true "only the unrelated thread may pass" ["other-thread"]);
+  let revision () =
+    Keeper_registry_event_queue.durable_state_result ~base_path keeper_name
+    |> hitl_ok |> Keeper_event_queue_state.revision
+  in
+  let before = revision () in
+  ignore (take ~waiting:true "the unregistered follow-up cannot overtake its own thread" []);
+  check int64 "a blocked turn did not rewrite the queue" before (revision ());
+  hello ();
+  let resumed = take "original FIFO" ["slack-1"; "slack-2"] in
+  List.iter (fun (s : Q.stimulus) ->
+    check bool "original registration" true
+      (Option.equal Keeper_continuation_channel.same_route (Some registered)
+         (Q.connector_attention_channel s.payload))) resumed;
+  ignore (take "the later row still has its own turn" ["same-thread"]);
+  check int "no lost or repeated work" 0 (List.length (hitl_queue ~base_path ~keeper_name))
+;;
+
+let test_verifying_slack_does_not_fence_other_approvals () =
+  with_hitl_ctx "slack-verifying-approval" @@ fun ~base_path ~keeper_name ~meta ~ctx ->
+  with_verifying_slack keeper_name @@ fun ~registered ~original:_ ~other:_ ~hello ->
+  let approve channel request =
+    let id, _, _ = approve_host_replay ~base_path ~keeper_name ~channel request in id
+  in
+  let first = approve registered "Slack request" in
+  let second = approve (discord_route "100002") "Discord request" in
+  let take ?(waiting = false) label expected =
+    let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+      ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+    check bool (label ^ ": waiting") waiting intake.waiting_for_slack;
+    let stimuli = Keeper_heartbeat_source_batch.stimuli intake.source_batch in
+    check (list string) label [expected] (List.map hitl_id stimuli);
+    complete_batch ~base_path ~keeper_name ~meta intake.source_batch
+  in
+  let ready_approval () =
+    Keeper_heartbeat_stimulus_intake.ready_hitl_resolution_peek ~base_path ~keeper_name
+    |> Option.map (fun (r : Q.hitl_resolution) -> r.approval_id)
+  in
+  let check_wake ~waiting_for_slack expected =
+    let module Loop = Keeper_heartbeat_loop.For_testing in
+    check bool "immediate follow-up" expected
+      (Loop.pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack);
+    check bool "tick" expected
+      (Loop.pending_at_tick_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack)
+  in
+  check (option string) "peek skips the same held approval" (Some second) (ready_approval ());
+  take ~waiting:true "another Immediate approval is eligible" second;
+  check (option string) "no fallback to the held approval" None (ready_approval ());
+  check_wake ~waiting_for_slack:true false;
+  (* A cycle that did not observe this hold has no dedicated verification
+     wake. It must still see the existing queue clock. *)
+  check_wake ~waiting_for_slack:false true;
+  hello ();
+  check_wake ~waiting_for_slack:true true;
+  check (option string) "original approval reappears" (Some first) (ready_approval ());
+  take "the first approval still has its original id" first
 ;;
 
 let consume_host_replay_fixture ~base_path ~keeper_name (id, tool_name, input) =
@@ -2739,6 +2876,10 @@ let () =
             "scheduled work without result delivery shares the ready batch"
             `Quick
             test_scheduled_work_without_delivery_shares_the_ready_batch
+        ; test_case "Slack verification leaves other work eligible" `Quick
+            test_verifying_slack_does_not_own_the_next_turn
+        ; test_case "Slack verification leaves other approvals eligible" `Quick
+            test_verifying_slack_does_not_fence_other_approvals
         ; test_case "Slack answers share only their own thread" `Quick
             test_slack_replies_keep_their_thread
         ; test_case "Discord answers share only their own channel" `Quick

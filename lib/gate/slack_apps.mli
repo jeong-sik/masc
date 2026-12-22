@@ -216,6 +216,10 @@ val await_delivery_token :
     on startup failure, a missing or refused app file, or closure.
     Interactive calls keep using the nonblocking {!bot_token_for}. *)
 
+val verification_pending : keeper_name:string -> bool
+(** An in-memory check for discovery or verification still in progress.
+    A disabled, closed or missing app has a decision and does not wait. *)
+
 type verification = App_ready | App_unavailable | Verification_timed_out
 
 val await_verified_app :

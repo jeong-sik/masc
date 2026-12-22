@@ -193,6 +193,14 @@ including sections, collapsible content and image descriptions, alongside
 embeds and poll data. Only final poll results are definitive. A component's
 internal value never becomes an instruction.
 
+Discord can [omit a file from the attachments array](https://docs.discord.com/developers/resources/message#message-object)
+when a component references it. A visible gallery, thumbnail or file can
+carry its own [attachment ID](https://docs.discord.com/developers/components/reference#unfurled-media-item).
+MASC retains that ID after checking the channel and CDN path. A hidden or
+conflicting entry is withheld. A remote image description can be read
+without retrieving the remote URL. If Discord omits a size for a component,
+the remaining allowance for that kind of file bounds the read.
+
 A turn rechecks the binding and asks Discord for the **same** message to
 resolve [signed attachment links](https://docs.discord.com/developers/reference#signed-attachment-cdn-urls).
 It checks the author, channel, message and requested attachments. An edit

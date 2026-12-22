@@ -54,6 +54,16 @@ type message =
   ; content : string
   }
 
+type admission_error = Unavailable of string | Incompatible of string
+
+type attention =
+  { author_is_user_message : bool
+  ; prepare : redact:(string -> string) -> message ->
+      refresh:(string -> string) -> (message, admission_error) result
+  ; reauthorize : unit -> (unit, admission_error) result
+  ; confirm : unit -> (unit, string) result
+  }
+
 type payload =
   { surface : Surface_ref.t
   ; author_id : string
@@ -534,24 +544,75 @@ let until_purged ~base_path ~keeper_name =
   fun () -> Atomic.get owner.lifetime == lifetime
 ;;
 
-(* SQLite can refuse a write before any durable receipt exists. Keep only
-   the redacted first payload for each identity, in reverse admission order.
-   The per-Keeper replay mutex serializes a store attempt with replay/purge.
-   The short registry lock never spans I/O. *)
+(* A deferred observation is distinct from a passive receipt. Only
+   confirmed attention may be projected into the transcript. *)
+type deferred =
+  { author : string
+  ; user_message : bool
+  ; route : Surface_ref.t
+  ; resume : refresh:(string -> string) -> (message, admission_error) result
+  }
+
+type retry = Awaiting_attention of deferred | Awaiting_storage of string
+
+(* First redacted payload per identity, in reverse admission order. The
+   per-Keeper replay mutex serializes changes. Never hold this lock over I/O. *)
 let unstored = ref []
 let unstored_lock = Mutex.create ()
 
-let waiting key = Mutex.protect unstored_lock (fun () -> List.assoc_opt key !unstored)
+let waiting key =
+  Mutex.protect unstored_lock (fun () -> Option.map (!) (List.assoc_opt key !unstored))
+;;
+
+let remember key retry =
+  Mutex.protect unstored_lock (fun () ->
+    match List.assoc_opt key !unstored with
+    | Some slot -> slot := retry
+    | None -> unstored := (key, ref retry) :: !unstored)
+;;
+
+let forget key =
+  Mutex.protect unstored_lock (fun () -> unstored := List.remove_assoc key !unstored)
+;;
 
 let store_or_remember
       ((base_path, keeper_name, conversation_id, message_id, identity) as key) encoded =
   let outcome = store ~base_path ~keeper_name ~conversation_id ~message_id ~identity encoded in
-  Mutex.protect unstored_lock (fun () ->
-    match outcome with
-    | Ok _ -> unstored := List.remove_assoc key !unstored
-    | Error _ when not (List.mem_assoc key !unstored) -> unstored := (key, encoded) :: !unstored
-    | Error _ -> ());
+  (match outcome with Ok _ -> forget key | Error _ -> remember key (Awaiting_storage encoded));
   outcome
+;;
+
+let with_admission_lock ~base_path ~keeper_name f =
+  let* result = with_admission ~base_path ~keeper_name f in
+  result
+;;
+
+let redactor ~base_path ~keeper_name =
+  Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name
+  |> Keeper_secret_redaction.redact_text
+;;
+
+let encode (_, _, conversation_id, message_id, _) ~redact ~author_id ~reaction_emoji
+      (original : message) =
+  let* () = check_coordinates ~conversation_id ~message_id original.surface in
+  (* An older original can predate the current redaction policy. *)
+  let payload =
+    { surface = original.surface; author_id; display_name = original.display_name
+    ; content = redact original.content; reaction_emoji }
+  in
+  Ok (Yojson.Safe.to_string (payload_to_json payload))
+;;
+
+let resume ((base_path, keeper_name, _, _, _) as key) deferred =
+  let redact = redactor ~base_path ~keeper_name in
+  match deferred.resume ~refresh:redact with
+  | Error (Unavailable detail) -> Error detail
+  | Error (Incompatible detail) -> forget key; Error detail
+  | Ok original ->
+    let* encoded = encode key ~redact
+        ~author_id:deferred.author ~reaction_emoji:None original in
+    remember key (Awaiting_storage encoded);
+    Ok encoded
 ;;
 
 let retain_payload ~base_path ~keeper_name ~current_owner ~attention
@@ -561,54 +622,58 @@ let retain_payload ~base_path ~keeper_name ~current_owner ~attention
   let item = item_of_payload payload in
   let* () = check_item ~message_id item in
   let identity = event_id ~conversation_id ~message_id item in
-  Keeper_lifecycle_reservation.with_key_lock ~base_path ~keeper_name (fun () ->
-    match Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name () with
-    | Error ({ purpose = Configuration_removal; _ } as removal) ->
-      Error (Keeper_lifecycle_reservation.snapshot_to_string removal)
-    | Ok () | Error { purpose = Paused_work_disposition | Keepalive_launch; _ } ->
-      Cross_context_mutex.with_lock (replay_owner ~base_path ~keeper_name).mutex (fun () ->
-        if not (current_owner ()) then Error "passive receipt owner changed before admission"
-        else
-          let key = base_path, keeper_name, conversation_id, message_id, identity in
-          match waiting key with
-          | Some encoded ->
-            (* A message key omits its speaker and thread parent. A delivery
-               with different coordinates cannot settle the first receipt. *)
-            let* () =
-              match attention with
-              | None -> Ok ()
-              | Some (_, confirm) -> confirm ()
-            in
-            store_or_remember key encoded
-          | None ->
-            let redact =
-              Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name
-              |> Keeper_secret_redaction.redact_text
-            in
-            (* Commit attention first. If the receipt write is interrupted,
-               its route and first payload still govern redelivery. *)
-            let candidate : message =
-              { surface = payload.surface; display_name = payload.display_name
-              ; content = payload.content }
-            in
-            let* original =
-              match attention with
-              | None -> Ok candidate
-              | Some (record, _) -> record { candidate with content = redact candidate.content }
-            in
-            let* () = check_coordinates ~conversation_id ~message_id original.surface in
-            (* An older original can predate the current redaction policy. *)
-            let payload =
-              { payload with surface = original.surface; display_name = original.display_name
-              ; content = redact original.content }
-            in
-            store_or_remember key (Yojson.Safe.to_string (payload_to_json payload))))
+  with_admission_lock ~base_path ~keeper_name (fun () ->
+    if not (current_owner ()) then Error "passive receipt owner changed before admission"
+    else
+      let key = base_path, keeper_name, conversation_id, message_id, identity in
+      let route = match payload.surface with
+        | Surface_ref.Discord room -> Surface_ref.Discord { room with channel_name = None }
+        | Dashboard _ | Slack _ | Webhook _ | Agent | Broadcast | Gate _ -> payload.surface in
+      let* encoded =
+        match waiting key with
+        | Some (Awaiting_storage encoded) ->
+          (* A message key omits its speaker and thread parent. *)
+          let* () = match attention with None -> Ok () | Some a -> a.confirm () in
+          Ok encoded
+        | Some (Awaiting_attention deferred) ->
+          (match attention with
+           | Some a when String.equal deferred.author payload.author_id
+                      && deferred.user_message = a.author_is_user_message
+                      && Surface_ref.equal deferred.route route -> resume key deferred
+           | None | Some _ -> Error "passive redelivery changed sender or parent")
+        | None ->
+          let redact = redactor ~base_path ~keeper_name in
+          let candidate : message =
+            { surface = payload.surface; display_name = payload.display_name
+            ; content = payload.content }
+          in
+          let* original =
+            match attention with
+            | None -> Ok candidate
+            | Some { prepare; reauthorize; author_is_user_message; confirm = _ } ->
+              let admit = prepare ~redact { candidate with content = redact candidate.content } in
+              match admit ~refresh:Fun.id with
+              | Ok original -> Ok original
+              | Error (Incompatible detail) -> Error detail
+              | Error (Unavailable detail) ->
+                let resume ~refresh =
+                  if not (current_owner ()) then Error (Incompatible "passive owner changed")
+                  else let* () = reauthorize () in admit ~refresh
+                in
+                remember key (Awaiting_attention
+                  { author = payload.author_id; user_message = author_is_user_message
+                  ; route; resume });
+                Error detail
+          in
+          encode key ~redact ~author_id:payload.author_id ~reaction_emoji:payload.reaction_emoji original
+      in
+      store_or_remember key encoded)
 ;;
 
-let retain ~base_path ~keeper_name ~current_owner ~record_attention ~confirm_attention
+let retain ~base_path ~keeper_name ~current_owner ~attention
       ~conversation_id ~message_id ~surface ~author_id ~display_name ~content =
   retain_payload ~base_path ~keeper_name ~current_owner
-    ~attention:(Some (record_attention, confirm_attention)) ~conversation_id
+    ~attention:(Some attention) ~conversation_id
     ~message_id { surface; author_id; display_name; content; reaction_emoji = None }
 ;;
 
@@ -619,19 +684,54 @@ let retain_reaction ~base_path ~keeper_name ~current_owner ~conversation_id ~mes
     { surface; author_id = user_id; display_name; content; reaction_emoji = Some emoji }
 ;;
 
-let retry_unstored ~base_path ~keeper_name ~scope =
-  let matching ((base, keeper, conversation, message, key), _) =
-    String.equal base base_path && String.equal keeper keeper_name &&
-    match scope with
-    | All -> true
-    | One { conversation_id; message_id; item } ->
-      String.equal conversation conversation_id
-      && String.equal key (event_id ~conversation_id ~message_id item)
-    | Before { conversation_id; trigger_message_id } ->
-      String.equal conversation conversation_id
-      && Keeper_passive_context.message_precedes_trigger ~trigger_message_id message
+let selected ~base_path ~keeper_name ~scope (base, keeper, conversation, message, key) =
+  String.equal base base_path && String.equal keeper keeper_name &&
+  match scope with
+  | All -> true
+  | One { conversation_id; message_id; item } ->
+    String.equal conversation conversation_id
+    && String.equal key (event_id ~conversation_id ~message_id item)
+  | Before { conversation_id; trigger_message_id } ->
+    String.equal conversation conversation_id
+    && Keeper_passive_context.message_precedes_trigger ~trigger_message_id message
+;;
+
+let snapshot select =
+  Mutex.protect unstored_lock (fun () ->
+    List.fold_left (fun acc ((key, _) as entry) ->
+      match select entry with None -> acc | Some value -> (key, value) :: acc)
+      [] !unstored)
+;;
+
+(* Admission takes the lifecycle lock before the replay lock. Recheck the
+   selected slots under both, as a purge could have won the first race. *)
+let retry_attention ~base_path ~keeper_name ~scope ~current_owner =
+  let waiting_attention (key, slot) =
+    match !slot with
+    | Awaiting_attention candidate when selected ~base_path ~keeper_name ~scope key -> Some candidate
+    | Awaiting_attention _ | Awaiting_storage _ -> None
   in
-  let entries = Mutex.protect unstored_lock (fun () -> List.rev (List.filter matching !unstored)) in
+  let needed = Mutex.protect unstored_lock (fun () ->
+    List.exists (fun entry -> Option.is_some (waiting_attention entry)) !unstored) in
+  if not needed then Ok ()
+  else
+    with_admission_lock ~base_path ~keeper_name (fun () ->
+      if not (current_owner ()) then Ok ()
+      else
+        List.fold_left (fun result (key, deferred) ->
+          match resume key deferred with
+          | Ok _ -> result
+          | Error _ as failure -> failure)
+          (Ok ()) (snapshot waiting_attention))
+;;
+
+let retry_unstored ~base_path ~keeper_name ~scope =
+  let ready (key, slot) =
+    match !slot with
+    | Awaiting_storage encoded when selected ~base_path ~keeper_name ~scope key -> Some encoded
+    | Awaiting_attention _ | Awaiting_storage _ -> None
+  in
+  let entries = snapshot ready in
   match entries with
   | [] -> Ok ()
   | _ :: _ ->
@@ -651,7 +751,7 @@ let retry_unstored ~base_path ~keeper_name ~scope =
     (* Under the replay mutex, no admission to this Keeper can replace a
        selected entry before the committed batch's directory sync completes. *)
     Mutex.protect unstored_lock (fun () ->
-      unstored := List.filter (fun entry -> not (matching entry)) !unstored);
+      unstored := List.filter (fun entry -> Option.is_none (ready entry)) !unstored);
     Ok ()
 ;;
 
@@ -773,6 +873,8 @@ let finish_step f =
 
 let replay_if_owned ~base_path ~keeper_name ~scope ~current_owner =
   let* () = check_keeper keeper_name in
+  let admitted = finish_step (fun () ->
+    retry_attention ~base_path ~keeper_name ~scope ~current_owner) in
   Cross_context_mutex.with_lock (replay_owner ~base_path ~keeper_name).mutex (fun () ->
     if not (current_owner ()) then Ok Owner_changed
     else (
@@ -795,6 +897,7 @@ let replay_if_owned ~base_path ~keeper_name ~scope ~current_owner =
       let settled = finish_step (fun () -> settle ~base_path ~keeper_name (List.rev confirmed)) in
       let* () = projection in
       let* () = settled in
+      let* () = admitted in
       Ok Replayed))
 ;;
 

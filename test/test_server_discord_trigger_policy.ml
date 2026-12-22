@@ -1192,11 +1192,11 @@ let test_deferred_message_restart () =
 ;;
 
 let image : Discord_gateway_state.inbound_attachment =
-  { ia_id = "9509"; ia_filename = "diagram.png"; ia_size = 7; ia_content_type = Some "image/png" }
+  { ia_id = "9509"; ia_filename = "diagram.png"; ia_size = Some 7; ia_content_type = Some "image/png" }
 ;;
 
-let file_message ~message_id ~content attachments =
-  match plain_message ~channel_id:"C123" ~message_id ~content () with
+let file_message ?(channel_id = "C123") ~message_id ~content attachments =
+  match plain_message ~channel_id ~message_id ~content () with
   | Discord_gateway_client.Message_create message ->
     Discord_gateway_client.Message_create { message with attachments }
   | _ -> fail "expected a Discord message"
@@ -1322,7 +1322,7 @@ let test_empty_ambient_retry_recovers_the_admitted_file () =
   exercise Channel_gate_discord_binding.Passive ~queued:0
 ;;
 
-let test_unstored_passive_requires_original_sender_and_parent () =
+let check_unstored_passive ~block_attention =
   let module Inbox = Keeper_discord_passive_inbox in
   let thread_id = "630000000000000001" and message_id = "9505" in
   let rows = [row ~unmentioned:Passive (Channel thread_id)] in
@@ -1337,12 +1337,15 @@ let test_unstored_passive_requires_original_sender_and_parent () =
     | Error detail -> fail detail
   in
   let transcript () = Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna" in
-  Fs_compat.mkdir_p path;
+  let blocked = if block_attention then
+      Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna"
+    else path in
+  Fs_compat.mkdir_p blocked;
   submit (message "first body");
   drain_luna ingress;
-  Unix.rmdir path;
-  check (list string) "SQLite refused the admitted message" ["luna"] (pending ());
-  check (list string) "one original attention before retry" [message_id]
+  Unix.rmdir blocked;
+  check (list string) "maintenance can discover the waiting message" ["luna"] (pending ());
+  check (list string) "attention precedes SQLite" (if block_attention then [] else [message_id])
     (recorded_message_ids ~base_dir);
   let retry = message "different body" in
   (match retry with
@@ -1355,7 +1358,10 @@ let test_unstored_passive_requires_original_sender_and_parent () =
   drain_luna ingress;
   check int "a changed speaker, account type or parent cannot project the receipt" 0
     (List.length (transcript ()));
-  check bool "mismatched retries cannot write the waiting receipt" false (Sys.file_exists path);
+  check bool "mismatched retries do not alter the initial storage stage"
+    block_attention (Sys.file_exists path);
+  check (list string) "mismatched retries cannot introduce an original"
+    (if block_attention then [] else [message_id]) (recorded_message_ids ~base_dir);
   check (list string) "the original is still available for recovery" ["luna"] (pending ());
   State.register_thread ~thread_id ~parent_channel_id:"C123";
   submit retry;
@@ -1365,6 +1371,134 @@ let test_unstored_passive_requires_original_sender_and_parent () =
     check (list string) "the retry did not record attention again" [message_id]
       (recorded_message_ids ~base_dir);
     check (list string) "the waiting receipt was settled" [] (pending ())
+;;
+
+let test_unstored_passive_requires_original_sender_and_parent () =
+  check_unstored_passive ~block_attention:true;
+  check_unstored_passive ~block_attention:false
+;;
+
+let with_waiting_passive run =
+  let channel_id = "8123" in
+  let rows = [row ~unmentioned:Passive (Channel channel_id)] in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  with_bound_luna ~rows @@ fun ~base_dir ingress ->
+  let submit = G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn in
+  let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let pending () =
+    match Keeper_discord_passive_inbox.pending_keepers ~base_path:base_dir with
+    | Ok keepers -> keepers
+    | Error detail -> fail detail
+  in
+  let contents () =
+    Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"
+    |> List.map (fun (entry : Keeper_chat_store.chat_message) -> entry.content)
+  in
+  run ~base_dir ~path ~submit ~pending ~contents ~channel_id ~file_message:(file_message ~channel_id);
+  fun () ->
+    check int "no wake" 0 (queued_for_luna ~base_dir);
+    check (list string) "no unresolved receipt" [] (pending ())
+;;
+
+let test_passive_waits_for_a_readable_log () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ~channel_id ~file_message ->
+  let marker = "masked-on-arrival" and later = "masked-before-admission" in
+  let env = Filename.concat
+      (Keeper_secret_projection.secret_root ~base_path:base_dir ~keeper_name:"luna") "env" in
+  Fs_compat.mkdir_p env;
+  let fixture = Filename.concat env "EXAMPLE" in
+  write_file fixture marker;
+  write_file path "{broken}\n";
+  submit (file_message ~message_id:"9300" ~content:"" []);
+  submit (file_message ~message_id:" " ~content:"invalid coordinates" []);
+  check (list string) "invalid and unsupported inputs are never queued" [] (pending ());
+  let file = { image with ia_filename = marker ^ "-" ^ later ^ ".png" } in
+  submit (file_message ~message_id:"9301" ~content:("lunch " ^ marker ^ " " ^ later) [file]);
+  submit (file_message ~message_id:"9301" ~content:"replacement" []);
+  G.replay_pending_passive ~base_dir;
+  check (list string) "first candidate retained" ["luna"] (pending ());
+  check (list string) "no projection while the log is broken" [] (contents ());
+  let inbox = Inbox.For_testing.path ~base_path:base_dir in
+  check bool "only masked data reaches the durable candidate" false
+    (String_util.contains_substring (In_channel.with_open_bin inbox In_channel.input_all) marker);
+  write_file fixture later;
+  write_file path "";
+  let conversation_id = Keeper_discord_conversation.id ~guild_id:(Some "G123") ~channel_id in
+  let before trigger_message_id =
+    match Inbox.replay ~base_path:base_dir ~keeper_name:"luna"
+            ~scope:(Before { conversation_id; trigger_message_id }) with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  before "9301";
+  check (list string) "a trigger cannot see a later or equal message" [] (contents ());
+  before "9302";
+  G.replay_pending_passive ~base_dir;
+  check (list string) "the original is admitted once" ["9301"] (recorded_message_ids ~base_dir);
+  let log = In_channel.with_open_bin path In_channel.input_all in
+  check bool "text and file metadata respect both redaction policies" false
+    (String_util.contains_substring log marker || String_util.contains_substring log later);
+  match contents () with
+  | [body] ->
+    check bool "only the first message reached the transcript" true
+      (String.starts_with ~prefix:"lunch " body && String_util.contains_substring body ".png"
+       && not (String_util.contains_substring body marker || String_util.contains_substring body later))
+  | _ -> fail "expected the first redacted message exactly once"
+;;
+
+let test_passive_waits_for_the_original_tail () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  let exercise ~changed_author =
+    with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ~channel_id:_ ~file_message ->
+    let db = Inbox.For_testing.path ~base_path:base_dir in
+    Fs_compat.mkdir_p db;
+    let message content = file_message ~message_id:"9301" ~content [] in
+    submit (message "the original");
+    Unix.rmdir db;
+    let original = In_channel.with_open_bin path In_channel.input_all in
+    (* Simulate the first admission before the SQLite write and a reader
+       which cannot see the final newline while receiving a redelivery. *)
+    (match Inbox.purge ~base_path:base_dir ~keeper_name:"luna" ~remove_transcript:(fun () -> Ok ()) with
+     | Ok () -> () | Error detail -> fail detail);
+    write_file path (String.trim original);
+    (match message "a changed body" with
+     | Discord_gateway_client.Message_create created when changed_author ->
+       submit (Discord_gateway_client.Message_create { created with author_id = discord_bob_id })
+     | event -> submit event);
+    check (list string) "a torn tail cannot prove a new original" ["luna"] (pending ());
+    check (list string) "no projection before confirmation" [] (contents ());
+    write_file path original;
+    G.replay_pending_passive ~base_dir;
+    check (list string) "a repaired tail authorizes only its original writer"
+      (if changed_author then [] else ["the original"]) (contents ());
+    check string "no second admission" original (In_channel.with_open_bin path In_channel.input_all)
+  in
+  exercise ~changed_author:false;
+  exercise ~changed_author:true
+;;
+
+let test_deferred_passive_obeys_revocation_and_purge () =
+  let exercise ~purge =
+    with_waiting_passive @@ fun ~base_dir ~path ~submit ~pending ~contents ~channel_id ~file_message ->
+    write_file path "{broken}\n";
+    submit (file_message ~message_id:"9301" ~content:"not admitted" []);
+    check (list string) "one waiting message" ["luna"] (pending ());
+    if purge then (
+      match Keeper_discord_passive_inbox.purge ~base_path:base_dir ~keeper_name:"luna"
+              ~remove_transcript:(fun () -> Ok ()) with
+      | Ok () -> () | Error detail -> fail detail)
+    else (
+      match State.unbind ~channel_id ~actor_name:"test" with
+      | Ok _ -> () | Error detail -> fail detail);
+    write_file path "";
+    G.replay_pending_passive ~base_dir;
+    check (list string) "the former route cannot admit anything" [] (recorded_message_ids ~base_dir);
+    check (list string) "no transcript for the former owner" [] (contents ())
+  in
+  exercise ~purge:false;
+  exercise ~purge:true
 ;;
 
 let test_wake_retries_the_original_admission () =
@@ -1429,6 +1563,41 @@ let test_uncertain_attention_cannot_dispatch () =
     check int "no durable stimulus from an uncertain log" 0 (queued_for_luna ~base_dir);
     check int "no transcript without an original" 0
       (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name:"luna"))
+;;
+
+(* The log cannot say whether the message is new, so no turn starts. Its
+   writer would otherwise see nothing at all. *)
+let test_unconfirmed_question_notice () =
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  let channel = "8123" in
+  with_bound_luna ~rows:[row ~unmentioned:Wake (Channel channel)] @@ fun ~base_dir ingress ->
+  let _, _, _, menu = model_control_fixture () in
+  let replies = ref [] in
+  let post ~authorize ~channel_id ~reply_to_message_id ~content =
+    check bool "the original channel is still bound" true (authorize ());
+    check string "same channel" channel channel_id;
+    check bool "the notice omits the private diagnostic" true
+      (String.trim content <> "" && not (String_util.contains_substring content base_dir));
+    replies := reply_to_message_id :: !replies;
+    Ok ("8" ^ reply_to_message_id)
+  in
+  let select ~model_choice:_ ~delivery:_ = fail "an ordinary question selected a model" in
+  let models : G.model_routing = { menu; select; post } in
+  let submit = G.For_testing.submit_triggered_event ~models ~current_installation:(fun () -> true)
+      ingress ~base_dir
+      ~dispatch_for_delivery:no_turn in
+  let path = Keeper_external_attention.attention_path ~base_path:base_dir ~keeper_name:"luna" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  write_file path "{invalid-record}\n";
+  submit (plain_message ~channel_id:channel ~message_id:"9300" ~content:"@luna" ());
+  (match plain_message ~channel_id:channel ~message_id:"9301" ~content:"@luna" () with
+   | Discord_gateway_client.Message_create created ->
+     submit (Discord_gateway_client.Message_create { created with author_is_user_message = false })
+   | _ -> fail "expected a Discord message");
+  drain_luna ingress;
+  fun () ->
+    check (list string) "a person learns it, another bot is not answered" ["9300"] !replies;
+    check int "no durable stimulus" 0 (queued_for_luna ~base_dir)
 ;;
 
 let check_rich_display ~description ~display ~omitted =
@@ -1509,7 +1678,10 @@ let check_rich_display ~description ~display ~omitted =
 ;;
 
 let test_rich_mentions_stay_display_only () =
-  let display = "hello @teammate\n\n@luna\n\n@caption\n[file] graph.png · 7 bytes" in
+  let display =
+    "hello @teammate\n\n@luna\n\n@caption\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]\n\
+     [file] graph.png · 7 bytes"
+  in
   check_rich_display ~description:"@luna" ~display ~omitted:false
 ;;
 
@@ -2067,6 +2239,48 @@ let test_gateway_admits_image_ids_with_the_origin () =
     check bool "non-image admission was called" true !observed_non_image
 ;;
 
+let test_gateway_admits_component_uploads () =
+  with_bound_luna @@ fun ~base_dir ingress ->
+  let payload = Yojson.Safe.from_string {|{
+    "id":"30021","type":0,"channel_id":"C123","guild_id":"G123","content":"",
+    "author":{"id":"30002","username":"alice"},"attachments":[],"flags":32768,
+    "components":[{"type":12,"items":[
+      {"description":"매출","media":{"attachment_id":"30023","content_type":"image/png",
+       "url":"https://cdn.discordapp.com/attachments/C123/30023/chart.png?hm=expires"}},
+      {"spoiler":true,"description":"hidden","media":{"attachment_id":"30024",
+       "url":"https://cdn.discordapp.com/attachments/C123/30024/other.png?hm=expires"}}
+    ]}]}|} in
+  let event = match Discord_gateway_state.decode_dispatch ~bot_user_id:(Some "B123")
+    ~event_name:"MESSAGE_CREATE" ~payload with
+    | Ok event -> event
+    | Error detail -> fail detail
+  in
+  let observed = ref false in
+  let dispatch_for_delivery (delivery : Gate_keeper_backend.connector_delivery)
+      ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
+    check (option string) "message ID" (Some "30021") delivery.external_message_id;
+    check bool "only the displayed upload enters the operation" true
+      (delivery.attachments = Keeper_chat_operation_payload.discord_files ["30023"]);
+    check string "queued caption with unknown size"
+      "매출\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]\n[file] chart.png · image/png" content;
+    observed := true;
+    Gate_protocol.Reply { content = ""; structured = None; stats = None; message_request = None }
+  in
+  G.For_testing.submit_triggered_event ~deliver:(fun () -> ()) ingress
+    ~dispatch_for_delivery ~base_dir event;
+  (match Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:"luna" with
+   | [Keeper_external_attention.Recorded item] ->
+     check string "timeline names only the visible upload"
+       "매출\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]" (Keeper_external_attention.activity_text item);
+     let files = Option.value item.attachments ~default:[] in
+     check (list (pair (option string) (option int))) "metadata never infers a size"
+       [Some "chart.png", None]
+       (List.map (fun (f : Keeper_external_attention.attachment) -> f.name,f.bytes) files)
+   | rows -> failf "expected one admission, got %d" (List.length rows));
+  fun () -> check bool "component file reached durable delivery" true !observed
+;;
+
 let test_discord_documents_sound_video_and_replay_scope () =
   with_temp_dir @@ fun base_path ->
   let module Media = Server_discord_inbound_media in
@@ -2136,6 +2350,77 @@ let test_discord_documents_sound_video_and_replay_scope () =
   let ids = Payload.discord_files ["803"; "bad"; "801"; "803"; "0"] in
   check bool "IDs are validated and deduplicated in upload order" true
     (ids = Payload.discord_files [ "803"; "801" ])
+;;
+
+let test_discord_component_media_read () =
+  with_temp_dir @@ fun base_path ->
+  let module Media = Server_discord_inbound_media in
+  let module Payload = Keeper_chat_operation_payload in
+  let channel_id = "100002" and message_id = "100003" and author_id = "100004" in
+  let url id name = "https://cdn.discordapp.com/attachments/" ^ channel_id ^ "/"
+                    ^ id ^ "/" ^ name ^ "?hm=refreshed" in
+  let png = Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII=" in
+  let text = "region,total\nseoul,42" in
+  let media id name mime = `Assoc [
+    "attachment_id", `String id; "url", `String (url id name); "content_type", `String mime ] in
+  let gallery ?(hidden = false) () =
+    `Assoc [ "type", `Int 12; "items", `List [ `Assoc [ "spoiler", `Bool hidden;
+             "media", media "801" "plot.png" "image/png"; "description", `String "orders" ] ] ]
+  in
+  let file size =
+    `Assoc [ "type", `Int 13; "name", `String "table.csv"; "size", `Int size;
+             "file", media "802" "table.csv" "text/plain" ] in
+  let original components =
+    `Assoc [ "channel_id", `String channel_id; "id", `String message_id;
+             "author", `Assoc [ "id", `String author_id ]; "attachments", `List [];
+             "flags", `Int Discord_components.components_v2; "components", `List components ] in
+  let calls = ref [] in
+  let read ?(limit = 1024) components ids =
+    calls := [];
+    Media.For_testing.resolve ~base_path ~max_bytes:limit ~is_bound:(fun () -> true)
+      ~fetch_original:(fun () -> Ok (original components))
+      ~fetch_bytes:(fun ~max_bytes observed ->
+        calls := (observed, max_bytes) :: !calls;
+        if observed = url "801" "plot.png" then Ok png
+        else if observed = url "802" "table.csv" then Ok text
+        else fail "unexpected attachment")
+      ~channel_id ~message_id ~author_id
+      ~requested:(List.map (fun id -> id, Payload.Supported_file) ids)
+  in
+  let items = [gallery (); gallery (); file (String.length text)] in
+  let read_both = read items ["801"; "802"] in
+  check (list string) "file and gallery survive the re-read" ["plot.png";"table.csv"]
+    (List.map (fun (x : Keeper_chat_store.attachment) -> x.name) read_both.files);
+  check (list (pair string int)) "unknown size is bounded, File uses the reported length"
+    [url "801" "plot.png",1024; url "802" "table.csv",String.length text] (List.rev !calls);
+  let plot size = `Assoc [ "type", `Int 13; "name", `String "plot.png"; "size", `Int size;
+    "file", `Assoc [ "attachment_id", `String "801"; "url", `String (url "801" "plot.png") ] ] in
+  let size = String.length png in
+  List.iter (fun components ->
+    let shared = read components ["801"] in
+    check (list string) "one visible file" ["plot.png"]
+      (List.map (fun (x : Keeper_chat_store.attachment) -> x.name) shared.files);
+    check (list (pair string int)) "one download at the exact declared size"
+      [url "801" "plot.png", size] !calls)
+    [[gallery (); plot size]; [plot size; gallery ()]];
+  List.iter (fun invalid ->
+    let rejected = read [gallery (); plot size; invalid; gallery ()] ["801"] in
+    check bool "invalid or conflicting size prevents a download" true
+      (rejected.files = [] && !calls = []))
+    [plot (-1); plot (size + 1)];
+  let hidden = read [gallery ~hidden:true (); file (String.length text)] ["801"] in
+  check bool "edits cannot substitute a different visible file" true
+    (!calls = [] && hidden.failures = ["801", Media.Attachment_missing]);
+  let over = read ~limit:(String.length png - 1) items ["801"] in
+  check bool "a transport violating the size cap cannot persist an unknown length file" true
+    (over.files = [] && over.failures = ["801", Media.Byte_budget_exceeded]);
+  let changed = read [file (String.length text + 1)] ["802"] in
+  check bool "wrong declared size is rejected" true
+    (changed.files = [] && changed.failures = ["802", Media.Invalid_attachment]);
+  let malformed = read [file (-1)] ["802"] in
+  check bool "malformed size does not permit an unknown length" true
+    (malformed.files = [] && !calls = [])
 ;;
 
 let test_discord_image_admission_and_read () =
@@ -2261,7 +2546,15 @@ let () =
             test_empty_ambient_retry_recovers_the_admitted_file
         ; test_case "an unstored passive receipt requires its original sender and parent" `Quick
             test_unstored_passive_requires_original_sender_and_parent
+        ; test_case "a passive message waits for readable attention" `Quick
+            test_passive_waits_for_a_readable_log
+        ; test_case "a repaired tail restores only the original author and body" `Quick
+            test_passive_waits_for_the_original_tail
+        ; test_case "a deferred passive admission respects revocation and purge" `Quick
+            test_deferred_passive_obeys_revocation_and_purge
         ; test_case "unknown attention cannot dispatch" `Quick test_uncertain_attention_cannot_dispatch
+        ; test_case "an unconfirmed question gives only the person a notice" `Quick
+            test_unconfirmed_question_notice
         ; test_case "the row's stance decides an unmentioned message" `Quick
             test_row_stance_decides_an_unmentioned_message
         ; test_case "Discord menu controls never wake a Keeper" `Quick
@@ -2284,8 +2577,12 @@ let () =
             test_thread_and_guild_nickname_survive_ingress
         ] )
     ; ( "image intake"
-      , [ test_case "Discord documents, audio, video and replay scope" `Quick
+      , [ test_case "visible component uploads reach admission and timeline" `Quick
+            test_gateway_admits_component_uploads
+        ; test_case "Discord documents, audio, video and replay scope" `Quick
             test_discord_documents_sound_video_and_replay_scope
+        ; test_case "Discord V2 file and gallery with no attachment rows" `Quick
+            test_discord_component_media_read
         ; test_case "exact Discord attachment and bounded authorized read" `Quick
             test_discord_image_admission_and_read
         ; test_case "gateway submits exact image IDs with the original" `Quick

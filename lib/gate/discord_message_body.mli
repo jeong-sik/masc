@@ -11,11 +11,14 @@ val empty : t
 val is_empty : t -> bool
 val append : content:string -> t -> string
 
-val read : Yojson.Safe.t -> t * Yojson.Safe.t list
+val read : Yojson.Safe.t -> t * Discord_attachment.t list
 (** Read the display text and the visible attachment objects together.
     A Components V2 upload is visible only through a non-spoiler component.
-    Keep the attachment objects at the wire boundary. Only [t] is safe to
-    forward as rich content, since the wire objects include signed URLs. *)
+    A file may have no top-level attachment row. Hidden uploads are counted
+    once, without their names, captions or download locations. An upload
+    shown elsewhere in the same message is not counted as unread.
+    Forward only [t] and
+    {!Discord_attachment.metadata}. Download locations expire. *)
 
 (** Aliases of {!Discord_components} used when decoding messages. *)
 val components_v2 : int

@@ -70,10 +70,10 @@ type mention_kind =
     populated for user mentions when the structured [mentions] array
     included a display name; role/channel mentions stay [None] until a
     guild cache is wired in. *)
-type inbound_attachment =
+type inbound_attachment = Discord_attachment.metadata =
   { ia_id : string
   ; ia_filename : string
-  ; ia_size : int
+  ; ia_size : int option
   ; ia_content_type : string option
   }
 
@@ -576,9 +576,9 @@ let attachment_lines attachments =
     (fun (a : inbound_attachment) ->
       Printf.sprintf "[file] %s%s%s"
         a.ia_filename
-        (if a.ia_size > 0 then
-           Printf.sprintf " \xc2\xb7 %d bytes" a.ia_size
-         else "")
+        (match a.ia_size with
+         | Some size -> Printf.sprintf " · %d bytes" size
+         | None -> "")
         (match a.ia_content_type with
          | None -> ""
          | Some t -> " \xc2\xb7 " ^ t))
@@ -627,16 +627,6 @@ let inbound_body ~max_bytes ~authored_content ~rich_content ~attachments =
       in
       result ~rich_omitted:true text
 ;;
-
-let inbound_attachment item =
-  let ( let* ) = Option.bind in
-  let* ia_id = field_string_opt "id" item in
-  let* ia_filename = field_string_opt "filename" item in
-  let ia_size = match assoc_opt "size" item with
-    | Some (`Int n) -> n
-    | Some _ | None -> 0
-  in
-  Some { ia_id; ia_filename; ia_size; ia_content_type = field_string_opt "content_type" item }
 
 (* The MESSAGE_CREATE [type] of a reply. A forward carries a message
    reference too and has another type. *)
@@ -767,7 +757,7 @@ let decode_message_create ~bot_user_id ~payload =
       Ok
         (Message_create
            { channel_id
-           ; attachments = List.filter_map inbound_attachment files
+           ; attachments = List.map Discord_attachment.metadata files
            ; rich_content
            ; message_id
            ; guild_id

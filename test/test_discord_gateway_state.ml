@@ -567,7 +567,7 @@ let test_decodes_attachments () =
   | [ a ] ->
       Alcotest.(check string) "id" "A1" a.S.ia_id;
       Alcotest.(check string) "filename" "photo.png" a.S.ia_filename;
-      Alcotest.(check int) "size" 2103 a.S.ia_size;
+      Alcotest.(check (option int)) "size" (Some 2103) a.S.ia_size;
       Alcotest.(check (option string))
         "content_type" (Some "image/png") a.S.ia_content_type
   | other ->
@@ -592,7 +592,7 @@ let test_attachment_without_content_type () =
   | [ a ] ->
       Alcotest.(check (option string))
         "content_type" None a.S.ia_content_type;
-      Alcotest.(check int) "size" 12 a.S.ia_size
+      Alcotest.(check (option int)) "size" (Some 12) a.S.ia_size
   | other ->
       fail
         (Printf.sprintf "expected one attachment, got %d" (List.length other))
@@ -669,7 +669,7 @@ let contains_substring haystack needle =
 let file ?content_type ~name ~size () =
   { S.ia_id = name
   ; S.ia_filename = name
-  ; S.ia_size = size
+  ; S.ia_size = (if size > 0 then Some size else None)
   ; S.ia_content_type = content_type
   }
 
@@ -2770,14 +2770,14 @@ let test_message_document () =
     check (list string) "only the displayed upload is eligible for download"
       [ "1" ] (List.map (fun file -> file.S.ia_id) attachments);
     check string "only visible components"
-      "본문 <@333>\n\n지도\n\n#### 자료\n\n수치\n\n분기별 실적\n\n한 장\n\n[지원하지 않는 Discord 구성 요소 1개를 생략했습니다]"
+      "본문 <@333>\n\n지도\n\n#### 자료\n\n수치\n\n분기별 실적\n\n한 장\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]\n\n[지원하지 않는 Discord 구성 요소 1개를 생략했습니다]"
       (Discord_message_body.append ~content:raw_content rich_content)
   | Ok _ | Error _ -> fail "component message was not decoded"
 ;;
 
 let test_rich_byte_budget () =
   let file : S.inbound_attachment =
-    { ia_id = "123"; ia_filename = "도표.png"; ia_size = 7; ia_content_type = None }
+    { ia_id = "123"; ia_filename = "도표.png"; ia_size = Some 7; ia_content_type = None }
   in
   let files = "\n[file] 도표.png · 7 bytes" in
   let authored_content = "질문 <@123>" in
@@ -2851,7 +2851,12 @@ let test_attachment_visibility () =
     | Ok _ | Error _ -> fail "expected a message with attachments"
   in
   check (pair string (list string)) "a spoiler or a grid thumbnail is not a message attachment"
-    ("caption 1", ["1"]) (read [] [file "1" 32; file "2" 40; file "3" 2]);
+    ("caption 1\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]", ["1"])
+    (read [] [file "1" 32; file "2" 40; file "3" 2; file "4" 10]);
+  check (pair string (list string)) "a message of covered files alone is not an empty one"
+    ("[스포일러로 가린 파일 2개는 읽지 않았습니다]", []) (read [] [file "1" 8; file "2" 8]);
+  check (pair string (list string)) "duplicate entries cannot uncover a file"
+    ("[스포일러로 가린 파일 1개는 읽지 않았습니다]", []) (read [] [file "1" 0; file "1" 8]);
   let components = Yojson.Safe.from_string {|[
     {"type":9,"components":[{"type":10,"content":"Map"}],
      "accessory":{"type":11,"media":{"attachment_id":"1"},"description":"city"}},
@@ -2863,9 +2868,116 @@ let test_attachment_visibility () =
      "accessory":{"type":11,"spoiler":true,"media":{"attachment_id":"6"},"description":"hidden thumbnail"}}
   ]|} in
   check (pair string (list string)) "V2 respects ancestry, file, thumbnail and attachment spoilers"
-    ("Map\n\ncity\n\n#### Plans\n\nEnd\n\ncaption 1\n\ncaption 2", ["1"; "2"])
+    ("Map\n\ncity\n\n#### Plans\n\nEnd\n\ncaption 1\n\ncaption 2\n\n[스포일러로 가린 파일 4개는 읽지 않았습니다]", ["1"; "2"])
     (read [ "flags", `Int Discord_message_body.components_v2; "components", components ]
-       [file "1" 0; file "2" 0; file "3" 0; file "4" 0; file "5" 8; file "6" 0])
+       [file "1" 0; file "2" 0; file "3" 0; file "4" 0; file "5" 8; file "6" 0; file "7" 8]);
+  let components = Yojson.Safe.from_string {|[
+    {"type":17,"spoiler":true,"components":[
+      {"type":10,"content":"hidden"},
+      {"type":13,"spoiler":false,"file":{"attachment_id":"1"}},
+      {"type":12,"items":[{"description":"hidden","media":{"attachment_id":"1"}}]}
+    ]},
+    {"type":13,"spoiler":"false","file":{"attachment_id":"2"}}
+  ]|} in
+  let v2 parts =
+    read [ "flags", `Int Discord_message_body.components_v2; "components", parts ]
+  in
+  check (pair string (list string)) "a V2-only spoiler counts once and exposes no metadata"
+    ("[스포일러로 가린 파일 1개는 읽지 않았습니다]", []) (v2 components [file "2" 0]);
+  let visible = Yojson.Safe.from_string {|{"type":13,"file":{"attachment_id":"1"}}|} in
+  check (pair string (list string)) "a file shown elsewhere is not unread"
+    ("caption 1", ["1"])
+    (v2 (`List (visible :: Yojson.Safe.Util.to_list components)) [file "1" 0])
+;;
+
+let test_component_uploads_without_top_level_files () =
+  let payload = Yojson.Safe.from_string {|{
+    "id":"99","channel_id":"222","author":{"id":"111"},"content":"",
+    "flags":32768,"attachments":[],"components":[
+      {"type":9,"components":[{"type":10,"content":"실적"}],
+       "accessory":{"type":11,"media":{"attachment_id":"17","content_type":"image/png",
+        "url":"https://cdn.discordapp.com/attachments/222/17/%EC%84%9C%EC%9A%B8.png?hm=private"},"description":"서울"}},
+      {"type":12,"items":[{"media":{"attachment_id":"17","content_type":"image/png",
+        "url":"https://cdn.discordapp.com/attachments/222/17/%EC%84%9C%EC%9A%B8.png?hm=another"}},
+        {"media":{"url":"https://example.org/chart.png"},"description":"대전"},
+        {"spoiler":true,"media":{"attachment_id":"18","url":"https://cdn.discordapp.com/attachments/222/18/b.png"},
+          "description":"숨김"}]},
+      {"type":24,"items":[{"label":"대화","components":[
+        {"type":13,"name":"clip.ogg","size":345,"file":{"attachment_id":"19","content_type":"audio/ogg",
+          "url":"https://cdn.discordapp.com/attachments/222/19/clip.ogg?ex=signed"}}
+      ]}]}
+    ]}|} in
+  match S.decode_dispatch ~bot_user_id:None ~event_name:"MESSAGE_CREATE" ~payload with
+  | Ok (S.Message_create { attachments; rich_content; _ }) ->
+    let body = Discord_message_body.append ~content:"" rich_content in
+    check string "visible alt text only"
+      "실적\n\n서울\n\n대전\n\n#### 대화\n\n[스포일러로 가린 파일 1개는 읽지 않았습니다]" body;
+    check (list (pair string (option int))) "only authenticated upload metadata, in display order"
+      [ "17", None; "19", Some 345 ]
+      (List.map (fun a -> a.S.ia_id, a.S.ia_size) attachments);
+    check (list string) "decoded filenames, no URL or query"
+      [ "서울.png"; "clip.ogg" ] (List.map (fun a -> a.S.ia_filename) attachments)
+  | Ok _ -> fail "expected a message"
+  | Error reason -> fail reason
+;;
+
+let test_shared_component_upload () =
+  let media fields =
+    `Assoc (("attachment_id", `String "17") ::
+            ("url", `String "https://cdn.discordapp.com/attachments/222/17/plot.png") :: fields)
+  in
+  let gallery fields =
+    `Assoc [ "type", `Int 12; "items", `List [ `Assoc [ "media", media fields ] ] ]
+  in
+  let file fields = `Assoc (("type", `Int 13) :: ("file", media []) :: fields) in
+  let decode components =
+    let payload = `Assoc [ "id", `String "99"; "channel_id", `String "222";
+      "author", `Assoc [ "id", `String "111" ]; "content", `String "";
+      "flags", `Int Discord_components.components_v2; "attachments", `List [];
+      "components", `List components ] in
+    match S.decode_dispatch ~bot_user_id:None ~event_name:"MESSAGE_CREATE" ~payload with
+    | Ok (S.Message_create { attachments; _ }) ->
+      List.map (fun a -> a.S.ia_id, a.S.ia_size, a.S.ia_content_type) attachments
+    | Ok _ -> fail "expected a message"
+    | Error reason -> fail reason
+  in
+  let png = "content_type", `String "image/png" and size = "size", `Int 68 in
+  let image = gallery [png] and exact = file [size] in
+  let check_files = check (list (triple string (option int) (option string))) in
+  let expected = ["17", Some 68, Some "image/png"] in
+  check_files "File supplies the size" expected (decode [image; exact]);
+  check_files "gallery supplies the MIME type" expected (decode [exact; image]);
+  check_files "different sizes" [] (decode [exact; file ["size", `Int 77]; image]);
+  check_files "different MIME types" []
+    (decode [image; gallery ["content_type", `String "image/jpeg"]; exact]);
+  check_files "ambiguous size" [] (decode [image; file [size; size]; exact]);
+  check_files "ambiguous MIME type" [] (decode [gallery [png; png]; exact])
+;;
+
+let test_component_upload_authority () =
+  let file url = `Assoc [ "type", `Int 13; "file", `Assoc
+    ["attachment_id", `String "44"; "url", `String url] ] in
+  let url = "https://cdn.discordapp.com/attachments/222/44/file.mp3" in
+  let listed = `Assoc [ "id", `String "44"; "filename", `String "file.mp3"; "url", `String url ] in
+  let read ?(attachments = []) nodes =
+    let _, files = Discord_message_body.read
+      (`Assoc [ "channel_id", `String "222"; "flags", `Int Discord_components.components_v2;
+                "attachments", `List attachments; "components", `List nodes ]) in
+    List.length files
+  in
+  let hidden = `Assoc (("flags", `Int 8) :: Yojson.Safe.Util.to_assoc listed) in
+  check int "component-only file" 1 (read [file url]);
+  check int "cannot restore a hidden listing" 0 (read ~attachments:[hidden] [file url]);
+  check int "duplicate listings cannot disambiguate visibility" 0
+    (read ~attachments:[hidden; listed] [file url]);
+  check int "conflicting declarations" 0 (read [file url; file (url ^ ".png")]);
+  check int "a remote URL is not an attachment" 0 (read [file "https://example.org/name"]);
+  check int "another attachment" 0
+    (read [file "https://cdn.discordapp.com/attachments/222/45/file.mp3"]);
+  check int "a different channel" 0
+    (read [file "https://cdn.discordapp.com/attachments/333/44/file.mp3"]);
+  check int "a hidden parent" 0
+    (read [`Assoc [ "type", `Int 17; "spoiler", `Bool true; "components", `List [file url] ]])
 ;;
 
 let test_embed_and_poll () =
@@ -2873,6 +2985,11 @@ let test_embed_and_poll () =
     let rich_content, _ = Discord_message_body.read (Yojson.Safe.from_string json) in
     Discord_message_body.append ~content:"요약" rich_content
   in
+  check string "authored media descriptions survive, link previews and URLs stay out"
+    "요약\n\n문서\n\n그래프\n\n음성"
+    (render {|{"embeds":[{"type":"rich","description":"문서",
+      "image":{"url":"https://example.org","description":"그래프"},
+      "audio":{"description":"음성"}},{"type":"link","description":"preview"}]}|});
   check string "preserve the table while ignoring previews and action URLs"
     "요약\n\n#### 표\n\n| 항목 | 값 |\n| --- | --- |\n| a\\|b | 001 |\n\n합계"
     (render {|{"embeds":[{"type":"rich","title":"표","fields":[{"name":"a|b","value":"001"}],
@@ -3075,6 +3192,9 @@ let () =
         ; test_case "rich content uses the remaining bytes" `Quick test_rich_byte_budget
         ; test_case "unsupported visible components get a notice" `Quick test_unsupported_components
         ; test_case "attachment visibility controls file IDs and captions" `Quick test_attachment_visibility
+        ; test_case "component upload metadata" `Quick test_component_uploads_without_top_level_files
+        ; test_case "gallery and File share an upload" `Quick test_shared_component_upload
+        ; test_case "component upload authority" `Quick test_component_upload_authority
         ; test_case "embed fields and actual poll counts" `Quick test_embed_and_poll
         ; test_case "native overflow menu actions" `Quick test_overflow
         ; test_case "interaction is off the dispatch queue" `Quick test_question_dispatch

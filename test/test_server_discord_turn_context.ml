@@ -85,14 +85,26 @@ let test_components_in_quoted_reply () =
   in
   let rendered = lines (read ~referenced ()) in
   check (list string) "only exposed captions and filenames accompany the quoted text"
-    [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료"; "> [attached: plan.pdf]" ] (List.drop 1 rendered);
+    [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료"; "> ";
+      "> [스포일러로 가린 파일 1개는 읽지 않았습니다]"; "> [attached: plan.pdf]" ]
+    (List.drop 1 rendered);
+  let component = Yojson.Safe.from_string {|{
+    "author":{"id":"500000000000000005"},"channel_id":"300000000000000001",
+    "attachments":[],"flags":32768,"components":[{"type":12,"items":[
+      {"media":{"attachment_id":"49","content_type":"image/png",
+        "url":"https://cdn.discordapp.com/attachments/300000000000000001/49/pic.png?hm=temporary"},
+       "description":"저녁 풍경"}]}]
+  }|} in
+  check (list string) "component media quote retains name and text only"
+    [ "> 저녁 풍경"; "> [attached: pic.png]" ] (List.drop 1 (lines (read ~referenced:component ())));
   let referenced = Yojson.Safe.from_string {|{
     "author":{"id":"500000000000000005"},"attachments":[
       {"id":"1","filename":"public.png","description":"보임","url":"https://cdn.example/public.png"},
       {"id":"2","filename":"secret.png","description":"비공개","flags":8,"url":"https://cdn.example/secret.png"}]
   }|} in
-  check (list string) "a regular attachment spoiler has no quote or filename"
-    [ "> 보임"; "> [attached: public.png]" ] (List.drop 1 (lines (read ~referenced ())))
+  check (list string) "a regular attachment spoiler has no quote or filename, but is counted"
+    [ "> 보임"; "> "; "> [스포일러로 가린 파일 1개는 읽지 않았습니다]"; "> [attached: public.png]" ]
+    (List.drop 1 (lines (read ~referenced ())))
 ;;
 
 let test_reply_is_quoted_line_by_line () =
@@ -786,7 +798,13 @@ let try_retain_passive ?(current_owner = fun () -> true) ?(record_attention = Re
     | Some id -> id
     | None -> fail "Discord source has no conversation"
   in
-  Inbox.retain ~base_path ~keeper_name ~current_owner ~record_attention ~confirm_attention
+  let attention : Inbox.attention =
+    { author_is_user_message = true
+    ; prepare = (fun ~redact:_ message ~refresh:_ -> record_attention message)
+    ; reauthorize = (fun () -> Ok ())
+    ; confirm = confirm_attention }
+  in
+  Inbox.retain ~base_path ~keeper_name ~current_owner ~attention
     ~conversation_id ~message_id
     ~surface:source.surface ~author_id:"500000000000000005"
     ~display_name:(Some "speaker") ~content
@@ -906,7 +924,7 @@ let test_passive_requires_original_attention () =
     let stale = admit ~current_owner:(fun () -> false)
         ~record_attention:(fun _ -> fail "a stale owner attempted admission") "stale" in
     check bool "a stale owner cannot claim attention" true (Result.is_error stale);
-    let refused = admit ~record_attention:(fun _ -> Error "attention unavailable") "retry" in
+    let refused = admit ~record_attention:(fun _ -> Error (Inbox.Incompatible "wrong route")) "retry" in
     check bool "the attention failure is returned" true (Result.is_error refused);
     check (list string) "no durable or waiting payload without attention" []
       (ok (Inbox.pending_keepers ~base_path));

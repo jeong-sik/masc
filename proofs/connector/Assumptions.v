@@ -57,3 +57,8 @@ Print Assumptions no_receipt_without_silence.
 Print Assumptions uniform_receipt.
 Print Assumptions complete_exact.
 Print Assumptions refusal_exact.
+Print Assumptions invitation_visible_exact.
+Print Assumptions invitation_withdrawal_exact.
+Print Assumptions invitation_redemption_exact.
+Print Assumptions invitation_one_use.
+Print Assumptions foreign_invitation_untouched.

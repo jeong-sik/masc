@@ -20,10 +20,18 @@ let engine_name name =
   | Error (_ : Authz_id.error) -> fail ("not an engine name: " ^ name)
 ;;
 
-let take_code (rig : Rig.t) ?(keeper = Rig.keeper) ?(now = Ptime_clock.now ()) author =
-  let owner_link = Masc_test_rbac_fixture.slack_owner_link rig.fixture ~keeper:Rig.keeper in
-  Codes.issue Server_slack_guest_codes.store ~now ~owner_link ~author ~engine_name:(engine_name keeper)
+let owner_link (rig : Rig.t) =
+  Masc_test_rbac_fixture.slack_owner_link rig.fixture ~keeper:Rig.keeper
 ;;
+
+let take_invitation rig ?(keeper = Rig.keeper) ?(now = Ptime_clock.now ()) author =
+  let owner_link = owner_link rig in
+  match Codes.issue Server_slack_guest_codes.store ~now ~owner_link ~author ~engine_name:(engine_name keeper) with
+  | Ok issued -> issued
+  | Error error -> fail (Authz_id.error_to_string error)
+;;
+
+let take_code rig ?keeper ?now author = (take_invitation rig ?keeper ?now author).code
 
 (* Whether [code] of [keeper] is still live: spent here. *)
 let still_live ?(keeper = Rig.keeper) code =
@@ -173,6 +181,23 @@ let a_code_in_a_channel_is_not_read () =
   check bool "the code is live" true (still_live code)
 ;;
 
+let a_withdrawn_code_stays_private () =
+  Rig.with_rig @@ fun rig ->
+  let author = rig.fixture.admin_user_id in
+  let issued = take_invitation rig author in
+  check bool "owner withdrew the invitation" true
+    (Codes.withdraw Server_slack_guest_codes.store ~now:(Ptime_clock.now ())
+       ~owner_link:(owner_link rig) ~author ~engine_name:(engine_name Rig.keeper) issued.invitation.id);
+  check string "consumed as a control message" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:issued.code ~ts:"1710000000.000817");
+  check string "still outside" "sender_not_linked"
+    (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000818");
+  rig.drain ();
+  check int "no turn" 0 !(rig.turns);
+  check int "no queued message" 0 (List.length !(rig.asked));
+  check bool "no welcome" false (List.mem welcomed !(rig.ephemerals))
+;;
+
 let a_code_past_its_day_is_not_read () =
   Rig.with_rig @@ fun rig ->
   let a_day_and_a_second_ago =
@@ -312,6 +337,7 @@ let cases =
   ; test_case "a code whose taker may not change the Keeper grants nothing" `Quick
       a_code_whose_taker_may_not_change_the_keeper_grants_nothing
   ; test_case "a code in a channel is not read" `Quick a_code_in_a_channel_is_not_read
+  ; test_case "a withdrawn code stays private" `Quick a_withdrawn_code_stays_private
   ; test_case "a code past its day is not read" `Quick a_code_past_its_day_is_not_read
   ; test_case "a linked writer's code stays private" `Quick a_linked_writer_s_code_stays_private
   ; test_case "a turned-away writer is told whom to ask" `Quick a_turned_away_writer_is_told_whom_to_ask

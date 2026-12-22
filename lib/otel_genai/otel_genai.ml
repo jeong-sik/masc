@@ -126,13 +126,14 @@ let tool_execution_attrs ~tool_name =
   ]
 ;;
 
-let with_agent_run_span ~runtime_id ~error_type f =
-  Otel_spans.with_span
-    ~name:"invoke_agent"
-    ~attrs:
-      [ Attr_key.gen_ai_operation_name, `String "invoke_agent"
-      ; Attr_key.masc_gen_ai_runtime_id, `String runtime_id
-      ]
+let agent_run_attrs ~agent_name =
+  [ Attr_key.gen_ai_operation_name, `String "invoke_agent"
+  ; Attr_key.gen_ai_agent_name, `String agent_name
+  ]
+;;
+
+let with_agent_run_span ~agent_name ~error_type f =
+  Otel_spans.with_span ~name:"invoke_agent" ~attrs:(agent_run_attrs ~agent_name)
     (fun _ ->
       let result = f () in
       (match result with

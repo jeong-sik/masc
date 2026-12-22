@@ -680,6 +680,12 @@ let test_latency_and_streaming_emit_genai_metrics () =
     ~delta:0.0075
 
 let test_attempt_and_run_outcomes () =
+  let agent_name = "agent_core-attempt-1" in
+  let labels = Otel_genai.agent_run_attrs ~agent_name in
+  Alcotest.(check bool) "name is an agent label" true
+    (List.assoc_opt Otel_genai.Attr_key.gen_ai_agent_name labels = Some (`String agent_name));
+  Alcotest.(check bool) "one run may use several runtime ids" false
+    (List.mem_assoc Otel_genai.Attr_key.masc_gen_ai_runtime_id labels);
   let events = ref [] and status = ref None and span = ref [] in
   let attempt () =
     (Bridge.make_sink ()).on_error
@@ -692,7 +698,7 @@ let test_attempt_and_run_outcomes () =
       ~emit_attrs:(fun ~attrs -> span := attrs @ !span)
       ~set_status:(fun s -> status := Some s)
       (fun () ->
-         Otel_genai.with_agent_run_span ~runtime_id:"agent"
+         Otel_genai.with_agent_run_span ~agent_name
            ~error_type:(function `Input_required -> None | `Exhausted -> Some "provider")
            (fun () -> attempt (); outcome))
   in

@@ -1682,7 +1682,7 @@ let run_blocks_internal_in_scope
       (* The clock [resolve_clock_for_idle] accepted at build: one source. *)
       let clock = Eio_context.get_clock_opt () in
       Otel_genai.with_agent_run_span
-        ~runtime_id:config.name
+        ~agent_name:config.name
         ~error_type:(function
           | Agent_core.Error.Agent (Agent_core.Error.InputRequired _) -> None
           | error -> Some Agent_core.Error.(category_label (category error)))

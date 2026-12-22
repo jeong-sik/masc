@@ -352,7 +352,7 @@ Keeper_turn_history.t =
 | compaction 생산자: Agent Core `keeper_turn_driver_try_provider.ml:1116, 1196`, Codex, Claude Code, ACP `History_*` | 크기 거절·overflow·cold-seed 실패 넘김 | 턴 history 의 front 를 받는다. 꼬리면 commit 하기 전에 전체 목록을 읽고, 자기 목록에서 정한 atom eviction 을 메시지 번호로 전체 목록에 옮긴다(`Keeper_turn_history.whole_for_eviction`). 꼬리만으로 coverage 를 먼저 보지 않는다(아래) | 읽기 실패·`Base_moved` 면 commit 을 건너뛰고 남긴다 |
 | ACP 원본 해시 `Keeper_canonical_source.of_turn` | ACP 매 턴 | v2 해시: 턴의 읽기가 증명한 head 의 메시지 chain 에서 시작해 저장 전 메시지를 이어 걷는다. base 와 상관없다 | — |
 | approval admission, direct continuation, `keeper_input_history_cut.ml` | Gate 해결·재개·native 입력 | 지금처럼 Full 로 읽는다. 그 턴의 history 는 `Full{Rewritten}` 이다. direct continuation 과 입력 대기 응답은 원본과 지금 exact snapshot 을 통째로 읽고 decode 한 뒤 값으로 견준다. chain 으로 견줘도 읽기와 decode 는 그대로라 값 비교를 둔다 | — |
-| `persist_pre_tool_rejects` `keeper_official_client_host.ml:2423-2492` | 거절이 있는 실패 턴 | 닫힌 끝부터의 꼬리 for-save 로드와 꼬리 저장으로 붙인다 | — |
+| `persist_pre_tool_rejects` `keeper_official_client_host.ml` | 거절이 있는 실패 턴 | 닫힌 끝부터의 꼬리 for-save 로드와 꼬리 저장으로 붙인다 | — |
 | memory `search_history` `keeper_tool_memory_runtime.ml:476-553` | 도구 호출 | 꼬리와 기존 `history.jsonl` 을 훑는다 | — |
 
 찾은 것 넷. 첫째는 지금도 비용이 들고, 나머지는 설계를 묶는다.
@@ -406,7 +406,7 @@ S3d 는 여덟 단계로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8
 | S3d4 | agent_core `chain_at`·`head_chain`. 증명이 head 의 history 를 들어 base 앞 위치도 segment 와 bundle 하나로 chain 을 낸다. 입력 producer 는 retained head 만 읽고(`load_retained_head`) 턴 history 의 저장 chain 이 그 chain 으로 시작하는지 본다(`Keeper_turn_history.shows_prefix`). 보이지 않으면 retained 를 decode 해 값으로 견준다. 지금 걸리는 매 턴 전체 decode 가 여기서 사라진다 |
 | S3d5 | 세 PR 이다. 소비자마다 꼬리 입구를 두고, 같은 체크포인트에서 꼬리와 전체가 같은 답을 내거나 전체를 요구함을 시험으로 보인다. 부르는 곳은 S3f 다. S3d5a: bridge 가 pending turn 마다 `Closed` mark 를 들고 꼬리 입구가 `Whole_history_required` 를 낸다. S3d5b: hydrate 꼬리 입구가 가장 새 표시 행에서 이어 맞추거나 `Whole_history_required` 를 낸다. S3d5c: 턴 안 forecast 꼬리 입구가 read end, turn log 끝, ledger, seed 중 base 앞에 있는 것을 `Whole_history_required` 로 낸다. 입력 producer 는 꼬리의 저장 chain 이 retained head 를 보이지 못하면 같은 값을 낸다. 꼬리 첫 atom 부터 여는 range 도 preamble 을 붙인다. base 앞 열린 묶음을 막는 방법은 S3f 전에 정한다 |
 | S3d6 | 두 PR 이다. S3d6a: 저장소가 base 앞 메시지를 읽고(`load_agent_core_before_base`) `Keeper_turn_history.whole` 이 꼬리와 잇는다. atom eviction 은 메시지 번호로 전체 목록에 옮긴다(`Keeper_compaction_atom.eviction_in_whole`). Agent Core 생산자(cold-seed, 크기 한도, 거절 단계)가 driver 의 `history_front` 로 그 위에서 commit 한다. S3d6b: Codex, Claude Code, ACP 의 `run` 도 `history_front` 를 받는다. Codex·Claude Code 는 꼬리면 commit 전에 전체를 읽고 앞부분 eviction 을 옮긴다. base 앞 메시지도 요청에서 빠진 것으로 보아 rollover anchor 를 싣는다. ACP 는 rollover·overflow compaction 전에 전체를 읽어 keep ratio 와 coverage 를 전체에서 정한다 |
-| S3d7 | `persist_pre_tool_rejects` 꼬리 저장. 이미지 판단, identity tool, memory 검색이 history 를 받는다 |
+| S3d7 | `persist_pre_tool_rejects` 가 닫히지 않은 메시지만 읽고 그 뒤에 붙인다. 이미지 판단, identity tool 이어 들기, memory 검색은 이미 턴이 든 메시지만 훑으므로 바뀌지 않는다 |
 | S3d8 | ACP 해시 v2. `Keeper_turn_history.front` 가 턴이 읽은 증명을 들고, `stored_and_after` 가 저장된 이력의 chain 과 턴의 체크포인트가 그 뒤에 든 메시지를 가른다. 보내는 목록이 아니라 체크포인트에서 가르므로, 끊긴 호출을 이력 중간에서 닫거나 이미지를 빼도 해시는 같다. 승인 뒤 재개와 direct 재개는 조건부 저장이 놓은 값으로 턴을 잇는다. 그 저장도 턴의 증명을 남겨서, 재개한 턴과 다음 턴이 같은 해시를 낸다. 증명이 턴의 값을 덮지 않으면 메시지마다 인코딩한다 |
 
 #### 단계

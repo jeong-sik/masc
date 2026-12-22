@@ -2425,13 +2425,15 @@ let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimul
    whose outcome is the deterministic validation failure. A missing
    checkpoint means no replay exists to correct — skipped, not an
    error. Rejects are recorded newest-first; the append restores call
-   order. *)
+   order. The round-trips go after the last stored message and nothing
+   before it is looked at, so only the open messages are read. *)
 let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
   match rejects with
   | [] -> Ok 0
   | rejects ->
     (match
-       Keeper_checkpoint_store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id
+       Keeper_checkpoint_store.load_agent_core_tail_for_save ~keeper_name ~session_dir
+         ~session_id ~from:Int.max_int
      with
      | Error Keeper_checkpoint_store.Not_found -> Ok 0
      | Error
@@ -2444,21 +2446,9 @@ let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
           | Keeper_checkpoint_store.Agent_core_error _
           | Keeper_checkpoint_store.Objects_invalid _ ) as error) ->
        Error
-         (Printf.sprintf
-            "reject round-trip persistence could not load the checkpoint: %s"
-            (match error with
-             | Keeper_checkpoint_store.Not_found -> "not found"
-             | Keeper_checkpoint_store.Superseded_version { expected; got } ->
-               Printf.sprintf "version %d superseded by %d" got expected
-             | (Keeper_checkpoint_store.Newer_version _ | Keeper_checkpoint_store.Objects_invalid _)
-               as error ->
-               Keeper_checkpoint_store.checkpoint_load_error_to_string error
-             | Keeper_checkpoint_store.Store_error detail
-             | Keeper_checkpoint_store.Parse_error detail
-             | Keeper_checkpoint_store.Io_error detail
-             | Keeper_checkpoint_store.Read_failed { detail; _ }
-             | Keeper_checkpoint_store.Agent_core_error detail -> detail))
-     | Ok checkpoint ->
+         ("reject round-trip persistence could not load the checkpoint: "
+          ^ Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+     | Ok tail ->
        let roundtrip { call_id; tool_name; input; detail } =
          [ { origin = Llm_provider.Types.Conversation;  Agent_core.Types.role = Agent_core.Types.Assistant
            ; content =
@@ -2488,17 +2478,14 @@ let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
          ]
        in
        let appended = List.concat_map roundtrip (List.rev rejects) in
-       let checkpoint =
-         { checkpoint with
-           Agent_core.Checkpoint.messages = checkpoint.messages @ appended
-         }
-       in
+       let stored = tail.Keeper_checkpoint_store.checkpoint in
        (match
-          Keeper_checkpoint_store.save_agent_core_for_keeper ~keeper_name ~session_dir
+          Keeper_checkpoint_store.save_agent_core_tail_for_keeper ~keeper_name ~session_dir
             ~history_retained:
               (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
             ~boundary:Agent_core.Checkpoint_objects.Turn_continues
-            checkpoint
+            (Keeper_checkpoint_store.tail_with_checkpoint tail
+               { stored with Agent_core.Checkpoint.messages = stored.messages @ appended })
         with
         | Ok _ -> Ok (List.length rejects)
         | Error detail -> Error detail))

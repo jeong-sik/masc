@@ -1244,8 +1244,7 @@ let publication_target_effect = function
 external rename_noreplace_at : Unix.file_descr -> string -> Unix.file_descr -> string -> unit
   = "caml_masc_rename_noreplace_at"
 
-let publish_exclusive ~sw ~source_directory ~source_leaf ~parent ~leaf =
-  let destination_directory = Eio.Path.open_in ~sw Eio.Path.(parent / ".") in
+let publish_exclusive_at ~source_directory ~source_leaf ~destination_directory ~leaf =
   match Eio_unix.Resource.fd_opt source_directory,
         Eio_unix.Resource.fd_opt destination_directory with
   | Some source_fd, Some destination_fd ->
@@ -1254,6 +1253,17 @@ let publish_exclusive ~sw ~source_directory ~source_leaf ~parent ~leaf =
         Eio_unix.Fd.use_exn "fs-compat-publish-exclusive-target" destination_fd (fun destination ->
           rename_noreplace_at source source_leaf destination leaf)))
   | None, _ | _, None -> raise_failure Publish_exclusive Posix_descriptor_unavailable
+;;
+
+let publish_exclusive ~sw ~source_directory ~source_leaf ~parent ~leaf =
+  let destination_directory = Eio.Path.open_in ~sw Eio.Path.(parent / ".") in
+  publish_exclusive_at ~source_directory ~source_leaf ~destination_directory ~leaf
+;;
+
+let publish_staged_sibling_exclusive ~parent ~staging ~target =
+  Eio.Path.with_open_in Eio.Path.(parent / ".") (fun directory ->
+    publish_exclusive_at ~source_directory:directory ~destination_directory:directory
+      ~source_leaf:(Capability_leaf.to_string staging) ~leaf:(Capability_leaf.to_string target))
 ;;
 
 let publish_capability_payload_with

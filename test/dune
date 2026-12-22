@@ -1920,6 +1920,8 @@
  (modules test_voice_bridge_watched_work)
  (libraries alcotest eio eio.mock masc))
 
+(include stanzas/test_backend.inc)
+
 ; Group 3: Eio-native tests (single-module, standard deps)
 ; Merged from ~100 individual (test ...) stanzas.
 
@@ -1990,7 +1992,6 @@
   test_mcp_server_eio_call_tool
   test_mcp_server_eio_bind_state
   test_mcp_server_eio_tool_dispatch
-  test_backend
   test_http_server_eio
   test_compression
   test_fs_compat
@@ -2125,7 +2126,6 @@
   test_mcp_server_eio_call_tool
   test_mcp_server_eio_bind_state
   test_mcp_server_eio_tool_dispatch
-  test_backend
   test_http_server_eio
   test_compression
   test_fs_compat

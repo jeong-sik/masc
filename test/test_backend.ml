@@ -1,14 +1,6 @@
 (** Tests for Backend: OCaml 5.x Eio-native storage backend *)
 
-let with_store f =
-  Eio_main.run @@ fun env ->
-  let fs = Eio.Stdenv.fs env in
-  Workspace_core.with_scratch_config ~fs @@ fun config ->
-  match config.backend with
-  | Workspace_core.FileSystem backend -> f ~fs ~config backend
-  | Workspace_core.Memory _ -> Alcotest.fail "expected a file-backed store"
-
-let with_eio_env f = with_store (fun ~fs:_ ~config:_ backend -> f backend)
+open Backend_store_fixture
 
 (** Test basic set/get operations *)
 let test_set_get () =
@@ -126,10 +118,6 @@ let test_recursive_prefix_get_all () =
       Alcotest.(check bool) "session key present" true
         (List.mem "mission-sessions:ts-2:session.json" keys)
   | Error _ -> Alcotest.fail "recursive list_keys failed"
-
-let require = function
-  | Ok value -> value
-  | Error error -> Alcotest.fail (Backend.show_error error)
 
 let test_partial_view_then_all () =
   let module Store = Backend.FileSystem in
@@ -388,27 +376,6 @@ let test_legacy_read_during_append () =
         expect_busy (read ())));
   Alcotest.(check string) "can read after writer closed" "1\n" (require (read ()))
 
-let observe_fs ?(on_read=ignore) ?(input=Fun.id) ?(opened=ignore) ?(writing=ignore)
-    fs : Eio.Fs.dir_ty Eio.Path.t =
-  let (Eio.Resource.T (dir, ops), prefix) = fs in
-  let module Dir = (val Eio.Resource.get ops Eio.Fs.Pi.Dir) in
-  let module Observed = struct
-    include Dir
-    let open_out dir ~sw ~append ~create path =
-      let flow = Dir.open_out dir ~sw ~append ~create path in
-      writing path;
-      flow
-    let open_in dir ~sw path =
-      let flow = Dir.open_in dir ~sw (input path) in
-      opened path;
-      flow
-    let read_dir dir path =
-      on_read path;
-      Dir.read_dir dir path
-  end in
-  Eio.Resource.T (dir, Eio.Resource.handler
-    (Eio.Resource.H (Eio.Fs.Pi.Dir, (module Observed)) :: Eio.Resource.bindings ops)), prefix
-
 let test_cancelled_writer_has_no_hold () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs ~config _ ->
@@ -517,25 +484,9 @@ let test_directory_changes () =
   | exception Eio.Cancel.Cancelled Exit -> ()
   | _ -> Alcotest.fail "cancelled listing returned normally"
 
-(** Test set_if_not_exists *)
-let test_set_if_not_exists () =
-  with_eio_env @@ fun backend ->
-  let key = "exclusive:key" in
-
-  (* First set should succeed *)
-  (match Backend.FileSystem.set_if_not_exists backend key "first" with
-   | Ok true -> ()
-   | _ -> Alcotest.fail "first set_if_not_exists should succeed");
-
-  (* Second set should fail with AlreadyExists *)
-  match Backend.FileSystem.set_if_not_exists backend key "second" with
-  | Error (Backend.AlreadyExists _) -> ()
-  | _ -> Alcotest.fail "second set_if_not_exists should fail"
-
 (** Test Memory backend basic operations *)
 let test_memory_backend () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio_main.run @@ fun _ ->
   let backend = Backend.Memory.create () in
 
   (* Set value *)
@@ -622,6 +573,10 @@ let () =
       Alcotest.test_case "updated records and sidecars" `Quick test_full_read_after_update;
       Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
       Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
+      Alcotest.test_case "directory descriptors and links" `Quick test_directory_descriptors;
+      Alcotest.test_case "narrowing, disappearance and cancellation" `Quick test_directory_changes;
+    ];
+    "locks", [
       Alcotest.test_case "observers cannot invalidate a write" `Quick test_observer_cannot_invalidate_update;
       Alcotest.test_case "observer preserves outcome" `Quick test_observer_preserves_outcome;
       Alcotest.test_case "rejected durable lock has no admission" `Quick test_rejected_durable_lock_has_no_admission;
@@ -633,12 +588,8 @@ let () =
       Alcotest.test_case "legacy reads exclude locked appends" `Quick test_legacy_read_during_append;
       Alcotest.test_case "cancelled writer has no hold observation" `Quick test_cancelled_writer_has_no_hold;
       Alcotest.test_case "cancelled legacy lookup" `Quick test_cancelled_legacy_read;
-      Alcotest.test_case "directory descriptors and links" `Quick test_directory_descriptors;
-      Alcotest.test_case "narrowing, disappearance and cancellation" `Quick test_directory_changes;
     ];
-    "atomic", [
-      Alcotest.test_case "set_if_not_exists" `Quick test_set_if_not_exists;
-    ];
+    "publication", Backend_publication_cases.cases;
     "memory", [
       Alcotest.test_case "memory backend" `Quick test_memory_backend;
     ];

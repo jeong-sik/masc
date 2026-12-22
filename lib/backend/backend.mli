@@ -40,7 +40,10 @@ module FileSystem : sig
 
   (** Payload writes through Unix-backed file capabilities run on a system
       thread, keeping the caller's Eio scheduler available during disk I/O.
-      The write completes before the temporary file is closed and renamed. *)
+      A descriptor lock protects the stage through rename or cleanup.
+      Later writers reclaim abandoned private slots on collision. Old
+      siblings that may alias payload keys are left for offline cleanup.
+      Writers sharing this directory must follow the same lock protocol. *)
   val set : t -> string -> string -> unit result
   val set_with_file_version :
     t -> string -> string -> File_version_cache.version option result
@@ -48,11 +51,14 @@ module FileSystem : sig
       rename, return the version measured on the written descriptor. A
       capability without a Unix descriptor, or an unavailable stat, gives
       [None] and still commits the payload. *)
+
   val exists : t -> string -> bool
   val delete : t -> string -> unit result
   val list_keys : t -> prefix:string -> string list result
 
-  (** Uses the same payload-write boundary as [set]. *)
+  (** Atomically publish a new entry. [AlreadyExists] also covers another
+      writer winning after staging. A filesystem without descriptor-relative
+      no-replace publication returns an error. *)
   val set_if_not_exists : t -> string -> string -> bool result
 
   (** Lock operations *)
@@ -107,7 +113,11 @@ module FileSystem : sig
   (** Test seam: called inside [commit_under_lease]'s fence after the owner
       is read and before renewal and publication. Production never sets it. *)
 
-  (** Atomic operations *)
+  (** Serialize with updates that use the same sidecar. The transform
+      receives [None] for an absent key and [Some ""] for an empty value.
+      Successful publication replaces the entry in one step. Existing
+      readers retain their old snapshot. Unconditional [set] and [delete]
+      do not participate in this read-modify-write protocol. *)
   val atomic_update : t -> string -> f:(string option -> string) -> string result
 
   (** Health check *)

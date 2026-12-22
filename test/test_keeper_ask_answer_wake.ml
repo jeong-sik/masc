@@ -661,7 +661,7 @@ let with_slack_owner f =
   let keeper = "alpha" in
   let base_path = config.Workspace.base_path in
   Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper ] @@ fun fixture ->
-  let link = Masc_test_rbac_fixture.register_slack_owner fixture ~keeper
+  let link = Masc_test_rbac_fixture.register_slack_owner ~app_id:"AALPHA1" fixture ~keeper
       ~owner:fixture.admin_user_id ~team:"T1" ~user:"U1" in
   ensure_keeper keeper;
   ignore (Masc_test_deps.init_unified_tool_registry ());

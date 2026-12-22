@@ -4917,6 +4917,13 @@ let usage_of_muse_turn (acp_usage : usage) (turn : Runtime_muse_session_log.turn
    prompt can add tens of megabytes to it, and the domain that waits here runs
    every other session of this process. *)
 
+(* [read] runs on the pool after the host has answered. A caller that stops
+   the turn keeps the session only if the prompt returns, so a cancellation
+   waits for the read. *)
+let read_after_answer ~name read =
+  Eio.Cancel.protect (fun () -> Domain_pool_ref.submit_cpu_or_inline ~name read)
+;;
+
 (* Kimi Code 2.7.3 answers a prompt before it writes the prompt's [turn.ended]
    record. In four prompts measured on 2026-11-27 the record was missing at the
    answer and 20 ms later in all four, and present after 100 ms in one, after
@@ -4931,13 +4938,16 @@ let kimi_turn_end_poll_s = 0.05
 let read_kimi_prompt_until_it_ends ~clock { since; carried_compactions } =
   let deadline = Eio.Time.now clock +. kimi_turn_end_wait_s in
   let rec read mark counted =
+    (* The host can write the ending while a read waits for a worker or
+       decodes, so the last read is one that began after the wait. *)
+    let began = Eio.Time.now clock in
     let* record, next =
-      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      read_after_answer ~name:__FUNCTION__ (fun () ->
         Runtime_kimi_session_log.read_prompt mark)
     in
     let compactions = counted + record.compactions in
     match record.turn_end with
-    | None when Runtime_kimi_session_log.can_still_end next && Eio.Time.now clock < deadline ->
+    | None when Runtime_kimi_session_log.can_still_end next && began < deadline ->
       Eio.Time.sleep clock kimi_turn_end_poll_s;
       read next compactions
     | turn_end ->
@@ -5006,10 +5016,7 @@ let mark_compaction_journal t ~session_id ~blocks =
 
 (* What an answered prompt cost, and where the count came from. Without its
    journal a Muse prompt has no count of the session: the [used] its frames
-   carried is the host's estimate.
-
-   A cancellation waits for the read. The host has answered, and a caller
-   that stopped the turn keeps the session only if the prompt returns. *)
+   carried is the host's estimate. *)
 let usage_of_answered_prompt ~journal_mark (acp_usage : usage) =
   let unreadable err = { acp_usage with context_used = None }, Usage_unreadable err in
   match journal_mark with
@@ -5017,9 +5024,8 @@ let usage_of_answered_prompt ~journal_mark (acp_usage : usage) =
   | Some (Error err) -> unreadable err
   | Some (Ok mark) ->
     (match
-       Eio.Cancel.protect (fun () ->
-         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-           Runtime_muse_session_log.read_turn mark))
+       read_after_answer ~name:__FUNCTION__ (fun () ->
+         Runtime_muse_session_log.read_turn mark)
      with
      | Ok turn -> usage_of_muse_turn acp_usage turn, Usage_from_muse_journal turn
      | Error err -> unreadable err)

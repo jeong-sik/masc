@@ -538,15 +538,13 @@ let close_start turns key =
 
 (* A pending key may predate our first mark. At the first new start,
    recover open keys once, without replaying old counts or results.
-   Incomplete history cannot establish that an unnumbered start is alone.
-   A cancelled caller stops the read at the next record. *)
+   Incomplete history cannot establish that an unnumbered start is alone. *)
 let recover_open_turns m ~before =
   let finish history open_turns = Ok { m with history; open_turns } in
   if before > max_slice_bytes then finish Incomplete m.open_turns
   else
     with_marked_record m (fun ic _ ->
       let rec read history open_turns =
-        Eio_guard.check_if_ready ();
         let byte_offset = pos_in ic in
         if byte_offset = before then finish history open_turns
         else if byte_offset > before then finish Incomplete open_turns

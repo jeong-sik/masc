@@ -9795,6 +9795,21 @@ frequency = "FM 98.7"
         self.store.fail_signal(draft["delivery"]["delivery_id"], self.now, terminal="rejected")
         self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
 
+    async def test_a_question_without_its_answer_leaves_an_ordinary_gap(self):
+        # On air 12-22 13:35: a station theme went ahead of the traffic report the proved clock had chosen.
+        ask = await self.review_invitation()
+        self.review_window()
+        answer = await self.answer_draft(ask)
+        draft = await self.call("guest-c", "radio_scripts", script_id=answer["script_id"])
+        self.store.fail_signal(draft["delivery"]["delivery_id"], self.now, terminal="rejected")
+        report = StationClip("Traffic", "Traffic", "traffic-r.mp3", 15, None,
+                             Rotation("traffic", start=self.now, end=self.now + 1000))
+        (self.store.audio_dir / report.filename).write_bytes(b"ID3TEST")
+        with patch.object(self.air.traffic, "fill", side_effect=[report, None, None, None]):
+            self.assertEqual((await self.next_daily_item())["title"], "Traffic")
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
+
     async def test_review_window_does_not_wait_on_a_failed_revision_request(self):
         ask = await self.review_invitation()
         self.review_window()

@@ -50,6 +50,12 @@ val post_json :
     for work the server is still finishing. A server that is alive but never
     answers keeps the command waiting until it is interrupted. *)
 
+val post_json_events :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
+  path:string -> Yojson.Safe.t -> emit:(Yojson.Safe.t -> unit) -> (unit, string) result
+(** {!post_json} to a route that answers with events, giving [emit] the JSON of
+    each as it comes. It is sent once. *)
+
 val refusal : action:string -> status:int -> string -> string
 (** The sentence for a non-success answer: [action] names what was refused
     ("the save"), and the server's own sentence follows when the body

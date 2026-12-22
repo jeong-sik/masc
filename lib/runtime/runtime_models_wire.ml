@@ -350,6 +350,8 @@ let change_fields : change -> string * json_fields = function
   | Set_context_cap tokens -> "set_context_cap", [ "tokens", nullable whole tokens ]
 ;;
 
+let step_to_yojson = step_json
+
 let change_to_yojson change : Yojson.Safe.t =
   let kind, fields = change_fields change in
   `Assoc (("change", text kind) :: fields)

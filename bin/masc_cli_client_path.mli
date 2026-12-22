@@ -4,8 +4,11 @@
     list, its selection and the runtime's verification agree (masc #37747).
     Prints one JSON object on stdout and returns the exit code. *)
 
+val client_name : Runtime_official_cli_install.client -> string
+(** The name a command takes the client by. *)
+
 val client_arg : Runtime_official_cli_install.client Cmdliner.Arg.conv
-(** Official client dependency names. *)
+(** {!client_name} of every official client. *)
 
 val to_json
   :  client:Runtime_official_cli_install.client

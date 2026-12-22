@@ -272,9 +272,131 @@ let same_submission ~(marker : Masc_domain.message) ~(committed : Masc_domain.me
   && {marker with routing = committed.routing; mention_delivery = committed.mention_delivery}
      = committed
 
+let receipt_path config ~request_id ~seq ~from_agent =
+  Filename.concat (messages_dir config)
+    (Printf.sprintf "%09d_%s_%s%s" seq (safe_filename from_agent)
+       request_id committed_message_suffix)
+
+let message_file config (message : Masc_domain.message) =
+  receipt_path config ~request_id:message.request_id ~seq:message.seq ~from_agent:message.from_agent
+
+module Name = Keeper_id.Keeper_name
+let owner_key = "resolved_primary_keeper"
+
+let assignment = function
+  | `Assoc fields ->
+      (match List.assoc_opt owner_key fields with
+       | None -> Ok None
+       | Some (`String name) ->
+           Name.of_string name |> Result.map Option.some
+           |> Result.map_error (fun _ -> "invalid assigned Keeper")
+       | Some _ -> Error "invalid assigned Keeper")
+  | _ -> Error "expected a workspace message"
+
+let read_receipt config path =
+  let* raw = read config path in
+  let* raw = Option.to_result ~none:"missing committed message" raw in
+  decode_document ~context:path raw
+  |> Result.map_error (function Malformed detail | Incompatible detail -> detail)
+
+let receipt_owner config ~request_id ~seq ~from_agent =
+  let* _ = Workspace_request_id.of_string request_id in
+  let* message, json = read_receipt config (receipt_path config ~request_id ~seq ~from_agent) in
+  if message.seq = seq && String.equal message.request_id request_id
+     && String.equal message.from_agent from_agent && message.mention_delivery = Mention_accepted
+  then assignment json
+  else Error "unconfirmed workspace receipt"
+
+let read_pair config ~request_id =
+  let* marker = read_outbox_document config ~request_id in
+  let* marker, source = Option.to_result ~none:"missing pending mention" marker in
+  let path = message_file config marker in
+  let* committed, receipt = read_receipt config path in
+  if same_submission ~marker ~committed then Ok (marker, source, committed, receipt)
+  else Error "disputed mention"
+
+let confirm_assignment config (message : Masc_domain.message) =
+  if message.mention_delivery = Mention_pending then
+    (* Pending assignments are checked immediately before intake. Invalid
+       owner metadata remains recoverable and must not trigger quarantine. *)
+    Ok ()
+  else
+    let* _, source, committed, receipt = read_pair config ~request_id:message.request_id in
+    let* () = if message = committed then Ok () else Error "committed message changed" in
+    let* expected = assignment receipt in
+    let* actual = assignment source in
+    if actual = expected then Ok () else Error "outbox and receipt disagree on the Keeper"
+
+let update_field key value = function
+  | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
+  | _ -> invalid_arg "workspace message envelope"
+
+let settle config (message : Masc_domain.message) status =
+  let path = message_file config message in
+  let* current, fields = read_receipt config path in
+  if current <> message then Error "pending workspace message changed"
+  else write_json_commit_result config path
+      (update_field "mention_delivery" (Masc_domain.message_mention_delivery_to_yojson status) fields)
+
+(* A Memory commit can outlive a failed local write. No chat append is
+   permitted until a restart from either store sees the same assignment.
+   Never repair an unrelated local request. *)
+let bind config path json owner =
+  let* previous = assignment json in
+  if Option.exists (fun name -> name <> owner) previous then Error "Keeper assignment changed"
+  else
+    let bound = update_field owner_key (`String (Name.to_string owner)) json in
+    let* () = match config.backend with
+      | FileSystem _ -> Ok ()
+      | Memory _ ->
+          let* local = Workspace_document_presence.local_contents path in
+          (match local with
+           | None -> Ok ()
+           | Some raw ->
+               let* _, mirror = decode_document ~context:path raw
+                 |> Result.map_error (function Malformed detail | Incompatible detail -> detail) in
+               let* local_owner = assignment mirror in
+               let without = update_field owner_key `Null in
+               if without mirror = without bound
+                    && Option.for_all (fun name -> name = owner) local_owner
+               then Ok () else Error "disputed local assignment")
+    in
+    match previous, config.backend with
+    | Some _, FileSystem _ -> Ok ()
+    | Some _, Memory _ -> write_json_local path bound
+    | None, _ -> write_json_result config path bound
+
+let pending_owner config ~request_id =
+  let* _ = Workspace_request_id.of_string request_id in
+  let* initial = read_pair config ~request_id in
+  let marker, source, committed, receipt = initial in
+  let* owner = assignment source in
+  let* projected = assignment receipt in
+  let assign owner =
+    let* current = read_pair config ~request_id in
+    if current <> initial then Error "pending mention changed during resolution"
+    else
+      let* () = bind config (file config request_id) source owner in
+      bind config (message_file config committed) receipt owner
+  in
+  if committed.mention_delivery <> Mention_pending || marker.mention_delivery <> Mention_pending
+  then Error "expected pending mention"
+  else match owner, projected with
+    | None, None -> Ok (committed, `Assign assign)
+    | Some name, (None | Some _) when Option.for_all ((=) name) projected ->
+        let+ () = assign name in
+        committed, `Assigned name
+    | None, Some _ | Some _, _ -> Error "disputed assigned Keeper"
+
 let remove_settled config (message : Masc_domain.message) =
-  let name = filename message.request_id in
-  retire_marker config name ~missing:(Ok ()) ~matches:(fun raw ->
-    match entry name raw with
-    | Ok pending -> same_submission ~marker:pending ~committed:message
-    | Error _ -> false)
+  let* current, receipt = read_receipt config (message_file config message) in
+  if not (same_submission ~marker:message ~committed:current)
+  then Error "settled receipt changed"
+  else
+    let* owner = assignment receipt in
+    let name = filename message.request_id in
+    retire_marker config name ~missing:(Ok ()) ~matches:(fun raw ->
+      match document name raw with
+      | Ok (pending, fields) ->
+          same_submission ~marker:pending ~committed:current && assignment fields = Ok owner
+      | Error _ -> false)

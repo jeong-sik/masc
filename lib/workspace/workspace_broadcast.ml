@@ -312,14 +312,7 @@ let deliver_delivery delivery =
       (Printexc.to_string exn);
     Deferred Handler_failed
 
-let message_file config (message : Masc_domain.message) =
-  Filename.concat (messages_dir config)
-    (Printf.sprintf
-       "%09d_%s_%s%s"
-       message.seq
-       (safe_filename message.from_agent)
-       message.request_id
-       committed_message_suffix)
+let message_file = Store.message_file
 
 let mention_outbox_dirname = Store.outbox_dirname
 
@@ -366,10 +359,7 @@ let persist_delivery_status config message mention_delivery =
   then mention_delivery
   else (
     let settled = { message with Masc_domain.mention_delivery = status } in
-    match
-      write_json_commit_result config (message_file config message)
-        (message_to_yojson settled)
-    with
+    match Store.settle config message status with
     | Ok { mirror_error } ->
       Option.iter
         (fun detail ->
@@ -676,7 +666,10 @@ let reconcile_pending_mentions_unlocked ?before config =
              match Store.read_outbox config ~request_id with
              | Ok (Some marker) when marker = outbox_message ->
                  (match row with
-                  | Some message -> Ok message
+                  | Some message ->
+                      let+ () = Store.confirm_assignment config message
+                        |> Result.map_error (fun detail -> Committed_message_corrupt detail) in
+                      message
                   | None ->
                       record_mention_row Store.create_receipt config marker
                       |> Result.map_error (fun detail -> Committed_message_unavailable detail))
@@ -1145,7 +1138,9 @@ type keeper_delivery =
 let confirm_replay_marker config (message : Masc_domain.message) =
   match Store.read_outbox config ~request_id:message.request_id with
   | Ok None -> Ok ()
-  | Ok (Some marker) when Store.same_submission ~marker ~committed:message -> Ok ()
+  | Ok (Some marker) when Store.same_submission ~marker ~committed:message ->
+      Store.confirm_assignment config message
+      |> Result.map_error (fun detail -> Broadcast_dependency_unavailable detail)
   | Ok (Some _) -> Error (Broadcast_dependency_unavailable "disputed mention outbox marker")
   | Error detail -> Error (Broadcast_dependency_unavailable detail)
 

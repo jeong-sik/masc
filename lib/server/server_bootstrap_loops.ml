@@ -337,8 +337,14 @@ let resolve_delivery ~config ~(delivery : Workspace_broadcast.broadcast_delivery
                  |> Result.map_error (fun _ -> unavailable "invalid resolved Keeper") in
                let+ () = assign keeper |> Result.map_error unavailable in
                selected)
-  | Pending, Exact_keeper
-  | (Accepted | Already_accepted | Rejected _ | Deferred _ | Passive), _ -> resolve ()
+  | (Accepted | Already_accepted), Resolve_mentions _ ->
+      (match Workspace_mention_intake.confirmed config delivery with
+       | Ok (Some owner) -> resolve_selected_keeper config owner
+       | Ok None -> resolve ()
+       | Error detail -> Error (Workspace_broadcast.Workspace_status_unavailable, detail))
+  | (Pending | Accepted | Already_accepted), Exact_keeper
+  | (Accepted | Already_accepted), Routing_unrecorded
+  | (Rejected _ | Deferred _ | Passive), _ -> resolve ()
 
 let deliver_broadcast_mention_with
       ~resolve ~config

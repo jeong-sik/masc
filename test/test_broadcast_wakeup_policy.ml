@@ -1630,6 +1630,104 @@ let test_interrupted_acceptance_does_not_move_to_a_new_alias_owner () =
   check (list int) "the retry cannot transfer it either" [1;0;1] (List.map rows listeners)
 ;;
 
+let test_replaced_owner_survives_terminal_cleanup () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let path = Filename.concat
+      (Filename.concat (Workspace_utils.masc_dir config) Workspace_broadcast.mention_outbox_dirname)
+      (request_id ^ ".json") in
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ -> fail "uninstalled handler") in
+  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
+    let result = original delivery in
+    let fields = Workspace_utils.read_json config path |> Yojson.Safe.Util.to_assoc in
+    Workspace_utils.write_json config path
+      (`Assoc (("resolved_primary_keeper", `String "beta") ::
+             List.remove_assoc "resolved_primary_keeper" fields));
+    result);
+  let receipt = Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+      (fun () -> Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+           ~content:"@review original" |> committed) in
+  check bool "original delivery was received" true (receipt.mention_delivery = Accepted);
+  let check_new () =
+    check bool "changed owner survives settlement" true (Sys.file_exists path);
+    check string "replacement owner" "beta"
+      (Workspace_utils.read_json config path |> Yojson.Safe.Util.member "resolved_primary_keeper"
+        |> Yojson.Safe.Util.to_string)
+  in
+  check_new ();
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "changed owner conflicts with the final receipt" 1 report.corrupt_rows;
+  check_new ()
+;;
+
+let test_assignment_mirror_failure () =
+  with_workspace @@ fun disk ->
+  let backend = Backend.Memory.create () in
+  let config = { disk with Workspace_utils.backend = Workspace_utils.Memory backend } in
+  List.iter (fun path ->
+      let key = Workspace_utils.key_of_path config path |> Option.get in
+      let raw = In_channel.with_open_bin path In_channel.input_all in
+      Backend.Memory.set backend key raw |> Result.get_ok)
+    [Workspace_utils.state_path disk; Workspace_utils.backlog_path disk];
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+        ~content:"@review pending mirror" |> committed in
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ -> fail "uninstalled handler") in
+  let directory = Filename.concat (Workspace_utils.masc_dir config)
+      Workspace_broadcast.mention_outbox_dirname in
+  let path = Filename.concat directory (request_id ^ ".json") in
+  let saved = path ^ ".saved" in
+  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
+    (* Keep an unassigned local mirror while preventing atomic replacement.
+       The Memory key remains available for the next attempt. *)
+    Unix.rename path saved;
+    Unix.mkdir path 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename saved path)
+      (fun () -> original delivery));
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+      for attempt = 1 to 2 do
+        if attempt = 2 then (
+          (* Reopen the window between committing the Memory key and the
+             failed disk replacement, even on a filesystem that rejected
+             the first write before its Memory commit. *)
+          let fields = Workspace_utils.read_json config path |> Yojson.Safe.Util.to_assoc in
+          let payload = `Assoc (("resolved_primary_keeper", `String "alpha") ::
+              List.remove_assoc "resolved_primary_keeper" fields) in
+          let key = Workspace_utils.key_of_path config path |> Option.get in
+          Backend.Memory.set backend key (Yojson.Safe.to_string payload) |> Result.get_ok);
+        let pending = send () in
+        check int "cannot append while the local marker still allows transfer" 0
+          (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"alpha" ~request_id);
+        check bool "a failed assignment mirror remains retryable" true
+          (pending.mention_delivery = Deferred Workspace_status_unavailable)
+      done);
+  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
+    let result = original delivery in
+    check bool "the repaired Memory intake succeeds" true (result = Workspace_broadcast.Accepted);
+    raise (Eio.Cancel.Cancelled Exit));
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+      match send () with
+      | exception Eio.Cancel.Cancelled Exit -> ()
+      | _ -> fail "expected an interruption before recording the status");
+  configure_mention_targets disk "alpha" [ "alpha" ];
+  configure_mention_targets disk "beta" [ "review" ];
+  with_broadcast_handler disk [ "alpha"; "beta" ] @@ fun () ->
+  let report = Workspace_broadcast.reconcile_pending_mentions disk |> Result.get_ok in
+  check int "FileSystem confirms the previous intake" 1 report.already_accepted;
+  let rows keeper_name =
+    count_delivery_rows ~base_path:disk.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "the mirror cannot give an accepted request to the new alias owner"
+    [ 1; 0 ] (List.map rows [ "alpha"; "beta" ])
+;;
+
 let test_pending_owner_evidence () =
   with_workspace @@ fun config ->
   let listeners = [ "alpha"; "beta" ] in
@@ -1654,8 +1752,13 @@ let test_pending_owner_evidence () =
     check (list int) "a fresh alias cannot take over" [ 0; 0 ] (List.map rows listeners))
     [ `Int 9; `String ""; `String "absent" ];
   set (`String "alpha");
-  check int "resume the assignment even before any chat append" 1 (recover ()).accepted;
-  check (list int) "only the recorded owner receives input" [ 1; 0 ] (List.map rows listeners);
+  check int "changing a valid assignment on only one side cannot transfer it" 1 (recover ()).deferred;
+  check (list int) "a conflicting repair still cannot deliver" [ 0; 0 ] (List.map rows listeners);
+  set (`String "absent");
+  persist_meta config "absent";
+  check int "restore the original owner before any chat append" 1 (recover ()).accepted;
+  check (list int) "only the recorded owner receives input" [ 0; 0; 1 ]
+    (List.map rows (listeners @ ["absent"]));
   check int "the producer retries the same message" first.seq (send ()).seq
 ;;
 
@@ -2061,6 +2164,10 @@ let () =
             test_interrupted_acceptance_does_not_move_to_a_new_alias_owner
         ; test_case "assigned mentions retain unavailable and damaged owners" `Quick
             test_pending_owner_evidence
+        ; test_case "a replacement owner survives terminal cleanup" `Quick
+            test_replaced_owner_survives_terminal_cleanup
+        ; test_case "an unassigned mirror cannot publish a transferable intake" `Quick
+            test_assignment_mirror_failure
         ; test_case "owner assignment cannot replace a changed outbox" `Quick
             test_changed_marker_during_resolution
         ; test_case "rejection is final across registration" `Quick

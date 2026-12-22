@@ -52,9 +52,29 @@ type rejection =
 
 type entry = (Masc_domain.message, rejection * string) result
 
-val read_outbox_document :
-  config -> request_id:string -> ((Masc_domain.message * Yojson.Safe.t) option, string) result
-(** Preserve the validated envelope when updating delivery metadata. *)
+val message_file : config -> Masc_domain.message -> string
+
+val pending_owner :
+  config -> request_id:string ->
+  (Masc_domain.message * [ `Assigned of Keeper_id.Keeper_name.t
+                         | `Assign of (Keeper_id.Keeper_name.t -> (unit, string) result) ],
+   string) result
+(** Under the delivery lock, bind a text request before intake. The marker
+    owns the decision. The committed message records the same owner so that
+    terminal retries and conditional cleanup outlive marker retirement. *)
+
+val receipt_owner :
+  config -> request_id:string -> seq:int -> from_agent:string ->
+  (Keeper_id.Keeper_name.t option, string) result
+
+val settle :
+  config -> Masc_domain.message -> Masc_domain.message_mention_delivery ->
+  (Workspace_utils.write_json_commit, string) result
+(** Transition the observed pending row while preserving its addressing evidence. *)
+
+val confirm_assignment : config -> Masc_domain.message -> (unit, string) result
+(** A pending owner can precede the receipt update. A settled message
+    and its marker must agree about the assignment. *)
 
 val read_outbox : config -> request_id:string -> (Masc_domain.message option, string) result
 (** Use the identical filename, schema and sequence checks for a retry. *)

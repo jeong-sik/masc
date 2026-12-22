@@ -6,7 +6,6 @@
 type record =
   | Hive_registry
   | Hive_usage
-  | Hive_cdn
 [@@deriving enumerate]
 
 let all_records = all_of_record
@@ -14,7 +13,6 @@ let all_records = all_of_record
 let record_name = function
   | Hive_registry -> "hive_registry"
   | Hive_usage -> "hive_usage"
-  | Hive_cdn -> "hive_cdn"
 ;;
 
 let record_of_name name =

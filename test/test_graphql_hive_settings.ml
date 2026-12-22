@@ -17,9 +17,6 @@ let valid_keys =
   ; S.Usage_buffer_bytes, "67108864"
   ; S.Usage_client_max_bytes, "256"
   ; S.Usage_timeout_seconds, "10"
-  ; S.Cdn_timeout_seconds, "5"
-  ; S.Cdn_found_entries, "256"
-  ; S.Cdn_missing_entries, "1024"
   ]
 ;;
 
@@ -73,7 +70,7 @@ let test_all_valid () =
     | S.On value -> value
     | S.Off _ as off -> Alcotest.failf "feature off: %s" (String.concat ", " (off_keys off))
   in
-  let p = on c.publish and u = on c.usage and l = on c.cdn_lookup in
+  let p = on c.publish and u = on c.usage in
   Alcotest.(check string) "registry url" "https://app.graphql-hive.com/graphql"
     (S.Http_url.to_string p.registry_url);
   Alcotest.(check (list int)) "publish" [ 300; 55 ] [ p.retry_seconds; p.timeout_seconds ];
@@ -81,8 +78,6 @@ let test_all_valid () =
     (S.Http_url.to_string u.usage_url);
   Alcotest.(check (list int)) "usage" [ 60; 50000; 67108864; 256; 10 ]
     [ u.interval_seconds; u.buffer_records; u.buffer_bytes; u.client_max_bytes; u.send_timeout_seconds ];
-  Alcotest.(check (list int)) "cdn lookup" [ 5; 256; 1024 ]
-    [ l.fetch_timeout_seconds; l.found_entries; l.missing_entries ];
   Alcotest.(check (list string)) "no problems" [] (S.problems (S.Configured c))
 ;;
 
@@ -115,16 +110,14 @@ let test_target_refusals () =
 ;;
 
 (* Each key, each kind of bad value: only the feature that owns the key is
-   off, it names that key, and the other two stay on. *)
+   off, it names that key, and the other stays on. *)
 let test_one_bad_key_turns_off_its_feature_alone () =
   let owner (c : S.configured) = function
     | S.Registry_url | S.Publish_retry_seconds | S.Publish_timeout_seconds ->
-      off_keys c.publish, [ is_on c.usage; is_on c.cdn_lookup ]
+      off_keys c.publish, is_on c.usage
     | S.Usage_url | S.Usage_interval_seconds | S.Usage_buffer_records | S.Usage_buffer_bytes
     | S.Usage_client_max_bytes | S.Usage_timeout_seconds ->
-      off_keys c.usage, [ is_on c.publish; is_on c.cdn_lookup ]
-    | S.Cdn_timeout_seconds | S.Cdn_found_entries | S.Cdn_missing_entries ->
-      off_keys c.cdn_lookup, [ is_on c.publish; is_on c.usage ]
+      off_keys c.usage, is_on c.publish
   in
   List.iter
     (fun (typed_key, _) ->
@@ -139,9 +132,9 @@ let test_one_bad_key_turns_off_its_feature_alone () =
             in
             let label = Printf.sprintf "%s = %s" key (Option.value bad ~default:"(missing)") in
             let c = configured (section lines) in
-            let named, others_on = owner c typed_key in
+            let named, other_on = owner c typed_key in
             Alcotest.(check (list string)) (label ^ ": names the key") [ key ] named;
-            Alcotest.(check (list bool)) (label ^ ": others on") [ true; true ] others_on;
+            Alcotest.(check bool) (label ^ ": the other stays on") true other_on;
             Alcotest.(check bool) (label ^ ": a problem names it") true
               (List.exists (contains ~sub:("graphql_hive." ^ key)) (S.problems (S.Configured c))))
          [ None; Some "0"; Some "-5"; Some {|"60"|}; Some "1.5" ])

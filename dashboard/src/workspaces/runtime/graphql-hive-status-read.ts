@@ -1,7 +1,8 @@
 /**
  * The operator's read of GraphQL Hive (RFC the-registry-knows-who-reads-each-field
- * §3.2 and §3.4, stages 1c and 3b): the `[graphql_hive]` settings, layer 1, the
- * schema publish (graphql-hive-publish-read.ts), and layer 3, the usage report
+ * §3.2, §3.4 and §3.5): the `[graphql_hive]` settings, layer 1, the schema
+ * publish (graphql-hive-publish-read.ts), layer 4's upload of the Dashboard's
+ * documents (graphql-hive-deployment-read.ts), and layer 3, the usage report
  * (graphql-hive-usage-read.ts), from `Query.graphqlHiveStatus` via Relay GraphQL.
  *
  * Only an Admin reads it, as the operator accounts (operator-accounts-read.ts):
@@ -27,6 +28,7 @@ import {
   type Observed,
 } from '../../core/resource-cache'
 import { err, ok, type Result } from '../../lib/result'
+import { mapGraphqlHiveDeployment, type GraphqlHiveDeployment } from './graphql-hive-deployment-read'
 import { mapGraphqlHivePublish, type GraphqlHivePublish } from './graphql-hive-publish-read'
 import { mapGraphqlHiveUsage, type GraphqlHiveUsage } from './graphql-hive-usage-read'
 
@@ -44,6 +46,8 @@ export interface GraphqlHiveStatus {
   readonly target: string | null
   readonly settingsProblems: readonly string[]
   readonly publish: GraphqlHivePublish
+  /** Null until the schema is published and the first upload has ended. */
+  readonly deployment: GraphqlHiveDeployment | null
   readonly usage: GraphqlHiveUsage
 }
 
@@ -87,6 +91,42 @@ const graphqlHiveStatusReadQuery = graphql`
         }
         ... on GraphqlHivePublishEnded {
           at
+          detail
+        }
+      }
+      deployment {
+        __typename
+        ... on GraphqlHiveDeploymentNoDocuments {
+          detail
+        }
+        ... on GraphqlHiveDeploymentWaiting {
+          at
+          detail
+        }
+        ... on GraphqlHiveDeploymentSkipped {
+          appVersion
+        }
+        ... on GraphqlHiveDeploymentDeployed {
+          at
+          appVersion
+          documents
+          pairWriteError
+        }
+        ... on GraphqlHiveDeploymentRetired {
+          at
+          appVersion
+        }
+        ... on GraphqlHiveDeploymentRetrying {
+          at
+          retryReason
+          httpStatus
+          nextInSeconds
+          detail
+        }
+        ... on GraphqlHiveDeploymentStopped {
+          at
+          stopReason
+          httpStatus
           detail
         }
       }
@@ -157,6 +197,8 @@ export function mapGraphqlHiveStatusData(raw: RelayStatus): Result<GraphqlHiveSt
   if (settings === null) return err(decodeError(`unknown settings ${raw.settings}`))
   const publish = mapGraphqlHivePublish(raw.publish)
   if (!publish.ok) return err(decodeError(publish.error))
+  const deployment = mapGraphqlHiveDeployment(raw.deployment)
+  if (!deployment.ok) return err(decodeError(deployment.error))
   const usage = mapGraphqlHiveUsage(raw.usage)
   if (!usage.ok) return err(decodeError(usage.error))
   return ok({
@@ -164,6 +206,7 @@ export function mapGraphqlHiveStatusData(raw: RelayStatus): Result<GraphqlHiveSt
     target: raw.target ?? null,
     settingsProblems: [...raw.settingsProblems],
     publish: publish.value,
+    deployment: deployment.value,
     usage: usage.value,
   })
 }

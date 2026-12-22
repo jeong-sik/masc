@@ -30,6 +30,9 @@ type usage =
 type snapshot =
   { settings : Graphql_hive_settings.t option  (** [None]: not read yet *)
   ; publish : publish
+  ; deployment : Graphql_hive_app_deployer.status option
+        (** layer 4's upload; [None] while layer 1, which it waits for, has
+            not published, and until the first attempt ends *)
   ; usage : usage
   }
 
@@ -37,6 +40,12 @@ val publish_of :
   Graphql_hive_settings.t option -> Graphql_hive_publisher.running -> publish
 (** Settings decide first: a publish that is off by settings is [Settings_off]
     whatever the server installed. *)
+
+val deployment_of :
+  publish ->
+  (unit -> Graphql_hive_app_deployer.status option) ->
+  Graphql_hive_app_deployer.status option
+(** Reads the upload only once the schema is published or was already. *)
 
 val usage_of :
   Graphql_hive_settings.t option -> Graphql_hive_usage_reporter.running -> usage

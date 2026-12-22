@@ -34,6 +34,14 @@ let query =
       ... on GraphqlHivePublishRetrying { at retryReason httpStatus nextInSeconds detail }
       ... on GraphqlHivePublishStopped { at stopReason httpStatus detail }
       ... on GraphqlHivePublishEnded { at detail } }
+    deployment { __typename
+      ... on GraphqlHiveDeploymentNoDocuments { detail }
+      ... on GraphqlHiveDeploymentWaiting { at detail }
+      ... on GraphqlHiveDeploymentSkipped { appVersion }
+      ... on GraphqlHiveDeploymentDeployed { at appVersion documents pairWriteError }
+      ... on GraphqlHiveDeploymentRetired { at appVersion }
+      ... on GraphqlHiveDeploymentRetrying { at retryReason httpStatus nextInSeconds detail }
+      ... on GraphqlHiveDeploymentStopped { at stopReason httpStatus detail } }
     usage { __typename
       ... on GraphqlHiveUsageOff { offReason }
       ... on GraphqlHiveUsageTokenUnread { detail }
@@ -219,6 +227,65 @@ let test_every_publish_member () =
   Alcotest.(check string) "detail" "HTTP 401: Invalid token provided" (str "detail" p)
 ;;
 
+module A = Graphql_hive_app_deployer
+module D = Graphql_hive_app_deployment
+
+let test_every_deployment_member () =
+  with_workspace
+  @@ fun ~config ->
+  Graphql_hive_settings.install (Graphql_hive_settings.of_text configured);
+  let deployment () = Yojson.Safe.Util.member "deployment" (status (read ~config)) in
+  let skipped = P.Skipped { target; sdl_sha256 = "abc123" } in
+  let of_status value =
+    P.install_running (P.Started (fun () -> Some skipped));
+    A.install (fun () -> Some value);
+    deployment ()
+  in
+  let check_member name json =
+    Alcotest.(check string) name ("GraphqlHiveDeployment" ^ name) (str "__typename" json)
+  in
+  let d = of_status (A.No_documents "no file") in
+  check_member "NoDocuments" d;
+  Alcotest.(check string) "why" "no file" (str "detail" d);
+  let d = of_status (A.Waiting_for_token { at = 1.; reason = "no record" }) in
+  check_member "Waiting" d;
+  Alcotest.(check string) "waiting for" "no record" (str "detail" d);
+  let d = of_status (A.Skipped { target; app_version = "v1" }) in
+  check_member "Skipped" d;
+  Alcotest.(check string) "skipped version" "v1" (str "appVersion" d);
+  let d =
+    of_status
+      (A.Deployed
+         { at = 2.; app_version = "v2"; documents = 150; pair_write_error = Some "disk full" })
+  in
+  check_member "Deployed" d;
+  Alcotest.(check (option int)) "documents" (Some 150) (int_opt "documents" d);
+  Alcotest.(check string) "pair write error" "disk full" (str "pairWriteError" d);
+  let d = of_status (A.Retired { at = 3.; app_version = "v3" }) in
+  check_member "Retired" d;
+  Alcotest.(check string) "retired version" "v3" (str "appVersion" d);
+  let d =
+    of_status (A.Retrying { at = 4.; reason = W.Server_error 503; next_in_seconds = 300. })
+  in
+  check_member "Retrying" d;
+  Alcotest.(check string) "retry reason" "SERVER_ERROR" (str "retryReason" d);
+  Alcotest.(check (option int)) "retry http" (Some 503) (int_opt "httpStatus" d);
+  let stopped =
+    A.Stopped
+      { at = 5.; reason = W.Rejected { D.message = "Invalid input"; details = [ "document h: bad" ] } }
+  in
+  let d = of_status stopped in
+  check_member "Stopped" d;
+  Alcotest.(check string) "stop reason" "REJECTED" (str "stopReason" d);
+  Alcotest.(check string) "stop detail" "Invalid input; document h: bad" (str "detail" d);
+  (* Layer 1 has not published: the upload has no state of its own. *)
+  P.install_running
+    (P.Started (fun () -> Some (P.Waiting_for_token { at = 1.; reason = "no token" })));
+  Alcotest.(check bool) "null behind a waiting publish" true (deployment () = `Null);
+  Graphql_hive_settings.install Graphql_hive_settings.Absent;
+  Alcotest.(check bool) "null when Hive is off" true (deployment () = `Null)
+;;
+
 module R = Graphql_hive_usage_reporter
 
 let with_usage =
@@ -363,6 +430,7 @@ let () =
         ; Alcotest.test_case "every settings state" `Quick test_every_settings_state
         ; Alcotest.test_case "every off reason" `Quick test_every_off_reason
         ; Alcotest.test_case "every publish member" `Quick test_every_publish_member
+        ; Alcotest.test_case "every deployment member" `Quick test_every_deployment_member
         ; Alcotest.test_case "every usage member" `Quick test_every_usage_member
         ; Alcotest.test_case "a fiber that raises reads ended" `Quick
             test_a_fiber_that_raises_reads_ended

@@ -177,13 +177,13 @@ type retry_reason =
   | Rate_limited
   | Publish_busy of string
 
-type stop_reason =
+type 'rejected stop_reason =
   | Refused_status of
       { status : int
       ; messages : string list
       }
   | Errors_in_body of string list
-  | Rejected of result
+  | Rejected of 'rejected
   | Unknown_typename of string
   | Unreadable_body
   | Answer_too_large of
@@ -202,7 +202,14 @@ type step =
       { seconds : float
       ; reason : retry_reason
       }
-  | Stop of stop_reason
+  | Stop of result stop_reason
+
+type 'rejected unanswered =
+  | Retry_later of
+      { seconds : float
+      ; reason : retry_reason
+      }
+  | Stopped_by of 'rejected stop_reason
 
 (* Positive whole seconds only. [0] would resend at once, and an HTTP-date
    is not read; both fall back to the publish period, which RFC §3.2 names
@@ -250,42 +257,53 @@ let classify status =
   else Refused
 ;;
 
-let step ~retry_seconds = function
+let answered ~retry_seconds = function
   | Error
       (Masc_http_client.Request_failed
          (Masc_http_client.Pool.Body_limit_exceeded { status; limit })) ->
     (match classify status with
      (* The pool keeps no headers past the limit, so a 429 waits a period. *)
-     | Too_many_requests -> Retry_after { seconds = retry_seconds; reason = Rate_limited }
-     | Server_failed -> Retry_after { seconds = retry_seconds; reason = Server_error status }
-     | Answered | Refused -> Stop (Answer_too_large { status; limit }))
+     | Too_many_requests ->
+       Error (Retry_later { seconds = retry_seconds; reason = Rate_limited })
+     | Server_failed ->
+       Error (Retry_later { seconds = retry_seconds; reason = Server_error status })
+     | Answered | Refused -> Error (Stopped_by (Answer_too_large { status; limit })))
   | Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Invalid_request invalid)) ->
-    Stop (Not_sent invalid)
+    Error (Stopped_by (Not_sent invalid))
   | Error
       (( Masc_http_client.Pool_unavailable
        | Masc_http_client.Request_failed
            ( Masc_http_client.Pool.Connect_failed _ | Masc_http_client.Pool.Connect_held_back _
            | Masc_http_client.Pool.Timed_out _ | Masc_http_client.Pool.Idle_timed_out _
            | Masc_http_client.Pool.Exchange_failed _ ) ) as failure) ->
-    Retry_after { seconds = retry_seconds; reason = No_response failure }
+    Error (Retry_later { seconds = retry_seconds; reason = No_response failure })
   | Ok (response : Masc_http_client.response) ->
     (match classify response.status with
-     | Answered ->
-       (match read_body response.body with
-        | Result result -> step_of_result ~retry_seconds result
-        | Graphql_errors messages -> Stop (Errors_in_body messages)
-        | Unknown_result typename -> Stop (Unknown_typename typename)
-        | Unreadable -> Stop Unreadable_body)
+     | Answered -> Ok response.body
      | Too_many_requests ->
        let seconds =
          Option.value (retry_after_seconds response.headers) ~default:retry_seconds
        in
-       Retry_after { seconds; reason = Rate_limited }
-     | Server_failed -> Retry_after { seconds = retry_seconds; reason = Server_error response.status }
+       Error (Retry_later { seconds; reason = Rate_limited })
+     | Server_failed ->
+       Error (Retry_later { seconds = retry_seconds; reason = Server_error response.status })
      | Refused ->
-       Stop
-         (Refused_status
-            { status = response.status; messages = messages_of_body response.body }))
+       Error
+         (Stopped_by
+            (Refused_status
+               { status = response.status; messages = messages_of_body response.body })))
+;;
+
+let step ~retry_seconds answer =
+  match answered ~retry_seconds answer with
+  | Error (Retry_later { seconds; reason }) -> Retry_after { seconds; reason }
+  | Error (Stopped_by reason) -> Stop reason
+  | Ok body ->
+    (match read_body body with
+     | Result result -> step_of_result ~retry_seconds result
+     | Graphql_errors messages -> Stop (Errors_in_body messages)
+     | Unknown_result typename -> Stop (Unknown_typename typename)
+     | Unreadable -> Stop Unreadable_body)
 ;;
 
 (* Every text Hive wrote is cut to the same bound before it is logged. *)
@@ -320,11 +338,11 @@ let result_to_string = function
   | Git_hub_error m -> "GitHubSchemaPublishError: " ^ cut m
 ;;
 
-let stop_reason_to_string = function
+let describe_stop rejected_to_string = function
   | Refused_status { status; messages = [] } -> Printf.sprintf "HTTP %d" status
   | Refused_status { status; messages } -> Printf.sprintf "HTTP %d: %s" status (join messages)
   | Errors_in_body messages -> "GraphQL errors: " ^ join messages
-  | Rejected result -> result_to_string result
+  | Rejected rejected -> rejected_to_string rejected
   | Unknown_typename typename -> "unknown result " ^ cut typename
   | Unreadable_body -> "unreadable 200 body"
   | Answer_too_large { status; limit } ->
@@ -334,3 +352,5 @@ let stop_reason_to_string = function
   | Not_sent Masc_http_client.Pool.No_resolved_addresses ->
     "request not sent: no resolved addresses"
 ;;
+
+let stop_reason_to_string reason = describe_stop result_to_string reason

@@ -1213,6 +1213,7 @@ let handle_get_graphql state request reqd =
                ~authz_state
                ~observer_instance_id
                ?usage_client:(graphql_usage_client request)
+               ?document_id:(Graphql_api.document_id_of document)
                ~allow_mutations:false
                ?variables_json
                ?operation_name

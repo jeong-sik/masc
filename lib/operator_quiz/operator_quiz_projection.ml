@@ -9,12 +9,6 @@ type error = Addon_records.Errors.log_error
 
 let ( let* ) = Result.bind
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 let rec first_ok test = function
   | [] -> Ok None
   | item :: rest -> let* found = test item in if found then Ok (Some item) else first_ok test rest
@@ -52,7 +46,7 @@ let window_name = function
   | All_time -> "all", None, "성적표 — 전체"
 
 let scorecard_rows sessions zone =
-  let* attempts = all (fun ((session : Session.t), (answer : Event.Answer_received.t)) ->
+  let* attempts = Masc_result_list.map (fun ((session : Session.t), (answer : Event.Answer_received.t)) ->
       let* verdicts = Rows.verdicts session answer in
       Ok (List.map (fun (posed, _, verdict) -> (posed, verdict, answer.answered_at)) verdicts))
       (answered_sessions sessions) in
@@ -61,9 +55,9 @@ let scorecard_rows sessions zone =
   | ((_, _, first) :: rest) as attempts ->
     let reference = Rows.python_max first (List.map (fun (_, _, at) -> at) rest) in
     let* anchor = Row.local_day reference zone in
-    all (fun window ->
+    Masc_result_list.map (fun window ->
       let name, days, title = window_name window in
-      let* inside = all (fun (posed, verdict, at) ->
+      let* inside = Masc_result_list.map (fun (posed, verdict, at) ->
           if not (Rows.graded verdict) then Ok None
           else match days with
             | None -> Ok (Some (posed, verdict))
@@ -101,7 +95,7 @@ let first_response (answer : Event.Answer_received.t) question_id ~last =
 let review_rows sessions (items : Grading.item list) =
   (* A void judgment is not an attempt, so its pose must not be the note's
      question: the note carries the last pose that counted. *)
-  let* poses = all (fun ((session : Session.t), (answer : Event.Answer_received.t)) ->
+  let* poses = Masc_result_list.map (fun ((session : Session.t), (answer : Event.Answer_received.t)) ->
       let* verdicts = Rows.verdicts session answer in
       Ok (List.filter_map (fun ((posed : Event.Posed.t), response, verdict) ->
           match verdict with
@@ -134,18 +128,18 @@ let review_rows sessions (items : Grading.item list) =
 let sum = List.fold_left ( + ) 0
 
 let measures_row sessions (items : Grading.item list) zone observed_at evidence =
-  let* recoveries = all (fun item -> recovered item zone) items in
+  let* recoveries = Masc_result_list.map (fun item -> recovered item zone) items in
   let recoveries = List.filter_map Fun.id recoveries in
-  let* states = all Rows.attempt_states sessions in
+  let* states = Masc_result_list.map Rows.attempt_states sessions in
   let verdicts = List.concat_map (List.filter_map (function
       | _, Rows.Verdict verdict -> Some verdict
       | _, Rows.Open -> None)) states in
   let graded = List.length (List.filter Rows.graded verdicts) in
   let correct = List.length (List.filter (Grading.equal_verdict Grading.Correct) verdicts) in
-  let* changed = all (fun (session : Session.t) ->
+  let* changed = Masc_result_list.map (fun (session : Session.t) ->
       match session.state with
       | Session.Answered answer ->
-        let* changes = all (fun ((posed : Event.Posed.t), (given : Answer.t)) ->
+        let* changes = Masc_result_list.map (fun ((posed : Event.Posed.t), (given : Answer.t)) ->
             Grading.changed_verdicts posed given.response (Session.judgments_of session posed.question_id))
             (List.concat_map (fun (posed : Event.Posed.t) ->
                  List.filter_map (fun (given : Answer.t) ->
@@ -198,8 +192,8 @@ let observation ~scopes ~zone ~now ?export sessions =
   let revealed = List.filter (fun session -> Option.is_some (Session.answer session)) sessions in
   let* items = Grading.items revealed in
   let* session_rows =
-    all (fun (session : Session.t) -> Rows.session_row session (scopes session.session_id)) sessions in
-  let* question_rows = all Rows.question_rows sessions in
+    Masc_result_list.map (fun (session : Session.t) -> Rows.session_row session (scopes session.session_id)) sessions in
+  let* question_rows = Masc_result_list.map Rows.question_rows sessions in
   let topic_rows = Rows.topic_rows items in
   let item_rows = List.map Rows.item_row items in
   let* scorecard = scorecard_rows sessions zone in

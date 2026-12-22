@@ -9,4 +9,4 @@
 (library
  (name addon_records)
  (public_name masc.addon_records)
- (libraries digestif masc.lane_action_laws unix yojson))
+ (libraries masc.result_list digestif masc.lane_action_laws unix yojson))

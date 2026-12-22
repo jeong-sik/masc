@@ -10,12 +10,6 @@ type error = Addon_records.Errors.log_error
 
 let ( let* ) = Result.bind
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 type attempt_state = Open | Verdict of Grading.verdict
 
 let graded = function
@@ -23,7 +17,7 @@ let graded = function
   | Grading.Awaiting_judgment | Grading.Void -> false
 
 let verdicts (session : Session.t) (answer : Event.Answer_received.t) =
-  all (fun (posed : Event.Posed.t) ->
+  Masc_result_list.map (fun (posed : Event.Posed.t) ->
     match Grading.response_to answer posed.question_id with
     | None ->
       Error (`Log_error (Printf.sprintf "the answer to ask %s has no response to %s" answer.ask_id posed.question_id))
@@ -104,7 +98,7 @@ let question_rows (session : Session.t) =
   | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok []
   | Session.Answered answer ->
     let* verdicts = verdicts session answer in
-    all (fun ((posed : Event.Posed.t), response, verdict) ->
+    Masc_result_list.map (fun ((posed : Event.Posed.t), response, verdict) ->
       let judgments = Session.judgments_of session posed.question_id in
       let by = match judgments with
         | _ :: _ -> `String "judgment"

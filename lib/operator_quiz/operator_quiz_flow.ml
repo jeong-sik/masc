@@ -23,12 +23,6 @@ let log_path = Store.log_path
 let sessions = Store.sessions
 let listing = Listing.listing
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 let invalid_binding text = Error (`Invalid_binding text)
 
 let language_of_binding binding =
@@ -166,7 +160,7 @@ let deliver_ask store (session : Session.t) ~ask_id fields status =
   match outcome with
   | Results.Ask_failed failure -> Store.append store [ failed session failure ]
   | Results.Answered received ->
-    let* grades = all (fun (posed : Event.Posed.t) ->
+    let* grades = Masc_result_list.map (fun (posed : Event.Posed.t) ->
         match Grading.response_to received posed.question_id with
         | Some (Response.Wrote _ as response) -> Store.request_grade store session posed response ~dispute:None
         | Some (Response.Chose _ | Response.Skipped) | None -> Ok []) session.posed in

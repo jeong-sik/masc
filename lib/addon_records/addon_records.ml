@@ -12,5 +12,3 @@ module Writes = Addon_records_writes
 module Log = Addon_records_log
 module Blobs = Addon_records_blobs
 module Pages = Addon_records_pages
-
-let traverse = Addon_records_host_fields.all

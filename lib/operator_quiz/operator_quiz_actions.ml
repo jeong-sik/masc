@@ -30,14 +30,14 @@ let grades_due sessions =
   let for_session (session : Session.t) =
     match session.state with
     | Session.Answered answer ->
-      let* grades = Addon_records.traverse (fun (posed : Event.Posed.t) ->
+      let* grades = Masc_result_list.map (fun (posed : Event.Posed.t) ->
           let* answer = response answer posed.question_id in
           if needs_grade (Session.grading_of session posed.question_id) answer then
             Ok (Some { session; posed; answer })
           else Ok None) session.posed in
       Ok (List.filter_map Fun.id grades)
     | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> Ok [] in
-  Result.map List.concat (Addon_records.traverse for_session sessions)
+  Result.map List.concat (Masc_result_list.map for_session sessions)
 
 (* The fold into sessions removes intervening actions. Read adjacent
    lines in the log when checking which action wrote a grade request. *)
@@ -121,7 +121,7 @@ let compose store ~action_request_id ~questions ~grants ~language ~opened_at =
     verify_opening store sessions ~action_request_id ~session_id ~questions events
   end else
     let* due = grades_due sessions in
-    let* again = Addon_records.traverse (fun { session; posed; answer } ->
+    let* again = Masc_result_list.map (fun { session; posed; answer } ->
       Store.request_grade store session posed answer ~dispute:None) due in
     let opened = Event.Session_opened { session_id; action_request_id; questions; grants; language; opened_at } in
     let* () = Store.append store (opened :: List.concat again) in

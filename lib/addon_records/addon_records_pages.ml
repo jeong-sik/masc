@@ -20,12 +20,6 @@ let ( let* ) = Result.bind
 
 let create blobs = { blobs; kept = Hashtbl.create 64; wholes = Hashtbl.create 8; sources = Hashtbl.create 64 }
 
-let all parse items =
-  let rec go read = function
-    | [] -> Ok (List.rev read)
-    | item :: rest -> let* value = parse item in go (value :: read) rest in
-  go [] items
-
 let grant_of grants source = List.find_opt (fun (grant : Grant.t) -> Some grant.source_id = source) grants
 
 (* The fields of a kept read's body. *)
@@ -82,7 +76,7 @@ let assembled pages request (retained : Read_result.retained) pieces grants =
   match Hashtbl.find_opt pages.wholes key with
   | Some answer -> Ok answer
   | None ->
-    let* results = all (kept_result pages.blobs) pieces in
+    let* results = Masc_result_list.map (kept_result pages.blobs) pieces in
     let* answer, _ = Read_result.whole request retained results grants in
     Hashtbl.replace pages.wholes key answer;
     Ok answer
@@ -126,7 +120,7 @@ let summaries ?kinds pages digests grants =
           scan ((digest, request, Answered answer) :: started) rest
       end in
   let* started = scan [] digests in
-  all (fun (digest, request, started) ->
+  Masc_result_list.map (fun (digest, request, started) ->
     match started with
     | Answered answer -> Ok { Read.request; delivery = Read.Whole { answer; digest } }
     | Marked retained ->
@@ -145,6 +139,6 @@ let material pages (read : Read.t) grants =
     let* _, _, material = parsed pages digest grants in
     Ok material
   | Read.In_pieces { retained; pieces; result = Some (Read_result.Page _ | Read_result.File _); _ } ->
-    let* results = all (kept_result pages.blobs) (List.map fst pieces) in
+    let* results = Masc_result_list.map (kept_result pages.blobs) (List.map fst pieces) in
     let* _, material = Read_result.whole read.request retained results grants in
     Ok material

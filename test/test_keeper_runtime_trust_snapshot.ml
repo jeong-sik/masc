@@ -226,13 +226,12 @@ let with_turn_sources name test =
     (fun () ->
        let store = Masc.Keeper_types_support.keeper_execution_receipt_store config name in
        let append receipt = Dated_jsonl.append store (`Assoc receipt) in
-       let observe () =
-         let summary = K.summary_json ~config ~meta in
+       let observe ?(during_pending = Fun.id) () =
          let full =
            K.For_testing.snapshot_json_inner_with_pending_reader
-             ~read_pending:(fun ~base_path:_ -> Ok []) ~config ~meta
+             ~read_pending:(fun ~base_path:_ -> during_pending (); Ok []) ~config ~meta
          in
-         summary, full
+         K.summary_json ~config ~meta, full
        in
        test config (Keeper_id.Trace_id.to_string meta.runtime.trace_id) append observe)
 ;;
@@ -289,6 +288,96 @@ let test_effect_review_survives_a_missing_decision () =
     ; "terminal_effect_failed",
       "agent_error_terminal_tool_durability_failed:tool_use_id=publish-1,effect_disposition=effect_outcome_unknown"
     ]
+;;
+
+let write_completed_decision config name ?trace turn ~ts =
+  let path = Masc.Keeper_types_support.keeper_decision_log_path config name in
+  let json = `Assoc
+    ([ "turn_id", `Int turn; "ts_unix", `Float ts
+     ; "terminal_reason", Masc.Keeper_turn_terminal.(to_json (success ()))
+     ; "telemetry", `Assoc [ "selected_model", `String "decision-model" ]
+     ] @ Option.to_list (Option.map (fun id -> "trace_id", `String id) trace))
+  in
+  write_file path (Yojson.Safe.to_string json ^ "\n")
+;;
+
+let test_receipt_wins ~decision_turn ~same_trace ~during_pending () =
+  let name = "review-wins" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let decision_trace = if same_trace then trace else "earlier-trace" in
+  (* The clock disagrees with the identity. A model's internal count is
+     independent of the Keeper turn the receipt settled. *)
+  write_completed_decision config name ~trace:decision_trace decision_turn ~ts:2_000_000_000.;
+  let code = "opaque-marker" in
+  let publish () =
+    append (("agent_core_turn_count", `Int 1) ::
+      effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+        ~reason:"terminal_effect_failed" ~code)
+  in
+  let pair =
+    if during_pending then observe ~during_pending:publish ()
+    else (publish (); observe ())
+  in
+  check_effect_turn ~turn:7 ~code pair;
+  let open Yojson.Safe.Util in
+  let full = snd pair in
+  Alcotest.(check int) "current Keeper turn" 7 (full |> member "turn_id" |> to_int);
+  Alcotest.(check int) "the original decision remains inspectable" decision_turn
+    (full |> member "latest_decision" |> member "turn_id" |> to_int);
+  if decision_turn <> 7 || not same_trace then
+    Alcotest.(check string) "the old decision cannot supply the active model" "receipt-model"
+      (full |> member "active_model" |> to_string)
+;;
+
+let test_new_decision_wins ~during_pending () =
+  let name = "new-decision-wins" in
+  with_turn_sources name @@ fun config trace append observe ->
+  append (("agent_core_turn_count", `Int 4096) ::
+    effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+      ~reason:"terminal_effect_failed" ~code:"old");
+  let publish () =
+    write_completed_decision config name ~trace 8 ~ts:1_700_000_000.
+  in
+  let summary, full =
+    if during_pending then observe ~during_pending:publish ()
+    else (publish (); observe ())
+  in
+  let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    Alcotest.(check string) "the old review cannot reopen a completed turn" "Pass"
+      (json |> member "disposition" |> to_string);
+    Alcotest.(check bool) "no disposition attributed from another turn" true
+      (json |> member "operator_disposition" = `Null);
+    Alcotest.(check bool) "no stale execution model" true
+      (json |> member "execution" |> member "provider_selected_model" = `Null))
+    [ summary; full ];
+  Alcotest.(check string) "the history preserves the original cause" "old"
+    (full |> member "latest_receipt" |> member "terminal_reason_code" |> to_string);
+  Alcotest.(check string) "the latest model" "decision-model"
+    (full |> member "active_model" |> to_string)
+;;
+
+let test_missing_review_code () =
+  with_turn_sources "missing-code" @@ fun _ trace append observe ->
+  append (List.remove_assoc "terminal_reason_code"
+    (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+       ~reason:"terminal_effect_failed" ~code:"discarded"));
+  let summary, full = observe () in
+  let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    Alcotest.(check bool) "no invented code" true (member "latest_terminal_reason" json = `Null);
+    Alcotest.(check (option string)) "a known review still asks for inspection"
+      (Some "review_effect_before_retry") (member "next_human_action" json |> to_string_option))
+    [ summary; full ]
+;;
+
+let test_older_legacy_decision () =
+  let name = "legacy-decision" in
+  with_turn_sources name @@ fun config trace append observe ->
+  write_completed_decision config name 90 ~ts:1_700_000_000.;
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+    ~reason:"terminal_effect_failed" ~code:"success");
+  check_effect_turn ~turn:7 ~code:"success" (observe ())
 ;;
 
 let test_active_blocker_overrides_success_until_cleared () =
@@ -1611,6 +1700,18 @@ let () =
             test_active_blocker_overrides_success_until_cleared
         ; Alcotest.test_case "effect review survives an absent decision row" `Quick
             test_effect_review_survives_a_missing_decision
+        ; Alcotest.test_case "a receipt arriving during the pending read" `Quick
+            (test_receipt_wins ~decision_turn:6 ~same_trace:true ~during_pending:true)
+        ; Alcotest.test_case "same turn with an explicit effect review" `Quick
+            (test_receipt_wins ~decision_turn:7 ~same_trace:true ~during_pending:false)
+        ; Alcotest.test_case "a turn id reused across traces" `Quick
+            (test_receipt_wins ~decision_turn:7 ~same_trace:false ~during_pending:false)
+        ; Alcotest.test_case "new decision retains old receipt as history" `Quick
+            (test_new_decision_wins ~during_pending:false)
+        ; Alcotest.test_case "a decision arriving during the pending read" `Quick
+            (test_new_decision_wins ~during_pending:true)
+        ; Alcotest.test_case "a receipt without its terminal code" `Quick test_missing_review_code
+        ; Alcotest.test_case "legacy rows use recorded time" `Quick test_older_legacy_decision
         ; Alcotest.test_case "historical candidate evidence survives trust and compact projections"
             `Quick test_historical_runtime_observation_projections
         ; Alcotest.test_case "trust follows structured blocker state" `Quick

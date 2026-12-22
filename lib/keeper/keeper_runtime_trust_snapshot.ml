@@ -2,6 +2,7 @@ open Keeper_meta_contract
 open Keeper_runtime_trust_timeline
 
 module Trust_core = Keeper_runtime_trust_snapshot_core
+module Turn = Keeper_runtime_trust_turn
 
 (** Short-lived cache for [snapshot_json]. The result is expensive to compute
     (tail-reads decision log, tool-call log, receipts, approval audit, and
@@ -80,23 +81,6 @@ end
 
 module Completion_contract_result = Keeper_completion_contract_result_label
 
-let terminal_reason_from_decision json =
-  match json_member "terminal_reason" json with
-  | `Assoc _ as terminal_reason -> Keeper_turn_terminal.of_json terminal_reason
-  | _ -> None
-
-let terminal_reason_from_receipt receipt =
-  let module R = Keeper_execution_receipt in
-  let source = "execution_receipt" in
-  Option.map
-    (fun code ->
-       match Option.bind (R.receipt_operator_disposition receipt) R.effect_review_of_disposition with
-       | Some reason ->
-         Keeper_turn_terminal.of_disposition ~source
-           (Keeper_turn_disposition.Effect_review_required { reason; code })
-       | None -> Keeper_turn_terminal.of_code ~source code)
-    (json_string_opt_member "terminal_reason_code" receipt)
-
 (* The provider-runtime class keeps its blocker label in the typed payload
    instead of collapsing to a single "provider_error" literal. A class with no
    disposition of its own keeps its label in [Unknown]: replacing it with
@@ -135,75 +119,6 @@ let terminal_reason_of_runtime_blocker
   in
   Keeper_turn_terminal.of_disposition ~source:"runtime_blocker"
     ~summary:(Lazy.force blocker.summary) disposition
-
-let current_receipt_for_runtime_state ~runtime_blocker latest_receipt =
-  match runtime_blocker with
-  | Some _ -> None
-  | None -> latest_receipt
-
-let latest_terminal_reason_opt ~runtime_blocker ~latest_decision ~latest_receipt =
-  (* Registry failure is current state, including failures after the last turn.
-     A historical success cannot clear it; only the registry owner can. *)
-  match runtime_blocker with
-  | Some blocker -> Some (terminal_reason_of_runtime_blocker blocker)
-  | None ->
-    (match Option.bind latest_decision terminal_reason_from_decision with
-     | Some _ as value -> value
-     | None -> Option.bind latest_receipt terminal_reason_from_receipt)
-
-let terminal_reason_timeline_event ~latest_decision ~latest_receipt =
-  let source_json, ts_unix_opt, reason_opt =
-    match latest_decision with
-    | Some decision -> (
-        match terminal_reason_from_decision decision with
-        | Some reason ->
-            ( Some decision,
-              (match json_float_opt_member "ts_unix" decision with
-               | Some _ as value -> value
-               | None -> json_float_opt_member "wall_clock" decision),
-              Some reason )
-        | None -> (None, None, None))
-    | None -> (None, None, None)
-  in
-  let source_json, ts_unix_opt, reason_opt =
-    match reason_opt, latest_receipt with
-    | Some _, _ -> (source_json, ts_unix_opt, reason_opt)
-    | None, Some receipt -> (
-        match terminal_reason_from_receipt receipt with
-        | Some reason ->
-            let ts_unix_opt =
-              match json_string_opt_member "ended_at" receipt with
-              | Some ended_at -> (
-                  match Masc_domain.parse_iso8601_opt ended_at with
-                  | Some ts when ts > 0.0 -> Some ts
-                  | Some _ | None -> None)
-              | None -> None
-            in
-            (Some receipt, ts_unix_opt, Some reason)
-        | None -> (None, None, None))
-    | None, None -> (None, None, None)
-  in
-  match source_json, ts_unix_opt, reason_opt with
-  | Some source_json, Some ts_unix, Some reason ->
-      Some
-        (timeline_event_json
-           ?trace_id:(json_string_opt_member "trace_id" source_json)
-           ?keeper_turn_id:
-             (match keeper_turn_id_of_json source_json with
-              | Some _ as turn -> turn
-              | None -> json_int_opt_member "turn_count" source_json)
-           ?task_id:
-             (match json_string_opt_member "task_id" source_json with
-              | Some _ as value -> value
-              | None -> json_string_opt_member "current_task_id" source_json)
-           ~goal_ids:(goal_ids_of_json source_json)
-           ?next_human_action:reason.next_action
-           ~ts_unix ~kind:"terminal_reason"
-           ~title:"Terminal Reason"
-           ~summary:reason.summary
-           ~severity:(Keeper_turn_terminal.severity_to_string reason.severity)
-           ())
-  | _ -> None
 
 (* Detailed snapshots carry the ordered rows for their timeline. The fleet
    summary carries unit and retains only the fields used by [pending_first]. *)
@@ -273,36 +188,11 @@ let approval_queue_attention_of_projection
       ; reason = "approval queue projection has no current state"
       }
 
-(* A receipt writes both fields from one typed pair
-   ([Keeper_execution_receipt.to_json_with_operator_disposition]), so the pair
-   is parsed via [Keeper_execution_receipt.receipt_operator_disposition]. *)
-let receipt_operator_disposition =
-  Keeper_execution_receipt.receipt_operator_disposition
-
 let approval_queue_state_of_projection
     (projection : _ pending_approval_projection) =
   match projection.count, projection.error with
   | Some count, None -> Trust_core.Approval_queue_available count
   | _, Some _ | None, None -> Trust_core.Approval_queue_unavailable
-;;
-
-let trust_model_of_observations ~pending_approval_projection
-    ~(runtime_blocker : Keeper_status_bridge.runtime_blocker_surface option)
-    ~latest_receipt ~latest_next_action
-    ~(attention : Keeper_attention_reason.t option) =
-  Trust_core.decide
-    { approval_queue =
-        approval_queue_state_of_projection pending_approval_projection
-    ; runtime_blocker_class =
-        Option.map
-          (fun (blocker : Keeper_status_bridge.runtime_blocker_surface) ->
-             blocker.blocker_class)
-          runtime_blocker
-    ; receipt_operator_disposition =
-        Option.bind latest_receipt receipt_operator_disposition
-    ; status_attention = attention
-    ; terminal_next_human_action = latest_next_action
-    }
 ;;
 
 let trust_model_json_fields (model : Trust_core.t) =
@@ -421,40 +311,18 @@ let latest_decision_json ~(config : Workspace.config) ~(keeper_name : string) :
 
 
 let latest_turn_id ~(registry_entry : Keeper_registry.registry_entry option)
-    ~(latest_decision : Yojson.Safe.t option)
-    ~(latest_tool_call : Yojson.Safe.t option)
-    ~(latest_receipt : Yojson.Safe.t option) =
-  match Option.bind latest_decision (json_int_opt_member "turn_id") with
-  | Some _ as turn_id -> turn_id
-  | None ->
-      (match Option.bind latest_tool_call (json_int_opt_member "keeper_turn_id") with
-       | Some _ as turn_id -> turn_id
-       | None ->
-           (match Option.bind latest_receipt (json_int_opt_member "turn_count") with
-            | Some _ as turn_id -> turn_id
-            | None -> (
-                match registry_entry with
-                | Some { current_turn_observation = Some turn; _ } -> Some turn.turn_id
-                | Some { last_completed_turn = Some turn; _ } -> Some turn.ct_turn_id
-                | _ -> None)))
-
-let selected_model_of_latest_decision latest_decision =
-  Option.bind latest_decision (fun decision ->
-      match
-        decision |> json_member "telemetry"
-        |> json_string_opt_member "selected_model"
-      with
-      | Some _ as value -> value
-      | None -> json_string_opt_member "selected_model" decision)
-
-let selected_model_of_latest_decision_or_receipt latest_decision latest_receipt
-    =
-  match selected_model_of_latest_decision latest_decision with
-  | Some _ as value -> value
-  | None ->
-      Option.bind latest_receipt (fun receipt ->
-          receipt |> json_member "runtime"
-          |> json_string_opt_member "selected_model")
+    ~(turn : Turn.t) ~latest_tool_call =
+  match turn.decision, turn.receipt with
+  | Some _, _ | None, Some _ -> turn.turn_id
+  | None, None ->
+    (match Option.bind latest_tool_call (json_int_opt_member "keeper_turn_id") with
+     | Some _ as id -> id
+     | None ->
+       match registry_entry with
+       | Some { current_turn_observation = Some current; _ } -> Some current.turn_id
+       | Some { last_completed_turn = Some completed; _ } -> Some completed.ct_turn_id
+       | _ -> None)
+;;
 
 let pending_first_json = function
   | Some first ->
@@ -545,7 +413,8 @@ let approval_queue_unavailable_timeline_event ~observed_at_unix
             ("observation_only", `Bool false);
           ])
 
-let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~latest_receipt =
+let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : Turn.t) =
+  let latest_receipt = Option.map (fun row -> row.Keeper_execution_receipt.json) turn.receipt in
   let sandbox_kind =
     match latest_receipt with
     | Some receipt ->
@@ -615,11 +484,10 @@ let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~latest_re
     [
       ("completion_contract_result", Json_util.string_opt_to_json completion_contract_result);
       ( "runtime_lane_observation",
-        match latest_receipt with
+        match turn.receipt with
         | None -> `Null
-        | Some receipt ->
-            Keeper_execution_receipt.runtime_lane_observation_of_receipt_json receipt
-            |> Keeper_execution_receipt.runtime_lane_observation_to_yojson );
+        | Some row ->
+            Keeper_execution_receipt.runtime_lane_observation_to_yojson (Lazy.force row.lane) );
       ( "provider_attempt_count",
         match runtime_attempt_count with
         | Some value -> `Int value
@@ -669,7 +537,7 @@ let runtime_blocker_timeline_event ~observed_at_unix ~meta ~next_human_action
          ~next_human_action ~observation_only ())
 
 (* The cause of the state the snapshot reports. An active runtime blocker is
-   that cause, by the same rule [latest_terminal_reason_opt] applies to the
+   that cause, by the same rule [project_turn] applies to the
    terminal reason; a success recorded before it does not explain an Alert.
    Without a blocker it is the newest event. *)
 let latest_causal_event_of ~blocker_event timeline =
@@ -677,21 +545,26 @@ let latest_causal_event_of ~blocker_event timeline =
   | Some event -> event
   | None -> latest_causal_from_timeline timeline
 
-let latest_causal_event_summary ~observed_at_unix ~meta ~latest_decision
-    ~latest_receipt ~latest_tool_call ~latest_approval_audit
+let turn_events (turn : Turn.t) =
+  [ turn.terminal_event
+  ; Option.bind turn.decision decision_timeline_event
+  ; Option.bind turn.receipt (fun row -> receipt_timeline_event row.json)
+  ]
+  |> List.filter_map Fun.id
+;;
+
+let latest_causal_event_summary ~observed_at_unix ~meta ~turn
+    ~latest_tool_call ~latest_approval_audit
     ~runtime_blocker ~next_human_action =
   let blocker_event =
     runtime_blocker_timeline_event ~observed_at_unix ~meta ~next_human_action
       runtime_blocker
   in
-  [
-    terminal_reason_timeline_event ~latest_decision ~latest_receipt;
-    Option.bind latest_decision decision_timeline_event;
-    Option.bind latest_receipt receipt_timeline_event;
-    Option.bind latest_tool_call tool_call_timeline_event;
-    Option.bind latest_approval_audit approval_event_timeline_event;
-  ]
-  |> List.filter_map Fun.id
+  turn_events turn
+  @ List.filter_map Fun.id
+      [ Option.bind latest_tool_call tool_call_timeline_event
+      ; Option.bind latest_approval_audit approval_event_timeline_event
+      ]
   |> sort_timeline_events
   |> fun events -> latest_causal_event_of ~blocker_event (`List events)
 
@@ -705,6 +578,7 @@ let approval_audit_rows_or_fail = function
 
 type 'entries raw_observations =
   { registry_entry : Keeper_registry.registry_entry option
+  ; turn : Turn.t
   ; latest_decision : Yojson.Safe.t option
   ; latest_tool_call : Yojson.Safe.t option
   ; latest_receipt : Yojson.Safe.t option
@@ -726,7 +600,6 @@ type raw_snapshot =
 
 let collect_raw_observations ~read_pending ~read_approval_audit
     ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
   let latest_tool_call = latest_tool_call_json ~keeper_name:meta.name in
   let recent_approval_audit_rows =
     read_approval_audit meta.name
@@ -738,6 +611,9 @@ let collect_raw_observations ~read_pending ~read_approval_audit
     | [] -> None
   in
   let pending_approval_projection = read_pending ~keeper_name:meta.name in
+  (* Finish unrelated reads before sampling the two turn records. They
+     still advance independently, so [Turn.select] checks their identities. *)
+  let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
   let registry_entry = Keeper_registry.get ~base_path:config.base_path meta.name in
   let { Keeper_status_bridge.blocker = runtime_blocker; fault; keepalive_running; receipt } =
     Keeper_status_bridge.read_runtime config meta ~registry_entry
@@ -745,9 +621,13 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   let latest_receipt =
     Option.map (fun row -> row.Keeper_execution_receipt.json) receipt.row
   in
+  let turn =
+    Turn.select ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+      ~decision:latest_decision ~receipt:receipt.row
+  in
   let attention =
     Keeper_status_bridge.attention_of_surface_reading
-      ~disposition:(Option.bind latest_receipt receipt_operator_disposition)
+      ~disposition:turn.disposition
       ~keepalive_running ~meta fault
       (approval_queue_attention_of_projection
          ~base_path:config.base_path
@@ -755,6 +635,7 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   in
   let observed_at_unix = Time_compat.now () in
   ( { registry_entry
+    ; turn
     ; latest_decision
     ; latest_tool_call
     ; latest_receipt
@@ -767,39 +648,47 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   , recent_approval_audit_rows )
 ;;
 
-let summary_json_of_raw ~(meta : keeper_meta) (raw : _ raw_observations) =
-  let latest_receipt_for_runtime_state =
-    current_receipt_for_runtime_state
-      ~runtime_blocker:(blocker_surface raw.runtime_blocker) raw.latest_receipt
+(* Registry failures are current even when no turn wrote them. Keep the
+   original rows for inspection, but never fill a field of one completed
+   turn from a different one. Both public views use this projection. *)
+let project_turn ~meta (raw : _ raw_observations) =
+  let runtime_blocker = blocker_surface raw.runtime_blocker in
+  let terminal, next_action, receipt_operator_disposition =
+    match runtime_blocker with
+    | Some blocker ->
+      let reason = terminal_reason_of_runtime_blocker blocker in
+      Some reason, reason.next_action, None
+    | None -> raw.turn.terminal, raw.turn.next_action, raw.turn.disposition
   in
-  let latest_terminal_reason =
-    latest_terminal_reason_opt
-      ~runtime_blocker:(blocker_surface raw.runtime_blocker)
-      ~latest_decision:raw.latest_decision ~latest_receipt:raw.latest_receipt
+  let model =
+    Trust_core.decide
+      { approval_queue = approval_queue_state_of_projection raw.pending_approval_projection
+      ; runtime_blocker_class =
+          Option.map (fun blocker -> blocker.Keeper_status_bridge.blocker_class) runtime_blocker
+      ; receipt_operator_disposition
+      ; status_attention = raw.attention
+      ; terminal_next_human_action = next_action
+      }
   in
-  let latest_terminal_reason_json =
-    latest_terminal_reason
-    |> Option.map Keeper_turn_terminal.to_json
-    |> Option.value ~default:`Null
-  in
-  let latest_next_action =
-    Option.bind latest_terminal_reason (fun reason -> reason.next_action)
-  in
-  let trust_model =
-    trust_model_of_observations
-      ~pending_approval_projection:raw.pending_approval_projection
-      ~runtime_blocker:(blocker_surface raw.runtime_blocker)
-      ~latest_receipt:latest_receipt_for_runtime_state
-      ~latest_next_action ~attention:raw.attention
-  in
-  let execution_summary =
-    execution_summary_json ~meta ~latest_receipt:raw.latest_receipt
-  in
-  let approval_state =
+  let approval =
     approval_state_json
       ~pending_approval_projection:raw.pending_approval_projection
       ~latest_approval_audit:raw.latest_approval_audit
   in
+  let fields =
+    trust_model_json_fields model
+    @ [ "approval_queue_state", raw.pending_approval_projection.state
+      ; "approval", approval
+      ; "execution", execution_summary_json ~meta ~turn:raw.turn
+      ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
+      ; "latest_next_action", Json_util.string_opt_to_json next_action
+      ]
+  in
+  model, fields
+;;
+
+let summary_json_of_raw ~(meta : keeper_meta) (raw : _ raw_observations) =
+  let trust_model, fields = project_turn ~meta raw in
   let latest_causal_event =
     match
       approval_queue_unavailable_timeline_event
@@ -809,22 +698,14 @@ let summary_json_of_raw ~(meta : keeper_meta) (raw : _ raw_observations) =
     | Some event -> event
     | None ->
         latest_causal_event_summary ~observed_at_unix:raw.observed_at_unix
-          ~meta ~latest_decision:raw.latest_decision
-          ~latest_receipt:raw.latest_receipt
+          ~meta ~turn:raw.turn
           ~latest_tool_call:raw.latest_tool_call
           ~latest_approval_audit:raw.latest_approval_audit
           ~runtime_blocker:raw.runtime_blocker
           ~next_human_action:trust_model.next_human_action
   in
-  `Assoc
-    (trust_model_json_fields trust_model
-     @ [ ("approval_queue_state", raw.pending_approval_projection.state)
-       ; ("approval", approval_state)
-       ; ("execution", execution_summary)
-       ; ("latest_terminal_reason", latest_terminal_reason_json)
-       ; ("latest_next_action", Json_util.string_opt_to_json latest_next_action)
-       ; ("latest_causal_event", latest_causal_event)
-       ])
+  `Assoc (fields @ [ "latest_causal_event", latest_causal_event ])
+;;
 
 let effective_meta_for_trust
     ~(profile_snapshot : Keeper_types_profile.keeper_profile_snapshot option)
@@ -887,7 +768,7 @@ let summary_json ~config ~meta = (summary_observation ~config ~meta).json
 
 let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
     ~recent_approval_audit_rows ~recent_transition_rows ~meta
-    ~latest_decision ~latest_receipt ~latest_tool_call
+    ~turn ~latest_tool_call
     ~latest_approval_audit ~runtime_blocker ~next_human_action
     ~pending_approval_projection =
   let tool_events =
@@ -898,22 +779,6 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
   in
   let transition_events =
     List.filter_map transition_timeline_event recent_transition_rows
-  in
-  let decision_events =
-    (match latest_decision with
-     | Some json -> [ decision_timeline_event json ]
-     | None -> [])
-    |> List.filter_map Fun.id
-  in
-  let receipt_events =
-    (match latest_receipt with
-     | Some receipt -> [ receipt_timeline_event receipt ]
-     | None -> [])
-    |> List.filter_map Fun.id
-  in
-  let terminal_reason_events =
-    [ terminal_reason_timeline_event ~latest_decision ~latest_receipt ]
-    |> List.filter_map Fun.id
   in
   let blocker_events =
     runtime_blocker_timeline_event ~observed_at_unix ~meta ~next_human_action
@@ -955,8 +820,8 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
           pending_approval_projection;
       ]
   in
-  tool_events @ approval_events @ transition_events @ terminal_reason_events
-  @ decision_events @ receipt_events @ blocker_events @ live_pending_events
+  tool_events @ approval_events @ transition_events @ turn_events turn
+  @ blocker_events @ live_pending_events
   @ approval_queue_state_events
   @ (List.filter_map Fun.id [ latest_tool_call_event; latest_approval_event ])
   |> List.fold_left dedupe []
@@ -998,48 +863,11 @@ let collect_raw_snapshot_with_pending_reader
 
 let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
   let observations = raw.observations in
-  let latest_receipt_for_runtime_state =
-    current_receipt_for_runtime_state
-      ~runtime_blocker:(blocker_surface observations.runtime_blocker)
-      observations.latest_receipt
-  in
-  let latest_terminal_reason =
-    latest_terminal_reason_opt
-      ~runtime_blocker:(blocker_surface observations.runtime_blocker)
-      ~latest_decision:observations.latest_decision
-      ~latest_receipt:observations.latest_receipt
-  in
-  let latest_terminal_reason_json =
-    latest_terminal_reason
-    |> Option.map Keeper_turn_terminal.to_json
-    |> Option.value ~default:`Null
-  in
-  let latest_next_action =
-    Option.bind latest_terminal_reason (fun reason -> reason.next_action)
-  in
-  let selected_model =
-    selected_model_of_latest_decision_or_receipt observations.latest_decision
-      observations.latest_receipt
-  in
+  let trust_model, fields = project_turn ~meta observations in
   let runtime_phase =
     match observations.registry_entry with
     | Some entry -> `String (Keeper_state_machine.phase_to_string entry.phase)
     | None -> `Null
-  in
-  let trust_model =
-    trust_model_of_observations
-      ~pending_approval_projection:observations.pending_approval_projection
-      ~runtime_blocker:(blocker_surface observations.runtime_blocker)
-      ~latest_receipt:latest_receipt_for_runtime_state ~latest_next_action
-      ~attention:observations.attention
-  in
-  let approval_state =
-    approval_state_json
-      ~pending_approval_projection:observations.pending_approval_projection
-      ~latest_approval_audit:observations.latest_approval_audit
-  in
-  let execution_summary =
-    execution_summary_json ~meta ~latest_receipt:observations.latest_receipt
   in
   (* An unreadable tool-call index leaves the timeline without tool events
      and says so in [recent_tool_calls_unavailable] below; before, the same
@@ -1056,8 +884,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
       ~recent_tool_call_rows
       ~recent_approval_audit_rows:raw.recent_approval_audit_rows
       ~recent_transition_rows:raw.recent_transition_rows ~meta
-      ~latest_decision:observations.latest_decision
-      ~latest_receipt:observations.latest_receipt
+      ~turn:observations.turn
       ~latest_tool_call:observations.latest_tool_call
       ~latest_approval_audit:observations.latest_approval_audit
       ~runtime_blocker:observations.runtime_blocker
@@ -1078,9 +905,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
      ; ( "turn_id"
        , match
            latest_turn_id ~registry_entry:observations.registry_entry
-             ~latest_decision:observations.latest_decision
-             ~latest_tool_call:observations.latest_tool_call
-             ~latest_receipt:observations.latest_receipt
+             ~turn:observations.turn ~latest_tool_call:observations.latest_tool_call
          with
          | Some turn_id -> `Int turn_id
          | None -> `Null )
@@ -1088,7 +913,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
      ; ( "current_task_id"
        , Json_util.string_opt_to_json
            (Keeper_runtime_contract.current_task_id_opt meta) )
-     ; ("active_model", Json_util.string_opt_to_json selected_model)
+     ; ("active_model", Json_util.string_opt_to_json observations.turn.selected_model)
      ; ("runtime_contract", raw.runtime_contract)
      ; ( "runtime_blockers"
        , `Assoc
@@ -1096,13 +921,8 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
               (blocker_surface observations.runtime_blocker)) )
      ; ("recent_tool_calls_unavailable", recent_tool_calls_unavailable)
      ]
-     @ trust_model_json_fields trust_model
-     @ [ ("approval_queue_state", observations.pending_approval_projection.state)
-       ; ("approval", approval_state)
-       ; ("execution", execution_summary)
-       ; ("latest_terminal_reason", latest_terminal_reason_json)
-       ; ("latest_next_action", Json_util.string_opt_to_json latest_next_action)
-       ; ( "pending_approval_count"
+     @ fields
+     @ [ ( "pending_approval_count"
          , match observations.pending_approval_projection.count with
            | Some count -> `Int count
            | None -> `Null )

@@ -1133,6 +1133,54 @@ let default_post_ephemeral ~(app : gateway_app) ~authorize ~clock ~channel_id ~u
     ~text ()
   |> Result.map_error (Format.asprintf "slack rest error: %a" Slack_rest_client.pp_error)
 
+let question_notice ~(app : gateway_app) ~clock ?post_ephemeral ?authorize (press : Slack_ask_choice.press)
+    (outcome : Keeper_ask_interaction.outcome) =
+  let failed () = Log.Server.warn "Slack question notice unavailable keeper=%s" app.keeper_name in
+  try
+    let authorize =
+      match authorize, outcome with
+      | Some check, _ -> check
+      (* These two notices disclose no answer. The verified click fixes the
+         recipient and thread. Recheck the installation on each attempt even
+         when the account records that prevented intake are still unreadable. *)
+      | None, (Not_authorized | Retry) -> refusal_notice app
+      | None, (Recorded | Already_answered | Withdrawn | Not_this_message | Invalid_answer
+              | Unconfirmed) ->
+        private_follow_up app ~sender_team_id:(Some press.user_team_id) ~user_id:press.user_id
+          (fun ~operator_keeper:_ -> Connector_laws.Question_receipt)
+    in
+    let send = Option.value post_ephemeral ~default:(default_post_ephemeral ~app ~clock) in
+    match send ~authorize ~channel_id:press.channel_id ~user_id:press.user_id
+            ?thread_ts:press.thread_ts ~text:(Keeper_ask_interaction.notice outcome) () with
+    | Ok () -> ()
+    | Error _ -> failed ()
+  with exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    failed ()
+
+(* Socket Mode has already acknowledged question controls. The host may
+   have recorded the answer before failing, so never submit it a second
+   time or expose the exception, selected labels or message body. *)
+let after_question_ack ~(app : gateway_app) ~bot_user_id ~clock ?post_ephemeral submit event =
+  match (event : Gw.slack_event) with
+  | Gw.Question_submitted press ->
+    let failed () =
+      Log.Server.warn "Slack question outcome unavailable after ACK keeper=%s" app.keeper_name;
+      if bot_user_id = Some press.bot_user_id && String.equal app.team_id press.team_id
+         && String.equal app.team_id press.user_team_id && installation_current app ()
+      then question_notice ~app ~clock ?post_ephemeral press Unconfirmed;
+      Ok (Gw.Intentionally_ignored Gw.Observational_event)
+    in
+    (match submit event with
+     | Ok _ as result -> result
+     | Error _ -> failed ()
+     | exception exn ->
+       Llm_provider.Reserved_exn.reraise_if_reserved exn;
+       failed ())
+  | Gw.Message_create _ | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+  | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+  | Gw.App_context_changed _ | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> submit event
+
 let tool_approval_decision_of_slack = function
   | Slack_tool_approval.Approve -> Keeper_tool_approval_registry.Approve
   | Slack_tool_approval.Deny -> Keeper_tool_approval_registry.Deny
@@ -2138,37 +2186,36 @@ let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_direct
       Answer.slack ~base_path:base_dir ~keeper_name ~app_team_id:app.team_id ~bot_user_id
         ~role ~now:(Eio.Time.now clock) press
     in
-    let text = Answer.notice outcome in
-    let authorize =
-      private_follow_up app ~sender_team_id:(Some press.user_team_id) ~user_id:press.user_id
-        (fun ~operator_keeper:_ -> Connector_laws.Question_receipt)
-    in
-    let notify () =
-      let post_ephemeral =
-        match outcome with
-        (* A refusal or failed intake discloses no answer. Recheck the
-           installation even when the account records are unavailable. *)
-        | Answer.Not_authorized | Retry -> ephemeral (refusal_notice app)
-        | Recorded | Already_answered | Withdrawn | Not_this_message | Invalid_answer
-        | Unconfirmed -> ephemeral authorize
-      in
-      match post_ephemeral ~channel_id:press.channel_id ~user_id:press.user_id
-              ?thread_ts:press.thread_ts ~text () with
-      | Ok () -> ()
-      | Error _ -> Log.Server.warn "Slack question notice unavailable keeper=%s" keeper_name
-    in
+    let notify ?authorize () = question_notice ~app ~clock ?post_ephemeral ?authorize press outcome in
     if Answer.closed outcome then (
-      let edit = edit authorize in
-      let section value =
-        `Assoc [ "type", `String "section"; "text",
-          `Assoc [ "type", `String "plain_text"; "text", `String value; "emoji", `Bool false ] ]
+      let authorize () =
+        (* A second update can follow a failed notification or rate-limit wait.
+           The closed question still has to belong to this exact message. *)
+        match Keeper_ask_store.same_delivery ~base_path:base_dir ~keeper_name
+                ~ask_id:press.ask_id ~message_id:press.message_ts with
+        | Error _ | Ok false -> false
+        | Ok true ->
+          (match Keeper_ask_store.rows_result ~base_path:base_dir ~keeper_name with
+           | Error _ | Ok Missing_log -> false
+           | Ok (Stored_rows rows) ->
+             match List.assoc_opt press.ask_id rows with
+             | None | Some (_, Open) -> false
+             | Some (ask, (Answered_by _ | Withdrawn_because _)) ->
+               match role ask.continuation with
+               | Error () -> false
+               | Ok who ->
+                 let same_conversation = Keeper_ask_slack_message.same_conversation
+                     ~app_team_id:app.team_id ~channel_id:press.channel_id ~thread_ts:press.thread_ts
+                     ask.continuation in
+                 Connector_laws.permit_delivery who same_conversation Connector_laws.Question_receipt)
       in
-      match edit ~channel_id:press.channel_id ~ts:press.message_ts ~text
-              ~blocks:[ section press.body; section text ] with
-      | Ok () -> ()
-      | Error _ ->
-        Log.Server.warn "Slack question settled but message edit failed keeper=%s" keeper_name;
-        notify ())
+      let question_edit = Option.map (fun send ~channel_id ~ts ~text ~blocks ->
+          send ~channel_id ~ts ~text ~blocks |> Result.map_error (fun reason -> Slack_rest_client.Other reason))
+          edit_message in
+      if not (Keeper_ask_slack_message.retire_controls ?edit:question_edit ~clock
+                ~token:app.bot_token ~authorize ~channel_id:press.channel_id ~ts:press.message_ts
+                ~body:press.body ~notice:(Answer.notice outcome) ~on_failure:(notify ~authorize) ()) then
+        Log.Server.warn "Slack question settled but message edit failed keeper=%s" keeper_name)
     else notify ();
     (match outcome with
      | Recorded -> Ok Gw.Durable_accepted
@@ -2503,6 +2550,7 @@ let keeper_bot_identity ~clock ~bot_token ~on_scopes =
   |> Result.map (fun bot -> bot.Server_slack_open_call.identity)
 
 module For_testing = struct
+  let after_question_ack = after_question_ack
   let from_current_socket = from_current_socket
   let submit_event = submit_event ?prior_join:None
   let with_sender_team = with_sender_team
@@ -2549,9 +2597,10 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
     ~reconnect_waits:(reconnect_waits ())
     ~trigger_policy:current_trigger_policy
     ~on_event:
-      (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
-         submit_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress
-           ~dispatch_for_delivery ~clock ~base_dir ev))
+      (after_question_ack ~app ~clock ~bot_user_id
+         (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
+            submit_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress
+              ~dispatch_for_delivery ~clock ~base_dir ev)))
     ~on_ambient:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
          submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress

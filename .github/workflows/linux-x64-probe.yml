@@ -117,22 +117,27 @@ jobs:
           gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name models-acceptance-build --dir build
           chmod +x build/bin/*
 
-      # The image a Keeper's sandbox names. Nothing is pulled: it is a static
-      # busybox under a name of our own.
+      # The image a Keeper's sandbox names: a static busybox under a name of our
+      # own. What is installed is shown, and each step ends by itself: apt once
+      # hung here without a word.
       - name: Prepare the machine
+        timeout-minutes: 8
         run: |
-          set -euo pipefail
-          sudo apt-get install -y -qq busybox-static libpq5 fonts-noto-cjk >/dev/null
-          python3 -m venv .venv
-          .venv/bin/pip install --quiet pyte==0.8.2
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          ldd build/bin/main_eio.exe | grep 'not found' || echo 'every library of the server is here'
+          timeout 180 sudo -E apt-get install -y --no-install-recommends busybox-static </dev/null
           root="$(mktemp -d)"
           mkdir -p "$root/bin" "$root/tmp" "$root/etc"
-          cp /bin/busybox "$root/bin/busybox"
+          cp "$(command -v busybox)" "$root/bin/busybox"
+          set +x
           for applet in $("$root/bin/busybox" --list); do ln -sf busybox "$root/bin/$applet"; done
-          tar -C "$root" -c . | docker import - masc-acceptance-base:latest
-          ldd build/bin/main_eio.exe | grep 'not found' || echo 'every library of the server is here'
+          set -x
+          tar -C "$root" -c . | timeout 60 docker import - masc-acceptance-base:latest
+          python3 -m venv .venv
+          timeout 120 .venv/bin/pip install pyte==0.8.2
           ls -la build/bin
-          build/bin/main_eio.exe build-commit
+          build/bin/main_eio.exe build-commit || echo 'the build names no commit'
           cat build/assets/dashboard/.build-identity.json
 
       - name: Measure

@@ -682,6 +682,14 @@ let handle
       ~result:(Some result)
       ~usage_resolution:(Some usage_resolution)
       ());
+  Option.iter
+    (fun (answered : Runtime_observation.runtime_observation) ->
+       Keeper_turn_pulse.note_answer
+         ~base_path:config.Workspace.base_path
+         ~keeper_name:meta.name
+         ~at:(Time_compat.now ())
+         ~runtime_id:answered.runtime_id)
+    result.Keeper_agent_run.runtime_observation;
   (* A direct turn counts in the pulse right after its decision row, so a
      later step that raises cannot leave a row the seed counts but the live
      pulse missed. A failed direct request writes no decision row (#49984),

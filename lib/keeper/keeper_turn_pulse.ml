@@ -29,9 +29,15 @@ type slot =
   ; causes : causes
   }
 
+type answer =
+  { at : float
+  ; runtime_id : string
+  }
+
 type pulse =
   { known_since : float
   ; slots : slot list
+  ; last_answer : answer option
   }
 
 let slot_seconds = 1800
@@ -89,9 +95,16 @@ let add_to_pulse pulse ~at ~cause outcome =
     | [] -> starts_at
   in
   let horizon = newest_slot - window_seconds in
-  { known_since = Float.max pulse.known_since (float_of_int horizon)
+  { pulse with
+    known_since = Float.max pulse.known_since (float_of_int horizon)
   ; slots = List.filter (fun slot -> slot.starts_at >= horizon) slots
   }
+;;
+
+let add_answer pulse answer =
+  match pulse.last_answer with
+  | Some known when known.at > answer.at -> pulse
+  | Some _ | None -> { pulse with last_answer = Some answer }
 ;;
 
 module Key = struct
@@ -130,19 +143,27 @@ let logged_schedule : Keeper_turn_log.stimulus -> bool = function
   | Patchbay_event _ -> false
 ;;
 
-let record ~base_path ~keeper_name ~at ?cause outcome =
+let update ~base_path ~keeper_name ~at change =
   let key = base_path, keeper_name in
   let rec loop () =
     let current = Atomic.get state in
     let existing =
       match KeyMap.find_opt key current with
       | Some pulse -> pulse
-      | None -> { known_since = at; slots = [] }
+      | None -> { known_since = at; slots = []; last_answer = None }
     in
-    let next = KeyMap.add key (add_to_pulse existing ~at ~cause outcome) current in
+    let next = KeyMap.add key (change existing) current in
     if Atomic.compare_and_set state current next then () else loop ()
   in
   loop ()
+;;
+
+let record ~base_path ~keeper_name ~at ?cause outcome =
+  update ~base_path ~keeper_name ~at (fun pulse -> add_to_pulse pulse ~at ~cause outcome)
+;;
+
+let note_answer ~base_path ~keeper_name ~at ~runtime_id =
+  update ~base_path ~keeper_name ~at (fun pulse -> add_answer pulse { at; runtime_id })
 ;;
 
 let get ~base_path ~keeper_name = KeyMap.find_opt (base_path, keeper_name) (Atomic.get state)
@@ -212,6 +233,7 @@ type sample =
   { at : float
   ; outcome : outcome
   ; cause : cause option
+  ; answered_by : string option
   }
 
 (* Every decision row carries [ts_unix]. A row of any event shows the log was
@@ -281,8 +303,16 @@ let sample_of_row ~schedule_of_turn ~at json =
        | None -> None)
     | None -> None
   in
+  (* The row of a failed turn names the runtime it failed on. *)
+  let answered_by =
+    match outcome with
+    | Some Turn_ok ->
+      Option.bind (Json_util.get_object json "provider_context") (fun context ->
+        Json_util.get_string context "executed_runtime_id")
+    | Some (Turn_rested | Turn_failed) | None -> None
+  in
   match Json_util.get_string json "event", outcome, cause with
-  | Some "turn", Some outcome, Some cause -> Some { at; outcome; cause }
+  | Some "turn", Some outcome, Some cause -> Some { at; outcome; cause; answered_by }
   | _ -> None
 ;;
 
@@ -369,8 +399,11 @@ let read_tail ~site ~item ~now ~window_start path =
 
 let pulse_of_samples ~known_since samples =
   List.fold_left
-    (fun pulse sample -> add_to_pulse pulse ~at:sample.at ~cause:sample.cause sample.outcome)
-    { known_since; slots = [] }
+    (fun pulse { at; outcome; cause; answered_by } ->
+       let pulse = add_to_pulse pulse ~at ~cause outcome in
+       Option.fold answered_by ~none:pulse ~some:(fun runtime_id ->
+         add_answer pulse { at; runtime_id }))
+    { known_since; slots = []; last_answer = None }
     (List.rev samples)
 ;;
 

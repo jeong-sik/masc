@@ -237,6 +237,22 @@ test('the sound of a Cubase track stays with the track of its name when the CPR 
   assert.deepEqual(again.tracks.map(track => [track.name, track.sound?.program]), [['Vox', 53], ['Pad', undefined], ['Vox', 54], ['Vox', undefined]])
 })
 
+test('notes that come to overlap in Cubase keep the sound of their track', async t => {
+  const root = await library(t), sound = { program: 4, level: 70 }
+  const held = [w => w.note(0, 60, 100, 480), w => w.note(240, 60, 100, 480)]
+  const song = notes => oneTrack(w => notes.map(note => () => note(w))).toString('base64')
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: song(held.slice(0, 1)) })
+  let state = await studioCommand(root, { op: 'save', id: made.id, revision: made.revision, sounds: { [made.tracks[0].id]: sound } })
+  const reimport = async notes => {
+    state = await studioCommand(root, { op: 'reimport', id: made.id, revision: state.revision, name: 'song.cpr', data: song(notes) })
+    return state.tracks.map(track => [track.name, track.sound])
+  }
+  assert.deepEqual(await reimport(held), [['Keys', sound], ['Keys (2)', sound]])
+  // A layer that is already there keeps what was chosen for it, also nothing.
+  state = await studioCommand(root, { op: 'save', id: made.id, revision: state.revision, sounds: { [state.tracks[0].id]: sound } })
+  assert.deepEqual(await reimport(held), [['Keys', sound], ['Keys (2)', undefined]])
+})
+
 test('a reimported revision shows the name and warnings of its own CPR', async t => {
   const root = await library(t)
   const overlapping = oneTrack(w => [() => w.note(0, 60, 100, 480), () => w.note(240, 60, 100, 480)])

@@ -558,7 +558,8 @@ export function parseSmfBytes(
 
       const eventKind = status & 0xf0
       const channel = synthChannel(port, status & 0x0f)
-      const isFurtherKit = port > 0 && (status & 0x0f) === PERCUSSION_CHANNEL
+      const isDrums = (status & 0x0f) === PERCUSSION_CHANNEL
+      const isFurtherKit = port > 0 && isDrums
       const tick = absTick
 
       if (eventKind === 0x90 || eventKind === 0x80) {
@@ -574,12 +575,14 @@ export function parseSmfBytes(
         }
         const event = new Event(trackIdx, tick, channel, key, vel)
         queue(tick, () => midiFile.addEvent(event))
+        // The notation shows pitches, and the keys of drums are none.
+        if (isDrums) continue
         const noteKey = `${channel}:${key}`
         if (eventKind === 0x90 && vel > 0) {
           const prev = activeNotes.get(noteKey)
           if (prev) {
             const dur = Math.max(1, absTick - prev.start)
-            if (channel !== 9 && previewNotes.length < 96) {
+            if (previewNotes.length < 96) {
               previewNotes.push({ start: prev.start, duration: dur, key })
             }
           }
@@ -589,7 +592,7 @@ export function parseSmfBytes(
           if (started) {
             activeNotes.delete(noteKey)
             const dur = Math.max(1, absTick - started.start)
-            if (channel !== 9 && previewNotes.length < 96) {
+            if (previewNotes.length < 96) {
               previewNotes.push({ start: started.start, duration: dur, key })
             }
           }
@@ -628,11 +631,9 @@ export function parseSmfBytes(
 
     // Estimate preview notation for an unpaired attack on this track.
     for (const [noteKey, started] of activeNotes) {
-      const [chStr, keyStr] = noteKey.split(':')
-      const channel = Number(chStr)
-      const key = Number(keyStr)
+      const key = Number(noteKey.split(':')[1])
       const dur = Math.max(division / 4, absTick - started.start)
-      if (channel !== 9 && previewNotes.length < 96) {
+      if (previewNotes.length < 96) {
         previewNotes.push({ start: started.start, duration: dur, key })
       }
     }

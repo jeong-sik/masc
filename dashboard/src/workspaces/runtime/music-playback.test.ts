@@ -58,6 +58,7 @@ async function studio(song: { id: string }, firstTrack: string) {
     loadSoundFont: async () => new Uint8Array(),
     previewMidi: (_channel: number, sound: unknown) => { previews.push(sound); return { notes: [] } },
     readSmf: (bytes: Uint8Array) => midiSourcePattern(importMidiSource(bytes)),
+    swapSong: (synth: { loadMidiFile(song: Performance): void }, song: Performance) => synth.loadMidiFile(song),
     createSynth() {
       let changed: (event: { state: number }) => void = () => {}
       return {
@@ -100,8 +101,9 @@ it('plays, mutes and edits an opened song without asking the host again', async 
 })
 
 it('plays a track with the instrument and volume chosen for it, and saves them', async () => {
-  // Both tracks are on one channel, as many MIDI files have them.
-  const midi = midiSourceFromTracks([track(0, 'Bass', 40), track(0, 'Keys', 72)], { ppq: 480 })
+  // Both tracks are on one channel, as many MIDI files have them, and the file sets its volume and pan.
+  const mix = [[7, 80], [10, 20]].map(([controller, value]) => ({ tick: 0, kind: 'channel', bytes: [0xb0, controller, value] }))
+  const midi = midiSourceFromTracks([[...mix, ...track(0, 'Bass', 40)], track(0, 'Keys', 72)], { ppq: 480 })
   const { field, files, previews, command } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
     ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
   const choose = (id: string, value: string) => {
@@ -109,24 +111,36 @@ it('plays a track with the instrument and volume chosen for it, and saves them',
     field(id).dispatchEvent(new Event('change'))
   }
   choose('program', '33')
-  await vi.waitFor(() => expect(previews.at(-1)).toEqual({ program: 33, level: 100, pan: 64 }))
+  await vi.waitFor(() => expect(previews.at(-1)).toEqual({ program: 33, level: 80, pan: 20 }))
+  // Each change is heard at once, also while a range repeats.
+  field('loopB').value = '2'
+  field('loop').click()
   field('play').click()
-  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, undefined], [72, undefined, undefined]]))
+  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, 80], [72, undefined, 80]]))
   choose('level', '50')
-  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, 50], [72, undefined, undefined]]))
+  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, 40], [72, undefined, 80]]))
   field('undo').click()
-  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, undefined], [72, undefined, undefined]]))
+  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, 80], [72, undefined, 80]]))
   expect(field('level').value).toBe('100')
   field('save').click()
   await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ op: 'save', sounds: { 'track-0-0': { program: 33 } } })))
 })
 
-it('plays a new part before it is saved, and gives a phrase no second drum part', async () => {
+it('plays a new part before it is saved, and gives a phrase file no second drum part', async () => {
   const kit = { id: 'kit', name: 'Kit', channel: 9, program: 0, level: 30, pan: 0, muted: false, solo: false,
     notes: [{ id: 'snare', pitch: 38, tick: 0, duration: 240, velocity: 90 }] }
   const midi = midiSourceFromTracks([[{ tick: 1920, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
-  const { host, field, heard } = await studio({ id: 'phrase', title: 'Phrase', revision: 'r1', kind: 'phrase', source: null, midi,
-    ...describePerformance({ kind: 'midi' }, midi), tracks: [], parts: [kit] }, 'Kit')
+  const phrase = { title: 'Phrase', revision: 'r1', kind: 'phrase', source: null, midi,
+    ...describePerformance({ kind: 'midi' }, midi), tracks: [], parts: [kit] }
+  const song = await studio({ id: 'song', ...phrase }, 'Kit')
+  song.field('instrument').value = 'drums'
+  song.field('addTrack').click()
+  await vi.waitFor(() => expect(song.field('trackName').textContent).toBe('Drums'))
+  expect(song.host.querySelectorAll('[aria-label$="음소거"]')).toHaveLength(2)
+  close?.()
+  song.host.remove()
+
+  const { host, field, heard } = await studio({ id: 'native-phrase', ...phrase }, 'Kit')
   const add = (instrument: string) => {
     field('instrument').value = instrument
     field('addTrack').click()

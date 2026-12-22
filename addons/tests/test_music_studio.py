@@ -31,6 +31,14 @@ class StudioLaneTest(unittest.TestCase):
                                  "--project-root", str(self.root)], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, text=True)
 
+    def companion_without_writer(self):
+        shim = Path(self.scratch.name) / "interrupted"
+        shim.mkdir()
+        for entry in COMPANION.iterdir():
+            if entry.name != "studio-command.mjs":
+                (shim / entry.name).symlink_to(entry)
+        return shim
+
     def shutdown(self):
         self.worker.stdin.close()
         self.worker.wait(timeout=20)
@@ -352,8 +360,8 @@ process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(scor
         drum_id = drums["structuredContent"]["result"]["part_id"]
         saved = self.editor("open", id=song["id"])
         kit = next(p for p in saved["parts"] if p["id"] == drum_id)
-        self.assertEqual((kit["channel"], kit["notes"][0]["pitch"]), (9, 36))
-        self.assertNotIn("program", kit)
+        # The score has no drums, whose kit these could share.
+        self.assertEqual((kit["channel"], kit["program"], kit["notes"][0]["pitch"]), (9, 0, 36))
         self.assertEqual(self.editor("export", id=song["id"], format="original")["data"], gp)
 
         selected = {**target, "request_id": "gp-bars-1-2"}
@@ -425,8 +433,7 @@ process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(scor
 
         # The writer commits but exits without handing the receipt to the worker.
         self.shutdown()
-        shim = Path(self.scratch.name) / "interrupted"
-        shim.mkdir()
+        shim = self.companion_without_writer()
         module = json.dumps((COMPANION / "studio-command.mjs").as_uri())
         (shim / "studio-command.mjs").write_text(
             f"export {{ savedArrangementRevision }} from {module}\nimport {{ studioCommand as run }} from {module}\n"
@@ -571,8 +578,7 @@ process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(scor
 
         # Stop the bridge after a real commit, before the Lane can receive its reply.
         self.shutdown()
-        shim = Path(self.scratch.name) / "interrupted"
-        shim.mkdir()
+        shim = self.companion_without_writer()
         module = json.dumps((COMPANION / "studio-command.mjs").as_uri())
         (shim / "studio-command.mjs").write_text(
             f"import {{ studioCommand as run }} from {module}\n"

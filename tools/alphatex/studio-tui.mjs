@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { normalizeParts, validatePartRoutes } from './studio-performance.mjs'
+import { newPartSound, normalizeParts, validatePartRoutes } from './studio-performance.mjs'
 import { studioCommand } from './studio-command.mjs'
 import { saveStudioFromTui } from './studio-tui-commands.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
@@ -115,10 +115,7 @@ export async function viewStudio(project, options) {
     draft = next.draft; current = next.current; trackId = next.trackId
   }
   async function addPart(name, kind) {
-    const used = new Set(tracks().flatMap(t => t.channels ?? [t.channel]))
-    const channel = kind === 'drums' ? 9 : Array.from({ length: 16 }, (_, i) => i).find(i => i !== 9 && !used.has(i))
-    if (channel === undefined) throw new Error('All melodic MIDI channels are in use')
-    const part = { id: randomUUID(), name, channel, ...(kind === 'bass' ? { program: 33 } : {}), notes: [] }
+    const part = { id: randomUUID(), name, ...newPartSound(current, kind === 'drums', kind === 'bass' ? 33 : 0), notes: [] }
     await edit({ ...draft, parts: [...draft.parts, part] })
     trackPitches.set(trackId, pitch); trackId = part.id; mode = 'piano'; trackFocus = false
     if (kind === 'drums') pitch = 36

@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const [companion, root] = process.argv.slice(2)
-const { studioCommand, savedArrangementRevision } = await import(pathToFileURL(join(companion, 'studio-command.mjs')))
+const load = module => import(pathToFileURL(join(companion, module)))
+const { studioCommand, savedArrangementRevision } = await load('studio-command.mjs')
+const { newPartSound } = await load('studio-performance.mjs')
 const run = request => studioCommand(root, request)
 const pageSize = 20
 function display(value) {
@@ -130,10 +132,7 @@ function phraseDraft(doc, action) {
     }
     const { name, program, percussion = false } = action.new_part
     if (percussion === (program !== undefined)) throw new Error('Choose a MIDI program for a melodic part or percussion:true for drums')
-    const used = new Set([...doc.parts, ...doc.tracks].flatMap(track => track.channels ?? [track.channel]))
-    const channel = percussion ? 9 : Array.from({ length: 16 }, (_, i) => i).find(i => i !== 9 && !used.has(i))
-    if (channel === undefined) throw new Error('All melodic MIDI channels are in use')
-    const part = { id: action.draft_part_id ?? randomUUID(), name, program, channel, notes }
+    const part = { id: action.draft_part_id ?? randomUUID(), name, ...newPartSound(doc, percussion, program), notes }
     save.parts = [...doc.parts, part]
     return { save, partId: part.id, count: notes.length }
   }

@@ -240,8 +240,9 @@ async function cubaseBacking(name, original, reserved) {
 }
 
 // The tracks of a newer CPR can have other places and channels, so a sound goes
-// to the track of the same name: of several, to the one that has its turn.
-function carriedSounds(before, after) {
+// to the track of the same name: of several, to the one that has its turn. A
+// layer the older CPR had no need of sounds like the first layer of its track.
+function carriedSounds(before, after, layers) {
   const named = tracks => {
     const turns = new Map()
     return tracks.map(track => {
@@ -250,9 +251,10 @@ function carriedSounds(before, after) {
       return [JSON.stringify([track.name, turn]), track]
     })
   }
-  const next = new Map(named(after))
-  return Object.fromEntries(named(before).filter(([key, { sound }]) => sound && next.has(key))
-    .map(([key, { sound }]) => [next.get(key).id, sound]))
+  const old = new Map(named(before)), next = named(after)
+  const kept = new Map(next.filter(([key]) => old.has(key)).map(([key, { index }]) => [index, old.get(key).sound]))
+  return Object.fromEntries(next.map(([, { id, index }]) => [id, kept.get(kept.has(index) ? index : index - layers[index])])
+    .filter(([, sound]) => sound))
 }
 
 // A Cubase project imported again becomes a new revision of the same project.
@@ -267,7 +269,7 @@ async function reimportCubase(state, request, markSaveEffect) {
   const midi = importMidiSource(backing.bytes)
   const { tracks } = describePerformance(state.info, midi)
   validatePartRoutes(state.parts, tracks)
-  const sounds = carriedSounds(describePerformance(state.info, state.midi, state.sounds).tracks, tracks)
+  const sounds = carriedSounds(describePerformance(state.info, state.midi, state.sounds).tracks, tracks, backing.layers)
   const key = cubaseSourceKey(original)
   const cprFolder = cprFolderOf(request.folder)
   const wrote = await writeCubaseSource(state.folder, { key, original, backing: backing.bytes, name, warnings: backing.warnings })

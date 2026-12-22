@@ -130,21 +130,21 @@ function noteTracks(doc, warnings, reserved) {
     const layers = layered(notes, routes.length - out.length)
     if (layers.length > 1) warnings.add('Overlapping notes of one pitch are kept on further layers of their track.')
     for (const [layer, layerNotes] of layers.entries()) {
-      out.push({ index, name: name + (layer ? ` (${layer + 1})` : ''), notes: layerNotes, route: routes[out.length] })
+      out.push({ index, name: name + (layer ? ` (${layer + 1})` : ''), notes: layerNotes, route: routes[out.length], layer })
     }
   }
   if (drums.length) {
     trimDrums(drums, warnings)
     for (const drum of drums) out.push({ ...drum, route: { port: drumPort, channel: drumChannel } })
   }
-  return out.map(({ name, notes, route: { port, channel } }) => {
+  return out.map(({ name, notes, route: { port, channel }, layer = 0 }) => {
     const events = notes.flatMap(n => [
       { tick: n.on, kind: 'channel', bytes: [0x90 | channel, n.pitch, n.velocity] },
       { tick: n.off, kind: 'channel', bytes: [0x80 | channel, n.pitch, 64] },
     ])
     events.sort((a, b) => a.tick - b.tick || a.bytes[0] - b.bytes[0])
     const head = [meta(0, 3, [...Buffer.from(name)]), ...(port ? [meta(0, 0x21, [port])] : [])]
-    return { events: [...head, ...events], end: Math.max(...events.map(e => e.tick)) }
+    return { events: [...head, ...events], end: Math.max(...events.map(e => e.tick)), layer }
   })
 }
 
@@ -232,6 +232,8 @@ export async function importCubase(name, original, { reserved = [] } = {}) {
   if (end > maxTick) refuse('it ends too late to convert')
   const tracks = [transport(doc, end, warnings), ...music.map(t => [...t.events, meta(t.end, 0x2f, [])])]
   return { kind: 'cubase', title: basename(name, extname(name)) || name, warnings: [...warnings],
+    // How many MIDI tracks back each one's first layer is. The first MIDI track holds the tempo map.
+    layers: [0, ...music.map(t => t.layer)],
     bytes: await encodeMidiFile({ division: ticksPerQuarter, tracks }) }
 }
 

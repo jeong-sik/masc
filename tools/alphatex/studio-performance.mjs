@@ -50,6 +50,8 @@ const soundFields = { program: 'MIDI program', level: 'channel volume', pan: 'ch
 export const neutralSound = { level: 100, pan: 64 }
 const volumeController = 7, panController = 10, bankControllers = [0, 32]
 const hasSound = value => Object.keys(soundFields).some(field => value[field] !== undefined)
+const levelled = (value, level) => Math.min(127, Math.round(value * level / neutralSound.level))
+const panned = (value, pan) => Math.max(0, Math.min(127, value + pan - neutralSound.pan))
 const soundOf = value => Object.fromEntries(Object.entries(soundFields).filter(([field]) => value[field] !== undefined)
   .map(([field, name]) => [field, number(value[field], name, 0, 127)]))
 
@@ -173,25 +175,43 @@ export function validatePartRoutes(parts, backingTracks) {
   }
 }
 
-const drumChannel = 9, portPrefix = 0x21
+const drumChannel = 9, portPrefix = 0x21, endOfExclusive = 0xf7
 const routeOf = event => event.port * 16 + (event.bytes[0] & 15)
 const portOf = route => Math.floor(route / 16)
 const portChange = (tick, port) => ({ tick, kind: 'meta', type: portPrefix, data: [port] })
 const channelEvent = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+const soundEvents = (tick, route, { program, level, pan }) => [
+  ...program === undefined ? [] : [channelEvent(tick, 0xc0 | route % 16, program)],
+  ...level === undefined ? [] : [channelEvent(tick, 0xb0 | route % 16, volumeController, level)],
+  ...pan === undefined ? [] : [channelEvent(tick, 0xb0 | route % 16, panController, pan)],
+]
+// What a system exclusive message does is up to the maker of the instrument. Many
+// files start with one that resets every channel, which also takes away the sounds
+// chosen here. So they are set again after each message, at its last packet.
+const endsExclusive = event => event.kind === 'sysex' && event.data.at(-1) === endOfExclusive
 
-function partEvents(part, route = part.channel) {
+function partEvents(part, route = part.channel, resets = []) {
   const channel = route % 16, port = portOf(route)
   const events = [{ tick: 0, kind: 'meta', type: 3, data: [...new TextEncoder().encode(part.name)] }]
   if (port) events.push(portChange(0, port))
-  if (part.program !== undefined) events.push(channelEvent(0, 0xc0 | channel, part.program))
-  if (part.level !== undefined) events.push(channelEvent(0, 0xb0 | channel, volumeController, part.level))
-  if (part.pan !== undefined) events.push(channelEvent(0, 0xb0 | channel, panController, part.pan))
   const notes = []
   for (const { tick, duration, pitch, velocity } of part.notes) {
     notes.push(channelEvent(tick, 0x90 | channel, pitch, velocity), channelEvent(tick + duration, 0x80 | channel, pitch, 0))
   }
   notes.sort((a, b) => a.tick - b.tick || a.bytes[0] - b.bytes[0])
-  return [...events, ...notes, endTrack(notes.at(-1)?.tick ?? 0)]
+  const end = notes.at(-1)?.tick ?? 0
+  const sounds = [0, ...resets.filter(tick => tick > 0 && tick < end)].flatMap(tick => soundEvents(tick, route, part))
+  return [...events, ...[...sounds, ...notes].sort((a, b) => a.tick - b.tick), endTrack(end)]
+}
+
+// Where a new part plays, and on what. With an instrument of its own it can join
+// a song that uses every channel: channelPlan then finds it one. Drums added to
+// those of the file play the file's kit until they have their own.
+export function newPartSound({ tracks, parts }, drums, program = 0) {
+  const channelsOf = track => track.channels ?? [track.channel]
+  if (drums) return { channel: drumChannel, ...tracks.some(track => channelsOf(track).includes(drumChannel)) ? {} : { program } }
+  const used = new Set([...tracks, ...parts].flatMap(channelsOf))
+  return { channel: Array.from({ length: 16 }, (_, channel) => channel).find(channel => channel !== drumChannel && !used.has(channel)) ?? 0, program }
 }
 
 const at = (track, route) => track + ' ' + route
@@ -244,9 +264,43 @@ function withSound(bytes, { program, level, pan }) {
   if (program !== undefined && isInstrument(bytes)) return
   const [status, controller, value] = bytes
   if ((status & 0xf0) !== 0xb0) return bytes
-  if (level !== undefined && controller === volumeController) return [status, controller, Math.min(127, Math.round(value * level / neutralSound.level))]
-  if (pan !== undefined && controller === panController) return [status, controller, Math.max(0, Math.min(127, value + pan - neutralSound.pan))]
+  if (level !== undefined && controller === volumeController) return [status, controller, levelled(value, level)]
+  if (pan !== undefined && controller === panController) return [status, controller, panned(value, pan)]
   return bytes
+}
+
+const settingOf = ([status, controller]) => (status & 0xf0) === 0xc0 ? 'program'
+  : (status & 0xf0) !== 0xb0 ? undefined : controller === volumeController ? 'level' : controller === panController ? 'pan' : undefined
+
+// What a file sets for each of its channels, in the order it plays.
+export function fileSounds(source) {
+  const settings = new Map()
+  for (const event of midiSourcePattern(source).events) {
+    const field = event.kind === 'channel' ? settingOf(event.bytes) : undefined
+    if (!field) continue
+    if (!settings.has(routeOf(event))) settings.set(routeOf(event), [])
+    settings.get(routeOf(event)).push({ tick: event.tick, field, value: event.bytes.at(-1) })
+  }
+  return settings
+}
+
+// How a track of the file sounds at a tick, and how a part does.
+function fileSoundAt(settings, { port = 0, channel }, tick) {
+  const sound = { program: 0, ...neutralSound }
+  for (const change of settings.get(port * 16 + channel) ?? []) {
+    if (change.tick > tick) break
+    sound[change.field] = change.value
+  }
+  return sound
+}
+export function trackSoundAt(settings, route, tick, { program, level = neutralSound.level, pan = neutralSound.pan } = {}) {
+  const file = fileSoundAt(settings, route, tick)
+  return { program: program ?? file.program, level: levelled(file.level, level), pan: panned(file.pan, pan) }
+}
+export function partSoundAt(settings, part, tick) {
+  const file = fileSoundAt(settings, part, tick)
+  // With a sound of its own a part leaves the channel, and what the file sets there.
+  return hasSound(part) ? { program: file.program, ...neutralSound, ...soundOf(part) } : file
 }
 
 export async function performanceMidi(doc, source, parts, audibleTracks, sounds = {}) {
@@ -258,7 +312,8 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
   const fallbackTrackNames = doc.kind === 'gp' ? doc.trackNames : undefined
   const performance = midiSourcePattern(source)
   const { left, copies, instruments, settings, partRoutes } = channelPlan(doc.kind, performance, parts, sounds)
-  const partTrack = part => partEvents(part, partRoutes.get(part.id))
+  const resets = [...new Set(performance.events.filter(endsExclusive).map(({ tick }) => tick))]
+  const partTrack = part => partEvents(part, partRoutes.get(part.id), resets)
   if (audibleTracks === undefined && !settings.size && !partRoutes.size) {
     return exportMidiSource(source, { fallbackTrackNames, additionalTracks: parts.filter(part => !part.muted).map(partTrack) })
   }
@@ -279,7 +334,7 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
     }
     tracks[track].push(event)
   }
-  const setAtStart = new Set()
+  const setAtStart = new Set(), current = new Map(Array.from(settings, ([route, { sound }]) => [route, { ...sound }]))
   for (const event of performance.events) {
     tracks[event.track] ??= []
     if (event.kind === 'meta') {
@@ -288,6 +343,9 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
     }
     if (event.kind !== 'channel') {
       put(event.track, event.port, event)
+      if (endsExclusive(event)) for (const [route, sound] of current) {
+        for (const again of soundEvents(event.tick, route, sound)) put(event.track, portOf(route), again)
+      }
       continue
     }
     const [status, controller] = event.bytes, type = status & 0xf0, route = routeOf(event)
@@ -299,6 +357,8 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
     for (const to of routes) {
       const own = settings.get(to), bytes = own ? withSound(event.bytes, own.sound) : event.bytes
       if (!bytes) continue
+      const field = own && settingOf(bytes)
+      if (field && own.sound[field] !== undefined) current.get(to)[field] = bytes.at(-1)
       if (event.tick === 0 && type === 0xb0) setAtStart.add(at(controller, to))
       put(event.track, portOf(to), to === route && bytes === event.bytes ? event : { ...event, bytes: [type | to % 16, ...bytes.slice(1)] })
     }
@@ -306,10 +366,8 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
   // A sound holds from the start. The volume and pan a file sets there itself
   // are already changed by it.
   for (const [route, { sound: { program, level, pan }, track }] of settings) {
-    const channel = route % 16, port = portOf(route), start = []
-    if (program !== undefined) start.push(channelEvent(0, 0xc0 | channel, program))
-    if (level !== undefined && !setAtStart.has(at(volumeController, route))) start.push(channelEvent(0, 0xb0 | channel, volumeController, level))
-    if (pan !== undefined && !setAtStart.has(at(panController, route))) start.push(channelEvent(0, 0xb0 | channel, panController, pan))
+    const port = portOf(route), start = soundEvents(0, route, { program,
+      level: setAtStart.has(at(volumeController, route)) ? undefined : level, pan: setAtStart.has(at(panController, route)) ? undefined : pan })
     const first = tracks[track].findIndex(event => event.kind !== 'meta' || event.tick > 0 || [0x2f, portPrefix].includes(event.type))
     tracks[track].splice(first, 0, ...port ? [portChange(0, port), ...start, portChange(0, 0)] : start)
   }

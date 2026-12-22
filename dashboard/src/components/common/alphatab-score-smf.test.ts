@@ -117,6 +117,14 @@ describe('parseSmfBytes playback', () => {
     }
   })
 
+  it('draws the pitches of a file, and the drums of no port', () => {
+    const port = [0x00, 0xff, 0x21, 0x01, 1]
+    const drawn = (bytes: Uint8Array) => parseSmfBytes(alphaTab, bytes).notationAlphaTex
+    expect(drawn(smf(0, 69, port))).toContain('A4')
+    expect(drawn(smf(9, 38))).toBeNull()
+    expect(drawn(smf(9, 38, port))).toBeNull()
+  })
+
   it('plays the channels and ports an edited song adds while its player is open', () => {
     const before = smf(0, 69)
     expect(sameSound(render(smf(1, 69), before), render(smf(1, 69)))).toBe(true)

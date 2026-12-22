@@ -2,7 +2,7 @@ import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
-import { applySourceEdits, neutralSound, performanceMidi, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
+import { applySourceEdits, fileSounds, neutralSound, newPartSound, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
@@ -198,9 +198,7 @@ export function mountStudio(host, bridge) {
   let preview = null,
     previewOwner = 0,
     editVersion = 0,
-    pendingMidi = null,
-    preparing = null,
-    switching = false
+    preparing = null
   let owner = 0,
     busy = false,
     transport = null,
@@ -261,6 +259,14 @@ export function mountStudio(host, bridge) {
   const dirty = () => draft !== baseline
   // A part keeps its sound in its own fields, a track of the source what was changed about it.
   const soundOf = (t) => (draft.parts.includes(t) ? t : t.sound ?? {})
+  const portAt = (t, tick) => t.ports?.findLast(p => p.tick <= tick)?.port ?? 0
+  let fileSettings
+  // The sound of a track at a tick of the song. The settings of the file are read once.
+  function soundAt(t, { channel = t.channel, port }, tick) {
+    if (fileSettings?.midi !== song.midi) fileSettings = { midi: song.midi, sounds: fileSounds(song.midi) }
+    if (draft.parts.includes(t)) return partSoundAt(fileSettings.sounds, t, tick)
+    return trackSoundAt(fileSettings.sounds, { port: port ?? portAt(t, tick), channel }, tick, t.sound)
+  }
   const step = () => rhythmTicks(song.ppq, Number(ui.snap.value), ui.feel.value)
   function configureRhythm() {
     if (!step()) {
@@ -380,8 +386,7 @@ export function mountStudio(host, bridge) {
         if (token === previewOwner) endPreview()
       })
       synth.loadSoundFont(font, false)
-      const { program = t.program ?? 0, level = neutralSound.level, pan = neutralSound.pan } = soundOf(t)
-      synth.loadMidiFile(bridge.previewMidi(n.channel ?? t.channel, { program, level, pan }, n.pitch, n.velocity, timing))
+      synth.loadMidiFile(bridge.previewMidi(n.channel ?? t.channel, soundAt(t, n, timing.tick), n.pitch, n.velocity, timing))
       if (!synth.play()) throw new Error('음표를 미리 들을 수 없습니다.')
     } catch (e) {
       if (token === previewOwner) {
@@ -400,7 +405,6 @@ export function mountStudio(host, bridge) {
     stopTake()
     ++audioOwner
     ++editVersion
-    pendingMidi = null
     const synth = transport
     transport = null
     mode = 'idle'
@@ -430,7 +434,6 @@ export function mountStudio(host, bridge) {
     }
     ui.loop.setAttribute('aria-pressed', String(loop))
     updateArrangement()
-    if (!loop && pendingMidi) usePendingMidi()
   }
   function sourceEdits() {
     if (!['midi', 'dawproject'].includes(song.kind)) return []
@@ -452,10 +455,8 @@ export function mountStudio(host, bridge) {
       return
     }
     if (transport) {
-      if (mode === 'playing') {
-        transport.pause()
-        usePendingMidi()
-      } else if (!transport.play()) throw new Error('재생을 시작할 수 없습니다.')
+      if (mode === 'playing') transport.pause()
+      else if (!transport.play()) throw new Error('재생을 시작할 수 없습니다.')
       return
     }
     endPreview()
@@ -470,13 +471,10 @@ export function mountStudio(host, bridge) {
       if (token !== audioOwner || !active()) return
       const start = tick
       synth.positionChanged.on((event) => {
-        if (token !== audioOwner || switching) return
-        const wrapped = loop && mode === 'playing' && event.currentTick < tick
-        updateTime(event.currentTick, mode === 'playing')
-        if (wrapped && pendingMidi) usePendingMidi()
+        if (token === audioOwner) updateTime(event.currentTick, mode === 'playing')
       })
       synth.stateChanged.on((event) => {
-        if (token !== audioOwner || switching) return
+        if (token !== audioOwner) return
         mode = event.state === bridge.playingState ? 'playing' : 'paused'
         ui.play.dataset.mode = mode
         write(ui.play, mode === 'playing' ? '일시정지' : '재생')
@@ -507,42 +505,20 @@ export function mountStudio(host, bridge) {
     const midi = applySourceEdits(song.kind, song.midi, sourceEdits())
     return bridge.readSmf(await performanceMidi(song, midi, draft.parts, audibleTrackIds(), trackSounds(draft.tracks)))
   }
-  function usePendingMidi() {
-    const synth = transport,
-      next = pendingMidi
-    if (!synth || !next || switching) return
-    pendingMidi = null
-    switching = true
-    const position = tick,
-      resume = mode === 'playing'
-    try {
-      synth.loadMidiFile(next)
-      setLoop()
-      synth.tickPosition = position
-      if (resume && !synth.play()) throw new Error('편집한 파트를 재생할 수 없습니다.')
-    } catch (e) {
-      stop(false)
-      fail(e)
-    } finally {
-      switching = false
-    }
-  }
+  // The song that plays goes on as the edited one, without a break.
   function refreshSound() {
     ++editVersion
-    pendingMidi = null
     if (!transport || mode === 'loading' || preparing?.owner === audioOwner) return
     const request = { owner: audioOwner }
     preparing = request
     void (async () => {
       try {
         while (active() && request.owner === audioOwner) {
-          const version = editVersion,
-            previousTick = tick
+          const version = editVersion
           const midi = await prepareMidi()
           if (!active() || request.owner !== audioOwner) return
           if (version !== editVersion) continue
-          pendingMidi = midi
-          if (!loop || mode !== 'playing' || tick < previousTick) usePendingMidi()
+          bridge.swapSong(transport, midi)
           return
         }
       } catch (e) {
@@ -663,7 +639,8 @@ export function mountStudio(host, bridge) {
     if (!t) return
     const { program, level = neutralSound.level, pan = neutralSound.pan } = soundOf(t), drums = t.channel === 9
     const unset = !draft.parts.includes(t) ? '원본 · ' + instrumentName(t.program ?? 0, drums)
-      : program !== undefined ? undefined : drums ? '원본 드럼 킷' : instrumentName(0)
+      : drums && draft.tracks.some(({ channel, channels = [channel] }) => channels.includes(9)) ? '원본 드럼 킷'
+        : program === undefined ? instrumentName(0, drums) : undefined
     const shown = JSON.stringify([drums, unset, drums && program])
     if (menu !== shown) {
       menu = shown
@@ -722,7 +699,7 @@ export function mountStudio(host, bridge) {
       return
     }
     const t = track()
-    const port = t.ports?.findLast(p => p.tick <= n.tick)?.port ?? 0
+    const port = portAt(t, n.tick)
     const selectedNote = t.notes[selected]
     // A source note can start just before a same-tick MIDI Port change. Step
     // past the selected note itself when the inspector still addresses it.
@@ -775,7 +752,7 @@ export function mountStudio(host, bridge) {
       if (n.tick !== old.tick && draft.tracks.includes(t)) {
         const savedTracks = draft.sourceTie?.tracks ?? song.tracks
         if (!savedTracks[draft.tracks.indexOf(t)].notes.some(note => note.id === n.id))
-          n = { ...n, port: t.ports?.findLast(p => p.tick <= n.tick)?.port ?? 0 }
+          n = { ...n, port: portAt(t, n.tick) }
       }
       if (!Number.isSafeInteger(n.tick + n.duration)) {
         message('음표 끝이 MIDI 틱 범위를 벗어납니다.')
@@ -1246,7 +1223,7 @@ export function mountStudio(host, bridge) {
         if (!snapshot.tracks?.some(t => t.notes.some(n => n.id == null))) return snapshot
         return { ...snapshot, tracks: snapshot.tracks.map(t => ({
           ...t, notes: t.notes.map(n => n.id != null ? n : { ...n, id: 'new:' + crypto.randomUUID(),
-            port: t.ports?.findLast(p => p.tick <= n.tick)?.port ?? 0 }),
+            port: portAt(t, n.tick) }),
         })) }
       }
       baseline = prior.baseline
@@ -1458,7 +1435,6 @@ export function mountStudio(host, bridge) {
     }
   listen(ui.addTrack, () => {
     ui.addMenu.open = false
-    const channels = new Set(all().flatMap((t) => t.channels ?? [t.channel]))
     const instruments = {
       bass: ['Bass', 33],
       drums: ['Drums', 0],
@@ -1467,14 +1443,10 @@ export function mountStudio(host, bridge) {
     }
     const kind = ui.instrument.value,
       [name, program] = instruments[kind]
-    const channel =
-      kind === 'drums' ? 9 : Array.from({ length: 16 }, (_, i) => i).find((i) => i !== 9 && !channels.has(i))
-    if (channel === undefined) throw new Error('새 파트에 쓸 MIDI 채널이 없습니다.')
+    const part = { id: crypto.randomUUID(), name, ...newPartSound(draft, kind === 'drums', program), notes: [] }
     // A phrase file keeps every part on a MIDI channel of its own, and drums have only one.
-    if (song.kind === 'phrase' && channels.has(channel)) throw new Error('이 곡에는 드럼 파트가 이미 있습니다. 그 파트에 음을 넣으세요.')
-    // A drum overlay shares the source kit and must not send a program change.
-    const patch = kind === 'drums' && channels.has(9) ? {} : { program }
-    const part = { id: crypto.randomUUID(), name, ...patch, channel, notes: [] }
+    if (song.kind === 'phrase' && song.id.startsWith('native-') && draft.parts.some((p) => p.channel === part.channel))
+      throw new Error(kind === 'drums' ? '이 파일에는 드럼 파트가 이미 있습니다. 그 파트에 음을 넣으세요.' : '새 파트에 쓸 MIDI 채널이 없습니다.')
     mutate((next) => {
       next.parts.push(part)
     })

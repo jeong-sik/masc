@@ -29,6 +29,10 @@ type pending_message = {
   speaker : string;
   content : string;
   kind : pending_kind;
+  skipped_before : int;
+      (** Rows left out just before this one: a person's Keeper is shown only the
+          newest of what others wrote. Acknowledging this row passes them, so
+          the prompt says how many there were. *)
 }
 (** One unacknowledged lane row. Stable [message_id] is the exact durable
     acknowledgement cursor; list order is persisted source order. The rendered
@@ -164,7 +168,11 @@ val fleet_messages_of_messages
 
 (** Refreshes one indexed transcript snapshot and derives both layers from it.
     Reactive lookup starts after the exact acknowledgement while retaining all
-    historical answer identities. Fleet selection remains independent of ack. *)
+    historical answer identities. Fleet selection remains independent of ack.
+
+    On a Keeper that a person owns, [fleet_limit] also bounds the mentions, and
+    a mention or a fleet row comes in as one preview line: other people write
+    them, and the turn that reads them runs on the owner's Runtime. *)
 val collect_message_scope_and_fleet
   :  config:Workspace.config
   -> meta:keeper_meta

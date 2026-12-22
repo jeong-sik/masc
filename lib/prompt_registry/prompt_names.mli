@@ -337,6 +337,7 @@ val keeper_world_own_recent_actions_unavailable : string
 val keeper_world_pending_messages_heading : string
 val keeper_world_pending_messages_intro : string
 val keeper_world_pending_messages_mention_row : string
+val keeper_world_pending_messages_skipped : string
 val keeper_world_pending_messages_scope_row : string
 val keeper_world_own_board_posts_heading : string
 val keeper_world_own_board_posts_intro : string

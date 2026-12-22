@@ -5866,7 +5866,7 @@ let test_runtime_observation_cannot_block_requested_turn () =
         [ { Masc.Keeper_world_observation_message_scope.message_id = "mention-1"
           ; speaker = "operator"
           ; content = "please run"
-          ; kind = Mention
+          ; kind = Mention; skipped_before = 0
           }
         ]
     }
@@ -5890,7 +5890,7 @@ let test_explicit_stop_blocks_requested_turn () =
         [ { Masc.Keeper_world_observation_message_scope.message_id = "mention-1"
           ; speaker = "operator"
           ; content = "please run"
-          ; kind = Mention
+          ; kind = Mention; skipped_before = 0
           }
         ]
     }

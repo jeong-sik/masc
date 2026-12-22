@@ -6,7 +6,11 @@
     [mention_targets] when it has any, else its own name.  The recipient is the
     name itself in lower case, an alias as well as a Keeper's own name, because
     the router matches a recorded target against those names.  The server
-    hands this to {!Board_dispatch.init_jsonl}. *)
+    hands this to {!Board_dispatch.init_jsonl}.
+
+    A Keeper that a person owns answers to its name too, but the router delivers
+    it no post ({!Keeper_board_audience.route_for_keeper}). Naming it addresses
+    its owner, who can read the post. *)
 
 val answers : Keeper_meta_contract.keeper_meta -> Keeper_identity.Keeper_id.t -> bool
 (** [answers meta id] is [true] when [id] is one of the names the Keeper with

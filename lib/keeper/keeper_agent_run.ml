@@ -449,30 +449,6 @@ let capture_skill_snapshot ~base_path =
          ~detail:"Skill snapshot workspace has no published revision")
 ;;
 
-let is_allowed_person_autonomous_stimulus = function
-  | Keeper_event_queue.Bootstrap -> true
-  | Keeper_event_queue.Board_signal _
-  | Keeper_event_queue.Board_routing_pending _
-  | Keeper_event_queue.Board_attention _
-  | Keeper_event_queue.Tool_result_ready _
-  | Keeper_event_queue.Fusion_completed _
-  | Keeper_event_queue.Schedule_due _
-  | Keeper_event_queue.Connector_attention _
-  | Keeper_event_queue.Hitl_resolved _
-  | Keeper_event_queue.Ask_answered _
-  | Keeper_event_queue.Completion_authority_rejected _
-  | Keeper_event_queue.Task_cancelled _
-  | Keeper_event_queue.Workspace_message _
-  | Keeper_event_queue.Delegate_completed _
-  | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
-  | Keeper_event_queue.Task_outcome _ -> false
-  (* The row carries authority when the patch that delivered it had it at
-     this Keeper: an operator patch, or the Keeper owner's own patch. A row
-     any other patch delivered opens no turn on a person's Runtime. *)
-  | Keeper_event_queue.Patchbay_event event -> event.pe_receiver_admitted
-;;
-
 let refused_turn denial =
   Error
     (Keeper_turn_driver.account_refused
@@ -558,9 +534,13 @@ let resolve_turn_walk_owner
                 (Authz_keeper_turn.Denied
                    (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
       | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, None ->
+        (* The Keeper's own cadence, or a due schedule read beside an empty
+           batch: the wake does not tell them apart, so a person's Keeper is
+           kept from the second where the cycle is decided
+           ([Keeper_world_observation.keeper_cycle_decision]). *)
         Ok (Authz_types.Channel.Autonomous, Authz_types.Authorization_scope.all, None)
       | Turn_record.Autonomous, Some (Keeper_registry.Woken (_ :: _ as stimuli)), None
-        when List.for_all is_allowed_person_autonomous_stimulus stimuli ->
+        when List.for_all Keeper_person_wake.row_opens_a_turn stimuli ->
         Ok (Authz_types.Channel.Autonomous, Authz_types.Authorization_scope.all, None)
       | Turn_record.Autonomous, Some (Keeper_registry.Woken _), _
       | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, Some _
@@ -716,7 +696,7 @@ let run_turn
          when not
                 (List.for_all
                    (fun (stimulus : Keeper_event_queue.stimulus) ->
-                      is_allowed_person_autonomous_stimulus stimulus.payload)
+                      Keeper_person_wake.row_opens_a_turn stimulus.payload)
                    stimuli) ->
          Error
            (Keeper_turn_driver.account_refused

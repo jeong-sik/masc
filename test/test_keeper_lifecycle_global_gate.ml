@@ -131,7 +131,7 @@ let mention_obs =
       [ { Masc.Keeper_world_observation_message_scope.message_id = "mention-1"
         ; speaker = "peer"
         ; content = "ping"
-        ; kind = Mention
+        ; kind = Mention; skipped_before = 0
         }
       ]
   }
@@ -381,6 +381,62 @@ let test_cycle_matrix () =
     [WO.Periodic_tick; Attention_wake; Deferred_runtime_lane {periodic_due=false};
      Deferred_runtime_lane {periodic_due=true}];
   check int "all clock, gate and work combinations" 512 !examined
+;;
+
+(* A message and a due schedule are read from their own stores, whatever the
+   batch holds. On a person's Runtime they start no cycle
+   ([Keeper_person_wake]). With an empty batch the cycle would pass for the
+   Keeper's own cadence, and what somebody else wrote would spend the owner's
+   subscription. *)
+let test_a_message_starts_no_cycle_on_a_persons_runtime () =
+  without_overrides @@ fun () ->
+  let autonomous = ready_meta () in
+  let on_demand =
+    { autonomous with activation_mode = Masc.Keeper_activation_mode.On_demand }
+  in
+  let line kind =
+    { base_obs with
+      pending_messages =
+        List.map
+          (fun (message : Masc.Keeper_world_observation_message_scope.pending_message) ->
+             { message with kind })
+          mention_obs.pending_messages
+    }
+  in
+  let asked =
+    [ "a mention", line Mention
+    ; "a direct line", line Scope
+    ; "a due schedule", schedule_attention_obs
+    ]
+  in
+  (* The channel of the cycle each input gets when the lane wakes for it, and
+     when its periodic boundary falls due. *)
+  let cycles ~meta =
+    List.map
+      (fun (input, observation) ->
+         let channel wake =
+           let decision = WO.keeper_cycle_decision ~wake ~meta observation in
+           if decision.should_run
+           then Some (WO.channel_to_string decision.channel)
+           else None
+         in
+         input, (channel WO.Attention_wake, channel WO.Periodic_tick))
+      asked
+  in
+  let each answer = List.map (fun (input, _) -> input, answer) asked in
+  let outcome = list (pair string (pair (option string) (option string))) in
+  let turn = Some (WO.channel_to_string WO.Reactive) in
+  let own = Some (WO.channel_to_string WO.Scheduled_autonomous) in
+  check outcome "an operator's on-demand Keeper takes each up, waking or due"
+    [ "a mention", (turn, turn); "a direct line", (turn, turn); "a due schedule", (own, own) ]
+    (cycles ~meta:on_demand);
+  Masc_test_rbac_fixture.with_fixture_eio (fun people ->
+    Masc_test_rbac_fixture.create_person_keeper people ~owner:people.worker_user_id
+      ~keeper_id:"reviewer" ~engine_name:autonomous.name;
+    check outcome "a person's on-demand Keeper runs for none of them" (each (None, None))
+      (cycles ~meta:on_demand);
+    check outcome "an autonomous one runs at its own cadence alone" (each (None, own))
+      (cycles ~meta:autonomous))
 ;;
 
 let test_global_proactive_off_suppresses () =
@@ -703,6 +759,8 @@ let () =
       , [ test_case "a task approval rides an eligible turn" `Quick test_approved_task_rides_the_next_eligible_turn
         ; test_case "a patchbay event opens a turn by its cable's wake" `Quick
             test_patchbay_event_opens_a_turn_by_its_cable_wake
+        ; test_case "a message starts no cycle on a person's Runtime" `Quick
+            test_a_message_starts_no_cycle_on_a_persons_runtime
         ; test_case "turn admission and duties across all cycle inputs" `Quick test_cycle_matrix
         ; test_case "periodic reactions surface due work" `Quick test_periodic_reactions_surface_due_work
         ; test_case "default runs" `Quick test_default_reactive_runs

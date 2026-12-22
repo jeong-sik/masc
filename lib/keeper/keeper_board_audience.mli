@@ -42,7 +42,11 @@ val route_for_keeper
   -> signal:Board_dispatch.board_signal
   -> route Keeper_world_observation_board_signal.board_read
 (** Check the current parent post's readership before any delivery or semantic
-    judgment. A missing/unreadable parent is unavailable, never discoverable. *)
+    judgment. A missing/unreadable parent is unavailable, never discoverable.
+    A Keeper that a person owns is [Ignore]: a board post opens no turn on the
+    owner's Runtime. While the authorization log cannot be read the owner is not
+    known and the post is routed as to any Keeper; its row then waits in the
+    queue and opens no turn either ({!Keeper_person_wake}). *)
 
 val label : t -> string
 val classification_error_to_string : classification_error -> string

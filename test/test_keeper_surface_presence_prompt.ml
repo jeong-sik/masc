@@ -449,12 +449,12 @@ let test_fleet_and_pending_messages_expose_head_and_rows () =
         [ { MS.message_id = "msg-1"
           ; speaker = "keeper-alice"
           ; content = "please check PR"
-          ; kind = MS.Mention
+          ; kind = MS.Mention; skipped_before = 0
           }
         ; { MS.message_id = "msg-2"
           ; speaker = "keeper-dave"
           ; content = "scope update"
-          ; kind = MS.Scope
+          ; kind = MS.Scope; skipped_before = 0
           }
         ]
     ; fleet_messages =
@@ -500,12 +500,42 @@ let test_fleet_and_pending_messages_expose_head_and_rows () =
   | None -> fail "Fleet_messages section missing"
 ;;
 
+(* Acknowledging a row passes the ones left out before it, so the prompt says
+   how many there were. *)
+let test_pending_row_says_how_many_were_left_out () =
+  let observation =
+    { base_observation with
+      pending_messages =
+        [ { MS.message_id = "msg-1"; speaker = "a"; content = "first"; kind = MS.Scope; skipped_before = 0 }
+        ; { MS.message_id = "msg-5"; speaker = "b"; content = "last"; kind = MS.Mention; skipped_before = 3 }
+        ]
+    }
+  in
+  let turn_decision = WO.keeper_cycle_decision ~meta observation in
+  let parts =
+    Prompt.build_prompt ~origin_channel:None ~turn_decision ~current_task:Inputs.No_current_task ~observation ()
+  in
+  let rows =
+    List.concat_map
+      (fun (s : Masc.Keeper_context_layers.section) ->
+         match s.section_rows with
+         | Masc.Keeper_context_layers.Head_and_rows { rows; _ } -> rows
+         | Masc.Keeper_context_layers.Whole_section -> [])
+      (Masc.Keeper_context_layers.sections parts.world_partition)
+  in
+  let row id = List.find (contains ~needle:("[message " ^ id ^ "]")) rows in
+  let says = contains ~needle:"earlier messages from others are not shown" in
+  check bool "nothing left out, nothing said" false (says (row "msg-1"));
+  check bool "three were left out" true
+    (says (row "msg-5") && contains ~needle:"(3 earlier" (row "msg-5"))
+;;
+
 (* A resumed session compares event rows by their bytes, so each row names its
    source message id: two messages with the same speaker and text stay two
    different rows. *)
 let test_event_rows_with_the_same_text_differ_by_message_id () =
   let pending message_id kind : MS.pending_message =
-    { message_id; speaker = "operator"; content = "status?"; kind }
+    { message_id; speaker = "operator"; content = "status?"; kind; skipped_before = 0 }
   in
   let observation =
     { base_observation with
@@ -846,6 +876,8 @@ let () =
             test_fleet_rows_render_in_arrival_order;
           test_case "fleet and pending messages expose Head_and_rows" `Quick
             test_fleet_and_pending_messages_expose_head_and_rows;
+          test_case "a pending row says how many were left out" `Quick
+            test_pending_row_says_how_many_were_left_out;
           test_case "event rows with the same text differ by message id" `Quick
             test_event_rows_with_the_same_text_differ_by_message_id;
         ] );

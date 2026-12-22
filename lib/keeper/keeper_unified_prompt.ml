@@ -114,7 +114,16 @@ let format_pending_messages_section
                  ~message_id:message.message_id
                  [ "speaker", message.speaker; "content", message.content ]
            in
-           row ^ "\n")
+           let skipped =
+             if message.skipped_before = 0
+             then ""
+             else
+               render_fragment
+                 Prompt_names.keeper_world_pending_messages_skipped
+                 [ "count", string_of_int message.skipped_before ]
+               ^ "\n"
+           in
+           skipped ^ row ^ "\n")
         messages
     in
     Some (Keeper_context_layers.prepare_rows ~head ~rows ~tail:"\n")

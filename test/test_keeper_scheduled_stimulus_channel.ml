@@ -83,7 +83,7 @@ let test_scheduled_stimulus_with_mention_stays_reactive () =
         [ { Scope.message_id = "msg-1"
           ; speaker = "vincent"
           ; content = "@sched-keeper ping"
-          ; kind = Scope.Mention
+          ; kind = Scope.Mention; skipped_before = 0
           }
         ]
     }

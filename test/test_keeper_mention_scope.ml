@@ -864,6 +864,70 @@ let test_all_pending_rows_preserve_source_order_without_cap () =
        pending)
 ;;
 
+(* Other people write the mentions, and the turn that reads them runs on the
+   owner's Runtime. *)
+let test_mentions_do_not_size_a_persons_turn () =
+  let base_path = Filename.temp_dir "mention-scope-person" "" in
+  Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) @@ fun () ->
+  Masc_test_rbac_fixture.with_fixture_eio ~base_path ~operator_keepers:[ "alice" ] (fun people ->
+    let person = "kp-mention-scope" in
+    Masc_test_rbac_fixture.create_person_keeper people ~owner:people.worker_user_id
+      ~keeper_id:"mention-scope" ~engine_name:person;
+    let somebody = Option.get (Masc.Keeper_identity.Keeper_id.of_string "somebody") in
+    let long = String.concat "\n" (List.init 4000 (Printf.sprintf "line %d")) in
+    let config = Masc.Workspace.default_config base_path in
+    let shown name =
+      let append ?(key = fun request -> Keeper_chat_delivery_identity.Workspace_message request)
+            index ~content ~speaker =
+        let request =
+          Keeper_chat_delivery_identity.Request_id.of_string (Printf.sprintf "%s-%d" name index)
+          |> Result.get_ok
+        in
+        match
+          Store.append_user_message_once ~base_dir:base_path ~keeper_name:name
+            ~delivery_key:(key request)
+            ~content ~surface:Masc.Surface_ref.Agent ~speaker ()
+        with
+        | Ok _ -> ()
+        | Error detail -> fail detail
+      in
+      let from_owner = append ~key:(fun request -> Keeper_chat_delivery_identity.Operation request) in
+      from_owner 0 ~content:long ~speaker:(Store.agent_session_speaker "owner-session");
+      from_owner 9 ~content:(Printf.sprintf "@%s %s" name long)
+        ~speaker:(Store.agent_session_speaker "owner-session");
+      List.iter
+        (fun index ->
+          append index ~speaker:(Store.keeper_speaker somebody)
+            ~content:(Printf.sprintf "@%s message %d\n%s" name index long))
+        [ 1; 2; 3 ];
+      let meta =
+        Masc_test_deps.meta_of_json_fixture
+          (`Assoc [ "name", `String name; "trace_id", `String ("trace-" ^ name) ])
+        |> Result.get_ok
+      in
+      fst (MS.collect_message_scope_and_fleet ~config ~meta ~fleet_limit:2)
+    in
+    let mine = shown person in
+    check (list string) "the owner's own line is whole" [ long ]
+      (contents (MS.pairs_of_kind MS.Scope mine));
+    check (list int) "the row after the ones left out says how many" [ 0; 0; 1; 0 ]
+      (List.map (fun (message : MS.pending_message) -> message.skipped_before) mine);
+    let named, mentions =
+      List.partition (fun text -> String.length text > String.length long)
+        (contents (MS.pairs_of_kind MS.Mention mine))
+    in
+    check int "nor is the owner's line cut that names the Keeper" 1 (List.length named);
+    check (list string) "the newest mentions, in order"
+      [ Printf.sprintf "@%s message 2 line 0" person; Printf.sprintf "@%s message 3 line 0" person ]
+      (List.map (fun text -> String.sub text 0 (String.length person + 18)) mentions);
+    check bool "each is one short line" true
+      (List.for_all (fun text -> String.length text < 700 && not (String.contains text '\n')) mentions);
+    let operators = contents (MS.pairs_of_kind MS.Mention (shown "alice")) in
+    check int "an operator's Keeper is shown them all" 4 (List.length operators);
+    check bool "and whole" true
+      (List.for_all (fun text -> String.length text > String.length long) operators))
+;;
+
 let test_index_preserves_historical_answers_and_first_ack () =
   let module Index = Masc.Keeper_chat_observation_index in
   let module Identity = Keeper_chat_delivery_identity in
@@ -991,6 +1055,8 @@ let () =
             test_ack_clears_only_injected_prefix
         ; test_case "all_rows_source_order_no_cap" `Quick
             test_all_pending_rows_preserve_source_order_without_cap
+        ; test_case "mentions do not size a person's turn" `Quick
+            test_mentions_do_not_size_a_persons_turn
         ; test_case "a rolled-over turn leaves its rows pending" `Quick
             test_a_rolled_over_turn_leaves_its_rows_pending
         ] )

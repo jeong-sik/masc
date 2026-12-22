@@ -2056,14 +2056,20 @@ let keeper_cycle_decision
   let add_observed_reason ~pending reason triggers =
     if pending && not (List.mem reason triggers) then triggers @ [ reason ] else triggers
   in
+  (* A message and a due schedule are read from their own stores, whatever the
+     batch holds. Neither opens a turn on a person's Runtime
+     ([Keeper_person_wake]). A cycle a message decided would be refused, and it
+     would take the place of the Keeper's own turn at every boundary; one a due
+     schedule decided is named for the Keeper's own cadence and would be
+     admitted. A turn that runs for another reason still shows them. *)
+  let stores_open_a_turn = not (Keeper_person_wake.owned_by_a_person ~keeper_name:meta.name) in
+  let message_opens_a_turn kind =
+    stores_open_a_turn && Message_scope.has_kind kind observation.pending_messages
+  in
   let reactive_triggers =
-    [ (if Message_scope.has_kind Message_scope.Mention observation.pending_messages
-       then Some Mention_pending
-       else None)
+    [ (if message_opens_a_turn Message_scope.Mention then Some Mention_pending else None)
     ; (if has_pending_board_activity observation then Some Board_event_pending else None)
-    ; (if Message_scope.has_kind Message_scope.Scope observation.pending_messages
-       then Some Scope_message_pending
-       else None)
+    ; (if message_opens_a_turn Message_scope.Scope then Some Scope_message_pending else None)
     ]
     |> List.filter_map Fun.id
     |> (fun triggers -> triggers @ event_queue_reactive_triggers)
@@ -2079,7 +2085,8 @@ let keeper_cycle_decision
     ; reactive_enabled = reactive_gate_enabled
     ; proactive_enabled = proactive_gate_enabled
     ; queued_schedule
-    ; observed_schedule = observation.scheduled_automation.due_ready_count > 0
+    ; observed_schedule =
+        stores_open_a_turn && observation.scheduled_automation.due_ready_count > 0
     ; carried = approval_carried || work_event_carried
     }
   in

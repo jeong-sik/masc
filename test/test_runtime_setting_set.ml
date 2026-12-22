@@ -465,7 +465,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "transport.rate_limit_cleanup_interval_sec", "60.1234567"
         ; "transport.rate_limit_entry_max_age_sec", "300.1234567"
         ; "transport.rate_limit_full_entry_max_age_sec", "30.1234567"
-        ; "slack_socket.ping_interval_sec", "30.2234567"
+        ; "slack.ping_interval_sec", "30.2234567"
         ; "slack_socket.reconnect_first_wait_sec", "1.3234567"
         ; "slack_socket.reconnect_max_wait_sec", "31.2234567"
         ; "slack_files.download_deadline_sec", "40.1234567"

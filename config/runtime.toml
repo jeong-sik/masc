@@ -1861,6 +1861,14 @@ trigger_policy = "mention_or_thread"
 enabled = true
 trigger_policy = "mention_or_thread"
 
+# Seconds between WebSocket Pings on each Slack Socket Mode connection, more
+# than 0. Slack answers a Ping with a Pong. When this long passes after a Ping
+# with no frame from Slack, masc drops the connection and opens a new one. A
+# connection left on an address this host no longer has (a new Wi-Fi or DHCP
+# address) otherwise stays open and hears nothing. Each tick sends one small
+# frame per Slack app.
+ping_interval_sec = 30.0
+
 [telegram]
 enabled = true
 
@@ -1912,14 +1920,6 @@ read_timeout_sec = 15.0
 # usage_timeout_seconds = 10
 
 [slack_socket]
-# Seconds between WebSocket Pings on each Slack Socket Mode connection, more
-# than 0. Slack answers a Ping with a Pong. When this long passes after a Ping
-# with no frame from Slack, masc drops the connection and opens a new one. A
-# connection left on an address this host no longer has (a new Wi-Fi or DHCP
-# address) otherwise stays open and hears nothing. Each tick sends one small
-# frame per Slack app.
-ping_interval_sec = 30.0
-
 # Seconds masc waits before it opens a Slack Socket Mode connection again,
 # the first time, more than 0. Each wait after that is twice the one before,
 # up to reconnect_max_wait_sec; a connection that says hello starts again

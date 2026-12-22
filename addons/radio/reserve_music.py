@@ -119,7 +119,6 @@ class PanelProbe:
     question: dict
     remaining: float
     view: PanelQueue
-    policy: Policy | None
 
 
 @dataclass(frozen=True)
@@ -209,16 +208,13 @@ class MusicReserve:
             self.aside.clear()
             self.retry.clear()
 
-    def probe_panel(self, question: dict, remaining: float, view: PanelQueue) -> PanelProbe:
-        return PanelProbe(question, remaining, view, self._read_policy())
-
     def _opening(self, air, ch, now, *, booking=False, probe: PanelProbe | None = None) -> Window | None:
-        plan = probe.policy if probe else self.plan
+        plan = self.plan
         view = probe.view if probe else LIVE_QUEUE
         st = air.config.station
-        # Timed spots fit a return even when the station does not select songs.
-        music = st.auto_dj_enabled and plan is not None and ch.id in plan.channels
-        if not music and not (booking and st.buffer_panel_after_song):
+        # A scheduled clip gets its channel and minute from the station reel.
+        # The music policy owns only reserve introductions and songs.
+        if not booking and not (st.auto_dj_enabled and plan and ch.id in plan.channels):
             return None
         if (not ch.enabled or air.config.last_error
                 or not air.breaks or air.breaks.suspended or air.store.mode() != PlaybackMode.LIVE):
@@ -259,19 +255,10 @@ class MusicReserve:
             ask = air.store.question_for_segment(head["id"])
             if not ask or head["started_at"] is not None:
                 return None
-            # Returning from a song may leave room for a timed booking, but
-            # never makes a second song eligible within the same discussion.
-            # With timed notices, any song that ends inside the wait may cover it,
-            # and the booking due at that minute takes the wait first. `expired`
-            # cuts a reserve song while a booking is due, so a wait that admits
-            # songs but refuses the booking repeats introductions without music.
-            # WORKAROUND: production-blocking on the Python clock, which RFC #60381
-            # removes in its third stage. Root fix: one Rocq-proved decision for
-            # the whole wait (the extracted model already airs the booking here).
-            if ask["turn_index"] == 1 or (st.timed_minutes and not booking):
-                if not music or not plan.before_panel:
+            if booking:
+                if not st.timed_minutes and not air._discussion_opening(st, ask):
                     return None
-            elif not booking or not (st.timed_minutes or air._discussion_opening(st, ask)):
+            elif not plan.before_panel or (not st.timed_minutes and ask["turn_index"] != 1):
                 return None
             # Only the private opening batch can wait. Live questions, a
             # separate conversation and the presenter's close keep the floor.
@@ -495,9 +482,6 @@ class MusicReserve:
 
     def panel_booking(self, air, ch, now, remaining, *, probe: PanelProbe | None = None):
         """A due spot has first claim on the same private opening window."""
-        # The first cut can precede the asynchronous reserve voice loop.
-        if probe is None:
-            self._configure()
         window = self._opening(air, ch, now, booking=True, probe=probe)
         if not window or not window.question:
             return None
@@ -508,11 +492,13 @@ class MusicReserve:
 
     def panel_song(self, air, ch, key, now, *, probe: PanelProbe | None = None):
         """A hint is tentative until take() checks it. A probe must check it without taking it."""
+        if probe is None:
+            self._configure()
         clip = self.hint(air, ch.id, now)
         if clip is None or probe is None:
             return clip
         pick = self.prepared[ch.id]
-        if self.plan == probe.policy and self._can_start(air, ch, key, pick, now, now, probe=probe):
+        if self.plan == self._read_policy() and self._can_start(air, ch, key, pick, now, now, probe=probe):
             return clip
         return None
 

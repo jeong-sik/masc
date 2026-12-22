@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from models import LIVE_QUEUE, ChannelConfig, PanelQueue, ReportUse, StationConfig
+from reserve_music import PanelProbe
 from station_breaks import StationClip
 
 if TYPE_CHECKING:
@@ -22,7 +23,7 @@ def offers(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, key
     if view.observe:
         if question is None:
             return
-        probe = air.reserve.probe_panel(question, remaining, view)
+        probe = PanelProbe(question, remaining, view)
     if (question and not reading and not reel.suspended
             and not air.listener_has_priority(ch, now, for_fill=True, view=view)):
         if booked := air.reserve.panel_booking(air, ch, now, remaining, probe=probe):

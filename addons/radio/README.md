@@ -1188,9 +1188,12 @@ introduced station originals and the music reserve below cover a quiet
 presenter, also while the next line is being prepared, reviewed or
 recorded. The song plays to its end and the prepared line follows it. It
 leaves the presenter's `queue_revision` and their `one_song_ahead` slot as
-they were. While a guest prepares a private answer, only a reserve song can
-air, and only with `before_panel` in `music-reserve.json` and if it fits
-that wait.
+they were. While a guest prepares a private answer, a scheduled advert or
+campaign can use an eligible opening if the entire clip fits. Its station
+schedule applies even on a channel with no music reserve. To withdraw a
+campaign, change its entry in `station-breaks.json`. Reserve introductions
+and songs require `before_panel` in `music-reserve.json` and must fit the
+same wait.
 
 Without notices the station is quiet when nothing fits before a timed spot
 or the end of a programme, and between windows once every song has aired

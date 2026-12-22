@@ -9,7 +9,10 @@
     Reply_details names, or is deleted when the turn left no answer here.
     Live edits use [transport.connector_preview_interval_sec] and respect
     Discord's Retry-After. Rich messages and terminal writes share the
-    provider pause with previews and skip the local interval. Draft
+    provider pause with previews and skip the local interval. A terminal
+    write waits the full Retry-After and retries once on a fresh 429,
+    checking the binding again. Retiring a preview and deleting a draft
+    use the shorter best-effort policy. Draft
     content holds back the current trailing non-whitespace segment
     until a delimiter arrives, so partial secret-like tokens are not published
     before the redactor can see the complete token.

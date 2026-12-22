@@ -1598,10 +1598,90 @@ let test_draft_and_rich_messages_share_backoff () =
       ; reply_text "c "; reply_details "answer"; reply_finished ]
   in
   check (list (pair string (float 0.0001))) "each POST honors the previous deadline"
-    [ "preview", 0.; "final", 2.; "image", 2.; "link", 5. ] (List.rev !writes);
+    [ "preview", 0.; "final", 2.; "image", 2.; "image", 5.; "link", 8.; "link", 12. ]
+    (List.rev !writes);
   match outcomes with
   | [ Error (Discord_rest_client.Rate_limited { retry_after_sec = 3.; _ }) ] -> ()
   | _ -> fail "referenced reply must retain the first rich delivery failure"
+
+(* Discord paused the preview for longer than one request may take. The
+   answer is what the reader waits for, so it waits all of that pause; only
+   the preview's removal does not. *)
+let test_the_answer_waits_out_a_long_pause () =
+  let time = ref 0. and writes = ref [] in
+  let note what = writes := (what, !time) :: !writes in
+  let now () = !time and sleep seconds = time := !time +. seconds in
+  let outcomes =
+    run_adapter ~now ~sleep
+      ~post_message:(fun ~nonce:_ ~content:_ -> note "preview"; limited_for 30.)
+      ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no draft was created")
+      ~send_message:(fun ~content -> check string "the answer" "answer" content; note "answer"; Ok ())
+      [ reply_started; reply_text "a "; reply_details "answer"; reply_finished ]
+  in
+  check_single_ok "the answer lands" outcomes;
+  check (list (pair string (float 0.0001))) "after the whole pause"
+    [ "preview", 0.; "answer", 30. ] (List.rev !writes)
+
+let test_new_limit_on_terminal_write () =
+  (* The final PATCH and the file POST each receive their own pause. The
+     multipart body stays the same, and the caller gets one settlement. *)
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  let file = save Model_generated "result.txt" "text/plain" "file body" in
+  let time = ref 0. and writes = ref [] and prepared = ref 0 and groups = ref [] in
+  let retry_once label ok =
+    let first = ref true in
+    fun () ->
+      writes := (label, !time) :: !writes;
+      if !first then (first := false; limited_for 30.) else Ok ok
+  in
+  let patch = retry_once "patch" () and upload = retry_once "file" "811" in
+  let outcome =
+    run_adapter ~destination:{base_path; keeper_name = "atlas"}
+      ~now:(fun () -> !time) ~sleep:(fun seconds -> time := !time +. seconds)
+      ~post_message:(fun ~nonce:_ ~content:_ -> Ok "draft")
+      ~send_message:(fun ~content:_ -> fail "unexpected additional message")
+      ~edit_message:(fun ~message_id ~content ->
+        check string "one draft" "draft" message_id;
+        check string "settled answer" "answer" content;
+        patch ())
+      ~prepare_files:(fun ~reply_to_message_id:_ ~files:_ -> incr prepared; Ok upload)
+      ~on_upload:(fun (g : Masc.Connector_upload.t) -> groups := g.status :: !groups)
+      [reply_started; reply_text "a "; media_event file; reply_details "answer"; reply_finished]
+  in
+  check_single_ok "the terminal edit and file both arrived" outcome;
+  check (list (pair string (float 0.0001))) "honor each provider delay once"
+    ["patch", 0.; "patch", 30.; "file", 30.; "file", 60.] (List.rev !writes);
+  check int "prepare the multipart body once" 1 !prepared;
+  check bool "record the uploaded group once" true
+    (!groups = [Connector_laws.Shared (Some ["811"])])
+;;
+
+let test_new_limit_rechecks_binding () =
+  let run ~withdraw =
+    let live = ref true and sent = ref 0 and receipts = ref [] in
+    let result =
+      run_adapter ~authorize:(fun () -> !live)
+        ~sleep:(fun seconds ->
+          check (float 0.) "all of Retry-After" 30. seconds;
+          if withdraw then live := false)
+        ~post_message:(fun ~nonce:_ ~content:_ -> fail "no draft")
+        ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no draft")
+        ~send_message:(fun ~content:_ -> incr sent; if !sent = 1 then limited_for 30. else Ok ())
+        ~on_visible_reply:(fun ~answer:_ r -> receipts := r :: !receipts)
+        [reply_started; reply_details "answer"; reply_finished]
+    in
+    if withdraw then (
+      check int "no retry to a new binding" 1 !sent;
+      check bool "withdrawal is final" true (result = [Error Discord_rest_client.Delivery_withdrawn]);
+      check bool "a 429 posted nothing" true (!receipts = [Error Connector_laws.Nothing_visible]))
+    else (
+      check_single_ok "the final POST arrived" result;
+      check int "one retry" 2 !sent;
+      check bool "one visible reply" true (!receipts = [Ok ()]))
+  in
+  run ~withdraw:false;
+  run ~withdraw:true
+;;
 
 let test_zero_delay_post_still_batches_preview () =
   let posts = ref [] in
@@ -2605,6 +2685,12 @@ let () =
             test_rebinding_after_first_part_preserves_the_receipt
         ; test_case "draft and rich message POSTs share backoff" `Quick
             test_draft_and_rich_messages_share_backoff
+        ; test_case "the answer waits out a long pause" `Quick
+            test_the_answer_waits_out_a_long_pause
+        ; test_case "a fresh 429 on the final edit and upload" `Quick
+            test_new_limit_on_terminal_write
+        ; test_case "a fresh 429 on the final POST rechecks the binding" `Quick
+            test_new_limit_rechecks_binding
         ; test_case "zero delay POST still batches previews" `Quick
             test_zero_delay_post_still_batches_preview
         ; test_case "narration never shown needs no edit" `Quick

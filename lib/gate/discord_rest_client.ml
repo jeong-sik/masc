@@ -47,18 +47,30 @@ let post_status = function
 let if_authorized ~authorize send =
   if authorize () then send () else Error Delivery_withdrawn
 
-let with_rate_limit_wait ?(authorize = fun () -> true) ?clock request =
+type rate_limit_wait = Deliver_reply | Best_effort
+
+let wait_after_limit ?clock ?sleep policy seconds =
+  let allowed =
+    match policy with
+    | Deliver_reply -> true
+    | Best_effort -> seconds <= Masc_http_client.default_request_timeout_sec
+  in
+  if not (allowed && Float.is_finite seconds && seconds >= 0.) then false
+  else
+    match sleep, clock with
+    | Some pause, _ -> pause seconds; true
+    | None, Some clock -> Eio.Time.sleep clock seconds; true
+    | None, None -> false
+
+let with_rate_limit_wait ?(authorize = fun () -> true) ?clock ?sleep
+      ?(wait = Best_effort) request =
   let send () = if_authorized ~authorize request in
   match send () with
   | Ok value -> Ok value
   | Error (Rate_limited { retry_after_sec; _ } as limited) ->
-    (match clock with
-     | Some clock when retry_after_sec <= Masc_http_client.default_request_timeout_sec ->
-       (* Discord names how long to wait and created nothing, so one resend
-          after that wait cannot post the message twice. *)
-       Eio.Time.sleep clock retry_after_sec;
-       send ()
-     | Some _ | None -> Error limited)
+    (* Only an explicit rate-limit refusal proves the request had no effect. *)
+    if wait_after_limit ?clock ?sleep wait retry_after_sec then send ()
+    else Error limited
   | Error ((Request_refused _ | Delivery_withdrawn | Network _ | Http_status _ | Discord_api _ | Other _) as error) -> Error error
 
 let request_sequence = Atomic.make 0

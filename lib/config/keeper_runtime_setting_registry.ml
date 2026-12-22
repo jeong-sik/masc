@@ -1155,6 +1155,15 @@ let all =
       "Seconds each request of a Slack file upload may take"
   ; shipped_file_setting
       ~range:(float_above 0.0)
+      ~effective:(Reader (fun () -> display_file_float (Env_config_discord.download_deadline_sec ())))
+      ~env_name:Env_config_discord.download_deadline_store_name
+      ~toml_key:Env_config_discord.download_deadline_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Server_discord_inbound_media files of an inbound Discord message" ]
+      ~category:Transport
+      "Seconds all the files of one inbound Discord message may take to be found and downloaded"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
       ~effective:(Reader (fun () -> display_file_float (Env_config_discord.upload_timeout_sec ())))
       ~env_name:Env_config_discord.upload_timeout_store_name
       ~toml_key:Env_config_discord.upload_timeout_toml_key

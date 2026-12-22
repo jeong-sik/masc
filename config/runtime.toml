@@ -1923,6 +1923,12 @@ reconnect_first_wait_sec = 1.0
 reconnect_max_wait_sec = 30.0
 
 [discord_files]
+# Seconds all the files of one message sent to a Keeper on Discord may take to
+# be found and downloaded, more than 0. The files share this time: a file still
+# unread when it runs out reaches the Keeper as a line that names it as not
+# read. A large video needs more time than a picture.
+download_deadline_sec = 10.0
+
 # Seconds each Discord file or voice message request may take, more than 0.
 # One request includes the message, all its files and Discord's response.
 # Raise this for large files on a slow connection.

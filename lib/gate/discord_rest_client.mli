@@ -112,15 +112,28 @@ val if_authorized :
   authorize:(unit -> bool) -> (unit -> ('a, error) result) -> ('a, error) result
 (** Recheck the live destination immediately before a transport request. *)
 
+type rate_limit_wait =
+  | Deliver_reply  (** Honor the full provider delay for a terminal write. *)
+  | Best_effort    (** Decline a pause longer than one request timeout. *)
+
+val wait_after_limit :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?sleep:(float -> unit) ->
+  rate_limit_wait -> float -> bool
+(** Wait for a fresh or outstanding Retry-After. Returns [false] if the
+    policy declines the wait, the duration is invalid, or neither [sleep]
+    nor [clock] is available. [sleep] overrides the clock for tests. *)
+
 val with_rate_limit_wait :
   ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?sleep:(float -> unit) ->
+  ?wait:rate_limit_wait ->
   (unit -> ('a, error) result) ->
   ('a, error) result
-(** Runs the request; when Discord answers {!Rate_limited} with a wait no
-    longer than one request timeout, sleeps for it and runs the request once
-    more. Without a clock the first answer is returned. [authorize] is
-    evaluated before each attempt, including after a wait. *)
+(** When Discord answers {!Rate_limited}, retry once after {!wait_after_limit}
+    succeeds. The default is [Best_effort]. [authorize] is evaluated before
+    each attempt, including after a wait. *)
 
 val send_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

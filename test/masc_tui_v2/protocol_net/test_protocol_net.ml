@@ -4682,7 +4682,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
     (List.map
        (fun (l : Wire_runtime.failover_lane) -> (l.id, l.runtime_ids))
        res.lanes);
-  (* 5. Runtime config raw meta, setup inventory & keyring_host receipt *)
+  (* 5. Runtime config text, setup inventory & keyring_host receipt *)
   let raw_json =
     parse_json
       {|{"data":{"runtimeConfigRaw":{
@@ -4691,27 +4691,18 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
         "sourceText": "[runtime]\ndefault = \"primary\"\n"
       }}}|}
   in
-  let meta = expect_ok "runtime_config_raw_meta"
-      (Wire_runtime.decode_runtime_config_raw_meta raw_json) in
-  Alcotest.(check string) "raw source_revision" "sha-rev-99" meta.source_revision;
+  let raw = expect_ok "runtime_config_raw_source"
+      (Wire_runtime.decode_runtime_config_raw_source raw_json) in
+  Alcotest.(check string) "raw revision" "sha-rev-99" raw.revision;
   let inv_json =
     parse_json
       {|{"data": {"setupInventory": {
-        "defaultRuntimeId": "primary",
         "integrations": [{
           "id": "vibe_acp",
-          "displayName": "Mistral Vibe",
-          "protocol": "acp",
-          "origin": "RUNTIME_CONFIG",
-          "setupSupport": "EXISTING_BINDING",
-          "enabled": true,
-          "credentialKind": "NONE",
-          "hostLogin": "SIGN_IN",
-          "apiKeyWritable": false,
           "configuredRuntimeIds": ["vibe_acp.devstral-2"]
         }],
         "accountEmails": [
-          {"integrationId": "codex_a", "account": {"__typename": "SetupAccountRead", "email": "a@example.com", "plan": ["promax"]}},
+          {"integrationId": "codex_a", "account": {"__typename": "SetupAccountRead", "email": "a@example.com"}},
           {"integrationId": "claude_b", "account": {"__typename": "SetupAccountNotRead", "cause": "ENVIRONMENT_CREDENTIAL"}},
           {"integrationId": "claude_c", "account": {"__typename": "SetupAccountNotRead", "cause": "SOURCE_UNAVAILABLE"}},
           {"integrationId": "claude_d", "account": {"__typename": "SetupAccountNotRead", "cause": "SOURCE_UNRECOGNIZED"}},
@@ -4721,21 +4712,17 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
       }}}|}
   in
   let inv = expect_ok "setup_inventory" (Wire_runtime.decode_setup_inventory inv_json) in
-  Alcotest.(check int) "1 setup integration" 1 (List.length inv.integrations);
-  Alcotest.(check bool) "setup inventory carries the host action" true
-    ((List.hd inv.integrations).host_login = SIGN_IN);
-  Alcotest.(check bool) "a CLI store refuses key replacement" false
-    (List.hd inv.integrations).api_key_writable;
-  Alcotest.(check (list (pair string string))) "account rows keep email, plan and cause"
-    [ ("codex_a", "a@example.com · promax"); ("claude_b", "? environment_credential");
-      ("claude_c", "? source_unavailable"); ("claude_d", "? source_unrecognized");
-      ("claude_e", "? not_reported"); ("claude_f", "? invalid_email") ]
+  Alcotest.(check (list (pair string (list string)))) "which runtimes an integration configures"
+    [ ("vibe_acp", [ "vibe_acp.devstral-2" ]) ]
     (List.map
-       (fun (row : Wire_runtime.setup_account_email) ->
-         (row.integration_id, Wire_runtime.setup_account_line row.account))
+       (fun (row : Wire_runtime.setup_integration) -> (row.id, row.configured_runtime_ids))
+       inv.integrations);
+  Alcotest.(check (list (pair string (option string)))) "only a login that was read has an email"
+    [ ("codex_a", Some "a@example.com"); ("claude_b", None); ("claude_c", None);
+      ("claude_d", None); ("claude_e", None); ("claude_f", None) ]
+    (List.map
+       (fun (row : Wire_runtime.setup_account_email) -> (row.integration_id, row.email))
        inv.account_emails);
-  Alcotest.(check string) "vibe_acp setup_support" "existing_binding"
-    (List.hd inv.integrations).setup_support;
   let receipt_json =
     parse_json
       {|{
@@ -4751,67 +4738,6 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   Alcotest.(check string) "inferred status complete" "complete" recp.status;
   Alcotest.(check (option string)) "account keyring_host" (Some "keyring_host") recp.account;
   Alcotest.(check (option string)) "account_ref None" None recp.account_ref
-
-(* The shapes Runtime_account_removal_setup.preview answers with. *)
-let test_account_removal_preview_codec () =
-  let removable =
-    expect_ok "removable preview"
-      (Wire_runtime.decode_account_removal_preview
-         (parse_json
-            {|{"integration_id":"claude-2","revision":"rev-1","state":"removable",
-               "changes":[
-                 {"kind":"table","path":"providers.claude-2"},
-                 {"kind":"lane_candidate","lane":"fast","runtime":"rt-c2"},
-                 {"kind":"exact_lane_slot","lane":"quiz","runtime":"rt-c2"},
-                 {"kind":"media_override","key":"vision_reader","runtime":"rt-c2"},
-                 {"kind":"assignment","keeper":"nick","runtime":"rt-c2"}],
-               "login_store":null}|}))
-  in
-  Alcotest.(check string) "integration" "claude-2" removable.removal_integration_id;
-  Alcotest.(check string) "revision" "rev-1" removable.removal_revision;
-  (match removable.removal_state with
-   | Wire_runtime.Removal_removable { changes; login_store } ->
-       Alcotest.(check int) "every change kind" 5 (List.length changes);
-       Alcotest.(check bool) "kinds in order" true
-         (match changes with
-          | [ Wire_runtime.Removal_table "providers.claude-2";
-              Wire_runtime.Removal_lane_candidate { lane = "fast"; runtime = "rt-c2" };
-              Wire_runtime.Removal_exact_lane_slot { lane = "quiz"; runtime = "rt-c2" };
-              Wire_runtime.Removal_media_override { key = "vision_reader"; runtime = "rt-c2" };
-              Wire_runtime.Removal_assignment { keeper = "nick"; runtime = "rt-c2" } ] -> true
-          | _ -> false);
-       Alcotest.(check (option string)) "inherited home has no login store" None login_store
-   | Wire_runtime.Removal_refused _ -> Alcotest.fail "expected a removable preview");
-  let refused =
-    expect_ok "refused preview"
-      (Wire_runtime.decode_account_removal_preview
-         (parse_json
-            {|{"integration_id":"claude-2","revision":"rev-1","state":"refused",
-               "reason":"runtime.default is rt-c2"}|}))
-  in
-  (match refused.removal_state with
-   | Wire_runtime.Removal_refused reason ->
-       Alcotest.(check string) "reason" "runtime.default is rt-c2" reason
-   | Wire_runtime.Removal_removable _ -> Alcotest.fail "expected a refused preview");
-  ignore
-    (expect_err "an unknown state"
-       (Wire_runtime.decode_account_removal_preview
-          (parse_json {|{"integration_id":"a","revision":"r","state":"maybe"}|})));
-  ignore
-    (expect_err "an unknown change kind"
-       (Wire_runtime.decode_account_removal_preview
-          (parse_json
-             {|{"integration_id":"a","revision":"r","state":"removable",
-                "changes":[{"kind":"secret"}],"login_store":null}|})));
-  ignore
-    (expect_err "no revision"
-       (Wire_runtime.decode_account_removal_preview
-          (parse_json {|{"integration_id":"a","state":"refused","reason":"x"}|})));
-  Alcotest.(check string) "preview body" {|{"integration_id":"claude-2"}|}
-    (Yojson.Safe.to_string (Wire_runtime.encode_account_removal_preview ~integration_id:"claude-2"));
-  Alcotest.(check string) "remove body" {|{"integration_id":"claude-2","revision":"rev-1"}|}
-    (Yojson.Safe.to_string
-       (Wire_runtime.encode_account_remove ~integration_id:"claude-2" ~revision:"rev-1"))
 
 let test_chat_queue_pages () =
   let page = parse_json
@@ -11783,8 +11709,6 @@ let () =
             test_p1_7_wire_fleet_offline_vs_failing_ssot;
           Alcotest.test_case "Memory OS internals, effort labels, capability keys & setup codecs" `Quick
             test_tui_memory_os_and_runtime_setup_codecs;
-          Alcotest.test_case "Account removal preview codec" `Quick
-            test_account_removal_preview_codec;
           Alcotest.test_case "Keeper memory facts, activity (8 kinds) & v19 health fleet codecs" `Quick
             test_keeper_memory_facts_activity_and_health_decoders;
           Alcotest.test_case "Feature Wave 1: Artifacts, Browser clients/tabs, Lane Addons & observer routing" `Quick

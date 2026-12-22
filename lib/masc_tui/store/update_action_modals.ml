@@ -2,21 +2,14 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Update_action_reads
 
-let open_custom_inline_modal ?setup_key_scope_id ~(kind : Nav.inline_action_kind) (m : Model.t)
+let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
     (fields : Model.modal_form_field list) =
-  let modal = { (Model.inline_modal_for kind) with fields; setup_key_scope_id } in
-  (* A form opened from the account overlay returns to it, as
-     [Update_nav.open_inline_modal] does. *)
-  let return_overlay =
-    if Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account) then
-      Some Nav.Account
-    else None
-  in
+  let modal = { (Model.inline_modal_for kind) with fields } in
   let nav =
     {
       m.nav with
       overlay = Some (Nav.Inline_action kind);
-      return_overlay;
+      return_overlay = None;
       filter_focused = false;
       sidebar_focused = false;
       modal_edit_cursor = String.length (Model.modal_active_field_value modal);
@@ -432,53 +425,3 @@ let open_connector_form_populated (m : Model.t) =
   in
   let config = Config_store.cancel_edit_field m.config in
   ({ m with nav; drafts; config; inline_modal = Some modal }, [])
-
-let open_setup_account_key_modal (m : Model.t) ?(integration_default = "")
-    ?expected_scope_id () =
-  let next, cmds =
-    open_custom_inline_modal ?setup_key_scope_id:expected_scope_id
-      ~kind:Nav.Setup_account_key_form m
-      [
-        {
-          key = "setup_key_integration";
-          label =
-            Say.make ~ko:"프로바이더/통합 ID (예: anthropic, openai, gemini)"
-              ~en:"Integration ID (e.g. anthropic, openai, gemini)";
-          value = integration_default;
-          required = true;
-          secret = false;
-        };
-        {
-          key = "setup_key_secret";
-          label = Say.make ~ko:"API 키" ~en:"API key";
-          value = "";
-          required = true;
-          secret = true;
-        };
-      ]
-  in
-  (* The key is saved on the revision of the settings it was typed over. *)
-  let revision =
-    match next.runtime.runtime_config_raw with
-    | Observed.Value { freshness = Observed.Fresh; _ } | Observed.Loading _ -> []
-    | Observed.Value { freshness = Observed.Stale; _ }
-    | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
-        [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_runtime_config_raw } ]
-  in
-  (next, cmds @ revision)
-
-let open_setup_login_modal (m : Model.t) ?(integration_default = "") () =
-  let integration =
-    {
-      Model.key = "setup_login_integration";
-      label =
-        Say.make ~ko:"로그인 통합 ID (claude | codex)"
-          ~en:"Login integration ID (claude | codex)";
-      value =
-        (if String.equal (String.trim integration_default) "" then "claude"
-         else integration_default);
-      required = true;
-      secret = false;
-    }
-  in
-  open_custom_inline_modal ~kind:Nav.Setup_login_start_form m [ integration ]

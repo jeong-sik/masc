@@ -973,7 +973,7 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Edit_or_export ~key_display:"e"
         ~hint_label:(Say.make ~ko:"편집/내보내기" ~en:"Edit/Export")
-        ~help_desc:(Say.make ~ko:"목표·위키·스킬·프롬프트·파라미터·키퍼·샌드박스·애드온 편집 / 도구 실행 / CLI 로그인 입력 / 산출물 내보내기 / 기억 변천" ~en:"Edit goal/wiki/skill/prompt/param/keeper/sandbox/addon, execute tool, CLI login input, export artifact, or Memory Evolution")
+        ~help_desc:(Say.make ~ko:"목표·위키·스킬·프롬프트·파라미터·키퍼·샌드박스·애드온 편집 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit goal/wiki/skill/prompt/param/keeper/sandbox/addon, execute tool, export artifact, or Memory Evolution")
         ~footer_priority:0 (bare_char 'e');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Delete_selected ~key_display:"d"
@@ -982,18 +982,18 @@ let bindings : binding list =
         ~footer_priority:0 (bare_char 'd');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Configure_provider_key ~key_display:"K"
-        ~hint_label:(Say.make ~ko:"API/PAT 키" ~en:"API/PAT Key")
-        ~help_desc:(Say.make ~ko:"프로바이더 API 키 / 키퍼 GitHub PAT 설정(마스킹)" ~en:"Configure provider API key / Keeper masked GitHub PAT")
+        ~hint_label:(Say.make ~ko:"GitHub 키" ~en:"GitHub key")
+        ~help_desc:(Say.make ~ko:"키퍼 GitHub PAT 설정(마스킹)" ~en:"Set the Keeper's GitHub PAT (masked)")
         ~footer_priority:0 (bare_char 'K');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Account_login ~key_display:"l"
         ~hint_label:(Say.make ~ko:"로그인" ~en:"Login")
-        ~help_desc:(Say.make ~ko:"프로바이더 계정 / 키퍼 OAuth·GitHub 디바이스 로그인 시작" ~en:"Start provider, OAuth, or GitHub device login")
+        ~help_desc:(Say.make ~ko:"키퍼 OAuth·GitHub 디바이스 로그인 시작" ~en:"Start the Keeper's OAuth or GitHub device login")
         ~footer_priority:0 (bare_char 'l');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Poll_account_login ~key_display:"L"
         ~hint_label:(Say.make ~ko:"로그인 확인" ~en:"Check Login")
-        ~help_desc:(Say.make ~ko:"키퍼 생명주기 모달 / 진행 중인 계정·OAuth 로그인 상태 조회" ~en:"Keeper lifecycle modal / Read in-flight account or OAuth login status")
+        ~help_desc:(Say.make ~ko:"키퍼 생명주기 모달 / 진행 중인 OAuth 로그인 상태 조회" ~en:"Keeper lifecycle modal / Read in-flight OAuth login status")
         ~footer_priority:0 (bare_char 'L');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Copy_hash ~key_display:"H"

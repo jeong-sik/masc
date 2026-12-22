@@ -813,13 +813,6 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_runtime.decode_runtime_resolved)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_runtime_config_raw ->
-            let reply =
-              Msg.Reply_runtime_config_raw
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_runtime_config_raw_meta)
-            in
-            Msg.Http_reply { epoch; reply }
         | Cmd.Get_setup_inventory ->
             let reply =
               Msg.Reply_setup_inventory
@@ -827,11 +820,10 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_runtime.decode_setup_inventory)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_setup_login_status { owner; login_id } ->
+        | Cmd.Get_setup_login_status { login_id } ->
             let reply =
               Msg.Reply_setup_login_receipt
                 {
-                  owner;
                   origin = Msg.Login_status { login_id };
                   result =
                     fetch_and_decode_get t ~path

@@ -59,6 +59,7 @@ let connection_json ~base_path ~can_provision (d : Lane_addon_config.declaration
     "protocol", `String (protocol_to_string item.protocol);
     "secret_name", `String item.secret_name;
     "timestamp_tolerance_seconds", tolerance;
+    "deliver_when", Lane_webhook_condition.to_json item.deliver_when;
     "credential_status", `String credential_status;
     "can_provision", `Bool can_provision;
   ]

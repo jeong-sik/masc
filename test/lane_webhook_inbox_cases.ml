@@ -24,8 +24,8 @@ let origin ?(protocol = C.Hmac_sha256_v1) () : S.origin =
     configuration_revision = "configuration" }
 
 let admit ?protocol ?(context = Lane_webhook_wire.Plain) ?(body = {|{"status":"ready"}|})
-    ?(observed_at = 1_700_000_000.) config source =
-  S.admit ~config ~origin:(origin ?protocol ()) ~observed_at ~source ~context ~body
+    ?(observed_at = 1_700_000_000.) ?(handoff = S.Offer) config source =
+  S.admit ~config ~origin:(origin ?protocol ()) ~observed_at ~source ~context ~handoff ~body
 
 let read config event_id =
   match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
@@ -64,6 +64,20 @@ let unnamed_arrivals_are_new_events () = with_inbox (fun ~base_path:_ config ->
   check bool "the row keeps no delivery" true (row.S.source = S.Sender Unnamed);
   check bool "the receipt names no delivery ID" true (List.assoc_opt "delivery_id" json = Some `Null);
   check bool "the receipt is not a test signal" true (List.assoc_opt "test_signal" json = Some (`Bool false)))
+
+(* A delivery the connection's condition refuses is still evidence, and a later
+   retry of it does not start work the first arrival did not. *)
+let kept_deliveries_are_retained_and_never_offered () = with_inbox (fun ~base_path:_ config ->
+  let refused = S.Sender (Named "refused") in
+  let kept, _ = stored (admit ~handoff:S.Keep config refused) in
+  let wanted, _ = stored (admit config (S.Sender (Named "wanted"))) in
+  let _, again = stored (admit config refused) in
+  check bool "the retry is known" true (again = S.Already_retained);
+  let offered = ref [] in
+  S.drain ~config ~accept:(fun row -> offered := row.S.event_id :: !offered; Ok ()) |> ok;
+  check (list string) "only the wanted delivery is offered" [wanted.event_id] !offered;
+  let row, _ = read config kept.event_id in
+  check string "the refused one keeps its receipt" kept.receipt row.S.receipt)
 
 let named_deliveries_are_retried_once () = with_inbox (fun ~base_path:_ config ->
   let named = S.Sender (Named "sender-42") in
@@ -270,6 +284,8 @@ let prune_settled_preserves_pending_and_vacuums () = with_inbox (fun ~base_path:
 let cases = [
   test_case "an unnamed arrival is a new event with no delivery ID" `Quick unnamed_arrivals_are_new_events;
   test_case "a sender's delivery ID is retained once" `Quick named_deliveries_are_retried_once;
+  test_case "a delivery its connection does not ask for is kept and never offered" `Quick
+    kept_deliveries_are_retained_and_never_offered;
   test_case "an earlier inbox receipt stays retired" `Quick retry_after_inbox_cut;
   test_case "a test signal keeps no delivery ID" `Quick test_signals_keep_no_delivery;
   test_case "a CloudEvent names its delivery unless it is a test signal" `Quick cloud_events_name_their_delivery;

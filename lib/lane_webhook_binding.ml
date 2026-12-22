@@ -7,11 +7,12 @@ type connection = {
   protocol : C.protocol; timestamp_tolerance_seconds : int option;
   authority_revision : string; configuration_revision : string;
 }
-type inbound = { connection : connection; output : string; key : string }
+type inbound = { connection : connection; output : string; deliver_when : Lane_webhook_condition.t; key : string }
 type outbound = { connection : connection; action : string; url : string; key : string }
 let inbound_connection (x:inbound) = x.connection
 let outbound_connection (x:outbound) = x.connection
 let output_id x = x.output
+let deliver_when (x:inbound) = x.deliver_when
 let action_id x = x.action
 let destination x = x.url
 let identity_to_json = C.identity_to_json
@@ -85,14 +86,14 @@ let make_inbound_authorized ~allow_keeper ~declaration ~owner ~principal ~read_k
      | Keeper name when not (allow_keeper name) -> Ok `Forbidden
      | Installation | Keeper _ ->
        let+ connection,key = materialize ~declaration ~owner ~principal ~read_key item in
-       `Authorized {connection;output=output_id;key})
+       `Authorized {connection;output=output_id;deliver_when=item.deliver_when;key})
 let make_inbound ~declaration ~owner ~principal ~read_key ~binding_id =
   let* item = selected declaration binding_id in
   match item.direction with
   | Outbound _ -> Error Direction_mismatch
   | Inbound {output_id} ->
     let+ connection,key = materialize ~declaration ~owner ~principal ~read_key item in
-    {connection;output=output_id;key}
+    {connection;output=output_id;deliver_when=item.deliver_when;key}
 let make_outbound ~declaration ~owner ~principal ~read_key ~binding_id =
   let* item = selected declaration binding_id in
   match item.direction with

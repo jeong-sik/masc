@@ -199,6 +199,36 @@ decoded payload. Append `/body` for the original request bytes. Slack
 form receipts withhold their raw bytes, as described below. Access follows
 the installation or personal owner and the concrete wired recipients.
 
+### Deliver only some events
+
+A sender often reports more than a Keeper should wake for. GitHub sends one
+`pull_request_review` event for an approval, a comment and a change request
+alike. Declare what the payload must hold in `deliver_when` on the inbound
+connection:
+
+```toml
+[[webhooks]]
+id = "github-changes-requested"
+direction = "inbound"
+protocol = "github_v1"
+identity = { kind = "installation" }
+output_id = "changes_requested"
+secret_name = "github_changes_requested_key"
+deliver_when = { "/action" = "submitted", "/review/state" = "changes_requested" }
+```
+
+- Each key is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the
+  payload that `masc_lane_evidence` shows. Each value is the exact string
+  expected there. All of them must hold. Numbers and booleans cannot be compared.
+- A delivery that does not meet the condition still gets HTTP 202 and keeps its
+  receipt. It rings no cable. The server log names its event ID, and the cable
+  has no passage record for it.
+- A sender's retry keeps the decision made on first arrival.
+- The Dashboard's test signal is read the same way, and its reply says when the
+  signal was not offered. The Dashboard shows the condition and keeps it when
+  you edit another field. Change the condition itself in the TOML.
+- Without `deliver_when`, every delivery is offered.
+
 ### Act on a delivery as its recipient
 
 A host-context tool may use an installation webhook as a work assignment.

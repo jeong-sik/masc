@@ -5,7 +5,7 @@ module S = Lane_webhook_ingress_store
 type error =
   | Binding_not_found | Authentication_failed | Invalid_payload of string
   | Delivery_conflict | Declaration_changed | Service_unavailable
-type receipt = { event_id : string; acceptance : S.acceptance }
+type receipt = { event_id : string; acceptance : S.acceptance; handoff : S.handoff }
 type http_receipt =
   | Event_retained of receipt
   | Slack_acknowledged of receipt
@@ -59,6 +59,17 @@ let admission_error ~base_path ~connection ~now = function
       Log.Keeper.warn "webhook receipt storage failed: %s" (S.error_to_string error);
       Service_unavailable
 
+(* A delivery the operator's condition does not ask for is kept as evidence and
+   rings no cable. The log names the receipt, never the payload. *)
+let handoff_of ~inbound ~payload =
+  if Lane_webhook_condition.holds (B.deliver_when inbound) payload then S.Offer else S.Keep
+
+let report_kept ~(connection : B.connection) ~event_id = function
+  | S.Offer -> ()
+  | S.Keep ->
+      Log.Keeper.info "webhook %s/%s kept %s without delivery: deliver_when does not hold"
+        connection.installation_id connection.binding_id event_id
+
 let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~headers ~body =
   let* selected = resolve () |> Result.map_error binding_error in
   let connection = B.inbound_connection selected in
@@ -99,13 +110,15 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
             binding_id=connection.binding_id;output_id=B.output_id selected;identity=connection.identity;
             protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
             configuration_revision=connection.configuration_revision} in
-          let* row,acceptance = S.admit ~config ~origin ~observed_at:now
+          let handoff = handoff_of ~inbound:selected ~payload:authenticated.payload in
+          let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~handoff
               ~source:(S.Sender authenticated.delivery) ~context:authenticated.context ~body
             |> Result.map_error (admission_error ~base_path ~connection ~now) in
           External_activity_capture.webhook ~base_path ~connection
             ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
+          report_kept ~connection ~event_id:row.event_id handoff;
           after_commit row;
-          let receipt = {event_id=row.event_id;acceptance} in
+          let receipt = {event_id=row.event_id;acceptance;handoff} in
           if Lane_webhook_wire.slack_form ~protocol:connection.protocol ~body
           then Ok (Slack_acknowledged receipt)
           else Ok (Event_retained receipt)
@@ -161,15 +174,15 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
   in
   let body = Yojson.Safe.to_string wire_json in
   (* A test signal comes from masc, so it names no GitHub event. *)
-  let* context = match connection.protocol with
+  let* context, condition_payload = match connection.protocol with
     | Cloudevents_v1 | Cloudevents_hmac_v1 ->
         Lane_webhook_cloudevent.decode ~allow_binary:false
           ~headers:["Content-Type","application/cloudevents+json"] ~body
-        |> Result.map (fun (context,_) -> Lane_webhook_wire.Cloud_event context)
+        |> Result.map (fun (context,event) -> Lane_webhook_wire.Cloud_event context,event)
         |> Result.map_error (fun reason -> Invalid_payload reason)
     | Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
     | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1 ->
-        Ok Lane_webhook_wire.Plain
+        Ok (Lane_webhook_wire.Plain,payload)
   in
   let now = Time_compat.now () in
   if not (String.is_valid_utf_8 body) then begin
@@ -197,14 +210,16 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
       authority_revision = connection.authority_revision;
       configuration_revision = connection.configuration_revision;
     } in
+    let handoff = handoff_of ~inbound:selected ~payload:condition_payload in
     let* row, acceptance =
-      S.admit ~config ~origin ~observed_at:now ~source:S.Test_signal ~context ~body
+      S.admit ~config ~origin ~observed_at:now ~source:S.Test_signal ~context ~handoff ~body
       |> Result.map_error (admission_error ~base_path ~connection ~now)
     in
     External_activity_capture.webhook ~base_path ~connection
       ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
+    report_kept ~connection ~event_id:row.event_id handoff;
     offer ~config row;
-    Ok { event_id = row.event_id; acceptance }
+    Ok { event_id = row.event_id; acceptance; handoff }
 
 let read_evidence ~config ~access ~event_id =
   S.evidence ~decode:Lane_webhook_wire.payload ~config ~access ~event_id

@@ -432,6 +432,9 @@ export type WebhookIdentity =
   | { readonly kind: 'installation' }
   | { readonly kind: 'keeper'; readonly keeper: string }
 
+/** Mirrors `Lane_webhook_condition`: what a delivery's payload must hold before Patchbay hears it. */
+export type WebhookCondition = Readonly<Record<string, string>>
+
 /** Editable `[[webhooks]]` connection fields matching `Lane_webhook_config.parse`. */
 export type WebhookSpec =
   | {
@@ -441,6 +444,8 @@ export type WebhookSpec =
       readonly protocol: WebhookProtocol
       readonly secretName: string
       readonly timestampToleranceSeconds?: number
+      /** JSON Pointer → exact string, as `Lane_webhook_condition` reads it. Absent when every delivery passes. */
+      readonly deliverWhen?: WebhookCondition
     }
   | {
       readonly direction: 'outbound'
@@ -537,6 +542,7 @@ function webhookFields(spec: WebhookSpec): Record<string, unknown> {
       ...(acceptsTolerance && spec.timestampToleranceSeconds !== undefined
         ? { timestamp_tolerance_seconds: spec.timestampToleranceSeconds }
         : {}),
+      ...(spec.deliverWhen !== undefined ? { deliver_when: { ...spec.deliverWhen } } : {}),
     }
   }
   return {

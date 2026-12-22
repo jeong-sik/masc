@@ -18,6 +18,7 @@ type row = {
   revision : string; previous : string option; receipt : string; observed_at : float;
 }
 type acceptance = Retained | Already_retained
+type handoff = Offer | Keep
 type error = Conflicting_delivery | Other_format of int64 | Storage_error of string
 
 (* The only stored format this build reads or writes. A file in any other
@@ -386,7 +387,7 @@ let read_row st =
 let lookup db predicate bindings =
   choose db ~operation:"read webhook receipt" ("SELECT " ^ columns ^ " FROM observations " ^ predicate) bindings read_row
 
-let admit ~config ~origin ~observed_at ~source ~context ~body =
+let admit ~config ~origin ~observed_at ~source ~context ~handoff ~body =
   let* () = if valid_context origin source context && Float.is_finite observed_at
     then Ok () else Error (Storage_error "invalid webhook context") in
   let body_digest = digest body in
@@ -420,13 +421,15 @@ let admit ~config ~origin ~observed_at ~source ~context ~body =
         let* _ = envelope row |> Result.map_error (fun detail -> Storage_error detail) in
         let test_signal = match source with Test_signal -> 1L | Sender _ -> 0L in
         let places = String.concat "," (List.init column_count (fun _ -> "?")) in
+        let accepted = match handoff with Offer -> 0L | Keep -> 1L in
         let+ () = execute db ~operation:"retain signed webhook"
-          ("INSERT INTO observations (" ^ columns ^ ",accepted) VALUES(" ^ places ^ ",0)")
+          ("INSERT INTO observations (" ^ columns ^ ",accepted) VALUES(" ^ places ^ ",?)")
           [text origin.run_id;text origin.installation_id;text origin.binding_id;text origin.output_id;
            optional (identity_name origin.identity);text origin.authority_revision;text origin.configuration_revision;
            optional delivery;text row.event_id;text body_digest;text row.revision;optional previous;text row.receipt;
            Sqlite3.Data.FLOAT observed_at;Sqlite3.Data.BLOB body;text (protocol_name origin.protocol);text origin.principal_fingerprint;
-           Sqlite3.Data.INT test_signal;optional cloud_column;optional github_column] in
+           Sqlite3.Data.INT test_signal;optional cloud_column;optional github_column;
+           Sqlite3.Data.INT accepted] in
         Some (row,Retained)) in
   match result with Some accepted -> Ok accepted | None -> Error (Storage_error "webhook admission unavailable")
 

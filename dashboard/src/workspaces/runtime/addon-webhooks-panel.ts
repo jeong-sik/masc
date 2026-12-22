@@ -24,6 +24,7 @@ import {
   isLocalhostUrl,
   pokeInboundWebhook,
   pokeReceiptLabel,
+  webhookConditionLabel,
   type PokeWebhookReceipt,
   protocolShortLabel,
   protocolSignatureGuide,
@@ -613,6 +614,12 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                     <span className="rack-wh-meta-k">서명 규격</span>
                     <span>${protocolSignatureGuide(binding.protocol, binding.timestampToleranceSeconds, binding.direction)} · secret <bdi className="mono">${binding.secretName}</bdi></span>
                   </div>
+                  ${webhookConditionLabel(binding.deliverWhen) !== null && html`
+                    <div className="rack-wh-meta-line">
+                      <span className="rack-wh-meta-k">전달 조건</span>
+                      <code className="mono rack-wh-code">${webhookConditionLabel(binding.deliverWhen)}</code>
+                    </div>
+                  `}
                   <div className="rack-wh-meta-line">
                     <span className="rack-wh-meta-k">호환 서비스</span>
                     <span>${protoInfo.providers.join(' · ')}</span>

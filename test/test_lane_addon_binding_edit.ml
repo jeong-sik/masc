@@ -490,7 +490,8 @@ let test_webhooks_are_added_replaced_and_removed () =
       "output_id", Editor.String "received";
       "protocol", Editor.String "standard_v1";
       "secret_name", Editor.String "inbound_key";
-      "timestamp_tolerance_seconds", Editor.Int 300 ]
+      "timestamp_tolerance_seconds", Editor.Int 300;
+      "deliver_when", Editor.Inline_table [ "/review/state", "changes_requested" ] ]
   in
   let inbound_json =
     webhook_entry "incoming"
@@ -499,7 +500,8 @@ let test_webhooks_are_added_replaced_and_removed () =
         "output_id", `String "received";
         "protocol", `String "standard_v1";
         "secret_name", `String "inbound_key";
-        "timestamp_tolerance_seconds", `Int 300 ]
+        "timestamp_tolerance_seconds", `Int 300;
+        "deliver_when", `Assoc [ "/review/state", `String "changes_requested" ] ]
   in
   let base = head ^ "\n[binding]\nsources = []\n" in
   let added = edited "add webhook" base

@@ -22,7 +22,10 @@ val is_dynamic_port_package : string -> bool
 type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }
-type t = private { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option }
+type t = private { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option;
+  deliver_when : Lane_webhook_condition.t
+      (** Only an inbound connection may declare one. A delivery that does not
+          meet it is retained and never offered to Patchbay. *) }
 val parse : Yojson.Safe.t -> (t list, string) result
 (** Strict array of connection objects. Unknown fields, duplicate IDs, unsafe
     path components and destinations with credentials or fragments fail. *)

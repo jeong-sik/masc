@@ -27,6 +27,7 @@ import type { DeclarationDocument, WebhookPort } from './addon-declaration'
 import {
   type RootFieldChange,
   type WebhookChange,
+  type WebhookCondition,
   type WebhookIdentity,
   type WebhookProtocol,
   type WebhookSpec,
@@ -129,6 +130,8 @@ export interface WebhookBindingInventory {
   readonly protocol: WebhookProtocol
   readonly secretName: string
   readonly timestampToleranceSeconds: number | null
+  /** Empty when the connection declares no condition. */
+  readonly deliverWhen: WebhookCondition
   readonly credentialStatus: WebhookCredentialStatus
   readonly canProvision: boolean
 }
@@ -199,6 +202,8 @@ export interface KeeperWebhookConnection {
   readonly protocol: WebhookProtocol
   readonly secretName: string
   readonly timestampToleranceSeconds: number | null
+  /** Empty when the connection declares no condition. */
+  readonly deliverWhen: WebhookCondition
   readonly credentialStatus: WebhookCredentialStatus
   readonly canProvision: boolean
 }
@@ -233,10 +238,13 @@ export interface PokeWebhookRequest {
 export interface PokeWebhookReceipt {
   readonly eventId: string
   readonly state: 'retained' | 'already_retained'
+  /** False when the payload does not meet the connection's `deliver_when`: no cable rings. */
+  readonly offered: boolean
 }
 
 /** The ingress receipt precedes routing and any Keeper turn. */
 export function pokeReceiptLabel(receipt: PokeWebhookReceipt): string {
+  if (!receipt.offered) return '신호 기록 · 전달 조건에 안 맞아 케이블로 보내지 않음'
   switch (receipt.state) {
     case 'retained': return '신호 접수'
     case 'already_retained': return '이미 접수된 신호'
@@ -1029,6 +1037,17 @@ function decodeIdentity(raw: unknown, context: string): WebhookIdentity {
   throw new Error(`${context}: 알 수 없는 Webhook 소유 주체 "${kind}" 입니다.`)
 }
 
+function decodeCondition(raw: Record<string, unknown>, context: string): WebhookCondition {
+  return Object.fromEntries(Object.keys(raw).map((pointer) =>
+    [pointer, expectRequiredStringField(raw, pointer, `${context}.deliver_when`)]))
+}
+
+/** The condition as one line, or null when every delivery passes. */
+export function webhookConditionLabel(condition: WebhookCondition): string | null {
+  const clauses = Object.entries(condition).map(([pointer, expected]) => `${pointer} = "${expected}"`)
+  return clauses.length === 0 ? null : clauses.join(' · ')
+}
+
 function decodeBindingInventory(raw: unknown, context: string): WebhookBindingInventory {
   const rec = expectWireRecord(raw, context)
   return {
@@ -1042,6 +1061,7 @@ function decodeBindingInventory(raw: unknown, context: string): WebhookBindingIn
     protocol: decodeProtocol(expectRequiredStringField(rec, 'protocol', context), context),
     secretName: expectRequiredStringField(rec, 'secret_name', context),
     timestampToleranceSeconds: expectNullableIntField(rec, 'timestamp_tolerance_seconds', context),
+    deliverWhen: decodeCondition(expectRequiredRecordField(rec, 'deliver_when', context), context),
     credentialStatus: decodeCredentialStatus(expectRequiredStringField(rec, 'credential_status', context), context),
     canProvision: expectBooleanField(rec, 'can_provision', context),
   }
@@ -1111,6 +1131,7 @@ export function decodeKeeperWebhooksPayload(raw: unknown, context = 'GET /api/v1
         protocol: decodeProtocol(expectRequiredStringField(c, 'protocol', path), path),
         secretName: expectRequiredStringField(c, 'secret_name', path),
         timestampToleranceSeconds: expectNullableIntField(c, 'timestamp_tolerance_seconds', path),
+        deliverWhen: decodeCondition(expectRequiredRecordField(c, 'deliver_when', path), path),
         credentialStatus: decodeCredentialStatus(expectRequiredStringField(c, 'credential_status', path), path),
         canProvision: expectBooleanField(c, 'can_provision', path),
       }
@@ -1177,7 +1198,7 @@ export function decodePokeReceipt(raw: unknown, context = `POST ${WEBHOOK_POKE_P
   if (!eventId.trim()) {
     throw new Error(`${context}: event_id는 비어 있을 수 없습니다.`)
   }
-  return { eventId, state }
+  return { eventId, state, offered: expectBooleanField(rec, 'offered', context) }
 }
 
 export function pokeInboundWebhook(
@@ -1531,8 +1552,24 @@ export interface WebhookDraft {
   readonly timestampToleranceSeconds: string
 }
 
-/** Validate a Webhook add/edit form draft against `Lane_webhook_config` rules. */
+/**
+ * Validate a Webhook add/edit form draft against `Lane_webhook_config` rules.
+ *
+ * The form has no field for `deliver_when`, and saving replaces the whole entry. So an inbound edit carries the
+ * condition the file holds; without it, saving another field would let every delivery through.
+ */
 export function validateWebhookDraft(
+  draft: WebhookDraft,
+  existingBindings: readonly WebhookBindingInventory[],
+  editingId: string | null,
+): Result<{ readonly webhookId: string; readonly spec: WebhookSpec }, string> {
+  const checked = checkWebhookDraft(draft, existingBindings, editingId)
+  const held = existingBindings.find((b) => b.id === editingId)?.deliverWhen ?? {}
+  if (!checked.ok || checked.value.spec.direction !== 'inbound' || Object.keys(held).length === 0) return checked
+  return ok({ webhookId: checked.value.webhookId, spec: { ...checked.value.spec, deliverWhen: held } })
+}
+
+function checkWebhookDraft(
   draft: WebhookDraft,
   existingBindings: readonly WebhookBindingInventory[],
   editingId: string | null,

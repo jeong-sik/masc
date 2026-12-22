@@ -379,8 +379,8 @@ The following inputs come from the host.
 - The store reads for one answer the items its question shows and the
   items of every core, not the whole file. `answer_needs_part` says the
   refusals, the new items and the changed items are then those of the whole
-  store. `core_must_be_read` shows an answer that passes its capacity when
-  the core is left out as well.
+  store. `core_must_be_read` shows an answer that takes the core over its
+  capacity when the core is left out as well.
 - A question's units are every row after the read position up to `upto`.
   Nothing in the writer checks that a question skipped no row.
 - Callers pass nonnegative integers; nothing in the extraction checks it.

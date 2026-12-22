@@ -426,7 +426,9 @@ let an_answer_stays_with_its_store path =
   let of_the_replaced = position store in
   Out_channel.with_open_bin path (fun channel -> output_string channel copy);
   same "put back from a copy" Store.Moved (ok (add_one_rule store of_the_replaced));
-  same "the store" K.empty (held store)
+  same "the store" K.empty (held store);
+  same "another answer" Store.Committed (ok (add_one_rule store (position store)));
+  same "as many answers again" Store.Moved (ok (add_one_rule store of_the_replaced))
 ;;
 
 (* A process can stop after it made the file and before it made the tables. *)
@@ -454,10 +456,13 @@ let wrong_stores_are_refused () =
   in
   is_refused "a file that is no database" (fun path ->
     Out_channel.with_open_bin path (fun channel -> output_string channel (String.make 4096 'x')));
+  is_refused "another program's database" (fun path ->
+    Sys.remove path;
+    sql "CREATE TABLE theirs (x)" path);
   List.iter
     (fun (what, statement) -> is_refused what (sql statement))
     [ "another version", "PRAGMA user_version = 2"
-    ; "a store without an id", "DELETE FROM store"
+    ; "a store without a position", "DELETE FROM position"
     ; "a missing table", "DROP TABLE evidence"
     ; "an unknown kind", "UPDATE items SET kind = 'rumour'"
     ; "an item without words", "UPDATE items SET words = ' '"

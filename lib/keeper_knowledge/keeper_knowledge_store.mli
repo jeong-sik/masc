@@ -12,7 +12,7 @@ type error =
   | Unavailable of string (** The file cannot be read or written now. *)
   | Refused of string
   (** The file is not a store of this version, or its rows do not hold
-      together. It is left as it is. *)
+      together. They are left as they are. *)
 
 val error_to_string : error -> string
 
@@ -20,7 +20,8 @@ val error_to_string : error -> string
     an empty store that only the file's owner can read. *)
 val open_ : path:string -> (t, error) result
 
-(** Which store was read, and after how many answers. *)
+(** Which state of the store was read. Every committed answer makes a new
+    one, and no other store has it. *)
 type position
 
 val read : t -> (position * Keeper_knowledge.store, error) result
@@ -29,13 +30,15 @@ type outcome =
   | Committed
   | Rejected of (int * Keeper_knowledge.refusal) list
   | Moved
-  (** The position is no longer the store's: another answer was committed,
-      or another store lies at its path. This answer is not applied. *)
+  (** The store is in another state: another answer was committed, the file
+      was put back from a copy, or another store lies at its path. This
+      answer is not applied. *)
 
 (** Applies the answer to a question made from the store that was read at
     the position. Each commit moves it, also one without operations. [at] is
-    the time to record. After [Unavailable] the answer may have been kept;
-    {!read} tells. *)
+    the time to record. The file is locked while [capacity] and
+    [source_state] are called, so neither may wait for anything. After
+    [Unavailable] the answer may have been kept; {!read} tells. *)
 val commit
   :  t
   -> at:float

@@ -86,19 +86,20 @@ let transaction db ~start f =
 ;;
 
 let version = 1
+let new_position = "lower(hex(randomblob(16)))"
 
-(* [store] holds one random id, because another store can later lie at the
-   same path. An item is active while [ended_in], the answer that ended it,
-   is NULL. [superseded_by] tells one that another took over from one that
-   was retracted. The next item's id, the number of answers and the place in
-   the turn log follow from the last rows, so no column repeats them. *)
+(* [position] holds one random value that every answer replaces. An item is
+   active while [ended_in], the answer that ended it, is NULL.
+   [superseded_by] tells one that another took over from one that was
+   retracted. The next item's id, the number of answers and the place in the
+   turn log follow from the last rows, so no column repeats them. *)
 let schema =
   Printf.sprintf
     {|
-CREATE TABLE store (
-  id TEXT NOT NULL
+CREATE TABLE position (
+  value TEXT NOT NULL
 ) STRICT;
-INSERT INTO store VALUES (lower(hex(randomblob(16))));
+INSERT INTO position VALUES (%s);
 CREATE TABLE answers (
   number INTEGER PRIMARY KEY CHECK (number >= 0),
   at REAL NOT NULL,
@@ -131,6 +132,7 @@ CREATE TABLE evidence (
 ) STRICT, WITHOUT ROWID;
 PRAGMA user_version = %d;
 |}
+    new_position
     version
 ;;
 
@@ -302,21 +304,20 @@ let read_store db ~among values =
   Ok { K.next_id; answers; read_to; items }
 ;;
 
-type position =
-  { id : string
-  ; answers : int
-  }
+type position = string
 
-let position_of db (store : K.store) =
-  let* ids = select db "SELECT id FROM store" [] (fun row -> words row.(0)) in
-  match ids with
-  | [ id ] -> Ok { id; answers = store.answers }
-  | [] | _ :: _ :: _ -> Error (Refused "it does not have one id")
+let position_of db =
+  let* values = select db "SELECT value FROM position" [] (fun row -> words row.(0)) in
+  match values with
+  | [ position ] -> Ok position
+  | [] | _ :: _ :: _ -> Error (Refused "it does not have one position")
 ;;
 
+let move db = exec db ("UPDATE position SET value = " ^ new_position)
+
 let read_whole db =
+  let* position = position_of db in
   let* store = read_store db ~among:every_item [] in
-  let* position = position_of db store in
   Ok (position, store)
 ;;
 
@@ -399,9 +400,10 @@ let write_answer db ~number ~at ~read_to operations =
 let close db = ignore (Sql.db_close db : bool)
 let unavailable result = Result.map_error (fun detail -> Unavailable detail) result
 
-(* With a rollback journal the store is one file between two answers. A
-   write-ahead log can stay beside the file, and when the file is deleted or
-   put back from a copy, SQLite adds the log's old rows to the next one. *)
+(* A write-ahead log can stay beside the file after any answer, and SQLite
+   applies it also to a new file or to a copy that was put back. A rollback
+   journal stays only after an answer that was cut off, until the next call,
+   and SQLite does not apply it to a new file. *)
 let journal = Sqlite_file.Delete
 
 let reading t f =
@@ -438,17 +440,18 @@ type outcome =
 
 let commit t ~at position ~capacity ~source_state question operations =
   writing ~mode:`NO_CREATE t.path (fun db ->
-    let shown = `List (List.map (fun id -> `Int id) question.K.shown) in
-    let* before =
-      read_store db ~among:items_of_an_answer [ Data.TEXT (Yojson.Safe.to_string shown) ]
-    in
-    let* now = position_of db before in
-    if not (String.equal now.id position.id && Int.equal now.answers position.answers)
+    let* now = position_of db in
+    if not (String.equal now position)
     then Ok Moved
     else (
+      let shown = `List (List.map (fun id -> `Int id) question.K.shown) in
+      let* before =
+        read_store db ~among:items_of_an_answer [ Data.TEXT (Yojson.Safe.to_string shown) ]
+      in
       match K.commit ~capacity ~source_state question before operations with
       | Error refusals -> Ok (Rejected refusals)
       | Ok after ->
+        let* () = move db in
         let* () =
           write_answer db ~number:before.answers ~at ~read_to:after.read_to operations
         in

@@ -103,17 +103,16 @@ let contains ~sub text = String.length sub > 0 && Option.is_some (find_from ~sub
    a header does not lose its first row. *)
 let read_rows ~schema path =
   let* text = read_file path in
-  let lines = String.split_on_char '\n' text |> List.filter (fun line -> not (String.equal line "")) in
+  let numbered = List.mapi (fun index line -> index + 1, line) (String.split_on_char '\n' text) in
   let* rows =
     all
-      (List.mapi
-         (fun number line ->
+      (List.map
+         (fun (number, line) ->
             match Yojson.Safe.from_string line with
             | json -> Ok json
             (* Yojson's own message holds a piece of the line. *)
-            | exception Yojson.Json_error (_ : string) ->
-              Error (Printf.sprintf "%s:%d is not JSON" path (number + 1)))
-         lines)
+            | exception Yojson.Json_error (_ : string) -> Error (Printf.sprintf "%s:%d is not JSON" path number))
+         (List.filter (fun ((_ : int), line) -> not (String.equal line "")) numbered))
   in
   match rows with
   | [] -> Error (path ^ " is empty")

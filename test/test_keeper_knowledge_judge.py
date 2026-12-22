@@ -274,9 +274,9 @@ class Judge(unittest.TestCase):
         done, calls = self.run_command('calibrate', 'pairs', 'probes', out='verdicts.jsonl')
         self.assertEqual((done.returncode, calls), (2, []))
         self.assertIn("unknown option '--probes'", done.stderr)
-        (self.dir / 'pairs.jsonl').write_text('{"text": "a "quoted" word of a Keeper"}')
+        (self.dir / 'pairs.jsonl').write_text('\n{"text": "a "quoted" word of a Keeper"}')
         done, _ = self.calibrate('second.jsonl')
-        self.assertEqual((done.returncode, done.stderr), (1, 'pairs.jsonl:1 is not JSON\n'))
+        self.assertEqual((done.returncode, done.stderr), (1, 'pairs.jsonl:2 is not JSON\n'))
         self.assertFalse((self.dir / 'verdicts.jsonl').exists())
 
 

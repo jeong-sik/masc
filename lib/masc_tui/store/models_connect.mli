@@ -98,11 +98,19 @@ val models :
 
 val placed : Wire_models.t -> Wire_model_connections.t -> placing -> next
 
-type missing =
-  | No_address
-  | No_label
+type address =
+  | Not_written
+  | Not_read  (** It is no address of the web. *)
+  | Holds_a_password
+      (** The settings show the address to everybody, so it is not sent. *)
+  | At of string
+      (** Its host with the port, which is what the account is called unless a
+          person says otherwise. *)
 
-val own_joining : own -> (Models_save.joining, missing) result
+val address_of : own -> address
+
+val own_joining : own -> Models_save.joining option
+(** [None] until there is an address to connect. *)
 
 type again =
   | Through of Models_entry.t

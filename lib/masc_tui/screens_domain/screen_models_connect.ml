@@ -116,7 +116,7 @@ let own view (own : Models_connect.own) =
     written view
       ~label:(resolve view (Words.field which))
       ~is_here:(own.field = which)
-      ~hint:(resolve view (Words.field_hint which))
+      ~hint:(resolve view (Words.field_hint own which))
       text
   in
   {
@@ -129,7 +129,7 @@ let own view (own : Models_connect.own) =
       ];
     items = [];
     cursor = 0;
-    foot = [];
+    foot = sentences view ~most:most_said (Option.to_list (Words.about_address own));
   }
 
 let says_only view title_words says =

@@ -179,15 +179,28 @@ let placed settings connections { known; model; cursor; _ } =
   in
   get_in connections known call
 
-type missing = No_address | No_label
+type address = Not_written | Not_read | Holds_a_password | At of string
 
-let own_joining { address; label; key; _ } : (Models_save.joining, missing) result =
-  match String.trim address, String.trim label, String.trim key with
-  | "", _, _ -> Error No_address
-  | _, "", _ -> Error No_label
-  | address, label, key ->
-      let key = if String.equal key "" then None else Some key in
-      Ok
+let address_of ({ address; _ } : own) =
+  match String.trim address with
+  | "" -> Not_written
+  | address -> (
+      let uri = Uri.of_string address in
+      match Uri.scheme uri, Uri.host uri with
+      | Some ("http" | "https"), Some host when not (String.equal host "") ->
+          if Option.is_some (Uri.userinfo uri) then Holds_a_password
+          else At (Option.fold ~none:host ~some:(Printf.sprintf "%s:%d" host) (Uri.port uri))
+      | (Some _ | None), (Some _ | None) -> Not_read)
+
+let own_joining ({ address; label; key; _ } as own) : Models_save.joining option =
+  match address_of own with
+  | Not_written | Not_read | Holds_a_password -> None
+  | At host ->
+      let or_else other = function "" -> other | text -> text in
+      let label = or_else host (String.trim label) in
+      let key = match String.trim key with "" -> None | key -> Some key in
+      let address = String.trim address in
+      Some
         {
           connection = { target = At_address { address; key; label }; call = None };
           label;

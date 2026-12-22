@@ -178,10 +178,26 @@ let field = function
   | Label -> Say.make ~ko:"이름" ~en:"Name"
   | Key -> Say.make ~ko:"키" ~en:"Key"
 
-let field_hint = function
+let field_hint own = function
   | Address -> Say.literal "http://127.0.0.1:8000/v1"
-  | Label -> Say.make ~ko:"이 화면에서 부를 이름" ~en:"What to call it here"
+  | Label -> (
+      match address_of own with
+      | At host -> Say.make ~ko:("비우면 " ^ host) ~en:("Left empty: " ^ host)
+      | Not_written | Not_read | Holds_a_password ->
+          Say.make ~ko:"이 화면에서 부를 이름" ~en:"What to call it here")
   | Key -> Say.make ~ko:"없으면 비워 두세요" ~en:"Leave it empty if it asks for none"
+
+let about_address own : Models_sentence.t option =
+  match address_of own with
+  | Not_written | At _ -> None
+  | Not_read ->
+      Some
+        (Models_sentence.calm ~ko:"http:// 나 https:// 로 시작하는 주소를 적으세요."
+           ~en:"Write an address that starts with http:// or https://.")
+  | Holds_a_password ->
+      Some
+        (Models_sentence.urgent ~ko:"주소에 비밀번호를 적지 마세요. 키 칸에 적으세요."
+           ~en:"Leave the password out of the address, and write it as the key.")
 
 (* {1 Taking an account out} *)
 

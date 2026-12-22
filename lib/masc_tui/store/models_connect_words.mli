@@ -37,8 +37,11 @@ val place_about : Wire_models.t -> Models_connect.placing -> Say.t
 
 val field : Models_connect.field -> Say.t
 
-val field_hint : Models_connect.field -> Say.t
+val field_hint : Models_connect.own -> Models_connect.field -> Say.t
 (** Stands in the field while it is empty. *)
+
+val about_address : Models_connect.own -> Models_sentence.t option
+(** Why the address cannot be connected. *)
 
 (** {1 Taking an account out} *)
 

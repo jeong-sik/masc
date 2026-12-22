@@ -661,20 +661,21 @@ let with_a_server name =
 
 let test_a_server_of_ones_own () =
   let window, _ = press [ plain End; enter ] (looking Fixture.settings) in
-  let address = "127.0.0.1:8000" and label = "lab" in
-  let typed = letters address @ [ plain Tab ] @ letters label in
-  let store, sent = press (typed @ [ enter ]) window in
-  let target = At_address { address; key = None; label } in
-  Alcotest.check requests "an address and a name connect it"
-    [
-      Settings
-        (Write
-           {
-             expected_revision = "r1";
-             changes = Connect { account = { target; call = None }; along = [] };
-           });
-    ]
-    sent;
+  let sent typed = press (typed @ [ enter ]) window in
+  let connects label : Models_request.t list =
+    let target = At_address { address = "http://127.0.0.1:8000/v1"; key = None; label } in
+    let changes = Connect { account = { target; call = None }; along = [] } in
+    [ Settings (Write { expected_revision = "r1"; changes }) ]
+  in
+  let nothing says address = Alcotest.check requests says [] (snd (sent (letters address))) in
+  nothing "it has to be an address" "127.0.0.1:8000";
+  nothing "with nobody's login in it" "http://somebody@127.0.0.1:8000";
+  let address = letters "http://127.0.0.1:8000/v1" in
+  Alcotest.check requests "a name can be given" (connects "lab")
+    (snd (sent (address @ [ plain Tab ] @ letters "lab")));
+  let label = "127.0.0.1:8000" in
+  let store, sent = sent address in
+  Alcotest.check requests "or it is called where it is" (connects label) sent;
   let settings = with_a_server label in
   let store, sent = connected ~settings ~service:label label ~orders:[] store in
   Alcotest.check requests "there is no model to ask yet" [] sent;

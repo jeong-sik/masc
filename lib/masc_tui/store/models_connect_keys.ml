@@ -124,14 +124,14 @@ let placing settings connections (placing : Models_connect.placing) =
 let own connections (own : Models_connect.own) =
   let window = Models_connect.Open { connections; page = Own own } in
   let turn by = show (Connect (Models_connect.turn_field by window)) in
-  let on_field field = show (Connect (Models_connect.on_field field window)) in
   let next =
     match Models_connect.own_joining own with
-    | Ok joining ->
+    | Some joining ->
         enter ~ko:"연결" ~en:"Connect"
           (Models_store.ask_from (Some (Connect window)) (Connect joining))
-    | Error No_address -> enter ~ko:"다음" ~en:"Next" (on_field Address)
-    | Error No_label -> enter ~ko:"다음" ~en:"Next" (on_field Label)
+    | None ->
+        enter ~ko:"주소 적기" ~en:"Type the address"
+          (show (Connect (Models_connect.on_field Address window)))
   in
   [
     next;

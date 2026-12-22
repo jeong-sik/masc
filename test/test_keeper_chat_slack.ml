@@ -1095,6 +1095,20 @@ let test_long_tables_reach_the_post_body_intact () =
   let escaped = List.init 100 (fun _ -> String.make 100 '&') in
   post escaped [List.take 79 escaped; List.drop 79 escaped]
 
+let test_a_table_streams_in_its_place () =
+  let tick = ref 0. in
+  let now () = tick := !tick +. 2.; !tick in
+  let table = table_of_values [ "10" ] in
+  check (list string) "with the paragraph after it, and only feedback at the end"
+    [ "start: text 1월"; "append s1: text \n\n" ^ table ^ "\n\n2월"; "stop s1 active: text  끝 +1 blocks" ]
+    (stream_calls_of_run ~now
+       [ said 0 ("1월\n\n" ^ table ^ "\n")
+       ; said 0 "\n2월 "
+       ; said 0 "끝"
+       ; reply_details ("1월\n\n" ^ table ^ "\n\n2월 끝")
+       ; run_finished ])
+
+(* This table is past the Markdown allowance, so it goes below the text. *)
 let test_a_table_streams_the_prose_after_it () =
   let tick = ref 0. in
   let now () = tick := !tick +. 2.; !tick in
@@ -1192,8 +1206,8 @@ let test_a_code_block_past_the_limit_is_closed_and_opened_again () =
 (* A cut that would fall in a long code block's opening line moves the
    block to the next message instead of splitting its info string. *)
 let test_a_cut_never_splits_a_fence_opening_line () =
-  let before = String.make 11_990 'a' ^ "\n\n" in
-  let answer = before ^ "```ocaml\n" ^ code_lines 150 ^ "```" in
+  let before = String.make 11_990 'a' in
+  let answer = before ^ "\n\n```ocaml\n" ^ code_lines 150 ^ "```" in
   check (list string) "the opening line stays whole"
     [ "start: text " ^ before
     ; "stop s1 active: "
@@ -1205,11 +1219,11 @@ let test_a_cut_never_splits_a_fence_opening_line () =
 (* A code block that would cross the cut but fits in one piece starts the
    next message whole. *)
 let test_a_code_block_that_fits_a_piece_starts_the_next_message () =
-  let before = String.make 11_990 'a' ^ "\n\n" in
+  let before = String.make 11_990 'a' in
   let code = "```sh\necho hi\n```" in
   check (list string) "the code block is not cut"
     [ "start: text " ^ before; "stop s1 active: "; "send blocks: " ^ code ]
-    (stream_calls_of_run [ reply_details (before ^ code); run_finished ])
+    (stream_calls_of_run [ reply_details (before ^ "\n\n" ^ code); run_finished ])
 
 let test_a_settled_external_effect_deletes_the_stream () =
   check (list string) "the narration and card streams both go"
@@ -1968,7 +1982,7 @@ let test_unconfirmed_start_only_counts_for_its_text () =
 
 let test_a_refused_table_keeps_its_accessible_text () =
   let table = table_of_values (List.init 60 (fun _ -> String.make 100 'x')) in
-  let answer = table ^ "\n\n결과" in
+  let answer = "결과\n\n" ^ table in
   List.iter (fun live ->
     check (list string) "only the refused table goes in the new notification"
       [ "start: text 결과"; "stop s1 active:  +2 blocks"; "stop s1 active (no wait): "
@@ -4280,6 +4294,7 @@ let () =
             test_an_answer_that_is_only_a_chart_is_posted_once
         ; test_case "long tables reach the post body with all rows" `Quick
             test_long_tables_reach_the_post_body_intact
+        ; test_case "a table streams in its place" `Quick test_a_table_streams_in_its_place
         ; test_case "the paragraph after a table streams immediately" `Quick
             test_a_table_streams_the_prose_after_it
         ; test_case "a paginated table never streams as Markdown" `Quick

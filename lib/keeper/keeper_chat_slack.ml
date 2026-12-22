@@ -2135,8 +2135,12 @@ let adapter_loop_with_transport
         slack_max_blocks - List.length media - List.length event_blocks - List.length head_feedback - 1
       in
       let drawn = Keeper_chat_slack_chart.split ~block_budget ~open_fence:Keep head in
+      (* It ends where the preview does. The blank lines before a closing
+         chart or table would count as text still to send, and Slack refusing
+         the block would then take back the words already shown. *)
       let target_wire =
-        markdown_wire ~allow_subteam:true ~mentionable:turn_mentionable drawn.text
+        without_trailing_space
+          (markdown_wire ~allow_subteam:true ~mentionable:turn_mentionable drawn.text)
       in
       upload (preview_during_upload !stream ~selected ~target_wire);
       let blocks = media @ drawn.visuals @ event_blocks in
@@ -2254,7 +2258,7 @@ let adapter_loop_with_transport
           discard_stream_for_replacement ~on_delete_failure:(fun () -> deleted := false) ();
           if not !deleted then remember previous;
           if not !deleted && Option.exists (same_text_response response) selected
-             && String.equal wire (without_trailing_space target_wire)
+             && String.equal wire target_wire
           then Head_unconfirmed error
           else deliver_on_fresh_stream transport
         | Streaming_text _ ->
@@ -2273,7 +2277,7 @@ let adapter_loop_with_transport
           (* A matching prefix may survive even if a longer reply is later
              refused. Compare the complete piece as the preview rendered it. *)
           if String.starts_with ~prefix:wire target_wire then remember Connector_laws.Uncertain;
-          if String.equal wire (without_trailing_space target_wire) then Head_unconfirmed error
+          if String.equal wire target_wire then Head_unconfirmed error
           else Head_not_sent No_stream
         | None, _ | Some _, (Finished | Unavailable | Unconfirmed_preview _) ->
           Head_not_sent No_stream

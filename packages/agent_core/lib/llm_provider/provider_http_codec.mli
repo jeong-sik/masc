@@ -118,9 +118,11 @@ module Token_usage : sig
   (** A timing-only frame can revise a previously observed prompt. Compare
       effective readings, including invalidation and measured zero. *)
 
-  val project_event : t -> observation -> Types.sse_event -> Types.sse_event
-  (** Include accumulated OpenAI allocations in the same delta used by
-      stream consumers and the response accumulator. *)
+  val iter_events :
+    t -> observation -> (Types.sse_event -> unit) -> Types.sse_event list -> unit
+  (** Deliver the cache observation used in final accounting. Flat start
+      counters default to zero for compatibility. Supply a usage-only delta
+      after such a start when a missing counter would be mistaken for zero. *)
 
   (** Use the codec's inclusive accounting only for directions with evidence. *)
   val attach : t -> observation -> Types.api_response -> Types.api_response

@@ -678,37 +678,72 @@ module Token_usage = struct
     observed, delta
   ;;
 
-  let openai_cache codec observed =
-    Cache_usage.resolve ?cache_n:(value observed.timing) ?input_tokens:(value observed.input)
-      codec observed.cache
+  let cache_counts codec observed =
+    match codec with
+    | Openai_chat | Glm_chat ->
+      Cache_usage.resolve ?cache_n:(value observed.timing) ?input_tokens:(value observed.input)
+        codec observed.cache
+    | Openai_responses | Anthropic_messages | Gemini_generate_content | Ollama_chat ->
+      Cache_usage.resolve codec observed.cache
   ;;
 
   let cache_read_changed codec ~before observed =
     before != observed
-    && (openai_cache codec before).cache_read_input_tokens
-       <> (openai_cache codec observed).cache_read_input_tokens
+    && (cache_counts codec before).cache_read_input_tokens
+       <> (cache_counts codec observed).cache_read_input_tokens
   ;;
 
-  let project_event codec observed (event : Types.sse_event) =
-    match event with
-    | MessageDelta ({ usage = Some delta; _ } as frame) ->
-      (match codec with
-       | Openai_chat | Glm_chat | Openai_responses ->
-         let cache = openai_cache codec observed in
-         let usage = { delta with
-           cache_creation_input_tokens = cache.cache_creation_input_tokens
-         ; cache_read_input_tokens = cache.cache_read_input_tokens
-         ; cache_snapshot = observed.timing <> Absent || observed.cache <> Cache_usage.empty
-         ; cache_write_breakdown = Cache_usage.openai_allocation observed.cache }
-         in
-         Types.MessageDelta { frame with usage = Some usage }
-       | Anthropic_messages | Gemini_generate_content | Ollama_chat -> event)
-    | MessageDelta { usage = None; _ } | MessageStart _ | Connected | MessageStop
-    | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
-    | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
-    | Timeout _ | StreamIncomplete _ | SSEError _ | NDJSONError _ | SSEParseFailed _
-    | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _ | SSEUnknownEventType _
-    | SSEUnsupportedPart _ | SSEUnsupportedResponse _ -> event
+  let write_details codec observed =
+    match codec with
+    | Anthropic_messages ->
+      let writes = Cache_usage.creation_breakdown observed.cache in
+      writes.inferred_write_lifetime, writes.cache_write_breakdown
+    | Openai_chat | Glm_chat | Openai_responses ->
+      None, Cache_usage.openai_allocation observed.cache
+    | Gemini_generate_content | Ollama_chat -> None, None
+  ;;
+
+  let with_cache codec observed (delta : Types.delta_usage) =
+    let cache = cache_counts codec observed in
+    let cache_write_lifetime, cache_write_breakdown = write_details codec observed in
+    { delta with
+      cache_creation_input_tokens = cache.cache_creation_input_tokens
+    ; cache_read_input_tokens = cache.cache_read_input_tokens
+    ; cache_snapshot = true
+    ; cache_write_lifetime
+    ; cache_write_breakdown
+    }
+  ;;
+
+  let iter_events codec observed emit (events : Types.sse_event list) =
+    match codec with
+    | Gemini_generate_content | Ollama_chat -> List.iter emit events
+    | Anthropic_messages | Openai_chat | Glm_chat | Openai_responses ->
+      let rec iter (events : Types.sse_event list) =
+        match events with
+        | [] -> ()
+        | [ (MessageStart { usage = Some _; _ } as start) ] ->
+          (* A start with lifetime details already has its own delta.
+             Even without details a flat start cannot encode absence. *)
+          emit start;
+          let usage = with_cache codec observed Types.empty_delta_usage in
+          if Option.is_none usage.cache_creation_input_tokens
+             || Option.is_none usage.cache_read_input_tokens
+          then emit (Types.MessageDelta { stop_reason = None; usage = Some usage })
+        | MessageDelta ({ usage = Some delta; _ } as frame) :: rest ->
+          let usage = with_cache codec observed delta in
+          emit (Types.MessageDelta { frame with usage = Some usage });
+          iter rest
+        | ((MessageDelta { usage = None; _ } | MessageStart _ | Connected | MessageStop
+           | ContentBlockStart _ | ContentBlockDelta _ | ContentBlockStop _
+           | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ | Ping
+           | Timeout _ | StreamIncomplete _ | SSEError _ | NDJSONError _ | SSEParseFailed _
+           | SSEUndeclaredReasoningMember _ | NDJSONParseFailed _ | SSEUnknownEventType _
+           | SSEUnsupportedPart _ | SSEUnsupportedResponse _) as event) :: rest ->
+          emit event;
+          iter rest
+      in
+      iter events
   ;;
 
   let prefill_cache_hit observed response =
@@ -724,15 +759,11 @@ module Token_usage = struct
   let attach codec observed (response : Types.api_response) =
     let base = Option.value response.telemetry ~default:Types.default_inference_telemetry in
     let base = match codec with
-      | Anthropic_messages ->
-        let writes = Cache_usage.creation_breakdown observed.cache in
-        { base with cache_write_lifetime = writes.inferred_write_lifetime
-                  ; cache_write_breakdown = writes.cache_write_breakdown }
-      | Openai_chat | Glm_chat | Openai_responses ->
-        { base with cache_write_breakdown = Cache_usage.openai_allocation observed.cache }
+      | Anthropic_messages | Openai_chat | Glm_chat | Openai_responses ->
+        let cache_write_lifetime, cache_write_breakdown = write_details codec observed in
+        { base with cache_write_lifetime; cache_write_breakdown }
       | Gemini_generate_content | Ollama_chat -> base
     in
-    let cache_n = value observed.timing in
     let timings, reported_cache_usage =
       match codec with
       | Ollama_chat ->
@@ -740,12 +771,12 @@ module Token_usage = struct
            a whole reading, including cache-only observations. *)
         base.timings, base.reported_cache_usage
       | Openai_chat | Glm_chat ->
+        let cache_n = value observed.timing in
         let timings = Option.map (fun (t : Types.inference_timings) -> { t with cache_n })
             base.timings in
-        timings,
-        Some (openai_cache codec observed)
+        timings, Some (cache_counts codec observed)
       | Anthropic_messages | Openai_responses | Gemini_generate_content ->
-        base.timings, Some (Cache_usage.resolve codec observed.cache)
+        base.timings, Some (cache_counts codec observed)
     in
     let usage =
       match response.usage, reported_cache_usage with

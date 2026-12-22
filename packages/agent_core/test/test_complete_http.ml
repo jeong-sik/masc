@@ -7042,6 +7042,12 @@ let exercise_token_usage ?response_id ?decode_rate ?stream_input ?cache_priced ?
              | Ok replayed ->
                check (option (pair (pair int int) (pair int int))) (label ^ " replay")
                  (counts response.usage) (counts replayed.usage);
+               let observed (r : Types.api_response) =
+                 Types.reported_cache_creation_input_tokens r,
+                 Types.reported_cache_read_input_tokens r
+               in
+               check (pair (option int) (option int)) (label ^ " replay cache evidence")
+                 (observed response) (observed replayed);
                Option.iter (fun expected ->
                  verify_pricing " replay" replayed expected;
                  let breakdown (r : Types.api_response) =
@@ -7362,7 +7368,7 @@ data: {"type":"message_stop"}
   run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) 8
 ;;
 
-let exercise_anthropic_lifetimes ?(middle = []) ?reported ~start ~update ~total ~priced lifetimes =
+let exercise_anthropic_writes ?(middle = []) ?reported ?lifetimes ~start ~update ~total ~priced () =
   let intermediate =
     List.map (fun fields ->
       {|event: message_delta
@@ -7393,9 +7399,52 @@ data: {"type":"message_stop"}
 |}
   in
   let tokens = 3 + total in
-  exercise_token_usage ~stream_input:tokens ~lifetimes ~cache_priced:priced
+  exercise_token_usage ~stream_input:tokens ?lifetimes ~cache_priced:priced
     ~cache_evidence:(Option.value reported ~default:(Some total), None) ~compatibility:(Some (tokens, 2))
     true "Anthropic lifetimes" (fun url -> make_config url) body [ Some tokens, Some 2 ]
+;;
+
+let exercise_anthropic_lifetimes ?middle ?reported ~start ~update ~total ~priced lifetimes =
+  exercise_anthropic_writes ?middle ?reported ~lifetimes ~start ~update ~total ~priced ()
+;;
+
+let test_anthropic_start_only_cache_evidence () =
+  let run fields cache_evidence =
+    let body =
+      {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"output_tokens":0,|}
+      ^ fields ^ "}}}" ^
+      {|
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+|}
+    in
+    exercise_token_usage ~cache_evidence ~cache_priced:true true "start-only cache evidence"
+      (fun url -> make_config url) body [ Some 3, Some 0 ]
+  in
+  run {|"cache_read_input_tokens":0|} (None, Some 0);
+  run {|"cache_creation_input_tokens":0|} (Some 0, None)
+;;
+
+let test_corrected_anthropic_write () =
+  exercise_anthropic_writes ~start:{|"cache_creation_input_tokens":-1|}
+    ~update:{|"cache_creation_input_tokens":10|} ~total:10 ~priced:true ()
+;;
+
+let test_rejected_anthropic_write () =
+  exercise_anthropic_writes ~start:{|"cache_creation_input_tokens":-1|}
+    ~update:{|"cache_creation_input_tokens":-1|} ~total:0 ~reported:None ~priced:false ()
 ;;
 
 let test_split_anthropic_lifetimes () =
@@ -8266,6 +8315,12 @@ let () =
         ; test_case "invalid lifetime preserves subtotal" `Quick test_invalid_lifetime_preserves_subtotal
         ; test_case "both updated lifetimes replace flat count" `Quick test_fresh_lifetimes_after_flat_count
         ; test_case "invalid lifetime keeps the sibling update" `Quick test_malformed_lifetime_does_not_rollback_sibling
+        ; test_case "a start alone distinguishes cache zero from absence"
+            `Quick test_anthropic_start_only_cache_evidence
+        ; test_case "a corrected flat write replays without a rejection"
+            `Quick test_corrected_anthropic_write
+        ; test_case "rejected writes do not replay as reported zero"
+            `Quick test_rejected_anthropic_write
         ; test_case "lifetimes replace invalid flat count" `Quick test_valid_lifetimes_after_invalid_flat
         ; test_case "a valid Chat total replaces a rejected total" `Quick test_chat_corrected_total
         ; test_case "Chat reconciles lifetimes independently" `Quick test_chat_partial_lifetime

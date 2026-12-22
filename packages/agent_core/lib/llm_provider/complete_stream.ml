@@ -970,11 +970,10 @@ let complete_stream_http
                     := Telemetry_event.Terminal_error
                          Complete_stream_error.capability_mismatch_terminal_label
                 in
-                List.iter
+                Usage.iter_events http_codec !observed_usage
                   (fun evt ->
                      if not (Complete_stream_acc.stream_failed acc)
                      then
-                       let evt = Usage.project_event http_codec !observed_usage evt in
                        match Complete_stream_acc.resolve_event acc evt with
                        | Types.Stream_event_accepted emitted_evt ->
                          project_event emitted_evt

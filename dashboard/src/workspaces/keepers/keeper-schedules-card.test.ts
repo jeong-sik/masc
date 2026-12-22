@@ -18,11 +18,11 @@ import { apiGet, apiMutate } from '../../core/transport'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlScheduleRequestFromRest,
   gqlScheduledAutomationPageData,
   gqlScheduledAutomationUnavailableData,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 
@@ -121,7 +121,7 @@ function listing(rows: readonly Record<string, unknown>[]): Record<string, unkno
 }
 
 const pagesAsked = () =>
-  vi.mocked(apiGet).mock.calls.map((call) => parseGateGraphqlRequest(String(call[0]))?.vars)
+  vi.mocked(apiGet).mock.calls.map((call) => parseGraphqlRequest(String(call[0]))?.vars)
 
 function renderCard() {
   return render(html`<${KeeperSchedulesCard} keeperName=${KEEPER} />`)

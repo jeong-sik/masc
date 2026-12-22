@@ -2,13 +2,14 @@
  * Test fixture converter from `ProviderUsageScope[]` to the GraphQL wire
  * envelope of `OperatorAccountsReadRuntimeAccountsQuery` (`Query.runtimeAccounts`).
  */
+import { parseGraphqlRequest } from './graphql-request'
 
 import type { ProviderUsageScope } from '../workspaces/runtime/types'
 
 export const RUNTIME_ACCOUNTS_GQL_OP = 'OperatorAccountsReadRuntimeAccountsQuery'
 
 export function isRuntimeAccountsGqlUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes(RUNTIME_ACCOUNTS_GQL_OP)
+  return parseGraphqlRequest(url)?.op === RUNTIME_ACCOUNTS_GQL_OP
 }
 
 function usageSourceGql(source: string): string {
@@ -152,31 +153,13 @@ export function runtimeAccountsForbiddenGqlBody(message: string) {
 export const PROVIDER_USAGE_HISTORY_GQL_OP = 'ProviderUsageHistoryReadQuery'
 
 export function isProviderUsageHistoryGqlUrl(url: string, days?: number): boolean {
-  if (!url.includes('/graphql') || !url.includes(PROVIDER_USAGE_HISTORY_GQL_OP)) return false
-  if (days === undefined) return true
-  try {
-    const parsed = new URL(url, 'http://localhost')
-    const rawVars = parsed.searchParams.get('variables')
-    if (rawVars) {
-      const vars = JSON.parse(rawVars) as Record<string, unknown>
-      return vars.days === days
-    }
-  } catch {
-    // Fall through
-  }
-  return false
+  const read = parseGraphqlRequest(url)
+  return read?.op === PROVIDER_USAGE_HISTORY_GQL_OP && (days === undefined || read.vars.days === days)
 }
 
 export function providerUsageHistoryDaysOfUrl(url: string): number | null {
-  try {
-    const parsed = new URL(url, 'http://localhost')
-    const rawVars = parsed.searchParams.get('variables')
-    if (!rawVars) return null
-    const vars = JSON.parse(rawVars) as Record<string, unknown>
-    return typeof vars.days === 'number' ? vars.days : null
-  } catch {
-    return null
-  }
+  const days = parseGraphqlRequest(url)?.vars.days
+  return typeof days === 'number' ? days : null
 }
 
 export function providerUsageHistoryUnavailableGqlBody(reason: string) {

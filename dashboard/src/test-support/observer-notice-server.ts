@@ -6,6 +6,8 @@
  * revision: a step that changes the read raises it, the ETag is the revision, and a read that sends
  * the current ETag back gets 304. Requests are counted by the operation name the dashboard sends.
  */
+import { parseGraphqlRequest } from './graphql-request'
+
 import { act } from '@testing-library/react'
 import { vi } from 'vitest'
 import { observerHeaders } from '../../fixtures/observer/headers'
@@ -100,15 +102,6 @@ function requestUrl(input: RequestInfo | URL): string {
   return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
 }
 
-function operationName(url: string, init: RequestInit | undefined): string {
-  const fromUrl = new URL(url, 'http://dashboard.test').searchParams.get('operationName')
-  if (fromUrl !== null) return fromUrl
-  if (typeof init?.body !== 'string') return '(no operation)'
-  const body: unknown = JSON.parse(init.body)
-  const named = typeof body === 'object' && body !== null ? (body as { operationName?: unknown }).operationName : undefined
-  return typeof named === 'string' ? named : '(no operation)'
-}
-
 export interface NoticeServer {
   readonly fetch: typeof fetch
   counts(): ReadCounts
@@ -161,8 +154,7 @@ export function createNoticeServer(): NoticeServer {
     return new Response(body, { headers })
   }
 
-  const answerGraphql = (url: string, init: RequestInit | undefined): Response => {
-    const operation = operationName(url, init)
+  const answerGraphql = (operation: string, init: RequestInit | undefined): Response => {
     const read = READ_BY_OPERATION.get(operation)
     if (read === undefined) {
       return Response.json(otherBody(operation), { headers: { etag: `"other-${operation}"` } })
@@ -178,7 +170,8 @@ export function createNoticeServer(): NoticeServer {
   const serve = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = requestUrl(input)
     if (url.includes('/api/v1/auth/events')) return openObserver(init)
-    if (url.includes('/graphql')) return answerGraphql(url, init)
+    const graphql = parseGraphqlRequest(url, init)
+    if (graphql) return answerGraphql(graphql.op, init)
     return Response.json({})
   }
 

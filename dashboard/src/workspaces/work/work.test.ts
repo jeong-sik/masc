@@ -37,12 +37,12 @@ import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { mapRelayCandleTabLedger } from '../../api/candle-relay'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlCandleLedgerReady,
   gqlGoalCandleObserved,
   isCandleTabLedgerRead,
   isGoalCandleObservationRead,
-  parseCandleGraphqlRequest,
 } from '../../test-support/candle-graphql'
 import {
   gqlDashboardGateData,
@@ -59,7 +59,6 @@ import {
   isKeeperAsksOpenRead,
   isScheduledAutomationDetailRead,
   isScheduledAutomationPageRead,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import { renderInShell as render } from '../../test-support/relay-shell'
@@ -1696,7 +1695,7 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-100', title: 'Second task', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
         ])
       }
-      const asked = parseGateGraphqlRequest(input, init)
+      const asked = parseGraphqlRequest(input, init)
       if (asked?.op === 'TaskHistorySectionQuery') {
         historyReads.push(asked)
         return jsonResponse(gqlTaskHistoryFirstRead('task-99', firstPages.shift()!))
@@ -1769,7 +1768,7 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-100', title: 'Second task', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
         ])
       }
-      const asked = parseGateGraphqlRequest(input, init)
+      const asked = parseGraphqlRequest(input, init)
       if (asked?.op === 'TaskHistorySectionQuery') {
         return asked.vars.taskId === 'task-99'
           ? new Promise<Response>((resolve) => { answerFirstTask = resolve })
@@ -2891,7 +2890,7 @@ describe('workspaces/work', () => {
         return jsonResponse({ paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' } })
       }
       if (isGoalCandleObservationRead(input, init)) {
-        const parsed = parseCandleGraphqlRequest(input, init)
+        const parsed = parseGraphqlRequest(input, init)
         expect(parsed?.vars.expectedMascRoot).toBe('/work/.masc')
         return jsonResponse({
           data: gqlGoalCandleObserved({
@@ -2991,7 +2990,7 @@ describe('workspaces/work', () => {
           ],
         })
       }
-      const parsed = parseGateGraphqlRequest(input, init)
+      const parsed = parseGraphqlRequest(input, init)
       if (parsed?.op === 'ScheduledAutomationPageQuery') {
         requestedScheduleVars.push(parsed.vars)
         if (parsed.vars.activeOnly === false) {
@@ -4069,7 +4068,7 @@ describe('workspaces/work', () => {
       let finishFirstRead: (() => void) | undefined
       const scheduleId = 'schedule-queue-refresh'
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const parsed = parseGateGraphqlRequest(input, init)
+        const parsed = parseGraphqlRequest(input, init)
         if (parsed?.op !== 'ScheduledAutomationPageQuery' && parsed?.op !== 'ScheduledAutomationDetailQuery') {
           return jsonResponse({ goals: [], tasks: [] })
         }
@@ -4765,7 +4764,7 @@ describe('workspaces/work', () => {
       () => taskInspectionResponse('task-old', 'archive', {
         task: gqlTask({ id: 'task-old', title: 'Archived task', status, assignee: 'sangsu', priority: 2, goalId: null }),
       }),
-      (url) => parseGateGraphqlRequest(url)?.op === 'TaskHistorySectionQuery'
+      (url) => parseGraphqlRequest(url)?.op === 'TaskHistorySectionQuery'
         ? jsonResponse(gqlTaskHistoryFirstRead('task-old', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-1' } }]), 'TaskInspectionArchive'))
         : undefined,
     )
@@ -4798,7 +4797,7 @@ describe('workspaces/work', () => {
     // Its history and verdicts are read by id, like a listed task's.
     toggleTaskHistory(container)
     await flushUi()
-    expect(requestedUrls(fetchMock, '/graphql').map((url) => parseGateGraphqlRequest(url)))
+    expect(requestedUrls(fetchMock, '/graphql').map((url) => parseGraphqlRequest(url)))
       .toContainEqual({ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-old' } })
     expect(shownTaskHistory(container)).toEqual(['step-1'])
     expect(requestedUrls(fetchMock, '/graphql').some((url) =>

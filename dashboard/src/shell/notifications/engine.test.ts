@@ -2,13 +2,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlKeeperAsksListData,
   gqlScheduleRequestFromRest,
   gqlScheduledAutomationPageData,
   isKeeperAsksOpenRead,
   isScheduledAutomationPageRead,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { refreshNotifications, resetNotificationEngine } from './engine'
 import { clearShellNotifications, shellNotifications } from './store'
@@ -32,7 +32,7 @@ function scheduleReader() {
   authSession.value = makeSignedInSession()
   let page: Record<string, unknown>
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const gql = parseGateGraphqlRequest(input, init)
+    const gql = parseGraphqlRequest(input, init)
     if (gql?.op === 'ScheduledAutomationPageQuery') {
       const rawRequests = Array.isArray(page.requests) ? (page.requests as readonly Record<string, unknown>[]) : []
       const reqs = rawRequests.map(gqlScheduleRequestFromRest)

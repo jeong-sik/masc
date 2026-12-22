@@ -42,12 +42,12 @@ import {
   laneAddonsRelayData,
 } from '../../test-support/lane-addons-graphql'
 import { fetchLaneAddonsRelay } from './lane-addons-relay'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlGateConnectorNamesEnvelope,
   gqlGateConnectorsEnvelope,
   isGateConnectorNamesRead,
   isGateConnectorsRead,
-  parseGateConnectorsGraphqlRequest,
 } from '../../test-support/gate-connectors-graphql'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
@@ -1844,7 +1844,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input, init)
+        const req = parseGraphqlRequest(input, init)
         const connector = String(req?.vars.connector ?? '')
         const scope = String(req?.vars.scope ?? '')
         const after = typeof req?.vars.afterId === 'string' ? req.vars.afterId : null
@@ -1933,7 +1933,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input, init)
+        const req = parseGraphqlRequest(input, init)
         expect(req?.vars.connector).toBe('discord')
         expect(req?.vars.scope).toBe('CHANNEL')
         expect(req?.vars.limit ?? null).toBeNull()

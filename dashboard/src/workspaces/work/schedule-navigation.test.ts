@@ -6,11 +6,11 @@ import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, navigate, resetRouterForTests, resolveRoute, routeAddress } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlScheduleRequestFromRest,
   gqlScheduledAutomationDetailData,
   gqlScheduledAutomationPageData,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { routed } from '../../test-support/routed-screen'
 import { SchedulesTab } from './schedules-tab'
@@ -67,7 +67,7 @@ beforeEach(() => {
   writes = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = String(input)
-    const gql = parseGateGraphqlRequest(input, init)
+    const gql = parseGraphqlRequest(input, init)
     if (gql) {
       calls.push({ op: gql.op, vars: gql.vars, raw })
       if (gql.op === 'ScheduledAutomationPageQuery') {

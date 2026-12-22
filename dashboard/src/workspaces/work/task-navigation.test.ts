@@ -9,9 +9,9 @@ import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlScheduledAutomationPageData,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { renderInShell as render } from '../../test-support/relay-shell'
 import { routed } from '../../test-support/routed-screen'
@@ -215,7 +215,7 @@ async function openScheduleScreen(route: string) {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     urls.push(url)
     if (url === '/api/v1/auth/events') return new Response(new ReadableStream(), { headers: observerHeaders })
-    const parsed = parseGateGraphqlRequest(input, init)
+    const parsed = parseGraphqlRequest(input, init)
     if (parsed?.op === 'ScheduledAutomationPageQuery') {
       pages.push({
         activeOnly: parsed.vars.activeOnly,

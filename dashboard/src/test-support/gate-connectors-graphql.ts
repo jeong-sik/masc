@@ -2,55 +2,15 @@
  * Test doubles for `Query.gateConnectors` (`GateConnectorsReadQuery`) and
  * `Query.gateConnectorNames` (`GateConnectorNamesReadQuery`).
  */
-
-export interface ParsedGateConnectorsGraphqlRequest {
-  readonly op: string
-  readonly vars: Record<string, unknown>
-}
-
-export function parseGateConnectorsGraphqlRequest(
-  input: RequestInfo | URL,
-  init?: RequestInit,
-): ParsedGateConnectorsGraphqlRequest | null {
-  const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  const u = new URL(raw, 'http://local')
-  if (!u.pathname.endsWith('/graphql')) return null
-  if (typeof init?.body === 'string' && init.body) {
-    try {
-      const body = JSON.parse(init.body) as { operationName?: unknown; variables?: unknown }
-      return {
-        op: typeof body.operationName === 'string' ? body.operationName : '',
-        vars: body.variables && typeof body.variables === 'object'
-          ? (body.variables as Record<string, unknown>)
-          : {},
-      }
-    } catch {
-      return { op: '', vars: {} }
-    }
-  }
-  let vars: Record<string, unknown> = {}
-  const varsRaw = u.searchParams.get('variables')
-  if (varsRaw) {
-    try {
-      const parsed = JSON.parse(varsRaw) as unknown
-      if (parsed && typeof parsed === 'object') vars = parsed as Record<string, unknown>
-    } catch {
-      vars = {}
-    }
-  }
-  return { op: u.searchParams.get('operationName') ?? '', vars }
-}
+import { isRecord } from '../lib/type-guards'
+import { parseGraphqlRequest } from './graphql-request'
 
 export function isGateConnectorsRead(url: string): boolean {
-  return url.includes('/graphql') && url.includes('GateConnectorsReadQuery')
+  return parseGraphqlRequest(url)?.op === 'GateConnectorsReadQuery'
 }
 
 export function isGateConnectorNamesRead(url: string): boolean {
-  return url.includes('/graphql') && url.includes('GateConnectorNamesReadQuery')
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
+  return parseGraphqlRequest(url)?.op === 'GateConnectorNamesReadQuery'
 }
 
 function nonBlankOrNull(v: unknown): string | null {

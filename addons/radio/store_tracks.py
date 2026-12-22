@@ -29,11 +29,12 @@ from models import (
     video_id,
 )
 from store_schema import MAX_SEED_BYTES
+from store_session import StoreSession
 
 LOG = logging.getLogger("radio.store")
 
 
-class TracksStoreMixin:
+class TracksStoreMixin(StoreSession):
     # ---- Tracks (Shared Verified Catalog) ----
 
     @overload

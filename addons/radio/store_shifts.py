@@ -21,9 +21,10 @@ from models import (
     slug,
 )
 from reading_clock import ReadingRole
+from store_session import StoreSession
 
 
-class ShiftsStoreMixin:
+class ShiftsStoreMixin(StoreSession):
     # ---- DJ Shift Commitments (2-Hour Booth Continuity) ----
 
     def _row_to_shift(self, row: sqlite3.Row | None) -> dict | None:

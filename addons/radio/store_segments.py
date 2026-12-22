@@ -20,9 +20,10 @@ from models import (
     slug,
 )
 from reading_clock import ReadingEnd
+from store_session import StoreSession
 
 
-class SegmentsStoreMixin:
+class SegmentsStoreMixin(StoreSession):
     # ---- Segments (Per-Channel Timeline) ----
 
     @staticmethod

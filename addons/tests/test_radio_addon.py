@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -47,7 +48,7 @@ from protocol import webhook_event_id
 from search import TrackSearcher
 from stdio_fixture import run_stdio
 from station_breaks import Rotation, StationBreaks, StationClip, load_breaks
-from store import MAX_SIGNAL_ATTEMPTS, RadioStore
+from store import MAX_SIGNAL_ATTEMPTS, RadioStore, UnreadReview
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
 from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
 
@@ -292,6 +293,59 @@ class RadioStoreLookupTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.store = RadioStore(Path(tmp.name) / "state")
         self.addCleanup(self.store.close)
+
+    def fail_savepoint(self, operation):
+        # Refuse one statement on the real connection. Subsequent cleanup
+        # statements and the outer transaction are free to run.
+        failures = []
+
+        def refuse(action, op, name, db, source):
+            if action == sqlite3.SQLITE_SAVEPOINT and op == operation and not failures:
+                failures.append(name)
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.store.db.set_authorizer(refuse)
+        self.addCleanup(self.store.db.set_authorizer, None)
+        return failures
+
+    def test_failed_release_cannot_publish_a_nested_change(self):
+        store = self.store
+        original = UnreadReview("main", 1, "first")
+        with store.transaction():
+            store.unread_reviews["draft"] = original
+            failures = self.fail_savepoint("RELEASE")
+            with self.assertRaises(sqlite3.DatabaseError):
+                with store.transaction():
+                    store.db.execute("INSERT INTO meta(key,value) VALUES('child','uncommitted')")
+                    store.unread_reviews.clear()
+            self.assertEqual(len(failures), 1)
+            self.assertEqual(store.unread_reviews["draft"], original)
+            store.set_meta("parent", "survived")
+        self.assertIsNone(store.get_meta("child"))
+        self.assertEqual(store.get_meta("parent"), "survived")
+        self.assertFalse(store.db.in_transaction)
+
+    def test_failed_savepoint_rollback_requires_an_outer_rollback(self):
+        store = self.store
+        failures = self.fail_savepoint("ROLLBACK")
+        with self.assertRaises(sqlite3.Error):
+            with store.transaction():
+                store.set_meta("parent", "uncommitted")
+                store.unread_reviews["draft"] = UnreadReview("main", 1, "first")
+                try:
+                    with store.transaction():
+                        store.db.execute("INSERT INTO meta(key,value) VALUES('child','uncommitted')")
+                        raise ValueError("withdraw")
+                except (ValueError, sqlite3.Error):
+                    pass
+        self.assertEqual(len(failures), 1)
+        self.assertFalse(store.db.in_transaction)
+        self.assertIsNone(store.get_meta("parent"))
+        self.assertIsNone(store.get_meta("child"))
+        self.assertFalse(store.unread_reviews)
+        store.set_meta("next", "ok")
+        self.assertEqual(store.get_meta("next"), "ok")
 
     def test_playout_identity_retains_only_the_last_insertion_after_drain(self):
         store = self.store

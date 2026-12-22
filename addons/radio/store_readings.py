@@ -20,13 +20,14 @@ from models import (
 )
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 
+from store_session import StoreSession
 
 # Both the repeat interval and a station window count these recorded starts.
 _NOTICE_START = "p.slot IS NULL AND p.category IN ('bumper','promo')"
 _LAST_BOOKING = "SELECT max(slot) FROM station_plays WHERE channel=:channel"
 
 
-class ReadingsStoreMixin:
+class ReadingsStoreMixin(StoreSession):
     # ---- Readings ----
 
     def _settle_reading_plays(self):

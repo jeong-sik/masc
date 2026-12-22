@@ -27,10 +27,11 @@ let base =
 protocol = "openai-compatible-http"
 endpoint = "https://example.invalid/v1"
 
-[models.m]
-
 [runtime]
-default = "p.m"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "p", model = "m" }]
 |}
 ;;
 

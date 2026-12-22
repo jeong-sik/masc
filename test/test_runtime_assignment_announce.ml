@@ -18,29 +18,25 @@ default = "%s"
 display-name = "P"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-
-[models.m1]
-api-name = "m1"
-max-context = 8192
-tools-support = true
-streaming = true
-
-[models.m2]
-api-name = "m2"
-max-context = 8192
-tools-support = true
-streaming = true
-
-[p.m1]
-is-default = true
 max-concurrent = 1
 
-[p.m2]
-max-concurrent = 1
+[runtime.orders.first]
+steps = [{ service = "p", model = "m1" }]
+
+[runtime.orders.second]
+steps = [{ service = "p", model = "m2" }]
+
+[runtime.services.p.models.m1]
+max-context = 8192
+tools-support = true
+
+[runtime.services.p.models.m2]
+max-context = 8192
+tools-support = true
 |}
     default
     (String.concat "\n"
-       (List.map (fun (keeper, runtime) -> Printf.sprintf "%s = %S" keeper runtime) assignments))
+       (List.map (fun (keeper, order) -> Printf.sprintf "%s = %S" keeper order) assignments))
 ;;
 
 let load ~base_path ~default ~assignments =
@@ -84,13 +80,13 @@ let test_each_publication_announces_every_row () =
           | Ok () -> ()
           | Error `Timeout -> failf "%s: no roster change" label
         in
-        load ~base_path ~default:"p.m1" ~assignments:[ "alpha", "p.m2" ];
+        load ~base_path ~default:"first" ~assignments:[ "alpha", "second" ];
         expect_roster_change "the first load, with nothing loaded before it";
-        load ~base_path ~default:"p.m1" ~assignments:[ "alpha", "p.m2" ];
+        load ~base_path ~default:"first" ~assignments:[ "alpha", "second" ];
         expect_roster_change "a reload with the same routes, since lane walks may move";
         Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
         expect_roster_change "entering setup-required";
-        load ~base_path ~default:"p.m2" ~assignments:[];
+        load ~base_path ~default:"second" ~assignments:[];
         expect_roster_change "a load after setup-required, so the fiber outlived it";
         check int "one signal per publication" 0 (Eio.Stream.length heard)))
 ;;

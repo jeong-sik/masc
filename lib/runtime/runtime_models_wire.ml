@@ -186,7 +186,7 @@ let change json =
     let* fields = only [ "account"; "enabled"; "label"; "max_concurrent" ] in
     let* account = nonempty json "account" in
     let* enabled = given fields json "enabled" Fields.required_bool_field in
-    let* label = given fields json "label" nonempty in
+    let* label = given fields json "label" Fields.required_string_field in
     let+ max_concurrent = stated fields json "max_concurrent" Fields.required_int_field in
     Set_account { account; enabled; label; max_concurrent }
   | "disconnect_account" ->
@@ -402,7 +402,7 @@ let refusal_text : refusal -> string = function
       (String.concat ", " accounts)
       (Runtime_service.name service)
   | Nobody_answers { order; step = None } ->
-    Printf.sprintf "no account that is on answers any step of %S" order
+    Printf.sprintf "no step of %S can be called" order
   | Nobody_answers { order; step = Some index } ->
     Printf.sprintf "no account that is on answers %s" (Runtime_toml_orders.step_path ~order index)
   | Step_at_fault refusal ->

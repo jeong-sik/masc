@@ -118,13 +118,13 @@ type plan =
 (* What the changes made so far come to. [config] holds the accounts, the
    services and the routes as they stand, and the lanes the file writes by
    hand; the orders are kept apart, as the file states them. [known] are the
-   steps the file already had: they may wait for an account, and one the
-   request writes may not. *)
+   steps the file already had, with the order each stood in: they may wait for
+   an account, and one the request writes may not. *)
 type state =
   { text : string
   ; config : Schema.config
   ; orders : order list
-  ; known : Schema.order_step list
+  ; known : (string * Schema.order_step) list
   }
 
 let invalid path message = [ Invalid { path; message } ]
@@ -757,7 +757,7 @@ let disconnect_account ~account ~with_steps before =
     { before with
       text
     ; config = with_accounts before.config providers
-    ; known = List.map step_without before.known
+    ; known = List.map (fun (order, step) -> order, step_without step) before.known
     }
   in
   let is_of_service known = Runtime_service.equal (Schema.service_of_provider known) service in
@@ -881,10 +881,14 @@ let numbered (order : order) = List.mapi (fun index step -> index, step) order.s
 (* The steps this request writes: the ones the file did not have, wherever it
    had them. *)
 let written_steps state =
+  let same_step (_, _, step) (_, known) = Schema.equal_order_step step known in
+  let where_it_was ((order, _, _) as step) ((id, _) as known) =
+    String.equal order id && same_step step known
+  in
   List.concat_map
     (fun (order : order) -> List.map (fun (index, step) -> order.id, index, step) (numbered order))
     state.orders
-  |> Admission.unmatched ~alike:(fun (_, _, step) -> Schema.equal_order_step step) state.known
+  |> Admission.unmatched ~alike:[ where_it_was; same_step ] state.known
 ;;
 
 (* A step the file already had may wait for an account; one this request writes
@@ -962,7 +966,7 @@ let read_back state =
     && Option.equal Int.equal left.max_context right.max_context
     && List.equal Schema.equal_order_step left.steps right.steps
   in
-  let apart known orders = Admission.unmatched ~alike known orders in
+  let apart known orders = Admission.unmatched ~alike:[ alike ] known orders in
   match apart read state.orders @ apart state.orders read with
   | [] -> Ok config
   | _ :: _ as orders ->
@@ -982,7 +986,10 @@ let state_of ~content (config : Schema.config) =
   { text = content
   ; config = without_order_lanes config
   ; orders
-  ; known = List.concat_map (fun (order : order) -> order.steps) orders
+  ; known =
+      List.concat_map
+        (fun (order : order) -> List.map (fun step -> order.id, step) order.steps)
+        orders
   }
 ;;
 

@@ -16,9 +16,12 @@ val knows_service : Runtime_schema.config -> Runtime_service.t -> bool
 (** Whether a step may name the service: an official client, one the catalog
     lists, or one an account of the file answers for. *)
 
-val unmatched : alike:('item -> 'known -> bool) -> 'known list -> 'item list -> 'item list
+val unmatched : alike:('item -> 'known -> bool) list -> 'known list -> 'item list -> 'item list
 (** [unmatched ~alike known items]: the items [known] does not account for.
-    Each known one stands for one item, so a copy is one more. *)
+    Each known one stands for one item, so a copy is one more. What the first
+    of [alike] pairs is paired first, and the next one looks at what is left:
+    of two that say the same, the one that stands where it stood is not the
+    copy. *)
 
 val beyond :
   Runtime_config_error.order_refusal list ->

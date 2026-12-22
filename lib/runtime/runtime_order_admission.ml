@@ -164,20 +164,35 @@ let same_fault (left : Refusal.order_refusal) (right : Refusal.order_refusal) =
   | Service_table_unknown _, Step_refused _ | Step_refused _, Service_table_unknown _ -> false
 ;;
 
-let unmatched ~alike known items =
-  let _, more =
-    List.fold_left
-      (fun (known, more) item ->
-         match List.partition (alike item) known with
-         | _ :: same, others -> same @ others, more
-         | [], _ -> known, item :: more)
-      (known, [])
-      items
-  in
-  List.rev more
+let in_the_same_order (left : Refusal.order_refusal) (right : Refusal.order_refusal) =
+  match left, right with
+  | Step_refused left, Step_refused right -> String.equal left.order right.order
+  | Service_table_unknown _, Service_table_unknown _ -> true
+  | Service_table_unknown _, Step_refused _ | Step_refused _, Service_table_unknown _ -> false
 ;;
 
-let beyond known refusals = unmatched ~alike:same_fault known refusals
+let unmatched ~alike known items =
+  let pair (known, items) alike =
+    let known, more =
+      List.fold_left
+        (fun (known, more) item ->
+           match List.partition (alike item) known with
+           | _ :: same, others -> same @ others, more
+           | [], _ -> known, item :: more)
+        (known, [])
+        items
+    in
+    known, List.rev more
+  in
+  snd (List.fold_left pair (known, items) alike)
+;;
+
+let beyond known refusals =
+  unmatched
+    ~alike:[ (fun refusal known -> in_the_same_order refusal known && same_fault refusal known); same_fault ]
+    known
+    refusals
+;;
 
 type stop =
   | More_faults of Refusal.order_refusal list

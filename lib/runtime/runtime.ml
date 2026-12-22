@@ -4531,7 +4531,11 @@ let admit_change ~on_disk (config : Runtime_schema.config) =
        | More_faults refusals ->
          List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals
        | Orders_emptied orders ->
-         List.map (fun (order, _) -> Runtime_models_edit.Nobody_answers { order; step = None }) orders))
+         List.concat_map
+           (fun (order, refusals) ->
+              Runtime_models_edit.Nobody_answers { order; step = None }
+              :: List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals)
+           orders))
 ;;
 
 let runtime_of_step ~content config step =

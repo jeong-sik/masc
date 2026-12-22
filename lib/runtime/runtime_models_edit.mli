@@ -110,8 +110,9 @@ type refusal =
   | Nobody_answers of
       { order : string
       ; step : int option
-        (** A step this request writes, from 0. [None] when no step of the
-            order has an account that is on. *)
+        (** A step this request writes, from 0. [None] when the order has no
+            step left to call. A {!Step_at_fault} follows for each step that
+            has an account and still cannot be called. *)
       }
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of

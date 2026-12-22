@@ -240,6 +240,10 @@ let one_of_each : (string * Edit.change list) list =
           ; max_concurrent = Some None
           }
       ] )
+  ; ( "an account without a word for it"
+    , [ Set_account
+          { account = "second"; enabled = None; label = Some ""; max_concurrent = None }
+      ] )
   ; "no cap", [ Set_context_cap None ]
   ; ( "several at once"
     , [ Set_order { id = "night"; steps = [ step "own" "small" ]; max_context = None }
@@ -611,7 +615,24 @@ let test_an_account_may_leave_a_step_empty () =
       "a copy of the step that waits"
       ~text
       [ Set_order { id = "copy"; steps = [ waiting.step; step "own" "small" ]; max_context = None } ]
-      [ Nobody_answers { order = "copy"; step = Some 0 } ]
+      [ Nobody_answers { order = "copy"; step = Some 0 } ];
+    let both id =
+      Edit.Set_order
+        { id; steps = [ waiting.step; step "own" "small" ]; max_context = None }
+    in
+    let moved =
+      planned
+        [ both "night"
+        ; Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = None }
+        ; turned "first" false
+        ; turned "second" false
+        ]
+    in
+    refused
+      "a copy ahead of the step that waits"
+      ~text:moved.text
+      [ both "main" ]
+      [ Nobody_answers { order = "main"; step = Some 0 } ]
   | _ -> fail "the order lost a step"
 ;;
 
@@ -884,8 +905,31 @@ let test_a_step_the_catalog_refuses () =
        -> ()
      | Error error -> failf "a copy of the step was refused otherwise: %s" (failure error)
      | Ok _ -> fail "a copy of the step was saved");
+    let alone = [ step "claude-code" "claude-opus-5-6" ~effort:Minimal ] in
+    (match
+       save ~path ~on:(read ()) [ Set_order { id = "main"; steps = alone; max_context = None } ]
+     with
+     | Error
+         (Models_refused
+            [ Nobody_answers { order = "main"; step = None }
+            ; Step_at_fault (Step_refused { order = "main"; index = 0; fault = Effort_not_taken _; _ })
+            ]) -> ()
+     | Error error -> failf "the step left alone was refused otherwise: %s" (failure error)
+     | Ok _ -> fail "an order was left with a step nobody can call");
     let repaired = saved ~path ~read "the repair of the step" [ main High ] in
     check bool "a save does not take the fault back" true (repaired.undo = None));
+  let moved =
+    planned
+      ~text
+      [ Set_order { id = "night"; steps = steps Minimal; max_context = None }
+      ; Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = None }
+      ]
+  in
+  with_file moved.text (fun ~path ~write:_ ~read ->
+    match save ~path ~on:(read ()) [ main Minimal ] with
+    | Error (Models_refused [ Step_at_fault (Step_refused { order = "main"; index = 0; _ }) ]) -> ()
+    | Error error -> failf "a copy ahead of the step was refused elsewhere: %s" (failure error)
+    | Ok _ -> fail "a copy ahead of the step was saved");
   let text =
     (planned
        ~text
@@ -896,7 +940,11 @@ let test_a_step_the_catalog_refuses () =
   in
   with_file text (fun ~path ~write:_ ~read ->
     match save ~path ~on:(read ()) [ turned "own" false ] with
-    | Error (Models_refused [ Nobody_answers { order = "main"; step = None } ]) -> ()
+    | Error
+        (Models_refused
+           [ Nobody_answers { order = "main"; step = None }
+           ; Step_at_fault (Step_refused { order = "main"; index = 0; fault = Effort_not_taken _; _ })
+           ]) -> ()
     | Error error -> failf "the account was kept for another reason: %s" (failure error)
     | Ok _ -> fail "the last account that answers was turned off")
 ;;

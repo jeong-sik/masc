@@ -187,6 +187,26 @@ let auth_hint_sender request ~login_id ~send =
       send event payload)
   | Some _ | None -> None
 
+(* The account of a row, as the runtimes on it name it. A client row, which
+   no provider declares, has none. *)
+let account_of_row (config : Runtime_schema.config) ~integration_id =
+  Option.bind (Runtime_schema.provider_of_id config integration_id)
+    Runtime_wizard_inventory.account_scope
+
+(* An operator's login through a provider's row replaces the credential in the
+   home that row names. Once the client reports the account signed in, a
+   refusal of the replaced credential no longer blocks it. Signing in says
+   nothing about credits or a usage window, so those refusals wait for an
+   answered call. A person's login and a login through a client row make a new
+   home, and an ACP client reports no account. *)
+let note_signed_in owner config ~integration_id ~asked_at (observed : Client.observation) =
+  match owner, observed with
+  | Operator _, Authenticated ->
+    Option.iter
+      (fun scope -> Runtime_credential_refusal.note_answered_at ~answered_at:asked_at ~scope)
+      (account_of_row config ~integration_id)
+  | Operator _, Login_completed | Person _, (Authenticated | Login_completed) -> ()
+
 (* Runtime accounts may still describe an older in-memory configuration
    when the provider has changed on disk. Bind an account-row request to
    the selected location before resolving any executable or starting login. *)
@@ -197,9 +217,7 @@ let check_selection ~owner ~config ~integration_id expected_scope_id =
     Error (`Bad_request, "An operator account cannot select a personal login.")
   | Operator _, Some expected ->
     let current =
-      Option.bind (Runtime_schema.provider_of_id config integration_id)
-        Runtime_wizard_inventory.account_scope
-      |> Option.map Runtime_quota_window.scope_id
+      Option.map Runtime_quota_window.scope_id (account_of_row config ~integration_id)
     in
     if current = Some expected then Ok ()
     else Error (`Conflict, "The selected account changed. Refresh Accounts and select it again.")
@@ -233,12 +251,12 @@ let start ~owner ~base_path ~body request reqd =
         |> Result.map_error target_error in
     let Server_runtime_setup_actions.{client; cli_path; spawn_path} = target in
     let* selection = account_of owner config ~integration_id client |> Result.map_error bad_request in
-    Ok (integration_id, client, cli_path, spawn_path, selection, terminal_size)
+    Ok (config, integration_id, client, cli_path, spawn_path, selection, terminal_size)
   in
   match prepared, Eio_context.get_env_opt () with
   | Error (status, message), _ -> respond ~status ~request reqd message
   | Ok _, None -> respond ~status:`Service_unavailable ~request reqd "Login requires the server process environment."
-  | Ok (integration_id, client, cli_path, spawn_path, selection, terminal_size), Some env ->
+  | Ok (config, integration_id, client, cli_path, spawn_path, selection, terminal_size), Some env ->
     (* Two logins of one declared home share a key, so the second is refused
        while the first runs. A new home has no home yet to share; its key is
        bound to the home once [Client.prepare] makes it. *)
@@ -347,6 +365,9 @@ let start ~owner ~base_path ~body request reqd =
                       | Invalid_input | Transport_failed | Process_failed _
                       | Interpreter_missing -> Receipt.Failed in
                     status, Session.error_message error) in
+                (* A refusal noted while the client answers can be of the
+                   new credential, so only the ones from before end. *)
+                let asked_at = Time_compat.now () in
                 let* observed = observe () |> Result.map_error (fun detail ->
                   (* The caller is told only that the account was not
                      confirmed. Why is the operator's to read: the detail
@@ -355,6 +376,7 @@ let start ~owner ~base_path ~body request reqd =
                      detail of a verification does ([log_detail]). *)
                   Log.Server.warn "Setup login %s was not confirmed: %s" (Session.id session) detail;
                   Receipt.Failed, "The official client did not confirm the selected account. Retry login or verify the account.") in
+                note_signed_in owner config ~integration_id ~asked_at observed;
                 let* account = finish owner ~client ~base_path ~integration_id ~cli_path
                     ~login_id:(Session.id session) home
                   |> Result.map_error (fun message -> Receipt.Failed, message) in
@@ -764,6 +786,7 @@ let verify ~person ~base_path ~body request reqd =
 
 module For_testing = struct
   let account_of = account_of
+  let note_signed_in = note_signed_in
   let initial_account_for_login = initial_account_for_login
   let finish_login = finish
   let auth_hint_sender = auth_hint_sender

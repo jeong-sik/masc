@@ -215,12 +215,8 @@ streaming = true
   check_acp "kimi_acp" Runtime_setup_login_client.Kimi_code "Kimi Code" true;
   check_acp "agy_acp" Runtime_setup_login_client.Antigravity_acp "Antigravity" false
 
-(* The account a login signs in to follows the row it starts from. Before
-   this, an operator's login through a declared provider made a new home every
-   time, so the provider's own account was never signed in again and the home
-   was left to no provider (2026-12-19: 15 Claude Code and 16 Codex homes). *)
-let a_login_signs_in_to_the_account_of_its_row () =
-  let cfg_toml = {|[runtime]
+let login_rows () =
+  match Runtime_toml.parse_string {|[runtime]
 default = "claude_code_a.claude-sonnet-5"
 
 [providers.claude_code_a]
@@ -249,9 +245,16 @@ tools-support = true
 streaming = true
 
 [claude_code_a."claude-sonnet-5"]
-|} in
-  let cfg = match Runtime_toml.parse_string cfg_toml with
-    | Ok c -> c | Error _ -> fail "valid config must parse" in
+|} with
+  | Ok config -> config
+  | Error _ -> fail "valid config must parse"
+
+(* The account a login signs in to follows the row it starts from. Before
+   this, an operator's login through a declared provider made a new home every
+   time, so the provider's own account was never signed in again and the home
+   was left to no provider (2026-12-19: 15 Claude Code and 16 Codex homes). *)
+let a_login_signs_in_to_the_account_of_its_row () =
+  let cfg = login_rows () in
   let module Client = Runtime_setup_login_client in
   let shown = function
     | Ok Client.New_home -> "new home"
@@ -273,6 +276,34 @@ streaming = true
     (account operator "codex" Client.Codex);
   check string "an ACP provider signs in to the host store" "host store"
     (account operator "vibe_acp" Client.Mistral_vibe)
+
+(* A login replaces the refused credential. It says nothing about the
+   account's credits, so that refusal stays until a call is answered. *)
+let a_confirmed_login_ends_the_refusal_of_the_replaced_credential () =
+  let module Quota = Runtime_quota_window in
+  let module Refusal = Runtime_credential_refusal in
+  let module Client = Runtime_setup_login_client in
+  let cfg = login_rows () in
+  let scope = Quota.scope_of_claude_code_home (Some "/srv/accounts/claude-a") in
+  let refused_at = 1_000. in
+  Quota.note_observed_exhausted_at ~scope ~source:Quota.Payment_refused ~now:refused_at;
+  Refusal.note_refused ~scope ~at:refused_at Refusal.Credential_rejected;
+  let sign_in ?(asked_at = refused_at +. 1.) integration_id observed =
+    Server_setup_account_login.For_testing.note_signed_in
+      (Server_setup_account_login.Operator { actor = "admin" }) cfg ~integration_id ~asked_at
+      observed in
+  let credential_refused label expected =
+    check bool label expected (Option.is_some (Refusal.held_for_person ~scope)) in
+  sign_in "claude-code" Client.Authenticated;
+  credential_refused "a client row makes another account" true;
+  sign_in "claude_code_a" Client.Login_completed;
+  credential_refused "a login no client confirmed" true;
+  sign_in ~asked_at:(refused_at -. 1.) "claude_code_a" Client.Authenticated;
+  credential_refused "a refusal from after the client was asked" true;
+  sign_in "claude_code_a" Client.Authenticated;
+  credential_refused "the provider's own row" false;
+  check bool "its credits stay refused" true
+    ((Quota.read ~scope ~now:refused_at).Quota.unanswered <> [])
 
 (* The add route takes a login as a sign-in only when the client reported the
    account authenticated and the registry holds its home: a reference alone,
@@ -334,7 +365,9 @@ let () = run "setup-account-login-routes" [
   "boundaries", [test_case "admin and request boundaries" `Quick boundaries];
   "acp_refusals", [test_case "client-specific host-keyring refusal messages" `Quick acp_person_refusals];
   "row_account", [test_case "a login signs in to the account of its row" `Quick
-    a_login_signs_in_to_the_account_of_its_row];
+    a_login_signs_in_to_the_account_of_its_row;
+    test_case "it ends the refusal of the credential it replaced" `Quick
+      a_confirmed_login_ends_the_refusal_of_the_replaced_credential];
   "account_addition", [test_case "only a signed-in login adds an account" `Quick
     only_a_signed_in_login_adds_an_account];
   "auth_hints", [test_case "opt-in typed auth_url and device_code SSE frames" `Quick auth_hint_sse_frames]]

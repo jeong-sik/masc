@@ -8,7 +8,8 @@ The list holds two kinds of alert.
   refused even the smallest request, or the account's configured key cannot
   be read. It clears when the key can be read and no refusal holds, or when
   no runtime uses the account any more. A refusal holds until a call on the
-  account gets an answer after it.
+  account gets an answer after it. A refused credential also clears when an
+  operator signs in to that account again and the client confirms it.
 - `no_callable_candidate`: every candidate that an operator Keeper's walk on
   an assignment may call, spare candidates included, rests until a time its
   provider stated. It clears when a candidate can be called again or when the

@@ -160,12 +160,25 @@ class Rotation:
             return False
         if self.start is not None and now < self.start:
             return False
-        if self.end is not None and (now >= self.end or now + seconds > self.end):
+        end = now + seconds
+        if self.end is not None and (now >= self.end or end > self.end):
             return False
-        if self.months:
-            first = datetime.fromtimestamp(now, tz)
-            last = datetime.fromtimestamp(now + seconds - 0.0001, tz)
-            if first.month not in self.months or last.month not in self.months:
+        if not self.months:
+            return True
+
+        # Calendar changes in ZoneInfo occur at whole seconds. The occupied
+        # seconds of [now, end) are floor(now) through ceil(end) - 1.
+        # Feeding a fractional timestamp to datetime could round into tomorrow.
+        first = datetime.fromtimestamp(math.floor(now), tz)
+        if first.month not in self.months:
+            return False
+        last = datetime.fromtimestamp(math.ceil(end) - 1, tz)
+        if last.month not in self.months:
+            return False
+        # A full year covers every possible month, including on long replays.
+        span = (last.year - first.year) * 12 + last.month - first.month
+        for offset in range(1, min(span, 12)):
+            if (first.month - 1 + offset) % 12 + 1 not in self.months:
                 return False
         return True
 

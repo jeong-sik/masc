@@ -535,6 +535,16 @@ let test_a_login_nothing_uses_is_removed () =
     check int (Yojson.Safe.to_string answer) 200 status;
     check (list string) "it is found no more" [] (kept ());
     check bool "its folder is gone" false (Sys.file_exists folder);
+    check
+      (list (pair string bool))
+      "the audit says which login went"
+      [ {|{"client":"claude","account_id":"one"}|}, true ]
+      (Audit_log.read_entries_matching
+         ~keep:(fun (row : Audit_log.audit_entry) ->
+           row.action = Audit_log.Custom "account_home_removed")
+         (Workspace.default_config base_path)
+       |> List.map (fun (row : Audit_log.audit_entry) ->
+         Yojson.Safe.to_string row.details, row.outcome = Audit_log.Success));
     check string "the settings are as they were" file (on_disk ());
     check int "nor can it go twice" 404 (fst (removing_a_login route "one")))
 ;;

@@ -43,7 +43,7 @@ let home_key ~runtime_root client ~account_id =
    text declares, its references are forgotten, and it is removed. The text
    comes back as it was, so nothing is written. *)
 let remove_under_lock ~runtime_root ~runtime_config_path client ~account_id =
-  let outcome = ref (Error (refused (Homes.Unreadable "the config lock was not taken"))) in
+  let outcome = ref (Error (`Service_unavailable, "runtime.toml could not be locked or read.")) in
   let edit text =
     outcome :=
       (let* config =
@@ -70,11 +70,11 @@ let remove_under_lock ~runtime_root ~runtime_config_path client ~account_id =
             , "The account home could not be removed completely. Remove it again." )));
     Ok text
   in
-  match Runtime.edit_config_text_if_changed ~runtime_config_path edit with
-  | Ok (Runtime.Config_text_unchanged _ | Runtime.Config_text_committed _) -> !outcome
-  | Error detail ->
-    Log.Server.warn "The config lock for an account home removal failed: %s" detail;
-    Error (`Service_unavailable, "runtime.toml could not be locked or read.")
+  (match Runtime.edit_config_text_if_changed ~runtime_config_path edit with
+   | Ok (Runtime.Config_text_unchanged _ | Runtime.Config_text_committed _) -> ()
+   | Error detail ->
+     Log.Server.warn "The config lock for an account home removal failed: %s" detail);
+  !outcome
 
 let audit state ~actor ~client ~account_id outcome =
   try

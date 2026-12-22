@@ -478,7 +478,25 @@ let test_a_window_the_client_does_not_take () =
     (list string)
     "an order's cap below the client's least window"
     [ "runtime.orders.main.steps.1" ]
-    (refused (config ~head:"max-context = 50000\n" [ roomy ]))
+    (refused (config ~head:"max-context = 50000\n" [ roomy ]));
+  let of_its_own =
+    config [ roomy ]
+    ^ {|
+[providers.small]
+display-name = "Small"
+protocol = "claude-code"
+command = "claude"
+max-context = 50000
+|}
+  in
+  match Runtime_toml.parse_string of_its_own with
+  | Ok _ -> fail "an account came with a window its client does not take"
+  | Error errors ->
+    check
+      (list string)
+      "and one an account states, before any step asks it"
+      [ "providers.small.max-context" ]
+      (List.map (fun (error : Runtime_toml.parse_error) -> error.path) errors)
 ;;
 
 let test_a_service_table_nobody_reads () =

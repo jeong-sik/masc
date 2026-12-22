@@ -360,6 +360,7 @@ let test_muse_input_too_large_rpc_error () =
       } -> ()
   | Acp.Rpc_error _
   | Acp.Invalid_config _
+  | Acp.Login_missing
   | Acp.Spawn_refused _
   | Acp.Protocol_error _
   | Acp.Timeout _

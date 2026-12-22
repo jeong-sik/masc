@@ -232,6 +232,10 @@ let host_message_length message =
 
 let acp_error_to_core_error = function
   | Acp.Invalid_config detail -> config_error ~field:"acp" detail
+  | Acp.Login_missing as missing ->
+    Agent_core.Error.Provider
+      (Llm_provider.Error.AuthError
+         { provider = "acp"; detail = Acp.error_to_string missing })
   | Acp.Spawn_refused refusal ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
@@ -329,6 +333,7 @@ let should_evict_persistent_child_on_error = function
      | Some (Llm_provider.Retry.Signal_provider_unavailable _)
      | None -> true)
   | Acp.Invalid_config _
+  | Acp.Login_missing
   | Acp.Spawn_refused _
   | Acp.Protocol_error _
   | Acp.Timeout _
@@ -339,7 +344,7 @@ let should_evict_persistent_child_on_error = function
 ;;
 
 let recovery_failure_of_acp_error = function
-  | Acp.Invalid_config _ -> Session_store.Pre_dispatch_failed
+  | Acp.Invalid_config _ | Acp.Login_missing -> Session_store.Pre_dispatch_failed
   | Acp.Spawn_refused refusal -> Session_store.recovery_failure_of_spawn_refusal refusal
   | Acp.Protocol_error _ -> Session_store.Protocol_failed
   | Acp.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
@@ -460,6 +465,7 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
            (host_message_length message))
       ~before_activity_error:(acp_error_to_core_error failed)
   | ( Acp.Invalid_config _
+    | Acp.Login_missing
     | Acp.Spawn_refused _
     | Acp.Protocol_error _
     | Acp.Rpc_error
@@ -494,6 +500,7 @@ let classify_prompt_error ~is_gate_continuation ~activity_observed = function
 let should_evict_on_session_setup_error = function
   | Acp.Timeout _ | Acp.Protocol_error _ | Acp.Process_exited _ | Acp.Client_closed -> true
   | Acp.Invalid_config _
+  | Acp.Login_missing
   | Acp.Spawn_refused _
   | Acp.Rpc_error _
   | Acp.Host_turn_failed _
@@ -3449,6 +3456,7 @@ let run_without_lifecycle
                    | Error err -> `Failed err)
                 | Error
                     (( Acp.Invalid_config _
+                     | Acp.Login_missing
                      | Acp.Spawn_refused _
                      | Acp.Protocol_error _
                      | Acp.Rpc_error _
@@ -3695,6 +3703,7 @@ let run_without_lifecycle
                  | Error (Acp.Rpc_error _ | Acp.Host_turn_failed _) -> cancel_settled := true
                  | Error
                      ( Acp.Invalid_config _
+                     | Acp.Login_missing
                      | Acp.Spawn_refused _
                      | Acp.Protocol_error _
                      | Acp.Timeout _
@@ -3850,6 +3859,7 @@ let run_without_lifecycle
            when not activity_observed ->
            observe_effect_quiet ()
          | Acp.Invalid_config _
+         | Acp.Login_missing
          | Acp.Spawn_refused _
          | Acp.Protocol_error _
          | Acp.Rpc_error

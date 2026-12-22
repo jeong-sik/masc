@@ -272,15 +272,16 @@ let config_invalid =
     (Agent_core.Error.InvalidConfig
        { field = "model"; detail = "unknown model id" })
 
-(* What [Runtime_instance.validate_dispatch_credential] answers before a call
-   when the host does not have the key an account declares. *)
+(* What [Runtime_instance.validate_dispatch_credential] answers before a call:
+   the environment does not have the key the account declares, or the account
+   needs a key and declares none. *)
 let config_missing_key =
   Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "PROVIDER_KEY" })
 
-let config_missing_key_file =
+let config_undeclared_key =
   Agent_core.Error.Config
     (Agent_core.Error.CredentialUnavailable
-       { provider_id = "keyed"; carrier = Agent_core.Error.FileCredential })
+       { provider_id = "keyed"; carrier = Agent_core.Error.UndeclaredCredential })
 
 (* What the Claude Code and Antigravity runtimes type when an exception
    reaches their boundary that nothing expected -- here the refused
@@ -328,7 +329,7 @@ let census_rows =
   ; "api:server_error", api_server_error, 0
   ; "config:invalid", config_invalid, 0
   ; "config:missing_key", config_missing_key, 0
-  ; "config:missing_key_file", config_missing_key_file, 0
+  ; "config:undeclared_key", config_undeclared_key, 0
   ; "projection:capacity_refusal", projection_capacity_refusal, 0
   ]
 
@@ -409,7 +410,7 @@ let expected_rotation =
   ; "api:server_error", true
   ; "config:invalid", false
   ; "config:missing_key", true
-  ; "config:missing_key_file", true
+  ; "config:undeclared_key", false
   ; "projection:capacity_refusal", true
   ]
 
@@ -589,15 +590,10 @@ let test_walk_rotates_where_the_route_says_it_does () =
     census_rows
 
 let test_a_missing_key_is_passed_over_before_the_call () =
-  List.iter
-    (fun (label, error) ->
-      Alcotest.(check bool)
-        (label ^ " leaves the turn to the next candidate")
-        true
-        (rotates ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch error))
-    [ "a key the environment does not have", config_missing_key
-    ; "a key file that is gone", config_missing_key_file
-    ]
+  Alcotest.(check bool)
+    "a key the environment does not have leaves the turn to the next candidate"
+    true
+    (rotates ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch config_missing_key)
 
 let test_request_refusal_preserves_retry_authority () =
   let refusal = Agent_core.Error.Api

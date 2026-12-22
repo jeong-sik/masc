@@ -1,6 +1,8 @@
 external open_root : string -> Unix.file_descr = "caml_masc_owned_directory_root"
 external open_child : Unix.file_descr -> string -> Unix.file_descr
   = "caml_masc_owned_directory_open"
+external search_child : Unix.file_descr -> string -> Unix.file_descr
+  = "caml_masc_owned_directory_search"
 external open_entry : Unix.file_descr -> string -> Unix.file_descr
   = "caml_masc_owned_entry_open"
 external names : Unix.file_descr -> string list = "caml_masc_owned_directory_names"
@@ -20,7 +22,7 @@ let with_regular_file path f =
   let rec walk ancestors directories parent =
     match directories with
     | directory :: rest ->
-      use (open_child parent (Filename.basename directory)) (fun child ->
+      use (child search_child parent (Filename.basename directory)) (fun child ->
         walk ((directory, Unix.fstat child) :: ancestors) rest child)
     | [] ->
       use (open_entry parent (Filename.basename path)) (fun fd ->

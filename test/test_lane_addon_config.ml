@@ -1848,23 +1848,38 @@ let manifest_and_schema_move_together () =
       Lane_addon_manifest.load ~path:(Filename.concat packages "lane.toml")
       |> Result.map_error Lane_addon_manifest.error_to_string)) [false; true]
 
-let schema_group_moves_together () = with_directory (fun _root packages _other ->
+let check_schema_group ~linked ~indirect () = with_directory (fun _root packages _other ->
+  let schemas = Filename.concat packages "schemas" in
+  Unix.mkdir schemas 0o700;
   let group name tag =
-    let path = Filename.concat packages name in
+    let slot = Filename.concat schemas name in
+    let path = if linked then Filename.concat schemas tag else slot in
     Unix.mkdir path 0o700;
-    List.iter (fun file -> output_file (Filename.concat path file) tag) ["x.json"; "y.json"];
-    path
+    List.iter (fun group ->
+      let dir = Filename.concat path group in
+      Unix.mkdir dir 0o700;
+      output_file (Filename.concat dir "schema.json") tag) ["x"; "y"];
+    if linked then Unix.symlink tag slot;
+    slot
   in
   let left = group "current" "one" and right = group "next" "two" in
+  let output name =
+    let raw = "schemas/current/" ^ name ^ "/schema.json" in
+    if not indirect then raw
+    else (
+      let leaf = name ^ ".json" in
+      Unix.symlink raw (Filename.concat packages leaf);
+      leaf)
+  in
   let path = Filename.concat packages "lane.toml" in
-  write path (package () ^ {|
+  write path (package () ^ Printf.sprintf {|
 [world]
 exact_protocol = 1
 [world.exact_outputs.x]
-schema = "current/x.json"
+schema = %S
 [world.exact_outputs.y]
-schema = "current/y.json"
-|});
+schema = %S
+|} (output "x") (output "y"));
   check_exchange left right (fun () ->
     Lane_addon_manifest.load ~path
     |> Result.map_error Lane_addon_manifest.error_to_string
@@ -1876,9 +1891,20 @@ schema = "current/y.json"
             tag
         | _ -> fail "missing exact outputs")))
 
+let search_only_parent () = with_directory (fun root packages _ ->
+  let path = Filename.concat packages "lane.toml" in
+  write path (package ());
+  Unix.chmod root 0o111;
+  Fun.protect ~finally:(fun () -> Unix.chmod root 0o700) (fun () ->
+    ignore (unwrap (Lane_addon_manifest.load ~path
+      |> Result.map_error Lane_addon_manifest.error_to_string))))
+
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "schemas agree on their shared folder" `Quick schema_group_moves_together;
+    [test_case "schemas agree on their shared folder" `Quick (check_schema_group ~linked:false ~indirect:false);
+     test_case "schemas agree on a shared link" `Quick (check_schema_group ~linked:true ~indirect:false);
+     test_case "separate links agree on a shared link" `Quick (check_schema_group ~linked:true ~indirect:true);
+     test_case "reading does not require listing every parent" `Quick search_only_parent;
      test_case "a schema belongs to the observed package" `Quick manifest_and_schema_move_together;
      test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;

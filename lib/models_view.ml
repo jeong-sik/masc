@@ -32,6 +32,7 @@ type order =
   ; answers_now : position option
   ; resumes_at : float option
   ; fusion_seats : string list
+  ; spare_unreached : int list
   }
 
 type place =

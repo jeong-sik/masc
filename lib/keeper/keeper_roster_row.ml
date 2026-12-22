@@ -241,8 +241,7 @@ let ready_fields (ready : ready) =
   ; ( "recent_turns"
     , match ready.recent_turns with
       | Some { known_since; slots } ->
-        Keeper_turn_pulse.pulse_to_json
-          { Keeper_turn_pulse.known_since = (known_since :> float); slots }
+        Keeper_turn_pulse.pulse_to_json ~known_since:(known_since :> float) slots
       | None -> `Null )
   ; "keepalive_running", `Bool ready.keepalive_running
   ; "activation_mode", Keeper_activation_mode.to_yojson meta.activation_mode

@@ -3,7 +3,9 @@
 // previous build. Even --validate writes this file when --repersist is set.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import compiler from 'relay-compiler'
@@ -15,7 +17,7 @@ const output = resolve(root, relay.persistConfig.file)
 const artifactDirectory = resolve(root, relay.artifactDirectory)
 const checking = process.argv.includes('--check')
 
-function compile(directory) {
+function compile(directory, stdio) {
   const file = join(directory, 'documents.json')
   const config = join(directory, 'relay.config.json')
   writeFileSync(file, '{}\n')
@@ -28,7 +30,7 @@ function compile(directory) {
     persistConfig: { ...relay.persistConfig, file },
   }))
   execFileSync(compiler, [config, '--noWatchman', '--repersist', ...(checking ? ['--validate'] : [])],
-    { cwd: root, stdio: 'inherit' })
+    { cwd: root, stdio })
 
   const bytes = readFileSync(file)
   // The server accepts only SHA-256 ids of the UTF-8 operation text.
@@ -42,18 +44,30 @@ function compile(directory) {
   renameSync(file, output)
 }
 
-// Checks also work in read-only checkouts. During generation stage beside
-// the destination so that a completed manifest can be published atomically.
-if (!checking) {
-  mkdirSync(artifactDirectory, { recursive: true })
-  mkdirSync(dirname(output), { recursive: true })
-}
-const directory = mkdtempSync(join(checking ? tmpdir() : dirname(output), '.relay-'))
+// Hold the same open directory description through the compiler and
+// publication. As in install-dashboard-beside-binary.sh, Python acquires
+// the OS lock on the inherited descriptor. A crash leaves no lock file.
+const fd = openSync(root, 'r')
 try {
-  compile(directory)
+  const stdio = ['inherit', 'inherit', 'inherit', fd]
+  const mode = checking ? 'LOCK_SH' : 'LOCK_EX'
+  execFileSync('python3', ['-I', '-c', `import fcntl; fcntl.flock(3, fcntl.${mode})`], { stdio })
+
+  // Checkouts may be read-only during validation. A writer stages on the
+  // destination volume so it can rename the complete file into place.
+  if (!checking) {
+    mkdirSync(artifactDirectory, { recursive: true })
+    mkdirSync(dirname(output), { recursive: true })
+  }
+  const directory = mkdtempSync(join(checking ? tmpdir() : dirname(output), '.relay-'))
+  try {
+    compile(directory, stdio)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 } catch (error) {
   console.error(error.message)
   process.exitCode = 1
 } finally {
-  rmSync(directory, { recursive: true, force: true })
+  closeSync(fd)
 }

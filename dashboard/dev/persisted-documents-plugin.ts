@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import project from '../package.json' with { type: 'json' }
 
-/** The file Relay's persistConfig writes (package.json), and its name in the bundle. */
 const manifest = resolve(import.meta.dirname, '..', project.relay.persistConfig.file)
-export const PERSISTED_DOCUMENTS_FILE = basename(manifest)
+// The deployed asset name is the server's Dashboard_graphql_documents.file_name.
+// A different compiler output directory or input name cannot change that contract.
+export const PERSISTED_DOCUMENTS_FILE = 'persisted-documents.json'
 
 /**
  * RFC the-registry-knows-who-reads-each-field §3.5 「보내기」: `vite build` reads

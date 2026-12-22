@@ -244,6 +244,7 @@ usage_timeout_seconds = 10
 - Relay compiler 의 `persistConfig`(로컬 파일 방식)로 문서마다 해시와 문서를 짝지은 파일을 만든다. 알고리즘은 SHA-256 이다. 생성물에는 해시와 전문이 함께 든다. 설정은 `persistConfig: { file, algorithm: "SHA256", include_query_text: true }` 이다. 생성물의 id 는 전문 UTF-8 바이트의 SHA-256 hex 다.
 - 해시 파일은 `dashboard/src/__generated__/persisted-documents.json` 이다. 다른 생성물(지금 193개)처럼 커밋한다. 빌드가 이 파일을 묶음(dist)에 넣고, 릴리스 묶음도 이 파일을 싣는다.
 - `pnpm relay` 와 `pnpm relay:check` 는 `dashboard/package.json` 의 설정을 공유한다. `dashboard/scripts/persisted-documents.mjs` 가 빈 임시 파일을 지정해 `relay-compiler --repersist` 로 현재 연산 전부를 기록하고 각 문서의 SHA-256 을 대조한다. 연산이 사라지면 목록에서도 빠진다. 생성은 컴파일에 성공한 파일만 교체한다. 검증은 `--validate` 로 생성물을 검사하고 임시 파일과 커밋된 목록의 바이트를 대조한다. 검증 중에도 컴파일러가 임시 목록을 쓸 수 있어 커밋된 목록을 출력 경로로 주지 않는다.
+- 같은 대시보드 디렉터리의 생성과 검증은 설치 스크립트와 같은 방식으로 디렉터리 핸들을 잠근다. macOS·Linux 의 Python 3 `fcntl.flock` 을 사용한다. 생성은 컴파일부터 목록 교체까지 배타 잠금을 잡고, 검증끼리는 공유 잠금을 잡는다. 입력 파일의 위치가 바뀌어도 서버가 여는 배포 파일 이름은 `persisted-documents.json` 이다.
 - Dashboard 시험(vitest)은 `vitest.config.ts` 의 define 으로 묶음 해시가 `null` 이라 전문 길을 탄다(3b 의 `__MASC_SOURCE_IDENTITY__` 와 같다). id 길은 `graphql-document.test.ts` 와 `relay-document-id.test.ts` 가 시험한다.
 
 **보내기.** Dashboard network 가 `documentId` 를 보낸다. 값은 `masc-dashboard~<묶음 해시>~<해시>` 다.

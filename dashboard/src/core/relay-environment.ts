@@ -38,7 +38,7 @@ import {
 } from './auth'
 import { GRAPHQL_CLIENT_HEADERS } from './graphql-client'
 import { BUNDLE_HASH, documentIdOf, sendDocument, type GraphqlDocument } from './graphql-document'
-import { apiGet, apiMutate, type ApiError } from './transport'
+import { apiGet, apiMutate, requestTimeoutError, type ApiError } from './transport'
 
 /**
  * Maximum encoded GET `/graphql?...` path length before falling back to POST.
@@ -403,6 +403,8 @@ export function resetRelayEnvironmentForTest(): void {
 
 export interface FetchRelayQueryOptions {
   readonly signal?: AbortSignal
+  /** Total wait for this caller, including a document retry. Only the
+   * last subscriber leaving cancels the request. Disabled by default. */
   readonly timeoutMs?: number
   readonly fetchImpl?: typeof fetch
   readonly environment?: Environment
@@ -484,18 +486,19 @@ function runRelayQuery<TQuery extends OperationType>(
 
   const env = opts.environment ?? getRelayEnvironment()
   const metadata: Record<string, unknown> = {}
-  if (opts.timeoutMs !== undefined) metadata.timeoutMs = opts.timeoutMs
   if (opts.fetchImpl) metadata.fetchImpl = opts.fetchImpl
   if (noStore) metadata.noStore = true
 
   return new Promise<Result<TQuery['response'], ApiError>>((resolvePromise) => {
     let settled = false
     let listenerAttached = false
+    let deadline: ReturnType<typeof setTimeout> | undefined
     let subscription: { unsubscribe: () => void } | null = null
 
     const finish = (outcome: Result<TQuery['response'], ApiError>) => {
       if (settled) return
       settled = true
+      if (deadline !== undefined) clearTimeout(deadline)
       if (listenerAttached && opts.signal) {
         opts.signal.removeEventListener('abort', onAbort)
         listenerAttached = false
@@ -503,9 +506,14 @@ function runRelayQuery<TQuery extends OperationType>(
       resolvePromise(outcome)
     }
 
-    function onAbort() {
+    function stopWaiting(reason: ApiError) {
+      if (settled) return
+      finish(err(reason))
       subscription?.unsubscribe()
-      finish(err(abortedError(startEpoch)))
+    }
+
+    function onAbort() {
+      stopWaiting(abortedError(startEpoch))
     }
 
     const observable = fetchQuery<TQuery>(env, query, variables, {
@@ -566,6 +574,15 @@ function runRelayQuery<TQuery extends OperationType>(
         opts.signal.addEventListener('abort', onAbort, { once: true })
         listenerAttached = true
       }
+    }
+    // Relay shares a network execution by environment and request identifier.
+    // A deadline in its metadata would belong to the first caller and stop
+    // every subscriber, including those that joined later.
+    const { timeoutMs } = opts
+    if (!settled && timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      deadline = setTimeout(() => {
+        stopWaiting(isEpochCurrent(startEpoch) ? requestTimeoutError(timeoutMs) : abortedError(startEpoch))
+      }, timeoutMs)
     }
   })
 }

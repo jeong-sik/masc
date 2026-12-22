@@ -226,17 +226,6 @@ let authoring_descriptors state =
     ~access:Lane_addon_sources.Operator_configuration
 ;;
 
-(* Rebuilds the Skill catalog snapshot from the runtime config observation.
-   The write routes hand it to the editor as [refresh]; the refresh route
-   calls it directly. *)
-let refresh_skill_snapshot ~base_path =
-  match Runtime.load_config_observation () with
-  | Error message -> Error message
-  | Ok observation ->
-    Server_skill_snapshot_runtime.refresh_from_observation ~base_path observation
-    |> Result.map_error Server_skill_snapshot_runtime.error_to_string
-;;
-
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/editor/sources" (fun state _agent_name req reqd ->
@@ -280,7 +269,7 @@ let add_routes router =
                Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd message
              | Ok { expected_kind; source_id; package_id; source_text } ->
                let base_path = (Mcp_server.workspace_config state).base_path in
-               let refresh () = refresh_skill_snapshot ~base_path in
+               let refresh () = Server_skill_snapshot_runtime.refresh ~base_path in
                (match
                   Server_skill_editor.create
                     ~expected_kind:(Some expected_kind)
@@ -339,7 +328,7 @@ let add_routes router =
                  Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd message
                | Ok { reference; source_text = _; confirmed } ->
                  let base_path = (Mcp_server.workspace_config state).base_path in
-                 let refresh () = refresh_skill_snapshot ~base_path in
+                 let refresh () = Server_skill_snapshot_runtime.refresh ~base_path in
                  let result =
                    Server_skill_editor.delete
                      ~base_path
@@ -429,7 +418,7 @@ let add_routes router =
                  "source_text required"
              | Ok { reference; source_text = Some source_text; confirmed = _ } ->
                let base_path = (Mcp_server.workspace_config state).base_path in
-               let refresh () = refresh_skill_snapshot ~base_path in
+               let refresh () = Server_skill_snapshot_runtime.refresh ~base_path in
                (match
                   Server_skill_editor.save
                     ~descriptors:(authoring_descriptors state)
@@ -469,7 +458,7 @@ let add_routes router =
                     reqd)))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/refresh" (fun state agent_name req reqd ->
            let base_path = (Mcp_server.workspace_config state).base_path in
-           match refresh_skill_snapshot ~base_path with
+           match Server_skill_snapshot_runtime.refresh ~base_path with
            | Error message ->
              Keeper_api_types.respond_error ~status:`Internal_server_error ~request:req reqd message
            | Ok publication ->

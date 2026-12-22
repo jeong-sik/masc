@@ -1210,11 +1210,11 @@ describe('PatchbayRack DOM integration', () => {
     const savePatch = vi.fn<PatchbayTransport['savePatch']>(async () => ok({
       kind: 'walk_refused',
       refusals: [
-        { law: 'GUEST_WALK_UNREVIEWED', about: { kind: 'walk', walk: 'imp-guest' } },
-        { law: 'REPLY_NOT_FROM_GUEST_WALK', about: { kind: 'guest_cables', keeper: 'imp' } },
-        // Two cables that break one law for one walk are one sentence.
-        { law: 'GUEST_ANSWER_ELSEWHERE', about: { kind: 'walk', walk: 'imp-guest' } },
-        { law: 'GUEST_ANSWER_ELSEWHERE', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'DUPLICATE_WALK', about: { kind: 'walk', walk: 'imp-guest' } },
+        // A walk declared twice breaks the host law once for each declaration: one sentence.
+        { law: 'HOST_NOT_OPERATOR', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'HOST_NOT_OPERATOR', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'GUEST_REPLY_OTHER_INPUT', about: { kind: 'guest_cables', keeper: 'imp' } },
       ],
     }))
     const rack = await mountGuestPatch({}, { savePatch, snapshot: { walkVocabulary: guestVocabulary } })
@@ -1231,13 +1231,13 @@ describe('PatchbayRack DOM integration', () => {
     // The alert lists every refusal with what it is about; the walk's strip lists its own.
     expect(rack.getByTestId('patchbay-error').textContent).toContain([
       WALK_REFUSED_LEAD,
-      `walk imp-guest · ${walkLawText('GUEST_WALK_UNREVIEWED')}`,
-      `Keeper imp · ${walkLawText('REPLY_NOT_FROM_GUEST_WALK')}`,
-      `walk imp-guest · ${walkLawText('GUEST_ANSWER_ELSEWHERE')}`,
+      `walk imp-guest · ${walkLawText('DUPLICATE_WALK')}`,
+      `walk imp-guest · ${walkLawText('HOST_NOT_OPERATOR')}`,
+      `Keeper imp · ${walkLawText('GUEST_REPLY_OTHER_INPUT')}`,
     ].join(' '))
     expect([...rack.getByTestId('pb-walk-refusals-imp-guest').querySelectorAll('li')].map((li) => li.textContent)).toEqual([
-      walkLawText('GUEST_WALK_UNREVIEWED'),
-      walkLawText('GUEST_ANSWER_ELSEWHERE'),
+      walkLawText('DUPLICATE_WALK'),
+      walkLawText('HOST_NOT_OPERATOR'),
     ])
     expect(rack.queryByTestId('pb-walk-refusals-imp-guest-check')).toBeNull()
     // The draft was not saved and is still the operator's to fix.
@@ -8029,13 +8029,13 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     const save = () => defaultPatchbayTransport.savePatch('imp-guests', '[patch]\nname="x"\n', false)
 
     fetchSpy.mockImplementationOnce(async () => answer([
-      { law: 'GUEST_WALK_UNREVIEWED', walk: 'imp-guest', keeper: null },
+      { law: 'REVIEW_MISSING', walk: 'imp-guest', keeper: null },
       { law: 'GUEST_MESSAGE_TWICE', walk: null, keeper: 'imp' },
     ]))
     expect(await save()).toEqual(ok({
       kind: 'walk_refused',
       refusals: [
-        { law: 'GUEST_WALK_UNREVIEWED', about: { kind: 'walk', walk: 'imp-guest' } },
+        { law: 'REVIEW_MISSING', about: { kind: 'walk', walk: 'imp-guest' } },
         { law: 'GUEST_MESSAGE_TWICE', about: { kind: 'guest_cables', keeper: 'imp' } },
       ],
     }))

@@ -5952,7 +5952,6 @@
  (modules test_patchbay_example_patches)
  (deps
   (source_tree %{workspace_root}/docs/examples/patches)
-  %{workspace_root}/docs/examples/slack-guest-answer-patch.toml
   (source_tree fixtures/patchbay_scenarios))
  (libraries alcotest masc.patchbay masc.patchbay_stage))
 

@@ -99,10 +99,10 @@ val reviewer : walk list -> walk -> (reviewer, Patchbay_first_class.slug) result
     such a patch when it is saved or read ([Review_missing]), so a caller
     holding one runs nothing for it. *)
 
-(** A Keeper Slack guests write to, as the law names one. Two are the same
-    when [guests_of] is: one Keeper's guests are the same guests in every patch.
-    [patch_id] is the patch whose cable names the Keeper, for
-    {!refused_patch}. *)
+(** A Keeper as the law names one: the Keeper Slack guests write to, or the
+    Keeper a walk borrows. Two are the same when [guests_of] is: one Keeper's
+    guests are the same guests in every patch. [patch_id] is the patch whose
+    cable or walk names the Keeper, for {!refused_patch}. *)
 type guest_keeper = { guests_of : string; patch_id : string }
 
 type law_walk = string * Patchbay_first_class.slug
@@ -122,10 +122,11 @@ val law_cable :
     reads it.
     - From [walk:<w>.out.answered], [out.blocked] or [out.failed]:
       [From_walk ((patch_id, w), _)]. From [keeper:<k>.out.guest_message]:
-      [From_guest_message k]. Every other source: [From_other].
-    - To [walk:<w>.in.run]: [To_walk_run (patch_id, w)], except from the
-      guests of a Keeper that is not the walk's [keeper]: [To_other], which
-      the laws refuse as they refuse any guest cable that runs no walk.
+      [From_guest_message k]. Every other source: [From_other]. No jack is
+      read as [To_guest_turn] or [From_guest_answer] yet, so the laws refuse
+      every cable from [out.guest_message] and every cable into
+      [in.guest_reply].
+    - To [walk:<w>.in.run]: [To_walk_run (patch_id, w)].
     - To [keeper:<k>.in.guest_reply]: [To_guest_reply k].
     - To [keeper:<k>.in.inbox] from a walk of [walks] whose [keeper] is
       [k]: [To_host_inbox]. The inbox of any other Keeper, and every other
@@ -135,10 +136,10 @@ val law_decl :
   is_operator_keeper:(string -> bool) ->
   patch_id:string ->
   walk ->
-  law_walk Patch_walk_laws.walk_decl
-(** The walk [walk] of the patch [patch_id] as the law reads it, with its
-    [memory] and the reviewer it names. {!check} and a walk's run read the
-    same declaration through this. *)
+  (law_walk, guest_keeper) Patch_walk_laws.walk_decl
+(** The walk [walk] of the patch [patch_id] as the law reads it, with the
+    Keeper it borrows, its [memory] and the reviewer it names. {!check} and
+    a walk's run read the same declaration through this. *)
 
 val check :
   is_operator_keeper:(string -> bool) ->
@@ -166,13 +167,8 @@ val refused : refusal -> refused
 
 val refused_patch : refusal -> string
 (** The id of the patch the refusal is about: the one whose walk it names, or
-    whose cable names the Keeper. For [Guest_message_twice] that is the later
-    of the two cables in the order {!check} was given the patches. *)
+    whose cable names the Keeper. For [Guest_message_twice] and
+    [Guest_answer_twice] that is the later of the two cables in the order
+    {!check} was given the patches. *)
 
 val refusal_to_string : refusal -> string
-
-val guest_walk :
-  keeper:string -> walk list -> Patchbay_signal.cable list -> walk option
-(** The walk the patch with these walks and cables names for the Slack guests
-    of [keeper]: the one its [out.guest_message] cable runs. The laws let a
-    patch have at most one. *)

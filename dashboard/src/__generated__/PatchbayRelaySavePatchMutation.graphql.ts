@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<92b3cf4cdf65938bdae0b469b49a4bff>>
+ * @generated SignedSource<<89380bf560fd9df4e9b25113a9ff33e7>>
  * @relayHash 8497ae879a983e09f620ccfee91ca455
  * @lightSyntaxTransform
  */
@@ -12,7 +12,7 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
-export type PatchbayWalkLaw = "DIGEST_ANSWER_ELSEWHERE" | "DIGEST_SENDS_OUTSIDE" | "DUPLICATE_WALK" | "GUEST_ANSWER_ELSEWHERE" | "GUEST_ANSWER_TWICE" | "GUEST_MESSAGE_NOT_TO_WALK" | "GUEST_MESSAGE_TWICE" | "GUEST_WALK_OTHER_INPUT" | "GUEST_WALK_UNANSWERED" | "GUEST_WALK_UNREVIEWED" | "HOST_NOT_OPERATOR" | "REPLY_NOT_FROM_GUEST_WALK" | "REVIEWER_HAS_REVIEW" | "REVIEWER_SENDS_OUTSIDE" | "REVIEWER_WIRED" | "REVIEW_MISSING" | "UNKNOWN_WALK" | "%future added value";
+export type PatchbayWalkLaw = "DIGEST_ANSWER_ELSEWHERE" | "DIGEST_SENDS_OUTSIDE" | "DUPLICATE_WALK" | "GUEST_ANSWER_ELSEWHERE" | "GUEST_ANSWER_TWICE" | "GUEST_MESSAGE_ELSEWHERE" | "GUEST_MESSAGE_TWICE" | "GUEST_PATH_UNPAIRED" | "GUEST_REPLY_OTHER_INPUT" | "GUEST_REVIEWER_ELSEWHERE" | "GUEST_TURN_OTHER_INPUT" | "HOST_NOT_OPERATOR" | "REVIEWER_HAS_REVIEW" | "REVIEWER_SENDS_OUTSIDE" | "REVIEWER_WIRED" | "REVIEW_MISSING" | "UNKNOWN_WALK" | "%future added value";
 export type PatchbayRelaySavePatchMutation$variables = {
   createOnly: boolean;
   id: string;

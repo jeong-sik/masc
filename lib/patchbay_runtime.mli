@@ -454,22 +454,6 @@ val walk_exits : config:Workspace.config -> Patchbay_walk_host.exits
     for the next maintenance tick; one whose filter, Gate or Switch let
     nothing through, or whose receiver refused for good, got nothing. *)
 
-(** The walk a patch names for a Keeper's Slack guests, with the walk that
-    reviews its answers. *)
-type guest_walk = {
-  patch_id : string;
-  walk : Patchbay_walks.walk;
-  reviewer : Patchbay_walks.reviewer;
-}
-
-val guest_walk :
-  config:Workspace.config -> keeper:string -> (guest_walk option, string) result
-(** What the enabled patches name now, for the guest inbox. [None] when no
-    enabled patch has a cable from [keeper]'s [out.guest_message]; a patch
-    file that was read and refused is no enabled patch, and the log names each
-    one set aside when no patch is left for [keeper]. [Error] while a patch
-    file or the patch folder cannot be read, since the cable may be in it. *)
-
 val recover_fusion_runs : config:Workspace.config -> unit
 (** Publishes [out.degraded] for every deliberation a stopped server left
     running, and the signal a finished one still owed

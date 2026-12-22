@@ -387,7 +387,9 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     left = max(0, math.floor(deadline - now))
     # As in playout, a song or a report leaves an approved script without audio its airtime.
     room = air.scripts.fill_deadline(ch.id, now) - now
-    report = air._report(ch, now, min(left, room), use=ReportUse.OBSERVE)
+    # If none ends before the deadline, the model is told of the one playout would air past it.
+    report = (air._report(ch, now, min(left, room), use=ReportUse.OBSERVE)
+              or air._report(ch, now, room, use=ReportUse.OBSERVE))
     return Reading(served, World(
         regime=_regime(air, ch, st, show, now),
         occurrence=occurrence,
@@ -402,7 +404,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         song=_song(air, ch, st, now, room),
         # The station has no edited news to fill with yet (RFC §6.1, last row).
         news=None,
-        report=math.ceil(report.duration) if report and report.duration <= room else None,
+        report=math.ceil(report.duration) if report else None,
         part=_part(air, ch, st, show, slot_start, key, now),
         # No [[ambience]] recordings yet (RFC §4). A later stage adds them.
         ambience=False,

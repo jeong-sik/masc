@@ -570,19 +570,9 @@ class AirBreaksMixin(StationTiming):
 
     def _report(self, ch: ChannelConfig, now: float, remaining: float | None, *,
                 use: ReportUse = ReportUse.PLAYOUT) -> StationClip | None:
-        # Try weather first, then a shorter traffic cut. Preserve the preferred
-        # duration for the model's fit decision even if neither can air now.
-        limit = None if use is ReportUse.OBSERVE else remaining
-        preferred = None
-        for desk in (self.weather, self.traffic):
-            clip = desk.fill(self.store, ch.id, now, limit, use=use)
-            if clip is None:
-                continue
-            if remaining is None or clip.duration <= remaining:
-                return clip
-            if preferred is None and use is ReportUse.OBSERVE:
-                preferred = clip
-        return preferred
+        # Try weather first, then a shorter traffic cut.
+        return self.weather.fill(self.store, ch.id, now, remaining, use=use) or self.traffic.fill(
+            self.store, ch.id, now, remaining, use=use)
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,

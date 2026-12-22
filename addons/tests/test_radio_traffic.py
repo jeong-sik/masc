@@ -178,6 +178,10 @@ name = "Other"
         self.now += 1
         observed = self.observed_report()
         self.assertEqual((observed.left, observed.report), (22, 25))
+        # Weather is too long for the airtime an approved script leaves, so playout would air traffic.
+        with patch.object(self.air.scripts, "fill_deadline", return_value=self.now + 24):
+            observed = self.observed_report()
+        self.assertEqual((observed.left, observed.report), (22, 23))
 
     async def test_observation_does_not_start_a_traffic_request(self):
         await self.refresh()

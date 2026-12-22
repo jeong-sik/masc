@@ -750,6 +750,10 @@ type orders =
   }
 [@@deriving show, eq]
 
+let described_model (service : service) name =
+  List.find_opt (fun (model : service_model) -> String.equal model.spec.api_name name) service.models
+;;
+
 let no_orders =
   { declared = []; services = []; context_cap = None }
 ;;

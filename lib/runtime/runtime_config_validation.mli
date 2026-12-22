@@ -54,6 +54,15 @@ val validate_runtime_max_context : Runtime_instance.t list -> (unit, Runtime_con
     whose resolved window is below
     {!Runtime_claude_code.autocompact_window_floor_tokens}: that client takes
     no such window. *)
+val window_below_client_floor : Runtime_instance.t -> int option
+(** The resolved window of a Claude Code runtime when its client takes no such
+    window. *)
+
+val request_refusal : Runtime_instance.t -> string option
+(** Why admission refuses the request an [Agent_core] runtime sends, with its
+    row's thinking applied as a turn applies it. [None] for an official
+    client, which builds its own request. *)
+
 val validate_runtime_thinking_requests :
   Runtime_instance.t list -> (unit, Runtime_config_error.load_failure) result
 (** Refuse every [Agent_core] runtime whose model row decides its own thinking

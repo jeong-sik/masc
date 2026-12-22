@@ -10,6 +10,11 @@ open Runtime_toml_base
 
 val orders_key : string
 
+val service_key : string
+val model_key : string
+val effort_key : string
+(** The keys of a step. *)
+
 val step_path : order:string -> int -> string
 (** A step of an order as an error names it: the argument counts from 0 and
     the path from 1, as in [runtime.orders.main.steps.2]. *)

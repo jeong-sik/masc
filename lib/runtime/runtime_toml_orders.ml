@@ -382,10 +382,7 @@ let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) s
   in
   let* accounts = answering ~services stated in
   let described =
-    Option.bind service (fun (service : Schema.service) ->
-      List.find_opt
-        (fun (model : Schema.service_model) -> String.equal model.spec.api_name step.model)
-        service.models)
+    Option.bind service (fun service -> Schema.described_model service step.model)
   in
   let model_id = model_id_of_step ~window step in
   (* The accounts are asked the same thing, so the first refusal speaks for

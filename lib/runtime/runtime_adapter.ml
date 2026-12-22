@@ -28,6 +28,8 @@ let create_construction () =
   Lazy.Mutexed.from_fun Declarations.current
 ;;
 
+let declarations construction = Lazy.Mutexed.force construction
+
 type provider_materialization =
   { provider_config : Llm_provider.Provider_config.t
   ; credential_admission : Runtime_credential_selection.admission

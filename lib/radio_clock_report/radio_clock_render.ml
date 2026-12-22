@@ -38,11 +38,13 @@ let code = function
   | Drift -> "drift"
   | Refused -> "refused"
   | Unanswered why -> L.unavailable_name why
+  | Unexplained_unanswered -> "unexplained_unanswered"
   | Fault -> "state_error"
   | Between -> "between_ticks"
   | Unreadable -> "unreadable"
 
-let categories = [ Matched; Explained; Unexplained; Drift; Refused; Fault; Between; Unreadable ]
+let categories =
+  [ Matched; Explained; Unexplained; Unexplained_unanswered; Drift; Refused; Fault; Between; Unreadable ]
 
 let counts_json counts =
   let named = List.map (fun key -> code key, `Int (count counts key)) categories in
@@ -83,7 +85,8 @@ let issue_json (line, issue) =
             :: at name time
       in
       fields d.status
-        (("observed", `String (action d.observed)) :: ("recorded", `String (action d.recorded))
+        (("observed", `String (action d.observed))
+         :: ("recorded", Option.fold ~none:`Null ~some:(fun a -> `String (action a)) d.recorded)
          :: ("current", `String (action d.current)) :: details)
 
 let failure_json = function
@@ -120,8 +123,8 @@ let text report =
   line "Radio clock  /  stage 1  /  %s" (if report.failures = [] then "met" else "not met");
   line "%d events  ·  %d reproduced  ·  %d matched  ·  %d explained  ·  %d unexplained  ·  %d drift"
     (total report.counts) (reproduced report.counts) (n Matched) (n Explained) (n Unexplained) (n Drift);
-  line "%d refused  ·  %d state errors  ·  %d unreadable  ·  %d between ticks"
-    (n Refused) (n Fault) (n Unreadable) (n Between);
+  line "%d unexplained without an answer  ·  %d refused  ·  %d state errors  ·  %d unreadable  ·  %d between ticks"
+    (n Unexplained_unanswered) (n Refused) (n Fault) (n Unreadable) (n Between);
   List.iter (function
     | No_answers -> line "  • No reproducible model answers."
     | Missing_channel name -> line "  • %s has no reproducible answer." name
@@ -129,8 +132,9 @@ let text report =
     | Rejected (key, count) -> line "  • %s  %d" (code key) count) report.failures;
   line "\nObserved channels  /  First to last reproduced answer. Changes cannot prove uptime.";
   List.iter (fun (c : channel) ->
-    line "  %s  ·  %d answers  ·  %d unexplained  ·  %d drift"
-      c.name (reproduced c.counts) (count c.counts Unexplained) (count c.counts Drift);
+    line "  %s  ·  %d answers  ·  %d unexplained  ·  %d unexplained without an answer  ·  %d drift"
+      c.name (reproduced c.counts) (count c.counts Unexplained) (count c.counts Unexplained_unanswered)
+      (count c.counts Drift);
     Option.iter (fun s -> line "    %s  →  %s  (%s)" (timestamp s.first) (timestamp s.last) (duration s)) c.span;
     List.iter (fun (reason, count) ->
       line "    unanswered  %-16s  %d" (L.unavailable_name reason) count) (missing c.counts))
@@ -157,6 +161,7 @@ let text report =
                         (material m.expected_material) (material m.observed_material)
         in
         line "  %d  %s  %s  %s  observed=%s  recorded=%s  current=%s%s" number (timestamp time) name
-          (code d.status) (action d.observed) (action d.recorded) (action d.current) detail)
+          (code d.status) (action d.observed) (Option.fold ~none:"none" ~some:action d.recorded)
+          (action d.current) detail)
     report.issues;
   Buffer.contents out

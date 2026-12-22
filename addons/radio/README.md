@@ -1239,17 +1239,22 @@ masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
 The report replays each stored request with the current Rocq-extracted clock.
 A changed choice (`drift`) fails the check even if the old model and the
 station agreed. Only reproduced answers contribute to the first and last
-answer times for each channel. One difference can match several rules from
-§6.1. Each such difference counts once under `explained`. The JSON output includes the
-per-channel totals, observation spans, all rule counts and the original line
-numbers for unresolved observations.
+answer times for each channel. A row whose answer did not arrive (`starting`,
+`late` or `exited`) is replayed too. If what aired is not the replayed choice
+and no rule explains it, the row counts as `unexplained_unanswered` instead of
+`unanswered` and fails the check.
+One difference can match several rules from §6.1. Each such difference counts
+once under `explained`. The JSON output includes the per-channel totals,
+observation spans, all rule counts and the original line numbers for
+unresolved observations.
 
 For a `timed` start, `occurrence.paid` means that a campaign or ad was due.
 The `served` field gives the last occurrence served. When the clock and model
 both chose `timed`, a station ID in place of a booking, or a booking in place of
-an ID, is `unexplained`. The report shows `expected_material` and `observed_material`
-on that line. This check distinguishes the kind of material. It cannot verify
-the identity of a recording or the sound a listener received.
+an ID, is `unexplained`, or `unexplained_unanswered` if the answer did not arrive.
+The report shows `expected_material` and `observed_material` on that line. This
+check distinguishes the kind of material. It cannot verify the identity of a
+recording or the sound a listener received.
 
 The command exits 0 when every known channel spans at least 72 hours and
 every difference is explained. It exits 1 for insufficient observations,

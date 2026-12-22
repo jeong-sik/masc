@@ -10,47 +10,65 @@ let first_message = function
   | Full _ -> 0
   | Tail tail -> tail.Keeper_checkpoint_store.base.Agent_core.Checkpoint_objects.base_messages
 
+module Objects = Agent_core.Checkpoint_objects
+
+(* The stored history a turn read: [checkpoint] as the turn holds it, the
+   base its first message follows, and the proof of what was read, taken
+   while the turn's kept proof is still that read's. *)
+type read =
+  { session_dir : string
+  ; checkpoint : Agent_core.Checkpoint.t
+  ; base : Objects.tail_base
+  ; proof : Objects.proof option
+  }
+
 type front =
   | Starts_whole
-  | After_base of
-      { session_dir : string
-      ; session_id : string
-      ; base : Agent_core.Checkpoint_objects.tail_base
-      }
+  | Read of read
 
 let starts_whole = Starts_whole
 
 let front ~session_dir = function
-  | Full _ -> Starts_whole
-  | Tail tail ->
-    After_base
+  | Full checkpoint ->
+    Read
       { session_dir
-      ; session_id = tail.Keeper_checkpoint_store.checkpoint.Agent_core.Checkpoint.session_id
-      ; base = tail.Keeper_checkpoint_store.base
+      ; checkpoint
+      ; base = Objects.whole
+      ; proof = Keeper_checkpoint_store.whole_history_proof ~session_dir checkpoint
       }
+  | Tail { Keeper_checkpoint_store.checkpoint; base; proof } ->
+    Read { session_dir; checkpoint; base; proof = Some proof }
 
 let front_first_message = function
   | Starts_whole -> 0
-  | After_base { base; session_dir = _; session_id = _ } ->
-    base.Agent_core.Checkpoint_objects.base_messages
+  | Read { base; _ } -> base.Objects.base_messages
 
 let whole front messages =
   match front with
   | Starts_whole -> Ok messages
-  | After_base { session_dir; session_id; base } ->
-    Keeper_checkpoint_store.load_agent_core_before_base ~session_dir ~session_id ~base
-    |> Result.map (fun before -> before @ messages)
+  | Read { session_dir; checkpoint; base; proof = _ } ->
+    Keeper_checkpoint_store.load_agent_core_before_base ~session_dir
+      ~session_id:checkpoint.Agent_core.Checkpoint.session_id ~base
+    |> Result.map (function
+      | [] -> messages
+      | _ :: _ as before -> before @ messages)
 
 let whole_for_eviction front messages eviction =
-  match front with
-  | Starts_whole -> Ok (messages, eviction)
-  | After_base _ ->
+  match front_first_message front with
+  | 0 -> Ok (messages, eviction)
+  | first_message ->
     (match whole front messages with
      | Error error -> Error (Keeper_checkpoint_store.before_base_error_to_string error)
      | Ok whole ->
-       Keeper_compaction_atom.eviction_in_whole ~first_message:(front_first_message front)
-         ~part:messages ~whole eviction
+       Keeper_compaction_atom.eviction_in_whole ~first_message ~part:messages ~whole eviction
        |> Result.map (fun eviction -> whole, eviction))
+
+let stored_and_after = function
+  | Starts_whole -> None
+  | Read { checkpoint; base; proof; session_dir = _ } ->
+    (match Option.bind proof (fun proof -> Objects.messages_after proof checkpoint) with
+     | Some (_ : Objects.tail_base * Agent_core.Types.message list) as read -> read
+     | None -> Some (base, checkpoint.Agent_core.Checkpoint.messages))
 
 let with_checkpoint t checkpoint =
   match t with

@@ -144,6 +144,9 @@ type tail_base =
   ; base_chain : chain
   }
 
+(** Where a whole history starts: no message before it and {!chain_start}. *)
+val whole : tail_base
+
 (** What a load or a save knows about the head it read or wrote: that head's
     content digest, the chain over its messages, its base, and, one per
     position from the base on, the messages the caller holds for it.
@@ -240,6 +243,12 @@ val digest_onto_error_to_string : digest_onto_error -> string
     identity ([==]), as {!content_digest_onto} requires. A tail's proof that
     holds no message covers no checkpoint. *)
 val covers : proof -> Checkpoint_types.t -> bool
+
+(** [checkpoint]'s messages after the last one [proof] holds, and the base
+    they follow: every message of the proven head, with the chain over them
+    as stored. [None] when [proof] does not cover [checkpoint] ({!covers}).
+    Nothing is encoded. *)
+val messages_after : proof -> Checkpoint_types.t -> (tail_base * Types.message list) option
 
 (** [content_digest_onto proof checkpoint] is the content digest of a head
     with [checkpoint]'s header whose messages are the proven head's before

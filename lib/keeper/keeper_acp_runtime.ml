@@ -2905,20 +2905,15 @@ let run_without_lifecycle
     |> List.filter is_non_carried_message
     |> drop_prefix initial_non_carried_count
   in
-  let snapshot_messages =
-    List.filter Host.is_canonical_source_snapshot_message prepared.messages
-  in
   let system_guard =
     Host.canonical_system_guard
       ~raw_system_prompt:prepared.system_prompt
       ~static_notes:posture_notes
       ~composed_context:prepared.composed_context
   in
-  let snapshot_sha256 =
-    Keeper_official_client_context_codec.canonical_source_sha256
-      ~system_prompt:system_guard.guard_system_prompt
-      ~messages:snapshot_messages
-      ~rest:system_guard.guard_rest
+  let { Keeper_canonical_source.message_count; sha256 = snapshot_sha256 } =
+    Keeper_canonical_source.of_turn ~history_front ~system_guard ~initial_messages
+      ~nudges:before_turn_nudges
   in
   let prepared =
     match posture_notes with
@@ -3168,7 +3163,7 @@ let run_without_lifecycle
   in
   let natural_completion = ref false in
   let context_frontier : Session_store.context_frontier =
-    { message_count = List.length snapshot_messages
+    { message_count
     ; delivery = Session_store.Canonical_source_guard { snapshot_sha256 }
     ; acknowledged_turn = None
     ; held_context

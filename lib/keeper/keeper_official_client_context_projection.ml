@@ -269,17 +269,6 @@ let is_carried_on_resume message =
   is_composed_system_context message || Keeper_official_task_reference.is_reference message
 ;;
 
-(* Canonical source guards (Antigravity) hash only the unbridged,
-   non-carried canonical history. Uncheckpointed official-client turns bridged
-   in by [Keeper_turn_bridge.uncheckpointed_official_turns] are still seeded
-   into fresh Starts, while Resumes either already witnessed their own turns or
-   receive intervening cross-runtime turns via
-   [Keeper_turn_bridge.prepend_resume_handoff]. *)
-let is_canonical_source_snapshot_message message =
-  not (is_carried_on_resume message)
-  && Option.is_none (Keeper_turn_bridge.bridged_turn_ref_of_message message)
-;;
-
 let standing_system_blocks =
   Prompt_block_id.[ Constitution_amendments; Active_goals; Direct_input_source ]
 ;;

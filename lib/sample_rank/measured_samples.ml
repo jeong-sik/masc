@@ -14,7 +14,7 @@ let length t = t.count
 
 (* A constant group needs no array. Its first distinct value materializes
    the preceding copies together, including a singleton's first sample. *)
-let add t value =
+let append t value =
   let n = t.count in
   if n = 0 then (
     t.minimum <- value;
@@ -34,6 +34,9 @@ let add t value =
     if value < t.minimum then t.minimum <- value
     else if value > t.maximum then t.maximum <- value);
   t.count <- n + 1
+
+let valid value = Float.is_finite value && value >= 0.
+let add t value = if valid value then append t value
 
 type summary = { median : float; tail : float; maximum : float }
 
@@ -77,16 +80,18 @@ let rec select values start stop low high first second =
       left, right
 
 let reader ~population =
-  let buffer = lazy (Values.create (length population)) in
+  let buffer = ref empty in
   fun t ->
     let count = length t in
     let low = t.minimum and high = t.maximum in
     if count = 0 then None
     else if low = high then Some {median = low; tail = high; maximum = high}
     else
-      match Tool_measurement.rank P50 ~count, Tool_measurement.rank P95 ~count with
+      match Rank.rank P50 count, Rank.rank P95 count with
       | Some first, Some second ->
-        let values = Lazy.force buffer in
+        if Values.length !buffer < count then
+          buffer := Values.create (max count (length population));
+        let values = !buffer in
         Values.blit t.values 0 values 0 count;
         let median, tail = select values 0 count low high first second in
         Some { median; tail; maximum = high }

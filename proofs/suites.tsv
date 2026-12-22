@@ -12,7 +12,7 @@ proofs/keeper_heartbeat	MascKeeperHeartbeat	KeeperHeartbeatLaws.v	keeper_heartbe
 proofs/server_state_product	MascServerStateProduct	ServerStateProductLaws.v	server_state_product_laws	lib/server_state_product_laws	28
 proofs/tool_dispatch	MascToolDispatch	ToolDispatchLaws.v	tool_dispatch_laws	lib/tool_dispatch_laws	35
 proofs/tool_batch	MascToolBatch	ToolBatchLaws.v	tool_batch_laws	lib/tool_batch_laws	60
-proofs/tool_rank	MascToolRank	ToolRankLaws.v	tool_rank_laws	lib/tool_types	27
+proofs/tool_rank	MascToolRank	ToolRankLaws.v	tool_rank_laws	lib/sample_rank	27
 proofs/tool_async	MascToolAsync	ToolAsyncLaws.v	tool_async_laws	lib/tool_async_laws	12
 proofs/runtime_concurrency	MascRuntimeConcurrency	RuntimeConcurrencyLaws.v	runtime_concurrency_laws	lib/runtime_concurrency_laws	55
 proofs/keeper_scheduling	MascKeeperScheduling	KeeperSchedulingLaws.v	keeper_scheduling_laws	lib/keeper_scheduling_laws	35

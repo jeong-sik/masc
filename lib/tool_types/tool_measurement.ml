@@ -9,6 +9,6 @@ let disposition = function
 let disposition_of_string raw =
   Result.map disposition (Tool_result.unit_disposition_of_string raw)
 
-let valid_duration value = Float.is_finite value && value >= 0.
+let valid_duration = Measured_samples.valid
 
 let rank percentile ~count = Tool_rank_laws.rank percentile count

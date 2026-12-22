@@ -1,0 +1,8 @@
+(include_subdirs no)
+
+(library
+ (name masc_sample_rank)
+ (public_name masc.sample_rank)
+ (wrapped false)
+ (modules tool_rank_laws measured_samples)
+ (flags (:standard -w +4+32+33+37+69)))

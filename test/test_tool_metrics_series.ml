@@ -363,6 +363,24 @@ let test_extracted_tool_ranks () =
   Alcotest.(check bool) "one position on each side" true (route 0 cut cut = Split)
 ;;
 
+let test_measurement_workspace () =
+  let module Samples = Measured_samples in
+  let source = Samples.create () in
+  let read = Samples.reader ~population:source in
+  List.iter (Samples.add source) [ nan; infinity; neg_infinity; -1. ];
+  Alcotest.(check bool) "only invalid observations" true (Option.is_none (read source));
+  List.iter (Samples.add source) [ 0.; 3. ];
+  let values t = Option.map (fun (s : Samples.summary) -> s.median, s.tail, s.maximum) (read t) in
+  let check = Alcotest.(check (option (triple (float 0.) (float 0.) (float 0.)))) in
+  check "measured zero participates" (Some (3., 3., 3.)) (values source);
+  Alcotest.(check int) "only measured values" 2 (Samples.length source);
+  let other = Samples.create () in
+  List.iter (Samples.add other) [ 100.; 1.; 99.; 50.; 2. ];
+  check "larger collection" (Some (50., 100., 100.)) (values other);
+  Samples.add source 1.;
+  check "later write" (Some (1., 3., 3.)) (values source)
+;;
+
 let test_duration_selection () =
   let window = window_exn ~since:utc_midnight ~until:(utc_midnight +. hour)
       ~width:S.Hour ~offset:0 in
@@ -1451,6 +1469,8 @@ let () =
         ; Alcotest.test_case "percentiles match Tool_metrics" `Quick test_percentiles_match_tool_metrics
         ; Alcotest.test_case "extracted ranks and split at the integer boundary" `Quick
             test_extracted_tool_ranks
+        ; Alcotest.test_case "measured samples and independent workspace" `Quick
+            test_measurement_workspace
         ; Alcotest.test_case "duration selection agrees with sorting and preserves observations"
             `Quick test_duration_selection
         ; Alcotest.test_case "top tools are ordered by time spent" `Quick test_top_tools_are_ordered_by_time_spent

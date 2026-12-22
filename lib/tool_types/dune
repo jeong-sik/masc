@@ -15,6 +15,6 @@
  (name masc_tool_types)
  (public_name masc.tool_types)
  (wrapped false)
- (libraries yojson unix masc_log masc_core eio time_compat masc.monotonic_deadline llm_provider masc.masc_tool_blob_store)
+ (libraries (re_export masc.sample_rank) yojson unix masc_log masc_core eio time_compat masc.monotonic_deadline llm_provider masc.masc_tool_blob_store)
  (preprocess
   (pps ppx_deriving_yojson ppx_deriving.show)))

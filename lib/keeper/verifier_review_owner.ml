@@ -10,10 +10,12 @@ type store = Lane_addon_store.t
 let scope = "verifier-reviews"
 let tool_name = "verifier_review"
 
+let attempt_key ~verification_id attempt = Printf.sprintf "%s:attempt-%d" verification_id attempt
+
 let attempt_request_id ~verification_id ~attempt =
   if attempt < 0
   then Error "verifier review attempt must be a non-negative integer"
-  else Ok (Printf.sprintf "%s:attempt-%d" verification_id attempt)
+  else Ok (attempt_key ~verification_id attempt)
 
 (* The owner record requires a summary. It must be a short canonical digest of
    the fixed subject and lookup grants, never a mutable pointer to current
@@ -43,8 +45,6 @@ type load_error =
   | Load_store_unavailable of string
   | Not_found
   | Corrupt_original of string
-
-type verification_scope = All_verifications | Verification of string
 
 (* [Load_store_unavailable] is a store that may come back. A binding, a key or
    an input the store refuses is refused again the next time, so it is the
@@ -117,86 +117,77 @@ let retain ~store ~verification_id ~attempt ~installation_id ~package_id origina
     ~request:request_json
   |> Result.map_error (map_retain_error ~request_id)
 
-let load ~store ~verification_id ~attempt =
-  (* No original has a negative attempt, so such a key is wrong and reading
-     again cannot help. [retain] refuses the same key as [Identity_mismatch];
-     a read must not report it as a store that may come back. *)
-  let* request_id =
-    attempt_request_id ~verification_id ~attempt
-    |> Result.map_error (fun detail -> Corrupt_original detail)
-  in
-  let* existing =
-    Owner.load ~store ~scope ~request_id |> Result.map_error load_error_of_owner
-  in
-  match existing with
-  | None -> Error Not_found
-  | Some record ->
-    (match V.of_json record.Owner.request with
-     | Ok original ->
-       if String.equal (V.verification_id original) verification_id
-          && V.attempt original = attempt
-       then Ok original
-       else
-         Error
-           (Corrupt_original
-              (Printf.sprintf
-                 "stored original identity %s:%d does not match key %s:%d"
-                 (V.verification_id original)
-                 (V.attempt original)
-                 verification_id
-                 attempt))
-     | Error detail -> Error (Corrupt_original detail))
-
-(* The tool, request digest and summary an owner record keeps for this
-   original. The destination is the caller's to compare. *)
-let bound_to (record : Owner.retained) original =
-  let* expected_summary = summary_of original in
-  let+ expected_digest = V.digest original in
-  String.equal record.tool tool_name
-  && String.equal record.request_digest expected_digest
-  && Yojson.Safe.equal record.summary expected_summary
-
-let load_for_destination ~store ~verification_id ~attempt ~installation_id ~package_id =
-  let* original = load ~store ~verification_id ~attempt in
-  let* request_id = attempt_request_id ~verification_id ~attempt
-    |> Result.map_error (fun detail -> Corrupt_original detail) in
-  let* existing = Owner.load ~store ~scope ~request_id
-    |> Result.map_error load_error_of_owner in
-  match existing with
-  | None -> Error Not_found
-  | Some record ->
-    let* bound = bound_to record original
-      |> Result.map_error (fun detail -> Corrupt_original detail) in
-    if String.equal record.installation_id installation_id
-      && String.equal record.package_id package_id && bound
-    then Ok original
-    else Error (Corrupt_original "retained verifier destination or summary does not match")
-
-let check_retained (record : Owner.retained) =
-  let* original = V.of_json record.request in
-  let* request_id = attempt_request_id ~verification_id:(V.verification_id original)
-      ~attempt:(V.attempt original) in
-  let* bound = bound_to record original in
-  if String.equal record.request_id request_id && bound then Ok ()
-  else Error "retained verifier original differs from the owner record it is stored under"
-
 module Progress = Lane_addon_request_progress
 module AR = Task.Anti_rationalization
+
 type retained = { record : Owner.retained; original : V.t }
 let original retained = retained.original
 let progress retained = retained.record.progress
+
+let as_corrupt result = Result.map_error (fun detail -> Corrupt_original detail) result
+let as_load_error result = Result.map_error load_error_of_owner result
+
+(* A record read whole with its body, as the attempt it holds: the body decodes
+   to an original, the record sits at that original's own key and names it by
+   digest and summary, and the destination is the caller's. *)
+let retained_of_record ~installation_id ~package_id (record : Owner.retained) =
+  let* original = V.of_json record.request in
+  let* digest = V.digest original in
+  let* summary = summary_of original in
+  let key = attempt_key ~verification_id:(V.verification_id original) (V.attempt original) in
+  if not (String.equal record.request_id key)
+  then Error (Printf.sprintf "the record at key %s holds the original of %s" record.request_id key)
+  else if not (String.equal record.tool tool_name
+    && String.equal record.request_digest digest
+    && Yojson.Safe.equal record.summary summary)
+  then Error (Printf.sprintf "the record at key %s does not describe the original it holds" key)
+  else if not (String.equal record.installation_id installation_id
+    && String.equal record.package_id package_id)
+  then Error (Printf.sprintf "the record at key %s belongs to another destination" key)
+  else Ok { record; original }
+
+let own_destination (record : Owner.retained) =
+  retained_of_record ~installation_id:record.installation_id ~package_id:record.package_id record
+
+let check_retained record = Result.map (fun (_ : retained) -> ()) (own_destination record)
+
+(* No original has a negative attempt, so such a key is wrong and reading again
+   cannot help. [retain] refuses the same key as [Identity_mismatch]; a read
+   must not report it as a store that may come back. *)
+let load_record ~store ~verification_id ~attempt =
+  let* request_id = as_corrupt (attempt_request_id ~verification_id ~attempt) in
+  let* record = as_load_error (Owner.load ~store ~scope ~request_id) in
+  Option.to_result record ~none:Not_found
+
+let load ~store ~verification_id ~attempt =
+  let* record = load_record ~store ~verification_id ~attempt in
+  let+ retained = as_corrupt (own_destination record) in
+  retained.original
+
 let load_retained ~store ~verification_id ~attempt ~installation_id ~package_id =
-  let* original = load_for_destination ~store ~verification_id ~attempt ~installation_id ~package_id in
-  let* request_id = attempt_request_id ~verification_id ~attempt
-    |> Result.map_error (fun d -> Corrupt_original d) in
-  let* record = Owner.load ~store ~scope ~request_id
-    |> Result.map_error load_error_of_owner in
-  match record with
-  | None -> Error Not_found
-  | Some record ->
-    let* digest = V.digest original |> Result.map_error (fun d -> Corrupt_original d) in
-    if record.request_digest = digest then Ok {record;original}
-    else Error (Corrupt_original "verifier original changed during restore")
+  let* record = load_record ~store ~verification_id ~attempt in
+  as_corrupt (retained_of_record ~installation_id ~package_id record)
+
+let load_for_destination ~store ~verification_id ~attempt ~installation_id ~package_id =
+  load_retained ~store ~verification_id ~attempt ~installation_id ~package_id
+  |> Result.map original
+
+(* The attempts of one verification, first to last, in one read of the store. A
+   successor takes its parent's number plus one and nothing in this tree
+   removes the record of an attempt, so they are read by name, from 0 up to the
+   first number that has no record. A record that is there and cannot be read
+   is an error, never the end. Another verification's record is not read: what
+   it holds, or whether it can be read at all, says nothing about this one.
+   Should a record be taken out by hand, the review starts again at the missing
+   number: a judgment that a later attempt holds is not applied, and [retain]
+   refuses to write over that attempt. *)
+let attempts ~store ~verification_id ~installation_id ~package_id =
+  if String.trim verification_id = ""
+  then Error (Corrupt_original "the attempts of a review are looked up by a non-blank verification_id")
+  else
+    let* records =
+      as_load_error (Owner.load_chain ~store ~scope ~request_id_at:(attempt_key ~verification_id)) in
+    as_corrupt (Lane_addon_json.traverse (retained_of_record ~installation_id ~package_id) records)
 
 let advance_events_with ~publish ~store retained events =
   match publish ~store ~expected:retained.record ~events with
@@ -466,175 +457,15 @@ let successor_authorized original (refusal : Progress.refusal) =
     then Ok ()
     else Error "before-dispatch refusal names another original's authority or answer format"
 
-(* Routing metadata proves only which verification owns these immutable bytes.
-   It never constructs an Original or grants execution of an unsupported body. *)
-type routing_summary =
-  { schema : string
-  ; verification_id : string
-  ; attempt : int
-  ; original_digest : string
-  }
-
-type body_routing =
-  { body_schema : string
-  ; body_verification_id : string
-  ; body_attempt : int
-  }
-
-(* Content-addressed cache of verified canonical body routing headers, keyed by
-   SHA-256 [request_digest]. Only consulted after [Owner.load_scope_matching]
-   confirms the on-disk body hashes to [request_digest], and only populated
-   after full [Owner.check_body] + routing-field parsing succeed. *)
-let body_routing_cache_max_entries = 4096
-let body_routing_cache_lock = Stdlib.Mutex.create ()
-let body_routing_cache : (string, body_routing) Hashtbl.t = Hashtbl.create 256
-
-let lookup_body_routing digest =
-  Stdlib.Mutex.protect body_routing_cache_lock (fun () ->
-    Hashtbl.find_opt body_routing_cache digest)
-
-let remember_body_routing digest routing =
-  Stdlib.Mutex.protect body_routing_cache_lock (fun () ->
-    if not (Hashtbl.mem body_routing_cache digest) then (
-      if Hashtbl.length body_routing_cache >= body_routing_cache_max_entries then
-        Hashtbl.clear body_routing_cache;
-      Hashtbl.replace body_routing_cache digest routing))
-
-let routing_text fields key =
-  match List.assoc_opt key fields with
-  | Some (`String value) when String.trim value <> "" -> Ok value
-  | Some _ | None -> Error (Corrupt_original ("invalid verifier routing " ^ key))
-
-let routing_attempt fields =
-  match List.assoc_opt "attempt" fields with
-  | Some (`Int value) when value >= 0 -> Ok value
-  | Some _ | None -> Error (Corrupt_original "invalid verifier routing attempt")
-
-let parse_routing_summary summary_json =
-  let* fields = match summary_json with
-    | `Assoc fields when List.sort String.compare (List.map fst fields) =
-        ["attempt"; "original_digest"; "schema"; "verification_id"] -> Ok fields
-    | _ -> Error (Corrupt_original "invalid verifier routing summary") in
-  let* schema = routing_text fields "schema" in
-  let* verification_id = routing_text fields "verification_id" in
-  let* attempt = routing_attempt fields in
-  let* original_digest = routing_text fields "original_digest" in
-  Ok { schema; verification_id; attempt; original_digest }
-
-let parse_body_routing body_json =
-  let* fields = match body_json with
-    | `Assoc fields when List.length fields =
-        List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok fields
-    | _ -> Error (Corrupt_original "invalid verifier routing body") in
-  let* body_schema = routing_text fields "schema" in
-  let* body_verification_id = routing_text fields "verification_id" in
-  let* body_attempt = routing_attempt fields in
-  Ok { body_schema; body_verification_id; body_attempt }
-
-let verify_routing_match ~record_scope ~record_tool ~record_request_id ~record_digest
-    (summary : routing_summary) (body : body_routing) =
-  let* request_id =
-    attempt_request_id ~verification_id:summary.verification_id ~attempt:summary.attempt
-    |> Result.map_error (fun detail -> Corrupt_original detail)
-  in
-  if record_scope = scope && record_tool = tool_name
-    && record_request_id = request_id && summary.original_digest = record_digest
-    && summary.schema = body.body_schema
-    && summary.verification_id = body.body_verification_id
-    && summary.attempt = body.body_attempt
-  then Ok summary.verification_id
-  else Error (Corrupt_original "verifier routing metadata differs from its original key or body")
-
-let routing_verification (record : Owner.retained) =
-  let* summary = parse_routing_summary record.summary in
-  let* body = parse_body_routing record.request in
-  remember_body_routing record.request_digest body;
-  verify_routing_match
-    ~record_scope:record.scope
-    ~record_tool:record.tool
-    ~record_request_id:record.request_id
-    ~record_digest:record.request_digest
-    summary
-    body
-
-let selected_records ~store ~selection =
-  match selection with
-  | All_verifications ->
-    Owner.load_scope ~store ~scope
-    |> Result.map_error load_error_of_owner
-  | Verification verification_id when String.trim verification_id = "" ->
-    Error (Corrupt_original "verifier selection requires a non-blank verification_id")
-  | Verification verification_id ->
-    let keep record =
-      match parse_routing_summary (Owner.Record.summary record) with
-      | Ok summary -> String.equal summary.verification_id verification_id
-      | Error _ -> false
-    in
-    let verify_skipped record ~request_digest bytes =
-      let* summary = parse_routing_summary (Owner.Record.summary record) in
-      let* body =
-        match lookup_body_routing request_digest with
-        | Some cached -> Ok cached
-        | None ->
-          let* body_json =
-            Owner.check_body ~request_digest bytes
-            |> Result.map_error (fun detail ->
-                 Load_store_unavailable (Owner.error_to_string (Owner.Store_unavailable detail)))
-          in
-          let* parsed = parse_body_routing body_json in
-          remember_body_routing request_digest parsed;
-          Ok parsed
-      in
-      let* owner =
-        verify_routing_match
-          ~record_scope:(Owner.Record.scope record)
-          ~record_tool:(Owner.Record.tool record)
-          ~record_request_id:(Owner.Record.request_id record)
-          ~record_digest:(Owner.Record.request_digest record)
-          summary
-          body
-      in
-      if String.equal owner verification_id
-      then Error (Corrupt_original "verifier routing metadata differs from its original key or body")
-      else Ok ()
-    in
-    let* loaded =
-      Owner.load_scope_matching ~store ~scope ~keep ~verify_skipped
-      |> Result.map_error load_error_of_owner
-    in
-    let* records = loaded in
-    let* selected = List.fold_left (fun acc record ->
-      let* selected = acc in
-      let* owner = routing_verification record in
-      Ok (if owner = verification_id then record :: selected else selected)) (Ok []) records in
-    Ok (List.rev selected)
-
 type next_attempt_error =
   | Load of load_error
   | Lookup_unavailable of string
   | Question_changed
 
-let related_attempts ~store ~verification_id ~installation_id ~package_id =
-  let* records = selected_records ~store ~selection:(Verification verification_id) in
-  let* related = List.fold_left (fun acc (record:Owner.retained) ->
-    let* acc = acc in
-    let* original = V.of_json record.request |> Result.map_error (fun d -> Corrupt_original d) in
-    let* expected_summary = summary_of original |> Result.map_error (fun d -> Corrupt_original d) in
-    let* expected_key = attempt_request_id ~verification_id:(V.verification_id original) ~attempt:(V.attempt original)
-      |> Result.map_error (fun d -> Corrupt_original d) in
-    let* () = if record.tool=tool_name && record.request_id=expected_key
-      && Yojson.Safe.equal record.summary expected_summary then Ok ()
-      else Error (Corrupt_original "verifier inventory differs from its full original") in
-    if V.verification_id original <> verification_id then Ok acc
-    else if record.installation_id<>installation_id || record.package_id<>package_id
-      then Error (Corrupt_original "verifier inventory belongs to another destination")
-    else Ok ({record;original}::acc)) (Ok []) records in
-  Ok (List.sort (fun left right -> Int.compare (V.attempt left.original) (V.attempt right.original)) related)
-
 let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
   let loaded result = Result.map_error (fun error -> Load error) result in
   let corrupt detail = Load (Corrupt_original detail) in
-  let* related = related_attempts ~store ~verification_id ~installation_id ~package_id |> loaded in
+  let* related = attempts ~store ~verification_id ~installation_id ~package_id |> loaded in
   (* The parent's [Successor_intended] digest pins the child's whole body, so
      its lookup grants are the ones the successor was prepared with. Here the
      child must also ask the parent's question as its next attempt. *)
@@ -703,11 +534,10 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
       Error (corrupt "verifier child exists without its original successor intent") in
   match related with
   | [] -> Ok 0
-  | first::rest when V.attempt first.original=0 -> walk first rest
-  | _::_ -> Error (corrupt "verifier inventory is missing its original first attempt")
+  | first::rest -> walk first rest
 
 let frontier_retained ~store ~verification_id ~installation_id ~package_id =
-  let* related = related_attempts ~store ~verification_id ~installation_id ~package_id in
+  let* related = attempts ~store ~verification_id ~installation_id ~package_id in
   let rec walk parent rest =
     match Progress.phase parent.record.progress, rest with
     | (Progress.Subdividing (refusal, successor) | Progress.Subdivided (refusal, successor)),
@@ -744,109 +574,75 @@ let frontier_retained ~store ~verification_id ~installation_id ~package_id =
   in
   match related with
   | [] -> Ok None
-  | first :: rest when V.attempt first.original = 0 -> walk first rest
-  | _ :: _ -> Error (Corrupt_original "verifier inventory is missing its original first attempt")
+  | first :: rest -> walk first rest
 
-(* The checks [load_retained] makes of a record, made of a record the caller
-   has just read whole with its body under the scope serializer. There is
-   nothing to read again: the record is the one at its key, and a caller that
-   acts on it reads it again first. *)
-let retained_of_record ~installation_id ~package_id (record : Owner.retained) =
-  let* original =
-    V.of_json record.request |> Result.map_error (fun d -> Corrupt_original d) in
-  let* request_id =
-    attempt_request_id ~verification_id:(V.verification_id original) ~attempt:(V.attempt original)
-    |> Result.map_error (fun detail -> Corrupt_original detail)
-  in
-  let* () =
-    if String.equal record.Owner.request_id request_id
-    then Ok ()
-    else
-      Error
-        (Corrupt_original
-           (Printf.sprintf "stored original %s:%d is not the record at key %s"
-              (V.verification_id original) (V.attempt original) record.Owner.request_id))
-  in
-  let* bound =
-    bound_to record original |> Result.map_error (fun detail -> Corrupt_original detail) in
-  if String.equal record.installation_id installation_id
-    && String.equal record.package_id package_id && bound
-  then Ok {record; original}
-  else Error (Corrupt_original "retained verifier destination or summary does not match")
-
-let retained_commits ~store ~selection ~installation_id ~package_id =
-  let* records = selected_records ~store ~selection in
-  List.fold_left (fun acc (record:Owner.retained) ->
-    let* acc=acc in
-    let* retained=retained_of_record ~installation_id ~package_id record in
-    match Progress.phase (progress retained) with
-    | Judged _ | Committing _ | Commit_unknown _ | Finished _ | Conflicted _ -> Ok (retained::acc)
+let retained_commits ~store ~verification_id ~installation_id ~package_id =
+  let+ attempts = attempts ~store ~verification_id ~installation_id ~package_id in
+  List.filter (fun retained -> match Progress.phase (progress retained) with
+    | Judged _ | Committing _ | Commit_unknown _ | Finished _ | Conflicted _ -> true
     | Captured | Admission_wait _ | Dispatch_pending _ | Rejected _
-    | Subdividing _ | Subdivided _ -> Ok acc) (Ok []) records
+    | Subdividing _ | Subdivided _ -> false) attempts
 
-(* What a recovery keeps of the retained records it read. A judgment or an
-   intent in flight is kept. A terminal fact is kept only while the host says
-   its publication is pending. The rest has no commit to recover. The answer
-   keeps the order of the records. *)
-let keep_pending ~terminal_pending records =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | retained :: rest ->
-      (match Progress.phase (progress retained) with
-       | Finished _ | Conflicted _ ->
-         let* pending =
-           terminal_pending retained
-           |> Result.map_error (fun detail -> Corrupt_original detail)
-         in
-         loop (if pending then retained :: acc else acc) rest
-       | Judged _ | Committing _ | Commit_unknown _ ->
-         loop (retained :: acc) rest
-       | Captured | Admission_wait _ | Dispatch_pending _ | Rejected _
-       | Subdividing _ | Subdivided _ ->
-         loop acc rest)
+(* What a recovery keeps of the attempts it read. A judgment or a commit in
+   flight is kept. A terminal fact is kept only while the host says that its
+   publication is pending. The rest has no commit to recover. *)
+let keep_pending ~terminal_pending attempts =
+  let keep retained =
+    let+ pending = match Progress.phase (progress retained) with
+      | Finished _ | Conflicted _ -> terminal_pending retained
+      | Judged _ | Committing _ | Commit_unknown _ -> Ok true
+      | Captured | Admission_wait _ | Dispatch_pending _ | Rejected _
+      | Subdividing _ | Subdivided _ -> Ok false in
+    if pending then Some retained else None
   in
-  loop [] records
+  as_corrupt (Lane_addon_json.traverse keep attempts) |> Result.map (List.filter_map Fun.id)
 
-let pending_commits ~terminal_pending ~store ~selection ~installation_id ~package_id =
-  let* records = retained_commits ~store ~selection ~installation_id ~package_id in
-  keep_pending ~terminal_pending records
+type recovery = { pending : retained list; unreadable : (string * load_error) list }
 
-(* The attempts of one verification, read by name: attempt 0 first and then
-   each next one until a name holds nothing. Every successor takes its
-   parent's number plus one, and today nothing removes or moves the owner
-   record of a live attempt: the settled-archive sweep deletes only under the
-   archive directory. If a later change ever moves an attempt that is not the
-   last, this lookup stops at that gap and answers for the attempts before it.
-   The later ones then wait for a whole-scope read, which runs at boot and
-   when the reviewers changed and reads every record. A record that is there
-   and cannot be read is an error; it is never taken for the end. *)
-let attempts_by_name ~store ~verification_id ~installation_id ~package_id =
-  if String.trim verification_id = ""
-  then Error (Corrupt_original "verifier selection requires a non-blank verification_id")
-  else
-    let rec read attempt acc =
-      match load_retained ~store ~verification_id ~attempt ~installation_id ~package_id with
-      | Error Not_found -> Ok (List.rev acc)
-      | Error ((Load_store_unavailable _ | Corrupt_original _) as error) -> Error error
-      | Ok retained -> read (attempt + 1) (retained :: acc)
-    in
-    read 0 []
-
-(* [named_commits] answers for each verification on its own. The commits that
-   were found come first. Each verification whose record is there and could
-   not be read comes next, with why: that is not an empty answer for it, and
-   it does not hold back the others. *)
-let named_commits ~terminal_pending ~store ~verification_ids ~installation_id ~package_id =
-  let kept, unreadable =
-    List.fold_left
-      (fun (kept, unreadable) verification_id ->
-         match attempts_by_name ~store ~verification_id ~installation_id ~package_id with
-         | Ok attempts -> (
-             match keep_pending ~terminal_pending attempts with
-             | Ok pending -> List.rev_append pending kept, unreadable
-             | Error error -> kept, (verification_id, error) :: unreadable)
-         | Error error -> kept, (verification_id, error) :: unreadable)
-      ([], [])
-      (List.sort_uniq String.compare verification_ids)
+(* Each of [subjects] by itself: one that cannot be read holds back no other. *)
+let recover_each ~name ~read ~terminal_pending subjects =
+  let pending, unreadable =
+    List.partition_map (fun subject ->
+      match Result.bind (read subject) (keep_pending ~terminal_pending) with
+      | Ok pending -> Either.Left pending
+      | Error error -> Either.Right (name subject, error)) subjects
   in
-  List.rev kept, List.rev unreadable
+  { pending = List.concat pending; unreadable }
+
+let pending_commits ~terminal_pending ~store ~verification_ids ~installation_id ~package_id =
+  List.sort_uniq String.compare verification_ids
+  |> recover_each ~terminal_pending ~name:(( ^ ) "verification ")
+       ~read:(fun verification_id -> attempts ~store ~verification_id ~installation_id ~package_id)
+
+(* Whether a recovery may have something to do with a record, told by its
+   progress alone. *)
+let unsettled record =
+  let progress = Owner.Record.progress record in
+  match Progress.phase progress with
+  | Judged _ | Committing _ | Commit_unknown _ -> true
+  | Finished _ | Conflicted _ ->
+    (match (Progress.observer progress).completion with
+     | Acknowledged _ -> false
+     | Unobserved | Pending _ -> true)
+  | Captured | Admission_wait _ | Dispatch_pending _ | Rejected _
+  | Subdividing _ | Subdivided _ -> false
+
+(* The order [pending_commits] answers in. A listing is in the order of the
+   record files' names, which are digests. *)
+let by_verification_and_attempt left right =
+  match String.compare (V.verification_id left.original) (V.verification_id right.original) with
+  | 0 -> Int.compare (V.attempt left.original) (V.attempt right.original)
+  | order -> order
+
+(* Nearly every record is of a review that ended and whose publication was
+   acknowledged, so a sweep reads the bodies of the few that are left. *)
+let all_pending_commits ~terminal_pending ~store ~installation_id ~package_id =
+  let read record =
+    let* record = as_load_error (Owner.load_listed ~store record) in
+    as_corrupt (retained_of_record ~installation_id ~package_id record) |> Result.map (fun retained -> [retained])
+  in
+  let+ observation = as_load_error (Owner.observe ~store ~scope) in
+  let { pending; unreadable } =
+    List.filter unsettled observation.Owner.records
+    |> recover_each ~terminal_pending ~name:(fun record -> "record " ^ Owner.Record.request_id record) ~read in
+  { pending = List.sort by_verification_and_attempt pending; unreadable }, List.length observation.issues

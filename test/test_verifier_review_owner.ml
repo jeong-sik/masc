@@ -204,95 +204,73 @@ let routing_fixture ?(summary_edit=Fun.id) ?(body_edit=Fun.id) ?(supported=false
   request_id,digest
 
 let selected_next store id = O.next_attempt ~store ~verification_id:id ~installation_id:"i" ~package_id:"p"
-  ~lookup:(fun () -> Error "inventory selection must not prepare lookup authority")
-let expect_scope_error = function
+  ~lookup:(fun () -> Error "finding the attempts must not prepare lookup authority")
+let refused what = function
   | Error (O.Corrupt_original _ | O.Load_store_unavailable _) -> ()
-  | Error O.Not_found | Ok _ -> failwith "unverifiable inventory must not prove absence or a fresh attempt"
-let expect_next_scope_error = function
+  | Error O.Not_found | Ok _ -> failwith (what ^ ": a record that cannot be read must not read as nothing")
+let next_refused what = function
   | Error (O.Load (O.Corrupt_original _ | O.Load_store_unavailable _)) -> ()
   | Error (O.Load O.Not_found | O.Lookup_unavailable _ | O.Question_changed) | Ok _ ->
-    failwith "unverifiable inventory must not prove absence or a fresh attempt"
+    failwith (what ^ ": a record that cannot be read must not open an attempt")
 
-let test_verification_selection_preserves_unsupported_foreign_original () =
-  with_workspace @@ fun base_path ->
-  let store=tmp_store base_path in
-  let key,_=routing_fixture store ~key_id:"other:attempt-7" ~summary_id:"other:attempt-7"
-    ~body_id:"other:attempt-7" () in
-  let before=fixture_get (Raw_owner.load ~store ~scope:fixture_scope ~request_id:key) |> Option.get in
-  let target=make_original ~verification_id:"target" ~attempt:0 in
-  (match O.retain ~store ~verification_id:"target" ~attempt:0 ~installation_id:"i" ~package_id:"p" target with
-   | Ok () -> () | Error _ -> failwith "target retain failed");
-  assert (selected_next store "target"=Ok 0);
-  assert (selected_next store "fresh-target"=Ok 0);
-  assert (O.retained_commits ~store ~selection:(O.Verification "target") ~installation_id:"i" ~package_id:"p"=Ok []);
-  assert (O.pending_commits ~store ~selection:(O.Verification "target") ~terminal_pending:(fun _ -> Ok false)
-    ~installation_id:"i" ~package_id:"p"=Ok []);
-  expect_scope_error (O.load ~store ~verification_id:"other:attempt-7" ~attempt:0);
-  expect_next_scope_error (selected_next store "other:attempt-7");
-  expect_scope_error (O.retained_commits ~store ~selection:O.All_verifications ~installation_id:"i" ~package_id:"p");
-  expect_scope_error (O.pending_commits ~store ~selection:O.All_verifications ~terminal_pending:(fun _ -> Ok false)
-    ~installation_id:"i" ~package_id:"p");
-  let after=fixture_get (Raw_owner.load ~store ~scope:fixture_scope ~request_id:key) |> Option.get in
-  assert (before=after)
+let stored_file store directory name =
+  Filename.concat (Store.root store)
+    (Filename.concat directory (Filename.concat (Store.digest fixture_scope) (name ^ ".json")))
+let write path text =
+  let oc = open_out_bin path in
+  Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc text)
 
-let test_foreign_routing_requires_independent_key_header_and_body () =
-  let cases = [
-    "summary identity", "a", "b", "a", replace_field "attempt" (`Int 0), Fun.id;
-    "body identity", "a", "a", "b", Fun.id, Fun.id;
-    "record key", "wrong-key", "a", "a", Fun.id, Fun.id;
-    "schema", "a", "a", "a", replace_field "schema" (`String "another-format"), Fun.id;
-    "digest", "a", "a", "a", replace_field "original_digest" (`String (String.make 64 '0')), Fun.id;
-    "attempt", "a", "a", "a", replace_field "attempt" (`Int 1), Fun.id;
-    "missing summary ID", "a", "a", "a",
-      (function `Assoc fs -> `Assoc (List.remove_assoc "verification_id" fs) | _ -> assert false), Fun.id;
-    "missing body ID", "a", "a", "a", Fun.id,
-      (function `Assoc fs -> `Assoc (List.remove_assoc "verification_id" fs) | _ -> assert false);
-    "malformed body attempt", "a", "a", "a", Fun.id, replace_field "attempt" (`Bool false)
-  ] in
-  List.iter (fun (_label,key_id,summary_id,body_id,summary_edit,body_edit) ->
-    with_workspace @@ fun base_path ->
-    let store=tmp_store base_path in
-    ignore (routing_fixture ~summary_edit ~body_edit store ~key_id ~summary_id ~body_id ());
-    expect_next_scope_error (selected_next store "independent")) cases
-
-let test_target_corruption_and_unreadable_foreign_body_are_not_absence () =
-  with_workspace (fun base_path ->
-    let store=tmp_store base_path in
+(* The ways a record at the key of ["damaged"] can fail to be the original its
+   key names, and the ways its files can fail to be read. *)
+let damaged_records = [
+  "a body of an unknown schema", (fun store ->
+    ignore (routing_fixture store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"damaged" ()));
+  "a summary of another verification", (fun store ->
+    ignore (routing_fixture ~supported:true store ~key_id:"damaged" ~summary_id:"other" ~body_id:"damaged" ()));
+  "a body of another verification", (fun store ->
+    ignore (routing_fixture ~supported:true store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"other" ()));
+  "a summary of another attempt", (fun store ->
+    ignore (routing_fixture ~supported:true ~summary_edit:(replace_field "attempt" (`Int 1))
+      store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"damaged" ()));
+  "a summary of another digest", (fun store ->
+    ignore (routing_fixture ~supported:true
+      ~summary_edit:(replace_field "original_digest" (`String (String.make 64 '0')))
+      store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"damaged" ()));
+  "a body with a blank runtime", (fun store ->
     ignore (routing_fixture ~supported:true ~body_edit:(replace_field "generator_runtime" (`String " "))
-      store ~key_id:"target" ~summary_id:"target" ~body_id:"target" ());
-    expect_next_scope_error (selected_next store "target"));
-  List.iter (fun replacement -> with_workspace @@ fun base_path ->
-    let store=tmp_store base_path in
-    let _,digest=routing_fixture store ~key_id:"foreign" ~summary_id:"foreign" ~body_id:"foreign" () in
-    let path=Filename.concat (Store.root store)
-      (Filename.concat "tool-request-bodies" (Filename.concat (Store.digest fixture_scope) (digest^".json"))) in
-    Sys.remove path;
-    if replacement then Unix.mkdir path 0o700;
-    expect_next_scope_error (selected_next store "target")) [false;true]
+      store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"damaged" ()));
+  "a body that is gone", (fun store ->
+    let _,digest = routing_fixture ~supported:true store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"damaged" () in
+    Sys.remove (stored_file store "tool-request-bodies" digest));
+  "a body that is a directory", (fun store ->
+    let _,digest = routing_fixture ~supported:true store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"damaged" () in
+    let path = stored_file store "tool-request-bodies" digest in
+    Sys.remove path; Unix.mkdir path 0o700);
+  "a body with other bytes", (fun store ->
+    let _,digest = routing_fixture ~supported:true store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"damaged" () in
+    write (stored_file store "tool-request-bodies" digest) "{}");
+  "a record that is not JSON", (fun store ->
+    let request_id,_ = routing_fixture ~supported:true store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"damaged" () in
+    write (stored_file store "tool-request-owners" (Store.digest request_id)) "{")
+]
 
-let test_duplicate_metadata_cannot_hide_a_target () =
-  List.iter (fun body_duplicate -> with_workspace @@ fun base_path ->
-    let store=tmp_store base_path in
-    let request_id,digest=routing_fixture store ~key_id:"foreign" ~summary_id:"foreign" ~body_id:"foreign" () in
-    let record=fixture_get (Store.load_tool_request_owner store ~scope:fixture_scope ~request_id) |> Option.get in
-    let summary=Yojson.Safe.Util.member "summary" record in
-    let record=if not body_duplicate then
-      let duplicate=match summary with
-        | `Assoc fields -> `Assoc (("verification_id",`String "target")::fields)
-        | _ -> assert false in
-      replace_field "summary" duplicate record
-    else
-      let bytes=fixture_get (Store.load_tool_request_body store ~scope:fixture_scope ~request_digest:digest) |> Option.get in
-      let body=match Yojson.Safe.from_string bytes with
-        | `Assoc fields -> `Assoc (("verification_id",`String "target")::fields)
-        | _ -> assert false in
-      let bytes=Yojson.Safe.to_string body in
-      let request_digest=Store.digest bytes in
-      ignore (fixture_get (Store.save_tool_request_body store ~scope:fixture_scope ~request_digest bytes));
-      record |> replace_field "request_digest" (`String request_digest)
-        |> replace_field "summary" (replace_field "original_digest" (`String request_digest) summary) in
-    ignore (fixture_get (Store.save_tool_request_owner store ~scope:fixture_scope ~request_id record));
-    expect_next_scope_error (selected_next store "target")) [false;true]
+(* A record that cannot be read stops the review it belongs to and no other. *)
+let test_a_damaged_record_stops_its_own_review_only () =
+  List.iter (fun (what,damage) ->
+    with_workspace @@ fun base_path ->
+    let store = tmp_store base_path in
+    damage store;
+    let commits verification_id = O.retained_commits ~store ~verification_id ~installation_id:"i" ~package_id:"p" in
+    next_refused what (selected_next store "damaged");
+    refused what (commits "damaged");
+    refused what (O.frontier_retained ~store ~verification_id:"damaged" ~installation_id:"i" ~package_id:"p");
+    refused what (O.load ~store ~verification_id:"damaged" ~attempt:0);
+    let target = make_original ~verification_id:"target" ~attempt:0 in
+    (match O.retain ~store ~verification_id:"target" ~attempt:0 ~installation_id:"i" ~package_id:"p" target with
+     | Ok () -> () | Error err -> failwith (what ^ ": " ^ string_of_retain_error err));
+    assert (selected_next store "target" = Ok 0);
+    assert (selected_next store "never-reviewed" = Ok 0);
+    assert (commits "target" = Ok [])) damaged_records
 
 module Progress = Masc.Lane_addon_request_progress
 
@@ -442,19 +420,18 @@ let judged_record ~store ~verification_id =
    | Ok _ -> ()
    | Error err -> failwith (string_of_load_error err))
 
-(* The retained commits of a scope are decided from each record as it was
-   read, with the checks a read of that record makes: the destination must be
-   the caller's, and the record must still hold the original its key names. *)
+(* The commits of a verification are decided from its records as they were
+   read: the destination must be the caller's, and a record must still hold the
+   original its key names. *)
 let test_retained_commits_check_each_record_they_read () =
   with_workspace @@ fun base_path ->
   let store = tmp_store base_path in
   judged_record ~store ~verification_id:"vrf-read";
-  (match O.retained_commits ~store ~selection:O.All_verifications ~installation_id:"i" ~package_id:"p" with
+  (match O.retained_commits ~store ~verification_id:"vrf-read" ~installation_id:"i" ~package_id:"p" with
    | Ok [retained] -> assert (V.verification_id (O.original retained) = "vrf-read")
    | Ok _ -> failwith "one judged attempt must be one retained commit"
    | Error err -> failwith ("the destination's own record was refused: " ^ string_of_load_error err));
-  (match O.retained_commits ~store ~selection:(O.Verification "vrf-read")
-    ~installation_id:"other" ~package_id:"p" with
+  (match O.retained_commits ~store ~verification_id:"vrf-read" ~installation_id:"other" ~package_id:"p" with
    | Error (O.Corrupt_original _) -> ()
    | Ok _ -> failwith "a record of another destination was kept as a commit"
    | Error (O.Not_found | O.Load_store_unavailable _) ->
@@ -474,7 +451,7 @@ let test_retained_commits_check_each_record_they_read () =
     (replace_field "request_digest" (`String request_digest) record) with
    | Ok () -> ()
    | Error detail -> failwith ("record edit failed: " ^ detail));
-  (match O.retained_commits ~store ~selection:O.All_verifications ~installation_id:"i" ~package_id:"p" with
+  (match O.retained_commits ~store ~verification_id:"vrf-read" ~installation_id:"i" ~package_id:"p" with
    | Error (O.Corrupt_original _) -> ()
    | Ok _ -> failwith "a record whose body is another attempt's original was kept as a commit"
    | Error (O.Not_found | O.Load_store_unavailable _) ->
@@ -619,9 +596,9 @@ let test_a_refused_save_is_not_a_store_that_may_come_back () =
   may_come_back "record that moved on" (save_refused_with Raw_owner.State_conflict);
   may_come_back "store" (save_refused_with (Raw_owner.Ownership_error (Raw_owner.Store_unavailable "fixture")))
 
-(* A review wake that names verifications recovers by name. *)
-let named store verification_ids =
-  O.named_commits ~terminal_pending:(fun _ -> Ok false) ~store ~verification_ids
+(* What a wake recovers of the verifications it was given. *)
+let pending store verification_ids =
+  O.pending_commits ~terminal_pending:(fun _ -> Ok false) ~store ~verification_ids
     ~installation_id:"i" ~package_id:"p"
 
 let ids_of retained =
@@ -660,12 +637,21 @@ let judged_first ~store ~verification_id =
 
 (* [expected] are the verifications whose commits were found, [unreadable]
    those whose record is there and could not be read. *)
-let expect_named store expected unreadable verification_ids =
-  let kept, failed = named store verification_ids in
-  assert (ids_of kept = expected);
-  assert (List.map fst failed = unreadable)
+let expect_pending store expected unreadable verification_ids =
+  let recovery = pending store verification_ids in
+  assert (ids_of recovery.pending = expected);
+  assert (List.map fst recovery.unreadable = List.map (( ^ ) "verification ") unreadable)
 
-let test_named_commits_read_the_named_verifications_by_name () =
+(* What a sweep recovers, and how many records are malformed. Records are
+   listed in no order a test may count on. *)
+let expect_sweep store expected malformed =
+  let recovery, found = loaded_or_fail
+    (O.all_pending_commits ~terminal_pending:(fun _ -> Ok false) ~store ~installation_id:"i" ~package_id:"p") in
+  assert (ids_of recovery.pending = expected);
+  assert (recovery.unreadable = []);
+  assert (found = malformed)
+
+let test_pending_commits_answer_for_the_given_verifications () =
   with_workspace @@ fun base_path ->
   let store = tmp_store base_path in
   ignore (judged_first ~store ~verification_id:"vrf-named");
@@ -673,112 +659,97 @@ let test_named_commits_read_the_named_verifications_by_name () =
   (* A refused attempt and one that was only captured are not commits to recover. *)
   ignore (refused_first ~store ~verification_id:"vrf-refused");
   ignore (retained_first ~store ~verification_id:"vrf-captured");
-  (* Only the named verifications are answered, each once, sorted by id. *)
-  expect_named store ["vrf-named"] [] ["vrf-named"; "vrf-fresh"];
-  expect_named store [] [] ["vrf-refused"; "vrf-captured"];
-  expect_named store ["vrf-named"] [] ["vrf-named"; "vrf-named"];
-  expect_named store ["vrf-named"; "vrf-other"] [] ["vrf-other"; "vrf-named"];
-  expect_named store [] [] [];
+  (* Only the given verifications are answered, each once, sorted by id. *)
+  expect_pending store ["vrf-named"] [] ["vrf-named"; "vrf-fresh"];
+  expect_pending store [] [] ["vrf-refused"; "vrf-captured"];
+  expect_pending store ["vrf-named"] [] ["vrf-named"; "vrf-named"];
+  expect_pending store ["vrf-named"; "vrf-other"] [] ["vrf-other"; "vrf-named"];
+  expect_pending store [] [] [];
   (* A blank id is a wrong key, not a store that may come back. *)
-  (match named store [" "] with
-   | [], [ (" ", O.Corrupt_original _) ] -> ()
-   | kept, unreadable ->
+  (match pending store [" "] with
+   | {pending=[]; unreadable=[ (_, O.Corrupt_original _) ]} -> ()
+   | {pending; unreadable} ->
        failwith ("a blank verification id must be reported as a wrong key: "
-         ^ string_of_int (List.length kept) ^ " kept, "
+         ^ string_of_int (List.length pending) ^ " kept, "
          ^ string_of_int (List.length unreadable) ^ " unreadable"))
 
-let test_named_commits_read_past_a_refused_attempt () =
+let test_pending_commits_read_past_a_refused_attempt () =
   with_workspace @@ fun base_path ->
   let store = tmp_store base_path in
   (* The first attempt was refused for good and the retry it asked for opened
      attempt 1. The record to recover is the child. *)
   ignore (refused_first ~store ~verification_id:"vrf-retried");
   assert (next_with ~lookup:(fun () -> Ok current_lookup) store "vrf-retried" = Ok 1);
-  expect_named store [] [] ["vrf-retried"];
+  expect_pending store [] [] ["vrf-retried"];
   let child = loaded_or_fail (O.load ~store ~verification_id:"vrf-retried" ~attempt:1) in
   judged ~store ~verification_id:"vrf-retried" ~attempt:1 child;
-  expect_named store ["vrf-retried"] [] ["vrf-retried"];
+  expect_pending store ["vrf-retried"] [] ["vrf-retried"];
   ignore (judged_first ~store ~verification_id:"vrf-first");
-  expect_named store ["vrf-first"; "vrf-retried"] [] ["vrf-retried"; "vrf-first"]
+  expect_pending store ["vrf-first"; "vrf-retried"] [] ["vrf-retried"; "vrf-first"]
 
-let test_named_commits_answer_beside_a_record_the_scope_cannot_verify () =
+(* The unreadable record is named with why. It is not an empty answer for its
+   verification, and it does not hold back the other. *)
+let test_an_unreadable_record_is_named_and_the_others_recover () =
+  List.iter (fun (what,damage) ->
+    with_workspace @@ fun base_path ->
+    let store = tmp_store base_path in
+    damage store;
+    ignore (judged_first ~store ~verification_id:"readable");
+    (match pending store ["damaged"] with
+     | {pending=[]; unreadable=[ (_, (O.Corrupt_original _ | O.Load_store_unavailable _)) ]} -> ()
+     | {pending; unreadable} ->
+         failwith (what ^ ": an unreadable record must be named, not read as nothing: "
+           ^ string_of_int (List.length pending) ^ " kept, "
+           ^ string_of_int (List.length unreadable) ^ " unreadable"));
+    expect_pending store ["readable"] ["damaged"] ["damaged"; "readable"]) damaged_records
+
+(* A sweep names no verification. Every record is asked, and one that is not a
+   record of a review is counted. *)
+let test_a_sweep_recovers_what_any_record_left () =
   with_workspace @@ fun base_path ->
   let store = tmp_store base_path in
-  (* A foreign record whose summary names another verification than its body
-     does. The scope cannot be verified, so a whole-scope selection fails. *)
-  ignore (routing_fixture store ~key_id:"a" ~summary_id:"b" ~body_id:"a" ());
-  ignore (judged_first ~store ~verification_id:"target");
-  expect_scope_error (O.pending_commits ~store ~selection:(O.Verification "target")
-    ~terminal_pending:(fun _ -> Ok false) ~installation_id:"i" ~package_id:"p");
-  expect_named store ["target"] [] ["target"]
+  expect_sweep store [] 0;
+  ignore (judged_first ~store ~verification_id:"vrf-judged");
+  ignore (refused_first ~store ~verification_id:"vrf-refused");
+  ignore (retained_first ~store ~verification_id:"vrf-captured");
+  ignore (refused_first ~store ~verification_id:"vrf-retried");
+  assert (next_with ~lookup:(fun () -> Ok current_lookup) store "vrf-retried" = Ok 1);
+  expect_sweep store ["vrf-judged"] 0;
+  let child = loaded_or_fail (O.load ~store ~verification_id:"vrf-retried" ~attempt:1) in
+  judged ~store ~verification_id:"vrf-retried" ~attempt:1 child;
+  expect_sweep store ["vrf-judged"; "vrf-retried"] 0;
+  let captured = fixture_get (O.attempt_request_id ~verification_id:"vrf-captured" ~attempt:0) in
+  write (stored_file store "tool-request-owners" (Store.digest captured)) "{";
+  expect_sweep store ["vrf-judged"; "vrf-retried"] 1
 
-let test_named_commits_name_an_unreadable_record_and_answer_the_others () =
+(* Nothing in this tree removes the record of an attempt. Were one taken out by
+   hand, the review would start again at the missing number, without the
+   judgment the later attempt holds. That attempt keeps its record, and a sweep
+   still finds it. *)
+let test_a_review_starts_again_at_a_missing_record () =
   with_workspace @@ fun base_path ->
   let store = tmp_store base_path in
-  ignore (routing_fixture ~supported:true ~body_edit:(replace_field "generator_runtime" (`String " "))
-    store ~key_id:"target" ~summary_id:"target" ~body_id:"target" ());
-  ignore (judged_first ~store ~verification_id:"other");
-  (* The unreadable record is named with why. It is not an empty answer for its
-     verification, and it does not hold back the other. *)
-  (match named store ["target"] with
-   | [], [ ("target", (O.Corrupt_original _ | O.Load_store_unavailable _)) ] -> ()
-   | kept, unreadable ->
-       failwith ("an unreadable record must be named, not read as nothing: "
-         ^ string_of_int (List.length kept) ^ " kept, "
-         ^ string_of_int (List.length unreadable) ^ " unreadable"));
-  expect_named store ["other"] ["target"] ["target"; "other"]
-
-(* The attempts of a verification are read by name until a name holds nothing.
-   If the first attempt's record ever went away while the child stayed, the
-   named lookup would answer nothing for that verification: the child would
-   wait for a whole-scope read, which still lists it, and a fresh attempt
-   stays refused. Nothing in this tree moves a live attempt today. The test
-   pins what a gap would cost. *)
-let test_named_commits_stop_at_a_gap_and_a_whole_scope_read_still_lists_the_child () =
-  with_workspace @@ fun base_path ->
-  let store = tmp_store base_path in
-  ignore (refused_first ~store ~verification_id:"vrf-gapped");
-  assert (next_with ~lookup:(fun () -> Ok current_lookup) store "vrf-gapped" = Ok 1);
-  let child = loaded_or_fail (O.load ~store ~verification_id:"vrf-gapped" ~attempt:1) in
-  judged ~store ~verification_id:"vrf-gapped" ~attempt:1 child;
-  expect_named store ["vrf-gapped"] [] ["vrf-gapped"];
-  let first = fixture_get (O.attempt_request_id ~verification_id:"vrf-gapped" ~attempt:0) in
-  let record_path =
-    Filename.concat (Store.root store)
-      (Filename.concat "tool-request-owners" (Filename.concat (Store.digest O.scope) (Store.digest first ^ ".json")))
-  in
-  Sys.remove record_path;
-  expect_named store [] [] ["vrf-gapped"];
-  (match O.retained_commits ~store ~selection:O.All_verifications ~installation_id:"i" ~package_id:"p" with
-   | Ok [retained] -> assert (V.attempt (O.original retained) = 1)
-   | Ok _ -> failwith "the whole-scope read must list the child and only the child"
-   | Error err -> failwith ("the whole-scope read did not list the child: " ^ string_of_load_error err));
-  expect_next_scope_error (selected_next store "vrf-gapped")
-
-let test_cached_foreign_routing_still_detects_tampered_body () =
-  with_workspace @@ fun base_path ->
-  let store = tmp_store base_path in
-  let foreign = make_original ~verification_id:"vrf-foreign-cached" ~attempt:0 in
-  let target = make_original ~verification_id:"vrf-target-cached" ~attempt:0 in
-  (match O.retain ~store ~verification_id:"vrf-foreign-cached" ~attempt:0
-      ~installation_id:"i" ~package_id:"p" foreign with
-   | Ok () -> () | Error _ -> failwith "foreign retain failed");
-  (match O.retain ~store ~verification_id:"vrf-target-cached" ~attempt:0
-      ~installation_id:"i" ~package_id:"p" target with
-   | Ok () -> () | Error _ -> failwith "target retain failed");
-  (* Warm the SHA-256 routing cache on the foreign record, then exercise the hit path. *)
-  assert (selected_next store "vrf-target-cached" = Ok 0);
-  assert (selected_next store "vrf-target-cached" = Ok 0);
-  (* Tamper with the foreign body on disk; SHA-256 verification must still reject it. *)
-  let foreign_digest = fixture_get (V.digest foreign) in
-  let body_path =
-    Filename.concat (Store.root store)
-      (Filename.concat "tool-request-bodies"
-         (Filename.concat (Store.digest O.scope) (foreign_digest ^ ".json")))
-  in
-  let oc = open_out_bin body_path in
-  Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc "{}");
-  expect_next_scope_error (selected_next store "vrf-target-cached")
+  let verification_id = "vrf-gapped" in
+  ignore (refused_first ~store ~verification_id);
+  assert (next_with ~lookup:(fun () -> Ok current_lookup) store verification_id = Ok 1);
+  let stayed = loaded_or_fail (O.load ~store ~verification_id ~attempt:1) in
+  judged ~store ~verification_id ~attempt:1 stayed;
+  expect_pending store [verification_id] [] [verification_id];
+  let first = fixture_get (O.attempt_request_id ~verification_id ~attempt:0) in
+  Sys.remove (stored_file store "tool-request-owners" (Store.digest first));
+  expect_pending store [] [] [verification_id];
+  expect_sweep store [verification_id] 0;
+  assert (selected_next store verification_id = Ok 0);
+  ignore (refused_first ~store ~verification_id);
+  let moved = { current_lookup with V.authority_digest = String.make 64 'd' } in
+  next_refused "another original at the next number"
+    (next_with ~lookup:(fun () -> Ok moved) store verification_id);
+  let still = loaded_or_fail (O.load_retained ~store ~verification_id ~attempt:1
+    ~installation_id:"i" ~package_id:"p") in
+  assert (Yojson.Safe.equal (V.to_json (O.original still)) (V.to_json stayed));
+  match Progress.phase (O.progress still) with
+  | Progress.Judged _ -> ()
+  | _ -> failwith "the attempt that stayed must keep its judgment"
 
 let () =
   test_before_dispatch_refusal_opens_the_next_attempt_with_current_lookup ();
@@ -797,15 +768,11 @@ let () =
   test_load_not_found ();
   test_negative_attempt_is_a_wrong_key_for_every_entry ();
   test_a_refused_save_is_not_a_store_that_may_come_back ();
-  test_verification_selection_preserves_unsupported_foreign_original ();
-  test_foreign_routing_requires_independent_key_header_and_body ();
-  test_target_corruption_and_unreadable_foreign_body_are_not_absence ();
-  test_duplicate_metadata_cannot_hide_a_target ();
-  test_named_commits_read_the_named_verifications_by_name ();
-  test_named_commits_answer_beside_a_record_the_scope_cannot_verify ();
-  test_named_commits_read_past_a_refused_attempt ();
-  test_named_commits_name_an_unreadable_record_and_answer_the_others ();
-  test_named_commits_stop_at_a_gap_and_a_whole_scope_read_still_lists_the_child ();
+  test_a_damaged_record_stops_its_own_review_only ();
+  test_pending_commits_answer_for_the_given_verifications ();
+  test_pending_commits_read_past_a_refused_attempt ();
+  test_an_unreadable_record_is_named_and_the_others_recover ();
+  test_a_sweep_recovers_what_any_record_left ();
+  test_a_review_starts_again_at_a_missing_record ();
   test_retained_commits_check_each_record_they_read ();
-  test_cached_foreign_routing_still_detects_tampered_body ();
   print_endline "test_verifier_review_owner: all tests passed"

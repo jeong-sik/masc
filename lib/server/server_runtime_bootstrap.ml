@@ -1331,7 +1331,7 @@ let initialize_owner_state_blocking
      below. Graceful shutdown fails the session switch [sw]. A cancelled
      service may still submit pool work from a [Cancel.protect] cleanup (a
      cancelled completion review rereads its verifier records through
-     [Lane_addon_tool_request_owner.load_scope]). Workers on [sw] would be
+     [Lane_addon_tool_request_owner.load_chain]). Workers on [sw] would be
      cancelled with it, and [Eio.Executor_pool.submit] waits for a worker to
      take the job, so the session switch would never finish and the process
      deadline would end the shutdown. *)

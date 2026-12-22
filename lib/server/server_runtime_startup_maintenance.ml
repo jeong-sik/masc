@@ -488,16 +488,13 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
         Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir:masc_root)
       in
       (match
-         Lane_addon_tool_request_owner.load_scope ~store ~scope:Verifier_review_owner.scope
+         Lane_addon_tool_request_owner.discover ~store ~scope:Verifier_review_owner.scope
        with
        | Error err -> Error (Lane_addon_tool_request_owner.error_to_string err)
        | Ok records ->
          let live_digests =
-           List.fold_left
-             (fun acc (record : Lane_addon_tool_request_owner.retained) ->
-                Set_util.StringSet.add record.request_digest acc)
-             Set_util.StringSet.empty
-             records
+           Set_util.StringSet.of_list
+             (List.map Lane_addon_tool_request_owner.Record.request_digest records)
          in
          (* NDT-OK: settled verifier execution retention is wall-clock mtime based. *)
          let now = match now with Some ts -> ts | None -> Unix.gettimeofday () in

@@ -90,8 +90,6 @@ let decode_record ~scope ~request_id json =
    not a fiber, a job of the pool itself, or a process with no pool decodes
    where it is. *)
 let decode_job = "lane-addon-original-request-record-decode"
-(* One job for a whole scope: every record's decode and every body's check. *)
-let scope_load_job = "lane-addon-original-scope-load"
 let decode ~scope ~request_id json =
   Domain_pool_ref.submit_cpu_or_inline ~name:decode_job (fun () ->
     decode_record ~scope ~request_id json)
@@ -319,56 +317,44 @@ let request_digest_of = function
       | Some (`String digest) when String_util.is_lowercase_sha256_hex digest -> Ok digest
       | Some _ | None -> Error "original request record names no request digest")
   | _ -> Error "invalid original request record"
-(* Every original of a scope as [load] reads it, in one read of the scope. The
-   records and the bodies they name are read under one hold of the serializer,
-   so a settle between them cannot leave a record whose body looks lost. Each
-   record is read once: there is no listing to compare a second read with. *)
-let load_scope_matching ~store ~scope ~keep ~verify_skipped =
-  let* () = validate_identity ["scope", scope] in
-  let* rows =
-    Lane_addon_store.tool_request_scope_with_bodies store ~scope ~request_digest_of
-    |> unavailable
-  in
-  let rec restore found = function
-    | [] -> Ok (Ok (List.rev found))
+(* The originals one read of the store brought back, each checked as [load]
+   checks one. The records and the bodies they name are read under one hold of
+   the serializer, so a settle between them cannot leave a record whose body
+   looks lost. Each record is read once: there is no listing to compare a
+   second read with. *)
+let restore ~scope ~job rows =
+  let rec originals found = function
+    | [] -> Ok (List.rev found)
     | (name, json, body) :: rest ->
       let* request_id = (match json with
         | `Assoc fields -> (match List.assoc_opt "request_id" fields with
             | Some (`String value) when String.trim value <> "" -> Ok value
             | _ -> Error "missing original request ID")
-        | _ -> Error "invalid original request record") |> unavailable in
+        | _ -> Error "invalid original request record") in
       let* () = if String.equal name (Lane_addon_store.digest request_id ^ ".json") then Ok ()
-        else Error (Store_unavailable "original request filename does not match its ID") in
-      let* record = decode_record ~scope ~request_id json |> unavailable in
-      let* bytes =
-        match body with
-        | None -> Error (Store_unavailable "original request body named by its record is missing")
-        | Some bytes -> Ok bytes
-      in
-      if keep record then
-        let* request = check_body ~request_digest:record.Record.request_digest bytes |> unavailable in
-        restore (with_request record request :: found) rest
-      else
-        let* () = check_body_digest ~request_digest:record.Record.request_digest bytes |> unavailable in
-        (match verify_skipped record ~request_digest:record.Record.request_digest bytes with
-         | Ok () -> restore found rest
-         | Error err -> Ok (Error err))
+        else Error "original request filename does not match its ID" in
+      let* record = decode_record ~scope ~request_id json in
+      let* bytes = Option.to_result body
+          ~none:"original request body named by its record is missing" in
+      let* request = check_body ~request_digest:record.Record.request_digest bytes in
+      originals (with_request record request :: found) rest
   in
   match rows with
-  | None -> Ok (Ok [])
+  | None -> Ok []
   | Some rows ->
-      Domain_pool_ref.submit_cpu_or_inline ~name:scope_load_job (fun () -> restore [] rows)
-
-type never = |
+    Domain_pool_ref.submit_cpu_or_inline ~name:job (fun () -> originals [] rows) |> unavailable
 
 let load_scope ~store ~scope =
-  match
-    load_scope_matching ~store ~scope ~keep:(fun _ -> true)
-      ~verify_skipped:(fun _ ~request_digest:_ _ -> (Ok () : (unit, never) result))
-  with
-  | Ok (Ok records) -> Ok records
-  | Ok (Error (_ : never)) -> .
-  | Error _ as error -> error
+  let* () = validate_identity ["scope", scope] in
+  let* rows = Lane_addon_store.tool_request_scope_with_bodies store ~scope ~request_digest_of
+    |> unavailable in
+  restore ~scope ~job:"lane-addon-original-scope-load" rows
+
+let load_chain ~store ~scope ~request_id_at =
+  let* () = validate_identity ["scope", scope] in
+  let* rows = Lane_addon_store.tool_request_chain_with_bodies store ~scope ~request_id_at
+      ~request_digest_of |> unavailable in
+  restore ~scope ~job:"lane-addon-original-chain-load" rows
 let fold_all_records_with ~after_inventory ~store ~init ~f =
   let* records_rev =
     Lane_addon_store.fold_tool_request_owner_inventory_all store ~init:[]

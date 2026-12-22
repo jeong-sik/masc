@@ -312,6 +312,15 @@ val tool_request_scope_with_bodies : t -> scope:string ->
     entry, a directory that changes during the read, or a digest the callback
     refuses rejects the whole scope. This is not an atomic multi-record
     transaction; callers revalidate the original record before effects. *)
+val tool_request_chain_with_bodies : t -> scope:string ->
+  request_id_at:(int -> string) ->
+  request_digest_of:(Yojson.Safe.t -> (string, string) result) ->
+  ((string * Yojson.Safe.t * string option) list option, string) result
+(** The records a caller numbers from zero, [request_id_at 0] first, up to the
+    first number that has no record, each read as
+    {!tool_request_scope_with_bodies} reads it. Only the files of the chain are
+    read. The names in the scope's two directories are still listed, once
+    each. *)
 type owner_metadata_observation =
   | Published_owner_metadata of string * Yojson.Safe.t
   | Malformed_owner_json

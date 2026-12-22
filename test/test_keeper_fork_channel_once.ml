@@ -59,7 +59,7 @@ let with_sender scenario (asked : D.address) run =
     let module F = Masc_test_rbac_fixture in
     F.with_fixture ~operator_keepers:[keeper] @@ fun fixture ->
     let owner = fixture.admin_user_id in
-    let link = F.register_slack_owner fixture ~keeper ~owner ~team:asked.workspace ~user:asked.speaker in
+    let link = F.register_slack_owner ~app_id:"A1" fixture ~keeper ~owner ~team:asked.workspace ~user:asked.speaker in
     let unlink () = Authz_slack_link.unlink fixture.zone ~person:owner link |> Result.get_ok in
     let previous = Env_config_slack.connector_state () in
     Fun.protect ~finally:(fun () ->

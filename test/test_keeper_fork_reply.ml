@@ -95,7 +95,7 @@ let slack_retry () =
   let module Rest = Slack_rest_client in
   F.with_fixture_eio ~operator_keepers:[ keeper ] @@ fun fixture ->
   let team = "T1" and user = "U1" in
-  let link = F.register_slack_owner fixture ~keeper ~owner:fixture.admin_user_id ~team ~user in
+  let link = F.register_slack_owner ~app_id:"A1" fixture ~keeper ~owner:fixture.admin_user_id ~team ~user in
   let route = Keeper_continuation_channel.slack ~team_id:(Some team) ~sender_team_id:(Some team)
       ~user_id:user ~channel_id:"C1" ~thread_ts:(Some "1.0") |> Result.get_ok in
   let previous = Env_config_slack.connector_state () in

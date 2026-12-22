@@ -1,5 +1,4 @@
-(** Tests for the per-model sampling fields in the [[models.<id>]] parser
-    ([Runtime_toml.parse_model]).
+(** Tests for the sampling values a step of [runtime.orders] states.
 
     Pinned invariants:
 
@@ -14,13 +13,14 @@
        an invalid temperature is rejected at load rather than sent to the
        provider, which would reject it at request time.
     6. A non-number value fails the parse.
-    7. [top-p], [top-k], and [min-p] parse into model sampling fields.
+    7. [top-p], [top-k], and [min-p] parse into the sampling fields of the model
+       the step calls.
     8. Sampling probability fields are finite numbers in [0.0, 1.0].
     9. [top-k] is a positive integer.
-    10. [top-k]/[min-p] fail closed when declared model capabilities say the
-        field is unsupported.
+    10. [top-k]/[min-p] fail closed when the capabilities the service's table
+        declares for the model say the field is unsupported.
 
-    The field lets runtime.toml choose a sampling temperature per model;
+    The field lets runtime.toml choose a sampling temperature per step;
     [Runtime_inference.resolve_temperature] consumes it via
     [Runtime.temperature_of_runtime_id]. *)
 
@@ -61,63 +61,92 @@ let parse_string_expect_error_entry label ~path ~message s =
     check bool label true found
 ;;
 
-let model_temperature cfg id =
-  match List.find_opt (fun (m : Schema.model_spec) -> String.equal m.id id) cfg.Schema.models with
-  | Some m -> m.Schema.temperature
-  | None -> failf "model %S absent from parsed config" id
+(* The model as the only step of the file calls it. *)
+let called_model (cfg : Schema.config) =
+  match cfg.bindings with
+  | [ binding ] ->
+    (match Schema.model_of_binding cfg binding with
+     | Some model -> model
+     | None -> failf "runtime %S calls no model" (Schema.binding_key binding))
+  | bindings -> failf "one step on one account made %d runtimes" (List.length bindings)
 ;;
 
-let model_sampling cfg id =
-  match List.find_opt (fun (m : Schema.model_spec) -> String.equal m.id id) cfg.Schema.models with
-  | Some m -> m.Schema.top_p, m.Schema.top_k, m.Schema.min_p
-  | None -> failf "model %S absent from parsed config" id
+let model_temperature cfg = (called_model cfg).Schema.temperature
+
+let model_sampling cfg =
+  let model = called_model cfg in
+  model.Schema.top_p, model.Schema.top_k, model.Schema.min_p
 ;;
 
-(* A minimal valid [[models.<id>]] table needs [max-context]; [temperature] is
-   optional and appended per case. *)
-let model_toml ~extra_lines =
-  Printf.sprintf "[models.m]\nmax-context = 200000\n%s" extra_lines
+(* A minimal valid step names a service and a model; its values are appended
+   per case. [described] is what the service's table says of the model. *)
+let step_toml ?(described = "") ?(model = "m") values =
+  Printf.sprintf
+    {|[providers.own]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "own", model = %S%s }]
+%s|}
+    model
+    values
+    described
+;;
+
+let sampling_support supported =
+  Printf.sprintf
+    {|[runtime.services.own.models.m]
+max-context = 200000
+tools-support = true
+[runtime.services.own.models.m.capabilities]
+supports-top-k = %b
+supports-min-p = %b
+|}
+    supported
+    supported
 ;;
 
 let test_float_temperature_parses () =
-  let cfg = parse_string_or_fail (model_toml ~extra_lines:"temperature = 1.0\n") in
-  check (option (float 0.0001)) "temperature = 1.0 → Some 1.0" (Some 1.0) (model_temperature cfg "m")
+  let cfg = parse_string_or_fail (step_toml ", temperature = 1.0") in
+  check (option (float 0.0001)) "temperature = 1.0 → Some 1.0" (Some 1.0) (model_temperature cfg)
 ;;
 
 let test_integer_temperature_parses_as_float () =
-  let cfg = parse_string_or_fail (model_toml ~extra_lines:"temperature = 1\n") in
-  check (option (float 0.0001)) "temperature = 1 → Some 1.0" (Some 1.0) (model_temperature cfg "m")
+  let cfg = parse_string_or_fail (step_toml ", temperature = 1") in
+  check (option (float 0.0001)) "temperature = 1 → Some 1.0" (Some 1.0) (model_temperature cfg)
 ;;
 
 let test_zero_temperature_is_valid () =
-  let cfg = parse_string_or_fail (model_toml ~extra_lines:"temperature = 0.0\n") in
+  let cfg = parse_string_or_fail (step_toml ", temperature = 0.0") in
   check (option (float 0.0001)) "temperature = 0.0 → Some 0.0 (greedy is valid)"
-    (Some 0.0) (model_temperature cfg "m")
+    (Some 0.0) (model_temperature cfg)
 ;;
 
 let test_absent_temperature_is_none () =
-  let cfg = parse_string_or_fail (model_toml ~extra_lines:"") in
-  check (option (float 0.0001)) "absent temperature → None" None (model_temperature cfg "m")
+  let cfg = parse_string_or_fail (step_toml "") in
+  check (option (float 0.0001)) "absent temperature → None" None (model_temperature cfg)
 ;;
 
 let test_out_of_range_temperature_fails_closed () =
   parse_string_expect_error "temperature = 5.0 (above 2.0 ceiling)"
-    (model_toml ~extra_lines:"temperature = 5.0\n");
+    (step_toml ", temperature = 5.0");
   parse_string_expect_error "temperature = -1.0 (below 0.0 floor)"
-    (model_toml ~extra_lines:"temperature = -1.0\n")
+    (step_toml ", temperature = -1.0")
 ;;
 
 let test_non_number_temperature_fails_closed () =
   parse_string_expect_error "temperature = \"hot\" (not a number)"
-    (model_toml ~extra_lines:"temperature = \"hot\"\n")
+    (step_toml ", temperature = \"hot\"")
 ;;
 
 let test_sampling_fields_parse () =
   let cfg =
     parse_string_or_fail
-      (model_toml ~extra_lines:"top-p = 0.91\ntop-k = 42\nmin-p = 0.07\n")
+      (step_toml ", top-p = 0.91, top-k = 42, min-p = 0.07")
   in
-  let top_p, top_k, min_p = model_sampling cfg "m" in
+  let top_p, top_k, min_p = model_sampling cfg in
   check (option (float 0.0001)) "top-p parses" (Some 0.91) top_p;
   check (option int) "top-k parses" (Some 42) top_k;
   check (option (float 0.0001)) "min-p parses" (Some 0.07) min_p
@@ -125,9 +154,9 @@ let test_sampling_fields_parse () =
 
 let test_sampling_probability_integer_bounds_parse () =
   let cfg =
-    parse_string_or_fail (model_toml ~extra_lines:"top-p = 1\nmin-p = 0\n")
+    parse_string_or_fail (step_toml ", top-p = 1, min-p = 0")
   in
-  let top_p, top_k, min_p = model_sampling cfg "m" in
+  let top_p, top_k, min_p = model_sampling cfg in
   check (option (float 0.0001)) "top-p = 1 parses" (Some 1.0) top_p;
   check (option int) "absent top-k remains None" None top_k;
   check (option (float 0.0001)) "min-p = 0 parses" (Some 0.0) min_p
@@ -136,18 +165,16 @@ let test_sampling_probability_integer_bounds_parse () =
 let test_sampling_fields_parse_with_declared_capabilities () =
   let cfg =
     parse_string_or_fail
-      (model_toml
-         ~extra_lines:
-           "top-k = 42\nmin-p = 0.07\n[models.m.capabilities]\nsupports-top-k = true\nsupports-min-p = true\n")
+      (step_toml ~described:(sampling_support true) ", top-k = 42, min-p = 0.07")
   in
-  let _, top_k, min_p = model_sampling cfg "m" in
+  let _, top_k, min_p = model_sampling cfg in
   check (option int) "top-k parses when declared supported" (Some 42) top_k;
   check (option (float 0.0001)) "min-p parses when declared supported" (Some 0.07) min_p
 ;;
 
 let test_absent_sampling_fields_are_none () =
-  let cfg = parse_string_or_fail (model_toml ~extra_lines:"") in
-  let top_p, top_k, min_p = model_sampling cfg "m" in
+  let cfg = parse_string_or_fail (step_toml "") in
+  let top_p, top_k, min_p = model_sampling cfg in
   check (option (float 0.0001)) "absent top-p" None top_p;
   check (option int) "absent top-k" None top_k;
   check (option (float 0.0001)) "absent min-p" None min_p
@@ -155,55 +182,53 @@ let test_absent_sampling_fields_are_none () =
 
 let test_sampling_probability_out_of_range_fails_closed () =
   parse_string_expect_error "top-p = 1.1 (above probability ceiling)"
-    (model_toml ~extra_lines:"top-p = 1.1\n");
+    (step_toml ", top-p = 1.1");
   parse_string_expect_error "min-p = -0.1 (below probability floor)"
-    (model_toml ~extra_lines:"min-p = -0.1\n")
+    (step_toml ", min-p = -0.1")
 ;;
 
 let test_sampling_probability_non_number_fails_closed () =
   parse_string_expect_error "top-p = \"wide\" (not a number)"
-    (model_toml ~extra_lines:"top-p = \"wide\"\n");
+    (step_toml ", top-p = \"wide\"");
   parse_string_expect_error "min-p = \"narrow\" (not a number)"
-    (model_toml ~extra_lines:"min-p = \"narrow\"\n")
+    (step_toml ", min-p = \"narrow\"")
 ;;
 
 let test_top_k_invalid_values_fail_closed () =
   parse_string_expect_error "top-k = 0 (not positive)"
-    (model_toml ~extra_lines:"top-k = 0\n");
+    (step_toml ", top-k = 0");
   parse_string_expect_error "top-k = 1.5 (not integer)"
-    (model_toml ~extra_lines:"top-k = 1.5\n")
+    (step_toml ", top-k = 1.5")
 ;;
 
 let test_sampling_fields_conflicting_declared_capabilities_fail_closed () =
   let content =
-    model_toml
-      ~extra_lines:
-        "top-k = 42\nmin-p = 0.07\n[models.m.capabilities]\nsupports-top-k = false\nsupports-min-p = false\n"
+    step_toml ~described:(sampling_support false) ", top-k = 42, min-p = 0.07"
   in
   parse_string_expect_error_entry
     "top-k conflicts with declared capabilities"
-    ~path:"models.m.top-k"
-    ~message:"top-k is set but models.m.capabilities.supports-top-k is false"
+    ~path:"runtime.orders.main.steps.1.top-k"
+    ~message:
+      "top-k is set but runtime.services.own.models.m.capabilities.supports-top-k is false"
     content;
   parse_string_expect_error_entry
     "min-p conflicts with declared capabilities"
-    ~path:"models.m.min-p"
-    ~message:"min-p is set but models.m.capabilities.supports-min-p is false"
+    ~path:"runtime.orders.main.steps.1.min-p"
+    ~message:
+      "min-p is set but runtime.services.own.models.m.capabilities.supports-min-p is false"
     content
 ;;
 
-(* The [models] table keys carry upstream API model names verbatim, and those
-   names contain dots (gpt-5.3-codex-spark, mimo-v2.5). Provider ids stay
-   dot-free so the "<provider>.<model>" Runtime id remains unambiguous. *)
+(* A step carries the upstream API model name verbatim, and those names contain
+   dots (gpt-5.3-codex-spark, mimo-v2.5). Provider ids stay dot-free so the
+   "<provider>.<model>" Runtime id remains unambiguous. *)
 let test_dotted_model_id_parses () =
-  let cfg =
-    parse_string_or_fail "[models.\"gpt-5.3-codex-spark\"]\nmax-context = 200000\n"
-  in
+  let cfg = parse_string_or_fail (step_toml ~model:"gpt-5.3-codex-spark" "") in
   check
-    (option (float 0.0001))
+    (list string)
     "dotted model id parses"
-    None
-    (model_temperature cfg "gpt-5.3-codex-spark")
+    [ "own.gpt-5.3-codex-spark" ]
+    (List.map Schema.binding_key cfg.Schema.bindings)
 ;;
 
 let test_dotted_provider_id_fails_closed () =

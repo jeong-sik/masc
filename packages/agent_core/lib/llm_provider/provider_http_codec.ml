@@ -473,9 +473,9 @@ module Timing = struct
   ;;
 
   let ollama_counts json =
-    match ollama_fields json with
-    | Absent, Absent -> None
-    | prompt, output -> Some (value prompt, value output)
+    let prompt, output = ollama_fields json in
+    if prompt = Absent && output = Absent then None
+    else Some (value prompt, value output)
   ;;
 
   let ollama_ms fields key = Option.map (fun ns -> ns /. 1e6) (value (number fields key))
@@ -496,19 +496,23 @@ module Timing = struct
     let per_second = agree (read times rate) (agree (number json rate_alias) usage_rate) in
     let duration = read times (fun fields -> number fields duration_key) in
     let n =
-      match read times (fun fields -> count fields count_key), duration, usage_rate with
-      | Absent, Absent, Reported _ ->
+      match read times (fun fields -> count fields count_key) with
+      | Absent when duration = Absent && Option.is_some (value usage_rate) ->
         (* MLX reports a count and rate together in usage. Never pair that
            count with a duration from another component. *)
         read usage (fun fields -> aliases fields tokens alternate)
-      | field, _, _ -> field
+      | (Absent | Invalid | Reported _) as field -> field
     in
     let ms =
-      match duration, n, per_second with
-      | Absent, Reported n, Reported rate when rate > 0. ->
-        let derived = float_of_int n *. 1000. /. rate in
-        if Float.is_finite derived then Some derived else None
-      | _ -> value duration
+      match duration with
+      | Reported ms -> Some ms
+      | Invalid -> None
+      | Absent ->
+        (match value n, value per_second with
+         | Some n, Some rate when rate > 0. ->
+           let derived = float_of_int n *. 1000. /. rate in
+           if Float.is_finite derived then Some derived else None
+         | None, _ | Some _, _ -> None)
     in
     value n, ms, value per_second
   ;;

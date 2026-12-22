@@ -1146,6 +1146,13 @@ let test_tool_contract_ambiguity () =
         {"name":"e","inputSchema":{"default":[{"v":1,"v":2}]}},
         {"name":"f","inputSchema":{"minimum":1e999}},
         {"name":"g","outputSchema":{"items":{"type":"string","type":"integer"}}},
+        {"name":"null","inputSchema":null},
+        {"name":"array","inputSchema":[]},
+        {"name":"string","inputSchema":{"type":"string"}},
+        {"name":"empty","inputSchema":{}},
+        {"name":"object","inputSchema":{"type":["object"]}},
+        {"name":"mixed","inputSchema":{"type":["object","null"]}},
+        {"name":"no-types","inputSchema":{"type":[]}},
         {"name":"usable","annotations":{"readOnlyHint":false}},
         {"name":"omitted"}
       ]}}|} (request_id body)));
@@ -1153,9 +1160,29 @@ let test_tool_contract_ambiguity () =
   | Ok tools ->
     check (Alcotest.list (Alcotest.pair str (Alcotest.option Alcotest.bool)))
       "only unambiguous declarations survive in wire order"
-      ["usable",Some false; "omitted",None]
+      [ "empty", None; "object", None; "usable", Some false; "omitted", None ]
       (List.map (fun (tool:Mcp_client.tool) -> tool.name,tool.read_only) tools)
   | Error e -> Alcotest.fail (Mcp_client.error_to_string e)
+
+let test_invalid_legacy_root_is_unavailable () =
+  let post, sent, answer = recording () in
+  let client = connect_or_fail post answer in
+  answer := (fun body ->
+    match method_of body with
+    | "tools/list" ->
+      response (Printf.sprintf
+        {|{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"bad","inputSchema":null}]}}|}
+        (request_id body))
+    | "tools/call" ->
+      response (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"content":[]}}|} (request_id body))
+    | _ -> Alcotest.fail "unexpected method");
+  let catalog_authority = Mcp_client.Bound (Some {input_schema=`Null; read_only=None}) in
+  (match Mcp_client.call_tool ~post ~catalog_authority client ~name:"bad" ~arguments:(`Assoc []) with
+   | Error (Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog) -> ()
+   | Error error -> Alcotest.fail (Mcp_client.error_to_string error)
+   | Ok _ -> Alcotest.fail "explicit null was bound to a remote tool");
+  check Alcotest.bool "missing catalog entry never sent"
+    false (List.exists (fun request -> method_of request = "tools/call") (sent_bodies sent))
 
 let test_schema_identity () =
   let post, sent, answer = recording () in
@@ -1583,6 +1610,8 @@ let () =
           Alcotest.test_case "cancelled continuation cannot be resent" `Quick
             test_cancelled_continuation_cannot_be_sent_again;
           Alcotest.test_case "unambiguous tool declarations" `Quick test_tool_contract_ambiguity;
+          Alcotest.test_case "legacy null input is not a binding" `Quick
+            test_invalid_legacy_root_is_unavailable;
           Alcotest.test_case "object, array and number identity" `Quick test_schema_identity;
           Alcotest.test_case "legacy bound calls check live catalog" `Quick
             test_legacy_bound_call_checks_the_live_catalog;

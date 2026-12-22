@@ -147,12 +147,20 @@ let rec unambiguous : Yojson.Safe.t -> bool = function
   | `String _ | `Int _ | `Intlit _ | `Null | `Bool _ -> true
 
 let prepare ~modern schema =
-  if not (unambiguous schema) then None
-  else if not modern then Some {schema; bindings=[]}
-  else match schema with
-    | `Assoc fields when List.assoc_opt "type" fields = Some (`String "object") ->
-      Option.map (fun bindings -> {schema; bindings}) (Result.to_option (header_bindings schema))
-    | _ -> None
+  match schema with
+  | `Assoc fields when unambiguous schema ->
+    let legacy () = Some { schema; bindings = [] } in
+    (match List.assoc_opt "type" fields with
+     | Some (`String "object") ->
+       if modern then
+         Option.map (fun bindings -> { schema; bindings }) (Result.to_option (header_bindings schema))
+       else legacy ()
+     | None when not modern -> legacy ()
+     | Some (`List (_ :: _ as types)) when not modern
+          && List.for_all (function `String "object" -> true | _ -> false) types ->
+       legacy ()
+     | Some _ | None -> None)
+  | _ -> None
 
 (* The live schema is already unambiguous. Remove each visited key from
    the temporary offer index, so an absent or extra key cannot pass. *)

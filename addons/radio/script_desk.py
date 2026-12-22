@@ -2095,7 +2095,11 @@ class ScriptDesk:
     def _refuse_retake(self, row: dict, retake: _Retake, exc: Exception) -> None:
         current = self._get(row["script_id"])
         if current["revision"] != row["revision"] or not self._awaiting_recording(current):
-            return  # Sent back, revised or withdrawn while the engine was at work.
+            # Sent back, revised or withdrawn while the engine was at work, or queued just before this error.
+            if not isinstance(exc, ValueError):
+                LOG.warning("An attempt to record script %s failed after its state had changed (%s): %s",
+                            row["script_id"], type(exc).__name__, exc)
+            return
         if isinstance(exc, NoAirtime) and exc.too_long:
             # The next recording would be as long. Do not pay for it.
             with self.store.transaction():

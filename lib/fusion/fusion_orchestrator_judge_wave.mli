@@ -1,10 +1,8 @@
 (** Judge wave helpers for {!Fusion_orchestrator}. *)
 
 (** One first-pass judge run: its spec, derived identity, result, and elapsed
-    seconds since the wave clock started. Timeout classification is not carried
-    here — {!Fusion_types.judge_failure_is_timeout} derives it from the typed
-    failure wherever it is needed (the sink does exactly that), so a second
-    boolean copy would be a duplicate of the same fact. *)
+    seconds since the wave clock started. A timeout is the failure's own
+    [Timeout], so it is not carried here a second time. *)
 type judge_run =
   Fusion_policy.judge_spec
   * string

@@ -764,12 +764,7 @@ let log_dashboard_fiber_crash =
 let filteri_with_fair_yield =
   Server_bootstrap_loops_fiber.filteri_with_fair_yield
 type keeper_persistence_report =
-  { shutdown : Keeper_shutdown_runtime.restored_inventory
-  ; fusion_delivery :
-      ( Fusion_delivery_projector.recovery_report
-      , Fusion_delivery_obligation.error )
-        result
-  }
+  { shutdown : Keeper_shutdown_runtime.restored_inventory }
 
 type keeper_persistence_failure_phase =
   | Resolving_base_path
@@ -1107,38 +1102,6 @@ let prepare_keeper_persistence_owned
       turn_log.examined
       turn_log.closed_open
       turn_log.failed;
-  let fusion_delivery_recovery =
-    Fusion_delivery_projector.recover_startup ~base_path ()
-  in
-  (match fusion_delivery_recovery with
-   | Error error ->
-     Log.Keeper.error
-       "fusion_delivery: startup inventory unavailable error=%s"
-       (Fusion_delivery_obligation.error_to_string error)
-   | Ok report ->
-     if
-       report.staging_cleanup.inspected > 0
-       || report.staging_cleanup.failures <> []
-     then
-       Log.Keeper.warn
-         "fusion_delivery: startup staging inspected=%d deleted=%d preserved=%d failures=%d"
-         report.staging_cleanup.inspected
-         report.staging_cleanup.deleted
-         report.staging_cleanup.preserved
-         (List.length report.staging_cleanup.failures);
-     List.iter
-       (fun (error : Fusion_delivery_projector.recovery_record_error) ->
-          Log.Keeper.error
-            "fusion_delivery: startup projection retained request_id=%s error=%s"
-            (* DET-OK: log placeholder for malformed records; never feeds a branch. *)
-            (Option.value error.request_id ~default:"<malformed-record>")
-            error.detail)
-       report.record_errors;
-     if report.projected > 0 || report.pending > 0
-     then
-       Log.Keeper.warn
-         "fusion_delivery: startup recovery examined=%d projected=%d pending=%d"
-       report.examined report.projected report.pending);
   (* Design D2 (task-1665): bind the late-approval store to its journal and
      restore synchronously at boot, before any turn can consult it — a
      remembered answer must already stand when the first identical retry
@@ -1177,10 +1140,7 @@ let prepare_keeper_persistence_owned
        detail);
   let prepared =
     { base_path = base_path_identity
-    ; report =
-      { shutdown
-        ; fusion_delivery = fusion_delivery_recovery
-        }
+    ; report = { shutdown }
     }
   in
   Ok prepared

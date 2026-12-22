@@ -8,7 +8,7 @@
    AGENT_CORE에 노출하지 않는다. *)
 
 (* [panelist] = 패널 정체성 (Fusion_policy.panelist_id) — 라벨 + 적힌 경로.
-   panel_answer.model / panel_error.failed_model에 이 정체성을 담는다(심판·sink가
+   panel_answer.model / panel_error.failed_model에 이 정체성을 담는다(심판이
    같은 식별자로 패널을 지칭).
    [model] = 이번 시도의 후보 런타임 id. provider 에러 attribution(`Provider '...'`
    슬롯)에는 이 값만 쓴다 — panelist(예 "skeptic (claude)")는 실제 provider id가

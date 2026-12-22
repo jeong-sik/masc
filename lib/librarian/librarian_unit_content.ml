@@ -483,8 +483,7 @@ let matches_external_row external_keys (msg : Chat_types.chat_message) =
 ;;
 
 (* Delivery keys whose rows originate on the chat lane (e.g. Fusion
-   deliberation conclusions via [Fusion_sink.emit], Gate approval lifecycle
-   receipts, workspace broadcasts, autonomous turn tool rows, an operator's
+   deliberation conclusions, Gate approval lifecycle receipts, workspace broadcasts, autonomous turn tool rows, an operator's
    Discord reply) are never dropped as transcript mirrors. *)
 let is_chat_only_provenance (msg : Chat_types.chat_message) =
   match msg.delivery_provenance with

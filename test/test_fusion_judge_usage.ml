@@ -140,8 +140,7 @@ let test_panel_outcome_types_per_agent_timeout () =
 (* provider-level 타임아웃도 typed [Timeout]으로 분류된다. connect_timeout(비스트리밍 sync
    경로가 본문 전체를 바운드, detail "timeout phase=http_operation")은
    [Provider (Llm_provider.Error.Timeout _)] variant로 나오는데, [Api (Retry.Timeout _)]
-   외곽 래퍼와 다른 arm이라 이전엔 [Provider_error] catch-all로 오귀속됐다. reason_code가
-   board/대시보드에 "timeout"으로 나가는지 함께 핀한다. *)
+   외곽 래퍼와 다른 arm이라 이전엔 [Provider_error] catch-all로 오귀속됐다. *)
 let test_panel_outcome_types_provider_timeout () =
   let timeout_error =
     Agent_core.Error.Provider
@@ -154,9 +153,7 @@ let test_panel_outcome_types_provider_timeout () =
   match
     Fusion_panel.For_testing.attempt_of_result ~model:"provider.model" (Error timeout_error)
   with
-  | Error ((Fusion_types.Timeout as reason), _usage) ->
-    check string "reason_code surfaces as timeout" "timeout"
-      (Fusion_agent_core.panel_failure_code reason)
+  | Error (Fusion_types.Timeout, _usage) -> ()
   | Error (other, _usage) ->
     fail ("expected typed Timeout, got: " ^ Fusion_types.show_panel_failure other)
   | Ok (answer, _usage) -> fail ("expected typed Timeout, got answer: " ^ answer)
@@ -447,24 +444,16 @@ let with_conditional_compute ~first ~refinement check_evidence =
     ; trigger = Fusion_types.Explicit_tool_call
     }
   in
-  let progress = ref [] in
   Eio_main.run @@ fun environment ->
   Eio.Switch.run @@ fun sw ->
   match Orchestrator.compute
           ~base_dir:"." ~sw ~net:environment#net ~policy
-          ~topology:Fusion_types.Conditional ~request
-          ~on_progress:(fun stage -> progress := stage :: !progress) () with
+          ~topology:Fusion_types.Conditional ~request with
   | Fusion_orchestrator.Compute_denied reason ->
     fail (Fusion_types.show_deny_reason reason)
   | Fusion_orchestrator.Computed evidence ->
     check string "evidence retains the request question" request.prompt evidence.question;
     check (list panel_t) "evidence preserves panel usage independently" panel_rows evidence.panel;
-    (match List.rev !progress with
-     | [ Fusion_run_registry.Progress_panel_running { expected = 1 }
-       ; Fusion_run_registry.Progress_judge_running { expected = 1; answered = 1; failed = 0 }
-       ; Fusion_run_registry.Progress_computed { expected = 1; answered = 1; failed = 0 }
-       ] -> ()
-     | _ -> fail "Conditional execution did not publish its actual computation stages");
     check_evidence (List.rev !calls) evidence
 
 let insufficient_synthesis =

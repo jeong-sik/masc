@@ -172,7 +172,7 @@ type owner_initialization_error =
   | Domain_budget_exceeded of Domain_budget.error
   | Keeper_config_recovery_failed of Keeper_config_journal.report
   | Run_registry_already_installed of
-      [ `Exact_lane | `Fusion | `Goal_verification | `Verification ]
+      [ `Exact_lane | `Goal_verification | `Verification ]
   | Account_access_already_published
       (** The process had published whether a CLI may start on an account
           before the single-user server published it

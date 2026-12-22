@@ -1658,8 +1658,7 @@ let test_panels_unavailable_failure () =
     (judge_failure_tag failure);
   Alcotest.(check string) "failure text = rendered skip reason"
     "fusion aborted: none of 3 panels returned an answer"
-    (judge_failure_text failure);
-  Alcotest.(check bool) "not a timeout" false (judge_failure_is_timeout failure)
+    (judge_failure_text failure)
 
 (* --- min_answered 런타임 quorum 강제: judge 실행 전 panel 입력 계약 검사 ---
    orchestrator는 judge dispatch 전에 [judge_skip_reason]을 호출해 미달 시 typed
@@ -1719,8 +1718,7 @@ let test_quorum_shortfall_failure_surface () =
     (judge_failure_tag failure);
   Alcotest.(check string) "failure text = rendered skip reason"
     "fusion aborted: panel quorum not met (1 of 2 required answers)"
-    (judge_failure_text failure);
-  Alcotest.(check bool) "not a timeout" false (judge_failure_is_timeout failure)
+    (judge_failure_text failure)
 
 (* min_answered must be in the policy range 1..total panels (inclusive).
    base_group has 3 models, so 0 and 4 are rejected; full-panel quorum (3) is allowed. *)
@@ -1747,7 +1745,7 @@ let test_min_answered_constants () =
   Alcotest.(check int) "default_min_answered" 1 Fusion_policy.default_min_answered;
   Alcotest.(check int) "min_answered_floor" 1 Fusion_policy.min_answered_floor
 
-let test_judge_error_node_timed_out () =
+let test_judge_error_node_roundtrip () =
   let timeout_node =
     Fusion_types.Judge_failed
       { Fusion_types.failed_role = First "j"
@@ -1771,12 +1769,13 @@ let test_judge_error_node_timed_out () =
         (Fusion_types.judge_outcome_to_yojson unavailable_node) )
   with
   | Ok (Judge_failed n1), Ok (Judge_failed n2) ->
-    Alcotest.(check bool) "timeout node roundtrips timed_out" true
-      (Fusion_types.judge_failure_is_timeout n1.failure);
+    Alcotest.(check bool) "timeout node keeps its failure" true
+      (Fusion_types.equal_judge_failure Fusion_types.Timeout n1.failure);
     Alcotest.(check (option (float 0.001))) "timeout node roundtrips elapsed_s"
       (Some 5.0) n1.elapsed_s;
-    Alcotest.(check bool) "provider node roundtrips timed_out" false
-      (Fusion_types.judge_failure_is_timeout n2.failure);
+    Alcotest.(check bool) "provider node keeps its failure" true
+      (Fusion_types.equal_judge_failure
+         (Fusion_types.Provider_error "provider unavailable") n2.failure);
     Alcotest.(check (option (float 0.001))) "unavailable elapsed roundtrips"
       None n2.elapsed_s
   | _ -> Alcotest.fail "expected Judge_failed roundtrip"
@@ -2107,7 +2106,7 @@ let () =
     ; ( "judge_outcome"
       , [ Alcotest.test_case "roundtrip" `Quick test_judge_outcome_roundtrip
         ; Alcotest.test_case "timed_out_elapsed_s" `Quick
-            test_judge_error_node_timed_out
+            test_judge_error_node_roundtrip
         ; Alcotest.test_case "deliberation evidence roundtrip" `Quick
             test_deliberation_evidence_roundtrip
         ; Alcotest.test_case "tool trace cap records drops" `Quick

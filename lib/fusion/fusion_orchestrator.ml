@@ -87,13 +87,9 @@ let warn producer fmt =
 
 module Compute_with (Panel : Panel_effect) (Judge : Judge_effect) = struct
 let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
-    ~preset:requested_preset ~roster ~web_tools ~depth ?on_progress () :
-    compute_outcome =
-  let publish progress = Option.iter (fun send -> send progress) on_progress in
+    ~preset:requested_preset ~roster ~web_tools ~depth : compute_outcome =
   match Fusion_policy.admit ~policy ~preset:requested_preset ~depth with
-  | Error reason ->
-    Fusion_metrics.record_denied ~topology;
-    Compute_denied reason
+  | Error reason -> Compute_denied reason
   | Ok () ->
     (* 요청의 명단을 얹은 preset 을 이 실행의 모든 자리(panel, judge, 1차 judge)가
        쓴다. *)
@@ -101,9 +97,7 @@ let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
        Fusion_policy.effective_preset ~policy ~preset:requested_preset
          ~roster:roster
      with
-     | Error reason ->
-       Fusion_metrics.record_denied ~topology;
-       Compute_denied reason
+     | Error reason -> Compute_denied reason
      | Ok vp ->
           let preset = Fusion_policy.Validated_preset.preset vp in
           let tool_trace_mutex = Stdlib.Mutex.create () in
@@ -138,15 +132,6 @@ let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
                 })
               groups
           in
-          let panel_expected =
-            List.fold_left
-              (fun total (group : Fusion_policy.panel_group) ->
-                 total + List.length group.models)
-              0 effective_groups
-          in
-          publish
-            (Fusion_run_registry.Progress_panel_running
-               { expected = panel_expected });
           let panel =
             Panel.run ~base_dir ~sw ~net
               ~groups:effective_groups ~prompt:prompt
@@ -154,19 +139,6 @@ let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
               ~on_seat_routes:(fun routes -> panel_seat_routes := routes)
               ()
           in
-          let panel_answered, panel_failed =
-            List.fold_left
-              (fun (answered, failed) -> function
-                 | Fusion_types.Answered _ -> answered + 1, failed
-                 | Fusion_types.Failed _ -> answered, failed + 1)
-              (0, 0) panel
-          in
-          publish
-            (Fusion_run_registry.Progress_judge_running
-               { expected = panel_expected
-               ; answered = panel_answered
-               ; failed = panel_failed
-               });
           let judge_web_tools =
             Fusion_policy.judge_web_tools_of ~req_web_tools:web_tools
               groups
@@ -475,7 +447,7 @@ let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
               (* typed 그대로 propagate — 문자열로 렌더해 [Internal_error]에 압축하면
                  패널 전멸/정족수 미달이 "judge failed"/failure_code=internal_error로
                  오귀속된다 (2026-07-01 사고: 8 run 전부 이 경로였는데 keeper 표면은
-                 judge 메커니즘 고장으로 보고했다). 렌더는 sink/텍스트 경계에서 한다. *)
+                 judge 메커니즘 고장으로 보고했다). 렌더는 텍스트 경계에서 한다. *)
               (Error (Fusion_types.Panels_unavailable reason, Fusion_types.zero_usage), [])
             | None ->
             match topology with
@@ -536,12 +508,6 @@ let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
             | Error (_, u) -> u
           in
           List.iter (Fusion_metrics.record_judge_execution ~topology) judge_nodes;
-          publish
-            (Fusion_run_registry.Progress_computed
-               { expected = panel_expected
-               ; answered = panel_answered
-               ; failed = panel_failed
-               });
           let tool_trace =
             Stdlib.Mutex.protect tool_trace_mutex (fun () ->
               Fusion_types.merge_tool_traces (List.rev !tool_traces))
@@ -574,17 +540,17 @@ let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
             ; seat_routes
             })
 
-let compute ~base_dir ~sw ~net ~policy ~topology ~(request : Fusion_types.fusion_request) ?on_progress () =
+let compute ~base_dir ~sw ~net ~policy ~topology ~(request : Fusion_types.fusion_request) =
   compute_input ~base_dir ~sw ~net ~policy ~topology ~producer:(Fusion_evidence_store.Keeper_chat_lane request.keeper)
     ~run_id:request.run_id ~prompt:request.prompt ~preset:request.preset
-    ~roster:request.roster ~web_tools:request.web_tools ~depth:request.depth ?on_progress ()
+    ~roster:request.roster ~web_tools:request.web_tools ~depth:request.depth
 
 let compute_for_patch ~base_dir ~sw ~net ~policy
     ~(invocation : Patchbay_fusion_receipt.patchbay_fusion_invocation) =
   compute_input ~base_dir ~sw ~net ~policy ~topology:Fusion_types.Simple
     ~producer:invocation.target ~run_id:invocation.run_id ~prompt:invocation.prompt
     ~preset:invocation.preset ~roster:invocation.roster ~web_tools:invocation.web_tools
-    ~depth:invocation.depth ()
+    ~depth:invocation.depth
 
 let compute_graph_for_patch ~base_dir ~sw ~net ~policy ~graph
     ~(invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation) =
@@ -672,38 +638,3 @@ let compute_graph_for_patch = Production.compute_graph_for_patch
 module For_testing = struct
   module Make = Compute_with
 end
-
-let project
-    ?source_context
-    ~registry
-    ~base_dir
-    ~topology
-    ~channel
-    ~(request : Fusion_types.fusion_request)
-    (deliberation : Fusion_types.deliberation_evidence)
-  =
-  let expected, answered, failed =
-    List.fold_left
-      (fun (expected, answered, failed) -> function
-         | Fusion_types.Answered _ -> expected + 1, answered + 1, failed
-         | Fusion_types.Failed _ -> expected + 1, answered, failed + 1)
-      (0, 0, 0) deliberation.panel
-  in
-  Fusion_run_registry.mark_progress registry ~run_id:request.run_id
-    ~progress:
-      (Fusion_run_registry.Progress_recording_evidence
-         { expected; answered; failed });
-  Fusion_sink.broadcast_run_status ~registry ~run_id:request.run_id;
-  match
-    Fusion_sink.emit ~source_context ~registry ~base_dir ~keeper:request.keeper ~run_id:request.run_id
-      ~channel ~question:deliberation.question ~panel:deliberation.panel
-      ~judge:deliberation.judge ~judges:deliberation.judges
-      ~judge_usage:deliberation.judge_usage ~tool_trace:deliberation.tool_trace
-      ~seat_routes:deliberation.seat_routes
-  with
-  | Ok () ->
-    Fusion_metrics.record_projection ~topology ~delivery:Recorded deliberation;
-    Ok ()
-  | Error msg ->
-    Fusion_metrics.record_projection ~topology ~delivery:Sink_failed deliberation;
-    Error msg

@@ -828,7 +828,7 @@ type owner_initialization_error =
   | Domain_budget_exceeded of Domain_budget.error
   | Keeper_config_recovery_failed of Keeper_config_journal.report
   | Run_registry_already_installed of
-      [ `Exact_lane | `Fusion | `Goal_verification | `Verification ]
+      [ `Exact_lane | `Goal_verification | `Verification ]
   | Account_access_already_published
   | Keeper_persistence_preparation_failed of
       Server_bootstrap_loops.keeper_persistence_prepare_error
@@ -878,8 +878,6 @@ let owner_initialization_error_to_string = function
       | No_journal | Recovered_rolled_back _ -> "recovery completion was not accepted"
     in
     "keeper configuration recovery failed: " ^ detail
-  | Run_registry_already_installed `Fusion ->
-    "Fusion run registry already has a process owner"
   | Run_registry_already_installed `Verification ->
     "Verification run registry already has a process owner"
   | Run_registry_already_installed `Goal_verification ->
@@ -1011,16 +1009,6 @@ let initialize_owner_state_blocking
    | Journal_corrupt _ | Recovery_failed _ ->
      raise (Owner_initialization_failed (Keeper_config_recovery_failed recovery)));
   let masc_dir = Common.masc_dir_from_base_path ~base_path in
-  let fusion_registry =
-    Filename.concat masc_dir Fusion_run_registry.storage_filename
-    |> Fusion_run_registry.replay
-  in
-  (match Fusion_run_registry.install_global fusion_registry with
-   | Ok () -> ()
-   | Error Fusion_run_registry.Already_installed ->
-     raise
-       (Owner_initialization_failed
-          (Run_registry_already_installed `Fusion)));
   let verification_registry =
     Filename.concat masc_dir Verification_run_registry.storage_filename
     |> Verification_run_registry.replay
@@ -2230,7 +2218,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
             ; ("verification_runs", fun walk -> walk (Some (Obj.repr (Verification_run_registry.global ()))))
             ; ( "goal_verification_runs"
               , fun walk -> walk (Some (Obj.repr (Goal_verification_run_registry.global ()))) )
-            ; ("fusion_runs", fun walk -> walk (Some (Obj.repr (Fusion_run_registry.global ()))))
             ; ("sse_clients", fun walk -> walk (Some (Obj.repr (Atomic.get Sse.clients))))
             ; ("dashboard_snapshot", fun walk -> walk (Option.map Obj.repr (Dashboard_snapshot.current ())))
             ; ( "keeper_registry"

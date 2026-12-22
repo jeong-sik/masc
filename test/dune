@@ -1560,11 +1560,6 @@
  (modules test_runtime_defaults_json)
  (libraries masc_test_deps))
 
-(test
- (name test_fusion_delivery_obligation)
- (modules test_fusion_delivery_obligation)
- (libraries alcotest masc_test_deps masc.fusion_core))
-
 ; Board-unavailable-result: keeper_world_observation_board_signal's
 ; Board_unavailable exception -> (_, board_unavailable) result conversion.
 ; Pins the poison/transient classification table and the reported incident
@@ -1673,7 +1668,7 @@
 (test
  (name test_fusion_judge_role_kind)
  (modules test_fusion_judge_role_kind)
- (libraries alcotest masc masc.fusion_core yojson))
+ (libraries alcotest masc.fusion_core))
 
 ; The per-slot CLI one-shot executor:
 ; schema sentence parity with Agent Core, strict JSON parse, ordered walk.
@@ -1702,22 +1697,6 @@
   masc.masc_eio_context
   agent_core
   eio_main))
-
-; RFC-0252 §8 — judge_meta/panel_meta structured serialization. Needs
-; masc.fusion_core for Fusion_types constructors (Answer/Recommend/Insufficient,
-; judge_synthesis record) + Masc.Fusion_sink for the public meta serializers.
-
-(test
- (name test_fusion_sink_meta)
- (modules test_fusion_sink_meta)
- (libraries masc_test_deps masc.fusion_core))
-
-; RFC-0266 §7 Phase D — fusion run registry persistence: JSONL append + replay.
-
-(test
- (name test_fusion_run_registry_persist)
- (modules test_fusion_run_registry_persist)
- (libraries alcotest fs_compat test_file_fixture yojson masc.fusion_core masc.run_registry_core masc.string_util))
 
 ; RFC-0207: per-keeper LLM runtime routing (runtime assignment + driver fail-fast).
 

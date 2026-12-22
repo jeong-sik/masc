@@ -682,7 +682,8 @@ let test_discord_surface_read_remains_available_during_inbox_failure () =
       in
       let retain message_id content =
         Inbox.retain ~base_path ~keeper_name:meta.name ~current_owner:(fun () -> true)
-          ~record_attention:Result.ok ~confirm_attention:(fun () -> Ok ())
+          ~attention:{ author_is_user_message = true; prepare = (fun ~redact:_ message ~refresh:_ -> Ok message)
+                     ; reauthorize = (fun () -> Ok ()); confirm = (fun () -> Ok ()) }
           ~conversation_id ~message_id ~surface ~author_id:"500000000000000005"
           ~display_name:None ~content
       in

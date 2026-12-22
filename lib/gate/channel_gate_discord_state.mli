@@ -136,6 +136,12 @@ val resolve_keeper_for_recorded_channel_result :
 val current_installation : base_path:string -> token:string -> bool
 (** The recorded workspace is still active with this bot token. *)
 
+val current_binding :
+  base_path:string -> channel_id:string -> parent_channel_id:string option ->
+  guild_id:string option -> (keeper_binding_resolution option, binding_lookup_error) result
+(** The current binding for the recorded route in the active workspace.
+    A read error remains distinct from a revoked or incompatible route. *)
+
 val current_recipient :
   base_path:string -> keeper_name:string -> channel_id:string ->
   parent_channel_id:string option -> guild_id:string option -> bool

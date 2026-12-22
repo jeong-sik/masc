@@ -798,7 +798,13 @@ let try_retain_passive ?(current_owner = fun () -> true) ?(record_attention = Re
     | Some id -> id
     | None -> fail "Discord source has no conversation"
   in
-  Inbox.retain ~base_path ~keeper_name ~current_owner ~record_attention ~confirm_attention
+  let attention : Inbox.attention =
+    { author_is_user_message = true
+    ; prepare = (fun ~redact:_ message ~refresh:_ -> record_attention message)
+    ; reauthorize = (fun () -> Ok ())
+    ; confirm = confirm_attention }
+  in
+  Inbox.retain ~base_path ~keeper_name ~current_owner ~attention
     ~conversation_id ~message_id
     ~surface:source.surface ~author_id:"500000000000000005"
     ~display_name:(Some "speaker") ~content
@@ -918,7 +924,7 @@ let test_passive_requires_original_attention () =
     let stale = admit ~current_owner:(fun () -> false)
         ~record_attention:(fun _ -> fail "a stale owner attempted admission") "stale" in
     check bool "a stale owner cannot claim attention" true (Result.is_error stale);
-    let refused = admit ~record_attention:(fun _ -> Error "attention unavailable") "retry" in
+    let refused = admit ~record_attention:(fun _ -> Error (Inbox.Incompatible "wrong route")) "retry" in
     check bool "the attention failure is returned" true (Result.is_error refused);
     check (list string) "no durable or waiting payload without attention" []
       (ok (Inbox.pending_keepers ~base_path));

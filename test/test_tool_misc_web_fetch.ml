@@ -238,7 +238,7 @@ let test_code_is_read_as_its_page_shows_it () =
   check string "a line in a block element of its own" "```\nnpm create app\n  cd app\nnpm start\n```"
     (read "blocks" "<pre><code><div>npm create app</div><div>  cd app</div>npm <b>start</b></code></pre>");
   check string "a heading between two blocks of code" "```\nRFC 1\n```\n## 1. Introduction\n```\n   Text\n```"
-    (read "headings" "<pre>RFC 1\n\n<h2>1. Introduction</h2>\n   Text\n</pre>");
+    (read "headings" "<pre>RFC 1\n\n    <h2>1. Introduction</h2>\n   Text\n</pre>");
   check string "code in a heading, a link and a list item"
     "## The f x call\n[f x](https://example.com/f)\n```\nf\n```"
     (read "inline"
@@ -418,7 +418,11 @@ let test_truncation_outline_maps_headings () =
       "## section %02d\npadding %02d alpha filler text\npadding %02d beta filler text"
       index index index
   in
-  let preamble = [ "# Doc Title"; "```"; "# not a heading"; "```" ] in
+  let preamble =
+    [ "# Doc Title"; "```"; "# not a heading"; "```"
+    ; "````"; "```sh"; "# a fence inside a longer one"; "```"; "# still code"; "````"
+    ]
+  in
   let body =
     String.concat "\n" (preamble @ List.init 40 (fun i -> section (i + 1)))
   in

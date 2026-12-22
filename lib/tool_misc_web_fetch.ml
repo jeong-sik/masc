@@ -254,10 +254,11 @@ let start_code_line reading =
   | newest :: _ when String.ends_with ~suffix:"\n" newest -> reading
   | _ :: _ -> add_words "\n" reading
 
+let shortest_fence = 3
+
 (* The fence is longer than any run of backticks inside, as CommonMark asks. It
    is a line of its own, so the blank lines next to it say nothing. *)
 let fenced code =
-  let is_line_break = Char.equal '\n' in
   let _, longest_run =
     String.fold_left
       (fun (run, longest) byte ->
@@ -266,8 +267,12 @@ let fenced code =
       (0, 0)
       code
   in
-  let fence = String.make (max 3 (longest_run + 1)) '`' in
-  let lines = String.drop_first_while is_line_break (String.drop_last_while is_line_break code) in
+  let fence = String.make (max shortest_fence (longest_run + 1)) '`' in
+  let lines =
+    code
+    |> String.drop_first_while (Char.equal '\n')
+    |> String.drop_last_while Char.Ascii.is_white
+  in
   String.concat "\n" [ fence; lines; fence ]
 
 let written = function
@@ -312,7 +317,7 @@ let kind_of_element = function
   | "h6" -> Heading_block 6
   | "li" -> List_item
   | "tr" -> Table_row
-  | "listing" | "plaintext" | "pre" | "textarea" | "xmp" -> Preformatted
+  | "listing" | "plaintext" | "pre" | "textarea" -> Preformatted
   | "address" | "article" | "blockquote" | "body" | "caption" | "center" | "dd" | "details"
   | "dialog" | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "header" | "hgroup"
   | "hr" | "legend" | "main" | "menu" | "ol" | "optgroup" | "option" | "p" | "search" | "section"
@@ -559,11 +564,10 @@ let outline_max_entries = 32
 (* Byte-offset map of the extraction's markdown ATX headings, in order.
    Offsets index the offloaded artifact, so every entry doubles as a
    read address for keeper_artifact_read(sha256, offset, max_bytes) —
-   the keeper picks a section instead of paging blindly. A one-bit
-   fence toggle keeps `#` lines inside ``` blocks out of the map;
-   imperfect fencing costs map precision, never correctness. Collection
-   stops at [outline_max_entries] while the total keeps counting, so
-   the marker can say how much of the document the map covers. *)
+   the keeper picks a section instead of paging blindly. A `#` line inside
+   a block of code is not a heading. Collection stops at
+   [outline_max_entries] while the total keeps counting, so the marker can
+   say how much of the document the map covers. *)
 let document_outline text =
   let total = String.length text in
   let line_end offset =
@@ -571,21 +575,31 @@ let document_outline text =
     | Some idx -> idx
     | None -> total
   in
-  let rec walk offset in_fence collected collected_count heading_total =
+  (* How many times [mark] opens the line, and what follows it. *)
+  let leading mark line =
+    let rest = String.drop_first_while (Char.equal mark) line in
+    String.length line - String.length rest, rest
+  in
+  (* [fence] is the length of the fence that opened the block of code the line
+     is in, 0 outside one. As in CommonMark, a line closes the block only with
+     at least as many backticks and nothing after them: {!fenced} opens with
+     more than the code itself has. *)
+  let rec walk offset fence collected collected_count heading_total =
     if offset >= total then List.rev collected, heading_total
     else
       let stop = line_end offset in
       let line = String.sub text offset (stop - offset) in
-      let line_len = String.length line in
-      let fence_line = String.starts_with ~prefix:"```" line in
       let heading =
-        (not in_fence) && (not fence_line)
+        fence = 0
         &&
-        let rec hashes i =
-          if i < line_len && Char.equal line.[i] '#' then hashes (i + 1) else i
-        in
-        let count = hashes 0 in
-        count >= 1 && count <= 6 && count < line_len && Char.equal line.[count] ' '
+        let level, rest = leading '#' line in
+        level >= 1 && level <= 6 && String.starts_with ~prefix:" " rest
+      in
+      let fence =
+        let ticks, rest = leading '`' line in
+        if fence = 0 then if ticks >= shortest_fence then ticks else 0
+        else if ticks >= fence && String_util.is_blank rest then 0
+        else fence
       in
       let collected, collected_count =
         if heading && collected_count < outline_max_entries then
@@ -593,10 +607,9 @@ let document_outline text =
         else collected, collected_count
       in
       let heading_total = if heading then heading_total + 1 else heading_total in
-      let in_fence = if fence_line then not in_fence else in_fence in
-      walk (stop + 1) in_fence collected collected_count heading_total
+      walk (stop + 1) fence collected collected_count heading_total
   in
-  walk 0 false [] 0 0
+  walk 0 0 [] 0 0
 
 let outline_block text =
   match document_outline text with

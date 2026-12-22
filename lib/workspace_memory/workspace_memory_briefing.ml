@@ -9,6 +9,7 @@ type building =
   ; contract : string
   }
 type t = { published : publication option; building : building option }
+let equal (left : t) right = left = right
 type observation = Missing | Current of summary | Stale of summary
 type key = string * string
 
@@ -89,13 +90,6 @@ let publishes ~keys ~contract t =
   | None -> false
   | Some published -> String.equal published.contract contract && published.keys = keys
 
-let needs_refresh ~sources ~contract t =
-  match sources with
-  | [] -> false
-  | _ :: _ ->
-    Result.is_error (validate_sources sources)
-    || not (publishes ~keys:(source_keys sources) ~contract t)
-
 let start_pass ~entries ~target ~contract (published : publication option) =
   let previous = match published with
     | Some previous when String.equal previous.contract contract
@@ -103,14 +97,13 @@ let start_pass ~entries ~target ~contract (published : publication option) =
     | Some _ | None -> None in
   let previous_keys = match previous with
     | None -> Keys.empty | Some previous -> Keys.of_list previous.keys in
-  { target
-  ; remaining =
-      List.filter_map
-        (fun { key; source } -> if Keys.mem key previous_keys then None else Some source)
-        entries
-  ; text = Option.map (fun (previous : publication) -> previous.text) previous
-  ; contract
-  }
+  let unread = List.filter (fun { key; _ } -> not (Keys.mem key previous_keys)) entries in
+  ( { target
+    ; remaining = List.map (fun entry -> entry.source) unread
+    ; text = Option.map (fun (previous : publication) -> previous.text) previous
+    ; contract
+    }
+  , unread )
 
 let model_input previous selected = `Assoc
   ["previous_summary", (match previous with None -> `Null | Some text -> `String text);
@@ -141,13 +134,13 @@ let prepare ~sources ~contract ~render =
       if not (nonblank contract) then Error "briefing contract must be nonblank"
       else
         let start published = start_pass ~entries ~target:keys ~contract published in
-        let building = match t.building with
-          | Some building when pass_is_current ~keys ~contract building -> building
+        let building, selected = match t.building with
+          | Some building when pass_is_current ~keys ~contract building ->
+            building, List.map entry building.remaining
           | Some _ -> start None
           | None -> start t.published in
         let state = { t with building = Some building } in
-        let* batch =
-          render_batch ~render ~state ~selected:(List.map entry building.remaining) ~remaining:[] in
+        let* batch = render_batch ~render ~state ~selected ~remaining:[] in
         Ok (Prepared batch)
 
 let select ~render batch ~count =

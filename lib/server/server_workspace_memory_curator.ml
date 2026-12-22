@@ -13,15 +13,18 @@ module Outcome = Exact_lane_slot_outcome
 module Visit = Exact_lane_slot_visit
 open Result.Syntax
 
-(* Writes and short file calls. A system thread runs them to their end, also
-   when the pass is cancelled. *)
+(* Writes, short file calls, and the read of every Keeper's Memory files, which
+   is hundreds of them: from a pool worker each would be handed back to a
+   system thread. A system thread runs them to their end, also when the pass is
+   cancelled. *)
 let io work = Systhread_host.run ~label:"workspace-curator-io" work
 
 (* Work that parses the whole shared ledger, compares it or renders its
    entries. The ledger holds thousands of them: on the caller's fiber this kept
-   the server's own domain from every request, for 3.6 s in one measured pass
-   (2026-12-22), and under {!io} it keeps the domain that all other file calls
-   share. A cancelled pass drops it, so it must not write. *)
+   the server's own domain from every request, for 3.6 s by the clock in one
+   pass (2026-12-22, load average about 700), and under {!io} it keeps the
+   domain that all other file calls share. A cancelled pass drops it, so it
+   must not write. *)
 let compute work =
   Domain_pool_ref.submit_cpu_or_inline ~name:"workspace-curator-compute" work
 let raw_excerpt = Keeper_exact_flow_detail.raw_response_excerpt
@@ -961,22 +964,26 @@ let run_briefing ~base_path ~(owner : owner) ~woken_by =
   match
     compute (fun () ->
       let* ledger = Ledger.load ~base_path in
-      let* state = Briefing.load ~directory in
+      let* read = Briefing.load ~directory in
       let prepare = Briefing.prepare ~sources:(Ledger.briefing_sources ledger) ~contract ~render in
-      let* preparation = prepare state in
-      Ok (prepare, preparation))
+      let* preparation = prepare read in
+      Ok (read, preparation, prepare))
   with
   | Error detail -> Briefing_failed detail
-  | Ok (_, Briefing.Unchanged) ->
+  | Ok (_, Briefing.Unchanged, _) ->
     no_pass ();
     Briefing_idle
-  | Ok (prepare, (Briefing.Cleanup _ | Briefing.Prepared _)) ->
+  | Ok (read, ((Briefing.Cleanup _ | Briefing.Prepared _) as preparation), prepare) ->
     let step = ref None in
     (match
        publish_if_current owner ~epoch (fun () ->
          io (fun () ->
            Briefing.update ~directory (fun current ->
-             let* prep = prepare current in
+             (* This owner writes the state, so it is nearly always the one read
+                above, whose request is made. *)
+             let* prep =
+               if Briefing.equal current read then Ok preparation else prepare current
+             in
              step := Some prep;
              match prep with
              | Briefing.Unchanged -> Ok current

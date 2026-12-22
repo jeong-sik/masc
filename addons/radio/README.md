@@ -1265,11 +1265,16 @@ Run a report from the same package revision when judging a recorded run.
 ### Recording search and selection binary
 
 Pass `--recording <path to masc-radio-recording>` when publishing (or starting
-the worker directly) to pin the Rocq-proved `masc-radio-recording` executable
-used for recording search planning and candidate selection. When omitted, the
-worker discovers `masc-radio-recording` on `PATH` and falls back to its built-in
-Python matcher if the binary is unavailable or stops answering. `/health`
-reports whether the recording decider is active via `"recording_decider"`.
+the worker directly) to pin the `masc-radio-recording` executable, whose rules
+are extracted from Rocq. When omitted, the worker looks for it on `PATH`.
+
+The program plans the catalogue searches for a YouTube track and says which
+Apple Music or Spotify result is the same recording. It also picks the song of
+an Apple Music storefront. Nothing else makes these choices: while the program
+is missing or does not answer, the track keeps only the recordings it already
+has. A storefront is asked about again at the next request, a track after 15
+minutes. The worker logs an error at start if the program is missing, and
+`/health` reports whether it runs via `"recording_decider"`.
 
 ### Waiting for station material
 

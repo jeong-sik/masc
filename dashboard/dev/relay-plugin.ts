@@ -1,10 +1,16 @@
 import { dirname, relative, resolve, sep } from 'node:path'
+import { Kind } from 'graphql/language/kinds.js'
+import { parse } from 'graphql/language/parser.js'
+import { Source } from 'graphql/language/source.js'
 import ts from 'typescript'
 import type { Plugin } from 'vite'
 import project from '../package.json' with { type: 'json' }
 
 const RELAY_PACKAGES = new Set(['react-relay', 'relay-runtime'])
-const DEFINITION_RE = /^\s*(?:query|mutation|subscription|fragment)\s+([A-Za-z_][A-Za-z0-9_]*)\b/
+const RELAY_TAG = 'graphql'
+// A letter in an ES module can be escaped as itself, as a Unicode or
+// hex escape, or separated from its neighbours by a line continuation.
+const TAG_ESCAPE = new RegExp(String.raw`\\[${RELAY_TAG}ux\r\n\u2028\u2029]`)
 
 function normalizePosix(filePath: string): string {
   return filePath.split(sep).join('/').replace(/\\/g, '/')
@@ -15,151 +21,113 @@ function toRelativeImport(fromFile: string, toFile: string): string {
   return rel.startsWith('.') ? rel : `./${rel}`
 }
 
-function stripLeadingGraphqlComments(text: string): string {
-  return text.replace(/^(?:\s|#[^\r\n]*)*/, '')
+function relayImports(source: ts.SourceFile) {
+  const imports = new Map<string, ts.ImportSpecifier>()
+  for (const node of source.statements) {
+    if (!ts.isImportDeclaration(node) || node.importClause?.isTypeOnly
+      || !ts.isStringLiteral(node.moduleSpecifier) || !RELAY_PACKAGES.has(node.moduleSpecifier.text)) continue
+    const named = node.importClause?.namedBindings
+    if (!named || !ts.isNamedImports(named)) continue
+    for (const spec of named.elements) {
+      if (!spec.isTypeOnly && (spec.propertyName ?? spec.name).text === RELAY_TAG) {
+        imports.set(spec.name.text, spec)
+      }
+    }
+  }
+  return imports
 }
 
-/**
- * Replaces `graphql\`...\`` tagged template literals with static imports of
- * Relay compiler's generated TypeScript artifacts in `src/__generated__/`.
- *
- * Uses the TypeScript AST directly (no Babel toolchain required) because the
- * dashboard writes zero JSX and builds with `htm` + Vite.
- */
+// Only local binding matters. The import declaration and its uses can be
+// resolved without loading any other file in the application.
+function localSymbols(source: ts.SourceFile) {
+  const options: ts.CompilerOptions = {
+    target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext,
+    noLib: true, noResolve: true, types: [],
+  }
+  const host = ts.createCompilerHost(options)
+  host.getSourceFile = file => file === source.fileName ? source : undefined
+  return ts.createProgram([source.fileName], options, host).getTypeChecker()
+}
+
+function definitionName(node: ts.TemplateLiteral, id: string): string {
+  if (!ts.isNoSubstitutionTemplateLiteral(node)) {
+    throw new Error(`Relay graphql template in ${id} must not contain interpolations.`)
+  }
+  const { definitions } = parse(new Source(node.rawText ?? node.text, id), { noLocation: true })
+  const definition = definitions[0]
+  if (definitions.length !== 1 || !definition
+    || (definition.kind !== Kind.OPERATION_DEFINITION && definition.kind !== Kind.FRAGMENT_DEFINITION)
+    || !definition.name) {
+    throw new Error(`Expected a single named GraphQL operation or fragment in ${id}.`)
+  }
+  return definition.name.value
+}
+
+/** Resolve imported tags and replace each with its compiler artifact. */
 export function transformRelayGraphql(
   code: string,
   id: string,
   artifactDir: string,
 ): { code: string; map: null } | undefined {
-  // Broad fast path: supports aliased imports (`import { graphql as gql }`)
-  // and whitespace/comments between tag identifier and backtick.
-  if (!code.includes('graphql')) return undefined
+  if (!code.includes('`')) return undefined
+  // Every named import lies between an import and a from. Search the
+  // widest possible interval, including escaped names. Only the AST
+  // can narrow it down (a regex can contain e.g. a backtick).
+  const start = code.indexOf('import')
+  const end = code.lastIndexOf('from')
+  if (start === -1 || end <= start) return undefined
+  const names = code.slice(start, end)
+  if (!names.includes(RELAY_TAG) && !TAG_ESCAPE.test(names)) return undefined
+  const source = ts.createSourceFile(id, code, {
+    languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone,
+  })
+  const tags = relayImports(source)
+  if (!tags.size) return undefined
 
-  const source = ts.createSourceFile(
-    id,
-    code,
-    ts.ScriptTarget.Latest,
-    true,
-    id.endsWith('.tsx') || id.endsWith('.jsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  )
-
-  const graphqlTags = new Set<string>()
-  const allIdentifiers = new Set<string>()
-
-  function collectImports(node: ts.Node) {
+  const identifiers = new Set<string>()
+  const uses: Array<{ node: ts.TaggedTemplateExpression; binding: ts.ImportSpecifier }> = []
+  let needsBinding = false
+  function visit(node: ts.Node) {
     if (ts.isIdentifier(node)) {
-      allIdentifiers.add(node.text)
+      const name = node.text
+      if (name.startsWith('__mascRelay_')) identifiers.add(name)
+      const tag = tags.get(name)
+      // A shadowing declaration needs an identifier outside tag position.
+      // Only the TypeScript binder decides whether such a name shadows a use.
+      if (tag && node !== tag.name && node !== tag.propertyName) needsBinding = true
+      return
     }
-    if (
-      ts.isImportDeclaration(node)
-      && !node.importClause?.isTypeOnly
-      && ts.isStringLiteral(node.moduleSpecifier)
-      && RELAY_PACKAGES.has(node.moduleSpecifier.text)
-    ) {
-      const named = node.importClause?.namedBindings
-      if (named && ts.isNamedImports(named)) {
-        for (const spec of named.elements) {
-          if (!spec.isTypeOnly && (spec.propertyName?.text ?? spec.name.text) === 'graphql') {
-            graphqlTags.add(spec.name.text)
-          }
-        }
+    if (ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag)) {
+      const binding = tags.get(node.tag.text)
+      if (binding) {
+        uses.push({ node, binding })
+        node.typeArguments?.forEach(visit)
+        visit(node.template)
+        return
       }
     }
-    ts.forEachChild(node, collectImports)
+    ts.forEachChild(node, visit)
   }
-  collectImports(source)
-
-  if (graphqlTags.size === 0) return undefined
-
-  const edits: { start: number; end: number; text: string }[] = []
+  visit(source)
+  if (!uses.length) return undefined
+  const checker = needsBinding ? localSymbols(source) : null
   const imports: string[] = []
+  const parts: string[] = []
+  let offset = 0
   let counter = 0
-
-  function addBindingNames(name: ts.BindingName, target: Set<string>) {
-    if (ts.isIdentifier(name)) {
-      target.add(name.text)
-      return
-    }
-    for (const el of name.elements) {
-      if (ts.isBindingElement(el)) addBindingNames(el.name, target)
-    }
+  for (const { node, binding } of uses) {
+    if (checker && !checker.getSymbolAtLocation(node.tag)?.declarations?.includes(binding)) continue
+    const name = definitionName(node.template, id)
+    let ident: string
+    do { ident = `__mascRelay_${name}_${counter++}` } while (identifiers.has(ident))
+    const path = toRelativeImport(id, resolve(artifactDir, `${name}.graphql.ts`))
+    imports.push(`import ${ident} from ${JSON.stringify(path)};`)
+    parts.push(code.slice(offset, node.getStart(source)), ident)
+    offset = node.end
   }
-
-  function visit(node: ts.Node, shadowed: ReadonlySet<string>) {
-    if (
-      ts.isTaggedTemplateExpression(node)
-      && ts.isIdentifier(node.tag)
-      && graphqlTags.has(node.tag.text)
-      && !shadowed.has(node.tag.text)
-    ) {
-      if (!ts.isNoSubstitutionTemplateLiteral(node.template)) {
-        throw new Error(`Relay graphql template in ${id} must not contain interpolations.`)
-      }
-      const match = DEFINITION_RE.exec(stripLeadingGraphqlComments(node.template.text))
-      if (!match || !match[1]) {
-        throw new Error(`Could not determine GraphQL operation or fragment name in ${id}.`)
-      }
-      const defName = match[1]
-      let ident = `__mascRelay_${defName}_${counter++}`
-      while (allIdentifiers.has(ident)) {
-        ident = `__mascRelay_${defName}_${counter++}`
-      }
-      allIdentifiers.add(ident)
-      const target = resolve(artifactDir, `${defName}.graphql.ts`)
-      const specifier = toRelativeImport(id, target)
-      imports.push(`import ${ident} from ${JSON.stringify(specifier)};`)
-      edits.push({
-        start: node.getStart(source),
-        end: node.end,
-        text: ident,
-      })
-      return
-    }
-
-    let nextShadowed = shadowed
-    if (
-      ts.isFunctionLike(node)
-      || ts.isBlock(node)
-      || ts.isForStatement(node)
-      || ts.isForInStatement(node)
-      || ts.isForOfStatement(node)
-      || ts.isCatchClause(node)
-    ) {
-      const local = new Set<string>(shadowed)
-      if (ts.isFunctionLike(node)) {
-        if (node.name && ts.isIdentifier(node.name)) local.add(node.name.text)
-        for (const param of node.parameters) addBindingNames(param.name, local)
-      }
-      if (ts.isCatchClause(node) && node.variableDeclaration) {
-        addBindingNames(node.variableDeclaration.name, local)
-      }
-      if (ts.isBlock(node)) {
-        for (const stmt of node.statements) {
-          if (ts.isVariableStatement(stmt)) {
-            for (const decl of stmt.declarationList.declarations) addBindingNames(decl.name, local)
-          } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name) {
-            local.add(stmt.name.text)
-          }
-        }
-      }
-      if (local.size !== shadowed.size) nextShadowed = local
-    }
-
-    ts.forEachChild(node, (child) => visit(child, nextShadowed))
-  }
-  visit(source, new Set<string>())
-
-  if (edits.length === 0) return undefined
-
-  const ordered = [...edits].sort((a, b) => b.start - a.start || b.end - a.end)
-  let output = code
-  for (const edit of ordered) {
-    output = output.slice(0, edit.start) + edit.text + output.slice(edit.end)
-  }
-  return {
-    code: `${imports.join('\n')}\n${output}`,
-    map: null,
-  }
+  if (!imports.length) return undefined
+  parts.push(code.slice(offset))
+  return { code: `${imports.join('\n')}\n${parts.join('')}`, map: null }
 }
 
 export function dashboardRelayPlugin(): Plugin {

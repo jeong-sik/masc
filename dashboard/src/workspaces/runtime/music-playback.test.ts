@@ -436,12 +436,12 @@ it('takes in a recording that was changed elsewhere once the edit here is undone
   part('undo').click()
   await vi.waitFor(() => expect(part('gain').value).toBe('-3'))
   for (let times = 0; times < 2; times++) {
-    field('message').textContent = ''
     part('redo').click()
     expect(part('gain').value).toBe('-6')
     expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
     part('undo').click()
     expect(part('gain').value).toBe('-3')
+    expect(field('message').textContent).toBe('')
     expect(field('saved').textContent).toBe('저장됨')
   }
 })

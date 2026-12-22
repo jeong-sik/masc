@@ -1704,6 +1704,7 @@ export function mountStudio(host, bridge) {
   listen(ui.copyNotes, copyNotes)
   listen(ui.pasteNotes, pasteNotes)
   listen(ui.repeatNotes, repeatNotes)
+  const lackingMessage = '다시 실행한 편집과 합칠 수 없어, 다른 곳에서 저장한 변경을 뺐습니다. 실행 취소로 되돌릴 수 있습니다.'
   function undo(from, to) {
     if (!busy && from.length) {
       stopTake()
@@ -1711,7 +1712,8 @@ export function mountStudio(host, bridge) {
       draft = from.pop()()
       render()
       if (song.kind !== 'audio') refreshSound()
-      if (from === future && draft.lacking) message('다시 실행한 편집과 합칠 수 없어, 다른 곳에서 저장한 변경을 뺐습니다. 실행 취소로 되돌릴 수 있습니다.')
+      if (draft.lacking) message(lackingMessage)
+      else if (ui.message.textContent === lackingMessage) message('')
       // A save that did not go together with the edits here comes in once they are gone.
       if (refused && !dirty()) {
         refused = undefined

@@ -12,19 +12,35 @@ type item = private
   ; bytes : string }
 
 type batch
-type limit = Total_bytes
 val empty : batch
-val add : batch -> pending -> (batch, limit) result
 val count : batch -> int
+(** Number of readable files ready to send. *)
+
+val has_files : batch -> bool
+(** Include unavailable attachments when explaining an approval wait.
+    Deliberately excluded references alone do not warrant a notice. *)
+
 val items : base_path:string -> keeper_name:string -> batch -> item list
 (** Apply the Keeper's current masking policy once per batch at settlement.
-    Ordered by first appearance. Repeated content can add a missing title.
-    [add] enforces the total-byte limit across all batches of the reply.
+    Ordered by first appearance across aliases, even when a later read
+    recovers a missing file. Repeated content can add a missing title.
     Each transport enforces its own file count per request. *)
 
 type resolution = Ready of pending | Excluded | Unavailable of string
 (** An [Excluded] file is private and never announced. An [Unavailable]
     file must be accounted for if its attempt settles. *)
+
+val collect : batch -> token:string -> resolution -> batch
+(** Repeated failures for one reference count once per attempt. An
+    attachment ID and its hash share a reference. A voice token and an
+    attachment ID count separately until a successful clip read links
+    them. A later read or policy exclusion clears a provisional failure
+    for that reference. An excluded reference cannot erase a byte-limit
+    refusal for authorized content. The byte limit applies across all
+    requests in the reply. *)
+
+val refusals : batch -> string list
+(** Outstanding file failures in first-observed order, without identifiers. *)
 
 val extract_local_media_token_from_url : ?base_url:string -> string -> string option
 val reply_attachment :
@@ -33,7 +49,7 @@ val load_local_audio_clip :
   batch:batch -> base_path:string -> keeper_name:string -> message_text:string -> string -> resolution
 
 val status_text : has_files:bool -> Keeper_chat_blocks.status_kind -> string
-(** Only an approval wait with actual queued files mentions withholding.
+(** An approval wait explains files withheld or unavailable this attempt.
     Includes no names, URLs or private approval details. *)
 
 type loss = Not_sent | Unconfirmed

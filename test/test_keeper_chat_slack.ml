@@ -3378,6 +3378,15 @@ let test_local_media_delivery () =
        let missing_voice = E.Audio_block
            { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
            ; message_text = "not stored"; duration_sec = None } in
+       let groups = ref [] in
+       let on_upload (report : Masc.Connector_upload.t) =
+         groups := (report.required, report.count, report.status) :: !groups in
+       let image = E.Image_block { url = base_url ^ local_url; caption = None } in
+       ignore (run_with ~base_url ~upload_files:no_upload ~on_upload
+         [started; made meta.id; delta; image; missing_voice; missing_voice;
+          reply_details "Here."; run_finished]);
+       check bool "two missing supplementary files despite five events" true
+         (!groups = [false, 1, Connector_laws.Unshared; false, 1, Unshared]);
        List.iter (fun event ->
          List.iter (fun (details, body) ->
            let receipts = ref [] in

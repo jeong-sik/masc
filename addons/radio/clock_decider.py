@@ -1,51 +1,175 @@
 """One masc-radio-decide process, asked one line at a time.
 
-Stage 1 of the radio core RFC (#60381): the clock still chooses in Python and
-only records what the model would choose. Each question has one deadline.
-An interrupted exchange retires its process before the next one can start.
-A program with an incompatible greeting is never asked.
+The radio core RFC (#60381 §6.2) starts what the program answers, so nothing may
+run between a question and its answer. `ask` therefore blocks the event loop, for
+at most its timeout: a late answer is the program's own delay, never other work of
+the station. Only an exchange blocks. `ask` never waits for a program to start. It
+answers `starting`, and a later question looks again.
 """
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine
+import contextlib
+from dataclasses import dataclass
+import errno
 import logging
+import socket
+import subprocess
+import time
 
 from clock_model import Action, Refusal, Request, Unanswered, answer, same_names
 from models import STATION_HANDSHAKE_TIMEOUT
-from stdio_decider import ExchangeFailure, StdioLineProcess, exchange_line as _exchange
 
 LOG = logging.getLogger("radio.clock")
 
+# The longest line either side sends is the program's list of names, under 1 KiB.
+MAX_LINE_BYTES = 64 * 1024
+# No later attempt can run a program that is missing or not executable.
+NOT_RUNNABLE = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.ENOEXEC, errno.EACCES, errno.EPERM})
 
-class Decider(StdioLineProcess[Unanswered]):
+
+@dataclass(frozen=True, slots=True)
+class Child:
+    process: subprocess.Popen[bytes]
+    # The program's stdin and stdout. The event loop never reads it.
+    link: socket.socket
+
+
+@dataclass(frozen=True, slots=True)
+class Greeting:
+    """Started, but its list of names has not arrived whole."""
+
+    child: Child
+    until: float
+    received: bytes = b""
+
+
+@dataclass(frozen=True, slots=True)
+class Ready:
+    child: Child
+
+
+def exchange(link: socket.socket, line: str, timeout: float) -> bytes:
+    """Send one line and read up to the newline. A closed link ends the reply early.
+
+    A program that has already written something is out of step: no reply is read from it.
+    """
+    until = time.monotonic() + timeout
+    link.setblocking(False)
+    with contextlib.suppress(BlockingIOError):
+        link.recv(MAX_LINE_BYTES)
+        return b""
+    link.settimeout(timeout)
+    link.sendall((line + "\n").encode("utf-8"))
+    reply = b""
+    while not reply.endswith(b"\n") and len(reply) <= MAX_LINE_BYTES:
+        left = until - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        link.settimeout(left)
+        part = link.recv(MAX_LINE_BYTES)
+        if not part:
+            break
+        reply += part
+    return reply
+
+
+class Decider:
     def __init__(self, program: str, *, greeting_timeout: float = STATION_HANDSHAKE_TIMEOUT) -> None:
-        super().__init__(
-            program,
-            name="masc-radio-decide",
-            logger=LOG,
-            greeting_timeout=greeting_timeout,
-            same_names=same_names,
-            not_runnable=Unanswered.NOT_RUNNABLE,
-            other_names=Unanswered.OTHER_NAMES,
-            strict_utf8_greeting=False,
-            spawn_exec=lambda *args, **kwargs: asyncio.create_subprocess_exec(*args, **kwargs),
-            exchange_fn=lambda process, line: _exchange(process, line),
-        )
+        self.program = program
+        self.greeting_timeout = greeting_timeout
+        # `Unanswered` is final: the program is missing, has other names, or this worker closed it.
+        self._state: Greeting | Ready | Unanswered | None = None
+        # Killed, not yet reaped.
+        self._ended: list[subprocess.Popen[bytes]] = []
 
-    def ask(self, request: Request, timeout: float) -> Coroutine[object, object, Action | Refusal | Unanswered]:
-        """Anchor the budget at submission, before the station can run more work in the same tick."""
-        return self._ask_until(request, asyncio.get_running_loop().time() + timeout)
-
-    async def _ask_until(self, request: Request, deadline: float) -> Action | Refusal | Unanswered:
-        reply = await self.request_until(request.line(), deadline, wait_for_start=False)
-        if isinstance(reply, ExchangeFailure):
-            if reply is ExchangeFailure.REFUSED:
-                assert self._refused is not None
-                return self._refused
-            if reply is ExchangeFailure.STARTING:
+    def ready(self) -> Child | Unanswered:
+        """The program if it can answer now, else why not. Starts one if there is none. Never waits."""
+        self._ended = [process for process in self._ended if process.poll() is None]
+        if isinstance(self._state, Greeting):
+            self._state = self._greet(self._state)
+        if self._state is None:
+            self._state = self._launch()
+        match self._state:
+            case Ready(child):
+                return child
+            case Unanswered():
+                return self._state
+            case Greeting() | None:
                 return Unanswered.STARTING
-            if reply is ExchangeFailure.LATE:
-                return Unanswered.LATE
-            return Unanswered.EXITED
-        return answer(reply.decode("utf-8", "replace"))
+
+    def ask(self, request: Request, timeout: float) -> Action | Refusal | Unanswered:
+        child = self.ready()
+        if isinstance(child, Unanswered):
+            return child
+        try:
+            reply = exchange(child.link, request.line(), timeout)
+        except TimeoutError:
+            LOG.warning("masc-radio-decide did not answer within %g s. Starting it again.", timeout)
+            missing = Unanswered.LATE
+        except OSError as exc:
+            LOG.warning("masc-radio-decide stopped answering (%s). Starting it again.", type(exc).__name__)
+            missing = Unanswered.EXITED
+        else:
+            if reply.endswith(b"\n"):
+                return answer(reply.decode("utf-8", "replace"))
+            LOG.warning("masc-radio-decide stopped answering or wrote a line of its own. Starting it again.")
+            missing = Unanswered.EXITED
+        # Replies carry no number. What this program still sends would answer the next question.
+        self._end(child)
+        self._state = None
+        return missing
+
+    def _launch(self) -> Greeting | Unanswered | None:
+        ours, theirs = socket.socketpair()
+        with theirs:
+            try:
+                process = subprocess.Popen([self.program], stdin=theirs.fileno(), stdout=theirs.fileno())
+            except OSError as exc:
+                ours.close()
+                LOG.error("masc-radio-decide cannot run (%s).", type(exc).__name__)
+                return Unanswered.NOT_RUNNABLE if exc.errno in NOT_RUNNABLE else None
+        ours.setblocking(False)
+        return Greeting(Child(process, ours), time.monotonic() + self.greeting_timeout)
+
+    def _greet(self, greeting: Greeting) -> Greeting | Ready | Unanswered | None:
+        """Read the part of the greeting that has arrived, without waiting for more."""
+        child, received = greeting.child, greeting.received
+        ended = False
+        try:
+            while not received.endswith(b"\n") and len(received) <= MAX_LINE_BYTES and not ended:
+                part = child.link.recv(MAX_LINE_BYTES)
+                received += part
+                ended = not part
+        except BlockingIOError:
+            if time.monotonic() < greeting.until:
+                return Greeting(child, greeting.until, received)
+            LOG.warning("masc-radio-decide timed out naming its keys. A later question can retry.")
+            self._end(child)
+            return None
+        except OSError as exc:
+            LOG.warning("masc-radio-decide greeting failed (%s). A later question can retry.", type(exc).__name__)
+            self._end(child)
+            return None
+        if not received.endswith(b"\n"):
+            LOG.error("masc-radio-decide did not supply a complete greeting.")
+            self._end(child)
+            return Unanswered.NOT_RUNNABLE
+        if not same_names(received.decode("utf-8", "replace")):
+            LOG.error("masc-radio-decide names other keys or values than this worker.")
+            self._end(child)
+            return Unanswered.OTHER_NAMES
+        return Ready(child)
+
+    def _end(self, child: Child) -> None:
+        child.link.close()
+        with contextlib.suppress(ProcessLookupError):
+            child.process.kill()
+        self._ended.append(child.process)
+
+    async def close(self) -> None:
+        if isinstance(self._state, Greeting | Ready):
+            self._end(self._state.child)
+        self._state = Unanswered.EXITED
+        while self._ended:
+            await asyncio.to_thread(self._ended.pop().wait)

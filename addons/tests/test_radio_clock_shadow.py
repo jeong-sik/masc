@@ -8,8 +8,9 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
@@ -65,10 +66,11 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
                            "        print('{\"action\":\"queue\"}', flush=True)\n")
         program.chmod(0o700)
         self.air.shadow = ClockShadow(Decider(str(program)), self.home / "state")
-        await self.air.shadow.decider.start()
+        async with asyncio.timeout(5):
+            while self.air.shadow.decider.ready() is Unanswered.STARTING:
+                await asyncio.sleep(0.005)
 
-    async def lines(self, channel="main"):
-        await self.air.shadow.settled()
+    def lines(self, channel="main"):
         path = self.home / "state" / LOG_NAME
         rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         return [row for row in rows if row["channel"] == channel]
@@ -112,7 +114,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(reading.world.head, Head.READY)
         await self.air.tick()
         self.assertEqual(self.store.current_segment(channel.id)["id"], song["id"])
-        event = (await self.lines())[-1]
+        event = self.lines()[-1]
         self.assertEqual((event["started"]["air"], event["python"]), ("song", "queue"))
 
     async def test_a_presenter_line_is_recorded_with_the_model_choice_and_the_state(self):
@@ -120,7 +122,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         started = self.store.current_segment("main")
         self.assertEqual(started["kind"], SegmentKind.VOICE)
-        first = (await self.lines())[0]
+        first = self.lines()[0]
         self.assertEqual((first["python"], first["model"]), ("queue", "queue"))
         self.assertEqual(first["started"]["id"], started["id"])
         state = first["world"]
@@ -129,37 +131,26 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         sent = json.loads(self.asked.read_bytes().splitlines()[0])
         self.assertEqual(sent, {"served": first["served"], "world": first["world"]})
 
-    async def test_an_interrupted_tick_reaps_its_answer_and_keeps_the_original_failure(self):
+    async def test_an_interrupted_tick_asks_nothing_and_keeps_the_original_failure(self):
         shadow = self.air.shadow
-        entered, retired = asyncio.Event(), asyncio.Event()
-
-        async def pending(request, timeout):
-            entered.set()
-            try:
-                await asyncio.Future()
-            finally:
-                retired.set()
 
         async def interrupted(channel, station, now):
             shadow.before(self.air, channel, station, now, None)
-            await entered.wait()
             raise LookupError("no playout")
 
-        with (patch.object(shadow.decider, "ask", pending),
+        with (patch.object(shadow.decider, "ask", side_effect=AssertionError("asked")) as ask,
               patch.object(self.air, "_tick_channel", interrupted)):
             with self.assertRaisesRegex(LookupError, "no playout"):
                 await self.air.tick()
-            await shadow.settled()
-        self.assertTrue(retired.is_set())
-        gap, = await self.lines()
+        ask.assert_not_called()
+        gap, = self.lines()
         self.assertEqual((gap["state_error"], gap["step"]), ("LookupError", "tick"))
         self.now += 1
         await self.air.tick()
-        self.assertIn("model", (await self.lines())[-1])
+        self.assertIn("model", self.lines()[-1])
 
     async def queue_after_silence(self):
         await self.air.tick()
-        await self.air.shadow.settled()
         self.assertIsNone(self.store.current_segment("main"))
         self.now += 1
         track = self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
@@ -176,7 +167,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment("main")["id"], song["id"])
         self.now += 1
         await self.air.tick()
-        rows = await self.lines()
+        rows = self.lines()
         self.assertTrue(any(row.get("state_error") == "LookupError" for row in rows))
         self.assertFalse(any("between_ticks" in row for row in rows))
         self.assertEqual(rows[-1]["python"], "continue")
@@ -196,7 +187,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.store.current_segment("main"))
         self.now += 1
         await self.air.tick()
-        rows = await self.lines()
+        rows = self.lines()
         self.assertTrue(any(row.get("step") == "record" for row in rows))
         self.assertFalse(any("between_ticks" in row for row in rows))
 
@@ -215,93 +206,54 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
             tick.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await tick
-        gap, = await self.lines()
+        gap, = self.lines()
         self.assertEqual((gap["state_error"], gap["step"]), ("CancelledError", "tick"))
         self.assertNotIn("model", gap)
 
-    async def test_record_failure_retires_the_outstanding_decision(self):
+    async def test_a_start_that_cannot_be_read_is_recorded_without_asking(self):
         shadow = self.air.shadow
         station = self.air.config.station
         channel = next(ch for ch in station.channels if ch.id == "main")
-        entered, retired = asyncio.Event(), asyncio.Event()
-
-        async def pending(request, timeout):
-            entered.set()
-            try:
-                await asyncio.Future()
-            finally:
-                retired.set()
-
-        with patch.object(shadow.decider, "ask", pending):
-            shadow.before(self.air, channel, station, self.now, None)
-            await entered.wait()
-            with patch("clock_shadow.taken", side_effect=ValueError("lost start")):
-                shadow.after(self.air, channel.id, self.now)
-            await shadow.settled()
-        self.assertTrue(retired.is_set())
-        fault, = await self.lines()
+        shadow.before(self.air, channel, station, self.now, None)
+        with (patch.object(shadow.decider, "ask") as ask,
+              patch("clock_shadow.taken", side_effect=ValueError("lost start"))):
+            shadow.after(self.air, channel.id, self.now)
+        ask.assert_not_called()
+        fault, = self.lines()
         self.assertEqual((fault["state_error"], fault["step"]), ("ValueError", "record"))
 
-    async def test_cancelling_a_waiter_keeps_the_observation(self):
-        shadow = self.air.shadow
-        station = self.air.config.station
-        channel = next(ch for ch in station.channels if ch.id == "main")
-        entered, release = asyncio.Event(), asyncio.Event()
+    async def test_an_answer_does_not_depend_on_how_long_the_tick_takes(self):
+        budget = self.air.config.station.decide_timeout_seconds
+        choose = self.air._next_air
+        ticks = []
 
-        async def delayed(request, timeout):
-            entered.set()
-            await release.wait()
-            return Action.QUEUE
+        def slow(*args, **kwargs):
+            time.sleep(2 * budget)
+            ticks.append(args)
+            return choose(*args, **kwargs)
 
-        with patch.object(shadow.decider, "ask", delayed):
-            shadow.before(self.air, channel, station, self.now, None)
-            shadow.after(self.air, channel.id, self.now)
-            await entered.wait()
-            waiter = asyncio.create_task(shadow.settled())
-            try:
-                await asyncio.sleep(0)
-                waiter.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await waiter
-            finally:
-                release.set()
-        record, = await self.lines()
-        self.assertEqual(record["model"], "queue")
+        with patch.object(self.air, "_next_air", slow):
+            await self.air.speak(actor="host-a", channel="main", text="틱이 오래 걸려도 답은 옵니다.", consent=True)
+            await self.air.tick()
+        self.assertTrue(ticks)
+        self.assertEqual([(row["python"], row["model"]) for row in self.lines()],
+                         [("queue", "queue"), ("continue", "queue")])
 
-    async def test_one_channel_records_the_cut_between_two_reversed_replies(self):
+    async def test_a_channel_records_choices_cuts_and_faults_in_tick_order(self):
         shadow = self.air.shadow
         st = self.air.config.station
         ch = next(ch for ch in st.channels if ch.id == "main")
-        first, second, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
-
-        async def reversed_answers(request, timeout):
-            if not first.is_set():
-                first.set()
-                await release.wait()
-                return Action.QUEUE
-            second.set()
-            return Action.SILENCE
-
         segment = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=30, now=self.now)
-        with patch.object(shadow.decider, "ask", reversed_answers):
-            try:
-                shadow.before(self.air, ch, st, self.now, None)
-                self.store.start_segment(segment["id"], self.now)
-                shadow.after(self.air, ch.id, self.now)
-                await first.wait()
-                self.store.finish_segment(segment["id"], now=self.now + 1)
-                shadow.between(self.air, ch.id, self.now + 1)
-                shadow.before(self.air, ch, st, self.now + 2, None)
-                shadow.after(self.air, ch.id, self.now + 2)
-                await second.wait()
-                shadow._error(self.now + 3, "main", "read", ValueError("gap"))
-                shadow._error(self.now + 3, "cinema", "read", OSError("remote channel"))
-                # An unresolved main answer must not delay the other station.
-                other = [json.loads(line) for line in shadow.path.read_text().splitlines()]
-                self.assertTrue(any(row.get("state_error") == "OSError" for row in other))
-            finally:
-                release.set()
-        rows = await self.lines()
+        with patch.object(shadow.decider, "ask", side_effect=[Action.QUEUE, Action.SILENCE]):
+            shadow.before(self.air, ch, st, self.now, None)
+            self.store.start_segment(segment["id"], self.now)
+            shadow.after(self.air, ch.id, self.now)
+            self.store.finish_segment(segment["id"], now=self.now + 1)
+            shadow.between(self.air, ch.id, self.now + 1)
+            shadow.before(self.air, ch, st, self.now + 2, None)
+            shadow.after(self.air, ch.id, self.now + 2)
+            shadow._error(self.now + 3, "main", "read", ValueError("gap"))
+        rows = self.lines()
         self.assertEqual([row["at"] for row in rows], [self.now + i for i in range(4)])
         self.assertEqual(rows[0]["model"], "queue")
         self.assertEqual(rows[1]["between_ticks"]["was"], segment["id"])
@@ -309,16 +261,14 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[3]["state_error"], "ValueError")
 
     async def test_a_pair_is_recorded_once_until_it_changes(self):
-        # Speaking into an empty queue can run the first tick itself.
-        # Supply the same answer from that first decision through the last.
-        with patch.object(self.air.shadow.decider, "ask", new_callable=AsyncMock,
-                          return_value=Action.QUEUE):
+        # A busy machine can delay the program. Supply the same answer throughout.
+        with patch.object(self.air.shadow.decider, "ask", return_value=Action.QUEUE):
             await self.air.speak(actor="host-a", channel="main", text="잠깐 이야기하고 갈게요.", consent=True)
             await self.air.tick()
             for _ in range(3):
                 self.now += 1
                 await self.air.tick()
-        self.assertEqual([(row["python"], row["model"]) for row in (await self.lines())],
+        self.assertEqual([(row["python"], row["model"]) for row in self.lines()],
                          [("queue", "queue"), ("continue", "queue")])
 
     async def test_a_missed_deadline_and_recovery_are_distinct_pairs(self):
@@ -326,11 +276,11 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         station = self.air.config.station
         channel = next(ch for ch in station.channels if ch.id == "main")
         replies = [Action.QUEUE, Unanswered.LATE, Unanswered.LATE, Unanswered.STARTING, Action.QUEUE]
-        with patch.object(shadow.decider, "ask", new_callable=AsyncMock, side_effect=replies):
+        with patch.object(shadow.decider, "ask", side_effect=replies):
             for _ in replies:
                 shadow.before(self.air, channel, station, self.now, None)
                 shadow.after(self.air, channel.id, self.now)
-        self.assertEqual([row["model"] for row in (await self.lines())],
+        self.assertEqual([row["model"] for row in self.lines()],
                          ["queue", {"unanswered": "late"}, {"unanswered": "starting"}, "queue"])
 
     async def test_timed_agreement_keeps_each_occurrence_and_start(self):
@@ -338,7 +288,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         station = self.air.config.station
         channel = next(ch for ch in station.channels if ch.id == "main")
         reading = world(self.air, channel, station, self.now, None, None)
-        with patch.object(shadow.decider, "ask", new_callable=AsyncMock, return_value=Action.TIMED):
+        with patch.object(shadow.decider, "ask", return_value=Action.TIMED):
             for slot, paid, item, label in (
                     (10, True, "a", "ad"), (10, True, "a", "ad"),
                     (10, True, "b", "bumper"), (10, False, "b", "bumper"),
@@ -352,9 +302,8 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
                 with (patch.object(self.store, "current_segment", return_value=current),
                       patch.object(self.store, "station_play", return_value=start)):
                     shadow.after(self.air, channel.id, self.now)
-                await shadow.settled()
                 self.now += 1
-        rows = await self.lines()
+        rows = self.lines()
         self.assertEqual([(r["world"]["occurrence"]["slot"], r["world"]["occurrence"]["paid"],
                            r["started"]["id"], r["started"]["station"]) for r in rows],
                          [(10, True, "a", "ad"), (10, True, "b", "bumper"), (10, False, "b", "bumper"),
@@ -389,7 +338,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         with (patch.object(self.store, "current_segment", return_value=current),
               patch.object(self.store, "station_play", side_effect=plays)):
             shadow.after(self.air, channel.id, self.now)
-        item, = await self.lines()
+        item, = self.lines()
         self.assertEqual((item["python"], item["started"]["air"], item["started"]["station"]),
                          ("report", "report", "weather"))
 
@@ -398,7 +347,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         station = self.air.config.station
         channel = next(ch for ch in station.channels if ch.id == "main")
         reading = world(self.air, channel, station, self.now, None, None)
-        with patch.object(shadow.decider, "ask", new_callable=AsyncMock, return_value=Action.REPORT):
+        with patch.object(shadow.decider, "ask", return_value=Action.REPORT):
             for left in (199, 198, 200, 201):
                 state = replace(reading.world, left=left, song=200, report=30)
                 tick = replace(reading, world=state, bound=Deadline.TIMED_MINUTE, asked_ahead=False)
@@ -408,9 +357,8 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
                                "channel": channel.id, "ends_at": self.now + 200}
                     with patch.object(self.store, "current_segment", return_value=current):
                         shadow.after(self.air, channel.id, self.now)
-                await shadow.settled()
                 self.now += 1
-        observations = await self.lines()
+        observations = self.lines()
         self.assertEqual([(row["world"]["left"], row["world"]["song"]) for row in observations],
                          [(199, 200), (200, 200)])
         self.assertTrue(all(row["bound"] == "timed_minute" and row["python"] == "song"
@@ -447,7 +395,6 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         full = False
         self.now += 1
         await self.air.tick()
-        await shadow.settled()
         damaged, fault, *later = shadow.path.read_bytes().splitlines()
         self.assertEqual(damaged, cut)
         with self.assertRaises(ValueError):
@@ -493,7 +440,6 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         shadow = self.air.shadow
         shadow.path.write_bytes(b'{"at":1,"channel":"main"')
         await self.air.tick()
-        await shadow.settled()
         damaged, *later = shadow.path.read_bytes().splitlines()
         self.assertEqual(damaged, b'{"at":1,"channel":"main"')
         pairs = [json.loads(raw) for raw in later]
@@ -507,17 +453,16 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
                 await self.air.tick()
             self.now += 1
             await self.air.tick()
-        self.assertEqual([row.get("state_error") for row in await self.lines()], ["KeyError"])
+        self.assertEqual([row.get("state_error") for row in self.lines()], ["KeyError"])
 
     async def test_write_gap_is_visible_before_the_next_successful_choice(self):
         shadow = self.air.shadow
         with patch.object(shadow, "_write", side_effect=OSError("no space")):
             await self.air.tick()
-            await shadow.settled()
         first = self.now
         self.now += 1
         await self.air.tick()
-        rows = await self.lines()
+        rows = self.lines()
         self.assertEqual(rows[0].get("state_error"), "OSError")
         self.assertEqual(rows[0]["at"], first)
         self.assertIn("model", rows[1])
@@ -527,12 +472,12 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
     async def test_write_gap_is_visible_when_the_next_record_is_a_tool_cut(self):
         shadow = self.air.shadow
         await self.air.speak(actor="host-a", channel="main", text="오늘 소식입니다.", consent=True)
+        written = len(self.lines())
         with patch.object(shadow, "_write", side_effect=OSError("no space")):
             await self.air.tick()
-            await shadow.settled()
         await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
         shadow.between(self.air, "main", self.now + 1)
-        rows = await self.lines()
+        rows = self.lines()[written:]
         self.assertEqual(rows[0].get("state_error"), "OSError")
         self.assertIn("between_ticks", rows[1])
 
@@ -540,9 +485,8 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         shadow = self.air.shadow
         with patch.object(shadow, "_write", side_effect=OSError("no space")):
             await self.air.tick()
-            await shadow.settled()
         await shadow.close()
-        self.assertEqual([row.get("state_error") for row in await self.lines()], ["OSError"])
+        self.assertEqual([row.get("state_error") for row in self.lines()], ["OSError"])
 
     async def test_a_tool_cut_between_ticks_is_recorded_and_the_stop_holds_the_channel(self):
         await self.air.speak(actor="host-a", channel="main", text="이 말은 끝까지 못 갑니다.", consent=True)
@@ -551,9 +495,9 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
         self.now += 1
         await self.air.tick()
-        between = [row["between_ticks"] for row in (await self.lines()) if "between_ticks" in row]
+        between = [row["between_ticks"] for row in self.lines() if "between_ticks" in row]
         self.assertEqual(between[0]["was"], cut)
-        self.assertEqual((await self.lines())[-1]["world"]["regime"], "held")
+        self.assertEqual(self.lines()[-1]["world"]["regime"], "held")
 
     async def test_a_fault_in_the_shadow_is_recorded_and_the_clock_still_airs(self):
         await self.air.speak(actor="host-a", channel="main", text="그림자가 넘어져도 방송은 나갑니다.", consent=True)
@@ -563,7 +507,7 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
             await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.VOICE)
         # A fault that repeats every tick is written once.
-        self.assertEqual([row.get("state_error") for row in (await self.lines()) if "state_error" in row],
+        self.assertEqual([row.get("state_error") for row in self.lines() if "state_error" in row],
                          ["KeyError"])
 
     async def test_a_song_after_its_introduction_is_read_once_the_introduction_has_ended(self):
@@ -575,26 +519,22 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.now = self.store.current_segment("main")["ends_at"]
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["track_id"], track["id"])
-        last = (await self.lines())[-1]
+        last = self.lines()[-1]
         self.assertEqual((last["python"], last["world"]["head"], last["world"]["air"]),
                          ("queue", "continues", "nothing"))
 
-    async def test_the_tick_never_waits_for_the_answer(self):
-        answered = asyncio.Event()
+    async def test_a_start_never_waits_for_the_answer(self):
+        on_air = []
 
-        class Slow(Decider):
-            async def ask(self, request: Request, timeout: float):
-                await answered.wait()
+        class Watching(Decider):
+            def ask(decider, request: Request, timeout: float):
+                on_air.append(self.store.current_segment("main"))
                 return Action.QUEUE
 
-        self.air.shadow = ClockShadow(Slow("unused"), self.home / "state")
+        self.air.shadow = ClockShadow(Watching("unused"), self.home / "state")
         await self.air.speak(actor="host-a", channel="main", text="답을 기다리지 않습니다.", consent=True)
         await self.air.tick()
-        self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.VOICE)
-        self.assertFalse((self.home / "state" / LOG_NAME).exists())
-        answered.set()
-        self.assertEqual([(row["python"], row["model"]) for row in (await self.lines())],
-                         [("queue", "queue"), ("continue", "queue")])
+        self.assertEqual(on_air[0]["kind"], SegmentKind.VOICE)
 
     def test_the_clock_choice_is_read_from_the_segment_before_and_after(self):
         playing = {"id": "a", "ends_at": self.now + 30}

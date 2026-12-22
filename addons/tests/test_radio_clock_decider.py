@@ -1,9 +1,12 @@
 """The worker's side of masc-radio-decide: the line it writes and how it treats the process."""
 
 import asyncio
+import errno
 from pathlib import Path
+import select
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -60,204 +63,160 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
 
     def program(self, body: str) -> str:
         path = self.dir / f"decide-{len(list(self.dir.iterdir()))}"
-        path.write_text(f"#!{sys.executable}\nimport sys, time\nNAMES = {names_line()!r}\n{body}\n")
+        path.write_text(f"#!{sys.executable}\nimport json, os, sys, time\nNAMES = {names_line()!r}\n{body}\n")
         path.chmod(0o700)
         return str(path)
+
+    def decider(self, body: str, **options) -> Decider:
+        decider = Decider(self.program(body), **options)
+        self.addAsyncCleanup(decider.close)
+        return decider
+
+    async def settle(self, decider: Decider):
+        """The program or the reason there is none, once it has finished starting."""
+        async with asyncio.timeout(TIMEOUT):
+            while (state := decider.ready()) is Unanswered.STARTING:
+                await asyncio.sleep(0.005)
+        return state
 
     ANSWERS = ("print(NAMES, flush=True)\n"
                "for line in sys.stdin:\n"
                "    print('{\"action\":\"song\"}', flush=True)")
 
-    BY_STATE = ("import json\nprint(NAMES, flush=True)\n"
+    BY_STATE = ("print(NAMES, flush=True)\n"
                 "for line in sys.stdin:\n"
                 "    action = 'song' if json.loads(line)['served'] == 0 else 'silence'\n"
                 "    print(json.dumps({'action':action}), flush=True)")
 
-    async def paused_question(self):
-        decider = Decider(self.program(self.BY_STATE))
-        self.addAsyncCleanup(decider.close)
-        await decider.start()
-        sent = asyncio.Event()
-        resume = asyncio.Event()
+    async def test_each_answer_belongs_to_the_question_before_it(self):
+        decider = self.decider(self.BY_STATE)
+        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+        first = await self.settle(decider)
+        self.assertEqual([decider.ask(Request(served, world()), TIMEOUT) for served in (0, 1, 0)],
+                         [Action.SONG, Action.SILENCE, Action.SONG])
+        self.assertIs(decider.ready(), first)
 
-        async def pause_after_write(process, line):
-            process.stdin.write((line + "\n").encode())
-            await process.stdin.drain()
-            sent.set()
-            await resume.wait()
-            return await process.stdout.readline()
+    async def test_nothing_else_in_the_station_runs_between_a_question_and_its_answer(self):
+        decider = self.decider("print(NAMES, flush=True)\nfor line in sys.stdin:\n    time.sleep(0.05)\n"
+                               "    print('{\"action\":\"song\"}', flush=True)")
+        await self.settle(decider)
+        ran = []
+        asyncio.get_running_loop().call_soon(ran.append, "other work")
+        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+        self.assertEqual(ran, [])
+        await asyncio.sleep(0)
+        self.assertEqual(ran, ["other work"])
 
-        with patch("clock_decider._exchange", pause_after_write):
-            first = asyncio.create_task(decider.ask(Request(0, world()), TIMEOUT))
-            await asyncio.wait_for(sent.wait(), TIMEOUT)
-        return decider, first, resume
+    async def test_a_question_never_waits_for_a_program_that_is_starting(self):
+        decider = self.decider("sys.stdin.read()")
+        began = time.monotonic()
+        for _ in range(20):
+            self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+        self.assertLess(time.monotonic() - began, TIMEOUT)
 
-    async def test_a_question_can_expire_before_the_observer_task_first_runs(self):
-        decider = Decider(self.program(self.BY_STATE))
-        self.addAsyncCleanup(decider.close)
-        await decider.start()
-        loop = asyncio.get_running_loop()
-        # Advance the monotonic clock between submission and the first scheduler turn.
-        with patch.object(loop, "time", return_value=loop.time() - TIMEOUT):
-            question = decider.ask(Request(0, world()), 0.1)
-        with patch("clock_decider._exchange", return_value=b'{"action":"song"}\n') as write:
-            self.assertIs(await question, Unanswered.LATE)
-            write.assert_not_awaited()
-        self.assertIs(await decider.ask(Request(1, world()), TIMEOUT), Action.SILENCE)
+    async def test_a_late_answer_is_missing_and_never_answers_the_next_question(self):
+        body = ("again = os.path.exists(__file__ + '.once')\nopen(__file__ + '.once', 'w').close()\n"
+                "print(NAMES, flush=True)\n"
+                "for line in sys.stdin:\n    again or time.sleep(0.3)\n"
+                "    print(json.dumps({'action': 'silence' if again else 'song'}), flush=True)")
+        decider = self.decider(body)
+        first = await self.settle(decider)
+        began = time.monotonic()
+        self.assertIs(decider.ask(Request(0, world()), 0.1), Unanswered.LATE)
+        self.assertGreaterEqual(time.monotonic() - began, 0.1)
+        self.assertIs(decider.ask(Request(0, world()), 0.1), Unanswered.STARTING)
+        self.assertIsNot(await self.settle(decider), first)
+        # The first program's `song` would arrive here if its pipe were still in use.
+        await asyncio.sleep(0.3)
+        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SILENCE)
+        self.assertIsNotNone(first.process.returncode)
 
-    async def test_cancelled_writer_cannot_donate_its_answer_to_another_channel(self):
-        decider, first, _ = await self.paused_question()
-        first.cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await first
-        await decider.start()
-        self.assertIs(await decider.ask(Request(1, world()), TIMEOUT), Action.SILENCE)
+    async def test_the_budget_covers_a_reply_that_arrives_in_pieces(self):
+        decider = self.decider("print(NAMES, flush=True)\nsys.stdin.readline()\n"
+                               "for part in '{\"action\":\"song\"}':\n    print(part, end='', flush=True)\n"
+                               "    time.sleep(0.05)\nprint(flush=True)\nsys.stdin.read()")
+        await self.settle(decider)
+        began = time.monotonic()
+        self.assertIs(decider.ask(Request(0, world()), 0.2), Unanswered.LATE)
+        # The 17 pieces alone take 0.85 seconds.
+        self.assertLess(time.monotonic() - began, 0.85)
 
-    async def test_a_channel_can_expire_in_the_queue_without_interrupting_the_writer(self):
-        decider, first, resume = await self.paused_question()
-        try:
-            late = await asyncio.wait_for(decider.ask(Request(1, world()), 0.01), TIMEOUT)
-            self.assertIs(late, Unanswered.LATE)
-        finally:
-            resume.set()
-        self.assertIs(await first, Action.SONG)
-        self.assertIs(await decider.ask(Request(1, world()), TIMEOUT), Action.SILENCE)
+    async def test_an_incomplete_reply_is_missing_and_the_program_starts_again(self):
+        for name, body in {
+            "exits": "sys.stdin.readline()",
+            "exits inside its reply": "sys.stdin.readline()\nsys.stdout.write('{\"action\":\"song\"}')",
+            "never ends its line": "sys.stdin.readline()\nwhile True:\n    sys.stdout.write(NAMES)",
+        }.items():
+            with self.subTest(name):
+                decider = self.decider("print(NAMES, flush=True)\n" + body)
+                first = await self.settle(decider)
+                self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+                self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+                self.assertIsNot(await self.settle(decider), first)
 
-    async def test_a_truncated_reply_does_not_count_as_a_complete_record(self):
-        body = "print(NAMES, flush=True)\nsys.stdin.readline()\nsys.stdout.write('{\"action\":\"song\"}')"
-        decider = Decider(self.program(body))
-        self.addAsyncCleanup(decider.close)
-        await decider.start()
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+    async def test_two_lines_for_one_question_are_not_an_answer(self):
+        decider = self.decider("print(NAMES, flush=True)\nfor line in sys.stdin:\n"
+                               "    sys.stdout.write('{\"action\":\"song\"}\\n{\"action\":\"queue\"}\\n')\n"
+                               "    sys.stdout.flush()")
+        await self.settle(decider)
+        self.assertIsInstance(decider.ask(Request(0, world()), TIMEOUT), Refusal)
 
-    async def test_concurrent_starts_share_one_handshake(self):
-        decider = Decider(self.program(self.ANSWERS))
-        spawn = asyncio.create_subprocess_exec
-        children = []
+    async def test_a_line_nobody_asked_for_never_answers_the_next_question(self):
+        say = "print('{\"action\":\"%s\"}', flush=True)\n"
+        decider = self.decider("print(NAMES, flush=True)\nsys.stdin.readline()\n" + say % "song"
+                               + "while not os.path.exists(__file__ + '.go'):\n    time.sleep(0.005)\n"
+                               + say % "queue" + "sys.stdin.read()")
+        first = await self.settle(decider)
+        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+        Path(decider.program + ".go").touch()
+        await asyncio.to_thread(select.select, [first.link], [], [], TIMEOUT)
+        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+        self.assertIsNot(await self.settle(decider), first)
 
-        async def launch(*args, **kwargs):
-            child = await spawn(*args, **kwargs)
-            children.append(child)
-            return child
+    async def test_a_silent_program_is_replaced_after_its_greeting_time(self):
+        body = ("again = os.path.exists(__file__ + '.once')\nopen(__file__ + '.once', 'w').close()\n"
+                "again and print(NAMES, flush=True)\nfor line in sys.stdin:\n"
+                "    print('{\"action\":\"song\"}', flush=True)")
+        decider = self.decider(body, greeting_timeout=1.0)
+        self.assertIs(decider.ready(), Unanswered.STARTING)
+        async with asyncio.timeout(TIMEOUT):
+            while not Path(decider.program + ".once").exists():
+                await asyncio.sleep(0.005)
+        await self.settle(decider)
+        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
 
-        try:
-            with patch("clock_decider.asyncio.create_subprocess_exec", launch):
-                await asyncio.gather(decider.start(), decider.start())
-            self.assertEqual(len(children), 1)
-            self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
-        finally:
-            await decider.close()
-            for child in children:
-                if child.returncode is None:
-                    child.kill()
-                    await child.communicate()
-
-    async def test_close_cannot_publish_an_in_flight_start_or_launch_another(self):
-        decider = Decider(self.program(self.ANSWERS))
-        spawn = asyncio.create_subprocess_exec
-        launched = asyncio.Event()
-        release = asyncio.Event()
-
-        async def launch(*args, **kwargs):
-            child = await spawn(*args, **kwargs)
-            launched.set()
-            await release.wait()
-            return child
-
-        self.addAsyncCleanup(decider.close)
-        with patch("clock_decider.asyncio.create_subprocess_exec", launch):
-            start = asyncio.create_task(decider.start())
-            await asyncio.wait_for(launched.wait(), TIMEOUT)
-            close = asyncio.create_task(decider.close())
-            release.set()
-            await asyncio.wait_for(asyncio.gather(close, start), TIMEOUT)
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
-
-    async def test_greeting_has_its_own_budget_on_first_start_and_replacement(self):
-        # The child deliberately exits without replying, but must be allowed to finish greeting.
-        program = self.program("time.sleep(0.05)\nprint(NAMES, flush=True)\nsys.stdin.readline()")
-        decider = Decider(program)
-        self.addAsyncCleanup(decider.close)
-        self.assertIs(await decider.ask(Request(0, world()), 0.01), Unanswered.STARTING)
-        await decider.start()
-        self.assertIn(await decider.ask(Request(1, world()), 0.01), (Unanswered.EXITED, Unanswered.LATE))
-        await decider.start()
-        self.assertIs(await decider.ask(Request(2, world()), TIMEOUT), Unanswered.EXITED)
-
-    async def test_read_fault_does_not_poison_replacement_or_close(self):
-        decider = Decider(self.program(self.ANSWERS))
-        self.addAsyncCleanup(decider.close)
-        await decider.start()
-        first = decider._process
-        first.stdout.set_exception(OSError("read fault"))
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
-        await decider.start()
-        self.assertIsNotNone(first.returncode)
-        self.assertIs(await decider.ask(Request(1, world()), TIMEOUT), Action.SONG)
-        await decider.close()
-
-    async def test_a_silent_handshake_can_be_retried(self):
-        path = self.program("sys.stdin.read()")
-        decider = Decider(path)
-        self.addAsyncCleanup(decider.close)
-        with patch.object(decider, "greeting_timeout", 0.01):
-            await asyncio.wait_for(decider.start(), TIMEOUT)
-        # The next launch of the same command supplies a complete greeting.
-        Path(path).write_bytes(Path(self.program(self.ANSWERS)).read_bytes())
-        await asyncio.wait_for(decider.start(), TIMEOUT)
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
-
-    async def test_retiring_an_oversized_reply_drains_the_stopped_child(self):
-        flood = self.program("print(NAMES, flush=True)\nsys.stdin.readline()\n"
-                             "while True:\n    sys.stdout.write(NAMES)")
-        decider = Decider(flood)
-        self.addAsyncCleanup(decider.close)
-        await decider.start()
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
-        await asyncio.wait_for(decider.close(), TIMEOUT)
-
-    async def test_a_truncated_greeting_does_not_open_the_pipe(self):
-        decider = Decider(self.program("sys.stdout.write(NAMES)"))
-        self.addAsyncCleanup(decider.close)
-        await decider.start()
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.NOT_RUNNABLE)
-
-    async def test_the_answer_comes_back_after_the_names(self):
-        decider = Decider(self.program(self.ANSWERS))
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
-        await decider.start()
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
-        await decider.close()
-
-    async def test_a_late_answer_is_missing_and_the_program_starts_again(self):
-        late = self.program("print(NAMES, flush=True)\nfor line in sys.stdin:\n    time.sleep(5)")
-        decider = Decider(late)
-        await decider.start()
-        self.assertIs(await decider.ask(Request(0, world()), 0.1), Unanswered.LATE)
-        self.assertIs(await decider.ask(Request(0, world()), 0.1), Unanswered.STARTING)
-        await decider.close()
-
-    async def test_a_program_that_exits_after_naming_starts_again(self):
-        once = self.program("print(NAMES, flush=True)\nsys.stdin.readline()")
-        decider = Decider(once)
-        await decider.start()
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
-        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
-        await decider.close()
-
-    async def test_other_names_are_never_asked(self):
-        other = self.program("print(NAMES.replace('listener', 'listeners'), flush=True)\nsys.stdin.read()")
-        decider = Decider(other)
-        await decider.start()
-        for _ in range(2):
-            self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.OTHER_NAMES)
-
-    async def test_a_program_that_cannot_run_or_names_nothing_is_never_asked(self):
-        for program in (str(self.dir / "missing"), self.program("pass")):
-            with self.subTest(program=program):
+    async def test_a_program_that_cannot_serve_is_never_started_again(self):
+        other = "print(NAMES.replace('listener', 'listeners'), flush=True)\nsys.stdin.read()"
+        for name, program, reason in (
+            ("missing", str(self.dir / "missing"), Unanswered.NOT_RUNNABLE),
+            ("says nothing", self.program("pass"), Unanswered.NOT_RUNNABLE),
+            ("stops inside its names", self.program("sys.stdout.write(NAMES)"), Unanswered.NOT_RUNNABLE),
+            ("other names", self.program(other), Unanswered.OTHER_NAMES),
+        ):
+            with self.subTest(name):
                 decider = Decider(program)
-                await decider.start()
-                self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.NOT_RUNNABLE)
+                self.addAsyncCleanup(decider.close)
+                self.assertIs(await self.settle(decider), reason)
+                with patch("clock_decider.subprocess.Popen") as launch:
+                    self.assertIs(decider.ask(Request(0, world()), TIMEOUT), reason)
+                launch.assert_not_called()
+
+    async def test_a_start_that_fails_for_now_is_tried_again(self):
+        decider = self.decider(self.ANSWERS)
+        with patch("clock_decider.subprocess.Popen", side_effect=OSError(errno.EAGAIN, "busy")):
+            self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)
+        await self.settle(decider)
+        self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+
+    async def test_closing_stops_the_program_and_no_later_question_starts_one(self):
+        for starting in (True, False):
+            with self.subTest(starting=starting):
+                decider = Decider(self.program(self.ANSWERS))
+                child = decider.ready() if starting else await self.settle(decider)
+                process = decider._state.child.process if starting else child.process
+                await asyncio.wait_for(decider.close(), TIMEOUT)
+                self.assertIsNotNone(process.returncode)
+                self.assertIs(decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
 
 
 if __name__ == "__main__":

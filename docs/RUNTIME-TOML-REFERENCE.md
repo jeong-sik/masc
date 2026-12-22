@@ -170,7 +170,8 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   `masc-muse-workspace-<base path SHA-256>-<Keeper name SHA-256>` of the
   system's temporary folder, at every start: muse 1.5.1 refuses to resume a
   session whose first working folder is gone. The folder is made again when
-  the system has cleaned it away. In the empty `HOME` of any other host muse's bundled
+  the system has cleaned it away. A server started with another `TMPDIR` uses
+  another folder. In the empty `HOME` of any other host muse's bundled
   skills are a link into `official-clients/muse-unpacked`, which those hosts
   share and which stays (about 52 MB with muse 1.5). It can be deleted while
   none of them runs; the next one fills it again. The place of muse's built-in

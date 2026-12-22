@@ -1033,7 +1033,11 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
       (Result.is_ok (muse_none ()) && Sys.is_directory muse_none_folder);
     Unix.rmdir muse_none_folder;
     Unix.symlink private_folder muse_none_folder;
-    check bool "a link put in its place is refused" true (Result.is_error (muse_none ()));
+    (match muse_none () with
+     | Ok _ -> fail "a link put in its place was accepted"
+     | Error err ->
+       check bool "the refusal names the link put in its place" true
+         (String_util.contains_substring (Agent_core.Error.to_string err) muse_none_folder));
     check bool "no folder was made under the base path" false
       (Sys.file_exists
          (List.fold_left Filename.concat base_path [ ".masc"; "official-clients" ])))

@@ -406,7 +406,11 @@ let test_the_next_muse_host_runs_in_the_same_folder host_switch () =
   let keeper_name = "muse-folder-" ^ host_switch_name host_switch in
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
     Fun.protect
-      ~finally:(fun () -> if exists cwd_marker then Unix.rmdir (read_file cwd_marker))
+      ~finally:(fun () ->
+        if exists cwd_marker
+        then (
+          let cwd = read_file cwd_marker in
+          if exists cwd then Unix.rmdir cwd))
     @@ fun () ->
     Eio_main.run (fun env ->
       let folder_of_a_host () =

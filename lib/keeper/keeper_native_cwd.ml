@@ -207,7 +207,7 @@ let muse_empty_workspace ~temp_dir ~base_path ~keeper_name =
     (match Unix.mkdir dir 0o700 with
      | () -> ()
      | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-    own_private ~what:"Muse workspace" dir)
+    own_private ~what:("Muse workspace " ^ dir) dir)
 ;;
 
 let base_folder ~config_dir ~canonical_base =

@@ -132,22 +132,18 @@ let estimate_cost
        | One_hour -> 0, cache_creation_input_tokens, 0, true)
     | Some breakdown ->
       let open Types in
-      let non_negative =
-        breakdown.provider_default_input_tokens >= 0
-        && breakdown.one_hour_input_tokens >= 0
-        && breakdown.twelve_hour_input_tokens >= 0
+      let regular = breakdown.provider_default_input_tokens
+      and hour = breakdown.one_hour_input_tokens
+      and extended = breakdown.twelve_hour_input_tokens in
+      (* A saturating sum could appear to match a reported [max_int]
+         even though the allocations exceed it. Each subtraction below
+         stays within the remaining, nonnegative token budget. *)
+      let valid =
+        regular >= 0 && regular <= cache_creation_input_tokens
+        && hour >= 0 && hour <= cache_creation_input_tokens - regular
+        && extended = cache_creation_input_tokens - regular - hour
       in
-      let total =
-        Json_util.saturating_add_non_negative
-          breakdown.provider_default_input_tokens
-          (Json_util.saturating_add_non_negative
-             breakdown.one_hour_input_tokens
-             breakdown.twelve_hour_input_tokens)
-      in
-      ( breakdown.provider_default_input_tokens
-      , breakdown.one_hour_input_tokens
-      , breakdown.twelve_hour_input_tokens
-      , non_negative && total = cache_creation_input_tokens )
+      regular, hour, extended, valid
   in
   let missing_creation =
     not breakdown_valid

@@ -689,7 +689,10 @@ type cache_write_breakdown =
 [@@deriving show, yojson]
 (** Non-overlapping cache-write token counts by billed lifetime. The default
     is five minutes on Anthropic and 30 minutes on OpenAI Responses. A response
-    may mix lifetimes; its components sum to [cache_creation_input_tokens]. *)
+    can report multiple lifetimes. Only valid, allocated counts are included.
+    Their sum must match [cache_creation_input_tokens] before pricing.
+    A present but unusable breakdown never authorizes the request's rate
+    for any unallocated tokens. *)
 
 type reported_gateway_spend =
   { billing_source : string option

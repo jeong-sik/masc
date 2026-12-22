@@ -7003,16 +7003,7 @@ let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?pre
         (match outcome.Completion_outcome.result with
          | Error _ -> failf "%s failed to complete" label
          | Ok response ->
-           Option.iter (fun acc ->
-             let counts = Option.map (fun (u : Types.api_usage) ->
-               (u.input_tokens, u.output_tokens),
-               (u.cache_creation_input_tokens, u.cache_read_input_tokens)) in
-             match Complete_stream_acc.finalize_stream_acc acc with
-             | Error _ -> failf "%s could not replay the delivered events" label
-             | Ok replayed ->
-               check (option (pair (pair int int) (pair int int))) (label ^ " replay")
-                 (counts response.usage) (counts replayed.usage)) replay;
-           Option.iter (fun expected ->
+           let verify_pricing source (response : Types.api_response) expected =
              let pricing : Pricing.pricing =
                { input_per_million = 1.; output_per_million = 1.; long_context = None
                ; cache_write_multiplier = Some 1.25; cache_write_1h_multiplier = Some 2.
@@ -7026,10 +7017,29 @@ let exercise_token_usage ?stream_input ?cache_priced ?lifetimes ?prefill_ms ?pre
                ?cache_write_breakdown:(Option.bind response.telemetry (fun t -> t.cache_write_breakdown))
                () in
              match cost with
-             | Pricing.Estimated _ -> check bool (label ^ " priced") expected true
+             | Pricing.Estimated _ -> check bool (label ^ source ^ " priced") expected true
              | Pricing.Incomplete missing ->
-               check bool (label ^ " unpriced cache writes") true
-                 (not expected && missing = [ Pricing.Cache_creation ])) cache_priced;
+               check bool (label ^ source ^ " unpriced cache writes") true
+                 (not expected && missing = [ Pricing.Cache_creation ])
+           in
+           Option.iter (verify_pricing " response" response) cache_priced;
+           Option.iter (fun acc ->
+             let counts = Option.map (fun (u : Types.api_usage) ->
+               (u.input_tokens, u.output_tokens),
+               (u.cache_creation_input_tokens, u.cache_read_input_tokens)) in
+             match Complete_stream_acc.finalize_stream_acc acc with
+             | Error _ -> failf "%s could not replay the delivered events" label
+             | Ok replayed ->
+               check (option (pair (pair int int) (pair int int))) (label ^ " replay")
+                 (counts response.usage) (counts replayed.usage);
+               Option.iter (fun expected ->
+                 verify_pricing " replay" replayed expected;
+                 let breakdown (r : Types.api_response) =
+                   Option.bind r.telemetry (fun t -> t.cache_write_breakdown)
+                 in
+                 check bool (label ^ " cache allocation replays") true
+                   (breakdown response = breakdown replayed)) cache_priced) replay;
+
            Option.iter (fun expected ->
              check (option int) (label ^ " stream inclusive input") (Some expected)
                (Option.bind !last_delta (fun (d : Types.delta_usage) -> d.input_tokens))) stream_input;
@@ -7359,6 +7369,38 @@ let test_new_anthropic_lifetimes () =
     ~start:{|"cache_creation_input_tokens":0|}
     ~update:{|"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":7}|}
     ~total:12 ~priced:true (5, 7)
+;;
+
+let cache_write_snapshot = {|"cache_creation_input_tokens":10|}
+let invalid_cache_bucket = {|"cache_creation":{"ephemeral_1h_input_tokens":-1}|}
+
+let test_cache_write_price_sync () =
+  let directly fields priced =
+    let body =
+      {|{"id":"id","type":"message","model":"m","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2,|}
+      ^ fields ^ "}}"
+    in
+    exercise_token_usage ~cache_priced:priced ~cache_evidence:(Some 10, None)
+      ~compatibility:(Some (13, 2)) false "Anthropic lifetime"
+      (fun url -> make_config url) body [ Some 13, Some 2 ]
+  in
+  directly cache_write_snapshot true;
+  directly (cache_write_snapshot ^ "," ^ invalid_cache_bucket) false;
+  directly (cache_write_snapshot ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":null}|}) false
+;;
+
+let test_cache_write_price_start () =
+  exercise_anthropic_lifetimes
+    ~start:(cache_write_snapshot ^ "," ^ invalid_cache_bucket)
+    ~update:cache_write_snapshot ~total:10 ~priced:false (0, 0)
+;;
+
+let test_cache_write_price_delta () =
+  exercise_anthropic_lifetimes ~start:cache_write_snapshot
+    ~update:invalid_cache_bucket ~total:10 ~priced:false (0, 0);
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_1h_input_tokens":10}|}
+    ~update:invalid_cache_bucket ~total:10 ~priced:true (0, 10)
 ;;
 
 let test_contradictory_anthropic_lifetimes () =
@@ -7994,6 +8036,9 @@ let () =
         ; test_case "sparse cache lifetimes" `Quick test_split_anthropic_lifetimes
         ; test_case "cumulative cache" `Quick test_cumulative_anthropic_cache
         ; test_case "new breakdown replaces older total" `Quick test_new_anthropic_lifetimes
+        ; test_case "invalid cache lifetime on a sync response" `Quick test_cache_write_price_sync
+        ; test_case "invalid cache lifetime on stream start" `Quick test_cache_write_price_start
+        ; test_case "invalid cache lifetime on a later frame" `Quick test_cache_write_price_delta
         ; test_case "conflicting lifetimes keep spend unknown" `Quick test_contradictory_anthropic_lifetimes
         ; test_case "partial lifetime preserves total" `Quick test_partial_lifetime_preserves_total
         ; test_case "invalid lifetime preserves subtotal" `Quick test_invalid_lifetime_preserves_subtotal

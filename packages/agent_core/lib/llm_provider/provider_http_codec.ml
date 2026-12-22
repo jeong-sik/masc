@@ -278,7 +278,12 @@ module Cache_usage = struct
          the other lifetime's new value. Keep the two updates independent. *)
       let lifetime prior update =
         match update with
-        | Invalid when Option.is_some (value (total_creation previous)) -> prior
+        | Invalid when previous.creation = Absent
+                       && Option.is_some (value (total_creation previous)) ->
+          (* A subtotal derived from valid lifetimes remains evidence even
+             if a sibling update is malformed. An explicit flat total alone
+             cannot vouch for any particular lifetime. *)
+          prior
         | Absent | Invalid | Reported _ -> replace codec prior update
       in
       let creation, newer_lifetime = merge_creation previous next in
@@ -321,11 +326,12 @@ module Cache_usage = struct
     let short = Option.value ephemeral_5m_input_tokens ~default:0 in
     let long = Option.value ephemeral_1h_input_tokens ~default:0 in
     let cache_write_breakdown =
-      match ephemeral_5m_input_tokens, ephemeral_1h_input_tokens with
-      | None, None -> None
-      | Some _, _ | _, Some _ ->
-        (* Pricing validates this sum. Dropping inconsistent detail here
-           would authorize the single-lifetime price for the entire total. *)
+      match counts.short, counts.long with
+      | Absent, Absent -> None
+      | (Invalid | Reported _), _ | Absent, (Invalid | Reported _) ->
+        (* Allocate only tokens with a valid lifetime. An unusable report
+           allocates none of the flat total to that bucket. Pricing rejects
+           any unallocated remainder instead of applying the request TTL. *)
         Some
           { Types.provider_default_input_tokens = short
           ; one_hour_input_tokens = long

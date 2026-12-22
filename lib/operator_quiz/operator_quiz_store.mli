@@ -40,6 +40,9 @@ val digest : Yojson.Safe.t -> (string, [> Addon_records.Errors.log_error ]) resu
 val keep_page : t -> Yojson.Safe.t -> (string, [> error ]) result
 (** Keeps a delivered read under [pages/] and names its digest. *)
 
+val load_request : t -> string -> (Addon_records.Blobs.encoded, [> error ]) result
+(** The retained request, prior to JSON decoding. *)
+
 val request_body : t -> string -> (Yojson.Safe.t, [> error ]) result
 (** A kept request body by its digest. *)
 

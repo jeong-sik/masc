@@ -33,8 +33,8 @@ let writing store sessions (session : Session.t) =
     Ok (Option.to_list (Option.map (fun request -> Read { session; request }) next))
   | (Session.Asked | Session.Answered _ | Session.Failed _ | Session.Superseded _), (Some _ | None) -> Ok []
 
-let grade_request store (requested : Event.Grade_requested.t) =
-  Store.request_body store requested.digest
+let load_grade store (requested : Event.Grade_requested.t) =
+  Store.load_request store requested.digest
 
 let grades store (session : Session.t) =
   match session.state with
@@ -42,7 +42,8 @@ let grades store (session : Session.t) =
     let* waiting = Masc_result_list.map (fun (posed : Event.Posed.t) ->
         match Session.outstanding_grade session posed.question_id with
         | Some requested ->
-          let* body = grade_request store requested in
+          let* encoded = load_grade store requested in
+          let* body = Addon_records.Blobs.decode encoded in
           Ok [ Grade { requested; body } ]
         | None -> Ok []) session.posed in
     Ok (List.concat waiting)

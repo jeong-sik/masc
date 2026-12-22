@@ -65,7 +65,10 @@ let keep store body blobs =
   Ok key
 
 let keep_page store entry = keep store entry store.pages
-let request_body store key = Blobs.read store.requests key
+let load_request store key = Blobs.load store.requests key
+let request_body store key =
+  let* body = load_request store key in
+  Blobs.decode body
 
 let digests (session : Session.t) = List.map (fun (read : Event.Material_read.t) -> read.digest) session.material
 let reads store (session : Session.t) = Pages.summaries store.reads (digests session) session.grants

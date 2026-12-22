@@ -2,12 +2,15 @@ module Reply = Operator_quiz_worker_reply
 module Flow = Operator_quiz.Flow
 module Projection = Operator_quiz.Projection
 module Json = Addon_records.Json
+module Blobs = Addon_records.Blobs
+module Sizes = Map.Make (String)
 
 type t = {
   flow : Flow.t;
   max_reply_bytes : int;
   now : unit -> float;
   fsync : Unix.file_descr -> unit;
+  mutable grade_sizes : int Sizes.t;
   mutable binding : ((string * Yojson.Safe.t) list * Iana_zone.t) option;
   mutable context : (string * Yojson.Safe.t) list option;
 }
@@ -19,7 +22,7 @@ let max_reply_bytes worker = worker.max_reply_bytes
 let create ?(fsync = Unix.fsync) ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
   let max_reply_bytes = manifest.max_reply_bytes in
   { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> Reply.listing_bytes request <= max_reply_bytes);
-    max_reply_bytes; now; fsync; binding = None; context = None }
+    max_reply_bytes; now; fsync; grade_sizes = Sizes.empty; binding = None; context = None }
 
 (* An object as a Python dict holds it: one value per key, the last one
    given, at the place the key first appeared. *)
@@ -59,11 +62,22 @@ let reason = function
   | `Log_error _ as error -> unreadable error
   | (`Invalid_result _ | `Invalid_binding _ | `Io_error _) as error -> Addon_records.Errors.message error
 
-let grade_delivery worker requested =
-  match Flow.grade_request worker.flow requested with
+(* Retain only the wire size of each pending grade from the last direct
+   observation. Check the actual file bytes before reusing a measurement:
+   a restored file can have the same name and length as a broken one. *)
+let grade_size worker next requested =
+  let* body = Flow.load_grade worker.flow requested in
+  let fingerprint = Blobs.fingerprint body in
+  let* size = match Sizes.find_opt fingerprint worker.grade_sizes with
+    | Some size -> Ok size
+    | None -> Result.map Reply.listing_bytes (Blobs.decode body) in
+  next := Sizes.add fingerprint size !next;
+  Ok size
+
+let grade_delivery worker next requested =
+  match grade_size worker next requested with
   | Error _ -> Some Operator_quiz.Rows.Body_unavailable
-  | Ok request ->
-    let required_bytes = Reply.listing_bytes request in
+  | Ok required_bytes ->
     let max_reply_bytes = worker.max_reply_bytes in
     if required_bytes <= max_reply_bytes then None
     else Some (Operator_quiz.Rows.Exceeds_frame { required_bytes; max_reply_bytes })
@@ -83,12 +97,13 @@ let observation ?export ?fits worker =
       | Some fits ->
         (* Only a direct observation includes live listing diagnostics.
            Keep receipts and exports independent of request body reads. *)
-        let annotated = ref false in
+        let next = ref Sizes.empty and annotated = ref false in
         let assess requested =
-          let issue = grade_delivery worker requested in
+          let issue = grade_delivery worker next requested in
           if Option.is_some issue then annotated := true;
           issue in
         let* output = project ~grade_delivery:assess () in
+        worker.grade_sizes <- !next;
         if !annotated && not (fits output) then project () else Ok output in
     Result.map_error reason read
 

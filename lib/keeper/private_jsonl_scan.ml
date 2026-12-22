@@ -210,6 +210,15 @@ let fold_back_decoded path ~prefix ~row_end ~rows_per_read ~decode ~init ~f =
   back (init, inline_chunk_bytes) ~row_end
 ;;
 
+let fold_back_from_end_decoded path ~rows_per_read ~decode ~init ~f =
+  match window ~prefix:None path ~from:0 ~rows_per_read:1 with
+  | Error error -> Error error
+  | Ok Fs_compat.Private_jsonl_window.Window_missing -> Ok None
+  | Ok (Window_present { rows = prefix; rows_end; _ }) ->
+    fold_back_decoded path ~prefix ~row_end:rows_end ~rows_per_read ~decode ~init ~f
+    |> Result.map Option.some
+;;
+
 (* One loop reads every scan. A file that goes away after the first read is
    [Moved] here too, not a scan that ended. *)
 let fold_decoded path ~rows_per_read ~decode ~init ~f =

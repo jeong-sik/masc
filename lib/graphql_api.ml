@@ -230,6 +230,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "laneAddonSlice", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonActionStatus", Holds Masc_domain.CanReadState)
   ; ("Query", "mergedActivityConnection", Holds Masc_domain.CanReadState)
+  ; ("Query", "connectorTurns", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperForksFleet", Holds Masc_domain.CanReadState)
   ; ("Query", "personIntegrations", Owns_provider)
   ; ("Query", "personalKeepers", Owns_keeper)
@@ -1820,6 +1821,7 @@ let node_root_field = function
   | Graphql_node_ref.Keeper_ask_node -> "keeperAsks"
   | Graphql_node_ref.Lane_addon_ask_node -> "laneAddonAsks"
   | Graphql_node_ref.Keeper_node -> "keepers"
+  | Graphql_node_ref.Keeper_turn_node -> "connectorTurns"
 
 (* The type check of a Node type whose read context is the request itself:
    the permission row of its root field. *)
@@ -15887,6 +15889,60 @@ let merged_activity_query_fields =
           ; authz_state = live.authz_state
           })
 
+let authorize_connector_turns ctx ~parent ~field =
+  Result.map
+    (fun (live : live_ctx) ->
+      { Graphql_connector_turns.config = live.workspace_config
+      ; reads_keeper = live.reads_keeper
+      })
+    (authorize_entry ctx ~parent ~field)
+
+(* What a turn points at, read through the record of that object's own type. A
+   refusal of the object is null here and not an error: the reader may read the
+   turn, and its page must not fail because one of its turns is about a post
+   this reader may not see. A store that could not be read stays an error. *)
+let pointed_from_turn (entry : (_, _, _) node_entry) ~id_of :
+    (ctx, _) Graphql_connector_turns.pointed =
+  let visible = function
+    | Ok _ as value -> value
+    | Error (Gql_field_error.Forbidden _) -> Ok None
+    | Error (Gql_field_error.Keeper_roster_unavailable _ | Gql_field_error.Failed _) as
+      failure ->
+        failure
+  in
+  let read ctx raw_id =
+    match id_of raw_id with
+    | None -> Ok None
+    | Some id ->
+        visible
+          (Result.bind (entry.authorize ctx) (fun reader ->
+               Result.bind (consume_entity_edge_budget (require_live ctx) 1) (fun () ->
+                   Graphql_node_ref.answer_one (entry.load reader id))))
+  in
+  { typ = entry.typ; read }
+
+let connector_turns_bundle =
+  Graphql_connector_turns.make_bundle ~page_info_typ
+    ~authorize:authorize_connector_turns
+    ~keeper:
+      (pointed_from_turn entity_graph.eg_keeper ~id_of:(fun name ->
+           Result.to_option (Keeper_id.Keeper_name.of_string name)))
+    ~task:(pointed_from_turn entity_graph.eg_task ~id_of:Option.some)
+    ~board_post:
+      (pointed_from_turn board_post_node ~id_of:(fun post_id ->
+           Result.to_option (Board_types.Post_id.of_string post_id)))
+
+let keeper_turn_node =
+  {
+    typ = connector_turns_bundle.turn_typ;
+    as_node = Schema.add_type node_typ connector_turns_bundle.turn_typ;
+    authorize =
+      (fun ctx ->
+        authorize_connector_turns ctx ~parent:"Query"
+          ~field:(node_root_field Graphql_node_ref.Keeper_turn_node));
+    load = Graphql_connector_turns.load_turn;
+  }
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -15976,6 +16032,7 @@ let refetch_node ctx = function
   | Graphql_node_ref.Published_artifact id ->
       answer_node ctx published_artifact_node id
   | Graphql_node_ref.Keeper name -> answer_node ctx entity_graph.eg_keeper name
+  | Graphql_node_ref.Keeper_turn turn -> answer_node ctx keeper_turn_node turn
 
 let execution =
   Graphql_execution.create ~introspection:Introspection_only
@@ -17584,6 +17641,7 @@ let execution =
     @ ops_core_query_fields
     @ lane_addons_bundle.query_fields
     @ merged_activity_query_fields
+    @ connector_turns_bundle.query_fields
     @ web_push_query_fields)
 
 (* ------------------------------------------------------------------------- *)

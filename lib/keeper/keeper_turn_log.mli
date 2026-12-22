@@ -67,6 +67,7 @@ type outcome =
           the turn that takes the work up continues it (RFC
           turn-rolls-over-when-one-turn-overflows-the-window, D4). Its
           closing save closed its messages up to that round. *)
+[@@deriving enumerate]
 
 type announced =
   | Cleared

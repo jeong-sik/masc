@@ -1294,6 +1294,57 @@ let test_goals_snapshot_and_linked_tasks () =
   Alcotest.(check bool) "stagnationSeconds non-negative" true
     (activity |> member "stagnationSeconds" |> to_int >= 0)
 
+(* A Goal's Keepers are the Keepers that hold its tasks: not a Keeper without
+   one, and not a holder that is no Keeper. *)
+let test_goal_names_the_keepers_that_hold_its_tasks () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Holders are named"))
+  in
+  (match
+     Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester")
+       ~id:"goal-held" ~title:"Held Goal" ~measure ~procedure:"Hold tasks" ~priority:1 ()
+   with
+  | Ok _ -> ()
+  | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
+  List.iter
+    (fun keeper ->
+      let meta =
+        ok_or_fail "Keeper meta"
+          (Masc_test_deps.meta_of_json_fixture (`Assoc [ ("name", `String keeper) ]))
+      in
+      ok_or_fail "Keeper snapshot" (Masc.Keeper_meta_store.replace_snapshot config meta))
+    [ "holder"; "bystander" ];
+  List.iter
+    (fun agent_name ->
+      let task =
+        match
+          Workspace.add_task_with_result config ~goal_id:"goal-held"
+            ~title:("Held by " ^ agent_name) ~description:"" ~priority:1
+        with
+        | Ok task -> task
+        | Error err -> Alcotest.fail (Workspace.add_task_error_to_string err)
+      in
+      match Workspace.claim_task_r config ~agent_name ~task_id:task.task_id () with
+      | Ok _ -> ()
+      | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err))
+    [ "holder"; "visitor" ];
+  let open Yojson.Safe.Util in
+  let row =
+    exec_ok ~config
+      {|{ goals { ... on GoalsSnapshot { goals {
+            linkedKeeperNames linkedTaskSummary { total unassigned }
+            activity { __typename } } } } }|}
+    |> member "data" |> member "goals" |> member "goals" |> to_list |> List.hd
+  in
+  Alcotest.(check (list string)) "only the Keeper that holds a task" [ "holder" ]
+    (row |> member "linkedKeeperNames" |> to_list |> List.map to_string);
+  Alcotest.(check int) "both tasks are linked" 2
+    (row |> member "linkedTaskSummary" |> member "total" |> to_int);
+  Alcotest.(check string) "activity is observed" "GoalActivityObserved"
+    (row |> member "activity" |> member "__typename" |> to_string)
+
 (* 9. Corrupt primary goal_task_links.json yields GoalTaskLinksUnavailable while
       still returning core Goal rows in the same single GraphQL response. *)
 let test_goals_task_links_unavailable_preserves_goals () =
@@ -13189,6 +13240,8 @@ let () =
     ; ( "goals"
       , [ test_case "snapshot linked tasks, summary, and lazy activity" `Quick
             test_goals_snapshot_and_linked_tasks
+        ; test_case "a Goal names the Keepers that hold its tasks" `Quick
+            test_goal_names_the_keepers_that_hold_its_tasks
         ; test_case "corrupt task links returns GoalTaskLinksUnavailable with core goals"
             `Quick test_goals_task_links_unavailable_preserves_goals
         ; test_case "corrupt goals.json returns GoalStoreUnavailable on Query.goals"

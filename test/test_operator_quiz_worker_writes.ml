@@ -226,6 +226,16 @@ let pending_grade_delivery state =
     check_string "missing is not oversized" "body_unavailable"
       (str (get "state" (get "delivery" unavailable))));
   Alcotest.(check bool) "reread restored body" true (Yojson.Safe.equal issue (grading (observe smaller)));
+  let retained = H.read_file path in
+  Fun.protect ~finally:(fun () -> H.write_file path retained) (fun () ->
+    H.write_file path (String.make (String.length retained) '!');
+    let invalid = grading (observe smaller) in
+    check_string "replaced at the same length" "body_unavailable"
+      (str (get "state" (get "delivery" invalid))));
+  Alcotest.(check bool) "restored bytes are eligible again" true
+    (Yojson.Safe.equal (observe ordinary) (observe restored));
+  Alcotest.(check bool) "restored bytes recover the measurement" true
+    (Yojson.Safe.equal issue (grading (observe smaller)));
   check_int "observations never revise the log" count (log_events quiz)
 
 let torn_frame_error ~dispute state =

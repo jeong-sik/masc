@@ -30,12 +30,8 @@ val make_directory : fsync:(Unix.file_descr -> unit) -> string -> (unit, [> Addo
     gained an entry, so a new folder survives a crash with its contents. A
     folder that exists is left as it is. *)
 
-val read_from : Unix.file_descr -> int -> string
-(** The bytes from the offset to the end. A read interrupted by a signal is
-    retried. Raises [Unix.Unix_error]. *)
-
 val read_at : Unix.file_descr -> int -> int -> string
-(** At most [length] bytes from the offset: never more than the file holds
+(** At most [length] bytes from the offset as of [fstat], never more than the file holds
     past it, so a large [length] allocates only what is there. Raises
     [Unix.Unix_error]. *)
 

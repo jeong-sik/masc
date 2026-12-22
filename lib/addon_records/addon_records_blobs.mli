@@ -24,6 +24,18 @@ val write : ?writes:Addon_records_writes.t -> t -> string -> Yojson.Safe.t -> (u
     [`Log_error]. The digest is the caller's: it is not checked against
     the body. *)
 
+type encoded
+
+val load : t -> string -> (encoded, [> error ]) result
+(** The bytes currently kept at this key, before JSON decoding. *)
+
+val decode : encoded -> (Yojson.Safe.t, [> error ]) result
+(** Decode those same bytes, reporting errors against their recorded key. *)
+
+val fingerprint : encoded -> string
+(** A fingerprint of the exact bytes loaded, for local derived values.
+    The log key names the canonical JSON and can survive a file change. *)
+
 val read : t -> string -> (Yojson.Safe.t, [> error ]) result
 (** The body of a digest. Refused: a digest the log names that is not
     kept, and a file that is not UTF-8 JSON. *)

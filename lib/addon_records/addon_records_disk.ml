@@ -35,25 +35,16 @@ let rec make_directory ~fsync path =
     | exception Unix.Unix_error (error, _, _) -> Error (io "mkdir" path error)
   end
 
-let chunk = 65536
 
 let rec read_some descriptor bytes at length =
   match Unix.read descriptor bytes at length with
   | count -> count
   | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_some descriptor bytes at length
 
-let read_from descriptor offset =
-  ignore (Unix.lseek descriptor offset Unix.SEEK_SET : int);
-  let buffer = Buffer.create chunk and bytes = Bytes.create chunk in
-  let rec loop () =
-    match read_some descriptor bytes 0 chunk with
-    | 0 -> Buffer.contents buffer
-    | count -> Buffer.add_subbytes buffer bytes 0 count; loop () in
-  loop ()
-
 let read_at descriptor offset length =
   let size = (Unix.fstat descriptor).Unix.st_size in
   let length = max 0 (min length (size - offset)) in
+  if length > Sys.max_string_length then raise (Unix.Unix_error (Unix.EFBIG, "read", ""));
   ignore (Unix.lseek descriptor offset Unix.SEEK_SET : int);
   let bytes = Bytes.create length in
   let rec loop filled =
@@ -62,7 +53,10 @@ let read_at descriptor offset length =
       match read_some descriptor bytes filled (length - filled) with
       | 0 -> filled
       | count -> loop (filled + count) in
-  Bytes.sub_string bytes 0 (loop 0)
+  let filled = loop 0 in
+  (* No alias to [bytes] escapes this read. A file shortened during the
+     read must not expose the unfilled tail. *)
+  if filled = length then Bytes.unsafe_to_string bytes else Bytes.sub_string bytes 0 filled
 
 let write_all descriptor text =
   let rec loop at =

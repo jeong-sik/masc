@@ -19,8 +19,8 @@ val request_id : t -> string
 val to_json : t -> Yojson.Safe.t
 (** The request object the host reads. *)
 
-val grade_request :
-  Operator_quiz_store.t -> Event.Grade_requested.t -> (Yojson.Safe.t, [> Addon_records.Errors.t ]) result
+val load_grade :
+  Operator_quiz_store.t -> Event.Grade_requested.t -> (Addon_records.Blobs.encoded, [> Addon_records.Errors.t ]) result
 (** The request named by a recorded grade, read using its original digest. *)
 
 val listed : Operator_quiz_store.t -> Session.t list -> (t list, [> Addon_records.Errors.t ]) result

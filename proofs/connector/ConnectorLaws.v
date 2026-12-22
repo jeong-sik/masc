@@ -1,3 +1,44 @@
+(** A verified Slack application can serve at most one Keeper. Conflicting
+    configurations remain witnesses when their sockets have been closed. *)
+Inductive socket_identity := No_socket_app | Wrong_socket_app | Verified_socket_app.
+Inductive other_claim (K : Type) :=
+| Free_app | Open_peer (name : K) | Conflicting_peer (name : K).
+Arguments Free_app {K}.
+Arguments Open_peer {K} _.
+Arguments Conflicting_peer {K} _.
+
+Inductive hello_action (K : Type) :=
+| Reject_absent | Reject_wrong | Open_here | Close_both (name : K) | Stay_closed (name : K).
+Arguments Reject_absent {K}.
+Arguments Reject_wrong {K}.
+Arguments Open_here {K}.
+Arguments Close_both {K} _.
+Arguments Stay_closed {K} _.
+
+Definition settle_hello {K} (seen : socket_identity) (other : other_claim K) : hello_action K :=
+  match seen, other with
+  | No_socket_app, _ => Reject_absent
+  | Wrong_socket_app, _ => Reject_wrong
+  | Verified_socket_app, Free_app => Open_here
+  | Verified_socket_app, Open_peer peer => Close_both peer
+  | Verified_socket_app, Conflicting_peer peer => Stay_closed peer
+  end.
+
+Theorem single_app_exact : forall K seen (other : other_claim K),
+  settle_hello seen other = Open_here <-> seen = Verified_socket_app /\ other = Free_app.
+Proof. intros K [] []; simpl; intuition discriminate. Qed.
+
+Theorem close_peer_exact : forall K seen (other : other_claim K) peer,
+  settle_hello seen other = Close_both peer <->
+  seen = Verified_socket_app /\ other = Open_peer peer.
+Proof. intros K [] [] peer; simpl; split; intro H; try discriminate;
+  try (destruct H; discriminate); intuition congruence. Qed.
+
+Theorem conflict_survives : forall K seen (peer : K),
+  settle_hello seen (Conflicting_peer peer) <> Open_here /\
+  forall k, settle_hello seen (Conflicting_peer peer) <> Close_both k.
+Proof. intros K [] peer; simpl; split; discriminate. Qed.
+
 (** Slack account links identify people. Only a Keeper-scoped OAuth
     registration can establish its owner. A later link never replaces it. *)
 Inductive binding := Vacant | Same_account | Different_account.

@@ -55,7 +55,7 @@ let call_error_to_string = function
 
 type identity_rejection =
   | App_id_mismatch
-  | Same_app_as of { keeper_name : string }
+  | Same_app_as of { keeper_name : string; app_id : string }
   | Hello_without_app_id
 
 type close_reason =
@@ -88,7 +88,8 @@ let call_error_equal a b =
 let identity_rejection_equal a b =
   match a, b with
   | App_id_mismatch, App_id_mismatch | Hello_without_app_id, Hello_without_app_id -> true
-  | Same_app_as a, Same_app_as b -> String.equal a.keeper_name b.keeper_name
+  | Same_app_as a, Same_app_as b ->
+    String.equal a.keeper_name b.keeper_name && String.equal a.app_id b.app_id
   | ( (App_id_mismatch | Same_app_as _ | Hello_without_app_id)
     , (App_id_mismatch | Same_app_as _ | Hello_without_app_id) ) ->
     false
@@ -108,8 +109,8 @@ let close_reason_to_string = function
   | Rejected error -> "refused: " ^ call_error_to_string error
   | Identity App_id_mismatch ->
     "the app-level token and the bot token belong to different Slack apps"
-  | Identity (Same_app_as { keeper_name }) ->
-    "the same Slack app is already open as " ^ app_of keeper_name
+  | Identity (Same_app_as { keeper_name; _ }) ->
+    "the same Slack app is configured as " ^ app_of keeper_name
   | Identity Hello_without_app_id -> "Slack's hello named no app id"
 
 type token_kind = App_token | Bot_token

@@ -1,4 +1,23 @@
 
+type socket_identity =
+| No_socket_app
+| Wrong_socket_app
+| Verified_socket_app
+
+type 'k other_claim =
+| Free_app
+| Open_peer of 'k
+| Conflicting_peer of 'k
+
+type 'k hello_action =
+| Reject_absent
+| Reject_wrong
+| Open_here
+| Close_both of 'k
+| Stay_closed of 'k
+
+val settle_hello : socket_identity -> 'a1 other_claim -> 'a1 hello_action
+
 type binding =
 | Vacant
 | Same_account

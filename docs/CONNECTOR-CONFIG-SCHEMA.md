@@ -374,9 +374,12 @@ bot_token = "xoxb-..."
   Socket Mode `hello` show one app id, then `open`. The app closes for good
   (`closed`, with the reason) when Slack refuses an opening call in a way that
   does not pass, when the two tokens belong to different apps, when `hello`
-  carries no app id, or when another open Keeper app has the same app id; two
-  apps with one app id both close. Network failures, rate limits, Slack server
-  errors and Slack's transient errors are retried.
+  carries no app id, or when another Keeper claims the same verified app ID.
+  All conflicting sockets close. Closed conflicts still reserve the ID, even
+  when a third Keeper connects later. Remove or replace the other configurations
+  and reload the intended Keeper. Reconnection must retain the same app, bot
+  user and workspace. Network failures, rate limits, Slack server errors and
+  Slack's transient errors are retried.
 - Every event the app receives belongs to its Keeper: its direct messages, its
   mentions and the messages of the channels it is in. The Keeper writes with
   that app's bot token and no other.

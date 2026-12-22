@@ -1,6 +1,9 @@
 From MascConnector Require Import ConnectorLaws.
 From MascConnector Require Composition.
 Set Printing All.
+Print Assumptions single_app_exact.
+Print Assumptions close_peer_exact.
+Print Assumptions conflict_survives.
 Print Assumptions first_owner.
 Print Assumptions personal_login_exact.
 Print Assumptions owner_login_exact.

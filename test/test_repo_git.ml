@@ -303,6 +303,11 @@ let repository_naming_programs ~tmp ~config =
 
 let ran marker = Sys.file_exists marker
 
+let exact_read ~cwd args =
+  Result.map_error
+    (function Repo_git.Git_failed detail | Repo_git.Output_too_large detail -> detail)
+    (Repo_git.run_git_read_only_raw ~cwd args)
+
 let read_only_reads ~repo =
   let ok what = function
     | Ok _ -> ()
@@ -315,10 +320,10 @@ let read_only_reads ~repo =
           ~ignore_case:false ~max_matches:10 ()));
   ok "branches" (Result.map ignore (Repo_git.branches_at ~local_path:repo ~max_entries:10 ()));
   ok "worktrees" (Result.map ignore (Repo_git.worktrees_at ~local_path:repo ~max_entries:10 ()));
-  ok "diff" (Repo_git.run_git_read_only_raw ~cwd:repo [ "diff"; "HEAD"; "--"; "a.txt" ]);
-  ok "log -p" (Repo_git.run_git_read_only_raw ~cwd:repo [ "log"; "-p"; "--format=%h"; "--"; "a.txt" ]);
-  ok "show" (Repo_git.run_git_read_only_raw ~cwd:repo [ "show"; "--format="; "HEAD"; "--"; "a.txt" ]);
-  ok "blame" (Repo_git.run_git_read_only_raw ~cwd:repo [ "blame"; "--porcelain"; "--"; "a.txt" ])
+  ok "diff" (exact_read ~cwd:repo [ "diff"; "HEAD"; "--"; "a.txt" ]);
+  ok "log -p" (exact_read ~cwd:repo [ "log"; "-p"; "--format=%h"; "--"; "a.txt" ]);
+  ok "show" (exact_read ~cwd:repo [ "show"; "--format="; "HEAD"; "--"; "a.txt" ]);
+  ok "blame" (exact_read ~cwd:repo [ "blame"; "--porcelain"; "--"; "a.txt" ])
 
 (* fsmonitor (directly and through include.path), textconv, an external diff
    and a pager, each named by the repository: none runs. Without the
@@ -350,11 +355,11 @@ let test_a_filter_driver_runs_only_for_a_work_tree_compare () =
       repository_naming_programs ~tmp ~config:(fun program ->
         [ "filter.named.clean", program ^ " clean" ])
     in
-    (match Repo_git.run_git_read_only_raw ~cwd:repo [ "log"; "-p"; "--format=%h" ] with
+    (match exact_read ~cwd:repo [ "log"; "-p"; "--format=%h" ] with
      | Ok _ -> ()
      | Error e -> Alcotest.fail e);
     Alcotest.(check bool) "reading commits runs no driver" false (ran marker);
-    ignore (Repo_git.run_git_read_only_raw ~cwd:repo [ "diff"; "HEAD"; "--"; "a.txt" ]);
+    ignore (exact_read ~cwd:repo [ "diff"; "HEAD"; "--"; "a.txt" ]);
     Alcotest.(check bool) "a work-tree diff runs the clean driver" true (ran marker))
 
 (* Every git the runner starts carries the switches, whatever the caller
@@ -1066,7 +1071,7 @@ let test_stopped_run_does_not_quote_what_it_printed () =
         [ ("ls-files", Result.map ignore (Repo_git.file_paths_at ~local_path ()))
         ; ( "cat-file"
           , Result.map ignore
-              (Repo_git.run_git_read_only_raw ~cwd:local_path [ "cat-file"; "blob"; "HEAD:.env" ]) )
+              (exact_read ~cwd:local_path [ "cat-file"; "blob"; "HEAD:.env" ]) )
         ; ( "grep"
           , Result.map ignore
               (Repo_git.grep_at ~local_path ~pathspec:"" ~pattern:"API_KEY" ~ignore_case:false

@@ -71,10 +71,23 @@ val run_git :
     status and standard error, never standard output: a run stopped part-way
     leaves there what it had read. *)
 
-val run_git_read_only_raw : cwd:string -> string list -> (string, string) result
+type exact_read_error =
+  | Git_failed of string  (** Git did not start, or did not exit 0. *)
+  | Output_too_large of string
+      (** Git printed more than one process capture keeps
+          ([Common.max_process_capture_head_bytes] and its tail), so the bytes
+          kept are not what git printed. *)
+
+val run_git_read_only_raw : cwd:string -> string list -> (string, exact_read_error) result
 (** [run_git] without splitting: the exact stdout bytes, read with
     [GIT_OPTIONAL_LOCKS=0] and no prompt, for a reader that must keep a
     commit's or a file's bytes as they are. No timeout. *)
+
+val run_git_yes_or_no : cwd:string -> string list -> (bool, string) result
+(** A read-only git command that answers with its exit code, as
+    [merge-base --is-ancestor] does: [true] for 0 and [false] for 1. Any other
+    end is an [Error], so a git that did not start or could not read the
+    repository is never taken for a no. *)
 
 val fetch : repository:repository -> (string list, string) result
 (** [fetch ~repository] fetches all remotes and returns the list of remote

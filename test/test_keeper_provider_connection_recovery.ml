@@ -234,15 +234,16 @@ reasoning_streaming_format = "delta:reasoning_content"
   write config_path
     (Printf.sprintf
        {|[runtime]
-default = "loopback.sample"
+default = "main"
 [providers.loopback]
 protocol = "openai-compatible-http"
 endpoint = "%s"
-[models.sample]
-api-name = "sample-model"
+[runtime.orders.main]
+steps = [{ service = "loopback", model = "sample-model" }]
+[runtime.services.loopback.models.sample-model]
 max-context = 200000
+tools-support = false
 streaming = true
-[loopback.sample]
 |}
        base_url);
   (match Runtime.init_default ~config_path with
@@ -256,7 +257,7 @@ streaming = true
         ~raw_trace:None
         ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
         ~system_prompt:"Answer once."
-        ~runtime_id:"loopback.sample"
+        ~runtime_id:"loopback.sample-model"
         ~keeper_name:"connection-recovery"
         ~base_path
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

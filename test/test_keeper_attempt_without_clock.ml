@@ -48,14 +48,15 @@ let test_a_process_without_a_clock_refuses_the_attempt () =
     config_path
     (Printf.sprintf
        {|[runtime]
-default = "listener.sample"
+default = "main"
 [providers.listener]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.sample]
-api-name = "listener-model"
+[runtime.orders.main]
+steps = [{ service = "listener", model = "listener-model" }]
+[runtime.services.listener.models.listener-model]
 max-context = 200000
-[listener.sample]
+tools-support = false
 |}
        server.Exact_output_fixture.base_url);
   (match Runtime.init_default ~config_path with
@@ -65,7 +66,7 @@ max-context = 200000
   let result =
     Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "attempt-without-clock" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
       ~system_prompt:"Attempt without a clock."
-      ~runtime_id:"listener.sample"
+      ~runtime_id:"listener.listener-model"
       ~keeper_name:"attempt-without-clock"
       ~base_path:(Filename.get_temp_dir_name ()) ~media_store:(Tool_blob_media_store.of_base_path ~base_path:(Filename.get_temp_dir_name ()))
       ~agent_core_tools:[]
@@ -83,7 +84,7 @@ max-context = 200000
         bool
         "the refusal names the runtime and says nothing was sent"
         true
-        (Astring.String.is_infix ~affix:"listener.sample" detail
+        (Astring.String.is_infix ~affix:"listener.listener-model" detail
          && Astring.String.is_infix ~affix:"nothing was sent" detail)
     | error ->
       failf

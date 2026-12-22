@@ -80,16 +80,17 @@ let test_a_turn_queued_behind_a_held_permit_ends_as_queue () =
       config_path
       (Printf.sprintf
          {|[runtime]
-default = "busy.sample"
+default = "main"
 [providers.busy]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.sample]
-api-name = "busy-model"
-max-context = 200000
-streaming = true
-[busy.sample]
 max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "busy", model = "busy-model" }]
+[runtime.services.busy.models.busy-model]
+max-context = 200000
+tools-support = false
+streaming = true
 [turn]
 provider_call_deadline_sec = %g
 |}
@@ -134,7 +135,7 @@ provider_call_deadline_sec = %g
         (fun () ->
            Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "queue-cap-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
              ~system_prompt:"Queue cap proof."
-             ~runtime_id:"busy.sample"
+             ~runtime_id:"busy.busy-model"
              ~keeper_name:"queue-cap-proof"
              ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
              ~agent_core_tools:[]

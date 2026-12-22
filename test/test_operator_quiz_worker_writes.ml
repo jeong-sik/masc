@@ -349,6 +349,39 @@ let missing_cursor_page state =
     (Yojson.Safe.equal read (one "recovered read" (H.listing fresh)));
   check_int "one grade consumed" (initial + 1) (log_events fresh)
 
+let changed_cursor_page state =
+  let module H = Operator_quiz_fake_host in
+  let quiz = H.quiz state in
+  let first = H.asked quiz [ H.first_quote ] in
+  H.answer quiz first [ Q.Parts.Response.Chose ["a"] ];
+  ignore (H.compose ~action:"next" quiz);
+  let original = one "read" (H.listing quiz) in
+  let file = (H.session quiz first).material
+    |> List.map (fun (event : Q.Event.Material_read.t) ->
+        H.ok "page" (Addon_records.Blobs.path (Q.Log.blobs state Q.Log.Pages) event.digest))
+    |> List.find (fun file ->
+        let body = Yojson.Safe.from_file file in
+        get "next_cursor" (get "result" body) = get "after" original) in
+  let retained = H.read_file file in
+  let body = Yojson.Safe.from_string retained in
+  let result = get "result" body in
+  let changed = H.merge body ["result", H.merge result ["next_cursor", `String "other"]] in
+  let req = get "request" body in
+  let swapped = H.merge body ["request", `Assoc [
+      "kind", `String "read_file"; "source_id", get "source_id" req; "request_id", get "request_id" req;
+      "commit", `String (String.make 40 'a'); "path", `String "a.md"]] in
+  List.iter (fun bad ->
+    let fresh = H.quiz state in
+    H.write_file file (Yojson.Safe.to_string bad);
+    Fun.protect ~finally:(fun () -> H.write_file file retained) (fun () ->
+      List.iter (fun q ->
+        Alcotest.(check bool) "do not reroute this read" true (Result.is_error (Q.Flow.listing q.H.flow)))
+        [fresh; quiz]);
+    List.iter (fun q ->
+      Alcotest.(check bool) "the original cursor and ID return together" true
+        (Yojson.Safe.equal original (one "restored" (H.listing q)))) [fresh; quiz])
+    [changed; swapped]
+
 let torn_frame_error ~dispute state =
   let module H = Operator_quiz_fake_host in
   let quiz = H.quiz state in
@@ -395,6 +428,7 @@ let () =
         case "independent grades with one copied body" (independent_grades ~copy_other:true);
         case "a changed author cannot hold up an earlier grade" changed_author_body;
         case "a lost cursor page cannot strand a pending grade" missing_cursor_page;
+        case "changed cursor and request header" changed_cursor_page;
         case "missing regrade after a session opened" (recovered_regrade ~complete:false);
         case "a dispute lost its oversized grade refusal" (torn_frame_error ~dispute:true);
         case "a compose lost its oversized grade refusal" (torn_frame_error ~dispute:false);

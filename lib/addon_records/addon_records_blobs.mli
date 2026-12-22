@@ -33,6 +33,10 @@ val load : t -> string -> (encoded, [> error ]) result
 val decode : encoded -> (Yojson.Safe.t, [> error ]) result
 (** Decode those same bytes, reporting errors against their recorded key. *)
 
+val verify : encoded -> Yojson.Safe.t -> (unit, [> error ]) result
+(** Check the canonical digest of a decoded body against its recorded key.
+    Use for content-addressed entries. *)
+
 val fingerprint : encoded -> string
 (** A fingerprint of the exact bytes loaded, for local derived values.
     The log key names the canonical JSON and can survive a file change. *)

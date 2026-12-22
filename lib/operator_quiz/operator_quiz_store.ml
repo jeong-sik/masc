@@ -107,12 +107,9 @@ let verified_body retained =
     match Verified.find_opt retained.key !(retained.checked) with
     | Some fingerprint when String.equal retained.fingerprint fingerprint -> Ok body
     | Some _ | None ->
-      let* actual = digest body in
-      if not (String.equal retained.key actual) then mismatch ()
-      else begin
-        retained.checked := Verified.add retained.key retained.fingerprint !(retained.checked);
-        Ok body
-      end
+      let* () = Blobs.verify retained.encoded body in
+      retained.checked := Verified.add retained.key retained.fingerprint !(retained.checked);
+      Ok body
 
 let read_author store (requested : Event.Exact_requested.t) =
   match requested.output with
@@ -122,13 +119,16 @@ let read_author store (requested : Event.Exact_requested.t) =
   | Exact_output.Grade ->
     Error (`Log_error ("expected an author request for " ^ requested.request_id))
 
-let digests (session : Session.t) = List.map (fun (read : Event.Material_read.t) -> read.digest) session.material
-let reads store (session : Session.t) = Pages.summaries store.reads (digests session) session.grants
+let references (session : Session.t) =
+  List.map (fun (read : Event.Material_read.t) -> read.request_id, read.digest) session.material
 
-(* The session's record-page reads alone, which is all the start of a later
-   session needs from it. Its file reads are not parsed. *)
+let reads store (session : Session.t) =
+  Pages.recorded store.reads (references session) session.grants
+
+(* Select record reads only after deriving the route from verified bytes.
+   A file result is never interpreted to choose another session's cursor. *)
 let cursor_reads store (session : Session.t) =
-  Pages.summaries ~kinds:Read.cursor_reads store.reads (digests session) session.grants
+  Pages.recorded ~kinds:Read.cursor_reads store.reads (references session) session.grants
 
 let others (session : Session.t) sessions =
   List.filter (fun (other : Session.t) -> not (String.equal other.session_id session.session_id)) sessions

@@ -1516,13 +1516,16 @@ class ScriptDesk:
                                      submitted_since=submitted_since, for_fill=for_fill, view=view)
         return any(self._request_pending(rid) for rid in ids)
 
-    def fill_deadline(self, channel: str, now: float) -> float:
-        """When the station's own material must be over to leave every approved copy without audio its airtime."""
-        return min((self._latest_start(row, now) for row in self._unrecorded(channel)), default=math.inf)
+    def fill_deadline(self, channel: str, now: float, *, whole_picks: bool = False) -> float:
+        """When the station's own material must be over to leave every approved copy without audio its airtime.
+
+        The end of the programme can cut the presenter's own pick short, so only `whole_picks` counts its song.
+        """
+        return min((self._latest_start(row, now, whole_picks) for row in self._unrecorded(channel)), default=math.inf)
 
     @staticmethod
-    def _latest_start(row: Row, now: float) -> float:
-        """The last moment this copy can start and still play its whole song.
+    def _latest_start(row: Row, now: float, whole_picks: bool) -> float:
+        """The last moment this copy can start and still keep its airtime.
 
         The words have no recording to measure, so their length is an estimate. It can pass
         while the real recording would still fit, so the limit holds until the song alone is too long.
@@ -1534,11 +1537,12 @@ class ScriptDesk:
             return math.inf  # A continuous channel has no deadline.
         words = len(copy["text"]) / SLOWEST_SPEECH_CHARS_PER_SECOND + SPEECH_PADDING_SECONDS + AIR_TICK_SECONDS
         song = copy["recording"]["seconds"] if copy["recording"] else 0
-        if now <= end - song:
-            return end - song - words
         if offer or copy["request_id"]:
-            return math.inf  # This song plays whole or not at all. Nothing is left to protect.
-        return end - words  # The end of the programme can cut the presenter's own pick short.
+            if now > end - song:
+                return math.inf  # This song plays whole or not at all. Nothing is left to protect.
+        elif not whole_picks:
+            song = 0
+        return end - song - words
 
     def check_request_available(self, channel: str, request_id: str, now: float):
         if self.reserved_requests(channel, now, only=request_id):

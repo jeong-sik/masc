@@ -10678,15 +10678,16 @@ models = ["runtime", "eleven_flash_v2_5"]
         # A copy that is too late anyway must not cost the station its music as well.
         self.assertEqual(limit("main", song + 1), math.inf)
 
-    async def test_a_station_song_leaves_time_for_the_presenters_whole_pick_while_it_can(self):
+    async def test_the_station_leaves_the_presenters_own_pick_its_introduction_or_its_whole_song(self):
         end = _kst_ts(23, 59) + 60
         await self.approve_in_silence(await self.draft())
         limit = self.air.scripts.fill_deadline
-        song = end - self.track["seconds"]
-        words = song - limit("main", song)
+        words = end - limit("main", self.now)
         self.assertTrue(6 < words < 20, words)
-        # From here on the end of the programme cuts the song. Its introduction still needs time.
-        self.assertEqual(limit("main", song + 1), end - words)
+        whole = end - self.track["seconds"] - words
+        self.assertEqual(limit("main", self.now, whole_picks=True), whole)
+        # The end of the programme can cut this song, so the rest of it still counts.
+        self.assertEqual(limit("main", end - 1, whole_picks=True), whole)
 
     async def test_an_attempt_the_station_refuses_says_why_and_is_repeated(self):
         ref = await self.draft()

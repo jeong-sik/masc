@@ -591,9 +591,13 @@ class AirBreaksMixin:
         return None if end == math.inf else end - now
 
     def _booking_room(self, ch: ChannelConfig, now: float, slot_end: int, *, queued: bool,
-                      skipped: Sequence[str] = ()) -> float | None:
-        """A timed spot may use only the part of a programme not promised to queued material."""
-        room = self._station_room(ch, now, slot_end)
+                      skipped: Sequence[str] = (), notice: bool = False) -> float | None:
+        """A timed spot may use only the part of a programme not promised to queued material.
+
+        A `notice` may also air while an approved script waits for its audio.
+        """
+        left = slot_end - now if ch.shows else None
+        room = left if notice else self._station_room(ch, now, slot_end)
         if room is None or not queued:
             return room
         return room - self.store.reserved_seconds(ch.id, excluding=skipped)

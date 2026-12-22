@@ -1508,7 +1508,8 @@ status: reference
     거절 없이 한 직접 읽기(시작 때 읽기, `usage-read.refresh-s` 주기 읽기)도 같은 규칙을
     따른다. 완전한 보고에서 모델 호출을 막는 창이 한도까지 소진됐을 때만
     `Runtime_quota_window`에 기록한다(`Runtime_provider_usage_window.rest_scope`).
-    소진율만으로는 기록하지 않고, 보고의 남은 여유로 기록을 지우지도 않는다.
+    소진율만으로는 기록하지 않고, 보고의 남은 여유로 그 쉼을 끝내지도 않는다. 여유는 화면이
+    보이는 계정 막힘만 푼다(`Runtime_quota_window.note_read_room_left_at`).
     기록된 리셋을 Keeper turn walk는 그 시각까지 기다리는 쉼으로 읽는다(RFC-provider-path-rest §3.3).
     exact lane의 호출도 그 시각까지 보류하자는 안은 Draft인
     RFC-exact-lane-waits-for-a-stated-reset의 L1 구현안에 정의되어 있다.

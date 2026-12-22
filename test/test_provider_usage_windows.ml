@@ -2323,6 +2323,7 @@ let room_testable =
   testable
     (fun formatter -> function
        | Usage.No_gating_window -> Format.pp_print_string formatter "no gating window"
+       | Usage.Groups_incomplete -> Format.pp_print_string formatter "groups incomplete"
        | Usage.Room_left -> Format.pp_print_string formatter "room left"
        | Usage.Spent_until at -> Format.fprintf formatter "spent until %.0f" at
        | Usage.Spent_without_reset -> Format.pp_print_string formatter "spent without reset")
@@ -2524,14 +2525,16 @@ let test_model_group_coverage () =
   let long = group 0 (gating ~resets_at:in_two_hours spent) in
   let other = group 1 (gating ~resets_at:(in_two_hours + 3600) spent) in
   let auxiliary = gating ~role:Usage.Counts_other_use spent in
-  room "a missing group cannot rest the account" Usage.Room_left [ short; long; auxiliary ];
-  room "an incomplete persisted range is not a group inventory" Usage.Room_left
+  room "a missing group says nothing of the account" Usage.Groups_incomplete
+    [ short; long; auxiliary ];
+  room "an incomplete persisted range is not a group inventory" Usage.Groups_incomplete
     [ group ~count:max_int 0 (gating spent) ];
   room "the first group to reopen must clear both windows" (Usage.Spent_until two_hours)
     [ auxiliary; short; other; auxiliary; long ];
-  room "a repeated position in a different range is not the missing group" Usage.Room_left
+  room "a repeated position in a different range is not the missing group" Usage.Groups_incomplete
     [ short; group ~count:3 1 (gating spent); other ];
-  check room_testable "groups from different reads cannot rest the account" Usage.Room_left
+  check room_testable "groups from different reads say nothing of the account"
+    Usage.Groups_incomplete
     (Usage.scope_room ~coverage:Every_model_group_must_be_spent ~now:room_now
        [ held short; held ~observed_at:room_now other ])
 ;;
@@ -3193,6 +3196,40 @@ let test_record_without_a_reset_rests_until_a_success () =
       (Runtime_quota_window.is_exhausted ~scope ~now:room_now))
 ;;
 
+let test_record_with_room_settles_a_spent_report () =
+  let module Q = Runtime_quota_window in
+  Q.reset_for_testing ();
+  Fun.protect ~finally:Q.reset_for_testing @@ fun () ->
+  let scope = fresh_scope "scope-room-refilled" in
+  let read ~observed_at utilization =
+    Usage.record ~scope ~observed_at
+      (report_of Usage.Deepseek_balance_read [ gating utilization ]);
+    (Q.read ~scope ~now:observed_at).Q.unanswered
+  in
+  check bool "a spent balance stays on the account" true
+    (read ~observed_at:room_now spent = [ Q.Usage_read ]);
+  let refilled = room_now +. 1. in
+  check bool "a refilled balance takes it back" true (read ~observed_at:refilled open_ = []);
+  check bool "the rest keeps its end" true (Q.is_exhausted ~scope ~now:refilled);
+  let scope = fresh_scope "scope-room-group-left-out" in
+  let group index =
+    { (gating ~limit_id:(Some (string_of_int index)) spent) with
+      Usage.model_group = Usage.Model_group.of_position ~index ~count:2
+    }
+  in
+  let read ~observed_at windows =
+    Usage.record ~scope ~observed_at (report_of Usage.Antigravity_usage_read windows);
+    (Q.read ~scope ~now:observed_at).Q.unanswered
+  in
+  check bool "every model group spent stays on the account" true
+    (read ~observed_at:room_now [ group 0; group 1 ] = [ Q.Usage_read ]);
+  check bool "a read that leaves a group out finds no room" true
+    (read ~observed_at:refilled [ group 0 ] = [ Q.Usage_read ]);
+  check bool "nor in the group it lists" true
+    (read ~observed_at:(refilled +. 1.) [ { (group 0) with Usage.utilization = open_ } ]
+     = [ Q.Usage_read ])
+;;
+
 let test_record_leaves_sparse_sources_to_their_refusals () =
   Runtime_quota_window.reset_for_testing ();
   Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
@@ -3295,6 +3332,8 @@ let () =
             test_late_report_keeps_its_observation_time
         ; test_case "a spent window with no reset rests until a success" `Quick
             test_record_without_a_reset_rests_until_a_success
+        ; test_case "a report with room settles a spent one" `Quick
+            test_record_with_room_settles_a_spent_report
         ; test_case "sparse sources are left to their refusals" `Quick
             test_record_leaves_sparse_sources_to_their_refusals
         ; test_case "a report never says a scope has room" `Quick

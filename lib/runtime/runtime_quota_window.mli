@@ -7,8 +7,10 @@
     2026-08-11: 103 keeper cycle failures in one day from exactly this).
 
     The table lives in process memory, so a restart forgets it and the next
-    refusal teaches it again. An observation without a reset ends at the cap
-    after it was noted or at the next success.
+    refusal teaches it again. An observation without a reset stops resting
+    the scope at the cap after it was noted or at the next success. What it
+    said of the account is a second fact that outlives that rest, and only a
+    view reads it: {!type-reading} says when it ends.
 
     This module remembers that fact and lets candidate ordering act on it.
     An observation without a reset is an ordering preference for a Keeper
@@ -84,6 +86,15 @@ val note_read_without_reset_at : now:float -> scope:scope -> unit
 (** Record the instant the provider answered. A report observer may
     publish a later answer before this rest reaches the store. *)
 
+val note_read_room_left_at : now:float -> scope:scope -> unit
+(** A usage read found room at [now]. If an earlier read found the window
+    spent, that read no longer holds. It also explained every call refused
+    before its rest ended, even one refused before the read itself, so all of
+    them leave [unanswered] in {!read}. A call refused after that rest stays,
+    because this read may be the one it prompted. When no spent read is held,
+    every refusal stays: an account out of credits can have room in every
+    usage window. The rest keeps its end, so no walk order changes. *)
+
 val note_observed_exhausted_at : now:float -> scope:scope -> source:refusal -> unit
 (** {!note_observed_exhausted} with the moment of observation given as [now]
     instead of read from the wall clock.
@@ -120,6 +131,12 @@ val payment_answered : payment_observation -> unit
     refusal cannot reinstate this observation. A new refusal at the same
     instant is independent and can start a rest. *)
 
+val note_small_request_answered : sent_at:float -> scope:scope -> unit
+(** The account answered the smallest request MASC sends, sent at [sent_at],
+    so nothing it left [unanswered] by then holds. A call refused while that
+    request was on the wire stays. It ends no rest; {!payment_answered} ends
+    the one the request was sent for. *)
+
 val is_exhausted : scope:scope -> now:float -> bool
 (** Whether ordering should hold [scope] back at [now] — a stated window or
     an observation whose rest has not passed.  This is what {!demote_order}
@@ -148,6 +165,32 @@ val spent : scope:scope -> now:float -> spent option
 (** {!rest} together with who set it, for a surface that shows why [scope]
     rests. It reads the same entry, so [spent] is [Some] exactly when {!rest}
     is. *)
+
+type reading =
+  { spent : spent option
+  ; unanswered : cause list
+        (** What the latest refused call and the latest usage read that found
+            the window spent said, each without a reset. The cap ends how long
+            the scope is held back, not what the account said, so these
+            outlive the rest. One ends when
+            - the account answers a call, or the smallest request, after it
+              ({!note_succeeded_at}, {!note_small_request_answered});
+            - the provider states a reset later than it. The stated window
+              then explains every undated refusal from before that reset, an
+              HTTP 402 included;
+            - a later usage read finds room, for what the spent read explains
+              ({!note_read_room_left_at}).
+
+            A refusal reported late, from before one of these, is not left. *)
+  }
+
+val read : scope:scope -> now:float -> reading
+(** {!spent} and what the account has left unanswered, from one look at the
+    store. It is for a view: whatever orders or admits a call reads {!rest} or
+    {!spent}, which end at the cap. *)
+
+val standing_cause : cause -> Runtime_standing_laws.scope_rest_cause
+(** The cause a view shows for a rest, or for one that is [unanswered]. *)
 
 val standing_rest : spent -> float Runtime_standing_laws.scope_rest
 (** A single translation from a quota observation to its cause, deadline

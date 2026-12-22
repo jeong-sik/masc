@@ -63,16 +63,18 @@ type cause =
   | Refused of refusal
   | Usage_read
 
+type observed =
+  { cause : cause
+  ; noted_at : float
+  ; rests_until : float
+  }
+
 type window =
   | Until of
       { resets_at : float
       ; cause : cause
       }
-  | Observed of
-      { cause : cause
-      ; noted_at : float
-      ; rests_until : float
-      }
+  | Observed of observed
 
 (* A usage read reports the provider's own quota window, so its rest is the
    one a quota refusal without a reset takes. *)
@@ -118,8 +120,48 @@ let eligible noted boundary =
   Runtime_standing_laws.Publication.eligible
     Runtime_standing_time.lt (Some boundary) noted
 
+(* An observation is two facts with two ends. Its rest ends at a time MASC
+   set, and only the rest orders a walk. What it said of the account ends
+   when the account answers, so it is kept here past the rest: a view that
+   read it from the rest showed an account out of credits as usable from the
+   cap until the next call was refused again. A refused call and a usage read
+   are kept apart because room found by a later read takes back a spent read
+   and the refusals it explained, but no refusal without one. Callers hold
+   [mu]. *)
+module Unanswered = Ephemeron.K1.Make (Scope)
+let refused_calls : observed Unanswered.t = Unanswered.create 4
+let spent_reads : observed Unanswered.t = Unanswered.create 4
+let unanswered = [ refused_calls; spent_reads ]
+
+(* The time both are settled through. A refusal reported late, from before
+   it, stays settled. [Answers] is a boundary of its own because it also
+   decides the rest, which room and an answered small request leave alone. *)
+module Settled = Runtime_scope_answers.Make (Scope)
+
+let leave_unanswered scope (observed : observed) =
+  let facts =
+    match observed.cause with
+    | Refused _ -> refused_calls
+    | Usage_read -> spent_reads
+  in
+  if Settled.after_answer scope observed.noted_at then
+    match Unanswered.find_opt facts scope with
+    | Some held when not (eligible observed.noted_at held.noted_at) -> ()
+    | Some _ | None -> Unanswered.replace facts scope observed
+
+let settle ~through scope =
+  Settled.remember scope through;
+  List.iter
+    (fun facts ->
+       match Unanswered.find_opt facts scope with
+       | Some { noted_at; _ } when Float.compare noted_at through <= 0 ->
+         Unanswered.remove facts scope
+       | Some _ | None -> ())
+    unanswered
+
 let note_until ~scope ~cause ~resets_at =
   Stdlib.Mutex.protect mu (fun () ->
+    if Float.is_finite resets_at then settle ~through:(Float.pred resets_at) scope;
     match latest scope with
     | Some (Until { resets_at = existing; cause = _ })
       when Float.compare existing resets_at >= 0 -> ()
@@ -147,8 +189,9 @@ let note_observed_at ~now ~scope cause =
      instant the test happens to run. A passed entry that no read has pruned
      yet names no rest, and keeping it over this observation would leave the
      scope looking available. *)
-  let observed = Observed { cause; noted_at = now; rests_until = now +. observed_rest_sec cause } in
+  let observed = { cause; noted_at = now; rests_until = now +. observed_rest_sec cause } in
   Stdlib.Mutex.protect mu (fun () ->
+    leave_unanswered scope observed;
     match latest scope, cause with
     | _, _ when not (Answers.after_answer scope now) -> ()
     (* A stated window still ahead says more; do not weaken it. *)
@@ -161,7 +204,7 @@ let note_observed_at ~now ~scope cause =
     | Some (Observed { cause = Usage_read; rests_until; _ }), Refused _
       when not (eligible now rests_until) -> ()
     | (Some (Until _) | Some (Observed _) | None), (Refused _ | Usage_read) ->
-      install scope observed);
+      install scope (Observed observed));
   Runtime_candidate_backpressure.notify_rest_recorded ()
 
 (* Real provider paths keep the wall clock; a caller that already holds the
@@ -176,9 +219,23 @@ let note_read_without_reset ~scope = note_read_without_reset_at ~now:(Unix.getti
 let note_observed_exhausted_at ~now ~scope ~source =
   note_observed_at ~now ~scope (Refused source)
 
+(* A spent read explains the calls refused until its rest ended, and room
+   takes back both. A call refused after that rest asked again, and this read
+   may be the one it prompted, so room does not explain it: an account out of
+   credits can have room in every usage window. The rest keeps its end, so no
+   walk order moves here. *)
+let note_read_room_left_at ~now ~scope =
+  Stdlib.Mutex.protect mu (fun () ->
+    match Unanswered.find_opt spent_reads scope with
+    | Some { noted_at; rests_until; _ } when Float.compare noted_at now < 0 ->
+      settle ~through:(Float.min now (Float.pred rests_until)) scope
+    | Some _ | None -> ());
+  Runtime_candidate_backpressure.notify_rest_recorded ()
+
 let note_succeeded_at ~answered_at ~scope =
   Stdlib.Mutex.protect mu (fun () ->
     Answers.remember scope answered_at;
+    settle ~through:answered_at scope;
     match latest scope with
     (* Only an observation is cleared by a call getting through. A stated
        window is the provider's own answer about a time, and one success
@@ -227,6 +284,10 @@ let payment_answered (scope, observed) =
   in
   if cleared then Runtime_candidate_backpressure.notify_rest_recorded ()
 
+let note_small_request_answered ~sent_at ~scope =
+  Stdlib.Mutex.protect mu (fun () -> settle ~through:sent_at scope);
+  Runtime_candidate_backpressure.notify_rest_recorded ()
+
 (* Capture the immutable entry while pruning under the mutex. Project it
    outside the lock without allocating an intermediate [spent] record. *)
 let live ~scope ~now = Stdlib.Mutex.protect mu (fun () -> live_entry ~scope ~now)
@@ -245,14 +306,33 @@ type spent =
   ; rest : rest
   }
 
-let project_live ~scope ~now project =
-  match live ~scope ~now with
-  | None -> None
-  | Some (Until { resets_at; cause }) -> Some (project cause (Reset_stated resets_at))
-  | Some (Observed { rests_until; cause; _ }) -> Some (project cause (Observed_until rests_until))
+let project_window project = function
+  | Until { resets_at; cause } -> project cause (Reset_stated resets_at)
+  | Observed { rests_until; cause; _ } -> project cause (Observed_until rests_until)
 
-let spent ~scope ~now = project_live ~scope ~now (fun cause rest -> { cause; rest })
+let project_live ~scope ~now project = Option.map (project_window project) (live ~scope ~now)
+let spent_of cause rest = { cause; rest }
+let spent ~scope ~now = project_live ~scope ~now spent_of
 let rest ~scope ~now = project_live ~scope ~now (fun _ rest -> rest)
+
+type reading =
+  { spent : spent option
+  ; unanswered : cause list
+  }
+
+let read ~scope ~now =
+  let entry, left =
+    Stdlib.Mutex.protect mu (fun () ->
+      ( live_entry ~scope ~now
+      , List.filter_map (fun facts -> Unanswered.find_opt facts scope) unanswered ))
+  in
+  { spent = Option.map (project_window spent_of) entry
+  ; unanswered = List.map (fun (observed : observed) -> observed.cause) left
+  }
+
+let standing_cause = function
+  | Refused Payment_refused -> Runtime_standing_laws.Scope_payment
+  | Refused Provider_quota_refused | Usage_read -> Runtime_standing_laws.Scope_window
 
 let standing_of cause rest =
   let module L = Runtime_standing_laws in
@@ -261,12 +341,7 @@ let standing_of cause rest =
     | Reset_stated at -> at, L.By_provider
     | Observed_until at -> at, L.By_masc
   in
-  let sr_cause =
-    match cause with
-    | Refused Payment_refused -> L.Scope_payment
-    | Refused Provider_quota_refused | Usage_read -> L.Scope_window
-  in
-  { L.sr_until; sr_by; sr_cause }
+  { L.sr_until; sr_by; sr_cause = standing_cause cause }
 
 let standing_rest { cause; rest } = standing_of cause rest
 let standing_at ~now ~scope = project_live ~scope ~now standing_of
@@ -409,4 +484,9 @@ let scope_of_credential ~provider_id (credential : Runtime_schema.credential opt
   | Some (Runtime_schema.Inline _) | None -> intern (Provider_row provider_id)
 
 let reset_for_testing () =
-  Stdlib.Mutex.protect mu (fun () -> Hashtbl.reset windows; Retired.reset retired; Answers.reset ())
+  Stdlib.Mutex.protect mu (fun () ->
+    Hashtbl.reset windows;
+    Retired.reset retired;
+    List.iter Unanswered.reset unanswered;
+    Settled.reset ();
+    Answers.reset ())

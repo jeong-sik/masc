@@ -131,8 +131,9 @@ related: ["one-slot-fault-judgment-for-every-walk", "provider-path-rest", "quota
 - runtime standing 은 이 표와 결제·한도 거절, 키 없음을 읽어 계정을 `Blocked_account` 로 막는다.
   원인은 하나만 붙인다. 키 없음, 자격증명, 결제, 한도 창, 요청 순으로 고른다(`account_cause`, `lib/runtime_standing_laws/runtime_standing_laws.ml:125`).
   Usage 화면이 이것을 보여 준다.
-- 결제 거절과 날짜 없는 한도 거절은 관찰한 뒤 정해진 시간(`heartbeat.rate_limit_backoff_cap_sec`)만 사실로 남는다(`lib/runtime/runtime_standing.ml:34`).
-  답이 오지 않아도 그 시간이 지나면 풀린다.
+- 결제 거절과 날짜 없는 한도 거절은 계정이 답할 때까지 사실로 남는다(`Runtime_quota_window.read` 의 `unanswered`).
+  제공사가 리셋 시각을 밝히거나, usage-read 가 말한 소진을 뒤의 usage-read 가 여유로 거두면 그때 끝난다.
+  정해진 시간(`heartbeat.rate_limit_backoff_cap_sec`)이 지나 끝나는 것은 쉼이다.
 - `Server_provider_rest_broadcast.install`(`lib/server/server_provider_rest_broadcast.ml:98`) fiber 는 쉼이나 거절이 바뀔 때(`:102`)와 날짜 있는 풀림 때(`:127`) 깬다.
   Keeper 행의 쉼(`shown_rest`)과 standing 문서를 다시 계산한다.
 
@@ -257,7 +258,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
   설정 저장 없이 키 파일만 지우거나 되살리면, 서버의 알림은 다음 깨움(쉼 기록, 설정 저장, 날짜가 정해진 풀림)을 기다린다. 목록은 읽을 때마다 계산하므로, 목록을 읽는 쪽은 바로 본다.
 - 같은 서버에서 하나의 범위가 계속 막혀 있으면 목록에 한 번만 올린다. 키 하나를 런타임 여럿이 써도 한 항목이다.
 - standing 의 원인(`account_cause`)으로 정하지 않는다. 원인은 우선순위로 하나만 고른다.
-  결제·한도 창 사실은 시각이 지나면 풀리므로, 막힘이 이어져도 원인이 바뀐다.
+  다른 사실이 생기거나 끝나면, 막힘이 이어져도 원인이 바뀐다.
 - 결제 거절과 날짜 없는 한도 거절은 이 RFC 에서 알리지 않는다(정한 것 5).
 
 예비 lane 은 죽은 키를 가린다. 키가 죽은 후보는 매 턴 먼저 불려 실패하고, 턴은 예비 후보에서 성공한다.
@@ -312,6 +313,7 @@ walk 주인을 인자로 받아, `Fleet_keeper_turn` 일 때만 붙인다.
 3. 운영자 Keeper 가 받은 손님 walk 는 넘기지 않는다. 계정 확인 요청은 운영자 Keeper 턴과 같지만(`keeper_turn_driver.ml:319`), 손님 walk 는 실패 표시를 남기지 않는 따로 된 walk 다.
 4. 예비 후보까지 모두 실패한 턴은 지금 알리지 않는다. 「후보를 다 썼다」는 사실이라 숫자 문턱은 없다. 7일 기록에서 몇 번인지 세어 본 뒤 다시 정한다.
 5. 결제 거절과 날짜 없는 한도 거절은 알리지 않는다. 이 둘은 관찰한 뒤 정해진 시간이 지나면 풀리고, 다음 호출이 또 거절되면 다시 생긴다. 알리면 막힘이 이어지는 동안 켜짐과 꺼짐이 그 주기마다 되풀이된다. 7일 근사에서 결제는 1번이었다.
+   (2026-12-22: 이제 이 거절은 쉼이 끝나도 남는다. 켜짐과 꺼짐이 그 주기마다 되풀이된다는 이유는 없어졌다. 알릴지는 운영자가 다시 정한다. 그때까지 알리지 않는다.)
 6. Slack·Discord 로 직접 보내지 않는다. 무인 설치의 당직자 알림에 특정 서비스를 요구하지 않는다.
 
 ## 단계

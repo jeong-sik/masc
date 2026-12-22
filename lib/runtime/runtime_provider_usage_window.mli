@@ -363,7 +363,10 @@ val gates_model_calls : window -> bool
 (** What the windows a scope holds say about calling it at a moment. *)
 type scope_room =
   | No_gating_window  (** No held window gates model calls: nothing is said. *)
-  | Room_left  (** The windows do not establish a refusal for the whole scope. *)
+  | Groups_incomplete
+      (** The windows leave out a model group: nothing is said, even when a
+          listed group has room. *)
+  | Room_left  (** The windows leave room for some call. *)
   | Spent_until of float
       (** Calls are refused, every spent window states a reset still ahead,
           and the float is when the refusal ends. *)
@@ -386,7 +389,7 @@ type gate_coverage =
           every group blocks the account. A group opens at its last reset,
           the account at the first group to open. Without any group metadata
           legacy reports keep the independent-window rule. Incomplete group
-          coverage cannot establish an account refusal. *)
+          coverage says nothing ({!Groups_incomplete}). *)
 
 val gate_coverage : source -> gate_coverage option
 (** [None] for a sparse source (Claude Code events, Codex), whose unstated
@@ -423,8 +426,11 @@ val record : scope:Runtime_quota_window.scope -> observed_at:float -> report -> 
     reset, [Spent_without_reset] as an observation no success has cleared.
     This is how a provider that never reports a typed refusal (Antigravity
     answers a spent quota as turn text) still orders behind its siblings once
-    its usage read says the quota is gone. A report never says a scope has
-    room: a window the table already holds stands until its own reset.
+    its usage read says the quota is gone. [Room_left] ends no rest: a window
+    the table already holds stands until its own reset. It takes an earlier
+    spent report without a reset, and the refusals that report explained, off
+    the account's standing ({!Runtime_quota_window.note_read_room_left_at}).
+    A source with no {!gate_coverage} never says a scope has room.
 
     No-op for a person's scope ({!is_person_scope}, RFC
     a-persons-keeper-runs-on-the-engine §6.5): person usage is never added to

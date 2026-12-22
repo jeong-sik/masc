@@ -178,6 +178,29 @@ let test_late_answer_preserves_newer_observation () =
     [true, false; false, true; true, true]
 ;;
 
+(* The rest of the account's earlier refusal is over, so the request is sent
+   for the refusal without a reason. Its answer still says the account serves. *)
+let test_answer_settles_what_the_account_refused () =
+  let refuse at =
+    Window.note_observed_exhausted_at ~scope ~source:Window.Provider_quota_refused ~now:at in
+  let ended = 10. +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
+  List.iter (fun (label, during, left) ->
+    Window.reset_for_testing ();
+    refuse 10.;
+    Refusal.note_refused ~scope ~at:ended Refused_without_reason;
+    (* The answer comes two seconds after the request was sent. *)
+    let clock = ref ended in
+    let probe () = during (); clock := ended +. 2.; Probe.Answered in
+    check bool "the turn follows" true
+      (Result.is_ok (attempt ~at:(fun () -> !clock) ~probe (fun () -> Ok ())));
+    check bool label true ((Window.read ~scope ~now:!clock).Window.unanswered = left))
+    [ "an answer settles the earlier refusal", ignore, []
+    ; ( "a refusal noted meanwhile stays"
+      , (fun () -> refuse (ended +. 1.))
+      , [ Window.Refused Window.Provider_quota_refused ] )
+    ]
+;;
+
 let test_wait_stated_by_probe () =
   payment ();
   let probe () = refused ~code:429 ~retry_after_header:60. "{}" in
@@ -286,6 +309,8 @@ let () =
       ; test_case "new reset survives the skip" `Quick (isolated test_fresh_reset_survives_skip)
       ; test_case "a late answer preserves newer evidence" `Quick
           (isolated test_late_answer_preserves_newer_observation)
+      ; test_case "an answer settles what the account refused" `Quick
+          (isolated test_answer_settles_what_the_account_refused)
       ; test_case "a probe respects Retry-After" `Quick (isolated test_wait_stated_by_probe)
       ; test_case "a sibling learns a deadline" `Quick (isolated test_wait_stated_while_checking)
       ; test_case "HTTP refusal, repeat and recovery" `Quick

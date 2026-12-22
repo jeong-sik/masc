@@ -230,8 +230,8 @@ Keeper       확인된 계정 없음 e
 
 | 순서 | 상태 | 조건 | 화면 |
 |---|---|---|---|
-| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`), 날짜 없는 결제·창 소진이 남아 있다(거절로 왔든 usage-read 로 왔든 같다), 또는 최소 요청까지 이유 없이 거절됐다(`Every_request_refused`, Q1). 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다 | 원인(키 없음·인증·결제·사용 창·모든 요청 거절)과 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
-| 2 | 미룸 | 디스패처의 부류가 `Told_to_rest` 다. 제공사가 날짜를 밝힌 scope 의 쉼(사용 창·결제)이나 런타임의 429 쉼이 지금 남아 있다(`runtime_candidate_standing.ml:62-68`) | 원인 갈래, 「HH:MM 까지 다른 후보 먼저」, 그 시각을 누가 정했는지 |
+| 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), `credential_refused_at` 이 있다(인증 거절, quota scope 단위, `server_dashboard_runtime_resolved_json.ml:194`), 날짜 없는 결제·창 소진이 남아 있다(거절로 왔든 usage-read 로 왔든 같다), 또는 최소 요청까지 이유 없이 거절됐다(`Every_request_refused`, Q1). 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다. usage-read 가 말한 소진과 그 쉼이 끝나기 전의 거절은 뒤의 usage-read 가 여유를 찾아도 지워진다 | 원인(키 없음·인증·결제·사용 창·모든 요청 거절)과 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
+| 2 | 미룸 | 디스패처의 부류가 `Told_to_rest` 다. 제공사가 날짜를 밝힌 scope 의 쉼(사용 창·결제)이나 런타임의 429 쉼이 지금 남아 있다(`runtime_candidate_standing.ml:62-68`). 계정의 거절은 끝났는데 MASC 가 정한 쉼이 남은 scope 도 여기다 | 원인 갈래, 「HH:MM 까지 다른 후보 먼저」, 그 시각을 누가 정했는지 |
 | 3 | 막힘 | 디스패처의 부류가 `Failed_without_rest` 다. 걸음이 남긴 실패 표시가 그대로 있다(아래 표의 「막힘」 원인) | 원인과 그 시각 |
 | 4 | 확인됨 | 마지막 성공이 있다 | 그 시각 |
 | 5 | 미확인 | 부류가 `Not_demoted` 이고 이 서버 프로세스가 본 성공이 없다 | 「성공 기록 없음」 |
@@ -244,9 +244,9 @@ Keeper       확인된 계정 없음 e
 - 미룸의 끝나는 시각은 둘로 나눈다. 둘은 뜻이 다르다.
   - 제공사가 밝힌 시각: `Runtime_candidate_standing.stated_until`. Retry-After, 제공사가 밝힌 리셋이다. 서버는 다른 후보가 있는 동안 이 시각 전에 부르지 않는다.
   - MASC 가 정한 시각: Retry-After 없는 429 의 관측 시각 + floor 다(`keeper_runtime_failure_route.ml:564`). cap 은 floor 보다 작게 둘 수 없어서 이 쉼은 늘 floor 다(`env_config_keeper.ml:699-704`). `stated_until` 은 이것에 일부러 `None` 을 준다(`runtime_candidate_standing.mli:37-48`). 서버는 이 동안 뒤로 미룰 뿐이다.
-  - 날짜 없는 창 소진(거절, 리셋을 밝히지 않은 usage-read)도 관측 시각 + cap 동안 scope 를 미룬다(`runtime_candidate_standing.ml:174`, `:15-18`, `runtime_quota_window.ml:107-108`). 상태는 순서 1 이 먼저라 막힘(계정)이고, 그 끝은 「다시 확인 HH:MM」으로 보인다.
+  - 날짜 없는 창 소진(거절, 리셋을 밝히지 않은 usage-read)도 관측 시각 + cap 동안 scope 를 미룬다(`runtime_candidate_standing.ml:174`, `:15-18`, `runtime_quota_window.ml:107-108`). 상태는 순서 1 이 먼저라 막힘(계정)이고, 그 끝은 「다시 확인 HH:MM」으로 보인다. 막힘이 쉼보다 먼저 끝나기도 한다. 최소 요청이 답을 받거나, usage-read 가 말한 소진을 뒤의 usage-read 가 여유로 거둘 때다. 그때부터 남은 쉼 동안은 미룸이다.
   - 화면은 둘 다 「다시 부르는 시각」으로 적고 「풀리는 시각」이라 하지 않는다. 다른 후보가 없는 lane 은 그 안에도 부른다는 것을 펼친 곳에 적는다.
-  - 사용 창의 숫자로는 상태를 정하지 않는다(`runtime_provider_usage_window.mli:19-21`). 재시작 때 디스크에서 되살린 창도 상태를 바꾸지 않는다.
+  - 사용 창이 얼마나 찼는지로는 상태를 정하지 않는다. 호출을 막는 창이 한도까지 찼을 때만 소진으로 읽는다(`Runtime_provider_usage_window.record`). 재시작 때 디스크에서 되살린 소진은 리셋이 아직 남았을 때만 쉼이 된다. 리셋이 없는 소진은 되살리지 않는다.
 - 실패 원인은 걸음의 typed 판정 `Keeper_runtime_failure_route.route` 에서 가져온다. A1 은 `route` 의 생성자를 모두 적는 함수 하나로 아래 표를 옮긴다. catch-all 은 쓰지 않는다. 문자열 비교를 새로 만들지 않는다.
 
 | route | 원인 | 상태에 주는 영향 |
@@ -280,11 +280,15 @@ Keeper       확인된 계정 없음 e
   - 근거도 더한다. `last_success`(`null` 또는 `{ "started_at", "at" }`)와 `last_failure`(`null` 또는 `{ "cause", "started_at", "at" }`)다. `last_failure` 는 원인과 상관없는 마지막 실패이고, 줄 끝에 덧붙이는 말에만 쓴다. 상태 3 은 이것이 아니라 실패 표시를 읽는다.
   - 근거 필드는 방송할지 견주는 standing 투영에서 뺀다. admission 수를 뺀 것과 같은 이유다(`server_dashboard_runtime_resolved_json.ml:627-630`). 넣으면 답마다 방송한다. 그래서 「확인됨 HH:MM」의 시각은 화면이 마지막으로 읽은 값이다.
   - 실패 원인은 닫힌 합이다. `rate | window | payment | credential | provider | connection | request`. 위 표의 원인 일곱이다.
-  - 날짜 없는 결제·창 거절은 scope 에 둔다. `Runtime_credential_refusal` 의 표를 scope 거절 표로 넓히고 이유를 닫힌 합 `Credential_rejected | Payment_refused | Quota_refused_undated` 로 둔다. 지금 계약처럼 같은 자격 증명의 호출이 답하면 지우고, 순서는 바꾸지 않는다(보이기만 한다).
-    - 날짜 있는 창이 적히면 `Quota_refused_undated` 를 지운다. 사용 창 칸도 이때 관측을 날짜 있는 창으로 바꾼다(`runtime_quota_window.ml:64-78`).
-    - 답은 시작 시각과 상관없이 지운다. 지금 규칙이다(`runtime_candidate_standing.ml:163-165`). 거절 전에 시작한 긴 호출이 답해도 지워지고, 다음 거절에서 다시 선다.
-    - 지금 Exact lane 의 답(`exact_lane_slots.ml:296-297`)과 lane add-on 표본(`server_lane_addon_sampling.ml:49-51`)은 인증 거절을 지우지 않는다. A1 은 이 둘도 이 표를 지우게 한다. 디스패처가 읽는 사용 창 칸은 건드리지 않는다.
-    - A5(Q1 의 (라))가 이 표의 이유를 먼저 닫힌 합 `Credential_rejected | Refused_without_reason | Every_request_refused` 로 바꾼다. A1 은 같은 합에 `Payment_refused | Quota_refused_undated` 를 더한다. 「순서를 바꾸지 않는다」의 예외는 (라) 하나다(§5).
+  - 날짜 없는 결제·창 거절은 그 관측을 이미 쥔 `Runtime_quota_window` 에 둔다. 관측 하나가 두 사실을 말하고 끝이 서로 다르다. 쉼은 cap 에 끝나고 순서를 정한다. 계정이 거절했다는 사실은 답이 올 때까지 남고 화면만 읽는다(`Runtime_quota_window.read` 의 `unanswered`).
+    - `Runtime_credential_refusal` 의 표에 더하지 않는다. 다음 시도가 그 표를 읽고 최소 요청을 먼저 보내므로(`Keeper_scope_probe`), 거기 두면 보이기만 할 사실이 부르는 방식을 바꾼다. 같은 거절을 두 저장소에 적게도 된다.
+    - 날짜 있는 창이 적히면 지운다. 사용 창 칸도 이때 관측을 날짜 있는 창으로 바꾼다. 그 리셋 전에 온 날짜 없는 거절은 402 라도 그 창이 설명하므로 따로 남기지 않는다.
+    - 답은 관측 시각까지의 거절을 지운다. 답보다 늦게 관측한 거절은 남는다. 최소 요청(`Keeper_scope_probe`)의 답은 그 요청을 보낸 시각까지의 거절을 지운다. 요청이 오가는 동안 온 거절은 남는다.
+    - 뒤의 usage-read 가 여유를 찾으면 앞의 읽기가 말한 소진과, 그 쉼이 끝나기 전까지의 거절을 함께 거둔다. 충전한 계정이 다음 호출 전에 풀린다. 그 뒤의 거절은 남는다. 여유를 찾은 읽기가 바로 그 거절 때문에 나간 읽기일 수 있다. 소진을 말한 읽기가 없었어도 거절은 남는다. 사용 창에 여유가 있어도 크레딧이 없어 거절될 수 있다.
+    - 여유는 `gate_coverage` 가 있는 출처만 말한다. 모델 묶음 하나라도 빠진 읽기는 여유도 소진도 말하지 않는다(`Groups_incomplete`). Codex 는 `gate_coverage` 가 없다. 거절 뒤에 읽은 Codex 의 날짜 없는 소진은 답이나 날짜 있는 창까지 남는다. Codex 프로토콜은 퍼센트나 리셋 시각으로 회복을 짐작하지 말라고 한다.
+    - 늦게 적힌 거절도 자기 시각으로 판정한다. 이미 지운 시각까지의 거절은 다시 남지 않는다.
+    - 거절과 usage-read 는 따로 둔다. 둘 다 남아 있으면 원인은 판정 함수의 순서(결제가 사용 창보다 먼저)를 따른다.
+    - 인증 거절 표의 이유는 A5(Q1 의 (라))가 정한 닫힌 합 `Credential_rejected | Refused_without_reason | Every_request_refused` 그대로다. 「순서를 바꾸지 않는다」의 예외는 (라) 하나다(§5).
     - `Refused_without_reason` 은 계정 사실이 아니다. 화면의 막힘에 넣지 않고, 다음 시도가 최소 요청을 먼저 보내게만 한다.
   - 걸음 밖 호출(Fusion, vision 도구, `observe_http_error`, `runtime_exact_lane_backpressure.ml`, `exact_lane_slots.ml:291-297`, `server_lane_addon_sampling.ml:49-58`)은 `route` 가 아니라 `Runtime_candidate_standing.observation` 으로 같은 칸에 쓴다. A1 은 그 네 생성자(`Answered`, `Rate_limited`, `Hard_quota`, `Credential_refused`)도 같은 원인으로 옮긴다.
   - 자리는 런타임마다 이미 있는 관측 칸(`Runtime_candidate_backpressure.candidate`)이다. 이 칸은 지금도 429·실패 시도를 쥐고, 응답이 오면 지운다. 새 저장소를 만들지 않는다. Keeper 걸음은 공식 클라이언트에도 같은 곳에서 관측을 남긴다(`keeper_turn_driver.ml:1022-1032`).

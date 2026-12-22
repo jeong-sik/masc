@@ -28,6 +28,7 @@ let gates_model_calls (window : window) =
 
 type scope_room =
   | No_gating_window
+  | Groups_incomplete
   | Room_left
   | Spent_until of float
   | Spent_without_reset
@@ -115,6 +116,9 @@ let per_window ~now combine first rest =
     (gating_reading ~now first) rest
 ;;
 
+(* [None] when the rows do not cover every group. One left out may have room,
+   so the scope is not spent. Room in a listed group is not taken either: a
+   partial report decides nothing. *)
 let per_model_group ~now (first : recorded) rest =
   match first.window.model_group with
   | None ->
@@ -122,19 +126,19 @@ let per_model_group ~now (first : recorded) rest =
     let ungrouped (r : recorded) =
       not (gates_model_calls r.window) || Option.is_none r.window.model_group
     in
-    if List.for_all ungrouped rest then per_window ~now alternatives first rest
-    else Window_has_room
+    if List.for_all ungrouped rest then Some (per_window ~now alternatives first rest)
+    else None
   | Some initial ->
     (* A complete set of positions is dense. Reject impossible counts
        before allocating anything based on a reported or stored count. *)
-    if List.compare_length_with rest (initial.count - 1) < 0 then Window_has_room
+    if List.compare_length_with rest (initial.count - 1) < 0 then None
     else
       let groups = Array.make initial.count None in
       let rec earliest index result =
-        if index = initial.count then Option.value ~default:Window_has_room result
+        if index = initial.count then result
         else
           match groups.(index) with
-          | None -> Window_has_room
+          | None -> None
           | Some reading -> earliest (index + 1) (first_opening reading result)
       in
       let rec collect rows =
@@ -146,7 +150,7 @@ let per_model_group ~now (first : recorded) rest =
              when group.count = initial.count && Float.equal r.observed_at first.observed_at ->
              groups.(group.index) <- add_reading (gating_reading ~now r) groups.(group.index);
              collect tail
-           | Some _ | None -> Window_has_room)
+           | Some _ | None -> None)
       in
       groups.(initial.index) <- Some (gating_reading ~now first);
       collect rest
@@ -158,14 +162,15 @@ let scope_room ~coverage ~now (held : recorded list) =
   | first :: rest ->
     let reading =
       match coverage with
-      | One_spent_window_refuses -> per_window ~now same_calls first rest
-      | Every_window_must_be_spent -> per_window ~now alternatives first rest
+      | One_spent_window_refuses -> Some (per_window ~now same_calls first rest)
+      | Every_window_must_be_spent -> Some (per_window ~now alternatives first rest)
       | Every_model_group_must_be_spent -> per_model_group ~now first rest
     in
     (match reading with
-     | Window_has_room -> Room_left
-     | Window_spent_open -> Spent_without_reset
-     | Window_spent_until at -> Spent_until at)
+     | None -> Groups_incomplete
+     | Some Window_has_room -> Room_left
+     | Some Window_spent_open -> Spent_without_reset
+     | Some (Window_spent_until at) -> Spent_until at)
 ;;
 
 let latest_spent_reset ~now ~applies = function

@@ -1172,6 +1172,29 @@ let test_failed_git_reads_answer_a_fixed_500 () =
             (logged (lines ()) detail)))
       failures)
 
+(* A tab opened before [Repository.id] became the GraphQL id sends that id as
+   [repo_id]. It names no repository, and the project's status must not answer
+   in its place. *)
+let test_git_status_refuses_a_graphql_id () =
+  with_workspace_read_routes (fun ~base_path ~get ->
+    catalog_git ~cwd:base_path [ "init"; "-b"; "main" ];
+    let repository : Repo_manager_types.repository =
+      { id = "masc"; name = "masc"; url = "https://github.com/example/masc.git"
+      ; local_path = base_path; aliases = []; default_branch = "main"; keepers = []
+      ; status = Repo_manager_types.Active; auto_sync = false; sync_interval = 0
+      ; created_at = 0L; updated_at = 0L }
+    in
+    (match Repo_store.save_all ~base_path [ repository ] with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    let read label expected repo_id =
+      let status, body = get "/api/v1/git/status" [ ("repo_id", repo_id) ] in
+      check_workspace_http_status label expected status body
+    in
+    read "the repository id is read" 200 "masc";
+    read "its GraphQL id is refused" 404
+      Masc.Graphql_node_ref.(encode (Repository "masc")))
+
 (* A search git abandons midway, the way the inspection deadline stops it,
    exits with nothing on standard error; what it had printed is the rows it
    found. Here that is a line of a tracked [.env], which the file reader refuses
@@ -1591,6 +1614,10 @@ let () =
             test_failed_git_reads_answer_a_fixed_500
         ; test_case "a search stopped midway keeps found lines out" `Quick
             test_search_stopped_midway_keeps_found_lines_out
+        ] )
+    ; ( "git status scope"
+      , [ test_case "a repository's GraphQL id names no repository" `Quick
+            test_git_status_refuses_a_graphql_id
         ] )
     ; ( "selected file scope"
       , [ test_case "removed repository registration cannot read project file" `Quick

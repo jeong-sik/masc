@@ -5175,7 +5175,17 @@ let test_repositories_and_repository_pulls_fields () =
   let rows = repos_resp |> member "data" |> member "repositories" |> to_list in
   Alcotest.(check int) "one repository returned" 1 (List.length rows);
   let row = List.hd rows in
-  Alcotest.(check string) "repo id" "repo-b1b" (row |> member "id" |> to_string);
+  let node_id = Graphql_node_ref.(encode (Repository "repo-b1b")) in
+  Alcotest.(check string) "repo id" node_id (row |> member "id" |> to_string);
+  let read_node () =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ ("id", `String node_id) ])
+      "query Q($id: ID!) { node(id: $id) { ... on Repository { id repositoryId \
+       name syncInterval updatedAt aliases } } }"
+  in
+  Alcotest.(check string) "node gives the listed row"
+    (Yojson.Safe.to_string row)
+    (read_node () |> member "data" |> member "node" |> Yojson.Safe.to_string);
   Alcotest.(check string) "repo repositoryId" "repo-b1b"
     (row |> member "repositoryId" |> to_string);
   Alcotest.(check int) "repo syncInterval" 420
@@ -5184,6 +5194,20 @@ let test_repositories_and_repository_pulls_fields () =
     (row |> member "updatedAt" |> to_float);
   Alcotest.(check (list string)) "repo aliases" [ "work"; "main-repo" ]
     (row |> member "aliases" |> to_list |> List.map to_string);
+  let error_messages json =
+    match json |> member "errors" with
+    | `Null -> []
+    | errors ->
+        to_list errors |> List.map (fun e -> e |> member "message" |> to_string)
+  in
+  Fs_compat.save_file (Config_dir_resolver.repositories_toml_path ~base_path) "[repository";
+  let unreadable_list = exec_ok ~config "{ repositories { id } }" in
+  let unreadable_node = read_node () in
+  Alcotest.(check bool) "an unreadable file is an error, not a missing one" true
+    (error_messages unreadable_list <> []);
+  Alcotest.(check (list string)) "node fails as the list does"
+    (error_messages unreadable_list) (error_messages unreadable_node);
+  ok_or_fail "save repository again" (Repo_store.save_all ~base_path [ repo ]);
   let prev = Masc.Repository_pulls.current () in
   Fun.protect
     ~finally:(fun () -> Masc.Repository_pulls.publish prev)
@@ -6761,6 +6785,7 @@ let test_node_answers_like_its_root () =
         {|{ boardPost(id: "p-no-such-post") { __typename } }|}
     | Graphql_node_ref.Board_sub_board_node ->
         "{ boardSubBoards { __typename } }"
+    | Graphql_node_ref.Repository_node -> "{ repositories { __typename } }"
     | Graphql_node_ref.Keeper_ask_node -> "{ keeperAsks { __typename } }"
     | Graphql_node_ref.Lane_addon_ask_node ->
         "{ laneAddonAsks { __typename } }"
@@ -6802,6 +6827,8 @@ let test_node_answers_like_its_root () =
              { declaration_id = "no-such-declaration"; ask_id = "no-such-ask" })
     | Graphql_node_ref.Attachment_node ->
         Graphql_node_ref.Attachment ("att_" ^ String.make 64 '0')
+    | Graphql_node_ref.Repository_node ->
+        Graphql_node_ref.Repository "no-such-repository"
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors

@@ -176,44 +176,58 @@ let with_judge ~contract f =
          f judge)
 ;;
 
-(* Asks the statements whose verdict in [previous] is [left_open], and
-   writes one row for each statement as the judge answers, so the count grows
-   on disk. The header names the previous file: two files that go on from the
-   same one are two measurements, and both are reported (RFC §5.1). *)
+(* Copy the previous answers before asking anything. Checkpoint each attempt
+   before invoking the judge, then replace that row with the returned answer.
+   The header names the previous file (RFC §5.1). *)
 let ask_all ~process_mgr ~contract ~schema ~made_from ~left_open ~previous ~out statements =
   let* previous =
     match previous with
     | None -> Ok None
     | Some path -> Result.map Option.some (read_answers ~schema ~made_from path)
   in
-  let earlier statement =
-    Option.bind previous (fun (answers : answers) -> List.assoc_opt statement.name answers.by_name)
-  in
-  let answer judge statement =
-    match earlier statement with
-    | Some ({ said; asked = _ } as answer) when not (left_open (verdict statement said)) -> answer
-    | Some { asked; said = _ } -> { asked = asked + 1; said = ask ~process_mgr judge statement }
-    | None -> { asked = 1; said = ask ~process_mgr judge statement }
-  in
   let previous_sha256 =
     Option.fold previous ~none:`Null ~some:(fun (answers : answers) -> `String answers.sha256)
   in
+  let header =
+    `Assoc
+      ([ "schema", `String schema; "previous_sha256", previous_sha256 ]
+       @ List.map (fun (name, value) -> name, `String value) made_from)
+  in
+  let answers = ref (Option.fold previous ~none:[] ~some:(fun (answers : answers) -> answers.by_name)) in
+  let snapshot () =
+    let rows =
+      List.filter_map
+        (fun statement ->
+           Option.map (answer_json statement.name) (List.assoc_opt statement.name !answers))
+        statements
+    in
+    String.concat "\n" (List.map Yojson.Safe.to_string (header :: rows)) ^ "\n"
+  in
+  let checkpoint name answer =
+    answers := (name, answer) :: List.remove_assoc name !answers;
+    Fs_compat.save_file_atomic_strict out (snapshot ())
+  in
   with_judge ~contract
   @@ fun judge ->
-  write_private out (fun channel ->
-    write_row channel
-      (`Assoc
-          ([ "schema", `String schema; "previous_sha256", previous_sha256 ]
-           @ List.map (fun (name, value) -> name, `String value) made_from));
-    flush channel;
-    Ok
-      (List.map
-         (fun statement ->
-            let answer = answer judge statement in
-            write_row channel (answer_json statement.name answer);
-            flush channel;
-            statement, answer)
-         statements))
+  let* () = write_private out (fun channel -> output_string channel (snapshot ()); Ok ()) in
+  let rec decide decided = function
+    | [] -> Ok (List.rev decided)
+    | statement :: rest ->
+      (match List.assoc_opt statement.name !answers with
+       | Some ({ said; asked = _ } as answer) when not (left_open (verdict statement said)) ->
+         decide ((statement, answer) :: decided) rest
+       | earlier ->
+         let attempt =
+           match earlier with
+           | Some answer -> { answer with asked = answer.asked + 1 }
+           | None -> { asked = 1; said = No_answer "the judge was interrupted" }
+         in
+         let* () = checkpoint statement.name attempt in
+         let answer = { attempt with said = ask ~process_mgr judge statement } in
+         let* () = checkpoint statement.name answer in
+         decide ((statement, answer) :: decided) rest)
+  in
+  decide [] statements
 ;;
 
 (* The calibration measures the judge, so whatever it answered stands. Only a

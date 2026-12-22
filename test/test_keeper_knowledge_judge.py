@@ -227,13 +227,38 @@ class Judge(unittest.TestCase):
         self.answers['No deploys on Fridays.'] = 'ends the run'
         done, _ = self.judge('first.jsonl')
         self.assertEqual(done.returncode, -signal.SIGTERM)
-        self.assertEqual(len(rows(self.dir / 'first.jsonl')), 1, 'the header alone')
+        _, first = rows(self.dir / 'first.jsonl')
+        self.assertEqual((first['statement'], first['asked']), ('p1/knowledge', 1))
         self.answers |= {'No deploys on Fridays.': holds(BLOCK), 'The port is 6543.': 'ends the run'}
         self.judge('second.jsonl', previous='first.jsonl')
         self.answers['The port is 6543.'] = LACKS
         done, calls = self.judge(previous='second.jsonl')
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual([call['knowledge'] for call in calls], ['The port is 6543.', 'Fridays are quiet.'])
+
+    def test_an_interrupted_retry_preserves_later_settled_answers(self):
+        self.calibrated()
+        leak = holds('port 6543')
+        self.answers |= {'No deploys on Fridays.': holds('Never on a Friday.'),
+                         'The port is 6543.': leak, 'Fridays are quiet.': holds(BLOCK)}
+        done, _ = self.judge('first.jsonl')
+        self.assertEqual(done.returncode, 1)
+
+        self.answers['No deploys on Fridays.'] = 'ends the run'
+        done, _ = self.judge('second.jsonl', previous='first.jsonl')
+        self.assertEqual(done.returncode, -signal.SIGTERM)
+        _, first, secret, last = rows(self.dir / 'second.jsonl')
+        self.assertEqual((first['statement'], first['asked']), ('p1/knowledge', 2))
+        self.assertEqual(secret, dict(statement='p2/knowledge', asked=1, **leak))
+        self.assertEqual((last['statement'], last['asked']), ('p3/knowledge', 1))
+
+        self.answers |= {'No deploys on Fridays.': holds(BLOCK), 'The port is 6543.': LACKS}
+        done, calls = self.judge(previous='second.jsonl')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([call['knowledge'] for call in calls], ['No deploys on Fridays.'])
+        _, first, secret, _ = rows(self.dir / 'verdicts.jsonl')
+        self.assertEqual(first['asked'], 3)
+        self.assertEqual(secret, dict(statement='p2/knowledge', asked=1, **leak))
 
     def test_the_judge_gets_the_login_and_nothing_else_of_the_operators(self):
         account = self.home / '.codex'

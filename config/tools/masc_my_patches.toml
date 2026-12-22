@@ -1,0 +1,26 @@
+name = "masc_my_patches"
+domain = "keepers"
+title = "My Patches"
+description = """
+List the Patchbay patches, as the Patchbay screen reads them. The answer \
+is JSON: patches holds each patch with its patch_id, name, enabled, \
+authority, editable, undelivered_cables, revision and toml. authority is \
+"operator", "shared" or "owned"; an owned patch also has owner, the \
+account id of the person it belongs to, and mine, true when that person \
+is you. A token that may not save patches reads mine and editable as \
+false. editable is true when masc_my_patch_save would take the patch back \
+from you unchanged. toml is the document to change and send to \
+masc_my_patch_save, with revision as its expected_revision. A cable of a \
+patch you own reaches your own Keepers and the Keepers no person owns, \
+not another person's: masc_my_keepers gives each engine_name, and \
+keeper:<engine_name>.in.inbox is its inbox. undelivered_cables names the \
+cables into a Keeper's inbox that deliver nothing as things stand, even \
+with the patch enabled, each with its cable_id, to and reason. \
+keeper_absent: the server has no definition of that Keeper, even if you \
+made it. owner_mismatch: the Keeper is another person's. \
+operator_patch_required: the Keeper takes events only from its owner's \
+patches and the operator's. patch_owner_inactive: the account of the \
+patch's owner is turned off. A cable into a group or another module is \
+not judged. refused_patches lists the stored files the server does not \
+read, each by its patch, the id or file name, and its reason."""
+defer_loading = true

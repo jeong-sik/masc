@@ -3,7 +3,7 @@ rfc: "a-persons-patch-reaches-their-own-keepers"
 title: "사람이 저장한 패치는 그 사람의 Keeper 에 닿고, MCP 로도 저장한다"
 status: Draft
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 author: claude
 related: ["a-persons-keeper-runs-on-the-engine", "a-patch-cable-connects-named-jacks-across-modules", "before-the-first-invite-an-outsider-reads-only-what-was-chosen"]
 ---
@@ -253,19 +253,31 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 
 | 도구 | 입력 | 하는 일 | PAT 에 필요한 효과 |
 |---|---|---|---|
-| `masc_my_patches` | 없음 | 내가 읽을 수 있는 패치(id, 이름, 켜짐, 권한, `editable`, TOML)와 꽂을 수 있는 잭 목록 | `read_state` |
-| `masc_my_patch_save` | `patch_id`, `toml`, `create_only`(bool) | 저장한다. 답은 `savePatch` 결과와 같은 JSON | `use_tool` |
+| `masc_my_patches` | 없음 | 저장된 패치(id, 이름, 켜짐, 권한, `editable`, `undelivered_cables`, `revision`, TOML), 읽지 못한 파일의 이름과 까닭, 꽂을 수 있는 잭 목록(L4c) | `read_state` |
+| `masc_my_patch_save` | `patch_id`, `toml`, `create_only`(bool), `expected_revision`(글자) | 저장한다. 답의 `patch` 는 `masc_my_patches` 의 패치 한 줄과 같다 | `use_tool` |
 | `masc_my_patch_delete` | `patch_id` | 지운다 | `use_tool` |
 
-- 입구 판정은 GraphQL 과 같은 조건을 이름으로 둔다. 부르는 쪽이 사람이고(`Principal.Human`),
-  `Auth_gate.holds caller CanBroadcast`(읽기는 `CanReadState`)가 참이어야 한다.
-  그다음 `Patchbay_patch_store.save`·`delete` 를 `Person <사람 id>` 와 함께 부른다.
-  GraphQL `savePatch`·`deletePatch` 도 이 두 함수를 부른다.
-  접근 값은 `patchbay_read_access_of_live` 와 같은 규칙으로 만든다.
-- 지금 `with_body` 는 글자 인자만 받는다(`server_person_mcp.ml:148-163`). `create_only` 는 bool 해석을 따로 둔다.
+- 입구 판정은 GraphQL 과 같다. `Auth_preview.patch_reader` 는 `CanReadState` 를, `patch_writer` 는 `CanBroadcast` 를 본다.
+  서비스 계정도 GraphQL 처럼 통과한다. 서비스의 새 패치는 `Shared` 다.
+- 쓰는 사람과 접근 값은 `Patchbay_caller.writer`·`read_access` 가 정한다. GraphQL 도 이 둘을 부른다.
+  PAT 는 `CanAdmin` 을 갖지 못하므로 Admin 의 PAT 도 `Person` 으로 저장한다.
+- 저장과 지우기는 `Patchbay_patch_store.save`·`delete` 를 부른다. GraphQL `savePatch`·`deletePatch` 도 이 두 함수를 부른다.
+  성공하면 MCP 길이 `Patchbay` 데이터셋을 알린다. 화면이 패치를 다시 읽는다.
+  store 는 알리지 않는다. GraphQL 은 저장을 IO 풀 도메인에서 돌리므로, 알림은 부른 쪽 fiber 에서 한다.
+- `undelivered_cables` 는 패치를 켜도 신호를 넣지 않을 케이블을 까닭과 함께 말한다. MCP 로 만든 Keeper 는 정의가 없을 수 있다(1.7).
+  그때 저장은 성공하는데 아무 일도 일어나지 않는다. 저장은 막지 않는다.
+  - 판정은 배달과 같은 두 물음이다. 엔진의 `Patchbay_engine.admission`(2.3) 다음에 Keeper 정의가 있는지 본다. 까닭 이름은 통과 기록의 것이다.
+  - Keeper 의 `in.inbox` 로 가는 케이블만 본다. 그룹으로 가는 케이블은 받을 구성원을 사건마다 고르므로 저장할 때 판정하지 않는다.
+- `revision` 은 저장된 문서의 SHA-256 이다. `expected_revision` 을 보내면 저장은 파일 잠금 안에서 저장된 문서와 견준다.
+  그사이 누가 고치거나 지웠으면 쓰지 않고 거절한다. 같은 패치를 고치던 두 세션이 서로의 고침을 모르고 덮지 않는다.
+  `expected_revision` 을 안 보내면 저장된 것을 덮어쓴다. `create_only` 와 같이 보내면 거절한다. GraphQL `savePatch` 는 revision 을 받지 않는다.
+- `with_body` 는 글자 인자만 받는다. `create_only` 는 bool 해석을 따로 둔다(`with_flag`). 빠지면 거짓이다.
 - 잭 목록은 패치베이 화면이 읽는 스냅샷을 같은 접근 값으로 좁혀 낸다.
   자기 Keeper 는 `masc_my_keepers` 가 주는 `engine_name` 으로 `keeper:<engine_name>` 이 된다.
-- 거절은 `isError: true` 와 거절 문장으로 돌려준다. 잘못된 잭 이름은 검증 문장이 그대로 간다.
+- 잭 목록은 L4c 에서 싣는다. 스냅샷의 잭 계산(약 380줄)을 GraphQL 모듈 밖으로 빼야 해서 층을 나눴다.
+- 거절은 `isError: true` 와 `{"error": <문장>}` 으로 돌려준다. 잘못된 잭 이름은 검증 문장이 그대로 간다.
+  문법·walk 법칙 거절은 400, 권한 거절은 403, `create_only` 인데 id 가 있거나 `expected_revision` 이 저장된 것과 다르면 409,
+  없는 패치 지우기는 404, 디스크 실패는 500 이다.
 
 ### 2.6 대시보드
 
@@ -309,7 +321,9 @@ native stack 하나로 쌓는다. 각 층은 아래층 위에서 빌드된다.
 | L2b | `caller` 셋, `patch_authority`, TOML `owner`, 2.2 표의 저장·지우기 권한, 서버가 적는 `owner` | Member 가 저장한 새 패치에 `owner` 가 적히고, 그 패치가 그 사람의 개인 Keeper 큐에 보증과 함께 줄을 넣어 턴을 연다. 남의 `Owned` 패치 고치기가 거절된다 |
 | L2c | GraphQL `authority`·`editable` 과 패치베이 Relay 조각 | GraphQL 로 패치의 주인과 고칠 수 있는지를 읽는다 |
 | L3 | 큐 줄 bool 의 OCaml 이름과 설명(2.4) | 이름이 뜻과 맞는다. 동작은 그대로다 |
-| L4 | MCP 도구 셋(2.5). `account-server-mcp.md`·`patchbay-walkthrough.md` 고침 | Claude Code 에서 MCP 로 패치를 읽고 저장하고 지운다 |
+| L4a | 패치 저장·지우기 본체를 GraphQL 모듈 밖 `Patchbay_patch_store` 로 뺀다 | 동작이 그대로다. GraphQL 은 같은 `save`·`delete` 를 부른다 |
+| L4b | MCP 도구 셋(2.5)과 `Patchbay_caller`. `account-server-mcp.md`·`patchbay-walkthrough.md` 고침 | Claude Code 에서 MCP 로 패치를 읽고 저장하고 지운다 |
+| L4c | 꽂을 수 있는 잭 목록을 GraphQL 스냅샷 밖으로 빼서 `masc_my_patches` 에 싣는다 | MCP 로 잭 이름을 읽고 패치를 짠다 |
 | L5 | 대시보드 편집기의 주인 표시와 보기 모드 | 남의 패치를 열면 보기 모드다 |
 
 L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b 만 병합되면 사람의 새 패치가 L3 전까지 어느 Keeper 에도 닿지 않는다.
@@ -333,8 +347,12 @@ L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b
   A 가 꺼지면 A 의 패치는 운영자 Keeper 에도 넣지 않고 `patch_owner_inactive` 가 남는다.
   권한 기록을 못 읽으면 `Await` 로 다시 시도한다.
   `Shared`·`Operator` 패치는 지금과 같다.
-- **L4:** PAT(`MCP Full`)로 `initialize` → `masc_my_patch_save` → `masc_my_patches` 를 불러 저장한 패치가 보이는지 본다.
-  `Read-Only` PAT 의 저장은 거절된다.
+- **L4a:** 동작이 그대로라 새 시험이 없다. GraphQL 저장·지우기 시험이 그대로 통과한다.
+- **L4b:** PAT 로 `masc_my_patch_save` → `masc_my_patches` 를 불러 저장한 패치가 내 것(`mine`, `editable`)으로 보이는지 본다.
+  다른 사람은 그 패치를 남의 것으로 읽고, 고치지도 지우지도 못한다. `use_tool` 없는 PAT 의 저장은 거절된다.
+  정의가 없는 Keeper 와 남의 Keeper 로 가는 케이블이 저장 답에 까닭과 함께 나온다. 정의가 생기면 그 케이블은 목록에서 빠진다.
+  한 패치를 읽은 두 세션이 차례로 저장하면 둘째가 거절되고 첫째의 문서가 남는다. 지운 패치도 되살리지 않는다.
+- **L4c:** `masc_my_patches` 의 잭 목록이 GraphQL 스냅샷의 잭 목록과 같다.
 - **L5:** 브라우저에서 Member 로 남의 패치를 열어 보기 모드인지 본다. 스크린샷은 PR 본문에 둔다.
 
 ## 7. 열린 결정
@@ -359,3 +377,7 @@ L2a 를 처음 순서(L3)에서 L2b 아래로 내렸다. 처음 순서대로 L2b
   GraphQL 보기는 L2c 로 나눴다. GraphQL 은 필드 없는 object type 을 받지 않아 union 대신 `editable` 을 가진 interface 로 한다.
 - 2026-12-21: 사용자 결정으로 저장·지우기 본체를 GraphQL 모듈 밖 `Patchbay_patch_store` 로 뺐다.
   `Graphql_patchbay` 는 GraphQL 전용 비공개 모듈이라 MCP 가 부를 수 없다. MCP 와 GraphQL 은 같은 `save`·`delete` 를 부른다.
+- 2026-12-21: L4 를 셋으로 나눴다. L4b 는 GraphQL 처럼 서비스 계정도 통과시킨다. 쓰는 사람을 정하는 규칙을 `Patchbay_caller` 하나로 모았다.
+  저장 답은 `savePatch` 의 보기 대신 목록의 패치 한 줄이다. 보기는 GraphQL 전용 타입이라서다. 잭 목록은 L4c 로 미뤘다.
+- 2026-12-22: 독립 리뷰 뒤 L4b 에 둘을 더했다. 정의가 없는 Keeper 로 가는 케이블을 저장하면 성공만 말하고 배달되지 않았다.
+  그래서 `undelivered_cables` 를 싣는다. 두 세션이 같은 패치를 고치면 나중 저장이 앞 저장을 조용히 덮었다. 그래서 `revision` 과 `expected_revision` 을 둔다.

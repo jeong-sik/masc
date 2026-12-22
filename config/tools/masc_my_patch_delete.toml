@@ -1,0 +1,17 @@
+name = "masc_my_patch_delete"
+domain = "keepers"
+title = "Delete My Patch"
+description = """
+Delete a Patchbay patch: its cables stop waking Keepers. You may delete \
+your own patches and the shared ones; the operator may delete any. The \
+answer is JSON: the patch_id that was deleted. A patch that is not \
+stored, or one you may not delete, is an error with the reason."""
+defer_loading = true
+
+[[params]]
+name = "patch_id"
+type = "string"
+required = true
+min_length = 1
+description = """
+The patch, as masc_my_patches lists it."""

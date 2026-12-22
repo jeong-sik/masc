@@ -15349,35 +15349,10 @@ let read_tool_quality sampling =
             (Gql_field_error.Failed ("tool call ledger unavailable: " ^ detail)))
 
 let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
-  let caller = live.caller in
-  match (caller.Auth_gate.role, caller.Auth_gate.pat_binding) with
-  | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat ->
-      if Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin) then
-        Lane_addon_sources.Operator_configuration
-      else
-        Lane_addon_sources.Keeper
-          (Auth_gate.actor_of_principal caller.Auth_gate.principal)
-  | Masc_domain.Admin, Authz_types.Pat_binding.Pat _
-  | ( Masc_domain.Worker,
-      (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
-      Lane_addon_sources.Keeper
-        (Auth_gate.actor_of_principal caller.Auth_gate.principal)
-  | ( Masc_domain.Player,
-      (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ) ->
-      Lane_addon_sources.Unauthenticated
+  Patchbay_caller.read_access live.caller
 
-(* A person's account id names the patches they own. A service account owns
-   none: its new patches are shared. *)
 let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
-  match live.caller.Auth_gate.principal with
-  | Authz_types.Principal.Service _ -> Patchbay_toml.Service
-  | Authz_types.Principal.Human user_id -> (
-      let owner =
-        Patchbay_toml.Owner.of_string (Authz_types.User_id.to_string user_id)
-      in
-      match Auth_gate.holds live.caller Masc_domain.CanAdmin with
-      | Ok _ -> Patchbay_toml.Operator owner
-      | Error _ -> Patchbay_toml.Person owner)
+  Patchbay_caller.writer live.caller
 
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields

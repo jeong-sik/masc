@@ -53,6 +53,16 @@ val is_operator_keeper : string -> bool
     Keeper, as for a running turn of that Keeper. No record, a Person Keeper
     or an unreadable zone is [false]. *)
 
+val revision : Patchbay_toml.patch_doc -> string
+(** The SHA-256, in lowercase hex, of the document as the server writes it
+    ({!Patchbay_toml.to_toml_string}). *)
+
+(** What the caller knows to be stored under the id. *)
+type replaces =
+  | Whatever_is_stored  (** Not checked. *)
+  | Nothing  (** The save of a patch the editor started itself. *)
+  | Revision of string  (** The {!revision} the caller read. *)
+
 type save_outcome =
   | Saved of Patchbay_toml.patch_doc
       (** The stored patch, with the id the save validated and the name
@@ -63,26 +73,30 @@ type save_outcome =
       (** The patch is enabled and breaks the walk laws. *)
   | Save_authority_denied of string
   | Save_already_exists of string
-      (** [create_only] was set and a file already holds the id. *)
+      (** [replaces] was [Nothing] and a file already holds the id. *)
+  | Save_revision_conflict of string
+      (** [replaces] was a [Revision], and the id holds another revision, a
+          file that does not parse, or no file. *)
   | Save_storage_failure of storage_failure
 
 val save :
   config:Workspace_utils.config ->
   caller:Patchbay_toml.caller ->
-  create_only:bool ->
+  replaces:replaces ->
   id:string ->
   toml:string ->
   save_outcome
 (** Validates [id], creates the config root and takes the patches lock.
-    Inside the lock it reads the stored file, parses [toml], checks
-    [caller] with {!Patchbay_toml.authorize_write}, checks the Fusion wiring
-    of an enabled patch and writes with {!Patchbay_toml.save_atomic}.
+    Inside the lock it reads the stored file, checks [replaces] against it,
+    parses [toml], checks [caller] with {!Patchbay_toml.authorize_write},
+    checks the Fusion wiring of an enabled patch and writes with
+    {!Patchbay_toml.save_atomic}.
 
-    With [create_only], any stored file under the id refuses the save, a
-    file that does not parse included. Without it, only an [Operator]
-    overwrites a stored file that does not parse. When [toml] fails the
-    schema and declares walks or a cable into an operator port, a [Person]
-    or [Service] is refused for authority, not for the schema. *)
+    With [Nothing], any stored file under the id refuses the save, a file
+    that does not parse included. With [Whatever_is_stored], only an
+    [Operator] overwrites a stored file that does not parse. When [toml]
+    fails the schema and declares walks or a cable into an operator port, a
+    [Person] or [Service] is refused for authority, not for the schema. *)
 
 type delete_outcome =
   | Deleted of string

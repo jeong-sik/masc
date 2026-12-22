@@ -142,6 +142,24 @@ val keeper_owner
   -> Auth_gate.request
   -> (Authz_types.User_id.t, Login_routes.answer) result
 
+(** Judges the request as GraphQL judges [Query.patchbay]: the caller must
+    hold [CanReadState], which a PAT holds with [read_state] in its scope. A
+    request that does not pass gets the answer to write, as for {!person}. *)
+val patch_reader
+  :  Authz_zone.trusted
+  -> now_ms:int
+  -> Auth_gate.request
+  -> (Auth_gate.authenticated, Login_routes.answer) result
+
+(** Judges the request as GraphQL judges [Mutation.savePatch] and
+    [Mutation.deletePatch]: the caller must hold [CanBroadcast], which a PAT
+    holds with [use_tool] in its scope. *)
+val patch_writer
+  :  Authz_zone.trusted
+  -> now_ms:int
+  -> Auth_gate.request
+  -> (Auth_gate.authenticated, Login_routes.answer) result
+
 (** Who asks for a turn of their Keeper. *)
 type turn_caller =
   { person : person

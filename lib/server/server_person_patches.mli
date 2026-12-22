@@ -1,0 +1,45 @@
+(** The person's patch tools: [masc_my_patches], [masc_my_patch_save] and
+    [masc_my_patch_delete]. Each takes the caller the gate let through
+    ({!Auth_preview.patch_reader}, {!Auth_preview.patch_writer}) and answers
+    as a route does, so {!Server_person_mcp} turns the answer into a tool
+    result.
+
+    A save and a deletion go through {!Patchbay_patch_store}, as GraphQL's
+    [savePatch] and [deletePatch] do, with the writer {!Patchbay_caller}
+    reads from the caller. *)
+
+(** The stored patches that parse, each with whose it is, whether the caller
+    may save it back unchanged, the cables that would deliver nothing to
+    their Keeper with the patch enabled and why
+    ({!Patchbay_runtime.undelivered_cables}, over the records in [trusted]),
+    its revision ({!Patchbay_patch_store.revision}) and its document; then
+    the stored files that were refused, by id or file name and reason.
+    [trusted] is the snapshot that judged the caller. *)
+val list :
+  base_path:string ->
+  trusted:Authz_zone.trusted ->
+  Auth_gate.authenticated ->
+  Login_routes.answer
+
+(** Saves [toml] as patch [patch_id] and answers the stored patch as {!list}
+    gives it: a cable that would deliver nothing is saved, and the answer
+    names it. With [expected_revision], the save replaces only the patch at
+    that revision. A refusal answers 400 for a document the grammar or the
+    walk laws refuse and for [create_only] with an [expected_revision], 403
+    for a patch the caller may not write, 409 when [create_only] and the id
+    is taken or when the patch is not at [expected_revision], and 500 when
+    the disk refused. *)
+val save :
+  base_path:string ->
+  trusted:Authz_zone.trusted ->
+  Auth_gate.authenticated ->
+  patch_id:string ->
+  toml:string ->
+  create_only:bool ->
+  expected_revision:string option ->
+  Login_routes.answer
+
+(** Deletes patch [patch_id] and answers its id. A refusal answers 404 for a
+    patch that is not stored, 403 for one the caller may not delete, 400 for
+    an id the grammar refuses, and 500 when the disk refused. *)
+val delete : base_path:string -> Auth_gate.authenticated -> patch_id:string -> Login_routes.answer

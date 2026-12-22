@@ -48,9 +48,14 @@ to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 | `masc_my_keeper_conversation_new` | Starts a new conversation of a Keeper. | `manage_own_keeper` |
 | `masc_my_keeper_conversation` | Reads what you asked a Keeper and what it answered. | `manage_own_keeper`, `read_state` |
 | `masc_my_keeper_conversation_delete` | Deletes a conversation of yours, and asks Claude Code to purge what it keeps of it. | `manage_own_keeper` |
+| `masc_my_patches` | The Patchbay patches, each with whose it is, whether you may save it, its cables that wake no Keeper, its revision and its TOML. | `read_state` |
+| `masc_my_patch_save` | Saves a patch. A new one is yours. The answer names its cables that wake no Keeper. | `use_tool` |
+| `masc_my_patch_delete` | Deletes your patch or a shared one. | `use_tool` |
 
-Each tool calls the function behind the matching control of the person's
-page (`/`), after the same check. The text of a tool result is the JSON
+Each Runtime and Keeper tool calls the function behind the matching control
+of the person's page (`/`), after the same check. The patch tools call what
+the Patchbay screen's save and delete call, after the check GraphQL makes;
+see [Patches](#patches). The text of a tool result is the JSON
 that page reads. A refusal comes back as a tool result with `isError: true`
 and the sentence of the refusal. The tools of a Keeper's turn and
 conversation give `{"error": <sentence>, "code": <code>}`; the codes are
@@ -83,8 +88,8 @@ A token with `read_state` calls the tools that need only `read_state`, such as
    ```
 
    The other preset, **Read-Only**, holds `read_state` alone.
-   It calls `masc_whoami` and the server's tools that need only
-   `read_state`, and the other eight tools above refuse it. A script that
+   It calls `masc_whoami`, `masc_my_patches` and the server's tools that
+   need only `read_state`, and the other tools above refuse it. A script that
    issues a token itself
    (`POST /api/v1/auth/pats`) sends the labels of `allowed_effects` in
    ascending order; another order is refused.
@@ -223,6 +228,58 @@ what you asked before and what it answered. The answer of
   `"deletion": "failed"`, and no read or turn reaches it. Ask again to
   delete it. A deletion the server stopped in ends when the server starts
   again, or when you ask again.
+
+## Patches
+
+A patch of the Patchbay wires events to Keepers. You save one as a TOML
+document, the same document the Patchbay screen edits.
+
+- **A new patch is yours.** `masc_my_patch_save` records you as its owner.
+  Its cables reach your own Keepers and the Keepers no person owns, not
+  another person's. While your account is turned off, no cable of your
+  patches wakes a Keeper. A service account owns no patch: its new patch is
+  shared. `masc_my_keepers` gives the `engine_name` of each of your Keepers,
+  and `keeper:<engine_name>.in.inbox` is its inbox.
+- **A saved cable can wake nobody.** A save does not refuse such a cable.
+  `undelivered_cables` names it with its `cable_id`, `to` and `reason`, in
+  the answer of the save and in each patch `masc_my_patches` lists, whether
+  the patch is enabled or not. A cable into a group or another module is not
+  judged.
+
+  | `reason` | Meaning |
+  | --- | --- |
+  | `keeper_absent` | The server has no definition of that Keeper. A Keeper of yours can have none: it answers your turns, and no cable wakes it. |
+  | `owner_mismatch` | The Keeper is another person's. |
+  | `operator_patch_required` | The Keeper takes events only from its owner's patches and the operator's. |
+  | `patch_owner_inactive` | The account of the patch's owner is turned off. |
+
+- **Saving over a patch keeps whose it is.** You save over your own patches
+  and the shared ones. Only its owner saves over a person's patch, and only
+  the operator saves over the operator's. A document that names another
+  owner is refused.
+- **Everyone reads every patch.** `masc_my_patches` lists each stored patch
+  with `authority` (`operator`, `shared` or `owned`), the `owner` and `mine`
+  of an owned one, and `editable`: whether a save of it, unchanged, would
+  pass for you. A token without `use_tool` saves nothing, so it reads
+  `mine` and `editable` as false on every patch, as GraphQL answers.
+  `refused_patches` lists what the server does not read: a file that does
+  not parse, a patch set aside for a cycle or a walk law, and the patches
+  folder when it cannot be read. Each comes by id or file name and reason,
+  without the detail, which can name host paths.
+- **Two sessions can change one patch.** Each patch comes with its
+  `revision`, the SHA-256 of its `toml`. Send the revision you read as
+  `expected_revision`, and the save is refused when the patch was saved
+  again or deleted since. Then read it again, make your change in that
+  `toml`, and save it with that revision. Without `expected_revision`, a save
+  replaces what is stored.
+- **Deleting.** `masc_my_patch_delete` deletes your own patch or a shared
+  one. The operator may delete any patch.
+- **Refusals.** A save the patch grammar or the walk laws refuse answers its
+  reason. `create_only: true` refuses a save when the id is already stored,
+  so a new patch does not replace one by accident. It does not go with
+  `expected_revision`, which names a patch that is stored. A token is a
+  person without `CanAdmin`, so it never saves an operator patch, even an
+  Admin's.
 
 ## Error codes of a turn and a conversation
 

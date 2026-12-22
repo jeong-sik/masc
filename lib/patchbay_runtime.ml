@@ -940,6 +940,75 @@ let keeper_declaration ~(config : Workspace.config) keeper_name =
 
 let keeper_absent ~config name = Declaration.absent (keeper_declaration ~config name)
 
+(* Why a row the admission law withholds is not delivered: the reason on the
+   passage record, and the sentence in the log. *)
+let withheld_because = function
+  | Patchbay_loop_laws.Recipients.Operator_patch_required ->
+      ( Patchbay_passage.Operator_patch_required,
+        "the keeper takes rows only from operator patches and its owner's patches" )
+  | Patchbay_loop_laws.Recipients.Owner_mismatch ->
+      ( Patchbay_passage.Owner_mismatch,
+        "the patch belongs to another person than the keeper" )
+  | Patchbay_loop_laws.Recipients.Patch_owner_inactive ->
+      ( Patchbay_passage.Patch_owner_inactive,
+        "the person the patch belongs to is not active" )
+
+type undelivered_cable = {
+  cable_id : string;
+  to_jack : Patchbay_first_class.in_jack;
+  reason : Patchbay_passage.not_delivered;
+}
+
+(* What a pass asks of a row for a Keeper's inbox, in the same order: the
+   verdict of the engine, then the declaration of the Keeper. *)
+let undelivered_cables ~(config : Workspace.config) ~reading
+    (patch : Patchbay_toml.patch_doc) =
+  let verdict =
+    Patchbay_engine.admission
+      ~receiver:(fun name ->
+        receiver_of (Runtime_account_access.engine_keeper_admission_of reading name))
+      ~owner_standing:(owner_standing_in reading) patch
+  in
+  let reason_at name =
+    match verdict name with
+    | Patchbay_loop_laws.Recipients.Allow (_ : bool) ->
+        if keeper_absent ~config name then Some Patchbay_passage.Keeper_absent
+        else None
+    | Patchbay_loop_laws.Recipients.Await ->
+        Some
+          (if keeper_absent ~config name then Patchbay_passage.Keeper_absent
+           else Patchbay_passage.Keeper_owner_unread)
+    | Patchbay_loop_laws.Recipients.Withhold reason ->
+        Some (fst (withheld_because reason))
+  in
+  List.filter_map
+    (fun (cable : Patchbay_signal.cable) ->
+      let to_jack = cable.to_jack in
+      match to_jack.port, to_jack.target with
+      | Patchbay_first_class.In_keeper_inbox, Patchbay_first_class.Mod_keeper name ->
+          reason_at name
+          |> Option.map (fun reason -> { cable_id = cable.id; to_jack; reason })
+      | ( Patchbay_first_class.In_keeper_inbox,
+          ( Patchbay_first_class.Mod_group _ | Patchbay_first_class.Mod_goal _
+          | Patchbay_first_class.Mod_tasks | Patchbay_first_class.Mod_verifier
+          | Patchbay_first_class.Mod_fusion _ | Patchbay_first_class.Mod_board _
+          | Patchbay_first_class.Mod_schedule _ | Patchbay_first_class.Mod_addon _
+          | Patchbay_first_class.Mod_tool _ | Patchbay_first_class.Mod_utility _
+          | Patchbay_first_class.Mod_walk _ ) )
+      | ( ( Patchbay_first_class.In_group_dispatch_one
+          | Patchbay_first_class.In_group_route_owner
+          | Patchbay_first_class.In_group_broadcast
+          | Patchbay_first_class.In_group_quorum _
+          | Patchbay_first_class.In_fusion_deliberate
+          | Patchbay_first_class.In_addon_refresh
+          | Patchbay_first_class.In_addon_act _
+          | Patchbay_first_class.In_utility_trigger
+          | Patchbay_first_class.In_walk_run
+          | Patchbay_first_class.In_guest_reply ),
+          (_ : Patchbay_first_class.module_addr) ) ->
+          None)
+    patch.cables
+
 (* Whether a receiver's refusal holds an ordered source row for the next pass,
    or leaves a line on the passage record and lets the store move on so one
    stalled or broken target cannot block unrelated receivers behind it. *)
@@ -1305,15 +1374,9 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
                keeper=%s patch=%s cable=%s event=%s"
               keeper_name patch_id cable_id envelope.event_id;
             Delivery_refused Await_owner
-        | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Operator_patch_required ->
-            withheld Patchbay_passage.Operator_patch_required
-              "the keeper takes rows only from operator patches and its owner's patches"
-        | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Owner_mismatch ->
-            withheld Patchbay_passage.Owner_mismatch
-              "the patch belongs to another person than the keeper"
-        | Patchbay_engine.Withheld Patchbay_loop_laws.Recipients.Patch_owner_inactive ->
-            withheld Patchbay_passage.Patch_owner_inactive
-              "the person the patch belongs to is not active"
+        | Patchbay_engine.Withheld reason ->
+            let reason, detail = withheld_because reason in
+            withheld reason detail
       in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Keeper { name = keeper_name; wake })

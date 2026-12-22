@@ -726,14 +726,17 @@ let test_joined_threads_come_back_after_a_reload () =
   let one = claim_of inbox old_run 1 in
   ok "fail" (Inbox.fail inbox one Line.Executor_failure.Walk_failed);
   let (_ : string), reloaded = restart base_path in
-  let joined channel thread_ts =
+  let joined ?(grant = "grant-1") channel thread_ts =
     Inbox.joined_thread
       reloaded
+      ~grant_id:(authz "grant" Authz_types.Slack_guest_grant_id.of_string grant)
       ~team_id:(authz "team" Authz_types.Slack_team_id.of_string team_id)
       ~channel_id:(authz "channel" Authz_types.Slack_channel_id.of_string channel)
       ~thread_ts
   in
   check bool "the guest's thread, after its message failed" true (joined channel_id "1700000000.000001");
+  check bool "a new grant must join separately" false
+    (joined ~grant:"grant-2" channel_id "1700000000.000001");
   check bool "another thread" false (joined channel_id "1700000000.000009");
   check bool "a direct message joins no thread" false (joined "D0001" "1700000000.000002")
 ;;

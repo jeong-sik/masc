@@ -24,6 +24,27 @@ let test_a_threaded_dm_answers_in_the_original_thread () =
     check (list (pair string string)) "one DM history" [ "guest 2", text ] (exchanges base_path key))
 ;;
 
+let test_two_grants_do_not_share_a_walk_history () =
+  with_base_path (fun env base_path ->
+    let key = Lazy.force dm_key in
+    let grant_id = authz "grant" Authz_types.Slack_guest_grant_id.of_string "grant-2" in
+    receive base_path (message key 1);
+    receive base_path { (message key 2) with grant_id };
+    let rig = rig () in
+    let walk ~host ~key ~guest ~walk_id =
+      let prior =
+        Conversation.recent ~base_path key ~max_exchanges:10 ~max_bytes:4096 |> Result.get_ok
+      in
+      check int "the previous grant is absent from the walk input" 0 (List.length prior.exchanges);
+      answering_walk rig ~host ~key ~guest ~walk_id
+    in
+    answer_all ~slots:1 env base_path (deps ~walk rig);
+    check (list (pair string string)) "first grant retained"
+      [ "guest 1", answer_of "guest 1" ] (exchanges base_path key);
+    check (list (pair string string)) "second grant retained"
+      [ "guest 2", answer_of "guest 2" ] (exchanges ~grant:"grant-2" base_path key))
+;;
+
 let test_an_answer_is_sent_and_kept () =
   with_base_path (fun env base_path ->
     let key = thread_key (message_ts 1) in
@@ -593,6 +614,7 @@ let test_a_person_s_keeper_asks_no_patch () =
 
 let one_message =
   [ test_case "an answer is sent and kept" `Quick test_an_answer_is_sent_and_kept
+  ; test_case "walk history is private to each grant" `Quick test_two_grants_do_not_share_a_walk_history
   ; test_case "redaction precedes the inbox, post and history" `Quick test_redacted_answer_is_sent_and_kept
   ; test_case
       "a patch's walk answers in place of the guest walk"

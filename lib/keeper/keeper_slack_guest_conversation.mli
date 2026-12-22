@@ -15,9 +15,8 @@
     guest's message with the Keeper's answer. One append writes one row, so a
     crash cannot keep a question without its answer: an append it cuts short
     is a fragment with no line break, which no read returns and the next
-    append removes. The store never removes a row: not because time passed,
-    and not when a grant is revoked, so a guest granted again goes on with
-    the same conversation. *)
+    append removes. Revocation preserves the file on disk. A later grant
+    starts a new conversation even for the same person in the same thread. *)
 
 type thread =
   | Thread of string  (** The [ts] of the thread's root message. *)
@@ -37,6 +36,7 @@ type key = private
   ; channel_id : string
   ; thread : thread
   ; sender : sender
+  ; grant_id : Authz_types.Slack_guest_grant_id.t option
   }
 
 type key_error =
@@ -60,10 +60,14 @@ val key
   -> sender:sender
   -> (key, key_error) result
 
+val for_grant : key -> grant_id:Authz_types.Slack_guest_grant_id.t -> key
+(** Scope a checked Slack address to the recorded invitation. Only an
+    unscoped key can address the legacy conversation file. *)
+
 (** The first 16 hexadecimal digits of the SHA-256 of the fields, each
     written with its length in front: the Keeper, the workspace and the
     channel, the thread's tag before its root [ts], then the guest's
-    workspace and user. Two keys that differ in any field have different
+    workspace and user and the grant ID when present. Distinct keys have different
     encodings. *)
 val file_stem : key -> string
 

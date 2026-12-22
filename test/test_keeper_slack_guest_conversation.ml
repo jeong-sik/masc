@@ -163,6 +163,26 @@ let e2 = exchange "q2" "2.1" "a2" "2.2"
 let e3 = exchange "q3" "3.1" "a3" "3.2"
 let roomy = 32768
 
+let test_history_has_a_grant_boundary () =
+  with_base_path (fun base_path ->
+    List.iter (fun thread ->
+      let address = key_exn ~thread () in
+      let granted id =
+        let grant_id = Authz_types.Slack_guest_grant_id.of_string id |> Result.get_ok in
+        Conversation.for_grant address ~grant_id
+      in
+      let first = granted "grant-1" and second = granted "grant-2" in
+      let history key = questions (recent_exn ~base_path key ~max_exchanges:20 ~max_bytes:roomy) in
+      append_exn ~base_path address e1;
+      append_exn ~base_path first e2;
+      check (list string) "fresh invitation starts empty" [] (history second);
+      append_exn ~base_path second e3;
+      check (list string) "old file remains readable" [ "q1" ] (history address);
+      check (list string) "old grant is isolated" [ "q2" ] (history first);
+      check (list string) "same grant can resume" [ "q3" ] (history (granted "grant-2")))
+      [ Conversation.Thread root_ts; Conversation.Direct_message ])
+;;
+
 let test_appended_exchanges_come_back_oldest_first () =
   with_base_path (fun base_path ->
     let key = key_exn () in
@@ -386,6 +406,7 @@ let () =
     ; ( "store"
       , [ test_case "appended exchanges come back oldest first" `Quick
             test_appended_exchanges_come_back_oldest_first
+        ; test_case "each invitation has its own history" `Quick test_history_has_a_grant_boundary
         ; test_case "the count bound keeps the newest exchanges" `Quick
             test_the_count_bound_keeps_the_newest_exchanges
         ; test_case "the byte bound drops from the oldest side" `Quick

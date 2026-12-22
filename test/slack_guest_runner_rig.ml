@@ -271,7 +271,9 @@ let released_reason base_path n =
     | Line.Answered _ | Line.Failed _ -> None)
 ;;
 
-let exchanges base_path key =
+let exchanges ?(grant = "grant-1") base_path key =
+  let grant_id = authz "grant" Authz_types.Slack_guest_grant_id.of_string grant in
+  let key = Conversation.for_grant key ~grant_id in
   match Conversation.recent ~base_path key ~max_exchanges:100 ~max_bytes:1_000_000 with
   | Error error -> failf "conversation: %s" (Conversation.error_to_string error)
   | Ok { exchanges; stopped_at = _ } ->

@@ -156,6 +156,7 @@ val on_start : t -> Line.Run_id.t -> (restart_plan, error) result
     without the lock. *)
 val joined_thread
   :  t
+  -> grant_id:Authz_types.Slack_guest_grant_id.t
   -> team_id:Authz_types.Slack_team_id.t
   -> channel_id:Authz_types.Slack_channel_id.t
   -> thread_ts:string

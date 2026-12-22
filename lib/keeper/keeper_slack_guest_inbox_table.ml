@@ -111,7 +111,10 @@ module Key_map = Map.Make (struct
               (match compare_thread a.thread b.thread with
                | 0 ->
                  (match Authz_types.Slack_team_id.compare a.sender.team b.sender.team with
-                  | 0 -> Authz_types.Slack_user_id.compare a.sender.user b.sender.user
+                  | 0 ->
+                    (match Authz_types.Slack_user_id.compare a.sender.user b.sender.user with
+                     | 0 -> Option.compare Authz_types.Slack_guest_grant_id.compare a.grant_id b.grant_id
+                     | order -> order)
                   | order -> order)
                | order -> order)
             | order -> order)
@@ -127,6 +130,7 @@ type joined =
   { team_id : string
   ; channel_id : string
   ; root_ts : string
+  ; grant_id : Authz_types.Slack_guest_grant_id.t
   }
 
 module Joined_set = Set.Make (struct
@@ -136,7 +140,10 @@ module Joined_set = Set.Make (struct
       match String.compare a.team_id b.team_id with
       | 0 ->
         (match String.compare a.channel_id b.channel_id with
-         | 0 -> String.compare a.root_ts b.root_ts
+         | 0 ->
+           (match String.compare a.root_ts b.root_ts with
+            | 0 -> Authz_types.Slack_guest_grant_id.compare a.grant_id b.grant_id
+            | order -> order)
          | order -> order)
       | order -> order
     ;;
@@ -229,12 +236,17 @@ let finished = function
   | Received | Claimed _ | Released _ | Acting _ | Answering _ -> false
 ;;
 
+let granted_conversation (received : Line.received) =
+  Conversation.for_grant received.conversation ~grant_id:received.grant_id
+
 let add t (received : Line.received) state =
-  let key = received.conversation in
+  let key = granted_conversation received in
   let entry = { received; state; order = t.next_order } in
   let waiting = Option.value (Key_map.find_opt key t.unfinished) ~default:[] in
   let join root_ts =
-    Joined_set.add { team_id = key.team_id; channel_id = key.channel_id; root_ts } t.joined
+    Joined_set.add
+      { team_id = key.team_id; channel_id = key.channel_id; root_ts; grant_id = received.grant_id }
+      t.joined
   in
   let joined =
     match key.thread, received.dm_thread with
@@ -252,7 +264,7 @@ let add t (received : Line.received) state =
 
 let update t entry state =
   let entry = { entry with state } in
-  let key = entry.received.conversation in
+  let key = granted_conversation entry.received in
   let unfinished =
     if not (finished state)
     then t.unfinished
@@ -429,8 +441,8 @@ let restart t ~run_id =
     Ok { rerunnable; notify; close_silently })
 ;;
 
-let joined_thread t ~team_id ~channel_id ~root_ts =
-  Joined_set.mem { team_id; channel_id; root_ts } t.joined
+let joined_thread t ~grant_id ~team_id ~channel_id ~root_ts =
+  Joined_set.mem { team_id; channel_id; root_ts; grant_id } t.joined
 ;;
 
 let received_json (received : Line.received) =

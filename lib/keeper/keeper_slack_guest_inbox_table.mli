@@ -139,7 +139,9 @@ val restart : t -> run_id:Line.Run_id.t -> (restart, restart_refusal) result
 
 (** A guest's [received] row named this thread (§3.1). A DM joins no thread.
     The Messages tab shares DM history but uses channel thread routing. *)
-val joined_thread : t -> team_id:string -> channel_id:string -> root_ts:string -> bool
+val joined_thread :
+  t -> grant_id:Authz_types.Slack_guest_grant_id.t ->
+  team_id:string -> channel_id:string -> root_ts:string -> bool
 
 (** Every message, in received order. *)
 val entries : t -> entry list

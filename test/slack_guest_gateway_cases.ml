@@ -290,9 +290,39 @@ let a_thread_a_guest_called_is_joined () =
   check (list string) "nobody is told" [] !(rig.ephemerals)
 ;;
 
-(* A thread a guest called is joined for guests only. Everyone else's reply
-   there keeps the ambient route, silently: an unlinked bystander is not
-   told at each reply to ask for a guest code, a linked person the Keeper
+let a_new_grant_does_not_inherit_a_join () =
+  Rig.with_rig @@ fun rig ->
+  let first = Rig.grant_guest rig guest_subject in
+  let root = "1710000000.000501" in
+  let mention ~user_id ~ts =
+    Rig.receipt_label (rig.submit (Rig.message ~thread_ts:(Some root) ~user_id ~ts ()))
+  in
+  check string "the original call" "durable" (mention ~user_id:guest ~ts:"1710000000.000502");
+  let visitor = "U0GUEST2" in
+  let subject = Authz_slack_guest_event.Person
+    { team_id = ok_or_fail (Authz_types.Slack_team_id.of_string Rig.team)
+    ; slack_user_id = ok_or_fail (Authz_types.Slack_user_id.of_string visitor) }
+  in
+  ignore (Rig.grant_guest ~draw:"grant-visitor" rig subject);
+  check string "another guest joins independently" "sender_not_linked"
+    (reply rig ~root ~user_id:visitor ~ts:"1710000000.000503" ());
+  Authz_slack_guest.revoke rig.fixture.zone ~author:rig.fixture.admin_user_id
+    (ok_or_fail (Authz_types.Slack_guest_grant_id.of_string first)) |> Result.get_ok;
+  ignore (Rig.grant_guest ~draw:"grant-again" rig guest_subject);
+  check string "the same account has a different grant" "sender_not_linked"
+    (reply rig ~root ~user_id:guest ~ts:"1710000000.000504" ());
+  check string "the new grant calls explicitly" "durable"
+    (mention ~user_id:guest ~ts:"1710000000.000505");
+  check string "and can follow up" "durable"
+    (reply rig ~root ~user_id:guest ~ts:"1710000000.000506" ());
+  check (list string) "only admitted messages reach the inbox" [ first; "grant-again"; "grant-again" ]
+    (List.map (fun (r : Keeper_slack_guest_inbox_line.received) ->
+       Authz_types.Slack_guest_grant_id.to_string r.grant_id) (rig.guest_rows ()))
+;;
+
+(* A call joins only its guest's grant. Everyone else's reply there
+   keeps the ambient route, silently. An unlinked bystander is not told
+   at each reply to ask for a guest code, a linked person the Keeper
    refuses is not told either, and the owner's reply wakes the Keeper
    without a turn. *)
 let a_guest_called_thread_is_ambient_for_everyone_else () =
@@ -415,6 +445,7 @@ let cases =
   ; test_case "one conversation per mention" `Quick both_events_of_a_mention_name_one_conversation
   ; test_case "a channel grant" `Quick channel_membership_never_admits
   ; test_case "a thread the guest called" `Quick a_thread_a_guest_called_is_joined
+  ; test_case "thread membership belongs to the current grant" `Quick a_new_grant_does_not_inherit_a_join
   ; test_case "everyone else in that thread" `Quick a_guest_called_thread_is_ambient_for_everyone_else
   ; test_case "an inbox that does not load" `Quick an_inbox_that_does_not_load_holds_back_only_guests
   ]

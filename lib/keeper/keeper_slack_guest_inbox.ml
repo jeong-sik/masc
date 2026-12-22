@@ -476,9 +476,10 @@ let on_start t run_id =
       })
 ;;
 
-let joined_thread t ~team_id ~channel_id ~thread_ts =
+let joined_thread t ~grant_id ~team_id ~channel_id ~thread_ts =
   Table.joined_thread
     (Atomic.get t.current).table
+    ~grant_id
     ~team_id:(Authz_types.Slack_team_id.to_string team_id)
     ~channel_id:(Authz_types.Slack_channel_id.to_string channel_id)
     ~root_ts:thread_ts

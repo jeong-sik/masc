@@ -178,6 +178,71 @@ let each_reaction_is_its_own_turn_and_a_resent_one_is_not () =
     ids
 ;;
 
+let register (rig : Rig.t) app_id =
+  ignore (Rig.F.register_slack_owner rig.fixture ~keeper:Rig.keeper
+      ~owner:rig.fixture.admin_user_id ~team:Rig.team ~user:"U0ADMIN1" ~app_id)
+;;
+
+let a_registration_change_during_the_read_drops_the_reaction () =
+  Rig.with_rig @@ fun rig ->
+  let read () =
+    register rig "AREPLACEMENT";
+    register rig "AOWN";
+    Ok (page [ reply ])
+  in
+  check string "the admission expired while Slack was answering" "sender_not_allowed"
+    (react ~read rig (reaction ()));
+  check (pair int int) "no observation or wake" (0, 0) (rig.kept ());
+  check (option string) "no name on disk" None (rig.remembered "U0ADMIN1");
+  check int "no turn" 0 !(rig.turns)
+;;
+
+let past_registrations_cannot_reopen_messages_or_threads () =
+  Rig.with_rig @@ fun rig ->
+  let user_id = "U0ADMIN1" in
+  let register = register rig in
+  let registration () =
+    Authz_record.Hash.to_hex (Rig.F.slack_owner_link rig.fixture ~keeper:Rig.keeper)
+  in
+  let first = registration () in
+  let submit event = Rig.receipt_label (rig.submit event) in
+  let message = Rig.message ~user_id ~ts:"1710010000.000001" () in
+  let reply ts = Rig.message ~thread_ts:(Some root_ts) ~mentions_bot:false ~user_id ~ts () in
+  let thread ts = Rig.receipt_label (rig.thread (reply ts)) in
+  let ambient = Rig.message ~user_id ~ts:"1710010000.000004" ~mentions_bot:false () in
+  check string "trigger" "durable" (submit message);
+  check string "reaction" "durable" (react rig (reaction ()));
+  check string "current registration joined" "durable" (thread "1710010000.000002");
+  check string "ambient receipt" "durable" (Rig.receipt_label (rig.ambient ambient));
+  List.iter (fun { Rig.delivery; _ } ->
+    let route = delivery.continuation_channel in
+    (match route with
+     | Keeper_continuation_channel.Slack { registration; _ } ->
+       check bool "registered delivery" true (registration = Some first)
+     | _ -> fail "expected a Slack route");
+    let public = Keeper_continuation_channel.public_yojson route |> Yojson.Safe.to_string in
+    check bool "diagnostics omit the registration" false (String_util.contains_substring public first))
+    !(rig.asked);
+  register "AOWN";
+  check bool "reconnecting the same app keeps its registration" true (String.equal first (registration ()));
+  check string "a retry within the registration still uses the original" "durable" (submit message);
+  let count = !(rig.turns) and kept = rig.kept () in
+  register "AREPLACEMENT";
+  register "AOWN";
+  check bool "the restored app has a new registration" false (String.equal first (registration ()));
+  check string "trigger retry" "sender_not_allowed" (submit message);
+  check string "policy change cannot reopen the trigger" "sender_not_allowed"
+    (Rig.receipt_label (rig.ambient message));
+  check string "ambient retry" "sender_not_allowed" (Rig.receipt_label (rig.ambient ambient));
+  check string "reaction retry" "sender_not_allowed" (react rig (reaction ()));
+  check (pair int int) "no new attention or wake" kept (rig.kept ());
+  check string "a fresh message on the old thread is ambient" "durable" (thread "1710010000.000003");
+  check int "neither stale input nor an old join starts a turn" count !(rig.turns);
+  check string "a new mention works" "durable"
+    (submit (Rig.message ~user_id ~ts:"1710010000.000005" ()));
+  check int "one new turn" (count + 1) !(rig.turns)
+;;
+
 let only_a_person_the_keeper_answers_opens_a_turn () =
   Rig.with_rig @@ fun rig ->
   let dropped what label event =
@@ -225,6 +290,10 @@ let cases =
       (a_reply_after_the_turn_needs_no_mention ~asked_before:true)
   ; test_case "a direct message" `Quick a_reaction_in_a_direct_message_finds_its_keeper
   ; test_case "one turn per reaction" `Quick each_reaction_is_its_own_turn_and_a_resent_one_is_not
+  ; test_case "a Slack app replacement never restores a prior admission" `Quick
+      past_registrations_cannot_reopen_messages_or_threads
+  ; test_case "replacement while reading the reaction target" `Quick
+      a_registration_change_during_the_read_drops_the_reaction
   ; test_case "only a person the Keeper answers" `Quick only_a_person_the_keeper_answers_opens_a_turn
   ; test_case "a guest" `Quick a_guest_s_reaction_is_not_taken
   ; test_case "a message Slack does not give" `Quick a_message_slack_does_not_give_opens_no_turn

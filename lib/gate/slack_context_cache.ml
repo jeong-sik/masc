@@ -3,6 +3,7 @@
 module Key = struct
   type t =
     { keeper_name : string
+    ; registration : string option
     ; team_id : string
     ; user_id : string
     }
@@ -11,7 +12,10 @@ module Key = struct
     match String.compare a.keeper_name b.keeper_name with
     | 0 ->
       (match String.compare a.team_id b.team_id with
-       | 0 -> String.compare a.user_id b.user_id
+       | 0 ->
+         (match String.compare a.user_id b.user_id with
+          | 0 -> Option.compare String.compare a.registration b.registration
+          | c -> c)
        | c -> c)
     | c -> c
 end
@@ -45,10 +49,10 @@ let with_mu t f = Mutex.protect t.mu f
 
 let length t = with_mu t (fun () -> Key_map.cardinal t.entries)
 
-let account_key ~keeper_name ~team_id ~user_id =
+let account_key ~registration ~keeper_name ~team_id ~user_id =
   match team_id with
   | Some team_id when String.trim team_id <> "" && String.trim user_id <> "" ->
-    Some { Key.keeper_name; team_id; user_id }
+    Some { Key.keeper_name; registration; team_id; user_id }
   | Some _ | None -> None
 
 let evict_lru_one_locked t =
@@ -69,8 +73,8 @@ let evict_lru_one_locked t =
   | Some (key, _) -> t.entries <- Key_map.remove key t.entries
   | None -> ()
 
-let update t ~keeper_name ~team_id ~user_id entities =
-  match account_key ~keeper_name ~team_id ~user_id with
+let update ?registration t ~keeper_name ~team_id ~user_id entities =
+  match account_key ~registration ~keeper_name ~team_id ~user_id with
   | None -> ()
   | Some key ->
     with_mu t (fun () ->
@@ -85,8 +89,8 @@ let update t ~keeper_name ~team_id ~user_id entities =
         t.entries <-
           Key_map.add key { entities; last_used_seq = t.next_seq } t.entries)
 
-let lookup t ~keeper_name ~team_id ~user_id =
-  match account_key ~keeper_name ~team_id ~user_id with
+let lookup ?registration t ~keeper_name ~team_id ~user_id =
+  match account_key ~registration ~keeper_name ~team_id ~user_id with
   | None -> []
   | Some key ->
     with_mu t (fun () ->

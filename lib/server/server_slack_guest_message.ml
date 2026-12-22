@@ -81,7 +81,7 @@ let reply_thread (received : Line.received) =
 
 let deliver_notice deps (received : Line.received) notice =
   let text = Notice.text notice in
-  let { Conversation.channel_id; thread; sender; engine_name; team_id } = received.conversation in
+  let { Conversation.channel_id; thread; sender; engine_name; team_id; _ } = received.conversation in
   (* A refusal can be delivered after the grant ends. Its destination is
      still the same installation. It carries no answer or attachments. *)
   let authorize ~app_workspace = String.equal team_id app_workspace in
@@ -171,6 +171,10 @@ let walk_reported ~engine_name ~event ~walk_id (run : walk_run) =
 ;;
 
 let process deps ~base_path inbox ~engine_name ({ Inbox.claim; received } : Inbox.claimed) =
+  (* The inbox persists the grant beside the Slack address. Both walk paths
+     and the successful answer must use that same history partition. *)
+  let conversation = Conversation.for_grant received.conversation ~grant_id:received.grant_id in
+  let received = { received with conversation } in
   let event = Line.Event_id.to_string received.event_id in
   let stage = ref Before_answering in
   let tell = tell deps ~engine_name received in

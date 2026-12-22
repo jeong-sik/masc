@@ -449,17 +449,23 @@ let handle_codes
 
 let gate ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place ~text =
   let environment = Runtime_account_access.keeper_access_environment () in
-  let decision =
-    Access.decide environment ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
+  let decision, registration =
+    Access.decide_with_registration environment ~keeper:keeper_name
+      ~sender_team_id ~sender_user_id:user_id ~place
   in
-  match decision with
-  | Access.Zone_uncertain _ | Access.Wrong_installation ->
-    judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision
-  | Access.Linked_and_allowed _ | Access.Guest _ | Access.Not_linked
-  | Access.Linked_not_allowed _ | Access.Guest_refused _ | Access.Test_operator
-  | Access.No_access_environment ->
-    handle_codes environment decision ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id
-      ~sender_team_id ~place ~text
+  let result =
+    match decision with
+    | Access.Linked_and_allowed _ when Option.is_none registration ->
+      refused ~path ~notice:(fun () -> not_allowed_notice) Gw.Sender_unjudged
+    | Access.Zone_uncertain _ | Access.Wrong_installation ->
+      judged ~path ~tell ~environment ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id ~place decision
+    | Access.Linked_and_allowed _ | Access.Guest _ | Access.Not_linked
+    | Access.Linked_not_allowed _ | Access.Guest_refused _ | Access.Test_operator
+    | Access.No_access_environment ->
+      handle_codes environment decision ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id
+        ~sender_team_id ~place ~text
+  in
+  result, registration
 ;;
 
 let presser_of_decision decision =

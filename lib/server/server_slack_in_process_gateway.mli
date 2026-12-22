@@ -17,9 +17,13 @@
        the message is written to the Keeper's guest inbox
        ({!Keeper_slack_guest_inbox}) before the ACK, and the
        {!guest_runner} is woken. A guest's reply that mentions no bot, in a thread the Keeper
-       has not joined, goes to the guest inbox when a guest called the
-       Keeper in that thread; every other writer's reply there stays
+       has not joined, goes to the guest inbox when the same grant called
+       the Keeper in that thread. Every other writer's reply there stays
        ambient, and only a guest's reply reads the guest inbox.
+
+    A saved message or reaction can start a turn only under the original
+    owner's registration. Its identifier stays in private admission data
+    and the continuation channel. It is never taken from a retry.
 
     An admitted ambient message leaves a durable external attention item
     and one transcript line. Only a registered operator Keeper also gets a
@@ -255,8 +259,9 @@ module For_testing : sig
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
   (** A person's channel thread reply the trigger policy left to the host:
-      a turn in a thread the Keeper joined; the guest inbox for a guest in a
-      thread a guest called; ambient otherwise. [post_ephemeral] catches
+      a turn in a thread the Keeper joined under the current registration.
+      The guest inbox applies only to threads joined by the same grant.
+      Other replies are ambient. [post_ephemeral] catches
       what the writer is told, as in {!submit_event}. *)
 
   val suggested_prompts_for_keeper :

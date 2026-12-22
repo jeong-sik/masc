@@ -15,6 +15,7 @@ type key =
   ; channel_id : string
   ; thread : thread
   ; sender : sender
+  ; grant_id : Authz_types.Slack_guest_grant_id.t option
   }
 
 type key_error =
@@ -57,8 +58,10 @@ let key ~engine_name ~team_id ~channel_id ~thread ~sender =
       then Ok (Thread ts)
       else Error (Invalid_thread_ts (Safe_identifier.portable_name_error ~field:thread_ts_field))
   in
-  Ok { engine_name; team_id; channel_id; thread; sender }
+  Ok { engine_name; team_id; channel_id; thread; sender; grant_id = None }
 ;;
+
+let for_grant key ~grant_id = { key with grant_id = Some grant_id }
 
 (* Each field with its byte length in front, so no two keys share an
    encoding: plain concatenation would make ("ab", "c") and ("a", "bc") one
@@ -79,6 +82,9 @@ let canonical_encoding key =
   @ [ Authz_types.Slack_team_id.to_string key.sender.team
     ; Authz_types.Slack_user_id.to_string key.sender.user
     ]
+  @ (match key.grant_id with
+     | None -> []
+     | Some grant -> [ Authz_types.Slack_guest_grant_id.to_string grant ])
   |> List.map (fun field -> string_of_int (String.length field) ^ ":" ^ field)
   |> String.concat ""
 ;;

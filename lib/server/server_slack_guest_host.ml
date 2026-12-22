@@ -9,7 +9,7 @@ module Gate = Server_slack_sender_gate
 let ( let* ) = Result.bind
 
 let recheck (received : Line.received) : Message.recheck =
-  let { Conversation.engine_name; team_id; channel_id; thread; sender } = received.conversation in
+  let { Conversation.engine_name; team_id; channel_id; thread; sender; _ } = received.conversation in
   let { Conversation.team = sender_team; user = sender_user } = sender in
   let sender_team_id = Some (Authz_types.Slack_team_id.to_string sender_team) in
   let place =

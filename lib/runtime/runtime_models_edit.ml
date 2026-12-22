@@ -1004,6 +1004,48 @@ let plan ~content config changes =
   Result.bind (make_all (state_of ~content config) changes) (planned ~content)
 ;;
 
+let trial ~content config (step : Schema.order_step) =
+  let state = state_of ~content config in
+  let rec unused name =
+    if is_walked state name || is_runtime state name then unused (name ^ "_") else name
+  in
+  let id = unused "trial" in
+  let* made = make_all state [ Set_order { id; steps = [ step ]; max_context = None } ] in
+  let* { config; text = _; undo = _; comments_lost = _ } = planned ~content made in
+  let of_call (order : Schema.order) answered (call : Schema.step_call) =
+    match
+      ( Schema.provider_of_id config call.account
+      , List.find_opt
+          (fun binding -> String.equal (Schema.binding_key binding) call.runtime_id)
+          config.bindings )
+    with
+    | Some ({ enabled = true; _ } as provider), Some binding ->
+      let services =
+        List.filter
+          (fun (service : Schema.service) -> Runtime_service.equal service.name step.service)
+          config.orders.services
+      in
+      let steps = [ { answered with Schema.calls = [ call ] } ] in
+      Some
+        ( call.account
+        , { (Schema.alone config provider binding) with
+            orders = { config.orders with declared = [ { order with steps } ]; services }
+          } )
+    | (Some _ | None), (Some _ | None) -> None
+  in
+  let of_order (order : Schema.order) =
+    if String.equal order.id id
+    then
+      List.find_map
+        (fun (answered : Schema.answered_step) ->
+           List.find_map (of_call order answered) answered.calls)
+        order.steps
+    else None
+  in
+  List.find_map of_order config.orders.declared
+  |> Option.to_result ~none:[ Nobody_answers { order = id; step = Some 0 } ]
+;;
+
 let connect ~content config connection =
   Result.bind (connect_account connection (state_of ~content config)) (planned ~content)
 ;;

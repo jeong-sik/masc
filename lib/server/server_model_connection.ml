@@ -237,12 +237,12 @@ let entry ~base_path ~actor (row : Services.t) way_in key =
 ;;
 
 (* People copy the address of a server with or without the version its API
-   sits under. *)
+   sits under, and the catalog has some without it. *)
 let api_version = "/v1"
 
-let spellings address =
+let versioned address =
   let address = Host_address.trim_trailing_slashes address in
-  if String.ends_with ~suffix:api_version address then [ address ] else [ address ^ api_version; address ]
+  if String.ends_with ~suffix:api_version address then None else Some (address ^ api_version)
 ;;
 
 let wants_a_key = function
@@ -255,27 +255,59 @@ let wants_a_key = function
   | Discovery.Repeated_page -> false
 ;;
 
-(* The spelling the server lists its models under. *)
-let answering_address ~credential address =
+(* The first of the addresses that lists its models, with the list. A server
+   can ask for a key under a path it does not serve, so the others are asked
+   before the key is blamed. *)
+let first_listing (connection : Discovery.connection) addresses =
   match Eio_context.get_net_opt () with
   | None -> Error (Unavailable "The network of this server is not up yet.")
   | Some net ->
     let ask endpoint =
-      Eio.Switch.run (fun sw ->
-        Discovery.list_models
-          ~sw
-          ~net
-          { protocol = Openai; provider = Anonymous_endpoint; endpoint; credential })
+      Eio.Switch.run (fun sw -> Discovery.list_models ~sw ~net { connection with endpoint })
     in
-    let rec first_of last = function
-      | [] -> Error (Not_a_model_server (Discovery.error_message last))
-      | endpoint :: rest ->
-        (match ask endpoint with
-         | Ok (_ : Discovery.model list) -> Ok endpoint
-         | Error refusal when wants_a_key refusal -> Error Key_refused
-         | Error refusal -> first_of refusal rest)
+    let rec first_of errors = function
+      | [] ->
+        Error
+          (if List.exists wants_a_key errors
+           then Key_refused
+           else
+             Not_a_model_server
+               (match errors with
+                | last :: _ -> Discovery.error_message last
+                | [] -> Discovery.error_message Discovery.Invalid_connection))
+      | address :: rest ->
+        (match ask address with
+         | Ok models -> Ok (address, models)
+         | Error error -> first_of (error :: errors) rest)
     in
-    first_of Discovery.Invalid_connection (spellings address)
+    first_of [] addresses
+;;
+
+let answering_address ~credential address =
+  let address = Host_address.trim_trailing_slashes address in
+  let connection =
+    { Discovery.protocol = Openai; provider = Anonymous_endpoint; endpoint = address; credential }
+  in
+  first_listing connection (Option.to_list (versioned address) @ [ address ]) |> Result.map fst
+;;
+
+let listed ~base_path account =
+  let* config = settings ~base_path in
+  let* provider =
+    Runtime_schema.provider_of_id config account
+    |> Option.to_result ~none:(Unfit (Printf.sprintf "no account is called %S" account))
+  in
+  let* connection =
+    Discovery.connection_of_provider provider
+    |> Result.map_error (fun (_ : Discovery.error) ->
+      Unfit (Printf.sprintf "%s has no list of models to ask for" provider.display_name))
+  in
+  let others =
+    match connection.protocol with
+    | Openai -> Option.to_list (versioned connection.endpoint)
+    | Anthropic | Kimi | Ollama -> []
+  in
+  first_listing connection (connection.endpoint :: others) |> Result.map snd
 ;;
 
 (* --- The account --- *)

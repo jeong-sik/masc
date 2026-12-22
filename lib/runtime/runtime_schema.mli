@@ -915,3 +915,7 @@ val exec_ssh_endpoint_note : config -> string -> string option
 
 (** Runtime id derived from a binding: ["provider.model"]. *)
 val binding_key : binding -> string
+
+val alone : config -> provider -> binding -> config
+(** The settings with one account and its one runtime, which is the default,
+    and without the orders, the lanes and every other route. *)

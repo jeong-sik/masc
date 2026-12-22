@@ -1,4 +1,5 @@
 module Http = Http_server_eio
+module Check = Server_model_check
 module Connection = Server_model_connection
 module Editor = Server_runtime_config_editor
 module Fields = Json_decode_fields
@@ -218,7 +219,65 @@ let connect state agent_name body =
     Error (refused state agent_name ~operation ~body (not_connected failure))
 ;;
 
-let add_routes router =
+let models_listed state _agent_name body =
+  let* account =
+    Result.map_error unread
+      (let* fields = Server_json_object_body.fields body in
+       let request = `Assoc fields in
+       let* () = Fields.require_exact_object_fields "the request" [ "account" ] request in
+       Fields.required_nonempty_string_field request "account")
+  in
+  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+  let model ({ id; context; tools; _ } : Runtime_model_discovery.model) : Yojson.Safe.t =
+    `Assoc
+      [ "model", `String id
+      ; "window", Option.fold ~none:`Null ~some:(fun tokens -> `Int tokens) context
+      ; "takes_tools", Option.fold ~none:`Null ~some:(fun takes -> `Bool takes) tools
+      ]
+  in
+  Connection.listed ~base_path account
+  |> Result.map (fun models -> [ "models", `List (List.map model models) ])
+  |> Result.map_error (fun refusal -> not_connected (Refused refusal))
+;;
+
+(* One event for each step. The stream ends when each has one, and a window that
+   closes ends it earlier: the response then cancels what still runs. *)
+let check ~sw ~clock state request reqd body =
+  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+  let unavailable = Refusal.make Refusal.Code.Service_unavailable in
+  let ready =
+    let* steps = Result.map_error unread (Check.steps_of_body body) in
+    let* settings = Result.map_error unavailable (Check.settings ~base_path) in
+    let+ env =
+      Eio_context.get_env_opt ()
+      |> Option.to_result ~none:(unavailable "The environment of this server is not up yet.")
+    in
+    steps, settings, env
+  in
+  match ready with
+  | Error refusal -> respond request reqd (Error refusal)
+  | Ok (steps, settings, env) ->
+    let headers =
+      Httpun.Headers.of_list (Http.Response.scoped_headers () @ Server_sse_headers.stream No_store)
+    in
+    let stream =
+      Server_sse_response.respond
+        ~sw
+        ~clock
+        ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
+        ~flush_headers_immediately:true
+        reqd
+        (Httpun.Response.create ~headers `OK)
+    in
+    Server_sse_response.serve ~sw stream (fun () ->
+      Check.run ~env settings steps ~say:(fun answer ->
+        match
+          Server_sse_response.send stream (Sse_wire.format_event_yojson ~event_type:"step" answer)
+        with
+        | Written | Closed | Stalled -> ()))
+;;
+
+let add_routes ~sw ~clock router =
   let post path answer =
     Server_route.post
       (Server_route.Token_permission Masc_domain.CanAdmin)
@@ -230,4 +289,10 @@ let add_routes router =
   router
   |> post "/api/v1/runtime/models" save
   |> post "/api/v1/runtime/models/accounts" connect
+  |> post "/api/v1/runtime/models/listed" models_listed
+  |> Server_route.post
+       (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/runtime/models/check"
+       (fun state _agent_name request reqd ->
+          Http.Request.read_body_async reqd (check ~sw ~clock state request reqd))
 ;;

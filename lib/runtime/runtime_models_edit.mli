@@ -137,6 +137,15 @@ val plan : content:string -> Runtime_schema.config -> change list -> (plan, refu
     at here. A route may name what the loader takes there: an order, a lane, or
     one runtime by its id. *)
 
+val trial :
+  content:string ->
+  Runtime_schema.config ->
+  Runtime_schema.order_step ->
+  (string * Runtime_schema.config, refusal list) result
+(** What a step the file need not hold comes to: the account it calls first,
+    and the settings of that call alone, with the step in an order of its own.
+    A refusal names that order. *)
+
 val connect : content:string -> Runtime_schema.config -> connection -> (plan, refusal list) result
 (** The account as the last to answer for its service, so every order that
     calls the service calls it too. [undo] disconnects it. *)

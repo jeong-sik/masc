@@ -4534,6 +4534,21 @@ let admit_change ~on_disk (config : Runtime_schema.config) =
          List.map (fun (order, _) -> Runtime_models_edit.Nobody_answers { order; step = None }) orders))
 ;;
 
+let runtime_of_step ~content config step =
+  let* account, alone = Runtime_models_edit.trial ~content config step in
+  let runtimes, _ = partition_bindings alone alone.bindings in
+  let* () =
+    Runtime_order_admission.check alone runtimes
+    |> Result.map_error (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal))
+  in
+  let invalid message = [ Runtime_models_edit.Invalid { path = ""; message } ] in
+  match runtimes_of_config alone with
+  | Ok [ runtime ] ->
+    Ok (account, preserve_candidate (Option.to_list (get_runtime_by_id runtime.id)) runtime)
+  | Ok ([] | _ :: _ :: _) -> Error (invalid "the step comes to no runtime")
+  | Error failure -> Error (invalid (to_diagnostic_text ~config_path:"the step" failure))
+;;
+
 (* A step may wait in the file for its account or for a catalog that takes it,
    and a save that writes such a step is refused. So the changes that take a
    save back can be ones the server refuses. A save is judged against the file

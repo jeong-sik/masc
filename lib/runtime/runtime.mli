@@ -1135,6 +1135,16 @@ val connect_account :
     with. The account is made from the settings read under the lock, so its
     name is free there. *)
 
+val runtime_of_step :
+  content:string ->
+  Runtime_schema.config ->
+  Runtime_schema.order_step ->
+  (string * t, Runtime_models_edit.refusal list) result
+(** The account a step calls first and the runtime of that call, to ask it
+    once. The file, [content] and what the loader reads of it, need not hold
+    the step; nothing is written or published. A call of this runtime counts as
+    one of the server's own when the server runs the same one. *)
+
 val set_api_concurrency_if_revision :
   ?runtime_config_path:string ->
   runtime_id:string ->

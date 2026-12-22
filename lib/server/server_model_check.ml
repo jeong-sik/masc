@@ -1,0 +1,128 @@
+module Fields = Json_decode_fields
+module Verification = Runtime_verification
+module Wire = Runtime_models_wire
+open Result.Syntax
+
+type settings =
+  { content : string
+  ; config : Runtime_schema.config
+  }
+
+let settings ~base_path =
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Runtime_toml.read_file path
+  |> Result.map (fun (content, config) -> { content; config })
+  |> Result.map_error (fun errors ->
+    Runtime_config_error.to_diagnostic_text
+      ~config_path:(Filename.basename path)
+      (Toml_unparsable errors))
+;;
+
+let steps_of_body body =
+  let* fields = Server_json_object_body.fields body in
+  let request = `Assoc fields in
+  let* () = Fields.require_exact_object_fields "the request" [ "steps" ] request in
+  Wire.steps_field request
+;;
+
+type silence =
+  { code : string
+  ; message : string
+  ; detail : string option
+  }
+
+type answer =
+  { model : string option  (** What the service says answered. *)
+  ; seconds : float
+  }
+
+let seconds_since counter =
+  Mtime.Span.(to_float_ns (Mtime_clock.count counter) /. to_float_ns s)
+;;
+
+let note_answered ~started_at (runtime : Runtime_instance.t) =
+  Runtime_candidate_standing.observe
+    ~candidate:(Some runtime.candidate_backpressure)
+    ~quota_scope:(Some (Runtime_instance.quota_scope_of_runtime runtime))
+    (Answered { started_at = Some started_at })
+;;
+
+let ask ~env (runtime : Runtime_instance.t) =
+  (* macOS TMPDIR sits under the /var -> /private/var symlink, and a runtime
+     root must be its own realpath, as the runtime-verify command has it. *)
+  match Filename.temp_dir "masc-model-check-" "" |> Unix.realpath with
+  | exception (Unix.Unix_error _ | Sys_error _) ->
+    Error
+      { code = "check_not_started"
+      ; message = "The private folder of the check could not be made."
+      ; detail = None
+      }
+  | private_dir ->
+    let started_at = Time_compat.now () in
+    let counter = Mtime_clock.counter () in
+    let result, seconds =
+      Eio.Switch.run (fun sw ->
+        Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree private_dir);
+        let result =
+          Verification.verify_as_command
+            ~env
+            ~sw
+            ~private_dir
+            ~timeout_s:Runtime_verification_contract.default_timeout_s
+            ~account_request:Runtime_account_access.Operator_call
+            runtime
+        in
+        result, seconds_since counter)
+    in
+    (* The account answered, whatever its answer is worth as a check. *)
+    if result.response then note_answered ~started_at runtime;
+    (match result.failure with
+     | None -> Ok { model = result.observed_model; seconds }
+     | Some failure ->
+       Error
+         { code = Verification.failure_code failure
+         ; message = Verification.failure_message failure
+         ; detail = Verification.failure_detail failure
+         })
+;;
+
+let text_or_null = Option.fold ~none:`Null ~some:(fun text -> `String text)
+
+let answered ~step ~account outcome : Yojson.Safe.t =
+  `Assoc
+    ([ "step", `Int step; "account", `String account; "answered", `Bool (Result.is_ok outcome) ]
+     @
+     match outcome with
+     | Ok { model; seconds } -> [ "model", text_or_null model; "seconds", `Float seconds ]
+     | Error { code; message; detail } ->
+       [ "code", `String code; "message", `String message; "detail", text_or_null detail ])
+;;
+
+let not_asked ~step refusals : Yojson.Safe.t =
+  `Assoc
+    [ "step", `Int step
+    ; "account", `Null
+    ; "answered", `Bool false
+    ; "refusals", `List (List.map Wire.step_refusal_to_yojson refusals)
+    ]
+;;
+
+let run ~env ~say { content; config } steps =
+  let runtime_of step wanted =
+    (* Each is planned on the whole file; the server's other fibers go on
+       between them. *)
+    Eio.Fiber.yield ();
+    match Runtime.runtime_of_step ~content config wanted with
+    | Ok (account, runtime) -> Either.Right (account, (step, runtime))
+    | Error refusals -> Either.Left (step, refusals)
+  in
+  let refused, asked = List.partition_map Fun.id (List.mapi runtime_of steps) in
+  List.iter (fun (step, refusals) -> say (not_asked ~step refusals)) refused;
+  let ask_account account =
+    List.iter
+      (fun (called, (step, runtime)) ->
+         if String.equal called account then say (answered ~step ~account (ask ~env runtime)))
+      asked
+  in
+  Eio.Fiber.List.iter ask_account (List.sort_uniq String.compare (List.map fst asked))
+;;

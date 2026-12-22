@@ -1,6 +1,7 @@
 (* The model settings are changed through the mounted routes: who may change
    them, what the answer holds, and that a refusal leaves the file and the keys
-   alone. What each change does to the file is in test_runtime_models_edit. *)
+   alone. What each change does to the file is in test_runtime_models_edit.
+   The two routes that ask a service itself answer from a stand-in. *)
 
 open Alcotest
 open Masc
@@ -11,6 +12,8 @@ let () = Mirage_crypto_rng_unix.use_default ()
 
 let path = "/api/v1/runtime/models"
 let accounts = path ^ "/accounts"
+let asks = path ^ "/check"
+let listed = path ^ "/listed"
 
 (* The second step asks for an effort the catalog does not give the model, as a
    file saved under an older catalog can. *)
@@ -48,8 +51,9 @@ let loopback () =
   | Error `Malformed -> fail "no loopback request authority"
 ;;
 
-(* One request through an HTTP/1 server connection: the status and the JSON. *)
-let post ?(path = path) ~router ~headers body =
+(* One request through an HTTP/1 server connection: the head and the body of
+   the answer. [to_the_end] waits for the parts of one that comes in parts. *)
+let exchange ~to_the_end ~path ~router ~headers body =
   let raw_request =
     Printf.sprintf
       "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
@@ -76,6 +80,11 @@ let post ?(path = path) ~router ~headers body =
       in
       Httpun.Server_connection.report_write_result connection (`Ok written);
       drain ()
+    | `Yield when to_the_end ->
+      let more, wake = Eio.Promise.create () in
+      Httpun.Server_connection.yield_writer connection (Eio.Promise.resolve wake);
+      Eio.Promise.await more;
+      drain ()
     | `Yield | `Close _ -> ()
   in
   Server_request_authority.with_current (loopback ()) (fun () ->
@@ -87,25 +96,48 @@ let post ?(path = path) ~router ~headers body =
   let raw = Buffer.contents output in
   match Astring.String.cut ~sep:"\r\n\r\n" raw with
   | None -> failf "no HTTP answer: %S" raw
-  | Some (head, body) ->
-    int_of_string (List.nth (String.split_on_char ' ' head) 1), Yojson.Safe.from_string body
+  | Some answer -> answer
+;;
+
+(* The status and the JSON. *)
+let post ?(path = path) ~router ~headers body =
+  let head, body = exchange ~to_the_end:false ~path ~router ~headers body in
+  int_of_string (List.nth (String.split_on_char ' ' head) 1), Yojson.Safe.from_string body
+;;
+
+(* What each event of a stream holds. *)
+let events ~clock ~path ~router ~headers body =
+  let _, stream =
+    Eio.Time.with_timeout_exn clock 30. (fun () ->
+      exchange
+        ~to_the_end:true
+        ~path
+        ~router
+        ~headers:(("Connection", "close") :: headers)
+        body)
+  in
+  List.map Yojson.Safe.from_string (Sse_wire.data_payloads_of_stream stream)
 ;;
 
 type route =
   { fx : Masc_test_rbac_fixture.t
   ; post : ?path:string -> headers:(string * string) list -> string -> int * Yojson.Safe.t
+  ; events : path:string -> headers:(string * string) list -> string -> Yojson.Safe.t list
   ; on_disk : unit -> string
+  ; write : string -> unit
   ; base_path : string
   ; home : string  (** Where masc keeps what every workspace of the computer shares. *)
-  ; serve : (string -> int * string) -> string
-    (** A server on this computer: what it answers for a path, and its address. *)
+  ; serve : (string -> string -> int * string) -> string
+    (** A server on this computer: what it answers for a path and a body, and
+        its address. *)
   }
 
 let serving ~sw ~net answer =
   Eio_context.set_net net;
-  let callback _connection request _body =
-    let status, body = answer (Uri.path (Cohttp.Request.uri request)) in
-    Cohttp_eio.Server.respond_string ~status:(`Code status) ~body ()
+  let callback _connection request body =
+    let status, body = answer (Uri.path (Cohttp.Request.uri request)) (Eio.Flow.read_all body) in
+    let headers = Cohttp.Header.of_list [ "content-type", "application/json" ] in
+    Cohttp_eio.Server.respond_string ~headers ~status:(`Code status) ~body ()
   in
   let socket =
     Eio.Net.listen net ~sw ~backlog:8 ~reuse_addr:true (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
@@ -145,6 +177,7 @@ let with_route use =
        Eio_main.run
        @@ fun env ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);
+       Eio_context.set_env env;
        Masc_test_rbac_fixture.with_fixture ~base_path
        @@ fun fx ->
        Eio.Switch.run
@@ -154,7 +187,8 @@ let with_route use =
        Server_auth.For_testing.restore_server_state (Some state);
        let config = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
        Fs_compat.mkdir_p (Filename.dirname config);
-       Out_channel.with_open_bin config (fun out -> output_string out file);
+       let write text = Out_channel.with_open_bin config (fun out -> output_string out text) in
+       write file;
        let router =
          Server_routes_http_routes_dashboard.add_routes
            ~sw
@@ -164,6 +198,10 @@ let with_route use =
        use
          { fx
          ; post = (fun ?path ~headers body -> post ?path ~router ~headers body)
+         ; events =
+             (fun ~path ~headers body ->
+               events ~clock:(Eio.Stdenv.clock env) ~path ~router ~headers body)
+         ; write
          ; on_disk = (fun () -> In_channel.with_open_bin config In_channel.input_all)
          ; base_path
          ; home
@@ -190,8 +228,9 @@ let test_who_may_change_them () =
     List.iter
       (fun (who, headers, status) ->
          check int who status (fst (post ~headers (request ~on:file (changes (cap 300000)))));
-         check int (who ^ ", connecting an account") status
-           (fst (post ~path:accounts ~headers "{}"));
+         List.iter
+           (fun path -> check int (who ^ " at " ^ path) status (fst (post ~path ~headers "{}")))
+           [ accounts; asks; listed ];
          check string (who ^ " changes nothing") file (on_disk ()))
       [ "nobody", [], 401
       ; "a worker", Masc_test_rbac_fixture.worker_headers ~unsafe:true fx, 403
@@ -380,7 +419,8 @@ let test_an_address_makes_an_account () =
       [ "with", `Assoc [ "address", `String address; "key", key ]; "label", `String "Study PC" ]
     in
     let address =
-      serve (function
+      serve (fun path _ ->
+        match path with
         | "/v1/models" -> 200, {|{"data":[{"id":"tiny"}]}|}
         | _ -> 404, "")
     in
@@ -402,9 +442,9 @@ let test_an_address_makes_an_account () =
     check (option string) "at the address that lists its models" (Some (address ^ "/v1")) endpoint;
     refused "the same address again" ~code:"already_connected" (at address);
     refused "a server that wants a key" ~code:"key_refused"
-      (at ~key:"not-a-real-key-2" (serve (fun _ -> 401, "")));
+      (at ~key:"not-a-real-key-2" (serve (fun _ _ -> 401, "")));
     refused "a server of something else" ~code:"not_a_model_server"
-      (at ~key:"not-a-real-key-3" (serve (fun _ -> 200, "<html></html>")));
+      (at ~key:"not-a-real-key-3" (serve (fun _ _ -> 200, "<html></html>")));
     refused "an address of no server" ~code:"not_a_model_server" (at "ftp://127.0.0.1/"))
 ;;
 
@@ -440,6 +480,162 @@ let test_a_kept_login_makes_an_account () =
     refused "the same login again" ~code:"already_connected" (kept "one"))
 ;;
 
+(* --- Asking a service itself --- *)
+
+(* The settings with the operator's own server at the address. *)
+let file_at address =
+  match Astring.String.cut ~sep:"https://example.invalid/v1" file with
+  | Some (before, after) -> before ^ address ^ after
+  | None -> fail "the settings have no server of the operator's own"
+;;
+
+(* A model as the check wants it: it calls the one tool it is given and then
+   repeats what the tool said. *)
+let model path body =
+  let answer reason said =
+    ( 200
+    , Yojson.Safe.to_string
+        (`Assoc
+            [ "id", `String "1"
+            ; "object", `String "chat.completion"
+            ; "model", `String "small-9b"
+            ; ( "choices"
+              , `List
+                  [ `Assoc
+                      [ "index", `Int 0
+                      ; "finish_reason", `String reason
+                      ; "message", `Assoc (("role", `String "assistant") :: said)
+                      ]
+                  ] )
+            ; ( "usage"
+              , `Assoc
+                  [ "prompt_tokens", `Int 15; "completion_tokens", `Int 10; "total_tokens", `Int 25 ] )
+            ]) )
+  in
+  match path with
+  | "/v1/chat/completions" ->
+    let request = Yojson.Safe.from_string body in
+    let said = Json.(member "messages" request |> to_list) in
+    (match List.find_opt (fun message -> Json.member "role" message = `String "tool") said with
+     | Some result -> answer "stop" [ "content", Json.member "content" result ]
+     | None ->
+       let tool = Json.(member "tools" request |> index 0 |> member "function" |> member "name") in
+       let call =
+         `Assoc
+           [ "id", `String "call_1"
+           ; "type", `String "function"
+           ; "function", `Assoc [ "name", tool; "arguments", `String "{}" ]
+           ]
+       in
+       answer "tool_calls" [ "content", `Null; "tool_calls", `List [ call ] ])
+  | _ -> 404, "{}"
+;;
+
+let test_a_step_is_asked_before_it_is_used () =
+  with_route (fun { fx; events; write; serve; _ } ->
+    let text =
+      file_at (serve model ^ "/v1")
+      ^ Printf.sprintf
+          {|
+[providers.shut]
+display-name = "Shut"
+protocol = "openai-compatible-http"
+endpoint = "%s/v1"
+
+[runtime.services.shut.models.small]
+max-context = 32768
+tools-support = true
+|}
+          (serve (fun _ _ -> 401, {|{"error":{"message":"who are you"}}|}))
+    in
+    write text;
+    let scope =
+      let step : Runtime_schema.order_step =
+        { service = Runtime_service.of_name "own"
+        ; model = "small"
+        ; effort = None
+        ; thinking = None
+        ; accounts = None
+        ; request = []
+        }
+      in
+      match Runtime_toml.parse_string text with
+      | Error _ -> fail "the settings do not load"
+      | Ok config ->
+        (match Runtime.runtime_of_step ~content:text config step with
+         | Ok (_, runtime) -> Runtime_instance.quota_scope_of_runtime runtime
+         | Error _ -> fail "the step comes to no runtime")
+    in
+    Runtime_credential_refusal.note_refused
+      ~scope
+      ~at:(Unix.gettimeofday ())
+      Runtime_credential_refusal.Credential_rejected;
+    let answers =
+      events
+        ~path:asks
+        ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+        {|{"steps":[
+            {"service":"own","model":"small"},
+            {"service":"claude-code","model":"claude-opus-5-6","effort":"minimal"},
+            {"service":"codex","model":"gpt-6.2-sol"},
+            {"service":"shut","model":"small"}]}|}
+    in
+    let answer step =
+      match List.filter (fun answer -> Json.member "step" answer = `Int step) answers with
+      | [ answer ] -> answer
+      | several -> failf "step %d has %d answers" step (List.length several)
+    in
+    let says step expected =
+      check
+        (list string)
+        (Printf.sprintf "step %d: %s" step (Yojson.Safe.to_string (answer step)))
+        expected
+        (List.map
+           (fun key -> Yojson.Safe.to_string (Json.member key (answer step)))
+           [ "account"; "answered"; "model"; "code" ])
+    in
+    let refusals step = List.map code Json.(member "refusals" (answer step) |> to_list) in
+    says 0 [ {|"own"|}; "true"; {|"small-9b"|}; "null" ];
+    check bool "the answer took some time" true
+      Json.(member "seconds" (answer 0) |> to_number >= 0.);
+    check bool "an account that answers is not blocked any more" true
+      (Option.is_none (Runtime_credential_refusal.refused ~scope));
+    says 1 [ "null"; "false"; "null"; "null" ];
+    check (list string) "a step that cannot be asked says why" [ "effort_not_taken" ] (refusals 1);
+    says 2 [ "null"; "false"; "null"; "null" ];
+    check (list string) "nor can one without an account" [ "nobody_answers" ] (refusals 2);
+    says 3 [ {|"shut"|}; "false"; "null"; {|"provider_auth_refused"|} ])
+;;
+
+let test_an_account_lists_its_models () =
+  with_route (fun { fx; post; write; serve; _ } ->
+    let ask account =
+      post
+        ~path:listed
+        ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+        (Printf.sprintf {|{"account":"%s"}|} account)
+    in
+    write
+      (file_at
+         (serve (fun path _ ->
+            match path with
+            | "/v1/models" ->
+              ( 200
+              , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"]},{"id":"plain"}]}|}
+              )
+            | _ -> 404, "")));
+    let status, answer = ask "own" in
+    check int (Yojson.Safe.to_string answer) 200 status;
+    check
+      string
+      "under the version its address leaves out"
+      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true},{"model":"plain","window":null,"takes_tools":null}]}|}
+      (Yojson.Safe.to_string answer);
+    let status, answer = ask "first" in
+    check int "an official client has no list" 400 status;
+    check string "and says so" "invalid_request" (code answer))
+;;
+
 let () =
   run
     "runtime_models_http"
@@ -458,6 +654,13 @@ let () =
       , [ test_case "a key makes an account" `Quick test_a_key_makes_an_account
         ; test_case "an address makes an account" `Quick test_an_address_makes_an_account
         ; test_case "a kept login makes an account" `Quick test_a_kept_login_makes_an_account
+        ] )
+    ; ( "asking a service itself"
+      , [ test_case
+            "a step is asked before it is used"
+            `Quick
+            test_a_step_is_asked_before_it_is_used
+        ; test_case "an account lists its models" `Quick test_an_account_lists_its_models
         ] )
     ]
 ;;

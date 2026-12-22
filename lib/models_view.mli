@@ -1,7 +1,7 @@
 (** What the models screens of the dashboard and the TUI show (RFC
     models-are-accounts-and-orders): the orders, who answers each of them now,
-    the accounts, and what every Keeper calls next. A screen shows these
-    answers and works none of them out again. *)
+    the accounts, what every Keeper calls next, and what MASC itself calls. A
+    screen shows these answers and works none of them out again. *)
 
 type position =
   { step : int  (** From 0. *)
@@ -24,8 +24,9 @@ type step =
   ; window : int option  (** [None] when no account that is on runs it. *)
   ; calls : call list  (** In the order they are called. *)
   ; refusal : string option
-    (** Why the server goes past the step it loaded: its catalog says the step
-        cannot run. *)
+    (** What is wrong with the step it loaded, so that the server goes past it.
+        One of a job that is off has it too: a job that no step of its own can
+        answer is not turned on. *)
   }
 
 type order =
@@ -38,14 +39,34 @@ type order =
     (** Where a turn that starts now is answered, for a Keeper that starts at
         the first account. An account on a rest that no provider dated is
         called, last, so it can be this one. [None] when every account waits
-        for a time its provider stated or for a person. *)
+        for a time its provider stated or for a person, and when the turn ends
+        at an account that needs a key and names none. *)
   ; resumes_at : float option
     (** When [answers_now] is [None], the first of the times the providers
-        stated. [None] too when every account waits for a person. *)
+        stated at which a turn is answered. [None] too when that takes a
+        person. *)
   ; fusion_seats : string list
   ; spare_unreached : int list
     (** The steps of the spare order, from 0, that a turn of this one does not
         go on into: a model there has a narrower window than those here. *)
+  }
+
+type job =
+  { name : string  (** As {!Runtime_schema.exact_lane_key}. *)
+  ; required : bool  (** MASC does not run without it. *)
+  ; enabled : bool
+  ; max_output_tokens : int option
+  ; steps : step list  (** Empty when nobody chose a model: the job does not run. *)
+  ; answers_now : position option
+    (** Where the job is answered when it runs now. It passes over the accounts
+        that cannot do the job. A failure does not put one last, unlike in an
+        {!order}. [None] for a job that is off. *)
+  ; resumes_at : float option  (** As {!order.resumes_at}. *)
+  }
+
+type seat =
+  { seat : Runtime_schema.media_seat
+  ; step : step option  (** [None] when the file leaves the choice to MASC. *)
   }
 
 type place =
@@ -78,7 +99,9 @@ type turn_start =
     (** Where a new turn is answered, in the spare order when nobody of its own
         can be called. As {!order.answers_now}. *)
   ; resumes_at : float option  (** As {!order.resumes_at}. *)
-  ; skipped : skip list  (** What it passes over to get to [next]. *)
+  ; skipped : skip list
+    (** What it passes over to get to [next]. An account that names no key and
+        ends the turn is the last of them. *)
   }
 
 type keeper =
@@ -101,6 +124,10 @@ type t =
   ; orders : order list
   ; services : Models_account_view.t list
   ; keepers : keeper list
+  ; jobs : job list
+    (** Every job of MASC and of its add-ons, but one that lists runtime ids. A
+        change writes steps alone, so it could not put the ids back. *)
+  ; media : seat list  (** Every seat, but one that names a runtime id. *)
   }
 
 val load : now:float -> config:Workspace.config -> (t, string) result

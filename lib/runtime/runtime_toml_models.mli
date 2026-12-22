@@ -19,6 +19,10 @@ val thinking_control_format_key : string
 val accepted_reasoning_efforts_key : string
 (** The capability that lists the efforts the model takes. *)
 
+val supports_image_input_key : string
+val supports_image_output_key : string
+(** The capabilities that say a model reads or makes images. *)
+
 val sampling_capability_errors :
   path:string ->
   described_at:string ->

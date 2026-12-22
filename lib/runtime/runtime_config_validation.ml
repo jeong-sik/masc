@@ -89,10 +89,15 @@ let assignment_references (assignments : (string * string) list) =
     assignments
 ;;
 
-let media_override_references (media : Runtime_schema.media_overrides) =
-  let of_opt key = function
-    | None -> []
-    | Some id ->
+let media_override_references ~dropped_bindings (media : Runtime_schema.media_overrides) =
+  let of_opt key runtime_id =
+    match runtime_id, Option.bind runtime_id (Fun.flip List.assoc_opt dropped_bindings) with
+    | None, (Some _ | None) | Some _, Some Passed_over -> []
+    | ( Some id
+      , ( Some
+            ( Binding_disabled | Provider_disabled _ | Provider_not_declared _
+            | Model_not_declared _ | Catalog_provider_refused _ | Execution_unbuildable _ )
+        | None ) ) ->
       [ { site = "[runtime.media]." ^ key
         ; shape = Scalar
         ; id
@@ -171,22 +176,23 @@ let candidates_walked_past ~dropped_bindings (lane_decls : Runtime_schema.lane_d
 
 (* A step nobody is there to answer: its service has no account that is on, or
    no account has a service of that name. A walk goes past it. *)
-let steps_nobody_answers (orders : Runtime_schema.orders) =
+let steps_nobody_answers (config : Runtime_schema.config) =
   let silent (step : Runtime_schema.order_step) =
-    match Runtime_schema.accounts_of_step ~services:orders.services step with
+    match Runtime_schema.accounts_of_step ~services:config.orders.services step with
     | Nobody | In_order [] -> true
     | In_order (_ :: _) | Only _ | Undecided _ -> false
   in
-  let of_order (order : Runtime_schema.order) =
+  let is_off = Runtime_schema.is_job_turned_off config.exact_output_lane_decls in
+  let of_place (place, steps) =
     List.mapi
       (fun index ({ step; _ } : Runtime_schema.answered_step) ->
-         if silent step
-         then Some (Runtime_toml_orders.step_path ~order:order.id index, step.service)
-         else None)
-      order.steps
+         if silent step then Some (Runtime_toml_orders.step_path place index, step.service) else None)
+      steps
     |> List.filter_map Fun.id
   in
-  List.concat_map of_order orders.declared
+  Runtime_schema.steps_by_place config
+  |> List.filter (fun (place, _) -> not (is_off place))
+  |> List.concat_map of_place
 ;;
 
 (* A lane is exactly the candidates it declares that run: a keeper reaches

@@ -54,7 +54,7 @@ let with_lane_config ?(runtime_text = runtime_toml) f =
   let path = Filename.concat root "runtime.toml" in
   Fs_compat.save_file path runtime_text;
   Runtime.init_default ~config_path:path |> require_ok "runtime initialization";
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry = Registry.current () |> require_ok "published registry" in
   let resolved =
     Registry.resolve_lane registry ~lane_id:"board_attention_exact"
@@ -248,6 +248,53 @@ let test_unchanged_save_shares_pressure_cell () =
   in
   check (option int) "the slot's window is the one its requests are admitted against" admitted
     observation.window
+
+(* A job that gets steps in one request has them called by the lane that is
+   running, whether a client or an API answers a step. *)
+let test_a_saved_step_is_what_the_lane_calls () =
+  let runtime_text =
+    runtime_toml
+    ^ "[providers.subscription]\nprotocol = \"claude-code\"\ncommand = \"claude\"\n\
+       max-concurrent = 1\n"
+  in
+  with_lane_config ~runtime_text @@ fun ~path _resolved ->
+  let step service model : Runtime_schema.order_step =
+    { service = Runtime_service.of_name service; model; effort = None; thinking = None
+    ; accounts = None; request = [] }
+  in
+  let edit =
+    match
+      Runtime.edit_models ~runtime_config_path:path
+        ~expected_source_revision:
+          (Runtime.config_source_revision_to_string
+             (Runtime.config_observation ~path runtime_text).source_revision)
+        [ Runtime_models_edit.Set_job
+            { job = Runtime_schema.Builtin Standalone_lane.Board_attention
+            ; steps =
+                Some
+                  (Some
+                     [ step "claude-code" "claude-haiku-5-5"; step "openrouter" "z-ai/glm-5.3-flash" ])
+            ; enabled = None
+            ; max_output_tokens = None } ]
+    with
+    | Ok edit -> edit
+    | Error (Models_refused refusals) ->
+      failf "refused: %s" (String.concat "; " (List.map Runtime_models_wire.refusal_text refusals))
+    | Error (Models_source_conflict _) -> fail "the file changed under the test"
+    | Error (Models_edit_failed detail) -> fail detail
+  in
+  check (list string) "the running registry follows the file" [] edit.unapplied;
+  let registry = Registry.current () |> require_ok "registry after the save" in
+  let resolved = Registry.resolve_lane registry ~lane_id:"board_attention_exact"
+    |> require_ok "lane after the save" in
+  check (list (pair string string)) "each step in turn, by its account and model"
+    [ "subscription", "claude-haiku-5-5"; "openrouter", "z-ai/glm-5.3-flash" ]
+    (List.map
+       (fun runtime_id ->
+          match Runtime.get_runtime_by_id runtime_id with
+          | Some (runtime : Runtime_instance.t) -> runtime.provider.id, runtime.model.api_name
+          | None -> failf "the lane calls %s, and no runtime has that id" runtime_id)
+       (walked (order_at ~now:(Unix.gettimeofday ()) resolved)))
 
 let test_rebound_account_observation env ~rate_limited () =
   let module Exact = Agent_core.Exact_output in
@@ -599,6 +646,9 @@ let () =
         test_case "a lane of held slots walks none" `Quick test_every_slot_held_walks_none;
         test_case "a stated account reset holds every slot on it" `Quick
           test_stated_account_reset_holds_every_slot_on_it ];
+      "model settings", [
+        test_case "a saved step is what the lane calls" `Quick
+          test_a_saved_step_is_what_the_lane_calls ];
       "account rebind", [
         test_case "unchanged save preserves shared registry pressure" `Quick
           test_unchanged_save_shares_pressure_cell;

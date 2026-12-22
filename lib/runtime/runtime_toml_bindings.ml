@@ -76,6 +76,9 @@ let validate_provider_slug ~path slug =
     check 0)
 ;;
 
+let provider_only_key = "provider-only"
+let provider_ignore_key = "provider-ignore"
+
 let validate_provider_slug_list ~path ~key = function
   | None -> Ok []
   | Some [] ->
@@ -223,15 +226,15 @@ let parse_binding_row ~(path : string) ~(table_key : string option) (provider_id
      routing. *)
   let provider_only_result =
     Result.bind
-      (typed_find "an array of strings" path tbl "provider-only"
+      (typed_find "an array of strings" path tbl provider_only_key
          (Otoml.get_array Otoml.get_string))
-      (validate_provider_slug_list ~path ~key:"provider-only")
+      (validate_provider_slug_list ~path ~key:provider_only_key)
   in
   let provider_ignore_result =
     Result.bind
-      (typed_find "an array of strings" path tbl "provider-ignore"
+      (typed_find "an array of strings" path tbl provider_ignore_key
          (Otoml.get_array Otoml.get_string))
-      (validate_provider_slug_list ~path ~key:"provider-ignore")
+      (validate_provider_slug_list ~path ~key:provider_ignore_key)
   in
   let max_context_result =
     let key = Runtime_number_key.(name Max_context) in

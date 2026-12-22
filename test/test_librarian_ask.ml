@@ -190,7 +190,7 @@ let with_fixture ?(binding = "") ?cli reply f =
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> failf "runtime initialization: %s" detail);
-  Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ();
+  Server_runtime_bootstrap.publish_exact_output_registry ();
   let registry =
     match Registry.current () with
     | Ok registry -> registry

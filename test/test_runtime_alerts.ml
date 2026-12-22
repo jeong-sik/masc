@@ -486,6 +486,7 @@ model_id = "wide-model"
               ~lanes:
                 [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
                   ; enabled = true
+                  ; steps = []
                   ; slot_ids = [ "own_a.wide-model" ]
                   ; max_output_tokens = Some 4096
                   ; thinking = None

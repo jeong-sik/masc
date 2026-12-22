@@ -2265,7 +2265,7 @@ let test_stop_lost_after_text_keeps_the_media_error () =
   in
   check (list string) "missing audio is reported once despite the lost image"
     [ "start: text Done."; "stop s1 active:  +2 blocks"
-    ; "send: 전송되지 않은 첨부 파일이 있습니다." ]
+    ; "send: 파일 1개를 읽지 못해 올리지 못했습니다." ]
     (lose_stop [reply_details "Done."; run_finished]);
   check (list string) "no extra message if the last words are also unconfirmed"
     [ "start: text Hello"; "stop s1 active: text  world. +2 blocks" ]

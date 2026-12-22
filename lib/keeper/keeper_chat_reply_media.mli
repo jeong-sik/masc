@@ -27,8 +27,8 @@ val items : base_path:string -> keeper_name:string -> batch -> item list
     Each transport enforces its own file count per request. *)
 
 type resolution = Ready of pending | Excluded | Unavailable of string
-(** An [Excluded] file is private and never announced. An [Unavailable]
-    file must be accounted for if its attempt settles. *)
+(** [Excluded] is an intentional policy decision. [Unavailable] is a
+    delivery failure even if the text of the reply reaches the channel. *)
 
 val collect : batch -> token:string -> resolution -> batch
 (** Repeated failures for one reference count once per attempt. An
@@ -51,13 +51,3 @@ val load_local_audio_clip :
 val status_text : has_files:bool -> Keeper_chat_blocks.status_kind -> string
 (** An approval wait explains files withheld or unavailable this attempt.
     Includes no names, URLs or private approval details. *)
-
-type loss = Not_sent | Unconfirmed
-type 'error missing
-val missing : 'error missing option -> loss -> 'error -> 'error missing option
-val settle_files :
-  body:bool -> tell:(content:string -> (unit, 'error) result) ->
-  'error missing option -> (unit, 'error) result -> (unit, 'error) result
-(** [body] means the full text or status was confirmed. Report missing
-    files once even if another block failed, preserving that separate error.
-    A file-only answer still needs its files. No metadata reaches the notice. *)

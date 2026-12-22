@@ -410,28 +410,3 @@ let status_text ~has_files kind =
     status ^ "\n첨부 파일은 보내지 않았습니다. 작업을 승인해도 파일은 자동으로 전송되지 않습니다."
   | Awaiting_gate_approval, false | Continuation_checkpoint, _ -> status
 ;;
-
-type loss = Not_sent | Unconfirmed
-type 'error missing = { first : 'error; refused : bool; unknown : bool }
-
-let missing prior evidence error =
-  let prior = Option.value prior ~default:{ first = error; refused = false; unknown = false } in
-  Some (match evidence with
-    | Not_sent -> { prior with refused = true }
-    | Unconfirmed -> { prior with unknown = true })
-;;
-
-let settle_files ~body ~tell missing delivery =
-  match missing with
-  | None -> delivery
-  | Some { first; refused; unknown } ->
-    let untold = match delivery with Ok () -> Error first | Error _ -> delivery in
-    if not body then untold
-    else
-      let content =
-        (if refused then ["전송되지 않은 첨부 파일이 있습니다."] else [])
-        @ (if unknown then ["전송 여부를 확인하지 못한 첨부 파일이 있습니다."] else [])
-        |> String.concat "\n"
-      in
-      match tell ~content with Ok () -> delivery | Error _ -> untold
-;;

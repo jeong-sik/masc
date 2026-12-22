@@ -7,13 +7,15 @@ type destination =
   ; keeper_name : string }
 
 type file =
-  { upload : Discord.upload
+  { coverage : Visual.coverage
+  ; upload : Discord.upload
   ; description : string option }
 
 type write =
   | Embed of Discord.embed
-  | Upload of Keeper_chat_discord_visuals.coverage * file * file list
+  | Upload of file * file list
   | Refused of Visual.coverage * Discord.error
+  | Unread of Discord.error
 
 module Seen = Set.Make (String)
 
@@ -30,8 +32,7 @@ let create ?destination ?base_url () =
   { destination; base_url; files = Media.empty; prepared = None
   ; figures = []; seen = Seen.empty; writes_rev = [] }
 
-let refuse ?(coverage = Visual.Complete_text) reason =
-  Refused (coverage, Discord.Request_refused reason)
+let refuse coverage reason = Refused (coverage, Discord.Request_refused reason)
 
 let queue t write = t.writes_rev <- write :: t.writes_rev
 
@@ -109,22 +110,7 @@ let upload (item : Media.item) =
       item.title
   in
   Discord.upload ~filename:item.filename ~media_type:item.content_type ?description item.bytes
-  |> Result.map (fun upload -> { upload; description })
-
-type pending = { embeds : int; uploads : int }
-
-let has_files t = Media.has_files t.files
-
-(* Count the contents without opening the store, computing filenames or
-   preparing an upload after the turn has failed. *)
-let pending t =
-  let uploads =
-    Media.count t.files + List.length (Media.refusals t.files) + List.length t.figures
-  in
-  match t.writes_rev, uploads with
-  | [], 0 -> None
-  | writes, _ -> Some { embeds = List.length writes; uploads }
-;;
+  |> Result.map (fun upload -> upload, description)
 
 (* Table planning and the payload must see exactly the same filenames.
    A media-only reply can finish without calling [project]. *)
@@ -152,20 +138,38 @@ let project t ~reply_to_message_id text =
 (* Every batch uses the reply reference that will actually go on the wire.
    The file count and the maximum encoded size are properties of an
    individual request. The total retained bytes are bounded by [Media]. *)
+type pending = { embeds : int; uploads : int }
+
+let has_files t = Media.has_files t.files
+
+(* Count the contents without opening the store, computing filenames or
+   preparing an upload after the turn has failed. The batch already
+   deduplicates aliases and excludes deliberately omitted entries. *)
+let pending t =
+  let uploads =
+    Media.count t.files + List.length (Media.refusals t.files) + List.length t.figures
+  in
+  match t.writes_rev, uploads with
+  | [], 0 -> None
+  | writes, _ -> Some { embeds = List.length writes; uploads }
+;;
+
 let finish t ~reply_to_message_id =
   let candidates =
     List.rev_append
       (List.rev_map (fun item -> Visual.Complete_text, upload item) (prepared_files t))
-      (List.map (fun (coverage, upload) -> coverage, Ok { upload; description = None }) t.figures)
+      (List.map (fun (coverage, file) -> coverage, Ok (file, None)) t.figures)
+  in
+  let file (coverage, checked) =
+    Result.map (fun (upload, description) -> { coverage; upload; description }) checked
   in
   let rec collect rev = function
     | [] -> Ok (List.rev rev)
-    | (_, Error detail) :: _ -> Error detail
-    | (_, Ok file) :: rest -> collect (file :: rev) rest
+    | candidate :: rest -> Result.bind (file candidate) (fun file -> collect (file :: rev) rest)
   in
-  let batch (_, first) rest =
+  let batch first rest =
     let open Result.Syntax in
-    let* first = first in
+    let* first = file first in
     let* rest = collect [] rest in
     Ok (first, rest)
   in
@@ -173,25 +177,20 @@ let finish t ~reply_to_message_id =
     let outcome =
       let open Result.Syntax in
       let* first, rest = batch first rest in
-      let metadata file = Discord.metadata_of_upload file.upload in
+      let metadata (file : file) = Discord.metadata_of_upload file.upload in
       let files = metadata first, List.map metadata rest in
       Discord.preflight_files ?reply_to_message_id ~files ()
     in
     match outcome with Ok () -> None | Error detail -> Some detail
   in
   let write = function
-    | Connector_laws.Upload_refused ((coverage, _), reason) -> refuse ~coverage reason
-    | Upload_batch ((coverage, _ as first), rest) ->
-      let coverage =
-        if List.exists (fun (c, _) -> c = Visual.Table_in_upload) rest
-        then Visual.Table_in_upload
-        else coverage
-      in
+    | Connector_laws.Upload_refused ((coverage, _), reason) -> [ refuse coverage reason ]
+    | Upload_batch (first, rest) ->
       match batch first rest with
-      | Ok (file, files) -> Upload (coverage, file, files)
-      | Error reason -> refuse ~coverage reason
+      | Ok (first, rest) -> [ Upload (first, rest) ]
+      | Error reason -> List.map (fun (coverage, _) -> refuse coverage reason) (first :: rest)
   in
-  let files = List.map write (Connector_laws.group_uploads check candidates) in
-  let missed = List.map (fun reason -> refuse reason) (Media.refusals t.files) in
+  let files = List.concat_map write (Connector_laws.group_uploads check candidates) in
+  let missed = List.map (fun reason -> Unread (Discord.Request_refused reason)) (Media.refusals t.files) in
   List.rev_append t.writes_rev (missed @ files)
 ;;

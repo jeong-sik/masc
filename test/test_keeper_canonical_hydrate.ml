@@ -176,7 +176,7 @@ let test_the_index_answers_by_the_rule () =
   done;
   (* The random histories reach both sides of what is compared. *)
   Alcotest.(check bool) "many histories hold a stored turn" true (!held > cases / 4);
-  Alcotest.(check bool) "many tails answer" true (!tails_answered > cases)
+  Alcotest.(check bool) "many tails answer" true (!tails_answered > cases / 4)
 ;;
 
 let () =

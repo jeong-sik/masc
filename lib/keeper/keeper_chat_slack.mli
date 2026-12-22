@@ -197,8 +197,9 @@ val adapter_loop :
   unit
 (** [authorize] rechecks the live recipient and Keeper app before sending
     content, including rate-limit retries and each file upload step. Required
-    writes wait while the app is being verified again. Empty stream stops and
-    deletes require the original verified app, workspace and [token].
+    writes wait while the app is being verified again. Empty stream stops,
+    deletes and every session status after the first that Slack took require
+    the original verified app, workspace and [token].
     After withdrawal the adapter attempts to remove the incomplete draft
     and reports possible visibility if deletion fails. An acknowledged
     complete answer survives withdrawal of the final feedback controls.
@@ -340,13 +341,31 @@ module For_testing : sig
     Slack_chat_stream.chunk list -> Slack_chat_stream.task_display_mode option
   (** Production [chat.startStream] task_display_mode selection helper. *)
 
-  val make_initial_title_status_sender :
+  val make_session_status_sender :
     ?initial_session_title:string ->
-    send:(?title:string -> status:session_status -> unit -> (unit, error) result) ->
+    made:bool ref ->
+    authorize:(unit -> bool) ->
+    same_app:(unit -> bool) ->
+    send:
+      (authorize:(unit -> bool) ->
+       ?title:string ->
+       status:session_status ->
+       unit ->
+       (unit, error) result) ->
     unit ->
     (status:session_status -> (unit, error) result)
-  (** Production once-only initial session title consumption wrapper used by
-      {!adapter_loop}. *)
+  (** The session statuses of one turn, as {!adapter_loop} sends them. [made]
+      says whether Slack has taken a status of the turn, or may have. Until
+      then each carries the initial title, which Slack reads only when it makes
+      the session, and asks [authorize]; after that each asks [same_app]. A
+      title Slack refused is not sent again. *)
+
+  val stop_making_session :
+    made:bool ref ->
+    (unit -> (unit, Slack_chat_stream.error) result) ->
+    (unit, Slack_chat_stream.error) result
+  (** A stream's stop, which gives the session a status too, so it sets the
+      [made] of {!make_session_status_sender} unless Slack applied nothing. *)
 
   val build_message_body :
     ?allow_subteam:bool ->

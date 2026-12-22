@@ -2267,9 +2267,9 @@ let test_a_stream_the_person_stopped_takes_no_more_cards () =
        (tool_call 0 "Read" @ tool_call 1 "Grep"
         @ [ reply_details "Done."; run_finished ]))
 
-(* RFC §3.3: an interrupted turn leaves without a terminal event. Its open
-   cards fail and its stream stops, which leaves the session [active]. *)
-let test_an_interrupted_turn_stops_its_stream () =
+(* A turn interrupted with one card open: its stream calls, and the statuses
+   set outside them. [stop] answers for Slack. *)
+let interrupted_with_an_open_card ~stop =
   let calls = ref [] in
   let statuses = ref [] in
   Eio_main.run @@ fun _env ->
@@ -2290,7 +2290,7 @@ let test_an_interrupted_turn_stops_its_stream () =
            ; stop_stream =
                (fun ~wait ~ts ~chunks ~blocks ~session_status ->
                  calls := stop_line ~wait ~ts ~chunks ~blocks ~session_status :: !calls;
-                 Ok ())
+                 stop ~chunks)
            ; delete_stream =
                (fun ~ts:_ -> fail "an interrupted stream is stopped, not deleted")
            }
@@ -2311,13 +2311,35 @@ let test_an_interrupted_turn_stops_its_stream () =
    with
    | () -> fail "the interrupted turn's switch did not fail"
    | exception Exit -> ());
+  List.rev !calls, List.rev_map session_status_name !statuses
+
+(* RFC §3.3: an interrupted turn leaves without a terminal event. Its open
+   cards fail and its stream stops, which leaves the session [active]. *)
+let test_an_interrupted_turn_stops_its_stream () =
+  let calls, statuses = interrupted_with_an_open_card ~stop:(fun ~chunks:_ -> Ok ()) in
   check (list string) "the open card fails as the stream stops"
     [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "stop s1 active (no wait): card tool-0-1 Read error"
     ]
-    (List.rev !calls);
-  check (list string) "stopStream left the session active" [ "processing" ]
-    (List.rev_map session_status_name !statuses)
+    calls;
+  check (list string) "stopStream left the session active" [ "processing" ] statuses
+
+(* The writer lost access before the interruption, so no card may go to them.
+   The stream still ends. *)
+let test_an_interrupted_turn_without_access_stops_its_stream () =
+  let stop ~chunks =
+    match chunks with
+    | [] -> Ok ()
+    | _ :: _ -> Error (Slack_chat_stream.Transport Slack_rest_client.Delivery_withdrawn)
+  in
+  let calls, statuses = interrupted_with_an_open_card ~stop in
+  check (list string) "a stop that carries nothing follows the refused one"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "stop s1 active (no wait): card tool-0-1 Read error"
+    ; "stop s1 active (no wait): "
+    ]
+    calls;
+  check (list string) "stopStream left the session active" [ "processing" ] statuses
 
 let test_awaiting_gate_approval_suspends_agent_session () =
   let statuses = ref [] in
@@ -2906,7 +2928,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
       ; outcome = Masc.Keeper_chat_events.Answered_approve
       }
   in
-  let run_rollover ~reject_first_stop events =
+  let run_rollover ?first_stop_refused events =
     let calls = ref [] in
     let statuses = ref [] in
     let started = ref 0 in
@@ -2921,16 +2943,21 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
                 Ok (Printf.sprintf "s%d" !started))
           ; append_stream =
               (fun ~ts ~chunks ->
-                calls := Printf.sprintf "append %s: %s" ts (chunks_line chunks) :: !calls;
-                Ok ())
+                let line = chunks_line chunks in
+                calls := Printf.sprintf "append %s: %s" ts line :: !calls;
+                (* Slack takes no more appends for now, so the first stop
+                   carries the last card. *)
+                if Option.is_some first_stop_refused && contains line "t49 complete"
+                then Error (Slack_chat_stream.Rate_limited { retry_after_sec = None })
+                else Ok ())
           ; stop_stream =
               (fun ~wait ~ts ~chunks ~blocks ~session_status ->
                 calls := stop_line ~wait ~ts ~chunks ~blocks ~session_status :: !calls;
-                if reject_first_stop && String.equal ts "s1" && not !rejected_once then begin
+                match first_stop_refused with
+                | Some error when String.equal ts "s1" && not !rejected_once ->
                   rejected_once := true;
-                  Error (Slack_chat_stream.Rejected { error = "invalid_blocks"; messages = [] })
-                end
-                else Ok ())
+                  Error error
+                | Some _ | None -> Ok ())
           ; delete_stream =
               (fun ~ts:_ -> fail "rollover run with answer must not delete streams")
           }
@@ -2955,7 +2982,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
     start_stop_calls, List.rev_map session_status_name !statuses
   in
   let primary_calls, primary_statuses =
-    run_rollover ~reject_first_stop:false
+    run_rollover
       (List.concat_map tool (List.init 50 Fun.id)
        @ [ approval_requested ~call_id:"tc-50" ~approval_id:"ap-50"
          ; tool_started 50 "t50"
@@ -2978,28 +3005,35 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
     "last_activity_status stays synced across suspended rollover and subsequent approvals"
     [ "processing"; "suspended"; "processing"; "suspended"; "processing" ]
     primary_statuses;
-  let fallback_calls, fallback_statuses =
-    run_rollover ~reject_first_stop:true
-      (List.concat_map tool (List.init 50 Fun.id)
-       @ [ approval_requested ~call_id:"tc-50" ~approval_id:"ap-50"
-         ; tool_started 50 "t50"
-         ; approval_settled ~call_id:"tc-50" ~approval_id:"ap-50"
-         ; tool_result 50 "t50"
-         ; reply_details "Done."
-         ; run_finished
-         ])
-  in
-  check (list string) "rejected primary rollover fallback also stops s1 as suspended"
-    [ "start: plan Working on tools | card tool-0-1 t0 in_progress"
-    ; "stop s1 suspended: "
-    ; "stop s1 suspended (no wait): "
-    ; "start: plan Waiting for approval | card tool-50-1 t50 in_progress"
-    ; "stop s2 active: plan Completed | text Done. +1 blocks"
+  (* Slack refuses the card the stop carries, or the writer may no longer have
+     it. Neither stop reached the message, so an empty one follows. *)
+  List.iter
+    (fun first_stop_refused ->
+      let fallback_calls, fallback_statuses =
+        run_rollover ~first_stop_refused
+          (List.concat_map tool (List.init 50 Fun.id)
+           @ [ approval_requested ~call_id:"tc-50" ~approval_id:"ap-50"
+             ; tool_started 50 "t50"
+             ; approval_settled ~call_id:"tc-50" ~approval_id:"ap-50"
+             ; tool_result 50 "t50"
+             ; reply_details "Done."
+             ; run_finished
+             ])
+      in
+      check (list string) "rejected primary rollover fallback also stops s1 as suspended"
+        [ "start: plan Working on tools | card tool-0-1 t0 in_progress"
+        ; "stop s1 suspended: card tool-49-1 t49 complete"
+        ; "stop s1 suspended (no wait): "
+        ; "start: plan Waiting for approval | card tool-50-1 t50 in_progress | card tool-49-1 t49 complete"
+        ; "stop s2 active: plan Completed | text Done. +1 blocks"
+        ]
+        fallback_calls;
+      check (list string) "fallback rollover keeps last_activity_status synced for settle"
+        [ "processing"; "suspended"; "processing" ]
+        fallback_statuses)
+    [ Slack_chat_stream.Rejected { error = "invalid_blocks"; messages = [] }
+    ; Slack_chat_stream.Transport Slack_rest_client.Delivery_withdrawn
     ]
-    fallback_calls;
-  check (list string) "fallback rollover keeps last_activity_status synced for settle"
-    [ "processing"; "suspended"; "processing" ]
-    fallback_statuses
 
 let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () =
   let sample_task =
@@ -3020,8 +3054,9 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
     (S.task_display_mode_of_chunks [] = None);
   let sent_status_calls = ref [] in
   let set_activity_status =
-    S.make_initial_title_status_sender ~initial_session_title:"배포 현황 정리"
-      ~send:(fun ?title ~status () ->
+    S.make_session_status_sender ~initial_session_title:"배포 현황 정리" ~made:(ref false)
+      ~authorize:(fun () -> true) ~same_app:(fun () -> true)
+      ~send:(fun ~authorize:_ ?title ~status () ->
         sent_status_calls := (session_status_name status, title) :: !sent_status_calls;
         Ok ())
       ()
@@ -3050,7 +3085,7 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
       ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
   in
   check (list (pair string (option string)))
-    "pending_initial_title is consumed once on first processing setStatus"
+    "only the status that makes the session carries the title"
     [ "processing", Some "배포 현황 정리"
     ; "suspended", None
     ; "processing", None
@@ -3059,8 +3094,9 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
     (List.rev !sent_status_calls);
   let direct_calls = ref [] in
   let direct_sender =
-    S.make_initial_title_status_sender ~initial_session_title:"첫 질문"
-      ~send:(fun ?title ~status () ->
+    S.make_session_status_sender ~initial_session_title:"첫 질문" ~made:(ref false)
+      ~authorize:(fun () -> true) ~same_app:(fun () -> true)
+      ~send:(fun ~authorize:_ ?title ~status () ->
         direct_calls := (session_status_name status, title) :: !direct_calls;
         Ok ())
       ()
@@ -3072,9 +3108,9 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
   check bool "second processing succeeds" true
     (direct_sender ~status:Masc.Keeper_chat_slack.Session_processing = Ok ());
   check (list (pair string (option string)))
-    "non-processing status does not consume pending_initial_title"
-    [ "suspended", None
-    ; "processing", Some "첫 질문"
+    "whichever status makes the session carries the title"
+    [ "suspended", Some "첫 질문"
+    ; "processing", None
     ; "processing", None
     ]
     (List.rev !direct_calls);
@@ -3160,6 +3196,129 @@ let test_reload_during_session_registration () =
     (run [] = (0, [ Ok () ]));
   check bool "only the ordinary reply still requests authorization" true
     (run [ reply_details "Done." ] = (1, [ Error Slack_rest_client.Delivery_withdrawn ]))
+
+(* Slack makes a session at its first status. One the writer may not have is
+   not made at the turn's end either. *)
+let test_a_session_refused_at_its_start_gets_no_end () =
+  let statuses = ref [] in
+  let (_ : (unit, Masc.Keeper_chat_slack.error) result list) =
+    run_adapter
+      ~set_activity_status:(fun ~status ->
+        statuses := status :: !statuses;
+        Error Slack_rest_client.Delivery_withdrawn)
+      [ Masc.Keeper_chat_events.Run_started { run_id = "run-refused"; thread_id = "t" }
+      ; Masc.Keeper_chat_events.event_error "not allowed"
+      ]
+      ~send_plain:(fun ~content:_ -> Error Slack_rest_client.Delivery_withdrawn)
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Error Slack_rest_client.Delivery_withdrawn)
+  in
+  check (list string) "only the refused start" [ "processing" ]
+    (List.rev_map session_status_name !statuses)
+
+(* What each status of a turn asks, and the title it carries. The writer's
+   access and Slack's answer change from one status to the next, and a stream
+   may be stopped in between. *)
+let test_only_the_status_that_makes_a_session_asks_for_the_writer () =
+  let module Slack = Masc.Keeper_chat_slack in
+  let turn steps =
+    let asked = ref "" and calls = ref [] and made = ref false in
+    let writer_allowed = ref false and answer = ref (Ok ()) in
+    let ask who permitted () = asked := who; permitted () in
+    let sender =
+      S.make_session_status_sender ~initial_session_title:"배포 현황" ~made
+        ~authorize:(ask "writer" (fun () -> !writer_allowed))
+        ~same_app:(ask "app" (fun () -> true))
+        ~send:(fun ~authorize ?title ~status:_ () ->
+          let permitted = authorize () in
+          calls := (!asked, title) :: !calls;
+          if permitted then !answer else Error Slack_rest_client.Delivery_withdrawn)
+        ()
+    in
+    List.iter
+      (function
+        | `Stop slack ->
+          check bool "the stop's answer comes back" true
+            (S.stop_making_session ~made (fun () -> slack) = slack)
+        | `Status (status, allowed, slack, goes) ->
+          writer_allowed := allowed;
+          answer := slack;
+          check bool (session_status_name status) goes (Result.is_ok (sender ~status)))
+      steps;
+    List.rev !calls
+  in
+  let titled = Some "배포 현황" in
+  let too_busy = Error (Slack_rest_client.Http_status { code = 429; body = "" }) in
+  let refused_arguments =
+    Error
+      (Slack_rest_client.Slack_api
+         { error = "invalid_arguments"
+         ; messages = []
+         ; outcome = Slack_rest_client.Refused_request
+         })
+  in
+  let unreadable = Error (Slack_rest_client.Other "not Slack's JSON") in
+  let calls = list (pair string (option string)) in
+  check calls "the writer until Slack takes one, with the title until Slack has read it"
+    [ "writer", titled; "writer", titled; "writer", titled; "writer", None
+    ; "app", None; "app", None ]
+    (turn
+       [ `Status (Slack.Session_processing, false, Ok (), false)
+       ; `Status (Slack.Session_processing, true, too_busy, false)
+       ; `Status (Slack.Session_processing, true, refused_arguments, false)
+       ; `Status (Slack.Session_processing, true, Ok (), true)
+       ; `Status (Slack.Session_suspended, false, Ok (), true)
+       ; `Status (Slack.Session_active, false, Ok (), true)
+       ]);
+  check calls "a session Slack may have made gets its end" [ "writer", titled; "app", None ]
+    (turn
+       [ `Status (Slack.Session_processing, true, unreadable, false)
+       ; `Status (Slack.Session_active, false, Ok (), true)
+       ]);
+  let after_a_stop answer ~goes =
+    turn
+      [ `Status (Slack.Session_processing, true, too_busy, false)
+      ; `Stop answer
+      ; `Status (Slack.Session_active, false, Ok (), goes)
+      ]
+  in
+  check calls "a stream's stop makes the session too" [ "writer", titled; "app", None ]
+    (after_a_stop (Ok ()) ~goes:true);
+  check calls "and so may one whose answer is lost" [ "writer", titled; "app", None ]
+    (after_a_stop
+       (Error (Slack_chat_stream.Transport (Slack_rest_client.Other "not Slack's JSON")))
+       ~goes:true);
+  check calls "one that Slack refused does not" [ "writer", titled; "writer", titled ]
+    (after_a_stop (Error Slack_chat_stream.Not_in_streaming_state) ~goes:false);
+  check calls "the wait for an approval makes the session when the start did not"
+    [ "writer", titled; "writer", titled; "app", None; "app", None ]
+    (turn
+       [ `Status (Slack.Session_processing, true, too_busy, false)
+       ; `Status (Slack.Session_suspended, true, Ok (), true)
+       ; `Status (Slack.Session_processing, false, Ok (), true)
+       ; `Status (Slack.Session_active, false, Ok (), true)
+       ])
+
+(* The start never reached Slack, so there is no session. The writer loses
+   access while the Keeper works, and the answer does not go. The end would
+   make the session, so it asks for the writer too and does not go either. *)
+let test_a_session_never_made_is_not_made_by_its_end () =
+  let module Events = Masc.Keeper_chat_events in
+  Eio_main.run @@ fun env ->
+  with_session_app @@ fun _ ->
+  let events = Events.create () in
+  List.iter (Events.publish events)
+    [ Events.Run_started { run_id = "run-answer"; thread_id = "thread" }
+    ; reply_details "Done."; run_finished ];
+  Events.close events;
+  let asked = ref 0 and outcomes = ref [] in
+  Masc.Keeper_chat_slack.adapter_loop
+    ~authorize:(fun () -> incr asked; !asked = 1) ~clock:(Eio.Stdenv.clock env)
+    ~keeper_name:feedback_keeper ~token:session_token ~channel:session_channel
+    ~thread_ts:session_root ~mentionable:[] ~events
+    ~on_send_result:(fun result -> outcomes := result :: !outcomes) ();
+  check bool "the answer does not go" true
+    (!outcomes = [ Error Slack_rest_client.Delivery_withdrawn ]);
+  check int "the start, the answer and the end each ask" 3 !asked
 
 (* The app's settings are saved again while a turn owes its answer. The
    answer waits for the app's hello, and another token does not carry it. *)
@@ -4647,6 +4806,8 @@ let () =
             test_a_stream_the_person_stopped_takes_no_more_cards
         ; test_case "an interrupted turn stops its stream" `Quick
             test_an_interrupted_turn_stops_its_stream
+        ; test_case "an interrupted turn whose writer lost access stops its stream" `Quick
+            test_an_interrupted_turn_without_access_stops_its_stream
         ; test_case "awaiting approval suspends the Slack agent session" `Quick
             test_awaiting_gate_approval_suspends_agent_session
         ; test_case "50-card rollover preserves suspended status and syncs activity" `Quick
@@ -4694,6 +4855,12 @@ let () =
             test_message_body_preserves_reply_thread
         ; test_case "a same-token hello cannot enable an unregistered adapter" `Quick
             test_reload_during_session_registration
+        ; test_case "a session refused at its start gets no end" `Quick
+            test_a_session_refused_at_its_start_gets_no_end
+        ; test_case "only the status that makes a session asks for the writer" `Quick
+            test_only_the_status_that_makes_a_session_asks_for_the_writer
+        ; test_case "a session never made is not made by its end" `Quick
+            test_a_session_never_made_is_not_made_by_its_end
         ; test_case "an answer waits while its app is verified again" `Quick
             test_an_answer_waits_while_its_app_is_verified
         ; test_case "settled media uses file uploads and reports unavailable files" `Quick

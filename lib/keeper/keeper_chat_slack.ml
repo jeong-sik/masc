@@ -1473,10 +1473,20 @@ let adapter_loop_with_transport
     let result =
       Slack_session_turn.update session_turn ~previous:!last_activity_status ~requested
         (fun ~status ->
+          let previous = !last_activity_status in
           last_activity_status := Some status;
           match set_activity_status with
           | None -> Ok ()
-          | Some set_status -> set_status ~status)
+          | Some set_status ->
+            let result = set_status ~status in
+            (match result with
+             | Error Delivery_withdrawn ->
+               (* Withheld before the request: Slack still shows [previous].
+                  After any other failure the turn still sends its end, in
+                  case Slack shows this one. *)
+               last_activity_status := previous
+             | Ok () | Error (Network _ | Http_status _ | Slack_api _ | Other _) -> ());
+            result)
     in
     match result with
     | Ok () -> ()
@@ -1737,7 +1747,8 @@ let adapter_loop_with_transport
              roll_over ~also:(closed_cards held)
            | Error
                (( Slack_chat_stream.Streaming_mode_mismatch
-                | Slack_chat_stream.Rejected _ ) as error) ->
+                | Slack_chat_stream.Rejected _
+                | Slack_chat_stream.Transport Slack_rest_client.Delivery_withdrawn ) as error) ->
              (* Slack took none of it: a stop with no card still ends the
                 message, which would show streaming until Slack ends it. *)
              stream_failed ~call:"chat.stopStream" error;
@@ -1749,7 +1760,9 @@ let adapter_loop_with_transport
               | Error error -> stream_failed ~call:"chat.stopStream" error);
              roll_over ~also:(closed_cards held)
            | Error
-               ((Slack_chat_stream.Server_error _ | Slack_chat_stream.Transport _) as
+               (( Slack_chat_stream.Server_error _
+                | Slack_chat_stream.Transport
+                    (Slack_rest_client.Network _ | Http_status _ | Slack_api _ | Other _) ) as
                 error) ->
              (* The closed cards may or may not be on the ended message; a
                 card shown complete twice is better than one left running. *)
@@ -2441,13 +2454,23 @@ let adapter_loop_with_transport
      | Some _, Some _ when !pending_stop_post = Some Slack_rest_client.Rejected_429 -> ()
      | Some transport, Some (ts, card_ids) ->
        mark_unsent (Keeper_chat_slack_cards.fail_open !cards);
-       (match
-          transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
-            ~chunks:(task_chunks (unsent_cards card_ids))
-            ~blocks:[] ~session_status:final_status
-        with
-        | Ok () ->
-          stream := Finished
+       let stop chunks =
+         transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts ~chunks ~blocks:[]
+           ~session_status:final_status
+       in
+       let stopped =
+         match stop (task_chunks (unsent_cards card_ids)) with
+         | Ok () -> Ok ()
+         | Error error ->
+           (match stream_refusal error with
+            | Stop_delivery _ ->
+              (* The cards may no longer go to this writer. A stop that
+                 carries nothing still ends the stream. *)
+              stop []
+            | Ended_by_slack | Method_paused | Applied_nothing | Maybe_applied _ -> Error error)
+       in
+       (match stopped with
+        | Ok () -> stream := Finished
         | Error error -> stream_failed ~call:"chat.stopStream" error)
      | None, _ | Some _, None -> ());
     end_activity ()
@@ -2909,19 +2932,58 @@ let task_display_mode_of_chunks chunks =
   then Some Slack_chat_stream.Task_display_plan
   else None
 
-let make_initial_title_status_sender ?initial_session_title ~send () =
-  let pending_initial_title = ref initial_session_title in
+(* Stops a stream. Slack gives the thread's session the status that comes with
+   the stop, so [made] is true from then on, as it is after a status of its
+   own. Set before the call: one that is cancelled may have reached Slack. *)
+let stop_making_session ~made stop =
+  let was_made = !made in
+  made := true;
+  let result = stop () in
+  Result.iter_error
+    (fun error ->
+      match stream_refusal error with
+      | Maybe_applied _ -> ()
+      | Ended_by_slack | Method_paused | Applied_nothing | Stop_delivery _ -> made := was_made)
+    result;
+  result
+
+(* Slack makes a session at the first status it takes, alone or with a
+   stream's stop, and reads a title only then. So each status up to that
+   carries the title, which is the writer's words, and asks for the writer.
+   The later ones keep what the thread shows true, so they ask only whether
+   the Keeper still runs the app that began it. *)
+let make_session_status_sender ?initial_session_title ~made ~authorize ~same_app ~send () =
+  let untold_title = ref initial_session_title in
   fun ~status ->
-    let title =
-      match status, !pending_initial_title with
-      | Session_processing, Some value ->
-        pending_initial_title := None;
-        Some value
-      | (Session_active | Session_suspended | Session_closed), (Some _ | None)
-      | Session_processing, None ->
-        None
-    in
-    send ?title ~status ()
+    let was_made = !made in
+    let authorize, title = if was_made then same_app, None else authorize, !untold_title in
+    (* Before the call: one that is cancelled may have reached Slack. *)
+    made := true;
+    let result = send ~authorize ?title ~status () in
+    Result.iter_error
+      (fun error ->
+        match Slack_rest_client.send_effect error with
+        | Maybe_sent -> ()
+        | Not_sent -> made := was_made
+        | Refused { code = _ } ->
+          (* The title may be what Slack refuses, so it is not sent again. *)
+          untold_title := None;
+          made := was_made)
+      result;
+    result
+
+(* Whether the Keeper still runs the verified app it ran at this call. Ending
+   a turn's own stream or status asks only this: nothing of the conversation
+   goes with it, and a writer who lost access would leave both as if the
+   Keeper were still at work. *)
+let same_installation ~keeper_name ~token =
+  let installation () =
+    match Slack_apps.open_keeper_bot ~keeper_name with
+    | Some (bot, live) when String.equal token live -> Some (bot.bot_app_id, bot.team_id)
+    | Some _ | None -> None
+  in
+  let original = installation () in
+  fun () -> Option.is_some original && installation () = original
 
 let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
     ?initial_session_title ?approval_registration ?(interactive_tool_approval = fun () -> false) ~keeper_name
@@ -2951,11 +3013,11 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
   let set_activity_status =
     match thread_ts with
     | Some thread_ts ->
-        Some
-          (make_initial_title_status_sender ?initial_session_title
-             ~send:(fun ?title ~status () ->
-               set_session_status ~authorize ~clock ~token ~channel ~thread_ts ?title ~status ())
-             ())
+        Some (fun ~made ~same_app ->
+          make_session_status_sender ?initial_session_title ~made ~authorize ~same_app
+            ~send:(fun ~authorize ?title ~status () ->
+              set_session_status ~authorize ~clock ~token ~channel ~thread_ts ?title ~status ())
+            ())
     | None ->
         Log.Keeper.debug
           "keeper_chat_slack: agent session status unavailable without thread_ts";
@@ -2964,16 +3026,7 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
   let stream_transport =
     match thread_ts, recipient with
     | Some thread_ts, Some recipient ->
-      Some (fun ~on_post ~on_stop_post ->
-        (* Empty stops and deletes only retire this turn's own streams.
-           Even cleanup requires the original verified installation. *)
-        let installation () =
-          match Slack_apps.open_keeper_bot ~keeper_name with
-          | Some (bot, live) when String.equal token live -> Some (bot.bot_app_id, bot.team_id)
-          | Some _ | None -> None
-        in
-        let original = installation () in
-        let same_app () = Option.is_some original && installation () = original in
+      Some (fun ~made ~same_app ~on_post ~on_stop_post ->
         { start_stream =
             (fun ~chunks ->
               let task_display_mode = task_display_mode_of_chunks chunks in
@@ -2996,8 +3049,9 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
                 | Wait_once -> once_verified permitted
                 | Return_at_once -> permitted
               in
-              Slack_chat_stream.stop ~on_post:on_stop_post ~authorize ~clock ~wait ~token ~channel_id:channel ~ts
-                ~chunks ~blocks:(limit_blocks_for_slack blocks) ~session_status ())
+              stop_making_session ~made (fun () ->
+                Slack_chat_stream.stop ~on_post:on_stop_post ~authorize ~clock ~wait ~token ~channel_id:channel ~ts
+                  ~chunks ~blocks:(limit_blocks_for_slack blocks) ~session_status ()))
         ; delete_stream =
             (fun ~ts ->
               delete_message ~authorize:(once_verified same_app) ~clock ~token ~channel ~message_id:ts ())
@@ -3025,7 +3079,11 @@ let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
        that missed registration. Keep both session writers off for it. *)
     let set_activity_status, stream_transport =
       match session_turn with
-      | Some _ -> set_activity_status, stream_transport
+      | Some _ ->
+        let same_app = same_installation ~keeper_name ~token in
+        let made = ref false in
+        ( Option.map (fun make -> make ~made ~same_app) set_activity_status
+        , Option.map (fun make -> make ~made ~same_app) stream_transport )
       | None -> None, None
     in
     adapter_loop_with_transport ?stream_transport
@@ -3077,7 +3135,8 @@ module For_testing = struct
   let final_message_blocks = final_message_blocks ~base_url:None ~mentionable:[]
   let build_session_status_body = build_session_status_body
   let task_display_mode_of_chunks = task_display_mode_of_chunks
-  let make_initial_title_status_sender = make_initial_title_status_sender
+  let make_session_status_sender = make_session_status_sender
+  let stop_making_session = stop_making_session
   let build_message_body ?allow_subteam ?mentionable ~channel ~content ~blocks ?thread_ts () =
     build_message_body ?allow_subteam ?mentionable ~channel ~content ~blocks ?thread_ts ()
 

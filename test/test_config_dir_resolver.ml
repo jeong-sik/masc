@@ -56,36 +56,7 @@ let make_config_root root =
 let make_toml_only_config_root root =
   let config = Filename.concat root "config" in
   mkdir_p config;
-  write_file
-    (Filename.concat config "runtime.toml")
-    {|
-[providers.ollama]
-display-name = "Ollama Local"
-protocol = "ollama-http"
-endpoint = "http://localhost:11434"
-
-[models.qwen]
-api-name = "qwen3.5:35b-a3b-nvfp4"
-max-context = 128000
-tools-support = true
-streaming = true
-
-[ollama.qwen]
-is-default = true
-max-concurrent = 1
-
-[runtime.primary]
-members = ["ollama.qwen"]
-strategy = "failover"
-
-[runtime.primary]
-tiers = ["primary"]
-strategy = "priority_tier"
-fallback = true
-
-[routes.keeper_turn]
-target = "runtime.primary"
-|};
+  write_file (Filename.concat config "runtime.toml") "";
   config
 
 let make_inputs ?base_path

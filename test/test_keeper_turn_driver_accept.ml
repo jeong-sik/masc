@@ -113,19 +113,18 @@ let test_dispatch_accepts_runtime_without_serialized_request_cap () =
     String.concat
       "\n"
       [ "[runtime]"
-      ; "default = \"test_provider.test_model\""
+      ; "default = \"main\""
       ; ""
       ; "[providers.test_provider]"
       ; "protocol = \"openai-compatible-http\""
       ; "endpoint = \"http://127.0.0.1:1/v1\""
       ; ""
-      ; "[models.test_model]"
-      ; "api-name = \"test-model\""
+      ; "[runtime.orders.main]"
+      ; "steps = [{ service = \"test_provider\", model = \"test-model\" }]"
+      ; ""
+      ; "[runtime.services.test_provider.models.test-model]"
       ; "max-context = 8192"
       ; "tools-support = true"
-      ; "streaming = true"
-      ; ""
-      ; "[test_provider.test_model]"
       ]
   in
   write_file path uncapped;
@@ -139,7 +138,7 @@ let test_dispatch_accepts_runtime_without_serialized_request_cap () =
        | Ok () ->
          (match
             Masc.Keeper_turn_driver.For_testing.resolve_runtime_candidate_for_attempt
-              "test_provider.test_model"
+              "test_provider.test-model"
           with
           | Ok _ -> ()
           | Error error -> Alcotest.failf "uncapped runtime should resolve for dispatch: %s"

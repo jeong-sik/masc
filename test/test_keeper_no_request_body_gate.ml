@@ -75,18 +75,21 @@ let test_a_large_request_reaches_the_peer_and_a_refusal_moves_the_lane () =
    | Error detail -> fail detail
    | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))));
   let config_path = Filename.concat base_path "runtime.toml" in
+  let runtime_of account = account ^ "." ^ model_id in
+  let own_runtime = runtime_of "fixture" and refusing_runtime = runtime_of "overflow" in
   let config_text =
     Printf.sprintf {|[runtime]
-default = "fixture.sample"
+default = "main"
 [providers.fixture]
 protocol = "openai-compatible-http"
 endpoint = %S
-[models.sample]
-api-name = %S
+[runtime.orders.main]
+steps = [{ service = "fixture", model = %S }]
+[runtime.services.fixture.models.%S]
 max-context = 1048576
+tools-support = false
 streaming = false
-[fixture.sample]
-|} server.base_url model_id
+|} server.base_url model_id model_id
   in
   write config_path config_text;
   (match Runtime.init_default_degraded_report ~config_path with
@@ -98,7 +101,7 @@ streaming = false
     ~config:(Workspace.default_config base_path) in
   (match Yojson.Safe.Util.(projection |> member "runtimes" |> to_list) with
    | [runtime] ->
-     check string "API keeps the runtime identity" "fixture.sample"
+     check string "API keeps the runtime identity" own_runtime
        Yojson.Safe.Util.(runtime |> member "id" |> to_string)
    | _ -> fail "expected exactly one projected runtime");
   let observations = ref [] in
@@ -107,7 +110,7 @@ streaming = false
   let model_input_windows = ref 0 in
   let response_observed_model_inputs = ref [] in
   let attempt_errors = ref [] in
-  let run ?(runtime_id = "fixture.sample") goal =
+  let run ?(runtime_id = own_runtime) goal =
     Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "no-body-gate-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
       ~system_prompt:"No body gate fixture."
       ~runtime_id ~keeper_name:"no-body-gate-proof" ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
@@ -153,16 +156,23 @@ streaming = false
 [providers.overflow]
 protocol = "openai-compatible-http"
 endpoint = %S
-[overflow.sample]
-[runtime.lanes.optional_recovery]
-candidates = ["overflow.sample", "fixture.sample"]
-|} refused_url in
+[runtime.orders.optional_recovery]
+steps = [
+  { service = "overflow", model = %S },
+  { service = "fixture", model = %S },
+]
+[runtime.services.overflow.models.%S]
+max-context = 1048576
+tools-support = false
+streaming = false
+|} refused_url model_id model_id model_id in
   (match Runtime.save_config_text ~runtime_config_path:config_path recovery_config with
    | Ok _ -> () | Error detail -> fail detail);
   (match run ~runtime_id:"optional_recovery" "recover" with
    | Ok _ -> () | Error error -> fail (Agent_core.Error.to_string error));
   (match !attempt_errors with
-   | ("overflow.sample", Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _)) :: _ -> ()
+   | (runtime_id, Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _)) :: _
+     when String.equal runtime_id refusing_runtime -> ()
    | _ -> fail "the real peer response must produce a typed context overflow");
   check int "the peer's context refusal is attempted once, without an invented shrink seed" 1
     (Atomic.get refused_requests);
@@ -171,7 +181,8 @@ candidates = ["overflow.sample", "fixture.sample"]
   check int "the typed refusal did not certify its attempted window" 3
     (List.length !response_observed_model_inputs);
   (match !projected_requests with
-   | ("fixture.sample", Some accepted) :: ("overflow.sample", Some refused) :: _ ->
+   | (accepted_by, Some accepted) :: (refused_by, Some refused) :: _
+     when String.equal accepted_by own_runtime && String.equal refused_by refusing_runtime ->
      List.iter (fun messages ->
        check bool "each lane's serialized request carries the current input" true
          (List.exists (fun message ->
@@ -197,7 +208,7 @@ candidates = ["overflow.sample", "fixture.sample"]
   match !response_observed_model_inputs with
   | latest :: _ ->
     check string "the fallback response names its own runtime"
-      "fixture.sample"
+      own_runtime
       latest.Turn_record.runtime_profile
   | [] -> fail "the fallback response observation is missing"
 

@@ -12,7 +12,7 @@ let runtime_toml ~oauth_source ~account_home:_ ~assignment =
   Printf.sprintf
     {|
 [runtime]
-default = "agy.gemini"
+default = "main"
 
 [providers.agy]
 protocol = "acp"
@@ -21,11 +21,11 @@ command = "/fixture/agy"
 args = ["acp"]
 credentials = { type = "file", path = "%s" }
 
-[models.gemini]
-api-name = "gemini-fixture"
-max-context = 128000
+[runtime.orders.main]
+steps = [{ service = "antigravity", model = "gemini-fixture" }]
 
-[agy.gemini]
+[runtime.services.antigravity.models.gemini-fixture]
+max-context = 128000
 
 [runtime.assignments]%s
 |}
@@ -79,7 +79,7 @@ let test_purge_forgets_the_kept_turn_record () =
   write_runtime_toml
     base_path
     (runtime_toml ~oauth_source ~account_home
-       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "agy.gemini"));
+       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "main"));
   let store = Masc.Keeper_types_support.keeper_turn_record_store config keeper_name in
   let row = `Assoc [ "row", `Int 1 ] in
   Dated_jsonl.append store row;
@@ -116,7 +116,7 @@ let test_purge_forgets_the_kept_tool_audit () =
   write_runtime_toml
     base_path
     (runtime_toml ~oauth_source ~account_home
-       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "agy.gemini"));
+       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "main"));
   let turn =
     `Assoc
       (Masc.Keeper_metrics_record.fields Masc.Keeper_metrics_record.Turn
@@ -163,7 +163,7 @@ let test_a_same_name_successor_writes_after_the_purge () =
   write_runtime_toml
     base_path
     (runtime_toml ~oauth_source ~account_home
-       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "agy.gemini"));
+       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "main"));
   let store = Masc.Keeper_types_support.keeper_turn_record_store config keeper_name in
   Dated_jsonl.append store (`Assoc [ "row", `Int 1 ]);
   purge config;
@@ -188,7 +188,7 @@ let test_purge_forgets_the_kept_decision_row () =
   write_runtime_toml
     base_path
     (runtime_toml ~oauth_source ~account_home
-       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "agy.gemini"));
+       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "main"));
   let row = `Assoc [ "turn_id", `Int 1 ] in
   Masc.Keeper_types_support.append_decision_record config keeper_name row;
   let newest () =
@@ -268,7 +268,7 @@ let test_purge_takes_the_endpoint_only_the_purged_keeper_names () =
       write_runtime_toml
         base_path
         (runtime_toml ~oauth_source ~account_home
-           ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "agy.gemini")
+           ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "main")
          ^ private_endpoint_table "solo-purged"
          ^ private_endpoint_table "solo-neighbour");
       write_remote_keeper base_path keeper_name ~endpoint:"solo-purged";
@@ -328,7 +328,7 @@ let test_purge_that_cannot_release_a_key_keeps_the_entry () =
   write_runtime_toml
     base_path
     (runtime_toml ~oauth_source ~account_home
-       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "agy.gemini")
+       ~assignment:(Printf.sprintf "\n%s = %S" keeper_name "main")
      ^ private_endpoint_table "solo-purged");
   write_remote_keeper base_path keeper_name ~endpoint:"solo-purged";
   write_credentials base_path "solo-purged";

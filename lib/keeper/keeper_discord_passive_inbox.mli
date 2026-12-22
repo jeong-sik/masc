@@ -35,6 +35,11 @@ type attention =
 val event_id : conversation_id:string -> message_id:string -> item -> string
 (** Identity shared by the transcript and ingress replay for this item. *)
 
+val capture_keeper : base_path:string -> keeper_name:string -> (unit -> bool)
+(** Check the same stable Keeper ID on each use. Older metadata without
+    an ID matches only another such read. Missing or unreadable metadata
+    cannot authorize the gateway. *)
+
 type active_admission = May_record | Confirm_only
 type active_message
 
@@ -73,11 +78,9 @@ val retain :
   content:string ->
   (receipt, string) result
 (** Check [current_owner] under the Keeper lifecycle and replay locks.
-    Only a confirmed original can reach the transcript. The gateway also
-    stores its first masked candidate separately from admitted receipts
-    when the log is unavailable. The pending callback can resume on a
-    matching redelivery or scoped replay. A cold replay rechecks ownership
-    and the original binding before admitting the durable candidate. *)
+    A deferred candidate remains distinct from an admitted transcript
+    receipt. In-process callbacks also support scoped history reads and
+    a temporary SQLite failure. An incompatible original is refused. *)
 
 val retain_reaction :
   base_path:string ->
@@ -98,7 +101,10 @@ val replay :
   base_path:string -> keeper_name:string -> scope:scope -> (unit, string) result
 (** Retry the selected unstored items in one SQLite transaction, then
     attempt each durable receipt in admission order. Transcript writes run
-    outside a database transaction. Successfully confirmed transcript rows
+    outside a database transaction. A proven replacement retires the old
+    Keeper's items without projecting them. Missing or unreadable metadata
+    leaves them pending. Receipts predating owner attribution stay in the
+    database until purge, outside replay and [pending_keepers]. Successfully confirmed transcript rows
     settle together when SQLite is available. On an admission failure, the
     pass may still project durable items and leaves their receipts for
     settlement on a later pass. *)
@@ -111,8 +117,6 @@ val replay_if_owned :
   (replay_outcome, string) result
 (** Replay only while the owner still matches. The check runs under the same
     lock as transcript purge. [Owner_changed] means the replay was skipped. *)
-
-val capture_keeper : base_path:string -> keeper_name:string -> (unit -> bool)
 
 (** Unconfirmed admissions share the inbox's durable first-write identity
     and purge boundary. They are never passive transcript receipts. *)
@@ -146,6 +150,7 @@ val purge :
     transcript. Called by the quiesced Keeper cleanup. *)
 
 module For_testing : sig
+  val forget_callbacks : base_path:string -> keeper_name:string -> unit
   val path : base_path:string -> string
   (** The owned SQLite file, for fixture fault injection. *)
 end

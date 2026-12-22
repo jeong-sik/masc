@@ -1124,9 +1124,9 @@ let accept_message_create
         (* The structured bot ping is independent of mentions in the text.
            Both facts must come from the same recorded admission. *)
         let metadata = metadata
-          @ metadata_opt rich_omission_key (List.assoc_opt rich_omission_key original.metadata)
           @ metadata_bool "discord.mentions_bot" mentioned
           @ metadata_bool "mentions_bound_keeper" mentioned
+          @ metadata_opt rich_omission_key (List.assoc_opt rich_omission_key original.metadata)
           @ metadata_opt "discord.explicit_mentions_bot"
               (List.assoc_opt "discord.explicit_mentions_bot" original.metadata)
         in
@@ -1630,23 +1630,8 @@ let submit_ingress ingress ~lane ~event_id run =
       (Connector_ingress_lane.submit_error_to_string error)
 ;;
 
-(* The stable Keeper ID survives a normal restart. Older metadata without
-   an ID is still scoped to the local transcript lifetime. Missing or
-   unreadable metadata cannot identify the recipient. *)
 let capture_keeper ~base_dir ~keeper_name =
-  let path = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
-      (Keeper_runtime_root_entry.keeper_basename ~keeper_name Metadata) in
-  let identity () =
-    match Keeper_registry.get ~base_path:base_dir keeper_name with
-    | Some current -> Some current.meta.keeper_id
-    | None ->
-      (match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_dir path with
-       | Ok (Some meta) when String.equal meta.name keeper_name -> Some meta.keeper_id
-       | Ok (Some _ | None) | Error _ -> None)
-  in
-  match identity () with
-  | None -> Fun.const false
-  | Some expected -> fun () -> Option.exists (Option.equal Keeper_id.Uid.equal expected) (identity ())
+  Keeper_discord_passive_inbox.capture_keeper ~base_path:base_dir ~keeper_name
 ;;
 
 (* The initial binding decides the turn, the record or the drop. A delayed

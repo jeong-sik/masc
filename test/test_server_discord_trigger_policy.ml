@@ -291,15 +291,18 @@ let luna_metadata ~base_dir =
     (Keeper_runtime_root_entry.keeper_basename ~keeper_name:"luna" Metadata)
 ;;
 
-let install_luna ~base_dir =
+let write_luna ~base_dir keeper_id =
   let path = luna_metadata ~base_dir in
   Fs_compat.mkdir_p (Filename.dirname path);
   let meta = Masc_test_deps.meta_of_json_fixture
-      (`Assoc [ "name", `String "luna"; "paused", `Bool true
-              ; "keeper_id", `String (Keeper_id.Uid.to_string (Keeper_id.Uid.generate ())) ])
+      (`Assoc ([ "name", `String "luna"; "paused", `Bool true ]
+               @ List.map (fun id -> "keeper_id", Keeper_id.uid_to_yojson id)
+                   (Option.to_list keeper_id)))
     |> Result.get_ok in
   write_file path (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta))
 ;;
+
+let install_luna ~base_dir = write_luna ~base_dir (Some (Keeper_id.Uid.generate ()))
 
 let test_durable_accept_precedes_delivery_handoff () =
   with_temp_dir @@ fun base_dir ->
@@ -1163,47 +1166,6 @@ let queued_for_luna ~base_dir =
   | Error detail -> fail detail
 ;;
 
-let test_deferred_message_restart () =
-  let module Inbox = Keeper_discord_passive_inbox in
-  let exercise unmentioned queued =
-    with_bound_luna ~rows:[row ~unmentioned (Channel "8123")] @@ fun ~base_dir ingress ->
-    let keeper_name = "luna" and base_path = base_dir in
-    let path = Keeper_external_attention.attention_path ~base_path ~keeper_name in
-    Fs_compat.mkdir_p (Filename.dirname path);
-    let pending () = Inbox.pending_keepers ~base_path |> Result.get_ok in
-    let submit content =
-      G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn
-        (plain_message ~channel_id:"8123" ~message_id:"9701" ~content ());
-      drain_luna ingress
-    in
-    write_file path "{broken}\n";
-    submit "first @teammate";
-    check bool "a durable candidate exists before restart" true
-      (Sys.file_exists (Inbox.For_testing.path ~base_path));
-    check (list string) "discover the interrupted admission" ["luna"] (pending ());
-    check int "no transcript before confirmation" 0
-      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name));
-    check int "no premature wake" 0 (queued_for_luna ~base_dir);
-    submit "edited @luna";
-    G.replay_pending_passive ~base_dir;
-    check (list string) "a failed retry stays durable" ["luna"] (pending ());
-    write_file path "";
-    G.replay_pending_passive ~base_dir;
-    G.replay_pending_passive ~base_dir;
-    submit "another edit";
-    fun () ->
-      check (list string) "one original" ["9701"] (recorded_message_ids ~base_dir);
-      check (list string) "one transcript slot" ["first @teammate"]
-        (List.map (fun (m : Keeper_chat_store.chat_message) -> m.content)
-           (Keeper_chat_store.load_all ~base_dir ~keeper_name));
-      check int "only wake is queued" queued (queued_for_luna ~base_dir);
-      check (list string) "both sinks acknowledged" [] (pending ())
-  in
-  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
-  exercise Channel_gate_discord_binding.Passive 0;
-  exercise Channel_gate_discord_binding.Wake 1
-;;
-
 let image : Discord_gateway_state.inbound_attachment =
   { ia_id = "9509"; ia_filename = "diagram.png"; ia_size = Some 7; ia_content_type = Some "image/png" }
 ;;
@@ -1655,6 +1617,50 @@ let test_passive_waits_for_owner_evidence () =
   check (list string) "the original survives metadata recovery" ["first body"] (contents ())
 ;;
 
+let test_replacement_retires_held_passive_attention () =
+  with_waiting_passive @@ fun ~base_dir ~ingress:_ ~path ~submit ~pending ~contents ->
+  write_file path "{broken}\n";
+  submit (file_message ~message_id:"9301" ~content:"former Keeper" []);
+  check (list string) "first candidate retained" ["luna"] (pending ());
+  write_file path "";
+  install_luna ~base_dir;
+  (match Keeper_discord_passive_inbox.replay ~base_path:base_dir ~keeper_name:"luna" ~scope:All with
+   | Error detail -> fail detail
+   | Ok () -> ());
+  check (list string) "a known replacement retires the candidate" [] (pending ());
+  check (list string) "no attention for the successor" [] (recorded_message_ids ~base_dir);
+  check (list string) "no old transcript" [] (contents ())
+;;
+
+let test_passive_receipts_stay_with_the_original_keeper () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  let exercise ~uidless ~replace =
+    with_waiting_passive @@ fun ~base_dir ~ingress ~path:_ ~submit ~pending ~contents ->
+    if uidless then write_luna ~base_dir None;
+    let metadata = luna_metadata ~base_dir in
+    let original = In_channel.with_open_bin metadata In_channel.input_all in
+    let replay () = Inbox.replay ~base_path:base_dir ~keeper_name:"luna" ~scope:All in
+    while_luna_waits ingress (fun () ->
+      submit (file_message ~message_id:"9301" ~content:"first" []);
+      check (list string) "the lane still owes a receipt" ["luna"] (pending ());
+      Sys.remove metadata;
+      check bool "missing metadata does not identify the recipient" true (Result.is_error (replay ()));
+      write_file metadata "{broken}\n";
+      check bool "unreadable metadata is retryable" true (Result.is_error (replay ()));
+      check (list string) "waiting for evidence" ["luna"] (pending ());
+      check (list string) "no early projection" [] (contents ());
+      if replace then install_luna ~base_dir else write_file metadata original;
+      submit (file_message ~message_id:"9302" ~content:"second" []);
+      G.replay_pending_passive ~base_dir;
+      check (list string) "maintenance settles the matching and retired receipts" [] (pending ()));
+    check (list string) "only the matching Keeper sees the first item"
+      (if replace then ["second"] else ["first"; "second"]) (contents ())
+  in
+  List.iter (fun uidless ->
+    exercise ~uidless ~replace:false;
+    exercise ~uidless ~replace:true) [false; true]
+;;
+
 let test_passive_waits_for_the_original_tail () =
   let module Inbox = Keeper_discord_passive_inbox in
   let exercise ~changed_author =
@@ -1706,6 +1712,49 @@ let test_deferred_passive_obeys_revocation_and_purge () =
   in
   exercise ~purge:false;
   exercise ~purge:true
+;;
+
+let test_deferred_message_restart () =
+  let module Inbox = Keeper_discord_passive_inbox in
+  let exercise unmentioned queued =
+    with_bound_luna ~rows:[row ~unmentioned (Channel "8123")] @@ fun ~base_dir ingress ->
+    let keeper_name = "luna" and base_path = base_dir in
+    let path = Keeper_external_attention.attention_path ~base_path ~keeper_name in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    let pending () = Inbox.pending_keepers ~base_path |> Result.get_ok in
+    let submit content =
+      G.For_testing.submit_ambient_event ingress ~base_dir ~dispatch_for_delivery:no_turn
+        (plain_message ~channel_id:"8123" ~message_id:"9701" ~content ());
+      drain_luna ingress
+    in
+    write_file path "{broken}\n";
+    submit "first @teammate";
+    check bool "a durable candidate exists before restart" true
+      (Sys.file_exists (Inbox.For_testing.path ~base_path));
+    check (list string) "discover the interrupted admission" ["luna"] (pending ());
+    check int "no transcript before confirmation" 0
+      (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name));
+    check int "no premature wake" 0 (queued_for_luna ~base_dir);
+    Inbox.For_testing.forget_callbacks ~base_path ~keeper_name;
+    submit "edited @luna";
+    Inbox.For_testing.forget_callbacks ~base_path ~keeper_name;
+    G.replay_pending_passive ~base_dir;
+    check (list string) "a failed retry stays durable" ["luna"] (pending ());
+    write_file path "";
+    G.replay_pending_passive ~base_dir;
+    G.replay_pending_passive ~base_dir;
+    submit "another edit";
+    fun () ->
+      check (list string) "one original" ["9701"] (recorded_message_ids ~base_dir);
+      check (list string) "one transcript slot" ["first @teammate"]
+        (List.map (fun (m : Keeper_chat_store.chat_message) -> m.content)
+           (Keeper_chat_store.load_all ~base_dir ~keeper_name));
+      check int "only wake is queued" queued (queued_for_luna ~base_dir);
+      check (list string) "both sinks acknowledged" [] (pending ())
+  in
+  with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+  exercise Channel_gate_discord_binding.Passive 0;
+  exercise Channel_gate_discord_binding.Wake 1
 ;;
 
 let test_wake_retries_the_original_admission () =
@@ -2812,6 +2861,10 @@ let () =
             test_prior_question_survives_a_waiting_passive_retry
         ; test_case "a passive retry waits for readable owner evidence" `Quick
             test_passive_waits_for_owner_evidence
+        ; test_case "a replacement retires held passive attention" `Quick
+            test_replacement_retires_held_passive_attention
+        ; test_case "a durable passive receipt stays with its Keeper" `Quick
+            test_passive_receipts_stay_with_the_original_keeper
         ; test_case "a repaired tail restores only the original author and body" `Quick
             test_passive_waits_for_the_original_tail
         ; test_case "a deferred passive admission respects revocation and purge" `Quick

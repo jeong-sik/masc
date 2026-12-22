@@ -2320,6 +2320,250 @@ Proof.
   apply Nat.eqb_eq in Ad. subst z. simpl. apply negb_true_iff. apply Nat.eqb_neq. exact Hb.
 Qed.
 
+(** * What one answer needs to read *)
+
+(** The items of [l] whose ids [gone] does not hold. *)
+Definition rest (gone : nat -> bool) (l : list item) : list item :=
+  filter (fun i => negb (gone (kid i))) l.
+
+Definition leave_out (gone : nat -> bool) (s : store) : store :=
+  mk_store (next_id s) (answers s) (read_to s) (rest gone (items s)).
+
+(** An id may be left out when the question does not show it, no new item
+    can take it, and its item is in no core. *)
+Definition may_leave_out (q : question) (s : store) (gone : nat -> bool) : Prop :=
+  (forall x, In x (shown q) -> gone x = false) /\
+  (forall x, next_id s <= x -> gone x = false) /\
+  (forall i, In i (items s) -> gone (kid i) = true -> forall sc, in_core sc i = false).
+
+Lemma find_rest : forall gone x l, gone x = false -> find_item x (rest gone l) = find_item x l.
+Proof.
+  intros gone x l H. unfold find_item, rest. induction l as [|y r IH]; [reflexivity|].
+  cbn [filter find]. destruct (gone (kid y)) eqn:G; cbn [negb].
+  - destruct (Nat.eqb (kid y) x) eqn:E; [|exact IH].
+    apply Nat.eqb_eq in E. subst x. rewrite G in H. discriminate.
+  - cbn [find]. destruct (Nat.eqb (kid y) x); [reflexivity | exact IH].
+Qed.
+
+Lemma domain_rest : forall gone q l,
+  (forall x, In x (shown q) -> gone x = false) -> domain q (rest gone l) = domain q l.
+Proof.
+  intros gone q l. unfold domain. generalize (shown q) as xs. intros xs H. f_equal.
+  induction xs as [|x r IH]; [reflexivity|]. cbn [flat_map].
+  rewrite (find_rest gone x l) by (apply H; left; reflexivity).
+  rewrite IH by (intros y Hy; apply H; right; exact Hy). reflexivity.
+Qed.
+
+Lemma target_rest : forall gone needs src q l x,
+  (forall y, In y (shown q) -> gone y = false) ->
+  target strict needs src q (rest gone l) x = target strict needs src q l x.
+Proof.
+  intros gone needs src q l x H. unfold target.
+  destruct (g_shown strict && negb (existsb (Nat.eqb x) (shown q))) eqn:E; [reflexivity|].
+  simpl in E. apply negb_false_iff in E. apply existsb_exists in E.
+  destruct E as [y [Hy Hxy]]. apply Nat.eqb_eq in Hxy. subst y.
+  rewrite (find_rest gone x l (H x Hy)), (domain_rest gone q l H). reflexivity.
+Qed.
+
+Lemma gather_rest : forall gone src q l xs,
+  (forall y, In y (shown q) -> gone y = false) ->
+  gather strict src q (rest gone l) xs = gather strict src q l xs.
+Proof.
+  intros gone src q l xs H. induction xs as [|x r IH]; [reflexivity|].
+  cbn [gather]. rewrite (target_rest gone true src q l x H), IH. reflexivity.
+Qed.
+
+Lemma rest_update : forall gone xs f l, (forall i, kid (f i) = kid i) ->
+  rest gone (update_ids xs f l) = update_ids xs f (rest gone l).
+Proof.
+  intros gone xs f l Hf. unfold rest, update_ids. induction l as [|x r IH]; [reflexivity|].
+  cbn [map filter].
+  replace (kid (if existsb (Nat.eqb (kid x)) xs then f x else x)) with (kid x)
+    by (destruct (existsb (Nat.eqb (kid x)) xs); [rewrite Hf|]; reflexivity).
+  destruct (gone (kid x)); cbn [negb]; [exact IH|]. cbn [map]. f_equal. exact IH.
+Qed.
+
+Lemma rest_new : forall gone l i, gone (kid i) = false -> rest gone (l ++ [i]) = rest gone l ++ [i].
+Proof.
+  intros gone l i H. unfold rest. rewrite filter_app. cbn [filter]. rewrite H. reflexivity.
+Qed.
+
+Lemma bucket_rest : forall gone sc l,
+  (forall i, In i l -> gone (kid i) = true -> in_core sc i = false) ->
+  bucket sc (rest gone l) = bucket sc l.
+Proof.
+  intros gone sc l. unfold bucket, rest. induction l as [|x r IH]; intro H; [reflexivity|].
+  assert (IH' : bytes (filter (in_core sc) (filter (fun i => negb (gone (kid i))) r))
+                = bytes (filter (in_core sc) r))
+    by (apply IH; intros i Hi; apply H; right; exact Hi).
+  cbn [filter]. destruct (gone (kid x)) eqn:G; cbn [negb].
+  - rewrite (H x (or_introl eq_refl) G). exact IH'.
+  - cbn [filter]. destruct (in_core sc x); [|exact IH']. cbn [bytes]. rewrite IH'. reflexivity.
+Qed.
+
+Lemma grows_rest : forall cap gone before after,
+  (forall i, In i before -> gone (kid i) = true -> forall sc, in_core sc i = false) ->
+  (forall i, In i after -> gone (kid i) = true -> forall sc, in_core sc i = false) ->
+  grows_past cap (rest gone before) (rest gone after) = grows_past cap before after.
+Proof.
+  intros cap gone before after Hb Ha.
+  assert (B : forall sc, bucket sc (rest gone before) = bucket sc before)
+    by (intro sc; apply bucket_rest; intros i Hi G; exact (Hb i Hi G sc)).
+  assert (A : forall sc, bucket sc (rest gone after) = bucket sc after)
+    by (intro sc; apply bucket_rest; intros i Hi G; exact (Ha i Hi G sc)).
+  assert (N : forall x y, (forall sc, bucket sc y <= Nat.max (cap sc) (bucket sc x)) ->
+                grows_past cap x y = false).
+  { intros x y H. unfold grows_past. apply negb_false_iff. apply forallb_forall.
+    intros i _. apply Nat.leb_le. apply H. }
+  destruct (grows_past cap before after) eqn:G.
+  - destruct (grows_past cap (rest gone before) (rest gone after)) eqn:R; [reflexivity|].
+    rewrite <- G. symmetry. apply N. intro sc. rewrite <- A, <- B.
+    exact (grows_spec cap _ _ R sc).
+  - apply N. intro sc. rewrite A, B. exact (grows_spec cap _ _ G sc).
+Qed.
+
+Lemma gone_update : forall gone xs f l,
+  (forall i, kid (f i) = kid i) -> (forall x, In x xs -> gone x = false) ->
+  filter (fun i => gone (kid i)) (update_ids xs f l) = filter (fun i => gone (kid i)) l.
+Proof.
+  intros gone xs f l Hf H. unfold update_ids. induction l as [|x r IH]; [reflexivity|].
+  cbn [map filter]. destruct (existsb (Nat.eqb (kid x)) xs) eqn:E.
+  - apply existsb_exists in E. destruct E as [y [Hy Hxy]]. apply Nat.eqb_eq in Hxy. subst y.
+    rewrite Hf, (H (kid x) Hy). exact IH.
+  - destruct (gone (kid x)); [f_equal|]; exact IH.
+Qed.
+
+Lemma gone_new : forall gone l i, gone (kid i) = false ->
+  filter (fun j => gone (kid j)) (l ++ [i]) = filter (fun j => gone (kid j)) l.
+Proof.
+  intros gone l i H. rewrite filter_app. cbn [filter]. rewrite H. apply app_nil_r.
+Qed.
+
+(** A plan made from the rest of the items is the rest of the plan, and no
+    plan touches an item left out. *)
+Lemma plan_rest : forall gone src q s o, may_leave_out q s gone ->
+  match plan_op strict src q s o with
+  | Write fresh l =>
+    plan_op strict src q (leave_out gone s) o = Write fresh (rest gone l) /\
+    filter (fun i => gone (kid i)) l = filter (fun i => gone (kid i)) (items s)
+  | Refuse r => plan_op strict src q (leave_out gone s) o = Refuse r
+  end.
+Proof.
+  intros gone src q s o [Hs [Hn _]].
+  assert (New : gone (next_id s) = false) by (apply Hn; lia).
+  destruct o as [k sc b n ev | x ev | x n ev | xs k sc b n ev | x];
+    unfold plan_op, leave_out; cbn [items next_id answers].
+  - destruct (cite strict q ev) as [es|r]; [|reflexivity].
+    rewrite (domain_rest gone q (items s) Hs).
+    destruct (g_privacy strict && negb (within (domain q (items s)) sc)); [reflexivity|].
+    destruct (if g_source strict then binding_closed src b else None); [reflexivity|].
+    split; [rewrite rest_new by exact New; reflexivity | apply gone_new; exact New].
+  - rewrite (target_rest gone true src q (items s) x Hs).
+    destruct (target strict true src q (items s) x) as [i|r] eqn:T; [|reflexivity].
+    destruct (cite strict q ev) as [es|r]; [|reflexivity].
+    apply target_found in T. destruct T as [Hx _].
+    split; [rewrite rest_update by (intro; reflexivity); reflexivity|].
+    apply gone_update; [intro; reflexivity|]. intros y [Hy|[]]. subst y. exact (Hs x Hx).
+  - rewrite (target_rest gone true src q (items s) x Hs).
+    destruct (target strict true src q (items s) x) as [i|r] eqn:T; [|reflexivity].
+    destruct (cite strict q ev) as [es|r]; [|reflexivity].
+    apply target_found in T. destruct T as [Hx _].
+    split; [rewrite rest_update by (intro; reflexivity); reflexivity|].
+    apply gone_update; [intro; reflexivity|]. intros y [Hy|[]]. subst y. exact (Hs x Hx).
+  - rewrite (gather_rest gone src q (items s) xs Hs).
+    destruct (gather strict src q (items s) xs) as [found|r] eqn:G; [|reflexivity].
+    destruct (cite strict q ev) as [es|r]; [|reflexivity].
+    rewrite (domain_rest gone q (items s) Hs).
+    destruct (g_privacy strict && negb (within (domain q (items s)) sc)); [reflexivity|].
+    destruct (if g_source strict then binding_closed src b else None); [reflexivity|].
+    split.
+    + rewrite rest_new by exact New. rewrite rest_update by (intro; reflexivity). reflexivity.
+    + rewrite gone_new by exact New. apply gone_update; [intro; reflexivity|].
+      intros y Hy. apply Hs. exact (proj1 (gather_covers src q (items s) xs found G y Hy)).
+  - rewrite (target_rest gone false src q (items s) x Hs).
+    destruct (target strict false src q (items s) x) as [i|r] eqn:T; [|reflexivity].
+    apply target_found in T. destruct T as [Hx _].
+    split; [rewrite rest_update by (intro; reflexivity); reflexivity|].
+    apply gone_update; [intro; reflexivity|]. intros y [Hy|[]]. subst y. exact (Hs x Hx).
+Qed.
+
+Lemma step_rest : forall cap gone src q s o, may_leave_out q s gone ->
+  match apply_op strict cap src q s o with
+  | Committed s' =>
+    apply_op strict cap src q (leave_out gone s) o = Committed (leave_out gone s') /\
+    may_leave_out q s' gone /\
+    filter (fun i => gone (kid i)) (items s') = filter (fun i => gone (kid i)) (items s)
+  | Rejected r => apply_op strict cap src q (leave_out gone s) o = Rejected r
+  end.
+Proof.
+  intros cap gone src q s o H. pose proof (plan_rest gone src q s o H) as P. unfold apply_op.
+  destruct (plan_op strict src q s o) as [fresh l|r]; [|rewrite P; reflexivity].
+  destruct P as [P L]. rewrite P. destruct H as [Hs [Hn Hc]].
+  assert (Hl : forall i, In i l -> gone (kid i) = true -> forall sc, in_core sc i = false).
+  { intros i Hi G. apply Hc; [|exact G].
+    assert (F : In i (filter (fun j => gone (kid j)) l)) by (apply filter_In; split; assumption).
+    rewrite L in F. apply filter_In in F. exact (proj1 F). }
+  unfold settle, leave_out. cbn [items next_id answers read_to].
+  rewrite (grows_rest cap gone (items s) l Hc Hl).
+  destruct (g_capacity strict && grows_past cap (items s) l); [reflexivity|].
+  split; [reflexivity|]. split; [|exact L]. split; [exact Hs|]. split; [|exact Hl].
+  intros x Hx. apply Hn. cbn [next_id] in Hx. destruct fresh; lia.
+Qed.
+
+Lemma run_rest : forall cap gone src q ops n s, may_leave_out q s gone ->
+  let (s', whys) := run strict cap src q n s ops in
+  run strict cap src q n (leave_out gone s) ops = (leave_out gone s', whys) /\
+  filter (fun i => gone (kid i)) (items s') = filter (fun i => gone (kid i)) (items s).
+Proof.
+  intros cap gone src q ops. induction ops as [|o rest' IH]; intros n s H; cbn [run].
+  - split; reflexivity.
+  - pose proof (step_rest cap gone src q s o H) as A.
+    destruct (apply_op strict cap src q s o) as [s1|why].
+    + destruct A as [A [H1 L]]. rewrite A. specialize (IH (S n) s1 H1).
+      destruct (run strict cap src q (S n) s1 rest') as [s' whys]. destruct IH as [R F].
+      split; [exact R | rewrite F; exact L].
+    + rewrite A. specialize (IH (S n) s H).
+      destruct (run strict cap src q (S n) s rest') as [s' whys]. destruct IH as [R F].
+      rewrite R. split; [reflexivity | exact F].
+Qed.
+
+(** An item the question does not show, in no core. *)
+Definition idle (q : question) (s : store) (x : nat) : bool :=
+  negb (existsb (Nat.eqb x) (shown q)) &&
+  match find_item x (items s) with
+  | Some i => negb (is_active i && core_kind (kkind i) && standing (kbind i))
+  | None => false
+  end.
+
+Lemma idle_may_be_left_out : forall q s, inv s -> may_leave_out q s (idle q s).
+Proof.
+  intros q s [Hb [Hnd _]]. unfold idle. split; [|split].
+  - intros x Hx.
+    assert (E : existsb (Nat.eqb x) (shown q) = true)
+      by (apply existsb_exists; exists x; split; [exact Hx | apply Nat.eqb_refl]).
+    rewrite E. reflexivity.
+  - intros x Hx. rewrite find_item_none; [apply andb_false_r|].
+    intros y Hy E. specialize (Hb y Hy). lia.
+  - intros i Hi G sc. apply andb_true_iff in G. destruct G as [_ G].
+    rewrite (find_item_unique (items s) (kid i) i Hnd Hi eq_refl) in G.
+    apply negb_true_iff in G. unfold in_core. rewrite G. reflexivity.
+Qed.
+
+(** The durable store reads, for one answer, only what the question shows
+    and the items of every core. The refusals are the same as for the whole
+    store. When there are none, the items it read become what they become
+    there, and the ones it left out are not changed there either. *)
+Theorem answer_needs_part : forall cap src q s ops, inv s ->
+  let (s', whys) := commit_answer cap src q s ops in
+  commit_answer cap src q (leave_out (idle q s) s) ops = (leave_out (idle q s) s', whys) /\
+  filter (fun i => idle q s (kid i)) (items s') = filter (fun i => idle q s (kid i)) (items s).
+Proof.
+  intros cap src q s ops H.
+  pose proof (run_rest cap (idle q s) src q ops 0 s (idle_may_be_left_out q s H)) as R.
+  unfold commit_answer. destruct (run strict cap src q 0 s ops) as [s' whys].
+  destruct R as [R F]. rewrite R. destruct whys; split; try reflexivity. exact F.
+Qed.
+
 (** * Each guard is needed *)
 
 Definition ex_cap (_ : scope) : nat := 1.
@@ -2453,3 +2697,12 @@ Proof.
     reflexivity. }
   vm_compute in C. lia.
 Qed.
+
+(** Leaving out an item of a core as well lets an answer grow it past its
+    capacity. *)
+Example core_must_be_read :
+  let q := mk_question [] ex_units 5 in
+  let o := Create Preference Keeper_wide Standing 1 [7] in
+  snd (commit_answer ex_cap ex_open q ex_store [o]) = [(0, Core_full)] /\
+  snd (commit_answer ex_cap ex_open q (leave_out (Nat.eqb 0) ex_store) [o]) = [].
+Proof. split; reflexivity. Qed.

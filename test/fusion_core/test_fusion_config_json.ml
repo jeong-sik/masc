@@ -23,26 +23,6 @@ let test_seed_runtime_toml_parses () =
        Alcotest.failf "the seed config does not parse: %d error(s)" (List.length errors))
 ;;
 
-let test_seed_runtime_toml_declares_the_presets_it_names () =
-  (* A config that parses but names a default preset it does not define is the
-     same drift one layer down. *)
-  match repo_root () with
-  | None -> Alcotest.fail "could not locate the repository root from the test cwd"
-  | Some root ->
-    let path = Filename.concat (Filename.concat root "config") "runtime.toml" in
-    (match Fusion_config.of_toml (Otoml.Parser.from_file path) with
-     | Error _ -> Alcotest.fail "the seed config must parse before this check"
-     | Ok policy ->
-       let default = policy.Fusion_policy.default_preset in
-       Alcotest.(check bool)
-         (Printf.sprintf "the default preset %S is defined" default)
-         true
-         (List.exists
-            (fun (preset : Fusion_policy.Validated_preset.t) ->
-              String.equal (preset :> Fusion_policy.preset).Fusion_policy.name default)
-            policy.Fusion_policy.presets))
-;;
-
 (* The write API accepts a complete preset, including ordered judges. *)
 let preset_fields =
   Yojson.Safe.from_string
@@ -89,8 +69,6 @@ let () =
     [ ( "seed_config"
       , [ Alcotest.test_case "config/runtime.toml parses" `Quick
             test_seed_runtime_toml_parses
-        ; Alcotest.test_case "its default preset is defined" `Quick
-            test_seed_runtime_toml_declares_the_presets_it_names
         ] )
     ; ( "of_yojson"
       , [ Alcotest.test_case "decodes a complete preset write" `Quick test_preset_write

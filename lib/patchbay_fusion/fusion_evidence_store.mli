@@ -21,9 +21,9 @@
 (** Schema version stamped onto every persisted evidence JSON file. *)
 val schema_version : int
 
-(** Closed sum naming where a Fusion run delivers its terminal notification. *)
+(** Where a Fusion run delivers its terminal notification: the patch and the
+    cable that asked for it. *)
 type fusion_delivery_target =
-  | Keeper_chat_lane of string
   | Patchbay_signal_target of
       { patch_id : string
       ; cable_id : string

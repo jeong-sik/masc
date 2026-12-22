@@ -549,7 +549,6 @@ let add_routes router =
                     | Fusion_config_edit.Preset_invalid _
                     | Fusion_config_edit.Route_unresolved _
                     | Fusion_config_edit.Name_invalid _
-                    | Fusion_config_edit.Default_preset_deleted _
                     | Fusion_config_edit.Edit_refused _
                     | Fusion_config_edit.Fusion_invalid _
                     | Fusion_config_edit.Configuration_rejected _ -> `Bad_request

@@ -189,11 +189,10 @@ let preset_invalid_timeout (p : preset) : float option =
     ]
   |> List.find_map (fun v -> if valid_timeout_s v then None else v)
 
-(* 심판은 preset당 1개이므로 그룹들에서 web_tools를 derive한다: req 또는 어느 그룹이든
-   web_tools면 심판도 web tool. 단일 그룹이면 req || group.web_tools = 오늘의
-   req.web_tools || preset.web_tools (byte-identity). *)
-let judge_web_tools_of ~req_web_tools (groups : panel_group list) =
-  req_web_tools || List.exists (fun (g : panel_group) -> g.web_tools) groups
+(* 심판은 preset당 1개이므로 그룹들에서 web_tools를 derive한다: 어느 그룹이든
+   web_tools면 심판도 web tool. *)
+let judge_web_tools_of (groups : panel_group list) =
+  List.exists (fun (g : panel_group) -> g.web_tools) groups
 
 (* 검증된 preset을 타입으로 증명한다 (Parse, don't validate).
    [Validated_preset.t = private preset]이라 외부는 필드를 읽되([preset]/coercion)
@@ -266,7 +265,7 @@ module Validated_preset = struct
 
   let preset (t : t) : preset = t
 
-  (* "preset <name>" 뒤에 붙는 서술어. 도구·HTTP·설정 편집이 같은 문장을 쓴다. *)
+  (* "preset <name>" 뒤에 붙는 서술어. *)
   let invalid_to_string = function
     | No_panel_models -> "has no panel seat"
     | Missing_prompt -> "is missing a panel or judge system prompt"
@@ -288,29 +287,8 @@ module Validated_preset = struct
   let equal (a : t) (b : t) = equal_preset a b
 end
 
-(* 요청의 명단을 preset 에 얹고 처음부터 다시 검사한다. panel 을 바꾸면 라벨 없는 그룹
-   하나가 되는데, 그 그룹의 prompt·web_tools·출력 예산·timeout 은 preset 첫 그룹에서
-   가져온다. 그룹이 없는 preset 에는 가져올 설정이 없어 그룹 목록이 비고, 검사가
-   [No_panel_models] 로 거절한다. min_answered 는 그대로 두므로 새 명단보다 크면
-   [Min_answered_above_max] 가 된다 — 줄여 맞추지 않는다. *)
-let with_roster (p : preset) (roster : Fusion_types.roster) =
-  let judge =
-    match roster.judge_route with
-    | None -> p.judge
-    | Some route -> route
-  in
-  let panels =
-    match roster.panel_routes, p.panels with
-    | None, _ -> p.panels
-    | Some routes, first :: _ -> [ { first with models = routes; label = "" } ]
-    | Some _, [] -> []
-  in
-  Validated_preset.of_preset { p with judge; panels }
-;;
-
 type t =
   { enabled : bool
-  ; default_preset : string
   ; presets : Validated_preset.t list
   }
 [@@deriving show, eq]
@@ -321,33 +299,13 @@ let find_preset (policy : t) name =
       String.equal (Validated_preset.preset vp).name name)
     policy.presets
 
-let decide_top_level ~(policy : t) ~preset =
+(* 구조만 본다: 켜져 있는지, preset 이 있는지. 심의할 가치가 있는지는 판정하지
+   않는다. 돌려주는 값이 [Validated_preset.t] 라 부르는 쪽은 다시 검사하지 않는다. *)
+let admit ~(policy : t) ~preset =
   if not policy.enabled
   then Error Fusion_types.Disabled
   else
-    match find_preset policy preset with
-    | None -> Error (Fusion_types.Preset_unknown preset)
-    | Some _ -> Ok ()
+    Option.to_result
+      ~none:(Fusion_types.Preset_unknown preset)
+      (find_preset policy preset)
 ;;
-
-let effective_preset ~(policy : t) ~preset ~roster =
-  match find_preset policy preset with
-  | None -> Error (Fusion_types.Preset_unknown preset)
-  | Some vp ->
-    with_roster (Validated_preset.preset vp) roster
-    |> Result.map_error (fun invalid ->
-      Fusion_types.Roster_invalid
-        (Printf.sprintf "preset %s with this roster %s" preset
-           (Validated_preset.invalid_to_string invalid)))
-;;
-
-(* 구조만 본다: 켜져 있는지, preset 이 있는지, 깊이. 심의할 가치가 있는지는 판정하지
-   않는다. size 재검증은 없다 — [find_preset]이 [Validated_preset.t]를 돌려주므로 size는
-   타입으로 증명됨. *)
-let admit ~policy ~preset ~depth =
-  match decide_top_level ~policy ~preset with
-  | Error _ as err -> err
-  | Ok () ->
-      match depth with
-      | Fusion_types.Fusion_depth.Nested -> Error Fusion_types.Depth_exceeded
-      | Fusion_types.Fusion_depth.Top -> Ok ()

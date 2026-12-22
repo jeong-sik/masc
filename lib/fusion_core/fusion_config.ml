@@ -13,7 +13,6 @@ type config_error =
   | Invalid_timeout_s of string * float
       (** (preset 이름, 데드라인): 유한 양수가 아닌 panel_timeout_s/judge_timeout_s/
           1차 심판 timeout_s *)
-  | Missing_default_preset of string
   | Judge_panel_prompt_missing of string  (** preset 이름; JOJ 1차 심판 prompt 누락 *)
   | Duplicate_judge of string * string  (** (preset 이름, 중복 judge 정체성) *)
   | Invalid_min_answered of string * int
@@ -42,8 +41,6 @@ let config_error_message = function
   | Invalid_timeout_s (preset, seconds) ->
     Printf.sprintf "preset %s has a timeout %g that is not a finite positive number"
       preset seconds
-  | Missing_default_preset name ->
-    Printf.sprintf "default_preset %S names no preset" name
   | Judge_panel_prompt_missing preset ->
     Printf.sprintf "preset %s has a first judge without system_prompt" preset
   | Duplicate_judge (preset, id) ->
@@ -55,7 +52,6 @@ let config_error_message = function
 
 let disabled : Fusion_policy.t =
   { enabled = false
-  ; default_preset = ""
   ; presets = []
   }
 
@@ -176,9 +172,6 @@ let parse_preset (name, tbl) : (Fusion_policy.Validated_preset.t, config_error) 
 (* [fusion] 존재 확정 후의 본 파싱. Otoml.Type_error는 of_toml이 감싼다. *)
 let parse_enabled (toml : Otoml.t) : (Fusion_policy.t, config_error list) result =
   let enabled = Otoml.find_or ~default:false toml Otoml.get_boolean [ fusion_table; "enabled" ] in
-  let default_preset =
-    Otoml.find_or ~default:"" toml Otoml.get_string [ fusion_table; "default_preset" ]
-  in
   let preset_entries =
     match Otoml.find_opt toml Otoml.get_table [ fusion_table; "presets" ] with
     | Some entries -> entries
@@ -191,25 +184,10 @@ let parse_enabled (toml : Otoml.t) : (Fusion_policy.t, config_error list) result
   let errors =
     if enabled && presets = [] then Empty_presets :: errors else errors
   in
-  (* enabled면 default_preset가 비어있지 않고 presets에 존재해야 한다. preset 생략
-     호출이 default_preset로 폭빽하는데, ""는 find_preset에서 항상 None→Preset_unknown
-     ""로 deny되므로 빈 문자엏도 거부한다(silent per-call deny 방지). *)
-  let errors =
-    if
-      enabled
-      && not
-           (List.exists
-              (fun (vp : Fusion_policy.Validated_preset.t) ->
-                String.equal (Fusion_policy.Validated_preset.preset vp).name default_preset)
-              presets)
-    then Missing_default_preset default_preset :: errors
-    else errors
-  in
   if errors <> [] then Error (List.rev errors)
   else
     Ok
       { Fusion_policy.enabled
-      ; default_preset
       ; presets
       }
 

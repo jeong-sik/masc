@@ -35,7 +35,6 @@ streaming = true
 
 [fusion]
 enabled = true
-default_preset = "trio"
 
 # the trio note
 [fusion.presets.trio]
@@ -220,16 +219,7 @@ let test_invalid_preset_is_refused () =
       (Masc.Fusion_config_edit.Upsert_preset { trio with Fusion_policy.name = " trio" }))
 ;;
 
-let test_deleting_the_default_is_refused () =
-  with_config (fun path ->
-    expect_refusal ~label:"delete default" ~code:"default_preset_deleted" path
-      (Masc.Fusion_config_edit.Delete_preset "trio");
-    match apply path (Masc.Fusion_config_edit.Delete_preset "spare") with
-    | Ok _ -> ()
-    | Error error -> failf "deleting a non-default preset: %s" (Masc.Fusion_config_edit.error_message error))
-;;
-
-let test_rename_follows_the_default () =
+let test_rename_keeps_the_preset () =
   with_config (fun path ->
     (match
        apply path (Masc.Fusion_config_edit.Rename_preset { from = "trio"; target = "duo" })
@@ -237,10 +227,7 @@ let test_rename_follows_the_default () =
      | Ok _ -> ()
      | Error error -> failf "rename refused: %s" (Masc.Fusion_config_edit.error_message error));
     let duo = preset_named path "duo" in
-    check string "renamed preset keeps its judge" "stub" duo.judge;
-    match Fusion_config.of_toml (Otoml.Parser.from_string (read path)) with
-    | Ok policy -> check string "default follows" "duo" policy.Fusion_policy.default_preset
-    | Error _ -> fail "renamed config must load")
+    check string "renamed preset keeps its judge" "stub" duo.judge)
 ;;
 
 (* The lane editor and the Fusion editor read one list of seats. A preset
@@ -709,7 +696,6 @@ let test_operation_json_is_strict () =
     (`Assoc
        [ "kind", `String "set_settings"
        ; "enabled", `String "true"
-       ; "default_preset", `String "trio"
        ]);
   match
     Masc.Fusion_config_edit.operation_of_yojson
@@ -747,8 +733,7 @@ let () =
         ; test_case "stale revision is refused" `Quick test_stale_revision_is_refused
         ; test_case "unknown route is refused" `Quick test_unknown_route_is_refused
         ; test_case "invalid preset is refused" `Quick test_invalid_preset_is_refused
-        ; test_case "deleting the default is refused" `Quick test_deleting_the_default_is_refused
-        ; test_case "rename follows the default" `Quick test_rename_follows_the_default
+        ; test_case "rename keeps the preset" `Quick test_rename_keeps_the_preset
         ] )
     ; seated an_order
     ; seated a_lane

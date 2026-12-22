@@ -209,7 +209,7 @@ let test_attach_usage_on_parse_failure () =
   | Ok _ -> fail "expected Error with usage"
 
 (* 1차 심판의 예산·데드라인·도구 표면. 자기 설정이 먼저고, 없으면 preset 의 심판
-   설정이다. 요청이 켠 web tools 는 1차 심판에도 닿는다. *)
+   설정이다. 패널 그룹이 켠 web tools 는 1차 심판에도 닿는다. *)
 
 let judge_spec ?(label = "") ?(web_tools = false) ?max_output_tokens ?timeout_s model
   : Fusion_policy.judge_spec
@@ -284,14 +284,14 @@ let test_first_judge_deadline_absent_stays_none () =
   check float_opt_t "no deadline anywhere stays None (runtime/provider owns it)" None
     (Fusion_orchestrator_judge_wave.first_judge_timeout_s ~preset j)
 
-let test_first_judge_web_tools_from_request () =
+let test_first_judge_web_tools_from_groups () =
   let j = judge_spec ~web_tools:false "p.a" in
-  check bool "request/panel-derived web tools reach a judge that did not ask" true
+  check bool "panel-derived web tools reach a judge that did not ask" true
     (Fusion_orchestrator_judge_wave.first_judge_web_tools ~judge_web_tools:true j)
 
 let test_first_judge_web_tools_from_own_spec () =
   let j = judge_spec ~web_tools:true "p.a" in
-  check bool "a judge's own web_tools survives a request that did not ask" true
+  check bool "a judge's own web_tools survives groups that did not ask" true
     (Fusion_orchestrator_judge_wave.first_judge_web_tools ~judge_web_tools:false j)
 
 let test_first_judge_web_tools_absent_stays_off () =
@@ -348,9 +348,9 @@ let () =
             test_first_judge_deadline_absent_stays_none
         ] )
     ; ( "first_judge_web_tools"
-      , [ test_case "request-derived setting reaches the judge" `Quick
-            test_first_judge_web_tools_from_request
-        ; test_case "own spec survives a request that did not ask" `Quick
+      , [ test_case "panel-derived setting reaches the judge" `Quick
+            test_first_judge_web_tools_from_groups
+        ; test_case "own spec survives groups that did not ask" `Quick
             test_first_judge_web_tools_from_own_spec
         ; test_case "neither side asks -> off" `Quick
             test_first_judge_web_tools_absent_stays_off

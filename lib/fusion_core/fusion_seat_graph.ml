@@ -95,9 +95,7 @@ let error_to_string = function
   | Profile_unavailable detail -> detail
   | Policy_denied T.Disabled -> "Fusion policy is disabled"
   | Policy_denied (T.Preset_unknown name) -> Printf.sprintf "unknown Fusion preset %S" name
-  | Policy_denied T.Depth_exceeded -> "nested Fusion computation is disabled"
-  | Policy_denied (T.Roster_invalid detail) -> detail
-  | Unknown_seat seat -> "seat is absent from the effective Fusion preset: " ^ node_to_string (Seat seat)
+  | Unknown_seat seat -> "seat is absent from the Fusion preset: " ^ node_to_string (Seat seat)
   | Invalid_cable c -> "incompatible Fusion cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
   | Duplicate_cable c -> "duplicate Fusion cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
   | Cycle node -> "cycle through Fusion seat " ^ node_to_string node
@@ -200,7 +198,6 @@ let validate_preset preset graph =
   let judge_waves = List.filter_map (fun wave -> match List.filter_map step wave with [] -> None | steps -> Some steps) all_waves in
   Ok {preset;panels;judge_waves;terminal}
 
-let validate ?(roster=T.preset_roster) ~policy ~preset graph =
-  let* () = P.decide_top_level ~policy ~preset |> Result.map_error (fun why -> Policy_denied why) in
-  let* effective = P.effective_preset ~policy ~preset ~roster |> Result.map_error (fun why -> Policy_denied why) in
-  validate_preset effective graph
+let validate ~policy ~preset graph =
+  let* admitted = P.admit ~policy ~preset |> Result.map_error (fun why -> Policy_denied why) in
+  validate_preset admitted graph

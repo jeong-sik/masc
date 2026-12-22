@@ -7518,7 +7518,6 @@ let test_patchbay_fusion_template_edit_and_save () =
   let runtime = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
   write_raw runtime {|[fusion]
 enabled = true
-default_preset = "workshop"
 [fusion.presets.workshop]
 panel = ["review-one", "review-two"]
 panel_system_prompt = "Private panel prompt."

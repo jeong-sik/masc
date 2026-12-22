@@ -2002,7 +2002,6 @@ operator_keepers = "admins"
 # 패널은 하나 이상의 런타임으로 구성하고, 심판은 패널 답변을 종합한다.
 [fusion]
 enabled = true
-default_preset = "trio"
 
 # 패널 프리셋. 패널 답변은 free text다. 2026-07-01 사고(ollama.com cloud가 json_schema를
 # 조용히 무시 → 패널 전멸) 이후 패널의 provider-native structured output 요구는 제거됐다

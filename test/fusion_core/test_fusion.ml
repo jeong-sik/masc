@@ -18,32 +18,8 @@ let base_group : Fusion_policy.panel_group =
   ; timeout_s = None
   }
 
-(* presets는 [Validated_preset.t]라 private — of_preset로만 생성. 테스트
-   리터럴은 유효하므로 get_ok (실패하면 테스트 setup 버그). *)
-let validated (p : Fusion_policy.preset) : Fusion_policy.Validated_preset.t =
-  match Fusion_policy.Validated_preset.of_preset p with
-  | Ok vp -> vp
-  | Error _ -> Alcotest.fail "test setup: preset literal failed validation"
-
 (* validated preset에서 raw preset 필드를 읽는 coercion 단축. *)
 let raw = Fusion_policy.Validated_preset.preset
-
-let base_policy : Fusion_policy.t =
-  { Fusion_policy.enabled = true
-  ; default_preset = "trio"
-  ; presets =
-      [ validated
-          { Fusion_policy.name = "trio"
-          ; panels = [ base_group ]
-          ; judge = "a"
-          ; judge_system_prompt = "judge"
-          ; judge_max_output_tokens = None
-  ; judge_timeout_s = None
-          ; judges = []
-          ; min_answered = Fusion_policy.default_min_answered
-          }
-      ]
-  }
 
 (* --- config --- *)
 
@@ -58,7 +34,6 @@ let valid_toml =
   {|
 [fusion]
 enabled = true
-default_preset = "trio"
 [fusion.presets.trio]
 web_tools = false
 panel = ["a", "b", "c"]
@@ -98,7 +73,6 @@ let joj_preset_toml =
   {|
 [fusion]
 enabled = true
-default_preset = "quorum"
 [fusion.presets.quorum]
 panel = ["pa", "pb", "pc"]
 judge = "meta-reducer"
@@ -145,7 +119,6 @@ let golden_flat_toml =
   {|
 [fusion]
 enabled = true
-default_preset = "p"
 [fusion.presets.p]
 web_tools = true
 max_output_tokens_per_panel = 2048
@@ -160,7 +133,6 @@ let golden_single_group_toml =
   {|
 [fusion]
 enabled = true
-default_preset = "p"
 [fusion.presets.p]
 judge = "j"
 judge_system_prompt = "synthesize"
@@ -194,7 +166,6 @@ let multi_group_toml =
   {|
 [fusion]
 enabled = true
-default_preset = "mixed"
 [fusion.presets.mixed]
 judge = "j"
 judge_system_prompt = "synthesize"
@@ -238,7 +209,6 @@ let test_config_empty_panels () =
     {|
 [fusion]
 enabled = true
-default_preset = "p"
 [fusion.presets.p]
 panels = []
 judge = "j"
@@ -256,7 +226,6 @@ let test_config_conflicting_grammar () =
     {|
 [fusion]
 enabled = true
-default_preset = "p"
 [fusion.presets.p]
 panel = ["a"]
 panel_system_prompt = "y"
@@ -279,7 +248,6 @@ let test_config_duplicate_panelist () =
     {|
 [fusion]
 enabled = true
-default_preset = "p"
 [fusion.presets.p]
 judge = "j"
 judge_system_prompt = "x"
@@ -303,7 +271,6 @@ let same_model_diff_prompt_toml =
   {|
 [fusion]
 enabled = true
-default_preset = "dialectic"
 [fusion.presets.dialectic]
 judge = "j"
 judge_system_prompt = "synthesize"
@@ -342,7 +309,6 @@ let test_config_same_model_no_label_rejected () =
     {|
 [fusion]
 enabled = true
-default_preset = "p"
 [fusion.presets.p]
 judge = "j"
 judge_system_prompt = "x"
@@ -377,7 +343,6 @@ let test_config_panelist_id_collision_fail_closed () =
     {|
 [fusion]
 enabled = true
-default_preset = "p"
 [fusion.presets.p]
 judge = "j"
 judge_system_prompt = "x"
@@ -409,7 +374,6 @@ let test_config_large_panel_is_valid () =
     {|
 [fusion]
 enabled = true
-default_preset = "large"
 [fusion.presets.large]
 panel = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
 panel_system_prompt = "analyze"
@@ -435,7 +399,6 @@ let test_config_no_panel_models () =
     {|
 [fusion]
 enabled = true
-default_preset = "empty"
 [fusion.presets.empty]
 panel = []
 panel_system_prompt = "analyze"
@@ -458,7 +421,6 @@ let test_config_invalid_min_answered () =
         {|
 [fusion]
 enabled = true
-default_preset = "p"
 [fusion.presets.p]
 panel = ["a", "b"]
 panel_system_prompt = "y"
@@ -479,31 +441,11 @@ min_answered = %d
   (* 2 panels -> max allowed is 2, so 3 is out of range *)
   check_invalid 3
 
-let test_config_missing_default () =
-  let s =
-    {|
-[fusion]
-enabled = true
-default_preset = "ghost"
-[fusion.presets.trio]
-panel = ["a", "b"]
-judge = "a"
-panel_system_prompt = "p"
-judge_system_prompt = "j"
-|}
-  in
-  match Fusion_config.of_toml (parse s) with
-  | Error es ->
-    Alcotest.(check bool) "Missing_default_preset present" true
-      (List.mem (Fusion_config.Missing_default_preset "ghost") es)
-  | Ok _ -> Alcotest.fail "expected Error Missing_default_preset"
-
 let test_config_missing_prompt () =
   let s =
     {|
 [fusion]
 enabled = true
-default_preset = "p1"
 [fusion.presets.p1]
 panel = ["a", "b"]
 judge = "a"
@@ -521,7 +463,6 @@ let test_config_missing_judge_model () =
     {|
 [fusion]
 enabled = true
-default_preset = "p1"
 [fusion.presets.p1]
 panel = ["a", "b"]
 judge = ""
@@ -589,7 +530,6 @@ let test_config_invalid_max_output_tokens () =
     {|
 [fusion]
 enabled = true
-default_preset = "p1"
 [fusion.presets.p1]
 panel = ["a", "b"]
 judge = "a"
@@ -616,7 +556,6 @@ let test_config_parses_timeouts () =
     {|
 [fusion]
 enabled = true
-default_preset = "p1"
 [fusion.presets.p1]
 panel = ["a", "b"]
 judge = "a"
@@ -667,7 +606,6 @@ let test_config_rejects_nonpositive_timeout () =
     {|
 [fusion]
 enabled = true
-default_preset = "p1"
 [fusion.presets.p1]
 panel = ["a", "b"]
 judge = "a"
@@ -689,7 +627,6 @@ let test_config_rejects_negative_judge_timeout () =
     {|
 [fusion]
 enabled = true
-default_preset = "p1"
 [fusion.presets.p1]
 panel = ["a", "b"]
 judge = "a"
@@ -713,7 +650,6 @@ let test_config_absent_timeouts_are_valid () =
     {|
 [fusion]
 enabled = true
-default_preset = "p1"
 [fusion.presets.p1]
 panel = ["a", "b"]
 judge = "a"
@@ -736,35 +672,13 @@ judge_system_prompt = "j"
          (List.hd p.Fusion_policy.panels).Fusion_policy.timeout_s
      | ps -> Alcotest.failf "expected 1 preset, got %d" (List.length ps))
 
-(* enabled인데 default_preset 생략(="") → preset 생략 호출이 폭빽할 default가 없어
-   항상 Preset_unknown ""로 deny. 빈 default_preset도 로드 거부. *)
-let test_config_empty_default_preset () =
-  let s =
-    {|
-[fusion]
-enabled = true
-[fusion.presets.p1]
-panel = ["a", "b"]
-judge = "a"
-panel_system_prompt = "p"
-judge_system_prompt = "j"
-|}
-  in
-  match Fusion_config.of_toml (parse s) with
-  | Error es ->
-    Alcotest.(check bool) "Missing_default_preset \"\" present" true
-      (List.mem (Fusion_config.Missing_default_preset "") es)
-  | Ok _ -> Alcotest.fail "expected Error Missing_default_preset"
-
-(* Mirrors the disabled [fusion] seed shipped in config/runtime.toml: a populated
-   default_preset + trio panel while enabled=false must parse to [Ok]
-   (Empty_presets / Missing_default_preset are enabled-gated). Pins the
-   seed-template structure (legacy flat grammar) against parser drift. *)
+(* Mirrors the [fusion] seed shipped in config/runtime.toml: a trio panel must
+   parse to [Ok] while enabled=false. Pins the seed-template structure (legacy
+   flat grammar) against parser drift. *)
 let seed_disabled_toml =
   {|
 [fusion]
 enabled = false
-default_preset = "trio"
 [fusion.presets.trio]
 web_tools = false
 panel = [
@@ -906,7 +820,6 @@ let judges_toml =
   {|
 [fusion]
 enabled = true
-default_preset = "joj"
 [fusion.presets.joj]
 judge = "meta-model"
 judge_system_prompt = "reconcile"
@@ -974,20 +887,15 @@ let g_web4 : Fusion_policy.panel_group =
   }
 
 let test_judge_args_single_group_identity () =
-  let groups = [ g_web4 ] in
-  Alcotest.(check bool) "judge web = req||group, req=false, group=true" true
-    (Fusion_policy.judge_web_tools_of ~req_web_tools:false groups);
-  Alcotest.(check bool) "judge web = req||group, both false" false
-    (Fusion_policy.judge_web_tools_of ~req_web_tools:false
-       [ { g_web4 with Fusion_policy.web_tools = false } ]);
-  Alcotest.(check bool) "judge web = req||group, req=true overrides" true
-    (Fusion_policy.judge_web_tools_of ~req_web_tools:true
-       [ { g_web4 with Fusion_policy.web_tools = false } ])
+  Alcotest.(check bool) "the group has web tools" true
+    (Fusion_policy.judge_web_tools_of [ g_web4 ]);
+  Alcotest.(check bool) "the group has none" false
+    (Fusion_policy.judge_web_tools_of [ { g_web4 with Fusion_policy.web_tools = false } ])
 
 let test_judge_args_multi_group () =
   let g_no_web = { g_web4 with Fusion_policy.web_tools = false } in
   Alcotest.(check bool) "any group may request judge web tools" true
-    (Fusion_policy.judge_web_tools_of ~req_web_tools:false [ g_no_web; g_web4 ])
+    (Fusion_policy.judge_web_tools_of [ g_no_web; g_web4 ])
 
 (* --- judge LLM-facing JSON parse --- *)
 
@@ -1530,128 +1438,6 @@ let test_tool_trace_merge_caps_with_explicit_drops () =
     (List.length merged.observed_actors)
 ;;
 
-(* --- 실행별 명단: Fusion_policy.with_roster --- *)
-
-let roster ?judge ?panel () = { judge_route = judge; panel_routes = panel }
-
-let with_roster_ok label p r =
-  match Fusion_policy.with_roster p r with
-  | Ok vp -> raw vp
-  | Error invalid ->
-    Alcotest.failf "%s: expected Ok, got %s" label
-      (Fusion_policy.Validated_preset.invalid_to_string invalid)
-
-let test_roster_preset_roster_keeps_preset () =
-  let p = mk_preset "keep" in
-  Alcotest.check preset_t "preset_roster leaves the preset as it is" p
-    (with_roster_ok "preset_roster" p preset_roster)
-
-let test_roster_judge_override () =
-  let p = mk_preset ~judges:[ base_judge; { base_judge with Fusion_policy.jmodel = "jm2" } ] "j" in
-  Alcotest.check preset_t "only the judge seat moves"
-    { p with Fusion_policy.judge = "fusion-judge" }
-    (with_roster_ok "judge override" p (roster ~judge:"fusion-judge" ()))
-
-(* 새 panel 은 라벨 없는 그룹 하나이고 설정은 첫 그룹에서 온다. 둘째 그룹의 설정이
-   섞이지 않고, 1차 judge 명단과 min_answered 는 그대로다. *)
-let test_roster_panel_override_takes_first_group_settings () =
-  let first : Fusion_policy.panel_group =
-    { models = [ "a"; "b" ]
-    ; label = "skeptic"
-    ; system_prompt = "first group prompt"
-    ; web_tools = true
-    ; max_output_tokens = Some 700
-    ; timeout_s = Some 45.0
-    }
-  in
-  let second : Fusion_policy.panel_group =
-    { models = [ "c" ]
-    ; label = "builder"
-    ; system_prompt = "second group prompt"
-    ; web_tools = false
-    ; max_output_tokens = Some 300
-    ; timeout_s = Some 10.0
-    }
-  in
-  let judges = [ base_judge; { base_judge with Fusion_policy.jmodel = "jm2" } ] in
-  let p = mk_preset ~panels:[ first; second ] ~judges ~min_answered:2 "two-groups" in
-  Alcotest.check preset_t "one unlabelled group built from the first group"
-    { p with
-      Fusion_policy.panels =
-        [ { first with Fusion_policy.models = [ "lane-x"; "runtime.y" ]; label = "" } ]
-    }
-    (with_roster_ok "panel override" p (roster ~panel:[ "lane-x"; "runtime.y" ] ()))
-
-let test_roster_min_answered_above_new_panel () =
-  (* base_group has 3 seats, so min_answered = 3 is valid for the preset itself. *)
-  match
-    Fusion_policy.with_roster (mk_preset ~min_answered:3 "quorum") (roster ~panel:[ "x" ] ())
-  with
-  | Error (Fusion_policy.Validated_preset.Min_answered_above_max 3) -> ()
-  | Ok _ -> Alcotest.fail "a panel smaller than min_answered must be rejected, not clamped"
-  | Error invalid ->
-    Alcotest.failf "expected Min_answered_above_max 3, got %s"
-      (Fusion_policy.Validated_preset.invalid_to_string invalid)
-
-let test_roster_duplicate_route () =
-  match Fusion_policy.with_roster (mk_preset "dup") (roster ~panel:[ "x"; "x" ] ()) with
-  | Error (Fusion_policy.Validated_preset.Duplicate_panelist "x") -> ()
-  | Ok _ -> Alcotest.fail "the same route twice must be rejected"
-  | Error invalid ->
-    Alcotest.failf "expected Duplicate_panelist x, got %s"
-      (Fusion_policy.Validated_preset.invalid_to_string invalid)
-
-(* A route read from a tool argument or a CLI flag passes through
-   [route_name]. Without it two spellings of one route become two seats, and
-   the duplicate check above never sees them as the same. *)
-let test_route_name_reads_one_name_per_route () =
-  Alcotest.(check (option string)) "padding is not part of the name" (Some "sonnet")
-    (route_name "  sonnet ");
-  Alcotest.(check (option string)) "a tab counts as padding" (Some "a.b") (route_name "\ta.b\n");
-  Alcotest.(check (option string)) "blank is no route" None (route_name "   ");
-  Alcotest.(check (option string)) "empty is no route" None (route_name "");
-  Alcotest.(check (option string)) "inner spaces stay" (Some "a b") (route_name " a b ");
-  match
-    Fusion_policy.with_roster (mk_preset "pad")
-      (roster
-         ~panel:
-           (List.filter_map route_name [ " x"; "x " ])
-         ())
-  with
-  | Error (Fusion_policy.Validated_preset.Duplicate_panelist "x") -> ()
-  | Ok _ -> Alcotest.fail "two spellings of one route must collide as one seat"
-  | Error invalid ->
-    Alcotest.failf "expected Duplicate_panelist x, got %s"
-      (Fusion_policy.Validated_preset.invalid_to_string invalid)
-
-let test_roster_empty_panel () =
-  match Fusion_policy.with_roster (mk_preset "empty") (roster ~panel:[] ()) with
-  | Error Fusion_policy.Validated_preset.No_panel_models -> ()
-  | Ok _ -> Alcotest.fail "an empty panel is a roster, not the absence of one"
-  | Error invalid ->
-    Alcotest.failf "expected No_panel_models, got %s"
-      (Fusion_policy.Validated_preset.invalid_to_string invalid)
-
-let deny_reason_t = Alcotest.testable pp_deny_reason equal_deny_reason
-
-let test_effective_preset_typed_denials () =
-  let effective preset r =
-    Fusion_policy.effective_preset ~policy:base_policy ~preset ~roster:r
-    |> Result.map raw
-  in
-  (match effective "nope" preset_roster with
-   | Error reason ->
-     Alcotest.check deny_reason_t "unknown preset" (Preset_unknown "nope") reason
-   | Ok _ -> Alcotest.fail "unknown preset must be denied");
-  (match effective "trio" (roster ~panel:[] ()) with
-   | Error (Roster_invalid _) -> ()
-   | Error reason ->
-     Alcotest.failf "expected Roster_invalid, got %s" (show_deny_reason reason)
-   | Ok _ -> Alcotest.fail "an invalid roster must be denied");
-  match effective "trio" (roster ~judge:"fusion-judge" ()) with
-  | Ok p -> Alcotest.(check string) "effective judge" "fusion-judge" p.Fusion_policy.judge
-  | Error reason -> Alcotest.failf "valid roster denied: %s" (show_deny_reason reason)
-
 let () =
   Alcotest.run "fusion_core"
     [ ( "config"
@@ -1675,7 +1461,6 @@ let () =
         ; Alcotest.test_case "no_panel_models" `Quick test_config_no_panel_models
         ; Alcotest.test_case "invalid_min_answered" `Quick
             test_config_invalid_min_answered
-        ; Alcotest.test_case "missing_default" `Quick test_config_missing_default
         ; Alcotest.test_case "missing_prompt" `Quick test_config_missing_prompt
         ; Alcotest.test_case "missing_judge_model" `Quick test_config_missing_judge_model
         ; Alcotest.test_case "shipped_runtime_preset_seats_name_declared_routes" `Quick
@@ -1689,7 +1474,6 @@ let () =
             test_config_rejects_negative_judge_timeout
         ; Alcotest.test_case "absent_timeouts_valid" `Quick
             test_config_absent_timeouts_are_valid
-        ; Alcotest.test_case "empty_default_preset" `Quick test_config_empty_default_preset
         ; Alcotest.test_case "disabled_with_preset" `Quick test_config_disabled_with_preset
         ; Alcotest.test_case "judges_parse" `Quick test_config_judges_parse
         ; Alcotest.test_case "no_judges" `Quick test_config_no_judges
@@ -1745,21 +1529,6 @@ let () =
             test_deliberation_evidence_roundtrip
         ; Alcotest.test_case "tool trace cap records drops" `Quick
             test_tool_trace_merge_caps_with_explicit_drops
-        ] )
-    ; ( "roster"
-      , [ Alcotest.test_case "preset_roster keeps the preset" `Quick
-            test_roster_preset_roster_keeps_preset
-        ; Alcotest.test_case "judge override" `Quick test_roster_judge_override
-        ; Alcotest.test_case "panel override takes first group settings" `Quick
-            test_roster_panel_override_takes_first_group_settings
-        ; Alcotest.test_case "min_answered above new panel" `Quick
-            test_roster_min_answered_above_new_panel
-        ; Alcotest.test_case "duplicate route" `Quick test_roster_duplicate_route
-        ; Alcotest.test_case "route_name reads one name per route" `Quick
-            test_route_name_reads_one_name_per_route
-        ; Alcotest.test_case "empty panel" `Quick test_roster_empty_panel
-        ; Alcotest.test_case "effective preset typed denials" `Quick
-            test_effective_preset_typed_denials
         ] )
     ; ( "panel_guard"
       , [ Alcotest.test_case "min_answered_range" `Quick test_validated_bad_min_answered

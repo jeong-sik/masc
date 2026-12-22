@@ -8,7 +8,7 @@ val first_judge_max_tokens
   -> int option
 
 (** Whether one first-pass judge gets web tools: the union of the
-    request/panel-derived [judge_web_tools] and the judge's own [jweb_tools].
+    panel-derived [judge_web_tools] and the judge's own [jweb_tools].
     Pure. *)
 val first_judge_web_tools
   :  judge_web_tools:bool

@@ -57,28 +57,44 @@ let durable_lock_error_to_string error =
      | None -> ""
      | Some failure -> " cleanup=" ^ failure_to_string failure)
 
-(** Observability hook fired after each [acquire_flock_retry*] attempt
-    sequence completes — once on success, once on timeout.  Wired at
-    startup ([lib/workspace.ml]) to a Otel_metric_store counter + histogram so
-    lock-contention spikes become visible without scraping logs.
-
-    [retries] is the number of failed lock attempts before the
-    final outcome (0 means the first attempt succeeded).  [elapsed_s]
-    is the wall-clock time spent inside [acquire_flock_retry*]
-    excluding [openfile].  [outcome] is ["acquired"] or ["timeout"].
-
-    Default no-op; [masc_process] cannot depend on [Otel_metric_store]
-    (sub-library boundary, would be a cycle), so emission is wired
-    from the [masc] root via this Atomic ref. *)
+(* The root library installs metrics here so [masc_process] has no
+   dependency on the metric store. See the interface for delivery timing. *)
 let on_lock_attempt_fn :
     (caller:string -> retries:int -> elapsed_s:float -> outcome:string -> unit)
       Atomic.t =
   Atomic.make (fun ~caller:_ ~retries:_ ~elapsed_s:_ ~outcome:_ -> ())
 
-let observe_lock_attempt ~caller ~retries ~started_at ~outcome =
-  let elapsed_s = max 0.0 (Time_compat.now () -. started_at) in
+let observe_lock_attempt ~caller ~retries ~elapsed_s ~outcome =
   try (Atomic.get on_lock_attempt_fn) ~caller ~retries ~elapsed_s ~outcome
   with Eio.Cancel.Cancelled _ as e -> raise e | _ -> ()
+
+(* Scoped operations record the observation as soon as admission is
+   decided, but invoke the consumer only after both locks have gone.
+   A telemetry callback cannot change the checked inode before the body
+   runs, or replace the outcome of an already completed transaction. *)
+let with_lock_observation f =
+  let pending = ref None in
+  let record ~caller ~retries ~elapsed_s ~outcome =
+    let hook = Atomic.get on_lock_attempt_fn in
+    pending := Some (fun () -> hook ~caller ~retries ~elapsed_s ~outcome)
+  in
+  let deliver () =
+    match !pending with
+    | None -> ()
+    | Some hook ->
+        (* The caller's cancellation propagates through [Fun.protect].
+           A cancellation raised by the isolated hook belongs to that
+           observer and must leave the original result or exception intact. *)
+        let report () =
+          try hook () with
+          | Eio.Cancel.Cancelled _ -> ()
+          | _ -> ()
+        in
+        match Eio_guard.execution_context () with
+        | Eio_guard.Non_eio -> report ()
+        | Eio_guard.Eio_fiber -> Eio.Cancel.protect report
+  in
+  Fun.protect ~finally:deliver (fun () -> f record)
 
 (** Observability hook fired on every CAS retry inside [atomic_update*].
     The lock table is a single shared [Atomic.t]; under high fiber
@@ -189,76 +205,62 @@ let rec openfile_no_eintr path mode perm =
 
 let try_exclusive fd = Storage_file_lock.try_lock fd Exclusive
 
-(** Acquire a non-blocking exclusive file lock with retry.
-    This is the blocking variant for callers that already run in a systhread
-    (for example backend and Hebbian file I/O paths). On success, returns the
-    open file descriptor with the lock held. On timeout, closes the fd and
-    raises [Flock_timeout]. *)
-let acquire_flock_retry ?clock:(_clock = None) ~lock_path ~mode ~perm
-    ?(max_attempts = 200) ?(sleep_sec = retry_sleep_sec) ~caller () =
-  let fd = openfile_no_eintr lock_path mode perm in
-  let started_at = Time_compat.now () in
-  let rec acquire attempts =
-    if attempts <= 0 then begin
-      observe_lock_attempt ~caller ~retries:max_attempts ~started_at
-        ~outcome:"timeout";
-      raise (Flock_timeout { caller; path = lock_path; attempts = max_attempts })
-    end
-    else
-      let success = try_exclusive fd in
-      if success then begin
-        observe_lock_attempt ~caller
-          ~retries:(max_attempts - attempts) ~started_at ~outcome:"acquired";
-        fd
-      end
-      else begin
-        Unix.sleepf sleep_sec;
-        acquire (attempts - 1)
-      end
-  in
-  try acquire max_attempts
-  with exn ->  (* re-raises below *)
-    (try Unix.close fd with Unix.Unix_error _ -> ());  (* re-raises below *)
-    raise exn
+let default_attempts = 200
 
-(** Fiber-friendly wrapper around [acquire_flock_retry].
-    Runs the non-blocking operation directly without dispatching to [run_in_systhread]
-    while holding an in-process mutex (avoiding systhread-pool starvation).
-    Retry sleep yields to the Eio scheduler when a clock is available. *)
-let acquire_flock_retry_cooperative ?clock ~lock_path ~mode ~perm
-    ?(max_attempts = 200) ?(sleep_sec = retry_sleep_sec) ~caller () =
-  let fd = openfile_no_eintr lock_path mode perm in
-  let started_at = Time_compat.now () in
-  let rec acquire attempts =
-    if attempts <= 0 then begin
-      observe_lock_attempt ~caller ~retries:max_attempts ~started_at
-        ~outcome:"timeout";
-      raise (Flock_timeout { caller; path = lock_path; attempts = max_attempts })
-    end
-    else
-      let success = try_exclusive fd in
-      if success then begin
-        observe_lock_attempt ~caller
-          ~retries:(max_attempts - attempts) ~started_at ~outcome:"acquired";
-        fd
-      end
-      else begin
-        (match clock with
-         | Some c -> Eio.Time.sleep c sleep_sec
-         | None ->
-           (match Eio_guard.execution_context () with
-            | Eio_guard.Eio_fiber ->
-              (try Eio_unix.sleep sleep_sec with
-               | Effect.Unhandled _ -> Eio.Fiber.yield ())
-            | Eio_guard.Non_eio -> Unix.sleepf sleep_sec));
-        acquire (attempts - 1)
-      end
+(* Account for every actual attempt. Never wait after the last failure.
+   The caller may reopen a changed directory entry using the remaining
+   budget. A failed admission has no surviving descriptor. *)
+let acquire_retrying ~record ~lock_path ~mode ~perm ~attempts ~pause ~current ~caller =
+  let timeout ~source elapsed_s =
+    record ~caller ~retries:attempts ~elapsed_s ~outcome:"timeout";
+    raise (Flock_timeout { caller = source; path = lock_path; attempts })
   in
-  try acquire max_attempts
-  with exn ->  (* re-raises below *)
-    let bt = Printexc.get_raw_backtrace () in
-    (try Unix.close fd with Unix.Unix_error _ -> ());
-    Printexc.raise_with_backtrace exn bt
+  let rec open_next remaining spent =
+    let fd = openfile_no_eintr lock_path mode perm in
+    let started = Monotonic_deadline.start () in
+    let elapsed () = spent +. Monotonic_deadline.elapsed_seconds started in
+    let rec attempt left =
+      if left <= 0 then timeout ~source:caller (elapsed ())
+      else if try_exclusive fd then (
+        if current fd then (
+          record ~caller ~retries:(attempts - left)
+            ~elapsed_s:(elapsed ()) ~outcome:"acquired";
+          `Current)
+        else `Reopen (left - 1, elapsed ()))
+      else if left = 1 then timeout ~source:caller (elapsed ())
+      else (pause (); attempt (left - 1))
+    in
+    match attempt remaining with
+    | `Current -> fd
+    | `Reopen (left, spent) ->
+        Unix.close fd;
+        if left = 0 then timeout ~source:(caller ^ ".stale_inode") spent;
+        open_next left spent
+    | exception exn ->
+        let bt = Printexc.get_raw_backtrace () in
+        (try Unix.close fd with Unix.Unix_error _ -> ());
+        Printexc.raise_with_backtrace exn bt
+  in
+  open_next attempts 0.
+
+let acquire_flock_retry ?clock:(_clock = None) ~lock_path ~mode ~perm
+    ?(max_attempts = default_attempts) ?(sleep_sec = retry_sleep_sec) ~caller () =
+  acquire_retrying ~record:observe_lock_attempt ~lock_path ~mode ~perm ~attempts:max_attempts ~caller
+    ~current:(fun _ -> true) ~pause:(fun () -> Unix.sleepf sleep_sec)
+
+let pause_before_retry clock () =
+  match clock with
+  | Some c -> Eio.Time.sleep c retry_sleep_sec
+  | None ->
+      match Eio_guard.execution_context () with
+      | Eio_guard.Non_eio -> Unix.sleepf retry_sleep_sec
+      | Eio_guard.Eio_fiber ->
+          (try wait_after_contention () with Effect.Unhandled _ -> Eio.Fiber.yield ())
+
+let check_cancellation () =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
+  | Eio_guard.Non_eio -> ()
 
 let release_flock_fd fd =
   (try Storage_file_lock.unlock fd with Unix.Unix_error _ -> ());
@@ -284,33 +286,11 @@ let locked_fd_is_current ~lock_path fd =
    between the caller's observation and open. *)
 let sidecar_flags = [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_CLOEXEC; Unix.O_NONBLOCK ]
 
-let acquire_flock_fd ?clock lock_path =
-  let max_stale_retries = 8 in
-  let rec acquire_current_inode remaining =
-    let fd =
-      acquire_flock_retry_cooperative ?clock ~lock_path
-        ~mode:sidecar_flags ~perm:0o600
-        ~caller:"File_lock_eio" ()
-    in
-    let current =
-      try locked_fd_is_current ~lock_path fd with
-      | exn ->
-        let bt = Printexc.get_raw_backtrace () in
-        release_flock_fd fd;
-        Printexc.raise_with_backtrace exn bt
-    in
-    if current then fd
-    else begin
-      release_flock_fd fd;
-      if remaining <= 1 then
-        raise (Flock_timeout { caller = "File_lock_eio.stale_inode"; path = lock_path; attempts = max_stale_retries });
-      (match Eio_guard.execution_context () with
-       | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
-       | Eio_guard.Non_eio -> ());
-      acquire_current_inode (remaining - 1)
-    end
-  in
-  acquire_current_inode max_stale_retries
+let acquire_flock_fd ?clock ~record ~caller lock_path =
+  check_cancellation ();
+  acquire_retrying ~record ~lock_path ~mode:sidecar_flags ~perm:0o600
+    ~attempts:default_attempts ~pause:(pause_before_retry clock)
+    ~current:(locked_fd_is_current ~lock_path) ~caller
 
 let with_mutex_canonical canonical f =
   let key, lock = get_entry_canonical canonical in
@@ -342,22 +322,20 @@ let try_with_mutex path f =
 let lock_suffix = Fs_compat.lock_suffix
 let lock_file_path = Storage_lock_path.sidecar
 
-(** Run [f] while holding both the per-path {!Cross_context_mutex} and an
-    OS lock on [path].lock. The lock uses non-blocking
-    retries; sleep/yield stays scheduler-friendly whether or not a clock
-    is provided. Max 200 attempts (~2s with sleeps). *)
-let with_lock_canonical ?clock canonical f =
-  let run_with_flock () =
+let with_lock_canonical_observed ?clock ~caller canonical f =
+  with_lock_observation @@ fun record ->
+  with_mutex_canonical canonical (fun () ->
     let lock_path = lock_file_path canonical in
     let dir = Filename.dirname lock_path in
     if not (Sys.file_exists dir) then
       (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-    let fd = acquire_flock_fd ?clock lock_path in
-    Fun.protect
-      ~finally:(fun () -> release_flock_fd fd)
-      f
-  in
-  with_mutex_canonical canonical (fun () -> run_with_flock ())
+    let fd = acquire_flock_fd ?clock ~record ~caller lock_path in
+    Fun.protect ~finally:(fun () -> release_flock_fd fd) (fun () ->
+      check_cancellation ();
+      f ()))
+
+let with_lock_canonical ?clock canonical f =
+  with_lock_canonical_observed ?clock ~caller:"File_lock_eio" canonical f
 
 let with_lock ?clock path f = with_lock_canonical ?clock (canonical_table_key path) f
 
@@ -474,29 +452,26 @@ let verify_locked_fd_matches_path ~lock_path fd =
     Error (unix_failure (error, operation, argument))
 ;;
 
-let acquire_durable_flock ~execution_context lock_path =
-  let rec acquire_current_inode () =
+let acquire_durable_flock ~record ~execution_context lock_path =
+  let rec acquire_current_inode retries spent =
     match open_durable_lock_file ~execution_context lock_path with
     | Error cause ->
       Error (durable_lock_error ~lock_path ~phase:Open_lock_file cause)
     | Ok fd ->
-      let started_at = Time_compat.now () in
+      let started_at = Monotonic_deadline.start () in
       let process_lock_held = Atomic.make false in
       let rec acquire_eio retries =
         match try_process_lock fd ~process_lock_held with
         | Ok true ->
           Eio.Fiber.check ();
-          observe_lock_attempt ~caller:"File_lock_eio.durable" ~retries
-            ~started_at ~outcome:"acquired";
-          Ok ()
+          Ok retries
         | Ok false ->
           (* Record locks expose no readiness source to Eio. Pace unbounded
              cancellable retries with [retry_sleep_sec] on Eio Unix (falling
              back to [Fiber.yield] on non-Unix mock schedulers) so cross-process
              contention never spins a domain at 100% CPU while imposing no attempt
              cap or wall-clock timeout. *)
-          (try Eio_unix.sleep retry_sleep_sec with
-           | Effect.Unhandled _ -> Eio.Fiber.yield ());
+          pause_before_retry None ();
           acquire_eio (retries + 1)
         | Error _ as error -> error
       in
@@ -504,12 +479,12 @@ let acquire_durable_flock ~execution_context lock_path =
         match execution_context with
         | Eio_guard.Eio_fiber ->
           Eio.Fiber.check ();
-          acquire_eio 0
+          acquire_eio retries
         | Eio_guard.Non_eio ->
           (try
              Storage_file_lock.lock fd Exclusive;
              Atomic.set process_lock_held true;
-             Ok ()
+             Ok retries
            with
            | Unix.Unix_error (error, operation, argument) ->
                Error (unix_failure (error, operation, argument)))
@@ -525,19 +500,27 @@ let acquire_durable_flock ~execution_context lock_path =
           Printexc.raise_with_backtrace exn backtrace
       in
       (match acquired with
-       | Ok () ->
+       | Ok retries ->
          (* Verify the locked descriptor still matches the current directory
             entry at [lock_path]. If another process unlinked the stale lock
             file after our open and before our lock, release this unlinked
             inode and re-open so mutual exclusion converges on one inode. *)
          (match verify_locked_fd_matches_path ~lock_path fd with
-          | Ok `Current -> Ok fd
+          | Ok `Current ->
+            (match execution_context with
+             | Eio_guard.Eio_fiber ->
+                 record ~caller:"File_lock_eio.durable" ~retries
+                   ~elapsed_s:(spent +. Monotonic_deadline.elapsed_seconds started_at)
+                   ~outcome:"acquired"
+             | Eio_guard.Non_eio -> ());
+            Ok fd
           | Ok `Stale_inode ->
+            let spent = spent +. Monotonic_deadline.elapsed_seconds started_at in
             release_fd_after_exception ~lock_path execution_context fd;
             (match execution_context with
              | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
              | Eio_guard.Non_eio -> ());
-            acquire_current_inode ()
+            acquire_current_inode (retries + 1) spent
           | Error cause ->
             let cleanup_failure =
               match
@@ -567,7 +550,7 @@ let acquire_durable_flock ~execution_context lock_path =
               ~phase:Acquire_process_lock
               cause))
   in
-  acquire_current_inode ()
+  acquire_current_inode 0 0.
 
 type 'a durable_lock_observation =
   | Lock_not_acquired of durable_lock_error
@@ -625,9 +608,10 @@ let run_admitted ~release_fd ~lock_path execution_context fd f =
   protect_cleanup execution_context admitted
 
 let with_durable_lock_observed_with ~release_fd ~lock_path f =
+  with_lock_observation @@ fun record ->
   with_mutex lock_path (fun () ->
     let execution_context = Eio_guard.execution_context () in
-    match acquire_durable_flock ~execution_context lock_path with
+    match acquire_durable_flock ~record ~execution_context lock_path with
     | Error error -> Lock_not_acquired error
     | Ok fd -> run_admitted ~release_fd ~lock_path execution_context fd f)
 

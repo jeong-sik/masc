@@ -47,7 +47,7 @@ let runtime_id stance =
   String.concat "-" ("ollama_cloud.deepseek-v4.1-flash" :: Option.to_list stance.effort)
 ;;
 
-let runtime_toml ~provider_headers ~protocol ~endpoint ~stance ~lane_slot =
+let runtime_toml ~provider_headers ~protocol ~endpoint ~stance =
   let provider_headers =
     match provider_headers with
     | [] -> ""
@@ -85,7 +85,7 @@ key = "OLLAMA_CLOUD_API_KEY"
           (fun lane ->
              Printf.sprintf
                "[runtime.exact_output_lanes.%s]\nslots = [%S]\nmax_output_tokens = 4096"
-               lane lane_slot)
+               lane (runtime_id stance))
           (List.sort_uniq
              String.compare
              (lane_id :: Standalone_lane.required_ids))))
@@ -106,8 +106,6 @@ let declared_effort = { effort = Some "low"; thinking_control_format = "reasonin
    wire has and the step is declining to use it. *)
 let rides_provider_default = { effort = None; thinking_control_format = "none" }
 
-type publication = Boot_config | Explicit_file | Captured_observation
-
 (* What every case reads its runtime.toml under: no ambient base path,
    config directory or model catalog, the embedded catalog published, and a
    key for the binding's credential that no request carries off the
@@ -127,7 +125,7 @@ let with_fixture_root f =
        f root)
 ;;
 
-let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
+let with_runtime ?(provider_headers = []) f =
   with_fixture_root @@ fun root ->
   let previous_runtime = Runtime.For_testing.snapshot () in
   let previous_startup = Runtime_startup_state.get () in
@@ -137,34 +135,11 @@ let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
       Runtime.For_testing.restore previous_runtime;
       Runtime_startup_state.set previous_startup)
     (fun () ->
-       let ambient_runtime =
-         Filename.concat (Config_dir_resolver.base_path_config_root ~cwd:root root)
-           "runtime.toml" in
        let load ~protocol ~endpoint ~stance =
-         let path = Filename.concat root
-             (match publication with Boot_config -> "runtime.toml"
-               | Explicit_file | Captured_observation -> "manual-probe.toml") in
+         let path = Filename.concat root "runtime.toml" in
          Fs_compat.save_file path
-           (runtime_toml ~provider_headers ~protocol ~endpoint ~stance
-              ~lane_slot:(runtime_id stance));
-         (match publication with
-          | Boot_config -> ()
-          | Explicit_file | Captured_observation ->
-            Fs_compat.mkdir_p (Filename.dirname ambient_runtime);
-            Fs_compat.save_file ambient_runtime
-              (runtime_toml ~provider_headers ~protocol ~endpoint ~stance
-                 ~lane_slot:"ambient.missing"));
-         let observation = match publication with
-           | Boot_config | Explicit_file ->
-             Runtime.init_default ~config_path:path |> require_ok "runtime initialization";
-             None
-           | Captured_observation ->
-             let observation=Runtime.load_config_observation ~runtime_config_path:path ()
-               |> require_ok "observe explicit configuration" in
-             ignore (Runtime.init_default_degraded_observation observation
-               |> Result.map_error Runtime.strict_init_error_to_string
-               |> require_ok "initialize captured configuration");
-             Some observation in
+           (runtime_toml ~provider_headers ~protocol ~endpoint ~stance);
+         Runtime.init_default ~config_path:path |> require_ok "runtime initialization";
          let keeper_config =
            match Runtime.get_runtimes () with
            | [ runtime ] ->
@@ -175,22 +150,10 @@ let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
               | Runtime_execution.Acp _ -> fail "expected the HTTP runtime")
            | _ -> fail "expected one runtime"
          in
-         (match publication,observation with
-          | Explicit_file,None ->
-            Masc_test_deps.with_workspace root (fun () ->
-              check (option string) "ambient resolver points to conflicting file"
-                (Some ambient_runtime) (Runtime.config_path ());
-              Server_runtime_bootstrap.publish_exact_output_registry_from_file
-                ~config_path:path)
-          | Boot_config,None ->
-            Server_runtime_bootstrap.For_testing.configure_exact_output_registry ~config_root:root ()
-          | Captured_observation,Some observation ->
-            (* The path no longer contains the observed lane table. Reopening
-               it would either admit the wrong lane or reject the experiment. *)
-            Fs_compat.save_file path "this is deliberately invalid TOML [";
-            Server_runtime_bootstrap.publish_exact_output_registry_from_observation observation
-          | (Boot_config | Explicit_file),Some _ | Captured_observation,None ->
-            fail "publication fixture lost its configuration observation");
+         (* The jobs come with the runtimes that were loaded, whatever became of
+            the file since. *)
+         Fs_compat.save_file path "[";
+         Server_runtime_bootstrap.publish_exact_output_registry ();
          let registry = Registry.current () |> require_ok "published registry" in
          let admitted =
            match Registry.resolve_lane registry ~lane_id with
@@ -207,15 +170,7 @@ let with_runtime ?(publication = Boot_config) ?(provider_headers = []) f =
    slot declaration is the one the server builds at boot and on every config
    commit ([Runtime.exact_output_targets]): the binding,
    carrying the thinking support its model row declares. *)
-let exact_view (keeper : PC.t) =
-  let declared : Resolver.declared_target =
-    { target_ref = "ollama_cloud.deepseek-v4.1-flash"
-    ; binding = { keeper with PC.enable_thinking = Some true }
-    ; credential = Resolver.Credential_resolved keeper.PC.api_key
-    ; body_timeout_s = Some exact_body_timeout_s
-    ; model_declaration = Resolver.No_model_declaration
-    }
-  in
+let projected_target (declared : Resolver.declared_target) =
   let snapshot =
     Resolver.load_resolver_snapshot
       ~catalog:(Resolver.Embedded_with_targets [ declared ])
@@ -225,6 +180,16 @@ let exact_view (keeper : PC.t) =
   Resolver.admit_target_ref snapshot declared.target_ref
   |> require_ok "admitted target"
   |> Resolver.projection_target
+;;
+
+let exact_view (keeper : PC.t) =
+  projected_target
+    { target_ref = "ollama_cloud.deepseek-v4.1-flash"
+    ; binding = { keeper with PC.enable_thinking = Some true }
+    ; credential = Resolver.Credential_resolved keeper.PC.api_key
+    ; body_timeout_s = Some exact_body_timeout_s
+    ; model_declaration = Resolver.No_model_declaration
+    }
 ;;
 
 let check_wire label ~(keeper : PC.t) ~(exact : PC.t) =
@@ -298,13 +263,16 @@ let test_native_binding_cannot_load_the_effort_its_wire_lacks () =
        ~provider_headers:[]
        ~protocol:"ollama-http"
        ~endpoint:"https://ollama.com"
-       ~stance:declared_effort
-       ~lane_slot:(runtime_id declared_effort));
+       ~stance:declared_effort);
   match Runtime.load_list ~config_path:path with
   | Error
       (Runtime_config_error.Orders_refused
         [ Runtime_config_error.Step_refused
-            { order; index; fault = Runtime_config_error.Request_refused _; step = _ }
+            { place = Runtime_schema.Order order
+            ; index
+            ; fault = Runtime_config_error.Request_refused _
+            ; step = _
+            }
         ]) ->
     check (pair string int) "the step on the native wire is the refused one" ("main", 0)
       (order, index)
@@ -343,25 +311,6 @@ let test_a_row_that_rides_the_provider_default_still_projects () =
   | Error error -> failf "exact projection refused: %s" (EO.admission_error_reason error)
 ;;
 
-let test_explicit_file_wins_over_ambient_config () =
-  with_runtime ~publication:Explicit_file @@ fun load ->
-  let keeper, admitted =
-    load ~protocol:"openai-compatible-http" ~endpoint:"https://ollama.com/v1"
-      ~stance:declared_effort
-  in
-  let projected = EO.projection_target admitted in
-  check_wire "explicit file" ~keeper ~exact:projected.config
-;;
-
-let test_observation_survives_source_file_change () =
-  with_runtime ~publication:Captured_observation @@ fun load ->
-  let keeper, admitted =
-    load ~protocol:"openai-compatible-http" ~endpoint:"https://ollama.com/v1"
-      ~stance:declared_effort in
-  let projected = EO.projection_target admitted in
-  check_wire "captured observation after path corruption" ~keeper ~exact:projected.config
-;;
-
 (* OpenCode Go answers 400 MissingSessionID to a request without its
    [x-opencode-session] header. The Keeper requests on such a binding carried
    it, but the exact slot was built with no headers at all, so every
@@ -393,6 +342,36 @@ let test_declared_provider_headers_reach_the_exact_request () =
   | Error _ -> fail "declared headers are not caller-supplied headers"
 ;;
 
+(* An operator can keep a prompt to some of the hosts behind a router. An
+   internal job reads the same conversations as the Keeper. *)
+let test_the_hosts_a_binding_allows_hold_for_a_job () =
+  with_fixture_root
+  @@ fun _root ->
+  let exact =
+    projected_target
+      { target_ref = "openrouter.flash"
+      ; binding =
+          PC.make
+            ~kind:OpenAI_compat
+            ~provider_id:"openrouter"
+            ~model_id:"z-ai/glm-5.3-flash"
+            ~base_url:"https://openrouter.ai/api/v1"
+            ~request_path:"/chat/completions"
+            ~provider_only:[ "trusted" ]
+            ~provider_ignore:[ "elsewhere" ]
+            ()
+      ; credential = Resolver.Credential_not_declared
+      ; body_timeout_s = Some exact_body_timeout_s
+      ; model_declaration = Resolver.No_model_declaration
+      }
+  in
+  check
+    (pair (list string) (list string))
+    "the hosts it may reach and the ones it may not"
+    ([ "trusted" ], [ "elsewhere" ])
+    (exact.config.provider_only, exact.config.provider_ignore)
+;;
+
 let () =
   Eio_main.run
   @@ fun env ->
@@ -406,11 +385,8 @@ let () =
             "a binding's declared headers reach its exact request"
             `Quick test_declared_provider_headers_reach_the_exact_request
         ; test_case
-            "captured configuration still publishes its lane after the path changes"
-            `Quick test_observation_survives_source_file_change
-        ; test_case
-            "an explicit noncanonical file overrides conflicting ambient lanes"
-            `Quick test_explicit_file_wins_over_ambient_config
+            "the hosts a binding allows hold for a job"
+            `Quick test_the_hosts_a_binding_allows_hold_for_a_job
         ; test_case
             "an OpenAI-compatible binding runs its exact slot on that wire"
             `Quick

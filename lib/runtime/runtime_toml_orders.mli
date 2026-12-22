@@ -1,10 +1,13 @@
-(** Orders: which model answers first, and which one next.
+(** Steps: which model answers first, and which one next.
 
-    [\[runtime.orders.<id>\]] lists steps. A step names a service and a model,
-    and this module makes one runtime of it for each account of the service
-    ({!Runtime_toml_services}), so the file states a model once however many
-    accounts answer it. [\[runtime\].max-context] caps the window of every
-    order, and an order's own [max-context] stands in its place. *)
+    A step names a service and a model, and this module makes one runtime of it
+    for each account of the service ({!Runtime_toml_services}), so the file
+    states a model once however many accounts answer it. An order
+    ([\[runtime.orders.<id>\]]) and an internal job list steps, and a seat of
+    [\[runtime.media\]] holds one ({!Runtime_schema.step_place}). Steps that ask
+    for the same thing share their runtimes, wherever they are written.
+    [\[runtime\].max-context] caps the window of all of them, and an order's own
+    [max-context] stands in its place. *)
 
 open Runtime_toml_base
 
@@ -28,34 +31,49 @@ val as_taken : key:string -> Runtime_schema.request_value -> Runtime_schema.requ
 
 val steps_key : string
 
-val order_path : string -> string
-(** The table of an order. *)
+val place_path : Runtime_schema.step_place -> string
+(** The table that lists the steps, or the key of a media seat. *)
+
+val step_path : Runtime_schema.step_place -> int -> string
+(** A step as an error names it: the argument counts from 0 and the path from
+    1, as in [runtime.orders.main.steps.2]. The one step of a media seat goes
+    by the seat, as in [runtime.media.vision_reader]. *)
 
 val row_of_step : Runtime_schema.order_step -> (string * Toml_line_editor.value) list
 (** A step as its row of [steps] writes it. Reading the row gives the step
     back. *)
-
-val step_path : order:string -> int -> string
-(** A step of an order as an error names it: the argument counts from 0 and
-    the path from 1, as in [runtime.orders.main.steps.2]. *)
 
 val max_context_key : string
 (** The [\[runtime\]] key of the cap, and an order's key for its own. *)
 
 type expansion =
   { orders : Runtime_schema.orders
+  ; jobs : Runtime_schema.exact_output_lane_decl list
+  ; media : Runtime_schema.media_overrides
   ; bindings : Runtime_schema.binding list
       (** The runtimes the steps came to, each once, with the model in
           [spec]. The accounts of one step come as [\[providers\]] lists
-          them; a walk goes by [orders]. *)
+          them; a walk goes by the calls of the step. *)
   }
 
 val expand :
   providers:Runtime_schema.provider list ->
   declared_bindings:Runtime_schema.binding list ->
+  jobs:Runtime_schema.exact_output_lane_decl list ->
+  media:Runtime_schema.media_overrides ->
   Otoml.t ->
   (expansion, parse_error list) result
-(** Read the orders of the document. A step whose service has no account yet
-    keeps its place with no runtime; an order left with none at all is
-    refused. An error names the step by its number from 1, as in
-    [runtime.orders.main.steps.2.effort]. *)
+(** Read the steps of the document. [jobs] and [media] come back with the steps
+    of each job and seat that lists them, and the rest as given. A step whose
+    service has no account yet keeps its place with no runtime. An order or a
+    media seat is refused when no account that is on answers any of its steps;
+    a job is not ({!unanswered_jobs}). An error names the step by its number
+    from 1, as in [runtime.orders.main.steps.2.effort]. *)
+
+val unanswered_jobs : Runtime_schema.config -> Runtime_schema.exact_output_lane_decl list
+(** The jobs that are on and list steps no account that is on answers. A save
+    refuses them, and a server that comes up goes on without them. *)
+
+val nobody_answers : Runtime_service.t list -> string
+(** Why a place whose steps ask these services is refused when no account that
+    is on answers any of them. *)

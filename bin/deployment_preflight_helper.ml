@@ -1144,7 +1144,8 @@ let validate_stores_cmd =
    - boot's runtime initialisation, refused when it would disable a runtime
      the catalog does not carry, leave a Keeper without its runtime, leave an
      exact-output slot out for a missing body deadline, the states /health
-     reports as degraded, or go past a step of an order;
+     reports as degraded, or go past a step of an order, a job that is on or a
+     media seat, or a service table nobody reads;
    - boot's exact-output registry step, without publishing.
    Initialisation fills this process's runtime state. The helper exits after
    its verdict, so nothing else reads that state. *)
@@ -1193,7 +1194,7 @@ let exact_slot_degradation_to_string (degradation : Runtime_config_error.exact_s
      | lane_ids -> "; lanes left with no slot: " ^ String.concat ", " lane_ids)
 ;;
 
-let judge_runtime_config ~base_path ~config_root path =
+let judge_runtime_config ~base_path path =
   let judged =
     try
       (* Boot builds the exact-output registry after it
@@ -1257,7 +1258,7 @@ let judge_runtime_config ~base_path ~config_root path =
           Error
             (Runtime_config_error.to_diagnostic_text ~config_path:path (Orders_refused refusals))
       in
-      Server_runtime_bootstrap.check_exact_output_registry ~config_root ();
+      Server_runtime_bootstrap.check_exact_output_registry ();
       Ok ()
     with
     | Env_config_core.Config_error detail -> Error detail
@@ -1313,7 +1314,7 @@ let validate_runtime_config base_path allow_empty_workspace =
      | Config_dir_resolver.Missing -> absent ()
      | Config_dir_resolver.Local_masc ->
        if Sys.file_exists path
-       then judge_runtime_config ~base_path ~config_root path
+       then judge_runtime_config ~base_path path
        else absent ())
 ;;
 

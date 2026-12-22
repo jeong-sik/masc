@@ -208,6 +208,12 @@ steps = [
     included. Same placement, trailing-comment and [Key_held_as_table] rules as
     {!edit_table_multiline_array}. *)
 
+val edit_table_row :
+  string -> path:string -> key:string -> row:(string * value) list option ->
+  (string, refusal) result
+(** Set [key] inside [[path]] to one such row, or remove it. Same rules as
+    {!edit_table_value}. *)
+
 type nested_edit_error =
   | Invalid_document
   | Unclosed_nested_value of unclosed_value

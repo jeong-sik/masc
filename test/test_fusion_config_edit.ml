@@ -4,8 +4,6 @@
 
 open Alcotest
 
-(* [fusion-judge] is a lane and not an order: the lane writers below edit
-   [runtime.lanes]. *)
 let fixture =
   {|# operator note above everything
 [runtime]
@@ -19,9 +17,6 @@ steps = [{ service = "stub-http", model = "stub-alt" }]
 
 [runtime.orders.both]
 steps = [{ service = "stub-http", model = "stub-model" }, { service = "stub-http", model = "stub-alt" }]
-
-[runtime.lanes.fusion-judge]
-candidates = ["stub-http.stub-model", "stub-http.stub-alt"]
 
 [providers.stub-http]
 display-name = "Stub HTTP"
@@ -109,12 +104,12 @@ let with_model_catalog f =
          f ())
 ;;
 
-let with_config f =
+let with_config ?(more = "") f =
   with_model_catalog @@ fun () ->
   let snapshot = Runtime.For_testing.snapshot () in
   let dir = Filename.temp_dir "fusion-config-edit" "" in
   let path = Filename.concat dir "runtime.toml" in
-  write_file path fixture;
+  write_file path (fixture ^ more);
   Fun.protect
     ~finally:(fun () -> Runtime.For_testing.restore snapshot)
     (fun () ->
@@ -276,10 +271,9 @@ let seats_on ~route ~panel ~judge ~judges (trio : Fusion_policy.preset) =
   }
 ;;
 
-let seat_trio path =
+let seat_trio ~route path =
   let trio =
-    seats_on ~route:"fusion-judge" ~panel:true ~judge:true ~judges:true
-      (preset_named path "trio")
+    seats_on ~route ~panel:true ~judge:true ~judges:true (preset_named path "trio")
   in
   (match apply path (Masc.Fusion_config_edit.Upsert_preset trio) with
    | Ok _ -> ()
@@ -293,9 +287,17 @@ let contains text needle =
   go 0
 ;;
 
+(* The lane writers edit [runtime.lanes], so their tests keep one there. *)
+let with_lane_config f =
+  with_config f
+    ~more:
+      "\n[runtime.lanes.fusion-judge]\n\
+       candidates = [\"stub-http.stub-model\", \"stub-http.stub-alt\"]\n"
+;;
+
 let test_lane_rename_rewrites_fusion_seats () =
-  with_config (fun path ->
-    let trio = seat_trio path in
+  with_lane_config (fun path ->
+    let trio = seat_trio ~route:"fusion-judge" path in
     let keeper_name = "edgar.a.poe" in
     let new_lane_id = "arbiter.primary" in
     (match Runtime.set_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name
@@ -344,8 +346,8 @@ let test_lane_rename_rewrites_fusion_seats () =
 ;;
 
 let test_lane_remove_is_refused_while_a_seat_names_it () =
-  with_config (fun path ->
-    let _ = seat_trio path in
+  with_lane_config (fun path ->
+    let _ = seat_trio ~route:"fusion-judge" path in
     let before = read path in
     (match Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge" () with
      | Ok _ -> fail "a lane a Fusion seat names was removed"
@@ -387,8 +389,8 @@ let into_spare path line =
    seats is refused by remove with the seats named, and by rename, which must
    rewrite the seats through the Fusion writer, with the load error named. *)
 let test_an_invalid_preset_elsewhere_does_not_hide_the_seats () =
-  with_config (fun path ->
-    let _ = seat_trio path in
+  with_lane_config (fun path ->
+    let _ = seat_trio ~route:"fusion-judge" path in
     let broken = into_spare path "min_answered = 9\n" in
     (match Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"fusion-judge" () with
      | Ok _ -> fail "a lane a Fusion seat names was removed"
@@ -430,7 +432,7 @@ let test_an_invalid_preset_elsewhere_does_not_hide_the_seats () =
    -- hides every seat, so neither lane writer can know which ones name the
    lane; both refuse rather than guess none do. *)
 let test_lane_edits_refuse_while_the_seats_cannot_be_read () =
-  with_config (fun path ->
+  with_lane_config (fun path ->
     let broken = into_spare path "web_tools = \"yes\"\n" in
     let refused label result =
       match result with
@@ -449,36 +451,37 @@ let test_lane_edits_refuse_while_the_seats_cannot_be_read () =
     check string "file untouched" broken (read path))
 ;;
 
-let lane_table =
-  "[runtime.lanes.fusion-judge]\n\
-   candidates = [\"stub-http.stub-model\", \"stub-http.stub-alt\"]\n"
+let order_table =
+  {|[runtime.orders.both]
+steps = [{ service = "stub-http", model = "stub-model" }, { service = "stub-http", model = "stub-alt" }]
+|}
 ;;
 
-(* The raw save path meets the seats too. Deleting only the lane table in a
-   hand edit, with trio seated on it, is refused by the preview and the save,
-   and the file keeps the lane; before, it saved and every trio run failed with
-   unknown_route. Once no seat names the lane, the same deletion saves, so the
+(* The raw save path meets the seats too. Deleting only the order in a hand
+   edit, with trio seated on it, is refused by the preview and the save, and
+   the file keeps the order; before, it saved and every trio run failed with
+   unknown_route. Once no seat names the order, the same deletion saves, so the
    refusal is the seat check and not something else in the text. *)
-let test_a_raw_save_is_refused_while_a_seat_names_the_removed_lane () =
+let test_a_raw_save_is_refused_while_a_seat_names_the_removed_order () =
   with_config (fun path ->
-    let trio = seat_trio path in
+    let trio = seat_trio ~route:"both" path in
     let before = read path in
-    let edited = without before lane_table in
+    let edited = without before order_table in
     let names_the_seats label detail =
       List.iter
         (fun seat ->
            check bool (label ^ " names " ^ seat) true
-             (contains detail (seat ^ ", which names \"fusion-judge\", with unknown_route")))
+             (contains detail (seat ^ ", which names \"both\", with unknown_route")))
         [ "[fusion.presets.trio].panel"
         ; "[fusion.presets.trio].judge"
         ; "[fusion.presets.trio].judges"
         ]
     in
     (match Runtime.validate_config_text ~runtime_config_path:path edited with
-     | Ok () -> fail "the preview accepted a lane a Fusion seat names going away"
+     | Ok () -> fail "the preview accepted an order a Fusion seat names going away"
      | Error detail -> names_the_seats "preview" detail);
     (match Runtime.save_config_text ~runtime_config_path:path edited with
-     | Ok _ -> fail "a raw save removed a lane a Fusion seat names"
+     | Ok _ -> fail "a raw save removed an order a Fusion seat names"
      | Error detail -> names_the_seats "save" detail);
     check string "file untouched" before (read path);
     (match
@@ -489,9 +492,9 @@ let test_a_raw_save_is_refused_while_a_seat_names_the_removed_lane () =
      with
      | Ok _ -> ()
      | Error error -> failf "unseating trio: %s" (Masc.Fusion_config_edit.error_message error));
-    match Runtime.save_config_text ~runtime_config_path:path (without (read path) lane_table) with
+    match Runtime.save_config_text ~runtime_config_path:path (without (read path) order_table) with
     | Ok _ -> ()
-    | Error detail -> failf "removing a lane no seat names by hand: %s" detail)
+    | Error detail -> failf "removing an order no seat names by hand: %s" detail)
 ;;
 
 (* A seat that already did not resolve on disk -- written by hand, past every
@@ -540,7 +543,7 @@ let test_a_seat_already_broken_on_disk_does_not_block_other_saves () =
    too: the rename rewrites it and the remove refuses on it. The refusal is
    the server's own sentence, pinned here word for word. *)
 let test_a_padded_seat_names_the_lane () =
-  with_config (fun path ->
+  with_lane_config (fun path ->
     let trio = { (preset_named path "trio") with Fusion_policy.judge = " fusion-judge " } in
     (match apply path (Masc.Fusion_config_edit.Upsert_preset trio) with
      | Ok _ -> ()
@@ -563,7 +566,7 @@ let test_a_padded_seat_names_the_lane () =
 (* A preset the Fusion writer cannot address -- here, inline [judges] --
    refuses the rename, and the refusal says a lane rename reached it. *)
 let test_an_unaddressable_seat_refuses_the_rename () =
-  with_config (fun path ->
+  with_lane_config (fun path ->
     let marker = "judge = \"stub\"\n" in
     let text = read path in
     (* The first such line is trio's: the fixture writes trio before spare. *)
@@ -700,8 +703,8 @@ let () =
             test_an_invalid_preset_elsewhere_does_not_hide_the_seats
         ; test_case "lane edits refuse while the seats cannot be read" `Quick
             test_lane_edits_refuse_while_the_seats_cannot_be_read
-        ; test_case "a raw save is refused while a seat names the removed lane" `Quick
-            test_a_raw_save_is_refused_while_a_seat_names_the_removed_lane
+        ; test_case "a raw save is refused while a seat names the removed order" `Quick
+            test_a_raw_save_is_refused_while_a_seat_names_the_removed_order
         ; test_case "a seat already broken on disk does not block other saves" `Quick
             test_a_seat_already_broken_on_disk_does_not_block_other_saves
         ; test_case "the Fusion and lane checks see the same seats" `Quick

@@ -309,27 +309,29 @@ let test_gemini_token_cut_is_truncation () = check_token_limit (gemini_response 
 
 let vision_config = {|
 [runtime]
-default = "p1.vision-a"
+default = "main"
 [providers.p1]
 protocol = "openai-compatible-http"
 endpoint = "https://p1.invalid/v1"
 [providers.p2]
 protocol = "openai-compatible-http"
 endpoint = "https://p2.invalid/v1"
-[models.vision-a]
-api-name = "vision-a"
+[runtime.orders.main]
+steps = [{ service = "p1", model = "vision-a" }]
+[runtime.orders.vision-b]
+steps = [{ service = "p2", model = "vision-b" }]
+[runtime.services.p1.models.vision-a]
 max-context = 4096
-[models.vision-a.capabilities]
+tools-support = false
+[runtime.services.p1.models.vision-a.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
-[models.vision-b]
-api-name = "vision-b"
+[runtime.services.p2.models.vision-b]
 max-context = 4096
-[models.vision-b.capabilities]
+tools-support = false
+[runtime.services.p2.models.vision-b.capabilities]
 supports-image-input = true
 supports-multimodal-inputs = true
-[p1.vision-a]
-[p2.vision-b]
 |}
 
 let with_vision_runtime f =

@@ -33,14 +33,14 @@ let with_keeper
   ignore (Workspace.init config ~agent_name:(Some "operator"));
   let runtime_path = Filename.concat base_path "runtime.toml" in
   Fs_compat.save_file runtime_path {|[runtime]
-default = "clear_fixture.model"
+default = "main"
 [providers.clear_fixture]
 protocol = "claude-code"
 command = "/fixture-must-not-run-a-model"
-[models.model]
-api-name = "clear-fixture"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "model" }]
+[runtime.services.claude-code.models.model]
 max-context = 200000
-[clear_fixture.model]
 |};
   Runtime.init_default ~config_path:runtime_path |> require_ok;
   let meta =

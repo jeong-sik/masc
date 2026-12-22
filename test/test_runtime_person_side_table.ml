@@ -107,12 +107,12 @@ let write_runtime_toml path ~operator_home ~max_context =
     Printf.sprintf
       {|
 [runtime]
-default = "operator_cli.first"
+default = "main"
 
 [runtime.assignments]
-kp-alice = "operator_cli.first"
-kp-unassigned = "operator_cli.first"
-kp-ghost = "operator_cli.first"
+kp-alice = "main"
+kp-unassigned = "main"
+kp-ghost = "main"
 
 [providers.operator_cli]
 display-name = "Operator"
@@ -126,21 +126,17 @@ protocol = "claude-code"
 command = "/usr/bin/true"
 account-home = %S
 
-[models.first]
-api-name = "first-model"
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "first", accounts = ["operator_cli"] }]
+
+[runtime.orders.claude-sonnet-5]
+steps = [{ service = "claude-code", model = "claude-sonnet-5", accounts = ["claude_code"] }]
+
+[runtime.services.claude-code.models.first]
 max-context = 200000
-tools-support = true
-streaming = true
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
+[runtime.services.claude-code.models.claude-sonnet-5]
 max-context = %d
-tools-support = true
-streaming = true
-
-[operator_cli.first]
-
-[claude_code."claude-sonnet-5"]
 |}
       operator_home
       operator_home
@@ -583,14 +579,15 @@ key = "MASC_SIDE_TABLE_METERED_KEY"
 shape = "kimi-coding-usages"
 url = "https://127.0.0.1/coding/v1/usages"
 
-[models.selected]
-api-name = "selected-model"
-max-context = 8192
-
-[metered.selected]
-
 [runtime]
-default = "metered.selected"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "metered", model = "selected" }]
+
+[runtime.services.metered.models.selected]
+max-context = 8192
+tools-support = false
 |}
              with
              | Error errors ->

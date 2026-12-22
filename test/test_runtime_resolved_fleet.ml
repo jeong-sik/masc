@@ -20,32 +20,34 @@ let runtime_toml =
    endpoint = \"http://127.0.0.1:1/v1\"\n\
    exact-body-timeout-s = 120.0\n\
    \n\
-   [models.small]\n\
-   api-name = \"small\"\n\
-   max-context = 32000\n\
-   \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
-   max-context = 200000\n\
-   \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   [models.sol.capabilities]\n\
-   supports-image-input = true\n\
-   \n\
-   [fleet_claude.sonnet]\n\
-   \n\
-   [fleet_codex.sol]\n\
-   \n\
-   [fleet_http.small]\n\
-   \n\
    [runtime]\n\
-   default = \"fleet_claude.sonnet\"\n\
+   default = \"main\"\n\
    \n\
    [runtime.assignments]\n\
-   assigned = \"fleet_codex.sol\"\n\
-   both = \"fleet_claude.sonnet\"\n"
+   assigned = \"sol\"\n\
+   both = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.sol]\n\
+   steps = [{ service = \"codex\", model = \"gpt-5.6-sol\" }]\n\
+   \n\
+   [runtime.orders.small]\n\
+   steps = [{ service = \"fleet_http\", model = \"small\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
+   max-context = 200000\n\
+   \n\
+   [runtime.services.codex.models.\"gpt-5.6-sol\"]\n\
+   max-context = 400000\n\
+   \n\
+   [runtime.services.codex.models.\"gpt-5.6-sol\".capabilities]\n\
+   supports-image-input = true\n\
+   \n\
+   [runtime.services.fleet_http.models.small]\n\
+   max-context = 32000\n\
+   tools-support = false\n"
 ;;
 
 let rec remove_tree path =
@@ -109,15 +111,15 @@ let test_every_keeper_has_a_row_and_its_lane () =
   check
     (list (triple string string string))
     "one row per keeper in the directory or the assignments"
-    [ "assigned", "explicit", "fleet_codex.sol"
-    ; "both", "explicit", "fleet_claude.sonnet"
-    ; "rider", "default", "fleet_claude.sonnet"
+    [ "assigned", "explicit", "sol"
+    ; "both", "explicit", "main"
+    ; "rider", "default", "main"
     ]
     (assignment_rows json);
   check
     (list (pair string bool))
-    "no lane is declared, so each lane a row resolves to is listed once"
-    [ "fleet_claude.sonnet", false; "fleet_codex.sol", false ]
+    "each order is listed once, whether or not a row resolves to it"
+    [ "main", true; "sol", true; "small", true ]
     (lanes json)
 ;;
 
@@ -134,9 +136,9 @@ let test_every_runtime_row_names_its_exact_slot_kind () =
       |> to_string)
   in
   check (list (pair string string)) "each row's kind"
-    [ "fleet_claude.sonnet", "cli"; "fleet_codex.sol", "cli"; "fleet_http.small", "http" ]
+    [ "fleet_claude.sonnet", "cli"; "fleet_codex.gpt-5.6-sol", "cli"; "fleet_http.small", "http" ]
     (List.map (fun id -> id, kind id)
-       [ "fleet_claude.sonnet"; "fleet_codex.sol"; "fleet_http.small" ]);
+       [ "fleet_claude.sonnet"; "fleet_codex.gpt-5.6-sol"; "fleet_http.small" ]);
   check bool "no exact_slot_group field is written" true
     (List.for_all (fun row -> Yojson.Safe.Util.member "exact_slot_group" row = `Null) rows)
 ;;
@@ -160,7 +162,7 @@ let () =
                let open Yojson.Safe.Util in
                let rows = resolved config |> member "runtimes" |> to_list in
                let row id = List.find (fun row -> row |> member "id" |> to_string = id) rows in
-               let vision = row "fleet_codex.sol" in
+               let vision = row "fleet_codex.gpt-5.6-sol" in
                check bool "declared images reach a capable transport" true
                  (vision |> member "supports_image_input" |> to_bool);
                check bool "declaration is visible" true

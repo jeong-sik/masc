@@ -393,20 +393,20 @@ let test_http_key_removed_and_resumed =
       output_string
         out
         {|[runtime]
-default = "openrouter.sonnet"
+default = "main"
 
 [providers.openrouter]
 display-name = "OpenRouter"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 
-[models.sonnet]
-api-name = "anthropic/claude-sonnet-4"
+[runtime.orders.main]
+steps = [{ service = "openrouter", model = "sonnet" }]
+
+[runtime.services.openrouter.models.sonnet]
 max-context = 200000
 tools-support = true
 streaming = true
-
-[openrouter.sonnet]
 |});
     let openrouter = get (Integration_id.of_string "openrouter") in
     let with_http_key ~name ~hex =

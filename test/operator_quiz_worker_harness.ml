@@ -23,7 +23,7 @@ let manifest ?(max_reply_bytes = 4194304) () =
   | Ok manifest -> manifest
   | Error problem -> Alcotest.fail problem
 
-let start ?max_reply_bytes state = State.create ~state (manifest ?max_reply_bytes ()) ~now:(fun () -> opened_at)
+let start ?max_reply_bytes ?fsync state = State.create ?fsync ~state (manifest ?max_reply_bytes ()) ~now:(fun () -> opened_at)
 
 let text (result : Mcp_protocol.Mcp_types.tool_result) =
   match result.content with

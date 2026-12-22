@@ -19,7 +19,7 @@ val read : t -> (Operator_quiz_event.t list, [> Addon_records.Log.error ]) resul
     event this package does not write, such as a lesson event of an older
     worker, is an error naming its number. *)
 
-val append : t -> Operator_quiz_event.t list -> (unit, [> Addon_records.Log.error ]) result
+val append : ?writes:Addon_records.Writes.t -> t -> Operator_quiz_event.t list -> (unit, [> Addon_records.Log.error ]) result
 (** Appends the events as one write, after the history reads. An event
     that {!unreadable} refuses is refused before anything is written. *)
 

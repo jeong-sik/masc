@@ -9,10 +9,11 @@
 
 type t
 
-val create : state:string -> Operator_quiz_worker_manifest.t -> now:(unit -> float) -> t
+val create : ?fsync:(Unix.file_descr -> unit) -> state:string -> Operator_quiz_worker_manifest.t -> now:(unit -> float) -> t
 (** A worker over [<state>/operator-quiz/]. [now] is the wall clock, in
     Unix seconds: a compose opens its session then, and an export's
-    measures row is observed then. *)
+    measures row is observed then. [fsync] defaults to [Unix.fsync] for
+    every action. *)
 
 val max_reply_bytes : t -> int
 
@@ -23,10 +24,10 @@ val observe : t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
     of the log. [Error] is the refusal's text. *)
 
 val act : t -> Yojson.Safe.t -> Yojson.Safe.t
-(** [lane_act]: compose, dispute or export. Every refusal is an answer of
-    status [failed_before_effect] whose result names the reason and the
-    request id, never an error: the host reads an error as a broken
-    protocol.
+(** [lane_act] returns a receipt, including on refusal. The result names
+    the reason and request id on failure. A failed action that started
+    writing a body or the log has an unknown outcome, even if that write
+    is already visible to readers.
 
     The observation that comes with the answer is read after the action.
     A compose or a dispute is written by then, so when that observation

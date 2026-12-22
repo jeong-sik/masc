@@ -15,25 +15,26 @@ let path blobs digest =
 
 let not_kept digest = `Log_error ("the log names " ^ digest ^ " and it is not kept")
 
-let write_file path text =
+let write_file ~fsync path text =
   Disk.using path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
     ~missing:(fun () -> Error (Disk.io "open" path Unix.ENOENT))
-    (fun descriptor -> Disk.write_all descriptor text; Ok (Unix.fsync descriptor))
+    (fun descriptor -> Disk.write_all descriptor text; Ok (fsync descriptor))
 
-let write blobs digest value =
+let write ?writes blobs digest value =
   let* target = path blobs digest in
   if Sys.file_exists target then Ok ()
   else begin
     let* text = match Json.dumps ~sort_keys:true ~separators:Json.Spaced ~allow_nan:false value with
       | Ok text -> Ok text
       | Error problem -> Error (`Log_error ("a body that cannot be kept: " ^ Json.describe problem)) in
-    let* () = Disk.make_directory blobs.directory in
     let temporary = Filename.concat blobs.directory (digest ^ ".tmp") in
-    let* () = write_file temporary text in
-    let* () = match Unix.rename temporary target with
-      | () -> Ok ()
-      | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "rename" temporary error) in
-    Disk.fsync_directory blobs.directory
+    Addon_records_writes.perform writes (fun ~fsync ->
+      let* () = Disk.make_directory ~fsync blobs.directory in
+      let* () = write_file ~fsync temporary text in
+      let* () = match Unix.rename temporary target with
+        | () -> Ok ()
+        | exception Unix.Unix_error (error, _, _) -> Error (Disk.io "rename" temporary error) in
+      Disk.fsync_directory ~fsync blobs.directory)
   end
 
 (* The file's first [limit] bytes, or all of them; a negative limit reads

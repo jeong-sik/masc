@@ -2399,20 +2399,18 @@ let test_cache_stats_union_and_fail_closed () =
    Worker passes, a Player and a service are refused whatever they hold. *)
 let person_integrations_toml =
   {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[claude_code."claude-sonnet-5"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
 
 let test_setup_inventory_login_choices () =
@@ -2670,7 +2668,9 @@ let test_provider_accounts_query () =
 
 (* Query.runtimeResolved renders the loaded runtime state typed: the same
    runtimes, default route and lanes the view reads, a transport and a
-   credential state per runtime, and a standing that names a state. *)
+   credential state per runtime, and a standing that names a state. The
+   assigned order names its account, so it is called as written, beside the
+   order that starts where the service says. *)
 let runtime_resolved_toml =
   "[providers.rr_claude]\n\
    protocol = \"claude-code\"\n\
@@ -2680,28 +2680,29 @@ let runtime_resolved_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
-   max-context = 200000\n\
-   \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   \n\
-   [rr_claude.sonnet]\n\
-   is-default = true\n\
-   \n\
-   [rr_codex.sol]\n\
-   \n\
    [runtime]\n\
-   default = \"rr_claude.sonnet\"\n\
+   default = \"main\"\n\
    \n\
    [runtime.assignments]\n\
-   assigned = \"rr_codex.sol\"\n\
+   assigned = \"codex\"\n\
    \n\
-   [runtime.lanes.spread]\n\
-   candidates = [\"rr_claude.sonnet\", \"rr_codex.sol\"]\n\
-   order = \"spread_by_keeper\"\n"
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.codex]\n\
+   steps = [{ service = \"codex\", model = \"sol\", accounts = [\"rr_codex\"] }]\n\
+   \n\
+   [runtime.orders.spread]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }, { service = \"codex\", model = \"sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
+   max-context = 200000\n\
+   \n\
+   [runtime.services.codex]\n\
+   start = \"by_keeper\"\n\
+   \n\
+   [runtime.services.codex.models.sol]\n\
+   max-context = 400000\n"
 
 let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -2808,7 +2809,7 @@ let test_runtime_resolved_query () =
       let resolved = json |> member "data" |> member "runtimeResolved" in
       let view = Masc.Runtime_resolved_view.load ~now:0. ~config in
       Alcotest.(check (option string)) "defaultRoute is the loaded default"
-        (Some "rr_claude.sonnet")
+        (Some "main")
         (resolved |> member "defaultRoute" |> to_string_option);
       Alcotest.(check (option string)) "defaultRuntime is the loaded default"
         (Some "rr_claude.sonnet")
@@ -2861,8 +2862,6 @@ let test_runtime_resolved_query () =
       in
       Alcotest.(check int) "rr_claude.sonnet effectiveMaxContext" 200_000
         (claude_row |> member "effectiveMaxContext" |> to_int);
-      Alcotest.(check bool) "rr_claude.sonnet isDefault" true
-        (claude_row |> member "isDefault" |> to_bool);
       Alcotest.(check bool) "rr_claude.sonnet records lastAnsweredAt" true
         (Option.is_some (claude_row |> member "lastAnsweredAt" |> to_float_option));
       Alcotest.(check (option (float 0.001)))
@@ -2880,8 +2879,6 @@ let test_runtime_resolved_query () =
       in
       Alcotest.(check int) "rr_codex.sol effectiveMaxContext" 400_000
         (codex_row |> member "effectiveMaxContext" |> to_int);
-      Alcotest.(check bool) "rr_codex.sol isDefault" false
-        (codex_row |> member "isDefault" |> to_bool);
       Alcotest.(check bool) "rr_codex.sol has no lastAnsweredAt" true
         (member "lastAnsweredAt" codex_row = `Null);
       let quota_rest = member "quotaRest" codex_row in
@@ -2920,7 +2917,7 @@ let test_runtime_resolved_query () =
       Alcotest.(check string) "assigned resolves to RuntimeAssignmentLane"
         "RuntimeAssignmentLane"
         (assigned_resolved |> member "__typename" |> to_string);
-      Alcotest.(check string) "assigned laneId" "rr_codex.sol"
+      Alcotest.(check string) "assigned laneId" "codex"
         (assigned_resolved |> member "laneId" |> to_string);
       let lanes = resolved |> member "lanes" |> to_list in
       Alcotest.(check (list (triple string (list string) bool)))
@@ -2962,6 +2959,47 @@ let test_runtime_resolved_query () =
              then Some (l |> member "order" |> to_string)
              else None)
            lanes))
+
+(* [is-default] is a key of a binding table, and [isDefault] is what it says. *)
+let test_runtime_resolved_is_default () =
+  with_workspace @@ fun ~base_path ~config ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    (fun () ->
+      let config_path = Filename.concat base_path "runtime.toml" in
+      write_raw config_path
+        "[providers.rr_claude]\n\
+         protocol = \"claude-code\"\n\
+         command = \"/usr/bin/true\"\n\
+         \n\
+         [models.sonnet]\n\
+         api-name = \"sonnet\"\n\
+         max-context = 200000\n\
+         \n\
+         [models.opus]\n\
+         api-name = \"opus\"\n\
+         max-context = 200000\n\
+         \n\
+         [rr_claude.sonnet]\n\
+         is-default = true\n\
+         \n\
+         [rr_claude.opus]\n\
+         \n\
+         [runtime]\n\
+         default = \"rr_claude.sonnet\"\n";
+      (match Runtime.init_default ~config_path with
+       | Ok () -> ()
+       | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail);
+      let open Yojson.Safe.Util in
+      Alcotest.(check (list (pair string bool))) "the marked binding alone is the default"
+        [ "rr_claude.opus", false; "rr_claude.sonnet", true ]
+        (exec_ok ~config ~allow_mutations:false
+           "{ runtimeResolved { runtimes { runtimeId isDefault } } }"
+         |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
+         |> List.map (fun row ->
+              row |> member "runtimeId" |> to_string, row |> member "isDefault" |> to_bool)
+         |> List.sort compare))
 
 let test_world_memory_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -4229,20 +4267,20 @@ let runtime_accounts_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
+   [runtime]\n\
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.codex]\n\
+   steps = [{ service = \"codex\", model = \"sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
    max-context = 200000\n\
    \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   \n\
-   [ra_claude.sonnet]\n\
-   \n\
-   [ra_codex.sol]\n\
-   \n\
-   [runtime]\n\
-   default = \"ra_claude.sonnet\"\n"
+   [runtime.services.codex.models.sol]\n\
+   max-context = 400000\n"
 
 let test_runtime_accounts_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -13291,6 +13329,8 @@ let () =
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
+        ; test_case "the binding marked is-default is the default"
+            `Quick test_runtime_resolved_is_default
         ] )
     ; ( "worldMemory"
       , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"

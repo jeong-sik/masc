@@ -52,6 +52,7 @@ tools-support = true
 
 [runtime.services.own.models.small]
 max-context = 32768
+tools-support = true
 
 # The order most Keepers walk.
 [runtime.orders.main]
@@ -100,7 +101,7 @@ let refused ?(text = file) label changes expected =
    sorted. *)
 let settings text =
   let config = loaded text in
-  let by_name = List.sort compare in
+  let by_name rows = List.sort compare rows in
   let accounts =
     List.map
       (fun (account : Schema.provider) ->
@@ -113,7 +114,7 @@ let settings text =
          (fun (service : Schema.service) ->
             ( Runtime_service.name service.name
             , Schema.show_service_accounts service.accounts
-            , Runtime_toml_services.start_name service.start
+            , service.start
             , by_name (List.map Schema.show_service_model service.models) ))
          config.orders.services)
   in
@@ -182,7 +183,7 @@ let one_of_each : (string * Edit.change list) list =
     , [ Set_service { service = own; accounts = Some [ "own" ]; start = Fixed } ] )
   ; ( "describe a model"
     , [ Describe_model
-          { service = own; model = "new/one"; max_context = Some 64000; tools_support = None }
+          { service = own; model = "new/one"; max_context = Some 64000; tools_support = Some true }
       ] )
   ; ( "describe a model again"
     , [ Describe_model
@@ -369,7 +370,7 @@ endpoint = "https://example.invalid/v1"
   let made =
     planned
       ~text
-      [ Describe_model { service = own; model = "small"; max_context = Some 32768; tools_support = None }
+      [ Describe_model { service = own; model = "small"; max_context = Some 32768; tools_support = Some true }
       ; Set_order { id = "main"; steps = [ step "own" "small" ]; max_context = None }
       ; Set_default (Some "main")
       ; Assign { keepers = [ "keeper-a" ]; order = Some "main" }
@@ -418,7 +419,8 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
     let narrow = [ Edit.Set_context_cap (Some 300000) ] in
     let saved =
       match edit ~on:file narrow with
-      | Ok { receipt; undo } ->
+      | Ok { receipt; undo; unapplied } ->
+        check (list string) "nothing waits outside the file" [] unapplied;
         check
           string
           "the receipt names the text on disk"
@@ -455,7 +457,7 @@ let test_a_save_is_on_the_revision_it_was_made_on () =
     let by_hand = String.concat "" [ read (); "\n# by hand\n" ] in
     write by_hand;
     match edit ~on:by_hand [] with
-    | Ok { receipt; undo = Some [] } ->
+    | Ok { receipt; undo = Some []; unapplied = _ } ->
       check string "the text by hand is the one in force" by_hand receipt.observation.source_text
     | Ok { undo = Some (_ :: _) | None; _ } -> fail "no change has something to take back"
     | Error _ -> fail "the file as it is was refused")

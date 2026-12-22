@@ -3638,6 +3638,17 @@ let validate_config_text ?runtime_config_path content =
   prepare_config_text ?runtime_config_path content |> Result.map (fun _ -> ())
 ;;
 
+(* What a save leaves out of the running registry. A file with no exact lane
+   has nothing in it to apply. *)
+let unapplied_exact_lanes ~lanes application =
+  match application, lanes with
+  | Exact_output_registry_replaced _, _ | Exact_output_registry_unpublished, [] -> []
+  | Exact_output_registry_unpublished, _ :: _ ->
+    [ "Exact-output registry is unavailable. Saving will not apply these lanes." ]
+  | Exact_output_registry_kept _, _ ->
+    [ "Exact-output registry " ^ exact_output_registry_application_to_string application ]
+;;
+
 (* The preview judges the edited text alone: its runtimes, gaps and
    turned-off bindings, not the loaded file's. *)
 let preview_config_text ?runtime_config_path content =
@@ -3656,13 +3667,11 @@ let preview_config_text ?runtime_config_path content =
            ~gaps
            (Runtime_exact_output_registry.resolver_snapshot registry)
            (Runtime_exact_output_registry.rejected_slots registry))
-    | Commit_with_registry { application = (Exact_output_registry_kept _ as application); _ } ->
-      [ "Exact-output registry " ^ exact_output_registry_application_to_string application ]
-    | Commit_without_registry
-    | Commit_with_registry { application = Exact_output_registry_unpublished; _ } ->
-      match lanes with
-      | [] -> []
-      | _ :: _ -> [ "Exact-output registry is unavailable. Saving will not apply these lanes." ]
+    | Commit_with_registry
+        { application = (Exact_output_registry_kept _ | Exact_output_registry_unpublished) as application
+        ; _
+        } -> unapplied_exact_lanes ~lanes application
+    | Commit_without_registry -> unapplied_exact_lanes ~lanes Exact_output_registry_unpublished
   in
   Ok warnings
 ;;
@@ -4424,6 +4433,7 @@ let remove_runtime_lane_if_revision ?runtime_config_path ~expected_source_revisi
 type models_edit =
   { receipt : config_commit_receipt
   ; undo : Runtime_models_edit.change list option
+  ; unapplied : string list
   }
 
 type models_edit_error =
@@ -4433,7 +4443,7 @@ type models_edit_error =
 
 (* What the loader says of the new text that a screen can point at: a key with
    its path, or a step with its fault. The commit judges the rest. *)
-let refuse_model_text text =
+let admitted_config text =
   let refused refusals = Models_refused refusals in
   let* config =
     Runtime_toml.parse_string text
@@ -4446,6 +4456,7 @@ let refuse_model_text text =
   in
   let runtimes, _ = partition_bindings config config.bindings in
   Runtime_order_admission.check config runtimes
+  |> Result.map (fun () -> config)
   |> Result.map_error (fun refusals ->
     refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
 ;;
@@ -4476,13 +4487,13 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
         Runtime_models_edit.plan ~content config changes
         |> Result.map_error (fun refusals -> Models_refused refusals)
       in
-      let* () = refuse_model_text text in
+      let* { exact_output_lane_decls = lanes; _ } = admitted_config text in
       let+ receipt = commit_runtime_config_text ~path text |> Result.map_error failed in
-      receipt, undo)
+      { receipt; undo; unapplied = unapplied_exact_lanes ~lanes receipt.exact_output_registry })
     |> Result.map_error failed
   in
   match locked.value with
-  | Ok (receipt, undo) -> Ok { receipt = attach_lock_warnings locked.warnings receipt; undo }
+  | Ok edit -> Ok { edit with receipt = attach_lock_warnings locked.warnings edit.receipt }
   | Error error ->
     List.iter
       (function Config_lock_release_unconfirmed detail ->

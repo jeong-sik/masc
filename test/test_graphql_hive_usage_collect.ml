@@ -44,6 +44,20 @@ let read record =
   fields, errors
 ;;
 
+(* The operation's metadata.client, when the record has one. *)
+let client_of record =
+  match member "operations" (Yojson.Safe.from_string (Report.body [ record ])) with
+  | `List [ `Assoc op ] ->
+    (match List.assoc_opt "metadata" op with
+     | None -> None
+     | Some metadata ->
+       let client = member "client" metadata in
+       Some
+         ( Yojson.Safe.Util.to_string (member "name" client)
+         , Yojson.Safe.Util.to_string (member "version" client) ))
+  | _ -> Alcotest.fail "one operation"
+;;
+
 let test_which_requests_count () =
   Eio_main.run
   @@ fun env ->
@@ -56,7 +70,7 @@ let test_which_requests_count () =
        ignore (Workspace.init config ~agent_name:None);
        let caller = Masc_test_deps.operator_caller () in
        let observations = ref [] in
-       Graphql_api.install_usage_sink (fun observation ->
+       Graphql_api.install_usage_sink ~client_max_bytes:16 (fun observation ->
          observations := observation :: !observations);
        let entries = Graphql_api.usage_entries () in
        let ask ?variables_json ?operation_name query =
@@ -114,9 +128,50 @@ let test_which_requests_count () =
             (Graphql_api.usage_query b == second)
         | got -> Alcotest.failf "two observations, got %d" (List.length got));
        observations := [];
+       (* Both handlers hand the client their headers named to the record.
+          The sink's bound decides which client the headers give. *)
+       let headers name =
+         [ "x-graphql-client-name", name; "x-graphql-client-version", "c0ffee/clean" ]
+       in
+       let client_of_headers headers =
+         Graphql_api.usage_client_of_headers (fun key -> List.assoc_opt key headers)
+       in
+       Alcotest.(check bool) "a name over the sink's bound gives no client" true
+         (Option.is_none (client_of_headers (headers (String.make 17 'n'))));
+       let client =
+         match client_of_headers (headers "masc-tui") with
+         | Some client -> client
+         | None -> Alcotest.fail "the headers name a client"
+       in
+       ignore
+         (Graphql_api.handle_query_http ~config ~caller ~usage_client:client ~allow_mutations:false
+            ~query:"{ __typename }" ());
+       ignore
+         (Graphql_api.handle_request_http ~config ~caller ~usage_client:client
+            {|{"query":"{ __typename }"}|});
+       ask "{ __typename }";
+       let clients =
+         List.rev_map
+           (fun observation ->
+              match Graphql_api.usage_record entries observation with
+              | Some record -> client_of record
+              | None -> Alcotest.fail "no record")
+           !observations
+       in
+       Alcotest.(check (list (option (pair string string))))
+         "GET and POST carry the client; no client, no metadata"
+         [ Some ("masc-tui", "c0ffee/clean"); Some ("masc-tui", "c0ffee/clean"); None ]
+         clients;
+       (* The buffer weighs the client with the document. *)
+       Alcotest.(check (list int)) "weight"
+         [ 14 + 8 + 12; 14 + 8 + 12; 14 ]
+         (List.rev_map Graphql_api.usage_weight !observations);
+       observations := [];
        Graphql_api.remove_usage_sink ();
        ask "{ __typename }";
-       Alcotest.(check int) "no sink, no observation" 0 (List.length !observations))
+       Alcotest.(check int) "no sink, no observation" 0 (List.length !observations);
+       Alcotest.(check bool) "no sink, no client" true
+         (Option.is_none (client_of_headers (headers "masc-tui"))))
 ;;
 
 let () =

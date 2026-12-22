@@ -10,11 +10,37 @@
     client has both name and version, no other keys. *)
 
 (** Both headers or none: the reference client sends a client only when it
-    has both ([usage.js:437-445]). *)
-type client =
+    has both ([usage.js:437-445]). Only {!client_of_headers} makes one, so
+    each value is within its bound, valid UTF-8, and free of control
+    bytes. *)
+type client = private
   { name : string
   ; version : string
   }
+
+val client_name_header : string
+(** [x-graphql-client-name]: the name header masc's own clients send. *)
+
+val client_version_header : string
+(** [x-graphql-client-version] *)
+
+val client_name_headers : string list
+(** [x-graphql-client-name], then [graphql-client-name] ([usage.js:412]). *)
+
+val client_version_headers : string list
+(** [x-graphql-client-version], then [graphql-client-version] ([usage.js:413]). *)
+
+val client_of_headers : max_bytes:int -> (string -> string option) -> client option
+(** Reads a request's client as the reference does ([usage.js:414-446]): for
+    each of name and version the first header in its list that the request
+    carries, and a client only when both are there. [header] looks one name
+    up. masc also asks each value to be at most [max_bytes] long, valid
+    UTF-8, and without a control byte (below 0x20, or 0x7F); if either is
+    not, the request has no client, as when a header is missing. *)
+
+val client_bytes : client -> int
+(** The name's and the version's length, which a record weighs on top of its
+    document. *)
 
 type entry
 (** A map entry: what a document read, under its key. *)

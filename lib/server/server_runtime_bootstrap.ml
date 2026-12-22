@@ -488,15 +488,17 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
        Graphql_hive_publisher.install_running
          (Graphql_hive_publisher.Started (fun () -> Graphql_hive_publisher.status publisher));
        Eio.Fiber.fork_daemon ~sw (fun () ->
-         (try
-            Graphql_hive_publisher.run
-              ~sleep:(Eio.Time.sleep clock)
-              ~on_status:log_hive_publish_status
-              publisher
-          with
-          | Eio.Cancel.Cancelled _ as e -> raise e
-          | exn ->
-            Log.Server.error "graphql_hive: schema publish fiber failed: %s" (Printexc.to_string exn));
+         Graphql_hive_fiber.run
+           ~now:(fun () -> Eio.Time.now clock)
+           ~on_end:(fun ended ->
+             Graphql_hive_publisher.install_running (Graphql_hive_publisher.Ended ended);
+             Log.Server.error "graphql_hive: schema publish fiber failed: %s"
+               ended.Graphql_hive_fiber.error)
+           (fun () ->
+             Graphql_hive_publisher.run
+               ~sleep:(Eio.Time.sleep clock)
+               ~on_status:log_hive_publish_status
+               publisher);
          `Stop_daemon))
 ;;
 
@@ -524,7 +526,7 @@ let log_hive_usage_mode mode =
    batch every interval. Otherwise no buffer exists. The shutdown's cleanup
    phase has the fiber send once more, unless stopped or after a 429. However
    the fiber ends, the sink goes with it and one line logs how many records
-   were not sent. *)
+   were not sent; if an exception ends it, the status read shows that end. *)
 let start_graphql_hive_usage ~sw ~clock ~base_path =
   match Graphql_hive_usage_reporter.enabled (Graphql_hive_settings.current ()) with
   | None -> ()
@@ -552,10 +554,15 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
          ~same_stamp:same_install_record
          ~post
          ~request_id:hive_request_id
+         ~now:(fun () -> Eio.Time.now clock)
      with
-     | Error reason -> Log.Server.warn "graphql_hive: usage reporting off: %s" reason
+     | Error reason ->
+       Graphql_hive_usage_reporter.install_running (Graphql_hive_usage_reporter.Token_unread reason);
+       Log.Server.warn "graphql_hive: usage reporting off: %s" reason
      | Ok reporter ->
-       Graphql_api.install_usage_sink (fun observation ->
+       Graphql_hive_usage_reporter.install_running
+         (Graphql_hive_usage_reporter.Started (fun () -> Graphql_hive_usage_reporter.status reporter));
+       Graphql_api.install_usage_sink ~client_max_bytes:usage.client_max_bytes (fun observation ->
          Graphql_hive_usage_reporter.add
            reporter
            ~bytes:(Graphql_api.usage_weight observation)
@@ -581,12 +588,13 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
                  not_sent
                  (Graphql_hive_usage_reporter.mode_to_string
                     (Graphql_hive_usage_reporter.mode reporter))
-             | Graphql_hive_usage_fiber.Raised exn ->
+             | Graphql_hive_usage_fiber.Died died ->
+               Graphql_hive_usage_reporter.install_running (Graphql_hive_usage_reporter.Ended died);
                Log.Server.error
                  "graphql_hive: usage reporting ended, requests no longer queue usage, %d \
                   records not sent: %s"
                  not_sent
-                 (Printexc.to_string exn))
+                 died.Graphql_hive_fiber.error)
            reporter
        in
        Shutdown_hooks.register_hive_usage_send (fun () ->

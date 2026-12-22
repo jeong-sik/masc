@@ -84,6 +84,7 @@ usage_url = "https://app.graphql-hive.com/usage"
 usage_interval_seconds = 60
 usage_buffer_records = 50000
 usage_buffer_bytes = 67108864
+usage_client_max_bytes = 256
 usage_timeout_seconds = 10
 cdn_url = "https://cdn.graphql-hive.com/artifacts/v1"
 cdn_timeout_seconds = 5
@@ -102,7 +103,8 @@ cdn_missing_entries = 1024
 | `usage_url` | 3 | usage API 주소. target 을 뒤에 붙인다. 3b 가 이 키를 읽기에 더하고 검사한다. 그 전에는 3층 키가 다 있어도 3층이 켜지지 않는다 |
 | `usage_interval_seconds` | 3 | 보내기 주기 |
 | `usage_buffer_records` | 3 | 버퍼 크기(기록 수) |
-| `usage_buffer_bytes` | 3 | 버퍼가 붙잡는 글의 상한(바이트). 요청은 제 문서·operation 이름·값이 있는 변수 이름의 길이로, 정리한 기록은 제 operation 과 맵 항목의 크기로 센다. 기록 여럿이 나눠 가진 맵 항목도 기록마다 센다 |
+| `usage_buffer_bytes` | 3 | 버퍼가 붙잡는 글의 상한(바이트). 요청은 제 문서·operation 이름·값이 있는 변수 이름·클라이언트 이름과 버전의 길이로, 정리한 기록은 제 operation 과 맵 항목의 크기로 센다. 기록 여럿이 나눠 가진 맵 항목도 기록마다 센다 |
+| `usage_client_max_bytes` | 3 | 기록이 받는 클라이언트 이름과 버전 각각의 최대 길이(바이트). masc 의 클라이언트가 이름을 남기려면 source identity 의 최대 길이 138바이트 이상이어야 한다. SHA-256 저장소의 `<커밋 64자>/modified:<digest 64자>` 꼴이고, 코드의 `Source_identity.longest_body_length`(`lib/build_commit/source_identity.ml:21-23`)가 그 값이다 |
 | `usage_timeout_seconds` | 3 | 보내기 timeout |
 | `cdn_url` | 4 의 CDN 찾기 | CDN 주소. target 을 뒤에 붙인다. 4b 가 이 키를 읽기에 더하고 검사한다. 그 전에는 CDN 찾기가 켜지지 않는다 |
 | `cdn_timeout_seconds` | 4 의 CDN 찾기 | CDN 에서 문서를 받는 timeout |
@@ -148,7 +150,7 @@ cdn_missing_entries = 1024
   - 401·403 은 토큰 문제, 400·404 는 target 이나 API 꼴 문제다. 목록에 없는 응답도 같다. 멈추고 그 응답을 메모리의 상태에 둔다. 주기마다 `hive_registry` 기록의 snapshot 을 보고, 바뀌었으면 다시 올린다. 바뀐 기록을 읽을 수 없으면(예: 권한 0644) 그 까닭이 멈춘 까닭을 대신하고, 다음에 읽히는 기록으로 다시 올린다. target 을 고치면 재시작한다. 1Password 출처는 1Password 쪽 값만 바뀌면 기록이 그대로라서(비밀값 RFC 의 「정해진 때에만 읽는다」) 재시작해야 다시 읽는다.
   - 200 이어도 결과가 오류일 수 있다(GraphQL 응답의 `errors`, mutation 의 오류 결과). 결과는 닫힌 variant 로 읽고, 성공이 아니면 위처럼 멈춘다. 모르는 결과도 멈춤이다. target 과 SDL digest 의 짝은 성공 결과를 받았을 때만 쓴다.
   - 성공 결과의 `valid` 가 거짓이어도 Hive 는 그 버전을 저장했다. 짝을 쓰고, Hive 상태에 「Hive 가 유효하지 않다고 봤다」를 보인다. 같은 SDL 은 같은 답을 받으니 다시 올리지 않는다.
-- **상태.** 보이는 것은 멈춘 까닭, 다시 올리기와 그 까닭, 토큰 기다림, 「Hive 가 유효하지 않다고 봤다」, 찍힌 커밋 없음이다. 운영자는 GraphQL `Query.graphqlHiveStatus` 로 읽는다(권한 `CanAdmin`, `runtimeAccounts` 와 같은 칸). 설정 상태(`NOT_READ`·`ABSENT`·`REFUSED`·`CONFIGURED`), target, 설정 오류 줄, 1층 상태 union(`GraphqlHivePublishOff`·`Waiting`·`Skipped`·`Published`·`Retrying`·`Stopped`)이고, 까닭은 닫힌 enum 이다. 토큰은 들지 않는다. Dashboard 는 런타임 → Quotas → 한도 탭의 계정 아래 「GraphQL Hive · 스키마 등록」 카드에 같은 값을 보여 준다. 까닭은 한국어 낱말로, HTTP 상태와 서버가 자른 문구는 그대로 보인다. Admin 이 아닌 세션은 요청을 보내지 않는다. 서버 로그에도 상태가 바뀔 때마다 한 줄 남는다. Hive 가 준 문구는 로그에 하나에 240바이트까지, GraphQL 오류는 열 개까지 적는다.
+- **상태.** 보이는 것은 멈춘 까닭, 다시 올리기와 그 까닭, 토큰 기다림, 「Hive 가 유효하지 않다고 봤다」, 찍힌 커밋 없음이다. 운영자는 GraphQL `Query.graphqlHiveStatus` 로 읽는다(권한 `CanAdmin`, `runtimeAccounts` 와 같은 칸). 설정 상태(`NOT_READ`·`ABSENT`·`REFUSED`·`CONFIGURED`), target, 설정 오류 줄, 1층 상태 union(`GraphqlHivePublishOff`·`Waiting`·`Skipped`·`Published`·`Retrying`·`Stopped`·`Ended`)이고, 까닭은 닫힌 enum 이다. `Ended` 는 publish fiber 가 예외로 끝난 것이다. 시각과 예외 글이 보이고, 재시작해야 다시 올린다. 토큰은 들지 않는다. Dashboard 는 런타임 → Quotas → 한도 탭의 계정 아래 「GraphQL Hive」 카드의 「스키마 등록」 칸에 같은 값을 보여 준다. 까닭은 한국어 낱말로, HTTP 상태와 서버가 자른 문구는 그대로 보인다. Admin 이 아닌 세션은 요청을 보내지 않는다. 서버 로그에도 상태가 바뀔 때마다 한 줄 남는다. Hive 가 준 문구는 로그에 하나에 240바이트까지, GraphQL 오류는 열 개까지 적는다.
 - **어떻게.** Hive registry(`registry_url`)의 `schemaPublish` mutation 이다. 주소는 Hive CLI 0.70.2 의 기본값(`dist/helpers/config.js:28`) `https://app.graphql-hive.com/graphql` 이다. Hive 문서의 「GraphQL API」 주소 `https://api.graphql-hive.com/graphql` 은 프로젝트·토큰·멤버를 다루는 다른 API 라서 이 mutation 이 없다(2026-12-22 에 두 주소에 물어 확인). 요청은 `POST` JSON 과 `Authorization: Bearer <hive_registry>` 다. input 은 `target: {byId}`, `author`, `commit`, `schema: {sdl}`, `supportsRetry`, `experimental_acceptBreakingChanges` 다. 결과 union 은 일곱이다: `SchemaPublishSuccess`, `SchemaPublishError`, `SchemaPublishMissingServiceError`, `SchemaPublishMissingUrlError`, `SchemaPublishRetry`, `GitHubSchemaPublishSuccess`, `GitHubSchemaPublishError`. `SchemaPublishRetry` 는 레지스트리의 publish 잠금이 바쁘다는 뜻이라 다시 올린다. 성공이 아닌 나머지는 멈춘다. 레지스트리는 틀린 토큰을 401 이 아니라 200 의 `errors` 로도 답한다. app deployment 도 같은 API 의 mutation 이다(`CreateAppDeployment`, `AddDocumentsToAppDeployment`, `ActivateAppDeployment`, `RetireAppDeployment`). 그래서 서버가 Hive CLI 를 부를 일이 없다.
 
 ### 3.3 2층: PR 이 스키마를 견준다
@@ -184,7 +186,7 @@ cdn_missing_entries = 1024
 | `timestamp` | 응답 본문을 정한 시각(밀리초) |
 | `execution.duration` | 파싱부터 응답 본문을 정할 때까지(나노초) |
 | `execution.ok`, `errorsTotal` | 응답 `errors` 가 없는지, 그 개수. Hive 는 `errorsTotal` 을 65535 까지 받아서, 넘으면 65535 로 보낸다 |
-| `metadata.client` | 헤더 `x-graphql-client-name` 또는 `graphql-client-name`, 버전도 같은 꼴. 이름과 버전이 다 있을 때만 넣는다(참조 구현 `usage.js:437-445`, Hive JSON Schema 가 둘 다 요구) |
+| `metadata.client` | 헤더 `x-graphql-client-name` 또는 `graphql-client-name`, 버전도 같은 꼴. 이름과 버전이 다 있을 때만 넣는다(참조 구현 `usage.js:437-445`, Hive JSON Schema 가 둘 다 요구). 둘 중 하나라도 `usage_client_max_bytes` 보다 길거나, UTF-8 이 아니거나, 제어 문자(0x00~0x1F, 0x7F)가 있으면 둘 다 넣지 않는다. 헤더는 요청마다 오는 남의 글이라서, 버퍼에 붙잡히는 크기를 운영자 값으로 묶는다 |
 | `persistedDocumentHash` | 4층 뒤. 요청의 document id(§3.5 의 `masc-dashboard~<묶음 해시>~<문서 해시>`) |
 
 `handle_query_http` 는 지금 헤더와 document id 를 모른다. 라우트가 그 둘을 인자로 넘긴다.
@@ -217,9 +219,9 @@ cdn_missing_entries = 1024
 
 세부 규칙:
 
-- **켜기.** `target` 과 3층 키 다섯이 다 있고 맞으며, `hive_usage` 기록이 있을 때만 모은다. 없으면 버퍼를 만들지 않는다.
-- **설정.** `usage_url`, `usage_interval_seconds`, `usage_buffer_records`, `usage_buffer_bytes`, `usage_timeout_seconds` 다(§3.1 의 규칙). 버퍼는 기록 수와 글 바이트 둘 다로 묶는다. 파싱한 문서는 글의 여러 배를 차지하므로 버퍼에 넣지 않는다. 정리한 기록은 좌표가 붙어 원문보다 크므로 제 크기로 다시 센다. 맵 항목은 같은 모양의 기록이 나눠 갖지만 기록마다 세므로, 센 값은 실제보다 클 수 있고 작지는 않다. 그래서 요청 본문 한도(`[transport] max_body_bytes`)에 닿는 문서가 이어 와도 버퍼가 드는 글은 바이트 상한을 넘지 않는다. 넘치면 가장 오래된 기록부터 버리고 「버퍼 참」에 센다. 버퍼 크기는 운영자가 정한다. 첫 값은 어림이고, 3b 가 잰 하루 operation 수로 다시 정한다.
-- **모으기.** 응답을 정한 뒤 요청이 이미 가진 것(문서 글, operation 이름, 값이 있는 변수 이름, 시각, 걸린 시간, 오류 수)만 버퍼에 넣는다. 글을 다시 파싱해 좌표를 세고 정규화하고 키를 만드는 일은 보내기 fiber 가 주기마다 한다. 그래서 응답은 사용량 계산을 기다리지 않는다. 문서 글은 다음 주기까지 버퍼에 남는다. 버퍼가 차면 가장 오래된 기록을 버리고 「버퍼 참」 수에 센다. 오래된 기록부터 버려서, 보내기가 오래 멈춰도 다시 보낼 때는 최근 기록이 남아 있다. Hive 는 `timestamp` 가 요금제의 보존 기간 안이어야 받는다(문서에 기간은 없다). 오래 멈춘 뒤 보낸 기록은 200 의 `rejected` 로 셀 수 있고, 따로 장치를 두지 않는다.
+- **켜기.** `target` 과 3층 키 여섯이 다 있고 맞으며, `hive_usage` 기록이 있을 때만 모은다. 없으면 버퍼를 만들지 않는다.
+- **설정.** `usage_url`, `usage_interval_seconds`, `usage_buffer_records`, `usage_buffer_bytes`, `usage_client_max_bytes`, `usage_timeout_seconds` 다(§3.1 의 규칙). 버퍼는 기록 수와 글 바이트 둘 다로 묶는다. 파싱한 문서는 글의 여러 배를 차지하므로 버퍼에 넣지 않는다. 정리한 기록은 좌표가 붙어 원문보다 크므로 제 크기로 다시 센다. 맵 항목은 같은 모양의 기록이 나눠 갖지만 기록마다 세므로, 센 값은 실제보다 클 수 있고 작지는 않다. 그래서 요청 본문 한도(`[transport] max_body_bytes`)에 닿는 문서가 이어 와도 버퍼가 드는 글은 바이트 상한을 넘지 않는다. 넘치면 가장 오래된 기록부터 버리고 「버퍼 참」에 센다. 버퍼 크기는 운영자가 정한다. 첫 값은 어림이고, 3b 가 잰 하루 operation 수로 다시 정한다.
+- **모으기.** 응답을 정한 뒤 요청이 이미 가진 것(문서 글, operation 이름, 값이 있는 변수 이름, 클라이언트 이름과 버전, 시각, 걸린 시간, 오류 수)만 버퍼에 넣는다. 글을 다시 파싱해 좌표를 세고 정규화하고 키를 만드는 일은 보내기 fiber 가 주기마다 한다. 그래서 응답은 사용량 계산을 기다리지 않는다. 문서 글은 다음 주기까지 버퍼에 남는다. 버퍼가 차면 가장 오래된 기록을 버리고 「버퍼 참」 수에 센다. 오래된 기록부터 버려서, 보내기가 오래 멈춰도 다시 보낼 때는 최근 기록이 남아 있다. Hive 는 `timestamp` 가 요금제의 보존 기간 안이어야 받는다(문서에 기간은 없다). 오래 멈춘 뒤 보낸 기록은 200 의 `rejected` 로 셀 수 있고, 따로 장치를 두지 않는다.
 - **보내기.** 보내기 fiber 가 주기마다 버퍼에서 오래된 기록부터 꺼내 묶음을 만들고, 그 묶음을 들고 보낸다. 묶음은 Hive 의 한도(15 MB)보다 작게 자른다.
   - 200 이면 그 묶음을 버린다. 본문은 `{ id, operations: { accepted, rejected } }` 다(Hive usage 문서, 2026-12-21). 닫힌 record 로 읽어 `accepted` 는 보낸 수에, `rejected` 는 「Hive 거절」 수에 세고 계속 보낸다. 문서는 거절 까닭을 적지 않는다.
     - 본문이 이 꼴이 아니거나 `accepted + rejected` 가 묶음의 기록 수와 다르면 묶음은 버리되(Hive 는 받았다) 그 기록 수를 「결과 모름」에 센다. 응답은 「마지막 실패」에 두고 「마지막 성공」은 바꾸지 않는다. 그리고 멈춘다.
@@ -234,9 +236,13 @@ cdn_missing_entries = 1024
     - 묶음 내용이 원인이면 고칠 곳은 코드다. 상태에 남은 응답이 그 근거가 된다.
 - **정상 종료.** 종료 2단계(정리)에서 다른 정리와 나란히 보내기 fiber 가 마지막으로 한 번 보낸다. 보내던 묶음이 있으면 그 답을 먼저 받는다. 멈춘 상태나 429 기다림이면 보내지 않는다. 종료는 이 답을 `[shutdown] cleanup_timeout_sec` 까지만 기다린다. 답이 다른 정리보다 늦으면 그만큼, 많아야 이 시간까지 종료가 늦어진다. 연결 풀은 누가 먼저 쓰든 서버 switch 에 속하고 그 switch 와 함께 끝난다. 그래서 switch 가 취소된 뒤에는 보낼 수 없다. 그때 답을 못 받은 묶음은 버퍼에 되돌린다. fiber 는 어떻게 끝나든 못 보낸 기록 수를 로그 한 줄로 남긴다. 그 줄에 마지막으로 정해진 전송 상태도 적는다. 마지막 전송이 답을 받기 전에 끊기면 그 전의 상태가 남는다. 마지막 전송 뒤에 온 요청의 기록도 이 수에 든다.
 - **상태.** Dashboard 의 GraphQL 로 읽는다. 모으기 시작 시각, 보낸 수, 「버퍼 참」 수, 「Hive 거절」 수, 「결과 모름」 수, 아직 Hive 에 없는 가장 오래된 기록의 시각(보내는 중인 묶음 포함, 없으면 「없음」), 마지막 성공, 마지막 실패와 그 응답, 멈춘 까닭이다. 수는 재시작하면 0 부터 센다. 시작 시각을 같이 보여서, 리뷰어가 그 앞은 모른다는 것을 안다.
+  - 1c 의 `Query.graphqlHiveStatus` 에 `usage` union 을 더한다. 권한 칸도 1c 와 같다. 꺼짐(`GraphqlHiveUsageOff`: 설정 `SETTINGS`, 엔진 준비 전 `NOT_STARTED`), 시작 때 `hive_usage` 기록을 못 읽음(`GraphqlHiveUsageTokenUnread`, 까닭 글), 모으는 중(`GraphqlHiveUsageRunning`), 보내기 fiber 가 예외로 끝남(`GraphqlHiveUsageEnded`, 시각과 예외 글) 넷이다. 끝나면 요청은 더 모으지 않고, 재시작해야 다시 보낸다. 두 층의 fiber 는 같은 도우미 안에서 돌아서, 예외로 끝나면 상태가 마지막 모드에 머물지 않고 끝남으로 바뀐다. 서버 종료의 취소는 끝남으로 바꾸지 않는다.
+  - 모으는 중에는 위 값과 지금 들고 있는 기록 수, 보내기 상태(닫힌 enum `GraphqlHiveUsageMode`)가 보인다. 토큰 기다림이면 그 까닭도 보인다.
+  - 기록의 시각은 버퍼에 들어온 때다. 버퍼는 들어온 차례로 내보낸다. 그래서 보내는 중인 묶음, 되돌린 기록, 만든 기록, 만드는 중인 항목, 새 항목 순으로 처음 있는 것이 가장 오래됐다.
+  - 마지막 실패는 시각, 닫힌 enum 까닭, HTTP 상태, 서버가 자른 응답 글이다. 다시 보내기·429·멈춤 상태에서는 그 상태를 만든 응답이다. 멈춘 동안에는 보내지 않아서다. 그래서 멈춘 까닭은 마지막 실패로 읽는다.
 - 주소는 `https://app.graphql-hive.com/usage/<target UUID>`, 헤더는 `X-Usage-API-Version: 2` 와 `X-Request-Id` 다. 2026-12-21 에 Hive usage 문서(Usage Report JSON Schema / Specification)에서 읽었다. 3b 가 2026-12-22 에 다시 읽었다(`the-guild.dev/graphql/hive/docs/api-reference/usage-reports`). 맵 항목의 `fields` 는 하나 이상이어야 하고, `metadata.client` 는 `name` 과 `version` 이 둘 다 있어야 한다. 좌표가 없는 기록은 만들지 않는다. 문서 검증을 지난 operation 은 필드를 하나 이상 고른다.
 
-**Dashboard 와 TUI.** 요청 헤더로 이름과 버전을 보낸다. 버전은 source identity 다. Dashboard 는 지금 자기 identity 를 모른다(§1). 그래서 3b 가 빌드를 시작할 때 읽은 identity 를 JS 코드에 넣는다. 빌드 중에 source 가 바뀌면 빌드 표시 파일은 `null` 을 적지만 JS 값은 그대로 남는다(`dashboard/vite.config.ts:164-168`). 그래서 이 값은 헤더에만 쓴다. 문서 id 의 버전 칸과 묶음 안 문서 찾기에는 쓰지 않는다(§3.5). 값이 없으면 버전 헤더를 보내지 않는다.
+**Dashboard 와 TUI.** 요청 헤더 `x-graphql-client-name` 과 `x-graphql-client-version` 으로 이름과 버전을 보낸다. 이름은 Dashboard 가 `masc-dashboard`, TUI 가 `masc-tui` 다. 버전은 source identity 다. Dashboard 는 지금 자기 identity 를 모른다(§1). 그래서 3b 가 빌드를 시작할 때 읽은 identity 를 JS 코드에 넣는다. `vite build` 가 설정을 읽을 때 identity 를 한 번 읽어 상수 `__MASC_SOURCE_IDENTITY__` 로 정의하고, 같은 값을 빌드 표시 파일과 비교한다. `vite serve` 와 시험에서는 상수가 `null` 이다. 빌드 중에 source 가 바뀌면 빌드 표시 파일은 `null` 을 적지만 JS 값은 그대로 남는다(`dashboard/vite.config.ts:163-176`). 그래서 이 값은 헤더에만 쓴다. 문서 id 의 버전 칸과 묶음 안 문서 찾기에는 쓰지 않는다(§3.5). 값이 없으면 버전 헤더를 보내지 않고, 서버는 그 요청의 기록에 client 를 넣지 않는다. TUI 는 바이너리에 박힌 source identity(`Source_identity.current`)를 쓴다.
 
 ### 3.5 4층: Dashboard 는 문서 대신 id 를 보낸다
 

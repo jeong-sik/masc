@@ -3,6 +3,29 @@ type client =
   ; version : string
   }
 
+let client_name_header = "x-graphql-client-name"
+let client_version_header = "x-graphql-client-version"
+let client_name_headers = [ client_name_header; "graphql-client-name" ]
+let client_version_headers = [ client_version_header; "graphql-client-version" ]
+
+let control_byte c = Char.code c < 0x20 || Char.code c = 0x7f
+
+let client_value ~max_bytes value =
+  String.length value <= max_bytes
+  && String.is_valid_utf_8 value
+  && not (String.exists control_byte value)
+;;
+
+let client_of_headers ~max_bytes header =
+  let first names = List.find_map header names in
+  match first client_name_headers, first client_version_headers with
+  | Some name, Some version when client_value ~max_bytes name && client_value ~max_bytes version ->
+    Some { name; version }
+  | Some _, Some _ | None, (None | Some _) | Some _, None -> None
+;;
+
+let client_bytes { name; version } = String.length name + String.length version
+
 type entry =
   { key : string
   ; operation : string

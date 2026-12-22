@@ -12,6 +12,7 @@
   masc.http_client
   masc.keeper_chat_operations
   masc_tui_net
+  masc.build_commit
   masc.sse_wire
   masc.sse_event
   yojson

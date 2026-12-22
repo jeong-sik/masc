@@ -22,7 +22,7 @@ from typing import Literal
 CHALLENGE_TOOL = "runtime_readiness_challenge"
 MODELS = {
     "glm": ("glm-5.4", "glm-5.3-flash", "glm-5.3"),
-    "kimi": ("kimi-for-coding", "kimi-k3.1-pro", "kimi-k3"),
+    "kimi": ("kimi-for-coding", "k3.1-pro", "k3"),
     "openrouter": ("deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro"),
     "own": ("Inkling-2-Mini", "Inkling-2-Base"),
 }

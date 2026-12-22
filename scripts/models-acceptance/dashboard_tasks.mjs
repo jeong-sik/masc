@@ -1,0 +1,297 @@
+// One task on the dashboard's Models screen, done with a real pointer and real keys, and counted.
+//
+// usage: node dashboard_tasks.mjs < ask.json    ask: {origin, cookie: {name, value}, task, want, shot}
+// Writes one line of JSON: what was pressed, what the screen said, and how the server answered each save.
+// Whether the task is done is not decided here: tasks.py reads the settings file and the calls that went out.
+//
+// Counted as the old screens were counted. A click is a menu, a button, a row, a check or a choice. A field is a
+// box something is typed into. Drags, letters and scrolls are counted apart. `ops` is the same in the operators of
+// the Keystroke-Level Model, which hands.py turns into seconds.
+import { chromium } from '../../dashboard/node_modules/playwright/index.mjs'
+
+const ACTION_MS = 10_000
+const SAVE_MS = 20_000
+const OPEN_MS = 45_000
+const SETTLE_MS = 400
+const SAVE_PATH = '/api/v1/runtime/models'
+
+let text = ''
+for await (const part of process.stdin) text += part
+const { origin, cookie, task, want, shot } = JSON.parse(text)
+
+const hand = { clicks: 0, drags: 0, fields: 0, letters: 0, scrolls: 0, ops: [] }
+const saves = []
+const problems = []
+const routes = new Set()
+const sending = new Map()
+
+const browser = await chromium.launch({ executablePath: process.env.ACCEPTANCE_CHROMIUM || undefined })
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1, colorScheme: 'dark', locale: 'ko-KR', timezoneId: 'Asia/Seoul',
+})
+if (cookie) await context.addCookies([{ ...cookie, domain: '127.0.0.1', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }])
+const page = await context.newPage()
+page.setDefaultTimeout(ACTION_MS)
+await page.addInitScript(() => { localStorage.setItem('masc:user-prefs:v1', JSON.stringify({ theme: 'dark' })) })
+page.on('console', (message) => { if (message.type() === 'error') problems.push(message.text().slice(0, 300)) })
+page.on('pageerror', (error) => problems.push(`uncaught: ${error.message.slice(0, 300)}`))
+const isSave = (request) => request.method() === 'POST' && new URL(request.url()).pathname === SAVE_PATH
+page.on('request', (request) => { if (isSave(request)) sending.set(request, performance.now()) })
+page.on('requestfailed', (request) => { sending.delete(request) })
+page.on('response', async (response) => {
+  const request = response.request()
+  const began = sending.get(request)
+  if (began === undefined) return
+  const answer = await response.json().catch(() => null)
+  saves.push({
+    status: response.status(), ms: Math.round(performance.now() - began),
+    changes: request.postDataJSON().changes.map((change) => change.change),
+    code: answer?.code ?? null, refusals: answer?.refusals ?? [], warnings: answer?.warnings ?? [],
+  })
+  sending.delete(request)
+})
+
+// --- What a person finds on the screen ---------------------------------------------------------------------------
+
+const exactly = (name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
+const order = (name) => page.getByTestId('models-order').filter({ has: page.locator('h3', { hasText: exactly(name) }) })
+const step = (name, nth) => order(name).getByTestId('models-step').nth(nth)
+const keeper = (name) => page.getByTestId('models-keeper').filter({ hasText: exactly(name) })
+const account = (id) => page.locator(`[data-account="${id}"]`)
+const editor = page.getByTestId('models-step-editor')
+const dialog = page.locator('.mdl-dialog')
+const option = (name, scope = page) => scope.getByRole('option').filter({ has: page.getByText(name, { exact: true }) }).first()
+const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
+
+// --- What a person does ------------------------------------------------------------------------------------------
+
+const inView = (locator) => locator.evaluate((element) => {
+  const box = element.getBoundingClientRect()
+  const x = box.left + box.width / 2
+  const y = box.top + box.height / 2
+  const at = document.elementFromPoint(x, y)
+  return y > 0 && y < innerHeight && at !== null && (element.contains(at) || at.contains(element))
+})
+async function reach(locator) {
+  await locator.waitFor()
+  if (await inView(locator)) return
+  hand.scrolls += 1
+  await locator.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+  await page.waitForTimeout(80)
+}
+async function click(locator) {
+  await reach(locator)
+  hand.clicks += 1
+  hand.ops.push('M P BB')
+  await locator.click()
+  await page.waitForTimeout(120)
+}
+async function drag(from, to, targetPosition) {
+  await reach(from)
+  hand.drags += 1
+  hand.ops.push('M P B P B')
+  await from.dragTo(to, targetPosition ? { targetPosition } : undefined)
+  await page.waitForTimeout(120)
+}
+/** Types where the focus already is. A box that had to be pressed first has cost a click of its own. */
+async function type(letters) {
+  hand.fields += 1
+  hand.letters += letters.length
+  hand.ops.push(`H M K*${letters.length} H`)
+  await page.keyboard.type(letters)
+  await page.waitForTimeout(120)
+}
+/** The press that saves: done once the server has answered. */
+async function save(act) {
+  const before = saves.length
+  await act()
+  const until = performance.now() + SAVE_MS
+  while (saves.length === before || sending.size > 0) {
+    if (performance.now() > until) throw new Error(`nothing was saved within ${SAVE_MS} ms`)
+    await page.waitForTimeout(50)
+  }
+  await page.waitForTimeout(SETTLE_MS)
+}
+async function menu() {
+  await click(page.locator('nav').getByText('모델', { exact: true }).first())
+  await page.getByTestId('models-order').first().waitFor({ timeout: OPEN_MS })
+  await page.waitForTimeout(SETTLE_MS)
+}
+const read = async (locator) => (await locator.allInnerTexts()).map((said) => said.replace(/\s+/g, ' ').trim())
+
+/** The model that no service lists, typed by its name, and what only a person can say of it. */
+async function typeUnlisted({ model, service }) {
+  await type(model)
+  await click(page.getByRole('option').filter({ hasText: service }).last())
+}
+
+const refused = async () => ({
+  steps: await read(page.locator('[data-testid="models-step"][data-tone="refused"]')),
+  notes: await read(page.getByTestId('models-entry-note')),
+})
+
+// --- The tasks ---------------------------------------------------------------------------------------------------
+
+const tasks = {
+  everybody: async ({ models }) => {
+    await menu()
+    await click(button('새 순서'))
+    for (const model of models) await click(option(model))
+    await click(page.getByRole('checkbox'))
+    await save(() => click(button('만들기')))
+  },
+  'move-keeper': async ({ keeper: name, from, to }) => {
+    await menu()
+    await click(keeper(name))
+    await save(() => click(button(to, order(from))))
+  },
+  'drag-keeper': async ({ keeper: name, to }) => {
+    await menu()
+    await save(() => drag(keeper(name), order(to)))
+  },
+  'described-model': async ({ order: name, model, service, window, effort }) => {
+    await menu()
+    await click(order(name).locator('.mdl-add'))
+    await typeUnlisted({ model, service })
+    await type(window)
+    if (effort) await click(editor.getByRole('radio', { name: effort, exact: true }))
+    if (await button('더하기', editor).isDisabled()) await click(editor.getByRole('radio', { name: '네', exact: true }))
+    await save(() => click(button('더하기', editor)))
+  },
+  'sized-order': async ({ model, effort, window }) => {
+    await menu()
+    await click(button('새 순서'))
+    await click(option(model))
+    await click(page.getByRole('radio', { name: effort, exact: true }))
+    await click(page.getByRole('checkbox'))
+    await save(() => click(button('만들기')))
+    await click(order(model).getByRole('button', { name: /순서의 컨텍스트$/ }))
+    await click(page.locator('.mdl-pop input'))
+    await type(window)
+    await save(() => click(button('정하기')))
+  },
+  why: async ({ keeper: name }) => {
+    await menu()
+    await click(keeper(name))
+    return { why: (await read(page.getByTestId('models-keeper-reason'))).join(' ') }
+  },
+  resting: async ({ accounts }) => {
+    await menu()
+    const said = {}
+    for (const id of accounts) {
+      const row = account(id)
+      await row.waitFor()
+      if (!(await inView(row))) {
+        hand.scrolls = 1
+        await row.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+      }
+      said[id] = (await read(row.locator('.mdl-account-line'))).join(' ')
+    }
+    return said
+  },
+  replace: async ({ from, to }) => {
+    await menu()
+    await click(button('모델 바꾸기'))
+    await click(dialog.getByTestId('models-replace-from').filter({ has: page.getByText(from, { exact: true }) }))
+    await click(option(to, dialog))
+    const places = await read(dialog.locator('.mdl-places li'))
+    await save(() => click(dialog.getByRole('button', { name: /모두 바꾸기/ })))
+    return { places, open: await dialog.count() }
+  },
+  'first-model': async ({ order: name, model }) => {
+    await menu()
+    await click(step(name, 0))
+    await click(option(model))
+    await save(() => click(button('저장', editor)))
+  },
+  'listed-model': async ({ order: name, model }) => {
+    await menu()
+    await click(order(name).locator('.mdl-add'))
+    await click(option(model))
+    await save(() => click(button('더하기', editor)))
+  },
+  effort: async ({ order: name, step: nth, effort }) => {
+    await menu()
+    await click(step(name, nth))
+    await click(editor.getByRole('radio', { name: effort, exact: true }))
+    await save(() => click(button('저장', editor)))
+  },
+  'account-order': async ({ account: id }) => {
+    await menu()
+    await click(account(id).getByRole('button', { name: /계정 고치기/ }))
+    await save(() => click(page.getByRole('menuitem', { name: '앞으로' })))
+  },
+  'drag-account': async ({ account: id, before }) => {
+    await menu()
+    await save(() => drag(account(id), account(before), { x: 120, y: 3 }))
+  },
+  job: async ({ job, model }) => {
+    await menu()
+    await click(button(`「${job}」 따로 정하기`))
+    await click(option(model))
+    await save(() => click(button('저장', editor)))
+  },
+  window: async ({ order: name }) => {
+    await menu()
+    const trigger = order(name).getByRole('button', { name: /^컨텍스트/ }).or(order(name).locator('.mdl-card-head .mdl-quiet')).first()
+    const size = (await read(trigger)).join(' ')
+    await click(trigger)
+    return { size, note: (await read(page.locator('.mdl-pop'))).join(' ') }
+  },
+
+  // The four planted faults, as far as the screen lets a person go.
+  'fault-service': async ({ order: name, service, model }) => {
+    await menu()
+    await click(order(name).locator('.mdl-add'))
+    await type(`${service} ${model}`)
+    return { options: await read(page.getByRole('option')), none: await read(page.locator('.mdl-options-none')) }
+  },
+  'fault-account': async ({ order: name, account: id, model }) => {
+    await menu()
+    await click(account(id).getByRole('button', { name: /계정 고치기/ }))
+    await save(() => click(page.getByRole('menuitem', { name: '끄기' })))
+    if (saves.at(-1).status !== 200) throw new Error(`the account could not be turned off: ${JSON.stringify(saves.at(-1))}`)
+    await click(order(name).locator('.mdl-add'))
+    await click(option(model))
+    await save(() => click(button('더하기', editor)))
+    return refused()
+  },
+  'fault-window': async ({ order: name, model, service }) => {
+    await menu()
+    await click(order(name).locator('.mdl-add'))
+    await typeUnlisted({ model, service })
+    return { asks: await read(editor.locator('.mdl-labelled--ask')), disabled: await button('더하기', editor).isDisabled() }
+  },
+  'fault-effort': async ({ from, to }) => {
+    await menu()
+    await click(button('모델 바꾸기'))
+    await click(dialog.getByTestId('models-replace-from').filter({ has: page.getByText(from, { exact: true }) }))
+    await click(option(to, dialog))
+    return {
+      marked: await read(dialog.locator('.mdl-places li[data-tone="refused"]')),
+      disabled: await dialog.getByRole('button', { name: /모두 바꾸기/ }).isDisabled(),
+    }
+  },
+}
+
+let said = null
+let error = null
+let seconds = 0
+let seen = ''
+try {
+  const act = tasks[task]
+  if (!act) throw new Error(`no task is called ${task}`)
+  await page.goto(`${origin}/dashboard/#/keepers`)
+  await page.locator('nav').getByText('모델', { exact: true }).first().waitFor({ timeout: OPEN_MS })
+  await page.waitForTimeout(1_500)
+  page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) routes.add(new URL(frame.url()).hash) })
+  const began = performance.now()
+  said = (await act(want)) ?? null
+  seconds = (performance.now() - began) / 1000
+} catch (caught) {
+  error = String(caught.message).split('\n').slice(0, 6).join(' ').slice(0, 900)
+  seen = await page.evaluate(() => (document.querySelector('.mdl') ?? document.body).innerText).catch(() => '')
+}
+if (shot) await page.screenshot({ path: shot }).catch(() => {})
+await browser.close()
+console.log(JSON.stringify({ ...hand, screens: routes.size, seconds, said, error, saves, problems, seen: seen.slice(0, 4000) }))

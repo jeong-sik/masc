@@ -64,7 +64,7 @@ steps = [
 
 [runtime.orders.last-resort]
 steps = [
-  { service = "studio-box", model = "Inkling-2-Mini" },
+  { service = "studio-box", model = "Inkling-2-Base" },
 ]
 
 [runtime.services.codex]
@@ -72,6 +72,11 @@ accounts = ["codex-a", "codex-b"]
 
 [runtime.services.studio-box.models."Inkling-2-Mini"]
 max-context = 131072
+tools-support = true
+thinking-support = false
+
+[runtime.services.studio-box.models."Inkling-2-Base"]
+max-context = 1000000
 tools-support = true
 thinking-support = false
 
@@ -106,6 +111,7 @@ class World:
     home: Path
     claude_rests_until: int
     provider: Provider
+    glm_retry_after_s: int = GLM_RETRY_AFTER_S
     env: Mapping[str, str] = field(default_factory=dict)
 
     @property

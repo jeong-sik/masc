@@ -14,165 +14,31 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
-import subprocess
 import sys
 import time
 import traceback
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import world as worlds  # noqa: E402
-from provider import Provider  # noqa: E402
-from server import Refused, Server  # noqa: E402
-
-REPO = Path(__file__).resolve().parents[2]
-SCREEN_QUERY = REPO / "dashboard/src/__generated__/modelsScreenQuery.graphql.ts"
-CHANNELS = re.compile(r"\[(Discord|Slack|Telegram)[^\]]*\]")
-LEVEL = re.compile(r"\[(WARN(?:ING)?|ERROR|FATAL)\]", re.IGNORECASE)
-
-
-@dataclass(frozen=True, slots=True)
-class Tools:
-    server: Path
-    assets: Path
-    out: Path
-    provider: Provider
-    tui: Path | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class Running:
-    world: worlds.World
-    server: Server
-
-
-def say(text: str = "") -> None:
-    print(text, flush=True)
-
-
-def heading(text: str) -> None:
-    say(f"\n===== {text}")
-
-
-def screen_query() -> str:
-    """The very text the dashboard was built from."""
-    source = SCREEN_QUERY.read_text()
-    found = re.search(r'"text": ("(?:[^"\\]|\\.)*")', source)
-    if found is None:
-        raise RuntimeError(f"{SCREEN_QUERY.name} holds no query text")
-    return json.loads(found.group(1))
-
-
-def run_program(tools: Tools, world_env: Mapping[str, str], *args: str) -> str:
-    done = subprocess.run([str(tools.server), *args], env=dict(world_env), capture_output=True,
-                          text=True, timeout=180, check=False)
-    if done.returncode != 0:
-        raise RuntimeError(f"{args[0]} ended with {done.returncode}:\n{done.stdout[-1500:]}\n{done.stderr[-1500:]}")
-    return done.stdout
-
-
-@contextmanager
-def fresh(tools: Tools, name: str) -> Iterator[Running]:
-    """A new workspace with a signed-in server on it."""
-    root = tools.out / name
-    base = root / "workspace"
-    base.mkdir(parents=True)
-    seed_env = {"PATH": "/usr/bin:/bin", "HOME": str(root / "home"),
-                "XDG_CONFIG_HOME": str(root / "xdg")}
-    run_program(tools, seed_env, "init", "--base-path", str(base))
-    made = worlds.make(root, REPO, tools.provider)
-    server = Server(binary=tools.server, base=base, log=root / "server.log",
-                    env=worlds.server_environment(made, tools.assets.parent))
-    try:
-        seconds = server.start()
-        account = server.sign_in()
-        say(f"[{name}] ready in {seconds:.1f} s, signed in (admin={account.get('role')})")
-        yield Running(made, server)
-    except BaseException:
-        say(f"--- last lines of the server log ({name})")
-        for line in server.log_lines()[-60:] if server.log.exists() else []:
-            say(f"    {line[:400]}")
-        raise
-    finally:
-        server.stop()
-
-
-def settings(server: Server) -> dict[str, Any]:
-    found = server.graphql(screen_query())["modelSettings"]
-    assert isinstance(found, dict)
-    return found
-
-
-def standing(value: Mapping[str, object] | None) -> str:
-    if value is None:
-        return "-"
-    until = value.get("until")
-    when = ""
-    if isinstance(until, dict):
-        when = " until " + time.strftime("%H:%M:%S", time.localtime(float(until["at"]))) + f" by {until['by']}"
-    return f"{value['state']}{'/' + str(value['cause']) if value.get('cause') else ''}{when}"
-
-
-def print_settings(view: Mapping[str, Any]) -> None:
-    say(f"revision {str(view['revision'])[:16]} default={view['defaultOrder']} spare={view['spareOrder']} cap={view['contextCap']}")
-    for order in view["orders"]:
-        say(f"order {order['name']}: window={order['window']} limit={order['contextLimit']} "
-            f"answersNow={order['answersNow']} resumesAt={order['resumesAt']}")
-        for index, step in enumerate(order["steps"]):
-            calls = ", ".join(f"{call['account']}[{standing(call['standing'])}]" for call in step["calls"])
-            say(f"   {index}. {step['service']} {step['model']} effort={step['effort']} window={step['window']} "
-                f"calls: {calls or 'none'}{' REFUSED ' + step['refusal'] if step['refusal'] else ''}")
-    for service in view["services"]:
-        for account in service["accounts"]:
-            usage = ", ".join(f"{row['window']}:{row['usedFraction'] if row['usedFraction'] is not None else row['remaining']}"
-                              for row in account["usage"])
-            say(f"account {service['name']}/{account['name']} place={account['place']} login={account['login']} "
-                f"{standing(account['standing'])} usage=[{usage}]")
-    for keeper in view["keepers"]:
-        skipped = "; ".join(f"{skip['order']}.{skip['step']} {skip['account']} {standing(skip['standing'])}"
-                            for skip in keeper["skipped"])
-        say(f"keeper {keeper['name']} order={keeper['order']} default={keeper['followsDefault']} next={keeper['next']} skipped=[{skipped}]")
-    for job in view["jobs"]:
-        say(f"job {job['name']} enabled={job['enabled']} followsDefault={job['followsDefault']} lacks={job['lacks']} answersNow={job['answersNow']}")
-
-
-def print_log_problems(server: Server, since: int = 0) -> list[str]:
-    """Warnings and errors of the server log, each kind once."""
-    seen: dict[str, int] = {}
-    for line in server.log_lines()[since:]:
-        if LEVEL.search(line):
-            kind = re.sub(r"\d+", "#", line)[:300]
-            seen[kind] = seen.get(kind, 0) + 1
-    for kind, count in seen.items():
-        say(f"    log x{count}: {kind}")
-    channels = [line for line in server.log_lines()[since:] if CHANNELS.search(line)]
-    say(f"    log lines of chat channels: {len(channels)}")
-    return list(seen)
-
-
-def step_of(view: Mapping[str, Any], order: str, index: int) -> dict[str, object]:
-    step = next(row for row in view["orders"] if row["name"] == order)["steps"][index]
-    asked: dict[str, object] = {"service": step["service"], "model": step["model"]}
-    if step["effort"] is not None:
-        asked["effort"] = step["effort"]
-    if step["ownAccounts"] is not None:
-        asked["accounts"] = step["ownAccounts"]
-    return asked
-
-
-def print_calls(running: Running) -> None:
-    for call in running.world.cli_calls():
-        shown = {key: value for key, value in call.items() if key not in ("at", "home") and value is not None}
-        say(f"    cli  {shown} home={Path(str(call.get('home'))).name}")
-    for call in running.world.provider.taken():
-        say(f"    http {call.line()}")
-
+import faults
+import measure
+from provider import Provider
+from rig import (
+    Running,
+    Tools,
+    fresh,
+    heading,
+    print_calls,
+    print_log_problems,
+    print_settings,
+    say,
+    settings,
+    step_of,
+)
+from server import Refused
+from tasks import ask_a_keeper
 
 # --- The parts ---------------------------------------------------------------
 
@@ -243,8 +109,47 @@ def restart(tools: Tools) -> None:
         print_log_problems(running.server, lines)
 
 
+def connect(tools: Tools) -> None:
+    """The two ways an account is connected, by the requests a screen sends, up to a call on the new account."""
+    with fresh(tools, "connect-login") as running:
+        server = running.server
+        login = ""
+        for name, data in server.events("/api/v1/setup/host-accounts/login?auth_hints=1", {"service": "claude-code"}, timeout=120):
+            say(f"  {name}: {json.dumps(data, ensure_ascii=False)[:260]}")
+            if isinstance(data, dict) and data.get("login_id"):
+                login = str(data["login_id"])
+        connected(running, {"service": "claude-code", "with": {"login": login}}, "planner")
+    with fresh(tools, "connect-key") as running:
+        connected(running, {"service": "kimi_coding", "with": {"key": "stand-in-key-kimi-new"}, "label": "Kimi",
+                            "call": {"order": "review", "model": "k3.1-pro", "effort": "high"}}, "code-reviewer")
+
+
+def connected(running: Running, asked: Mapping[str, object], keeper: str) -> None:
+    server = running.server
+    body = {"expected_revision": settings(server)["revision"], **asked}
+    try:
+        answer = server.post("/api/v1/runtime/models/accounts", body, timeout=120)
+    except Refused as refused:
+        say(f"  connecting was refused: {refused}")
+        raise
+    say(f"  connected: {json.dumps(answer, ensure_ascii=False)[:600]}")
+    account, orders = str(answer["account"]), answer["orders"]
+    view = settings(server)
+    assert isinstance(orders, list) and orders, "no order calls the new account"
+    order = next(row for row in view["orders"] if row["name"] == orders[0])
+    at = next(index for index, step in enumerate(order["steps"]) if any(call["account"] == account for call in step["calls"]))
+    asked_step = {**step_of(view, order["name"], at), "accounts": [account]}
+    for name, data in server.events("/api/v1/runtime/models/check", {"steps": [asked_step]}, timeout=180):
+        say(f"  {name}: {json.dumps(data, ensure_ascii=False)[:300]}")
+    say(f"  a message to {keeper}: " + ("; ".join(map(str, ask_a_keeper(running, keeper))) or "no call went out"))
+    print_calls(running)
+    print_settings(settings(server))
+    print_log_problems(server)
+
+
 PARTS: Mapping[str, Callable[[Tools], None]] = {
-    "boot": boot, "connections": connections, "check": check, "turn": turn, "restart": restart,
+    "boot": boot, "connections": connections, "check": check, "turn": turn, "restart": restart, "connect": connect,
+    "dashboard": measure.dashboard, "tui": measure.tui, "faults": faults.planted,
 }
 
 
@@ -270,7 +175,7 @@ def main() -> int:
         try:
             PARTS[name](tools)
             say(f"----- {name}: done in {time.monotonic() - began:.1f} s")
-        except Exception:  # a broken part must not hide the parts after it
+        except Exception:  # noqa: BLE001 - a broken part must not hide the parts after it
             failed.append(name)
             say(traceback.format_exc())
             say(f"----- {name}: FAILED after {time.monotonic() - began:.1f} s")

@@ -531,7 +531,7 @@ let test_modern_discovery_and_request_headers () =
       | "server/discover" -> response
           {|{"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"ttlMs":0,"cacheScope":"private"}}|}
       | "tools/list" -> response
-          {|{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","tools":[{"name":"Hello, 세계","inputSchema":{"type":"object","properties":{"filter":{"type":"object","properties":{"region":{"type":"string","x-mcp-header":"Region"}}}}}}],"ttlMs":0,"cacheScope":"private"}}|}
+          {|{"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","tools":[{"name":"Hello, 세계","inputSchema":{"type":"object","properties":{"filter":{"type":"object","properties":{"region":{"type":"string","x-mcp-header":"Region"},"active":{"type":"boolean","x-mcp-header":"Active"}}}}}}],"ttlMs":0,"cacheScope":"private"}}|}
       | "tools/call" -> response
           (Printf.sprintf {|{"jsonrpc":"2.0","id":%d,"result":{"resultType":"complete","content":[{"type":"text","text":"ok"}]}}|} (request_id body))
       | _ -> response "{}");
@@ -543,7 +543,7 @@ let test_modern_discovery_and_request_headers () =
   in
   check str "modern version" "2026-07-28" (Mcp_client.negotiated_protocol_version client);
   (match Mcp_client.call_tool ~post client ~name:"Hello, 세계"
-           ~arguments:(`Assoc [ "filter", `Assoc [ "region", `String " 서울 " ] ]) with
+           ~arguments:(`Assoc [ "filter", `Assoc [ "active", `Bool false; "region", `String " 서울 " ] ]) with
    | Ok result -> check str "call succeeded" "ok" result.text
    | Error error -> Alcotest.failf "call failed: %s" (Mcp_client.error_to_string error));
   check (Alcotest.list str) "modern flow has no initialize"
@@ -552,6 +552,16 @@ let test_modern_discovery_and_request_headers () =
   check (Alcotest.option str) "encoded name header" (Some "=?base64?SGVsbG8sIOyEuOqzhA==?=") (header_of sent "Mcp-Name");
   check (Alcotest.option str) "nested parameter header"
     (Some (Mcp_transport_protocol.encode_header_value " 서울 ")) (header_of sent "Mcp-Param-Region");
+  check (Alcotest.option str) "second nested header" (Some "false")
+    (header_of sent "Mcp-Param-Active");
+  let before = List.length !sent in
+  List.iter (fun arguments ->
+    match Mcp_client.call_tool ~post client ~name:"Hello, 세계" ~arguments with
+    | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
+    | _ -> Alcotest.fail "ambiguous path reached a remote call")
+    [ `Assoc [ "filter", `Assoc []; "filter", `Assoc [] ]
+    ; `Assoc [ "filter", `Assoc [ "active", `Bool true; "active", `Bool false ] ] ];
+  check Alcotest.int "no send on repeated parent or child" before (List.length !sent);
   check (Alcotest.option str) "version header" (Some "2026-07-28") (header_of sent "MCP-Protocol-Version");
   let _, _, body = List.hd !sent in
   let open Yojson.Safe.Util in

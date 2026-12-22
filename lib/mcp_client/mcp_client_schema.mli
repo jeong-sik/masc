@@ -15,4 +15,5 @@ val matches : t -> Yojson.Safe.t -> bool
     integer and floating point numbers only at exact integral values. *)
 
 val headers : t -> Yojson.Safe.t -> ((string * string) list, string) result
-(** Project arguments through the paths checked at catalog admission. *)
+(** Project arguments through the paths checked at catalog admission.
+    Shared prefixes are visited once. A repeated path member is ambiguous. *)

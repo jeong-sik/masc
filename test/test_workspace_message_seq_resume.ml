@@ -20,17 +20,18 @@ module Paths = Workspace_utils_paths_backend
 module Bootstrap = Workspace_bootstrap
 module Setup = Workspace_utils_backend_setup
 
+let with_store f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs env#fs;
+  Time_compat.set_clock (Eio.Stdenv.clock env);
+  Fun.protect ~finally:(fun () -> Time_compat.clear_clock (); Fs_compat.clear_fs ())
+    (fun () -> Setup.with_scratch_config ~fs:env#fs f)
+
 let with_workspace f =
-  let base = Filename.temp_dir "wsseq" "" in
-  let messages = Filename.concat (Filename.concat base ".masc") "messages" in
-  let rec mkdir_p dir =
-    if not (Sys.file_exists dir) then begin
-      mkdir_p (Filename.dirname dir);
-      try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
-    end
-  in
-  mkdir_p messages;
-  f (Setup.default_config base) messages
+  with_store (fun config ->
+    let messages = Paths.messages_dir config in
+    Unix.mkdir messages 0o700;
+    f config messages)
 
 let file_a_message dir seq =
   let name =
@@ -69,9 +70,9 @@ let test_an_empty_store_starts_at_zero () =
       (Bootstrap.default_workspace_state config).message_seq)
 
 let test_a_missing_store_starts_at_zero () =
-  let base = Filename.temp_dir "wsseq_bare" "" in
-  check int "no messages directory" 0
-    (Bootstrap.default_workspace_state (Setup.default_config base)).message_seq
+  with_store (fun config ->
+    check int "no messages directory" 0
+      (Bootstrap.default_workspace_state config).message_seq)
 
 (* The regression itself: state rebuilt beside a store that already holds
    messages. Before this fix the answer was 0 and the next broadcast was
@@ -103,11 +104,6 @@ let test_a_stray_file_does_not_lift_the_counter () =
    stays broken until someone edits state.json, which is what 2026-08-25
    required. *)
 
-(* State goes through the workspace's own reader and writer. A test that
-   touched the file directly would pass or fail on which storage backend the
-   run happened to pick, and this one picks Memory when there is no Eio fs
-   context. Message files stay on disk because [resume_message_seq] reads the
-   directory itself. *)
 let state_path config = Paths.state_path config
 
 let write_state_with config seq =
@@ -128,6 +124,47 @@ let recorded_seq config path =
       | Some (`Int seq) -> seq
       | Some _ | None -> -1)
   | _ -> -1
+
+let with_memory f =
+  with_workspace (fun config messages ->
+    let backend = Backend.Memory.create () in
+    let config = { config with Setup.backend = Memory backend } in
+    let commit name =
+      let path = Filename.concat messages name in
+      let key = Option.get (Paths.key_of_path config path) in
+      match Backend.Memory.set backend key "{}" with
+      | Ok () -> ()
+      | Error e -> fail (Backend_types.show_error e)
+    in
+    f config messages commit)
+
+let test_resume_after_unmirrored_message () =
+  with_memory (fun config messages commit ->
+    file_a_message messages 12;
+    commit "24_keeper_wmsg-memory_broadcast.json";
+    commit "99_parent/nested_broadcast.json";
+    check int "unmirrored message, no descendant" 24
+      (Bootstrap.default_workspace_state config).message_seq;
+    let path = write_state_with config 6 in
+    Bootstrap.reconcile_message_seq config path;
+    check int "existing state raised" 24 (recorded_seq config path);
+    file_a_message messages 40;
+    check int "rebuilding retains the existing on-disk floor" 40
+      (Bootstrap.default_workspace_state config).message_seq)
+
+let test_recovery_never_drops_below_the_store () =
+  with_workspace (fun config messages ->
+    file_a_message messages 41;
+    Workspace_utils_ops.write_json config (state_path config) (`Assoc [ "message_seq", `Int 3 ]);
+    check int "first number after incomplete state" 42 (Workspace_state.next_seq config))
+
+let test_no_reset_after_a_failed_listing () =
+  with_workspace (fun config messages ->
+    Unix.rmdir messages;
+    Out_channel.with_open_bin messages (fun oc -> output_string oc "unreadable inventory");
+    match Bootstrap.default_workspace_state config with
+    | exception Sys_error _ -> ()
+    | _ -> fail "an unreadable message inventory is not an empty inventory")
 
 let test_boot_lifts_a_counter_that_fell_behind () =
   with_workspace (fun config messages ->
@@ -194,7 +231,6 @@ let test_boot_waits_for_the_state_lock () =
   with_workspace (fun config messages ->
     List.iter (file_a_message messages) [ 2604 ];
     let path = write_state_with config 84 in
-    Eio_main.run @@ fun _env ->
     let release, released = Eio.Promise.create () in
     Eio.Fiber.both
       (fun () ->
@@ -218,7 +254,6 @@ let test_boot_keeps_a_number_issued_while_it_waited () =
   with_workspace (fun config messages ->
     List.iter (file_a_message messages) [ 2604 ];
     let path = write_state_with config 84 in
-    Eio_main.run @@ fun _env ->
     let release, released = Eio.Promise.create () in
     Eio.Fiber.both
       (fun () ->
@@ -243,7 +278,10 @@ let () =
             test_a_name_that_is_not_ours_yields_none
         ] )
     ; ( "resume"
-      , [ test_case "an empty store starts at zero" `Quick
+      , [ test_case "resume above an unmirrored commitment" `Quick test_resume_after_unmirrored_message
+        ; test_case "partial state keeps the store floor" `Quick test_recovery_never_drops_below_the_store
+        ; test_case "a failed listing cannot reset the counter" `Quick test_no_reset_after_a_failed_listing
+        ; test_case "an empty store starts at zero" `Quick
             test_an_empty_store_starts_at_zero
         ; test_case "a missing store starts at zero" `Quick
             test_a_missing_store_starts_at_zero

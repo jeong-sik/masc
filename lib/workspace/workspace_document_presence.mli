@@ -3,3 +3,7 @@
 type t = Present | Absent | Unavailable of string
 
 val local_presence : string -> t
+
+val local_names : string -> (string list, string) result
+(** Preserve directory order. A failed listing is empty only if the path
+    is verifiably absent. A non-directory or broken link is an error. *)

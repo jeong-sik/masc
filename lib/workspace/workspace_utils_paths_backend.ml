@@ -225,7 +225,7 @@ let strip_prefix prefix s =
   else
     s
 
-let list_dir_result config path =
+let directory_entries config path =
   match key_of_path config path with
   | Some key_prefix when not (backend_supports_local_dir config.backend) ->
       let prefix = key_prefix ^ ":" in
@@ -233,19 +233,19 @@ let list_dir_result config path =
       |> Result.map_error Backend_types.show_error
       |> Result.map (List.map (fun key ->
            String.map (function ':' -> '/' | c -> c) (strip_prefix prefix key)))
-  | Some _ | None ->
-      (* Preserve directory order for callers choosing the first entry.
-         [Sys.readdir] erases errno. Only a confirmed absence at observation
-         time makes an unsuccessful enumeration an empty listing. *)
-      match Sys.readdir path with
-      | names -> Ok (Array.to_list names)
-      | exception Sys_error detail ->
-          match Workspace_document_presence.local_presence path with
-          | Absent -> Ok []
-          | Present | Unavailable _ -> Error detail
+  | Some _ | None -> Workspace_document_presence.local_names path
+
+let list_dir_result config path =
+  match config.backend with
+  | FileSystem _ -> directory_entries config path
+  | Memory _ ->
+      (* Prefix lookup includes grandchildren. Only direct entries are
+         names in this directory, as with a local listing. *)
+      directory_entries config path
+      |> Result.map (List.filter (fun name -> name <> "" && not (String.contains name '/')))
 
 let list_dir config path =
-  match list_dir_result config path with
+  match directory_entries config path with
   | Ok entries -> entries
   | Error detail ->
       (* Preserve the legacy name-only reader's behaviour on a directory

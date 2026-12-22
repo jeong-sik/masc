@@ -476,32 +476,8 @@ let current_request_id_of_filename name =
     |> Result.to_option
     |> Option.map Workspace_request_id.to_string
 
-let authoritative_directory_names config directory =
-  match key_of_path config directory with
-  | None ->
-    (try
-       if Fs_compat.is_directory directory
-       then Ok (Sys.readdir directory |> Array.to_list)
-       else Ok []
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn -> Error (Printexc.to_string exn))
-  | Some _ when backend_supports_local_dir config.backend ->
-    (try
-       if Fs_compat.is_directory directory
-       then Ok (Sys.readdir directory |> Array.to_list)
-       else Ok []
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn -> Error (Printexc.to_string exn))
-  | Some key_prefix ->
-    let prefix = key_prefix ^ ":" in
-    backend_list_keys config ~prefix
-    |> Result.map_error Backend_types.show_error
-    |> Result.map (List.map (strip_prefix prefix))
-
 let authoritative_outbox_names config =
-  authoritative_directory_names config (mention_outbox_dir config)
+  list_dir_result config (mention_outbox_dir config)
 
 let read_source_raw config path =
   match key_of_path config path with
@@ -560,7 +536,7 @@ let quarantine_outbox_source config ~name ~reason ~detail ~raw =
       { source_name = name; quarantine_name; reason; detail; raw_sha256 })
 
 let validate_current_message_schema config =
-  match authoritative_directory_names config (messages_dir config) with
+  match list_dir_result config (messages_dir config) with
   | Error detail ->
     Error
       [ { source_name = "<message-store>"
@@ -1055,7 +1031,7 @@ let find_broadcast_message ~recipient ~request_id config ~from_agent ~content =
     | Some _ -> Ok ()
     | None -> Error (Broadcast_policy_rejected "invalid Broadcast request identity") in
   let lookup () =
-    let* names = authoritative_directory_names config (messages_dir config)
+    let* names = list_dir_result config (messages_dir config)
       |> Result.map_error (fun detail -> Broadcast_dependency_unavailable detail) in
     let suffix = "_" ^ request_id ^ committed_message_suffix in
     match List.filter (fun name -> Filename.check_suffix name suffix) names with

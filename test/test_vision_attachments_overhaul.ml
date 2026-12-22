@@ -1432,6 +1432,7 @@ let test_image_siblings_come_from_the_catalog () =
           "gemini_openai"
           "openai-compatible-http"
           "https://generativelanguage.googleapis.com/v1beta/openai"
+      ; provider "own_host" "openai-compatible-http" "https://images.example.com/v1"
       ; {|[models.chat]
 api-name = "gpt-4o"
 max-context = 128000
@@ -1439,6 +1440,12 @@ max-context = 128000
 [models.flash]
 api-name = "gemini-2.5-flash"
 max-context = 1000000
+
+[models.painter]
+api-name = "gpt-image-2"
+max-context = 32000
+[models.painter.capabilities]
+supports-image-output = true
 
 [openai_bare.chat]
 [openai_v1.chat]
@@ -1449,6 +1456,7 @@ max-context = 1000000
 [zai_anthropic.chat]
 [gemini.flash]
 [gemini_openai.flash]
+[own_host.painter]
 |}
       ]
   in

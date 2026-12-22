@@ -391,8 +391,8 @@ val image_generator_candidates :
 val has_image_generator_of :
   runtimes:Runtime_instance.t list -> ?active_runtime:Runtime_instance.t -> unit -> bool
 (** Whether {!image_generator_candidates_of} without a requested id has a
-    target. It stops at the first runtime that has one, so a turn or a page can
-    ask it each time. *)
+    target. It stops at the first target it finds, and looks at every runtime's
+    own image output before any catalog sibling. *)
 
 val has_image_generator : ?active_runtime:Runtime_instance.t -> unit -> bool
 (** {!has_image_generator_of} over the loaded runtime state. *)

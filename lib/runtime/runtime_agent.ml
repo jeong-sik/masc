@@ -1097,8 +1097,8 @@ type catalog_image_model =
   }
 
 (* The answer is the same for every runtime, so a question about all of them
-   asks once: parsing one base URL allocates 24 KB, and a fleet of a hundred
-   runtimes times the catalog's rows came to 100 MB. *)
+   reads the catalog once. Parsing one base URL allocates about 20 KB (uri
+   4.4.0), and every model call asks this question. *)
 let catalog_image_models () =
   match Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ()) with
   | None -> []
@@ -1112,8 +1112,9 @@ let catalog_image_models () =
       (Llm_provider.Model_catalog.provider_entries catalog)
 ;;
 
-(* Image siblings come from catalog data: every catalog image model on the
-   runtime's HTTPS origin, reachable over the runtime's wire kind.
+(* Image siblings come from catalog data: every catalog provider row on the
+   runtime's HTTPS origin, reachable over the runtime's wire kind, whose
+   default model is an image-generation model.
    The request keeps the runtime's own base URL and credentials; only the model,
    provider identity and, for an images endpoint, the request path change. *)
 let derived_sibling_image_targets_of_runtime ~image_models (rt : Runtime_instance.t)
@@ -1179,8 +1180,9 @@ let image_generator_candidates_of
   : image_generator_target list
   =
   let now = Unix.gettimeofday () in
-  let siblings =
-    derived_sibling_image_targets_of_runtime ~image_models:(catalog_image_models ())
+  let image_models = lazy (catalog_image_models ()) in
+  let siblings rt =
+    derived_sibling_image_targets_of_runtime ~image_models:(Lazy.force image_models) rt
   in
   let find_rt id =
     List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes

@@ -18060,6 +18060,56 @@ let error_http_response status message : http_response =
     has_errors = true;
   }
 
+(* RFC the-registry-knows-who-reads-each-field §3.5 「받기」: a request names
+   its document by text or by id, never both. An id is only the key the text
+   is found by; the text then goes through what a [query] goes through. *)
+type request_document = Query_text of string | Document_id of string
+
+let request_document ~query ~document_id =
+  match (query, document_id) with
+  | None, None -> None
+  | Some text, None -> Some (Ok (Query_text text))
+  | None, Some id -> Some (Ok (Document_id id))
+  | Some _, Some _ ->
+      Some
+        (Error
+           (error_http_response `Bad_request
+              "Send either query or documentId, not both"))
+
+let document_error_code = function
+  | Dashboard_graphql_documents.Unknown _ -> "UNKNOWN_DOCUMENT"
+  | Dashboard_graphql_documents.Unavailable _ -> "DOCUMENTS_UNAVAILABLE"
+
+let document_error_response error : http_response =
+  {
+    http_status = `Bad_request;
+    http_payload =
+      Response_json
+        (`Assoc
+           [
+             ( "errors",
+               `List
+                 [
+                   `Assoc
+                     [
+                       ( "message",
+                         `String
+                           (Dashboard_graphql_documents.lookup_error_to_string
+                              error) );
+                       ( "extensions",
+                         `Assoc [ ("code", `String (document_error_code error)) ]
+                       );
+                     ];
+                 ] );
+           ]);
+    has_data = false;
+    has_errors = true;
+  }
+
+let document_query ~find_document = function
+  | Query_text text -> Ok text
+  | Document_id id -> Result.map_error document_error_response (find_document id)
+
 (* RFC the-registry-knows-who-reads-each-field §3.4: layer 3 usage. The
    server installs a sink only when layer 3 is on; without one a request does
    no usage work. A request only hands over what it already holds; the
@@ -18312,17 +18362,32 @@ let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
   |> response_of_http
 
+let string_member fields name =
+  match List.assoc_opt name fields with
+  | None | Some `Null -> Ok None
+  | Some (`String value) -> Ok (Some value)
+  | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _) ->
+      Error (Printf.sprintf "Field %S must be a string" name)
+
 let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client body_str :
-    http_response =
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client
+    ~find_document body_str : http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> error_http_response `Bad_request msg
   | Ok (`Assoc fields) ->
-      (match List.assoc_opt "query" fields with
-       | None | Some `Null ->
-           error_http_response `Bad_request "Missing query field"
-       | Some (`String query) ->
+      (match (string_member fields "query", string_member fields "documentId") with
+       | Error msg, (Ok _ | Error _) | Ok _, Error msg ->
+           error_http_response `Bad_request msg
+       | Ok query, Ok document_id ->
+       match request_document ~query ~document_id with
+       | None ->
+           error_http_response `Bad_request "Missing query or documentId field"
+       | Some (Error response) -> response
+       | Some (Ok document) ->
+       match document_query ~find_document document with
+       | Error response -> response
+       | Ok query ->
            let op_name_res =
              match List.assoc_opt "operationName" fields with
              | None | Some `Null -> Ok None
@@ -18343,19 +18408,17 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
                   ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ?usage_client ~allow_mutations:true ?variables_json ?operation_name ~query
-                  ())
-       | Some _ ->
-           error_http_response `Bad_request "Field \"query\" must be a string")
+                  ()))
   | Ok _ ->
       error_http_response `Bad_request "Request body must be a JSON object"
 
 let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id body_str :
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str :
     response =
   handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id body_str
+    ?board_reader ?reads_attachment ?authz_state ?observer_instance_id ~find_document body_str
   |> response_of_http
 
 module For_testing = struct

@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<4f9c9a06be51ef1959b8c88a8668936b>>
+ * @generated SignedSource<<fc9fcec13e8d0872103e78aab524d7cb>>
+ * @relayHash 6888f18ace1130b367597d011a8de65e
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 0ba3263b44bdfcf9def38700fe70411edd730a462df3e0b77fa963ae50d532ed
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageS3ConnectOutcome = "ALREADY_REGISTERED" | "AUTH_FAILED" | "BUCKET_NOT_FOUND" | "CONNECTED" | "CONNECTION_FAILED" | "ENDPOINT_REFUSED" | "INVALID_CONFIG" | "INVALID_NAME" | "UNCONFIRMED" | "%future added value";
@@ -172,7 +175,7 @@ return {
   },
   "params": {
     "cacheID": "6888f18ace1130b367597d011a8de65e",
-    "id": null,
+    "id": "0ba3263b44bdfcf9def38700fe70411edd730a462df3e0b77fa963ae50d532ed",
     "metadata": {},
     "name": "StorageGrantsRegisterS3Mutation",
     "operationKind": "mutation",

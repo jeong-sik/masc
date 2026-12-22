@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<b9240b5ae62a9f25454b87d2060bbdbf>>
+ * @generated SignedSource<<6e0a38b90e836239ae5178e91e714ff4>>
+ * @relayHash 4068cf5833519cb8215b4b14e18aa4e6
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 777bb0ab1c21a22b8f893a6525efd5c2d89742ab189fd018f026296535bf7f51
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayDockRefusalCode = "CABLE_NOT_FOUND" | "DUPLICATE_CABLE" | "INCOMPATIBLE_PAYLOAD_REFS" | "INVALID_LAYOUT" | "INVALID_PAIR" | "NO_COMPATIBLE_PORTS" | "OPERATOR_AUTHORITY_REQUIRED" | "OUTPUT_ONLY_TARGET" | "OUT_OF_BOUNDS" | "TURNLESS_CYCLE" | "%future added value";
@@ -191,7 +194,7 @@ return {
   },
   "params": {
     "cacheID": "4068cf5833519cb8215b4b14e18aa4e6",
-    "id": null,
+    "id": "777bb0ab1c21a22b8f893a6525efd5c2d89742ab189fd018f026296535bf7f51",
     "metadata": {},
     "name": "PatchbayDockTargetsQuery",
     "operationKind": "query",

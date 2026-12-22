@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<90d73e62489b478ba8ffcf94a7b578c0>>
+ * @generated SignedSource<<770c13db7500fd8f4fa42e14a26ff679>>
+ * @relayHash 68ed228f38569d920d0a958ae4636d4d
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 7e75b3744b1ff50ea1e99fd5198ec96cedf7bab7f0824999c29d76059999ca12
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -188,7 +191,7 @@ const node: ConcreteRequest = {
   },
   "params": {
     "cacheID": "68ed228f38569d920d0a958ae4636d4d",
-    "id": null,
+    "id": "7e75b3744b1ff50ea1e99fd5198ec96cedf7bab7f0824999c29d76059999ca12",
     "metadata": {},
     "name": "HostStorageCardRuntimeObservablesQuery",
     "operationKind": "query",

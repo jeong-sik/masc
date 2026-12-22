@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<c4b2ef96e0dd198f21ab1ec1e464d200>>
+ * @generated SignedSource<<dc0d718cf636834187a0d01674c8e6f2>>
+ * @relayHash d973f267fa0f9c1e1bc0b46e4dc78274
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID f1439f5872f740c2392ad28536980984895752ba7f172a51617813ceb078ff4b
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -233,7 +236,7 @@ return {
   },
   "params": {
     "cacheID": "d973f267fa0f9c1e1bc0b46e4dc78274",
-    "id": null,
+    "id": "f1439f5872f740c2392ad28536980984895752ba7f172a51617813ceb078ff4b",
     "metadata": {},
     "name": "EfficiencyTabCacheStatsQuery",
     "operationKind": "query",

@@ -16,8 +16,8 @@
     "check:unreached": "node scripts/check-unreached-modules.mjs",
     "check:text-sizes": "node scripts/check-text-sizes.mjs",
     "check:phone-media": "node scripts/check-phone-media.mjs",
-    "relay": "relay-compiler --noWatchman",
-    "relay:check": "relay-compiler --noWatchman --validate",
+    "relay": "node scripts/persisted-documents.mjs --create && relay-compiler --noWatchman && node scripts/persisted-documents.mjs",
+    "relay:check": "relay-compiler --noWatchman --validate && node scripts/persisted-documents.mjs --check",
     "preview": "vite preview",
     "preview:lanes": "tsx fixtures/browser-schedules/export.ts",
     "test": "vitest run --config vitest.config.ts --no-file-parallelism --maxWorkers=1",
@@ -75,6 +75,11 @@
     "src": "./src",
     "schema": "../schema.graphql",
     "language": "typescript",
-    "artifactDirectory": "./src/__generated__"
+    "artifactDirectory": "./src/__generated__",
+    "persistConfig": {
+      "file": "./src/__generated__/persisted-documents.json",
+      "algorithm": "SHA256",
+      "include_query_text": true
+    }
   }
 }

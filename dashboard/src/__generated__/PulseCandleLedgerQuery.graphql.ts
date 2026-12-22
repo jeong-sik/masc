@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<738e9a2ca054469224c3e57a9eb4562a>>
+ * @generated SignedSource<<c85fe47b5e9f83efbebf38668b9c4182>>
+ * @relayHash f110e49d4720f4e47284690e2abed028
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 745492bda38f948e595aa57f319969e5fe216e0769b1769d81aff624219a6b8d
 
 import { ConcreteRequest } from 'relay-runtime';
 export type CandleConfigurationState = "DISABLED" | "ENABLED" | "OFF" | "%future added value";
@@ -233,7 +236,7 @@ return {
   },
   "params": {
     "cacheID": "f110e49d4720f4e47284690e2abed028",
-    "id": null,
+    "id": "745492bda38f948e595aa57f319969e5fe216e0769b1769d81aff624219a6b8d",
     "metadata": {},
     "name": "PulseCandleLedgerQuery",
     "operationKind": "query",

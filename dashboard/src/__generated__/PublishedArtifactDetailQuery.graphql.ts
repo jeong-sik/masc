@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<95af179d59e9f9513abd5ca6df6e7978>>
+ * @generated SignedSource<<a9c804247b73f33a8abd81851bace785>>
+ * @relayHash 3b266fc56add3ba8d66948f3b0f1cb99
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 7349b6646f9b683b3eaed2fd3fe0d08d7c0a77fdc3cbe94329c4117a6bbf8462
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PublishedArtifactFormat = "HTML" | "MARKDOWN" | "%future added value";
@@ -439,7 +442,7 @@ return {
   },
   "params": {
     "cacheID": "3b266fc56add3ba8d66948f3b0f1cb99",
-    "id": null,
+    "id": "7349b6646f9b683b3eaed2fd3fe0d08d7c0a77fdc3cbe94329c4117a6bbf8462",
     "metadata": {},
     "name": "PublishedArtifactDetailQuery",
     "operationKind": "query",

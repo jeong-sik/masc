@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -153,6 +154,15 @@ describe('dashboard production bundle preloads', () => {
     expect(allModuleIds.some(isValibotModule)).toBe(true)
     expect(initialModuleIds.some(isValibotModule)).toBe(false)
     expect(allModuleIds.some(isEffectModule)).toBe(false)
+
+    // The persisted documents ship beside the bundle as Relay wrote them, and
+    // the JS names its documents by the SHA-256 of those bytes, the bundle
+    // hash the server computes from the file it serves
+    // (src/core/graphql-document.ts).
+    const shipped = readFileSync(join(outDir, 'persisted-documents.json'))
+    expect(shipped.equals(readFileSync(resolve(__dirname, '__generated__/persisted-documents.json')))).toBe(true)
+    const bundleHash = createHash('sha256').update(shipped).digest('hex')
+    expect(chunks.some(chunk => chunk.code.includes(JSON.stringify(bundleHash)))).toBe(true)
   }, 120_000)
 
   it('does not write a new stamp when bundle generation fails', async () => {

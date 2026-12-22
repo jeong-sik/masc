@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<fb277b751269f01ff7f8e3c0c2efb618>>
+ * @generated SignedSource<<f4691efe8e6e4b9c07b9d5fec77ddfa6>>
+ * @relayHash ceefaa22171bdc5d4ef79bba15d5c259
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID d385486c27486d030f4be6596f4e434051dc0ee0080870df43a7e2b996a35733
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnFailureCause = "ACCOUNT_BUSY" | "AUTHORIZATION_REFUSED" | "CONFIG_INVALID" | "CONTEXT_OVERFLOW" | "FAILED_AFTER_EFFECT" | "HOST_STOPPED" | "INTERNAL" | "INVALID_REQUEST" | "LOCAL_ADMISSION_TIMEOUT" | "NETWORK" | "OPAQUE_INTERNAL" | "PAYMENT_REQUIRED" | "PROVIDER_REPORTED" | "PROVIDER_UNAVAILABLE" | "QUOTA_EXHAUSTED" | "RATE_LIMITED" | "RESPONSE_UNREADABLE" | "RUNTIME_EXHAUSTED" | "SESSION_REFUSED" | "TIMED_OUT" | "TOOL_OR_AGENT" | "%future added value";
@@ -200,7 +203,7 @@ return {
   },
   "params": {
     "cacheID": "ceefaa22171bdc5d4ef79bba15d5c259",
-    "id": null,
+    "id": "d385486c27486d030f4be6596f4e434051dc0ee0080870df43a7e2b996a35733",
     "metadata": {},
     "name": "pulseFailedTurnsQuery",
     "operationKind": "query",

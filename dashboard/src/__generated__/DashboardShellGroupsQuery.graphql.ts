@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<e189f43fea9e8d8872bf933784da3583>>
+ * @generated SignedSource<<1f8705d5722664b0dcf3d56eed3d6d81>>
+ * @relayHash 9c162fad79ba84a9f10cc69dd89cabc1
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID c09b1ce476a92b78ca7a9165fbe731fd9589a0912bc708a5f4c5dd959207b03f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type DashboardShellGroupsQuery$variables = Record<PropertyKey, never>;
@@ -170,7 +173,7 @@ return {
   },
   "params": {
     "cacheID": "9c162fad79ba84a9f10cc69dd89cabc1",
-    "id": null,
+    "id": "c09b1ce476a92b78ca7a9165fbe731fd9589a0912bc708a5f4c5dd959207b03f",
     "metadata": {},
     "name": "DashboardShellGroupsQuery",
     "operationKind": "query",

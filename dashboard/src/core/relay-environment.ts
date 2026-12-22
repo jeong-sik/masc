@@ -1,9 +1,11 @@
 /**
  * Epoch-scoped Relay Environment backed by `core/transport.ts`.
  *
- * - Read queries travel as `GET /graphql?query=...` (weak ETag / 304
+ * - Read queries travel as `GET /graphql?...` (weak ETag / 304
  *   revalidation via `apiGet` + `BROWSER_REVALIDATED_PATHS`), falling back to
  *   `POST /graphql` (`apiMutate`) only when the encoded URL exceeds 7,500 chars.
+ * - A build names the document by id and sends its text when the server
+ *   refuses the id (`./graphql-document`).
  * - Pre-boot `503 server_booting` is handled honestly by `core/transport.ts`
  *   (`ServerBootCard` / `ServerBootPill`), never substituted with an empty payload.
  * - A fresh `Environment` (`RecordSource` + `Store`) is created whenever
@@ -35,6 +37,7 @@ import {
   scheduleForbiddenRoleRecheck,
 } from './auth'
 import { GRAPHQL_CLIENT_HEADERS } from './graphql-client'
+import { BUNDLE_HASH, documentIdOf, sendDocument, type GraphqlDocument } from './graphql-document'
 import { apiGet, apiMutate, type ApiError } from './transport'
 
 /**
@@ -134,8 +137,15 @@ export function buildGraphqlGetPath(
   variables: Variables,
   operationName?: string | null,
 ): string {
-  const params = new URLSearchParams()
-  params.set('query', compactGraphqlQuery(query))
+  return graphqlGetPath({ query: compactGraphqlQuery(query) }, variables, operationName)
+}
+
+function graphqlGetPath(
+  document: { readonly query: string } | { readonly documentId: string },
+  variables: Variables,
+  operationName?: string | null,
+): string {
+  const params = new URLSearchParams(document)
   if (Object.keys(variables).length > 0) {
     params.set('variables', JSON.stringify(variables))
   }
@@ -291,30 +301,36 @@ function executeGraphqlOperation(
     const operationName = params.name || undefined
 
     const isQuery = params.operationKind === 'query'
-    const getPath = isQuery ? buildGraphqlGetPath(queryText, variables, operationName) : null
-    const resolvedGetLength = getPath !== null ? resolveWorkspaceUrl(getPath).length : Number.POSITIVE_INFINITY
-    const useGet = getPath !== null && resolvedGetLength <= GRAPHQL_GET_URL_LIMIT
+    const send = (document: GraphqlDocument) => {
+      const getPath = !isQuery
+        ? null
+        : document.kind === 'id'
+          ? graphqlGetPath({ documentId: document.documentId }, variables, operationName)
+          : buildGraphqlGetPath(document.text, variables, operationName)
+      const resolvedGetLength = getPath !== null ? resolveWorkspaceUrl(getPath).length : Number.POSITIVE_INFINITY
+      const useGet = getPath !== null && resolvedGetLength <= GRAPHQL_GET_URL_LIMIT
 
-    const request = useGet
-      ? apiGet<unknown>(getPath, {
-          cache: noStore ? 'no-store' : 'no-cache',
-          headers: GRAPHQL_CLIENT_HEADERS,
-          signal: controller.signal,
-          timeoutMs,
-          fetchImpl,
-        })
-      : apiMutate<unknown>(
-          'POST',
-          '/graphql',
-          {
-            query: queryText,
-            variables,
-            ...(operationName ? { operationName } : {}),
-          },
-          { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
-        )
+      return useGet
+        ? apiGet<unknown>(getPath, {
+            cache: noStore ? 'no-store' : 'no-cache',
+            headers: GRAPHQL_CLIENT_HEADERS,
+            signal: controller.signal,
+            timeoutMs,
+            fetchImpl,
+          })
+        : apiMutate<unknown>(
+            'POST',
+            '/graphql',
+            {
+              ...(document.kind === 'id' ? { documentId: document.documentId } : { query: document.text }),
+              variables,
+              ...(operationName ? { operationName } : {}),
+            },
+            { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
+          )
+    }
 
-    void request.then(
+    void sendDocument(documentIdOf(params, BUNDLE_HASH), queryText, send).then(
       (result) => {
         if (!active) return
         if (!result.ok) {

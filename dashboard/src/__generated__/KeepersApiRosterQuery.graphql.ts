@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<69b2b43ec7850a81ebd790d7263bb88c>>
+ * @generated SignedSource<<08b4354c7886a078a79d99559b6300ed>>
+ * @relayHash 519094db8ba3d7d78786cbe4cf6d6548
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID 82c8a0b393c3305f08057d7985c4c04a05b09173bab1e2728383754a7284972f
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAttentionState = "BLOCKED" | "CLEAR" | "RETRYING" | "%future added value";
@@ -942,7 +945,7 @@ return {
   },
   "params": {
     "cacheID": "519094db8ba3d7d78786cbe4cf6d6548",
-    "id": null,
+    "id": "82c8a0b393c3305f08057d7985c4c04a05b09173bab1e2728383754a7284972f",
     "metadata": {},
     "name": "KeepersApiRosterQuery",
     "operationKind": "query",

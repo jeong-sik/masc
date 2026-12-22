@@ -70,7 +70,12 @@ val handle_graphql :
     [application/json; charset=utf-8] per GraphQL-over-HTTP under
     {!Server_route.Ready_read_signed_in}. A query runs only for the caller
     that route's gate bound on the request fiber. With no bound caller the
-    answer is 401 and no query runs. *)
+    answer is 401 and no query runs.
+
+    To a request that prefers [application/json], 400 means it did not run:
+    one that ran answers 200, with its errors if it failed. The Dashboard
+    relies on it when it sends a request answered 400 once more
+    (dashboard/src/core/graphql-document.ts). *)
 
 val handle_post_graphql :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit

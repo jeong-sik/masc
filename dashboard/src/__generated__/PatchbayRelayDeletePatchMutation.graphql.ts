@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<0e2ef3e89ac60ddd50891c975b7a84e7>>
+ * @generated SignedSource<<7768fb556d83321b509f3414d0332f3e>>
+ * @relayHash 8f137261bb90454e289049de50516bb9
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID d505d6ff0dd9f06983f5b023575d103cd209eab8e882c48650fc5e5a5d135fe5
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayRelayDeletePatchMutation$variables = {
@@ -139,7 +142,7 @@ return {
   },
   "params": {
     "cacheID": "8f137261bb90454e289049de50516bb9",
-    "id": null,
+    "id": "d505d6ff0dd9f06983f5b023575d103cd209eab8e882c48650fc5e5a5d135fe5",
     "metadata": {},
     "name": "PatchbayRelayDeletePatchMutation",
     "operationKind": "mutation",

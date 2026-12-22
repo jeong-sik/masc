@@ -1,11 +1,14 @@
 /**
- * @generated SignedSource<<a6d1d26d78e1a8776442845cd94e94c5>>
+ * @generated SignedSource<<25fde53bbcde6698214128883da3a841>>
+ * @relayHash 2dd58a9bb7bfb028ccfaa09979e7f996
  * @lightSyntaxTransform
  */
 
 /* tslint:disable */
 /* eslint-disable */
 // @ts-nocheck
+
+// @relayRequestID cc63b71b3c6e7933d8522115433f355766cbb5e4f6a3556a391d5b8f4816822b
 
 import { ConcreteRequest } from 'relay-runtime';
 export type DashboardToolBoundary = "INTERNAL_CORE" | "LANE_ADDON_EXPORT" | "PUBLIC_MCP" | "SPAWNED_AGENT_MCP" | "%future added value";
@@ -202,7 +205,7 @@ return {
   },
   "params": {
     "cacheID": "2dd58a9bb7bfb028ccfaa09979e7f996",
-    "id": null,
+    "id": "cc63b71b3c6e7933d8522115433f355766cbb5e4f6a3556a391d5b8f4816822b",
     "metadata": {},
     "name": "ToolsTabDashboardToolsQuery",
     "operationKind": "query",

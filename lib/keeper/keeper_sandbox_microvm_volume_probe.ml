@@ -9,10 +9,10 @@ open Keeper_sandbox_microvm_work_volume
 let volume_names_of_json = function
   | `List entries ->
     let unique_member key fields =
-      match List.filter (fun (name, _) -> String.equal name key) fields with
-      | [] -> Ok None
-      | [ (_, value) ] -> Ok (Some value)
-      | _ -> Error ("duplicate " ^ key)
+      match String_assoc.find key fields with
+      | Missing -> Ok None
+      | One value -> Ok (Some value)
+      | Duplicate -> Error ("duplicate " ^ key)
     in
     let name_member key fields =
       match unique_member key fields with
@@ -203,8 +203,8 @@ let msb_volume_names_of_json = function
     let rec parse index names = function
       | [] -> Ok (List.rev names)
       | `Assoc fields :: rest ->
-        (match List.filter (fun (key, _) -> String.equal key "name") fields with
-         | [ (_, `String name) ] when not (String.equal (String.trim name) "") ->
+        (match String_assoc.unique "name" fields with
+         | Some (`String name) when not (String.equal (String.trim name) "") ->
            parse (index + 1) (name :: names) rest
          | _ -> malformed index)
       | _ :: _ -> malformed index

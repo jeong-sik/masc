@@ -313,11 +313,11 @@ type network_read_replay =
   | Replay_web_search of Yojson.Safe.t
   | Replay_web_fetch of Yojson.Safe.t
 
-let unique_field key fields =
-  match List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) fields with
-  | [ value ] -> Ok value
-  | [] -> Error (Printf.sprintf "approved network_read input is missing %S" key)
-  | _ -> Error (Printf.sprintf "approved network_read input repeats %S" key)
+let required_network_field key fields =
+  match String_assoc.find key fields with
+  | One value -> Ok value
+  | Missing -> Error (Printf.sprintf "approved network_read input is missing %S" key)
+  | Duplicate -> Error (Printf.sprintf "approved network_read input repeats %S" key)
 ;;
 
 let reject_unknown_network_read_fields fields =
@@ -342,8 +342,8 @@ let network_read_replay_of_gate_input = function
   | `Assoc fields ->
     let open Result.Syntax in
     let* () = reject_unknown_network_read_fields fields in
-    let* capability = unique_field "capability" fields in
-    let* input = unique_field "input" fields in
+    let* capability = required_network_field "capability" fields in
+    let* input = required_network_field "input" fields in
     (match capability with
      | `String "web_search" -> Ok (Replay_web_search input)
      | `String "web_fetch" -> Ok (Replay_web_fetch input)

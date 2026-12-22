@@ -9354,6 +9354,8 @@ for line in sys.stdin:
                 "update": {"sessionUpdate": "usage_update", "used": 23500, "size": 262144}
             }})
         send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+    elif mid is not None:
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
 |}
     muse_journal_session_id
     (Filename.concat (Sys.getcwd ()) muse_journal_fixture)
@@ -9365,10 +9367,11 @@ for line in sys.stdin:
 
 let with_xdg_data_home dir f = with_variable "XDG_DATA_HOME" dir f
 
-(* One prompt to the mock host. Returns the prompt result and the sessions
-   directory under the Keeper HOME the host was given. The server's own
-   XDG_DATA_HOME names another folder, which the host must not use. *)
-let run_muse_prompt ?prior_context_used ~writes_journal ~sends_occupancy () =
+(* The mock host with one session open, and with [pooled] a pool of one
+   worker. [f] is also given the sessions directory under the Keeper HOME the
+   host was given. The server's own XDG_DATA_HOME names another folder, which
+   the host must not use. *)
+let with_muse_session ?(pooled = false) ~writes_journal ~sends_occupancy f =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-muse-usage-" "" in
   let mock_script = Filename.concat tmp "mock_muse.py" in
   let data_home = Filename.concat tmp "server-data" in
@@ -9402,24 +9405,36 @@ let run_muse_prompt ?prior_context_used ~writes_journal ~sends_occupancy () =
             | Ok c -> c
             | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
           in
-          Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
-            let session =
-              match Runtime_acp_client.new_session client ~cwd:tmp () with
-              | Ok s -> s
-              | Error err ->
-                failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
-            in
-            match
-              Runtime_acp_client.prompt
-                client
-                ~session_id:session.session_id
-                ~blocks:[ Runtime_acp_client.Text_block "ping" ]
-                ?prior_context_used
-                ()
-            with
-            | Ok result -> result, sessions_directory
+          if pooled
+          then
+            Domain_pool_ref.set
+              (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+          let finally () =
+            Domain_pool_ref.clear_for_tests ();
+            Runtime_acp_client.close client
+          in
+          Fun.protect ~finally (fun () ->
+            match Runtime_acp_client.new_session client ~cwd:tmp () with
+            | Ok session -> f ~sw ~sessions_directory client ~session_id:session.session_id
             | Error err ->
-              failf "prompt failed: %s" (Runtime_acp_client.error_to_string err))))))
+              failf "new_session failed: %s" (Runtime_acp_client.error_to_string err))))))
+;;
+
+(* One prompt to the mock host. Returns the prompt result and the sessions
+   directory. *)
+let run_muse_prompt ?prior_context_used ?pooled ~writes_journal ~sends_occupancy () =
+  with_muse_session ?pooled ~writes_journal ~sends_occupancy
+    (fun ~sw:_ ~sessions_directory client ~session_id ->
+       match
+         Runtime_acp_client.prompt
+           client
+           ~session_id
+           ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+           ?prior_context_used
+           ()
+       with
+       | Ok result -> result, sessions_directory
+       | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err))
 ;;
 
 (* Kimi Code answers [session/prompt] first and sends the turn's
@@ -9686,6 +9701,87 @@ let test_muse_prompt_reads_its_token_counts_from_the_host_journal () =
     normalized.Runtime_acp_client.input_tokens;
   check int "normalized cache read" 23156
     normalized.Runtime_acp_client.cache_read_input_tokens
+;;
+
+(* How many jobs of [name] the pool has run, as /health reports them under
+   [pool_wait]. *)
+let pool_jobs name =
+  let open Yojson.Safe.Util in
+  Pool_wait.to_json ()
+  |> member (Pool_lane.to_string Pool_lane.Background)
+  |> member "by_name"
+  |> to_list
+  |> List.fold_left
+       (fun total job ->
+          if String.ends_with ~suffix:name (job |> member "name" |> to_string)
+          then total + (job |> member "count" |> to_int)
+          else total)
+       0
+;;
+
+let test_muse_prompt_reads_its_journal_on_the_pool () =
+  let marks () = pool_jobs "Runtime_acp_client.mark_usage_journal" in
+  let reads () = pool_jobs "Runtime_acp_client.usage_of_answered_prompt" in
+  let marks_before = marks () in
+  let reads_before = reads () in
+  let result, _ =
+    run_muse_prompt ~pooled:true ~writes_journal:true ~sends_occupancy:true ()
+  in
+  check int "the journal was marked on the pool" 1 (marks () - marks_before);
+  check int "and read on the pool" 1 (reads () - reads_before);
+  check int "the counts are the journal's" (46670 + 12628)
+    result.Runtime_acp_client.usage.Runtime_acp_client.input_tokens
+;;
+
+(* A Gate pause stops a turn by cancelling the fiber that waits for the
+   prompt, and the session goes on only if a prompt the host has answered still
+   returns. The stop comes here while the answered prompt waits to read its
+   journal: the pool's one worker is held from the moment the prompt is sent
+   until after the stop. The host answers in order, so the prompt's answer is in
+   when a request sent after it returns. *)
+let test_a_stop_waits_for_an_answered_muse_prompt () =
+  with_muse_session ~pooled:true ~writes_journal:true ~sends_occupancy:true
+    (fun ~sw ~sessions_directory:_ client ~session_id ->
+       let sent, prompt_sent = Eio.Promise.create () in
+       let stopped, stop = Eio.Promise.create () in
+       let released, release = Eio.Promise.create () in
+       let hold_the_worker () =
+         Eio.Fiber.fork ~sw (fun () ->
+           Domain_pool_ref.submit_cpu_or_inline ~name:"held worker" (fun () ->
+             Eio.Promise.await released));
+         Eio.Promise.resolve prompt_sent ()
+       in
+       let returned = ref None in
+       let prompt () =
+         returned :=
+           Some
+             (Runtime_acp_client.prompt
+                client
+                ~session_id
+                ~blocks:[ Runtime_acp_client.Text_block "ping" ]
+                ~on_prompt_sent:hold_the_worker
+                ())
+       in
+       (* The worker is released when this ends in a failure too, which would
+          otherwise wait for it and never be reported. *)
+       let stop_once_answered () =
+         Fun.protect ~finally:(Eio.Promise.resolve stop) (fun () ->
+           Eio.Promise.await sent;
+           match Runtime_acp_client.set_mode client ~session_id ~mode_id:"any" with
+           | Ok () -> ()
+           | Error err -> failf "set_mode failed: %s" (Runtime_acp_client.error_to_string err))
+       in
+       Eio.Fiber.both
+         (fun () -> Eio.Fiber.first prompt stop_once_answered)
+         (fun () ->
+            Eio.Promise.await stopped;
+            Eio.Promise.resolve release ());
+       match !returned with
+       | Some (Ok result) ->
+         check int "with the counts of its journal" (46670 + 12628)
+           result.Runtime_acp_client.usage.Runtime_acp_client.input_tokens
+       | Some (Error err) -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+       | None -> fail "the stop dropped a prompt the host had answered")
 ;;
 
 let test_muse_prompt_without_occupancy_counts_the_session_from_its_journal () =
@@ -10123,6 +10219,10 @@ let () =
     ; ( "muse_usage_journal"
       , [ test_case "prompt reads its token counts from the host journal" `Quick
             test_muse_prompt_reads_its_token_counts_from_the_host_journal
+        ; test_case "with a pool in the process the journal is read on it" `Quick
+            test_muse_prompt_reads_its_journal_on_the_pool
+        ; test_case "a stop waits for the journal of an answered prompt" `Quick
+            test_a_stop_waits_for_an_answered_muse_prompt
         ; test_case "prompt without occupancy counts the session from its journal" `Quick
             test_muse_prompt_without_occupancy_counts_the_session_from_its_journal
         ; test_case "prompt without a journal keeps the reply and says why" `Quick

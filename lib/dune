@@ -331,6 +331,7 @@
   masc.build_version
   time_compat
   fs_compat
+  fd_read_exact
   dated_jsonl
   masc_http_client
   masc_keeper_identity

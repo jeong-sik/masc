@@ -6,6 +6,7 @@
   eio
   eio.unix
   eio_main
+  fd_read_exact
   masc.masc_backend
   masc.masc_workspace
   masc.masc_process

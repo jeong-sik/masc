@@ -455,7 +455,8 @@ val install_sound_keep : int option -> unit
 (** [Some n] ([n > 0]): the most samples one observation can carry. Samples
     wait for the next observation, and older ones past [n] could never be
     sent, so a run drops them; the next clip then starts later and shows the
-    gap. [None] keeps every sample until it is read. The worker installs its
+    gap. [Some n] with [n <= 0] empties the waiting samples. [None] keeps
+    every sample until it is read. The worker installs its
     reply limit's count; nothing else changes. *)
 
 val sound_samples : sound_clip -> int

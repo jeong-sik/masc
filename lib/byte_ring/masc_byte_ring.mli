@@ -1,0 +1,20 @@
+(** A rolling byte suffix for a single writer. Callers serialize access. *)
+
+type t
+
+val create : unit -> t
+val length : t -> int
+
+val append : t -> limit:int -> bytes -> pos:int -> len:int -> unit
+(** Copy a slice and retain only the newest [limit] bytes of the result.
+    The limit may change on any append. Growth does not restore a dropped
+    prefix. [limit] must be in [0 .. Sys.max_string_length]. *)
+
+val blit : t -> bytes -> int -> unit
+(** Copy the retained bytes in stream order at the given offset. *)
+
+val contents : t -> string
+(** An immutable snapshot, independent of later writes. *)
+
+val clear : t -> release:bool -> unit
+(** Drop the contents, optionally releasing the backing buffer too. *)

@@ -182,16 +182,7 @@ let key_to_string : key -> string = function
 
 type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }
 
-(* The sound a machine makes, from when its recording began. Every frame run
-   hands the core's new samples to [pending]; an observation seals them into
-   the clip of the change count it reads, so one count names one sound.
-   [taken] counts every sample handed over, sealed or not. *)
-type recorder = {
-  sound_origin : int;
-  mutable taken : int;
-  pending : Buffer.t;
-  mutable sealed : (int * sound_clip) option;
-}
+type recorder = sound_clip Machine_pcm.t
 
 type machine = {
   m : Msx.t;
@@ -636,7 +627,9 @@ let sound_rate =
    never changes the machine's path. *)
 let start_sound m =
   Msx.start_audio m ~rate:sound_rate;
-  { sound_origin = Msx.frame_number m; taken = 0; pending = Buffer.create 0; sealed = None }
+  let origin = Msx.frame_number m in
+  Machine_pcm.create ~clip:(fun ~first_sample ~pcm ->
+    { origin; first_sample; rate = sound_rate; pcm })
 ;;
 
 (* The most samples one observation can carry, from the worker's reply limit.
@@ -644,38 +637,13 @@ let start_sound m =
 let sound_keep : int option Atomic.t = Atomic.make None
 let install_sound_keep keep = Atomic.set sound_keep keep
 
-(* The samples frames made wait for the next observation. Waiting samples
-   older than one observation can carry go now: no reply could send them,
-   and [taken] still counts them, so the next clip's [first_sample] shows the
-   gap. *)
-let record_sound m (r : recorder) =
+let record_sound m recorder =
   match Msx.take_audio m with
-  | Some pcm ->
-    Buffer.add_bytes r.pending pcm;
-    r.taken <- r.taken + (Bytes.length pcm / 2);
-    (match Atomic.get sound_keep with
-     | Some keep when Buffer.length r.pending > 2 * keep ->
-       let newest = Buffer.sub r.pending (Buffer.length r.pending - (2 * keep)) (2 * keep) in
-       Buffer.reset r.pending;
-       Buffer.add_string r.pending newest
-     | Some _ | None -> ())
+  | Some pcm -> Machine_pcm.record recorder ~keep:(Atomic.get sound_keep) pcm
   | None -> invalid_arg "Msx_lane: a machine's sound starts when the machine is made"
 ;;
 
-(* The clip of change count [count]: what the machine played since the last
-   clip was sealed. A second observation of the same count gets the same
-   clip. *)
-let seal_sound (r : recorder) ~count =
-  match r.sealed with
-  | Some (sealed, clip) when sealed = count -> clip
-  | Some _ | None ->
-    let pcm = Buffer.contents r.pending in
-    Buffer.reset r.pending;
-    let clip = { origin = r.sound_origin; first_sample = r.taken - (String.length pcm / 2);
-                 rate = sound_rate; pcm } in
-    r.sealed <- Some (count, clip);
-    clip
-;;
+let seal_sound = Machine_pcm.seal
 
 (* An FM-PAC with blank SRAM, from bytes [read_fmpac] already had the core
    accept. Each load gets its own: the core shares the cartridge with the
@@ -1093,10 +1061,10 @@ let live_with_sound () =
       Some (mark, frame_of st, seal_sound st.sound ~count:mark.count))
 ;;
 
-let sound_samples clip = String.length clip.pcm / 2
+let sound_samples clip = Machine_pcm.samples clip.pcm
 
 let sound_wav clip =
-  Bytes.to_string (Msx.wav_header ~rate:clip.rate ~data_bytes:(String.length clip.pcm)) ^ clip.pcm
+  Machine_pcm.wav ~header:Msx.wav_header ~rate:clip.rate clip.pcm
 ;;
 
 (* --- RAM 인트로스펙션 — 상태 센서 ---------------------------------------

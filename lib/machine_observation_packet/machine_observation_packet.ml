@@ -41,8 +41,8 @@ module Wav = struct
   let fmt_chunk_bytes = 16
   let pcm_format = 1
   let mono = 1
-  let bits_per_sample = 16
-  let bytes_per_sample = bits_per_sample / 8
+  let bits_per_sample = Machine_pcm.bits_per_sample
+  let bytes_per_sample = Machine_pcm.bytes_per_sample
 
   let read bytes =
     let length = String.length bytes in

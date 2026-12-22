@@ -63,12 +63,21 @@ let load_owned_toml ~dir ~filename =
   | Error err -> Error (Fs_compat.owned_regular_file_read_error_to_string err)
 ;;
 
+module File_version = File_version_cache.Strict
+
+(* A declaration file as a listing finds it. [version] is [None] for an entry
+   that is not a regular file. *)
+type listed =
+  { id : string
+  ; version : File_version.version option
+  }
+
 type dir_scan =
   | Dir_missing
-  | Dir_entries of string list
+  | Dir_entries of listed list
   | Dir_rejected
 
-let scan_owned_toml_ids dir =
+let scan_owned_toml dir =
   let dir = normalize_dir dir in
   match Fs_compat.inspect_owned_directory_chain ~ownership_root:dir dir with
   | Ok Fs_compat.Owned_directory_missing -> Dir_missing
@@ -77,16 +86,57 @@ let scan_owned_toml_ids dir =
     (match Fs_compat.read_owned_directory ~ownership_root:dir dir with
      | Error _ -> Dir_rejected
      | Ok entries ->
-       let ids =
-         List.filter_map
-           (fun entry ->
-             if not (Filename.check_suffix entry ".toml") then None
-             else
-               let id = Filename.remove_extension entry in
-               if is_valid_id id then Some id else None)
-           entries
-       in
-       Dir_entries ids)
+       Dir_entries
+         (List.filter_map
+            (fun entry ->
+              if not (Filename.check_suffix entry ".toml") then None
+              else
+                let id = Filename.remove_extension entry in
+                if is_valid_id id
+                then Some { id; version = File_version.lstat_regular (Filename.concat dir entry) }
+                else None)
+            entries))
+;;
+
+(* Everything [all] reads from, as one look at the directories finds it. *)
+type look =
+  { overrides : dir_scan
+  ; identity : dir_scan
+  ; client_setup : dir_scan
+  }
+
+(* One system-thread call for the three directories, and no file opened. A
+   call for each file would wait its turn once for each file. *)
+let look dirs =
+  let scan = Option.fold ~none:Dir_missing ~some:scan_owned_toml in
+  Eio_guard.run_in_systhread ~label:"identity declaration files" (fun () ->
+    { overrides = scan (Some dirs.overrides_dir)
+    ; identity = scan dirs.identity_dir
+    ; client_setup = scan dirs.client_setup_dir
+    })
+;;
+
+let same_file a b =
+  String.equal a.id b.id
+  &&
+  match a.version, b.version with
+  | Some a, Some b -> File_version.same_version a b
+  | None, (Some _ | None) | Some _, None -> false
+;;
+
+let same_scan a b =
+  match a, b with
+  | Dir_missing, Dir_missing -> true
+  | Dir_entries a, Dir_entries b -> List.equal same_file a b
+  | Dir_missing, (Dir_entries _ | Dir_rejected)
+  | Dir_entries _, (Dir_missing | Dir_rejected)
+  | Dir_rejected, (Dir_missing | Dir_entries _ | Dir_rejected) -> false
+;;
+
+let same_look a b =
+  same_scan a.overrides b.overrides
+  && same_scan a.identity b.identity
+  && same_scan a.client_setup b.client_setup
 ;;
 
 (* [Provider.load] requires the declared id to match this filename.
@@ -232,40 +282,55 @@ let promote_file_edit ~overrides_dir ~client_setup_dir ~file ~embedded:_ ~edited
                     Not_promotable { reason = Fs_compat.atomic_replace_failure_to_string failure }))))
 ;;
 
+let embedded_ids = List.map fst embedded_keys
+
+let read_all dirs found =
+  let ids = function
+    | Dir_entries listed -> List.map (fun file -> file.id) listed
+    | Dir_missing | Dir_rejected -> []
+  in
+  let empty = function
+    | Dir_missing | Dir_entries [] -> true
+    | Dir_entries (_ :: _) | Dir_rejected -> false
+  in
+  embedded_ids @ ids found.identity @ ids found.overrides
+  |> List.sort_uniq String.compare
+  |> List.filter_map
+       (resolve_id ~dirs:(Some dirs) ~skip_overrides:(empty found.overrides)
+          ~skip_identity:(empty found.identity))
+;;
+
+type kept =
+  { dirs : runtime_dirs
+  ; found : look
+  ; declarations : declaration list
+  }
+
+let kept : kept option Atomic.t = Atomic.make None
+
+let is_declared = function
+  | Declared _ -> true
+  | Unreadable _ -> false
+;;
+
 let all () =
-  let dirs = Atomic.get runtime_dirs_cell in
-  let embedded_ids = List.map fst embedded_keys in
-  match dirs with
+  match Atomic.get runtime_dirs_cell with
   | None ->
     List.filter_map
       (resolve_id ~dirs:None ~skip_overrides:true ~skip_identity:true)
       embedded_ids
-  | Some d ->
-    let overrides_scan = scan_owned_toml_ids d.overrides_dir in
-    let identity_scan =
-      match d.identity_dir with
-      | None -> Dir_missing
-      | Some dir -> scan_owned_toml_ids dir
-    in
-    let ids_of_scan = function
-      | Dir_entries ids -> ids
-      | Dir_missing | Dir_rejected -> []
-    in
-    let skip_overrides =
-      match overrides_scan with
-      | Dir_missing | Dir_entries [] -> true
-      | Dir_entries (_ :: _) | Dir_rejected -> false
-    in
-    let skip_identity =
-      match identity_scan with
-      | Dir_missing | Dir_entries [] -> true
-      | Dir_entries (_ :: _) | Dir_rejected -> false
-    in
-    let all_ids =
-      embedded_ids @ ids_of_scan identity_scan @ ids_of_scan overrides_scan
-      |> List.sort_uniq String.compare
-    in
-    List.filter_map (resolve_id ~dirs ~skip_overrides ~skip_identity) all_ids
+  | Some dirs ->
+    (* The look comes before the read. A file that changes in between is not
+       the one the look found, so the next call reads again. *)
+    let found = look dirs in
+    (match Atomic.get kept with
+     | Some kept when kept.dirs == dirs && same_look kept.found found -> kept.declarations
+     | Some _ | None ->
+       let declarations = read_all dirs found in
+       (* What kept a file from being read can pass without the file changing. *)
+       if List.for_all is_declared declarations
+       then Atomic.set kept (Some { dirs; found; declarations });
+       declarations)
 ;;
 
 let find wanted =

@@ -2375,6 +2375,7 @@ type service_state =
    not a call to a provider. Read once for the turn, not once per
    provider. *)
 let service_states ~base_path ~keeper_name =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let switched_off = Keeper_identity_switch.disabled_providers_for_keeper ~base_path ~keeper_name in
   let attached ~provider ~choice accounts =
     (* Each account's catalog, read once. One that does not read is

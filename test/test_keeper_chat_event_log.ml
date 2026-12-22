@@ -1825,8 +1825,9 @@ let test_a_model_call_sent_again_is_readable () =
   let base_dir = temp_base_path "keeper-autonomous-resent" in
   Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
     Eio_main.run (fun _ ->
+      Eio.Switch.run @@ fun sw ->
       let turn_ref = Ids.Turn_ref.make ~trace_id:"resent-trace" ~absolute_turn:1 in
-      let stream = Stream.create ~base_path:base_dir ~keeper_name:"k" ~turn_ref in
+      let stream = Stream.create ~sw ~base_path:base_dir ~keeper_name:"k" ~turn_ref in
       Stream.on_tool_stream_observation stream
         (Masc.Keeper_hooks_agent_core.Runtime_attempt_started
            {runtime_id="http:test"; lane_attempt_index=0; checkpoint_owner=Runtime_execution.Masc_agent_core});
@@ -1835,7 +1836,8 @@ let test_a_model_call_sent_again_is_readable () =
         [ Connected; message "cut"
         ; ContentBlockDelta {index=0; delta=ThinkingDelta "half a thought\n"}
         ; Connected; message "again"
-        ; ContentBlockDelta {index=0; delta=TextDelta "answer\n"} ];
+        ; ContentBlockDelta {index=0; delta=TextDelta "answer\n"}
+        ; ContentBlockStop {index=0} ];
       let entries = read_ok (L.read_journal_path_result
         (L.turn_journal_path ~base_dir ~keeper_name:"k" ~turn_ref)) in
       let shown = List.filter_map (fun (entry : L.journaled_event) ->
@@ -1848,7 +1850,7 @@ let test_a_model_call_sent_again_is_readable () =
         | _ -> None) entries in
       Stream.finish stream Stream.Cancelled;
       Alcotest.(check (list string)) "the cut thinking, then the second response"
-        ["thinking"; "0 ended"; "1:answer\n"] shown))
+        ["thinking"; "0 ended"; "1:answer\n"; "1 ended"] shown))
 ;;
 
 let test_text_owner_codec () =

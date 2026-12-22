@@ -331,6 +331,61 @@ let test_counted_reset =
     (bridged_texts base_path ~existing_messages:[])
 ;;
 
+(* A turn that used tools is handed over as it was said: what was asked, then
+   the reply with the tools under it. The tools of a turn that never replied
+   come after what was asked. *)
+let test_a_turn_with_tools_keeps_its_order =
+  with_workspace
+  @@ fun base_path ->
+  let history = history base_path in
+  let use_a_tool n =
+    Keeper_context_runtime.persist_tool_observation
+      ~keeper_name
+      ~turn_ref:(turn n)
+      history
+      ~tool_name:"masc_tasks"
+      ~outcome:Tool_result.Ok
+  in
+  let note n =
+    Printf.sprintf
+      "[Official-client turn %s tool observations: masc_tasks (ok)]"
+      (Ids.Turn_ref.to_string (turn n))
+  in
+  let said (message : Agent_core.Types.message) =
+    ( Agent_core.Types.role_to_string message.role
+    , List.map
+        (fun block -> String.trim (Agent_core.Types.text_of_content [ block ]))
+        message.content )
+  in
+  start base_path;
+  ask history 1;
+  use_a_tool 1;
+  reply history 1;
+  answered base_path 1;
+  close_turn base_path 1 Turn_log.Completed;
+  ask history 2;
+  use_a_tool 2;
+  answered base_path 2;
+  close_turn base_path 2 Turn_log.Errored;
+  use_a_tool 3;
+  answered base_path 3;
+  close_turn base_path 3 Turn_log.Errored;
+  match bridged base_path ~existing_messages:[] with
+  | Error error -> fail (Bridge.bridge_load_error_to_string error)
+  | Ok messages ->
+    check
+      (list (pair string (list string)))
+      "each turn's question comes before its answer"
+      [ "user", [ "ask 1" ]
+      ; "assistant", [ "reply 1"; note 1 ]
+      ; "user", [ "ask 2" ]
+      ; "assistant", [ note 2 ]
+      ; "user", [ "[Official-client turn]" ]
+      ; "assistant", [ note 3 ]
+      ]
+      (List.map said messages)
+;;
+
 (* (d) A turn log line that does not decode refuses the bridge. It is not
    passed over. *)
 let test_undecodable_line =
@@ -976,6 +1031,8 @@ let () =
         ; test_case "a session resumes after another session" `Quick
             test_resume_after_another_session
         ; test_case "a counted reset drops earlier turns" `Quick test_counted_reset
+        ; test_case "a turn with tools keeps its order" `Quick
+            test_a_turn_with_tools_keeps_its_order
         ; test_case "an undecodable turn log line refuses" `Quick test_undecodable_line
         ; test_case "a session without a ledger line" `Quick test_session_without_a_ledger_line
         ; test_case "each turn once, in the order it first closed" `Quick

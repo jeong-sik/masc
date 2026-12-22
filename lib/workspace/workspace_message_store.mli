@@ -23,20 +23,29 @@ val committed_names :
     store. The empty set needs no listing. A repeated request never elects
     one of its rows. Read the selected document again before using it. *)
 
+val routing_for_delivery : Masc_domain.message -> Masc_domain.broadcast_routing
+(** Legacy producer-stamped text predates explicit alias routing. *)
+
 val outbox_dirname : string
 val with_delivery_lock : config -> unavailable:(string -> 'a) -> (unit -> 'a) -> 'a
-(** Serialize addressed submissions and recovery per workspace. On disk,
-    the same file lock spans processes. Memory uses only the local mutex.
+(** Serialize addressed submissions and recovery per workspace. Memory
+    writers publish local mirrors under the same process and file locks.
     Lock acquisition errors take [unavailable] without running the body. *)
+
+val confirm_fresh_request : config -> request_id:string -> (unit, string) result
+(** Under the publication lock, a Memory miss alone cannot authorize a new
+    producer request. An existing disk claim must remain with its store. *)
 
 val with_delivery_mutex : config -> (unit -> 'a) -> 'a
 (** Local admission for retention, which independently checks the marker
     and the identity and bytes of the old document before removal. *)
 
-val create_receipt :
-  config -> string -> Yojson.Safe.t -> (Workspace_utils_ops.write_json_commit, string) result
-(** Restore a missing receipt while holding the delivery lock. A competing
-    receipt is never a replacement target. *)
+val restore_receipt :
+  config -> Masc_domain.message -> Yojson.Safe.t ->
+  (Masc_domain.message * Workspace_utils_ops.write_json_commit, string) result
+(** Under the delivery lock, restore the missing receipt from its marker.
+    Return the actual receipt, which may have bound an exact target on disk
+    before the marker advanced. A competing claim prevents recovery. *)
 
 val filename : string -> string
 val file : config -> string -> string
@@ -48,6 +57,47 @@ type rejection =
   | Request_identity_mismatch
 
 type entry = (Masc_domain.message, rejection * string) result
+
+val message_file : config -> Masc_domain.message -> string
+
+val bind_exact :
+  config -> recipient:Keeper_id.Keeper_name.t -> source:[ `Marker | `Receipt ] ->
+  Masc_domain.message -> (Masc_domain.message, string) result
+(** Bind a matching legacy retry under the delivery lock. Confirm the
+    committed receipt before advancing its marker. An interrupted pair
+    must complete this transition before Keeper intake. *)
+
+val restore_marker :
+  config -> Masc_domain.message -> (Workspace_utils.write_json_commit, string) result
+(** Recreate a missing marker from a unique pending receipt with a known
+    Keeper. Never infer a prior assignment from today's alias registry. *)
+
+val pending_owner :
+  config -> request_id:string ->
+  (Masc_domain.message * [ `Assigned of Keeper_id.Keeper_name.t
+                         | `Assign of (Keeper_id.Keeper_name.t -> (unit, string) result) ],
+   string) result
+(** Under the delivery lock, bind a text request before intake. The marker
+    owns the decision. The committed message records the same owner so that
+    terminal retries and conditional cleanup outlive marker retirement. *)
+
+val receipt_owner :
+  config -> request_id:string -> seq:int -> from_agent:string ->
+  (Keeper_id.Keeper_name.t option, string) result
+
+val settle :
+  config -> Masc_domain.message -> Masc_domain.message_mention_delivery ->
+  (Workspace_utils.write_json_commit, string) result
+(** Transition the observed pending row while preserving its addressing evidence. *)
+
+val confirm_assignment : config -> Masc_domain.message -> (unit, string) result
+(** A pending owner can precede the receipt update. A settled message
+    and its marker must agree about the assignment. *)
+
+val read_outbox_document :
+  config -> request_id:string -> ((Masc_domain.message * Yojson.Safe.t) option, string) result
+(** Keep the actual envelope, including the resolved owner, when rebuilding
+    a missing committed receipt from a validated marker. *)
 
 val read_outbox : config -> request_id:string -> (Masc_domain.message option, string) result
 (** Use the identical filename, schema and sequence checks for a retry. *)

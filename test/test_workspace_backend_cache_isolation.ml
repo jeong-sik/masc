@@ -654,6 +654,36 @@ let disputed_predecessor config =
     ignore (send third "@gamma independent");
     check (list string) "unrelated recipient can proceed" [third] !wakes)
 
+let tied_pending_requests config =
+  let module B = Workspace_broadcast in
+  let called = ref [] in
+  let first = "wmsg-" ^ String.make 32 'a' and second = "wmsg-" ^ String.make 32 'b' in
+  let previous = B.For_testing.replace_on_broadcast_mention (fun receipt ->
+    called := receipt.request_id :: !called;
+    B.Deferred Handler_unavailable) in
+  Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention previous) (fun () ->
+    let send request_id = B.broadcast_once ~request_id config
+        ~from_agent:"sender" ~content:"@alpha one slot" |> Result.get_ok in
+    ignore (send first);
+    let original = match Workspace.get_all_messages_raw config ~since_seq:0 with
+      | [message] -> message
+      | _ -> fail "one pending row" in
+    let copy = Masc_domain.message_to_yojson {original with request_id = second} in
+    let marker = Filename.concat
+      (Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname)
+      (second ^ ".json") in
+    let committed = Filename.concat (Workspace_utils.messages_dir config)
+        (Printf.sprintf "%09d_sender_%s%s" original.seq second Workspace_utils.committed_message_suffix) in
+    List.iter (fun path -> Workspace_utils.write_json_result config path copy |> Result.get_ok)
+      [marker; committed];
+    called := [];
+    let outcome = send second in
+    check (list string) "only the earlier request runs on retry" [first] !called;
+    check bool "second waits" true (outcome.mention_delivery = B.Deferred Predecessor_pending);
+    called := [];
+    ignore (B.reconcile_pending_mentions config |> Result.get_ok);
+    check (list string) "full reconciliation chooses the same predecessor" [first] !called)
+
 let dispute_cases =
   List.concat_map (fun (name, conflict) ->
     [ test_case (name ^ " in memory") `Quick (fun () -> gc_with_memory (disputed_marker conflict))
@@ -792,6 +822,9 @@ let () =
       [ test_case "terminal replay in memory" `Quick (fun () -> gc_with_memory terminal_replay)
       ; test_case "terminal replay on disk" `Quick
           (fun () -> with_workspace (fun _ config -> terminal_replay config))
+      ; test_case "same sequence in memory" `Quick (fun () -> gc_with_memory tied_pending_requests)
+      ; test_case "same sequence on disk" `Quick
+          (fun () -> with_workspace (fun _ config -> tied_pending_requests config))
       ; test_case "disputed ordering in memory" `Quick (fun () -> gc_with_memory disputed_predecessor)
       ; test_case "disputed ordering on disk" `Quick
           (fun () -> with_workspace (fun _ config -> disputed_predecessor config))

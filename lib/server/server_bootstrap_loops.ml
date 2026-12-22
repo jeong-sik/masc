@@ -292,7 +292,7 @@ let direct_user_index ~base_path ~keeper_name ~delivery_key message_id =
   if Keeper_chat_observation_index.contains_direct_user ~message_id ~delivery_key index
   then Some index else None
 
-let confirm_workspace_mention ~base_path ~recipient ~request_id =
+let prior_workspace_mention ~base_path ~recipient ~request_id =
   let open Result.Syntax in
   let keeper_name = Keeper_id.Keeper_name.to_string recipient in
   let* request_id = Keeper_chat_delivery_identity.Request_id.of_string request_id in
@@ -301,8 +301,15 @@ let confirm_workspace_mention ~base_path ~recipient ~request_id =
   match row with
   | Some message_id when Option.is_some
       (direct_user_index ~base_path ~keeper_name ~delivery_key message_id) ->
-    Ok ()
-  | Some _ | None -> Error "Direct intake at the named Keeper could not be confirmed"
+    Ok true
+  | Some _ -> Error "Direct intake at the named Keeper could not be confirmed"
+  | None -> Ok false
+;;
+
+let confirm_workspace_mention ~base_path ~recipient ~request_id =
+  let open Result.Syntax in
+  let* received = prior_workspace_mention ~base_path ~recipient ~request_id in
+  if received then Ok () else Error "Direct intake at the named Keeper could not be confirmed"
 ;;
 
 (* A current alias lookup only identifies a possible owner. A terminal
@@ -315,8 +322,48 @@ let primary_intake ~base_path ~keeper_name ~delivery_key ~outcome append =
   | Rejected _ -> Ok None
   | Pending | Deferred _ | Passive -> Result.map Option.some (append ())
 
-let deliver_broadcast_mention
-      ~config
+let as_target result = Result.map (fun target -> `Target target) result
+
+let resolve_delivery ~config ~(delivery : Workspace_broadcast.broadcast_delivery) target =
+  let open Result.Syntax in
+  let resolve () = resolve_primary_recipient ~config ~routing:delivery.routing target in
+  let unavailable detail = Workspace_broadcast.Workspace_status_unavailable, detail in
+  let selected keeper =
+    let* current = resolve_selected_keeper config keeper in
+    match current with
+    | Some _ -> Ok (`Target current)
+    | None ->
+        (* A removed Keeper cannot wake or release the request to a new
+           alias owner. Only its original direct intake can acknowledge it. *)
+        let+ accepted = prior_workspace_mention ~base_path:config.Workspace.base_path
+            ~recipient:keeper ~request_id:delivery.request_id
+          |> Result.map_error (fun detail -> Workspace_broadcast.Intake_store_unavailable, detail) in
+        if accepted then `Already_received else `Target None
+  in
+  match delivery.mention_delivery, delivery.routing with
+  | Pending, _ ->
+      let* pending = Workspace_mention_intake.pending config delivery |> Result.map_error unavailable in
+      (match pending with
+       | Assigned keeper -> selected keeper
+       | Unassigned assign ->
+           let* current = resolve () in
+           match current with
+           | None -> Ok (`Target None)
+           | Some (name, _) ->
+               let* keeper = Keeper_id.Keeper_name.of_string name
+                 |> Result.map_error (fun _ -> unavailable "invalid resolved Keeper") in
+               let+ () = assign keeper |> Result.map_error unavailable in
+               `Target current)
+  | (Accepted | Already_accepted), Resolve_mentions _ ->
+      (match Workspace_mention_intake.confirmed config delivery with
+       | Ok (Some owner) -> as_target (resolve_selected_keeper config owner)
+       | Ok None -> as_target (resolve ())
+       | Error detail -> Error (unavailable detail))
+  | (Accepted | Already_accepted), (Exact_keeper | Routing_unrecorded)
+  | (Rejected _ | Deferred _ | Passive), _ -> as_target (resolve ())
+
+let deliver_broadcast_mention_with
+      ~resolve ~config
       ~base_path
       ~is_running
       ~is_registered_keeper
@@ -331,18 +378,19 @@ let deliver_broadcast_mention
       |> Result.map (fun request_id ->
         Keeper_chat_delivery_identity.Workspace_message request_id)
     in
-    (match resolve_primary_recipient ~config ~routing:delivery.routing requested_target with
+    (match resolve ~config ~delivery requested_target with
      | Error (reason, message) ->
        Log.Keeper.error
          "broadcast mention target metadata is unavailable; delivery deferred keeper=%s request_id=%s seq=%d: %s"
          requested_target delivery.request_id delivery.seq message;
        Workspace_broadcast.Deferred reason
-     | Ok None ->
+     | Ok `Already_received -> Workspace_broadcast.Already_accepted
+     | Ok (`Target None) ->
        Log.Keeper.warn
          "broadcast mention target is a name no persisted Keeper answers to; delivery rejected keeper=%s request_id=%s seq=%d"
          requested_target delivery.request_id delivery.seq;
        Workspace_broadcast.Rejected Workspace_broadcast.Target_not_configured
-     | Ok (Some (target, meta)) ->
+     | Ok (`Target (Some (target, meta))) ->
        (match Keeper_identity.Keeper_id.of_string target, delivery_key with
         | None, _ ->
           Log.Keeper.error
@@ -497,6 +545,13 @@ let deliver_broadcast_mention
                "broadcast mention intake deferred; wake suppressed keeper=%s request_id=%s seq=%d: %s"
                target delivery.request_id delivery.seq message;
              Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable)))
+
+(* The standalone intake tests supply a synthetic delivery with no
+   workspace outbox. Runtime dispatch always uses [resolve_delivery]. *)
+let deliver_broadcast_mention =
+  deliver_broadcast_mention_with ~resolve:(fun ~config
+      ~(delivery : Workspace_broadcast.broadcast_delivery) target ->
+    as_target (resolve_primary_recipient ~config ~routing:delivery.routing target))
 
 let append_workspace_message_to_recipient ~base_path ~sender_authority
     (delivery : Workspace_broadcast.broadcast_delivery) ~keeper_name =
@@ -662,7 +717,7 @@ let deliver_workspace_message
   =
   let base_path = config.Workspace.base_path in
   let deliver () =
-    deliver_broadcast_mention
+    deliver_broadcast_mention_with ~resolve:resolve_delivery
       ~config ~base_path ~is_running ~is_registered_keeper ~wakeup delivery in
   let mention_outcome =
     match delivery.mention_delivery with

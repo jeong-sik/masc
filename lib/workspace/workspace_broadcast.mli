@@ -210,6 +210,9 @@ val broadcast_once :
     attempts wake it to reread. Reusing
     an identity with different content or sender is rejected. This path always
     declares [Fleet_conversation]; callers cannot replay a different audience.
+    A Memory store with no record of a producer request cannot take over
+    that ID if a local marker or message already claims it. Both stores need
+    access to the shared workspace publication lock.
     [Deferred_fleet] is only for a host with durable recipient obligations:
     it commits without synchronous projection and refuses mention-bearing text. *)
 

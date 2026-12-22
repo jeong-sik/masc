@@ -217,6 +217,13 @@ val await_reply : effect_evidence -> 'a1 pending_reply -> 'a1 pending_reply
 
 val confirm_reply : 'a1 -> 'a1 pending_reply -> 'a1 pending_reply
 
+type head_remainder =
+| Pending_blocks
+| Pending_pages
+| Head_complete
+
+val after_prose : bool -> bool -> bool -> head_remainder
+
 val retract_preview : 'a1 pending_reply -> 'a1 pending_reply
 
 type 'a interruption =

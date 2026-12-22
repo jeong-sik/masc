@@ -492,6 +492,20 @@ let confirm_reply answer0 pending = match pending with
 | Awaiting_reply _ -> Confirmed_reply answer0
 | Confirmed_reply _ -> pending
 
+type head_remainder =
+| Pending_blocks
+| Pending_pages
+| Head_complete
+
+(** val after_prose : bool -> bool -> bool -> head_remainder **)
+
+let after_prose has_prose has_visuals has_pages =
+  if has_prose
+  then if has_visuals
+       then Pending_blocks
+       else if has_pages then Pending_pages else Head_complete
+  else Pending_blocks
+
 (** val retract_preview : 'a1 pending_reply -> 'a1 pending_reply **)
 
 let retract_preview pending = match pending with

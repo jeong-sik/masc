@@ -620,6 +620,29 @@ Definition confirm_reply {A} (answer : A) (pending : pending_reply A) :=
   | No_pending_reply | Confirmed_reply _ => pending
   end.
 
+(** A stream can acknowledge prose before the stop carrying its charts
+    or table rows. Those blocks replace part of the source. Feedback and
+    supplementary attachments do not. A block failure prevents later
+    pages only when the current page needs those blocks. *)
+Inductive head_remainder := Pending_blocks | Pending_pages | Head_complete.
+
+Definition after_prose (has_prose has_visuals has_pages : bool) : head_remainder :=
+  match has_prose, has_visuals, has_pages with
+  | false, _, _ | true, true, _ => Pending_blocks
+  | true, false, true => Pending_pages
+  | true, false, false => Head_complete
+  end.
+
+Theorem head_complete_exact : forall prose visuals pages,
+  after_prose prose visuals pages = Head_complete <->
+    prose = true /\ visuals = false /\ pages = false.
+Proof. destruct prose, visuals, pages; simpl; intuition discriminate. Qed.
+
+Theorem pending_blocks_exact : forall prose visuals pages,
+  after_prose prose visuals pages = Pending_blocks <->
+    prose = false \/ visuals = true.
+Proof. destruct prose, visuals, pages; simpl; intuition discriminate. Qed.
+
 Definition retract_preview {A} (pending : pending_reply A) :=
   match pending with
   | Awaiting_reply _ => Awaiting_reply No_evidence

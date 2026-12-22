@@ -73,6 +73,27 @@ let aliases path resolved =
   let absolute = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
   observe [] absolute resolved []
 
+let names fd =
+  Chain.names fd |> List.filter (fun name -> name <> "." && name <> "..")
+
+let list_directory path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+  | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
+  | _ ->
+      try
+        let resolved = Unix.realpath path in
+        let parents = aliases path resolved in
+        let fd = Chain.open_root resolved in
+        Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+          let stat = Unix.fstat fd in
+          let input = {path; resolved = Some resolved; version = Version.version_of_stats stat;
+                       parents = (resolved, identity stat) :: parents} in
+          Ok (Some (input, names fd)))
+      with
+      | End_of_file -> Error "directory changed while reading"
+      | (Unix.Unix_error _ | Sys_error _) as exn -> Error (Printexc.to_string exn)
+
 let alias ~path ~resolved =
   {path; resolved = Some resolved; parents = aliases path resolved;
    version = Version.version_of_stats (Unix.stat resolved)}
@@ -183,9 +204,7 @@ let verify_tree ~path files =
   let reject relative detail = raise (Mismatch (relative ^ " " ^ detail)) in
   let rec walk root dir relative expected tracked =
     let remaining = ref expected in
-    let entries = Chain.names dir
-      |> List.filter (fun name -> name <> "." && name <> "..")
-      |> List.sort String.compare in
+    let entries = List.sort String.compare (names dir) in
     let tracked = List.fold_left (fun acc name ->
       let child = at name relative in
       let entry = match Names.find_opt name !remaining with

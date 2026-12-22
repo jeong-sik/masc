@@ -215,6 +215,46 @@ let duplicates_have_no_winner () = with_directory (fun _root packages directory 
   check string "invalid duplicate cannot silently elect another winner" "independent"
     (only_declaration invalid_duplicate).id)
 
+let replaced_configuration_directory () = with_directory (fun root packages declarations ->
+  let manifest = install_package packages in
+  let place name first second =
+    let dir = Filename.concat declarations name in
+    Unix.mkdir dir 0o700;
+    List.iter (fun (file, id) ->
+      write (Filename.concat dir file)
+        (Printf.sprintf "id=%S\nrun_id=\"game\"\nmanifest_path=%S\n%s" id manifest msx_binding))
+      ["a.toml", first; "b.toml", second];
+    dir in
+  let directory = place "current" "first" "held" in
+  let other = place "other" "held" "last" in
+  let read () =
+    let snapshot = Config.load ~packages ~workspace:root ~directory in
+    let ids = List.map (fun (d : Config.declaration) -> d.id) snapshot.declarations in
+    if snapshot.complete then (
+      match ids with
+      | ["first"; "held"] | ["held"; "last"] -> ()
+      | _ -> fail "complete inventory lost a continuing installation");
+    snapshot.complete, ids in
+  let swap () = Fs_compat.exchange_paths directory other in
+  let shape = pair bool (list string) in
+  check shape "original inventory" (true, ["first"; "held"]) (read ());
+  swap ();
+  check shape "next inventory" (true, ["held"; "last"]) (read ());
+  let running = Atomic.make true in
+  let worker = Domain.spawn (fun () -> while Atomic.get running do swap () done) in
+  Fun.protect ~finally:(fun () -> Atomic.set running false; Domain.join worker)
+    (fun () -> for _ = 1 to 100 do ignore (read ()) done);
+  check bool "stable after exchanges" true (fst (read ())))
+
+let broken_directory_link_is_not_empty () = with_directory (fun _root _packages directory ->
+  Unix.rmdir directory;
+  Unix.symlink "removed" directory;
+  let s = load_declarations ~directory in
+  check bool "a broken link cannot authorize retirement" false s.complete;
+  check int "report the broken folder" 1 (List.length s.issues);
+  let _, errors = Config.declared_carried ~directory in
+  check int "installation observes the same problem" 1 (List.length errors))
+
 let directory_and_read_failures () = with_directory (fun root _packages directory ->
   let absent = load_declarations ~directory:(Filename.concat root "absent") in
   check bool "missing declaration directory is a complete empty configuration" true absent.complete;
@@ -2217,7 +2257,11 @@ let search_only_parent () = with_directory (fun root packages _ ->
 
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "unreadable worker prevents deletion" `Quick unreadable_worker_defers_reconciliation;
+    [test_case "a replacement cannot lose a shared installation" `Quick replaced_configuration_directory;
+     test_case "broken directory link is not empty" `Quick broken_directory_link_is_not_empty;
+     test_case "indirect link and folder cannot share a name" `Quick
+       (check_schema_group ~linked:true ~mixed:true ~indirect:true);
+     test_case "unreadable worker prevents deletion" `Quick unreadable_worker_defers_reconciliation;
      test_case "a child link cannot hide a shared folder change" `Quick
        (check_schema_group ~linked:true ~mixed:true ~linked_schema:true ~indirect:false);
      test_case "alternate spellings share the same directory or link" `Quick

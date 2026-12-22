@@ -122,7 +122,10 @@ val load_source :
     [complete] false; callers must not infer deletions from that snapshot.
     Malformed files remain in [paths]. Duplicate declared IDs are all excluded
     from [declarations] and reported, without selecting an arbitrary winner.
-    Each file is read as {!Declared_authority} [workspace]. *)
+    Each file is read as {!Declared_authority} [workspace]. An inconsistent
+    inventory provides no deployments and cannot authorize removal.
+    Independent, stable declaration errors still report their source and
+    preserve the valid declarations. *)
 val load : packages:string -> workspace:string -> directory:string -> snapshot
 
 val source_authority : string -> (authority, string) result

@@ -85,7 +85,8 @@ val pricing_for_model_opt
 
 (** Estimate USD cost from an explicit pricing value and provider token usage.
     [cache_writes] applies only when the provider supplied no lifetime detail.
-    When present, the breakdown must be non-negative and sum exactly to
+    When present, the breakdown must contain no rejected counters. Its
+    non-negative counts must sum exactly to
     [cache_creation_input_tokens]; each lifetime then uses its own multiplier.
     A contradiction or missing multiplier is [Incomplete [Cache_creation]].
     This function never synthesizes a missing cache multiplier: a one-hour

@@ -7374,6 +7374,12 @@ let test_new_anthropic_lifetimes () =
 let cache_write_snapshot = {|"cache_creation_input_tokens":10|}
 let invalid_cache_bucket = {|"cache_creation":{"ephemeral_1h_input_tokens":-1}|}
 
+let masked_lifetimes =
+  [ {|"cache_creation":{"ephemeral_5m_input_tokens":10,"ephemeral_1h_input_tokens":-1}|},
+    {|"cache_creation":{"ephemeral_1h_input_tokens":0}|}, (10, 0)
+  ; {|"cache_creation":{"ephemeral_5m_input_tokens":-1,"ephemeral_1h_input_tokens":10}|},
+    {|"cache_creation":{"ephemeral_5m_input_tokens":0}|}, (0, 10) ]
+
 let test_cache_write_price_sync () =
   let directly fields priced =
     let body =
@@ -7385,6 +7391,8 @@ let test_cache_write_price_sync () =
       (fun url -> make_config url) body [ Some 13, Some 2 ]
   in
   directly cache_write_snapshot true;
+  List.iter (fun (fields, _, _) -> directly (cache_write_snapshot ^ "," ^ fields) false)
+    masked_lifetimes;
   directly (cache_write_snapshot ^ "," ^ invalid_cache_bucket) false;
   directly (cache_write_snapshot ^ {|,"cache_creation":{"ephemeral_5m_input_tokens":null}|}) false
 ;;
@@ -7393,6 +7401,32 @@ let test_cache_write_price_start () =
   exercise_anthropic_lifetimes
     ~start:(cache_write_snapshot ^ "," ^ invalid_cache_bucket)
     ~update:cache_write_snapshot ~total:10 ~priced:false (0, 0)
+;;
+
+let test_full_bucket_in_start () =
+  List.iter (fun (fields, recovery, lifetimes) ->
+    let start = cache_write_snapshot ^ "," ^ fields in
+    let run update priced =
+      exercise_anthropic_lifetimes ~start ~update ~total:10 ~priced lifetimes in
+    run start false;
+    run cache_write_snapshot false;
+    run recovery true)
+    masked_lifetimes
+;;
+
+let test_full_bucket_in_update () =
+  List.iter (fun (fields, recovery, lifetimes) ->
+    let update = cache_write_snapshot ^ "," ^ fields in
+    exercise_anthropic_lifetimes ~start:cache_write_snapshot ~update ~total:10 ~priced:false lifetimes;
+    exercise_anthropic_lifetimes ~start:cache_write_snapshot ~middle:update ~update:recovery
+      ~total:10 ~priced:true lifetimes)
+    masked_lifetimes
+;;
+
+let test_subtotal_before_invalid_snapshot () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":10}|}
+    ~update:(cache_write_snapshot ^ "," ^ invalid_cache_bucket) ~total:10 ~priced:false (10, 0)
 ;;
 
 let test_cache_write_price_delta () =
@@ -8041,6 +8075,9 @@ let () =
         ; test_case "invalid cache lifetime on a later frame" `Quick test_cache_write_price_delta
         ; test_case "conflicting lifetimes keep spend unknown" `Quick test_contradictory_anthropic_lifetimes
         ; test_case "partial lifetime preserves total" `Quick test_partial_lifetime_preserves_total
+        ; test_case "an allocated total cannot hide a rejected initial lifetime" `Quick test_full_bucket_in_start
+        ; test_case "an allocated total cannot hide a rejected lifetime update" `Quick test_full_bucket_in_update
+        ; test_case "a subtotal cannot validate a malformed snapshot" `Quick test_subtotal_before_invalid_snapshot
         ; test_case "invalid lifetime preserves subtotal" `Quick test_invalid_lifetime_preserves_subtotal
         ; test_case "both updated lifetimes replace flat count" `Quick test_fresh_lifetimes_after_flat_count
         ; test_case "invalid lifetime keeps the sibling update" `Quick test_malformed_lifetime_does_not_rollback_sibling

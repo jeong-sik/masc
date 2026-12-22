@@ -2912,6 +2912,41 @@ let test_sync_openai_cache_write_breakdown () =
   | Error error -> Alcotest.fail (Parse.parse_error_to_string error)
 ;;
 
+let test_cache_write_rejected_sibling () =
+  let details =
+    {|{"cache_write_tokens":10,"cache_write_tokens_details":{"ttl_30m_tokens":10,"ttl_12h_tokens":-1}}|}
+  in
+  let verify label (allocation : cache_write_breakdown option) =
+    match allocation with
+    | None -> Alcotest.fail (label ^ " dropped the rejected report")
+    | Some counts ->
+      check_bool label true counts.has_rejected_counts;
+      check_int "retained default allocation" 10 counts.provider_default_input_tokens;
+      check_int "no allocation for negative counts" 0 counts.twelve_hour_input_tokens
+  in
+  let chat =
+    {|{"id":"c","model":"m","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":1,"prompt_tokens_details":|}
+    ^ details ^ "}}"
+  in
+  (match Parse.parse_openai_response_result chat with
+   | Ok {telemetry=Some t; _} -> verify "chat" t.cache_write_breakdown
+   | _ -> Alcotest.fail "missing chat usage");
+  let answer =
+    {|{"id":"r","model":"m","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":10,"output_tokens":1,"input_tokens_details":|}
+    ^ details ^ "}}"
+  in
+  (match Responses.parse_response_result answer with
+   | Ok {response={telemetry=Some t; _}; _} -> verify "responses" t.cache_write_breakdown
+   | _ -> Alcotest.fail "missing responses usage");
+  let state = Streaming.create_openai_stream_state ~provider:"openai_compat" ~model:"m" () in
+  let frame = {|{"type":"response.completed","response":|} ^ answer ^ "}" in
+  let events, _ = Streaming.responses_sse_to_events state (Some "response.completed") frame in
+  let allocation = List.find_map (function
+    | MessageDelta {usage=Some usage; _} -> usage.cache_write_breakdown
+    | _ -> None) events in
+  verify "responses stream" allocation
+;;
+
 let test_responses_parse_cache_write_and_reasoning_tokens () =
   let body =
     {|{"id":"resp_cache_1","model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}],"usage":{"input_tokens":2000,"output_tokens":180,"input_tokens_details":{"cached_tokens":1200,"cache_write_tokens":500,"cache_write_tokens_details":{"ttl_30m_tokens":300,"ttl_12h_tokens":200}},"output_tokens_details":{"reasoning_tokens":95}}}|}
@@ -5483,6 +5518,7 @@ let () =
             "sync OpenAI cache write breakdown"
             `Quick
             test_sync_openai_cache_write_breakdown
+        ; Alcotest.test_case "cache lifetime rejection survives decoding" `Quick test_cache_write_rejected_sibling
         ; Alcotest.test_case
             "parse cache_write_tokens and reasoning_tokens"
             `Quick

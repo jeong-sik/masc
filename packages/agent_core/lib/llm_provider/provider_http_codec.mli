@@ -52,6 +52,11 @@ module Cache_usage : sig
   val timing_count : Yojson.Safe.t -> int option
   val chat : ?cache_n:int -> Yojson.Safe.t -> Types.reported_cache_usage
   val responses : Yojson.Safe.t -> Types.reported_cache_usage
+  val chat_breakdown : Yojson.Safe.t -> Types.cache_write_breakdown option
+  val responses_breakdown : Yojson.Safe.t -> Types.cache_write_breakdown option
+  (** Both paths retain rejected lifetime counters independently of the
+      valid amounts that can still be attributed to individual buckets. *)
+
   type cache_creation_breakdown =
     { total_input_tokens : int option
     ; ephemeral_5m_input_tokens : int option

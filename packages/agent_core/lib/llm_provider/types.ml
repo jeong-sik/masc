@@ -935,6 +935,7 @@ type cache_write_breakdown =
   { provider_default_input_tokens : int
   ; one_hour_input_tokens : int
   ; twelve_hour_input_tokens : int
+  ; has_rejected_counts : bool [@default false]
   }
 [@@deriving show, yojson]
 

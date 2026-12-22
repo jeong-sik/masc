@@ -139,7 +139,8 @@ let estimate_cost
          even though the allocations exceed it. Each subtraction below
          stays within the remaining, nonnegative token budget. *)
       let valid =
-        regular >= 0 && regular <= cache_creation_input_tokens
+        not breakdown.has_rejected_counts
+        && regular >= 0 && regular <= cache_creation_input_tokens
         && hour >= 0 && hour <= cache_creation_input_tokens - regular
         && extended = cache_creation_input_tokens - regular - hour
       in
@@ -480,6 +481,7 @@ let%test "cache write lifetimes are priced from their non-overlapping token brea
     { provider_default_input_tokens = 3000
     ; one_hour_input_tokens = 0
     ; twelve_hour_input_tokens = 4000
+    ; has_rejected_counts = false
     }
   in
   match
@@ -512,6 +514,7 @@ let%test "Anthropic 5m and 1h writes in one response are priced separately" =
     { provider_default_input_tokens = 100
     ; one_hour_input_tokens = 100
     ; twelve_hour_input_tokens = 0
+    ; has_rejected_counts = false
     }
   in
   match
@@ -544,6 +547,7 @@ let%test "a contradictory cache-write breakdown stays unpriced" =
     { provider_default_input_tokens = 100
     ; one_hour_input_tokens = 100
     ; twelve_hour_input_tokens = 100
+    ; has_rejected_counts = false
     }
   in
   match
@@ -581,6 +585,7 @@ let%test "long-context rates apply to the whole request and cache components" =
     { provider_default_input_tokens = 50_000
     ; one_hour_input_tokens = 0
     ; twelve_hour_input_tokens = 0
+    ; has_rejected_counts = false
     }
   in
   let estimate input_tokens output_tokens =

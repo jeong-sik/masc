@@ -591,6 +591,7 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
           { provider_default_input_tokens = 30
           ; one_hour_input_tokens = 60
           ; twelve_hour_input_tokens = 90
+          ; has_rejected_counts = true
           }
     ; provider_internal_action_count = Some 2
     ; ttfrc_ms = Some 10.0
@@ -619,12 +620,24 @@ let test_usage_and_inference_telemetry_yojson_roundtrip () =
             { provider_default_input_tokens = 30
             ; one_hour_input_tokens = 60
             ; twelve_hour_input_tokens = 90
+            ; has_rejected_counts = true
             });
      Alcotest.(check bool)
        "telemetry show"
        true
        (String.length (Types.show_inference_telemetry decoded) > 0)
    | Error msg -> Alcotest.fail msg);
+  let legacy_breakdown =
+    `Assoc [ "provider_default_input_tokens", `Int 30
+           ; "one_hour_input_tokens", `Int 60
+           ; "twelve_hour_input_tokens", `Int 90 ]
+  in
+  (match Types.cache_write_breakdown_of_yojson legacy_breakdown with
+   | Ok counts ->
+     Alcotest.(check bool) "legacy record had no rejection" false counts.has_rejected_counts;
+     Alcotest.(check bool) "preserve the legacy representation" true
+       (Types.cache_write_breakdown_to_yojson counts = legacy_breakdown)
+   | Error message -> Alcotest.fail message);
   (* Backward compatibility: pre-existing serialized telemetry JSON without
      upstream_provider must still decode cleanly with upstream_provider = None. *)
   let legacy_json =

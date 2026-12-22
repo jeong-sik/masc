@@ -278,7 +278,8 @@ module Cache_usage = struct
          the other lifetime's new value. Keep the two updates independent. *)
       let lifetime prior update =
         match update with
-        | Invalid when previous.creation = Absent
+        | Invalid when Option.is_none (value next.creation)
+                       && previous.creation = Absent
                        && Option.is_some (value (total_creation previous)) ->
           (* A subtotal derived from valid lifetimes remains evidence even
              if a sibling update is malformed. An explicit flat total alone
@@ -311,6 +312,41 @@ module Cache_usage = struct
 
   let responses usage = resolve (responses_fields usage)
 
+  (* A missing lifetime contributes no allocated tokens. A rejected one
+     also prevents pricing, even if its siblings account for the total. *)
+  let allocation ~creation ~default ~hour ~extended =
+    let amount field = Option.value (value field) ~default:0 in
+    let rejected = function Invalid -> true | Absent | Reported _ -> false in
+    if default = Absent && hour = Absent && extended = Absent && not (rejected creation)
+    then None
+    else
+      Some
+        { Types.provider_default_input_tokens = amount default
+        ; one_hour_input_tokens = amount hour
+        ; twelve_hour_input_tokens = amount extended
+        ; has_rejected_counts =
+            rejected creation || rejected default || rejected hour || rejected extended
+        }
+  ;;
+
+  let openai_breakdown details_key usage =
+    match member details_key usage with
+    | Absent | Reported `Null -> None
+    | Invalid -> allocation ~creation:Invalid ~default:Absent ~hour:Absent ~extended:Absent
+    | Reported details ->
+      let creation = count details "cache_write_tokens" in
+      let bucket = match member "cache_write_tokens_details" details with
+        | Absent -> fun _ -> Absent
+        | Invalid -> fun _ -> Invalid
+        | Reported counters -> count counters
+      in
+      allocation ~creation ~default:(bucket "ttl_30m_tokens")
+        ~hour:Absent ~extended:(bucket "ttl_12h_tokens")
+  ;;
+
+  let chat_breakdown = openai_breakdown "prompt_tokens_details"
+  let responses_breakdown = openai_breakdown "input_tokens_details"
+
   type cache_creation_breakdown =
     { total_input_tokens : int option
     ; ephemeral_5m_input_tokens : int option
@@ -326,17 +362,7 @@ module Cache_usage = struct
     let short = Option.value ephemeral_5m_input_tokens ~default:0 in
     let long = Option.value ephemeral_1h_input_tokens ~default:0 in
     let cache_write_breakdown =
-      match counts.short, counts.long with
-      | Absent, Absent -> None
-      | (Invalid | Reported _), _ | Absent, (Invalid | Reported _) ->
-        (* Allocate only tokens with a valid lifetime. An unusable report
-           allocates none of the flat total to that bucket. Pricing rejects
-           any unallocated remainder instead of applying the request TTL. *)
-        Some
-          { Types.provider_default_input_tokens = short
-          ; one_hour_input_tokens = long
-          ; twelve_hour_input_tokens = 0
-          }
+      allocation ~creation:counts.creation ~default:counts.short ~hour:counts.long ~extended:Absent
     in
     let inferred_write_lifetime =
       if long > 0 then Some Types.One_hour

@@ -33,8 +33,10 @@ type t =
     interrupted call closed, and another view is not another source.
 
     Every message after the stored history is encoded, which is the whole
-    list when the read proved nothing. The work is one job of the domain
-    pool. *)
+    list when the read proved nothing. A turn that goes on from such a list
+    names another source than the next turn, which reads the same history
+    with its proof: that next turn opens the vendor session afresh, once. The
+    work is one job of the domain pool. *)
 val of_turn :
   history_front:Keeper_turn_history.front ->
   system_guard:Keeper_official_client_host.canonical_system_guard ->

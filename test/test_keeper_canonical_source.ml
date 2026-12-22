@@ -180,13 +180,17 @@ let test_what_comes_after_the_stored_history () =
     let one_more = source ~session_dir (hydrated "a turn the checkpoint lacks") in
     another "a turn the checkpoint lacks" known one_more;
     check int "that turn is covered" 9 one_more.message_count;
+    another "another turn in its place" one_more
+      (source ~session_dir (hydrated "another turn the checkpoint lacks"));
     let nudged = source ~session_dir ~nudges:[ user "look again" ] in
     let nudge = nudged history in
     another "a nudge" known nudge;
     check int "the nudge is covered" 9 nudge.message_count;
+    another "another nudge" nudge (source ~session_dir ~nudges:[ user "stop" ] history);
     same "the same nudge after a bridged turn" nudge (nudged (holding history [ bridged ]));
-    same "the same nudge after a tail" nudge (nudged (tail ~session_dir ~from:4));
-    another "another nudge" nudge (source ~session_dir ~nudges:[ user "stop" ] history))
+    (* The tail comes last: its read replaces the proof [history] was read
+       with, and a list no read proved is another source whatever it holds. *)
+    same "the same nudge after a tail" nudge (nudged (tail ~session_dir ~from:4)))
 
 (* A continuation installs the checkpoint its turn goes on from. The turn
    after it loads that checkpoint, and must not read it as another source. *)

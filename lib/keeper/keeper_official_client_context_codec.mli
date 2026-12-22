@@ -3,11 +3,12 @@
 
 val schema : string
 
-(** What the encoded text is for. [Canonical_source] is the text a stored
-    session, a held-context hash or a byte measure is compared against; it
-    holds nothing that changes with the clock. [Session_start] is the text a
-    new vendor session is seeded with at [started_at] (Unix seconds); it adds
-    each recorded tool result's age at that moment. *)
+(** What the encoded text is for. [Canonical_source] is text to hash or to
+    measure: a message the canonical source adds after the stored chain
+    ({!Keeper_canonical_source.of_turn}), a held-context hash, a byte
+    measure. It holds nothing that changes with the clock. [Session_start] is
+    the text a new vendor session is seeded with at [started_at] (Unix
+    seconds); it adds each recorded tool result's age at that moment. *)
 type rendering =
   | Canonical_source
   | Session_start of { started_at : float }

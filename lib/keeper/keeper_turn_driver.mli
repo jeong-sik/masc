@@ -646,11 +646,13 @@ val run_named :
   ?required_native_posture:Runtime_native_tools.posture ->
   ?initial_messages:Agent_core.Types.message list ->
   ?history_front:Keeper_turn_history.front ->
-  (* Where [initial_messages]' first message stands in the stored history:
-     message 0, the default, for a whole history, a checkpoint tail's base
-     for a tail. Its message number names the atoms the turn counts, and a
+  (* The stored history [initial_messages] goes on from
+     ({!Keeper_turn_history.front}). The default is for a list no history is
+     stored for: a turn on the Keeper's history hands its own front, whole
+     or a tail. Its first message number names the atoms the turn counts, a
      compaction producer reads the messages before it to commit over the
-     whole history. *)
+     whole history, and an ACP session is resumed by the chain its read
+     proved ({!Keeper_canonical_source}). *)
   ?argument_demotion_seed:Agent_core.Types.message list ->
   (* Raw pre-admission history; native continuations supply their retained
      initial seed. Absence leaves ToolUse inputs verbatim. *)

@@ -3035,8 +3035,10 @@ let enqueue_approval_update ~ingress ~keeper_name ~clock ~token ~opaque_id ~auth
   let permitted () =
     Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace:_ -> authorize ())
   in
+  let deadline = Eio.Time.now clock +. Slack_rest_client.default_http_timeout_sec in
   Connector_ingress_lane.submit ingress ~lane ~event_id (fun () ->
-    match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec:None with
+    let timeout_sec = Some (deadline -. Eio.Time.now clock) in
+    match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec with
     | App_ready when permitted () ->
       (match edit ~authorize:permitted with
        | Ok () -> ()

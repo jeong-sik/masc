@@ -4515,6 +4515,12 @@ let test_approval_card_waits_for_its_registration () =
     Eio.Cancel.protect (fun () ->
       submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
         ~keeper_name ~token ~opaque_id:message_ts ~authorize:(fun () -> !registration) ~edit));
+    (* Queue time counts against each edit's own verification budget.
+       An absent hello must not stall unrelated work once per card. *)
+    if Option.is_none hello then
+      submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
+        ~keeper_name ~token ~opaque_id:"1700000100.000056"
+        ~authorize:(fun () -> !registration) ~edit);
     check (float 0.) "no wait on the submitter" start (Eio.Time.now clock);
     let done_, signal = Eio.Promise.create () in
     submit (Connector_ingress_lane.submit ingress ~lane:(Keeper_lane keeper_name)

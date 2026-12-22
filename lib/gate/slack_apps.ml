@@ -570,12 +570,14 @@ let await_verified_app ~keeper_name ~clock ~timeout_sec =
   | Error (Slack_app.App_unreachable Slack_app.App_verifying) ->
     let limit = Slack_rest_client.default_http_timeout_sec in
     let seconds = Option.fold ~none:limit ~some:(Float.min limit) timeout_sec in
-    Watched_work.run
-      ~watcher:(fun () -> Eio.Time.sleep clock seconds; Verification_timed_out)
-      (fun () ->
-        match await_delivery_token ~keeper_name with
-        | Ok _ -> App_ready
-        | Error _ -> App_unavailable)
+    if seconds <= 0. then Verification_timed_out
+    else
+      Watched_work.run
+        ~watcher:(fun () -> Eio.Time.sleep clock seconds; Verification_timed_out)
+        (fun () ->
+          match await_delivery_token ~keeper_name with
+          | Ok _ -> App_ready
+          | Error _ -> App_unavailable)
   | Error (Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _
           | Slack_app.App_unreachable (No_app_file | App_not_started _ | App_closed _)) ->
     App_unavailable

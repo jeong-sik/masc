@@ -11,6 +11,8 @@ module Registry = Keeper_tool_approval_registry
    Slack request must still hold the admission that opened it. *)
 type sender =
   | Other_channel
+  | Without_accounts
+  | Observation
   | Refused
   | Manager of Person.t
   | Guest of Grant.t * Person.t option
@@ -53,7 +55,7 @@ let facts turn = read_facts ~keeper:turn.meta.name turn.continuation
 
 let read_sender ~keeper ~continuation facts =
   match (continuation : Keeper_continuation_channel.t option) with
-  | Some (Slack { sender_team_id; user_id; _ }) ->
+  | Some (Slack { sender_team_id; user_id; direct_messages_team_id; _ }) ->
     let facts = Lazy.force facts in
     (match Writer.slack_admission facts ~keeper ~sender_team_id
              ~sender_user_id:user_id ~place:(place continuation) with
@@ -66,8 +68,12 @@ let read_sender ~keeper ~continuation facts =
           match Writer.account_fact facts ~team ~user:user_id with
           | Linked (person, true) -> Guest (grant, Some person)
           | Linked (_, false) | Not_read | No_grant | Admitted_guest -> Refused)
-     | Not_linked | Linked_not_allowed _ | Guest_refused _ | Links_not_in_force
-     | Zone_uncertain _ | No_access_environment -> Refused)
+     | Links_not_in_force | No_access_environment -> Without_accounts
+     (* A channel observation wakes the operator without a requesting
+        account. The actual authors still count in the session record. *)
+     | (Not_linked | Guest_refused _) when sender_team_id = None
+          && direct_messages_team_id = None -> Observation
+     | Not_linked | Linked_not_allowed _ | Guest_refused _ | Zone_uncertain _ -> Refused)
   | Some (Dashboard _ | Telegram _ | Imessage _ | Gate _ | Discord _ | Keeper _ | Unrouted _)
   | None -> Other_channel
 ;;
@@ -78,12 +84,14 @@ let create ~config ~config_root ~(meta : Keeper_meta_contract.keeper_meta)
   let sender =
     match read_sender ~keeper ~continuation (lazy (read_facts ~keeper continuation)) with
     | (Other_channel | Refused) as source -> source
-    | (Manager _ | Guest _) as source ->
+    | (Manager _ | Guest _ | Without_accounts | Observation) as source ->
       match Lazy.force chat_writer, source with
       | Allowed expected, Manager person when Person.equal expected person -> source
-      | Guest, Guest _ -> source
+      | Guest, Guest _
+      | (Links_off | No_environment), Without_accounts
+      | Refused, Observation -> source
       | (Allowed _ | Guest | Refused | Not_slack | Links_off | Zone_unreadable | No_environment),
-        (Manager _ | Guest _ | Refused | Other_channel) -> Refused
+        (Manager _ | Guest _ | Refused | Other_channel | Without_accounts | Observation) -> Refused
   in
   { config; config_root; meta; continuation; principal; sender
   ; session_dir = Keeper_tool_entry.session_dir ~config ~meta
@@ -94,14 +102,15 @@ let sender_current turn facts =
   match turn.sender with
   | Other_channel -> true
   | Refused -> false
-  | (Manager _ | Guest _) as original ->
+  | (Manager _ | Guest _ | Without_accounts | Observation) as original ->
     let current = read_sender ~keeper:turn.meta.name ~continuation:turn.continuation facts in
     match original, current with
+    | Observation, Observation | Without_accounts, Without_accounts -> true
     | Manager expected, Manager person -> Person.equal expected person
     | Guest (grant, linked), Guest (now, person) ->
       Grant.equal grant now && Option.equal Person.equal linked person
-    | (Manager _ | Guest _ | Other_channel | Refused),
-      (Manager _ | Guest _ | Other_channel | Refused) -> false
+    | (Manager _ | Guest _ | Other_channel | Without_accounts | Observation | Refused),
+      (Manager _ | Guest _ | Other_channel | Without_accounts | Observation | Refused) -> false
 ;;
 
 let record turn = Keeper_session_record.record ~session_dir:turn.session_dir
@@ -183,7 +192,7 @@ let because review =
 let private_sender review : Yojson.Safe.t option =
   let person id = `String (Person.to_string id) in
   match review.turn.sender with
-  | Other_channel | Refused -> None
+  | Other_channel | Refused | Without_accounts | Observation -> None
   | Manager id -> Some (`Assoc ["manager", person id])
   | Guest (grant, linked) ->
     Some (`Assoc [ "guest", `String (Grant.to_string grant)

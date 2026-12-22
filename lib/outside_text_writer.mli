@@ -40,7 +40,9 @@ val slack_admission :
   facts -> keeper:string -> sender_team_id:string option -> sender_user_id:string ->
   place:Slack_sender_access.place -> Slack_sender_access.decision
 (** Judge the requester's admission on the same snapshot as {!may_review}.
-    This is independent of the writer's standing in the session record. *)
+    A disabled account check, a missing environment and an unreadable zone
+    have distinct admission decisions even though their writer facts are all
+    [Not_read]. *)
 
 val at_place : facts -> place:Slack_sender_access.place -> facts
 (** The same snapshot for text written in [place]. A read of rows from many

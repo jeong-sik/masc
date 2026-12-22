@@ -17,7 +17,9 @@ let slack_writer ~team_id ~user_id ~bot_id : identity =
 ;;
 
 type facts =
-  | Unread
+  | No_environment
+  | Links_off
+  | Uncertain of Authz_zone.uncertain
   | Snapshot of
       { trusted : Authz_zone.trusted
       ; keeper : Authz_types.Engine_name.t option
@@ -28,14 +30,15 @@ let state_of (trusted : Authz_zone.trusted) = (trusted :> Authz_zone.snapshot).A
 
 let read_facts environment ~keeper ~place =
   match environment with
-  | Runtime_account_access.No_keeper_access | Runtime_account_access.Test_operator_access -> Unread
+  | Runtime_account_access.No_keeper_access -> No_environment
+  | Runtime_account_access.Test_operator_access -> Links_off
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
-     | Error (_ : Authz_zone.uncertain) -> Unread
+     | Error uncertain -> Uncertain uncertain
      | Ok trusted ->
        (match (state_of trusted).Authz_state.mode with
         | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off (_ : Authz_types.Workspace_id.t) ->
-          Unread
+          Links_off
         | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) ->
           (* A Keeper name no grant can hold has no guests. *)
           Snapshot
@@ -47,14 +50,16 @@ let read_facts environment ~keeper ~place =
 
 let slack_admission facts ~keeper ~sender_team_id ~sender_user_id ~place =
   match facts with
-  | Unread -> Slack_sender_access.No_access_environment
+  | No_environment -> Slack_sender_access.No_access_environment
+  | Links_off -> Slack_sender_access.Links_not_in_force
+  | Uncertain cause -> Slack_sender_access.Zone_uncertain cause
   | Snapshot { trusted; _ } ->
     Slack_sender_access.judge trusted ~keeper ~sender_team_id ~sender_user_id ~place
 ;;
 
 let at_place facts ~place =
   match facts with
-  | Unread -> Unread
+  | (No_environment | Links_off | Uncertain _) as absent -> absent
   | Snapshot snapshot -> Snapshot { snapshot with channel = Slack_sender_access.granted_channel place }
 ;;
 
@@ -74,7 +79,7 @@ let guest_fact trusted ~keeper ~channel ~team_id ~slack_user_id : person Laws.ac
 
 let account_fact facts ~team ~user : person Laws.account_fact =
   match facts with
-  | Unread -> Laws.Not_read
+  | No_environment | Links_off | Uncertain _ -> Laws.Not_read
   | Snapshot { trusted; keeper; channel } ->
     (match Slack_sender_access.account ~sender_team_id:(Some team) ~sender_user_id:user with
      | None -> Laws.No_grant
@@ -105,7 +110,7 @@ let writer facts principal identity =
 
 let may_review facts ~keeper ~principal ~record reviewer =
   match facts with
-  | Unread -> false
+  | No_environment | Links_off | Uncertain _ -> false
   | Snapshot { trusted; _ } ->
     let state = state_of trusted in
     let fact team user = account_fact facts ~team ~user in

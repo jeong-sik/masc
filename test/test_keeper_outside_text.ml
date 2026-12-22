@@ -154,6 +154,38 @@ let test_slack_sender () =
   | Run -> fail "the new grant needs its own decision"
 ;;
 
+let test_no_requester kind () =
+  let team = "T0TEAM1" in
+  let source (installation : F.t) =
+    let sender_team_id =
+      match kind with
+      | `Observation -> None
+      | `Off ->
+        let body = Result.get_ok (Authz_mode_event.to_body
+          { event = Authz_mode_event.Off; workspace_id = installation.workspace_id }) in
+        (match Authz_zone.commit installation.zone
+                 { author = Authz_records.Author.Local_operator
+                 ; kind = Authz_record.Kind.Mode_event; body } with
+         | Ok _ -> ()
+         | Error e -> fail (Authz_zone.error_detail e));
+        Some team
+    in
+    Some (ok (Keeper_continuation_channel.slack ~sender_team_id
+      ~team_id:(Some team) ~channel_id:"C0CHAN1" ~thread_ts:None ~user_id:"U0USER1"))
+  in
+  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  ok (Record.enter ~session_dir [L.Workspace]);
+  check bool "an unmatched rule leaves the ordinary policy in charge" true (call () = Outside.Run);
+  ok (Record.enter ~session_dir [L.Web_domain "docs.example.org"]);
+  match call () with
+  | Ask review ->
+    check bool "a reviewer still needs active management rights" (kind = `Observation)
+      (Outside.accepts review (L.Masc_person installation.admin_user_id))
+  | Reject detail -> fail detail
+  | Run -> fail "the author of the external text still counts"
+;;
+
 let test_discord_sender () =
   let source _ =
     Some (ok (Keeper_continuation_channel.discord ~guild_id:None ~channel_id:"42"
@@ -279,6 +311,8 @@ let test_no_chat () =
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "Slack accounts off" `Quick (test_no_requester `Off)
+                ; test_case "observed Slack channel" `Quick (test_no_requester `Observation)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
                 ; test_case "Discord uses its own admission" `Quick test_discord_sender ]
     ; "host", [ test_case "Yolo still waits" `Quick test_chat

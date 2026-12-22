@@ -20,7 +20,7 @@ val operator : keeper_name:string -> bool
 
 val slack :
   base_path:string -> keeper_name:string -> app_team_id:string -> bot_user_id:string option ->
-  role:(unit -> (Connector_laws.role, unit) result) -> now:float -> Slack_ask_choice.press -> outcome
+  role:(Keeper_continuation_channel.t -> (Connector_laws.role, unit) result) -> now:float -> Slack_ask_choice.press -> outcome
 (** [role] reads the current installation and presser. The queue owner
     calls it again after acquiring the intake lock. An uncertain result
     keeps the question open. *)

@@ -573,7 +573,7 @@ let test_slack_answer_requires_the_original_post () =
   let press_as ?(bot = "UBOT") role =
     A.slack ~base_path ~keeper_name ~app_team_id:"T1" ~bot_user_id:(Some bot) ~role ~now:200. press
   in
-  let submit ?bot role = press_as ?bot (fun () -> Ok role)
+  let submit ?bot role = press_as ?bot (fun _ -> Ok role)
   in
   let remember message_id =
     Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok
@@ -587,7 +587,7 @@ let test_slack_answer_requires_the_original_post () =
   check bool "no approval for an outsider" true (submit Outside = Not_authorized);
   let change_before_admission next =
     let current = ref (Ok Connector_laws.Owner) in
-    press_as (fun () -> let before = !current in current := next; before)
+    press_as (fun _ -> let before = !current in current := next; before)
   in
   check bool "revoked while waiting for intake" true
     (change_before_admission (Ok Outside) = Not_authorized);
@@ -655,10 +655,17 @@ let with_slack_owner f =
   f clock config fixture link
 ;;
 
+let registered_thread fixture =
+  let registration =
+    Masc_test_rbac_fixture.slack_owner_link fixture ~keeper:"alpha" |> Authz_record.Hash.to_hex in
+  Keeper_continuation_channel.with_slack_registration (slack_thread ()) registration
+  |> Result.get_ok
+;;
+
 let test_an_answer_returns_to_the_slack_conversation_that_asked () =
-  with_slack_owner @@ fun _clock config _fixture _link ->
+  with_slack_owner @@ fun _clock config fixture _link ->
   let keeper_name = "alpha" and base_path = config.Workspace.base_path in
-  let thread = slack_thread () in
+  let thread = registered_thread fixture in
   let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:thread () in
   let row = ask_status_row ~config ~keeper_name ~ask_id in
   check bool "status identifies the conversation without disclosing the registration" true
@@ -673,17 +680,20 @@ let test_an_answer_returns_to_the_slack_conversation_that_asked () =
     let origin = Delivery.origin ~keeper_name channel in
     check bool "the owner hears how to post to the same thread" true
       (String_util.contains_substring (Delivery.render ~origin_channel:(Some origin))
-         "keeper_surface_post with surface slack")
+         "keeper_surface_post with surface slack");
+    (match Delivery.origin ~keeper_name (slack_thread ()) with
+     | Takes_no_posts _ -> ()
+     | Takes_posts _ -> fail "an unregistered route inherited the owner's instructions")
 ;;
 
 let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
-  with_slack_owner @@ fun _clock config _fixture _link ->
+  with_slack_owner @@ fun _clock config fixture _link ->
   let base_path = config.Workspace.base_path in
   let open Yojson.Safe.Util in
   (* A chat turn, as the Slack connector starts one: its kind is set, so a
      Discord origin read off this conversation would refuse the question. *)
   let result =
-    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(slack_thread ())
+    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(registered_thread fixture)
       ~turn_kind:Turn_record.Direct () in
   check bool "no Discord post for a Slack question" true (member "discord_post" result = `Null);
   let outcome = member "slack_post" result in
@@ -739,7 +749,7 @@ let test_slack_fallback_needs_the_current_owner_and_workspace () =
     let base_path = config.Workspace.base_path and keeper_name = "alpha" in
     let questions = [ deploy_question ~mode:"single"; deploy_question ~mode:"multi" ] in
     let result = ask_result_in_turn ~config ~keeper_name ~questions
-        ~continuation_channel:(slack_thread ()) ~turn_kind:Turn_record.Direct () in
+        ~continuation_channel:(registered_thread fixture) ~turn_kind:Turn_record.Direct () in
     let open Yojson.Safe.Util in
     check string "fallback is held for approval" "waiting_for_approval"
       (result |> member "slack_post" |> member "state" |> to_string);
@@ -775,9 +785,9 @@ let test_slack_fallback_needs_the_current_owner_and_workspace () =
 ;;
 
 let test_post_history_survives_a_missing_receipt () =
-  with_slack_owner @@ fun _clock config _fixture _link ->
+  with_slack_owner @@ fun _clock config fixture _link ->
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
-  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(slack_thread ())
+  let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(registered_thread fixture)
     ~turn_kind:Turn_record.Direct () in
   let blocked = Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper_ask/delivery" in
   Fs_compat.save_file blocked "a regular file, not a directory";
@@ -796,14 +806,14 @@ let test_post_history_survives_a_missing_receipt () =
 ;;
 
 let test_slack_owner_submission_uses_the_posted_message () =
-  with_slack_owner @@ fun clock config _fixture _link ->
+  with_slack_owner @@ fun clock config fixture _link ->
   let module Gateway = Server_slack_in_process_gateway in
   let module Gw = Slack_gateway_state in
   let open Yojson.Safe.Util in
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
   let ask_id =
     ask_result_in_turn ~config ~keeper_name ~questions:[ deploy_question ~mode:"multi" ]
-      ~continuation_channel:(slack_thread ()) ~turn_kind:Turn_record.Direct ()
+      ~continuation_channel:(registered_thread fixture) ~turn_kind:Turn_record.Direct ()
     |> member "ask_id" |> to_string
   in
   let message_id = "1765960001.000200" in

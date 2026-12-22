@@ -368,7 +368,8 @@ let test_a_board_row_does_not_hold_a_persons_patch_back () =
       (Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:"intake-sources"
          ~turn_kind:Turn_record.Autonomous
          ~wake_reason:(Some (Keeper_registry.Woken payloads))
-         ~person_caller:None ~continuation_channel:None)
+         ~person_caller:None
+         ~chat_writer:(lazy Slack_turn_admission_laws.Not_slack))
   in
   let rows_of intake =
     Keeper_heartbeat_source_batch.stimuli intake.Keeper_heartbeat_stimulus_intake.source_batch

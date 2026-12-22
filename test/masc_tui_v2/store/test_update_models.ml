@@ -141,7 +141,7 @@ let listed (m : Model.t) =
       List.map
         (fun (k : Wire_models.keeper) -> k.name)
         (Models_panel.keepers settings finder)
-  | Some (_, (Model _ | Orders _ | Menu _ | Value _)) | None -> []
+  | Some _ | None -> []
 
 let test_from_a_keeper () =
   let at_a_keeper =
@@ -180,7 +180,7 @@ let test_text_and_keys () =
   Alcotest.(check bool) "a digit and a paste are text here" true
     (match typing.runtime.models.panel with
      | Some (Model { query = "6-astra"; _ }) -> true
-     | Some (Model _ | Keepers _ | Orders _ | Menu _ | Value _) | None -> false);
+     | Some _ | None -> false);
   Alcotest.(check bool) "and the app does not act on them" true
     (Nav.equal_workspace typing.nav.workspace Nav.Runtime);
   let list, _ = press Keymap.Input.Escape typing in

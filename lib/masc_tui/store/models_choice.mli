@@ -49,6 +49,10 @@ type t = private {
 val start : Wire_models.t -> purpose -> t
 (** On the model the step calls now. [Describe] starts with the question. *)
 
+val suggest :
+  Wire_models.t -> service:string -> Wire_model_connections.suggestion -> t -> t
+(** Puts the cursor on the model, with its effort. *)
+
 val lines : Wire_models.t -> t -> line list
 val current : Wire_models.t -> t -> line option
 val service_of : line -> service

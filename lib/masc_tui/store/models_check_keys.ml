@@ -1,0 +1,91 @@
+open Masc_tui_protocol
+open Wire_models
+open Models_binding
+
+(* Nothing is asked any longer than somebody waits for it. *)
+let and_stops (binding : Models_binding.t) =
+  let stops (act : act) : act =
+   fun t ->
+    let t, requests = act t in
+    (t, Models_request.Hang_up :: requests)
+  in
+  { binding with keys = List.map (fun (key, act) -> (key, stops act)) binding.keys }
+
+(* {1 Whether an answer comes} *)
+
+(* The list of models, on the one that suits the new account. *)
+let put_in settings (check : Models_check.t) (purpose : Models_choice.purpose) =
+  let choice = Models_choice.start settings purpose in
+  let service =
+    match check.about with
+    | Account name -> Option.map fst (Models_words.account_named settings name)
+    | Order _ | Step _ -> None
+  in
+  let choice =
+    match check.since, service with
+    | Connected { suggested = Some suggested; _ }, Some service ->
+        Models_choice.suggest settings ~service:service.name suggested choice
+    | (Connected { suggested = Some _ | None; _ } | Asked_for | Got_into), (Some _ | None) ->
+        choice
+  in
+  show (Models_panel.Model choice)
+
+let next settings (check : Models_check.t) =
+  match Models_check.follow_up settings check with
+  | Nothing_left -> []
+  | First_order ->
+      [
+        on ~key:Enter "Enter" ~ko:"첫 순서 만들기" ~en:"Make the first order"
+          (put_in settings check (First_of None));
+      ]
+  | Into_order order ->
+      [
+        on ~key:Enter "Enter" ~ko:"순서에 넣기" ~en:"Put it in an order"
+          (put_in settings check (Add (In_order order)));
+      ]
+
+(* Of the line the cursor is on. *)
+let get_in settings check =
+  match Models_check.current check with
+  | Some line when Models_check.may_get_in line ->
+      let named name =
+        Option.map
+          (fun (service, _) -> Models_connect_keys.again service name)
+          (Models_words.account_named settings name)
+      in
+      Option.to_list (Option.bind (Models_check.account_of line) named)
+  | Some _ | None -> []
+
+let check settings (check : Models_check.t) =
+  let once_more, closes =
+    match check.progress with
+    | Asking -> ([], close ~ko:"그만 묻고 닫기" ~en:"Stop and close")
+    | Over | Broken _ ->
+        ( [
+            on "t" ~ko:"다시 불러 보기" ~en:"Try again"
+              (Models_store.try_out check.since check.about);
+          ]
+        , close ~ko:"닫기" ~en:"Close" )
+  in
+  List.concat
+    [
+      List.map and_stops (next settings check);
+      once_more;
+      List.map and_stops (get_in settings check @ [ closes ]);
+    ]
+
+(* {1 Taking an account out} *)
+
+let disconnect ~account (cost : Models_panel.cost) =
+  let take_out ~with_steps ~ko ~en =
+    on ~key:Enter "Enter" ~ko ~en
+      (Models_store.ask_from
+         (Some (Disconnect { account; cost }))
+         (Change (Set (Disconnect_account { account; with_steps }))))
+  in
+  let keep = close ~ko:"그대로 두기" ~en:"Keep it" in
+  match cost with
+  | Not_asked -> [ take_out ~with_steps:false ~ko:"빼기" ~en:"Take it out"; keep ]
+  | Steps _ ->
+      [ take_out ~with_steps:true ~ko:"칸도 같이 빼기" ~en:"Take the steps out too"; keep ]
+  | Whole_orders _ -> [ close ~ko:"닫기" ~en:"Close" ]

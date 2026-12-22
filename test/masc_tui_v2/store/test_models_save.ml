@@ -17,11 +17,12 @@ let opened settings = fst (read settings)
 
 let request =
   Alcotest.testable
-    (fun ppf (request : Models_save.request) ->
+    (fun ppf (request : Models_request.t) ->
       match request with
-      | Read -> Format.pp_print_string ppf "read the settings"
-      | Write { expected_revision; changes } ->
-          Yojson.Safe.pretty_print ppf (body ~expected_revision changes))
+      | Settings Read -> Format.pp_print_string ppf "read the settings"
+      | Settings (Write { expected_revision; changes }) ->
+          Yojson.Safe.pretty_print ppf (body ~expected_revision changes)
+      | _ -> Format.pp_print_string ppf "something that is not about the settings")
     ( = )
 
 let requests = Alcotest.list request
@@ -47,8 +48,10 @@ let saved_as revision ~name ~specs:wanted (settings : Wire_models.t) =
   in
   { settings with revision; orders }
 
-let writes ?(on = "r1") changes : Models_save.request list =
-  [ Write { expected_revision = on; changes = Edit changes } ]
+let read_them : Models_request.t list = [ Settings Read ]
+
+let writes ?(on = "r1") changes : Models_request.t list =
+  [ Settings (Write { expected_revision = on; changes = Edit changes }) ]
 
 let steps_of ?(max_context = None) order steps = Set_order { order; steps; max_context }
 
@@ -91,13 +94,16 @@ let test_undo_goes_back_as_it_came () =
     (writes [ steps_of "main" (swapped settings) ])
     sent;
   let store, sent = Models_store.answered (saved "r2") store in
-  Alcotest.check requests "the settings are read again" [ Models_save.Read ] sent;
+  Alcotest.check requests "the settings are read again" read_them sent;
   let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
   let store, sent = read ~from:store settings in
   Alcotest.check requests "nothing else is sent" [] sent;
   let store, sent = Models_store.ask Take_back store in
   Alcotest.check requests "the server's own changes go back, on the new revision"
-    [ Write { expected_revision = "r2"; changes = Undo (undo_of_answer undo_json) } ]
+    [
+      Settings
+        (Write { expected_revision = "r2"; changes = Undo (undo_of_answer undo_json) });
+    ]
     sent;
   let store, _ = Models_store.answered (saved ~undo:None "r3") store in
   Alcotest.(check bool) "a save that cannot be taken back offers nothing" true
@@ -108,8 +114,9 @@ let test_undo_goes_back_as_it_came () =
 
 let test_undo_asks_before_it_writes_over_a_later_change () =
   let settings = Fixture.settings in
-  let back on : Models_save.request list =
-    [ Write { expected_revision = on; changes = Undo (undo_of_answer undo_json) } ]
+  let back on : Models_request.t list =
+    let changes = Undo (undo_of_answer undo_json) in
+    [ Settings (Write { expected_revision = on; changes }) ]
   in
   let store, _ = Models_store.ask (first_later settings) (opened settings) in
   let store, _ = Models_store.answered (saved "r2") store in
@@ -132,7 +139,7 @@ let test_a_conflict_sends_the_same_change_again () =
   let settings = Fixture.settings in
   let store, _ = Models_store.ask (first_later settings) (opened settings) in
   let store, sent = Models_store.answered (Ok Revision_conflict) store in
-  Alcotest.check requests "the settings are read" [ Models_save.Read ] sent;
+  Alcotest.check requests "the settings are read" read_them sent;
   let elsewhere =
     saved_as "r9" ~name:"reviewers"
       ~specs:(List.rev (specs settings "reviewers"))
@@ -143,7 +150,7 @@ let test_a_conflict_sends_the_same_change_again () =
     (writes ~on:"r9" [ steps_of "main" (swapped settings) ])
     sent;
   let _, sent = Models_store.answered (saved "r10") store in
-  Alcotest.check requests "and saved" [ Models_save.Read ] sent
+  Alcotest.check requests "and saved" read_them sent
 
 let test_a_conflict_on_the_same_order_asks () =
   let settings = Fixture.settings in
@@ -235,7 +242,7 @@ let test_a_refusal_lands_on_its_line_with_the_choice () =
   match Models_decision.decide settings choice with
   | Save edit ->
       let store = Models_store.show (Model choice) (opened settings) in
-      let store, _ = Models_store.save_from (Model choice) edit store in
+      let store, _ = Models_store.ask_from (Some (Model choice)) (Change edit) store in
       Alcotest.(check bool) "the list closes while it is saved" true (store.panel = None);
       let refusal =
         Wire_models_answer.Effort_not_taken
@@ -300,9 +307,14 @@ let test_an_unknown_window_is_asked_for () =
   let settings = Fixture.settings in
   let choice = Models_choice.start settings (Change (at settings "main" 2)) in
   let store, _ =
-    Models_store.save_from (Model choice)
-      (Change_step
-         { at = at settings "main" 2; call = { spec = List.hd (specs settings "main"); describe = None } })
+    Models_store.ask_from
+      (Some (Model choice))
+      (Change
+         (Change_step
+            {
+              at = at settings "main" 2;
+              call = { spec = List.hd (specs settings "main"); describe = None };
+            }))
       (opened settings)
   in
   let refusal =
@@ -317,7 +329,7 @@ let test_an_unknown_window_is_asked_for () =
   Alcotest.(check bool) "the question is open" true
     (match store.panel with
      | Some (Model choice) -> Option.is_some choice.question
-     | Some (Keepers _ | Orders _ | Menu _ | Value _) | None -> false)
+     | Some _ | None -> false)
 
 let test_no_answer_is_not_called_a_failure () =
   let settings = Fixture.settings in
@@ -327,7 +339,7 @@ let test_no_answer_is_not_called_a_failure () =
     Models_store.answered (Error { reason; may_be_saved = true }) store
   in
   Alcotest.check requests "the settings are read, so the person sees what is there"
-    [ Models_save.Read ] sent;
+    read_them sent;
   let last = first_at_the_end settings in
   let saved = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
   let store, sent = read ~from:store saved in

@@ -263,3 +263,6 @@ let saved settings : Models_edit.t -> Say.t = function
       Say.make
         ~ko:(job.ko ^ "은 이제 기본 순서를 따릅니다.")
         ~en:(job.en ^ " now follows the default order.")
+
+let connected label =
+  Say.make ~ko:(label ^ " 계정을 연결했습니다.") ~en:(Printf.sprintf "Connected %s." label)

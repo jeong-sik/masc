@@ -57,6 +57,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   (* The operator's account usage (RFC operator-quota-under-accounts §4.2). *)
   | Cmd.Get_runtime_accounts
   | Cmd.Get_model_settings
+  | Cmd.Get_model_connections
   | Cmd.Get_runtime_metrics
   | Cmd.Get_skill_editor_sources
   | Cmd.Get_skill_editor_tools
@@ -218,6 +219,8 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_memory_act _
   | Cmd.Post_keeper_personal_memory_retraction _
   | Cmd.Post_models _
+  | Cmd.Post_model_account_key _
+  | Cmd.Post_model_login _
   | Cmd.Post_setup_account_key _
   | Cmd.Post_setup_account_removal_preview _
   | Cmd.Post_setup_account_remove _
@@ -279,7 +282,10 @@ let route_access_of_delete_request : Cmd.delete_request -> Rbac.route_access =
 let route_access_of_stream_post_request :
     Cmd.stream_post_request -> Rbac.route_access = function
   | Cmd.Stream_keeper_chat _ -> Rbac.Workspace_write
-  | Cmd.Stream_github_login _ -> Rbac.Admin_only
+  | Cmd.Stream_github_login _
+  | Cmd.Stream_model_login _
+  | Cmd.Stream_model_check _ ->
+      Rbac.Admin_only
 
 let route_access_of_stream_id : Subscriptions.stream_id -> Rbac.route_access =
   Subscriptions.route_access_of_stream_id
@@ -1193,6 +1199,7 @@ let rec is_cmd_allowed session = function
   | Cmd.Copy_clipboard _
   | Cmd.Render_memory_diagram _
   | Cmd.Cancel_memory_diagram
+  | Cmd.Hang_up_models
   | Cmd.Open_memory_postcard _
   | Cmd.Open_external_url _
   | Cmd.Open_terminal_program (Cmd.Score_view _)
@@ -1240,6 +1247,7 @@ let rec filter_cmd session = function
     | Cmd.Copy_clipboard _
     | Cmd.Render_memory_diagram _
     | Cmd.Cancel_memory_diagram
+    | Cmd.Hang_up_models
     | Cmd.Open_memory_postcard _
     | Cmd.Open_external_url _
     | Cmd.Open_terminal_program _

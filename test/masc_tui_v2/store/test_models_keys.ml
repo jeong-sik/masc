@@ -43,15 +43,16 @@ let open_now (store : Models_store.t) =
 let sent =
   Alcotest.list
     (Alcotest.testable
-       (fun ppf (request : Models_save.request) ->
+       (fun ppf (request : Models_request.t) ->
          match request with
-         | Read -> Format.pp_print_string ppf "read the settings"
-         | Write { expected_revision; changes } ->
-             Yojson.Safe.pretty_print ppf (body ~expected_revision changes))
+         | Settings Read -> Format.pp_print_string ppf "read the settings"
+         | Settings (Write { expected_revision; changes }) ->
+             Yojson.Safe.pretty_print ppf (body ~expected_revision changes)
+         | _ -> Format.pp_print_string ppf "something that is not about the settings")
        ( = ))
 
-let writes changes : Models_save.request list =
-  [ Write { expected_revision = "r1"; changes = Edit changes } ]
+let writes changes : Models_request.t list =
+  [ Settings (Write { expected_revision = "r1"; changes = Edit changes }) ]
 
 let specs (settings : Wire_models.t) name =
   let order = List.find (fun (o : order) -> String.equal o.name name) settings.orders in
@@ -198,7 +199,7 @@ let test_a_whole_name_stands_first () =
     match Models_panel.find_keeper query with
     | Keepers finder ->
         List.map (fun (k : keeper) -> k.name) (Models_panel.keepers settings finder)
-    | Model _ | Orders _ | Menu _ | Value _ -> Alcotest.fail "a list of Keepers"
+    | _ -> Alcotest.fail "a list of Keepers"
   in
   Alcotest.(check (list string)) "part of a name keeps the order of the list"
     [ "triage-night"; "triage" ] (found "tria");

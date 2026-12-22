@@ -242,6 +242,12 @@ let start settings purpose =
   | Add _ | First_of _ -> t
   | Describe _ -> { t with question = Some { window = ""; tools = None } }
 
+let suggest settings ~service ({ model; effort } : Wire_model_connections.suggestion) t =
+  let manner =
+    Option.fold ~none:t.manner ~some:(fun effort -> Reasons effort) effort
+  in
+  on_model settings ~service ~model { t with manner }
+
 let move settings by t =
   { t with cursor = clamp ~last:(List.length (lines settings t) - 1) (t.cursor + by) }
 

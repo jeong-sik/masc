@@ -7,12 +7,27 @@ type orders_for = Keepers_go of string list | Users_go of string
 type keepers_of = { order : string option; marked : string list }
 type 'a finder = { subject : 'a; query : string; cursor : int }
 
+type cost =
+  | Not_asked
+  | Steps of Wire_models_answer.place list
+  | Whole_orders of string list
+
 type t =
   | Model of Models_choice.t
   | Keepers of keepers_of finder
   | Orders of orders_for finder
   | Menu of { row : Models_rows.t; cursor : int }
   | Value of { value : Models_value.t; text : string }
+  | Connect of Models_connect.t
+  | Get_in of { entry : Models_entry.t; behind : Models_connect.t option }
+  | Check of Models_check.t
+  | Disconnect of { account : string; cost : cost }
+
+let takes_text = function
+  | Model _ | Keepers _ | Orders _ | Value _ -> true
+  | Connect connect -> Models_connect.takes_text connect
+  | Get_in { entry; _ } -> Models_entry.takes_text entry
+  | Menu _ | Check _ | Disconnect _ -> false
 
 (* {1 Lists} *)
 
@@ -93,7 +108,8 @@ let follow ~before ~after = function
         same_place name (orders before finder) (orders after finder) finder.cursor
       in
       Orders { finder with cursor }
-  | (Menu _ | Value _) as panel -> panel
+  | Connect connect -> Connect (Models_connect.follow ~before ~after connect)
+  | (Menu _ | Value _ | Get_in _ | Check _ | Disconnect _) as panel -> panel
 
 (* {1 The menu of a line} *)
 

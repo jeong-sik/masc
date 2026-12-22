@@ -23,7 +23,10 @@ let order_keys ~count edit =
 let add settings = function
   | In_seat _ -> []
   | (In_order _ | In_job _) as owner ->
-      [ on "+" ~ko:"모델 더하기" ~en:"Add a model" (open_model settings (Add owner)) ]
+      [ on "+" ~ko:"더하기" ~en:"Add a model" (open_model settings (Add owner)) ]
+
+let try_out about =
+  on "t" ~ko:"불러 보기" ~en:"Try it" (Models_store.try_out Asked_for about)
 
 let only_model (settings : Wire_models.t) = function
   | In_order _ ->
@@ -59,8 +62,11 @@ let step settings (at : Models_edit.at) =
       [ on ~key:Enter "Enter" ~ko:"바꾸기" ~en:"Change" (open_model settings (Change at)) ];
       order_keys ~count (fun by -> Move_step { at; by });
       add settings at.owner;
+      [ take_out settings at ~count ];
+      (match at.owner with
+       | In_order _ -> [ try_out (Step at) ]
+       | In_job _ | In_seat _ -> []);
       [
-        take_out settings at ~count;
         on "m" ~ko:"모두 바꾸기" ~en:"Replace everywhere"
           (open_model settings (Everywhere { service; model }));
       ];
@@ -94,34 +100,35 @@ let service (settings : Wire_models.t) name =
           (save (Start_from { service = name; start = First }));
       ]
 
-let account settings ~service ~account =
-  let found =
-    List.find_map
-      (fun (s : service) ->
-        if String.equal s.name service then
-          Option.map
-            (fun a -> (s, a))
-            (List.find_opt (fun (a : account) -> String.equal a.name account) s.accounts)
-        else None)
-      settings.services
-  in
-  match found with
+let account settings name =
+  match Models_words.account_named settings name with
   | None -> []
-  | Some (s, a) ->
-      let in_order = Models_edit.account_order s in
+  | Some (service, account) ->
+      let in_order = Models_edit.account_order service in
       let moves =
-        if List.exists (String.equal account) in_order then
+        if List.exists (String.equal name) in_order then
           order_keys ~count:(List.length in_order) (fun by ->
-              Move_account { service; account; by })
+              Move_account { service = service.name; account = name; by })
         else []
       in
-      (* The app's own key: accounts are connected and signed in to there. *)
-      let login =
-        if Models_standing.needs_login ~enabled:a.enabled a.standing then
-          [ pair "@" ~ko:"다시 로그인" ~en:"Sign in again" [] ]
-        else []
+      let has_to_get_in =
+        Option.is_some
+          (Models_standing.wants service.kind ~enabled:account.enabled account.standing)
       in
-      login @ moves
+      (* A model server that nobody signs in to has nothing to get into, unless
+         it turns out to want a key. *)
+      let again =
+        match account.billing with
+        | Local when not has_to_get_in -> []
+        | Local | Subscription | Api_key -> [ Models_connect_keys.again service name ]
+      in
+      let tries = if account.enabled then [ try_out (Account name) ] else [] in
+      let take_out =
+        on "d" ~ko:"빼기" ~en:"Take it out"
+          (show (Disconnect { account = name; cost = Not_asked }))
+      in
+      if has_to_get_in then again @ moves @ tries @ [ take_out ]
+      else moves @ tries @ again @ [ take_out ]
 
 let described settings ~service ~model =
   let { Models_reach.owners; _ } = Models_reach.places settings ~service ~model in
@@ -182,7 +189,10 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
   | Order name ->
       menu settings row
       @ add settings (In_order name)
-      @ [ on "d" ~ko:"지우기" ~en:"Remove" (remove_order settings name) ]
+      @ [
+          try_out (Order name);
+          on "d" ~ko:"지우기" ~en:"Remove" (remove_order settings name);
+        ]
   | Step _ -> Option.fold ~none:[] ~some:(step settings) (Models_rows.step settings row)
   | Empty_seat seat ->
       [
@@ -194,8 +204,7 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
   | Context_cap ->
       [ on ~key:Enter "Enter" ~ko:"바꾸기" ~en:"Change" (write settings Context_of_every_order) ]
   | Service name -> service settings name
-  | Account { service; account = name } ->
-      menu settings row @ account settings ~service ~account:name
+  | Account { account = name; service = _ } -> menu settings row @ account settings name
   | Described { service; model } -> described settings ~service ~model
   | Off_services ->
       [ folds store (fun f -> { f with off = not f.off }) ~is_open:store.folds.off ]

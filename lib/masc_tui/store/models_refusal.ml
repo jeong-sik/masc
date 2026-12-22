@@ -34,18 +34,6 @@ let users ~keepers ~default ~spare ~fusion_seats =
               [ Say.make ~ko:seats ~en:("by " ^ seats) ]);
        ])
 
-(* An account as the screen calls it, with its service. *)
-let account settings name =
-  match Models_words.account_named settings name with
-  | Some (service, account) ->
-      Say.make
-        ~ko:(Printf.sprintf "%s 「%s」" service.label account.label)
-        ~en:(Printf.sprintf "the %s account “%s”" service.label account.label)
-  | None ->
-      Say.make
-        ~ko:(Printf.sprintf "「%s」" name)
-        ~en:(Printf.sprintf "the account “%s”" name)
-
 let refusal settings = function
   | Unknown_service { service; _ } ->
       let service = Models_words.service settings service in
@@ -76,15 +64,19 @@ let refusal settings = function
     ->
       let owner = Models_words.owner owner in
       Say.make
-        ~ko:(owner.ko ^ "에 부를 수 있는 모델이 하나도 안 남습니다.")
-        ~en:(Printf.sprintf "This would leave %s without a model that can be called." owner.en)
+        ~ko:
+          (owner.ko ^ "에 부를 수 있는 모델이 하나도 안 남습니다. 다른 모델을 먼저 넣으세요.")
+        ~en:
+          (Printf.sprintf
+             "This would leave %s without a model that can be called. Add another one first."
+             owner.en)
   | Count_missing { account = name } ->
-      let account = account settings name in
+      let account = Models_words.account_of settings name in
       Say.make
         ~ko:(account.ko ^ " 계정의 「한 번에 부르는 수」를 먼저 정해 주세요.")
         ~en:(Printf.sprintf "Set “Calls at once” of %s first." account.en)
   | Deadline_missing { account = name } ->
-      let account = account settings name in
+      let account = Models_words.account_of settings name in
       Say.make
         ~ko:
           (Printf.sprintf
@@ -152,7 +144,7 @@ let refusal settings = function
         ~ko:(Printf.sprintf "%s 모델을 아직 부르는 곳이 있습니다: %s" model places.ko)
         ~en:(Printf.sprintf "%s is still called by %s." model places.en)
   | Already_connected { account = name } ->
-      let account = account settings name in
+      let account = Models_words.account_of settings name in
       Say.make
         ~ko:(account.ko ^ " 계정으로 이미 연결돼 있습니다.")
         ~en:(Printf.sprintf "This is already connected, as %s." account.en)
@@ -174,6 +166,28 @@ let refusal settings = function
         ~ko:(Printf.sprintf "모델 서버로 답하지 않습니다: %s" detail)
         ~en:(Printf.sprintf "It does not answer as a model server: %s" detail)
   | Invalid { message } -> Say.literal message
+
+type remedy = Say_window | Give_key | Drop_step of place | Fill_order of string
+
+let remedy = function
+  | Unknown_window _ -> Some Say_window
+  | Not_a_key | Key_refused -> Some Give_key
+  | Nobody_answers
+      { place =
+          ( { owner = Some (In_order _ | In_job _); step = Some _ }
+          | { owner = Some (In_seat _); step = _ } ) as place
+      } ->
+      Some (Drop_step place)
+  | Nobody_answers { place = { owner = Some (In_order name); step = None } } ->
+      Some (Fill_order name)
+  | Nobody_answers { place = { owner = Some (In_job _) | None; step = _ } }
+  | Unknown_service _ | Effort_not_taken _ | Window_too_small _ | Request_refused _
+  | Count_missing _ | Deadline_missing _ | Limit_missing _ | Answer_form_unstated _
+  | Service_does_no_jobs _ | Cannot_judge _ | Reads_no_images _ | Makes_no_images _
+  | Accounts_undecided _ | Order_in_use _ | Order_exists _ | Order_absent _
+  | Model_in_use _ | Already_connected _ | Login_not_finished | Not_on_this_computer _
+  | Not_a_model_server _ | Invalid _ ->
+      None
 
 let obstacle settings : Models_edit.obstacle -> Say.t = function
   | Order_missing order -> refusal settings (Order_absent { order })

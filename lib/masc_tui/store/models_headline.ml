@@ -26,12 +26,16 @@ let everybody (settings : Wire_models.t) =
            is_answered_later o && Models_rows.walkers settings o.name <> [])
          settings.orders)
   in
-  let logins =
-    List.length
-      (List.filter
-         (fun (a : account) -> Models_standing.needs_login ~enabled:a.enabled a.standing)
-         (List.concat_map (fun (s : service) -> s.accounts) settings.services))
+  let wanted =
+    List.concat_map
+      (fun (s : service) ->
+        List.filter_map
+          (fun (a : account) -> Models_standing.wants s.kind ~enabled:a.enabled a.standing)
+          s.accounts)
+      settings.services
   in
+  let logins, keys = List.partition (fun help -> help = Models_standing.New_login) wanted in
+  let logins = List.length logins and keys = List.length keys in
   (* Of the steps that are called: not those of an order nobody uses or of a job
      that is off. *)
   let refused =
@@ -130,6 +134,17 @@ let everybody (settings : Wire_models.t) =
                (plural logins "account" "accounts"));
       ]
   in
+  let key =
+    if keys = 0 then []
+    else
+      [
+        urgent
+          ~ko:(Printf.sprintf "계정 %d개에 맞는 키를 넣으세요." keys)
+          ~en:
+            (plural keys "Give 1 account a key that works."
+               (Printf.sprintf "Give %d accounts keys that work." keys));
+      ]
+  in
   let to_change =
     if refused = 0 then []
     else
@@ -141,7 +156,7 @@ let everybody (settings : Wire_models.t) =
                (Printf.sprintf "The settings of %d models do not fit. Change them." refused));
       ]
   in
-  List.concat [ unknown; all; cannot; may_not; later; login; to_change ]
+  List.concat [ unknown; all; cannot; may_not; later; login; key; to_change ]
 
 let stuck ~clock settings (order : order) =
   match order.answers_now, order.steps with

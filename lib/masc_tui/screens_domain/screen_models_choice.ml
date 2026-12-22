@@ -1,30 +1,18 @@
 open Masc_tui_core
-open Masc_tui_term
 open Masc_tui_protocol
 open Masc_tui_store
 open Wire_models
 open Screen_models_line
 module T = Screen_models_text
-
-type sheet = { head : T.t list; items : T.t list; cursor : int; foot : T.t list }
-
-let written view ~hint text =
-  let start = [ T.gap margin; T.text Accent (Glyph.to_utf8 Prompt_caret); T.gap 1 ] in
-  if String.equal text "" then T.line (start @ [ T.caret; T.text Faint hint ])
-  else
-    (* The end is what is being written, so a long text loses its beginning. *)
-    let room = view.width - T.width start - 2 in
-    T.line (start @ [ T.text Bright (Grapheme.suffix_within_width ~limit:room text); T.caret ])
+module Window = Screen_models_window
 
 (* {1 The models} *)
 
 let title view (choice : Models_choice.t) =
   let settings = view.settings in
   let at owner step =
-    let name = Models_words.owner owner in
-    Say.make
-      ~ko:(Printf.sprintf "%s %d번" name.ko (step + 1))
-      ~en:(Printf.sprintf "Number %d of %s" (step + 1) name.en)
+    let { Say.ko; en } = Models_words.step_of owner step in
+    Say.make ~ko ~en:(String.capitalize_ascii en)
   in
   match choice.purpose with
   | Change { owner = In_seat _ as owner; _ } -> Models_words.owner owner
@@ -83,30 +71,6 @@ let item view (line : Models_choice.line) =
 
 (* {1 What is chosen with it} *)
 
-let label_width = 10
-
-(* All of them when they fit, and else the chosen one with its place. *)
-let choices view ~label ~chosen options =
-  let label = [ T.gap margin; T.cell Faint label_width label; T.gap 1 ] in
-  let every =
-    List.concat_map
-      (fun (value, words) ->
-        if value = chosen then [ T.text Accent ("[" ^ words ^ "]"); T.gap 1 ]
-        else [ T.gap 1; T.text Soft words; T.gap 2 ])
-      options
-  in
-  let place = List.find_index (fun (value, _) -> value = chosen) options in
-  match place, List.assoc_opt chosen options with
-  | Some place, Some words when T.width (label @ every) > view.width ->
-      T.line
-        (label
-        @ [
-            T.text Accent ("[" ^ words ^ "]");
-            T.gap 2;
-            T.text Faint (Printf.sprintf "%d/%d" (place + 1) (List.length options));
-          ])
-  | (Some _ | None), (Some _ | None) -> T.line (label @ every)
-
 let manner_words view : Models_choice.manner -> string = function
   | As_each_step_says -> say view ~ko:"지금 그대로" ~en:"As it is"
   | Up_to_service -> Say.resolve view.lang (Models_words.effort None)
@@ -119,7 +83,10 @@ let manners view choice line =
   | ([] | [ _ ]), _ | _, None -> []
   | (_ :: _ :: _ as manners), Some chosen ->
       let label = Say.resolve view.lang (Models_choice.names_manner manners) in
-      [ choices view ~label ~chosen (List.map (fun m -> (m, manner_words view m)) manners) ]
+      [
+        Window.choices view ~label ~chosen
+          (List.map (fun m -> (m, manner_words view m)) manners);
+      ]
 
 let accounts view choice line =
   match Models_choice.callers choice line with
@@ -132,7 +99,7 @@ let accounts view choice line =
             String.concat ", " (List.map (Models_words.account view.settings) names)
       in
       [
-        choices view
+        Window.choices view
           ~label:(say view ~ko:"계정" ~en:"Accounts")
           ~chosen:(Models_choice.caller choice line)
           (List.map (fun caller -> (caller, words caller)) callers);
@@ -144,7 +111,7 @@ let values view (choice : Models_choice.t) line =
   | _ :: _ as values ->
       let as_it_is = say view ~ko:"지금 그대로" ~en:"As it is" in
       [
-        choices view
+        Window.choices view
           ~label:(say view ~ko:"보내는 값" ~en:"Sent along")
           ~chosen:choice.drops_values
           [
@@ -174,7 +141,7 @@ let question view choice line ({ window; tools } : Models_choice.question) =
           T.gap margin;
           T.text Plain (say view ~ko:"컨텍스트 크기를 적어 주세요" ~en:"How large is its context?");
         ];
-      written view ~hint:"200k, 1M, 262144" window;
+      Window.written view ~hint:"200k, 1M, 262144" window;
       T.line
         [
           T.gap margin;
@@ -199,7 +166,7 @@ let question view choice line ({ window; tools } : Models_choice.question) =
         ]
     | Not_known ->
         [
-          choices view
+          Window.choices view
             ~label:(say view ~ko:"도구" ~en:"Tools")
             ~chosen:tools
             [
@@ -210,8 +177,8 @@ let question view choice line ({ window; tools } : Models_choice.question) =
   in
   ask_window @ about_tools
 
-let sheet view (choice : Models_choice.t) =
-  let head = [ T.line [ T.gap margin; T.text Title (Say.resolve view.lang (title view choice)) ] ] in
+let window view (choice : Models_choice.t) : Window.t =
+  let head = [ Window.title view (title view choice) ] in
   let line = Models_choice.current view.settings choice in
   match choice.question, line with
   | Some asked, Some line ->
@@ -223,7 +190,8 @@ let sheet view (choice : Models_choice.t) =
       }
   | (Some _ | None), _ ->
       let search =
-        written view ~hint:(say view ~ko:"모델이나 서비스 이름" ~en:"Model or service name")
+        Window.written view
+          ~hint:(say view ~ko:"모델이나 서비스 이름" ~en:"Model or service name")
           choice.query
       in
       let foot =

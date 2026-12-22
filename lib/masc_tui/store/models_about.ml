@@ -146,20 +146,19 @@ let step ~clock settings owner index =
 
 (* {1 An account} *)
 
-(* Accounts of one login share an allowance. *)
+let shares_a_login others =
+  Say.make
+    ~ko:
+      (Printf.sprintf "%s 계정과 같은 로그인이라 한도를 나눠 씁니다."
+         (Models_words.joined others))
+    ~en:
+      (Printf.sprintf "Same login as %s, so they share one allowance."
+         (String.concat ", " others))
+
 let shared settings (account : account) =
   match List.map (Models_words.account settings) account.same_login_as with
   | [] -> []
-  | _ :: _ as others ->
-      [
-        Say.make
-          ~ko:
-            (Printf.sprintf "%s 계정과 같은 로그인이라 한도를 나눠 씁니다."
-               (Models_words.joined others))
-          ~en:
-            (Printf.sprintf "Same login as %s, so they share one allowance."
-               (String.concat ", " others));
-      ]
+  | _ :: _ as others -> [ shares_a_login others ]
 
 let account ~clock settings ~service ~account:name =
   let of_service (s : service) =

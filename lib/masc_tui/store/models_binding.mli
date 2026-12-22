@@ -6,7 +6,7 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
-type act = Models_store.t -> Models_store.t * Models_save.request list
+type act = Models_store.t -> Models_store.t * Models_request.t list
 
 type key =
   | Enter
@@ -15,6 +15,8 @@ type key =
   | Back_tab
   | Left
   | Right
+  | Up
+  | Down
   | Letter of string
 
 type t = {
@@ -28,6 +30,9 @@ val on : ?key:key -> string -> ko:string -> en:string -> act -> t
 (** One key. [key] is the letter that is shown unless it is given. *)
 
 val pair : string -> ko:string -> en:string -> (key * act) list -> t
+
+val close : ko:string -> en:string -> t
+(** Escape, which closes what is open. *)
 
 val refuses : string -> Say.t -> t
 (** A letter that does nothing here and says why. *)
@@ -44,6 +49,10 @@ val quiet : (Models_store.t -> Models_store.t) -> act
 
 val show : Models_panel.t -> act
 val tell : Say.t -> act
+
+val asks : Models_request.t -> act
+(** Changes nothing that is shown. *)
+
 val save : Models_edit.t -> act
 
 val remove_order : Wire_models.t -> string -> act

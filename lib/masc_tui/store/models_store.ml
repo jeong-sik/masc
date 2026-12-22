@@ -12,6 +12,7 @@ type t = {
   told : Say.t option;
   save : Models_save.t;
   sent_from : Models_panel.t option;
+  numbered : int;
 }
 
 let empty =
@@ -26,6 +27,7 @@ let empty =
     told = None;
     save = Models_save.quiet;
     sent_from = None;
+    numbered = 0;
   }
 
 (* {1 Where the person is} *)
@@ -60,10 +62,20 @@ let settle t =
 
 let is_shown t row = List.exists (Models_rows.equal row) (rows t)
 
-(* An order nobody uses yet is folded away, so the fold is opened for it. *)
+(* An order nobody uses yet is folded away, and so is an account that is off.
+   The fold is opened for it. *)
 let stand_on row t =
-  let opened = { t with folds = { t.folds with unused = true } } in
-  let t = if is_shown t row || not (is_shown opened row) then t else opened in
+  let unfolded folds = { t with folds } in
+  let t =
+    Option.value ~default:t
+      (List.find_opt
+         (fun t -> is_shown t row)
+         [
+           t;
+           unfolded { t.folds with unused = true };
+           unfolded { t.folds with off = true };
+         ])
+  in
   match Models_rows.nearest (rows t) row with
   | None -> t
   | Some row -> settle { t with row = Some row }
@@ -92,46 +104,35 @@ let close t = { t with panel = None }
 let tell told t = { t with told = Some told }
 let hush t = { t with told = None }
 
+(* The others are about something in the list. *)
+let stands_alone : Models_panel.t -> bool = function
+  | Connect _ | Get_in _ -> true
+  | Model _ | Keepers _ | Orders _ | Menu _ | Value _ | Check _ | Disconnect _ -> false
+
 let over t =
   match t.panel, Observed.to_option t.settings with
-  | Some panel, Some ({ services = _ :: _; _ } as settings) -> Some (settings, panel)
+  | Some panel, Some settings when settings.services <> [] || stands_alone panel ->
+      Some (settings, panel)
   | (Some _ | None), (Some _ | None) -> None
 
 let types_text t =
-  match over t with
-  | Some (_, (Model _ | Keepers _ | Orders _ | Value _)) -> true
-  | Some (_, Menu _) | None -> false
+  Option.fold ~none:false ~some:(fun (_, panel) -> Models_panel.takes_text panel) (over t)
 
 (* {1 Saving} *)
 
-(* The line a refusal names, and the panel it was chosen in, as it was. *)
+(* The panel a change was refused in is open again, over the line the refusal
+   names. *)
 let refused settings refusals t =
-  let t =
-    match List.find_map (Models_rows.of_refusal settings) refusals with
-    | None -> t
-    | Some row -> stand_on row t
+  let on_its_line t =
+    Option.fold ~none:t
+      ~some:(fun row -> stand_on row t)
+      (List.find_map (Models_rows.of_refusal settings) refusals)
   in
-  let asks_window =
-    List.exists
-      (function
-        | Wire_models_answer.Unknown_window _ -> true
-        | Unknown_service _ | Effort_not_taken _ | Window_too_small _
-        | Request_refused _ | Nobody_answers _ | Count_missing _
-        | Deadline_missing _ | Limit_missing _ | Answer_form_unstated _ | Service_does_no_jobs _
-        | Cannot_judge _ | Reads_no_images _ | Makes_no_images _
-        | Accounts_undecided _ | Order_in_use _ | Order_exists _ | Order_absent _
-        | Model_in_use _ | Already_connected _ | Login_not_finished
-        | Not_on_this_computer _ | Not_a_key | Key_refused | Not_a_model_server _
-        | Invalid _ ->
-            false)
-      refusals
-  in
-  let reopened =
-    match t.sent_from with
-    | Some (Model choice) when asks_window -> Some (Models_panel.Model (Models_choice.ask choice))
-    | Some (Model _ | Keepers _ | Orders _ | Menu _ | Value _) | None -> t.sent_from
-  in
-  { t with panel = (match t.panel with Some _ -> t.panel | None -> reopened) }
+  match t.panel, Option.map (Models_reopen.after refusals) t.sent_from with
+  | Some _, _ | None, None -> on_its_line t
+  | None, Some (As_it_was panel) -> { (on_its_line t) with panel = Some panel }
+  | None, Some (Asking panel) ->
+      { t with panel = Some panel; save = Models_save.let_go t.save }
 
 let with_save settings (save, requests) t =
   let t = { t with save } in
@@ -143,7 +144,7 @@ let with_save settings (save, requests) t =
     | Quiet | Sending _ | Rereading _ | Settling _ ->
         t
   in
-  (t, requests)
+  (t, List.map (fun request -> Models_request.Settings request) requests)
 
 let on_settings t act =
   match Observed.to_option t.settings with
@@ -157,13 +158,34 @@ let ask action t =
   on_settings { t with sent_from = None } (fun settings ->
       Models_save.ask settings action)
 
-let save_from panel edit t =
-  on_settings { t with panel = None; sent_from = Some panel } (fun settings ->
-      Models_save.ask settings (Change edit))
+let ask_from sent_from action t =
+  on_settings { t with panel = None; sent_from } (fun settings ->
+      Models_save.ask settings action)
 
 let go_on t = on_settings t Models_save.go_on
 let let_go t = { t with save = Models_save.let_go t.save }
 let lost ~reason t = { t with save = Models_save.lost ~reason t.save }
+
+let try_out since about t =
+  match Observed.to_option t.settings with
+  | None -> (t, [])
+  | Some settings ->
+      let steps = Models_check.specs settings since about in
+      let attempt = t.numbered + 1 in
+      let check = Models_check.start ~attempt since about steps in
+      ( { t with numbered = attempt; panel = Some (Check check) }
+      , if steps = [] then [] else [ Models_request.Ask { attempt; steps } ] )
+
+let sign_in into ~behind t =
+  let attempt = t.numbered + 1 in
+  let entry = Models_entry.login ~attempt into in
+  let into : Wire_model_login.into =
+    match into with
+    | New { service; _ } -> New_account service
+    | Again account -> Account account
+  in
+  ( { t with numbered = attempt; panel = Some (Get_in { entry; behind }) }
+  , [ Models_request.Sign_in { attempt; into } ] )
 
 (* {1 Reading} *)
 
@@ -179,15 +201,37 @@ let first_return ~now settings =
     None
     (Models_standing.returns settings)
 
+type landed =
+  | Changed of Models_edit.t
+  | Joined of Models_save.joining * Wire_models_answer.connected
+
 (* The save whose settings these are, when they are. *)
 let landed (before : Models_save.t) (after : Models_save.t) =
   match before.progress, after.progress with
   | Settling { on; _ }, Settling { on = still; _ } when String.equal on still -> None
   | Settling { action = Change edit; _ }, (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ->
-      Some edit
-  | ( (Settling { action = Take_back | Read_file; _ } | Quiet | Sending _ | Rereading _ | Stopped _)
+      Some (Changed edit)
+  | ( Settling { action = Connect joining; connected = Some connected; _ }
+    , (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ) ->
+      Some (Joined (joining, connected))
+  | ( ( Settling { action = Connect _; connected = None; _ }
+      | Settling { action = Take_back | Read_file; _ }
+      | Quiet | Sending _ | Rereading _ | Stopped _ )
     , (Quiet | Sending _ | Rereading _ | Settling _ | Stopped _) ) ->
       None
+
+(* The window it was connected in is not needed again, and it can hold a key. *)
+let joined settings ({ suggested; _ } : Models_save.joining)
+    ({ account; places } : Wire_models_answer.connected) t =
+  let t = { t with sent_from = None } in
+  let t =
+    match Models_words.account_named settings account with
+    | None -> t
+    | Some (service, _) -> stand_on (Account { service = service.name; account }) t
+  in
+  match t.panel with
+  | Some _ -> (t, [])
+  | None -> try_out (Connected { suggested; places }) (Account account) t
 
 let arrived ~now ~observed_at settings t =
   let panel =
@@ -207,10 +251,14 @@ let arrived ~now ~observed_at settings t =
       }
   in
   let t, requests = on_settings t Models_save.read in
-  let landing =
-    Option.bind (landed earlier t.save) (Models_rows.of_edit settings)
-  in
-  (Option.fold ~none:t ~some:(fun row -> stand_on row t) landing, requests)
+  match landed earlier t.save with
+  | None -> (t, requests)
+  | Some (Changed edit) ->
+      let row = Models_rows.of_edit settings edit in
+      (Option.fold ~none:t ~some:(fun row -> stand_on row t) row, requests)
+  | Some (Joined (joining, connected)) ->
+      let t, asks = joined settings joining connected t in
+      (t, requests @ asks)
 
 let failed failure t =
   {

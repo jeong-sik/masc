@@ -1,0 +1,35 @@
+(** What the server says while an account is connected or asked for an answer,
+    put into the window that waits for it. What comes for a window that is
+    closed by then changes nothing. *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+
+type step = Models_store.t -> Models_store.t * Models_request.t list
+
+val connections : (Wire_model_connections.t, Say.t) result -> step
+(** What can be connected was read, or could not be. *)
+
+(** {1 A login} *)
+
+val login_told : attempt:int -> Wire_model_login.told -> step
+(** The page to sign in on opens when it is known. Once somebody signed in the
+    account is connected, or the one it was for is asked for an answer. *)
+
+val login_ended : attempt:int -> (unit, Say.t) result -> step
+(** No more is told of it. *)
+
+val login_took : attempt:int -> (unit, Say.t) result -> step
+(** Whether what was written reached the client. *)
+
+(** {1 A key and an answer} *)
+
+val key_replaced : account:string -> (unit, Say.t) result -> step
+val check_told : attempt:int -> Wire_model_check.event -> step
+val check_ended : attempt:int -> (unit, Say.t) result -> step
+
+(** {1 The connection} *)
+
+val lost : reason:Say.t -> Models_store.t -> Models_store.t
+(** The connection is another one. What was asked on the old one is answered
+    no more, and the windows that wait for it say so. *)

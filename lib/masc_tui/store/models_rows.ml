@@ -204,10 +204,11 @@ let of_edit settings : Models_edit.t -> t option = function
 
 let owner_of = function
   | Step { owner; _ } -> Some owner
+  | Order name -> Some (In_order name)
   | Empty_seat seat -> Some (In_seat seat)
-  | Follows_default job -> Some (In_job job)
-  | Without_order | Order _ | Unused_orders | Context_cap | Service _ | Account _
-  | Described _ | Off_services | Job _ ->
+  | Job job | Follows_default job -> Some (In_job job)
+  | Without_order | Unused_orders | Context_cap | Service _ | Account _ | Described _
+  | Off_services ->
       None
 
 let nearest rows row =

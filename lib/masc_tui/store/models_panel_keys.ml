@@ -3,7 +3,6 @@ open Masc_tui_protocol
 open Wire_models
 open Models_binding
 
-let close ~ko ~en = on ~key:Escape "Esc" ~ko ~en (quiet Models_store.close)
 let give_up = close ~ko:"그만두기" ~en:"Cancel"
 
 (* {1 Choosing a model} *)
@@ -22,7 +21,9 @@ let choose settings (choice : Models_choice.t) ~then_ : act =
   match Models_decision.decide settings choice with
   | Save edit ->
       fun t ->
-        let t, requests = Models_store.save_from (Model choice) edit t in
+        let t, requests =
+          Models_store.ask_from (Some (Model choice)) (Change edit) t
+        in
         (then_ t, requests)
   | Ask_first asked -> show (Model asked)
   | Same_as_now -> quiet then_
@@ -171,7 +172,8 @@ let orders settings (finder : Models_panel.orders_for Models_panel.finder) =
   | Some (order : order) ->
       let saves ~ko ~en edit =
         [
-          on ~key:Enter "Enter" ~ko ~en (Models_store.save_from (Orders finder) edit);
+          on ~key:Enter "Enter" ~ko ~en
+            (Models_store.ask_from (Some (Orders finder)) (Change edit));
           give_up;
         ]
       in
@@ -204,7 +206,7 @@ let value settings (value : Models_value.t) text =
   let saves =
     match Models_value.read settings value text with
     | Same -> quiet Models_store.close
-    | Change edit -> Models_store.save_from (Value { value; text }) edit
+    | Change edit -> Models_store.ask_from (Some (Value { value; text })) (Change edit)
     | Named named -> show (Model (Models_choice.start settings (First_of named)))
     | Unreadable why -> tell why
   in
@@ -223,6 +225,10 @@ let bindings settings : Models_panel.t -> Models_binding.t list = function
   | Orders finder -> orders settings finder
   | Menu { row; cursor } -> menu settings row cursor
   | Value { value = which; text } -> value settings which text
+  | Connect connect -> Models_connect_keys.connect settings connect
+  | Get_in { entry; behind } -> Models_connect_keys.get_in settings entry ~behind
+  | Check check -> Models_check_keys.check settings check
+  | Disconnect { account; cost } -> Models_check_keys.disconnect ~account cost
 
 (* {1 Writing and moving} *)
 
@@ -234,14 +240,18 @@ let type_text text : Models_panel.t -> Models_panel.t = function
   | Keepers finder -> Keepers (on_query finder (finder.query ^ text))
   | Orders finder -> Orders (on_query finder (finder.query ^ text))
   | Value { value; text = before } -> Value { value; text = before ^ text }
-  | Menu _ as menu -> menu
+  | Connect connect -> Connect (Models_connect.type_text text connect)
+  | Get_in { entry; behind } -> Get_in { entry = Models_entry.type_text text entry; behind }
+  | (Menu _ | Check _ | Disconnect _) as panel -> panel
 
 let backspace : Models_panel.t -> Models_panel.t = function
   | Model choice -> Model (Models_choice.backspace choice)
   | Keepers finder -> Keepers (on_query finder (Models_words.without_last finder.query))
   | Orders finder -> Orders (on_query finder (Models_words.without_last finder.query))
   | Value { value; text } -> Value { value; text = Models_words.without_last text }
-  | Menu _ as menu -> menu
+  | Connect connect -> Connect (Models_connect.backspace connect)
+  | Get_in { entry; behind } -> Get_in { entry = Models_entry.backspace entry; behind }
+  | (Menu _ | Check _ | Disconnect _) as panel -> panel
 
 let move settings by : Models_panel.t -> Models_panel.t =
   let within items cursor =
@@ -257,4 +267,6 @@ let move settings by : Models_panel.t -> Models_panel.t =
       Orders { finder with cursor = within items finder.cursor }
   | Menu { row; cursor } ->
       Menu { row; cursor = within (Models_panel.menu settings row) cursor }
-  | Value _ as value -> value
+  | Connect connect -> Connect (Models_connect.move settings by connect)
+  | Check check -> Check (Models_check.move by check)
+  | (Value _ | Get_in _ | Disconnect _) as panel -> panel

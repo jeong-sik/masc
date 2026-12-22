@@ -114,6 +114,7 @@ type get_request =
   | Get_runtime_metrics
   | Get_runtime_resolved
   | Get_model_settings
+  | Get_model_connections
   | Get_runtime_accounts
   | Get_runtime_config_raw
   | Get_setup_inventory
@@ -265,6 +266,16 @@ type post_request =
   | Post_models of {
       expected_revision : string;
       changes : Wire_models_write.changes;
+    }
+  | Post_model_account_key of {
+      account : string;
+      key : string;
+      revision : string;
+    }
+  | Post_model_login of {
+      attempt : int;
+      login : string;
+      request : Wire_model_login.request;
     }
   | Post_setup_account_key of {
       integration_id : string;
@@ -638,6 +649,8 @@ type stream_post_request =
       is_btw : bool;
     }
   | Stream_github_login of { keeper : string }
+  | Stream_model_login of { attempt : int; start : Wire_model_login.start }
+  | Stream_model_check of { attempt : int; steps : Wire_models.spec list }
 
 type voice_cmd =
   | Start_ptt of { device : string option }
@@ -697,6 +710,7 @@ type t =
       chart : Masc_tui_ui.Memory_lineage.multi_diagram;
     }
   | Cancel_memory_diagram
+  | Hang_up_models
   | Fetch_artifact_and_copy of {
       epoch : Epoch.t;
       id : string;
@@ -858,6 +872,7 @@ let get_request_path = function
   | Get_runtime_metrics -> Wire_runtime.runtime_metrics_path
   | Get_runtime_resolved -> Wire_runtime.runtime_resolved_path
   | Get_model_settings -> Wire_models_read.path
+  | Get_model_connections -> Wire_model_connections.path
   | Get_runtime_accounts -> Wire_runtime.runtime_accounts_path
   | Get_runtime_config_raw -> Wire_runtime.runtime_config_raw_read_path
   | Get_setup_inventory -> Wire_runtime.setup_inventory_read_path
@@ -975,6 +990,8 @@ let post_request_path = function
   | Post_memory_act { keeper; _ } ->
       Wire_knowledge.keeper_memory_act_path ~keeper
   | Post_models { changes; _ } -> Wire_models_write.path changes
+  | Post_model_account_key _ -> Wire_runtime.setup_credential_path
+  | Post_model_login { login; request; _ } -> Wire_model_login.path ~login request
   | Post_setup_account_key _ -> Wire_runtime.setup_credential_path
   | Post_ma_setup_account_key _ -> Wire_account.setup_accounts_key_path
   | Post_setup_account_verify _ -> Wire_account.setup_accounts_verify_path
@@ -1120,6 +1137,8 @@ let mcp_tool_name_of_post_request = function
   | Post_goal_confirmation _
   | Post_verification_verdict _
   | Post_models _
+  | Post_model_account_key _
+  | Post_model_login _
   | Post_memory_act _
   | Post_setup_account_key _
   | Post_setup_account_removal_preview _
@@ -1204,6 +1223,10 @@ let post_request_body = function
   | Post_memory_act { act; _ } -> Wire_knowledge.encode_memory_act_request act
   | Post_models { expected_revision; changes } ->
       Wire_models_write.body ~expected_revision changes
+  | Post_model_account_key { account; key; revision } ->
+      Wire_runtime.encode_setup_credential ~provider_id:account ~secret:key
+        ~source_revision:revision ()
+  | Post_model_login { request; attempt = _; login = _ } -> Wire_model_login.body request
   | Post_setup_account_key { integration_id; key; source_revision; expected_scope_id } ->
       Wire_runtime.encode_setup_credential ~provider_id:integration_id
         ~secret:key ~source_revision ?expected_scope_id ()
@@ -1496,6 +1519,7 @@ let rec flatten_one acc = function
     | Copy_clipboard _
     | Render_memory_diagram _
     | Cancel_memory_diagram
+    | Hang_up_models
     | Fetch_artifact_and_copy _
     | Export_artifact _
     | Upload_attachment_file _
@@ -1617,6 +1641,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_runtime_metrics
   | Get_runtime_resolved
   | Get_model_settings
+  | Get_model_connections
   | Get_runtime_accounts
   | Get_runtime_config_raw
   | Get_setup_inventory
@@ -1686,7 +1711,9 @@ let wait_for_post : post_request -> post_wait = function
   | Post_board_pin _
   | Post_board_delete _
   | Post_verification_verdict _
-  | Post_models _
+  | Post_models { changes = Edit _ | Undo _; _ }
+  | Post_model_account_key _
+  | Post_model_login _
   | Post_setup_account_key _
   | Post_setup_account_removal_preview _
   | Post_setup_account_remove _
@@ -1759,6 +1786,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_oauth_identity_refresh _
   | Post_oauth_login _
   | Post_browser_tabs _
+  | Post_models { changes = Connect _; _ }
   | Post_setup_login_start _
   | Post_repo_add _
   | Post_github_token _

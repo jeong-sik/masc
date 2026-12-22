@@ -3,8 +3,8 @@ open Masc_tui_keymap
 open Masc_tui_protocol
 open Wire_models
 
-type act = Models_store.t -> Models_store.t * Models_save.request list
-type key = Enter | Escape | Tab | Back_tab | Left | Right | Letter of string
+type act = Models_store.t -> Models_store.t * Models_request.t list
+type key = Enter | Escape | Tab | Back_tab | Left | Right | Up | Down | Letter of string
 type t = { hint : (string * Say.t) option; keys : (key * act) list }
 
 let pair shown ~ko ~en keys = { hint = Some (shown, Say.make ~ko ~en); keys }
@@ -22,16 +22,18 @@ let read (event : Keymap.Input.key_event) =
     | Tab -> Some (if event.mods.shift then Back_tab else Tab)
     | Left -> Some Left
     | Right -> Some Right
-    | Backspace | Delete | Insert | Up | Down | Home | End | Page_up | Page_down
-    | Function _ ->
-        None
+    | Up -> Some Up
+    | Down -> Some Down
+    | Backspace | Delete | Insert | Home | End | Page_up | Page_down | Function _ -> None
 
 let find bindings key = List.find_map (fun binding -> List.assoc_opt key binding.keys) bindings
 
 let quiet change t = (change t, [])
 let show panel = quiet (Models_store.show panel)
 let tell says = quiet (Models_store.tell says)
+let asks request t = (t, [ request ])
 let save edit = Models_store.ask (Change edit)
+let close ~ko ~en = on ~key:Escape "Esc" ~ko ~en (quiet Models_store.close)
 let refuses letter says = { hint = None; keys = [ (Letter letter, tell says) ] }
 
 let remove_order (settings : Wire_models.t) name =

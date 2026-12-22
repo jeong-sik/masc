@@ -4,11 +4,17 @@ open Models_sentence
 
 let on_its_way = function
   | Change _ -> calm ~ko:"저장하는 중입니다." ~en:"Saving."
+  | Connect { label; _ } ->
+      calm ~ko:(label ^ " 계정을 연결하는 중입니다.") ~en:(Printf.sprintf "Connecting %s." label)
   | Take_back -> calm ~ko:"되돌리는 중입니다." ~en:"Taking it back."
   | Read_file -> calm ~ko:"바뀐 설정 파일을 읽는 중입니다." ~en:"Reading the changed settings file."
 
 let not_done = function
   | Change _ -> Say.make ~ko:"저장하지 못했습니다." ~en:"Could not save."
+  | Connect { label; _ } ->
+      Say.make
+        ~ko:(label ^ " 계정을 연결하지 못했습니다.")
+        ~en:(Printf.sprintf "Could not connect %s." label)
   | Take_back -> Say.make ~ko:"되돌리지 못했습니다." ~en:"Could not take it back."
   | Read_file ->
       Say.make ~ko:"바뀐 설정 파일을 쓸 수 없습니다. 파일을 고친 뒤 다시 읽으세요."
@@ -18,6 +24,9 @@ let overtaken = function
   | Change _ | Read_file ->
       urgent ~ko:"그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 바꿀까요?"
         ~en:"Somebody changed this meanwhile. Change it anyway?"
+  | Connect _ ->
+      urgent ~ko:"그 사이에 다른 곳에서 설정을 바꿨습니다. 그래도 연결할까요?"
+        ~en:"Somebody changed the settings meanwhile. Connect it anyway?"
   | Take_back ->
       urgent ~ko:"그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?"
         ~en:"The settings changed meanwhile. Take it back anyway?"
@@ -33,6 +42,7 @@ let stopped settings action ~says_refusal = function
       let not_yet =
         match action with
         | Change _ | Take_back -> Say.make ~ko:"아직 저장하지 않았습니다." ~en:"Not saved yet."
+        | Connect _ -> Say.make ~ko:"아직 연결하지 않았습니다." ~en:"Not connected yet."
         | Read_file -> not_done action
       in
       { urgent = true; says = not_yet }
@@ -44,8 +54,13 @@ let stopped settings action ~says_refusal = function
   | Overtaken -> [ overtaken action ]
   | File_changed ->
       [
-        urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 저장하지 않았습니다."
-          ~en:"Not saved: the settings file was changed outside MASC.";
+        (match action with
+         | Connect _ ->
+             urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 연결하지 않았습니다."
+               ~en:"Not connected: the settings file was changed outside MASC."
+         | Change _ | Take_back | Read_file ->
+             urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 저장하지 않았습니다."
+               ~en:"Not saved: the settings file was changed outside MASC.");
       ]
   | Obstacle obstacle ->
       [ { urgent = true; says = Models_refusal.obstacle settings obstacle } ]

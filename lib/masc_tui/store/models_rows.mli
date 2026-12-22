@@ -96,8 +96,9 @@ val of_edit : Wire_models.t -> Models_edit.t -> t option
     [None] when it is still where it was. *)
 
 val nearest : t list -> t -> t option
-(** The line itself, or the last step of the same list when that step is not
-    there, as when a step that was to be added is refused. *)
+(** The line itself, or when that step is not there the last line of the same
+    list, as when a step that was to be added is refused. For a job that is off
+    or follows the default order that is the line that names it. *)
 
 val step : Wire_models.t -> t -> Models_edit.at option
 (** The step on the line. *)

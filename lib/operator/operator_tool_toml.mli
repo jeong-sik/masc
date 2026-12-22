@@ -17,4 +17,3 @@ val digest : dual_schemas
 val action : dual_schemas
 val task_recovery_resolve : Masc_domain.tool_schema
 val confirm : Masc_domain.tool_schema
-val judgment_write : Masc_domain.tool_schema

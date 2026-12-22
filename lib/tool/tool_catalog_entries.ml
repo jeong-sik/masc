@@ -181,10 +181,6 @@ let route_auth_rows : (string * metadata) list =
 let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
   let open Keeper_access_scope in
   [
-    ( "masc_operator_judgment_write", No_keeper,
-      hidden_active
-        ~required_permission:Masc_domain.CanAdmin
-        "Internal operator-judge write path hidden from the default tool list; use for operator judgment experiments and automation." );
     (* Physically removed: masc_interrupt, masc_approve, masc_reject,
        masc_pending_interrupts, masc_branch (masc-checkpoint CLI removed,
        #4709/#4734), operator_judgment_latest, hat_wear, hat_status,

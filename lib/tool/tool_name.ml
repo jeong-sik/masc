@@ -175,7 +175,6 @@ module Operator_name = struct
     | Operator_action
     | Operator_confirm
     | Operator_digest
-    | Operator_judgment_write
     | Operator_snapshot
     | Operator_task_recovery_resolve
   [@@deriving enumerate]
@@ -184,7 +183,6 @@ module Operator_name = struct
     | Operator_action -> "masc_operator_action"
     | Operator_confirm -> "masc_operator_confirm"
     | Operator_digest -> "masc_operator_digest"
-    | Operator_judgment_write -> "masc_operator_judgment_write"
     | Operator_snapshot -> "masc_operator_snapshot"
     | Operator_task_recovery_resolve -> "masc_operator_task_recovery_resolve"
   ;;

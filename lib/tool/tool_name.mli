@@ -83,7 +83,6 @@ module Operator_name : sig
     | Operator_action
     | Operator_confirm
     | Operator_digest
-    | Operator_judgment_write
     | Operator_snapshot
     | Operator_task_recovery_resolve
 

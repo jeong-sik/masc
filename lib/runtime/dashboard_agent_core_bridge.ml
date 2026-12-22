@@ -4,28 +4,32 @@ let broadcast_hook = Atomic.make (fun ~about:(_ : Sse_about.t) (_ : Yojson.Safe.
 let set_broadcast_hook f = Atomic.set broadcast_hook f
 
 let per_provider_cap = 200
-let default_duration_ms = 0.0
-let default_ttfb_ms = 0.0
 
 type status =
   | Success
   | Error of { transient : bool }
   | Cancelled of { reason : string }
 
+type throughput =
+  | Native_decode of float
+  | Timed_decode of float
+  | Request_average of float
+
 type sample = {
   provider_id : string;
   model_id : string;
-  ttfb_ms : float;
-  total_duration_ms : float;
-  serialization_ms : float;
+  ttfb_ms : float option;
+  total_duration_ms : float option;
+  run_duration_ms : float option;
+  serialization_ms : float option;
   usage_reported : bool;
   input_tokens : int option;
   output_tokens : int option;
-  throughput_tokens_per_s : float option;
+  throughput : throughput option;
   cost_usd : float option;
   cache_hit : bool option;
   status : status;
-  retry_count : int;
+  retry_count : int option;
 }
 
 (* Guards [table]. Critical sections are short — queue push, fold, or clear.
@@ -55,23 +59,62 @@ let status_to_yojson = function
           ("reason", `String reason);
         ]
 
+let measured = function
+  | Some n as v when Measured_samples.valid n -> v
+  | Some _ | None -> None
+
+let count = function
+  | Some n as v when n >= 0 -> v
+  | Some _ | None -> None
+
+let native_basis = "native_decode"
+let timed_basis = "timed_decode"
+let request_basis = "request_average"
+
+let throughput_fields = function
+  | None -> `Null, `Null
+  | Some value ->
+    let rate, basis =
+      match value with
+      | Native_decode rate -> rate, native_basis
+      | Timed_decode rate -> rate, timed_basis
+      | Request_average rate -> rate, request_basis
+    in
+    if Measured_samples.valid rate then `Float rate, `String basis else `Null, `Null
+
+let valid_throughput ~(value : Yojson.Safe.t) ~(basis : Yojson.Safe.t option) =
+  let valid_basis () =
+    match basis with
+    | None -> true
+    | Some (`String label) -> List.mem label [native_basis; timed_basis; request_basis]
+    | Some _ -> false
+  in
+  match value with
+  | `Null -> basis = None || basis = Some `Null
+  | `Float n -> Measured_samples.valid n && valid_basis ()
+  | `Int n -> n >= 0 && valid_basis ()
+  | `Bool _ | `Intlit _ | `String _ | `List _ | `Assoc _ -> false
+
 let sample_to_yojson (s : sample) =
+  let rate, basis = throughput_fields s.throughput in
+  let metric n = Json_util.float_opt_to_json (measured n) in
   `Assoc
     [
       ("provider_id", `String s.provider_id);
       ("model_id", `String s.model_id);
-      ("ttfb_ms", `Float s.ttfb_ms);
-      ("total_duration_ms", `Float s.total_duration_ms);
-      ("serialization_ms", `Float s.serialization_ms);
+      ("ttfb_ms", metric s.ttfb_ms);
+      ("total_duration_ms", metric s.total_duration_ms);
+      ("run_duration_ms", metric s.run_duration_ms);
+      ("serialization_ms", metric s.serialization_ms);
       ("usage_reported", `Bool s.usage_reported);
-      ("input_tokens", Json_util.int_opt_to_json s.input_tokens);
-      ("output_tokens", Json_util.int_opt_to_json s.output_tokens);
-      ( "throughput_tokens_per_s",
-        Json_util.float_opt_to_json s.throughput_tokens_per_s );
-      ("cost_usd", Json_util.float_opt_to_json s.cost_usd);
+      ("input_tokens", Json_util.int_opt_to_json (count s.input_tokens));
+      ("output_tokens", Json_util.int_opt_to_json (count s.output_tokens));
+      ("throughput_tokens_per_s", rate);
+      ("throughput_basis", basis);
+      ("cost_usd", metric s.cost_usd);
       ("cache_hit", Json_util.bool_opt_to_json s.cache_hit);
       ("status", status_to_yojson s.status);
-      ("retry_count", `Int s.retry_count);
+      ("retry_count", Json_util.int_opt_to_json (count s.retry_count));
     ]
 
 let sample_entry_to_yojson (s, recorded_at) =
@@ -93,8 +136,7 @@ let broadcast_sample_entry entry =
         ("ts_unix", `Float recorded_at);
       ]
   in
-  (* A sample is a provider call's telemetry and names no agent, so it is
-     about the workspace (RFC keeper-events-reach-their-readers D1). *)
+  (* Agent labels are absent, so this is a workspace observation. *)
   try Atomic.get broadcast_hook ~about:Sse_about.Workspace json
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
@@ -113,7 +155,7 @@ let record_with_time ~now (s : sample) =
             Hashtbl.add table s.provider_id q;
             q
       in
-      Queue.push (s, now) q;
+      Queue.push entry q;
       while Queue.length q > per_provider_cap do
         ignore (Queue.pop q)
       done);
@@ -121,97 +163,62 @@ let record_with_time ~now (s : sample) =
 
 let record (s : sample) = record_with_time ~now:(Unix.gettimeofday ()) s
 
-let positive_ms = function
-  | Some ms when ms > 0.0 && Float.is_finite ms -> Some ms
+let rate ~tokens ~ms =
+  match count tokens, measured ms with
+  | Some n, Some elapsed when elapsed > 0. ->
+    measured (Some (1000. *. float_of_int n /. elapsed))
   | _ -> None
 
-let ttfb_from_telemetry (telemetry : Agent_core.Types.inference_telemetry) =
-  match positive_ms telemetry.ttfrc_ms with
-  | Some _ as value -> value
-  | None -> (
-      match positive_ms telemetry.prefill_ms with
-      | Some _ as value -> value
-      | None -> (
-          match telemetry.timings with
-          | Some { prompt_ms; _ } -> positive_ms prompt_ms
-          | None -> None))
-
-let duration_from_response ?total_duration_ms
-    (response : Agent_core.Types.api_response) =
-  let duration_from_telemetry (telemetry : Agent_core.Types.inference_telemetry) =
-    let decode_ms =
-      match telemetry.timings with
-      | Some { predicted_ms; _ } -> positive_ms predicted_ms
-      | None -> None
-    in
-    match ttfb_from_telemetry telemetry, decode_ms with
-    | Some ttfb_ms, Some decode_ms -> ttfb_ms +. decode_ms
-    | Some ttfb_ms, None -> ttfb_ms
-    | None, Some decode_ms -> decode_ms
-    | None, None -> default_duration_ms
+let throughput ~output_tokens ~total_duration_ms timings =
+  let request () =
+    Option.map (fun x -> Request_average x) (rate ~tokens:output_tokens ~ms:total_duration_ms)
   in
-  match total_duration_ms, response.telemetry with
-  | Some ms, _ when ms > 0.0 -> ms
-  | _, Some telemetry -> (
-      match telemetry.request_latency_ms with
-      | Some ms when ms > 0 -> Float.of_int ms
-      | _ -> duration_from_telemetry telemetry)
-  | _ -> default_ttfb_ms
+  match timings with
+  | None -> request ()
+  | Some (t : Agent_core.Types.inference_timings) ->
+    match measured t.predicted_per_second with
+    | Some x -> Some (Native_decode x)
+    | None ->
+      match rate ~tokens:t.predicted_n ~ms:t.predicted_ms with
+      | Some x -> Some (Timed_decode x)
+      | None -> request ()
 
-let ttfb_from_response (response : Agent_core.Types.api_response) =
-  match response.telemetry with
-  | Some telemetry -> Option.value ~default:default_ttfb_ms (ttfb_from_telemetry telemetry)
-  | _ -> default_ttfb_ms
-
-let throughput_from_response ~output_tokens ~ttfb_ms
-    ~total_duration_ms (response : Agent_core.Types.api_response) =
-  match response.telemetry with
-  | Some { timings = Some { predicted_per_second = Some v; _ }; _ }
-    when v > 0.0 && Float.is_finite v -> Some v
-  | _ ->
-      Option.map
-        (fun output ->
-          if output = 0 then 0.0
-          else
-            let decode_ms = Float.max 1.0 (total_duration_ms -. ttfb_ms) in
-            Float.of_int output /. (decode_ms /. 1000.0))
-        output_tokens
-
-let sample_of_response ~provider_id ~model_id ?total_duration_ms
-    ?(serialization_ms = 0.0) ?(retry_count = 0) ~status
-    (response : Agent_core.Types.api_response) =
+let sample_of_response ~provider_id ~model_id ?total_duration_ms ?run_duration_ms
+    ?serialization_ms ?retry_count ~status (response : Agent_core.Types.api_response) =
   let usage = response.usage in
   let { Llm_provider.Types.reported_input_tokens = input_tokens
       ; reported_output_tokens = output_tokens } =
     Llm_provider.Types.reported_tokens response
   in
+  let telemetry = response.telemetry in
   let total_duration_ms =
-    duration_from_response ?total_duration_ms response
+    match measured total_duration_ms with
+    | Some _ as measured_request -> measured_request
+    | None ->
+      Option.bind telemetry (fun t -> Option.map float_of_int (count t.request_latency_ms))
   in
-  let ttfb_ms = ttfb_from_response response in
   {
     provider_id;
     model_id;
-    ttfb_ms;
+    ttfb_ms = Option.bind telemetry (fun t -> measured t.ttfrc_ms);
     total_duration_ms;
-    serialization_ms;
+    run_duration_ms = measured run_duration_ms;
+    serialization_ms = measured serialization_ms;
     usage_reported = Option.is_some usage || Option.is_some input_tokens || Option.is_some output_tokens;
     input_tokens;
     output_tokens;
-    throughput_tokens_per_s =
-      throughput_from_response ~output_tokens ~ttfb_ms ~total_duration_ms response;
-    cost_usd =
-      Option.bind usage (fun (usage : Agent_core.Types.api_usage) ->
-          usage.cost_usd);
+    throughput =
+      throughput ~output_tokens ~total_duration_ms (Option.bind telemetry (fun t -> t.timings));
+    cost_usd = Option.bind usage (fun u -> measured u.cost_usd);
     cache_hit = Llm_provider.Types.cache_hit response;
     status;
-    retry_count;
+    retry_count = count retry_count;
   }
 
-let record_response ~provider_id ~model_id ?total_duration_ms ?serialization_ms
+let record_response ~provider_id ~model_id ?total_duration_ms ?run_duration_ms ?serialization_ms
     ?retry_count ~status response =
   record
-    (sample_of_response ~provider_id ~model_id ?total_duration_ms
+    (sample_of_response ~provider_id ~model_id ?total_duration_ms ?run_duration_ms
        ?serialization_ms ?retry_count ~status response)
 
 let snapshot_provider provider =
@@ -237,103 +244,71 @@ let recent ?provider ?(limit = 50) () =
   in
   List.take limit sorted
 
+type distribution = {
+  count : int;
+  p50_ms : float;
+  p95_ms : float;
+  p99_ms : float;
+}
+
 type summary = {
   sample_count : int;
-  ttfb_p50_ms : float;
-  ttfb_p95_ms : float;
-  total_duration_p50_ms : float;
-  total_duration_p95_ms : float;
-  total_duration_p99_ms : float;
-  cache_hit_ratio : float;
-  total_cost_usd : float;
-  error_ratio : float;
+  first_chunk : distribution option;
+  request : distribution option;
+  run : distribution option;
+  cache_count : int;
+  cache_hit_ratio : float option;
+  cost_count : int;
+  total_cost_usd : float option;
+  error_ratio : float option;
   cancelled_count : int;
 }
 
-let zero_summary () =
-  {
-    sample_count = 0;
-    ttfb_p50_ms = 0.0;
-    ttfb_p95_ms = 0.0;
-    total_duration_p50_ms = 0.0;
-    total_duration_p95_ms = 0.0;
-    total_duration_p99_ms = 0.0;
-    cache_hit_ratio = 0.0;
-    total_cost_usd = 0.0;
-    error_ratio = 0.0;
-    cancelled_count = 0;
-  }
+let distribution values =
+  Option.map
+    (fun (r : Measured_samples.nearest_ranks) ->
+      { count = Measured_samples.length values; p50_ms = r.p50; p95_ms = r.p95; p99_ms = r.p99 })
+    (Measured_samples.nearest_ranks_in_place values)
 
-(* Nearest-rank percentile (no interpolation) keeps the dashboard
-   deterministic with very small windows: for [n] sorted samples and
-   probability [p], idx = ceil(p*n) - 1, clamped to [0, n-1]. Matches
-   the .mli contract documented for callers. *)
-let percentile (sorted : float array) (p : float) =
-  let n = Array.length sorted in
-  if n = 0 then 0.0
-  else
-    let idx = int_of_float (Float.ceil (p *. float_of_int n)) - 1 in
-    let idx = max 0 (min idx (n - 1)) in
-    sorted.(idx)
+let ratio n total =
+  if total = 0 then None else Some (float_of_int n /. float_of_int total)
 
 let summary ?provider ?limit () =
-  let xs = recent ?provider ?limit () in
-  match xs with
-  | [] -> zero_summary ()
-  | _ ->
-      let n = List.length xs in
-      let ttfbs =
-        List.map (fun (s, _) -> s.ttfb_ms) xs |> Array.of_list
-      in
-      Array.sort Float.compare ttfbs;
-      let durs =
-        List.map (fun (s, _) -> s.total_duration_ms) xs |> Array.of_list
-      in
-      Array.sort Float.compare durs;
-      let cache_values = List.filter_map (fun (s, _) -> s.cache_hit) xs in
-      let cache_hits =
-        List.fold_left
-          (fun acc cache_hit -> if cache_hit then acc + 1 else acc)
-          0 cache_values
-      in
-      let total_cost =
-        List.fold_left
-          (fun acc (s, _) ->
-            match s.cost_usd with Some cost -> acc +. cost | None -> acc)
-          0.0 xs
-      in
-      let errors =
-        List.fold_left
-          (fun acc (s, _) ->
-            match s.status with
-            | Error _ -> acc + 1
-            | Success | Cancelled _ -> acc)
-          0 xs
-      in
-      let cancels =
-        List.fold_left
-          (fun acc (s, _) ->
-            match s.status with
-            | Cancelled _ -> acc + 1
-            | Success | Error _ -> acc)
-          0 xs
-      in
-      {
-        sample_count = n;
-        ttfb_p50_ms = percentile ttfbs 0.50;
-        ttfb_p95_ms = percentile ttfbs 0.95;
-        total_duration_p50_ms = percentile durs 0.50;
-        total_duration_p95_ms = percentile durs 0.95;
-        total_duration_p99_ms = percentile durs 0.99;
-        cache_hit_ratio =
-          (match cache_values with
-          | [] -> 0.0
-          | values ->
-              float_of_int cache_hits /. float_of_int (List.length values));
-        total_cost_usd = total_cost;
-        error_ratio = float_of_int errors /. float_of_int n;
-        cancelled_count = cancels;
-      }
+  let entries = recent ?provider ?limit () in
+  let first = Measured_samples.create () in
+  let requests = Measured_samples.create () in
+  let runs = Measured_samples.create () in
+  let cache_count = ref 0 and hits = ref 0 in
+  let cost_count = ref 0 and cost = ref 0. in
+  let samples = ref 0 and errors = ref 0 and cancelled = ref 0 in
+  let add values = function None -> () | Some n -> Measured_samples.add values n in
+  List.iter (fun ((s : sample), _) ->
+    incr samples;
+    add first s.ttfb_ms;
+    add requests s.total_duration_ms;
+    add runs s.run_duration_ms;
+    (match s.cache_hit with
+     | None -> ()
+     | Some hit -> incr cache_count; if hit then incr hits);
+    (match measured s.cost_usd with
+     | None -> ()
+     | Some amount -> incr cost_count; cost := !cost +. amount);
+    match s.status with
+    | Success -> ()
+    | Error _ -> incr errors
+    | Cancelled _ -> incr cancelled)
+    entries;
+  { sample_count = !samples;
+    first_chunk = distribution first;
+    request = distribution requests;
+    run = distribution runs;
+    cache_count = !cache_count;
+    cache_hit_ratio = ratio !hits !cache_count;
+    cost_count = !cost_count;
+    total_cost_usd = (if !cost_count = 0 then None else measured (Some !cost));
+    error_ratio = ratio !errors !samples;
+    cancelled_count = !cancelled;
+  }
 
 let clear ?provider () =
   with_lock (fun () ->

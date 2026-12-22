@@ -45,6 +45,8 @@
   masc.agent_core.llm_provider
   masc.mcp_transport_protocol
   masc.masc_core
+  masc.monotonic_deadline
+  masc.sample_rank
   masc.masc_types
   uri
   masc.masc_log

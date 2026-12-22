@@ -263,9 +263,6 @@ let completed_runtime_observation capture ~usage_scope (config : config) =
     ~usage_scope
     ()
 
-let elapsed_ms_since started_at =
-  Float.max 0.0 ((Unix.gettimeofday () -. started_at) *. 1000.0)
-
 let provider_attempt_error error =
   Llm_provider.Error.to_string (Llm_provider.Error.of_http_error error)
 
@@ -276,8 +273,8 @@ let provider_attempt_error error =
    attempt when it ends, with that error or as cancelled. *)
 let observe_provider_attempt capture ~response_of invoke =
   let attempt = Runtime_observation.open_attempt capture in
-  let started_at = Unix.gettimeofday () in
-  let latency_ms () = int_of_float (elapsed_ms_since started_at) in
+  let started_at = Monotonic_deadline.start () in
+  let latency_ms () = int_of_float (Monotonic_deadline.elapsed_ms started_at) in
   match Runtime_observation.with_attempt_http_counts attempt invoke with
   | outcome ->
     let latency_ms = Some (latency_ms ()) in
@@ -1472,7 +1469,10 @@ let dashboard_status_of_stop_reason = function
   | InputRequired _ ->
       Dashboard_agent_core_bridge.Cancelled { reason = "input_required" }
 
-let record_dashboard_agent_core_response ~config ~total_duration_ms ?serialization_ms
+let dashboard_error err =
+  Dashboard_agent_core_bridge.Error { transient = Agent_core.Error.is_retryable err }
+
+let record_dashboard_agent_core_response ~config ~run_duration_ms
     ~status (response : Agent_core.Types.api_response) =
   try
     (* Dashboard surface = external boundary; redact via SSOT. *)
@@ -1481,7 +1481,7 @@ let record_dashboard_agent_core_response ~config ~total_duration_ms ?serializati
         (Boundary_redaction.to_string Boundary_redaction.runtime_provider_label)
       ~model_id:
         (Boundary_redaction.to_string Boundary_redaction.runtime_model_label)
-      ~total_duration_ms ?serialization_ms ~status response
+      ~run_duration_ms ~status response
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -1701,7 +1701,7 @@ let run_blocks_internal_in_scope
   | Error e -> Error (run_failure_of_capture execution_capture e)
   | Ok agent ->
   (match agent_ref with Some r -> r := Some agent | None -> ());
-  let run_started_at = Unix.gettimeofday () in
+  let run_started_at = Monotonic_deadline.start () in
   (try
     let result =
       (* The clock [resolve_clock_for_idle] accepted at build: one source. *)
@@ -1808,7 +1808,7 @@ let run_blocks_internal_in_scope
                   | Ok (Advanced_yielded (reason, yielded, response)) ->
                     Ok (`Yielded (reason, yielded, response)))))
     in
-    let run_total_duration_ms = elapsed_ms_since run_started_at in
+    let run_total_duration_ms = Monotonic_deadline.elapsed_ms run_started_at in
     let checkpoint =
       match result with
       | Ok (`Yielded (_, yielded, _)) ->
@@ -1843,7 +1843,7 @@ let run_blocks_internal_in_scope
     (match result with
     | Ok (`Completed { Agent_core.Agent.Advanced.response; provider_turn_ordinal }) ->
       record_dashboard_agent_core_response ~config
-        ~total_duration_ms:run_total_duration_ms
+        ~run_duration_ms:run_total_duration_ms
         ~status:Dashboard_agent_core_bridge.Success response;
       let runtime_observation =
         completed_runtime_observation execution_capture config
@@ -1874,7 +1874,7 @@ let run_blocks_internal_in_scope
       in
       record_dashboard_agent_core_response
         ~config
-        ~total_duration_ms:run_total_duration_ms
+        ~run_duration_ms:run_total_duration_ms
         ~status:(dashboard_status_of_stop_reason stop_reason)
         response;
       let runtime_observation =
@@ -1906,7 +1906,7 @@ let run_blocks_internal_in_scope
       in
       record_dashboard_agent_core_response
         ~config
-        ~total_duration_ms:run_total_duration_ms
+        ~run_duration_ms:run_total_duration_ms
         ~status:(dashboard_status_of_stop_reason stop_reason)
         partial_response;
       Log.Runtime_agent.info
@@ -1937,8 +1937,8 @@ let run_blocks_internal_in_scope
         partial_response_of_stop ~session_id ~text:detail
       in
       record_dashboard_agent_core_response ~config
-        ~total_duration_ms:run_total_duration_ms
-        ~status:(Dashboard_agent_core_bridge.Error { transient = false })
+        ~run_duration_ms:run_total_duration_ms
+        ~status:(dashboard_error err)
         error_response;
       (* Demoted from WARN to DEBUG (task-239): this fires once per runtime,
          but a runtime caller (Keeper_turn_driver.run_named) retries on the
@@ -1966,12 +1966,6 @@ let run_blocks_internal_in_scope
     let error_response =
       partial_response_of_stop ~session_id ~text:detail
     in
-    record_dashboard_agent_core_response ~config
-      ~total_duration_ms:(elapsed_ms_since run_started_at)
-      ~status:(Dashboard_agent_core_bridge.Error { transient = false })
-      error_response;
-    Log.Runtime_agent.error "%s: execution exception: %s\nBacktrace: %s"
-      config.name (Printexc.to_string exn) bt;
     let typed_internal_error =
       Keeper_internal_error.Internal_unhandled_exception
         { site = Keeper_internal_error.runtime_runner_execute_site
@@ -1979,10 +1973,13 @@ let run_blocks_internal_in_scope
         ; transport_error_kind = transport_error_kind_of_exception exn
         }
     in
-    Error
-      (run_failure_of_capture execution_capture
-         (Keeper_internal_error.core_error_of_masc_internal_error
-            typed_internal_error)))
+    let err = Keeper_internal_error.core_error_of_masc_internal_error typed_internal_error in
+    record_dashboard_agent_core_response ~config
+      ~run_duration_ms:(Monotonic_deadline.elapsed_ms run_started_at)
+      ~status:(dashboard_error err) error_response;
+    Log.Runtime_agent.error "%s: execution exception: %s\nBacktrace: %s"
+      config.name (Printexc.to_string exn) bt;
+    Error (run_failure_of_capture execution_capture err))
 
 let run_blocks_internal ~sw ~net ~(config : config) ?agent_core_checkpoint ?on_event
     ?on_yield ?on_resume ?agent_ref ?cooperative_yield_probe ?allow_model_retry ?model_retry_failover ?on_model_retry_attempt ~execution_capture

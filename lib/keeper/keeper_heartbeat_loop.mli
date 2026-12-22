@@ -27,6 +27,8 @@ type heartbeat_event_intake = {
   event_queue_intake_error :
     Keeper_heartbeat_stimulus_intake.event_queue_intake_error option;
   event_queue_triggers : Keeper_world_observation.event_queue_trigger list;
+  waiting_for_slack : bool;
+      (** This snapshot held work pending app verification. *)
 }
 
 (** Closed pre-intake lifecycle result. *)
@@ -203,6 +205,8 @@ type turn_rollover =
 type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
+  waiting_for_slack : bool;
+      (** Recheck a held conversation when verification settles. *)
   stimuli_acked : bool;
       (** The nonempty batch settled. This historical field also counts
           entries withdrawn while the turn ran. It controls the next queue
@@ -468,10 +472,12 @@ module For_testing : sig
   (** Use the same owner-locked withdrawal evidence as production. Only
       attention sources may reach [complete]. *)
 
-  val pending_stimulus_remains : ctx:'a context -> keeper_name:string -> bool
+  val pending_stimulus_remains :
+    ctx:'a context -> keeper_name:string -> waiting_for_slack:bool -> bool
   (** Check for immediate work after a settled batch. *)
 
-  val pending_at_tick_stimulus_remains : ctx:'a context -> keeper_name:string -> bool
+  val pending_at_tick_stimulus_remains :
+    ctx:'a context -> keeper_name:string -> waiting_for_slack:bool -> bool
   (** Check for work that can shorten the adaptive idle period. *)
 
   val checkpoint_source_may_ack : Keeper_event_queue.stimulus_payload -> bool

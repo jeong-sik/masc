@@ -1,7 +1,7 @@
 (** Server_slack_session_stop — what Slack's agent session stop button does
     to a Keeper (RFC a-slack-app-is-one-keepers-agent §3.3).
 
-    The registered owner stops only their own work in the same workspace,
+    The current owner or a code guest stops only their own work in the same workspace,
     channel and thread. The host checks the installation and actor before
     reading the queue and again before cancelling or interrupting. A Slack turn's
     continuation names the same thread ([thread_ts]), so the button reaches
@@ -24,14 +24,19 @@ type outcome =
 val stop :
   base_path:string ->
   keeper_name:string ->
+  registration:string ->
   team_id:string ->
+  sender_team_id:string ->
   user_id:string ->
   authorize:(unit -> (bool, string) result) ->
   channel_id:string ->
   thread_ts:string ->
   pressed_at:string ->
   (outcome, string) result
-(** [authorize] checks live owner and workspace membership at each Owner
+(** [registration] identifies the owner registration or code grant at
+    the press. The actor's [sender_team_id] and the installation's [team_id]
+    must each match their original value, including through Slack Connect.
+    [authorize] checks that registration and live membership at each Owner
     effect, including cancellation after a running child requeues. It must
     also work on a store worker. A lost permission halts the walk. An
     uncertain read refuses the receipt for retry.

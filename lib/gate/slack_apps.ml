@@ -42,6 +42,7 @@ type inventory = Loading | Loaded
 type table = {
   apps : entry Name_map.t;
   keepers : slot Name_map.t;
+  installation_revision : int;
   inventory : inventory;
   folder_problems : folder_problem list;
   startup_error : string option;
@@ -53,6 +54,7 @@ let table : table Atomic.t =
   Atomic.make
     { apps = Name_map.empty
     ; keepers = Name_map.empty
+    ; installation_revision = 0
     ; inventory = Loaded
     ; folder_problems = []
     ; startup_error = None
@@ -63,11 +65,35 @@ let entry_in apps keeper_name =
   | Some entry -> entry
   | None -> not_started
 
+let open_bot = function
+  | With_app { state = Slack_app.Open { bot; _ }; bot_token; _ } -> Some (bot, bot_token)
+  | Without_app _ | With_app { state = Slack_app.Verifying | Slack_app.Closed _; _ } -> None
+
+(* A socket reconnect, workspace label or scope update does not move the
+   Keeper's verified app to another workspace. *)
+let same_installation left right =
+  left == right ||
+  match open_bot left, open_bot right with
+  | Some (a, _), Some (b, _) ->
+    String.equal a.bot_app_id b.bot_app_id && String.equal a.team_id b.team_id
+  | None, None -> true
+  | None, Some _ | Some _, None -> false
+
 (* A failed CAS retries a pure transition. Only the result belonging to the
-   committed snapshot is returned, even if several sockets claim at once. *)
+   committed snapshot is returned, even if several sockets claim at once.
+   Count changes in the snapshot so a close followed immediately by a new
+   hello for the same app still wakes a reader that saw the closed state. *)
 let rec transition f =
   let current = Atomic.get table in
   let next, result = f current in
+  let next =
+    if current.inventory <> next.inventory
+       || Option.is_some current.startup_error <> Option.is_some next.startup_error
+       || (current.keepers != next.keepers
+           && not (Name_map.equal same_installation current.keepers next.keepers))
+    then { next with installation_revision = current.installation_revision + 1 }
+    else next
+  in
   if Atomic.compare_and_set table current next then result else transition f
 
 let update f = transition (fun current -> f current, current)
@@ -77,6 +103,18 @@ let app_changed = Eio.Condition.create ()
 let announce () =
   Eio.Condition.broadcast app_changed;
   Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack
+
+let watch_installations changed =
+  let rec watch previous =
+    let next =
+      Eio.Condition.loop_no_mutex app_changed (fun () ->
+        let revision = (Atomic.get table).installation_revision in
+        if revision = previous then None else Some revision)
+    in
+    changed ();
+    watch next
+  in
+  watch (Atomic.get table).installation_revision
 
 (* {1 A Keeper's own app} *)
 
@@ -115,8 +153,9 @@ type keeper_start =
 
 let begin_keeper_app_load () =
   ignore
-    (update (fun (_ : table) ->
-       { apps = Name_map.empty
+    (update (fun current ->
+       { current with
+         apps = Name_map.empty
        ; keepers = Name_map.empty
        ; inventory = Loading
        ; folder_problems = []
@@ -534,24 +573,48 @@ let bot_token_for ~keeper_name : (string, Slack_app.token_error) result =
       | None -> Error (Slack_app.App_unreachable Slack_app.No_app_file)))
 
 (* A check is for the named app alone. Fetch both fields in one snapshot. *)
-let open_keeper_bot ~keeper_name =
+let active_slot ~keeper_name =
   let current = Atomic.get table in
   match Env_config_slack.connector_state (), current.inventory, current.startup_error with
-  | Enabled, Loaded, None ->
-      (match Name_map.find_opt keeper_name current.keepers with
-       | Some (With_app { state = Slack_app.Open { bot; _ }; bot_token; _ }) -> Some (bot, bot_token)
-       | None | Some (Without_app _ | With_app { state = Slack_app.Verifying | Slack_app.Closed _; _ }) -> None)
+  | Enabled, Loaded, None -> Name_map.find_opt keeper_name current.keepers
   | (Disabled | Invalid_configuration _), _, _
   | Enabled, Loading, _ | Enabled, Loaded, Some _ -> None
+
+let open_keeper_bot ~keeper_name =
+  Option.bind (active_slot ~keeper_name) open_bot
+
+type socket_status = Current | Rechecking | Displaced
+
+let socket_status ~keeper_name ~token ~team_id =
+  match active_slot ~keeper_name with
+  | Some (With_app { bot_token; state; registration }) when String.equal token bot_token ->
+    (match state with
+     | Slack_app.Open { bot; _ } ->
+       if String.equal bot.team_id team_id then Current else Displaced
+     | Slack_app.Verifying ->
+       (match registration with
+        | Verified bot | Provisional bot ->
+          if String.equal bot.team_id team_id then Rechecking else Displaced
+        | Unidentified | Reserved _ -> Rechecking)
+     | Slack_app.Closed _ -> Displaced)
+  | Some (With_app _ | Without_app _) | None -> Displaced
 
 let permits_delivery ~keeper_name ~token check =
   match open_keeper_bot ~keeper_name with
   | Some (bot, live) when String.equal token live -> check ~app_workspace:bot.team_id
   | Some _ | None -> false
 
+let verification_pending ~keeper_name =
+  match bot_token_for ~keeper_name with
+  | Error (Slack_app.App_unreachable Slack_app.App_verifying) -> true
+  | Ok _ | Error (Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _
+                 | Slack_app.App_unreachable (No_app_file | App_not_started _ | App_closed _)) ->
+    false
+;;
+
 (* Register before reading the snapshot. A hello concurrent with the read
    cannot be lost, and cancelling the operation also cancels the wait. *)
-let await_delivery_token ~keeper_name =
+let await_verification ~keeper_name =
   Eio.Condition.loop_no_mutex app_changed (fun () ->
     match bot_token_for ~keeper_name with
     | Error (Slack_app.App_unreachable Slack_app.App_verifying) -> None
@@ -561,6 +624,39 @@ let await_delivery_token ~keeper_name =
               (Slack_app.App_closed _ | Slack_app.App_not_started _ | Slack_app.No_app_file)
           | Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _ ) ) as settled ->
       Some settled)
+
+(* A Keeper must be able to take the next request if the gateway never
+   returns. A shorter caller budget still wins. A live token is always
+   usable without waiting, even at an exhausted deadline. *)
+let await_token ~keeper_name ~clock ~timeout_sec =
+  match bot_token_for ~keeper_name with
+  | Error (Slack_app.App_unreachable Slack_app.App_verifying) as pending ->
+    let limit = Slack_rest_client.default_http_timeout_sec in
+    let seconds = Option.fold ~none:limit ~some:(Float.min limit) timeout_sec in
+    if seconds <= 0. then pending
+    else
+      Watched_work.run
+        ~watcher:(fun () -> Eio.Time.sleep clock seconds; pending)
+        (fun () -> await_verification ~keeper_name)
+  | (Ok _ | Error (Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _
+                  | Slack_app.App_unreachable (No_app_file | App_not_started _ | App_closed _))) as result ->
+    result
+;;
+
+let await_delivery_token ~keeper_name ~clock =
+  await_token ~keeper_name ~clock ~timeout_sec:None
+;;
+
+type verification = App_ready | App_unavailable | Verification_timed_out
+
+let await_verified_app ~keeper_name ~clock ~timeout_sec =
+  match await_token ~keeper_name ~clock ~timeout_sec with
+  | Ok _ -> App_ready
+  | Error (Slack_app.App_unreachable Slack_app.App_verifying) -> Verification_timed_out
+  | Error (Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _
+          | Slack_app.App_unreachable (No_app_file | App_not_started _ | App_closed _)) ->
+    App_unavailable
+;;
 
 let keeper_app_problems () = problems_of_table (Atomic.get table)
 

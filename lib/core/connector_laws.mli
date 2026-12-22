@@ -1,11 +1,15 @@
 
 val negb : bool -> bool
 
+val fst : ('a1 * 'a2) -> 'a1
+
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
 val rev_append : 'a1 list -> 'a1 list -> 'a1 list
 
 val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 type socket_identity =
 | No_socket_app
@@ -57,6 +61,14 @@ val same_installation : bool -> bool -> bool
 
 val same_registration :
   ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
+
+type 'r prompt_binding =
+| Matching_prompt
+| Earlier_prompt of 'r
+| Unknown_prompt_binding
+
+val bind_prompt :
+  ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> 'a1 prompt_binding
 
 type invitation =
 | No_code
@@ -183,7 +195,32 @@ val all_issues : issue list
 
 val settlement_issue : issue option -> bool -> issue option
 
+val waiting_step :
+  ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> 'a3) -> ('a3 * bool) -> 'a1
+  -> 'a3 * bool
+
+val waiting_index :
+  ('a1 -> ('a2 * bool) option) -> 'a3 -> ('a2 -> 'a3 -> 'a3) -> 'a1 list ->
+  'a3 * bool
+
+val eligible :
+  ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> bool) -> 'a3 -> 'a1 -> bool
+
+val keep_wake :
+  ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> bool) -> 'a3 -> 'a1 list ->
+  'a1 -> 'a1 list
+
+val available_wakes :
+  ('a1 -> ('a2 * bool) option) -> 'a3 -> ('a2 -> 'a3 -> 'a3) -> ('a2 -> 'a3
+  -> bool) -> bool -> 'a1 list -> 'a1 list * bool
+
 val show_approval : role -> bool -> bool -> bool
+
+type approval_hint =
+| On_cards
+| On_dashboard
+
+val approval_hint_for : bool list -> approval_hint option
 
 type delivery =
 | Ordinary_answer

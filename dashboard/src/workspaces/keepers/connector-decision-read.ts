@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { normalizeDashboardGate, resolveGateApproval } from '../../api/dashboard-gate'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
-import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
+import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { followReads, type ServerRead } from '../../core/observer-notice'
@@ -216,7 +216,8 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
     const res = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', {
       name: keeper, approval_id: requestId, tool_call_id: decision.item.toolCallId, decision: submission.decision,
     })
-    if (!res.ok || !isRecord(res.value) || res.value.decision !== submission.decision) return unconfirmed
+    if (!res.ok) return { ok: false, message: toolApprovalRefusalMessage(res.error) ?? unconfirmed.message }
+    if (!isRecord(res.value) || res.value.decision !== submission.decision) return unconfirmed
     const { settled, remembered } = res.value
     const verb = submission.decision === 'approve' ? '승인' : '거절'
     if (settled === true && remembered === false) return { ok: true, message: `도구 호출을 ${verb}했습니다.` }

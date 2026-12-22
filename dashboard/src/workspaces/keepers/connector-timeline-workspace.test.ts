@@ -357,6 +357,19 @@ describe('Keeper workspace connector timeline', () => {
     ]) expect(() => decodeSelections(closed, { ...body, ...invalid })).toThrow()
   })
 
+  it('shows a withheld retry without offering the spent decision again', async () => {
+    const stopped = { id: 'f'.repeat(64), keeper: 'studio', tool: 'deploy', approval_id: 'retry',
+      asked_at: 600, ts: 700, outcome: 'remembered_withheld' }
+    network({ extra: url => url.pathname === '/api/v1/external-activity/decisions'
+      ? Response.json({ schema: 'masc.tool_decisions.v1', next: null, entries: [stopped] })
+      : undefined })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가')
+    expect(view.queryByRole('button', { name: '이번만 승인' })).toBeNull()
+    expect(view.queryByRole('button', { name: '거절' })).toBeNull()
+  })
+
   it('retries the failed cursor and advances past a page outside the mounted roster', async () => {
     let fail = true
     const first = { id: 'f'.repeat(64), keeper: 'studio', tool: 'deploy', approval_id: 'decision-01', asked_at: 600,

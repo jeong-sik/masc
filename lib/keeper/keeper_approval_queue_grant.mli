@@ -59,6 +59,10 @@ val approved_resolution_request :
 val approved_resolution_state :
   base_path:string -> id:string -> (approved_resolution_state, grant_error) result
 
+val consumed_resolution_origin :
+  base_path:string -> id:string -> keeper_name:string -> tool_name:string -> input:Yojson.Safe.t ->
+  (Keeper_continuation_channel.t * string option) option
+
 val approved_resolution_delivery :
   base_path:string ->
   id:string ->

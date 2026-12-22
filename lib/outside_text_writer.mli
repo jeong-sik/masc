@@ -53,8 +53,6 @@ val writer : facts -> principal -> identity -> writer
 
 val observation_current :
   facts -> keeper:string -> Keeper_continuation_channel.t -> bool
-(** An observation can wake the operator only for its own Slack app and
-    owner. It never grants direct access to the account writing the row. *)
 
 val slack_admission :
   facts -> keeper:string -> Keeper_continuation_channel.t -> Slack_sender_access.decision
@@ -66,14 +64,30 @@ val linked_sender :
   facts -> sender_team_id:string option -> sender_user_id:string -> person option
 (** A link and a personal invitation can coexist for the same Slack account. *)
 
-val may_review :
-  facts -> keeper:string -> principal:principal ->
+type slack_review_authority =
+  | Slack_owner of string
+  | Not_slack_owner
+  | Slack_app_verifying
+  | Authority_unavailable
+
+val slack_owner_registration : facts -> keeper:string -> string option
+(** Current, private owner binding. The sender's invitation has its own
+    registration and is never a substitute for this binding. *)
+
+val slack_review_authority : facts -> keeper:string -> identity -> slack_review_authority
+(** A registered owner may answer in MASC or with the exact registered
+    Slack account. Only [Slack_owner] carries an active registration. *)
+
+type review_authority = Keeper_manager | Registered_slack_owner
+
+val review_status :
+  facts -> keeper:string -> authority:review_authority -> principal:principal ->
   record:(person, string) Outside_text_laws.record_state -> identity ->
-  (bool, Authz_zone.uncertain) result
+  Outside_text_laws.reviewer_status
 (** Check an authenticated human's current authority over this Keeper and
-    the session's writers on one snapshot. An uncertain read is an [Error].
-    The identity comes from the authenticated transport, never from a name
-    inside a tool argument. *)
+    the session's writers on one snapshot. A pending verification keeps the
+    original decision intact. The identity comes from the authenticated
+    transport, never from a name inside a tool argument. *)
 
 val writer_label : writer -> string
 (** [principal], or the standing in snake case: [linked_person], [guest],

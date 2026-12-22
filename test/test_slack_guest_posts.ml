@@ -65,7 +65,7 @@ let link (fx : F.t) ~person ~account =
     (Slack_account.of_id_token identity)
 ;;
 
-let grant (fx : F.t) =
+let grant ?(id = "grant-guest") (fx : F.t) =
   let subject =
     Authz_slack_guest_event.By_code
       { owner_link = F.slack_owner_link fx ~keeper:keeper_name
@@ -75,7 +75,7 @@ let grant (fx : F.t) =
   in
   Authz_slack_guest.grant fx.zone ~author:fx.admin_user_id
     ~engine_name:(get (Authz_types.Engine_name.of_string keeper_name))
-    ~subject ~draw:(fun () -> "grant-guest")
+    ~subject ~draw:(fun () -> id)
   |> require Authz_slack_guest.error_to_string
 ;;
 
@@ -101,6 +101,7 @@ type keeper =
   ; meta : Keeper_meta_contract.keeper_meta
   ; fx : F.t
   ; owner : writer
+  ; owner_link : Authz_types.Slack_link_id.t
   ; guest : writer
   ; let_in : Authz_types.Slack_guest_grant_id.t  (* The grant of the guest. *)
   }
@@ -133,7 +134,7 @@ let with_calls_held config f =
     | Error _ -> fail "the fixture's Slack app did not open")
 ;;
 
-let with_keeper f =
+let with_keeper_clock f =
   let base_path = Filename.temp_dir "slack-guest-posts" "" in
   Fun.protect
     ~finally:(fun () ->
@@ -145,7 +146,7 @@ let with_keeper f =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       F.with_fixture ~base_path ~operator_keepers:[ keeper_name ]
       @@ fun fx ->
-      let (_ : Authz_types.Slack_link_id.t) =
+      let owner_link =
         F.register_slack_owner fx ~keeper:keeper_name ~owner:fx.admin_user_id
           ~team ~user:admin ~app_id
       in
@@ -164,8 +165,11 @@ let with_keeper f =
       Fun.protect
         ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper_name)
         (fun () -> with_calls_held config (fun () ->
-          f { config; meta; fx; let_in; owner = writer fx admin; guest = writer fx guest })))
+          f (Eio.Stdenv.clock env)
+            { config; meta; fx; let_in; owner_link; owner = writer fx admin; guest = writer fx guest })))
 ;;
+
+let with_keeper f = with_keeper_clock (fun _ keeper -> f keeper)
 
 (* ---- where they talk ---- *)
 
@@ -360,6 +364,257 @@ let over ?hitl_resolutions keeper conversation work =
     by_state)
 ;;
 
+(* Tool approval is asked on the dashboard, independently of which messages
+   may leave for Slack. Settle from the publication callback, when the exact
+   wait is visible, or let it time out without a wall-clock delay. *)
+module Waits = Keeper_tool_approval_registry
+module Late = Keeper_late_approval
+module Approval = Keeper_tool_approval_gate
+
+let approval ~clock ~late_approvals keeper conversation ~answer =
+  let registry = Waits.create () in
+  let base_path = keeper.config.base_path in
+  let settlement = ref None in
+  let publish = function
+    | Keeper_chat_events.Tool_approval_requested { tool_call_id; approval_id; _ } ->
+      let waiting = Waits.pending ~base_path registry in
+      Option.iter
+        (fun (decision, expected) ->
+          let settle person =
+            Waits.settle_reviewed ~base_path ~reviewer:(Outside_text_laws.Masc_person person)
+              ~claim:(fun () -> true) registry ~keeper_name ~tool_call_id ~approval_id decision
+          in
+          check bool "another account cannot use the owner's question" true
+            (settle keeper.fx.worker_user_id = Waits.Reviewer_unauthorized);
+          check bool "the dashboard checks the original invitation" true
+            (settle keeper.fx.admin_user_id = expected))
+        (answer ~waiting ~approval_id)
+    | Keeper_chat_events.Tool_approval_settled { outcome; _ } -> settlement := Some outcome
+    | _ -> ()
+  in
+  let gate =
+    Approval.create ~origin:(Approval.origin_of_channel ~keeper_name conversation)
+      ~registry ~late_approvals ~publish ~redact_text:Fun.id ~clock ~base_path ~keeper_name
+      ~timeout_sec:(Some 0.)
+  in
+  let invocation =
+    Agent_core.Tool_contract.Invocation.create ~tool_use_id:"guest-call" ~turn:1
+      ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1; execution_mode = Serial }
+      ~completion:Continue_after_success
+  in
+  let result =
+    gate.tool_approval
+      { invocation; prompt = { question = "Proceed?"; because = "operator review" }
+      ; tool_name = "Write"; input = `Assoc [ "path", `String "report" ] }
+  in
+  check int "no orphaned wait" 0 (List.length (Waits.pending ~base_path registry));
+  result, !settlement
+;;
+
+let replace_guest keeper =
+  Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
+  |> require Authz_slack_guest.error_to_string;
+  ignore (grant ~id:"replacement-grant" keeper.fx);
+  direct_message (writer keeper.fx guest)
+;;
+
+let dashboard_approval_does_not_grant_slack_posts () =
+  with_keeper_clock (fun clock keeper ->
+    let conversation = direct_message keeper.guest in
+    let ask = approval ~clock ~late_approvals:(Late.create ()) keeper conversation in
+    let result = ask ~answer:(fun ~waiting ~approval_id:_ ->
+      check int "a guest's request is visible to the Admin" 1 (List.length waiting);
+      Some (Waits.Approve, Waits.Settled))
+    in
+    check bool "the approved call may run" true
+      (result = (Agent_core.Hooks.Approved, Some Keeper_chat_events.Answered_approve));
+    check bool "no approval details to the guest" false
+      (Slack_sender_access.may_post_approval (Runtime_account_access.Multi_account_zone keeper.fx.zone)
+         ~keeper:keeper_name ~app_workspace:(Some team) conversation);
+    check string "the tool cannot post directly to the guest" refused (post keeper conversation);
+    let result = ask ~answer:(fun ~waiting:_ ~approval_id:_ ->
+      ignore (replace_guest keeper);
+      Some (Waits.Approve, Waits.Question_obsolete))
+    in
+    check bool "rejoining while the Admin decides cancels the original approval" true
+      (result = (Agent_core.Hooks.Denied, Some Keeper_chat_events.Cancelled));
+    let result = ask ~answer:(fun ~waiting:_ ~approval_id:_ -> fail "stale route was published") in
+    check bool "the original turn cannot ask again" true (result = (Agent_core.Hooks.Denied, None)))
+;;
+
+let with_late_guest_approval f =
+  with_keeper_clock (fun clock keeper ->
+    let late_approvals = Late.create () in
+    let ask = approval ~clock ~late_approvals keeper in
+    let original = direct_message keeper.guest in
+    let timed_out = ref None in
+    let result = ask original ~answer:(fun ~waiting:_ ~approval_id ->
+      timed_out := Some approval_id;
+      None)
+    in
+    check bool "the first call timed out" true
+      (result = (Agent_core.Hooks.Timed_out, Some Keeper_chat_events.Timed_out));
+    let approval_id = match !timed_out with Some id -> id | None -> fail "missing question" in
+    let remember person =
+      Late.remember_late late_approvals ~now:(Eio.Time.now clock)
+        ~reviewer:(Outside_text_laws.Masc_person person)
+        ~base_path:keeper.config.base_path ~keeper_name ~tool_call_id:"guest-call"
+        ~approval_id ~actor:(Authz_types.User_id.to_string person) Waits.Approve ()
+    in
+    check bool "a non-owner cannot spend the expired question" true
+      (remember keeper.fx.worker_user_id = Late.Reviewer_unauthorized);
+    (match remember keeper.fx.admin_user_id with
+     | Late.Remembered _ -> ()
+     | Late.Reviewer_unauthorized -> fail "the registered owner was refused"
+     | Late.Review_pending -> fail "the owner's registration is verified"
+     | Late.No_matching_ask -> fail "the owner answered a known question");
+    f keeper ask original)
+;;
+
+let guest_late_approval_cannot_follow_a_new_invitation () =
+  with_late_guest_approval (fun keeper ask original ->
+    let replacement = replace_guest keeper in
+    let result = ask original ~answer:(fun ~waiting:_ ~approval_id:_ -> fail "stale retry") in
+    check bool "the previous grant cannot spend the approval" true
+      (result = (Agent_core.Hooks.Denied, None));
+    let result = ask replacement ~answer:(fun ~waiting ~approval_id:_ ->
+      check int "the identical call on the new grant needs its own approval" 1 (List.length waiting);
+      Some (Waits.Deny, Waits.Settled))
+    in
+    check bool "the new decision wins" true
+      (result = (Agent_core.Hooks.Denied, Some Keeper_chat_events.Answered_deny)))
+;;
+
+let guest_late_approval_rechecks_the_grant_on_retry () =
+  with_late_guest_approval (fun keeper ask original ->
+    let result = ask original ~answer:(fun ~waiting ~approval_id:_ ->
+      check int "using a remembered answer opens no new wait" 0 (List.length waiting);
+      ignore (replace_guest keeper);
+      None)
+    in
+    check bool "revocation while publishing the retry cancels the effect" true
+      (result = (Agent_core.Hooks.Denied, Some Keeper_chat_events.Cancelled)))
+;;
+
+(* The external effect Gate is independent from the tool question above.
+   Exercise the real durable queue, with only the Slack transport replaced. *)
+let resolve_post ?(source = Keeper_approval_queue_rules_types.Human_operator)
+      ?reviewer keeper route =
+  let base_path = keeper.config.base_path in
+  Keeper_approval_queue.For_testing.reset_runtime_state ();
+  ignore (Keeper_approval_queue.install_persistence ~base_path
+          |> require Keeper_approval_queue_result.install_error_to_string);
+  let pending =
+    match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
+    | Ok [ entry ] -> entry
+    | Ok _ | Error _ -> fail "expected one pending post"
+  in
+  check bool "the request kept the original grant" true
+    (Route.same_route route pending.continuation_channel);
+  let created_by = Option.value reviewer ~default:keeper.fx.admin_user_id |> Authz_types.User_id.to_string in
+  let id = pending.id in
+  ignore
+    (Keeper_approval_queue.resolve_with_policy ~base_path ~id ~source ~created_by
+       ~decision:Keeper_approval_queue_rules_types.Decision.Approve ()
+     |> require Keeper_approval_queue.resolve_error_to_string);
+  let post = Tool.connector_post_replay_of_gate_input pending.input |> require Fun.id in
+  let grant () =
+    match Keeper_gate.cycle_grant_of_resolution { approval_id = id; decision = Hitl_approved; channel = route } with
+    | Some grant -> grant
+    | None -> fail "the approval has no grant"
+  in
+  let sent = ref [] in
+  let replay ?(origin = route) ?(change = Fun.id) () =
+    Tool.For_testing.replay_connector_post_with_senders ~config:keeper.config ~meta:keeper.meta
+      ~continuation_channel:origin ~gate_grant:(grant ())
+      ~slack_send:(fun ~thread_ts:_ ~channel ~content ~blocks:_ ~mention_user_ids:_ ->
+        sent := (channel, content) :: !sent;
+        Ok (Some thread))
+      (change post)
+    |> ended
+  in
+  replay, sent
+;;
+
+let reviewed_post ?source ?reviewer keeper =
+  let route = direct_message keeper.guest in
+  check string "another channel needs a Gate decision" held
+    (post ~to_:[ "channel_id", "C0ELSE1" ] keeper route);
+  resolve_post ?source ?reviewer keeper route
+;;
+
+let even_an_approved_post_cannot_replace_the_guest_answer () =
+  with_keeper (fun keeper ->
+    let route = direct_message keeper.guest in
+    (* Simulate a request already held when the channel restriction came
+       into effect. Its exact approved target is the guest's conversation. *)
+    let input =
+      Keeper_connector_post_replay.connector_post_gate_input ~connector:"slack"
+        ~channel_id:("D" ^ keeper.guest.user_id) ~thread_ts:another_thread ~content:"hello"
+        ~mention_user_ids:[] ~blocks:[] ()
+    in
+    ignore
+      (Keeper_approval_queue.submit_pending ~origin:Keeper_approval_origin.unavailable
+         ~keeper_name ~tool_name:Keeper_gate.connector_post_gate_operation ~input
+         ~call_summary:None ~base_path:keeper.config.base_path ~continuation_channel:route ()
+       |> require Keeper_approval_queue_result.storage_error_to_string);
+    let replay, sent = resolve_post keeper route in
+    check string "another thread in the guest's DM is still the guest's DM" refused (replay ());
+    check int "a reviewed answer is still required" 0 (List.length !sent))
+;;
+
+let an_approved_guest_post_is_one_exact_effect () =
+  with_keeper (fun keeper ->
+    let replay, sent = reviewed_post keeper in
+    check string "approved post" "sent" (replay ());
+    ignore (Keeper_gate_mode.set keeper.config ~actor:"test" Keeper_gate_mode.Always_allow
+            |> require Fun.id);
+    check string "a duplicate wake cannot use standing permission" refused (replay ());
+    check (list (pair string string)) "one exact delivery" [ "C0ELSE1", "hello" ] !sent)
+;;
+
+let stale_guest_posts_are_spent_without_sending () =
+  let denied label ?source ?reviewer change =
+    with_keeper (fun keeper ->
+      let replay, sent = reviewed_post ?source ?reviewer:(Option.map (fun f -> f keeper.fx) reviewer) keeper in
+      let origin = change keeper in
+      check string label refused (replay ~origin ());
+      check int "transport not reached" 0 (List.length !sent))
+  in
+  let original keeper = direct_message keeper.guest in
+  denied "revoked before delivery" (fun keeper ->
+    Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
+    |> require Authz_slack_guest.error_to_string;
+    original keeper);
+  denied "same writer, another grant" replace_guest;
+  denied "a wake cannot substitute its owner" (fun keeper -> direct_message keeper.owner);
+  denied "the approver disconnected" (fun keeper ->
+    ignore (get (Authz_slack_link.unlink keeper.fx.zone ~person:keeper.fx.admin_user_id keeper.owner_link));
+    original keeper);
+  denied "a different reviewer" ~reviewer:(fun fx -> fx.worker_user_id) original;
+  denied "automated resolutions convey no human authority"
+    ~source:Keeper_approval_queue_rules_types.Auto_judge original
+;;
+
+let a_reviewed_destination_cannot_be_swapped () =
+  let denied label change =
+    with_keeper (fun keeper ->
+      let replay, sent = reviewed_post keeper in
+      let change = function
+        | Tool.Replay_slack_post post ->
+          let channel_id, content = change keeper in
+          Tool.Replay_slack_post { post with channel_id; content }
+        | Replay_discord_post _ | Replay_discord_ask_post _ | Replay_native_post _ ->
+          fail "expected an approved Slack post"
+      in
+      check string label refused (replay ~change ());
+      check int "changed post not sent" 0 (List.length !sent))
+  in
+  denied "different target" (fun _ -> "C0OTHER1", "hello");
+  denied "back into the guest's own conversation" (fun keeper -> "D" ^ keeper.guest.user_id, "hello");
+  denied "unreviewed content" (fun _ -> "C0ELSE1", "changed")
+;;
+
 (* ---- the cases ---- *)
 
 (* The channel the guest writes in counts whole, whichever thread the call
@@ -490,7 +745,22 @@ let nobody_is_written_to_while_the_zone_cannot_be_read () =
 
 let () =
   run "slack_guest_posts"
-    [ ( "conversation"
+    [ ( "approval"
+      , [ test_case "dashboard approval conveys no right to post or to outlive a grant" `Quick
+            dashboard_approval_does_not_grant_slack_posts
+        ; test_case "a new invitation cannot inherit a late approval" `Quick
+            guest_late_approval_cannot_follow_a_new_invitation
+        ; test_case "a remembered approval is rechecked on retry" `Quick
+            guest_late_approval_rechecks_the_grant_on_retry
+        ; test_case "the owner can approve one post elsewhere" `Quick
+            an_approved_guest_post_is_one_exact_effect
+        ; test_case "no direct post even when a guest-channel operation is approved" `Quick
+            even_an_approved_post_cannot_replace_the_guest_answer
+        ; test_case "original guest and reviewer are rechecked" `Quick
+            stale_guest_posts_are_spent_without_sending
+        ; test_case "the approval binds the exact post" `Quick
+            a_reviewed_destination_cannot_be_swapped ] )
+    ; ( "conversation"
       , [ test_case "a guest's conversation takes no post" `Quick
             a_guest_s_conversation_takes_no_post
         ; test_case "nor a thread title" `Quick nor_a_thread_title

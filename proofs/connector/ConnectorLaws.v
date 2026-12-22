@@ -149,6 +149,55 @@ Proof.
   - intros [a [b [H _]]]. discriminate.
 Qed.
 
+(** Only an authorized operator's private click reaches this check.
+    A prior registration can explain the refusal to the current owner.
+    Absent evidence does not establish a change of registration. *)
+Inductive prompt_binding (R : Type) :=
+  | Matching_prompt
+  | Earlier_prompt (recipient : R)
+  | Unknown_prompt_binding.
+Arguments Matching_prompt {R}.
+Arguments Earlier_prompt {R} _.
+Arguments Unknown_prompt_binding {R}.
+
+Definition bind_prompt {R} (equal : R -> R -> bool) (saved live : option R) :=
+  match saved, live with
+  | Some _, Some current =>
+      if same_registration equal saved live
+      then Matching_prompt
+      else Earlier_prompt current
+  | _, _ => Unknown_prompt_binding
+  end.
+
+Theorem matching_prompt_exact : forall R (equal : R -> R -> bool) saved live,
+  bind_prompt equal saved live = Matching_prompt <->
+  same_registration equal saved live = true.
+Proof.
+  intros R eq [x|] [y|]; simpl; try destruct (eq x y); intuition discriminate.
+Qed.
+
+Theorem earlier_prompt_exact : forall R (equal : R -> R -> bool) saved live current,
+  bind_prompt equal saved live = Earlier_prompt current <->
+  exists prior, saved = Some prior /\ live = Some current /\ equal prior current = false.
+Proof.
+  intros R eq [x|] [y|] now; simpl.
+  - destruct (eq x y) eqn:E.
+    + split; [discriminate|intros [a [A [B C]]]; congruence].
+    + split.
+      * intro H. injection H as H. subst now. exists x. auto.
+      * intros [a [A [B C]]]. congruence.
+  - split; [discriminate|intros [a [_ [H _]]]; discriminate].
+  - split; [discriminate|intros [a [H _]]; discriminate].
+  - split; [discriminate|intros [a [H _]]; discriminate].
+Qed.
+
+Theorem prompt_evidence_missing : forall R (equal : R -> R -> bool) saved live,
+  bind_prompt equal saved live = Unknown_prompt_binding <->
+  saved = None \/ live = None.
+Proof.
+  intros R eq [x|] [y|]; simpl; try destruct (eq x y); intuition discriminate.
+Qed.
+
 (** The owner link and grant have independent revocation histories. *)
 Inductive invitation := No_code | Another_owner_link | Held | Current.
 Definition guest_permitted (owner_active : bool) (grant : invitation) : bool :=
@@ -454,6 +503,124 @@ Theorem settlement_tracks_unresolved : forall current a b,
   settlement_issue current (orb a b).
 Proof. intros [ [] | ] [] []; reflexivity. Qed.
 
+(** A wake retains its admission and rank. While the connector verifies,
+    withhold all rows at a location with a bound request. An older row
+    without a binding cannot overtake that request. The host supplies an
+    ordered set and the destination of each row in one queue snapshot. *)
+Section WakeSelection.
+  Context {E D S : Type}.
+  Variable scope : E -> option (D * bool).
+  Variable empty : S.
+  Variable add : D -> S -> S.
+  Variable member : D -> S -> bool.
+
+  Definition waiting_step (s : S * bool) (item : E) :=
+    match scope item with
+    | Some (dest, true) => (add dest (fst s), true)
+    | _ => s
+    end.
+
+  Definition waiting_index (rows : list E) := fold_left waiting_step rows (empty, false).
+
+  Definition eligible (held : S) (item : E) :=
+    match scope item with
+    | None => true
+    | Some (dest, _) => negb (member dest held)
+    end.
+
+  Definition keep_wake (held : S) (acc : list E) (item : E) :=
+    if eligible held item then item :: acc else acc.
+
+  Definition available_wakes (checking : bool) (rows : list E) : list E * bool :=
+    if checking then
+      let '(held, waiting) := waiting_index rows in
+      if waiting then (rev_append (fold_left (keep_wake held) rows []) [], true)
+      else (rows, false)
+    else (rows, false).
+
+  Theorem verification_settled rows : available_wakes false rows = (rows, false).
+  Proof. reflexivity. Qed.
+
+  Theorem wake_wait_exact rows :
+    snd (available_wakes true rows) = true <->
+    exists dest, In (Some (dest, true)) (map scope rows).
+  Proof.
+    assert (A : forall s, snd (fold_left waiting_step rows s) = true <->
+      snd s = true \/ exists dest, In (Some (dest, true)) (map scope rows)).
+    { induction rows as [|x xs IH]; intros [s b]; simpl.
+      - split; [now left | intros [H | [d H]]; auto; contradiction].
+      - rewrite IH. unfold waiting_step at 1.
+        destruct (scope x) as [[d []]|]; simpl.
+        + split; [intros; right; exists d; now left | intros; now left].
+        + split.
+          * intros [H | [k H]]; [now left | right; exists k; now right].
+          * intros [H | [k [H|H]]]; [now left|discriminate|right; now exists k].
+        + split.
+          * intros [H | [k H]]; [now left | right; exists k; now right].
+          * intros [H | [k [H|H]]]; [now left|discriminate|right; now exists k]. }
+    specialize (A (empty, false)). unfold available_wakes, waiting_index.
+    destruct (fold_left waiting_step rows (empty, false)) as [s []]; simpl in *; intuition discriminate.
+  Qed.
+
+  Hypothesis empty_spec : forall dest, member dest empty = false.
+  Hypothesis add_spec : forall dest key held,
+    member dest (add key held) = true <-> dest = key \/ member dest held = true.
+
+  Theorem held_location_exact rows dest :
+    member dest (fst (waiting_index rows)) = true <->
+    In (Some (dest, true)) (map scope rows).
+  Proof.
+    assert (A : forall s, member dest (fst (fold_left waiting_step rows s)) = true <->
+      member dest (fst s) = true \/ In (Some (dest,true)) (map scope rows)).
+    { induction rows as [|x xs IH]; intros [s b]; simpl.
+      - tauto.
+      - rewrite IH. unfold waiting_step at 1.
+        destruct (scope x) as [[d []]|]; simpl; try rewrite add_spec; intuition congruence. }
+    specialize (A (empty,false)). unfold waiting_index.
+    rewrite A. simpl. rewrite empty_spec. intuition discriminate.
+  Qed.
+
+  Theorem ranked_wake_order rows :
+    fst (available_wakes true rows) = filter (eligible (fst (waiting_index rows))) rows.
+  Proof.
+    destruct (waiting_index rows) as [held wait] eqn:W.
+    unfold available_wakes. rewrite W. destruct wait.
+    - assert (A : forall l acc, fold_left (keep_wake held) l acc =
+                       rev_append (filter (eligible held) l) acc).
+      { induction l as [|x xs IH]; intro acc; simpl; [reflexivity|].
+        unfold keep_wake at 2. destruct (eligible held x); apply IH. }
+      change (rev_append (fold_left (keep_wake held) rows []) [] = filter (eligible held) rows).
+      rewrite A, !rev_append_rev, !app_nil_r, rev_involutive. reflexivity.
+    - assert (all : forall item, eligible held item = true).
+      { intro x. unfold eligible. destruct (scope x) as [[d b]|]; [|reflexivity].
+        pose proof (held_location_exact rows d) as Eq. rewrite W in Eq. simpl in Eq.
+        destruct (member d held); [|reflexivity]. exfalso.
+        assert (snd (available_wakes true rows) = true) as H.
+        { apply wake_wait_exact. exists d. now apply Eq. }
+        unfold available_wakes in H. rewrite W in H. discriminate. }
+      change (rows = filter (eligible held) rows).
+      clear W. induction rows as [|x xs IH]; simpl; [reflexivity|].
+      now rewrite all, <- IH.
+  Qed.
+
+  Theorem independent_wake_progress rows item :
+    scope item = None -> In item rows -> In item (fst (available_wakes true rows)).
+  Proof.
+    intros independent present. rewrite ranked_wake_order, filter_In.
+    split; [assumption|]. unfold eligible. now rewrite independent.
+  Qed.
+
+  Theorem bound_location_waits rows item dest binding :
+    scope item = Some (dest,binding) ->
+    In (Some (dest, true)) (map scope rows) ->
+    ~ In item (fst (available_wakes true rows)).
+  Proof.
+    intros at_dest bound. rewrite ranked_wake_order, filter_In.
+    apply held_location_exact in bound. unfold eligible.
+    rewrite at_dest, bound. simpl. intuition discriminate.
+  Qed.
+End WakeSelection.
+
 (** Tool approval displays the question and the arguments. A shared
     conversation never receives this private operator UI. *)
 Definition show_approval (who : role) (operator private_room : bool) : bool :=
@@ -467,6 +634,41 @@ Theorem private_owner_only : forall who operator private_room,
   who = Owner /\ operator = true /\ private_room = true.
 Proof.
   destruct who, operator, private_room; simpl; split; intros; intuition discriminate.
+Qed.
+
+(** One receipt flag per still-pending question. A visible button
+    settles its question only. No live question means no approval hint. *)
+Inductive approval_hint := On_cards | On_dashboard.
+
+Definition approval_hint_for (receipts : list bool) : option approval_hint :=
+  match receipts with
+  | [] => None
+  | _ :: _ => Some (if existsb negb receipts then On_dashboard else On_cards)
+  end.
+
+Theorem no_approval_hint receipts :
+  approval_hint_for receipts = None <-> receipts = [].
+Proof. destruct receipts; simpl; intuition discriminate. Qed.
+
+Theorem dashboard_hint_exact receipts :
+  approval_hint_for receipts = Some On_dashboard <-> In false receipts.
+Proof.
+  destruct receipts as [|x xs].
+  - simpl. intuition discriminate.
+  - unfold approval_hint_for.
+    assert (E : existsb negb (x :: xs) = true <-> In false (x :: xs)).
+    { rewrite existsb_exists. split.
+      - intros [[|] [H G]]; [discriminate|exact H].
+      - intro H. exists false. auto. }
+    rewrite <- E. destruct (existsb negb (x :: xs)); intuition discriminate.
+Qed.
+
+Theorem card_hint_exact receipts :
+  approval_hint_for receipts = Some On_cards <->
+  receipts <> [] /\ ~ In false receipts.
+Proof.
+  rewrite <- (no_approval_hint receipts), <- (dashboard_hint_exact receipts).
+  destruct (approval_hint_for receipts) as [[|]|]; intuition discriminate.
 Qed.
 
 (** Every network attempt observes current authority, including after a

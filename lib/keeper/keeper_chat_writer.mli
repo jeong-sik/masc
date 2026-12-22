@@ -12,6 +12,18 @@ val of_route : keeper_name:string -> Keeper_continuation_channel.t option -> t
     connector-requests-and-human-approval §3.2): the input speaker,
     the turn owner and the principal all take the value the server read. *)
 
+val for_queued_turn :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  keeper_name:string ->
+  Keeper_continuation_channel.t ->
+  (t, Slack_app.token_error) result
+(** Wait for Slack app discovery or re-verification before taking the
+    turn's one sender snapshot. Check the original saved registration.
+    Use only on the worker running the queued operation. Other channels
+    proceed immediately. *)
+
+(** Why the Keeper's own posts stay out of a conversation (RFC
+    connector-requests-and-human-approval §3.5). *)
 type no_posts =
   | To_a_guest
       (** A guest is answered through the Keeper's answer cable and in no other

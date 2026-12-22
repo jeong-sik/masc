@@ -21,6 +21,7 @@
   masc.keeper_runtime
   masc.masc_types
   masc.masc_workspace
+  masc.outside_text_laws
   slack_id_token_fixture
   alcotest
   eio_main

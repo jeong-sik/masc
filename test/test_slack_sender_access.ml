@@ -919,6 +919,10 @@ let approvals_are_private_to_the_live_owner () =
     check bool "other account" false (may_post (dm_route t operator_keeper "U0STRANGER"));
     let personal = dm_route t person_keeper "U0MEMBER1" in
     check bool "person Keeper" false (may_post ~keeper:person_keeper personal);
+    (match Keeper_tool_approval_gate.origin_of_channel ~keeper_name:person_keeper personal with
+     | Slack { authorize; _ } ->
+       check bool "the personal owner can still review on the dashboard" true (authorize ())
+     | Non_slack -> fail "the personal owner's Slack route lost its scope");
     let shared = room_route ~sender_team_id:team t operator_keeper "U0ADMIN1" in
     check bool "owner in a shared channel" false (may_post shared);
     check bool "ordinary answer in a channel" true (reply shared);

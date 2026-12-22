@@ -39,8 +39,9 @@ val webhook :
 val decision :
   base_path:string -> keeper:string -> approval_id:string -> tool:string ->
   (asked_at:float -> at:float -> Keeper_chat_events.approval_settlement -> unit)
-(** Capture the private principal when the question is made. Only a published
-    settlement can create a decision, including timeouts and cancellations. *)
+(** Capture the private principal before consulting a prior decision.
+    [asked_at] is the prompt time, or the start of the retry when a spent
+    answer was withheld before the gate could publish a prompt. *)
 
 val gate_identity :
   base_path:string -> keeper:string -> provider_id:string -> remote_name:string ->

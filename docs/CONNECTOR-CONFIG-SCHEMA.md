@@ -469,6 +469,11 @@ invitation or revoke the grant after redemption. Reinviting someone does
 not transfer a queued request or approval. A private registration notice is
 the only response available to someone who has not been admitted.
 
+After an upgrade, a pending post from Slack without the original registration
+cannot be sent even if approved. Check the earlier delivery record before
+requesting a new post in the registered Slack conversation. MASC never fills
+in a missing registration from the app that is open at approval time.
+
 The [channel path](rfc/RFC-connector-requests-and-human-approval.md) sends
 an admitted message to the Keeper's chat queue. A guest turn runs with
 principal `Nobody`. It can share the Keeper's conversation and memory.
@@ -852,6 +857,12 @@ unchanged. A rolled-back write also rolls back the column addition. An
 executable that only accepts the original table definition will refuse the
 extended store. Use an executable that understands the column for recovery.
 Restoring an older backup can lose subsequent operations and their receipts.
+
+For Slack, also preserve the late approval journal in
+`.masc/gate/late-approval.log.jsonl`. Entries can include the original
+`slack_owner_fingerprint`. An older server cannot read these entries.
+Keep the journal and server versions together. Removing the field would
+discard the evidence needed to check an approval.
 
 | Evidence | What to do |
 |---|---|

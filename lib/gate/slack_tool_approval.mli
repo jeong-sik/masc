@@ -136,16 +136,17 @@ val authorize_actor :
       and never overwrites the Slack actor mention. *)
 type prompt_settlement =
   | Open
-  | Timed_out_pending_late of { expires_at : float }
+  | Timed_out_pending_late of { expires_at : float; opened : active_prompt }
   | Settled_via_slack of
       { actor : string
       ; outcome_label : string
       }
 
-(** Binding recorded when MASC posts an interactive tool-approval prompt into
-    Slack. Keyed by immutable [approval_id]. *)
-type active_prompt =
+and active_prompt =
   { approval_id : string
+  ; registration : string option
+      (** The originating turn's private registration. Never sent in a
+          button. [None] cannot authorize a real Slack settlement. *)
   ; tool_call_id : string
   ; keeper_name : string
   ; tool_call_name : string
@@ -163,6 +164,7 @@ val register_prompt :
   keeper_name:string ->
   tool_call_name:string ->
   channel_id:string ->
+  ?registration:string ->
   ?thread_ts:string ->
   ?message_ts:string ->
   ?now:float ->
@@ -180,23 +182,15 @@ val find_prompt : now:float -> approval_id:string -> active_prompt option
     [Timed_out_pending_late] entries ([now > expires_at]). *)
 
 val claim_slack_settlement :
-  approval_id:string ->
+  prompt:active_prompt ->
   actor:string ->
   outcome_label:string ->
   bool
-(** Atomically transition an [Open] prompt to [Settled_via_slack] when {!Keeper_tool_approval_registry.settle_reviewed}
+(** Atomically transition the exact [Open] prompt returned by {!find_prompt}
+    to [Settled_via_slack] when {!Keeper_tool_approval_registry.settle_reviewed}
     calls its [claim] callback. Returns [true] iff this
     call won the [Open -> Settled_via_slack] transition (preventing double
     settlement and duplicate concurrent [chat.update] calls). *)
-
-val update_slack_settlement :
-  approval_id:string ->
-  actor:string ->
-  outcome_label:string ->
-  unit
-(** Update the recorded [actor] and [outcome_label] on an already-claimed
-    [Settled_via_slack] prompt (e.g., when a racing click transitions into a
-    remembered late approval). No-op if absent or not [Settled_via_slack]. *)
 
 val mark_timed_out :
   now:float ->
@@ -206,16 +200,17 @@ val mark_timed_out :
 (** Called when [Tool_approval_settled { outcome = Timed_out }] arrives:
     - Reaps expired [Timed_out_pending_late] entries at [now].
     - If [Open] and [ttl_sec > 0.0], transitions to
-      [Timed_out_pending_late { expires_at = now +. ttl_sec }] and returns the
+      [Timed_out_pending_late] with the prior snapshot and expiry [now +. ttl_sec] and returns the
       prior [Open] entry so the adapter removes the buttons while keeping
       coordinates available for a racing late click.
     - If [Settled_via_slack _], removes the entry and returns it so the adapter
       skips overwriting the gateway's [chat.update]. *)
 
-val claim_late_settlement : now:float -> approval_id:string -> bool
-(** Atomically consume a non-expired [Timed_out_pending_late] prompt (reaping
-    expired entries at [now]). Returns [true] iff this call claimed the single
-    late-approval attempt. *)
+val claim_late_settlement : now:float -> prompt:active_prompt -> bool
+(** After the live waiter is gone, retire that exact card. Its adapter
+    may still have [Open], or may already have processed the timeout.
+    Accept only the original publication, including across this transition.
+    Reap expired entries at [now]. A failed claim never touches a replacement. *)
 
 val take_prompt : approval_id:string -> active_prompt option
 (** Atomically remove and return the registered prompt for [approval_id], or

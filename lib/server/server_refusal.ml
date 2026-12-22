@@ -162,6 +162,8 @@ module Code = struct
 
   type hitl =
     | Approval_not_found
+    | Tool_approval_reviewer_unauthorized
+    | Tool_approval_review_pending
     | Journal_corrupt
     | Journal_unavailable
     | Queue_unavailable
@@ -507,6 +509,8 @@ module Code = struct
 
   let hitl_to_string = function
     | Approval_not_found -> "approval_not_found"
+    | Tool_approval_reviewer_unauthorized -> "tool_approval_reviewer_unauthorized"
+    | Tool_approval_review_pending -> "tool_approval_review_pending"
     | Journal_corrupt -> "journal_corrupt"
     | Journal_unavailable -> "journal_unavailable"
     | Queue_unavailable -> "queue_unavailable"
@@ -830,6 +834,8 @@ module Code = struct
 
   let hitl_default_status : hitl -> Httpun.Status.t = function
     | Approval_not_found -> `Not_found
+    | Tool_approval_reviewer_unauthorized -> `Forbidden
+    | Tool_approval_review_pending -> `Service_unavailable
     | Rearmed_start_blocked | Status_conflict -> `Conflict
     | Journal_corrupt
     | Journal_unavailable

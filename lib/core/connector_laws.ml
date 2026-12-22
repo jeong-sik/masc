@@ -5,6 +5,11 @@ let negb = function
 | true -> false
 | false -> true
 
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
 (** val app : 'a1 list -> 'a1 list -> 'a1 list **)
 
 let app x =
@@ -31,6 +36,14 @@ let fold_left f =
     | [] -> a0
     | b :: l0 -> fold_left0 l0 (f a0 b)
   in fold_left0
+
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
 
 type socket_identity =
 | No_socket_app
@@ -139,6 +152,25 @@ let same_registration equal saved live =
      | Some current -> equal original current
      | None -> false)
   | None -> false
+
+type 'r prompt_binding =
+| Matching_prompt
+| Earlier_prompt of 'r
+| Unknown_prompt_binding
+
+(** val bind_prompt :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> 'a1 prompt_binding **)
+
+let bind_prompt equal saved live =
+  match saved with
+  | Some _ ->
+    (match live with
+     | Some current ->
+       if same_registration equal saved live
+       then Matching_prompt
+       else Earlier_prompt current
+     | None -> Unknown_prompt_binding)
+  | None -> Unknown_prompt_binding
 
 type invitation =
 | No_code
@@ -398,6 +430,50 @@ let settlement_issue current = function
    | None -> Some Check_effect)
 | false -> current
 
+(** val waiting_step :
+    ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> 'a3) -> ('a3 * bool) ->
+    'a1 -> 'a3 * bool **)
+
+let waiting_step scope add s item =
+  match scope item with
+  | Some p -> let (dest, b) = p in if b then ((add dest (fst s)), true) else s
+  | None -> s
+
+(** val waiting_index :
+    ('a1 -> ('a2 * bool) option) -> 'a3 -> ('a2 -> 'a3 -> 'a3) -> 'a1 list ->
+    'a3 * bool **)
+
+let waiting_index scope empty add rows =
+  fold_left (waiting_step scope add) rows (empty, false)
+
+(** val eligible :
+    ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> bool) -> 'a3 -> 'a1 -> bool **)
+
+let eligible scope member held item =
+  match scope item with
+  | Some p -> let (dest, _) = p in negb (member dest held)
+  | None -> true
+
+(** val keep_wake :
+    ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> bool) -> 'a3 -> 'a1 list
+    -> 'a1 -> 'a1 list **)
+
+let keep_wake scope member held acc item =
+  if eligible scope member held item then item :: acc else acc
+
+(** val available_wakes :
+    ('a1 -> ('a2 * bool) option) -> 'a3 -> ('a2 -> 'a3 -> 'a3) -> ('a2 -> 'a3
+    -> bool) -> bool -> 'a1 list -> 'a1 list * bool **)
+
+let available_wakes scope empty add member checking rows =
+  if checking
+  then let (held, waiting) = waiting_index scope empty add rows in
+       if waiting
+       then ((rev_append (fold_left (keep_wake scope member held) rows []) []),
+              true)
+       else (rows, false)
+  else (rows, false)
+
 (** val show_approval : role -> bool -> bool -> bool **)
 
 let show_approval who operator private_room =
@@ -405,6 +481,16 @@ let show_approval who operator private_room =
   | Owner_turn -> (&&) operator private_room
   | Isolated_reply -> false
   | Decline -> false
+
+type approval_hint =
+| On_cards
+| On_dashboard
+
+(** val approval_hint_for : bool list -> approval_hint option **)
+
+let approval_hint_for receipts = match receipts with
+| [] -> None
+| _ :: _ -> Some (if existsb negb receipts then On_dashboard else On_cards)
 
 type delivery =
 | Ordinary_answer

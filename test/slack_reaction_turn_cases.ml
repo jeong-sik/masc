@@ -229,7 +229,7 @@ let queued_turns_keep_the_gateway_registration () =
       else Slack_turn_admission_laws.Refused
     in
     check bool "turn starts only for the original owner" true
-      (Keeper_chat_writer.of_route ~keeper_name:keeper (Some route) = expected);
+      (Keeper_chat_writer.for_queued_turn ~clock:rig.clock ~keeper_name:keeper route = Ok expected);
     check bool "answer" current (post Access.may_post_reply);
     check bool "approval only in a current DM" (current && private_room) (post Access.may_post_approval)
   in
@@ -237,11 +237,32 @@ let queued_turns_keep_the_gateway_registration () =
     inspect ~current ~private_room:false room;
     inspect ~current ~private_room:true dm
   in
+  let rechecking ~replace ~expected =
+    let keeper_name = keeper in
+    let bot, bot_token = Option.get (Slack_apps.open_keeper_bot ~keeper_name) in
+    Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Bot_checked { bot_token; bot });
+    Eio.Switch.run @@ fun sw ->
+    let restored = dm () in
+    let writer = Eio.Fiber.fork_promise ~sw (fun () ->
+        Keeper_chat_writer.for_queued_turn ~clock:rig.clock ~keeper_name restored) in
+    Eio.Fiber.yield ();
+    check bool "do not reject a queued request before hello" false
+      (Eio.Promise.is_resolved writer);
+    check bool "interactive access never waits for this socket" true
+      (Keeper_chat_writer.of_route ~keeper_name (Some restored) = Slack_turn_admission_laws.Refused);
+    replace ();
+    (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+     | Ok () -> ()
+     | Error _ -> fail "could not verify the original app");
+    check bool "check the original admission after hello" true
+      (Eio.Promise.await_exn writer = Ok expected)
+  in
   original ~current:true;
   register rig "AOWN";
   original ~current:true;
-  register rig "AREPLACEMENT";
-  register rig "AOWN";
+  rechecking ~replace:Fun.id ~expected:(Slack_turn_admission_laws.Allowed rig.fixture.admin_user_id);
+  rechecking ~replace:(fun () -> register rig "AREPLACEMENT"; register rig "AOWN")
+    ~expected:Slack_turn_admission_laws.Refused;
   original ~current:false;
   inspect ~current:true ~private_room:true (direct "1710010001.000003")
 ;;

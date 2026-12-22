@@ -126,39 +126,96 @@ let linked_sender facts ~sender_team_id ~sender_user_id =
   | (Unread | Uncertain _), _ | Snapshot _, None -> None
 ;;
 
-let may_review facts ~keeper ~principal ~record reviewer =
+type slack_review_authority =
+  | Slack_owner of string
+  | Not_slack_owner
+  | Slack_app_verifying
+  | Authority_unavailable
+
+let manages state ~keeper person =
+  Keeper_access.check ~state ~caller:(Keeper_access.Slack_linked_person person)
+    ~scope:Keeper_access_scope.Private_mutate ~keeper
+;;
+
+let registered_owner facts ~keeper =
   match facts with
-  | Uncertain reason -> Error reason
-  | Unread -> Ok false
-  | Snapshot { trusted; _ } ->
+  | Snapshot { trusted; keeper = Some engine; installed }
+    when String.equal keeper (Authz_types.Engine_name.to_string engine) && Lazy.force installed ->
     let state = state_of trusted in
-    let manages person =
-      Keeper_access.check ~state ~caller:(Keeper_access.Slack_linked_person person)
-        ~scope:Keeper_access_scope.Private_mutate ~keeper
-    in
+    (match Authz_state.slack_owner state engine with
+     | Some (binding, owner) when manages state ~keeper owner.owner ->
+       Some (Authz_record.Hash.to_hex binding.owner_link, owner.owner)
+     | Some _ | None -> None)
+  | Snapshot _ | Unread | Uncertain _ -> None
+;;
+
+let slack_owner_registration facts ~keeper =
+  Option.map fst (registered_owner facts ~keeper)
+;;
+
+let slack_review_authority facts ~keeper reviewer =
+  match facts with
+  | Unread -> Not_slack_owner
+  | Uncertain _ -> Authority_unavailable
+  | Snapshot _ ->
+    match registered_owner facts ~keeper with
+    | None ->
+      (match Slack_apps.bot_token_for ~keeper_name:keeper with
+       | Error (Slack_app.App_unreachable Slack_app.App_verifying) -> Slack_app_verifying
+       | Ok _ | Error (Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _
+                     | Slack_app.App_unreachable (No_app_file | App_not_started _ | App_closed _)) ->
+         Not_slack_owner)
+    | Some (registration, person) ->
+      (* This is the registered owner's decision even if the owner wrote in
+         the session. Never substitute the owner for the turn principal. *)
+      let fact team user = account_fact facts ~team ~user in
+      if Laws.same_as Authz_types.User_id.equal fact (Laws.Person person) reviewer
+      then Slack_owner registration
+      else Not_slack_owner
+;;
+
+type review_authority = Keeper_manager | Registered_slack_owner
+
+let review_status facts ~keeper ~authority ~principal ~record reviewer =
+  match authority, facts with
+  | Registered_slack_owner, _ ->
+    (match slack_review_authority facts ~keeper reviewer with
+     | Slack_owner _ -> Laws.Authorized
+     | Not_slack_owner -> Laws.Unauthorized
+     | Slack_app_verifying -> Laws.Verification_pending Slack_verification
+     | Authority_unavailable -> Laws.Verification_pending Authority_snapshot)
+  | Keeper_manager, Uncertain _ -> Laws.Verification_pending Authority_snapshot
+  | Keeper_manager, Unread -> Laws.Unauthorized
+  | Keeper_manager, Snapshot { trusted; _ } ->
+    let state = state_of trusted in
+    let manages = manages state ~keeper in
     let linked_users person =
       Some
         (Authz_state.slack_links_of state person
          |> List.map (fun (_, (link : Authz_slack_link_state.link)) ->
            Authz_types.Slack_user_id.to_string link.slack_user_id))
     in
-    let manager =
+    let person =
       match reviewer with
-      | Laws.Masc_person person -> manages person
+      | Laws.Masc_person person -> Some person
       | Laws.Slack_account (Some team, user) ->
         (match account_fact facts ~team ~user with
-         | Laws.Linked (person, true) -> manages person
-         | Laws.Linked (_, false) | Laws.Admitted_guest | Laws.No_grant | Laws.Not_read -> false)
+         | Laws.Linked (person, true) -> Some person
+         | Laws.Linked (_, false) | Laws.Admitted_guest | Laws.No_grant | Laws.Not_read -> None)
       | Laws.Slack_account (None, _) | Laws.Discord_account _ | Laws.Operator_console
       | Laws.Bot_app _ | Laws.Web_domain _ | Laws.Addon_output _ | Laws.Workspace
-      | Laws.Unknown_writer -> false
+      | Laws.Unknown_writer -> None
     in
-    (* The author's personal links still matter for a review on a
-       different surface, even while there is no open Slack app. *)
+    (* Comparing an authenticated manager to old Slack authors needs their
+       personal links even without an open bot. *)
     let authorship team user = account_fact_for trusted ~keeper:None ~team ~user in
-    Ok (manager
-        && Laws.answer_accepted Authz_types.User_id.equal String.equal manages authorship linked_users
-             principal record reviewer)
+    match person with
+    | Some person when manages person ->
+      if Laws.answer_accepted Authz_types.User_id.equal String.equal manages authorship linked_users
+           principal record reviewer
+      then Laws.Authorized
+      else Laws.Unauthorized
+    | None | Some _ -> Laws.Unauthorized
 ;;
 
 let writer_label = function

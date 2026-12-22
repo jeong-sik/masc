@@ -48,6 +48,17 @@ let of_route ~keeper_name route : t =
   | Some Slack_sender_access.No_access_environment -> Laws.No_environment
 ;;
 
+let for_queued_turn ~clock ~keeper_name (route : Keeper_continuation_channel.t) =
+  match route with
+  | Slack _ ->
+    (* Discovery and hello run on separate fibers. This wait belongs to
+       the already admitted operation, never to a socket or a tool. *)
+    Slack_apps.await_delivery_token ~clock ~keeper_name
+    |> Result.map (fun _ -> of_route ~keeper_name (Some route))
+  | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+    Ok Laws.Not_slack
+;;
+
 type no_posts =
   | To_a_guest
   | To_someone_refused

@@ -79,3 +79,11 @@ Print Assumptions required_connector_cannot_bypass.
 Print Assumptions only_matching_writers_test_the_gate.
 Print Assumptions missing_optional_cable_changes_nothing.
 Print Assumptions a_matching_writer_never_skips_the_gate.
+
+Print Assumptions only_authorized_can_answer.
+Print Assumptions retire_only_obsolete.
+Print Assumptions no_waiter_before_timeout_lookup.
+Print Assumptions only_reviewed_live_waiters_can_claim.
+Print Assumptions a_replacement_waiter_is_never_taken.
+Print Assumptions a_late_answer_cannot_take_a_waiter.
+Print Assumptions verification_preserves_the_question.

@@ -114,6 +114,7 @@ export const settlementLabels = {
   deny: ['rejected', '이번 호출 거절'],
   remembered_approve: ['approved', '이전 승인 결정을 동일한 호출에 적용'],
   remembered_deny: ['rejected', '이전 거절 결정을 동일한 호출에 적용'],
+  remembered_withheld: ['interrupted', '권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가'],
   timed_out: ['expired', '응답 기한 만료'],
   displaced: ['interrupted', '호출 ID 중복으로 요청 중단'],
   cancelled: ['interrupted', '요청 취소'],

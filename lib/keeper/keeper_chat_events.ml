@@ -114,6 +114,7 @@ type approval_settlement =
   | Answered_deny
   | Remembered_approve
   | Remembered_deny
+  | Remembered_withheld
   | Timed_out
   | Displaced
   | Cancelled
@@ -124,6 +125,7 @@ let approval_settlement_to_string = function
   | Answered_deny -> "deny"
   | Remembered_approve -> "remembered_approve"
   | Remembered_deny -> "remembered_deny"
+  | Remembered_withheld -> "remembered_withheld"
   | Timed_out -> "timed_out"
   | Displaced -> "displaced"
   | Cancelled -> "cancelled"
@@ -134,6 +136,7 @@ let all_approval_settlements =
   ; Answered_deny
   ; Remembered_approve
   ; Remembered_deny
+  ; Remembered_withheld
   ; Timed_out
   ; Displaced
   ; Cancelled

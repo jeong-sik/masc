@@ -286,7 +286,7 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) ?term
   Masc.Keeper_chat_events.Reply_details
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope }
 
-let run_adapter ?release_reply ?on_visible_reply ?stream_transport ?set_activity_status
+let run_adapter ?release_reply ?post_approval ?on_visible_reply ?stream_transport ?set_activity_status
     ?session_turn ?now ?mentionable ?extra_mentionable events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
@@ -296,7 +296,7 @@ let run_adapter ?release_reply ?on_visible_reply ?stream_transport ?set_activity
   let outcomes = ref [] in
   S.adapter_loop ~keeper_name:feedback_keeper ?mentionable ?extra_mentionable ~events:stream ~send_plain ~send_blocks
     ?stream_transport ?set_activity_status ?session_turn ?now
-    ?release_reply ?on_visible_reply
+    ?release_reply ?post_approval ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
   List.rev !outcomes
@@ -850,12 +850,12 @@ let stream_calls_of_run
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
     ?(delete = fun ~ts:_ -> Ok ())
     ?(plain_result = Ok ()) ?(blocks_result = Ok ()) ?(on_blocks = fun _ -> ())
-    ?(settles = Ok ()) ?on_visible_reply ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable events =
+    ?(settles = Ok ()) ?on_visible_reply ?post_approval ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let started = ref 0 in
   let outcomes =
-    run_adapter ?on_visible_reply ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable
+    run_adapter ?on_visible_reply ?post_approval ?set_activity_status ?session_turn ?now ?mentionable ?extra_mentionable
       ~stream_transport:
         { S.start_stream =
             (fun ~chunks ->
@@ -2523,6 +2523,8 @@ let test_awaiting_gate_approval_suspends_agent_session () =
          ; run_finished
          ])
   in
+  check bool "an external-effect status does not promise a live tool question" false
+    (List.exists (fun line -> contains line "in the dashboard") calls);
   check bool "stream stops with session_status=suspended" true
     (List.exists (fun line -> contains line "stop s1 suspended:") calls);
   let _ =
@@ -2803,34 +2805,76 @@ let test_native_tool_start_discards_streamed_narration () =
 (* Layer 5: Task_display_plan stream emits live Plan_update titles across tool
    start, approval wait, approval resume, and completion before final text. *)
 let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
-  check (list string) "plan transitions Working -> Waiting for approval -> Working -> Completed"
-    [ "start: plan Working on tools | card tool-0-1 Bash in_progress"
-    ; "append s1: plan Waiting for approval"
-    ; "append s1: plan Working on tools"
-    ; "append s1: card tool-0-1 Bash complete"
-    ; "append s1: plan Completed | text All checks passed."
-    ; "stop s1 active:  +1 blocks"
-    ]
-    (stream_calls_of_run
-       [ tool_started 0 "Bash"
-       ; Masc.Keeper_chat_events.Tool_approval_requested
-           { tool_call_id = "Bash-call"
-           ; approval_id = "ap-plan-1"
-           ; tool_call_name = "Bash"
-           ; args = "{}"
-           ; question = "run?"
-           ; because = "policy"
-           }
-       ; Masc.Keeper_chat_events.Tool_approval_settled
-           { tool_call_id = "Bash-call"
-           ; approval_id = "ap-plan-1"
-           ; outcome = Masc.Keeper_chat_events.Answered_approve
-           }
-       ; tool_result 0 "Bash"
-       ; said 1 "All checks passed. "
-       ; reply_details "All checks passed."
-       ; run_finished
-       ])
+  let lifecycle ?post_approval waiting =
+    check (list string) ("plan transitions Working -> " ^ waiting ^ " -> Working -> Completed")
+      [ "start: plan Working on tools | card tool-0-1 Bash in_progress"
+      ; "append s1: plan " ^ waiting
+      ; "append s1: plan Working on tools"
+      ; "append s1: card tool-0-1 Bash complete"
+      ; "append s1: plan Completed | text All checks passed."
+      ; "stop s1 active:  +1 blocks"
+      ]
+      (stream_calls_of_run ?post_approval
+         [ tool_started 0 "Bash"
+         ; Masc.Keeper_chat_events.Tool_approval_requested
+             { tool_call_id = "Bash-call"
+             ; approval_id = "ap-plan-1"
+             ; tool_call_name = "Bash"
+             ; args = "{}"
+             ; question = "run?"
+             ; because = "policy"
+             }
+         ; Masc.Keeper_chat_events.Tool_approval_settled
+             { tool_call_id = "Bash-call"
+             ; approval_id = "ap-plan-1"
+             ; outcome = Masc.Keeper_chat_events.Answered_approve
+             }
+         ; tool_result 0 "Bash"
+         ; said 1 "All checks passed. "
+         ; reply_details "All checks passed."
+         ; run_finished
+         ])
+  in
+  (* A person's Keeper and a shared channel show no buttons. *)
+  lifecycle "Waiting for approval in the dashboard";
+  lifecycle "Waiting for approval in the dashboard"
+    ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Error (Slack_rest_client.Other "no post"));
+  lifecycle "Waiting for approval"
+    ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Ok "1700000201.000003")
+
+let test_plan_title_tracks_remaining_questions () =
+  let module E = Masc.Keeper_chat_events in
+  let ask id = E.Tool_approval_requested
+    { tool_call_id = id; approval_id = "ap-" ^ id; tool_call_name = "Edit"
+    ; args = "{}"; question = "private prompt"; because = "private rule" }
+  and finish id = E.Tool_approval_settled
+    { tool_call_id = id; approval_id = "ap-" ^ id; outcome = E.Answered_deny }
+  in
+  let ordinary = "append s1: plan Waiting for approval"
+  and dashboard = "append s1: plan Waiting for approval in the dashboard" in
+  let run ~posted ~resolved_first expected =
+    let attempts = ref 0 in
+    let post_approval ~wait:_ ~content:_ ~blocks:_ =
+      incr attempts;
+      if !attempts = posted then Ok "1700000201.000005"
+      else Error (Slack_rest_client.Other "private transport failure")
+    in
+    let last = if resolved_first = "one" then "two" else "one" in
+    let calls = stream_calls_of_run ~post_approval
+        [ tool_started 0 "Edit"; ask "one"; ask "two"; finish resolved_first
+        ; finish resolved_first; finish last; tool_result 0 "Edit"
+        ; said 1 "Done. "; reply_details "Done."; run_finished ]
+    in
+    check int "one attempt per question" 2 !attempts;
+    check (list string) "only an unanswered question without a card needs the dashboard"
+      ([ "start: plan Working on tools | card tool-0-1 Edit in_progress" ] @ expected @
+       [ "append s1: plan Working on tools"; "append s1: card tool-0-1 Edit complete"
+       ; "append s1: plan Completed | text Done."; "stop s1 active:  +1 blocks" ]) calls
+  in
+  run ~posted:1 ~resolved_first:"one" [ordinary; dashboard];
+  run ~posted:1 ~resolved_first:"two" [ordinary; dashboard; ordinary];
+  run ~posted:2 ~resolved_first:"one" [dashboard; ordinary];
+  run ~posted:2 ~resolved_first:"two" [dashboard]
 
 let session_token = "fixture-session-bot"
 let session_channel = "DSESSION"
@@ -3162,7 +3206,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
   check (list string) "rollover while approval open stops s1 as suspended"
     [ "start: plan Working on tools | card tool-0-1 t0 in_progress"
     ; "stop s1 suspended: "
-    ; "start: plan Waiting for approval | card tool-50-1 t50 in_progress"
+    ; "start: plan Waiting for approval in the dashboard | card tool-50-1 t50 in_progress"
     ; "stop s2 active: plan Completed | text Done. +1 blocks"
     ]
     primary_calls;
@@ -3185,7 +3229,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
     [ "start: plan Working on tools | card tool-0-1 t0 in_progress"
     ; "stop s1 suspended: "
     ; "stop s1 suspended (no wait): "
-    ; "start: plan Waiting for approval | card tool-50-1 t50 in_progress"
+    ; "start: plan Waiting for approval in the dashboard | card tool-50-1 t50 in_progress"
     ; "stop s2 active: plan Completed | text Done. +1 blocks"
     ]
     fallback_calls;
@@ -4356,6 +4400,311 @@ let test_local_media_delivery () =
            [media_only, false; reply_details "Here.", true])
          [made meta.id; delta; missing_voice])
 
+let test_replaced_approval_prompt_cannot_be_claimed () =
+  let module A = Slack_tool_approval in
+  let approval_id = "ap-replacement" in
+  let register registration =
+    A.register_prompt ~approval_id ~tool_call_id:"tc-replacement"
+      ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"D777"
+      ~message_ts:"1700000100.000003" ~registration:(String.make 64 registration) ();
+    Option.get (A.find_prompt ~now:0. ~approval_id)
+  in
+  let timed_out registration =
+    ignore (register registration);
+    ignore (A.mark_timed_out ~now:1. ~ttl_sec:10. ~approval_id);
+    Option.get (A.find_prompt ~now:2. ~approval_id)
+  in
+  let claim prompt =
+    A.claim_slack_settlement ~prompt ~actor:"U123" ~outcome_label:"approved"
+  in
+  Fun.protect ~finally:(fun () -> A.remove_prompt ~approval_id) (fun () ->
+    let old = register 'a' in
+    let current = register 'b' in
+    check bool "a stale lookup cannot claim its replacement" false (claim old);
+    check bool "the replacement remains available" true (claim current);
+    let racing = register 'a' in
+    ignore (A.mark_timed_out ~now:1. ~ttl_sec:10. ~approval_id);
+    check bool "the journal recognizes the same card after its timeout" true
+      (A.claim_late_settlement ~now:2. ~prompt:racing);
+    check bool "one claim across both phases" false
+      (A.claim_late_settlement ~now:2. ~prompt:racing);
+    let replaced = register 'a' in
+    let newer = timed_out 'a' in
+    check bool "a new card may have exactly the same coordinates" false
+      (A.claim_late_settlement ~now:2. ~prompt:replaced);
+    check bool "its own late claim is still available" true
+      (A.claim_late_settlement ~now:2. ~prompt:newer);
+    let open_card = register 'a' in
+    check bool "the journal can win before the adapter observes the timeout" true
+      (A.claim_late_settlement ~now:2. ~prompt:open_card);
+    check bool "the adapter has no second edit" true
+      (Option.is_none (A.mark_timed_out ~now:2. ~ttl_sec:10. ~approval_id));
+    let old = timed_out 'a' in
+    let current = timed_out 'b' in
+    check bool "a stale late lookup cannot consume its replacement" false
+      (A.claim_late_settlement ~now:2. ~prompt:old);
+    check bool "the replacement late click remains available" true
+      (A.claim_late_settlement ~now:2. ~prompt:current))
+
+let test_approval_buttons_only_for_a_live_question () =
+  let module Gate = Masc.Keeper_tool_approval_gate in
+  let module Registry = Masc.Keeper_tool_approval_registry in
+  let module Late = Masc.Keeper_late_approval in
+  let module E = Masc.Keeper_chat_events in
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env and events = E.create () in
+  E.publish events (tool_started 0 "Edit");
+  let registry = Registry.create () and late_approvals = Late.create () in
+  let module F = Masc_test_rbac_fixture in
+  let module Route = Keeper_continuation_channel in
+  let keeper_name = feedback_keeper and tool_call_id = "reused" in
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous) @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  F.with_fixture ~operator_keepers:[keeper_name] @@ fun owner ->
+  let base_path = owner.base_path in
+  let team = "T0TEAM" and user = "U0OWNER" and app_id = "A0KEEPER" in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "U0BOT"; team_id = team; bot_app_id = app_id
+    ; bot_name = None; team_name = None }
+  in
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [keeper_name, Slack_apps.Starting { bot_token = session_token }];
+  Result.get_ok (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some app_id));
+  ignore (F.register_slack_owner owner ~keeper:keeper_name ~owner:owner.admin_user_id ~team ~user ~app_id);
+  let registration = Authz_record.Hash.to_hex (F.slack_owner_link owner ~keeper:keeper_name) in
+  let reviewer = Masc.Outside_text_writer.slack_writer
+      ~team_id:(Some team) ~user_id:(Some user) ~bot_id:None in
+  let route = Route.slack_direct_message ~sender_team_id:(Some team)
+      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:session_channel
+      ~thread_ts:None ~user_id:user |> Result.get_ok in
+  let origin = Gate.origin_of_channel ~keeper_name
+      (Result.get_ok (Route.with_slack_registration route registration)) in
+  let invocation =
+    Agent_core.Tool_contract.Invocation.create ~tool_use_id:tool_call_id ~turn:1
+      ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1
+                ; execution_mode = Agent_core.Tool_contract.Serial }
+      ~completion:Agent_core.Tool_contract.Continue_after_success
+  in
+  let outcomes = ref [] in
+  let ask ?(issued = ignore) timeout_sec =
+    let publish event =
+      E.publish events event;
+      match event with
+      | E.Tool_approval_requested { approval_id; _ } -> issued approval_id
+      | E.Tool_approval_settled { outcome; _ } -> outcomes := outcome :: !outcomes
+      | _ -> ()
+    in
+    let gate = Gate.create ~registry ~late_approvals ~clock ~keeper_name ~base_path
+        ~origin ~publish ~redact_text:Fun.id ~timeout_sec in
+    gate.tool_approval { invocation; tool_name = "Edit"; input = `Assoc []
+                       ; prompt = { question = "Allow?"; because = "operator" } }
+  in
+  (* Delay the Slack reader until the same provider call ID has been
+     cancelled, timed out, retried from memory and genuinely asked again. *)
+  let cancelled, signal = Eio.Promise.create () in
+  Eio.Fiber.first
+    (fun () -> ignore (ask ~issued:(Eio.Promise.resolve signal) None); fail "unexpected answer")
+    (fun () -> ignore (Eio.Promise.await cancelled));
+  let expired = ref None in
+  check bool "first wait expires" true
+    (ask ~issued:(fun id -> expired := Some id) (Some 0.) = Agent_core.Hooks.Timed_out);
+  let approval_id = Option.get !expired in
+  (match Late.remember_late late_approvals ~base_path ~keeper_name ~tool_call_id ~approval_id
+           ~reviewer ~actor:("slack:" ^ user) Registry.Approve () with
+   | Late.Remembered _ -> ()
+   | Reviewer_unauthorized | Review_pending | No_matching_ask ->
+     fail "the registered owner should be able to answer the expired question");
+  check bool "the retry uses the remembered decision" true (ask (Some 0.) = Agent_core.Hooks.Approved);
+  Eio.Switch.run @@ fun sw ->
+  let live, issued = Eio.Promise.create () in
+  let call = Eio.Fiber.fork_promise ~sw (fun () ->
+    Fun.protect ~finally:(fun () -> E.close events) (fun () ->
+      ask ~issued:(Eio.Promise.resolve issued) (Some 1.))) in
+  let current = Eio.Fiber.first
+      (fun () -> Eio.Promise.await live)
+      (fun () -> ignore (Eio.Promise.await_exn call); fail "missing fresh request") in
+  let pending = Registry.is_pending registry ~base_path ~keeper_name ~tool_call_id in
+  check bool "the same call ID does not revive the first question" false (pending ~approval_id);
+  let exact = Registry.is_pending registry ~approval_id:current in
+  check bool "other workspaces cannot borrow this wait" false
+    (exact ~base_path:(Filename.concat base_path "other") ~keeper_name ~tool_call_id);
+  check bool "other Keepers cannot borrow this wait" false
+    (exact ~base_path ~keeper_name:"other" ~tool_call_id);
+  check bool "other calls cannot borrow this wait" false
+    (exact ~base_path ~keeper_name ~tool_call_id:"other");
+  let titles = ref [] in
+  let record chunks =
+    List.iter (function
+      | Slack_chat_stream.Plan_update { title } -> titles := title :: !titles
+      | _ -> ()) chunks
+  in
+  let posts = ref 0 and edits = ref 0 in
+  S.adapter_loop ~keeper_name ~events ~base_path ~approval_registry:registry
+    ~stream_transport:{
+      S.start_stream = (fun ~chunks -> record chunks; Ok "s1");
+      append_stream = (fun ~ts:_ ~chunks -> record chunks; Ok ());
+      stop_stream = (fun ~wait:_ ~ts:_ ~chunks ~blocks:_ ~session_status:_ -> record chunks; Ok ());
+      delete_stream = (fun ~ts:_ -> Ok ()) }
+    ~approval_registration:registration ~approval_channel_id:session_channel
+    ~send_plain:(fun ~content:_ -> Ok ()) ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+    ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
+      incr posts;
+      check bool "only the live question has buttons" true
+        (Option.is_some (Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id:current));
+      check bool "the live answer applies" true
+        (Registry.settle ~base_path ~reviewer registry ~keeper_name ~tool_call_id
+           ~approval_id:current Registry.Deny);
+      Ok "1700000100.000057")
+    ~update_approval:(fun ~ts ~content:_ ~blocks:_ ->
+      check bool "editing does not require a live wait" false (pending ~approval_id:current);
+      check string "edit the only posted card" "1700000100.000057" ts;
+      incr edits;
+      Ok ()) ();
+  check bool "the last call got its own decision" true (Eio.Promise.await_exn call = Agent_core.Hooks.Denied);
+  check bool "the journal still records all four outcomes" true
+    (List.rev !outcomes = [ E.Cancelled; E.Timed_out; E.Remembered_approve; E.Answered_deny ]);
+  check (list string) "no waits after settlement, including a decision during the post"
+    ["Working on tools"] (List.rev !titles);
+  check int "one live prompt" 1 !posts;
+  check int "one retirement" 1 !edits
+;;
+
+let test_approval_card_waits_for_its_registration () =
+  Eio_mock.Backend.run_full @@ fun env ->
+  let keeper_name = feedback_keeper and token = session_token in
+  let clock = env#clock and limit = Slack_rest_client.default_http_timeout_sec in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "USESSION"; team_id = "TSESSION"; bot_app_id = "ASESSION"
+    ; bot_name = None; team_name = None }
+  in
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous) @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Eio.Switch.run @@ fun sw ->
+  let failures = ref [] in
+  let ingress = Connector_ingress_lane.create ~sw
+      ~on_failure:(fun failure -> failures := failure :: !failures) () in
+  let verifying bot_token =
+    Slack_apps.set_keeper_apps ~folder_problems:[] [keeper_name, Slack_apps.Bot_checked { bot_token; bot }]
+  in
+  let submit = function
+    | Ok () -> ()
+    | Error reason -> fail (Connector_ingress_lane.submit_error_to_string reason)
+  in
+  let run ~hello ~same_registration =
+    let registration = ref true and edits = ref [] in
+    let approval_id = "retired-card" and message_ts = "1700000100.000055" in
+    let retired () =
+      Option.is_none (Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id)
+    in
+    Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"retired-call" ~keeper_name
+      ~tool_call_name:"read" ~channel_id:session_channel ~message_ts ();
+    ignore (Slack_tool_approval.take_prompt ~approval_id);
+    verifying token;
+    let start = Eio.Time.now clock in
+    let edit ~authorize =
+      check bool "a worker never reopens a question" true (retired ());
+      if authorize () then edits := message_ts :: !edits;
+      Ok ()
+    in
+    Eio.Cancel.protect (fun () ->
+      submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
+        ~keeper_name ~token ~opaque_id:message_ts ~authorize:(fun () -> !registration) ~edit));
+    (* Queue time counts against each edit's own verification budget.
+       An absent hello must not stall unrelated work once per card. *)
+    if Option.is_none hello then
+      submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
+        ~keeper_name ~token ~opaque_id:"1700000100.000056"
+        ~authorize:(fun () -> !registration) ~edit);
+    check (float 0.) "no wait on the submitter" start (Eio.Time.now clock);
+    let done_, signal = Eio.Promise.create () in
+    submit (Connector_ingress_lane.submit ingress ~lane:(Keeper_lane keeper_name)
+      ~event_id:{ source = "test"; opaque_id = approval_id }
+      (fun () -> Eio.Promise.resolve signal ()));
+    Eio.Time.sleep clock (limit /. 2.);
+    check bool "the pending edit still owns its place" false (Eio.Promise.is_resolved done_);
+    registration := same_registration;
+    Option.iter (fun live ->
+      verifying live;
+      match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+      | Ok () -> ()
+      | Error _ -> fail "hello failed") hello;
+    Eio.Promise.await done_;
+    check bool "bounded verification" true (Eio.Time.now clock -. start <= limit);
+    check bool "the question remains retired" true (retired ());
+    !edits
+  in
+  check (list string) "same app, one edit" [ "1700000100.000055" ]
+    (run ~hello:(Some token) ~same_registration:true);
+  check (list string) "a different registration" [] (run ~hello:(Some token) ~same_registration:false);
+  check (list string) "a replacement token" [] (run ~hello:(Some "replacement") ~same_registration:true);
+  check (list string) "no hello" [] (run ~hello:None ~same_registration:true);
+  verifying token;
+  let started = Eio.Time.now clock in
+  check bool "a missing hello releases the queue with an explicit pending result" true
+    (Slack_apps.await_delivery_token ~clock ~keeper_name =
+     Error (Slack_app.App_unreachable Slack_app.App_verifying));
+  check (float 0.) "the same Slack deadline bounds queued work" limit
+    (Eio.Time.now clock -. started);
+  let offer ~live ~authorized ~reopen =
+    verifying token;
+    let pending = ref true and allowed = ref true in
+    let posted = Eio.Fiber.fork_promise ~sw (fun () ->
+      S.approval_poster ~keeper_name ~clock ~token
+        ~pending:(fun () -> !pending) ~permitted:(fun () -> !allowed)) in
+    Eio.Fiber.yield ();
+    check bool "an unsettled hello keeps the live offer pending" false (Eio.Promise.is_resolved posted);
+    pending := live;
+    allowed := authorized;
+    Option.iter (fun credential ->
+      verifying credential;
+      match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+      | Ok () -> ()
+      | Error _ -> fail "could not restore the app") reopen;
+    let result = Eio.Promise.await_exn posted in
+    Option.iter (fun check_attempt ->
+      check bool "the original DM can send once" true (check_attempt ());
+      pending := false;
+      check bool "a decision before HTTP cancels the offer" false (check_attempt ())) result;
+    Option.is_some result
+  in
+  check bool "a live approval survives a settings refresh" true
+    (offer ~live:true ~authorized:true ~reopen:(Some token));
+  check bool "settled during refresh" false
+    (offer ~live:false ~authorized:true ~reopen:(Some token));
+  check bool "permission changed during refresh" false
+    (offer ~live:true ~authorized:false ~reopen:(Some token));
+  check bool "the replacement app cannot post the question" false
+    (offer ~live:true ~authorized:true ~reopen:(Some "replacement"));
+  check bool "no hello leaves the dashboard in charge" false
+    (offer ~live:true ~authorized:true ~reopen:None);
+  check int "callbacks finished" 0 (List.length !failures);
+  (* Server shutdown cancels the pending edit, without adopting a new
+     switch or leaving a worker behind for the next installation. *)
+  let cancelled = ref false in
+  (match Eio.Switch.run (fun sw ->
+     let on_failure (failure : Connector_ingress_lane.failure) =
+       match failure.reason with
+       | Callback_cancelled _ -> cancelled := true
+       | Callback_raised _ | Owner_released -> ()
+     in
+     let ingress = Connector_ingress_lane.create ~sw ~on_failure () in
+     verifying token;
+     submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
+       ~keeper_name ~token ~opaque_id:"shutdown" ~authorize:(fun () -> true)
+       ~edit:(fun ~authorize:_ -> fail "the cancelled edit was sent"));
+     Eio.Time.sleep clock (limit /. 2.);
+     raise Exit) with
+   | exception Exit -> ()
+   | () -> fail "shutdown was swallowed");
+  check bool "shutdown cancels the worker" true !cancelled
+;;
+
 let test_tool_approval_prompt_post_and_settle_updates_message () =
   let posted = ref [] in
   let updated = ref [] in
@@ -4464,8 +4813,11 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
          ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
+           let prompt =
+             Slack_tool_approval.find_prompt ~now:1000.0 ~approval_id:claimed_id |> Option.get
+           in
            check bool "gateway claims settlement before Tool_approval_settled" true
-             (Slack_tool_approval.claim_slack_settlement ~approval_id:claimed_id
+             (Slack_tool_approval.claim_slack_settlement ~prompt
                 ~actor:"U_OP" ~outcome_label:"승인됨");
            Ok "1700000100.000002")
          ~update_approval:(fun ~ts ~content ~blocks ->
@@ -4510,7 +4862,12 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
          ~send_plain:(fun ~content:_ -> Ok ())
          ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
          ~approval_channel_id:"C123"
-         ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ -> Ok "1700000100.000003")
+         ~approval_registration:(String.make 64 'a')
+         ~post_approval:(fun ~wait:_ ~content ~blocks ->
+           check bool "registration stays off Slack" false
+             (String_util.contains_substring
+                (content ^ Yojson.Safe.to_string (`List blocks)) (String.make 64 'a'));
+           Ok "1700000100.000003")
          ~update_approval:(fun ~ts ~content ~blocks ->
            timeout_updates := (ts, content, blocks) :: !timeout_updates;
            Ok ())
@@ -4525,7 +4882,9 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
             { Slack_tool_approval.settlement =
                 Slack_tool_approval.Timed_out_pending_late _
             ; message_ts = Some "1700000100.000003"
-            ; _ } -> ()
+            ; registration; _ } ->
+          check (option string) "late approval keeps its original registration"
+            (Some (String.make 64 'a')) registration
         | Some _ | None ->
           fail "timed-out prompt must stay retained for late approval within TTL");
        check bool "timed-out prompt expires after ttl_sec" true
@@ -4587,6 +4946,31 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
       ; because = "policy"
       }
   in
+  (* A stale press can remove a gateway-owned prompt before the adapter
+     sees the terminal event. That still leaves exactly one edit owner. *)
+  let stale_claim () =
+    let module E = Masc.Keeper_chat_events in
+    let approval_id = "ap-consumed" and events = E.create () in
+    List.iter (E.publish events)
+      [ E.Run_started { run_id = "consumed"; thread_id = "t" }
+      ; make_req "consumed"
+      ; E.Tool_approval_settled { approval_id; tool_call_id = "tc-consumed"; outcome = Cancelled }
+      ];
+    E.close events;
+    Eio_main.run @@ fun _ ->
+    S.adapter_loop ~keeper_name:feedback_keeper ~events ~approval_channel_id:session_channel
+      ~now:(fun () -> 1000.)
+      ~post_approval:(fun ~wait:_ ~content:_ ~blocks:_ ->
+        let prompt = Slack_tool_approval.find_prompt ~now:1000. ~approval_id |> Option.get in
+        check bool "the gateway claimed the stale prompt" true
+          (Slack_tool_approval.claim_slack_settlement ~prompt ~actor:"UOP" ~outcome_label:"expired");
+        Slack_tool_approval.remove_prompt ~approval_id;
+        Ok "1700000100.000056")
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+      ~update_approval:(fun ~ts:_ ~content:_ ~blocks:_ -> fail "duplicate card update") ()
+  in
+  stale_claim ();
   let run_and_count_updates ~events =
     let updates = ref [] in
     let seq = ref 0 in
@@ -4712,6 +5096,8 @@ let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrup
 (* ---- a reply that has to be released (RFC
    connector-requests-and-human-approval §3.5) ---- *)
 
+(* Exercise the same release and paging path that handles live guest
+   turns. No draft or fallback can start a write before it passes. *)
 let run_guest_text ?(before = []) ~review ~send_plain ~send_blocks text =
   let released = ref false in
   let release_reply (draft : Masc.Keeper_chat_slack.outgoing_reply) =
@@ -5513,8 +5899,14 @@ let () =
             test_stream_plan_mode_and_session_title_builders
         ; test_case "production wiring selects plan mode, consumes initial title once, and derives root DM title" `Quick
             test_production_wiring_task_display_mode_initial_title_and_dm_derivation
+        ; test_case "only the live approval receives Slack buttons" `Quick
+            test_approval_buttons_only_for_a_live_question
+        ; test_case "a settled card waits for its original app" `Quick
+            test_approval_card_waits_for_its_registration
         ; test_case "tool approval posts interactive buttons and updates on settlement" `Quick
             test_tool_approval_prompt_post_and_settle_updates_message
+        ; test_case "a replaced prompt cannot be claimed after authorization" `Quick
+            test_replaced_approval_prompt_cannot_be_claimed
         ; test_case "rate-limited private approvals drop the prompt without retry" `Quick
             test_approval_rate_limit_releases_prompt_without_retry
         ; test_case "stale tool approval buttons are cleared on error, close, restart, and interrupt" `Quick
@@ -5526,6 +5918,8 @@ let () =
             test_live_text_divergence_replaces_stream_cleanly
         ; test_case "Native_tool_start discards streamed narration" `Quick
             test_native_tool_start_discards_streamed_narration
+        ; test_case "approval title follows the remaining live questions" `Quick
+            test_plan_title_tracks_remaining_questions
         ; test_case "Plan_update tracks tool start, approval wait, and completion" `Quick
             test_plan_update_emitted_across_tool_and_approval_lifecycle
         ; test_case "explicit session close preserves closed terminal status" `Quick

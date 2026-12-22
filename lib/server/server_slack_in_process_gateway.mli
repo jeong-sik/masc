@@ -43,6 +43,10 @@
     with the leaf-owned Slack delivery source for deferred delivery, not
     dropped. *)
 
+val approval_ingress : unit -> Connector_ingress_lane.t option
+(** The running gateway's lane for retiring approval buttons after a turn
+    ends. [None] when there is no socket supervisor. *)
+
 val default_trigger_policy : unit -> Slack_gateway_state.trigger_policy
 (** Policy used when none is configured (empty/unset): the value this build's
     config/runtime.toml holds. Raises {!Env_config_core.Config_error} when

@@ -686,6 +686,41 @@ let test_an_answer_returns_to_the_slack_conversation_that_asked () =
      | Takes_posts _ -> fail "an unregistered route inherited the owner's instructions")
 ;;
 
+let test_slack_answer_waits_for_the_verified_app () =
+  with_slack_owner @@ fun clock _config fixture _link ->
+  let keeper_name = "alpha" in
+  let channel = registered_thread fixture in
+  let bot, bot_token = Slack_apps.open_keeper_bot ~keeper_name |> Option.get in
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper_name, Slack_apps.Bot_checked { bot_token; bot } ];
+  let answer channel =
+    Keeper_event_queue.Ask_answered { ask_id = "answered"; channel }
+  in
+  let route clock payloads =
+    Keeper_unified_turn.await_continuation_channel_of_wake ~keeper_name ~clock
+      (Keeper_registry.Woken payloads)
+  in
+  let wake = [ answer channel ] in
+  check bool "a pending hello leaves the wake queued without a clock" true
+    (route None wake = Error `Verification_pending);
+  check bool "unrelated origins never wait for this hello" true
+    (route None (answer (slack_thread ()) :: wake) = Ok None);
+  Eio.Switch.run @@ fun sw ->
+  let reply = Eio.Fiber.fork_promise ~sw (fun () -> route (Some clock) wake) in
+  Eio.Fiber.yield ();
+  check bool "reply delivery has not been decided yet" false (Eio.Promise.is_resolved reply);
+  (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+   | Ok () -> ()
+   | Error _ -> fail "the app did not return");
+  match Eio.Promise.await_exn reply with
+  | Ok (Some origin) ->
+    check bool "the answer keeps its registration" true
+      (Keeper_continuation_channel.same_route channel origin);
+    check bool "the owner can post to the recovered thread" true
+      (Keeper_chat_writer.takes_posts ~keeper_name (Some origin) = Ok ())
+  | Ok None | Error `Verification_pending -> fail "the verified thread was lost"
+;;
+
 let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
   with_slack_owner @@ fun _clock config fixture _link ->
   let base_path = config.Workspace.base_path in
@@ -767,7 +802,7 @@ let test_slack_fallback_needs_the_current_owner_and_workspace () =
       match change, result.disposition, result.failure_effect_disposition with
       | `Unchanged, Tool_result.Completed (), _ ->
         check bool "the authorised fallback was posted" true !sent
-      | (`Unlinked | `Moved), Tool_result.Failed Tool_result.Workflow_rejection, Proven_pre_effect ->
+      | (`Unlinked | `Moved), Tool_result.Failed Tool_result.Policy_rejection, Proven_pre_effect ->
         check bool "the stale approval sent nothing" false !sent
       | _ -> failf "unexpected fallback replay result: %s" result.raw_output
     in
@@ -1879,6 +1914,8 @@ let () =
             test_slack_answer_requires_the_original_post
         ; test_case "an answer returns to the Slack conversation that asked" `Quick
             test_an_answer_returns_to_the_slack_conversation_that_asked
+        ; test_case "a Slack answer waits for its app to reopen" `Quick
+            test_slack_answer_waits_for_the_verified_app
         ; test_case "an answer from elsewhere returns to the Keeper" `Quick
             test_an_answer_from_elsewhere_returns_to_the_keeper
         ; test_case "a question asked in Slack goes to that thread through the Gate" `Quick

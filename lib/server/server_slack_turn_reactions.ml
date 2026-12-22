@@ -159,24 +159,25 @@ let conversation_of_source source =
 
 type post =
   keeper_name:string -> token:string -> authorize:(unit -> bool) ->
-  conversation -> text:string -> (unit, string) result
+  conversation -> text:string -> (unit, Slack_rest_client.error) result
 
 let post_to_slack ~clock ~keeper_name:_ ~token ~authorize
     { channel_id; thread_ts; audience; _ } ~text =
-  (match audience with
-   | Direct_message ->
-     Slack_rest_client.send_message ~authorize ~clock ~token ~channel_id ~text ?thread_ts ()
-     |> Result.map (fun (_ : string) -> ())
-   | Ephemeral user_id ->
-     Slack_rest_client.post_ephemeral ~authorize ~clock ~token ~channel_id ~user_id ~text ?thread_ts ())
-  |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error)
+  match audience with
+  | Direct_message ->
+    Slack_rest_client.send_message ~authorize ~clock ~token ~channel_id ~text ?thread_ts ()
+    |> Result.map (fun (_ : string) -> ())
+  | Ephemeral user_id ->
+    Slack_rest_client.post_ephemeral ~authorize ~clock ~token ~channel_id ~user_id ~text ?thread_ts ()
 ;;
 
-(* A notice can wait behind reactions or a rate limit. Check the current
-   app and writer on every attempt, including a retry. *)
-let post_notice ~(post : post) ~keeper_name (conversation : conversation) ~text =
-  match Server_slack_delivery_token.await ~keeper_name with
-  | Error error -> Error (Slack_app.token_error_to_string error)
+type notice_outcome = Posted | Withheld | Post_failed
+
+(* A notice can wait behind reactions or another installation's verification.
+   Neither a new link nor a new invitation inherits an earlier notice. *)
+let post_notice ~clock ~(post : post) ~keeper_name (conversation : conversation) ~text =
+  match Server_slack_delivery_token.await ~clock ~keeper_name with
+  | Error _ -> Post_failed
   | Ok token ->
     let authorize () =
       Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace ->
@@ -184,8 +185,12 @@ let post_notice ~(post : post) ~keeper_name (conversation : conversation) ~text 
           (Runtime_account_access.keeper_access_environment ())
           ~keeper:keeper_name ~app_workspace:(Some app_workspace) conversation.route)
     in
-    if authorize () then post ~keeper_name ~token ~authorize conversation ~text
-    else Ok ()
+    if not (authorize ()) then Withheld
+    else
+      match post ~keeper_name ~token ~authorize conversation ~text with
+      | Ok () -> Posted
+      | Error Slack_rest_client.Delivery_withdrawn -> Withheld
+      | Error (Network _ | Http_status _ | Slack_api _ | Other _) -> Post_failed
 ;;
 
 type work =
@@ -202,7 +207,7 @@ type t = { jobs : job Eio.Stream.t }
 let apply ~clock ~(post : post) { keeper_name; work } =
   match work with
   | Show (target, mark) ->
-    (match Server_slack_delivery_token.await ~keeper_name with
+    (match Server_slack_delivery_token.await ~clock ~keeper_name with
      | Error error ->
        record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
      | Ok token ->
@@ -211,11 +216,19 @@ let apply ~clock ~(post : post) { keeper_name; work } =
        if Slack_sender_access.authorize_reply ~keeper:keeper_name ~token target.route () then
          replace ~clock ~token ~keeper_name target mark)
   | Tell (conversation, text) ->
-    (match post_notice ~post ~keeper_name conversation ~text with
-     | Ok () -> ()
-     | Error detail ->
-       Log.Server.warn "slack host text not posted (keeper=%s channel=%s): %s" keeper_name
-         conversation.channel_id detail)
+    (* Count the final outcome once, including a withdrawal during a
+       rate-limit wait. Slack's response and the route stay private. *)
+    let outcome =
+      try post_notice ~clock ~post ~keeper_name conversation ~text with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | _ -> Post_failed
+    in
+    (match outcome with
+     | Posted -> ()
+     | Withheld -> Slack_observability.record_inbound_dispatch Gate_error
+     | Post_failed ->
+       Slack_observability.record_inbound_dispatch Reply_send_error;
+       Log.Server.warn "slack host notice delivery failed")
 ;;
 
 (* Unbounded on purpose: [project] and [tell] run inside a Keeper's Owner,

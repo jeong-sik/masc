@@ -37,9 +37,15 @@ type decision =
 val decision_to_string : decision -> string
 val decision_of_string : string -> decision option
 
-(** [Unauthorized] leaves a valid question open. [Obsolete] means no
-    reviewer can authorize this request with its original scope. *)
-type reviewer_status = Authorized | Unauthorized | Obsolete
+type verification = Outside_text_laws.verification = Slack_verification | Authority_snapshot
+
+(** [Unauthorized] and [Verification_pending] leave the question open.
+    [Obsolete] means no reviewer can authorize its original scope. *)
+type reviewer_status = Outside_text_laws.reviewer_status =
+  | Authorized
+  | Unauthorized
+  | Verification_pending of verification
+  | Obsolete
 
 type outcome =
   | Answered of decision
@@ -128,6 +134,7 @@ val await :
 type settlement =
   | Settled
   | Reviewer_unauthorized
+  | Review_pending
   | Claim_lost
   | Question_obsolete
   | No_waiter
@@ -142,11 +149,14 @@ val settle_reviewed :
   approval_id:string ->
   decision ->
   settlement
-(** [Reviewer_unauthorized] leaves the question open without calling [claim].
-    Otherwise the channel can claim its prompt before this call wakes the
-    waiter. A lost claim consumes nothing. Only [No_waiter] can refer to an
-    ask handed over to the late-answer store. The check and claim both run
-    outside the registry lock. *)
+(** [Reviewer_unauthorized] and [Review_pending] leave the question open
+    without calling [claim].
+    The reviewer check runs outside the registry lock. If the exact waiter
+    is still present under the lock, [claim] may commit a prompt transition
+    before this call wakes it. It must be atomic and must never perform I/O,
+    block or re-enter the registry. A lost claim consumes nothing.
+    [No_waiter] never calls [claim]. A timed-out question requires a
+    separate check and claim in the late-answer store. *)
 
 val settle :
   ?base_path:string ->
@@ -183,6 +193,11 @@ type pending =
   ; asked_at : float
   ; timeout_sec : float option
   }
+
+val is_pending :
+  t -> base_path:string -> keeper_name:string -> tool_call_id:string -> approval_id:string -> bool
+(** Check the exact workspace and question before displaying a new control.
+    A timeout in progress and a remembered decision have no live waiter. *)
 
 val pending : ?base_path:string -> t -> pending list
 (** Every wait currently open (optionally scoped to [base_path]), oldest first. *)

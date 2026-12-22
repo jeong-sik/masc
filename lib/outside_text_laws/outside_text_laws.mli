@@ -245,6 +245,30 @@ val read_rules : 'a1 folder_read -> 'a1 rules_state
 
 val route_of : bool -> verdict -> route
 
+type verification =
+| Slack_verification
+| Authority_snapshot
+
+type reviewer_status =
+| Authorized
+| Unauthorized
+| Verification_pending of verification
+| Obsolete
+
+type claim_purpose =
+| Answer_waiter
+| Retire_waiter
+
+type review_plan =
+| Decline_reviewer
+| Defer_review
+| Consult_timeout
+| Try_claim of claim_purpose
+
+val plan_review : reviewer_status option -> review_plan
+
+val may_take_waiter : review_plan -> bool -> bool
+
 type connector_selection =
 | No_connector_cable
 | All_channel_writers

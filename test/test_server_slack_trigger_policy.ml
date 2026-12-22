@@ -725,53 +725,91 @@ let reaction_delivery : Gw.delivery =
 let message_delivery : Gw.delivery =
   { envelope_id = Some "message"; event = slack_message ~ts:"1710000002.000100" () }
 
-let check_suspended_delivery (waiting : Gw.delivery) =
-  let expected = Option.get waiting.envelope_id in
+let test_a_reaction_being_read_holds_up_no_message () =
   Eio_main.run @@ fun _env ->
   let acks = ref [] in
   let send_ack id = acks := id :: !acks in
   Eio.Switch.run (fun sw ->
     let slack_answered, answer = Eio.Promise.create () in
     let admit = function
-      | Gw.Reaction_added _ | Gw.Agent_session_stopped _ ->
+      | Gw.Reaction_added _ ->
         Eio.Promise.await slack_answered;
         Ok Gw.Durable_accepted
-      | Gw.Message_create _ | Gw.App_mention _
+      | Gw.Message_create _ | Gw.App_mention _ | Gw.Agent_session_stopped _
       | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
       | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
       | Gw.Ignored_event _ -> Ok Gw.Durable_accepted
     in
-    let hand_over = Slack_socket_client.For_testing.hand_over ~sw ~admit ~send_ack ~refused:fail in
-    hand_over waiting;
-    check (list string) "no ACK before host acceptance" [] !acks;
+    let hand_over =
+      Slack_socket_client.For_testing.hand_over ~sw ~slots:(Eio.Semaphore.make 1)
+        ~admit ~send_ack ~refused:fail
+    in
+    hand_over reaction_delivery;
+    check (list string) "no ACK before the reaction is taken" [] !acks;
     hand_over message_delivery;
     check (list string) "the message behind it is taken" [ "message" ] !acks;
     Eio.Promise.resolve answer ());
-  check (list string) "the delayed event follows acceptance" [ expected; "message" ] !acks
+  check (list string) "then the reaction" [ "reaction"; "message" ] !acks
 
-let test_a_reaction_being_read_holds_up_no_message () =
-  check_suspended_delivery reaction_delivery
+let stop_delivery : Gw.delivery =
+  { envelope_id = Some "stop"
+  ; event = Gw.Agent_session_stopped
+      { user_id = "U123"; channel_id = "C123"; thread_ts = "1710000000.000100"
+      ; event_ts = "1710000001.000100"; team_id = Some "T123" } }
 
-let test_stopping_one_turn_does_not_delay_the_next_ack () =
-  check_suspended_delivery
-    { envelope_id = Some "stop"
-    ; event = Gw.Agent_session_stopped
-        { user_id = "U123"; channel_id = "C123"; team_id = Some "T123"
-        ; thread_ts = "1710000000.000100"; event_ts = "1710000001.000100" } }
+let test_a_stop_waits_for_identity_without_blocking_messages () =
+  Eio_main.run @@ fun _ ->
+  let slots = Eio.Semaphore.make 1 and acks = ref [] in
+  Eio.Switch.run (fun sw ->
+    let waiting, answer = Eio.Promise.create () in
+    let admit = function
+      | Gw.Agent_session_stopped _ -> Eio.Promise.await waiting; Ok Gw.Durable_accepted
+      | _ -> Ok Gw.Durable_accepted
+    in
+    let hand_over =
+      Slack_socket_client.For_testing.hand_over ~sw ~slots ~admit
+        ~send_ack:(fun id -> acks := id :: !acks) ~refused:fail
+    in
+    let dispatched = Eio.Fiber.fork_promise ~sw (fun () -> hand_over stop_delivery) in
+    check bool "the socket can read the next event" true (Eio.Promise.is_resolved dispatched);
+    hand_over message_delivery;
+    check (list string) "no premature stop ACK" [ "message" ] !acks;
+    let pending = Eio.Fiber.fork_promise ~sw (fun () -> hand_over reaction_delivery) in
+    check bool "the next read waits for capacity" false (Eio.Promise.is_resolved pending);
+    Eio.Promise.resolve answer ());
+  check (list string) "the switch waited for both reads" [ "reaction"; "stop"; "message" ] !acks;
+  check int "the slot was released" 1 (Eio.Semaphore.get_value slots)
+
+let test_socket_shutdown_cancels_a_pending_stop () =
+  Eio_main.run @@ fun _ ->
+  let slots = Eio.Semaphore.make 1 and entered = ref false and reports = ref [] in
+  let report value = reports := value :: !reports in
+  (try Eio.Switch.run (fun sw ->
+     Eio.Fiber.fork ~sw (fun () ->
+       Slack_socket_client.For_testing.hand_over ~sw ~slots
+         ~admit:(fun _ -> entered := true; Eio.Fiber.await_cancel ())
+         ~send_ack:report ~refused:report stop_delivery);
+     Eio.Switch.fail sw Exit)
+   with Exit -> ());
+  check bool "the stop was being read" true !entered;
+  check int "shutdown released its slot" 1 (Eio.Semaphore.get_value slots);
+  check (list string) "shutdown sent no ACK or refusal" [] !reports
 
 (* The fiber runs on the gateway's switch, which a raise would fail. *)
 let test_a_reactions_failed_ack_leaves_the_gateway_running () =
   Eio_main.run @@ fun _env ->
   let refused = ref 0 and acks = ref [] in
+  let slots = Eio.Semaphore.make 1 in
   Eio.Switch.run (fun sw ->
     let hand_over send_ack =
-      Slack_socket_client.For_testing.hand_over ~sw
+      Slack_socket_client.For_testing.hand_over ~sw ~slots
         ~admit:(fun _ -> Ok Gw.Durable_accepted)
         ~send_ack
         ~refused:(fun _ -> incr refused)
     in
     hand_over (fun _ -> raise Exit) reaction_delivery;
     hand_over (fun id -> acks := id :: !acks) message_delivery);
+  check int "the failed ACK released its slot" 1 (Eio.Semaphore.get_value slots);
   check int "the failure is told" 1 !refused;
   check (list string) "the next event is taken" [ "message" ] !acks
 
@@ -1348,7 +1386,8 @@ let test_only_a_channel_message_is_a_slack_fork_candidate () =
   submit (message ~channel_id:"C915" ~conversation:None ~ts:"1710000915.000001");
   submit
     (Slack_gateway_state.App_mention
-       { channel_id = "C916"; thread_ts = None; user_id = "U123"; user_name = None; text = "<@BAPP> wake"
+       { channel_id = "C916"; thread_ts = None; user_id = "U123"; user_name = None
+       ; text = "<@BAPP> wake"
        ; figures = []
        ; ts = "1710000916.000001"; bot_id = None; files = []; team_id = Some "TAPP"; sender_team_id = None });
   check (list (pair string bool)) "a fork candidate only from a channel or an app mention"
@@ -1382,10 +1421,10 @@ let test_stdio_discovery_settles_without_a_socket () =
   G.prepare_without_gateway ~state;
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. @@ fun () ->
   check bool "stdio cannot verify an app, so the Keeper writes nothing" true
-    (Slack_apps.await_delivery_token ~keeper_name =
+    (Slack_apps.await_delivery_token ~clock:(Eio.Stdenv.clock env) ~keeper_name =
      Error (Slack_app.App_unreachable (Slack_app.App_closed Slack_app.Gateway_unavailable)));
   check bool "a Keeper without an app file settles at once" true
-    (Slack_apps.await_delivery_token ~keeper_name:"nobody" =
+    (Slack_apps.await_delivery_token ~clock:(Eio.Stdenv.clock env) ~keeper_name:"nobody" =
      Error (Slack_app.App_unreachable Slack_app.No_app_file))
 
 (* A queued Slack reply may resume before the gateway has even read the
@@ -1407,7 +1446,7 @@ let test_resumed_slack_reply_waits_for_its_app () =
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let resume () =
-    Eio.Fiber.fork_promise ~sw (fun () -> Slack_apps.await_delivery_token ~keeper_name)
+    Eio.Fiber.fork_promise ~sw (fun () -> Slack_apps.await_delivery_token ~clock:(Eio.Stdenv.clock env) ~keeper_name)
   in
   let check_pending reason result =
     Eio.Fiber.yield ();
@@ -1452,7 +1491,7 @@ let test_resumed_slack_reply_waits_for_its_app () =
     (Eio.Promise.await_exn unread = no_app_file);
   Slack_apps.begin_keeper_app_load ();
   let cancelled = Eio.Fiber.first
-    (fun () -> ignore (Slack_apps.await_delivery_token ~keeper_name); false)
+    (fun () -> ignore (Slack_apps.await_delivery_token ~clock:(Eio.Stdenv.clock env) ~keeper_name); false)
     (fun () -> Eio.Fiber.yield (); true)
   in
   check bool "the wait can be cancelled without a connection event" true cancelled;
@@ -2772,7 +2811,7 @@ let test_an_older_ambient_receipt_needs_both_commits () =
   check int "one original chat row" 1 (List.length (Chat.load_all ~base_dir:base ~keeper_name));
   check int "one original wake" 1 (List.length (pending_queue base))
 
-let with_control_owner f =
+let with_control_fixture f =
   with_slack_owners @@ fun env sw base ->
   Masc_test_rbac_fixture.with_fixture ~operator_keepers:[ "luna"; "sol" ] @@ fun fixture ->
   let register keeper =
@@ -2808,7 +2847,46 @@ let with_control_owner f =
     match Slack_apps.claim_keeper_hello ~keeper_name:app.keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
     | Ok () -> ()
     | Error _ -> fail "could not open the fixture app") apps;
-  f env sw base
+  f env sw base fixture
+
+let with_control_owner f = with_control_fixture (fun env sw base _ -> f env sw base)
+
+let control_registration keeper =
+  match Slack_sender_access.decide_presser_with_registration
+          (Runtime_account_access.keeper_access_environment ())
+          ~keeper ~sender_team_id:(Some "T123") ~sender_user_id:"U0OPERATOR" with
+  | _, Some registration -> registration
+  | _, None -> fail "expected the fixture's verified owner registration"
+
+let bind_control registration channel =
+  Keeper_continuation_channel.with_slack_registration channel registration |> expect_value
+
+(* The stop event names a user and the receiving team. Only users.info
+   supplies the actor's own team, which can differ on Slack Connect. *)
+let stop_directory ?(identify = Fun.id) team_id =
+  Slack_user_directory.create ~success_ttl_sec:3600. ~failure_ttl_sec:300.
+    ~fetch:(fun ~user_id ->
+      Ok { Slack_rest_client.user_id = identify user_id; team_id; name = None
+         ; display_name = None; real_name = None; is_bot = Some false })
+    ~now:(fun () -> 0.) ()
+
+let submit_stop ~clock ~base_dir ~ingress ~user_directory ~event_ts ~user_id ~app ~channel_id
+    ~thread_ts ~team_id =
+  G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ?user_directory
+    ~deliver:(fun () -> fail "a stop delivers nothing") ingress
+    ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
+      ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
+      ~idempotency_key:_ ~metadata:_ ~content:_ -> fail "a stop starts no turn")
+    ~clock ~base_dir
+    (Gw.Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id })
+
+let guest_registration ~keeper ~user_id ~sender_team_id ~channel_id =
+  match Slack_sender_access.decide_with_registration
+          (Runtime_account_access.keeper_access_environment ()) ~keeper
+          ~sender_team_id ~sender_user_id:user_id
+          ~place:(Channel { team_id = Some "T123"; channel_id }) with
+  | Guest _, Some registration -> registration
+  | _ -> fail "expected a verified invitation"
 
 let test_the_stop_button_stops_only_its_threads_work () =
   with_control_owner @@ fun env sw base ->
@@ -2819,7 +2897,7 @@ let test_the_stop_button_stops_only_its_threads_work () =
         (Keeper_continuation_channel.slack_direct_message ~sender_team_id ~direct_messages_team_id:"T123"
            ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some thread_ts)
            ~user_id
-         |> expect_value)
+         |> expect_value |> bind_control (control_registration "sol"))
       ~posted_at
   in
   let user_id = "U0OPERATOR" in
@@ -2844,17 +2922,11 @@ let test_the_stop_button_stops_only_its_threads_work () =
     ~continuation:
       (Keeper_continuation_channel.slack ~sender_team_id ~team_id:(Some "T123") ~channel_id:"C123"
          ~thread_ts:(Some channel_thread) ~user_id
-       |> expect_value)
+       |> expect_value |> bind_control (control_registration "luna"))
     ~posted_at:channel_thread;
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  let stop ~user_id ~app ~channel_id ~thread_ts ~team_id =
-    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app ~deliver:(fun () -> fail "a stop delivers nothing")
-      ingress
-      ~dispatch_for_delivery:(fun _ -> fun ~channel:_ ~channel_user_id:_
-        ~channel_user_name:_ ~channel_workspace_id:_ ~keeper_name:_
-        ~idempotency_key:_ ~metadata:_ ~content:_ -> fail "a stop starts no turn")
-      ~clock:(Eio.Stdenv.clock env) ~base_dir:base
-      (Gw.Agent_session_stopped { user_id; channel_id; thread_ts; event_ts = pressed; team_id })
+  let stop = submit_stop ~clock:(Eio.Stdenv.clock env) ~base_dir:base ~ingress
+      ~event_ts:pressed ~user_directory:(Some (stop_directory sender_team_id))
   in
   let original = queued_ids base ~keeper_name:"sol" in
   List.iter (fun (app, user_id, team_id) ->
@@ -2863,11 +2935,16 @@ let test_the_stop_button_stops_only_its_threads_work () =
      | Ok _ | Error _ -> fail "a stop requires the current app, team and owner");
     check (list string) "an unrelated stop leaves the queue intact" original
       (queued_ids base ~keeper_name:"sol"))
-    [ sol_app, "UOTHER", sender_team_id; sol_app, user_id, None
+    [ sol_app, "UUNKNOWN", sender_team_id; sol_app, user_id, None
     ; sol_app, user_id, Some "T456"; { sol_app with bot_token = "retired" }, user_id, sender_team_id ];
+  expect_ingress (stop ~app:sol_app ~user_id:"UOTHER" ~team_id:sender_team_id
+                    ~channel_id:"D777" ~thread_ts:dm_thread);
+  check (list string) "a guest cannot stop work with the owner's registration" original
+    (queued_ids base ~keeper_name:"sol");
   let after_read authorize =
     Server_slack_session_stop.stop ~base_path:base ~keeper_name:"sol"
-      ~team_id:"T123" ~user_id ~authorize ~channel_id:"D777" ~thread_ts:dm_thread
+      ~registration:(control_registration "sol")
+      ~team_id:"T123" ~sender_team_id:"T123" ~user_id ~authorize ~channel_id:"D777" ~thread_ts:dm_thread
       ~pressed_at:pressed
   in
   (match after_read (fun () -> Ok false), after_read (fun () -> Error "uncertain") with
@@ -2893,6 +2970,65 @@ let test_the_stop_button_stops_only_its_threads_work () =
     survivors
     (queued_ids base ~keeper_name:"sol")
 
+let test_a_guest_stops_only_their_own_invitation () =
+  with_control_fixture @@ fun env sw base fixture ->
+  let keeper_name = "sol" and channel_id = "C123" and user_id = "UCONNECT" in
+  let sender_team_id = Some "T456" and team_id = Some "T123" in
+  let thread_ts = "1765400000.000100" and other = "1765400000.000200" in
+  let author = fixture.admin_user_id in
+  let grant id =
+    let owner_link = Masc_test_rbac_fixture.slack_owner_link fixture ~keeper:keeper_name in
+    let engine_name = Authz_types.Engine_name.of_string keeper_name |> Result.get_ok in
+    let team_id = Authz_types.Slack_team_id.of_string "T456" |> Result.get_ok in
+    let slack_user_id = Authz_types.Slack_user_id.of_string user_id |> Result.get_ok in
+    Authz_slack_guest.grant fixture.zone ~author ~engine_name ~draw:(fun () -> id)
+      ~subject:(By_code { team_id; slack_user_id; owner_link }) |> Result.get_ok
+  in
+  let queue ~user_id ~sender_team_id ~thread_ts ~registration id =
+    let continuation =
+      Keeper_continuation_channel.slack ~sender_team_id ~team_id ~channel_id
+        ~thread_ts:(Some thread_ts) ~user_id |> expect_value |> bind_control registration
+    in
+    queue_slack_work base ~keeper_name ~user_id ~id ~channel_id ~thread_ts ~continuation
+      ~posted_at:thread_ts
+  in
+  let invite = grant "grant-before-stop" in
+  let registration () = guest_registration ~keeper:keeper_name ~user_id ~sender_team_id ~channel_id in
+  queue ~user_id ~sender_team_id ~thread_ts ~registration:(registration ()) "kmsg-former";
+  Authz_slack_guest.revoke fixture.zone ~author invite |> Result.get_ok;
+  ignore (grant "grant-current-stop");
+  let registration = registration () in
+  queue ~user_id ~sender_team_id ~thread_ts ~registration "kmsg-visitor";
+  queue ~user_id ~sender_team_id ~thread_ts:other ~registration "kmsg-other-thread";
+  queue ~user_id ~sender_team_id:team_id ~thread_ts ~registration "kmsg-wrong-team";
+  queue ~user_id:"U0OPERATOR" ~sender_team_id:team_id ~thread_ts
+    ~registration:(control_registration keeper_name) "kmsg-owner";
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let stop user_directory =
+    submit_stop ~clock:(Eio.Stdenv.clock env) ~base_dir:base ~ingress ~user_directory
+      ~event_ts:"1765400010.000000" ~user_id ~app:sol_app ~channel_id ~thread_ts ~team_id
+  in
+  let original = queued_ids base ~keeper_name in
+  List.iter (fun directory ->
+    match stop directory with
+    | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
+    | _ -> fail "the host team or an unverified actor cannot identify the guest")
+    [ None; Some (stop_directory None); Some (stop_directory team_id)
+    ; Some (stop_directory ~identify:(fun _ -> "UOTHER") sender_team_id) ];
+  let unavailable =
+    Slack_user_directory.create ~success_ttl_sec:3600. ~failure_ttl_sec:300.
+      ~fetch:(fun ~user_id:_ -> Error (Slack_rest_client.refusal_of_code "ratelimited"))
+      ~now:(fun () -> 0.) ()
+  in
+  (match stop (Some unavailable) with
+   | Error (Gw.Retryable_refusal _) -> ()
+   | Ok _ -> fail "a temporary directory failure must allow Slack to retry");
+  check (list string) "unverified presses leave the queue intact" original (queued_ids base ~keeper_name);
+  expect_ingress (stop (Some (stop_directory sender_team_id)));
+  check (list string) "only the same visitor, invitation and thread stopped"
+    [ "kmsg-former"; "kmsg-other-thread"; "kmsg-wrong-team"; "kmsg-owner" ]
+    (queued_ids base ~keeper_name)
+
 (* Admit both messages before the runner claims anything. The Owner freezes
    the real batch and the runner holds the slot until interrupted or released
    after deferral. *)
@@ -2917,10 +3053,11 @@ let with_slack_stop_batch f =
   with_slack_owner_config ~operation_runner @@ fun _env _sw base _config ->
   let keeper_name = "sol" and user_id = "U0OPERATOR" and channel_id = "D777" in
   let thread_ts = "1765400000.000100" and later = "1765400020.000000" in
+  let registration = String.make 64 'a' in
   let continuation = Keeper_continuation_channel.slack_direct_message
       ~sender_team_id:(Some "T123") ~direct_messages_team_id:"T123"
       ~team_id:(Some "T123") ~channel_id ~thread_ts:(Some thread_ts) ~user_id
-    |> expect_value in
+    |> expect_value |> bind_control registration in
   let queue id posted_at =
     queue_slack_work base ~keeper_name ~user_id ~id ~channel_id ~thread_ts ~continuation ~posted_at
   in
@@ -2953,8 +3090,8 @@ let with_slack_stop_batch f =
     fun () -> Eio.Promise.resolve finish ()
   in
   let stop ~pressed_at ~authorize =
-    Server_slack_session_stop.stop ~base_path:base ~keeper_name ~team_id:"T123" ~user_id
-      ~channel_id ~thread_ts ~pressed_at ~authorize
+    Server_slack_session_stop.stop ~base_path:base ~keeper_name ~team_id:"T123" ~sender_team_id:"T123" ~user_id
+      ~channel_id ~thread_ts ~pressed_at ~registration ~authorize
   in
   check_members Op.State_name.Running;
   f ~owner ~stop ~defer ~check_members
@@ -3303,6 +3440,374 @@ let unused_approval_dispatch _ =
       ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
     fail "tool approval clicks start no turn"
 
+let test_controls_stay_with_the_original_registration () =
+  with_control_fixture @@ fun env sw base fixture ->
+  let keeper_name = "luna" and user_id = "U0OPERATOR" and channel_id = "D777" in
+  let team_id = Some "T123" and thread_ts = "1765400000.000100" in
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let original = control_registration keeper_name in
+  let route =
+    Keeper_continuation_channel.slack_direct_message ~sender_team_id:team_id
+      ~direct_messages_team_id:"T123" ~team_id ~channel_id ~thread_ts:(Some thread_ts)
+      ~user_id |> expect_value
+  in
+  let queue id continuation =
+    queue_slack_work base ~keeper_name ~user_id ~id ~channel_id ~thread_ts
+      ~continuation ~posted_at:thread_ts
+  in
+  queue "kmsg-legacy" route;
+  queue "kmsg-before-replacement" (bind_control original route);
+  let permitted ?(keeper_name = keeper_name) channel =
+    match Keeper_tool_approval_gate.origin_of_channel ~keeper_name channel with
+    | Keeper_tool_approval_gate.Slack { authorize; _ } -> authorize
+    | Non_slack -> fail "the Slack source must remain scoped"
+  in
+  let before = permitted (bind_control original route) in
+  check bool "the owner can answer the original request" true (before ());
+  let observation user_id =
+    Keeper_continuation_channel.slack ~sender_team_id:None ~team_id ~channel_id:"C123"
+      ~thread_ts:(Some thread_ts) ~user_id |> expect_value |> bind_control original
+  in
+  let owner_observation = observation user_id in
+  let observed = permitted owner_observation in
+  check bool "a registered owner observation may ask on the dashboard" true (observed ());
+  check bool "the observation receives no approval buttons" false
+    (Slack_sender_access.may_post_approval (Runtime_account_access.keeper_access_environment ())
+       ~keeper:keeper_name ~app_workspace:team_id owner_observation);
+  check bool "someone else's channel observation cannot ask" false
+    (permitted (observation "UOTHER") ());
+  let unknown_dm =
+    Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
+      ~direct_messages_team_id:"T123" ~team_id ~channel_id ~thread_ts:(Some thread_ts)
+      ~user_id |> expect_value |> bind_control original
+  in
+  check bool "an unknown DM is not an observation" false (permitted unknown_dm ());
+  let register app_id =
+    ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
+        ~app_id ~owner:fixture.admin_user_id ~team:"T123" ~user:user_id)
+  in
+  register "ALUNA";
+  check bool "renewing the same live registration preserves the request" true (before ());
+  (* Even returning to the same verified app and account starts a new
+     registration after the owner has switched to another app. *)
+  register "AREPLACEMENT";
+  register "ALUNA";
+  let current = control_registration keeper_name in
+  check bool "the original registration ended" false (String.equal current original);
+  check bool "the original waiter no longer has permission" false (before ());
+  check bool "the same owner's old observation no longer qualifies" false (observed ());
+  check bool "the new registration still admits its owner" true
+    (permitted (bind_control current route) ());
+  let guest_source =
+    Keeper_continuation_channel.slack_direct_message ~sender_team_id:team_id
+      ~direct_messages_team_id:"T123" ~team_id ~channel_id ~thread_ts:(Some thread_ts)
+      ~user_id:"UOTHER" |> expect_value
+  in
+  let guest =
+    guest_source
+    |> bind_control (guest_registration ~keeper:"sol" ~user_id:"UOTHER" ~sender_team_id:team_id ~channel_id)
+  in
+  check bool "an invited guest's turn may ask on the dashboard" true
+    (permitted ~keeper_name:"sol" guest ());
+  check bool "an invited guest receives no Slack approval buttons" false
+    (Slack_sender_access.may_post_approval (Runtime_account_access.keeper_access_environment ())
+       ~keeper:"sol" ~app_workspace:team_id guest);
+  check bool "an invited guest cannot inherit the owner's permission" false
+    (permitted ~keeper_name:"sol" (bind_control (control_registration "sol") guest_source) ());
+  queue "kmsg-current" (bind_control current route);
+  let submit event =
+    G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+      ~user_directory:(stop_directory team_id)
+      ~deliver:(fun () -> fail "a control starts no turn")
+      ~approval_registry:(Keeper_tool_approval_registry.create ())
+      ~approval_late_store:(Keeper_late_approval.create ())
+      ~edit_message:(fun ~channel_id:_ ~ts:_ ~text:_ ~blocks:_ -> fail "stale edit")
+      ~post_ephemeral:(fun ~authorize:_ ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text:_ () -> Ok ())
+      ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock ~base_dir:base event
+  in
+  expect_ingress (submit (Gw.Agent_session_stopped
+    { user_id; channel_id; thread_ts; event_ts = "1765400010.000000"; team_id }));
+  check (list string) "only the turn of this registration can stop"
+    [ "kmsg-legacy"; "kmsg-before-replacement" ] (queued_ids base ~keeper_name);
+  let approval_id = "ap-before-replacement" and message_ts = "1765400001.000100" in
+  let press = Gw.Tool_approval_action
+    { channel_id; message_ts; thread_ts = Some thread_ts; user_id; keeper_name; approval_id
+    ; decision = Slack_tool_approval.Approve; team_id; user_team_id = team_id }
+  in
+  let refused registration =
+    Slack_tool_approval.register_prompt ~approval_id ~keeper_name ~channel_id ~message_ts
+      ~thread_ts ?registration ~tool_call_id:"tc-old" ~tool_call_name:"keeper_shell" ();
+    let intact () =
+      let find () = Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id in
+      let prior = find () |> Option.get in
+      (match submit press with
+       | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
+       | _ -> fail "a replaced or missing registration cannot settle");
+      check bool "the press did not claim the pending prompt" true (find () = Some prior)
+    in
+    intact ();
+    ignore (Slack_tool_approval.mark_timed_out ~approval_id ~now:(Eio.Time.now clock)
+        ~ttl_sec:Keeper_late_approval.ttl_sec);
+    intact ()
+  in
+  Fun.protect ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
+    (fun () -> refused None; refused (Some original))
+;;
+
+(* A person's Keeper shows no approval buttons in Slack. Its owner answers in
+   the dashboard, so the question has to get that far. *)
+let test_a_persons_keeper_asks_about_a_held_call () =
+  with_control_fixture @@ fun env sw base fixture ->
+  let keeper_name = "worker-keeper" and owner_account = "U0MEMBER1" and team = "T123" in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "BWORKER"; bot_app_id = "AWORKER"; team_id = team; bot_name = None
+    ; team_name = None }
+  in
+  Masc_test_rbac_fixture.create_person_keeper fixture ~owner:fixture.worker_user_id
+    ~keeper_id:"keeper-w" ~engine_name:keeper_name;
+  ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
+      ~app_id:bot.bot_app_id ~owner:fixture.worker_user_id ~team ~user:owner_account);
+  let start () =
+    Slack_apps.upsert_keeper_app ~keeper_name
+      (Slack_apps.Starting { bot_token = "worker-credential" })
+  in
+  let verified () =
+    match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+    | Ok () -> ()
+    | Error _ -> fail "could not open the person's app"
+  in
+  start ();
+  verified ();
+  let registration =
+    Authz_record.Hash.to_hex
+      (Masc_test_rbac_fixture.slack_owner_link fixture ~keeper:keeper_name)
+  in
+  let registry = Keeper_tool_approval_registry.create () and asked = ref 0 in
+  let settlements = ref [] in
+  let held_call ?timeout_sec ?(bound = true) ?(before_answer = Fun.id)
+      ?(on_answer = Fun.id) ?(on_settle = Fun.id) ~from answer =
+    let route =
+      Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+        ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0WORKER"
+        ~thread_ts:None ~user_id:from
+      |> expect_value
+    in
+    let route = if bound then bind_control registration route else route in
+    let publish = function
+      | Keeper_chat_events.Tool_approval_requested { tool_call_id; approval_id; _ } ->
+        incr asked;
+        before_answer ();
+        let answer_as person =
+          Keeper_tool_approval_registry.settle registry ~base_path:base ~keeper_name
+            ~reviewer:(Outside_text_laws.Masc_person person) ~tool_call_id ~approval_id answer
+        in
+        check bool "another person cannot decide" false (answer_as fixture.admin_user_id);
+        check bool "the owner reaches the waiting call" true (answer_as fixture.worker_user_id);
+        (* Start the reload after the decision, before the waiting call resumes. *)
+        on_answer ()
+      | Keeper_chat_events.Tool_approval_settled { outcome; _ } ->
+        settlements := outcome :: !settlements;
+        on_settle ()
+      | _ -> ()
+    in
+    let gate =
+      Keeper_tool_approval_gate.create
+        ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name route)
+        ~registry ~late_approvals:(Keeper_late_approval.create ()) ~publish
+        ~redact_text:Fun.id ~clock:(Eio.Stdenv.clock env) ~base_path:base ~keeper_name
+        ~timeout_sec
+    in
+    match
+      gate.Keeper_tool_approval_gate.tool_approval
+        { Agent_core.Hooks.prompt =
+            { question = "Run it?"; because = "this call reaches outside masc" }
+        ; invocation =
+            Agent_core.Tool_contract.Invocation.create ~tool_use_id:"tc-held" ~turn:1
+              ~schedule:
+                { Agent_core.Tool_contract.planned_index = 0
+                ; batch_index = 0
+                ; batch_size = 1
+                ; execution_mode = Agent_core.Tool_contract.Serial
+                }
+              ~completion:Agent_core.Tool_contract.Continue_after_success
+        ; tool_name = "keeper_shell"
+        ; input = `Assoc []
+        }
+    with
+    | Agent_core.Hooks.Approved -> "approved"
+    | Agent_core.Hooks.Denied -> "denied"
+    | Agent_core.Hooks.Timed_out -> "timed out"
+  in
+  check string "the owner approves" "approved"
+    (held_call ~from:owner_account Keeper_tool_approval_registry.Approve);
+  check string "the owner declines" "denied"
+    (held_call ~from:owner_account Keeper_tool_approval_registry.Deny);
+  check int "each call was asked about" 2 !asked;
+  check string "a turn of another account" "denied"
+    (held_call ~from:"UOTHER" Keeper_tool_approval_registry.Approve);
+  check string "an old unbound turn cannot borrow today's registration" "denied"
+    (held_call ~bound:false ~from:owner_account Keeper_tool_approval_registry.Approve);
+  check int "neither turn opened a question" 2 !asked;
+  let pending phase =
+    settlements := [];
+    let started, signal = Eio.Promise.create () in
+    let verifying () = start (); Eio.Promise.resolve signal () in
+    let call = Eio.Fiber.fork_promise ~sw (fun () ->
+      let approve = held_call ~from:owner_account in
+      match phase with
+      | `Before_question -> verifying (); approve Keeper_tool_approval_registry.Approve
+      | `During_review -> approve ~before_answer:verifying Keeper_tool_approval_registry.Approve
+      | `On_answer -> approve ~on_answer:verifying Keeper_tool_approval_registry.Approve
+      | `On_settle -> approve ~on_settle:verifying Keeper_tool_approval_registry.Approve)
+    in
+    Eio.Promise.await started;
+    Eio.Fiber.yield ();
+    check bool "no decision while verifying" false (Eio.Promise.is_resolved call);
+    check int "only the unanswered question remains pending"
+      (if phase = `During_review then 1 else 0)
+      (List.length (Keeper_tool_approval_registry.pending registry));
+    call
+  in
+  let resume call =
+    verified ();
+    check string "same registration" "approved" (Eio.Promise.await_exn call);
+    check bool "one approval settlement" true
+      (!settlements = [ Keeper_chat_events.Answered_approve ])
+  in
+  let before_question = pending `Before_question in
+  check int "no question before verification" 2 !asked;
+  resume before_question;
+  resume (pending `During_review);
+  resume (pending `On_answer);
+  resume (pending `On_settle);
+  let failed = pending `On_answer in
+  Slack_apps.set_startup_error (Some "verification failed");
+  check string "a failed startup cannot release the call" "denied" (Eio.Promise.await_exn failed);
+  check bool "a failed check closes the question" true
+    (!settlements = [ Keeper_chat_events.Cancelled ]);
+  Slack_apps.set_startup_error None;
+  verified ();
+  let removed = pending `On_answer in
+  Slack_apps.remove_keeper_app ~keeper_name;
+  check string "removal stops the approved call" "denied" (Eio.Promise.await_exn removed);
+  check bool "the disclosed question is closed once" true
+    (!settlements = [ Keeper_chat_events.Cancelled ]);
+  start ();
+  verified ();
+  settlements := [];
+  check string "a human denial needs no verification wait" "denied"
+    (held_call ~from:owner_account ~on_answer:start Keeper_tool_approval_registry.Deny);
+  check bool "the actual denial is retained" true
+    (!settlements = [ Keeper_chat_events.Answered_deny ]);
+  verified ();
+  settlements := [];
+  check string "an app verification deadline is not a human denial" "timed out"
+    (held_call ~from:owner_account ~timeout_sec:0.01 ~on_answer:start Keeper_tool_approval_registry.Approve);
+  check bool "no second chance to answer an already settled request" true
+    (!settlements = [ Keeper_chat_events.Cancelled ]);
+  verified ();
+  let finished = ref false and started, signal = Eio.Promise.create () in
+  let on_answer () = start (); Eio.Promise.resolve signal () in
+  settlements := [];
+  Eio.Fiber.first
+    (fun () ->
+      ignore (held_call ~from:owner_account ~on_answer Keeper_tool_approval_registry.Approve);
+      finished := true)
+    (fun () -> Eio.Promise.await started; Eio.Fiber.yield ());
+  check bool "the pending check propagates cancellation" false !finished;
+  check bool "cancellation closes the question once" true
+    (!settlements = [ Keeper_chat_events.Cancelled ]);
+  verified ();
+  let changed = pending `On_answer in
+  ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
+      ~app_id:"ANEW" ~owner:fixture.worker_user_id ~team ~user:owner_account);
+  ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
+      ~app_id:bot.bot_app_id ~owner:fixture.worker_user_id ~team ~user:owner_account);
+  verified ();
+  check string "a different registration cannot inherit the answer" "denied"
+    (Eio.Promise.await_exn changed);
+  check bool "the revoked call closes exactly once" true
+    (!settlements = [ Keeper_chat_events.Cancelled ])
+;;
+
+let test_tool_approval_previous_registration () =
+  with_control_fixture @@ fun env sw base fixture ->
+  let keeper_name = "luna" and owner = "U0OPERATOR" and team_id = Some "T123" in
+  let channel_id = "D777" and thread_ts = "1765400000.000100" in
+  let approval_id = "ap-earlier" and message_ts = "1765400001.000100" in
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let original = control_registration keeper_name in
+  let reconnect () =
+    List.iter (fun app_id ->
+      ignore (Masc_test_rbac_fixture.register_slack_owner fixture ~keeper:keeper_name
+        ~app_id ~owner:fixture.admin_user_id ~team:"T123" ~user:owner))
+      [ "AREPLACEMENT"; "ALUNA" ]
+  in
+  let notices = ref [] and edits = ref 0 in
+  let click user_id decision =
+    notices := [];
+    let find () = Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id in
+    let prior = find () |> Option.get in
+    let outcome =
+      G.For_testing.submit_event ~context_cache:(fresh_context_cache ()) ~app:luna_app
+        ~deliver:(fun () -> fail "approval must not start a turn")
+        ~approval_registry:(Keeper_tool_approval_registry.create ())
+        ~approval_late_store:(Keeper_late_approval.create ())
+        ~edit_message:(fun ~channel_id:_ ~ts:_ ~text:_ ~blocks:_ -> incr edits; Ok ())
+        ~post_ephemeral:(fun ~authorize ~channel_id ~user_id ?thread_ts ~text () ->
+          if authorize () then notices := (channel_id, user_id, thread_ts, text, authorize) :: !notices;
+          Ok ())
+        ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock ~base_dir:base
+        (Gw.Tool_approval_action
+          { channel_id; message_ts; thread_ts = None; user_id; keeper_name; approval_id
+          ; decision; team_id; user_team_id = team_id })
+    in
+    drain_keeper_lane ingress ~keeper_name;
+    check bool "the pending prompt survives" true (find () = Some prior);
+    check int "the button was not replaced" 0 !edits;
+    outcome
+  in
+  let refused () =
+    match click owner Slack_tool_approval.Approve with
+    | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
+    | _ -> fail "a replaced or missing registration cannot settle"
+  in
+  let explain () =
+    refused ();
+    match !notices with
+    | [ (channel, recipient, thread, text, authorize) ] ->
+      check (triple string string (option string)) "only the owner, on the original message"
+        (channel_id, owner, Some thread_ts) (channel, recipient, thread);
+      check bool "the reason is a change of registration" true (contains_substring text "이전 Slack 앱 연결");
+      reconnect ();
+      check bool "even this notice cannot pass a second reconnect" false (authorize ())
+    | _ -> fail "expected one private explanation"
+  in
+  let register ?registration () =
+    Slack_tool_approval.register_prompt ~approval_id ~keeper_name ~channel_id ~message_ts
+      ~thread_ts ?registration ~tool_call_id:"tc-earlier" ~tool_call_name:"keeper_shell" ()
+  in
+  Fun.protect ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id) @@ fun () ->
+  reconnect ();
+  register ();
+  refused ();
+  check int "no registration is not evidence of a reconnect" 0 (List.length !notices);
+  register ~registration:original ();
+  explain ();
+  (match click "UOTHER" Slack_tool_approval.Deny with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | _ -> fail "a bystander was not refused");
+  List.iter (fun (_, _, _, text, _) ->
+    check bool "a bystander learns no approval state" false (contains_substring text "이전 Slack 앱 연결"))
+    !notices;
+  ignore (Slack_tool_approval.mark_timed_out ~approval_id ~now:(Eio.Time.now clock)
+      ~ttl_sec:Keeper_late_approval.ttl_sec);
+  explain ()
+;;
+
+
 let test_tool_approval_authorized_approve_and_deny () =
   with_control_owner @@ fun env sw base ->
   let clock = Eio.Stdenv.clock env in
@@ -3310,10 +3815,10 @@ let test_tool_approval_authorized_approve_and_deny () =
   let run_case decision expected_outcome expected_label approval_id =
     let registry = Keeper_tool_approval_registry.create () in
     let late = Keeper_late_approval.create () in
-    let may_review = ref false in
+    let module Registry = Keeper_tool_approval_registry in
+    let review = ref Registry.Unauthorized in
     let check_reviewer = function
-      | Outside_text_laws.Slack_account (Some "T123", "U0OPERATOR") when !may_review ->
-        Keeper_tool_approval_registry.Authorized
+      | Outside_text_laws.Slack_account (Some "T123", "U0OPERATOR") -> !review
       | _ -> Keeper_tool_approval_registry.Unauthorized
     in
     let edits = ref [] in
@@ -3331,6 +3836,7 @@ let test_tool_approval_authorized_approve_and_deny () =
       Eio.Promise.resolve outcome_r outcome);
     Eio.Promise.await registered_p;
     Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-1"
+      ~registration:(control_registration "luna")
       ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
       ~thread_ts:"1765400000.000001" ~message_ts:"1765400020.000100" ();
     Fun.protect
@@ -3360,6 +3866,16 @@ let test_tool_approval_authorized_approve_and_deny () =
                 ; team_id = Some "T123"; user_team_id = Some "T123"
                 })
          in
+         List.iter (fun why ->
+           review := Registry.Verification_pending why;
+           match click () with
+           | Error (Gw.Retryable_refusal _) -> ()
+           | Ok _ -> fail "a pending authority check cannot acknowledge the Slack envelope")
+           [ Registry.Slack_verification; Registry.Authority_snapshot ];
+         drain_keeper_lane ingress ~keeper_name:"luna";
+         check int "verification neither edits nor refuses the prompt" 0
+           (List.length !edits + List.length !ephemerals);
+         review := Registry.Unauthorized;
          (* This account can use the Keeper but cannot yet review this call. *)
          (match click () with
           | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
@@ -3376,7 +3892,7 @@ let test_tool_approval_authorized_approve_and_deny () =
          (match Slack_tool_approval.find_prompt ~now:(Eio.Time.now clock) ~approval_id with
           | Some { settlement = Open; _ } -> ()
           | _ -> fail "the same Slack buttons must remain open");
-         may_review := true;
+         review := Registry.Authorized;
          expect_ingress (click ());
          let outcome, reviewer = Eio.Promise.await outcome_p in
          check bool "registry wait settled with expected decision" true
@@ -3432,6 +3948,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
     Eio.Promise.resolve outcome_r outcome);
   Eio.Promise.await registered_p;
   Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-priv"
+    ~registration:(control_registration "luna")
     ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
     ~thread_ts:"1765400000.000010" ~message_ts:"1765400020.000200" ();
   Fun.protect
@@ -3530,6 +4047,7 @@ let test_tool_approval_uses_registered_owner () =
   (* Only the registered owner of an Operator Keeper can approve. A
      trigger policy decides which messages start turns, never who approves. *)
   Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-u"
+    ~registration:(control_registration "luna")
     ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
     ~message_ts:"1765400020.000300" ();
   Fun.protect
@@ -3610,6 +4128,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
     Eio.Promise.resolve outcome_r outcome);
   Eio.Promise.await registered_p;
   Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-sol"
+    ~registration:(control_registration "sol")
     ~keeper_name:"sol" ~tool_call_name:"keeper_shell" ~channel_id:"D777"
     ~message_ts:"1765400020.000400" ();
   Fun.protect
@@ -3700,10 +4219,13 @@ let test_tool_approval_late_answer_remembered () =
   let approval_id = "ap-late-1" in
   let args_json = `Assoc [ "cmd", `String "status" ] in
   let now = Eio.Time.now clock in
-  Keeper_late_approval.note_timed_out late ~now
+  let slack_registration = control_registration "luna" in
+  Keeper_late_approval.note_timed_out late ~now ~slack_registration
+    ~slack_owner_registration:slack_registration
     ~base_path:base ~keeper_name:"luna" ~tool_call_id:"tc-late" ~approval_id
     ~tool_name:"keeper_shell" ~args:args_json ();
   Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-late"
+    ~registration:slack_registration
     ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
     ~message_ts:"1765400020.000500" ~now ();
   (* Simulate Keeper_chat_slack processing Tool_approval_settled { Timed_out }. *)
@@ -3738,6 +4260,36 @@ let test_tool_approval_late_answer_remembered () =
               ; team_id = Some "T123"; user_team_id = Some "T123"
               })
        in
+       let keeper_name = luna_app.keeper_name in
+       let bot, token = Option.get (Slack_apps.open_keeper_bot ~keeper_name) in
+       let pending bot_token bot =
+         Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Bot_checked { bot_token; bot })
+       in
+       let raw_socket app =
+         G.For_testing.from_current_socket ~app (fun () -> fail "an unverified socket submitted work")
+       in
+       let ignored = function
+         | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
+         | Ok _ | Error _ -> fail "a displaced app must not keep this click pending"
+       in
+       let retry = function
+         | Error (Gw.Retryable_refusal _) -> ()
+         | Ok _ -> fail "the current socket must retry after verification"
+       in
+       pending token { bot with team_id = "TREPLACEMENT" };
+       ignored (raw_socket luna_app);
+       pending "other-credential" bot;
+       ignored (raw_socket luna_app);
+       ignored (send_click ());
+       pending token bot;
+       retry (raw_socket luna_app);
+       retry (send_click ());
+       check int "no edit before verification" 0 (List.length !edits);
+       check bool "the late question remains available" true
+         (Option.is_some (Slack_tool_approval.find_prompt ~now ~approval_id));
+       (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+        | Ok () -> ()
+        | Error _ -> fail "the original app did not reopen");
        expect_ingress (send_click ());
        (* A second late click is consumed and ignored. *)
        (match send_click () with
@@ -3746,8 +4298,12 @@ let test_tool_approval_late_answer_remembered () =
        drain_keeper_lane ingress ~keeper_name:"luna";
        check int "chat.update replaced buttons once on late approval" 1
          (List.length !edits);
+       check bool "a Slack decision cannot authorize an ordinary call" true
+         (Keeper_late_approval.take late ~now:(Eio.Time.now clock)
+            ~base_path:base ~keeper_name:"luna" ~tool_name:"keeper_shell"
+            ~args:args_json () = None);
        let retry () =
-         Keeper_late_approval.take_reviewed late ~now:(Eio.Time.now clock)
+         Keeper_late_approval.take_reviewed late ~now:(Eio.Time.now clock) ~slack_registration
            ~base_path:base ~keeper_name:"luna" ~tool_name:"keeper_shell"
            ~args:args_json ()
        in
@@ -3829,8 +4385,11 @@ let () =
         ; test_case "an unreadable attention log withholds the thread ACK" `Quick
             test_an_unreadable_attention_log_withholds_the_thread_ack
         ; test_case "transport refusal and exception withhold ACK" `Quick test_transport_refusal_and_exception_withhold_ack
-        ; test_case "stop waits only for its own ACK" `Quick test_stopping_one_turn_does_not_delay_the_next_ack
         ; test_case "a reaction being read holds up no message" `Quick test_a_reaction_being_read_holds_up_no_message
+        ; test_case "a stop waits for a bounded identity read" `Quick
+            test_a_stop_waits_for_identity_without_blocking_messages
+        ; test_case "socket shutdown cancels a pending stop" `Quick
+            test_socket_shutdown_cancels_a_pending_stop
         ; test_case "a reaction's failed ACK leaves the gateway running" `Quick test_a_reactions_failed_ack_leaves_the_gateway_running
         ; test_case "a personal Keeper records ambient messages without waking" `Quick
             test_personal_keeper_records_ambient_without_waking
@@ -3875,6 +4434,12 @@ let () =
         ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
         ; test_case "authorized Slack click settles Approve and Deny" `Quick
             test_tool_approval_authorized_approve_and_deny
+        ; test_case "only the current owner can see why an earlier approval button was refused" `Quick
+            test_tool_approval_previous_registration
+        ; test_case "controls stay with the original Slack registration" `Quick
+            test_controls_stay_with_the_original_registration
+        ; test_case "a person's Keeper asks about a held call" `Quick
+            test_a_persons_keeper_asks_about_a_held_call
         ; test_case "unauthorized bystander in a channel cannot settle" `Quick
             test_tool_approval_bystander_refused_and_requester_still_settles
         ; test_case "only the registered owner approves" `Quick
@@ -3885,6 +4450,8 @@ let () =
             test_tool_approval_late_answer_remembered
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work
+        ; test_case "a Slack Connect guest stops only their current invitation" `Quick
+            test_a_guest_stops_only_their_own_invitation
         ; test_case "a stop checks every running and requeued batch member" `Quick
             test_a_stop_checks_every_frozen_member
         ; test_case "a running stop requires live authority" `Quick

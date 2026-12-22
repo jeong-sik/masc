@@ -7609,7 +7609,15 @@ let test_patchbay_shut_guest_paths () =
   let stop_telling =
     Masc.Patchbay_runtime.subscribe_connector_paths_changed (fun () -> incr told)
   in
-  Fun.protect ~finally:stop_telling @@ fun () ->
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect
+    ~finally:(fun () ->
+      stop_telling ();
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
   (* An open rack reads again only when it is told. *)
   let tells label change =
     let before = !told in
@@ -7617,13 +7625,34 @@ let test_patchbay_shut_guest_paths () =
     Alcotest.(check bool) (label ^ " is told") true (!told > before);
     answer
   in
+  let team = "T0TEAM1" in
+  let install keeper_name app_id =
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "U" ^ app_id; bot_app_id = app_id; team_id = team
+      ; bot_name = None; team_name = None }
+    in
+    Slack_apps.upsert_keeper_app ~keeper_name
+      (Slack_apps.Starting { bot_token = "xoxb-" ^ keeper_name });
+    match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some app_id) with
+    | Ok () -> ()
+    | Error _ -> Alcotest.failf "%s failed to open" keeper_name
+  in
+  let register ~keeper ~owner ~user ~app_id =
+    install keeper app_id;
+    tells ("owner of " ^ keeper) (fun () ->
+        F.register_slack_owner fx ~keeper ~owner ~team ~user ~app_id)
+  in
+  let luna_link = register ~keeper:"luna" ~owner:fx.admin_user_id ~user:"UADMIN" ~app_id:"ALUNA" in
+  ignore (register ~keeper:"removed" ~owner:fx.admin_user_id ~user:"UADMIN" ~app_id:"AOLD");
+  ignore (register ~keeper:"nova" ~owner:fx.worker_user_id ~user:"UWORKER" ~app_id:"ANOVA");
   let let_in author keeper =
     tells ("a guest of " ^ keeper) (fun () ->
         Authz_slack_guest.grant fx.zone ~author
           ~engine_name:(id_or_fail keeper (Authz_types.Engine_name.of_string keeper))
           ~subject:
-            (Authz_slack_guest_event.Person
-               { team_id = id_or_fail "team" (Authz_types.Slack_team_id.of_string "T0TEAM1")
+            (Authz_slack_guest_event.By_code
+               { owner_link = F.slack_owner_link fx ~keeper
+               ; team_id = id_or_fail "team" (Authz_types.Slack_team_id.of_string team)
                ; slack_user_id = id_or_fail "user" (Authz_types.Slack_user_id.of_string "U0GUEST1")
                })
           ~draw:(fun () -> "guest-of-" ^ keeper)
@@ -7697,6 +7726,16 @@ let test_patchbay_shut_guest_paths () =
          (Printf.sprintf "owner = %S" (Authz_types.User_id.to_string fx.worker_user_id)));
   Alcotest.(check (list string)) "one that may not open the Keeper names its patch"
     [ "luna NOT_VOUCHED luna-guests" ] (shut admin);
+  install "luna" "AREPLACEMENT";
+  Alcotest.(check (list string)) "another app has no guests" [] (shut admin);
+  install "luna" "ALUNA";
+  Alcotest.(check (list string)) "the original app retains its guests"
+    [ "luna NOT_VOUCHED luna-guests" ] (shut admin);
+  tells "owner unlinked" (fun () ->
+      Authz_slack_link.unlink fx.zone ~person:fx.admin_user_id luna_link
+      |> Result.map_error Authz_slack_link.error_to_string
+      |> ok_or_fail "the owner unlinks Slack");
+  Alcotest.(check (list string)) "an unlinked owner has no guest path" [] (shut admin);
   tells "a guest let out" (fun () ->
       Authz_slack_guest.revoke fx.zone ~author:fx.worker_user_id guest_of_nova
       |> Result.map_error Authz_slack_guest.error_to_string

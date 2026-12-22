@@ -67,9 +67,10 @@ val conversation_of_source : Yojson.Safe.t -> conversation option
 
 type post =
   keeper_name:string -> token:string -> authorize:(unit -> bool) ->
-  conversation -> text:string -> (unit, string) result
+  conversation -> text:string -> (unit, Slack_rest_client.error) result
 (** Posts a fixed host notice. Check [authorize] before every attempt,
-    including retries after a rate limit. *)
+    including retries after a rate limit. Return [Delivery_withdrawn] when
+    authorization lapses so the worker can distinguish that from a failed send. *)
 
 type t
 

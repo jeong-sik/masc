@@ -18,3 +18,19 @@ val staging_leaf : string -> slot:int -> string
 
 val relative_path : string -> string
 (** Convert a validated logical key into its relative storage path. *)
+
+val directory_sensitive : string -> bool
+(** Whether the name can change role at the lease directory boundary. *)
+
+type directory
+val directory : root:string -> string -> directory
+(** Resolve one directory's relationship to the lease namespace.
+    Call from a blocking worker. *)
+
+val entry : directory -> string -> role
+(** Classify a single member of a previously observed directory. *)
+
+val classify_native : root:string -> string -> role
+(** Classify a resolved native path. Resolve the current lease directory
+    for this operation, including when that directory is itself a link.
+    Call from a blocking worker. *)

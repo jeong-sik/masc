@@ -7203,25 +7203,32 @@ let test_patchbay_save_create_only () =
   with_workspace @@ fun ~base_path ~config ->
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let save_mut =
-    {|mutation SavePatch($id: String!, $toml: String!, $createOnly: Boolean) {
-        savePatch(id: $id, toml: $toml, createOnly: $createOnly) {
+    {|mutation SavePatch($id: String!, $toml: String!, $createOnly: Boolean,
+                         $expectedRevision: String) {
+        savePatch(id: $id, toml: $toml, createOnly: $createOnly,
+                  expectedRevision: $expectedRevision) {
           __typename
-          ... on SavePatchSuccess { patch { id name } }
+          ... on SavePatchSuccess { patch { id name revision } }
           ... on PatchAlreadyExists { id }
           ... on PatchValidationFailure { reason }
           ... on PatchAuthorityDenied { reason }
         }
       }|}
   in
-  let run_save ?create_only ~id ~toml () =
+  let run_save ?create_only ?expected_revision ~id ~toml () =
     let flag =
       match create_only with
       | None -> []
       | Some value -> [ ("createOnly", `Bool value) ]
     in
+    let expected =
+      match expected_revision with
+      | None -> []
+      | Some value -> [ ("expectedRevision", value) ]
+    in
     exec_ok ~config ~caller:admin
       ~variables_json:
-        (`Assoc ([ ("id", `String id); ("toml", `String toml) ] @ flag))
+        (`Assoc ([ ("id", `String id); ("toml", `String toml) ] @ flag @ expected))
       save_mut
     |> gql_member "data" |> gql_member "savePatch"
   in
@@ -7243,7 +7250,10 @@ let test_patchbay_save_create_only () =
   in
   let stored id = In_channel.with_open_bin (patch_path id) In_channel.input_all in
   (* A free id is taken by the first createOnly save. *)
-  let first = run_save ~create_only:true ~id:"patch-1" ~toml:(toml_named "First") () in
+  let first =
+    run_save ~create_only:true ~expected_revision:`Null ~id:"patch-1"
+      ~toml:(toml_named "First") ()
+  in
   Alcotest.(check string) "first createOnly save" "SavePatchSuccess" (typename first);
   let first_file = stored "patch-1" in
   (* A second editor that still thinks patch-1 is free is refused, and the
@@ -7256,6 +7266,42 @@ let test_patchbay_save_create_only () =
   Alcotest.(check string)
     "refusal names the id" "patch-1" (gql_string (gql_member "id" second));
   Alcotest.(check string) "stored patch is unchanged" first_file (stored "patch-1");
+  let revision result = gql_string (gql_member "revision" (gql_member "patch" result)) in
+  let edit ?create_only base name =
+    run_save ?create_only ~id:"patch-1" ~expected_revision:(`String (revision base))
+      ~toml:(toml_named name) ()
+  in
+  let refused label result =
+    Alcotest.(check string) label "PatchValidationFailure" (typename result)
+  in
+  refused "create and replace are incompatible" (edit ~create_only:true first "Both");
+  let concurrent = edit first "Concurrent" in
+  Alcotest.(check string) "replace the revision read" "SavePatchSuccess" (typename concurrent);
+  let revised = stored "patch-1" in
+  refused "a stale tab cannot replace the file" (edit first "Old");
+  Alcotest.(check string) "the other edit survives" revised (stored "patch-1");
+  let delete id expected_revision =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc [ ("id", `String id); ("expectedRevision", `String expected_revision) ])
+      {|mutation DeletePatch($id: String!, $expectedRevision: String) {
+          deletePatch(id: $id, expectedRevision: $expectedRevision) {
+            __typename
+            ... on DeletePatchSuccess { id }
+            ... on PatchNotFound { id }
+            ... on PatchValidationFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "deletePatch"
+  in
+  refused "stale confirmation cannot delete" (delete "patch-1" (revision first));
+  Alcotest.(check string) "preserved for the other tab" revised (stored "patch-1");
+  Alcotest.(check string) "delete the version shown" "DeletePatchSuccess"
+    (typename (delete "patch-1" (revision concurrent)));
+  Alcotest.(check string) "a repeated delete finds no file" "PatchNotFound"
+    (typename (delete "patch-1" (revision concurrent)));
+  refused "a deleted file stays deleted" (edit concurrent "Recreated");
+  Alcotest.(check bool) "no resurrection" false (Sys.file_exists (patch_path "patch-1"));
   (* Without the flag, and with it false, the same id is replaced as before. *)
   let replaced = run_save ~id:"patch-1" ~toml:(toml_named "Replaced") () in
   Alcotest.(check string) "plain save replaces" "SavePatchSuccess" (typename replaced);
@@ -7268,7 +7314,7 @@ let test_patchbay_save_create_only () =
   Alcotest.(check string)
     "createOnly false replaces" "SavePatchSuccess" (typename replaced_again);
   (* A file that does not parse is missing from the listed patches, and still
-     holds its id. An operator's plain save would replace it. *)
+     holds its id. Repair must account for the unreadable rules. *)
   write_raw (patch_path "patch-2") "this is not a patch\n";
   let over_unreadable =
     run_save ~create_only:true ~id:"patch-2" ~toml:(toml_named "Over") ()
@@ -7277,7 +7323,19 @@ let test_patchbay_save_create_only () =
     "createOnly over an unreadable file is refused" "PatchAlreadyExists"
     (typename over_unreadable);
   Alcotest.(check string)
-    "unreadable file is unchanged" "this is not a patch\n" (stored "patch-2")
+    "unreadable file is unchanged" "this is not a patch\n" (stored "patch-2");
+  List.iter
+    (fun original ->
+      write_raw (patch_path "patch-2") original;
+      let repair toml = run_save ~id:"patch-2" ~toml () in
+      let fixed = toml_named "Fixed" in
+      refused "unreadable file no longer matches" (delete "patch-2" (revision first));
+      Alcotest.(check string) "no deletion without a match" original (stored "patch-2");
+      refused "unknown rules cannot be discarded by omission" (repair fixed);
+      Alcotest.(check string) "preserved for repair" original (stored "patch-2");
+      Alcotest.(check string) "explicit repair" "SavePatchSuccess"
+        (typename (repair ("outside_text = []\n" ^ fixed))))
+    [ "this is not a patch\n"; toml_named "Invalid" ^ "\n[outside_text]\n" ]
 
 (* The [patchbay] notices an observer hears while [f] runs. *)
 let heard_patchbay_notices ~id f =
@@ -13576,7 +13634,7 @@ let () =
             `Quick test_patchbay_fusion_template_edit_and_save
         ; test_case "a patchbay mutation announces only what it stores"
             `Quick test_patchbay_mutations_announce_only_what_they_store
-        ; test_case "savePatch createOnly refuses an id a file already holds"
+        ; test_case "patch creation, replacement, repair and deletion respect the version read"
             `Quick test_patchbay_save_create_only
         ; test_case
             "savePatch and deletePatch storage failure is PatchStorageFailure \

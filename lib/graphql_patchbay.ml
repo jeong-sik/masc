@@ -1898,10 +1898,7 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
 
 let save_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
-    ~create_only ~id ~toml : save_patch_outcome =
-  let replaces =
-    if create_only then Patch_store.Nothing else Patch_store.Whatever_is_stored
-  in
+    ~replaces ~id ~toml : save_patch_outcome =
   match Patch_store.save ~config ~caller ~replaces ~id ~toml with
   | Patch_store.Save_validation_failure reason
   | Patch_store.Save_jack_refused reason ->
@@ -1912,10 +1909,12 @@ let save_patch ~(config : Workspace_utils.config)
       Save_patch_authority_denied reason
   | Patch_store.Save_already_exists patch_id ->
       Save_patch_already_exists patch_id
-  (* [savePatch] names no revision, so the store never answers this. *)
   | Patch_store.Save_revision_conflict patch_id ->
       Save_patch_validation_failure
-        (Printf.sprintf "patch '%s' is stored at another revision" patch_id)
+        (Printf.sprintf
+           "Patch '%s' changed or is no longer available. Copy your edits, \
+            discard the draft and reload Rack before applying them again."
+           patch_id)
   | Patch_store.Save_storage_failure failure ->
       Save_patch_storage_failure failure
   | Patch_store.Saved normalized ->
@@ -2176,10 +2175,14 @@ let dock_targets ~(config : Workspace_utils.config)
            ~subject:drag.dragged ~targets:drag.targets ground.dock_draft)
 
 let delete_patch ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~id : delete_patch_outcome =
-  match Patch_store.delete ~config ~caller ~id with
+    ~(caller : Patchbay_toml.caller) ~id ~expected_revision : delete_patch_outcome =
+  match Patch_store.delete ~config ~caller ~id ~expected_revision with
   | Patch_store.Deleted patch_id -> Delete_patch_ok patch_id
   | Patch_store.Delete_not_found patch_id -> Delete_patch_not_found patch_id
+  | Patch_store.Delete_revision_conflict patch_id ->
+      Delete_patch_validation_failure
+        (Printf.sprintf "Patch '%s' changed. Reload it and review the changes before deleting."
+           patch_id)
   | Patch_store.Delete_authority_denied reason ->
       Delete_patch_authority_denied reason
   | Patch_store.Delete_validation_failure reason ->
@@ -3623,6 +3626,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) -> p.patch_id)
+        ; Schema.field "revision"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> Patch_store.revision_of_canonical_toml p.toml)
         ; Schema.field "name"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -4698,21 +4705,27 @@ let make_fields (type ctx)
             ; arg "toml" ~typ:(non_null string)
             ; arg "createOnly"
                 ~doc:
-                  "True for a patch that was never saved: the save is refused \
-                   with PatchAlreadyExists when a patch file already holds \
-                   the id, readable or not. Left out or false, the save \
-                   replaces the patch with this id."
+                  "True to reserve an unused id. Incompatible with expectedRevision."
                 ~typ:bool
+            ; arg "expectedRevision"
+                ~doc:
+                  "Replace only the patch revision read by the editor. When omitted \
+                   or null, no revision is checked."
+                ~typ:string
             ]
-        ~resolve:(fun info () id toml create_only ->
+        ~resolve:(fun info () id toml create_only expected_revision ->
           match authorize_patch_write info.ctx with
           | Error msg -> Error msg
           | Ok (config, caller, access) ->
               let create_only = Option.value create_only ~default:false in
               let outcome =
-                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                  (fun () ->
-                    save_patch ~config ~caller ~access ~create_only ~id ~toml)
+                match Patch_store.replacement ~create_only ~expected_revision with
+                | None ->
+                    Save_patch_validation_failure
+                      "Use either createOnly or expectedRevision for a save."
+                | Some replaces ->
+                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                      (fun () -> save_patch ~config ~caller ~access ~replaces ~id ~toml)
               in
               Ok
                 (match outcome with
@@ -4733,14 +4746,14 @@ let make_fields (type ctx)
                          ~outcome:`Saved failure)))
     ; Schema.io_field "deletePatch"
         ~typ:(Schema.non_null delete_patch_result_typ)
-        ~args:Arg.[ arg "id" ~typ:(non_null string) ]
-        ~resolve:(fun info () id ->
+        ~args:Arg.[ arg "id" ~typ:(non_null string); arg "expectedRevision" ~typ:string ]
+        ~resolve:(fun info () id expected_revision ->
           match authorize_patch_delete info.ctx with
           | Error msg -> Error msg
           | Ok (config, caller) ->
               let outcome =
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                  (fun () -> delete_patch ~config ~caller ~id)
+                  (fun () -> delete_patch ~config ~caller ~id ~expected_revision)
               in
               Ok
                 (match outcome with

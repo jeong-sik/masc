@@ -1960,6 +1960,16 @@ let rejected_header content =
   let* _, _, enabled, authority, _, _, _ = Result.to_option (parse_header entries) in
   Some (enabled, authority, pairs)
 
+(* Even disabled rules belong to the saved document. During repair only
+   a readable declaration can establish that there are none. *)
+let refused_patch_may_have_rules content =
+  match rejected_header content with
+  | None -> true
+  | Some (_, _, pairs) -> (
+      match take_outside_text pairs with
+      | Ok ((None | Some []), _) -> false
+      | Ok (Some (_ :: _), _) | Error _ -> true)
+
 let rejected_table content =
   let open Outside_text_laws in
   let ( let* ) = Option.bind in

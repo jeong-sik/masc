@@ -125,6 +125,10 @@ val parse_submission : id:string -> string -> (patch_doc * rule_input, parse_err
     section and an explicit top-level [outside_text = []]. Only the
     latter can clear existing rules when replacing a patch. *)
 
+val refused_patch_may_have_rules : string -> bool
+(** For a rejected stored document, [false] only if the header and rule
+    section are readable and there are no rules, enabled or disabled. *)
+
 val parse_stored : id:string -> string -> (patch_doc, parse_error) result
 (** {!parse_toml} for a patch file. A [Shared] patch that wires a connector path
     is [Invalid_schema]: it vouches for no Keeper, and no save writes one. *)

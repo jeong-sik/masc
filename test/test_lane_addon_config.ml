@@ -215,6 +215,46 @@ let duplicates_have_no_winner () = with_directory (fun _root packages directory 
   check string "invalid duplicate cannot silently elect another winner" "independent"
     (only_declaration invalid_duplicate).id)
 
+let replaced_configuration_directory () = with_directory (fun root packages declarations ->
+  let manifest = install_package packages in
+  let place name first second =
+    let dir = Filename.concat declarations name in
+    Unix.mkdir dir 0o700;
+    List.iter (fun (file, id) ->
+      write (Filename.concat dir file)
+        (Printf.sprintf "id=%S\nrun_id=\"game\"\nmanifest_path=%S\n%s" id manifest msx_binding))
+      ["a.toml", first; "b.toml", second];
+    dir in
+  let directory = place "current" "first" "held" in
+  let other = place "other" "held" "last" in
+  let read () =
+    let snapshot = Config.load ~packages ~workspace:root ~directory in
+    let ids = List.map (fun (d : Config.declaration) -> d.id) snapshot.declarations in
+    if snapshot.complete then (
+      match ids with
+      | ["first"; "held"] | ["held"; "last"] -> ()
+      | _ -> fail "complete inventory lost a continuing installation");
+    snapshot.complete, ids in
+  let swap () = Fs_compat.exchange_paths directory other in
+  let shape = pair bool (list string) in
+  check shape "original inventory" (true, ["first"; "held"]) (read ());
+  swap ();
+  check shape "next inventory" (true, ["held"; "last"]) (read ());
+  let running = Atomic.make true in
+  let worker = Domain.spawn (fun () -> while Atomic.get running do swap () done) in
+  Fun.protect ~finally:(fun () -> Atomic.set running false; Domain.join worker)
+    (fun () -> for _ = 1 to 100 do ignore (read ()) done);
+  check bool "stable after exchanges" true (fst (read ())))
+
+let broken_directory_link_is_not_empty () = with_directory (fun _root _packages directory ->
+  Unix.rmdir directory;
+  Unix.symlink "removed" directory;
+  let s = load_declarations ~directory in
+  check bool "a broken link cannot authorize retirement" false s.complete;
+  check int "report the broken folder" 1 (List.length s.issues);
+  let _, errors = Config.declared_carried ~directory in
+  check int "installation observes the same problem" 1 (List.length errors))
+
 let directory_and_read_failures () = with_directory (fun root _packages directory ->
   let absent = load_declarations ~directory:(Filename.concat root "absent") in
   check bool "missing declaration directory is a complete empty configuration" true absent.complete;
@@ -2160,7 +2200,7 @@ let cached_installation_before_linked_source () = with_directory (fun root physi
   check_again ();
   check_again ())
 
-let cached_manifest_before_link () = with_directory (fun root packages directory ->
+let cached_before_alias ~inventory () = with_directory (fun root packages directory ->
   let declare id folder =
     let path = Filename.concat directory (id ^ ".toml") in
     write path (Printf.sprintf "id=%S\nrun_id=%S\nmanifest_path=%S\n%s" id id
@@ -2171,14 +2211,22 @@ let cached_manifest_before_link () = with_directory (fun root packages directory
     Unix.mkdir folder 0o700;
     write (Filename.concat folder "lane.toml") (package ~title:name ()) in
   make "one";
+  make "two";
   let read path = unwrap (Config.load_file ~packages ~workspace:root ~path) in
   let first = declare "first" "one" in
   let held = read first in
-  Unix.symlink "one" (Filename.concat packages "current");
+  let folder = if inventory then "two" else "one" in
+  Unix.symlink folder (Filename.concat packages "current");
   add_sibling packages;
   let second = declare "second" "current" in
   let confirm () =
-    check string "new alias can use the same manifest" "one" (read second).package.title in
+    if inventory then (
+      let snapshot = Config.load ~packages ~workspace:root ~directory in
+      check bool "both declarations can be reconciled" true snapshot.complete;
+      check int "no transient refusal" 0 (List.length snapshot.issues);
+      check (list string) "old physical name and new alias" ["one"; "two"]
+        (List.map (fun (d : Config.declaration) -> d.package.title) snapshot.declarations))
+    else check string "new alias can use the same manifest" folder (read second).package.title in
   confirm ();
   confirm ();
   check string "previous value" "one" (Sys.opaque_identity held).package.title;
@@ -2217,7 +2265,11 @@ let search_only_parent () = with_directory (fun root packages _ ->
 
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "unreadable worker prevents deletion" `Quick unreadable_worker_defers_reconciliation;
+    [test_case "a replacement cannot lose a shared installation" `Quick replaced_configuration_directory;
+     test_case "broken directory link is not empty" `Quick broken_directory_link_is_not_empty;
+     test_case "indirect link and folder cannot share a name" `Quick
+       (check_schema_group ~linked:true ~mixed:true ~indirect:true);
+     test_case "unreadable worker prevents deletion" `Quick unreadable_worker_defers_reconciliation;
      test_case "a child link cannot hide a shared folder change" `Quick
        (check_schema_group ~linked:true ~mixed:true ~linked_schema:true ~indirect:false);
      test_case "alternate spellings share the same directory or link" `Quick
@@ -2225,7 +2277,8 @@ let () = run "Lane Add-on declarative composition"
      test_case "a shared name cannot be a folder and a link" `Quick
        (check_schema_group ~linked:true ~mixed:true ~indirect:false);
      test_case "two incomplete workers cannot form one installation" `Quick two_incomplete_workers_never_make_one_package;
-     test_case "cached manifest before a new alias" `Quick cached_manifest_before_link;
+     test_case "cached manifest before a new alias" `Quick (cached_before_alias ~inventory:false);
+     test_case "cached declaration before a new alias" `Quick (cached_before_alias ~inventory:true);
      test_case "cached installation before a linked source" `Quick cached_installation_before_linked_source;
      test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
      test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;

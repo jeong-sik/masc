@@ -5,6 +5,10 @@ val directory : string -> t
 (** Record the containing directory before reading a set of related files.
     A whole-directory replacement need not alter any member file. *)
 
+val list_directory : string -> ((t * string list) option, string) result
+(** List names through the observed directory handle. [Ok None] means
+    the entry is absent. A broken link is an unavailable directory. *)
+
 val read : ?resolved:string -> string -> t * string
 (** Read and version the same regular-file descriptor. When a caller already
     resolved the name for package-relative lookup, track that resolution too.

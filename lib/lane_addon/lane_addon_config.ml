@@ -317,14 +317,14 @@ let toml_table bytes =
        | Otoml.TomlTableArray _ ) -> Error "declaration requires a TOML table"
   | exception Otoml.Duplicate_key message -> Error message
 
-let current entry =
+let valid_with check_inputs entry =
   let admitted = match entry.reference with
     | Operator_path _ | Installed _ -> true
     | Confined {workspace; path} ->
         match within ~workspace path with
         | Ok resolved -> String.equal resolved entry.declaration.manifest_path
         | Error _ -> false in
-  admitted && Files.current entry.files
+  admitted && check_inputs entry.files
 
 let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
   let failure ?id kind message = Error {source_path; id; kind; message} in
@@ -341,7 +341,7 @@ let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
         let entry = match source with
           | None -> entry
           | Some file -> {entry with files = file :: entry.files} in
-        if current entry then Ok entry
+        if valid_with Files.current entry then Ok entry
         else failure ~id Unreadable "declaration or package changed while reading"
   with (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
     failure ~id Unreadable (io_message exn)
@@ -355,70 +355,81 @@ let load_source ~packages ~manifest_scope ~source_path ~source_text =
   |> Result.map (fun entry -> entry.declaration)
   |> Result.map_error (fun issue -> issue.message)
 
-let read_declaration ~packages ~workspace ~path =
-  let source_path = absolute path in
+type 'a reading = {
+  inputs : Files.t list;
+  result : ('a, issue) result;
+}
+
+let issue source_path kind message = {source_path; id = None; kind; message}
+
+let read_input path parse =
+  match read_document path with
+  | Error detail -> {inputs = []; result = Error (issue path Unreadable detail)}
+  | Ok (source, bytes) ->
+      match parse source bytes with
+      | Error detail -> {inputs = [source]; result = Error detail}
+      | Ok (inputs, value) -> {inputs; result = Ok value}
+
+let read_declaration ~packages ~workspace source_path =
   let key = packages, workspace, source_path in
   let cached =
     Stdlib.Mutex.protect declaration_cache_mu (fun () ->
       Hashtbl.find_opt declaration_cache key)
   in
   match cached with
-  | Some entry when current entry -> Ok entry.declaration
+  | Some entry when valid_with Files.composable entry -> {inputs = entry.files; result = Ok entry.declaration}
   | Some _ | None ->
-      let* source, bytes =
-        read_document source_path
-        |> Result.map_error (fun message -> {source_path; id = None; kind = Unreadable; message}) in
-      let* entry =
-        parse_declaration ~source ~packages ~manifest_scope:(Declared_authority workspace)
-          ~source_path bytes in
-      Stdlib.Mutex.protect declaration_cache_mu (fun () ->
-        if not (Hashtbl.mem declaration_cache key)
-           && Hashtbl.length declaration_cache >= declaration_cache_max_entries
-        then Hashtbl.clear declaration_cache;
-        Hashtbl.replace declaration_cache key entry);
-      Ok entry.declaration
+      read_input source_path (fun source bytes ->
+        let+ entry =
+          parse_declaration ~source ~packages ~manifest_scope:(Declared_authority workspace)
+            ~source_path bytes in
+        Stdlib.Mutex.protect declaration_cache_mu (fun () ->
+          if not (Hashtbl.mem declaration_cache key)
+             && Hashtbl.length declaration_cache >= declaration_cache_max_entries
+          then Hashtbl.clear declaration_cache;
+          Hashtbl.replace declaration_cache key entry);
+        entry.files, entry.declaration)
 
 let load_file ~packages ~workspace ~path =
-  read_declaration ~packages ~workspace ~path |> Result.map_error (fun issue -> issue.message)
+  (read_declaration ~packages ~workspace (absolute path)).result
+  |> Result.map_error (fun issue -> issue.message)
 
-(* The declaration files of [directory], in name order. *)
-let declaration_paths directory =
-  try
-    Ok (Sys.readdir directory |> Array.to_list
-      |> List.filter (fun name -> Filename.check_suffix name Declaration_file.suffix)
-      |> List.sort String.compare
-      |> List.map (Filename.concat directory))
-  with
-  | Sys_error message ->
-      (* [Sys.readdir] loses the errno. [stat] distinguishes a missing directory
-         from a failed directory read; neither an empty default nor a string
-         match may authorize removal of an existing installation. *)
-      (match (Unix.stat directory).Unix.st_kind with
-       | Unix.S_DIR -> Error message
-       | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> Error "configuration path is not a directory"
-       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-       | exception Unix.Unix_error _ -> Error message)
+(* A listing can drive detachment of a worker. Retain the evidence even for
+   an invalid declaration, since an invalid duplicate also prevents a valid
+   declaration from taking ownership of that id. *)
+let inventory directory read =
+  let directory = absolute directory in
+  let unavailable = issue directory Unreadable in
+  let* listing = Files.list_directory directory |> Result.map_error unavailable in
+  match listing with
+  | None -> Ok ([], [])
+  | Some (folder, names) ->
+      let paths = names
+        |> List.filter (fun name -> Filename.check_suffix name Declaration_file.suffix)
+        |> List.sort String.compare
+        |> List.map (Filename.concat directory) in
+      let inputs, results = List.fold_left (fun (inputs, results) path ->
+        let item = read path in
+        List.rev_append item.inputs inputs, (path, item.result) :: results)
+        ([], []) paths in
+      if Files.current (folder :: inputs) then Ok (paths, List.rev results)
+      else Error (unavailable "configuration changed while reading")
 
 let load ~packages ~workspace ~directory =
-  let directory = absolute directory in
-  match declaration_paths directory with
-  | Error message ->
-      { declarations = []; issues = [{source_path = directory; id = None; kind = Unreadable; message}];
-        paths = []; complete = false }
-  | Ok paths ->
-      let results = List.map (fun path -> path, read_declaration ~packages ~workspace ~path) paths in
+  match inventory directory (read_declaration ~packages ~workspace) with
+  | Error problem -> {declarations = []; issues = [problem]; paths = []; complete = false}
+  | Ok (paths, results) ->
       let id_of_result = function
         | Ok (declaration : declaration) -> Some declaration.id
         | Error issue -> issue.id in
-      let ids = List.filter_map (fun (_, result) -> id_of_result result) results in
-      let duplicates = ids |> List.sort String.compare |> List.fold_left
-        (fun (previous, duplicates) id ->
-           if previous = Some id then Some id, id :: duplicates
-           else Some id, duplicates) (None, []) |> snd |> List.sort_uniq String.compare in
+      let repeated = Hashtbl.create (List.length paths) in
+      List.iter (fun (_, result) ->
+        Option.iter (fun id -> Hashtbl.replace repeated id (Hashtbl.mem repeated id))
+          (id_of_result result)) results;
       let declarations, issues, complete = List.fold_left
         (fun (declarations, issues, complete) (source_path, result) ->
            let id = id_of_result result in
-           let duplicate = Option.exists (fun id -> List.mem id duplicates) id in
+           let duplicate = Option.exists (Hashtbl.find repeated) id in
            let issues = if duplicate then
                {source_path; id; kind = Duplicate_id; message = "duplicate declaration id"} :: issues else issues in
            match result with
@@ -431,23 +442,20 @@ let load ~packages ~workspace ~directory =
 let source_authority source_text = Result.bind (toml_table source_text) authority_of_fields
 
 let declared_carried ~directory =
-  let directory = absolute directory in
-  match declaration_paths directory with
-  | Error message -> [], [{ source_path = directory; id = None; kind = Unreadable; message }]
-  | Ok paths ->
-      let named, issues = List.fold_left (fun (named, issues) source_path ->
-          match read_document source_path with
-          | Error message -> named, { source_path; id = None; kind = Unreadable; message } :: issues
-          | Ok (file, _) when not (Files.current [file]) ->
-              named, {source_path; id = None; kind = Unreadable;
-                      message = "declaration changed while reading"} :: issues
-          | Ok (_, bytes) ->
-              (match Result.bind (toml_table bytes) package_source_of_fields with
-               | Ok (Carried carried) -> carried :: named, issues
-               | Ok Manifest_path -> named, issues
-               | Error message ->
-                   named, { source_path; id = None; kind = Invalid_declaration; message } :: issues))
-        ([], []) paths in
+  let read path = read_input path (fun file bytes ->
+    let+ choice =
+      Result.bind (toml_table bytes) package_source_of_fields
+      |> Result.map_error (issue path Invalid_declaration) in
+    [file], choice) in
+  match inventory directory read with
+  | Error problem -> [], [problem]
+  | Ok (_, results) ->
+      let named, issues = List.fold_left (fun (named, issues) (_, result) ->
+          match result with
+          | Ok (Carried carried) -> carried :: named, issues
+          | Ok Manifest_path -> named, issues
+          | Error problem -> named, problem :: issues)
+        ([], []) results in
       List.filter (fun carried -> List.mem carried named) Lane_addon_carried.all, List.rev issues
 
 let browser_source (d : declaration) = match d.package.worker_service with

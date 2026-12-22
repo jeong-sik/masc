@@ -6,7 +6,7 @@
     memory tool the walk does not have. A fact observed in the host's
     personal connector messages is not an ordinary fact
     ({!Keeper_memory_os_types.is_ordinary}) and is never part of it. Each
-    fact is its claim alone. Facts past
+    fact is its claim alone. Facts that do not fit in
     {!Keeper_memory_digest.default_max_rendered_bytes} are counted, not
     shown. *)
 

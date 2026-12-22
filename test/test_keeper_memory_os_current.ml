@@ -619,6 +619,55 @@ let test_digest_keeps_fact_rows_when_its_line_fragments_are_missing () =
        Prompt_names.keeper_context_memory_os_recall_digest_header)
 ;;
 
+(* A keeper that has worked for a while has more facts than the block holds.
+   Conclusions derived long ago once filled it by themselves, and nothing the
+   keeper had seen since reached a turn. A claim longer than the whole block
+   must not do the same from the front. *)
+let test_digest_gives_the_fact_seen_last_when_others_would_crowd_it_out () =
+  let premise = fact ~claim:"premise" () in
+  let old_conclusions =
+    List.init 40 (fun index ->
+      derived_fact
+        ~claim:(Printf.sprintf "old conclusion %d %s" index (String.make 300 'x'))
+        [ { rule_id = "rule"; premise_ids = [ Types.memory_id premise ] } ])
+  in
+  let seen_after = { (fact ~claim:"seen after them" ()) with last_seen = 200.0 } in
+  let longer_than_the_block =
+    { (fact
+         ~claim:(String.make Masc.Keeper_memory_digest.default_max_rendered_bytes 'y')
+         ())
+      with last_seen = 300.0
+    }
+  in
+  let digest =
+    Masc.Keeper_memory_digest.compile
+      ~keeper_id:"keeper"
+      ~revision:1
+      ~facts:(old_conclusions @ [ seen_after; longer_than_the_block ])
+  in
+  check bool "the old conclusions alone fill the block" true
+    (List.length digest.inline_memory_ids < List.length old_conclusions);
+  check bool "a fact seen after them is in the block" true
+    (List.mem (Types.memory_id seen_after) digest.inline_memory_ids);
+  check bool "a claim longer than the block is left out" false
+    (List.mem (Types.memory_id longer_than_the_block) digest.inline_memory_ids)
+;;
+
+(* Room for the overflow line is not taken from facts that fit without it: the
+   newer of these two would be dropped for it. *)
+let test_digest_shows_every_fact_when_they_fit_exactly () =
+  let newer = { (fact ~claim:(String.make 300 'x') ()) with last_seen = 200.0 } in
+  let older = { (fact ~claim:"y" ()) with category = Types.Fact } in
+  let compile max_bytes =
+    Masc.Keeper_memory_digest.compile_bounded ~max_bytes ~keeper_id:"keeper" ~revision:1
+      ~facts:[ older; newer ]
+  in
+  let unbounded = compile Masc.Keeper_memory_digest.default_max_rendered_bytes in
+  let exact = compile (String.length unbounded.rendered) in
+  check (list string) "both facts, the newer first" (fact_ids [ newer; older ])
+    exact.inline_memory_ids
+;;
+
 let six_long_facts () =
   List.init 6 (fun index ->
     fact ~claim:(Printf.sprintf "claim %d %s" index (String.make 60 'x')) ())
@@ -1014,6 +1063,14 @@ let () =
             "digest keeps fact rows when its line fragments are missing"
             `Quick
             test_digest_keeps_fact_rows_when_its_line_fragments_are_missing
+        ; test_case
+            "digest gives the fact seen last when others would crowd it out"
+            `Quick
+            test_digest_gives_the_fact_seen_last_when_others_would_crowd_it_out
+        ; test_case
+            "digest shows every fact when they fit exactly"
+            `Quick
+            test_digest_shows_every_fact_when_they_fit_exactly
         ; test_case
             "digest bound and omitted count survive missing line fragments"
             `Quick

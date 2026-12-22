@@ -1081,6 +1081,8 @@ type models_edit =
   ; unapplied : string list
     (** What the file says and the running exact-output registry does not
         follow, in words. *)
+  ; before : Runtime_schema.config
+  ; after : Runtime_schema.config  (** The settings as the file now says them. *)
   }
 
 type models_edit_error =
@@ -1098,6 +1100,16 @@ val edit_models :
 (** Make every change or none, and commit the text as {!save_config_text}
     does. Read, comparison and commit share the config write lock. No change
     at all loads the file as it is now, so an edit made by hand takes effect. *)
+
+val connect_account :
+  ?runtime_config_path:string ->
+  expected_source_revision:string ->
+  (Runtime_schema.config ->
+  (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result) ->
+  (models_edit * Runtime_schema.provider, models_edit_error) result
+(** {!edit_models} for an account the file does not have, which it answers
+    with. The account is made from the settings read under the lock, so its
+    name is free there. *)
 
 val set_api_concurrency_if_revision :
   ?runtime_config_path:string ->

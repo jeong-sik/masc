@@ -69,20 +69,6 @@ let error_message = function
    one segment. *)
 let spell segments = String.concat "." (List.map E.render_key segments)
 
-(* The standard tables the text opens, in file order. A header inside a
-   multi-line string is data, not a table. *)
-let table_paths text =
-  let lines, _ = E.split_lines text in
-  List.concat
-    (List.map2
-       (fun line structural ->
-          match structural, E.header_of_line line with
-          | true, Some (E.Table path) -> [ path ]
-          | true, Some (E.Table_array _) | true, None | false, _ -> [])
-       lines
-       (E.structural_lines lines))
-;;
-
 let cannot_reach id what =
   Unsupported_layout
     (Printf.sprintf
@@ -113,7 +99,7 @@ let closed_edit result = Result.map_error (fun refusal -> Line_edit_refused refu
 
 let edit_list text ~table ~key ~values ~what =
   let path = spell table in
-  if List.mem table (table_paths text)
+  if List.mem table (E.table_paths text)
   then E.edit_table_multiline_array text ~path ~key ~values |> closed_edit
   else
     Error
@@ -328,10 +314,10 @@ let remove text ~id =
          (function
            | [ "models"; key ] -> Some key
            | _ -> None)
-         (table_paths text))
+         (E.table_paths text))
   in
   let provider_paths =
-    List.filter (List_util.is_prefix ~equal:String.equal [ "providers"; id ]) (table_paths text)
+    List.filter (List_util.is_prefix ~equal:String.equal [ "providers"; id ]) (E.table_paths text)
   in
   let* () =
     if provider_paths = [] then Error (cannot_reach id "the provider table") else Ok ()
@@ -354,7 +340,7 @@ let remove text ~id =
          (fun (key, _) ->
             List.filter
               (List_util.is_prefix ~equal:String.equal [ "models"; key ])
-              (table_paths edited))
+              (E.table_paths edited))
          model_tables)
   in
   let* edited =
@@ -377,7 +363,7 @@ let remove text ~id =
   in
   let* edited =
     if media_gone = [] then Ok edited
-    else if List.mem [ "runtime"; "media" ] (table_paths edited)
+    else if List.mem [ "runtime"; "media" ] (E.table_paths edited)
     then
       fold_result
         (fun text (key, _) ->

@@ -4457,6 +4457,8 @@ type models_edit =
   ; undo : Runtime_models_edit.change list option
   ; comments_lost : bool
   ; unapplied : string list
+  ; before : Runtime_schema.config
+  ; after : Runtime_schema.config
   }
 
 type models_edit_error =
@@ -4477,8 +4479,10 @@ let admit_change ~on_disk (config : Runtime_schema.config) =
          | More_faults refusals ->
            List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals
          | Emptied places ->
-           List.map
-             (fun (place, _) -> Runtime_models_edit.Nobody_answers { place; step = None })
+           List.concat_map
+             (fun (place, refusals) ->
+                Runtime_models_edit.Nobody_answers { place; step = None }
+                :: List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals)
              places))
   in
   (* The loader refuses a client without a number whoever asks for the file, so
@@ -4516,7 +4520,8 @@ let undo_that_saves ~path ~text config undo =
     if Result.is_ok tried then undo else None
 ;;
 
-let edit_models ?runtime_config_path ~expected_source_revision changes =
+(* [plan] also answers with what only it knows of the change. *)
+let commit_models_plan ?runtime_config_path ~expected_source_revision plan =
   let failed detail = Models_edit_failed detail in
   let* path = runtime_config_path_result ?runtime_config_path () |> Result.map_error failed in
   let* locked =
@@ -4538,11 +4543,10 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
         Runtime_toml.parse_string content
         |> Result.map_error (fun errors -> failed (runtime_parse_errors_to_string errors))
       in
-      let* { Runtime_models_edit.text; config = changed; undo; comments_lost } =
-        Runtime_models_edit.plan ~content config changes
-        |> Result.map_error (fun refusals -> Models_refused refusals)
+      let* { Runtime_models_edit.text; config = after; undo; comments_lost }, made =
+        plan ~content config |> Result.map_error (fun refusals -> Models_refused refusals)
       in
-      let* () = admit_change ~on_disk:config changed in
+      let* () = admit_change ~on_disk:config after in
       let+ receipt =
         commit_checked_text_locked ~runtime_config_path:path text
         |> Result.map_error (function
@@ -4551,24 +4555,41 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
           | Config_commit_write_failed failure ->
             failed (Fs_compat.atomic_replace_failure_to_string failure))
       in
-      { receipt
-      ; undo = undo_that_saves ~path ~text changed undo
-      ; comments_lost
-      ; unapplied =
-          unapplied_exact_lanes
-            ~lanes:changed.exact_output_lane_decls
-            receipt.exact_output_registry
-      })
+      ( { receipt
+        ; undo = undo_that_saves ~path ~text after undo
+        ; comments_lost
+        ; unapplied =
+            unapplied_exact_lanes
+              ~lanes:after.exact_output_lane_decls
+              receipt.exact_output_registry
+        ; before = config
+        ; after
+        }
+      , made ))
     |> Result.map_error failed
   in
   match locked.value with
-  | Ok edit -> Ok { edit with receipt = attach_lock_warnings locked.warnings edit.receipt }
+  | Ok (edit, made) ->
+    Ok ({ edit with receipt = attach_lock_warnings locked.warnings edit.receipt }, made)
   | Error error ->
     List.iter
       (function Config_lock_release_unconfirmed detail ->
         Log.Misc.warn "model settings edit lock release unconfirmed: %s" detail)
       locked.warnings;
     Error error
+;;
+
+let edit_models ?runtime_config_path ~expected_source_revision changes =
+  commit_models_plan ?runtime_config_path ~expected_source_revision (fun ~content config ->
+    Runtime_models_edit.plan ~content config changes |> Result.map (fun plan -> plan, ()))
+  |> Result.map fst
+;;
+
+let connect_account ?runtime_config_path ~expected_source_revision connection =
+  commit_models_plan ?runtime_config_path ~expected_source_revision (fun ~content config ->
+    let* connection = connection config in
+    Runtime_models_edit.connect ~content config connection
+    |> Result.map (fun plan -> plan, Runtime_new_account.provider connection.Runtime_models_edit.account))
 ;;
 
 let create_runtime_lane ?runtime_config_path ~lane_id ~runtime_ids () =

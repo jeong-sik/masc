@@ -84,9 +84,33 @@ type change =
       ; step : Runtime_schema.order_step option
         (** [None] leaves the seat to the runtimes that can fill it. *)
       }
+  | Disconnect_account of
+      { account : string
+      ; with_steps : bool
+        (** Take the steps nobody else answers out too. A job left without one
+            follows the default order, and MASC fills such a seat. Without it
+            each of these steps is a refusal. *)
+      }
+    (** Out of the file, the account lists and the steps. Refused when an order
+        would be left without a step. No change writes an account back: its
+        login or key is not something a request holds. *)
   | Set_context_cap of int option
 
+(** A step for the end of an order that is to call the new account. *)
+type call =
+  { order : string
+  ; model : string
+  ; effort : Llm_provider.Reasoning_effort.t option
+  }
+
+type connection =
+  { account : Runtime_new_account.t
+  ; call : call option
+  }
+
 type refusal =
+  | Already_connected of string
+    (** The account of the file that gets in the same way. *)
   | Order_absent of string
   | Order_exists of string
     (** The name is taken: by an order, by a lane, or by a runtime that a route
@@ -107,8 +131,9 @@ type refusal =
   | Nobody_answers of
       { place : Runtime_schema.step_place
       ; step : int option
-        (** A step this request writes, from 0. [None] when no step of the
-            place has an account that is on. *)
+        (** A step this request writes, from 0. [None] when the place has no
+            step left to call. A {!Step_at_fault} follows for each step that
+            has an account and still cannot be called. *)
       }  (** A job that is off may have nobody. *)
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
@@ -133,3 +158,7 @@ val plan : content:string -> Runtime_schema.config -> change list -> (plan, refu
     what the changes come to. What the catalog says of its steps is not looked
     at here. A route may name what the loader takes there: an order, a lane, or
     one runtime by its id. *)
+
+val connect : content:string -> Runtime_schema.config -> connection -> (plan, refusal list) result
+(** The account as the last to answer for its service, so every order that
+    calls the service calls it too. [undo] disconnects it. *)

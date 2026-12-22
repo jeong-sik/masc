@@ -1,6 +1,7 @@
 
 type percentile =
 | P50
+| P90
 | P95
 | P99
 
@@ -12,9 +13,26 @@ val half : int
 
 val percent : percentile -> int
 
+type rule =
+| Rounded
+| Nearest_rank
+| Linear
+
+val bias : percentile -> rule -> int
+
+val position : percentile -> int -> rule -> int
+
 val rounded : percentile -> int -> int
 
 val rank : percentile -> int -> int option
+
+val coverage : percentile -> int -> int
+
+val nearest_rank : percentile -> int -> int option
+
+val fraction : percentile -> int -> int
+
+val linear_rank : percentile -> int -> (int * int) option
 
 type targets =
 | Lower

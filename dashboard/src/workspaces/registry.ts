@@ -7,9 +7,9 @@
  *   bounded to the shell + vendor runtime.
  */
 
-import { authSession, canAccessMemberWorkspace, currentSessionEpoch } from '../core/auth'
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
-import { KEEPER_TIMELINE } from '../routes/router'
+import { KEEPER_TIMELINE, currentRoute } from '../routes/router'
 import { connectorTimeline } from './keepers/connector-timeline-entry'
 import { preloadObservabilitySubroute } from './observability/subroutes'
 import { preloadWorkSubroute } from './work/subroutes'
@@ -99,6 +99,20 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
     load: async () => {
       const mod = await import('./observability/index')
       return { default: mod.ObservabilityWorkspace }
+    },
+  },
+  models: {
+    id: 'models',
+    title: '6 Models',
+    preloadSubroute: async (_subroute: string, cause: SubroutePreloadCause) => {
+      const readEpoch = readEpochAtEvent(cause)
+      if (readEpoch === null) return
+      const { modelsRead } = await import('./models/models-read')
+      if (currentRoute.peek().workspace === 'models' && isEpochCurrent(readEpoch)) void modelsRead.refresh('mount')
+    },
+    load: async () => {
+      const mod = await import('./models/index')
+      return { default: mod.ModelsWorkspace }
     },
   },
   settings: {

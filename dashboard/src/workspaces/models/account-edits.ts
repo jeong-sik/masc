@@ -1,0 +1,141 @@
+/** What a person does to the accounts of a service. */
+
+import type { BilingualCopy } from '../../lib/copy'
+import { setService } from './changes'
+import type { Edit } from './edit'
+import { accountsInOrder, serviceNamed, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
+
+const namesOf = (accounts: readonly ModelAccount[]): readonly string[] => accounts.map((account) => account.name)
+
+/** Accounts nobody has put in order are all without a place. The first drag or press puts them in the order they are shown in. */
+function orderToChange(service: ModelService): readonly string[] {
+  return service.undecided ? namesOf(service.accounts.filter((account) => account.enabled)) : namesOf(accountsInOrder(service))
+}
+
+function inOrder(service: ModelService, names: readonly string[]): ModelService {
+  const placed = names.flatMap((name, place) => {
+    const account = service.accounts.find((entry) => entry.name === name)
+    return account ? [{ ...account, place }] : []
+  })
+  const aside = service.accounts.filter((account) => !names.includes(account.name)).map((account) => ({ ...account, place: null }))
+  return { ...service, undecided: false, accounts: [...placed, ...aside] }
+}
+
+function serviceEdit(service: string, says: BilingualCopy, change: (service: ModelService) => ModelService | null): Edit {
+  return {
+    target: { kind: 'service', service },
+    says,
+    draw: (settings: ModelSettings) => {
+      const before = serviceNamed(settings, service)
+      const after = before && change(before)
+      return after ? { ...settings, services: settings.services.map((entry) => (entry === before ? after : entry)) } : null
+    },
+    changes: (drawn) => {
+      const after = serviceNamed(drawn, service)
+      const change = after && setService(after)
+      return change ? [change] : []
+    },
+  }
+}
+
+export function moveAccount(service: ModelService, account: ModelAccount, to: number): Edit {
+  return serviceEdit(
+    service.name,
+    {
+      ko: `${service.label} 서비스에서 「${account.label}」 계정을 ${to + 1}번으로 옮겼습니다.`,
+      en: `Moved “${account.label}” to number ${to + 1} in ${service.label}.`,
+    },
+    (before) => {
+      const names = orderToChange(before)
+      if (!before.accounts.some((entry) => entry.name === account.name)) return null
+      const rest = names.filter((name) => name !== account.name)
+      return inOrder(before, [...rest.slice(0, to), account.name, ...rest.slice(to)])
+    },
+  )
+}
+
+/** Says that the accounts are called in the order they are shown in. */
+export function settleAccounts(service: ModelService): Edit {
+  return serviceEdit(
+    service.name,
+    { ko: `${service.label} 계정 순서를 정했습니다.`, en: `Set the order of the ${service.label} accounts.` },
+    (before) => inOrder(before, orderToChange(before)),
+  )
+}
+
+/** An account that is set aside answers only a step that names it. */
+export function setAside(service: ModelService, account: ModelAccount, aside: boolean): Edit {
+  return serviceEdit(
+    service.name,
+    aside
+      ? { ko: `「${account.label}」 계정은 이름을 적은 순서에서만 씁니다.`, en: `“${account.label}” now answers only steps that name it.` }
+      : { ko: `「${account.label}」 계정을 ${service.label} 순서에 넣었습니다.`, en: `Put “${account.label}” in the ${service.label} order.` },
+    (before) => {
+      if (!before.accounts.some((entry) => entry.name === account.name)) return null
+      const rest = orderToChange(before).filter((name) => name !== account.name)
+      return inOrder(before, aside ? rest : [...rest, account.name])
+    },
+  )
+}
+
+export function setStart(service: ModelService, start: 'FIRST' | 'BY_KEEPER'): Edit {
+  return serviceEdit(
+    service.name,
+    start === 'FIRST'
+      ? { ko: `${service.label} 서비스는 1번 계정부터 부릅니다.`, en: `${service.label} is now called from account 1.` }
+      : { ko: `${service.label} 계정을 Keeper마다 나눠서 씁니다.`, en: `Each Keeper now starts at its own ${service.label} account.` },
+    (before) => ({ ...before, start }),
+  )
+}
+
+export type AccountSetting =
+  | { readonly kind: 'enabled'; readonly enabled: boolean }
+  | { readonly kind: 'label'; readonly label: string }
+  | { readonly kind: 'max_concurrent'; readonly max: number }
+
+export function setAccount(account: ModelAccount, setting: AccountSetting): Edit {
+  const parts = accountSettingParts(account, setting)
+  return {
+    target: { kind: 'account', account: account.name },
+    says: parts.says,
+    draw: (settings) => settings.services.some((service) => service.accounts.some((entry) => entry.name === account.name))
+      ? {
+          ...settings,
+          services: settings.services.map((service) => ({
+            ...service,
+            accounts: service.accounts.map((entry) => (entry.name === account.name ? { ...entry, ...parts.drawn } : entry)),
+          })),
+        }
+      : null,
+    changes: () => [{ change: 'set_account', account: account.name, ...parts.body }],
+  }
+}
+
+function accountSettingParts(account: ModelAccount, setting: AccountSetting): {
+  readonly says: BilingualCopy
+  readonly drawn: Partial<ModelAccount>
+  readonly body: { readonly enabled?: boolean; readonly label?: string; readonly max_concurrent?: number }
+} {
+  switch (setting.kind) {
+    case 'enabled':
+      return {
+        says: setting.enabled
+          ? { ko: `「${account.label}」 계정을 켰습니다.`, en: `Turned on “${account.label}”.` }
+          : { ko: `「${account.label}」 계정을 껐습니다.`, en: `Turned off “${account.label}”.` },
+        drawn: { enabled: setting.enabled },
+        body: { enabled: setting.enabled },
+      }
+    case 'label':
+      return {
+        says: { ko: `계정 이름을 바꿨습니다. 새 이름은 「${setting.label}」 입니다.`, en: `Renamed the account to “${setting.label}”.` },
+        drawn: { label: setting.label },
+        body: { label: setting.label },
+      }
+    case 'max_concurrent':
+      return {
+        says: { ko: `「${account.label}」 계정은 한 번에 ${setting.max}개까지 부릅니다.`, en: `“${account.label}” now takes ${setting.max} calls at once.` },
+        drawn: { maxConcurrent: setting.max },
+        body: { max_concurrent: setting.max },
+      }
+  }
+}

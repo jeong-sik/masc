@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest'
+import { makeAccount, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
+import type { ModelCall, ModelStanding } from './model-types'
+import { askedOf, isRetry, stepState } from './standing-words'
+
+const NOW = 1_000
+const tone = (service: ReturnType<typeof makeService>, step: ReturnType<typeof makeStep>) =>
+  stepState(makeSettings({ services: [service] }), step, NOW).tone
+
+describe('a step that calls nobody', () => {
+  it('is no fault when the steps before it already call its accounts', () => {
+    const codex = makeService('codex', [makeAccount('a', 0), makeAccount('b', 1)])
+    expect(tone(codex, makeStep('codex', 'sol'))).toBe('off')
+    expect(tone(codex, makeStep('codex', 'sol', { ownAccounts: ['a'] }))).toBe('off')
+  })
+
+  it('waits for a person when it has no account that is on, or none in an order', () => {
+    const codex = makeService('codex', [makeAccount('a', 0, { enabled: false }), makeAccount('b', null)])
+    expect(tone(codex, makeStep('codex', 'sol'))).toBe('bad')
+    expect(tone(makeService('codex', [makeAccount('a', null), makeAccount('b', null)], { undecided: true }), makeStep('codex', 'sol'))).toBe('bad')
+    expect(tone(codex, makeStep('muse', 'ember'))).toBe('bad')
+  })
+
+  it('waits for a person when the server refuses its settings, whatever its accounts can do', () => {
+    const codex = makeService('codex', [makeAccount('a', 0)])
+    const calls: readonly ModelCall[] = [{ account: 'a', enabled: true, standing: null }]
+    expect(tone(codex, makeStep('codex', 'sol', { calls, refusal: 'as the server wrote it' }))).toBe('bad')
+  })
+})
+
+const heldUntil = (at: number): ModelStanding => ({ state: 'DEFERRED', cause: 'WINDOW', until: { at, by: 'PROVIDER' } })
+const lastUntil = (at: number): ModelStanding => ({ state: 'DEFERRED', cause: 'RATE', until: { at, by: 'MASC' } })
+const failed: ModelStanding = { state: 'BLOCKED', cause: 'CONNECTION', until: null }
+const spent: ModelStanding = { state: 'BLOCKED_ACCOUNT', cause: 'WINDOW', until: null }
+const signedOut: ModelStanding = { state: 'BLOCKED_ACCOUNT', cause: 'CREDENTIAL', until: null }
+
+describe('a step whose accounts do not answer', () => {
+  const state = (...standings: readonly ModelStanding[]) => {
+    const calls = standings.map((standing, index): ModelCall => ({ account: `a${index}`, enabled: true, standing }))
+    return stepState(makeSettings(), makeStep('codex', 'sol', { calls }), NOW)
+  }
+
+  it('speaks for the one that is called soonest', () => {
+    expect(state(heldUntil(NOW + 7200), heldUntil(NOW + 60))).toEqual(state(heldUntil(NOW + 60)))
+    expect(state(heldUntil(NOW + 60), lastUntil(NOW + 7200))).toEqual(state(lastUntil(NOW + 7200)))
+    expect(state(lastUntil(NOW + 60), failed)).toEqual(state(failed))
+    expect(state(signedOut, heldUntil(NOW + 60))).toEqual(state(heldUntil(NOW + 60)))
+  })
+
+  it('asks for a person only when nobody is called again without one', () => {
+    expect([state(signedOut).tone, state(signedOut, spent).tone, state(failed).tone]).toEqual(['bad', 'rest', 'rest'])
+  })
+})
+
+it('promises an answer only of an account that is ready', () => {
+  const called = (standing: ModelStanding): boolean => isRetry({ account: 'a', enabled: true, standing })
+  expect([failed, spent, lastUntil(NOW + 60)].map(called)).toEqual([true, true, true])
+  expect(called({ state: 'VERIFIED', cause: null, until: null })).toBe(false)
+  expect(called({ state: 'UNVERIFIED', cause: null, until: null })).toBe(false)
+})
+
+it('asks for a login only where there is one, and for a key elsewhere', () => {
+  const asked = (kind: 'CLIENT' | 'API', cause: ModelStanding['cause'], enabled = true) =>
+    askedOf(kind, { enabled, standing: { state: 'BLOCKED_ACCOUNT', cause, until: null } })
+  expect([asked('CLIENT', 'CREDENTIAL'), asked('API', 'CREDENTIAL'), asked('API', 'KEY_MISSING')]).toEqual(['login', 'key', 'key'])
+  expect([asked('API', 'PAYMENT'), asked('CLIENT', 'WINDOW'), asked('CLIENT', 'CREDENTIAL', false)]).toEqual([null, null, null])
+})

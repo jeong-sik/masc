@@ -1,0 +1,204 @@
+/** What a person does to the steps of an order or a job. */
+
+import type { BilingualCopy } from '../../lib/copy'
+import { setOrder, stepBody, type Change } from './changes'
+import type { Edit, Target } from './edit'
+import { orderNamed, stepsOf, type ChainRef, type ModelJob, type ModelSettings, type ModelStep } from './model-types'
+import { describeChanges, drawDescribed, drawStep, type StepDraft } from './step-draft'
+import { chainWords, modelWords } from './words'
+
+type Steps = readonly ModelStep[]
+
+/** The step a person took hold of: where it was, and what it was. */
+export interface StepAt {
+  readonly index: number
+  readonly is: string
+  /** The model it calls, when no other step of the list called it: that tells the step after somebody changed how it is called. */
+  readonly onlyOf: string | null
+}
+
+const textOf = (step: ModelStep): string => JSON.stringify(stepBody(step))
+const modelOf = (step: ModelStep): string => JSON.stringify([step.service, step.model])
+const countOf = (steps: Steps, model: string): number => steps.filter((step) => modelOf(step) === model).length
+
+/** A key for each step that stays with it when it moves. The same step twice is told apart by which one it is. */
+export function stepKeys(steps: Steps): readonly string[] {
+  const seen = new Map<string, number>()
+  return steps.map((step) => {
+    const text = textOf(step)
+    const nth = (seen.get(text) ?? 0) + 1
+    seen.set(text, nth)
+    return `${nth} ${text}`
+  })
+}
+
+export function stepAt(steps: Steps, index: number): StepAt | null {
+  const step = steps[index]
+  if (!step) return null
+  const model = modelOf(step)
+  return { index, is: textOf(step), onlyOf: countOf(steps, model) === 1 ? model : null }
+}
+
+/** Where that step is now, or -1. Somebody else may have moved it, changed how it is called, or put another in its place. */
+function locate(steps: Steps, at: StepAt): number {
+  const here = steps[at.index]
+  if (here && textOf(here) === at.is) return at.index
+  const same = steps.findIndex((step) => textOf(step) === at.is)
+  if (same !== -1 || at.onlyOf === null || countOf(steps, at.onlyOf) !== 1) return same
+  return steps.findIndex((step) => modelOf(step) === at.onlyOf)
+}
+
+/**
+ * The server says which step answers now, and it says so of the steps that are
+ * saved. That stays true of the same step in its new place, and of a step that
+ * still calls the same service.
+ */
+function answeringStep(before: Steps, after: Steps, step: number): number | null {
+  const answering = before[step]
+  if (!answering) return null
+  const moved = after.indexOf(answering)
+  if (moved !== -1) return moved
+  return after.length === before.length && after[step]?.service === answering.service ? step : null
+}
+
+function carried(holder: Pick<ModelJob, 'answersNow' | 'resumesAt'>, before: Steps, after: Steps): Pick<ModelJob, 'steps' | 'answersNow' | 'resumesAt'> {
+  const step = holder.answersNow ? answeringStep(before, after, holder.answersNow.step) : null
+  return {
+    steps: after,
+    answersNow: holder.answersNow && step !== null ? { ...holder.answersNow, step } : null,
+    resumesAt: holder.resumesAt,
+  }
+}
+
+/** A job that followed the default order has steps of its own from the first change on. */
+function drawSteps(settings: ModelSettings, chain: ChainRef, change: (steps: Steps) => Steps | null): ModelSettings | null {
+  const steps = stepsOf(settings, chain)
+  const next = steps && change(steps)
+  if (!next) return null
+  switch (chain.kind) {
+    case 'order':
+      return { ...settings, orders: settings.orders.map((order) => (order.name === chain.name ? { ...order, ...carried(order, steps, next) } : order)) }
+    case 'job':
+      return { ...settings, jobs: settings.jobs.map((job) => (job.name === chain.name ? { ...job, ...carried(job, steps, next), followsDefault: false, lacks: null } : job)) }
+  }
+}
+
+export function chainTarget(chain: ChainRef): Target {
+  switch (chain.kind) {
+    case 'order':
+      return { kind: 'order', order: chain.name }
+    case 'job':
+      return { kind: 'job', job: chain.name }
+  }
+}
+
+/** The list a target is, or `null` for a target that is not one. */
+export function chainOf(target: Target): ChainRef | null {
+  switch (target.kind) {
+    case 'order':
+      return { kind: 'order', name: target.order }
+    case 'job':
+      return { kind: 'job', name: target.job }
+    case 'seat':
+    case 'order_name':
+    case 'service':
+    case 'account':
+    case 'keepers':
+    case 'default':
+    case 'spare':
+    case 'cap':
+    case 'model':
+      return null
+  }
+}
+
+function writeChain(settings: ModelSettings, chain: ChainRef): readonly Change[] {
+  switch (chain.kind) {
+    case 'order': {
+      const order = orderNamed(settings, chain.name)
+      return order ? [setOrder(order)] : []
+    }
+    case 'job': {
+      const steps = stepsOf(settings, chain)
+      return steps ? [{ change: 'set_job', job: chain.name, steps: steps.map(stepBody) }] : []
+    }
+  }
+}
+
+function chainEdit(
+  chain: ChainRef,
+  says: BilingualCopy,
+  change: (steps: Steps, settings: ModelSettings) => Steps | null,
+  drafts: readonly StepDraft[] = [],
+): Edit {
+  return {
+    target: chainTarget(chain),
+    says,
+    draw: (settings) => {
+      const described = drawDescribed(settings, drafts)
+      return drawSteps(described, chain, (steps) => change(steps, described))
+    },
+    changes: (drawn) => [...describeChanges(drawn, drafts), ...writeChain(drawn, chain)],
+  }
+}
+
+export function moveStep(chain: ChainRef, at: StepAt, step: ModelStep, to: number): Edit {
+  const where = chainWords(chain)
+  const model = modelWords(step)
+  return chainEdit(
+    chain,
+    { ko: `${where.ko}에서 ${model.ko} 모델을 ${to + 1}번으로 옮겼습니다.`, en: `Moved ${model.en} to number ${to + 1} in ${where.en}.` },
+    (steps) => {
+      const from = locate(steps, at)
+      if (from === -1) return null
+      const rest = steps.filter((_, index) => index !== from)
+      return [...rest.slice(0, to), ...steps.slice(from, from + 1), ...rest.slice(to)]
+    },
+  )
+}
+
+export function putStep(chain: ChainRef, at: StepAt, draft: StepDraft): Edit {
+  const where = chainWords(chain)
+  const model = modelWords(draft)
+  return chainEdit(
+    chain,
+    { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장했습니다.`, en: `Saved number ${at.index + 1} of ${where.en} as ${model.en}.` },
+    (steps, settings) => {
+      const index = locate(steps, at)
+      return index === -1 ? null : steps.map((step, i) => (i === index ? drawStep(settings, draft) : step))
+    },
+    [draft],
+  )
+}
+
+/** One model by its name, several by how many they are. */
+function modelsWords(steps: readonly Parameters<typeof modelWords>[0][]): BilingualCopy {
+  const [only] = steps
+  return steps.length === 1 && only
+    ? { ko: `${modelWords(only).ko} 모델을`, en: modelWords(only).en }
+    : { ko: `모델 ${steps.length}개를`, en: `${steps.length} models` }
+}
+
+export function addSteps(chain: ChainRef, drafts: readonly StepDraft[]): Edit {
+  const where = chainWords(chain)
+  const what = modelsWords(drafts)
+  return chainEdit(
+    chain,
+    { ko: `${where.ko}에 ${what.ko} 더했습니다.`, en: `Added ${what.en} to ${where.en}.` },
+    (steps, settings) => [...steps, ...drafts.map((draft) => drawStep(settings, draft))],
+    drafts,
+  )
+}
+
+export function removeSteps(chain: ChainRef, out: readonly { readonly at: StepAt; readonly step: ModelStep }[]): Edit {
+  const where = chainWords(chain)
+  const what = modelsWords(out.map(({ step }) => step))
+  return chainEdit(
+    chain,
+    { ko: `${where.ko}에서 ${what.ko} 뺐습니다.`, en: `Removed ${what.en} from ${where.en}.` },
+    (steps) => {
+      const gone = out.map(({ at }) => locate(steps, at))
+      return gone.every((index) => index === -1) ? null : steps.filter((_, index) => !gone.includes(index))
+    },
+  )
+}

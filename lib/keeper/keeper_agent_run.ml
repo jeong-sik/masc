@@ -499,11 +499,16 @@ let resolve_turn_walk_owner
             (Runtime_account_access.No_operator_keeper keeper_name))
      | None ->
        let fleet = Keeper_turn_driver.Fleet_keeper_turn { keeper_name } in
-       (match continuation_channel with
-        | Some (Keeper_continuation_channel.Slack _) ->
-          Result.map (fun _ -> fleet) (person_of_slack_route ~keeper_name continuation_channel)
-        | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
-        | None -> Ok fleet))
+       (* An attention event can wake the Keeper without speaking for a
+          Slack user. Outgoing Slack actions still check the live route. *)
+       (match turn_kind with
+        | Turn_record.Autonomous -> Ok fleet
+        | Turn_record.Direct ->
+          match continuation_channel with
+          | Some (Keeper_continuation_channel.Slack _) ->
+            Result.map (fun _ -> fleet) (person_of_slack_route ~keeper_name continuation_channel)
+          | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _)
+          | None -> Ok fleet))
   | Runtime_account_access.Owner_disabled _ ->
     Error
       (Keeper_turn_driver.account_refused

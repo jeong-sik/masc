@@ -413,12 +413,25 @@ let dm_route ?(sender_team_id = Some team) account =
   | Error detail -> failf "the fixture route was refused: %s" detail
 ;;
 
+(* A channel message's route. The gateway leaves [sender_team_id] out of the
+   route of one that did not address the Keeper. *)
+let room_route ?sender_team_id account =
+  get
+    (Keeper_continuation_channel.slack ~sender_team_id ~team_id:(Some team)
+       ~channel_id:"C0ROOM" ~thread_ts:None ~user_id:account)
+;;
+
 (* The owner check of a queued Slack message's turn, which carries no
-   dashboard person. *)
-let turn_owner ?route keeper =
+   dashboard person, or of the turn [woken_by] rows of the queue. *)
+let turn_owner ?route ?woken_by keeper =
+  let turn_kind, wake_reason =
+    match woken_by with
+    | None -> Turn_record.Direct, Keeper_registry.Chat_request
+    | Some rows -> Turn_record.Autonomous, Keeper_registry.Woken rows
+  in
   match
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper
-      ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
+      ~turn_kind ~wake_reason:(Some wake_reason)
       ~person_caller:None ~continuation_channel:route
   with
   | Ok (Keeper_turn_driver.Person_keeper_turn { owner; _ }) ->
@@ -487,6 +500,32 @@ let operator_slack_turn_rechecks_owner () =
       (Result.is_error (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
         ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
         ~draw:(fun () -> "another-link") (proof "U0ALSOADMIN"))))
+;;
+
+let unlink_admin (t : F.t) =
+  get
+    (Authz_slack_link.unlink t.zone ~person:t.admin_user_id
+       (get (Authz_types.Slack_link_id.of_string "link-u0admin1")))
+;;
+
+(* A refused autonomous turn would leave the row that woke it in the queue,
+   to be picked and refused again on every cycle. *)
+let a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn () =
+  with_installation (fun t ->
+    let woken route =
+      turn_owner operator_keeper ~route
+        ~woken_by:[ Keeper_event_queue.Connector_attention { event_id = "event-1"; channel = route } ]
+    in
+    let unaddressed = room_route "U0ADMIN1" in
+    check string "a message that did not address the Keeper" "fleet" (woken unaddressed);
+    check string "no one speaks through its route" "refused"
+      (turn_owner ~route:unaddressed operator_keeper);
+    let asked = room_route ~sender_team_id:team "U0ADMIN1" in
+    check string "work the owner asked for" "fleet" (woken asked);
+    unlink_admin t;
+    check string "the owner left before it came due" "fleet" (woken asked);
+    check string "the disconnected owner cannot start a direct turn" "refused"
+      (turn_owner ~route:asked operator_keeper))
 ;;
 
 (* ---- who wrote: Outside_text_writer on the same zone ---- *)
@@ -1073,6 +1112,8 @@ let () =
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
         ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
         ; test_case "an Operator Keeper" `Quick operator_slack_turn_rechecks_owner
+        ; test_case "a wake with a Slack route" `Quick
+            a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn
         ] )
     ; ( "writer"
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer

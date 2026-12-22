@@ -86,7 +86,20 @@ type continuity =
   ; inode : int
   }
 
-(* [on_record] says whether the observation is also written beside its
+(* Where a line of a proved prefix starts, and the chain's link before it. *)
+type line_start =
+  { at : int
+  ; link : string
+  }
+
+(* What this process last proved of a day file: while it reads as [stamp],
+   [continuity]'s prefix is in it and no whole line lies past it. [stamp] is
+   from before the scan: one from after it would also cover a row that landed
+   between the two, and that row would not be read until the file changed
+   again. [last_row] is
+   the last row of that prefix this process scanned, or the start of the file
+   when it scanned none.
+   [on_record] says whether the observation is also written beside its
    continuity record, so a write that failed is tried again by
    the next read rather than left out until the file changes.
    [continuity] and [continuity_stamp] tie the cached observation to the
@@ -96,6 +109,7 @@ type continuity =
 type observed =
   { stamp : Unix.stats
   ; continuity : continuity
+  ; last_row : line_start
   ; continuity_stamp : Unix.stats
   ; on_record : bool
   }
@@ -113,11 +127,11 @@ let stores : (string, store) Hashtbl.t = Hashtbl.create 4
    take their synchronous fallback even when the server installed global_fs.
 
    The thread belongs to the system-thread host's domain, not the caller's.
-   A system thread shares its domain's runtime lock, and verifying a changed
-   ledger hashes its whole prefix, so a thread of the main domain would hold
-   that lock for most of the hash and keep the main scheduler, and every
-   request it serves, waiting for its turn. A pool job keeps the thread on
-   its own domain; outside Eio the work runs in place. *)
+   A system thread shares its domain's runtime lock, and verifying a ledger
+   this process has not read hashes all of it, so a thread of the main domain
+   would hold that lock for most of the hash and keep the main scheduler, and
+   every request it serves, waiting for its turn. A pool job keeps the thread
+   on its own domain; outside Eio the work runs in place. *)
 let blocking f = Systhread_host.run ~label:"keeper tool-call read index" f
 
 (* One reader at a time works on the stores. The turn is waited for here, on
@@ -132,8 +146,8 @@ let blocking f = Systhread_host.run ~label:"keeper tool-call read index" f
 let with_store f = Cross_context_mutex.with_lock store_lock (fun () -> blocking f)
 
 (* [generation] names one continuous append run of a file. A rewrite or
-   shrink that keeps the same path and inode starts a new run, so a position
-   held from the old run never covers a row of the new one. *)
+   shrink that a read finds under the same path and inode starts a new run, so
+   a position held from the old run never covers a row of the new one. *)
 type position =
   { path : string; device : int; inode : int; generation : string; offset : int }
 type frontier = position list
@@ -678,6 +692,7 @@ let same_observed_file (left : Unix.stats) (right : Unix.stats) =
   && left.st_kind = right.st_kind && left.st_size = right.st_size
   && left.st_mtime = right.st_mtime && left.st_ctime = right.st_ctime
 let empty_digest = Agent_core_sha256.(to_hex (digest_string ""))
+let file_start = { at = 0; link = empty_digest }
 
 (* The witness is a chain over complete lines: a line's link is SHA-256 of the
    previous link's hex, the line, and its newline. The hash takes the three
@@ -782,6 +797,7 @@ let prefix_read_bytes = 65536
 (* Prefix verification runs in the index's blocking worker. Changed files
    require content evidence even for ordinary appends; filesystem timestamps
    alone cannot distinguish an append from a rewritten prefix plus growth.
+   {!reread_start} says how much of it a file needs.
 
    The ledger is read through one buffer, and each line's bytes go to its link
    as they arrive, so the chain [extend_digest] defines comes out without a
@@ -841,21 +857,39 @@ let fold_indexed_lines channel ~from ~init ~f =
     | exception End_of_file -> acc, offset in
   loop init
 
-let prefix_matches ~before path (held : continuity) =
+(* Whether the lines from [start] on still lead to [digest] at [until]. *)
+let still_reads ~before path ~start ~until digest =
   match
     with_ledger_file ~before path (fun channel ->
-      digest_prefix channel ~from:0 ~until:held.boundary empty_digest)
+      digest_prefix channel ~from:start.at ~until start.link)
   with
-  | Read digest -> Read (Option.equal String.equal digest (Some held.prefix_digest))
+  | Read found -> Read (Option.equal String.equal found (Some digest))
   | Left_its_path -> Left_its_path
   | Two_identities -> Two_identities
+
+(* Where to read a file from to see that it still holds what was proved at
+   [earlier]. The ledger is append-only, so a file that grew is read from the
+   last row proved: one that was cut and grew again does not hold that row
+   there. A file that changed without growing was not appended to, and is read
+   from its first byte.
+
+   On 2026-12-22 every read after an append read the whole file again, up to
+   the 16 MiB it rotates at: in 120 s of the live server 76 reads took 57.9 s,
+   the slowest tenth 2.7 s or more each, and every other read waited. *)
+let reread_start ~(earlier : Unix.stats) ~(now : Unix.stats) last_row =
+  if now.st_size > earlier.st_size then last_row else file_start
 
 (* Where the evidence that [held]'s prefix is still the file's came from. *)
 type prefix_proof =
   | Observed_here of { on_record : bool }
       (* this process saw the file read so after proving it *)
   | Recorded  (* the observation a process recorded beside [held] *)
-  | Read_again  (* the prefix itself, hashed now *)
+  | Read_again  (* the prefix, or its last row and on, hashed now *)
+
+(* Where a test acts on a file while a read of it is under way. *)
+type scan_edge =
+  | Scan_starts
+  | Scan_ended
 
 let cursor_matches_continuity ~(before : Unix.stats) ~(cursor : cursor option) (held : continuity) =
   match cursor with
@@ -867,7 +901,12 @@ let cursor_matches_continuity ~(before : Unix.stats) ~(cursor : cursor option) (
   | None -> false
 ;;
 
-let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cursor : cursor option) =
+let advance_file
+      store
+      ~(on_scan : (scan_edge -> path:string -> unit) option)
+      ~path
+      ~(cursor : cursor option)
+  =
   let still = function
     | Read value -> value
     | Left_its_path -> raise Ledger_moved
@@ -886,19 +925,16 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
   in
   let* before = regular_now () in
   let record_path = continuity_path_cached store path in
-  let observed_match =
-    match Hashtbl.find_opt store.observations path with
-    | Some observed when same_observed_file observed.stamp before -> Some observed
-    | Some _ | None -> None
-  in
+  let last_observed = Hashtbl.find_opt store.observations path in
   (* Warm fast path: when no test hook needs a scan callback, the day file,
      its SQLite cursor, and its continuity record file all carry the exact
      identity and stats already verified in this process. Skip continuity JSON
      parsing, day-file opens, and the SQLite write transaction. *)
   let warm_fast_path =
-    match before_scan, observed_match with
+    match on_scan, last_observed with
     | None, Some observed
-      when cursor_matches_continuity ~before ~cursor observed.continuity
+      when same_observed_file observed.stamp before
+           && cursor_matches_continuity ~before ~cursor observed.continuity
            && Option.fold ~none:false ~some:(same_observed_file observed.continuity_stamp)
                 (lstat_opt record_path) ->
       Some observed
@@ -910,8 +946,6 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
       Hashtbl.replace store.observations path { observed with on_record = true };
     Ok before
   | None ->
-  let verified_observation = ref None in
-  let verified_continuity = ref None in
   let result =
     let saved_with_stamp = match load_continuity_with_stamp ~record_path path with
       | Ok saved -> saved
@@ -928,52 +962,58 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
        read: the retry would trust the record again instead of starting a new
        generation. *)
     let proof_of (held : continuity) =
+      let reads_from start =
+        still (still_reads ~before path ~start ~until:held.boundary held.prefix_digest) in
       if not (held.device = before.st_dev && held.inode = before.st_ino
               && held.boundary <= before.st_size) then None
-      else match observed_match with
+      else match last_observed with
         | Some observed when observed.continuity = held ->
-          Some (Observed_here { on_record = observed.on_record })
+          if same_observed_file observed.stamp before then
+            Some (Observed_here { on_record = observed.on_record }, observed.last_row)
+          else if reads_from (reread_start ~earlier:observed.stamp ~now:before observed.last_row)
+          then Some (Read_again, observed.last_row)
+          else None
         | Some _ | None ->
-          if cursor_continues held && recorded_observation_matches path held before then Some Recorded
-          else if still (prefix_matches ~before path held) then Some Read_again
+          if cursor_continues held && recorded_observation_matches path held before
+          then Some (Recorded, file_start)
+          else if reads_from file_start then Some (Read_again, file_start)
           else None in
     let fresh () =
       { generation = new_generation (); boundary = 0; prefix_digest = empty_digest
       ; device = before.st_dev; inode = before.st_ino } in
-    let* held, proof = match saved with
+    let* held, proof, proved_last_row = match saved with
       | None when Option.is_some cursor ->
         Hashtbl.remove store.observations path;
         raise (Continuity_unavailable ("authoritative ledger continuity is missing: " ^ path))
       | Some held ->
         (match proof_of held with
-         | Some proof -> Ok (held, Some proof)
-         | None -> Ok (fresh (), None))
-      | None -> Ok (fresh (), None) in
+         | Some (proof, last_row) -> Ok (held, Some proof, last_row)
+         | None -> Ok (fresh (), None, file_start))
+      | None -> Ok (fresh (), None, file_start) in
     (* Cold/revalidated fast path: an unchanged closed file whose prefix is
        already proved, whose byte size equals [held.boundary], and whose
        SQLite cursor already matches [held] has zero bytes to scan. Confirm
        [before] did not move and cache it without a SQLite write transaction. *)
     let unchanged_at_boundary =
-      match before_scan, proof, saved_stamp with
+      match on_scan, proof, saved_stamp with
       | None, Some proof_kind, Some continuity_stamp
         when cursor_continues held && before.st_size = held.boundary ->
         (match regular_now () with
          | Ok after when same_observed_file before after ->
-           let already_recorded =
+           let on_record =
              match proof_kind with
              | Observed_here { on_record } -> on_record
              | Recorded -> true
              | Read_again -> false
            in
-           Some (after, continuity_stamp, already_recorded)
+           Some
+             { stamp = before; continuity = held; last_row = proved_last_row; continuity_stamp
+             ; on_record }
          | Ok _ | Error _ -> None)
       | (Some _ | None), (Some _ | None), (Some _ | None) -> None
     in
     match unchanged_at_boundary with
-    | Some (after, continuity_stamp, already_recorded) ->
-      verified_observation := Some after;
-      verified_continuity := Some (held, Some continuity_stamp, already_recorded);
-      Ok ()
+    | Some _ as unchanged -> Ok unchanged
     | None ->
     let from, invalidate = match cursor with
       | Some cursor when cursor_continues held -> cursor.boundary, false
@@ -983,22 +1023,25 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
       let* () = if invalidate then delete_path store ~table:"rows" ~path else Ok () in
       let scan_digest = ref (if from = held.boundary then held.prefix_digest else empty_digest) in
       let captured_prefix = ref (if from = held.boundary then Some held.prefix_digest else None) in
+      let last_row = ref proved_last_row in
       let* boundary =
         with_stmt store.db ~operation:"insert row" insert_sql (fun insert ->
         with_stmt store.db ~operation:"insert answer source" insert_answer_source_sql (fun insert_source ->
-          Option.iter (fun hook -> hook ~path) before_scan;
+          Option.iter (fun act -> act Scan_starts ~path) on_scan;
           let pending, boundary =
             still (with_ledger_file ~before path (fun channel ->
             fold_indexed_lines
               channel ~from ~init:(Ok ())
               ~f:(fun acc ~offset ~next line ->
                 let* () = acc in
+                let here = { at = offset; link = !scan_digest } in
                 scan_digest := extend_digest !scan_digest line;
                 if next = held.boundary then captured_prefix := Some !scan_digest;
                 let* row = indexable line in
                 match row with
                 | None -> Ok ()
                 | Some (keeper, ts, execution_id, codebase, file_path, observation_invalid, answer_sources) ->
+                  last_row := here;
                   reset_stmt insert;
                   let* () = bind_text store.db ~operation:"bind row" insert 1 path in
                   let* () = bind_int store.db ~operation:"bind row" insert 2 offset in
@@ -1024,6 +1067,7 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
                       step_done store.db ~operation:"insert answer source" insert_source)
                       (Ok ()) sources)))
           in
+          Option.iter (fun act -> act Scan_ended ~path) on_scan;
           let* () = pending in
           Ok boundary))
       in
@@ -1040,25 +1084,24 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
          rests on. Every write sets mtime and ctime and no call sets ctime
          back, so a write this misses keeps the size and lands in the same
          clock tick as the change [before] already shows; the interface
-         states that limit. The same file reading otherwise has its exact
-         prefix read again. A different file at the path is a rotation that
-         landed during the scan. *)
+         states that limit. The same file reading otherwise is read again
+         from the row the proof before the scan stood on, or from its first
+         byte ([reread_start]). A different file at the path is a rotation
+         that landed during the scan. *)
       let changed = Error ("ledger changed during indexing: " ^ path) in
       let* () =
         if not (same_file before after) then raise Ledger_moved
         else if boundary > after.st_size then changed
         else if same_observed_file before after then Ok ()
         else
-          let digest =
-            still (with_ledger_file ~before path (fun channel ->
-              digest_prefix channel ~from:0 ~until:boundary empty_digest)) in
-          if Option.equal String.equal digest (Some prefix_digest) then Ok () else changed in
-      verified_observation := Some after;
+          let start = reread_start ~earlier:before ~now:after proved_last_row in
+          if still (still_reads ~before path ~start ~until:boundary prefix_digest) then Ok ()
+          else changed in
       let next = { held with boundary; prefix_digest } in
       (* The record already says this when the prefix was proved by an
          observation that is on record and the read moved nothing: same
          continuity, and the file still reads as [before]. *)
-      let already_recorded =
+      let on_record =
         (match proof with
          | Some (Observed_here { on_record }) -> on_record
          | Some Recorded -> true
@@ -1075,27 +1118,31 @@ let advance_file store ~(before_scan : (path:string -> unit) option) ~path ~(cur
             raise (Continuity_unavailable detail))
         else saved_stamp
       in
-      verified_continuity := Some (next, continuity_stamp, already_recorded);
-      with_stmt store.db ~operation:"write cursor" cursor_sql (fun stmt ->
-        let* () = bind_text store.db ~operation:"bind cursor" stmt 1 path in
-        let* () = bind_int store.db ~operation:"bind cursor" stmt 2 boundary in
-        let* () = bind_int store.db ~operation:"bind cursor" stmt 3 after.st_dev in
-        let* () = bind_int store.db ~operation:"bind cursor" stmt 4 after.st_ino in
-        let* () = bind_text store.db ~operation:"bind cursor" stmt 5 held.generation in
-        step_done store.db ~operation:"write cursor" stmt)) in
+      let+ () =
+        with_stmt store.db ~operation:"write cursor" cursor_sql (fun stmt ->
+          let* () = bind_text store.db ~operation:"bind cursor" stmt 1 path in
+          let* () = bind_int store.db ~operation:"bind cursor" stmt 2 boundary in
+          let* () = bind_int store.db ~operation:"bind cursor" stmt 3 after.st_dev in
+          let* () = bind_int store.db ~operation:"bind cursor" stmt 4 after.st_ino in
+          let* () = bind_text store.db ~operation:"bind cursor" stmt 5 held.generation in
+          step_done store.db ~operation:"write cursor" stmt)
+      in
+      Option.map
+        (fun continuity_stamp ->
+           { stamp = before; continuity = next; last_row = !last_row; continuity_stamp; on_record })
+        continuity_stamp) in
   (match result with
-   | Ok () ->
-     (match !verified_observation, !verified_continuity with
-      | Some stamp, Some (next, Some continuity_stamp, already_recorded)
-        when Option.fold ~none:false ~some:(same_observed_file stamp) (lstat_opt path)
-             && Option.fold ~none:false ~some:(same_observed_file continuity_stamp)
-                  (lstat_opt record_path) ->
-        let on_record = already_recorded || record_observation path next stamp in
-        Hashtbl.replace store.observations path
-          { stamp; continuity = next; continuity_stamp; on_record }
-      | Some _, _ | None, _ -> Hashtbl.remove store.observations path)
-   | Error _ -> Hashtbl.remove store.observations path);
-  Result.map (fun () -> before) result
+   | Ok (Some observed) ->
+     (* An append can have landed since [stamp]. The observation is kept: the
+        next read starts from its [last_row]. It is recorded for a later
+        process only while the file still reads as [stamp]. *)
+     let on_record =
+       observed.on_record
+       || (Option.fold ~none:false ~some:(same_observed_file observed.stamp) (lstat_opt path)
+           && record_observation path observed.continuity observed.stamp) in
+     Hashtbl.replace store.observations path { observed with on_record }
+   | Ok None | Error _ -> Hashtbl.remove store.observations path);
+  Result.map (fun (_ : observed option) -> before) result
 ;;
 
 let retire_missing_continuities ~ledger_dir ~expected_names =
@@ -1141,7 +1188,7 @@ let retire_missing_continuities ~ledger_dir ~expected_names =
     (List.filter managed_name entries)
 ;;
 
-let advance store ~before_scan ~paths ~cursors =
+let advance store ~on_scan ~paths ~cursors =
   let path_set =
     List.fold_left (fun acc path -> String_set.add path acc) String_set.empty paths
   in
@@ -1185,7 +1232,7 @@ let advance store ~before_scan ~paths ~cursors =
     | path :: rest ->
       let cursor = String_map.find_opt path cursor_map in
       let* file =
-        match advance_file store ~before_scan ~path ~cursor with
+        match advance_file store ~on_scan ~path ~cursor with
         | result -> result
         | exception Ledger_moved ->
           Hashtbl.remove store.observations path;
@@ -1367,7 +1414,7 @@ let map_locations ~files ~f locations =
 
 let rows_of_locations ~files locations = map_locations ~files ~f:(fun _ json -> Some json) locations
 
-let with_index_opt ~before_scan ~store:ledger ~read =
+let with_index_opt ~on_scan ~store:ledger ~read =
   with_store (fun () ->
     let ledger_dir = Dated_jsonl.base_dir ledger in
     let attempt () =
@@ -1408,7 +1455,7 @@ let with_index_opt ~before_scan ~store:ledger ~read =
                   paths
               in
               retire_missing_continuities ~ledger_dir ~expected_names;
-              let* files = advance store ~before_scan ~paths ~cursors in
+              let* files = advance store ~on_scan ~paths ~cursors in
               let reading = read ~files store in
               (* A previous read can finish after a rename and before the
                  writer recreates the current file. Every known inode may
@@ -1452,17 +1499,17 @@ let with_index_opt ~before_scan ~store:ledger ~read =
     with Continuity_unavailable detail -> Error detail)
 ;;
 
-let with_index ~store ~read = with_index_opt ~before_scan:None ~store ~read
+let with_index ~store ~read = with_index_opt ~on_scan:None ~store ~read
 
-let recent_rows_with ~before_scan ~store ?keeper_name ~n () =
+let recent_rows_with ~on_scan ~store ?keeper_name ~n () =
   if n <= 0 then Ok []
-  else with_index_opt ~before_scan ~store ~read:(fun ~files index ->
+  else with_index_opt ~on_scan ~store ~read:(fun ~files index ->
     let* locations = select_locations index ~keeper_name ~n in
     rows_of_locations ~files locations)
 ;;
 
 let recent_rows ~store ?keeper_name ~n () =
-  recent_rows_with ~before_scan:None ~store ?keeper_name ~n ()
+  recent_rows_with ~on_scan:None ~store ?keeper_name ~n ()
 ;;
 
 type window =
@@ -1690,8 +1737,13 @@ let rows_after ~store ~keeper_name ~after ~project =
 
 module For_testing = struct
   let select_execution_sql = select_execution_sql
-  let recent_rows ~before_scan ~store ?keeper_name ~n () =
-    recent_rows_with ~before_scan:(Some before_scan) ~store ?keeper_name ~n ()
+  let recent_rows ?(after_scan = fun ~path:_ -> ()) ~before_scan ~store ?keeper_name ~n () =
+    let on_scan edge ~path =
+      match edge with
+      | Scan_starts -> before_scan ~path
+      | Scan_ended -> after_scan ~path
+    in
+    recent_rows_with ~on_scan:(Some on_scan) ~store ?keeper_name ~n ()
   let empty_digest = empty_digest
   let extend_digest = extend_digest
   let digest_prefix ~path ~from ~until digest =

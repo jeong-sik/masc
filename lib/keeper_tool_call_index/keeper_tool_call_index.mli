@@ -6,18 +6,24 @@
     ledger root own generations independently of SQLite and are retired after
     the corresponding data file disappears. Changed/cold files verify their
     prefix content in the blocking worker without locking out appenders.
-    This costs O(existing prefix bytes) on a changed ledger, including ordinary
-    appends. The prefix is hashed at most once per advance, and again only when
-    the file's inode/size/mtime/ctime changed during the scan. The observation
-    a read verified is also written beside its continuity record, without
-    fsync, so a later process skips the proof for a file that still reads
-    exactly so against exactly that continuity; a missing or stale one means
-    the prefix is read again. That post-scan check and the
+    A file that grew since this process last read it is verified from the last
+    row it scanned then, so an ordinary append costs the rows it added. A file
+    this process has not scanned, or one that changed without growing, costs
+    O(existing prefix bytes). The check runs at most once per advance, and
+    again only when the file's inode/size/mtime/ctime changed during the scan.
+    The observation a read verified is also written beside its continuity
+    record, without fsync, so a later process skips the proof for a file that
+    still reads exactly so against exactly that continuity; a missing or stale
+    one means the prefix is read again. That post-scan check and the
     unchanged-observation fast path both assume the filesystem
     reports external modification of ledger and continuity files in
     inode/size/mtime/ctime; neither is byte
-    proof against metadata-preserving raw edits. Storage ownership optimization
-    is separate.
+    proof against metadata-preserving raw edits. Nor is the check of a file
+    that grew proof against an edit that leaves the last scanned row where and
+    as it was: the ledger is append-only. A row read back must still have the
+    length, Keeper, ts and execution id its index entry names. A missed edit
+    is found when a later process reads the whole prefix, and every row of the
+    file then counts as new. Storage ownership optimization is separate.
 
     There is no gate. Each read advances the index to the ledger's
     current end before it queries, so "is the index current" is not a
@@ -82,10 +88,12 @@ val recent_rows :
     the read stopped early.
 
     Advances the index over what the ledger gained since the last call, then
-    reads and validates the rows it names back out of the ledger. Replaced,
-    shortened, or same-size modified files are reindexed in full. Earlier
-    bytes of a growing inode must remain append-only; arbitrary in-place
-    rewrites followed by regrowth are outside that ledger contract.
+    reads and validates the rows it names back out of the ledger. A file that
+    was replaced or cut below what was read is reindexed in full. One that
+    changed without growing since the last read began is checked in full, and
+    reindexed when what was read is no longer there. In one that grew, an edit
+    of an earlier line is not looked for while the last row read is where it
+    was, whichever came first: the ledger is append-only.
 
     Reads take turns. An Eio caller waits for its turn as a suspended fiber:
     the wait takes no system thread, and no pool worker beyond the caller's
@@ -173,11 +181,14 @@ module For_testing : sig
   val select_execution_sql : string
   (** Exact query used by the batch reader, for query-plan regression checks. *)
   val recent_rows :
+    ?after_scan:(path:string -> unit) ->
     before_scan:(path:string -> unit) ->
     store:Dated_jsonl.t -> ?keeper_name:string -> n:int -> unit ->
     (Yojson.Safe.t list, string) result
-  (** Inject a filesystem failure after the index transaction starts. The
-      callback runs in the blocking worker and must not use Eio effects. *)
+  (** Act on a day file while a read of it is under way: [before_scan] once the
+      index transaction has started, [after_scan] once the scan has met the end
+      of the file and before the read looks at the file again. Both run in the
+      blocking worker and must not use Eio effects. *)
 
   val empty_digest : string
   val extend_digest : string -> string -> string

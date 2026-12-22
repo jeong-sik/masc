@@ -1202,6 +1202,8 @@ let test_withdrawn_delivery_stops_at_the_transport () =
      | Error (R.Staging_failed R.Delivery_withdrawn) -> true
      | Ok _ | Error _ -> false);
   check bool "channel history" true (withdrawn (R.channel_messages ~authorize ~token ~channel_id ()));
+  check bool "channel members" true
+    (withdrawn (R.conversations_members ~authorize ~token ~channel_id ~cursor:None ()));
   check bool "thread history" true
     (withdrawn (R.conversations_replies ~authorize ~token ~channel_id ~thread_ts ()));
   check bool "writer" true (withdrawn (R.users_info ~authorize ~token ~user_id:"U1" ()));

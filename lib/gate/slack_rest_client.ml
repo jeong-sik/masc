@@ -1142,10 +1142,10 @@ let parse_conversations_members_response ~status ~body =
      in
      Ok { members; next_cursor })
 
-let conversations_members ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let conversations_members ~authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~cursor () =
   build_conversations_members_request ~token ~channel_id ~cursor
-  |> call ?clock ~timeout_sec ~parse:parse_conversations_members_response
+  |> call_read ~authorize ?clock ~timeout_sec ~parse:parse_conversations_members_response
 
 (* ---- Private file download (files:read) & SSRF guard ---- *)
 

@@ -791,6 +791,7 @@ val parse_conversations_members_response :
     tests. [ok=true] without a list of string [members] is [Other]. *)
 
 val conversations_members :
+  authorize:(unit -> bool) ->
   ?clock:_ Eio.Time.clock ->
   ?timeout_sec:float ->
   token:string ->
@@ -798,7 +799,9 @@ val conversations_members :
   cursor:string option ->
   unit ->
   (conversations_members_ok, error) result
-(** One page of a conversation's member user ids. A token without the
+(** One page of a conversation's member user ids. Check [authorize] before
+    each attempt, including after a wait, and before returning the page.
+    A token without the
     conversation kind's read scope gets [missing_scope] as a typed
     {!Slack_api} error. A rate limit is waited out once as {!send} does
     with [Wait_once]. *)

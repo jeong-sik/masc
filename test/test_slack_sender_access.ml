@@ -997,6 +997,16 @@ let a_queued_operation_cannot_cross_registrations () =
     refused "emojis" [ mode "emojis" ];
     refused "local history" [ mode "local" ];
     refused "default history" [];
+    let post =
+      Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+        ~config ~meta ~continuation_channel:old
+        ~args:(`Assoc [ "surface", `String "slack"; channel; "content", `String "hello"
+                     ; "mention_user_ids", `List [ `String "U0SILENT" ] ])
+        ()
+    in
+    check bool "the old turn cannot look up a member through the replacement app" true
+      (post.disposition = Tool_result.Failed Tool_result.Policy_rejection
+       && post.failure_effect_disposition = Tool_result.Proven_pre_effect);
     install "A0OPERATOR";
     check_route "after restoring the first app" false old;
     check_route "restored" true (dm_route t keeper account))

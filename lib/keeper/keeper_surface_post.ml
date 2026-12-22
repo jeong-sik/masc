@@ -461,6 +461,10 @@ let slack_mentionable ?(additional_user_ids = []) ~channel_id ~thread_ts ~asker 
   |> Roster_set.add asker
   |> Roster_set.elements
 
+type 'error mention_refusal =
+  | Outside_roster of string
+  | Member_lookup_failed of 'error
+
 let validate_user_mentions_against_roster
     ?(additional_user_ids = []) ?slack_channel_members ~target ~messages mention_user_ids =
   if mention_user_ids = [] then Ok ()
@@ -476,9 +480,10 @@ let validate_user_mentions_against_roster
     in
     let reject ?(reason = "") ids =
       Error
-        (Printf.sprintf
-           "mention_user_ids are not in the current participant roster for the resolved target: %s%s"
-           (String.concat ", " ids) reason)
+        (Outside_roster
+           (Printf.sprintf
+              "mention_user_ids are not in the current participant roster for the resolved target: %s%s"
+              (String.concat ", " ids) reason))
     in
     match List.filter (fun id -> not (is_allowed id)) mention_user_ids with
     | [] -> Ok ()
@@ -493,8 +498,7 @@ let validate_user_mentions_against_roster
             (match List.filter (fun id -> not (List.mem id members)) missing with
              | [] -> Ok ()
              | _ :: _ as outside -> reject ~reason:" (nor members of the channel)" outside)
-          | Error reason ->
-            reject ~reason:("; the channel's members could not be read: " ^ reason) missing)
+          | Error reason -> Error (Member_lookup_failed reason))
        | To_slack _, None
        | (To_native _ | To_dashboard | To_discord _), (Some _ | None) -> reject missing)
 

@@ -11,19 +11,33 @@ let error_to_string = function
 ;;
 
 let window ?previous_row_wanted ~prefix path ~from ~rows_per_read =
+  let failed error =
+    Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
+  in
+  let read : Fs_compat.Private_jsonl_window.t option -> _ = function
+    | None -> Error Moved
+    | Some Window_missing when Option.is_some prefix -> Error Moved
+    | Some ((Window_present _ | Window_missing) as window) -> Ok window
+  in
+  (* The rows that were read are the answer either way. *)
+  let not_settled failure =
+    Log.Keeper.warn
+      "rows read; descriptor settlement failed path=%s: %s"
+      path
+      (Fs_compat.private_jsonl_operation_failure_to_string failure)
+  in
   match
     Fs_compat.read_private_jsonl_window_if_prefix_locked_result ?previous_row_wanted path
       ~prefix:(Option.value ~default:"" prefix) ~from ~max_rows:rows_per_read
   with
-  | Fs_compat.Private_file_failed error
-  | Fs_compat.Private_file_failed_with_cleanup_failure { error; _ } ->
-    Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
-  | Fs_compat.Private_file_succeeded window
-  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = window; _ } ->
-    (match window with
-     | None -> Error Moved
-     | Some Window_missing when Option.is_some prefix -> Error Moved
-     | Some ((Window_present _ | Window_missing) as window) -> Ok window)
+  | Fs_compat.Private_file_succeeded window -> read window
+  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = window; cleanup_failure } ->
+    not_settled cleanup_failure;
+    read window
+  | Fs_compat.Private_file_failed error -> failed error
+  | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
+    not_settled cleanup_failure;
+    failed error
 ;;
 
 type ('acc, 'stop) step =

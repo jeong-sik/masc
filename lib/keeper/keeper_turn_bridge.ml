@@ -316,9 +316,9 @@ let last_settled_turn ~client_kind ~runtime_id ~session_id entries =
 
 (* ---- The turn log, read as the turns of one trace ---- *)
 
-(* A turn the log closed. [opened_at] is the mark its [Opened] line took. That
-   line is written before the turn dispatches, so every history line of the
-   turn lies after it. *)
+(* A turn the log closed. Every history line it still has lies after
+   [opened_at]. That is the mark its [Opened] line took, before the turn
+   dispatched, unless its session was deleted while it was open. *)
 type closed_turn =
   { turn_ref : Ids.Turn_ref.t
   ; opened_at : Keeper_turn_log.mark
@@ -352,6 +352,18 @@ let scan_point scan (line : Keeper_turn_log.line) =
   | Moves_nothing -> scan.point
 ;;
 
+(* A deleted session starts its files again. What a turn that is open writes
+   afterwards lies before the bytes it opened at. *)
+let lines_lie_after ~(opened_at : Keeper_turn_log.mark) (reset_to : Keeper_turn_log.mark) =
+  if String.equal opened_at.session reset_to.session
+  then
+    { opened_at with
+      history_bytes = Int.min opened_at.history_bytes reset_to.history_bytes
+    ; internal_bytes = Int.min opened_at.internal_bytes reset_to.internal_bytes
+    }
+  else opened_at
+;;
+
 (* A [Closed] closes the turn [open_turn] names: {!Keeper_turn_log.step}
    accepts no other. *)
 let turn_scan_step scan (line : Keeper_turn_log.line) =
@@ -378,9 +390,18 @@ let turn_scan_step scan (line : Keeper_turn_log.line) =
        ; events_rev = Turn_closed { turn; after } :: scan.events_rev
        })
   | Reset { cause; after; _ } ->
-    if Keeper_turn_log.counts_as_restart cause
-    then { scan with events_rev = History_reset { trace_id = after.trace } :: scan.events_rev }
-    else { scan with events_rev = History_recovered { trace_id = after.trace } :: scan.events_rev }
+    let reset =
+      if Keeper_turn_log.counts_as_restart cause
+      then History_reset { trace_id = after.trace }
+      else History_recovered { trace_id = after.trace }
+    in
+    { scan with
+      open_turn =
+        Option.map
+          (fun (turn_ref, opened_at) -> turn_ref, lines_lie_after ~opened_at after)
+          scan.open_turn
+    ; events_rev = reset :: scan.events_rev
+    }
 ;;
 
 (* What the turn that opens at the first of [lines] did: its events and those

@@ -99,8 +99,8 @@ val fold_from_decoded
     row or until [f] stops. A reader whose answer lies near the end reads that
     far and no more. [row_end] is where the complete rows ended at an earlier
     read, so rows appended since are not seen. [prefix] is the start of the
-    file at that read: every read checks it, and a file cut below [row_end] or
-    put in this one's place is [Moved]. *)
+    file at that read. Every read checks it, so a file put in this one's place
+    is [Moved], and so is a file cut before a row that is still to be read. *)
 val fold_back_decoded
   :  string
   -> prefix:string

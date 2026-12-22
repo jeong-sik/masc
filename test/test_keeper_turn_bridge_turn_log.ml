@@ -421,6 +421,8 @@ let test_a_tail_bridges_as_the_whole_history =
   @@ fun base_path ->
   let history = history base_path in
   start base_path;
+  (* The log is read back to here. *)
+  close_turn ~own:saved_head ~after:(mark_at 2) base_path 90 Turn_log.Completed;
   ask history 1;
   reply history 1;
   answered base_path 1;
@@ -496,6 +498,7 @@ let test_a_recovering_purge_sends_a_tail_to_the_whole_history =
   @@ fun base_path ->
   let history = history base_path in
   start base_path;
+  close_turn ~own:saved_head ~after:(mark_at 2) base_path 90 Turn_log.Completed;
   ask history 1;
   reply history 1;
   answered base_path 1;
@@ -606,6 +609,7 @@ type written =
   { opened : int
   ; closed : int
   ; asked : int
+  ; replied : int
   }
 
 (* A turn as it writes itself: [Opened], what was said, the ledger line when
@@ -614,7 +618,7 @@ let write_turn ?baseline ?client ?(own = []) base_path n =
   let baseline = Option.value baseline ~default:(mark_now base_path) in
   let opened = add_log_line base_path (opened_line ~turn_ref:(turn n) ~baseline) in
   let asked = say base_path Keeper_turn_fragments.Main ~role:"user" n (Printf.sprintf "ask %d" n) in
-  let (_ : int) =
+  let replied =
     say base_path Keeper_turn_fragments.Internal ~role:"assistant" n (Printf.sprintf "reply %d" n)
   in
   Option.iter (fun session -> answered ?session base_path n) client;
@@ -622,7 +626,15 @@ let write_turn ?baseline ?client ?(own = []) base_path n =
     add_log_line base_path
       (closed_line ~opened ~after:(mark_now base_path) ~own Turn_log.Completed)
   in
-  { opened; closed; asked }
+  { opened; closed; asked; replied }
+;;
+
+let delete_session_files base_path =
+  List.iter
+    (fun file ->
+       let path = history_path base_path file in
+       if Sys.file_exists path then Sys.remove path)
+    [ Keeper_turn_fragments.Main; Keeper_turn_fragments.Internal ]
 ;;
 
 (* The line that starts at [at], made one that does not decode. *)
@@ -656,6 +668,7 @@ let test_only_a_line_that_is_read_refuses =
   let base_path, first, (_ : written), (_ : written) = record "before-the-save" in
   spoil (log_path base_path) ~at:first.closed;
   spoil (history_path base_path Keeper_turn_fragments.Main) ~at:first.asked;
+  spoil (history_path base_path Keeper_turn_fragments.Internal) ~at:first.replied;
   check (list string) "broken lines before the last save" carried
     (bridged_texts base_path ~existing_messages:[]);
   let base_path, (_ : written), saved, (_ : written) = record "the-save" in
@@ -703,6 +716,32 @@ let test_a_mark_says_where_the_history_is_read_from =
   | Error (Bridge.Fragment_store_unreadable { file = Keeper_turn_fragments.Main; _ }) -> ()
   | Error error -> fail (Bridge.bridge_load_error_to_string error)
   | Ok (_ : Agent_core.Types.message list) -> fail "a mark past the end of the file was read"
+;;
+
+(* Deleting the session while a turn is open starts its files again: the turns
+   after it write where the open one's mark no longer says. *)
+let test_a_session_deleted_under_an_open_turn =
+  with_workspace
+  @@ fun base_path ->
+  let (_ : int) = start_record base_path in
+  let (_ : written) = write_turn ~own:saved_head base_path 1 in
+  let before = mark_now base_path in
+  let opened = add_log_line base_path (opened_line ~turn_ref:(turn 2) ~baseline:before) in
+  let (_ : int) = say base_path Keeper_turn_fragments.Main ~role:"user" 2 "ask 2" in
+  answered base_path 2;
+  delete_session_files base_path;
+  let after = mark_now base_path in
+  let (_ : int) =
+    add_log_line base_path
+      (Turn_log.Reset
+         { at = 4.0; cause = Turn_log.Announced Turn_log.Cleared; before; after; closed_before = [] })
+  in
+  let (_ : int) =
+    add_log_line base_path (closed_line ~opened ~after ~own:[] Turn_log.Close_missing)
+  in
+  let (_ : written) = write_turn ~client:(Some session_a) base_path 3 in
+  check (list string) "what the new files hold" [ "ask 3"; "reply 3" ]
+    (bridged_texts base_path ~existing_messages:[])
 ;;
 
 (* (i) The turn that settles the answer can lie more lines back than one
@@ -844,11 +883,22 @@ let check_random_record base_path ~seed ~turns ~agent_core_in =
     then (
       let mine = not (one_in 4) in
       let recovered = one_in 3 in
-      let cause = if recovered then Turn_log.Announced Turn_log.Recovered else Turn_log.Unannounced in
+      let before = mark_now base_path in
+      let deleted = mine && (not recovered) && one_in 2 in
+      if deleted
+      then (
+        delete_session_files base_path;
+        Hashtbl.reset said_rev);
+      let cause =
+        if recovered
+        then Turn_log.Announced Turn_log.Recovered
+        else if deleted
+        then Turn_log.Announced Turn_log.Cleared
+        else Turn_log.Unannounced
+      in
       let (_ : int) =
         log
-          (Turn_log.Reset
-             { at = 4.0; cause; before = mark_now base_path; after = mark_of ~mine; closed_before = [] })
+          (Turn_log.Reset { at = 4.0; cause; before; after = mark_of ~mine; closed_before = [] })
           (if mine && not recovered then Some Restarts else None)
       in
       ());
@@ -939,6 +989,8 @@ let () =
         ; test_case "only a line that is read refuses" `Quick test_only_a_line_that_is_read_refuses
         ; test_case "a mark says where the history is read from" `Quick
             test_a_mark_says_where_the_history_is_read_from
+        ; test_case "a session deleted under an open turn" `Quick
+            test_a_session_deleted_under_an_open_turn
         ; test_case "the answer lies past one locked read" `Quick
             test_the_answer_lies_past_one_locked_read
         ; test_case "an answer is the one the whole record gives" `Quick

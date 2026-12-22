@@ -498,8 +498,9 @@ let event_queue_store =
 (* Preflight uses the production decoders for the per-Keeper turn log,
    Memory commit log, official-client turn fragments, and the Memory OS
    sidecars beside the snapshot. What follows a file's last line break is an
-   append a crash cut short. The next durable append trims it, so it counts
-   as no row and no refusal. *)
+   append a crash cut short, and the next durable append trims it. The turn
+   log and the fragments do not count it, as a row or as a refusal; the Memory
+   OS events reader decodes it like any other row. *)
 (* Journals and checkpoint locks live beside these directories. Their names
    do not make them stores; inspect the entry itself without following links. *)
 let store_directories ?(include_metadata_owners = false) root =
@@ -664,7 +665,7 @@ let turn_fragment_store =
                                     report
                                     (Error
                                        (Printf.sprintf
-                                          "%s line at %d: %s"
+                                          "%s offset %d: %s"
                                           path
                                           offset
                                           (Keeper_turn_fragments.read_error_to_string

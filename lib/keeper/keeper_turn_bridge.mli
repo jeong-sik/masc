@@ -13,10 +13,12 @@
 
     The turn log is read from its end back to the turn that settles the
     answer: the last one with an Agent Core save of the head or a counted
-    reset, or the resumed session's cursor. The history files are read from
-    where they ended when the first turn to carry opened. The lines before
-    change nothing and are not read, so a turn's start costs what the turns
-    since then left, not the Keeper's whole record.
+    reset, or the resumed session's cursor. A log with no such turn is read
+    whole. The history files are read from where they ended when the first
+    turn to carry opened. The lines before change nothing and are not read, so
+    of these files a turn's start reads what the turns since then left. The
+    ledger is read whole: one short line for each turn an official client
+    ever answered.
 
     A turn log line that is read and does not decode or breaks the order, a
     ledger line that does not decode, and a history line that cannot be read

@@ -1614,7 +1614,7 @@ builder 는 요청을 만들 때 자기 시작점을 메모리에 적어 둔다.
 **Agent Core 가 이어받을 때 붙이는 턴.** 턴의 trace 는 `Opened.turn_ref` 의 trace 이고, 이 trace 의 턴만 본다. 닫힌 차례대로 아래 규칙을 따른다.
 
 - 장부에 있는 턴이 닫히면 목록 끝에 넣는다. outcome 은 가리지 않는다. 오류로 끝난 턴의 입력과 이미 부른 tool 도 붙는다.
-- 장부에 없는 턴이 `Completed` 로 닫히거나 `own` 이 메시지를 가리키면 목록을 비운다. Agent Core 의 저장이 head 를 썼고, 그 저장은 앞서 붙인 메시지까지 담았다. 옛 규칙의 `Atom_history` 와 `Empty_atom_history` 다.
+- 장부에 없는 턴이 `Completed` 나 `Rolled_over` 로 닫히거나 `own` 이 메시지를 가리키면 목록을 비운다. Agent Core 의 저장이 head 를 썼고, 그 저장은 앞서 붙인 메시지까지 담았다. 옛 규칙의 `Atom_history` 와 `Empty_atom_history` 다.
 - 장부에 없는 턴이 다른 outcome 으로 닫히면 목록을 그대로 둔다. 닫는 저장 전에 끝난 Agent Core 턴이다. 옛 색인은 이 턴에 줄을 쓰지 않았다. `Stale_save` 도 여기 든다. 옛 규칙의 `Stale_noop` 이다.
 - 센 `Reset`(§11.2 의 셈)은 목록을 비운다. `Reset` 의 trace 는 `after.trace` 다. 옛 규칙의 `History_restarted` 다.
 - 지금 이력에 그 턴의 표시(`masc.bridged_turn_ref`)가 있으면 넣지 않는다. 같은 턴은 한 번만 넣는다.
@@ -1626,12 +1626,12 @@ builder 는 요청을 만들 때 자기 시작점을 메모리에 적어 둔다.
 
 - 그 열쇠의 마지막 장부 줄이 가리키는 턴이 cursor 턴이다.
 - 턴 기록에서 `Opened.turn_ref` 가 cursor 턴인 마지막 줄을 찾는다. 끝에서부터 거꾸로 읽고 그 줄에서 멈춘다. 그 뒤에 닫힌 이 trace 의 턴을 모은다. cursor 턴은 뺀다.
-- 넘기는 턴은 장부에 있는 턴, `Completed` 나 `Stale_save` 로 닫힌 턴, `own` 이 메시지를 가리키는 턴이다. 옛 색인이 줄을 쓰던 턴이다. 닫는 저장 전에 끝난 Agent Core 턴은 넘기지 않는다.
+- 넘기는 턴은 장부에 있는 턴, `Completed`·`Rolled_over`·`Stale_save` 로 닫힌 턴, `own` 이 메시지를 가리키는 턴이다. 옛 색인이 줄을 쓰던 턴이다. 닫는 저장 전에 끝난 Agent Core 턴은 넘기지 않는다.
 - 센 `Reset` 은 모은 것을 비운다.
 - 열쇠에 장부 줄이 없으면 넘기는 글이 없다. 그 session 이 무엇을 이미 갖고 있는지 모르니 trace 전체를 싣지 않는다.
 - cursor 턴이 턴 기록에 없으면 거절한다(`Cursor_turn_not_in_log`). 어디서부터 모을지 모른다. 그 턴은 글 없이 돌고 이유가 로그에 남는다.
 
-**history 파일은 어디부터 읽나.** 붙일 첫 턴의 `Opened` 줄이 적은 표시(`baseline`)의 `history_bytes` 와 `internal_bytes` 부터 읽는다. 턴은 `Opened` 를 쓴 뒤에 제 줄을 쓴다. 그래서 그 앞에는 붙일 턴의 줄이 없다. 표시의 `session` 이 이 trace 가 아니면 다른 파일을 잰 값이니 처음부터 읽는다. 운영 디스크에서 Keeper 58 을 재면(2026-12-22) 턴 기록 134.6MB 가운데 11.5MB, history 파일 336.8MB 가운데 30.4MB 가 답에 쓰인다.
+**history 파일은 어디부터 읽나.** 붙일 첫 턴의 `Opened` 줄이 적은 표시(`baseline`)의 `history_bytes` 와 `internal_bytes` 부터 읽는다. 턴은 `Opened` 를 쓴 뒤에 제 줄을 쓴다. 그래서 그 앞에는 붙일 턴의 줄이 없다. 표시의 `session` 이 이 trace 가 아니면 다른 파일을 잰 값이니 처음부터 읽는다. 턴이 열린 채 그 session 을 지우면 파일이 새로 시작한다. 그러면 `Reset` 의 `after` 와 견주어 더 앞선 자리부터 읽는다. 운영 디스크에서 Keeper 58 을 재면(2026-12-22) 턴 기록 134.6MB 가운데 11.5MB, history 파일 336.8MB 가운데 30.4MB 가 답에 쓰인다.
 
 **읽지 못하는 줄.** 읽은 턴 기록에 해석되지 않는 줄이나 순서(§5.2 끝)가 틀린 줄이 있으면 거절한다. 건너뛰지 않는다. 장부와 history 파일도 같다. 표시한 자리에서 history 줄이 시작하지 않아도 거절한다. 멈춘 자리 앞의 줄은 읽지 않으니 거기 깨진 줄은 다리를 막지 않는다. 거절이면 다리는 아무것도 붙이지 않고 이유를 로그에 남긴다. 턴은 그대로 돈다.
 

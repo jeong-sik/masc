@@ -712,6 +712,77 @@ let test_only_the_named_reviewer_reviews () =
       check int "still no review ran" 0 !reviews))
 ;;
 
+let guest_answer_case ~review_drive ~pool ~base_path () =
+  Run.For_testing.review_guest_answer ~review_drive ~reviewer:(reviewer ())
+    ~reviewer_host:(fun () -> review_host) ~pool ~base_path ~config_dir:None ~patch_id
+    ~event:"GUEST WORDS" ~draft:"ANSWER" ~record_tool_call:ignore
+;;
+
+(* The Keeper's own turn wrote a guest answer, so only the reviewer runs. It
+   is told what the guest wrote and the answer, and the answer leaves on one
+   pass alone. *)
+let test_a_guest_answer_needs_one_pass () =
+  with_temp_dir "patch-walk-guest-answer-" (fun base_path ->
+    Eio_main.run (fun _env ->
+      let pool = Run.For_testing.pool ~max_concurrent:1 in
+      let ends review_drive =
+        outcome_label (guest_answer_case ~review_drive ~pool ~base_path ()).Run.outcome
+      in
+      let seen = ref [] in
+      check string "one pass" "answered_reviewed ANSWER"
+        (ends (fun ~workspace ~system_prompt ~goal ~tools ->
+           seen := (goal, tool_names tools) :: !seen;
+           judging [ pass ] ~workspace ~system_prompt ~goal ~tools));
+      (match !seen with
+       | [ goal, tools ] ->
+         check (list string) "the reviewer holds the verdict tool alone" [ Verdict.name ] tools;
+         List.iter
+           (fun text ->
+              check bool ("the reviewer is told " ^ text) true
+                (String_util.contains_substring goal text))
+           [ "GUEST WORDS"; "ANSWER" ]
+       | [] | _ :: _ :: _ -> fail "the reviewer runs once");
+      check string "one block" "blocked private_record"
+        (ends (judging [ block "private_record" ]));
+      check string "no verdict" "failed review_no_verdict" (ends (judging []));
+      check string "two passes" "failed review_many_verdicts" (ends (judging [ pass; pass ]));
+      check (list string) "no run base is left" [] (entries (runs_dir ~base_path))))
+;;
+
+(* Walks and the reviews of guest answers share the slots. *)
+let test_a_guest_answer_waits_for_a_slot () =
+  with_temp_dir "patch-walk-guest-answer-pool-" (fun base_path ->
+    Eio_main.run (fun _env ->
+      let pool = Run.For_testing.pool ~max_concurrent:1 in
+      let walk_started, set_walk_started = Eio.Promise.create () in
+      let release_walk, set_release_walk = Eio.Promise.create () in
+      let walking ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
+        Eio.Promise.resolve set_walk_started ();
+        Eio.Promise.await release_walk;
+        Ok (Some "walked")
+      in
+      let review_started = ref false in
+      let reviewing ~workspace ~system_prompt ~goal ~tools =
+        review_started := true;
+        judging [ pass ] ~workspace ~system_prompt ~goal ~tools
+      in
+      Eio.Switch.run (fun sw ->
+        let walked =
+          Eio.Fiber.fork_promise ~sw (fun () -> run_case ~drive:walking ~pool ~base_path ())
+        in
+        Eio.Promise.await walk_started;
+        let reviewed =
+          Eio.Fiber.fork_promise ~sw
+            (fun () -> guest_answer_case ~review_drive:reviewing ~pool ~base_path ())
+        in
+        for _ = 1 to 20 do Eio.Fiber.yield () done;
+        check bool "the review waits for the walk" false !review_started;
+        Eio.Promise.resolve set_release_walk ();
+        ignore (Eio.Promise.await_exn walked : Run.finished);
+        check string "it ran after the walk" "answered_reviewed ANSWER"
+          (outcome_label (Eio.Promise.await_exn reviewed).Run.outcome))))
+;;
+
 (* The reviewer runs on its own host with its own instructions and memory.
    It is told the event and the draft in the user message, each escaped, and
    holds the verdict tool and its own lookups: never the walk's. *)
@@ -781,6 +852,8 @@ let () =
         ; test_case "only one pass sends the draft" `Quick test_only_one_pass_sends_the_draft
         ; test_case "only the named reviewer reviews" `Quick test_only_the_named_reviewer_reviews
         ; test_case "what a reviewer is given" `Quick test_what_a_reviewer_is_given
+        ; test_case "a guest answer needs one pass" `Quick test_a_guest_answer_needs_one_pass
+        ; test_case "a guest answer waits for a slot" `Quick test_a_guest_answer_waits_for_a_slot
         ] )
     ]
 ;;

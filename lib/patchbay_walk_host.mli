@@ -62,13 +62,21 @@ type ground = {
     Keeper_patch_walk_run.finished;
       (** The walk, and its review when it names a reviewer and answered
           ({!Keeper_patch_walk_run.run}). *)
+  review_guest_answer :
+    patch_id:string ->
+    reviewer:Keeper_patch_walk_run.reviewer ->
+    event:string ->
+    draft:Keeper_patch_walk_run.answer ->
+    record_tool_call:(Keeper_patch_walk_tools.call -> unit) ->
+    Keeper_patch_walk_run.finished;
+      (** The review of an answer no walk wrote
+          ({!Keeper_patch_walk_run.review_guest_answer}). *)
 }
 
 val live_ground : config:Workspace.config -> (ground, string) result
-(** The server's: its root switch, {!Keeper_patch_walk_memory.read}, and
-    {!Keeper_patch_walk_run.run} with one pool for every walk of this
-    process. [Error] when no server switch takes
-    work. *)
+(** The server's: its root switch, {!Keeper_patch_walk_memory.read}, and the
+    runs of {!Keeper_patch_walk_run} with one pool for every walk and review
+    of this process. [Error] when no server switch takes work. *)
 
 val dispatch_run :
   ground:(unit -> (ground, string) result) ->
@@ -104,42 +112,34 @@ val dispatch_run :
     - [Not_delivered No_pointer]: the event carries no pointer. [ground] is
       not asked. *)
 
-val reviewed_answer :
+val guest_answer :
   ground:(unit -> (ground, string) result) ->
   config:Workspace.config ->
-  exits:exits ->
   patch_id:string ->
-  walk:Patchbay_walks.walk ->
   reviewer:Patchbay_walks.reviewer ->
-  event_id:string ->
+  operation_id:string ->
   event:string ->
-  (string, string) result
-(** Runs [walk] on the text of [event] in the caller's fiber and gives the
-    answer its review passed, for a caller that keeps its own record of the
-    event and sends the answer itself: a Slack guest's message, which its
-    guest inbox claims, answers and takes up after a restart (RFC
-    a-patch-cable-runs-a-named-keeper-walk §3.9). No receipt is written and
-    no answer is stored, so the same event given twice runs twice.
+  draft:string ->
+  string Patch_walk_laws.outcome
+(** What becomes of [draft], the answer the Keeper's turn [operation_id] wrote
+    to a Slack guest, on its way out by a guest answer cable of the patch
+    [patch_id] (RFC a-slack-guest-turn-passes-through-patchbay-jacks §3.6).
+    [reviewer] is the walk that cable names, and
+    {!Patch_walk_laws.guest_answer_outcome} decides:
+    - [Not_reviewed]: [Answered draft]. [ground] is not asked.
+    - [Reviewed_by]: that walk reviews the draft in the caller's fiber, told
+      [event], what the guest wrote. Only [Answered_reviewed draft] lets it
+      go. A review that could not run, because [ground] gave none or the
+      memory of the reviewer's host did not read, or that raised, is
+      [Failed Review_error].
 
-    [Error] says why there is no such answer, for the log. A walk that names
-    no reviewer is one: its answer is never given. A blocked draft is not in
-    the reason.
+    A review cancelled with the caller's fiber has no end: what it raised is
+    raised on.
 
-    A walk that was blocked, failed or raised also sends its end on the patch's
-    [out.blocked] or [out.failed] cables, as the patch stands when the walk
-    ends. That is tried once: an end a receiver could not take then is
-    logged and lost. The event sent carries the same id for the same
-    [event_id], so a receiver that took it from an earlier run finds it
-    again. When no walk ran, because [ground] gave none or a memory could
-    not be read, no cable rings.
-
-    A walk cancelled with the caller's fiber has no end: what it raised, be it
-    [Cancelled] or an exception of its own, is raised on and no cable rings.
-    The caller then runs the event again.
-
-    Each tool call is written to [calls.jsonl] as {!dispatch_run} writes it,
-    in the folder the patch, the walk and [event_id] name. {!prune} removes
-    that folder [retention_days] after it last changed. *)
+    No receipt is written, and neither text is kept. A lookup of the reviewer
+    is written to [calls.jsonl] as {!dispatch_run} writes one. The laws give a
+    guest answer's reviewer no tool that sends outside, and there is no
+    other yet. *)
 
 val publish_owed :
   ground:(unit -> (ground, string) result) ->

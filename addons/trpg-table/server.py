@@ -238,10 +238,10 @@ def act_result(answer: dict[str, object]) -> dict[str, object]:
 
 
 class Worker:
-    def __init__(self, state: Path, prompts: Prompts, max_reply_bytes: int,
+    def __init__(self, campaigns: Campaigns, prompts: Prompts, max_reply_bytes: int,
                  screen: Callable[[], dict[str, object]]):
         self.max_reply_bytes = max_reply_bytes
-        self.flow = Flow(Campaigns(state), prompts, self.fits, self.holds)
+        self.flow = Flow(campaigns, prompts, self.fits, self.holds)
         self.context: dict[str, object] | None = None
         self.screen = screen
 
@@ -618,7 +618,8 @@ def main() -> None:
     manifest = tomllib.loads((HERE / "lane.toml").read_text(encoding="utf-8"))
     resources = cast(dict[str, object], manifest["resources"])
     # A new name each start: a page that followed the worker before this one starts over.
-    frames = Frames(options.state_dir, secrets.token_hex(8))
+    campaigns = Campaigns(options.state_dir)
+    frames = Frames(campaigns, secrets.token_hex(8))
     frames.refresh()
     watch = Watch(frames, options.screen_port, time.time)
     watch.start()
@@ -627,7 +628,7 @@ def main() -> None:
         raise LogError(problem)
     prompts = Prompts(template_of((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
                       draws.prompt_of((HERE / "prompts" / "draw.md").read_text(encoding="utf-8")))
-    worker = Worker(options.state_dir, prompts, cast(int, resources["max_reply_bytes"]), watch.observed)
+    worker = Worker(campaigns, prompts, cast(int, resources["max_reply_bytes"]), watch.observed)
     for line in sys.stdin.buffer:
         request_id = None
         try:

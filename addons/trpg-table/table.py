@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Protocol, Sequence, assert_never, cast
+from typing import Sequence, assert_never
 
 from records import Log as AppendOnlyLog
 from records import LogError
@@ -503,14 +503,6 @@ def advance(table: Table | None, line: Step) -> Table:
     return current
 
 
-class EventSource(Protocol):
-    """What the table needs of its log: the lines so far, and more lines."""
-
-    def read(self) -> list[Step]: ...
-
-    def append(self, steps: list[Step]) -> None: ...
-
-
 class Log:
     """The log of one campaign at `<folder>/log.jsonl`, as the shared log base
     writes it: synced lines, a line without its end cut off at the next write.
@@ -520,9 +512,15 @@ class Log:
     leaves a line without its end, which is not read, so the events that
     belong together are all there or none is."""
 
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, *, state_dir: Path | None = None):
         self.path = folder / "log.jsonl"
-        self._log = cast(EventSource, AppendOnlyLog(folder, step_to_json, step_of_json))
+        self._log = AppendOnlyLog[Step](folder, step_to_json, step_of_json, state_dir=state_dir)
+
+    def release_history(self) -> None:
+        self._log.release_history()
+
+    def require_synced(self) -> None:
+        self._log.require_synced()
 
     def read(self) -> list[Event]:
         return [event for step in self._log.read() for event in step]

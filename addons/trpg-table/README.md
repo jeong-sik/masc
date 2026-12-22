@@ -295,12 +295,18 @@ without WebAssembly.
 ## State
 
 Each campaign has one strict log at `<state>/trpg-table/campaigns/<n>/log.jsonl`,
-numbered from 1, that holds every fact of it: the party, each scene, each
-declaration with its roll, each question and answer, and its ending. Nothing
-is written after the ending. The
-events that belong together are one line, so a write a crash cuts short
-leaves nothing of itself behind. The worker lists the same request with the
-same body after a restart. The dice of a declaration and the scores a seat
+numbered from 1. It records the party, each scene, each declaration with its
+roll, each question and answer, and the ending. Only answers to outstanding
+picture requests may follow an ending, even after the next campaign opens.
+
+Related events share a single line. Readers ignore an unfinished final line
+and the next append removes it. A complete line can be visible after a sync
+failure. On recovery the worker verifies the file and syncs its directory
+entries through the state directory before dispatching requests or treating a
+host answer as superseded. During a persistent I/O failure the host sees a
+request error and can retry the read. Recovery does not repeat the action.
+
+The dice of a declaration and the scores a seat
 is dealt are decided by the campaign, the round and the seat, so a restarted
 worker rolls nothing again.
 

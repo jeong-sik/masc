@@ -101,7 +101,7 @@ class Frame(unittest.TestCase):
 
     def test_a_frame_is_the_screen_after_each_line_of_the_log(self):
         self.play()
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         page = frames.page(0, 100)
         assert isinstance(page, Page)
@@ -119,7 +119,7 @@ class Frame(unittest.TestCase):
 
     def test_a_replay_shows_the_dice_the_log_holds(self):
         self.play()
-        first, second = Frames(self.state, "a"), Frames(self.state, "b")
+        first, second = Frames(Campaigns(self.state), "a"), Frames(Campaigns(self.state), "b")
         first.refresh()
         second.refresh()
         pages = first.page(0, 100), second.page(0, 100)
@@ -133,7 +133,7 @@ class Frame(unittest.TestCase):
 
     def test_a_page_starts_after_the_frame_named_and_stops_at_the_limit(self):
         self.play()
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         page = frames.page(2, 2)
         assert isinstance(page, Page)
@@ -143,14 +143,14 @@ class Frame(unittest.TestCase):
         self.assertEqual((beyond.total, beyond.frames), (page.total, ()))
 
     def test_an_unopened_table_has_no_frame_and_the_page_shows_the_waiting_screen(self):
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         self.assertEqual(frames.page(0, 10), Page("t.0", 0, ()))
         self.assertEqual(list(UNOPENED), lines(None))
 
     def test_a_watcher_wakes_when_the_log_gains_a_line(self):
         self.open()
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         version, served = frames.watch(-1, 0)
         # The campaign was open when the frames were first read: the list changed once.
@@ -168,7 +168,7 @@ class Frame(unittest.TestCase):
 
     def test_a_watcher_with_nothing_new_waits_out_its_time(self):
         self.open()
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         version, _ = frames.watch(-1, 0)
         frames.refresh()
@@ -179,7 +179,7 @@ class Frame(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder / "log.jsonl").write_text('{"events": [{"kind": "ended", "ending": "goal_met", "at": 1.0}]}\n',
                                           encoding="utf-8")
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         problem = frames.page(0, 10)
         assert isinstance(problem, Unreadable)
@@ -188,7 +188,7 @@ class Frame(unittest.TestCase):
 
     def test_a_log_that_cannot_be_opened_is_said_and_its_frames_come_back_when_it_can(self):
         self.play()
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         before = frames.page(0, 100)
         assert isinstance(before, Page)
@@ -210,7 +210,7 @@ class Frame(unittest.TestCase):
     def test_a_page_past_the_kept_tables_shows_the_frames_a_fold_from_the_first_line_shows(self):
         # Long enough that pages start before, on and after the tables kept every hundred lines.
         campaign(self.state, "dungeon", 70)
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         lines_of_log = self.written()
         self.assertGreater(len(lines_of_log), 250)
@@ -229,7 +229,7 @@ class Frame(unittest.TestCase):
 
     def test_a_log_replaced_under_the_reader_is_folded_again_as_the_next_edition(self):
         self.play()
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         old = frames.page(0, 100)
         assert isinstance(old, Page)
@@ -251,7 +251,7 @@ class Frame(unittest.TestCase):
 
     def test_a_long_log_replaced_by_another_is_folded_from_none_of_the_old_log_s_tables(self):
         campaign(self.state, "dungeon", 40)
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         old = frames.page(150, 1)
         assert isinstance(old, Page) and old.frames, old
@@ -277,7 +277,7 @@ class Frame(unittest.TestCase):
     def test_the_first_campaign_is_another_edition_than_none(self):
         # A page opened before any campaign is told of the first by the edition changing: that is
         # when it lists the campaigns again and shows its picker.
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         self.assertEqual(frames.page(0, 10), Page("t.0", 0, ()))
         version, _ = frames.watch(-1, 0)
@@ -287,7 +287,7 @@ class Frame(unittest.TestCase):
 
     def test_a_deleted_log_is_an_unopened_table_of_the_next_edition(self):
         self.play()
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         frames.refresh()
         version, _ = frames.watch(-1, 0)
         (self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").unlink()

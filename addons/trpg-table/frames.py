@@ -43,7 +43,7 @@ from typing import TypeAlias
 
 from campaign_folders import Campaigns
 from campaigns import designs_next
-from designs import FOLDER as DESIGNS, NONE, DesignLog, Designs
+from designs import NONE, Designs
 from events import PictureDrawn, PictureRefused, PictureRequested, Step
 from pictures import Shape
 from records import LogError
@@ -226,11 +226,14 @@ class Frames:
     """The table after each line of the log. The worker's thread refreshes it;
     the screen's threads read it and wait on it."""
 
-    def __init__(self, state: Path, reader: str):
+    def __init__(self, campaigns: Campaigns, reader: str):
         """[reader] names this reader of the log. A worker gives it a new name
         each time it starts: a page cannot tell its frames from those of a
         worker that ran before it, which may have read another log."""
-        self._campaigns = Campaigns(state)
+        # Only the worker thread calls refresh. It shares the writer's
+        # observed append prefix. Screen threads read immutable snapshots
+        # or a separate archive log protected by _archiving.
+        self._campaigns = campaigns
         # The folder of the campaign whose lines are held, or None before the first, and whether the
         # log was read once: the first read names the edition the reader starts with.
         self._folder: Path | None = None
@@ -259,7 +262,6 @@ class Frames:
         # The proposals and notes, or why the design log cannot be read, and whether the next campaign
         # opens from a design. The design log is read on its own: one that cannot be read stops the
         # designs alone (designer RFC §5.1), so the frames go on.
-        self._design_log = DesignLog(self._campaigns.folder / DESIGNS)
         self._designs: Designs | str = NONE
         self._designs_next = False
         # What the page lists, and how many times it changed: each campaign's label, and the designs.
@@ -308,7 +310,7 @@ class Frames:
                 self._tallies = tallies
                 self._opens = current.opens
             try:
-                designs: Designs | str = self._design_log.read()
+                designs: Designs | str = self._campaigns.designs.read()
             except (LogError, OSError) as error:
                 designs = str(error)
             # A campaign that ends asking for a design changes the slot with no line of the design log.

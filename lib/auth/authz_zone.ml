@@ -463,8 +463,8 @@ let in_zone t draft store_writer log_writer head settlement ~before_write ~finis
       published.state.Authz_state.revocation_pending
     > 0
   in
-  (* The clock is read inside both locks, so no other commit writes between the
-     read and the append, and the time is the one the record is written at. *)
+  (* Stamp the record inside both locks. Settlement may still need I/O,
+     so a live guard checks its own time immediately before writing. *)
   let at_ms = t.now_ms () in
   let* record =
     Result.map_error
@@ -586,6 +586,9 @@ let commit t draft = commit_with t draft ~before_write:unconditional
 
 let commit_if t ~guard draft =
   commit_with t draft ~before_write:(fun state ~at_ms write ->
+    (* A slow settlement can outlive the session that prepared the record.
+       A backwards clock step must not revive an already expired session. *)
+    let at_ms = Int.max at_ms (t.now_ms ()) in
     match guard state ~at_ms with
     | Ok () -> Result.map Result.ok (write ())
     | Error reason -> Ok (Error reason))

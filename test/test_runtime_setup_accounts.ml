@@ -134,6 +134,41 @@ let client_login_files () =
     (missing (Email.of_google_oauth {|{"id_token":"not-a-token"}|}) = Email.Source_unrecognized);
   check bool "unparseable bytes are unrecognized" true (missing (Email.of_claude_account "{") = Email.Source_unrecognized)
 
+(* Two homes can hold one login, and then they spend one limit. The ids of the
+   login say so. An email does not: a person has it in each workspace. *)
+let one_login_in_two_homes () = fixture (fun directory _ ->
+  let login client name file contents =
+    let account_home = Filename.concat directory name in
+    Unix.mkdir account_home 0o700;
+    write (Filename.concat account_home file) contents;
+    match Email.read_home client ~account_home with
+    | Ok { login; _ } -> login
+    | Error missing -> fail (name ^ ": " ^ Email.missing_to_string missing) in
+  let codex name ids =
+    login Runtime_account_home_layout.Codex_home name "auth.json"
+      (Printf.sprintf {|{"auth_mode":"chatgpt","tokens":{"id_token":%S}}|}
+         (id_token (Printf.sprintf
+            {|{"email":"one@example.com","https://api.openai.com/auth":{%s}}|} ids))) in
+  let claude name ids =
+    login Runtime_account_home_layout.Claude_home name ".claude.json"
+      (Printf.sprintf {|{"oauthAccount":{"emailAddress":"one@example.com",%s}}|} ids) in
+  let same left right = match left, right with
+    | Some left, Some right -> Email.same_login left right
+    | None, _ | _, None -> false in
+  let work = codex "codex-work" {|"chatgpt_account_id":"w","chatgpt_user_id":"u"|} in
+  check bool "one person of one workspace, signed in twice" true
+    (same work (codex "codex-copy" {|"chatgpt_account_id":"w","chatgpt_user_id":"u"|}));
+  check bool "the same person in another workspace" false
+    (same work (codex "codex-home" {|"chatgpt_account_id":"h","chatgpt_user_id":"u"|}));
+  check bool "another person of the workspace" false
+    (same work (codex "codex-other" {|"chatgpt_account_id":"w","chatgpt_user_id":"v"|}));
+  check bool "a login that names half of it tells nothing" true
+    (Option.is_none (codex "codex-half" {|"chatgpt_account_id":"w"|}));
+  let person = claude "claude-one" {|"organizationUuid":"w","accountUuid":"u"|} in
+  check bool "Claude Code signed in twice" true
+    (same person (claude "claude-two" {|"organizationUuid":"w","accountUuid":"u"|}));
+  check bool "ids of two clients are never one login" false (same work person))
+
 let inventory_config ~account_home ~oauth_file =
   match Runtime_toml.parse_string (Printf.sprintf {|
 [runtime]
@@ -505,6 +540,7 @@ let () = run "setup account references" ["private account",[
   test_case "native home revalidated on resolution" `Quick native_home_revalidated;
   test_case "native home scoped reference" `Quick native_home_scope;
   test_case "client login files report the account email" `Quick client_login_files;
+  test_case "two homes of one login are told apart from two logins" `Quick one_login_in_two_homes;
   test_case "setup inventory reads every account's login file" `Quick live_login_emails;
   test_case "settled login file cache hits and invalidates on rotation or error" `Quick
     settled_login_cache_hit_and_invalidation]]

@@ -267,13 +267,6 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
      | Ok (Not_signed_in detail) | Error detail -> Error detail)
   | Acp_keyring { driver; host = _ } ->
     let install_client = Runtime_acp_client.install_client_of_driver driver in
-    let label = match driver with
-      | Runtime_acp_client.Mistral_vibe -> "Mistral Vibe"
-      | Runtime_acp_client.Kimi_code -> "Kimi Code"
-      | Runtime_acp_client.Antigravity -> "Antigravity"
-      | Runtime_acp_client.Muse_code -> "Muse Code"
-      | Runtime_acp_client.Grok_build -> "Grok Build"
-    in
     let* spawn_path =
       Runtime_official_cli_install.spawn_path install_client ~command:cli_path
       |> Result.map_error Runtime_official_cli_install.path_error_message
@@ -281,18 +274,13 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
     (match Process_eio.run_argv_with_status_split_or_refusal [ spawn_path; "--version" ] with
      | Ok (Unix.WEXITED 0, _, _) -> Ok Login_completed
      | Ok ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _) | Error _ ->
-       Error (label ^ " CLI did not report a healthy version after setup."))
+       Error
+         (Runtime_acp_client.driver_label driver
+          ^ " CLI did not report a healthy version after setup."))
 
 let publish ~workspace ~integration_id ~cli_path t = match t.login with
   | Native {account_home; _} ->
     Runtime_setup_accounts.register_home ~workspace ~integration_id ~cli_path ~account_home
     |> Result.map_error Runtime_setup_accounts.error_message
   | Acp_keyring { driver; _ } ->
-    let label = match driver with
-      | Runtime_acp_client.Mistral_vibe -> "Mistral Vibe"
-      | Runtime_acp_client.Kimi_code -> "Kimi Code"
-      | Runtime_acp_client.Antigravity -> "Antigravity ACP"
-      | Runtime_acp_client.Muse_code -> "Muse Code"
-      | Runtime_acp_client.Grok_build -> "Grok Build"
-    in
-    Error (label ^ " stores credentials in the host OS keyring/CLI store and publishes no separate setup credential copy.")
+    Error (Runtime_acp_client.driver_label driver ^ " stores credentials in the host OS keyring/CLI store and publishes no separate setup credential copy.")

@@ -5164,6 +5164,163 @@ type MergedActivitySourceCount {
   count: Int!
 }
 
+type ModelAccount {
+  name: String!
+  label: String!
+  place: Int
+  enabled: Boolean!
+  billing: ModelBilling!
+  login: String
+  sameLoginAs: [String!]!
+  standing: RuntimeStanding
+  accountFactNotedAt: Float
+  usage: [ModelUsage!]!
+  maxConcurrent: Int
+}
+
+enum ModelBilling {
+  SUBSCRIPTION
+  API_KEY
+  LOCAL
+}
+
+type ModelCall {
+  account: String!
+  runtimeId: String!
+  enabled: Boolean!
+  standing: RuntimeStanding
+  lastAnsweredAt: Float
+  failedAttempt: RuntimeFailedAttempt
+}
+
+type ModelKeeper {
+  name: String!
+  order: String
+  followsDefault: Boolean!
+  next: ModelKeeperPosition
+  resumesAt: Float
+  skipped: [ModelSkip!]!
+  lastAnswered: ModelLastAnswer
+}
+
+type ModelKeeperPosition {
+  order: String!
+  step: Int!
+  account: String!
+  runtimeId: String!
+}
+
+type ModelLastAnswer {
+  runtimeId: String!
+  service: String
+  model: String
+  effort: String
+  account: String
+  at: Float!
+}
+
+type ModelOffer {
+  model: String!
+  window: Int
+  efforts: [String!]
+  thinkingSwitch: Boolean!
+  takesTools: Boolean!
+  takesImages: Boolean
+  makesImages: Boolean
+  described: Boolean!
+}
+
+type ModelOrder {
+  name: String!
+  contextLimit: Int
+  window: Int
+  steps: [ModelStep!]!
+  answersNow: ModelPosition
+  resumesAt: Float
+  fusionSeats: [String!]!
+  spareUnreached: [Int!]!
+}
+
+type ModelPosition {
+  step: Int!
+  account: String!
+  runtimeId: String!
+}
+
+type ModelRequestValue {
+  key: String!
+  valueJson: String!
+}
+
+type ModelService {
+  name: String!
+  label: String!
+  kind: ModelServiceKind!
+  start: ModelServiceStart!
+  accounts: [ModelAccount!]!
+  undecided: Boolean!
+  offers: [ModelOffer!]!
+}
+
+enum ModelServiceKind {
+  CLIENT
+  API
+}
+
+enum ModelServiceStart {
+  FIRST
+  BY_KEEPER
+}
+
+type ModelSettings {
+  generatedAt: String!
+  revision: String!
+  changedRevision: String
+  contextCap: Int
+  defaultOrder: String
+  spareOrder: String
+  orders: [ModelOrder!]!
+  services: [ModelService!]!
+  keepers: [ModelKeeper!]!
+}
+
+type ModelSkip {
+  order: String!
+  step: Int!
+  account: String!
+  standing: RuntimeStanding!
+}
+
+type ModelStep {
+  service: String!
+  model: String!
+  effort: String
+  thinking: Boolean
+  ownAccounts: [String!]
+  request: [ModelRequestValue!]!
+  window: Int
+  calls: [ModelCall!]!
+  refusal: String
+}
+
+type ModelUsage {
+  window: ModelUsageWindow!
+  minutes: Int
+  label: String
+  usedFraction: Float
+  remaining: Float
+  currency: String
+  resetsAt: Float
+  observedAt: Float!
+}
+
+enum ModelUsageWindow {
+  FIVE_HOUR
+  SEVEN_DAY
+  MINUTES
+  OTHER
+}
+
 type ModelsMetrics {
   windowMinutes: Int!
   bucketMinutes: Int!
@@ -6626,6 +6783,7 @@ type Query {
   cacheStats: DashboardCacheStats!
   runtimeDefaults: RuntimeDefaultsSnapshot!
   runtimeResolved: RuntimeResolved!
+  modelSettings: ModelSettings!
   personIntegrations: [PersonIntegration!]!
   personalKeepers: [PersonalKeeper!]!
   providerAccounts: ProviderAccounts!

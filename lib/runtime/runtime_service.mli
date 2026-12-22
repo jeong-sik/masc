@@ -20,6 +20,10 @@ val of_name : string -> t
 (** The service a name means. A name no official client has is an HTTP
     service; whether any account speaks as it is for the caller to say. *)
 
+val label : t -> string option
+(** What an official client calls itself. [None] for an HTTP service, whose
+    name the provider catalog reads. *)
+
 val clients : t list
 (** The official clients, whose names no HTTP service may take. *)
 

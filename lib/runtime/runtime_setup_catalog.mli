@@ -6,7 +6,9 @@ type row =
   ; default_effort : Llm_provider.Reasoning_effort.t option
   ; supports_tools : bool
   ; supports_image_input : bool option
+  ; supports_image_output : bool
   ; supports_streaming : bool
+  ; thinking_control_format : Llm_provider.Capabilities.thinking_control_format
   }
 
 val choice_of_catalog_kind : Llm_provider.Provider_config.provider_kind -> Runtime_setup_spec.choice

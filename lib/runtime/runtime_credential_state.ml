@@ -40,8 +40,10 @@ let of_runtime (rt : Runtime_instance.t) : t =
          | None -> Missing
          | Some admission ->
            (match Runtime_credential_selection.requirement admission with
-            | Runtime_credential_selection.Not_required -> Not_required
-            | Runtime_credential_selection.Unknown_provider
+            (* No catalog row asks for a key of a server the operator named by
+               its address, so it is called without one. *)
+            | Runtime_credential_selection.Not_required
+            | Runtime_credential_selection.Unknown_provider -> Not_required
             | Runtime_credential_selection.Required_undeclared
             | Runtime_credential_selection.Required_env _
             | Runtime_credential_selection.Required_inline

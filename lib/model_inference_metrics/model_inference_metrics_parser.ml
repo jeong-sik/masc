@@ -21,7 +21,7 @@ open Result.Syntax
 (* ── Model attribution helpers ──────────────────────────── *)
 
 (* [provider_context.executed_runtime_id] is the candidate that answered:
-   a runtime id, or [null] when the turn carried no runtime observation.
+   a runtime id, or [null] when the turn reached none.
    [provider_context.runtime_id] is the lane the turn was assigned; in-turn
    failover can answer elsewhere, and a turn that failed before any candidate
    answered has no answerer, so the lane never stands in for one (#38570). A

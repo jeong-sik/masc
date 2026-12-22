@@ -8,6 +8,9 @@ val changes_of_yojson : Yojson.Safe.t -> (Runtime_models_edit.change list, strin
 val change_to_yojson : Runtime_models_edit.change -> Yojson.Safe.t
 (** {!changes_of_yojson} reads it back. *)
 
+val request_value_to_yojson : Runtime_schema.request_value -> Yojson.Safe.t
+(** A value of a step's [request], as {!changes_of_yojson} takes it. *)
+
 val refusal_to_yojson : Runtime_models_edit.refusal -> Yojson.Safe.t
 (** What was refused and where, as typed fields. A step counts from 0. *)
 

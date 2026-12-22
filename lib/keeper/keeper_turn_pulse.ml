@@ -29,9 +29,15 @@ type slot =
   ; causes : causes
   }
 
+type answer =
+  { at : float
+  ; runtime_id : string
+  }
+
 type pulse =
   { known_since : float
   ; slots : slot list
+  ; last_answer : answer option
   }
 
 let slot_seconds = 1800
@@ -89,9 +95,16 @@ let add_to_pulse pulse ~at ~cause outcome =
     | [] -> starts_at
   in
   let horizon = newest_slot - window_seconds in
-  { known_since = Float.max pulse.known_since (float_of_int horizon)
+  { pulse with
+    known_since = Float.max pulse.known_since (float_of_int horizon)
   ; slots = List.filter (fun slot -> slot.starts_at >= horizon) slots
   }
+;;
+
+let add_answer pulse answer =
+  match pulse.last_answer with
+  | Some known when known.at > answer.at -> pulse
+  | Some _ | None -> { pulse with last_answer = Some answer }
 ;;
 
 module Key = struct
@@ -130,19 +143,27 @@ let logged_schedule : Keeper_turn_log.stimulus -> bool = function
   | Patchbay_event _ -> false
 ;;
 
-let record ~base_path ~keeper_name ~at ?cause outcome =
+let update ~base_path ~keeper_name ~at change =
   let key = base_path, keeper_name in
   let rec loop () =
     let current = Atomic.get state in
     let existing =
       match KeyMap.find_opt key current with
       | Some pulse -> pulse
-      | None -> { known_since = at; slots = [] }
+      | None -> { known_since = at; slots = []; last_answer = None }
     in
-    let next = KeyMap.add key (add_to_pulse existing ~at ~cause outcome) current in
+    let next = KeyMap.add key (change existing) current in
     if Atomic.compare_and_set state current next then () else loop ()
   in
   loop ()
+;;
+
+let record ~base_path ~keeper_name ~at ?cause outcome =
+  update ~base_path ~keeper_name ~at (fun pulse -> add_to_pulse pulse ~at ~cause outcome)
+;;
+
+let note_answer ~base_path ~keeper_name ~at ~runtime_id =
+  update ~base_path ~keeper_name ~at (fun pulse -> add_answer pulse { at; runtime_id })
 ;;
 
 let get ~base_path ~keeper_name = KeyMap.find_opt (base_path, keeper_name) (Atomic.get state)
@@ -182,17 +203,17 @@ let slot_to_json { starts_at; tally = { ok; rested; failed }; causes } =
     ]
 ;;
 
-let pulse_to_json pulse =
+let pulse_to_json ~known_since slots =
   `Assoc
-    [ "known_since", `Float pulse.known_since
-    ; "slots", `List (List.map slot_to_json pulse.slots)
+    [ "known_since", `Float known_since
+    ; "slots", `List (List.map slot_to_json slots)
     ]
 ;;
 
 let recent_turns_json ~base_path ~keeper_name =
   match get ~base_path ~keeper_name with
   | None -> `Null
-  | Some pulse -> pulse_to_json pulse
+  | Some { known_since; slots; last_answer = _ } -> pulse_to_json ~known_since slots
 ;;
 
 let seed ~base_path ~keeper_name pulse =
@@ -212,6 +233,7 @@ type sample =
   { at : float
   ; outcome : outcome
   ; cause : cause option
+  ; answered_by : string option
   }
 
 (* Every decision row carries [ts_unix]. A row of any event shows the log was
@@ -271,18 +293,27 @@ let sample_of_row ~schedule_of_turn ~at json =
     | Some Autonomous_cycle -> Some (autonomous_cause ())
     | None -> None
   in
+  let ended = Option.bind (Json_util.get_string json "outcome") Keeper_decision_outcome.of_string in
   let outcome =
-    match Json_util.get_string json "outcome" with
-    | Some label ->
-      (match Keeper_decision_outcome.of_string label with
-       | Some (Success | Checkpoint | Input_required) -> Some Turn_ok
-       | Some Failed -> Some Turn_failed
-       | Some Rested -> Some Turn_rested
-       | None -> None)
-    | None -> None
+    Option.map
+      (fun (ended : Keeper_decision_outcome.t) ->
+         match ended with
+         | Success | Checkpoint | Input_required -> Turn_ok
+         | Failed -> Turn_failed
+         | Rested -> Turn_rested)
+      ended
+  in
+  (* The row of a failed turn names the runtime it failed on, and the row of a
+     turn that ended asking for input the one it asked from. *)
+  let answered_by =
+    match ended with
+    | Some (Success | Checkpoint) ->
+      Option.bind (Json_util.get_object json "provider_context") (fun context ->
+        Json_util.get_string context "executed_runtime_id")
+    | Some (Input_required | Failed | Rested) | None -> None
   in
   match Json_util.get_string json "event", outcome, cause with
-  | Some "turn", Some outcome, Some cause -> Some { at; outcome; cause }
+  | Some "turn", Some outcome, Some cause -> Some { at; outcome; cause; answered_by }
   | _ -> None
 ;;
 
@@ -369,8 +400,11 @@ let read_tail ~site ~item ~now ~window_start path =
 
 let pulse_of_samples ~known_since samples =
   List.fold_left
-    (fun pulse sample -> add_to_pulse pulse ~at:sample.at ~cause:sample.cause sample.outcome)
-    { known_since; slots = [] }
+    (fun pulse { at; outcome; cause; answered_by } ->
+       let pulse = add_to_pulse pulse ~at ~cause outcome in
+       Option.fold answered_by ~none:pulse ~some:(fun runtime_id ->
+         add_answer pulse { at; runtime_id }))
+    { known_since; slots = []; last_answer = None }
     (List.rev samples)
 ;;
 

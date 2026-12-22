@@ -109,6 +109,9 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "cacheStats", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeDefaults", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeResolved", Holds Masc_domain.CanReadState)
+  (* The accounts, their logins and the limits they have used, as
+     runtimeAccounts is. *)
+  ; ("Query", "modelSettings", Holds Masc_domain.CanAdmin)
   ; ("Query", "runtimeAccounts", Holds Masc_domain.CanAdmin)
   (* The operator's Hive settings, schema publish and usage report state (RFC
      the-registry-knows-who-reads-each-field stages 1c and 3b): the
@@ -16467,6 +16470,28 @@ let execution =
                       ~now:(Time_compat.now ())
                       ~config:live.workspace_config
                 })
+    ; Schema.io_field "modelSettings"
+        ~typ:
+          (Schema.non_null
+             (Graphql_models.settings_type
+                ~standing:runtime_standing_typ
+                ~failed_attempt:runtime_failed_attempt_typ))
+        ~args:Arg.[]
+        ~resolve:(fun info () ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"modelSettings"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* Reads runtime.toml and the login file of each account, so it
+                 runs on the I/O pool. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                Models_view.load
+                  ~now:(Time_compat.now ())
+                  ~config:live.workspace_config)
+              |> Result.map (fun view ->
+                Graphql_models.{ generated_at = Masc_domain.now_iso (); view })
+              |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "personIntegrations"
         ~typ:
           (Schema.non_null (Schema.list (Schema.non_null person_integration_typ)))

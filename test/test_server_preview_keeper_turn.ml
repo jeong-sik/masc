@@ -363,8 +363,7 @@ let admit zone ~name ~hex =
   user_id, namespace
 ;;
 
-(* The Runtime of [model] on the account of the person: the binding of the
-   model on the account makes this Runtime id. *)
+(* The Runtime that asks the account of the person for [model]. *)
 let runtime_on zone ~name ~user_id ~account ~model =
   let runtime_id = get (Runtime_id.of_string (Provider_account_id.to_string account ^ "." ^ model)) in
   (match
@@ -373,6 +372,7 @@ let runtime_on zone ~name ~user_id ~account ~model =
        ~user_id
        ~provider_account_id:account
        ~runtime_id
+       ~asked:{ Authz_runtime_event.model; effort = None; thinking = None }
        ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
        ~draw:(fun () -> "grant-" ^ name)
    with
@@ -869,44 +869,6 @@ let test_turn () =
                     (Server_person_integrations.Refused Runtime_account_access.Native_unpublished)
               ; provider ~models:[] ~calls:Server_person_integrations.Allowed
               ]));
-        (* The model left out is the one a verification of her account
-           refuses before any client starts. The window is never reached. *)
-        (let left_out =
-           match
-             Runtime_account_runtime.of_template
-               (withheld_config ~offered:"")
-               ~template:"claude_code"
-               ~provider_id:alice.account_id
-               ~account_home:(Some (home_of ~base_path alice))
-               ~account:Runtime_account_runtime.Login
-               ~binding:(Runtime_account_runtime.Model "claude-notools")
-           with
-           | Ok runtime -> runtime
-           | Error error -> Alcotest.fail (Runtime_account_runtime.error_to_string error)
-         in
-         let window_s = 60. in
-         let verdict =
-           Eio.Switch.run (fun sw ->
-             Runtime_verification.verify
-               ~secure_random:(Eio.Stdenv.secure_random env)
-               ~sw
-               ~net:(Eio.Stdenv.net env)
-               ~mgr:(Eio.Stdenv.process_mgr env)
-               ~clock:(Eio.Stdenv.clock env)
-               ~cwd:Eio.Path.(Eio.Stdenv.fs env / root)
-               ~cwd_path:root
-               ~timeout_s:window_s
-               ~account_request:
-                 (Access.Own_account
-                    { user_id = alice.person.user_id
-                    ; provider_account_id = get (Provider_account_id.of_string alice.account_id)
-                    })
-               left_out)
-         in
-         Alcotest.(check (option string))
-           "the verification of the model left out"
-           (Some "tools_not_declared")
-           (Option.map Runtime_verification.failure_code verdict.Runtime_verification.failure));
         (* The answer of a turn of [keeper] on [runtime]: its fields in
            order, [text], and whether the turn resumed. The conversation it
            names is the value. *)
@@ -2103,11 +2065,7 @@ let test_turn () =
              dave_account
              ~busy:(Login.Refused (`Service_unavailable, "the call of the test did not start"))
              (fun in_call ->
-                Login.person_runtime
-                  in_call
-                  bob.person
-                  ~base_path
-                  ~binding:(Runtime_account_runtime.Runtime (Runtime_id.to_string dave_runtime)))
+                Login.person_runtime in_call bob.person ~base_path (Login.Recorded dave_runtime))
          with
          | Error (Login.Refused (`Not_found, (_ : string))) -> ()
          | Error (Login.Refused ((`Bad_request | `Service_unavailable), detail)) ->
@@ -2459,6 +2417,10 @@ endpoint = "http://127.0.0.1:1"
 [runtime.services.openrouter.models."anthropic/claude-sonnet-5"]
 max-context = 200000
 tools-support = false
+
+[runtime.services.openrouter.models."anthropic/claude-sonnet-5-high"]
+max-context = 200000
+tools-support = true
 |}
               port
           in
@@ -2548,9 +2510,34 @@ tools-support = false
               let json_str = String.sub resp_text body_start (String.length resp_text - body_start) in
               Yojson.Safe.from_string json_str
           in
-          let verify_body =
-            Yojson.Safe.to_string (`Assoc [ "provider_account_id", `String http_account_id; "model", `String "anthropic-claude-sonnet-5" ])
+          let asks model effort =
+            Yojson.Safe.to_string
+              (`Assoc
+                  [ "provider_account_id", `String http_account_id
+                  ; "model", `String model
+                  ; "effort", effort
+                  ; "thinking", `Null
+                  ])
           in
+          let recorded () =
+            Authz_runtime_state.owned_by (Z.snapshot zone).Z.state.Authz_state.runtimes dave.person.user_id
+            |> List.filter_map (fun ((_ : Runtime_id.t), (runtime : Authz_runtime_state.runtime)) ->
+              if String.equal (Provider_account_id.to_string runtime.provider_account_id) http_account_id
+              then Some runtime.asked
+              else None)
+          in
+          let refused_unasked label body =
+            let calls = List.length !observed_requests and before = recorded () in
+            (match run_verify body with
+             | `Assoc fields -> Alcotest.(check bool) label true (List.mem_assoc "error" fields)
+             | _ -> Alcotest.fail "expected assoc verify response");
+            Alcotest.(check int) (label ^ ": the account is not called") calls (List.length !observed_requests);
+            Alcotest.(check bool) (label ^ ": nothing is recorded") true (recorded () = before)
+          in
+          refused_unasked
+            "an effort the model does not take"
+            (asks "anthropic/claude-sonnet-5" (`String "ultra"));
+          let verify_body = asks "anthropic/claude-sonnet-5" (`String "high") in
           let v401 = run_verify verify_body in
           (match v401 with
            | `Assoc fields ->
@@ -2588,6 +2575,21 @@ tools-support = false
                 Alcotest.(check bool) "first pass records runtime=made" true (List.assoc_opt "record" rt = Some (`String "made"))
               | _ -> Alcotest.failf "expected passed verification + made runtime in %S" (Yojson.Safe.to_string v200))
            | _ -> Alcotest.fail "expected assoc verify response");
+          Alcotest.(check bool)
+            "the record says what the person asked"
+            true
+            (match recorded () with
+             | [ asked ] ->
+               Authz_runtime_event.equal_asked
+                 asked
+                 { model = "anthropic/claude-sonnet-5"
+                 ; effort = Some Llm_provider.Reasoning_effort.High
+                 ; thinking = None
+                 }
+             | [] | _ :: _ :: _ -> false);
+          refused_unasked
+            "another question that spells the same id"
+            (asks "anthropic/claude-sonnet-5-high" `Null);
           let rep_reply =
             Server_key_account.replace
               ~person:dave.person

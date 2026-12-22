@@ -1,75 +1,87 @@
-type binding =
-  | Model of string
-  | Runtime of string
+module Schema = Runtime_schema
+
+let ( let* ) = Result.bind
 
 type error =
   | Template_not_declared of string
-  | Model_not_bound of
-      { template : string
-      ; model : string
-      }
-  | Runtime_not_bound of
-      { template : string
-      ; runtime_id : string
-      }
+  | Refused of string
   | Not_materialized of string
 
 let error_to_string = function
   | Template_not_declared template -> Printf.sprintf "no provider %s is declared" template
-  | Model_not_bound { template; model } ->
-    Printf.sprintf "the provider %s has no binding of the model %s" template model
-  | Runtime_not_bound { template; runtime_id } ->
-    Printf.sprintf
-      "no binding of the provider %s makes the Runtime %s on this account"
-      template
-      runtime_id
+  | Refused reason -> reason
   | Not_materialized diagnostic -> "the runtime of the account does not load: " ^ diagnostic
 ;;
 
-let config_label = "the runtime of one account"
+type question =
+  { template : Schema.provider
+  ; answered : Schema.answered_step
+  ; binding : Schema.binding
+  }
 
-let on_account ~provider_id (binding : Runtime_schema.binding) =
-  { binding with provider_id; enabled = true }
+(* Only the messages: a path names a place in runtime.toml, where this step has
+   none. *)
+let refused messages = Refused (String.concat "; " messages)
+
+(* Stands where a load names a file or an order, and an account has neither. *)
+let label = "the runtime of one account"
+
+(* What a load says of the step. The template stands for the account, since the
+   id of an account does not say which service it is of. *)
+let admitted config { template; answered; binding } runtimes =
+  let order : Schema.order = { id = label; steps = [ answered ]; max_context = None } in
+  Runtime_order_admission.check (Schema.alone config template binding order) runtimes
+  |> Result.map_error (fun refusals ->
+    refused
+      (List.map
+         (fun refusal ->
+            let ({ message; path = _ } : Runtime_toml.parse_error) =
+              Runtime_config_error.error_of_order_refusal refusal
+            in
+            message)
+         refusals))
 ;;
 
-let chosen ~provider_id (binding : Runtime_schema.binding) = function
-  | Model model -> String.equal binding.model_id model
-  | Runtime runtime_id ->
-    String.equal (Runtime_schema.binding_key (on_account ~provider_id binding)) runtime_id
-;;
-
-let not_bound ~template = function
-  | Model model -> Model_not_bound { template; model }
-  | Runtime runtime_id -> Runtime_not_bound { template; runtime_id }
-;;
-
-let error_code = function
-  | Template_not_declared _ -> "template_not_declared"
-  | Model_not_bound _ -> "model_not_bound"
-  | Runtime_not_bound _ -> "runtime_not_bound"
-  | Not_materialized _ -> "not_materialized"
-;;
-
-let template_binding (config : Runtime_schema.config) ~template ~provider_id choice =
-  match
-    List.find_opt
-      (fun (provider : Runtime_schema.provider) -> String.equal provider.id template)
-      config.providers
-  with
+let question
+      (config : Schema.config)
+      ~template
+      ~provider_id
+      ({ model; effort; thinking } : Authz_runtime_event.asked)
+  =
+  match Schema.provider_of_id config template with
   | None -> Error (Template_not_declared template)
-  | Some provider ->
-    (match
-       List.find_opt
-         (fun (binding : Runtime_schema.binding) ->
-           String.equal binding.provider_id template && chosen ~provider_id binding choice)
-         config.bindings
-     with
-     | None -> Error (not_bound ~template choice)
-     | Some binding -> Ok (provider, on_account ~provider_id binding))
+  | Some template ->
+    let* answered, binding =
+      Runtime_toml_orders.ask_account
+        ~orders:config.orders
+        ~service:(Schema.service_of_provider template)
+        { template with id = provider_id }
+        ~model
+        ~effort
+        ~thinking
+      |> Result.map_error (fun errors ->
+        refused
+          (List.map (fun ({ message; path = _ } : Runtime_toml_base.parse_error) -> message) errors))
+    in
+    let question = { template; answered; binding } in
+    let* () = admitted config question [] in
+    Ok question
 ;;
 
-let binding_of config ~template ~provider_id ~binding:choice =
-  Result.map snd (template_binding config ~template ~provider_id choice)
+let checked config question made =
+  let* runtime =
+    Result.map_error
+      (fun reason -> Not_materialized (Runtime_config_error.string_of_drop_reason reason))
+      made
+  in
+  let* () = admitted config question [ runtime ] in
+  let* () =
+    (let* () = Runtime_config_validation.validate_runtime_max_context [ runtime ] in
+     Runtime_config_validation.validate_runtime_thinking_requests [ runtime ])
+    |> Result.map_error (fun failure ->
+      Not_materialized (Runtime_config_error.to_diagnostic_text ~config_path:label failure))
+  in
+  Ok runtime
 ;;
 
 let http_provider_takes_key (provider : Runtime_schema.provider) =
@@ -107,68 +119,46 @@ let catalog_provider_of_template (provider : Runtime_schema.provider) ~provider_
 ;;
 
 let materialize_person_binding
-    (config : Runtime_schema.config)
-    ~(provider : Runtime_schema.provider)
-    ~(binding : Runtime_schema.binding)
-    ~provider_account_id
-    ~integration_id
-    ~account_home
-  =
-  let ( let* ) = Result.bind in
-  let provider_id = Authz_types.Provider_account_id.to_string provider_account_id in
-  let person_cfg =
-    { config with
-      providers =
-        [ { provider with
-            id = provider_id
-          ; catalog_provider = catalog_provider_of_template provider ~provider_id
-          ; account_home
-          ; credentials = None
-          ; headers = None
-          ; enabled = true
-          }
-        ]
-    }
-  in
-  match
-    Runtime_instance.of_person_binding
+      (config : Schema.config)
+      question
       ~provider_account_id
       ~integration_id
       ~account_home
-      person_cfg
-      binding
-  with
-  | Error reason ->
-    Error (Not_materialized (Runtime_config_error.string_of_drop_reason reason))
-  | Ok runtime ->
-    let validation =
-      let* () = Runtime_config_validation.validate_runtime_max_context [ runtime ] in
-      Runtime_config_validation.validate_runtime_thinking_requests [ runtime ]
-    in
-    (match validation with
-     | Ok () -> Ok runtime
-     | Error failure ->
-       Error
-         (Not_materialized
-            (Runtime_config_error.to_diagnostic_text ~config_path:config_label failure)))
+  =
+  let { template; binding; answered = _ } = question in
+  let provider_id = Authz_types.Provider_account_id.to_string provider_account_id in
+  let account =
+    { template with
+      id = provider_id
+    ; catalog_provider = catalog_provider_of_template template ~provider_id
+    ; account_home
+    ; credentials = None
+    ; headers = None
+    ; enabled = true
+    }
+  in
+  Runtime_instance.of_person_binding
+    ~provider_account_id
+    ~integration_id
+    ~account_home
+    { config with providers = [ account ] }
+    binding
+  |> checked config question
 ;;
 
 let of_person_template
-      (config : Runtime_schema.config)
+      config
       ~template
       ~provider_account_id
       ~integration_id
       ~account_home
-      ~binding:choice
+      ~runtime_id
+      asked
   =
-  let ( let* ) = Result.bind in
   let provider_id = Authz_types.Provider_account_id.to_string provider_account_id in
-  let* provider, binding = template_binding config ~template ~provider_id choice in
-  materialize_person_binding
-    config
-    ~provider
-    ~binding
-    ~provider_account_id
-    ~integration_id
-    ~account_home
+  let* question = question config ~template ~provider_id asked in
+  let* runtime =
+    materialize_person_binding config question ~provider_account_id ~integration_id ~account_home
+  in
+  Ok { runtime with id = Authz_types.Runtime_id.to_string runtime_id }
 ;;

@@ -79,6 +79,7 @@ let assigned_named (person : Login.person) keeper_id =
      | Some
          { Authz_runtime_state.provider_account_id
          ; owner = runtime_owner
+         ; asked = _
          ; self_grant = _
          ; self_effects = _
          } -> Ok (runtime_id, provider_account_id, engine_name, runtime_owner)
@@ -520,15 +521,15 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
         provider_account_id
         ~busy:(E.Account_call_running E.Runtime_account)
         (fun in_call ->
-           (* The binding is chosen by the Runtime id, so
-              [prepared.runtime_id] is [runtime_id], the one of [request]. *)
+           (* A recorded Runtime keeps its id, so [prepared.runtime_id] is
+              [runtime_id], the one of [request]. *)
            let* runtime_owner_person = person_of_runtime_owner person runtime_owner in
            let* prepared =
              Login.person_runtime
                in_call
                runtime_owner_person
                ~base_path
-               ~binding:(Runtime_account_runtime.Runtime (Authz_types.Runtime_id.to_string runtime_id))
+               (Login.Recorded runtime_id)
              |> Result.map_error login_error
            in
            let authorize account =

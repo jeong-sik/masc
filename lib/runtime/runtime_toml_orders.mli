@@ -53,10 +53,11 @@ val ask_account :
   model:string ->
   effort:Llm_provider.Reasoning_effort.t option ->
   thinking:bool option ->
-  (Runtime_schema.binding, parse_error list) result
-(** The runtime a step comes to at one account, for a step that no file holds.
-    The table of the service and the cap of [orders] hold as they do for a step
-    of the file, and an error is one such a step would be refused for. *)
+  (Runtime_schema.answered_step * Runtime_schema.binding, parse_error list) result
+(** What a step that no file holds comes to when it asks one account: the step,
+    which calls that account alone, and the runtime of the call. The table of the
+    service and the cap of [orders] hold as they do for a step of the file, and
+    an error is one such a step would be refused for. *)
 
 type expansion =
   { orders : Runtime_schema.orders

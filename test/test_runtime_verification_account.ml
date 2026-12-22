@@ -7,7 +7,7 @@ module Receipt = Account.Verification
 
 let model = "requested.v2"
 let runtime_id = "mine.requested.v2"
-let decode = Account.decode_account_verify_response ~provider_account_id:" mine " ~model
+let decode = Account.decode_account_verify_response
 
 let measure run =
   Verify.For_testing.measure ~runtime_id ~selected_model:"selected"
@@ -28,6 +28,21 @@ let refuse json =
   | Ok _ -> fail "accepted a contradictory account check"
 ;;
 
+let test_request () =
+  let asks effort thinking = { Receipt.provider_account_id = "mine"; model; effort; thinking } in
+  List.iter (fun request ->
+    check bool "the server reads what a client asks" true
+      (Receipt.request_of_json (Receipt.request_json request) = Ok request))
+    [asks None None; asks (Some "high") None; asks None (Some false)];
+  let account = "provider_account_id", `String "mine" and model = "model", `String model in
+  List.iter (fun (why, members) ->
+    check bool why true (Result.is_error (Receipt.request_of_json (`Assoc members))))
+    [ "a choice left out", [account; model];
+      "a switch that is not one", [account; model; "effort", `Null; "thinking", `String "on"];
+      "a member nobody knows",
+      [account; model; "effort", `Null; "thinking", `Null; "temperature", `Int 1] ]
+;;
+
 let test_record () =
   let measured = measure (fun tool ~prompt:_ ->
       let answer = tool.Runtime_official_client_tool.call ~call_id:"call" (`Assoc []) in
@@ -40,11 +55,6 @@ let test_record () =
     check (option string) "reported model" (Some "alias") report.observed_model)
     Receipt.[Made; Existing];
   let runtime = Receipt.recorded_json ~runtime_id Made in
-  let receipt = body verification runtime in
-  List.iter (fun (provider_account_id, model) ->
-    check bool "the whole receipt belongs to this request" true
-      (Result.is_error (Account.decode_account_verify_response ~provider_account_id ~model receipt)))
-    ["other", model; "mine", "selected"; "mine", "alias"];
   refuse (body verification `Null);
   refuse (body verification (Receipt.recorded_json ~runtime_id:"mine.other" Existing));
   let replace json key value =
@@ -64,11 +74,7 @@ let test_failure () =
     ignore (tool.Runtime_official_client_tool.call ~call_id:"call" (`Assoc []));
     Error (Verify.Provider_rejected "private account path")) in
   let verification = Verify.to_member_json measured in
-  let failure = body verification `Null in
-  let failed = read failure in
-  check bool "a refusal belongs to the request too" true
-    (Result.is_error (Account.decode_account_verify_response
-       ~provider_account_id:"other" ~model failure));
+  let failed = read (body verification `Null) in
   check bool "tool ran before refusal" true failed.tool_called;
   (match failed.outcome with
    | Receipt.Refused { code; _ } -> check string "typed refusal" "provider_rejected" (Receipt.code_name code)
@@ -97,7 +103,8 @@ let test_key_changes () =
 
 let () =
   run "account verification"
-    ["receipt", [test_case "only the checked runtime can be recorded" `Quick test_record;
+    ["receipt", [test_case "a request says everything it asks" `Quick test_request;
+                 test_case "only the checked runtime can be recorded" `Quick test_record;
                  test_case "a failed check carries no private detail" `Quick test_failure;
                  test_case "key changes belong to this account" `Quick test_key_changes]]
 ;;

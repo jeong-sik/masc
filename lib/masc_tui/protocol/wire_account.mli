@@ -147,7 +147,7 @@ type account_verify_response = Verification.t
 val encode_account_verify :
   provider_account_id:string -> model:string -> Yojson.Safe.t
 val decode_account_verify_response :
-  provider_account_id:string -> model:string -> Yojson.Safe.t -> (account_verify_response, string) result
+  Yojson.Safe.t -> (account_verify_response, string) result
 
 (** {1 Key Account Registration, Rotation & Removal ([/api/v1/setup/accounts/key*])} *)
 

@@ -460,12 +460,16 @@ let ask_account ~(orders : Schema.orders) ~service (account : Schema.provider) ~
       orders.services
     |> Fun.flip Option.bind (fun table -> Schema.described_model table model)
   in
-  binding_of_account
-    ~cap:orders.context_cap
-    ~described
-    ~model_id:(model_id_of_step ~window:None step)
-    { path; step; model_values; binding_values }
-    account
+  let* binding =
+    binding_of_account
+      ~cap:orders.context_cap
+      ~described
+      ~model_id:(model_id_of_step ~window:None step)
+      { path; step; model_values; binding_values }
+      account
+  in
+  let calls = [ { Schema.account = account.id; runtime_id = Schema.binding_key binding } ] in
+  Ok ({ Schema.step; start = Runtime_lane.Fixed; calls }, binding)
 ;;
 
 (* The runtimes made so far, newest first, and by id the step that made each. *)

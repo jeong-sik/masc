@@ -20,6 +20,7 @@
   eio_main
   httpun
   masc
+  masc.agent_core.llm_provider
   masc.auth
   masc.config_dir_resolver
   masc.fs_compat

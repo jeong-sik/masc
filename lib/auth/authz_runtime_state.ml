@@ -8,6 +8,7 @@ module Runtime_map = Map.Make (Runtime_id)
 type runtime =
   { owner : User_id.t
   ; provider_account_id : Provider_account_id.t
+  ; asked : E.asked
   ; self_grant : Grant_id.t
   ; self_effects : Effect.Set.t
   }
@@ -79,6 +80,7 @@ let make
       ~account_owner
       ~runtime_id
       ~provider_account_id
+      ~asked
       ~user_id
       ~grant_id
       ~self_effects
@@ -98,7 +100,7 @@ let make
       { runtimes =
           Runtime_map.add
             runtime_id
-            { owner = user_id; provider_account_id; self_grant = grant_id; self_effects }
+            { owner = user_id; provider_account_id; asked; self_grant = grant_id; self_effects }
             t.runtimes
       ; grants = Grant_id.Set.add grant_id t.grants
       }
@@ -109,7 +111,7 @@ let make
 let apply t ~(author : Author.t) ~is_active ~account_owner (event : E.t) =
   match author, event with
   | ( Author.Authenticated (Principal.Human id)
-    , E.Made { runtime_id; provider_account_id; user_id; grant_id; self_effects } ) ->
+    , E.Made { runtime_id; provider_account_id; asked; user_id; grant_id; self_effects } ) ->
     make
       t
       ~author:id
@@ -117,6 +119,7 @@ let apply t ~(author : Author.t) ~is_active ~account_owner (event : E.t) =
       ~account_owner
       ~runtime_id
       ~provider_account_id
+      ~asked
       ~user_id
       ~grant_id
       ~self_effects

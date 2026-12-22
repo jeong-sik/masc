@@ -520,21 +520,29 @@ let control ~owner ~base_path ~body request reqd =
 
 (* ---- a person's account, called once (plan D1-6a), and its Runtime (plan D1) ---- *)
 
-let verify_members = [ "provider_account_id"; "model" ]
+module Verification = Runtime_verification_account
+module Effort = Llm_provider.Reasoning_effort
 
-(* Exactly the two members, in either order. A repeated member leaves the
-   other one out, so it is refused too. *)
 let verify_request body =
-  let expected = "Expected exactly provider_account_id and model." in
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error _ -> Error "Invalid verification request."
-  | `Assoc fields when List.length fields = List.length verify_members ->
-    (match List.assoc_opt "provider_account_id" fields, List.assoc_opt "model" fields with
-     | Some (`String id), Some (`String model) -> Ok (id, model)
-     | _ -> Error expected)
-  | _ -> Error expected
+  let* { Verification.provider_account_id; model; effort; thinking } =
+    match Yojson.Safe.from_string body with
+    | exception Yojson.Json_error _ -> Error "Invalid verification request."
+    | json -> Verification.request_of_json json in
+  let* effort =
+    match effort with
+    | None -> Ok None
+    | Some label ->
+      (match Effort.of_string label with
+       | Some _ as effort -> Ok effort
+       | None ->
+         Error (Printf.sprintf "%S is not an effort. Expected one of %s." label Effort.values_for_log)) in
+  Ok (provider_account_id, { Authz_runtime_event.model; effort; thinking })
 
 let unknown_account = "No account of yours has this id."
+
+type chosen =
+  | Asked_for of Authz_runtime_event.asked
+  | Recorded of Authz_types.Runtime_id.t
 
 type prepared =
   { provider_account_id : Authz_types.Provider_account_id.t
@@ -563,14 +571,14 @@ let key_unusable id reason =
 
 (* The diagnostic of a runtime that does not load can name a path of the
    server, so it goes to the server log (issue #50018). The other errors name
-   only the provider and the model the person chose. *)
+   the provider, what the person asked for, and the setting that decides on it. *)
 let template_error id (error : Runtime_account_runtime.error) =
   match error with
-  | Runtime_account_runtime.Not_materialized _ ->
+  | Runtime_account_runtime.Not_made (Runtime_person_template.Not_materialized _) ->
     Log.Server.warn "Account runtime did not load: %s" (Runtime_account_runtime.error_to_string error);
     Refused (`Bad_request, "The runtime of this account does not load.")
-  | Runtime_account_runtime.Template_not_declared _ | Runtime_account_runtime.Model_not_bound _
-  | Runtime_account_runtime.Runtime_not_bound _ ->
+  | Runtime_account_runtime.Not_made
+      (Runtime_person_template.Template_not_declared _ | Runtime_person_template.Refused _) ->
     Refused (`Bad_request, Runtime_account_runtime.error_to_string error)
   | Runtime_account_runtime.Key_missing -> key_unusable id Runtime_api_key_file.Key_missing
   | Runtime_account_runtime.Key_unreadable why ->
@@ -653,13 +661,13 @@ let person_image_identity ~config ~(state : Authz_state.t) ~owner ~keeper_id =
       let* provider = Runtime_schema.provider_of_id config template in
       if not (Runtime_account_runtime.http_provider_takes_key provider) then None
       else
-        let* assigned = Runtime_account_runtime.of_person_template config ~template
+        let* assigned = Runtime_person_template.of_person_template config ~template
             ~provider_account_id:runtime.provider_account_id ~integration_id ~account_home:None
-            ~binding:(Runtime (Authz_types.Runtime_id.to_string runtime_id)) |> Result.to_option in
+            ~runtime_id runtime.asked |> Result.to_option in
         Option.map Keeper_generate_image.target_identity (Keeper_generate_image.private_image_target assigned)
 
-(* The account of the call and the runtime of [binding] on its home (or with
-   no CLI home for HTTP provider key accounts). The record that linked the
+(* The account of the call and the chosen runtime on its home (or with no CLI
+   home for HTTP provider key accounts). The record that linked the
    account says what it runs on. A login account is of the integration its
    login receipt names. A key account is of the integration its record names,
    and its key is the file of the generation the records say (RFC
@@ -669,7 +677,7 @@ let person_image_identity ~config ~(state : Authz_state.t) ~owner ~keeper_id =
    the account and its key file are read inside that call. The files of an
    account change only inside its call too, so a runtime is never made on a
    key that a removal or a replacement was taking away. *)
-let person_runtime in_call person ~base_path ~binding =
+let person_runtime in_call person ~base_path chosen =
   let id = Runtime_account_call.account in_call in
   let provider_account_id = Authz_types.Provider_account_id.to_string id in
   let refused result =
@@ -680,13 +688,21 @@ let person_runtime in_call person ~base_path ~binding =
     Refused (`Bad_request, Server_runtime_setup_actions.error_message error)) result in
   let* state = trusted_state person |> refused in
   let* account = own_account person state id in
+  let* asked =
+    match chosen with
+    | Asked_for asked -> Ok asked
+    | Recorded runtime_id ->
+      (match Authz_runtime_state.find state.Authz_state.runtimes runtime_id with
+       | Some runtime when Authz_types.Provider_account_id.equal runtime.provider_account_id id ->
+         Ok runtime.asked
+       | Some _ | None -> Error (Refused (`Bad_request, "This account has no Runtime of this id."))) in
   let template = account_template account in
   let* config = Server_runtime_setup_actions.config ~base_path |> setup in
   let* runtime_root = runtime_root_of ~base_path (Person person) |> unavailable in
   let provider_opt = Runtime_schema.provider_of_id config template in
   let official_runtime ~account_home ~account =
     Runtime_account_runtime.of_template config ~template ~provider_id:provider_account_id
-      ~account_home:(Some account_home) ~account ~binding
+      ~account_home:(Some account_home) ~account asked
     |> Result.map_error (template_error id) in
   let official_login () =
     let* client, _ =
@@ -726,21 +742,23 @@ let person_runtime in_call person ~base_path ~binding =
               let* key_file =
                 Runtime_account_home_layout.key_file ~runtime_root ~account_id:id ~generation |> unavailable in
               Runtime_account_runtime.of_template config ~template ~provider_id:provider_account_id
-                ~account_home:None ~account:(Runtime_account_runtime.Key { key_file }) ~binding
+                ~account_home:None ~account:(Runtime_account_runtime.Key { key_file }) asked
               |> Result.map_error (template_error id)
             else
               setup (Error Server_runtime_setup_actions.Unsupported_connection)
           | Runtime_schema.Codex_app_server_runtime
           | Runtime_schema.Claude_code_runtime
           | Runtime_schema.Acp_runtime -> official_key ~generation)) in
-  (* Checked before the call, so a model that makes no Runtime id is not
-     called for two minutes first. A [Runtime] binding makes the id it was
-     chosen by, which is one. *)
-  let* runtime_id = Authz_types.Runtime_id.of_string runtime.Runtime_instance.id
-    |> Result.map_error (fun _ -> Refused (`Bad_request, "This model makes no valid Runtime id.")) in
+  let* runtime_id =
+    match chosen with
+    | Recorded runtime_id -> Ok runtime_id
+    | Asked_for (_ : Authz_runtime_event.asked) ->
+      (* Checked before the call, so a model that makes no Runtime id is not
+         called for two minutes first. *)
+      Authz_types.Runtime_id.of_string runtime.Runtime_instance.id
+      |> Result.map_error (fun _ -> Refused (`Bad_request, "This model makes no valid Runtime id.")) in
+  let runtime = { runtime with Runtime_instance.id = Authz_types.Runtime_id.to_string runtime_id } in
   Ok { provider_account_id = id; runtime_id; runtime }
-
-module Verification = Runtime_verification_account
 
 let runtime_failure = "The Runtime of this account could not be recorded."
 
@@ -750,24 +768,31 @@ let runtime_failure = "The Runtime of this account could not be recorded."
 let verified_runtime_effects =
   Authz_types.Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
 
-(* A model of the person's account answered and called a tool, so its binding
-   is a Runtime of theirs, with its Self grant (plan D1). Another call finds
-   the Runtime the first one made. *)
-let record_runtime person { provider_account_id; runtime_id; runtime = _ } =
+(* The Runtime an earlier check made. Two questions can spell one id ("m-high",
+   and "m" at the effort high), and an id names one of them. It is looked up
+   before the call, so nobody waits for an answer that could not be recorded. *)
+let recorded_runtime person ~asked { provider_account_id; runtime_id; runtime = _ } =
   let* state = trusted_state person in
   match Authz_runtime_state.find state.Authz_state.runtimes runtime_id with
-  | Some { Authz_runtime_state.owner; provider_account_id = account; self_grant = _; self_effects = _ }
-    when Authz_types.User_id.equal owner person.user_id
-         && Authz_types.Provider_account_id.equal account provider_account_id -> Ok Verification.Existing
-  | Some _ -> Error (`Conflict, "Another account has a Runtime of this id.")
-  | None ->
-    (match Authz_runtime.make person.zone ~user_id:person.user_id ~provider_account_id ~runtime_id
-             ~self_effects:verified_runtime_effects ~draw:Auth.generate_token with
-     | Ok (_ : Authz_types.Grant_id.t) -> Ok Verification.Made
-     | Error error ->
-       Log.Server.warn "Runtime %s was not recorded: %s"
-         (Authz_types.Runtime_id.to_string runtime_id) (Authz_runtime.error_detail error);
-       Error (`Service_unavailable, runtime_failure))
+  | None -> Ok None
+  | Some { Authz_runtime_state.owner; provider_account_id = account; asked = recorded
+         ; self_grant = _; self_effects = _ } ->
+    if not (Authz_types.User_id.equal owner person.user_id
+            && Authz_types.Provider_account_id.equal account provider_account_id)
+    then Error (`Conflict, "Another account has a Runtime of this id.")
+    else if Authz_runtime_event.equal_asked recorded asked then Ok (Some Verification.Existing)
+    else Error (`Conflict, "A Runtime of this account has the same id and asks for something else.")
+
+(* The person's account answered and called a tool, so what it was asked for is
+   a Runtime of theirs, with its Self grant (plan D1). *)
+let make_runtime person ~asked { provider_account_id; runtime_id; runtime = _ } =
+  match Authz_runtime.make person.zone ~user_id:person.user_id ~provider_account_id ~runtime_id ~asked
+          ~self_effects:verified_runtime_effects ~draw:Auth.generate_token with
+  | Ok (_ : Authz_types.Grant_id.t) -> Ok Verification.Made
+  | Error error ->
+    Log.Server.warn "Runtime %s was not recorded: %s"
+      (Authz_types.Runtime_id.to_string runtime_id) (Authz_runtime.error_detail error);
+    Error (`Service_unavailable, runtime_failure)
 
 (* The detail of a failure can name a path of the server, so it goes to the
    server log and the person gets the code and the message (issue #50018). *)
@@ -810,7 +835,7 @@ let runtime_error_answer = function
 let verify ~person ~base_path ~body request reqd =
   let answer =
     let uncoded result = Result.map_error (fun (status, message) -> status, message, None) result in
-    let* provider_account_id, model = verify_request body
+    let* provider_account_id, asked = verify_request body
       |> Result.map_error (fun message -> `Bad_request, message, None) in
     let* provider_account_id = Authz_types.Provider_account_id.of_string provider_account_id
       |> Result.map_error (fun _ -> `Not_found, unknown_account, None) in
@@ -818,15 +843,18 @@ let verify ~person ~base_path ~body request reqd =
     let* env = Option.to_result (Eio_context.get_env_opt ())
       ~none:(`Service_unavailable, "Verification requires the server process environment.", None) in
     Runtime_account_call.one_call_of provider_account_id ~busy:(`Conflict, call_running, None) (fun in_call ->
-      let* prepared = person_runtime in_call person ~base_path
-          ~binding:(Runtime_account_runtime.Model model)
+      let* prepared = person_runtime in_call person ~base_path (Asked_for asked)
         |> Result.map_error runtime_error_answer in
+      let* existing = recorded_runtime person ~asked prepared |> uncoded in
       let* result = call ~env ~person prepared |> uncoded in
       log_detail result;
       let* runtime = match result.Runtime_verification.failure with
         | Some _ -> Ok `Null
         | None ->
-          let* recorded = record_runtime person prepared |> uncoded in
+          let* recorded =
+            match existing with
+            | Some recorded -> Ok recorded
+            | None -> make_runtime person ~asked prepared |> uncoded in
           Ok (Verification.recorded_json ~runtime_id:(Authz_types.Runtime_id.to_string prepared.runtime_id) recorded) in
       Ok (`Assoc [ "verification", Runtime_verification.to_member_json result; "runtime", runtime ])) in
   match answer with

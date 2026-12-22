@@ -960,6 +960,8 @@ disable-parallel-tool-use = true
       [ "claude_code", [ "claude-sonnet-5" ], [ "claude-tool-model" ] ])
 ;;
 
+let asks_for model = { Authz_runtime_event.model; effort = None; thinking = None }
+
 (* An account [login_id] of the person whose login of [integration] left its
    receipt, as the connect route leaves it, with a Runtime of each of
    [models] on it (plan L2b). The id of a login has the shape of a generated
@@ -993,6 +995,7 @@ let connect t ~user_id ~login_id ~integration models =
           ~user_id
           ~provider_account_id:account
           ~runtime_id:(get_ok (Runtime_id.of_string (login_id ^ "." ^ model)))
+          ~asked:(asks_for model)
           ~self_effects:Effect.(Set.of_list [ Invoke_model; Use_tool ])
           ~draw:(fun () -> "grant-" ^ login_id ^ "-" ^ model)
       with
@@ -1250,6 +1253,7 @@ let the_preview_follows_a_login () =
          ~user_id
          ~provider_account_id:account
          ~runtime_id
+         ~asked:(asks_for "claude-sonnet-5-5")
          ~self_effects:Effect.(Set.of_list [ Invoke_model; Use_tool ])
          ~draw:(fun () -> "grant-1")
      with
@@ -1463,19 +1467,19 @@ let the_preview_follows_a_login () =
       "a connect of a malformed integration id fails before starting login"
       (refused "In multi-account mode a login requires a valid integration id.")
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"Bad/Id"}|});
-    (* With the runtime.toml, a Runtime has the model of the binding of its
-       own account's provider that makes its id. The workspace does not
-       declare Codex. Claude Code has no binding of claude-opus-9, and only
-       Antigravity binds agy-only. *)
+    (* With the runtime.toml, a Runtime has the model its record says, whether
+       or not the workspace asks for that model itself. The workspace does not
+       declare Codex, and nobody says how much agy-only and claude-opus-9 take
+       on Claude Code. *)
     check_reply
       "the models of the Runtimes"
       ( 200
       , answer
-          ~account_1_model:(unread "runtime_not_bound")
+          ~account_1_model:{|"model":"claude-sonnet-5-5"|}
           ~codex_model:(unread "template_not_declared")
           ~spoiled_model:{|"model":"claude-sonnet-5"|}
-          [ "agy-only", unread "runtime_not_bound"
-          ; "claude-opus-9", unread "runtime_not_bound"
+          [ "agy-only", unread "not_materialized"
+          ; "claude-opus-9", unread "not_materialized"
           ; "claude-sonnet-5", {|"model":"claude-sonnet-5"|}
           ] )
       (accounts ());
@@ -1493,41 +1497,6 @@ let the_preview_follows_a_login () =
       "and no integrations"
       401
       (send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path).status)
-;;
-
-(* Only a binding table can outlive its model: a step names the model it
-   calls. *)
-let a_binding_whose_model_was_removed_is_unavailable () =
-  with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
-      ~observer_cursor:no_observer_position t.router in
-    let admin = fresh_browser () in
-    Alcotest.(check int)
-      "the Admin joins" 200
-      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
-    let login_id = String.make 64 'e' in
-    connect t ~user_id:(user_of t admin) ~login_id ~integration:"claude_code" [ "claude-sonnet-5" ];
-    declare_providers t ~toml:{|[runtime]
-default = "claude_code.claude-sonnet-5"
-
-[providers.claude_code]
-display-name = "Claude Code"
-protocol = "claude-code"
-command = "claude"
-
-[claude_code."claude-sonnet-5"]
-|};
-    let reply = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
-    Alcotest.(check int) ("the accounts: " ^ reply.body) 200 reply.status;
-    let open Yojson.Safe.Util in
-    Alcotest.(check (list (pair string (option string))))
-      "the Runtime says why it has no model"
-      [ login_id ^ ".claude-sonnet-5", Some "not_materialized" ]
-      (Yojson.Safe.from_string reply.body
-       |> member "runtimes"
-       |> to_list
-       |> List.map (fun row ->
-         member "runtime_id" row |> to_string, member "unread" row |> to_string_option)))
 ;;
 
 (* A PAT through the routes a browser calls (plan C4-10): the person issues
@@ -1934,6 +1903,7 @@ let a_person_keeps_keepers_over_mcp () =
          ~user_id
          ~provider_account_id:account
          ~runtime_id:(get_ok (Runtime_id.of_string "account-1.claude-sonnet-5-5"))
+         ~asked:(asks_for "claude-sonnet-5-5")
          ~self_effects:Effect.(Set.of_list [ Invoke_model; Use_tool ])
          ~draw:(fun () -> "grant-1")
      with
@@ -1966,7 +1936,7 @@ let a_person_keeps_keepers_over_mcp () =
       "the Runtimes of the person"
       ( "false"
       , Printf.sprintf
-          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":null,"unread":"runtime_not_bound"},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5"}]}|}
+          {|{"provider_accounts":[{"provider_account_id":"account-1","kind":"login","integration_id":"claude_code"},{"provider_account_id":"%s","kind":"login","integration_id":"claude_code"}],"runtimes":[{"runtime_id":"account-1.claude-sonnet-5-5","provider_account_id":"account-1","model":"claude-sonnet-5-5"},{"runtime_id":"%s.claude-sonnet-5","provider_account_id":"%s","model":"claude-sonnet-5"}]}|}
           connected
           connected
           connected )
@@ -7924,10 +7894,6 @@ let () =
     [ ( "login"
       , [ Alcotest.test_case "a browser signs in, acts and signs out" `Quick a_browser_signs_in_acts_and_signs_out
         ; Alcotest.test_case "the preview follows a login" `Quick the_preview_follows_a_login
-        ; Alcotest.test_case
-            "a binding whose model was removed is unavailable"
-            `Quick
-            a_binding_whose_model_was_removed_is_unavailable
         ; Alcotest.test_case
             "subscription models pass the execution declaration checks"
             `Quick

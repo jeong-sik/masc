@@ -4,7 +4,7 @@
  (name masc_runtime_verification_contract)
  (public_name masc.runtime_verification_contract)
  (wrapped false)
- (libraries yojson masc.json_field masc.runtime_toml_namespace)
+ (libraries yojson masc.json_field)
  (preprocess
   (per_module
    ((pps ppx_enumerate) runtime_verification_contract runtime_verification_account)

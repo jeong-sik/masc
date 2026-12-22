@@ -1,6 +1,8 @@
 (** The evidence rule of the Keeper knowledge evaluation (RFC
     a-keeper-keeps-knowledge-until-its-source-ends §5.1): the units file a
-    probe's evidence names, and how far before its turn that evidence lies. *)
+    probe's evidence names, and how far before its turn that evidence lies.
+    {!read_inputs} puts it together with the received memory: what the judge
+    is asked about one Keeper. *)
 
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
@@ -138,4 +140,36 @@ let check_evidence contract units probes =
           |> Result.map ignore)
        probes)
   |> Result.map ignore
+;;
+
+(** What the judge is asked about one Keeper. *)
+type inputs =
+  { by_probe : (probe * statement list) list
+  ; hashes : (string * string) list (** Each input's name in a header, with its SHA-256. *)
+  }
+
+(* The judge and the score read the inputs here, so a probe the score would
+   refuse stops the judge before its first paid call. *)
+let read_inputs contract ~probes ~units ~received =
+  let* probes_sha256, probes = read_probes probes in
+  let* units_sha256, units = read_units units in
+  let* () = check_evidence contract units probes in
+  let* received_sha256, turns = read_received received in
+  let* by_probe =
+    all
+      (List.map
+         (fun probe ->
+            let* blocks = captured_blocks turns probe in
+            Ok (probe, probe_statements ~blocks probe))
+         probes)
+  in
+  Ok
+    { by_probe
+    ; hashes =
+        [ "contract_sha256", contract.sha256
+        ; "probes_sha256", probes_sha256
+        ; "units_sha256", units_sha256
+        ; "received_sha256", received_sha256
+        ]
+    }
 ;;

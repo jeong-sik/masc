@@ -180,6 +180,8 @@ let units place ~out =
             [ "end", `Assoc [ "units", `Int units; "passed", `List (List.map passed_json passed) ] ]);
       Ok tally)
   in
+  (* Read back as the judge reads it: a row it would refuse shows here. *)
+  let* (_ : string), (_ : Keeper_knowledge_evidence.unit_row list) = Keeper_knowledge_evidence.read_units out in
   Ok
     (Printf.sprintf "units %d (%d lack parts), unreadable %d, unread %d, lines passed %d" tally.shown
        tally.lacking tally.unreadable tally.unread (List.length passed))

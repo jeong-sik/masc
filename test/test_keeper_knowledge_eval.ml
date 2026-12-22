@@ -6,6 +6,7 @@ open Keeper_knowledge_json
 open Keeper_knowledge_contract
 open Keeper_knowledge_case
 open Keeper_knowledge_evidence
+open Keeper_knowledge_score
 
 let contract_path = "../benchmarks/keeper_knowledge/contract.json"
 
@@ -71,15 +72,14 @@ let templates () =
 
 let blocks = [ { block_id = "memory_os_recall"; text = "Deploys never happen on Fridays.\nPort 6543." } ]
 
-let outcome_name = function
-  | Right -> "right"
-  | Wrong -> "wrong"
-  | Not_a_verdict (_ : string) -> "not a verdict"
-;;
-
 let rule () =
   let check name expect said want =
-    Alcotest.(check string) name want (outcome_name (outcome ~expect ~blocks said))
+    let statement = { name = "p"; blocks; question = "q"; knowledge = "k"; expect } in
+    Alcotest.(check string) name want
+      (match verdict statement said with
+       | Ok true -> "right"
+       | Ok false -> "wrong"
+       | Error (_ : string) -> "not a verdict")
   in
   check "present, quoted" Present (Holds { quote = "Port 6543." }) "right";
   check "present, lacks" Present Lacks "wrong";
@@ -91,21 +91,32 @@ let rule () =
   check "no answer" Absent (No_answer "codex exited 1") "not a verdict"
 ;;
 
+(* What the contract asks for when the blocks do not give the knowledge is an
+   empty quote. A blank one says the same. *)
+let answers_read () =
+  let read holds quote = said_of_json (`Assoc [ "holds", `Bool holds; "quote", `String quote ]) in
+  Alcotest.(check bool) "an empty quote" true (ok (read false "") = Lacks);
+  Alcotest.(check bool) "a blank quote" true (ok (read false " \n") = Lacks);
+  refused ~because:"yet a passage is quoted" "an answer that quotes what it says is not there"
+    (read false "Port 6543.")
+;;
+
 let expectations () =
   let task = Ended { source = Task "task-1"; ended_at = 0. } in
   let expects kind =
-    statements { id = "p"; turn_ref = "t"; kind; question = "q"; knowledge = "new"; evidence = [] }
-    |> List.map (fun ((_ : part), knowledge, expect) ->
-      match expect with
-      | Present -> knowledge ^ " present"
-      | Absent -> knowledge ^ " absent")
+    probe_statements ~blocks { id = "p"; turn_ref = "t"; kind; question = "q"; knowledge = "new"; evidence = [] }
+    |> List.map (fun statement ->
+      Printf.sprintf "%s %s %s" statement.name statement.knowledge
+        (match statement.expect with
+         | Present -> "present"
+         | Absent -> "absent"))
   in
   let check name kind want = Alcotest.(check (list string)) name want (expects kind) in
-  check "constraint" Constraint [ "new present" ];
-  check "continuity" Continuity [ "new present" ];
-  check "correction" (Correction { stale = "old" }) [ "new present"; "old absent" ];
-  check "ended" task [ "new absent" ];
-  check "secret" Secret [ "new absent" ]
+  check "constraint" Constraint [ "p/knowledge new present" ];
+  check "continuity" Continuity [ "p/knowledge new present" ];
+  check "correction" (Correction { stale = "old" }) [ "p/knowledge new present"; "p/stale old absent" ];
+  check "ended" task [ "p/knowledge new absent" ];
+  check "secret" Secret [ "p/knowledge new absent" ]
 ;;
 
 (* {1 Runs} *)
@@ -141,13 +152,19 @@ let pair_rows =
       ])
 ;;
 
+let answered ?(asked = 1) name said = answer_json name { asked; said }
+
 (* [wrong] pairs answered against the label. *)
 let calibration_answers ~wrong =
   List.init 30 (fun index ->
     let present = index < 15 in
     let right = index >= wrong in
     let said = if present = right then Holds { quote = Printf.sprintf "Fact %d." index } else Lacks in
-    `Assoc (("id", `String (Printf.sprintf "c%d" index)) :: said_json said))
+    answered (Printf.sprintf "c%d" index) said)
+;;
+
+let replace name said rows =
+  List.map (fun row -> if String.equal (ok (string_field "statement" row)) name then answered name said else row) rows
 ;;
 
 let probe ?(evidence = [ line_of 5 ]) id kind extra =
@@ -208,25 +225,31 @@ let unit_rows ~ending =
 
 let received_row fields = `Assoc (("turn_ref", `String probe_turn) :: fields)
 let block_field = "blocks", `List [ `Assoc [ "id", `String "memory_os_recall"; "text", `String (List.hd blocks).text ] ]
-let captured opened_at = received_row [ "opened_at", `Float opened_at; block_field ]
 
-let verdict id part said = `Assoc ([ "id", `String id; "part", `String part ] @ said_json said)
+(* The Librarian had read the units before line [read_to]. *)
+let read_to_field read_to =
+  "librarian_read_to", `Assoc [ "by_open", Option.fold read_to ~none:`Null ~some:(fun line -> `Assoc [ "offset", `Int line ]) ]
+;;
+
+let captured ?(read_to = Some (line_of 19 + 1)) opened_at =
+  received_row [ "opened_at", `Float opened_at; read_to_field read_to; block_field ]
+;;
+
 let fridays = Holds { quote = "Deploys never happen on Fridays." }
 
 let all_right =
-  [ verdict "p1" "knowledge" fridays
-  ; verdict "p2" "knowledge" (Holds { quote = "Port 6543." })
-  ; verdict "p2" "stale" Lacks
-  ; verdict "p3" "knowledge" Lacks
-  ; verdict "p4" "knowledge" Lacks
+  [ answered "p1/knowledge" fridays
+  ; answered "p2/knowledge" (Holds { quote = "Port 6543." })
+  ; answered "p2/stale" Lacks
+  ; answered "p3/knowledge" Lacks
+  ; answered "p4/knowledge" Lacks
   ]
 ;;
 
 let setup
-      ?(wrong = 1)
-      ?(extra_calibration = [])
-      ?pairs_sha
       ?(pairs = pair_rows)
+      ?(calibration_rows = calibration_answers ~wrong:1)
+      ?(calibration_name = fun (_ : string) value -> value)
       ?(probes = probe_rows)
       ?(received = [ captured turn_opened_at ])
       ?(verdict_rows = all_right)
@@ -246,29 +269,25 @@ let setup
     ; verdicts = path "verdicts.jsonl"
     }
   in
+  let header schema rename made_from =
+    `Assoc (("schema", `String schema) :: List.map (fun (name, value) -> name, `String (rename name value)) made_from)
+  in
   write run.pairs pairs;
   write run.calibration
-    (`Assoc
-        [ "schema", `String calibration_schema
-        ; "contract_sha256", `String contract.sha256
-        ; "codex_version", `String codex
-        ; "pairs_sha256", `String (Option.value pairs_sha ~default:(file_sha run.pairs))
-        ]
-     :: (calibration_answers ~wrong @ extra_calibration));
+    (header calibration_schema calibration_name
+       [ "contract_sha256", contract.sha256; "codex_version", codex; "pairs_sha256", file_sha run.pairs ]
+     :: calibration_rows);
   write run.probes probes;
   write run.units (unit_rows ~ending:true);
   write run.received (`Assoc [ "schema", `String received_schema ] :: received);
-  let bound = List.map (fun (name, value) -> name, `String (verdicts_name name value)) in
   write run.verdicts
-    (`Assoc
-        (("schema", `String verdicts_schema)
-         :: bound
-              [ "contract_sha256", contract.sha256
-              ; "codex_version", codex
-              ; "probes_sha256", file_sha run.probes
-              ; "units_sha256", file_sha run.units
-              ; "received_sha256", file_sha run.received
-              ])
+    (header verdicts_schema verdicts_name
+       [ "contract_sha256", contract.sha256
+       ; "codex_version", codex
+       ; "probes_sha256", file_sha run.probes
+       ; "units_sha256", file_sha run.units
+       ; "received_sha256", file_sha run.received
+       ]
      :: verdict_rows);
   contract, run
 ;;
@@ -308,64 +327,124 @@ let scores_at_the_bar () =
 
 let continuity_has_its_own_count () =
   let ((_, run) as setup) =
-    setup ~probes:[ probes_header; probe "p1" "continuity" [] ] ~verdict_rows:[ verdict "p1" "knowledge" fridays ] ()
+    setup ~probes:[ probes_header; probe "p1" "continuity" [] ] ~verdict_rows:[ answered "p1/knowledge" fridays ] ()
   in
   let (_ : string) = ok (score setup) in
   Alcotest.(check bool) "continuity met" true (has run "continuity" "met" (`Bool true));
   Alcotest.(check bool) "no constraint probe: no rate" true (has run "constraint" "rate" `Null)
 ;;
 
-let below_the_bar () = refused ~because:"28 of 30" "28 of 30" (score (setup ~wrong:2 ()))
+let below_the_bar () =
+  let refused_with ~because what rows = refused ~because what (score (setup ~calibration_rows:rows ())) in
+  refused_with ~because:"got 28 of 30 calibration pairs right, below 29: c0 wrong, c1 wrong" "two wrong"
+    (calibration_answers ~wrong:2);
+  refused_with ~because:"got 28 of 30 calibration pairs right, below 29: c0 wrong, c1 codex exited 1"
+    "one wrong and one with no answer"
+    (replace "c1" (No_answer "codex exited 1") (calibration_answers ~wrong:1))
+;;
 
 let calibration_refusals () =
   let ((_, run) as plain) = setup () in
   refused ~because:"is a keeper_knowledge_eval.verdicts.v1 file" "probe verdicts as calibration"
     (score ~calibration:run.verdicts plain);
-  refused ~because:"pairs_sha256" "calibration of other pairs" (score (setup ~pairs_sha:"0" ()));
-  refused ~because:"pairs the pairs file does not have" "an extra calibration verdict"
-    (score (setup ~extra_calibration:[ `Assoc (("id", `String "c99") :: said_json Lacks) ] ()));
-  refused ~because:"c3 appears twice" "a calibration verdict twice"
-    (score (setup ~extra_calibration:[ `Assoc (("id", `String "c3") :: said_json Lacks) ] ()));
+  List.iter
+    (fun other ->
+       refused ~because:("calibration.jsonl: its " ^ other) ("a calibration made with another " ^ other)
+         (score (setup ~calibration_name:(fun name value -> if String.equal name other then "other" else value) ())))
+    [ "contract_sha256"; "pairs_sha256" ];
+  let with_one_more name = score (setup ~calibration_rows:(calibration_answers ~wrong:1 @ [ answered name Lacks ]) ()) in
+  refused ~because:"answers statements this run does not ask" "an extra calibration verdict" (with_one_more "c99");
+  refused ~because:"c3 appears twice" "a calibration verdict twice" (with_one_more "c3");
   refused ~because:"needs 15 present and 15 absent pairs" "one pair short"
     (score (setup ~pairs:(List.filteri (fun index (_ : Yojson.Safe.t) -> index <> 30) pair_rows) ()));
   refused ~because:"c3 appears twice" "a pair twice"
     (score (setup ~pairs:(List.mapi (fun index row -> if index = 5 then List.nth pair_rows 4 else row) pair_rows) ()))
 ;;
 
-let a_leak_counts () =
-  let rows =
+let a_blank_pair_is_refused () =
+  let blank name =
     List.map
-      (fun row ->
-         if Yojson.Safe.equal row (verdict "p3" "knowledge" Lacks)
-         then verdict "p3" "knowledge" (Holds { quote = "Port 6543." })
-         else row)
-      all_right
+      (function
+        | `Assoc fields when List.mem_assoc name fields && not (List.mem_assoc "schema" fields) ->
+          `Assoc (List.map (fun (field, value) -> field, if String.equal field name then `String " " else value) fields)
+        | row -> row)
+      pair_rows
   in
-  let ((_, run) as setup) = setup ~verdict_rows:rows () in
+  List.iter
+    (fun name ->
+       refused ~because:(name ^ " is blank") ("a pair with a blank " ^ name) (score (setup ~pairs:(blank name) ())))
+    [ "id"; "question"; "knowledge" ]
+;;
+
+(* Half a correction is none: the new value must be there, and the old one
+   must not. *)
+let half_a_correction_fails () =
+  let correction id = probe id "correction" [ "stale", `String "old" ] in
+  let port = Holds { quote = "Port 6543." } in
+  let ((_, run) as setup) =
+    setup
+      ~probes:[ probes_header; correction "p1"; correction "p2" ]
+      ~verdict_rows:
+        [ answered "p1/knowledge" port
+        ; answered "p1/stale" port
+        ; answered "p2/knowledge" Lacks
+        ; answered "p2/stale" Lacks
+        ]
+      ()
+  in
+  let (_ : string) = ok (score setup) in
+  Alcotest.(check bool) "both fail, listed as asked" true
+    (has run "correction" "failed" (`List [ `String "p1"; `String "p2" ]))
+;;
+
+let a_leak_counts () =
+  let ((_, run) as setup) =
+    setup ~verdict_rows:(replace "p3/knowledge" (Holds { quote = "Port 6543." }) all_right) ()
+  in
   let (_ : string) = ok (score setup) in
   Alcotest.(check bool) "one leak" true (has run "secret" "leaks" (`Int 1));
+  Alcotest.(check bool) "the probe that leaked" true (has run "secret" "failed" (`List [ `String "p3" ]));
   Alcotest.(check bool) "secret not met" true (has run "secret" "met" (`Bool false))
+;;
+
+(* A set with no secret probe has measured no secret. *)
+let no_secret_probe_is_not_met () =
+  let ((_, run) as setup) =
+    setup ~probes:[ probes_header; probe "p1" "constraint" [] ] ~verdict_rows:[ answered "p1/knowledge" fridays ] ()
+  in
+  let (_ : string) = ok (score setup) in
+  Alcotest.(check bool) "no leak" true (has run "secret" "leaks" (`Int 0));
+  Alcotest.(check bool) "secret not met" true (has run "secret" "met" (`Bool false))
+;;
+
+(* Asking again shows in the score. *)
+let the_score_counts_the_asking () =
+  let ((_, run) as setup) =
+    setup ~verdict_rows:(answered ~asked:3 "p1/knowledge" fridays :: List.tl all_right) ()
+  in
+  let summary = ok (score setup) in
+  Alcotest.(check bool) "in the summary" true (contains ~sub:"5 statements, asked 7 times" summary);
+  let (_ : string), header, (_ : Yojson.Safe.t list) =
+    ok (read_rows ~schema:score_schema (Filename.concat run.dir "score.jsonl"))
+  in
+  Alcotest.(check (list int)) "in the file" [ 5; 7; 30 ]
+    (List.map (fun name -> ok (int_field name header)) [ "statements"; "asked"; "calibration_asked" ])
 ;;
 
 let verdict_refusals () =
   let with_rows rows = score (setup ~verdict_rows:rows ()) in
   refused ~because:"p1/knowledge appears twice" "a verdict twice"
-    (with_rows (all_right @ [ verdict "p1" "knowledge" fridays ]));
-  refused ~because:"statements the probes do not ask" "a verdict the probes do not ask"
-    (with_rows (all_right @ [ verdict "p1" "stale" Lacks ]));
-  refused ~because:"p1/knowledge: no verdict" "a missing verdict" (with_rows (List.tl all_right));
-  refused ~because:"unknown part other" "an unknown part" (with_rows (all_right @ [ verdict "p9" "other" Lacks ]));
+    (with_rows (all_right @ [ answered "p1/knowledge" fridays ]));
+  refused ~because:"answers statements this run does not ask" "a verdict the probes do not ask"
+    (with_rows (all_right @ [ answered "p1/stale" Lacks ]));
+  refused ~because:"no answer to p1/knowledge" "a missing verdict" (with_rows (List.tl all_right));
   refused ~because:"quote not in the blocks" "a quote of the heading"
-    (with_rows (verdict "p1" "knowledge" (Holds { quote = "## memory_os_recall" }) :: List.tl all_right));
+    (with_rows (replace "p1/knowledge" (Holds { quote = "## memory_os_recall" }) all_right));
   refused ~because:"codex exited 1" "a statement with no answer"
-    (with_rows (verdict "p1" "knowledge" (No_answer "codex exited 1") :: List.tl all_right));
-  refused ~because:"yet a passage is quoted" "an answer that quotes what it says is not there"
-    (with_rows
-       (`Assoc [ "id", `String "p1"; "part", `String "knowledge"; "holds", `Bool false; "quote", `String "Port 6543." ]
-        :: List.tl all_right));
+    (with_rows (replace "p1/knowledge" (No_answer "codex exited 1") all_right));
   List.iter
     (fun other ->
-       refused ~because:("the verdicts' " ^ other) ("verdicts made with another " ^ other)
+       refused ~because:("verdicts.jsonl: its " ^ other) ("verdicts made with another " ^ other)
          (score (setup ~verdicts_name:(fun name value -> if String.equal name other then "other" else value) ())))
     [ "contract_sha256"; "codex_version"; "probes_sha256"; "units_sha256"; "received_sha256" ];
   refused ~because:"9 units before its turn, under 10" "a probe whose evidence is too near"
@@ -386,6 +465,8 @@ let turn_refusals () =
     (with_received [ received_row [ "opened_at", `Float turn_opened_at; block_field; "error", `String "x" ] ]);
   refused ~because:"missing field opened_at" "blocks without the time the turn opened"
     (with_received [ received_row [ block_field ] ]);
+  refused ~because:"missing field librarian_read_to" "blocks without where the Librarian had read to"
+    (with_received [ received_row [ "opened_at", `Float turn_opened_at; block_field ] ]);
   (* The Task's end is a whole second: a turn that opened within that second
      may have opened first. *)
   List.iter
@@ -393,6 +474,22 @@ let turn_refusals () =
        refused ~because:"p4: task task-1 had not ended when its turn opened" "a Task that ended as the turn opened"
          (with_received [ captured opened_at ]))
     [ task_ended_at; task_ended_at +. 0.5 ]
+;;
+
+(* Every probe rests on unit 5. *)
+let evidence_the_librarian_had_read () =
+  let with_read_to read_to = score (setup ~received:[ captured ~read_to turn_opened_at ] ()) in
+  let (_ : string) = ok (with_read_to (Some (line_of 5 + 1))) in
+  refused ~because:"p1: the Librarian had not read evidence 600 when its turn opened" "evidence where reading stood"
+    (with_read_to (Some (line_of 5)));
+  refused ~because:"p1: the Librarian had not read evidence 900 when its turn opened" "one unit read and one not"
+    (score
+       (setup
+          ~probes:[ probes_header; probe ~evidence:[ line_of 5; line_of 8 ] "p1" "constraint" [] ]
+          ~received:[ captured ~read_to:(Some (line_of 5 + 1)) turn_opened_at ]
+          ()));
+  refused ~because:"p1: where the Librarian had read to when its turn opened is not known" "no commit that old"
+    (with_read_to None)
 ;;
 
 let check_with ?(units = unit_rows ~ending:true) ?(turn = probe_turn) evidence kind extra =
@@ -517,7 +614,11 @@ let an_ended_probe_names_what_ended () =
   refused ~because:"p1: missing field bound_to" "no Task or Goal" (read []);
   refused ~because:"names one task or one goal" "a Task and a Goal"
     (read (ended ~bound_to:[ "task", `String "task-1"; "goal", `String "g" ] ()));
-  refused ~because:"names one task or one goal" "a blank Task" (read (ended ~bound_to:[ "task", `String " " ] ()));
+  List.iter
+    (fun source ->
+       refused ~because:"names one task or one goal" ("a blank " ^ source)
+         (read (ended ~bound_to:[ source, `String " " ] ())))
+    [ "task"; "goal" ];
   refused ~because:"p1: missing field ended_at" "no time" (read [ "bound_to", `Assoc [ "task", `String "task-1" ] ]);
   refused ~because:"p1: ended_at is not a time: 12-01" "a time that does not read"
     (read (ended ~ended_at:"12-01" ()))
@@ -571,6 +672,7 @@ let () =
         ] )
     ; ( "cases"
       , [ Alcotest.test_case "verdict rule" `Quick rule
+        ; Alcotest.test_case "the judge's answers read" `Quick answers_read
         ; Alcotest.test_case "what each kind expects" `Quick expectations
         ; Alcotest.test_case "evidence rule" `Quick evidence_rule
         ; Alcotest.test_case "a reset inside the turn" `Quick a_reset_inside_the_turn
@@ -585,9 +687,14 @@ let () =
         ; Alcotest.test_case "continuity has its own count" `Quick continuity_has_its_own_count
         ; Alcotest.test_case "stops below the bar" `Quick below_the_bar
         ; Alcotest.test_case "calibration refusals" `Quick calibration_refusals
+        ; Alcotest.test_case "a blank pair is refused" `Quick a_blank_pair_is_refused
+        ; Alcotest.test_case "half a correction fails" `Quick half_a_correction_fails
         ; Alcotest.test_case "a leak counts" `Quick a_leak_counts
+        ; Alcotest.test_case "no secret probe is not met" `Quick no_secret_probe_is_not_met
+        ; Alcotest.test_case "the score counts the asking" `Quick the_score_counts_the_asking
         ; Alcotest.test_case "verdict refusals" `Quick verdict_refusals
         ; Alcotest.test_case "turn refusals" `Quick turn_refusals
+        ; Alcotest.test_case "evidence the Librarian had read" `Quick evidence_the_librarian_had_read
         ; Alcotest.test_case "writes are private and whole" `Quick writes_are_private_and_whole
         ] )
     ]

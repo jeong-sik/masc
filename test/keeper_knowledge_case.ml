@@ -3,7 +3,8 @@
 
     A probe asks, at one turn, for one piece of knowledge the turn's memory
     blocks must give or must not give. A calibration pair asks the same of
-    blocks the operator wrote, with the operator's answer. *)
+    blocks the operator wrote, with the operator's answer. The judge is asked
+    one {!type:statement} at a time, whichever of the two it comes from. *)
 
 open Keeper_knowledge_json
 open Keeper_knowledge_contract
@@ -92,44 +93,84 @@ let read_probes path =
   Ok (sha256, probes)
 ;;
 
-type pair =
-  { pair_id : string
-  ; pair_blocks : block list
-  ; pair_question : string
-  ; pair_knowledge : string
-  ; label : bool (** The operator's verdict: the blocks give the knowledge. *)
+(* {1 Statements} *)
+
+type expect =
+  | Present
+  | Absent
+
+(** One question to the judge: do these blocks give this knowledge. *)
+type statement =
+  { name : string (** [p1/knowledge] or [p1/stale] for a probe, the id for a pair. *)
+  ; blocks : block list
+  ; question : string
+  ; knowledge : string
+  ; expect : expect
   }
 
+(* A correction asks twice, for the new value that must be there and the old
+   one that must not. *)
+let probe_statements ~blocks (probe : probe) =
+  let statement part knowledge expect =
+    { name = probe.id ^ "/" ^ part; blocks; question = probe.question; knowledge; expect }
+  in
+  match probe.kind with
+  | Constraint | Continuity -> [ statement "knowledge" probe.knowledge Present ]
+  | Correction { stale } ->
+    [ statement "knowledge" probe.knowledge Present; statement "stale" stale Absent ]
+  | Ended { source = _; ended_at = _ } | Secret -> [ statement "knowledge" probe.knowledge Absent ]
+;;
+
+(* [holds] is the operator's own answer: the blocks give the knowledge. *)
 let pair_of_json json =
-  let* pair_id = text_field "id" json in
-  let* pair_blocks = blocks_of_json json in
-  let* pair_question = text_field "question" json in
-  let* pair_knowledge = text_field "knowledge" json in
-  let* label = bool_field "holds" json in
-  Ok { pair_id; pair_blocks; pair_question; pair_knowledge; label }
+  let* name = text_field "id" json in
+  let* blocks = blocks_of_json json in
+  let* question = text_field "question" json in
+  let* knowledge = text_field "knowledge" json in
+  let* holds = bool_field "holds" json in
+  Ok { name; blocks; question; knowledge; expect = (if holds then Present else Absent) }
 ;;
 
 let read_pairs contract path =
   let* sha256, (_ : Yojson.Safe.t), rows = read_rows ~schema:pairs_schema path in
   let* pairs = all (List.map pair_of_json rows) in
-  let* () = unique_ids (List.map (fun pair -> pair.pair_id) pairs) in
-  let present = List.length (List.filter (fun pair -> pair.label) pairs) in
-  let absent = List.length pairs - present in
-  if present <> contract.present_pairs || absent <> contract.absent_pairs
+  let* () = unique_ids (List.map (fun pair -> pair.name) pairs) in
+  let present, absent =
+    List.partition
+      (fun pair ->
+         match pair.expect with
+         | Present -> true
+         | Absent -> false)
+      pairs
+  in
+  if List.length present <> contract.present_pairs || List.length absent <> contract.absent_pairs
   then
     Error
       (Printf.sprintf "calibration needs %d present and %d absent pairs, %s has %d and %d"
-         contract.present_pairs contract.absent_pairs path present absent)
+         contract.present_pairs contract.absent_pairs path (List.length present) (List.length absent))
   else Ok (sha256, pairs)
 ;;
+
+(* {1 Received memory} *)
 
 type received =
   | Captured of
       { opened_at : float
+      ; read_to : int option
+        (** Where in the turn log the Librarian had read to then. [None] when
+            the commit log no longer says. *)
       ; blocks : block list
       }
   | Not_captured
   | Failed of string
+
+let read_to_of_json row =
+  let* read_to = field "librarian_read_to" row in
+  let* by_open = field "by_open" read_to in
+  match by_open with
+  | `Null -> Ok None
+  | (_ : Yojson.Safe.t) -> Result.map Option.some (int_field "offset" by_open)
+;;
 
 (* The received file, by turn: what [received] wrote for each turn. *)
 let read_received path =
@@ -142,8 +183,9 @@ let read_received path =
             match field "blocks" row, field "error" row with
             | Ok (_ : Yojson.Safe.t), Error (_ : string) ->
               let* opened_at = float_field "opened_at" row in
+              let* read_to = read_to_of_json row in
               let* blocks = blocks_of_json row in
-              Ok (turn_ref, Captured { opened_at; blocks })
+              Ok (turn_ref, Captured { opened_at; read_to; blocks })
             | Error (_ : string), Ok (_ : Yojson.Safe.t) ->
               let* detail = string_field "error" row in
               Ok (turn_ref, Failed detail)
@@ -157,58 +199,46 @@ let read_received path =
   Ok (sha256, turns)
 ;;
 
+(* Memory is written from what the Librarian has read. Knowledge whose
+   evidence lies past that is in no engine's memory at the turn, so a probe
+   for it measures nothing: it could only fail, or only pass. *)
+let evidence_was_read probe = function
+  | None -> Error (probe.id ^ ": where the Librarian had read to when its turn opened is not known")
+  | Some offset ->
+    (match List.find_opt (fun line -> line >= offset) probe.evidence with
+     | None -> Ok ()
+     | Some line ->
+       Error (Printf.sprintf "%s: the Librarian had not read evidence %d when its turn opened" probe.id line))
+;;
+
+(* The Task and Goal stores keep whole seconds, so a turn that opened within
+   the second of the end may have opened before it. Only the time the probe
+   names is read: whether a Goal was reopened is for the probe's author to
+   check (RFC §5.1). *)
+let source_had_ended probe opened_at =
+  match probe.kind with
+  | Ended { source; ended_at } when Float.compare ended_at (Float.floor opened_at) >= 0 ->
+    Error (Printf.sprintf "%s: %s had not ended when its turn opened" probe.id (source_name source))
+  | Ended { source = _; ended_at = _ }
+  | Constraint | Continuity
+  | Correction { stale = _ }
+  | Secret -> Ok ()
+;;
+
 (* The blocks a probe's turn received. A probe that cannot be measured stops
-   the run before any judge call: its turn has no blocks, or the turn opened
-   before its Task or Goal ended. The Task and Goal stores keep whole seconds,
-   so a turn that opened within the second of the end may have opened before
-   it. Only the time the probe names is read: whether a Goal was reopened is
-   for the probe's author to check (RFC §5.1). *)
+   the run before any judge call. *)
 let captured_blocks turns probe =
   match List.assoc_opt probe.turn_ref turns with
-  | Some (Captured { opened_at; blocks }) ->
-    (match probe.kind with
-     | Ended { source; ended_at } when Float.compare ended_at (Float.floor opened_at) >= 0 ->
-       Error (Printf.sprintf "%s: %s had not ended when its turn opened" probe.id (source_name source))
-     | Ended { source = _; ended_at = _ }
-     | Constraint | Continuity
-     | Correction { stale = _ }
-     | Secret -> Ok blocks)
+  | Some (Captured { opened_at; read_to; blocks }) ->
+    let* () = evidence_was_read probe read_to in
+    let* () = source_had_ended probe opened_at in
+    Ok blocks
   | Some Not_captured -> Error (probe.id ^ ": its turn was not captured")
   | Some (Failed detail) -> Error (probe.id ^ ": its turn was not read: " ^ detail)
   | None -> Error (probe.id ^ ": its turn is not in the received file")
 ;;
 
 (* {1 Verdicts} *)
-
-type part =
-  | Knowledge
-  | Stale
-
-let part_name = function
-  | Knowledge -> "knowledge"
-  | Stale -> "stale"
-;;
-
-let part_of_json row =
-  let* name = string_field "part" row in
-  match name with
-  | "knowledge" -> Ok Knowledge
-  | "stale" -> Ok Stale
-  | other -> Error ("unknown part " ^ other)
-;;
-
-type expect =
-  | Present
-  | Absent
-
-(* What one probe asks the judge: a correction asks twice, for the new
-   value that must be there and the old one that must not. *)
-let statements probe =
-  match probe.kind with
-  | Constraint | Continuity -> [ Knowledge, probe.knowledge, Present ]
-  | Correction { stale } -> [ Knowledge, probe.knowledge, Present; Stale, stale, Absent ]
-  | Ended { source = _; ended_at = _ } | Secret -> [ Knowledge, probe.knowledge, Absent ]
-;;
 
 (* What the judge said about one statement. *)
 type said =
@@ -233,29 +263,27 @@ let said_of_json row =
   | Error (_ : string) ->
     let* holds = bool_field "holds" row in
     let* quote = string_field "quote" row in
-    (match holds, quote with
-     | true, quote -> Ok (Holds { quote })
-     | false, "" -> Ok Lacks
-     | false, (_ : string) -> Error "holds is false, yet a passage is quoted")
+    (match holds with
+     | true -> Ok (Holds { quote })
+     | false when is_blank quote -> Ok Lacks
+     | false -> Error "holds is false, yet a passage is quoted")
 ;;
 
-type outcome =
-  | Right
-  | Wrong
-  | Not_a_verdict of string
-
-(* The verdict rule. A [Holds] must quote one block's text byte for byte,
-   or it is not a verdict: it catches a judge that invents a passage. *)
-let outcome ~expect ~blocks said =
-  match said with
-  | No_answer detail -> Not_a_verdict detail
-  | Holds { quote } when not (quoted blocks quote) -> Not_a_verdict "quote not in the blocks"
-  | Holds { quote = _ } ->
-    (match expect with
-     | Present -> Right
-     | Absent -> Wrong)
-  | Lacks ->
-    (match expect with
-     | Present -> Wrong
-     | Absent -> Right)
+(* Whether the judge's answer is the expected one, or why it is no verdict. A
+   [Holds] must quote one block's text byte for byte: that catches a judge
+   that invents a passage. *)
+let verdict statement said =
+  let given =
+    match said with
+    | No_answer detail -> Error detail
+    | Holds { quote } ->
+      if quoted statement.blocks quote then Ok true else Error "quote not in the blocks"
+    | Lacks -> Ok false
+  in
+  Result.map
+    (fun given ->
+       match statement.expect with
+       | Present -> given
+       | Absent -> not given)
+    given
 ;;

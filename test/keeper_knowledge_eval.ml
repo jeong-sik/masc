@@ -9,21 +9,28 @@
 
     Every file is JSONL whose first row is a header naming its schema
     ({!Keeper_knowledge_contract}). Probes and calibration pairs are written
-    by hand; the other files come from earlier commands. Every command reads
-    only the pinned contract and writes only [--out], created 0600; a path
-    that exists is refused, and a failed run leaves no output. Output files
-    hold conversation content and belong in the operator's private
-    evaluation directory. Standard output carries counts only. Exit 0: done.
-    1: failed. 2: usage. *)
+    by hand; the other files come from earlier commands. The order of the
+    commands and the rows written by hand are in
+    [benchmarks/keeper_knowledge/README.md].
+
+    Every command reads only the pinned contract and writes only [--out],
+    created 0600; a path that exists is refused. A run that stops before it
+    has asked or read everything leaves no output. [calibrate] and [judge]
+    also fail when the judge is below the bar or left a statement without a
+    verdict, and then the file stays, for [--previous].
+
+    Output files hold conversation content and belong in the operator's
+    private evaluation directory. Standard output carries counts and the ids
+    of calibration pairs. Exit 0: done. 1: failed. 2: usage. *)
 
 open Masc
 
 let usage =
   "keeper_knowledge_eval units --base-path DIR --keeper NAME --out FILE\n\
    keeper_knowledge_eval received --base-path DIR --keeper NAME --out FILE (--captured | TURN_REF...)\n\
-   keeper_knowledge_eval calibrate --contract FILE --pairs FILE --out FILE\n\
+   keeper_knowledge_eval calibrate --contract FILE --pairs FILE [--previous FILE] --out FILE\n\
    keeper_knowledge_eval judge --contract FILE --pairs FILE --calibration FILE --probes FILE \
-   --units FILE --received FILE --out FILE\n\
+   --units FILE --received FILE [--previous FILE] --out FILE\n\
    keeper_knowledge_eval score --contract FILE --pairs FILE --calibration FILE --probes FILE \
    --units FILE --received FILE --verdicts FILE --out FILE"
 ;;
@@ -85,7 +92,7 @@ let () =
        (Array.of_list ("keeper_knowledge_eval" :: rest))
        (List.map flag
           [ "--base-path"; "--keeper"; "--out"; "--contract"; "--pairs"; "--calibration"; "--probes"
-          ; "--units"; "--received"; "--verdicts"
+          ; "--units"; "--received"; "--previous"; "--verdicts"
           ]
         @ [ "--captured", Arg.Set captured, "" ])
        (fun arg -> positional := arg :: !positional)
@@ -114,6 +121,7 @@ let () =
       exit 1
   in
   let out = need "--out" in
+  let previous = Hashtbl.find_opt flags "--previous" in
   match command with
   | Units ->
     no_positional ();
@@ -139,7 +147,7 @@ let () =
     let pairs = need "--pairs" in
     finish
       (Eio_main.run (fun env ->
-         Keeper_knowledge_judge.judge_pairs ~process_mgr:(Eio.Stdenv.process_mgr env) ~contract ~pairs ~out))
+         Keeper_knowledge_judge.calibrate ~process_mgr:(Eio.Stdenv.process_mgr env) ~contract ~pairs ~previous ~out))
   | Judge ->
     no_positional ();
     let contract = contract () in
@@ -153,8 +161,8 @@ let () =
          (Keeper_knowledge_score.passed_calibration contract ~pairs ~calibration)
          (fun (calibrated : Keeper_knowledge_score.calibrated) ->
             Eio_main.run (fun env ->
-              Keeper_knowledge_judge.judge_probes ~process_mgr:(Eio.Stdenv.process_mgr env) ~contract
-                ~calibrated_codex:calibrated.codex_version ~probes ~units ~received ~out)))
+              Keeper_knowledge_judge.judge ~process_mgr:(Eio.Stdenv.process_mgr env) ~contract
+                ~calibrated_codex:calibrated.codex_version ~probes ~units ~received ~previous ~out)))
   | Score ->
     no_positional ();
     let contract = contract () in

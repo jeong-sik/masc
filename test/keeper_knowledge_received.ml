@@ -168,6 +168,8 @@ let received place ~out turns =
         (0, 0, 0) turn_refs
       |> Result.ok)
   in
+  (* Read back as the judge reads it: a row it would refuse shows here. *)
+  let* (_ : string), (_ : (string * Keeper_knowledge_case.received) list) = Keeper_knowledge_case.read_received out in
   Ok
     (Printf.sprintf
        "turns captured %d, not captured %d, failed %d, undecodable commit lines %d, capture rows refused %s"

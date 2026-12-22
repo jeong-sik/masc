@@ -401,6 +401,45 @@ let refuses_setup_without_the_writer () =
     check bool "no unlocked publication" false (Sys.file_exists packages))
 ;;
 
+let retired_tree_replacement ~nested () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let parent = Filename.concat packages name in
+    let changing = if nested then Filename.concat parent "schemas" else parent in
+    Fs_compat.mkdir_p changing;
+    let old = Filename.concat changing "input.json" in
+    write old "original";
+    let saved = Filename.concat packages "saved" in
+    let eligible _ =
+      Unix.rename changing saved;
+      Unix.mkdir changing 0o755;
+      write old "replacement";
+      true in
+    let removed = Lane_addon_package_files.retire ~packages ~name ~eligible in
+    check bool "a change after inspection cancels removal" false removed;
+    check string "replacement survives" "replacement" (read old);
+    check string "the displaced package is intact" "original" (read (Filename.concat saved "input.json")))
+;;
+
+let retained_tree_keeps_permissions () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let parent = Filename.concat packages name in
+    let folder = Filename.concat parent "schemas" in
+    Fs_compat.mkdir_p folder;
+    write (Filename.concat folder "input.json") "original";
+    Unix.chmod folder 0o555;
+    Fun.protect ~finally:(fun () -> Unix.chmod folder 0o755) (fun () ->
+      let retire eligible = Lane_addon_package_files.retire ~packages ~name ~eligible in
+      check bool "no removal when a reference appeared" false (retire (fun _ -> false));
+      Unix.symlink base_path (Filename.concat parent "link");
+      check bool "a linked child refuses the entire tree" false (retire (fun _ -> true));
+      check int "unchanged permissions" 0o555 (Unix.stat folder).st_perm;
+      check string "unchanged contents" "original" (read (Filename.concat folder "input.json"))))
+;;
+
 let referenced_link ~moved () =
   with_workspace (fun ~base_path ~docker ~state:_ ->
     let packages = Config_dir_resolver.packages_dir ~base_path in
@@ -603,6 +642,9 @@ let () =
             nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask;
           test_case "prunes superseded carried folders and fails closed" `Quick
             prunes_superseded_carried_folders_and_fails_closed;
+          test_case "retain a replacement package" `Quick (retired_tree_replacement ~nested:false);
+          test_case "retain a replaced subdirectory" `Quick (retired_tree_replacement ~nested:true);
+          test_case "validate the full tree before changing permissions" `Quick retained_tree_keeps_permissions;
           test_case "exclude a second process during setup" `Quick excludes_another_installer;
           test_case "an inaccessible writer prevents installation" `Quick refuses_setup_without_the_writer;
           test_case "protect a package through a trailing separator link" `Quick (referenced_link ~moved:false);

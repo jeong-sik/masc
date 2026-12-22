@@ -48,6 +48,11 @@ val referenced_directories : manifests:string list -> bindings:string list -> Un
     used. Any change then prevents removal. Initial lookup can raise
     [Unix.Unix_error] or [End_of_file] if a reference cannot be established. *)
 
+val retire : packages:string -> name:string -> eligible:(Unix.stats -> bool) -> bool
+(** Under the install writer, examine one owned release without following
+    links. Call [eligible] on the held directory, then confirm all inspected
+    names before removal. Return true only on confirmed retirement. *)
+
 (** Decoded values are retained while their owner (a source, workspace or
     package root) lives. A hit still requires the exact deployment scope and
     a fresh check of all the inputs, outside the table's mutex. *)

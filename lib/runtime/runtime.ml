@@ -4531,6 +4531,59 @@ let admit_change ~on_disk ~order_names (config : Runtime_schema.config) =
        ~refusal:(fun gap -> Runtime_models_edit.Deadline_missing gap)
 ;;
 
+type asked_step =
+  { account : string
+  ; runtime : t
+  ; in_use : t list
+  }
+
+type unasked_step =
+  | Cannot_be_asked of Runtime_models_edit.refusal list
+  | Key_unreadable of
+      { account : string
+      ; reason : string
+      }
+
+let runtimes_in_use (config : Runtime_schema.config) ~account step =
+  List.concat_map snd (Runtime_schema.steps_by_place config)
+  |> List.concat_map (fun (answered : Runtime_schema.answered_step) ->
+    if Runtime_schema.same_question step answered.step then answered.calls else [])
+  |> List.filter_map (fun (call : Runtime_schema.step_call) ->
+    if String.equal call.account account then get_runtime_by_id call.runtime_id else None)
+;;
+
+let key_file_read (provider : Runtime_schema.provider) =
+  match provider.credentials with
+  | Some (File _ as credential) ->
+    Runtime_credential_selection.resolve_explicit credential |> Result.map ignore
+  | Some (Env _ | Inline _) | None -> Ok ()
+;;
+
+let runtime_of_step ~content config step =
+  let refused refusals = Cannot_be_asked refusals in
+  let* account, alone =
+    Runtime_models_edit.trial ~content config step |> Result.map_error refused
+  in
+  let* () =
+    Option.fold
+      (Runtime_schema.provider_of_id alone account)
+      ~none:(Ok ())
+      ~some:key_file_read
+    |> Result.map_error (fun reason -> Key_unreadable { account; reason })
+  in
+  let runtimes, _ = partition_bindings alone alone.bindings in
+  let* () =
+    Runtime_order_admission.check alone runtimes
+    |> Result.map_error (fun refusals ->
+      refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
+  in
+  let invalid message = refused [ Runtime_models_edit.Invalid { path = ""; message } ] in
+  match runtimes_of_config alone with
+  | Ok [ runtime ] -> Ok { account; runtime; in_use = runtimes_in_use config ~account step }
+  | Ok ([] | _ :: _ :: _) -> Error (invalid "the step comes to no runtime")
+  | Error failure -> Error (invalid (to_diagnostic_text ~config_path:"the step" failure))
+;;
+
 (* A step may wait in the file for its account or for a catalog that takes it,
    and a save that writes such a step is refused. So the changes that take a
    save back can be ones the server refuses. A save is judged against the file

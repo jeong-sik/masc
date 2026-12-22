@@ -3,8 +3,9 @@
 Nothing here starts, stops or delays audio. At each channel's decision point
 the shadow builds the channel state and sends it to masc-radio-decide. After
 the tick it reads what the Python clock did and writes one JSON line to the
-state folder whenever the pair of choices changes. It also writes a line when
-the segment on air changed between two ticks, which is a tool's cut or start.
+state folder whenever the pair of choices or the evidence for a difference
+changes. Matching timed starts also retain their occurrence and material.
+A tool's cut or start between ticks gets a separate line.
 """
 from __future__ import annotations
 
@@ -242,7 +243,9 @@ class ClockShadow:
             # Retain the countdown only where a change can alter §6.1's verdict.
             evidence = None
             request = asked.request
-            if model is not observation.choice:
+            # Two starts can both say "timed" and still disagree on the
+            # booking. Preserve the occurrence, served slot and actual start.
+            if model is not observation.choice or model is Action.TIMED:
                 state = request.world.as_json()
                 del state["left"]
                 evidence = (request.served, observation, state,

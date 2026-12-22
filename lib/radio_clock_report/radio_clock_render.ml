@@ -4,6 +4,13 @@ module L = Radio_clock_log
 
 let action = Radio_clock_wire.action_name
 
+let material = function
+  | M_booking -> "booking"
+  | M_id -> "id"
+  | M_interlude -> "interlude"
+  | M_news -> "news"
+  | M_other -> "other"
+
 let reason_name = function
   | Notice_fills -> "notice-fills"
   | Interlude_at_notice -> "interlude-at-notice"
@@ -67,9 +74,17 @@ let issue_json (line, issue) =
   | Unavailable (name, time, why) -> fields (Unanswered why) (at name time)
   | Refusal (name, time, why) -> fields Refused (("reason", `String why) :: at name time)
   | Disagreement (name, time, d) ->
+      let details =
+        match d.material with
+        | None -> at name time
+        | Some m ->
+            ("expected_material", `String (material m.expected_material))
+            :: ("observed_material", `String (material m.observed_material))
+            :: at name time
+      in
       fields d.status
         (("observed", `String (action d.observed)) :: ("recorded", `String (action d.recorded))
-         :: ("current", `String (action d.current)) :: at name time)
+         :: ("current", `String (action d.current)) :: details)
 
 let failure_json = function
   | No_answers -> `Assoc [ "code", `String "no_answers" ]
@@ -135,7 +150,13 @@ let text report =
         line "  %d  %s  %s  %s" number (timestamp time) name (L.unavailable_name why)
     | Refusal (name, time, why) -> line "  %d  %s  %s  refusal  %S" number (timestamp time) name why
     | Disagreement (name, time, d) ->
-        line "  %d  %s  %s  %s  observed=%s  recorded=%s  current=%s" number (timestamp time) name
-          (code d.status) (action d.observed) (action d.recorded) (action d.current))
+        let detail =
+          match d.material with
+          | None -> ""
+          | Some m -> Printf.sprintf "  expected_material=%s  observed_material=%s"
+                        (material m.expected_material) (material m.observed_material)
+        in
+        line "  %d  %s  %s  %s  observed=%s  recorded=%s  current=%s%s" number (timestamp time) name
+          (code d.status) (action d.observed) (action d.recorded) (action d.current) detail)
     report.issues;
   Buffer.contents out

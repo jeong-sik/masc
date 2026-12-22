@@ -109,7 +109,8 @@ let starts_and_cuts quiet () =
   material (start ~kind:"spot" "queue" "queue") M_other;
   material (start ~station:(`String "reserve") "song" "song") M_other;
   material (start ~station:(`String "handover") "timed" "timed") M_id;
-  material (start ~station:(`String "campaign") "timed" "timed") M_other;
+  material (start ~station:(`String "campaign") "timed" "timed") M_booking;
+  material (start ~station:(`String "ad") "timed" "timed") M_booking;
   material (start ~station:(`String "gap") "song" "song") M_interlude;
   material (start ~station:(`String "signal") "queue" "song") M_other;
   material (start ~station:(`String "ad") "read" "reading") M_other;
@@ -157,6 +158,28 @@ let entry ?(channel = "main") ?(time = 0.) fields =
 let answer ?(model = `String "song") quiet =
   pair ~model ~extra:[ "started", started "song" ] quiet "song"
 
+let same_action_different_material quiet () =
+  let sample paid label =
+    let state = set [ "occurrence", `Assoc [ "slot", `Int 1; "paid", `Bool paid ] ] quiet in
+    let extra = [ "started", started ~station:(`String label) "timed" ] in
+    entry (pair ~model:(`String "timed") ~extra state "timed")
+  in
+  let rows =
+    sample true "ad" ^ sample true "campaign" ^ sample false "bumper"
+    ^ sample true "bumper" ^ sample false "campaign"
+  in
+  let r = read_report rows in
+  Alcotest.(check int) "three starts with the required material" 3 (Report.count r.counts Matched);
+  Alcotest.(check int) "two contrary starts" 2 (Report.count r.counts Unexplained);
+  let open Yojson.Safe.Util in
+  let issues = Radio_clock_render.json r |> Yojson.Safe.from_string |> member "issues" |> to_list in
+  let details row =
+    member "line" row |> to_int,
+    (member "expected_material" row |> to_string, member "observed_material" row |> to_string)
+  in
+  Alcotest.(check (list (pair int (pair string string)))) "a discrepancy keeps both observations"
+    [ 4, ("booking", "id"); 5, ("id", "booking") ] (List.map details issues)
+
 let coverage quiet () =
   let a = answer quiet in
   let from = 1_800_000_000. in
@@ -199,7 +222,8 @@ let replay_before_counting quiet () =
   Alcotest.(check int) "false agreement not counted" 1 (count result.counts Matched);
   Alcotest.(check int) "moved" 1 (count result.counts Drift);
   Alcotest.(check int) "observations" 2 (total result.counts);
-  let expected = Disagreement ("main", ending, { status = Drift; recorded = A_queue; current = A_song; observed = A_queue }) in
+  let expected = Disagreement ("main", ending,
+      { status = Drift; recorded = A_queue; current = A_song; observed = A_queue; material = None }) in
   Alcotest.(check bool) "drift retains the source" true (result.issues = [ 3, expected ]);
   Alcotest.(check bool) "drift does not extend the span" true
     (List.map (fun c -> c.span) result.channels = [ Some { first = 0.; last = 0. } ]);
@@ -325,6 +349,7 @@ let cases quiet =
   [ Alcotest.test_case "replay the actual station encoder" `Quick station_packets;
     Alcotest.test_case "contrary evidence keeps its discrepancy" `Quick (contrary_evidence quiet);
     Alcotest.test_case "the report command verifies every answer" `Quick (report_cli quiet);
+    Alcotest.test_case "the start must satisfy the booking" `Quick (same_action_different_material quiet);
     Alcotest.test_case "only answer spans count per channel" `Quick (coverage quiet);
     Alcotest.test_case "replay before counting a recorded choice" `Quick (replay_before_counting quiet);
     Alcotest.test_case "physical lines and incomplete appends" `Quick (malformed quiet);

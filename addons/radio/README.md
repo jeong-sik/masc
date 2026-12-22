@@ -1216,7 +1216,8 @@ not change. In each channel's tick, once what had to end has ended and before
 anything new starts, the worker sends the channel's state to
 `masc-radio-decide`. After the tick it appends one JSON line to
 `clock-shadow.jsonl` in the state folder whenever the clock's choice or the
-model's choice changes. A segment that changed between two ticks, such as a
+model's choice changes. Consecutive `timed` matches retain the occurrence and
+the start that actually aired. A segment that changed between two ticks, such as a
 `radio_control` stop, gets its own line. An answer that does not arrive within
 `decide_timeout_seconds` (default 0.2, above 0 and at most 0.2) is recorded as
 missing. The budget includes scheduling and waiting for the pipe. An interrupted
@@ -1241,14 +1242,12 @@ answer times for each channel. One difference can match several rules from
 per-channel totals, observation spans, all rule counts and the original line
 numbers for unresolved observations.
 
-### Recording search and selection binary
-
-Pass `--recording <path to masc-radio-recording>` when publishing (or starting
-the worker directly) to pin the Rocq-proved `masc-radio-recording` executable
-used for recording search planning and candidate selection. When omitted, the
-worker discovers `masc-radio-recording` on `PATH` and falls back to its built-in
-Python matcher if the binary is unavailable or stops answering. `/health`
-reports whether the recording decider is active via `"recording_decider"`.
+For a `timed` start, `occurrence.paid` means that a campaign or ad was due.
+The `served` field gives the last occurrence served. When the clock and model
+both chose `timed`, a station ID in place of a booking, or a booking in place of
+an ID, is `unexplained`. The report shows `expected_material` and `observed_material`
+on that line. This check distinguishes the kind of material. It cannot verify
+the identity of a recording or the sound a listener received.
 
 The command exits 0 when every known channel spans at least 72 hours and
 every difference is explained. It exits 1 for insufficient observations,
@@ -1260,6 +1259,17 @@ continuous service or identify channels that never appeared.
 The package's `clock-material.toml` maps station play categories and segment
 kinds to the material on air. The observer and report use the same table.
 Run a report from the same package revision when judging a recorded run.
+
+### Recording search and selection binary
+
+Pass `--recording <path to masc-radio-recording>` when publishing (or starting
+the worker directly) to pin the Rocq-proved `masc-radio-recording` executable
+used for recording search planning and candidate selection. When omitted, the
+worker discovers `masc-radio-recording` on `PATH` and falls back to its built-in
+Python matcher if the binary is unavailable or stops answering. `/health`
+reports whether the recording decider is active via `"recording_decider"`.
+
+### Waiting for station material
 
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than

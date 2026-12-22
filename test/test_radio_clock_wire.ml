@@ -137,7 +137,13 @@ let verify_shadow () =
   let due = set [ ("occurrence", notice 5 true) ] in
   compare "false agreement" quiet A_queue A_queue plain (Drift A_song);
   compare "a notice cannot mask drift" quiet A_queue A_timed id (Drift A_song);
-  compare "new occurrence" due A_timed A_timed plain Matched;
+  let booking = { plain with started = M_booking } in
+  let free = set [ ("occurrence", notice 5 false) ] in
+  compare "a campaign starts as booked" due A_timed A_timed booking Matched;
+  compare "no evidence of the booking" due A_timed A_timed plain Unexplained;
+  compare "an ID cannot satisfy the booking" due A_timed A_timed id Unexplained;
+  compare "a booking cannot replace the ID" free A_timed A_timed booking Unexplained;
+  compare "the station ID starts" free A_timed A_timed id Matched;
   compare "same occurrence already served" ~served:5 due A_timed A_timed plain (Drift A_song);
   compare "paid occurrence cannot be free" due A_timed A_queue plain Unexplained;
   compare "preserve all matching rows" quiet A_song A_silence plain

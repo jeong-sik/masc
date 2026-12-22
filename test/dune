@@ -4696,7 +4696,7 @@
 (test
  (name test_workspace_roster)
  (modules test_workspace_roster)
- (libraries alcotest eio eio_main masc.fs_compat masc.masc_workspace masc.masc_types unix))
+ (libraries alcotest eio eio_main masc.fs_compat masc.masc_workspace masc.masc_types masc.string_util unix))
 
 (test
  (name test_dashboard_tool_contract)

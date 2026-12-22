@@ -130,6 +130,18 @@ let test_generate_roster_failure () =
   Alcotest.(check bool) "backend exception is kept out of the display" false
     (contains full "private fixture details" || contains compact "private fixture details")
 
+let test_generate_partial_records () =
+  with_workspace @@ fun config ->
+  let dir = Lib.Workspace.agents_dir config in
+  Lib.Workspace.mkdir_p dir;
+  Lib.Workspace.write_json config (Filename.concat dir "private-agent.json") (`Assoc []);
+  let compact = Dashboard.generate_compact config in
+  let full = Dashboard.generate config in
+  Alcotest.(check bool) "an unreadable record makes the roster partial" true (contains compact "AGENTS (partial)");
+  Alcotest.(check bool) "full warning" true (contains full "Agent roster incomplete");
+  Alcotest.(check bool) "no record details" false
+    (contains full "private-agent.json" || contains compact "private-agent.json")
+
 let test_generate_full () =
   with_workspace @@ fun config ->
   let output = Dashboard.generate config in
@@ -365,6 +377,7 @@ let generate_tests = [
   "generate full", `Quick, test_generate_full;
   "held, expired and malformed leases", `Quick, test_generate_lock_evidence;
   "task status counts", `Quick, test_generate_task_states;
+  "roster record failure", `Quick, test_generate_partial_records;
   "incomplete runtime roster", `Quick, test_generate_roster_failure;
 ]
 

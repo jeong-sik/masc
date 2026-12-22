@@ -2288,7 +2288,27 @@ let test_mcp_clients_and_node_roundtrip () =
   in
   Alcotest.(check bool)
     "missing McpClient node is null" true
-    (missing_json |> member "data" |> member "node" = `Null)
+    (missing_json |> member "data" |> member "node" = `Null);
+  write_raw (Filename.concat agents_dir "private-agent.json") "{";
+  let partial = exec_ok ~config query |> member "data" |> member "mcpClients" in
+  let failures = partial |> member "readFailures" |> to_list |> List.map to_string in
+  Alcotest.(check int) "one incomplete source" 1 (List.length failures);
+  Alcotest.(check bool) "no private file path" false
+    (List.exists (fun s -> String_util.contains_substring s "private-agent.json" || String_util.contains_substring s agents_dir) failures);
+  Alcotest.(check bool) "the remaining node is still resolvable" true
+    (partial |> member "clients" |> to_list
+     |> List.exists (fun row -> member "id" row = `String expected_id));
+  let read_node id =
+    exec_ok ~config ~variables_json:(`Assoc [ "id", `String id ])
+      "query RosterNode($id: ID!) { node(id: $id) { id } }"
+  in
+  Alcotest.(check bool) "existing client resolves despite a damaged neighbour" true
+    (read_node expected_id |> member "data" |> member "node" |> member "id" = `String expected_id);
+  let unavailable = read_node missing_id in
+  Alcotest.(check (list string)) "incomplete lookup reports the source failure" failures
+    (unavailable |> member "errors" |> to_list |> List.map (fun err -> member "message" err |> to_string));
+  Alcotest.(check bool) "failed node is null" true
+    (unavailable |> member "data" |> member "node" = `Null)
 
 (* 9. cacheStats fails closed when reader is omitted, projects both union entry
       variants cleanly, and matches live Dashboard_cache.stats_snapshot. *)

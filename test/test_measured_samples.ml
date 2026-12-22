@@ -151,6 +151,83 @@ let check_writes_after_reads () =
   in
   go [] data
 
+module Reservoir = S.Reservoir
+
+let check_replacement () =
+  let calls = ref [] in
+  let draw bound =
+    calls := bound :: !calls;
+    match bound with
+    | 2 -> 0
+    | 3 -> 2
+    | _ -> fail "unexpected draw"
+  in
+  let sample = Reservoir.create ~capacity:1 ~draw () in
+  let read () = Reservoir.summary_in_place S.Strict_coverage ~tail:P95 sample in
+  List.iter (Reservoir.add sample) [Float.nan; -1.; Float.infinity; Float.neg_infinity];
+  check bool "no observation" true (Option.is_none (read ()));
+  List.iter (Reservoir.add sample) [9.; 0.; Float.nan; 4.];
+  check (list int) "one draw per valid overflow" [2; 3] (List.rev !calls);
+  check int "all observations" 3 (Reservoir.seen sample);
+  check int "bounded sample" 1 (Reservoir.retained sample);
+  let summary = Option.get (read ()) in
+  check (float 0.) "kept zero" 0. summary.median;
+  check (float 0.) "exact evicted maximum" 9. summary.maximum;
+  List.iter (fun draw ->
+    let sample = Reservoir.create ~capacity:1 ~draw () in
+    Reservoir.add sample 5.;
+    (match Reservoir.add sample 10. with
+     | exception Invalid_argument _ -> ()
+     | _ -> fail "accepted an out-of-range draw");
+    check int "failed draw keeps the population" 1 (Reservoir.seen sample);
+    let summary = Option.get (Reservoir.summary_in_place S.Strict_coverage ~tail:P95 sample) in
+    check (float 0.) "failed draw keeps the maximum" 5. summary.maximum)
+    [ (fun _ -> -1); Fun.id ]
+
+(* For a sample of two, lower and upper median reveal the entire selected
+   pair. Count all equal-weight draw histories without relying on a seed
+   or accepting a statistical tolerance. *)
+let check_pair_distribution () =
+  let population = 7 in
+  let counts = Array.make_matrix population population 0 in
+  let choices = Array.make (population + 1) 0 in
+  let rec enumerate size =
+    if size <= population then
+      for draw = 0 to size - 1 do
+        choices.(size) <- draw;
+        enumerate (size + 1)
+      done
+    else (
+      let sample = Reservoir.create ~capacity:2 ~draw:(Array.get choices) () in
+      for i = 0 to population - 1 do Reservoir.add sample (float_of_int i) done;
+      let read = Option.get (Reservoir.summary_in_place S.Nearest_rank ~tail:P95 sample) in
+      let a = int_of_float read.median and b = int_of_float read.tail in
+      counts.(a).(b) <- counts.(a).(b) + 1)
+  in
+  enumerate 3;
+  let rec factorial n = if n = 0 then 1 else n * factorial (n - 1) in
+  for i = 0 to population - 1 do
+    for j = 0 to population - 1 do
+      check int "pair frequency"
+        (if i < j then factorial (population - 2) else 0) counts.(i).(j)
+    done
+  done
+
+let check_reservoir_endpoints () =
+  let sample = Reservoir.create ~capacity:5 ~draw:(fun bound -> bound - 6) () in
+  let put = List.iter (Reservoir.add sample) in
+  let read median tail peak =
+    let observed = Option.get (Reservoir.summary_in_place S.Strict_coverage ~tail:P95 sample) in
+    check (triple (float 0.) (float 0.) (float 0.)) "sample ranks and global maximum"
+      (median, tail, peak) (observed.median, observed.tail, observed.maximum)
+  in
+  put [0.; 5.; 10.; 15.; 20.];
+  put [3.; 3.; 3.; 3.; 3.];
+  read 3. 3. 20.;
+  put [Float.max_float];
+  read 3. 3. Float.max_float;
+  check int "constant storage after overflow" 5 (Reservoir.retained sample)
+
 let () =
   run "measured_samples"
     [ "observations",
@@ -158,4 +235,8 @@ let () =
       ; test_case "correct rounding at all hundredths" `Quick check_rounding
       ; test_case "partition shapes and extreme finite values" `Quick check_small
       ; test_case "every hundredth and both endpoints" `Quick check_boundaries
-      ; test_case "append after destructive selection" `Quick check_writes_after_reads ] ]
+      ; test_case "append after destructive selection" `Quick check_writes_after_reads ]
+    ; "reservoir",
+      [ test_case "draw boundary and invalid durations" `Quick check_replacement
+      ; test_case "every ordered draw history gives uniform pairs" `Quick check_pair_distribution
+      ; test_case "refresh extrema after replacement" `Quick check_reservoir_endpoints ] ]

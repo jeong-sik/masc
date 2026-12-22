@@ -14,6 +14,11 @@ val valid : float -> bool
 type measurement = private float
 (** A finite, nonnegative reading validated once at ingestion. *)
 
+type error = Negative | Not_finite
+
+val classify : float -> (measurement, error) result
+(** Preserve the reason for rejecting an observation at diagnostic boundaries. *)
+
 val zero : measurement
 
 val of_float : float -> measurement option
@@ -58,3 +63,29 @@ type nearest_ranks = { p50 : float; p95 : float; p99 : float; max_value : float 
 val nearest_ranks_in_place : t -> nearest_ranks option
 (** Empirical distribution cutoffs and maximum over one population.
     Requires exclusive access as for {!summary_in_place}. *)
+
+(** A bounded sample of a growing population with one writer. *)
+module Reservoir : sig
+  type t
+
+  val create : ?draw:(int -> int) -> capacity:int -> unit -> t
+  (** [capacity] is a positive sample limit, not an initial allocation.
+      Once full, each additional valid observation draws once with the
+      new population size as the exclusive upper bound. The default uses a
+      private state split on the first overflow. Callers replaying a measurement
+      can supply a uniform [draw] with a recorded seed. *)
+
+  val add : t -> float -> unit
+  (** Ignore invalid values. An out-of-range draw raises [Invalid_argument]
+      before changing the sample. *)
+
+  val seen : t -> int
+  (** Number of valid observations, including those outside the sample. *)
+
+  val retained : t -> int
+
+  val summary_in_place : rule -> tail:Tool_rank_laws.percentile -> t -> summary option
+  (** Percentiles of the sample and the exact maximum of all observations.
+      Selection may rearrange slots. Replaying later replacements requires
+      the same sequence of reads as well as draws. *)
+end

@@ -30,7 +30,13 @@ let zero = 0.
 let valid value = Float.is_finite value && value >= 0.
 let of_float value = if valid value then Some value else None
 
-let add_measured t value =
+type error = Negative | Not_finite
+let classify value =
+  if valid value then Ok value
+  else if Float.is_finite value then Error Negative
+  else Error Not_finite
+
+let append ~limit t value =
   let n = t.count in
   if n = 0 then (
     t.minimum <- value;
@@ -48,7 +54,7 @@ let add_measured t value =
     if n >= Values.length t.values then (
       let capacity =
         if t.capacity > n then t.capacity
-        else min Sys.max_floatarray_length (2 * n)
+        else min limit (2 * n)
       in
       let grown =
         if Values.length t.values = 0 then materialize t capacity
@@ -63,6 +69,7 @@ let add_measured t value =
     else if value > t.maximum then t.maximum <- value);
   t.count <- n + 1
 
+let add_measured t value = append ~limit:Sys.max_floatarray_length t value
 let add t value = if valid value then add_measured t value
 
 type summary = { median : float; tail : float; maximum : float }
@@ -215,3 +222,70 @@ let reader ~population =
       let values = !buffer in
       Values.blit t.values 0 values 0 count;
       summarize Rounded P95 t values)
+
+module Reservoir = struct
+  type population = t
+  type t =
+    { sample : population
+    ; limit : int
+    ; mutable draw : (int -> int) option
+    ; mutable seen : int
+    ; mutable peak : float
+    }
+
+  let rng = Domain.DLS.new_key Random.State.make_self_init
+
+  let draw t size =
+    match t.draw with
+    | Some next -> next size
+    | None ->
+      let next = Random.State.full_int (Random.State.split (Domain.DLS.get rng)) in
+      t.draw <- Some next;
+      next size
+
+  let create ?draw ~capacity () =
+    if capacity <= 0 || capacity > Sys.max_floatarray_length then
+      invalid_arg "Measured_samples.Reservoir.create: capacity";
+    { sample = create (); limit = capacity; draw; seen = 0; peak = 0. }
+
+  let seen t = t.seen
+  let retained t = length t.sample
+
+  let replace sample slot value =
+    if Values.length sample.values = 0 then
+      sample.values <- materialize sample sample.count;
+    Values.set sample.values slot value
+
+  let add t value =
+    if valid value then (
+      if t.seen = max_int then invalid_arg "Measured_samples.Reservoir.add: population overflow";
+      let size = t.seen + 1 in
+      if size <= t.limit then append ~limit:t.limit t.sample value
+      else (
+        let draw = draw t size in
+        if draw < 0 || draw >= size then invalid_arg "Measured_samples.Reservoir.add: draw";
+        if Rank.replaces t.limit draw then replace t.sample draw value);
+      t.seen <- size;
+      if value > t.peak then t.peak <- value)
+
+  (* Replacements can evict either endpoint. The selector requires the
+     extrema of the retained population, not those of the whole stream.
+     Recover them together at read time instead of rescanning on writes. *)
+  let refresh_extrema sample =
+    let values = sample.values in
+    let lo = ref (Values.get values 0) and hi = ref (Values.get values 0) in
+    for i = 1 to sample.count - 1 do
+      let value = Values.get values i in
+      if value < !lo then lo := value
+      else if value > !hi then hi := value
+    done;
+    sample.minimum <- !lo;
+    sample.maximum <- !hi
+
+  let summary_in_place rule ~tail t =
+    if t.seen <= t.limit then summary_in_place rule ~tail t.sample
+    else (
+      if Values.length t.sample.values > 0 then refresh_extrema t.sample;
+      Option.map (fun summary -> { summary with maximum = t.peak })
+        (summary_in_place rule ~tail t.sample))
+end

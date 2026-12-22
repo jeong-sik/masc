@@ -36,3 +36,7 @@ Print Assumptions scaled_boundary.
 Print Assumptions observed_cutoffs.
 Print Assumptions route_three_bounds.
 Print Assumptions three_positions_preserved.
+Print Assumptions replaces_iff.
+Print Assumptions replacement_count.
+Print Assumptions surviving_count.
+Print Assumptions equal_inclusion.

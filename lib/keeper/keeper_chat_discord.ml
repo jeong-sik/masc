@@ -2,16 +2,12 @@
 
     While a run is live, one draft message shows the open provider response
     and the tool trail ({!Keeper_chat_reply_draft}). Edits are paced at
-    [min_edit_interval_s] (rate limit: 5 edits / 5 s per channel). At
+    [transport.connector_preview_interval_sec] and respect Retry-After. At
     [Run_finished] the draft becomes the turn's answer from Reply_details, or
     is deleted when the turn left no answer here. Tool activity stays on
     Discord's native typing surface and never creates standalone messages. *)
 
-(* Minimum seconds between PATCH edits. Discord allows 5 edits per 5 s, and
-   every live edit waits for this interval, so live edits alone stay within
-   that budget. The terminal edit or delete also waits out a 429 once
-   ({!Discord_rest_client.with_rate_limit_wait}). *)
-let min_edit_interval_s = 1.0
+module Pacing = Keeper_chat_reply_draft.Pacing
 
 type error = Discord_rest_client.error
 
@@ -52,20 +48,7 @@ let redacted_http_url_opt url =
         (Keeper_chat_blocks.dropped_http_url_reason_to_string reason))
     url
 
-let is_ascii_space = function
-  | ' ' | '\n' | '\r' | '\t' -> true
-  | _ -> false
-
-let stable_stream_prefix content =
-  let len = String.length content in
-  let rec find i =
-    if i < 0 then 0
-    else if is_ascii_space content.[i] then i + 1
-    else find (i - 1)
-  in
-  let stable_len = find (len - 1) in
-  if stable_len = 0 then ""
-  else String.sub content 0 stable_len
+let stable_stream_prefix = Keeper_chat_reply_draft.stable_prefix
 
 let streaming_patch_content content =
   content |> stable_stream_prefix |> truncate
@@ -82,8 +65,8 @@ let prefix_within text ~limit =
   if limit <= 0 then ""
   else fst (Discord_rest_client.split_at_codepoint text ~limit)
 
-let live_content ~preview ~trail =
-  let text = Observability_redact.redact_text (stable_stream_prefix preview) in
+let live_stable ~preview ~trail =
+  let text = Observability_redact.redact_text preview in
   match trail with
   | None -> prefix_within text ~limit:content_limit
   | Some block ->
@@ -92,6 +75,9 @@ let live_content ~preview ~trail =
       (match prefix_within text ~limit:room with
        | "" -> block
        | text -> text ^ "\n" ^ block)
+
+let live_content ~preview ~trail =
+  live_stable ~preview:(stable_stream_prefix preview) ~trail
 
 let final_messages ~text ~trail =
   let rec chunks acc rest =
@@ -255,6 +241,38 @@ type reply_message =
   | Created of string
     (* Discord answered with this message id. *)
 
+type rich_post =
+  | Image of Discord_rest_client.embed
+  | Link of Discord_rest_client.embed
+  | Audio of { audio_token : string; message_text : string; duration_sec : float option }
+
+(* Queued posts belong to one attempt. A failed attempt has no final
+   answer authorizing their release. Report counts only, including when a
+   failed notice takes precedence in the terminal delivery result. *)
+let withhold_posts pending_posts cause =
+  if Queue.is_empty pending_posts then Ok ()
+  else
+    let images, links, audio =
+      Queue.fold
+        (fun (images, links, audio) -> function
+          | Image _ -> images + 1, links, audio
+          | Link _ -> images, links + 1, audio
+          | Audio _ -> images, links, audio + 1)
+        (0, 0, 0) pending_posts
+    in
+    Queue.clear pending_posts;
+    let reason =
+      Printf.sprintf
+        "Discord withheld media because %s (images=%d, links=%d, audio=%d)"
+        (match cause with
+         | `Turn_failed -> "the turn failed"
+         | `Attempt_restarted -> "the attempt restarted")
+        images links audio
+    in
+    Log.Keeper.warn "keeper_chat_discord: %s" reason;
+    Error (Discord_rest_client.Other
+             { request_id = "keeper_chat_discord.media_withheld"; reason; body_bytes = 0 })
+
 let combine_delivery_results primary overflow =
   match primary with
   | Error _ -> primary
@@ -265,27 +283,59 @@ module Review = Keeper_chat_discord_review
 let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     ~edit_message ~delete_message ~send_message ~send_embed
     ?show_activity ?clock ?base_url ?release_reply
-    (* NDT-OK: wall time only paces external Discord edits; tests inject
-       [now]. *)
-    ?(now = Unix.gettimeofday)
+    ?now
     ?sleep
     (* NDT-OK: a nonce is an opaque Discord dedupe key; nothing branches on
        its value. Tests inject [fresh_nonce]. *)
     ?(fresh_nonce = Discord_rest_client.fresh_nonce)
     ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
-  let post_reply = post_message ~reply_to_message_id in
-  let send_reply = send_message ~reply_to_message_id in
-  (* Waiting out the edit interval needs a clock. Without one (and without an
-     injected [sleep]) an edit that must happen goes out at once. *)
-  let sleep =
+  let pacing = Pacing.create ?now () in
+  let limited = ref None in
+  let wait =
     match sleep, clock with
-    | Some sleep, _ -> sleep
-    | None, Some clock -> Eio.Time.sleep clock
-    | None, None -> fun _ -> ()
+    | Some sleep, _ -> Some sleep
+    | None, Some clock -> Some (Eio.Time.sleep clock)
+    | None, None -> None
   in
-  (* A terminal write is the last one this reply gets, so it waits out one
-     429 instead of leaving a live preview in the channel. *)
-  let finally_write request = Discord_rest_client.with_rate_limit_wait ?clock request in
+  let remember_limit (error : error) =
+    match error with
+    | Rate_limited { retry_after_sec; _ } ->
+      limited := Some error;
+      Pacing.defer pacing ~seconds:retry_after_sec
+    | Network _ | Http_status _ | Discord_api _ | Other _ -> ()
+  in
+  (* A required write must either wait for the provider or return the
+     refusal. It cannot bypass a long Retry-After or block without bound. *)
+  let after_pause seconds request =
+    match !limited, wait with
+    | Some error, None -> Error error
+    | Some error, Some _ when seconds > Masc_http_client.default_request_timeout_sec ->
+      Error error
+    | (Some _ | None), Some sleep ->
+      sleep seconds;
+      limited := None;
+      request ()
+    | None, None -> request ()
+  in
+  (* Drafts, embeds and audio use the same create-message route. Only a
+     request that reached the transport can establish a new deadline. *)
+  let after_backoff request =
+    let write () =
+      let result = request () in
+      Result.iter_error remember_limit result;
+      result
+    in
+    match Pacing.plan pacing Settle with
+    | Wait seconds -> after_pause seconds write
+    | Send | Merge -> limited := None; write ()
+  in
+  let finally_write request =
+    after_backoff (fun () -> Discord_rest_client.with_rate_limit_wait ?clock request)
+  in
+  let post_reply = post_message ~reply_to_message_id in
+  let send_reply ~content =
+    after_backoff (fun () -> send_message ~reply_to_message_id ~content)
+  in
   let sent_rich = ref false in
   let rich_delivery = ref (Ok ()) in
   let note_rich_delivery outcome =
@@ -297,31 +347,32 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
       Log.Keeper.warn "keeper_chat_discord: rich delivery failed: %s"
         (Format.asprintf "%a" Discord_rest_client.pp_error error)
   in
-  (* A live delivery can post rich events immediately. A reviewed one
-     holds the same values until this attempt has a terminal outcome. *)
-  let pending = ref [] in
-  let private_refs = ref [] in
-  let include_media = ref false in
-  let reset_pending () =
-    pending := [];
-    private_refs := [];
-    include_media := false
+  let write_embed embed =
+    finally_write (fun () -> send_embed ~reply_to_message_id embed)
   in
+  let send_rich_embed embed = note_rich_delivery (write_embed embed) in
+  (* A create-message refusal can be global. Settle any existing draft
+     before making optional POSTs so we never have to guess its scope. *)
+  let pending_posts = Queue.create () in
+  let write_post = function
+    | Image embed | Link embed -> write_embed embed
+    | Audio { audio_token; message_text; duration_sec } ->
+      send_reply ~content:(audio_block_content ~base_url ~audio_token ~message_text ~duration_sec)
+  in
+  let send_post post = note_rich_delivery (write_post post) in
+  let private_refs = ref [] in
   let reviewing = Option.is_some release_reply in
   let protect token = if reviewing then private_refs := token :: !private_refs in
-  let emit describe send =
-    if reviewing then pending := (describe (), send) :: !pending
-    else note_rich_delivery (send ())
-  in
-  let send_rich_embed embed =
-    emit (fun () -> Review.embed embed) (fun () -> send_embed ~reply_to_message_id embed)
-  in
-  (* The notice has no answer turn. Its delivery cannot turn the failed
-     review or run into a successful operation. *)
-  let withhold reason =
-    let notice = send_reply ~content:Keeper_chat_run_signal.answer_not_sent_notice in
+  (* A failed run or a declined review has no public answer turn. *)
+  let withhold ~text reason =
+    let notice = send_reply ~content:text in
     on_send_result (combine_delivery_results notice (Error reason));
     on_visible_reply ~answer:None notice
+  in
+  let include_media = ref false in
+  let reset_review () =
+    private_refs := [];
+    include_media := false
   in
   let reviewed_reply review draft =
     let answer = Keeper_chat_reply_draft.answer_turn draft in
@@ -330,20 +381,29 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
       | Some (Connector_status _ | Connector_no_visible_reply), _
       | Some (Connector_text _), None | None, _ -> ""
     in
-    List.iter send_rich_embed (rich_embeds_of_text text);
-    let parts = if !include_media then List.rev !pending else [] in
-    match Review.release review ~text ~parts:(List.map fst parts) ~private_refs:!private_refs with
-    | Error error -> withhold error
+    let posts =
+      if !include_media then
+        List.of_seq (Queue.to_seq pending_posts)
+        @ List.map (fun embed -> Image embed) (rich_embeds_of_text text)
+      else []
+    in
+    let describe = function
+      | Image embed | Link embed -> Review.embed embed
+      | Audio { message_text; _ } -> Review.audio ~message_text
+    in
+    match Review.release review ~text ~parts:(List.map describe posts) ~private_refs:!private_refs with
+    | Error error -> withhold ~text:Keeper_chat_run_signal.answer_not_sent_notice error
     | Ok () ->
       let messages = final_messages ~text ~trail:None in
       let delivered = List.fold_left (fun result content ->
         Result.bind result (fun () -> send_reply ~content)) (Ok ()) messages in
-      let result = List.fold_left (fun result (_, send) -> Result.bind result send) delivered parts in
+      let result = List.fold_left (fun result post ->
+        Result.bind result (fun () -> write_post post)) delivered posts in
       on_send_result result;
-      if text <> "" || parts <> [] then
+      if text <> "" || posts <> [] then
         on_visible_reply ~answer:(if Result.is_ok result then answer else None) result
   in
-  let tool_trail = ref (Keeper_chat_tool_trail.create ()) in
+  let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let activity_error_logged = ref false in
   let show_activity = if reviewing then None else show_activity in
   let refresh_activity () =
@@ -359,106 +419,113 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                (Format.asprintf "%a" Discord_rest_client.pp_error err)
          | Error _ -> ())
   in
-  (* [held_narration]: what Discord holds for the draft includes preview
-     text, so a tool call start has narration to take out. *)
-  let rec loop ~draft ~message ~nonce ~last_edit_time ~last_edited_text
+  (* [held_narration] includes text a timed-out PATCH may have published.
+     Only a confirmed write makes [last_edited_text] known again. *)
+  let rec loop ~draft ~message ~nonce ~last_edited_text
       ~held_narration ~ownership =
+    let rich_post post =
+      match message with
+      | Not_requested when not reviewing -> send_post post
+      | Not_requested | Created _ | Unanswered _ -> Queue.add post pending_posts
+    in
     let continue ?(draft = draft) ?(message = message)
-        ?(last_edit_time = last_edit_time)
         ?(last_edited_text = last_edited_text)
         ?(held_narration = held_narration)
         ?(ownership = ownership) () =
-      loop ~draft ~message ~nonce ~last_edit_time ~last_edited_text
+      loop ~draft ~message ~nonce ~last_edited_text
         ~held_narration ~ownership
     in
-    (* Bring the Discord draft in line with [draft]'s preview and the trail.
-       The draft message is created only once the preview holds text a reader
-       can see, so a turn that only calls tools posts nothing (#54933). Edits
-       are paced by [min_edit_interval_s]. A paced edit inside the interval is
-       skipped; one made with [~wait_for_turn:true] waits out the rest of the
-       interval instead. That is the edit taking narration out when its tool
-       call starts, which a skip could leave up for a whole tool run. *)
+    (* Only render a growing preview once a write is possible. A tool or
+       failover retires any visible narration even with no trail to show. *)
     let show ?(wait_for_turn = false) ~ownership ~draft () =
       if reviewing then continue ~ownership ~draft ()
       else
-      let preview_text = stable_stream_prefix (Keeper_chat_reply_draft.preview draft) in
-      let content =
-        live_content ~preview:(Keeper_chat_reply_draft.preview draft)
-          ~trail:(Keeper_chat_tool_trail.fenced !tool_trail)
+      let intent = if wait_for_turn then Connector_laws.Retire else Preview in
+      let delay =
+        match Pacing.plan pacing intent with
+        | Merge -> None
+        | Send -> limited := None; Some 0.
+        | Wait seconds -> Some seconds
       in
-      let post_failed err ~next =
-        (* A failed POST may still have landed server-side (network error
-           after send, or a 2xx whose body we could not read an id from).
-           The retry and the final delivery ask again with this reply's
-           nonce, which Discord answers with the landed message while its
-           window lasts. One retry keeps a failing channel from receiving a
-           POST per token; live edits then wait for Run_finished. *)
-        Log.Keeper.warn
-          "keeper_chat_discord: streaming POST failed: %s"
-          (Format.asprintf "%a" Discord_rest_client.pp_error err);
-        continue ~ownership ~draft ~message:(Unanswered next) ()
-      in
-      match message with
-      | (Not_requested | Unanswered (Retry_available | Retry_spent))
-        when String.length preview_text = 0 ->
+      match delay with
+      | None -> continue ~ownership ~draft ()
+      | Some seconds ->
+        let preview = Keeper_chat_reply_draft.stable_preview draft in
+        let trail = Keeper_chat_tool_trail.fenced !tool_trail in
+        let content =
+          match Connector_laws.retire wait_for_turn (Option.is_some trail) with
+          | Clear_text -> "응답을 준비하고 있습니다."
+          | Replace_trail | No_change -> live_stable ~preview ~trail
+        in
+        let visible = String.length preview > 0 in
+        let created mid =
+          Pacing.sent pacing;
+          continue ~ownership ~draft ~message:(Created mid)
+            ~last_edited_text:(Some content) ~held_narration:visible ()
+        in
+        let post_failed error ~next =
+          remember_limit error;
+          Log.Keeper.warn "keeper_chat_discord: streaming POST failed: %s"
+            (Format.asprintf "%a" Discord_rest_client.pp_error error);
+          (* A definite 429 creates nothing. For an uncertain send, keep
+             the same nonce and cap speculative retries at one. *)
+          let message =
+            match error with
+            | Rate_limited _ -> Pacing.sent pacing; message
+            | Network _ | Http_status _ | Discord_api _ | Other _ -> Unanswered next
+          in
+          continue ~ownership ~draft ~message ()
+        in
+        match message with
+        | (Not_requested | Unanswered (Retry_available | Retry_spent)) when not visible ->
           continue ~ownership ~draft ()
-      | Not_requested ->
+        | Not_requested ->
           (match post_reply ~nonce ~content with
-           | Ok created_id ->
-               continue ~ownership ~draft ~message:(Created created_id)
-                 ~last_edit_time:(now ()) ~last_edited_text:content
-                 ~held_narration:true ()
+           | Ok mid -> created mid
            | Error err -> post_failed err ~next:Retry_available)
-      | Unanswered Retry_available ->
+        | Unanswered Retry_available ->
           (match post_reply ~nonce ~content with
-           | Ok created_id ->
-               (* Discord may answer with the message the unanswered
-                  attempt created, holding that attempt's shorter text.
-                  The PATCH writes this request's text over it, so
-                  [last_edited_text] names what Discord holds. While the
-                  PATCH fails, nothing is known to be there. *)
-               (match edit_message ~message_id:created_id ~content with
-                | Ok () ->
-                    continue ~ownership ~draft ~message:(Created created_id)
-                      ~last_edit_time:(now ()) ~last_edited_text:content
-                      ~held_narration:true ()
-                | Error err ->
-                    Log.Keeper.warn
-                      "keeper_chat_discord: retried POST PATCH failed \
-                       (msg=%s): %s"
-                      created_id
-                      (Format.asprintf "%a" Discord_rest_client.pp_error err);
-                    (* The landed attempt carried preview text too. *)
-                    continue ~ownership ~draft ~message:(Created created_id)
-                      ~last_edit_time:(now ()) ~held_narration:true ())
-           | Error err -> post_failed err ~next:Retry_spent)
-      | Unanswered Retry_spent -> continue ~ownership ~draft ()
-      | Created mid ->
-          let elapsed = now () -. last_edit_time in
-          if String.length content = 0 || String.equal content last_edited_text
-          then continue ~ownership ~draft ()
-          else if (not wait_for_turn) && elapsed < min_edit_interval_s
-          then continue ~ownership ~draft ()
-          else (
-            if elapsed < min_edit_interval_s
-            then sleep (min_edit_interval_s -. elapsed);
-            match edit_message ~message_id:mid ~content with
-             | Ok () ->
-                 continue ~ownership ~draft ~last_edit_time:(now ())
-                   ~last_edited_text:content
-                   ~held_narration:(String.length preview_text > 0) ()
-             | Error err ->
-                 Log.Keeper.warn
-                   "keeper_chat_discord: streaming PATCH failed (msg=%s): %s"
-                   mid
-                   (Format.asprintf "%a" Discord_rest_client.pp_error err);
-                 (* A failed edit consumed the rate budget just like a
-                    successful one; leaving last_edit_time stale let every
-                    incoming token retry immediately, deepening a 429
-                    window. Retry-After is unavailable here (the HTTP
-                    client discards response headers), so re-arming the
-                    plain interval is the honest bound. *)
-                 continue ~ownership ~draft ~last_edit_time:(now ()) ())
+           | Error err -> post_failed err ~next:Retry_spent
+           | Ok mid ->
+             (* A nonce can return the previously landed, shorter draft. *)
+             (match edit_message ~message_id:mid ~content with
+              | Ok () -> created mid
+              | Error error ->
+                remember_limit error;
+                Pacing.sent pacing;
+                Log.Keeper.warn "keeper_chat_discord: retried POST PATCH failed: %s"
+                  (Format.asprintf "%a" Discord_rest_client.pp_error error);
+                continue ~ownership ~draft ~message:(Created mid) ~held_narration:true ()))
+        | Unanswered Retry_spent -> continue ~ownership ~draft ()
+        | Created mid ->
+          if String.length content = 0 || last_edited_text = Some content then
+            continue ~ownership ~draft ()
+          else
+            let edit () =
+              let send () = edit_message ~message_id:mid ~content in
+              let result =
+                if wait_for_turn then Discord_rest_client.with_rate_limit_wait ?clock send
+                else send ()
+              in
+              Result.iter_error (fun error ->
+                remember_limit error;
+                Pacing.sent pacing) result;
+              result
+            in
+            let result =
+              if seconds > 0. then after_pause seconds edit
+              else edit ()
+            in
+            match result with
+            | Ok () -> created mid
+            | Error error ->
+              Log.Keeper.warn "keeper_chat_discord: streaming PATCH failed (msg=%s): %s"
+                mid (Format.asprintf "%a" Discord_rest_client.pp_error error);
+              if Discord_rest_client.rejected_before_effect error then
+                continue ~ownership ~draft ()
+              else
+                continue ~ownership ~draft ~last_edited_text:None
+                  ~held_narration:(held_narration || visible) ()
     in
     match Keeper_chat_events.subscribe events with
     | Keeper_chat_events.Closed ->
@@ -528,7 +595,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                  partial text it may hold. Past the window Discord creates a
                  second message. *)
               let head_result =
-                match post_reply ~nonce ~content:head with
+                match finally_write (fun () -> post_reply ~nonce ~content:head) with
                 | Ok mid ->
                     finally_write (fun () -> edit_message ~message_id:mid ~content:head)
                 | Error err ->
@@ -571,6 +638,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
               in
               cleanup, None, false
         in
+        Queue.iter send_post pending_posts;
         let final_result =
           if Option.is_some reply_to_message_id
           then combine_delivery_results text_result !rich_delivery
@@ -597,9 +665,11 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            leaves its status here. *)
         continue ()
     | Event_error _ when reviewing ->
-        withhold (Discord_rest_client.Other
-          { request_id = "keeper_chat_discord.not_released"
-          ; reason = "Discord run failed before review"; body_bytes = 0 });
+        ignore (withhold_posts pending_posts `Turn_failed);
+        withhold ~text:Keeper_chat_run_signal.answer_not_sent_notice
+          (Discord_rest_client.Other
+             { request_id = "keeper_chat_discord.not_released"
+             ; reason = "Discord run failed before review"; body_bytes = 0 });
         Keeper_chat_events.reader_gone events
     | Event_error { message = error_message } ->
         let content = Keeper_chat_run_signal.failure_notice error_message in
@@ -610,26 +680,35 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
                  stay above it. *)
               finally_write (fun () ->
                 edit_message ~message_id:mid ~content:(truncate content))
-          | Not_requested | Unanswered (Retry_available | Retry_spent) ->
-              send_reply ~content
+          | Not_requested -> send_reply ~content
+          | Unanswered (Retry_available | Retry_spent) ->
+              Result.bind
+                (finally_write (fun () -> post_reply ~nonce ~content))
+                (fun mid -> finally_write (fun () -> edit_message ~message_id:mid ~content))
         in
-        on_send_result result;
+        let omitted = withhold_posts pending_posts `Turn_failed in
+        on_send_result (combine_delivery_results result omitted);
+        (* The visible receipt describes the notice alone. *)
         on_visible_reply ~answer:None result;
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
-        reset_pending ();
+        Pacing.restart pacing;
+        Queue.clear pending_posts;
+        reset_review ();
         rich_delivery := Ok ();
         sent_rich := false;
         refresh_activity ();
         (* A new run's work is its own; the previous run's trail was delivered
            with the previous run's reply. *)
-        tool_trail := Keeper_chat_tool_trail.create ();
+        tool_trail := Keeper_chat_tool_trail.for_channel ();
         loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
-          ~nonce:(fresh_nonce ()) ~last_edit_time:0.0 ~last_edited_text:""
+          ~nonce:(fresh_nonce ()) ~last_edited_text:None
           ~held_narration:false
           ~ownership:(Keeper_chat_response_ownership.create ())
     | Agent_core_runtime_attempt_started _ ->
-        reset_pending ();
+        reset_review ();
+        (* A replacement attempt settles only its own posts. *)
+        ignore (withhold_posts pending_posts `Attempt_restarted);
         (* The interrupted attempt's text leaves the screen now, by the same
            rule as a tool call start, rather than when the next attempt
            first writes or calls a tool. *)
@@ -656,32 +735,28 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | (Agent_core_thinking_delta _ | Agent_core_thinking_snapshot _)
     | Agent_core_thinking_signature_delta _ -> continue ()
     | Agent_core_media_delta { media_type; media_ref; response; _ } ->
-        let admitted =
-          if reviewing then Keeper_chat_response_ownership.admit ownership (Observed_response response)
-          else Keeper_chat_response_ownership.Admitted ownership
-        in
-        (match admitted with
+        (match Keeper_chat_response_ownership.admit ownership (Observed_response response) with
          | Stale -> continue ()
          | Admitted ownership | Server_written ownership ->
-        protect media_ref;
-        (match
-           Option.map Attachment_store.media_kind_of_mime
-             (Attachment_store.mime_of_string media_type)
-         with
-         | Some Attachment_store.Image ->
-           let url =
-             if String.starts_with ~prefix:"/" media_ref
-             then
-               match base_url with
-               | Some base when String.trim base <> "" ->
-                 String.trim base ^ media_ref
-               | Some _ | None -> media_ref
-             else media_ref
-           in
-           send_rich_embed (Discord_rest_client.image_embed ~url ~caption:None)
-         | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
-         | None -> ());
-        continue ~ownership ())
+           protect media_ref;
+           (match
+              Option.map Attachment_store.media_kind_of_mime
+                (Attachment_store.mime_of_string media_type)
+            with
+            | Some Attachment_store.Image ->
+              let url =
+                if String.starts_with ~prefix:"/" media_ref
+                then
+                  match base_url with
+                  | Some base when String.trim base <> "" ->
+                    String.trim base ^ media_ref
+                  | Some _ | None -> media_ref
+                else media_ref
+              in
+              rich_post (Image (Discord_rest_client.image_embed ~url ~caption:None))
+            | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
+            | None -> ());
+           continue ~ownership ())
     | Agent_core_stream_protocol_error error ->
         Log.Keeper.warn
           "keeper_chat_discord: stream protocol diagnostic: %s"
@@ -690,12 +765,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Tool_call_start _ | Native_tool_start _ ->
         refresh_activity ();
         (* The open response turned into a tool call: its text was narration
-           and leaves the draft now, not after the tool has run. When Discord
-           holds narration, that edit waits out the interval instead of being
-           skipped; otherwise the call is paced like any other edit. A native
-           tool adds no trail row, and Discord refuses an empty body, so after
-           a native tool start with no trail the narration stays until the
-           next response or Run_finished replaces it. *)
+           and leaves the draft now, subject only to Discord's Retry-After.
+           Without a tool trail we use a neutral progress notice. *)
         show ~wait_for_turn:held_narration ~ownership
           ~draft:(Keeper_chat_reply_draft.tool_call_started draft) ()
     | Tool_call_admitted _ ->
@@ -705,8 +776,8 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Tool_call_args _
     | Tool_call_args_snapshot _
     | Tool_call_end _ ->
-        (* The trail row gains its subject as arguments stream in. *)
-        show ~ownership ~draft ()
+        (* Only admission changes a channel trail's name. *)
+        continue ()
     | Native_tool_progress _
     | Native_tool_end _
     (* An approval prompt has no operator on a connector channel: nobody is
@@ -721,13 +792,13 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     | Tool_transcript_committed _
     | Tool_context_block _ -> continue ()
     | Link_block { url; title; description; image } ->
-        send_rich_embed (Discord_rest_client.link_embed ~url ~title ~description ~image);
+        rich_post (Link (Discord_rest_client.link_embed ~url ~title ~description ~image));
         continue ()
     | Attachment_emitted { attachment_id; _ } ->
         protect attachment_id;
         continue ()
     | Image_block { url; caption } ->
-        send_rich_embed (Discord_rest_client.image_embed ~url ~caption);
+        rich_post (Image (Discord_rest_client.image_embed ~url ~caption));
         continue ()
     | Status_block { kind = _ } ->
         (* The server sends a status block only after Reply_details with the
@@ -736,14 +807,12 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
         continue ()
     | Audio_block { token = audio_token; mime = _; message_text; duration_sec } ->
         protect audio_token;
-        emit (fun () -> Review.audio ~message_text) (fun () ->
-          let content = audio_block_content ~base_url ~audio_token ~message_text ~duration_sec in
-          send_reply ~content);
+        rich_post (Audio { audio_token; message_text; duration_sec });
         continue ()
   in
   let run () =
     loop ~draft:Keeper_chat_reply_draft.empty ~message:Not_requested
-      ~nonce:(fresh_nonce ()) ~last_edit_time:0.0 ~last_edited_text:""
+      ~nonce:(fresh_nonce ()) ~last_edited_text:None
       ~held_narration:false
       ~ownership:(Keeper_chat_response_ownership.create ())
   in
@@ -764,9 +833,8 @@ let adapter_loop ~clock ~token ~channel_id ?reply_to_message_id ~events ?base_ur
     ?on_visible_reply ?(on_send_result = fun _ -> ()) () =
   adapter_loop_with_transport ?reply_to_message_id ~events
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
-      Discord_rest_client.with_rate_limit_wait ~clock (fun () ->
-        Discord_rest_client.send_message ~clock ~token ~channel_id ~content
-          ?reply_to_message_id ~nonce ()))
+      Discord_rest_client.send_message ~clock ~token ~channel_id ~content
+        ?reply_to_message_id ~nonce ())
     ~edit_message:(fun ~message_id ~content ->
       edit_message ~clock ~token ~channel_id ~message_id ~content ())
     ~delete_message:(fun ~message_id ->

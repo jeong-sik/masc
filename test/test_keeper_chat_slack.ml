@@ -2953,6 +2953,9 @@ let run_to_release ?base_url ?(review = ignore) ~base_path ~release events =
      :: events);
   Masc.Keeper_chat_events.close bus;
   S.adapter_loop ~keeper_name:feedback_keeper ~events:bus ~base_path ?base_url
+    ~mentionable:[ "U060QL6SV1V" ]
+    ~extra_mentionable:(fun () -> fail "guest reads no owner mention roster")
+    ~set_activity_status:(fun ~status:_ -> noted "session status")
     ~stream_transport:
       { S.start_stream =
           (fun ~chunks ->
@@ -3014,12 +3017,13 @@ let working_run picture =
 let test_a_reply_to_release_leaves_whole () =
   with_made_picture @@ fun ~base_path picture ->
   let asked = "asked: Here it is. + 1 blocks + files [made.png]" in
-  let calls, outcomes, (_ : string) =
+  let calls, outcomes, sent =
     run_to_release ~base_path ~release:(Ok ()) (working_run picture)
   in
   check (list string) "nothing before it is released, and all of it after"
     [ asked; "file: made.png"; "sent: Here it is."; "seen" ]
     calls;
+  check bool "no tool or feedback controls" false (contains sent "\"actions\"");
   check bool "delivered" true (outcomes = [ Ok () ]);
   let calls, outcomes, (_ : string) =
     run_to_release ~base_path ~release:(Error "kept by the test") (working_run picture)
@@ -3106,6 +3110,25 @@ let test_a_waiting_turn_shows_no_status_before_release () =
     ; "a file alone", [ picture ], "asked:  + 0 blocks + files [made.png]"
     ; "a link alone", [ link_block ], "asked:  + 1 blocks + files []"
     ]
+
+let test_guest_failure_never_releases_an_operator_notice () =
+  with_made_picture @@ fun ~base_path picture ->
+  let calls, outcomes, (_ : string) =
+    run_to_release ~base_path ~release:(Ok ())
+      [ said 0 "Unfinished. "; picture; link_block
+      ; Masc.Keeper_chat_events.Event_error { message = "internal provider diagnostics" } ]
+  in
+  check (list string) "no draft, notice, upload or receipt" [] calls;
+  check bool "operator sees the failure" true
+    (match outcomes with [ Error _ ] -> true | _ -> false);
+  let calls, outcomes, (_ : string) =
+    run_to_release ~base_path ~release:(Ok ())
+      [ Masc.Keeper_chat_events.Text_delta
+          { text = "server reconciliation"; response = Masc.Keeper_chat_events.Server_text }
+      ; run_finished ]
+  in
+  check (list string) "a server reconciliation is not the guest answer" [] calls;
+  check bool "no answer was owed" true (outcomes = [ Ok () ])
 
 let test_review_exception_settles_without_a_write () =
   with_made_picture @@ fun ~base_path picture ->
@@ -3356,6 +3379,8 @@ let () =
             test_review_keeps_the_words_and_slack_keeps_the_destinations
         ; test_case "a waiting turn shows no status" `Quick
             test_a_waiting_turn_shows_no_status_before_release
+        ; test_case "guest failures and reconciliation stay private" `Quick
+            test_guest_failure_never_releases_an_operator_notice
         ; test_case "a failed review settles once without publishing" `Quick
             test_review_exception_settles_without_a_write
         ; test_case "a stopped turn ends the wait" `Quick

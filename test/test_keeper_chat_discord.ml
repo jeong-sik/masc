@@ -5,7 +5,7 @@ module D = Masc.Keeper_chat_discord.For_testing
 let contains haystack needle =
   String_util.contains_substring haystack needle
 
-let run_adapter ?release_reply ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
+let run_adapter ?release_reply ?base_url ?on_visible_reply ?show_activity ?now ?sleep ?fresh_nonce ?reply_to_message_id
     ?(real_clock = false)
     ?(note_target = fun _ -> ()) ?(send_embed = fun ~reply_to_message_id:_ _ -> Ok ())
     ?(delete_message = fun ~message_id -> failf "unexpected delete of %s" message_id)
@@ -19,7 +19,7 @@ let run_adapter ?release_reply ?on_visible_reply ?show_activity ?now ?sleep ?fre
   (* The turn closes its bus when it returns; the adapter reads to that close. *)
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
-  D.adapter_loop ?release_reply ?reply_to_message_id ~events:stream ~edit_message ~delete_message
+  D.adapter_loop ?release_reply ?base_url ?reply_to_message_id ~events:stream ~edit_message ~delete_message
     ~send_embed
     ~post_message:(fun ~reply_to_message_id ~nonce ~content ->
       note_target reply_to_message_id;
@@ -917,7 +917,7 @@ let test_draft_and_rich_messages_share_backoff () =
   let time = ref 0. and writes = ref [] in
   let note what = writes := (what, !time) :: !writes in
   let outcomes =
-    run_adapter ~reply_to_message_id:"901" ~now:(fun () -> !time)
+    run_adapter ~base_url:"https://masc.example.com" ~reply_to_message_id:"901" ~now:(fun () -> !time)
       ~sleep:(fun seconds -> time := !time +. seconds)
       ~post_message:(fun ~nonce:_ ~content:_ -> note "preview"; limited_for 2.)
       ~edit_message:(fun ~message_id:_ ~content:_ -> fail "no draft was created")

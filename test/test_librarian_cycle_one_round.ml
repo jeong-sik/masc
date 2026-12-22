@@ -56,19 +56,13 @@ let first_unit = "u1"
 let wait_s = 30.0
 let poll_s = 0.001
 
-(* HITL and board attention are declared because bootstrap refuses a
-   runtime table without both. *)
 let runtime_toml ~endpoint =
   Printf.sprintf
     {|[runtime]
 default = "main"
 [runtime.exact_output_lanes.librarian_memory]
-slots = ["%s"]
+steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
 max_output_tokens = %d
-[runtime.exact_output_lanes.board_attention_exact]
-slots = ["%s"]
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["%s"]
 [providers.openrouter]
 protocol = "openai-compatible-http"
 endpoint = "%s"
@@ -83,10 +77,7 @@ steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash" }]
 tools-support = true
 max-context = 128000
 |}
-    slot
     reserve
-    slot
-    slot
     endpoint
     credential_env
 ;;

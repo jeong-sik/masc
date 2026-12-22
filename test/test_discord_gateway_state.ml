@@ -2834,7 +2834,12 @@ let test_unsupported_components () =
   check int "no file inferred" 0 (List.length files);
   check string "only the exposed unknown is reported, without its data"
     "[지원하지 않는 Discord 구성 요소 1개를 생략했습니다]"
-    (Discord_message_body.append ~content:"" display)
+    (Discord_message_body.append ~content:"" display);
+  let display, _, notes = Discord_message_body.read_quote message in
+  check bool "the omission is not quoted as someone else's words" true
+    (Discord_message_body.is_empty display);
+  check (list string) "the host reports it separately"
+    [ "[지원하지 않는 Discord 구성 요소 1개를 생략했습니다]" ] notes
 ;;
 
 let test_attachment_visibility () =

@@ -49,7 +49,11 @@ type acknowledged =
 let post ~clock ~timeout_sec path json =
   let url = Discord_rest_client.api_base ^ path in
   let headers = [ "Content-Type", "application/json"; "User-Agent", Discord_rest_client.user_agent ] in
-  match Masc_http_client.post_sync ~clock ~timeout_sec ~url ~headers ~body:(Yojson.Safe.to_string json) () with
+  Masc_http_client.post_sync ~clock ~timeout_sec ~url ~headers ~body:(Yojson.Safe.to_string json) ()
+;;
+
+let confirmed send body =
+  match send body with
   | Ok (status, _) -> status >= 200 && status < 300
   | Error _ -> false
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -58,16 +62,24 @@ let post ~clock ~timeout_sec path json =
 
 (* Discord requires an initial response within three seconds. A duplicate
    or uncertain ACK is never permission to write an answer a second time. *)
-let acknowledge ~clock t =
-  let path = Printf.sprintf "/interactions/%s/%s/callback" t.interaction_id (Uri.pct_encode t.token) in
-  if not (post ~clock ~timeout_sec:3.0 path (initial_body t)) then Unconfirmed
+let acknowledge_with ~send t =
+  if not (confirmed send (initial_body t)) then Unconfirmed
   else
     match t.initial with
     | Defer submission -> Deferred submission
     | Show_modal _ | Refuse -> Complete
 ;;
 
+let acknowledge ~clock t =
+  let path = Printf.sprintf "/interactions/%s/%s/callback" t.interaction_id (Uri.pct_encode t.token) in
+  acknowledge_with ~send:(post ~clock ~timeout_sec:3.0 path) t
+;;
+
 let notify ~clock t ~text =
   let path = Printf.sprintf "/webhooks/%s/%s" t.application_id (Uri.pct_encode t.token) in
-  post ~clock ~timeout_sec:Masc_http_client.default_request_timeout_sec path (ephemeral text)
+  confirmed (post ~clock ~timeout_sec:Masc_http_client.default_request_timeout_sec path) (ephemeral text)
 ;;
+
+module For_testing = struct
+  let acknowledge = acknowledge_with
+end

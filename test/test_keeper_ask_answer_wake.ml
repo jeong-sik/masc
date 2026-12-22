@@ -1058,6 +1058,19 @@ let test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate () =
     (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
 ;;
 
+let discord_click ~components ~message_id ~guild ~actor ~interaction_id ~index:position =
+  let open Yojson.Safe.Util in
+  let buttons = List.nth (to_list components) 1 |> member "components" |> to_list in
+  let button = List.nth buttons position in
+  `Assoc [
+    "type", `Int 3; "guild_id", `String guild; "channel_id", `String discord_channel_id
+  ; "id", `String interaction_id; "application_id", `String "555"; "token", `String "fixture"
+  ; "member", `Assoc [ "user", `Assoc [ "id", `String actor ] ]
+  ; "data", `Assoc [ "component_type", member "type" button; "custom_id", member "custom_id" button ]
+  ; "message", `Assoc [ "id", `String message_id; "channel_id", `String discord_channel_id
+                      ; "author", `Assoc [ "id", `String "333" ]; "components", components ] ]
+;;
+
 let test_discord_click_has_one_author_and_one_answer () =
   with_persistence @@ fun config ensure_keeper ->
   let keeper_name = "alpha" in
@@ -1069,18 +1082,10 @@ let test_discord_click_has_one_author_and_one_answer () =
   let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(discord_conversation ())
     ~turn_kind:Turn_record.Direct () in
   let input = List.hd (pending_posts ~base_path) in
-  let field = Yojson.Safe.Util.member in
-  let items = Yojson.Safe.Util.to_list in
-  let components = field "components" input in
-  let button = List.nth (items components) 1 |> field "components" |> items |> List.hd in
+  let components = Yojson.Safe.Util.member "components" input in
   let message_id = "7777" in
   let submit ?(guild = "523456789012345678") ?(bound = fun () -> Ok true) actor =
-    let payload = `Assoc [
-      "type", `Int 3; "guild_id", `String guild; "channel_id", `String discord_channel_id
-    ; "member", `Assoc [ "user", `Assoc [ "id", `String actor ] ]
-    ; "data", `Assoc [ "component_type", field "type" button; "custom_id", field "custom_id" button ]
-    ; "message", `Assoc [ "id", `String message_id; "channel_id", `String discord_channel_id
-                        ; "author", `Assoc [ "id", `String "333" ]; "components", components ] ] in
+    let payload = discord_click ~components ~message_id ~guild ~actor ~interaction_id:"8001" ~index:0 in
     match Discord_question.parse ~bot_user_id:"333" payload with
     | Some (Defer s) -> Keeper_ask_interaction.discord ~base_path ~keeper_name ~bound ~now:200. s
     | _ -> fail "message not recognized"
@@ -1106,6 +1111,85 @@ let test_discord_click_has_one_author_and_one_answer () =
   | Some (Answered_by { responder; _ }) ->
     check (option string) "opener" (Some discord_asker) responder.actor_id
   | _ -> fail "no canonical answer"
+;;
+
+let test_discord_ack_loss_and_overlapping_answers () =
+  with_persistence @@ fun config ensure_keeper ->
+  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+  ensure_keeper keeper_name;
+  with_discord_binding config @@ fun () ->
+  let ask_id = "discord-overlap" and message_id = "7777" in
+  let ask = Keeper_ask.ask ~ask_id ~keeper_name ~asked_at:100.
+      ~questions:[question ~id:"q1" ~header:"deploy" ~choices:[
+        choice ~id:"c1" ~label:"yes"; choice ~id:"c2" ~label:"no"]]
+      ~continuation:(discord_conversation ()) ~discord_origin:(Triggered_by discord_asker) ()
+    |> Result.get_ok in
+  Keeper_ask_store.record_ask ~base_path ask |> Result.get_ok;
+  Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok;
+  let components =
+    match Keeper_ask_discord_message.interactive ~redaction:Keeper_secret_redaction.empty ask with
+    | Some message -> `List (Discord_question.components message)
+    | None -> fail "Discord did not offer the recorded choices"
+  in
+  let click interaction_id index =
+    discord_click ~components ~message_id ~guild:"523456789012345678" ~actor:discord_asker
+      ~interaction_id ~index
+    |> Discord_interaction.receive ~application_id:"555" ~bot_user_id:"333" |> Option.get
+  in
+  let acknowledge = Discord_interaction.For_testing.acknowledge in
+  let lost = click "8001" 0 and sent = ref [] in
+  let send body = sent := body :: !sent; Error "connection lost after callback" in
+  check bool "a lost ACK returns no submission" true (acknowledge ~send lost = Unconfirmed);
+  check bool "the defer callback was sent once" true (!sent = [`Assoc ["type", `Int 6]]);
+  check bool "an already acknowledged response cannot confirm the lost callback" true
+    (acknowledge ~send:(fun _ -> Ok (400, {|{"code":40060}|})) lost = Unconfirmed);
+  check int "no pointer without a confirmed callback" 0 (List.length (pending_asks ~base_path ~keeper_name));
+  let submit ~now ~bound interaction =
+    match acknowledge ~send:(fun _ -> Ok (204, "")) interaction with
+    | Deferred submission -> Keeper_ask_interaction.discord ~base_path ~keeper_name ~bound ~now submission
+    | Complete | Unconfirmed -> fail "the click was not deferred"
+  in
+  (* [bound] runs after reading the question, before acquiring the queue
+     owner lock. Hold the first reader's open snapshot until a different
+     click has committed its choice, then let it contend with stale data. *)
+  let reading, entered = Eio.Promise.create () and committed, release = Eio.Promise.create () in
+  let first () =
+    let bound () =
+      if not (Eio.Promise.is_resolved reading) then Eio.Promise.resolve entered ();
+      Eio.Promise.await committed;
+      Ok true
+    in
+    let result = submit ~now:200. ~bound (click "8002" 0) in
+    if not (Eio.Promise.is_resolved reading) then fail "first reader did not enter validation";
+    result
+  in
+  let second () =
+    Eio.Promise.await reading;
+    check int "both clicks see the open question" 1 (Keeper_ask_store.open_ask_count ~base_path ~keeper_name);
+    let result = submit ~now:201. ~bound:(fun () -> Ok true) (click "8003" 1) in
+    Eio.Promise.resolve release ();
+    result
+  in
+  let late, winner = Eio.Fiber.pair first second in
+  check bool "only the second click commits" true (winner = Recorded && late = Already_answered);
+  check (list string) "one durable wake for the original question" [ask_id]
+    (List.map (fun (_, (p : Keeper_event_queue.ask_answered)) -> p.ask_id)
+       (pending_asks ~base_path ~keeper_name));
+  (* The folded view hides a second terminal entry. Check the log itself. *)
+  let answer_rows =
+    In_channel.with_open_bin (Keeper_ask_store.log_path ~base_path ~keeper_name) In_channel.input_lines
+    |> List.filter_map (fun row ->
+      match Keeper_ask.event_of_json (Yojson.Safe.from_string row) with
+      | Ok (Answered { ask_id; _ }) -> Some ask_id
+      | Ok (Asked _ | Withdrawn _) -> None
+      | Error detail -> fail detail)
+  in
+  check (list string) "no duplicate terminal entry" [ask_id] answer_rows;
+  match Keeper_ask_store.settled ~base_path ~keeper_name ~ask_id with
+  | Some (Answered_by { answers = [{ response = Chose { choice_ids }; _ }]; answered_at; _ }) ->
+    check (list string) "the late click cannot replace the choice" ["c2"] choice_ids;
+    check (float 0.) "the winning submission time survives" 201. answered_at
+  | _ -> fail "the competing answers were not settled"
 ;;
 
 let test_a_question_discord_cannot_show_is_still_recorded () =
@@ -1807,6 +1891,8 @@ let () =
             test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate
         ; test_case "Discord binds a click to a post and its opening user" `Quick
             test_discord_click_has_one_author_and_one_answer
+        ; test_case "Discord loses an ACK and two fresh clicks overlap" `Quick
+            test_discord_ack_loss_and_overlapping_answers
         ; test_case "a question Discord cannot show is still recorded" `Quick
             test_a_question_discord_cannot_show_is_still_recorded
         ; test_case "the message shows the whole question" `Quick

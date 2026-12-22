@@ -2609,6 +2609,11 @@ let test_gateway_admits_component_uploads () =
   fun () -> check bool "component file reached durable delivery" true !observed
 ;;
 
+let discord_file_failures (loaded : Server_discord_inbound_media.loaded) =
+  List.map (fun ((file : Server_discord_inbound_media.file), reason) -> file.id, reason)
+    loaded.failures
+;;
+
 let test_discord_documents_sound_video_and_replay_scope () =
   with_temp_dir @@ fun base_path ->
   let module Media = Server_discord_inbound_media in
@@ -2652,9 +2657,13 @@ let test_discord_documents_sound_video_and_replay_scope () =
   check (list (pair string string)) "original order and validated kinds"
     [ "clip.mp4", "video"; "cost.csv", "document"; "memo.mp3", "audio" ] files;
   check bool "mismatch refused and duplicate bytes counted once" true
-    (loaded.failures = [ "804", Media.Invalid_attachment; "805", Media.Duplicate_file "803" ]);
+    (discord_file_failures loaded = [ "804", Media.Invalid_attachment; "805", Media.Duplicate_file "803" ]);
+  check (list string) "each failure names its own visible upload, including a duplicate"
+    [ "[Discord file 804 (wrong.jpg) unavailable: the file did not match its attachment metadata]"
+    ; "[Discord file 805 (copy.mp3) unavailable: the same bytes as 803]" ]
+    (List.map Media.warning loaded.failures);
   check bool "an old image-only operation cannot gain audio" true
-    ((read [ "803", Payload.Image_only ]).failures = [ "803", Media.Invalid_attachment ]);
+    (discord_file_failures (read [ "803", Payload.Image_only ]) = [ "803", Media.Invalid_attachment ]);
   let downloads = ref 0 in
   let extra =
     [ "flags", `Int Discord_message_body.components_v2
@@ -2669,12 +2678,17 @@ let test_discord_documents_sound_video_and_replay_scope () =
   check (list string) "only the currently exposed file is retained" ["cost.csv"]
     (List.map (fun (file : Keeper_chat_store.attachment) -> file.name) edited.files);
   check bool "both newly hidden attachments are unavailable" true
-    (edited.failures = ["801", Media.Attachment_missing; "803", Media.Attachment_missing]);
+    (discord_file_failures edited = ["801", Media.Attachment_missing; "803", Media.Attachment_missing]);
+  check (list (option string)) "edited and hidden files leave no stale name" [None; None]
+    (List.map (fun ((file : Media.file), _) -> file.name) edited.failures);
   let active = ref true in
   let held = read ~bound:(fun () -> !active) ~after_download:(fun () -> active := false)
       [ "803", Payload.Supported_file ] in
   check bool "the binding must remain live" true
-    (held.files = [] && held.failures = ["803", Media.Binding_changed]);
+    (held.files = [] && discord_file_failures held = ["803", Media.Binding_changed]);
+  check (list string) "a revoked binding does not disclose the old file name"
+    ["[Discord file 803 unavailable: Discord channel binding changed]"]
+    (List.map Media.warning held.failures);
   let max_id = "18446744073709551615" in
   let ids = Payload.discord_files
       ["803"; "bad"; max_id; "18446744073709551616"; "801"; "803"; "0"; "01"] in
@@ -2742,13 +2756,16 @@ let test_discord_component_media_read () =
     [plot (-1); plot (size + 1)];
   let hidden = read [gallery ~hidden:true (); file (String.length text)] ["801"] in
   check bool "edits cannot substitute a different visible file" true
-    (!calls = [] && hidden.failures = ["801", Media.Attachment_missing]);
+    (!calls = [] && discord_file_failures hidden = ["801", Media.Attachment_missing]);
   let over = read ~limit:(String.length png - 1) items ["801"] in
   check bool "a transport violating the size cap cannot persist an unknown length file" true
-    (over.files = [] && over.failures = ["801", Media.Byte_budget_exceeded]);
+    (over.files = [] && discord_file_failures over = ["801", Media.Byte_budget_exceeded]);
+  check (list string) "component failures use the public filename and omit the refreshed signature"
+    ["[Discord file 801 (plot.png) unavailable: the file exceeds the turn's attachment byte budget]"]
+    (List.map Media.warning over.failures);
   let changed = read [file (String.length text + 1)] ["802"] in
   check bool "wrong declared size is rejected" true
-    (changed.files = [] && changed.failures = ["802", Media.Invalid_attachment]);
+    (changed.files = [] && discord_file_failures changed = ["802", Media.Invalid_attachment]);
   let malformed = read [file (-1)] ["802"] in
   check bool "malformed size does not permit an unknown length" true
     (malformed.files = [] && !calls = [])
@@ -2792,8 +2809,8 @@ let test_discord_image_admission_and_read () =
   let png = Base64.decode_exn
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII=" in
   let url = "https://cdn.discordapp.com/attachments/100002/100005/test.png?ex=1&is=1&hm=current" in
-  let attachment id url =
-    `Assoc [ "id", `String id; "filename", `String "test.png";
+  let attachment ?(name = "test.png") id url =
+    `Assoc [ "id", `String id; "filename", `String name;
              "size", `Int (String.length png); "url", `String url;
              "content_type", `String "image/png" ]
   in
@@ -2816,13 +2833,27 @@ let test_discord_image_admission_and_read () =
   let before = resolve ~bound:(fun () -> false) ~id:message_id ~max_bytes:1024 in
   check int "binding refusal prevents both network calls" 0 (List.length !fetched);
   check bool "binding refusal covers all attachments" true
-    (before.failures = [good_id, Media.Binding_changed; bad_id, Media.Binding_changed]);
+    (discord_file_failures before = [good_id, Media.Binding_changed; bad_id, Media.Binding_changed]);
   let mismatch = resolve ~bound:(fun () -> true) ~id:"100008" ~max_bytes:1024 in
   check int "wrong original prevents CDN access" 1 (List.length !fetched);
   check bool "wrong original yields no images" true (mismatch.files = []);
   let exhausted = resolve ~bound:(fun () -> true) ~id:message_id ~max_bytes:1 in
   check bool "byte limit is evaluated before download" true
-    (List.assoc_opt good_id exhausted.failures = Some Media.Byte_budget_exceeded);
+    (List.assoc_opt good_id (discord_file_failures exhausted) = Some Media.Byte_budget_exceeded);
+  let leak = "https://cdn.discordapp.com/private/data.csv?hm=do-not-copy" in
+  let as_name = attachment ~name:leak good_id url in
+  let from_url = Media.For_testing.resolve ~base_path ~max_bytes:1 ~is_bound:(fun () -> true)
+      ~fetch_original:(fun () -> Ok (`Assoc [
+        "channel_id", `String channel_id; "id", `String message_id;
+        "author", `Assoc ["id", `String author_id]; "attachments", `List [as_name]]))
+      ~fetch_bytes:(fun ~max_bytes:_ _ -> fail "oversized upload fetched")
+      ~channel_id ~message_id ~author_id ~requested:[good_id, Payload.Image_only] in
+  check (list (option string)) "a URL posing as a filename leaves no signed basename" [None]
+    (List.map (fun ((file : Media.file), _) -> file.name) from_url.failures);
+  check string "sidecar parse errors do not quote the private file in operator logs"
+    "corrupt metadata for att_example"
+    (Keeper_chat_attachment.read_diagnostic
+       (Attachment_store.Corrupt_metadata { id = "att_example"; detail = leak }));
   let loaded = resolve ~bound:(fun () -> true) ~id:message_id ~max_bytes:1024 in
   check string "only the fresh authorized CDN URL is fetched" url (List.hd !fetched);
   (match loaded.files with
@@ -2833,7 +2864,9 @@ let test_discord_image_admission_and_read () =
      check string "image media type" "image/png" image.mime_type
    | _ -> fail "expected one materialized image");
   check bool "an unapproved origin cannot produce image bytes" true
-    (loaded.failures = [bad_id, Media.Invalid_attachment])
+    (discord_file_failures loaded = [bad_id, Media.Invalid_attachment]);
+  check (list (option string)) "the rejected download origin supplies no filename" [None]
+    (List.map (fun ((file : Media.file), _) -> file.name) loaded.failures)
 ;;
 
 let () =

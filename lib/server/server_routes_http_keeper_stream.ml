@@ -719,6 +719,11 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
       (source : Keeper_chat_operation_payload.decoded_source)
       (input : Keeper_chat_operation_payload.decoded_input) =
   let open Result.Syntax in
+  let store_error summary detail =
+    Log.Keeper.warn ~keeper_name "connector replay: %s (%s)" summary
+      (Keeper_request_failure.sanitize_person_text detail);
+    summary
+  in
   (* Each file gets the block its kind reads as: an image as an image, a
      document or text as a document, the way a dashboard upload arrives. *)
   let with_files ~message files =
@@ -740,7 +745,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
     let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
     let* row_id =
       Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
-      |> Result.map_error (fun _ -> "The accepted connector message cannot be located")
+      |> Result.map_error (store_error "The accepted connector message cannot be located")
     in
     (match row_id with
      | None ->
@@ -755,11 +760,7 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
            let media =
              Server_discord_inbound_media.load ~base_path ~clock ~keeper_name source
            in
-           let warnings =
-             List.map (fun (id, failure) ->
-               Printf.sprintf "[Discord file %s unavailable: %s]" id
-                 (Server_discord_inbound_media.reason failure)) media.failures
-           in
+           let warnings = List.map Server_discord_inbound_media.warning media.failures in
            (media.files, warnings)
        in
        let slack = Server_slack_inbound_files.load ~base_path ~clock ~keeper_name source in
@@ -783,7 +784,17 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          let* captures =
            Keeper_chat_store.load_captured_result ~base_dir:base_path ~keeper_name
              ~select:(fun row -> row.id = row_id)
-           |> Result.map_error (fun _ -> "The accepted connector message cannot be read")
+           |> Result.map_error (fun error ->
+                (* A decoder detail can quote the stored message. *)
+                let detail =
+                  match error.Keeper_chat_store.cause with
+                  | Invalid_surface _ -> "invalid surface"
+                  | Unknown_speaker_authority _ -> "unknown speaker authority"
+                  | Missing_speaker_authority -> "missing speaker authority"
+                  | Invalid_row_contract _ -> "invalid row"
+                  | Unreadable_file detail -> detail
+                in
+                store_error "The accepted connector message cannot be read" detail)
          in
          let* row =
            match captures with
@@ -826,7 +837,9 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
                in
                let* bytes =
                  Tool_blob_store.fetch_bounded blob_store ~sha256:reference.sha256 ~max_bytes:reference.bytes
-                 |> Result.map_error (fun _ -> "The accepted Discord image cannot be read")
+                 |> Result.map_error (fun error ->
+                      store_error "The accepted Discord image cannot be read"
+                        (Tool_blob_store.fetch_error_to_string error))
                in
                match bytes with
                | Some data -> rehydrate ({ file with data } :: acc) rest

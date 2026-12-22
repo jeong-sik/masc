@@ -686,8 +686,14 @@ let reference_name value = if String.trim value = "" then None else Some value
 let load_from_attachment_store ?base_path ~kind (media : user_media_block)
   : (Keeper_chat_store.attachment * Attachment_store.media_kind * string * string, input_error) result
   =
-  let unavailable detail =
+  let unavailable ?diagnostic detail =
+    Log.Keeper.warn "attachment input failed (%s): %s" kind
+      (Option.value diagnostic ~default:detail);
     Error (Media_store_unavailable (Agent_core.History.Store_failed { detail }))
+  in
+  let read_error err =
+    unavailable ~diagnostic:(Keeper_chat_attachment.read_diagnostic err)
+      (Attachment_store.get_error_to_string err)
   in
   match Attachment_store.parse_id (String.trim media.attachment_id) with
   | Error _ ->
@@ -706,7 +712,7 @@ let load_from_attachment_store ?base_path ~kind (media : user_media_block)
            ignore (Attachment_store.promote_to_durable store ~id:meta.id);
            Ok meta
          | Ok None -> unavailable "Attachment metadata missing"
-         | Error err -> unavailable (Attachment_store.get_error_to_string err)
+         | Error err -> read_error err
        in
        let att = Keeper_chat_attachment.of_meta ~name:(reference_name media.name) meta in
        let payload =
@@ -722,9 +728,11 @@ let load_from_attachment_store ?base_path ~kind (media : user_media_block)
        | Ok (Some raw) -> Ok (att, meta.kind, meta.mime_type, Base64.encode_string raw)
        | Ok None ->
          (match Agent_core.History.stored ~sha256:meta.sha256 ~bytes:meta.bytes with
-          | Ok stored -> Error (Media_store_unavailable (Agent_core.History.Missing_bytes stored))
+          | Ok stored ->
+            Log.Keeper.warn "attachment input missing stored bytes (%s, id=%s)" kind meta.id;
+            Error (Media_store_unavailable (Agent_core.History.Missing_bytes stored))
           | Error _ -> unavailable "Invalid attachment metadata")
-       | Error err -> unavailable (Attachment_store.get_error_to_string err))
+       | Error err -> read_error err)
 
 let is_attachment_url_ref data =
   String.starts_with ~prefix:Attachment_store.url_prefix (String.trim data)

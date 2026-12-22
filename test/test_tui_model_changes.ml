@@ -83,6 +83,11 @@ let changes : (Sent.change * Edit.change) list =
   let account ?enabled ?label ?max_concurrent () : Edit.change =
     Set_account { account = "own"; enabled; label; max_concurrent }
   in
+  let job ?steps ?enabled ?max_output_tokens key : Edit.change =
+    match Schema.exact_lane_owner_of_key key with
+    | Some job -> Set_job { job; steps; enabled; max_output_tokens }
+    | None -> failf "the server has no job %s" key
+  in
   [
     ( Set_order { order = "main"; steps = [ spec; bare_spec ]; max_context = Some 200_000 }
     , Set_order { id = "main"; steps = [ step; bare_step ]; max_context = Some 200_000 } );
@@ -169,6 +174,17 @@ let changes : (Sent.change * Edit.change) list =
     (Setting (Label_account { account = "own"; label = "Mine" }), account ~label:"Mine" ());
     ( Setting (Limit_account { account = "own"; max_concurrent = 4 })
     , account ~max_concurrent:(Some 4) () );
+    ( Set_job_steps { job = "verifier_exact"; steps = Some [ spec ] }
+    , job ~steps:(Some [ step ]) "verifier_exact" );
+    (Set_job_steps { job = "quiz/grade"; steps = None }, job ~steps:None "quiz/grade");
+    ( Setting (Enable_job { job = "verifier_exact"; enabled = false })
+    , job ~enabled:false "verifier_exact" );
+    ( Setting (Limit_job { job = "librarian_memory"; max_output_tokens = 4000 })
+    , job ~max_output_tokens:(Some 4000) "librarian_memory" );
+    ( Set_media { seat = Reads_images; step = Some bare_spec }
+    , Set_media { seat = Reads_images; step = Some bare_step } );
+    ( Set_media { seat = Makes_images; step = None }
+    , Set_media { seat = Makes_images; step = None } );
   ]
 
 let test_the_efforts_have_the_same_names () =

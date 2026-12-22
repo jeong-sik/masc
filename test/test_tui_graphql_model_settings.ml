@@ -17,7 +17,8 @@ module Wire = Runtime_models_wire
 (* {1 A server} *)
 
 (* Two logins of one client that take turns, a third that only one step calls,
-   and a server of one's own that is sent a value. *)
+   and a server of one's own that is sent a value. One job has a step of its
+   own, and one image seat a model. *)
 let file =
   {|[runtime]
 default = "main"
@@ -71,6 +72,15 @@ steps = [
 [runtime.assignments]
 keeper-a = "backup"
 keeper-b = "main"
+
+[runtime.exact_output_lanes.board_attention_exact]
+max_output_tokens = 4000
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+]
+
+[runtime.media]
+vision_reader = { service = "claude-code", model = "claude-opus-5-6", effort = "high" }
 |}
 
 let with_server use =
@@ -151,6 +161,31 @@ let test_the_answer_is_read () =
   check (option string) "so the other one answers a Keeper of that order" (Some "second")
     (Option.map (fun (p : Screen.keeper_position) -> p.account) keeper.next)
 
+let test_jobs_and_image_seats_are_read () =
+  with_server
+  @@ fun config ->
+  let settings = settings config in
+  let job name =
+    List.find (fun (job : Screen.job) -> String.equal job.name name) settings.jobs
+  in
+  let own = job "board_attention_exact" and follower = job "librarian_memory" in
+  check bool "a job MASC needs, with a step of its own" true
+    (own.required && own.enabled
+     && own.max_output_tokens = Some 4000
+     &&
+     match own.steps with
+     | Own [ _ ] -> true
+     | Own _ | Followed _ | No_steps -> false);
+  check bool "one the file says nothing of has the steps of the default order" true
+    (match follower.steps with
+     | Followed [ _; _ ] -> true
+     | Own _ | Followed _ | No_steps -> false);
+  check bool "and lacks the limit it needs" true (follower.lacks = Some Output_limit);
+  check bool "a model reads images, and MASC finds the one that makes them" true
+    (match settings.media with
+     | [ { seat = Reads_images; step = Some _ }; { seat = Makes_images; step = None } ] -> true
+     | _ -> false)
+
 (* What the server makes of the changes the screen sends. *)
 let received changes =
   let body = Sent.body ~expected_revision:"r1" (Sent.Edit changes) in
@@ -161,26 +196,51 @@ let received changes =
 
 let orders = testable Schema.pp_orders Schema.equal_orders
 
-(* The screen sends a whole order back to change one step of it. *)
-let test_an_order_is_sent_back_whole () =
+let jobs =
+  list
+    (testable Schema.pp_exact_output_lane_decl Schema.equal_exact_output_lane_decl)
+
+let seats = testable Schema.pp_media_overrides Schema.equal_media_overrides
+
+(* The screen sends every step of a place back to change one of them. *)
+let test_steps_are_sent_back_whole () =
   with_server
   @@ fun config ->
   let settings = settings config in
-  let as_read (order : Screen.order) : Sent.change =
+  let spec (step : Screen.step) = step.spec in
+  let order (order : Screen.order) : Sent.change =
     Set_order
       {
         order = order.name;
-        steps = List.map (fun (step : Screen.step) -> step.spec) order.steps;
+        steps = List.map spec order.steps;
         max_context = order.context_limit;
       }
+  in
+  let job (job : Screen.job) : Sent.change option =
+    match job.steps with
+    | Own steps ->
+        Some (Set_job_steps { job = job.name; steps = Some (List.map spec steps) })
+    | Followed _ | No_steps -> None
+  in
+  let seat (media : Screen.media) : Sent.change =
+    Set_media { seat = media.seat; step = Option.map spec media.step }
+  in
+  let as_read =
+    List.map order settings.orders
+    @ List.filter_map job settings.jobs
+    @ List.map seat settings.media
   in
   let before =
     match Runtime_toml.parse_string file with
     | Ok before -> before
     | Error _ -> fail "the file does not load"
   in
-  match Edit.plan ~content:file before (received (List.map as_read settings.orders)) with
-  | Ok after -> check orders "each step says all it said" before.orders after.config.orders
+  match Edit.plan ~content:file before (received as_read) with
+  | Ok after ->
+      check orders "each step of an order says all it said" before.orders after.config.orders;
+      check jobs "and each of a job" before.exact_output_lane_decls
+        after.config.exact_output_lane_decls;
+      check seats "and that of an image seat" before.media after.config.media
   | Error refusals ->
       failf "refused: %s" (String.concat "\n" (List.map Wire.refusal_text refusals))
 
@@ -191,6 +251,7 @@ let () =
       ( "the settings",
         [
           case "are read" test_the_answer_is_read;
-          case "are sent back whole" test_an_order_is_sent_back_whole;
+          case "say who does the jobs of MASC" test_jobs_and_image_seats_are_read;
+          case "are sent back whole" test_steps_are_sent_back_whole;
         ] );
     ]

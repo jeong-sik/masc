@@ -124,6 +124,20 @@ let ambient_home_refused =
    who runs the server. That user signs in with the client at a terminal of this \
    machine. To add an account, log in through the client's own row."
 
+(* The host store of an ACP client holds one login, so a login of a new account
+   would sign the one that is connected in as somebody else. *)
+let account_on_the_one_login (config : Runtime_schema.config) service =
+  List.find_opt
+    (fun provider ->
+      Runtime_service.equal (Runtime_schema.service_of_provider provider) service)
+    config.providers
+
+let one_login_refused (holder : Runtime_schema.provider) =
+  Printf.sprintf
+    "This client keeps one login on a computer, and the account \"%s\" is connected on it. \
+     To change who is signed in, log in again on that account."
+    holder.display_name
+
 (* Which account a login signs in to. An operator's login through a provider
    runtime.toml declares is the account of that provider: the home it
    declares, or the host store of an ACP client. A provider that declares no
@@ -137,11 +151,19 @@ let account_of owner (config : Runtime_schema.config) subject client =
       | Row { integration_id; expected_scope_id = _ } ->
         Runtime_schema.provider_of_id config integration_id
       | New_account _ -> None in
-    Client.operator_account ~declared client
-    |> Result.map_error (function
-      | Client.Inherited_home -> ambient_home_refused
-      | Client.Unsupported_connection ->
-        Server_runtime_setup_actions.error_message Unsupported_connection)
+    let* account =
+      Client.operator_account ~declared client
+      |> Result.map_error (function
+        | Client.Inherited_home -> ambient_home_refused
+        | Client.Unsupported_connection ->
+          Server_runtime_setup_actions.error_message Unsupported_connection) in
+    (match subject, account with
+     | New_account service, Client.Host_store ->
+       (match account_on_the_one_login config service with
+        | Some holder -> Error (one_login_refused holder)
+        | None -> Ok account)
+     | New_account _, (New_home | Declared_home _)
+     | Row _, (New_home | Declared_home _ | Host_store) -> Ok account)
   | Person _ ->
     match client with
     | Client.Codex | Client.Claude -> Ok Client.New_home

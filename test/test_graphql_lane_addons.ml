@@ -144,6 +144,168 @@ let test_lane_addons_empty_and_missing_instance () =
     "blank instanceId rejected" "LaneAddonsUnavailable"
     (data |> member "blank" |> member "__typename" |> to_string)
 
+let detached_binding =
+  {|{
+  "phase": {
+    "kind": "detached"
+  },
+  "lifecycle": {
+    "kind": "detached",
+    "release": {
+      "kind": "released",
+      "engine": {
+        "kind": "docker",
+        "id": "fixture-engine"
+      },
+      "container_id": "b8f226bdce54f8c64a4afa0d43d7e48d1384ec70acf9505e674fa12ed9a886c0"
+    }
+  },
+  "engine": {
+    "kind": "docker",
+    "id": "fixture-engine"
+  },
+  "instance_id": "01a09b09-bc5f-7000-8022-16e8654cb92f",
+  "incarnation": "01a09b09-bc5f-7000-8022-16e8654cb92f",
+  "action_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "context",
+      "request_id",
+      "action"
+    ],
+    "properties": {
+      "context": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "instance_id",
+          "incarnation"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "incarnation": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "request_id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "action": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "increment"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "run_id": "dos-counter",
+  "addon_id": "dos-world",
+  "title": "DOS input and guest state",
+  "revision": "0.1.0",
+  "observation_seq": 92,
+  "rows_count": 1,
+  "observation_pending": false,
+  "coalesced_wakes": 0,
+  "binding": {
+    "sources": []
+  },
+  "package": {
+    "id": "dos-world",
+    "revision": "0.1.0",
+    "title": "DOS input and guest state",
+    "contributions": [
+      "observe",
+      "act"
+    ],
+    "image": "sha256:2af84a7d15dd8a1cbd58827385c8f127b521e20f84c521da3a3e0a966160d127",
+    "command": [
+      "node",
+      "/opt/dos-world/server.mjs"
+    ],
+    "directory": "/Users/dancer/me/.masc/packages/dos-counter-0.1.0",
+    "action_tool": "lane_act",
+    "outputs": {
+      "guest": {
+        "lanes": [
+          "dos/guest"
+        ]
+      }
+    },
+    "skills_directory": "skills",
+    "resources": {
+      "cpus": 1.0,
+      "memory_bytes": 536870912,
+      "pids": 64,
+      "max_reply_bytes": 4194304
+    }
+  },
+  "configuration": {
+    "id": "dos-counter",
+    "source_path": "/Users/dancer/me/.masc/config/lane-addons/dos-counter.toml",
+    "revision": "e50507cf73d8ab09070ac51db45cb81c7de6ca610ebfe2042ebf6358c0a6a8d3"
+  },
+  "container_id": "b8f226bdce54f8c64a4afa0d43d7e48d1384ec70acf9505e674fa12ed9a886c0",
+  "visibility": {
+    "kind": "shared"
+  },
+  "source_access": {
+    "kind": "operator_configuration"
+  },
+  "execution_authority": null,
+  "resource": null
+}|}
+
+let test_include_retained_chooses_the_instances () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let binding = Yojson.Safe.from_string detached_binding in
+  let instance_id = binding |> member "instance_id" |> to_string in
+  (match
+     Lane_addon_store.save_binding (Lane_addon_store.of_config config)
+       ~instance_id binding
+   with
+  | Ok () -> ()
+  | Error detail -> Alcotest.fail detail);
+  let json =
+    exec_ok ~config
+      {|{
+        live: laneAddons(includeRetained: false) { ...Ids }
+        all: laneAddons { ...Ids }
+        retained: laneAddons(includeRetained: true) { ...Ids }
+        liveAgain: laneAddons(includeRetained: false) { ...Ids }
+      }
+      fragment Ids on LaneAddonsResult {
+        __typename
+        ... on LaneAddonsSnapshot { instances { instanceId } }
+      }|}
+  in
+  Alcotest.(check int) "no graphql errors" 0 (List.length (error_list json));
+  let ids alias =
+    json |> member "data" |> member alias |> member "instances" |> to_list
+    |> List.map (fun row -> row |> member "instanceId" |> to_string)
+  in
+  Alcotest.(check (list string)) "nothing runs" [] (ids "live");
+  Alcotest.(check (list string)) "the default lists it" [ instance_id ] (ids "all");
+  Alcotest.(check (list string)) "true lists it" [ instance_id ] (ids "retained");
+  Alcotest.(check (list string))
+    "a live read after a whole one stays live" [] (ids "liveAgain")
+
 let test_inspect_unavailable_is_request_scoped () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let module Schema = Gql_field_error.Schema in
@@ -750,6 +912,8 @@ let () =
             test_lane_addons_empty_and_missing_instance
         ; Alcotest.test_case "Webhook query refuses an unknown scope" `Quick
             test_missing_webhook_scope
+        ; Alcotest.test_case "includeRetained chooses the instances" `Quick
+            test_include_retained_chooses_the_instances
         ; Alcotest.test_case "unavailable inspection is request-scoped" `Quick
             test_inspect_unavailable_is_request_scoped
         ; Alcotest.test_case "laneAddonAsks lifecycle and workspace precondition"

@@ -1239,7 +1239,16 @@ let test_an_account_leaves () =
   let left = (planned ~text:shared (leaves "first" ~with_steps:true)).text in
   check (list step_testable) "a step that names it calls the others it names"
     [ step "own" "small"; { opus with accounts = Some [ "second" ] } ]
-    (steps_of left "spare")
+    (steps_of left "spare");
+  let off =
+    (planned
+       [ Set_order { id = "spare"; steps = [ opus ]; max_context = None }; turned "own" false ])
+      .text
+  in
+  refused ~text:off "one that is off, whose service nobody else has" (leaves "own" ~with_steps:false)
+    [ Nobody_answers { place = Order "main"; step = Some 1 } ];
+  let left = (planned ~text:off (leaves "own" ~with_steps:true)).text in
+  check int "its step goes with it" 1 (List.length (steps_of left "main"))
 ;;
 
 let test_an_account_leaves_the_jobs_and_the_seats () =

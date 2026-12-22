@@ -303,7 +303,12 @@ account-home = "/srv/accounts/codex"
     (account_of named_as_its_service
        (Row { integration_id = "codex"; expected_scope_id = None }) Client.Codex);
   check string "another account of the service makes a new one" "new home"
-    (account_of named_as_its_service (New_account Codex) Client.Codex)
+    (account_of named_as_its_service (New_account Codex) Client.Codex);
+  (* An ACP client keeps one login, and another would take its place. *)
+  check string "the first account of an ACP client" "host store"
+    (account_of named_as_its_service (New_account (Acp Mistral_vibe)) Client.Mistral_vibe);
+  check string "another one is refused before anybody signs in" "refused"
+    (account_of cfg (New_account (Acp Mistral_vibe)) Client.Mistral_vibe)
 
 (* A login replaces the refused credential. It says nothing about the
    account's credits, so that refusal stays until a call is answered. *)

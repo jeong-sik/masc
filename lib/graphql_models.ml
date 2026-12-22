@@ -427,6 +427,7 @@ let types ~standing ~failed_attempt ~request_value =
         ; field "installed" bool (fun (row : Connect.connectable) -> row.installed)
         ; field "page" string (fun (row : Connect.connectable) -> row.page)
         ; field "connected" (req int) (fun (row : Connect.connectable) -> row.connected)
+        ; field "takesAnother" (req bool) (fun (row : Connect.connectable) -> row.takes_another)
         ; field "suggested" suggestion_type (fun (row : Connect.connectable) -> row.suggested)
         ; field "offers" (all offer_type) (fun (row : Connect.connectable) -> row.offers)
         ]

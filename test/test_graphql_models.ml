@@ -936,7 +936,7 @@ let test_only_the_operator_reads_it () =
 let connections_query =
   {|{ modelConnections {
       found { service label source keptLogin variable login sameLoginAs }
-      services { service label billing by command installed page connected
+      services { service label billing by command installed page connected takesAnother
         suggested { model effort } offers { model } }
     } }|}
 ;;
@@ -979,6 +979,11 @@ endpoint = "https://openrouter.ai/api/v1"
 [providers.openrouter.credentials]
 type = "env"
 key = "OPENROUTER_API_KEY"
+
+[providers.vibe]
+protocol = "acp"
+driver = "mistral_vibe"
+command = "vibe-acp"
 |}
   in
   let set = Masc_test_deps.with_process_env in
@@ -1040,20 +1045,22 @@ key = "OPENROUTER_API_KEY"
          (`Assoc
              (List.map
                 (fun key -> key, member key row)
-                [ "billing"; "by"; "command"; "installed"; "connected" ])))
+                [ "billing"; "by"; "command"; "installed"; "connected"; "takesAnother" ])))
     [ ( `String "claude-code"
-      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":true,"connected":4}|} )
+      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":true,"connected":4,"takesAnother":true}|} )
     ; ( `String "muse_code"
-      , {|{"billing":"SUBSCRIPTION","by":"TERMINAL","command":"muse login","installed":true,"connected":0}|} )
+      , {|{"billing":"SUBSCRIPTION","by":"TERMINAL","command":"muse login","installed":true,"connected":0,"takesAnother":true}|} )
     ; ( `String "kimi_code"
-      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":false,"connected":0}|} )
+      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":false,"connected":0,"takesAnother":true}|} )
+    ; ( `String "mistral_vibe"
+      , {|{"billing":"SUBSCRIPTION","by":"LOGIN","command":null,"installed":false,"connected":1,"takesAnother":false}|} )
     ; ( `String "glm-coding"
-      , {|{"billing":"SUBSCRIPTION","by":"KEY","command":null,"installed":null,"connected":0}|} )
+      , {|{"billing":"SUBSCRIPTION","by":"KEY","command":null,"installed":null,"connected":0,"takesAnother":true}|} )
     ; ( `String "openrouter"
-      , {|{"billing":"API_KEY","by":"KEY","command":null,"installed":null,"connected":1}|} )
+      , {|{"billing":"API_KEY","by":"KEY","command":null,"installed":null,"connected":1,"takesAnother":true}|} )
     ; ( `String "ollama"
-      , {|{"billing":"LOCAL","by":"OPEN","command":null,"installed":null,"connected":0}|} )
-    ; `Null, {|{"billing":"LOCAL","by":"ADDRESS","command":null,"installed":null,"connected":1}|}
+      , {|{"billing":"LOCAL","by":"OPEN","command":null,"installed":null,"connected":0,"takesAnother":true}|} )
+    ; `Null, {|{"billing":"LOCAL","by":"ADDRESS","command":null,"installed":null,"connected":1,"takesAnother":true}|}
     ];
   List.iter
     (fun row ->

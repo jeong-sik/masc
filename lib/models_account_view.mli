@@ -61,6 +61,10 @@ type t =
   ; offers : Runtime_model_offers.t list
   }
 
+val in_catalog : Runtime_service.t -> bool
+(** Whether masc knows the service. A server connected by its address is a
+    service only the file knows. *)
+
 type logins = (string * (Runtime_account_email.account, Runtime_account_email.missing) result) list
 
 val logins : Runtime_schema.provider list -> logins

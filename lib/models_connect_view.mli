@@ -34,6 +34,9 @@ type connectable =
   ; installed : bool option  (** [None] for a service without a client. *)
   ; page : string option  (** Where to install the client or make a key. *)
   ; connected : int  (** The accounts the file has of it. *)
+  ; takes_another : bool
+    (** Whether one more account can be connected. An ACP client keeps one login
+        on a computer, and a server without a key is there once. *)
   ; suggested : Runtime_model_services.first_step option
   ; offers : Runtime_model_offers.t list
   }

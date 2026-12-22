@@ -406,6 +406,17 @@ let test_a_key_makes_an_account () =
       (gets_in ~service:"deepseek" [ "variable", "MASC_TEST_NOBODY_SETS_THIS" ]);
     refused "a login nobody finished" ~code:"login_not_finished"
       (gets_in ~service:"codex" [ "login", "nobody" ]);
+    let misplaced = "sk-not-a-real-key" in
+    let status, told =
+      post
+        ~path:accounts
+        (connection
+           ~on:(on_disk ())
+           (gets_in ~service:"deepseek" [ "variable", misplaced ]))
+    in
+    check int "a key where a variable is named" 400 status;
+    check bool "it is not said back" false
+      (String_util.contains_substring (Yojson.Safe.to_string told) misplaced);
     let status, gone = post (request ~on:(on_disk ()) (Json.member "undo" answer)) in
     check int ("the way back: " ^ Yojson.Safe.to_string gone) 200 status;
     check (list string) "the account is gone" [ "own"; "first" ] (accounts_of (on_disk ()));

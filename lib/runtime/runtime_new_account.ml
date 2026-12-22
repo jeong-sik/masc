@@ -62,9 +62,18 @@ let same_place (left : Schema.provider) (right : Schema.provider) =
      | Acp _ | Http _ -> true)
 ;;
 
+(* Two services of the catalog can answer at one address on one key, each with
+   models of its own. *)
 let connected_already (config : Schema.config) { provider; table = _ } =
+  let in_catalog = Runtime_service_catalog.knows (Llm_provider.Catalog_snapshot.current ()) in
+  let service = Schema.service_of_provider provider in
+  let is_another_service known =
+    let other = Schema.service_of_provider known in
+    (not (Runtime_service.equal service other)) && in_catalog service && in_catalog other
+  in
   List.find_opt
-    (fun known -> same_place known provider && same_key known provider)
+    (fun known ->
+       same_place known provider && same_key known provider && not (is_another_service known))
     config.providers
 ;;
 

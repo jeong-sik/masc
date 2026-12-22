@@ -54,6 +54,14 @@ type said_way =
 
 let ways = "own_login, kept_login, login, variable, key, address with key, or nothing"
 
+(* What is no name of a variable can be a key pasted into the wrong field, so it
+   is not said back. *)
+let variable_name name =
+  if String.for_all (function 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false) name
+  then Ok name
+  else Error "variable: capital letters, digits and underscores name one"
+;;
+
 let said_way json =
   let* fields =
     fields
@@ -69,7 +77,9 @@ let said_way json =
     if own then Ok (Into_a_service Own_login) else Error "own_login: it is true, or left out"
   | [ "kept_login" ] -> named (fun id -> Kept_login id) "kept_login"
   | [ "login" ] -> named (fun id -> Finished_login id) "login"
-  | [ "variable" ] -> named (fun name -> Variable name) "variable"
+  | [ "variable" ] ->
+    let+ name = Result.bind (nonempty json "variable") variable_name in
+    Into_a_service (Variable name)
   | [ "key" ] -> named (fun key -> Pasted_key key) "key"
   | [ "address"; "key" ] ->
     let* address = nonempty json "address" in

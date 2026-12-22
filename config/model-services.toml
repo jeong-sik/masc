@@ -179,7 +179,8 @@ refresh-s = 600.0
 [services.ollama_cloud]
 label = "Ollama Cloud"
 billing = "subscription"
-key-variable = "OLLAMA_API_KEY"
+# masc reads OLLAMA_API_KEY too, when this one is not set.
+key-variable = "OLLAMA_CLOUD_API_KEY"
 key-page = "https://ollama.com/settings/keys"
 first-step = { model = "glm-5.3-flash" }
 

@@ -140,12 +140,24 @@ let is_undecided : Runtime_schema.service_accounts -> bool = function
 
 let place_of names name = List.find_index (String.equal name) names
 
-(* A server connected by its address is called what its account is called. *)
+let in_catalog (service : Runtime_service.t) =
+  match service with
+  | Claude_code | Codex | Acp _ -> true
+  | Http name -> Option.is_some (Agent_core.Provider_runtime_binding.find name)
+;;
+
+(* The services file leaves out some of the services the catalog knows. A server
+   connected by its address is in neither, and is called what its account is
+   called. *)
 let label_of known (service : Runtime_service.t) accounts =
   match known, accounts with
   | Some (row : Known.t), _ -> row.label
-  | None, (account : account) :: _ -> account.label
-  | None, [] -> Runtime_service.(Option.value (label service) ~default:(name service))
+  | None, (account : account) :: _ when not (in_catalog service) -> account.label
+  | None, ([] | _ :: _) ->
+    (match Runtime_service.label service with
+     | Some label -> label
+     | None ->
+       Runtime_http_provider_addition.display_name_of_catalog_id (Runtime_service.name service))
 ;;
 
 type logins = (string * (Email.account, Email.missing) result) list

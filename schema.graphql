@@ -5219,6 +5219,7 @@ type ModelConnectableService {
   installed: Boolean
   page: String
   connected: Int!
+  takesAnother: Boolean!
   suggested: ModelSuggestion
   offers: [ModelOffer!]!
 }

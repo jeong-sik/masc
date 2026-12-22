@@ -54,9 +54,10 @@ val connect :
   actor:string ->
   request ->
   (Runtime.models_edit * Runtime_schema.provider, failure) result
-(** Nothing is left behind when it fails: a pasted key is kept in a private
-    file of the operator only once an account names it. No model is called; an
-    address is asked which models it has. *)
+(** Nothing is left behind when it answers with a failure: a pasted key is kept
+    in a private file of the operator only once an account names it. A request
+    cut off while it saves may have landed, so its key file stays. No model is
+    called; an address is asked which models it has. *)
 
 val listed :
   base_path:string -> string -> (Runtime_model_discovery.model list, refusal) result

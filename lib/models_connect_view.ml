@@ -35,6 +35,7 @@ type connectable =
   ; installed : bool option
   ; page : string option
   ; connected : int
+  ; takes_another : bool
   ; suggested : Services.first_step option
   ; offers : Runtime_model_offers.t list
   }
@@ -190,16 +191,15 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) =
        | Key { page; _ } -> Some page
        | Open -> None)
   ; connected = accounts_of config (Runtime_service.equal row.service)
+  ; takes_another =
+      (match row.way, row.service with
+       (* What connects without a question connects once: the one login of an ACP
+          client, the server at its usual address. *)
+       | Open, _ | Login, Acp _ -> Option.is_some (account_of config row Unstated)
+       | Login, (Claude_code | Codex | Http _) | Key _, _ -> true)
   ; suggested = row.first_step
   ; offers = Runtime_model_offers.of_service snapshot stated
   }
-;;
-
-(* The services file leaves out some of the services the catalog knows. *)
-let is_known (service : Runtime_service.t) =
-  match service with
-  | Claude_code | Codex | Acp _ -> true
-  | Http name -> Option.is_some (Agent_core.Provider_runtime_binding.find name)
 ;;
 
 let own_server config =
@@ -209,7 +209,8 @@ let own_server config =
   ; by = Address
   ; installed = None
   ; page = None
-  ; connected = accounts_of config (fun service -> not (is_known service))
+  ; connected = accounts_of config (fun service -> not (Accounts.in_catalog service))
+  ; takes_another = true
   ; suggested = None
   ; offers = []
   }

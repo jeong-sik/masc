@@ -593,7 +593,8 @@ let warn_for_dropped_model_capabilities ~(model_name : string) (caps : Runtime_s
       Log.Misc.warn
         "[models.%s.capabilities] declares %s, but the AGENT_CORE embedded catalog \
          row decides model facts; these lines are ignored for the catalogued \
-         model. Delete them from runtime.toml."
+         model. Delete them from runtime.toml, unless this model is also bound to a \
+         provider the catalog has no row for: that binding reads them."
         model_name
         (String.concat ", " dropped)
 ;;

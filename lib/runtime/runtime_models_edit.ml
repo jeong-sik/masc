@@ -984,12 +984,16 @@ let without_account ~account ~with_steps before =
         Result.map fst (set_service ~service ~accounts:(Some (without known)) ~start state)
       | Some { accounts = In_order _ | Only _ | Nobody | Undecided _; _ } | None -> Ok state)
   in
-  (* A step that waited for an account before goes on waiting. *)
-  let is_lost step =
+  let is_unknown_now = not (Admission.knows_service state.config service) in
+  (* A step that waited for an account before goes on waiting, while its service
+     is still one the loader takes. *)
+  let is_lost (step : Schema.order_step) =
     let after = step_without step in
     match after.accounts with
     | Some [] -> true
-    | Some (_ :: _) | None -> (not (is_silent before step)) && is_silent state after
+    | Some (_ :: _) | None ->
+      (is_unknown_now && Runtime_service.equal step.service service)
+      || ((not (is_silent before step)) && is_silent state after)
   in
   let refusals ((place : Schema.step_place), steps) =
     let lost =

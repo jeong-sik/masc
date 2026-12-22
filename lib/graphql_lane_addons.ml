@@ -342,10 +342,16 @@ type 'ctx bundle =
   ; ask_typ : ('ctx, ask_row_view option) Schema.typ
   }
 
+type inspect_scope =
+  | One_instance of string
+  | Every_instance
+  | Live_instances
+
 type request =
   { config : Workspace.config
   ; inspect_all_cache :
       (Lane_addon_sources.access
+      * inspect_scope
       * ((snapshot_view, string) result, Gql_field_error.t) result)
       option
       Atomic.t
@@ -1862,19 +1868,20 @@ let make_types () =
 let caller_actor (auth : authorized) =
   Auth_gate.actor_of_principal auth.caller.Auth_gate.principal
 
-let run_inspect (auth : authorized) ~instance_id =
+let run_inspect (auth : authorized) ~scope =
   let run () =
-    let args =
-      match instance_id with
-      | None -> `Assoc []
-      | Some id -> `Assoc [ ("instance_id", `String id) ]
+    let operation, args =
+      match scope with
+      | Every_instance -> (Lane_addon_runtime.Inspect, `Assoc [])
+      | Live_instances -> (Lane_addon_runtime.Inspect_live, `Assoc [])
+      | One_instance id ->
+          (Lane_addon_runtime.Inspect, `Assoc [ ("instance_id", `String id) ])
     in
     let caller = caller_actor auth in
     match
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
           Lane_addon_runtime.dispatch ~caller ~access:auth.access
-            ~config:auth.request.config ~operation:Lane_addon_runtime.Inspect
-            args)
+            ~config:auth.request.config ~operation args)
     with
     | Error (Lane_addon_runtime.Policy_rejected msg) ->
         Error (Gql_field_error.Forbidden msg)
@@ -1887,14 +1894,17 @@ let run_inspect (auth : authorized) ~instance_id =
         | Ok snap -> Ok (Ok snap)
         | Error msg -> Error (Gql_field_error.Failed msg))
   in
-  match instance_id with
-  | Some _ -> run ()
-  | None -> (
+  match scope with
+  | One_instance _ -> run ()
+  | Every_instance | Live_instances -> (
       match Atomic.get auth.request.inspect_all_cache with
-      | Some (cached_access, cached) when cached_access = auth.access -> cached
+      | Some (cached_access, cached_scope, cached)
+        when cached_access = auth.access && cached_scope = scope ->
+          cached
       | Some _ | None ->
           let response = run () in
-          Atomic.set auth.request.inspect_all_cache (Some (auth.access, response));
+          Atomic.set auth.request.inspect_all_cache
+            (Some (auth.access, scope, response));
           response)
 
 let validate_workspace_precondition ~config ~expected_base_path
@@ -2106,7 +2116,7 @@ let make_bundle ?(receipt_readers = fun _ ->
         let open Result.Syntax in
         let* auth = authorize info.ctx ~parent:"Query" ~field:"laneAddonWebhookReceipts" in
         let denied () = Error (Gql_field_error.Forbidden "Webhook receipt scope unavailable") in
-        let* snapshot = run_inspect auth ~instance_id:None in
+        let* snapshot = run_inspect auth ~scope:Every_instance in
         match snapshot with
         | Error _ -> Error (Gql_field_error.Failed "Webhook receipt scope unavailable")
         | Ok {sn_configuration = Some configuration; _} when configuration.cv_complete ->
@@ -2153,41 +2163,16 @@ let make_bundle ?(receipt_readers = fun _ ->
             | Some raw when non_blank raw = None ->
                 Ok (addons_as_unavailable "instanceId must not be blank")
             | Some _ | None -> (
-                match run_inspect auth ~instance_id with
+                let scope =
+                  match (instance_id, include_retained) with
+                  | Some id, (Some _ | None) -> One_instance id
+                  | None, Some false -> Live_instances
+                  | None, (Some true | None) -> Every_instance
+                in
+                match run_inspect auth ~scope with
                 | Error err -> Error err
                 | Ok (Error msg) -> Ok (addons_as_unavailable msg)
                 | Ok (Ok snap) ->
-                    let include_retained =
-                      Option.value ~default:true include_retained
-                    in
-                    let snap =
-                      if include_retained || Option.is_some instance_id then snap
-                      else
-                        let live_instances =
-                          List.filter
-                            (fun (i : instance_view) ->
-                              i.iv_runtime_presence = Larp_live)
-                            snap.sn_instances
-                        in
-                        let live_prefixes =
-                          List.map
-                            (fun (i : instance_view) -> i.iv_instance_id ^ "/")
-                            live_instances
-                        in
-                        let live_rows =
-                          List.filter
-                            (fun (r : Lane_addon_types.row) ->
-                              List.exists
-                                (fun prefix ->
-                                  String.starts_with ~prefix r.id)
-                                live_prefixes)
-                            snap.sn_rows
-                        in
-                        { snap with
-                          sn_instances = live_instances
-                        ; sn_rows = live_rows
-                        }
-                    in
                     Ok (addons_as_snapshot snap))))
   ; Schema.io_field "laneAddonAsks"
       ~typ:(Schema.non_null asks_result_typ)

@@ -316,6 +316,13 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
   let send_rich_embed embed =
     emit (fun () -> Review.embed embed) (fun () -> send_embed ~reply_to_message_id embed)
   in
+  (* The notice has no answer turn. Its delivery cannot turn the failed
+     review or run into a successful operation. *)
+  let withhold reason =
+    let notice = send_reply ~content:Keeper_chat_run_signal.answer_not_sent_notice in
+    on_send_result (combine_delivery_results notice (Error reason));
+    on_visible_reply ~answer:None notice
+  in
   let reviewed_reply review draft =
     let answer = Keeper_chat_reply_draft.answer_turn draft in
     let text = match Keeper_chat_reply_draft.final draft, answer with
@@ -326,7 +333,7 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
     List.iter send_rich_embed (rich_embeds_of_text text);
     let parts = if !include_media then List.rev !pending else [] in
     match Review.release review ~text ~parts:(List.map fst parts) ~private_refs:!private_refs with
-    | Error error -> on_send_result (Error error)
+    | Error error -> withhold error
     | Ok () ->
       let messages = final_messages ~text ~trail:None in
       let delivered = List.fold_left (fun result content ->
@@ -590,9 +597,9 @@ let adapter_loop_with_transport ?reply_to_message_id ~events ~post_message
            leaves its status here. *)
         continue ()
     | Event_error _ when reviewing ->
-        on_send_result (Error (Discord_rest_client.Other
+        withhold (Discord_rest_client.Other
           { request_id = "keeper_chat_discord.not_released"
-          ; reason = "Discord run failed before review"; body_bytes = 0 }));
+          ; reason = "Discord run failed before review"; body_bytes = 0 });
         Keeper_chat_events.reader_gone events
     | Event_error { message = error_message } ->
         let content = Keeper_chat_run_signal.failure_notice error_message in

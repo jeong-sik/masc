@@ -50,6 +50,8 @@ let of_event (event : Keeper_chat_events.keeper_chat_event) =
   | Audio_block _
   | Tool_context_block _ -> Progress
 
+let answer_not_sent_notice = "답을 보내지 못했어요."
+
 let failure_notice message = "Keeper error: " ^ message
 
 let is_terminal event =

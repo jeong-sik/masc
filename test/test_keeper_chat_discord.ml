@@ -1345,17 +1345,19 @@ let test_visible_reply_names_the_answer_turn_only () =
   check (list (option string)) "an error notice names none" [ None ]
     (answers [ start; Masc.Keeper_chat_events.Event_error { message = "provider failed" } ])
 
-let run_reviewed release_reply events =
+let not_sent = Masc.Keeper_chat_run_signal.answer_not_sent_notice
+
+let run_reviewed ?(result = Ok ()) ?reply_to_message_id ?note_target release_reply events =
   let sent = ref [] and seen = ref [] and reviews = ref [] in
   let results =
-    run_adapter ~real_clock:true
+    run_adapter ~real_clock:true ?reply_to_message_id ?note_target
       ~release_reply:(fun ~draft ->
         reviews := (draft, !sent) :: !reviews;
         release_reply ~draft)
       ~show_activity:(fun () -> fail "typing was visible before release")
       ~post_message:(fun ~nonce:_ ~content:_ -> fail "a draft was posted")
       ~edit_message:(fun ~message_id:_ ~content:_ -> fail "a draft was edited")
-      ~send_message:(fun ~content -> sent := content :: !sent; Ok ())
+      ~send_message:(fun ~content -> sent := content :: !sent; result)
       ~send_embed:(fun ~reply_to_message_id:_ (embed : Discord_rest_client.embed) ->
         sent := embed.title :: !sent; Ok ())
       ~on_visible_reply:(fun ~answer result -> seen := (Option.is_some answer, Result.is_ok result) :: !seen)
@@ -1392,7 +1394,7 @@ let test_one_review_before_the_whole_reply () =
   | _ -> fail "expected one review before any Discord request"
 ;;
 
-let test_review_withholds_every_write () =
+let test_review_replaces_the_reply_with_a_notice () =
   let module E = Masc.Keeper_chat_events in
   let image = E.Image_block { url = "https://example.org/hidden"; caption = Some "Map" } in
   List.iter (fun release ->
@@ -1403,8 +1405,8 @@ let test_review_withholds_every_write () =
     in
     check int "one review" 1 (List.length reviews);
     check bool "includes the image caption" true (contains (fst (List.hd reviews)) "Map");
-    check (list string) "no write" [] sent;
-    check int "no visible receipt" 0 (List.length seen);
+    check (list string) "no reply or attachments" [not_sent] sent;
+    check (list (pair bool bool)) "only the notice was received" [false, true] seen;
     match outcomes with
     | [ Error error ] ->
       check bool "review diagnostics stay private" false
@@ -1414,15 +1416,13 @@ let test_review_withholds_every_write () =
 ;;
 
 let test_review_only_sees_releasable_content () =
-  let module E = Masc.Keeper_chat_events in
   let events =
     [ [reply_started; reply_text "unsettled "; run_finished]
     ; [reply_started; reviewed_link "private"; reply_details
          ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled "elsewhere"; run_finished]
     ; [reply_started; reply_details
          ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint "checkpoint"; run_finished]
-    ; [reply_started; reviewed_link "private"]
-    ; [reply_started; reviewed_link "private"; E.Event_error { message = "internal error" }] ]
+    ; [reply_started; reviewed_link "private"] ]
   in
   List.iter (fun events ->
     let results, reviews, sent, seen = run_reviewed (fun ~draft:_ -> Ok ()) events in
@@ -1430,6 +1430,33 @@ let test_review_only_sees_releasable_content () =
     check int "no draft to review" 0 (List.length reviews);
     check (list string) "nothing reached the channel" [] sent;
     check int "no visible receipt" 0 (List.length seen)) events
+;;
+
+let test_reviewed_run_failure () =
+  let module E = Masc.Keeper_chat_events in
+  let targets = ref [] in
+  let outcomes, reviews, sent, seen =
+    run_reviewed ~reply_to_message_id:"203"
+      ~note_target:(fun target -> targets := target :: !targets)
+      (fun ~draft:_ -> fail "no draft to release")
+      [reply_started; said 1 "unpublished "; reviewed_link "private";
+       E.Event_error { message = "internal error" }]
+  in
+  check (list (option string)) "original reply target once" [Some "203"] !targets;
+  check (list string) "only the public failure" [not_sent] sent;
+  check int "no draft review" 0 (List.length reviews);
+  check (list (pair bool bool)) "the notice is not the answer" [false, true] seen;
+  check (list bool) "one failed settlement" [true] (List.map Result.is_error outcomes)
+;;
+
+let test_review_notice_unconfirmed () =
+  let outcomes, _, sent, seen =
+    run_reviewed ~result:(Error (Discord_rest_client.Network "unconfirmed"))
+      (fun ~draft:_ -> Error "withheld") [reply_started; reply_details "draft"; run_finished]
+  in
+  check (list string) "an unconfirmed write is not retried" [not_sent] sent;
+  check (list (pair bool bool)) "unconfirmed notice" [false, false] seen;
+  check (list bool) "settled exactly once" [true] (List.map Result.is_error outcomes)
 ;;
 
 let test_review_sees_safe_media_without_text () =
@@ -1443,8 +1470,8 @@ let test_review_sees_safe_media_without_text () =
       ; run_finished ]
   in
   check int "one terminal report" 1 (List.length outcome);
-  check int "no visible answer" 0 (List.length seen);
-  check (list string) "no standalone upload or link" [] sent;
+  check (list (pair bool bool)) "no visible answer" [false, true] seen;
+  check (list string) "no standalone upload or link" [not_sent] sent;
   match reviews with
   | [draft, []] ->
     check bool "the link is described" true (contains draft "Overview");
@@ -1470,7 +1497,7 @@ let test_review_masks_confidential_text () =
       [reply_started; E.Attachment_emitted { attachment_id = id; role = Attachment_user
        ; tool_call_id = None; caption = None }; reply_details msg; run_finished]
   in
-  check (list string) "no send on refusal" [] sent;
+  check (list string) "no confidential material on refusal" [not_sent] sent;
   match reviews with
   | [draft, []] ->
     check bool "review has the answer" true (contains draft "Result");
@@ -1483,8 +1510,10 @@ let () =
   run "keeper_chat_discord"
     [ ( "release"
       , [ test_case "review the selected reply and its rich content once" `Quick test_one_review_before_the_whole_reply
-        ; test_case "refusal and reviewer errors send nothing" `Quick test_review_withholds_every_write
+        ; test_case "refusal and reviewer errors send only a notice" `Quick test_review_replaces_the_reply_with_a_notice
         ; test_case "no review of drafts, statuses or failures" `Quick test_review_only_sees_releasable_content
+        ; test_case "a failed run sends one public notice on the original reply" `Quick test_reviewed_run_failure
+        ; test_case "no second notice after an unconfirmed write" `Quick test_review_notice_unconfirmed
         ; test_case "review standalone media" `Quick test_review_sees_safe_media_without_text
         ; test_case "review cancellation propagates" `Quick test_review_cancellation_propagates
         ; test_case "omit private values" `Quick test_review_masks_confidential_text

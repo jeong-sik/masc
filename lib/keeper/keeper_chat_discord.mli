@@ -43,8 +43,11 @@ val adapter_loop :
     With [release_reply], no preview, typing activity, tool trail or public
     status is sent. At the end of the run, the selected answer and the
     descriptions of its media are submitted together, once. Only [Ok ()]
-    releases that delivery. A refusal or failed review settles [on_send_result]
-    without a visible reply. Cancellation propagates to the caller.
+    releases that delivery. A refused review, review exception or failed run
+    discards the draft and sends one short public notice to the same target.
+    [on_visible_reply] observes that notice with [answer = None]. The original
+    delivery settles once as an error even if its notice arrived. Cancellation
+    propagates to the caller.
 
     Without [release_reply], the adapter streams the reply as follows:
     - [Text_delta]: extends or replaces the preview. The first preview text

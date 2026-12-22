@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import type { SlackAppsStatus } from '../../api/schemas/gate-connectors'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -15,8 +14,9 @@ type Check =
   | { kind: 'ready'; apps: Orphan[]; target?: Orphan }
   | { kind: 'deleting'; target: Orphan }
 
-// stray_files includes unrelated directory entries. Only the server can
-// identify an app and supply the Keeper name for the orphan-only DELETE.
+// Only the server can tell which app files have no Keeper. stray_files is read
+// when the gateway starts and includes unrelated entries, and the app of a
+// Keeper deleted since then is not in it: it still runs and is listed as an app.
 function decodeOrphans(raw: unknown): Orphan[] {
   if (!isRecord(raw) || !Array.isArray(raw.orphan_apps)) throw new Error('Missing orphan_apps')
   const names = new Set<string>()
@@ -31,9 +31,7 @@ function decodeOrphans(raw: unknown): Orphan[] {
 }
 
 // Mounted only for an admin, for one session and one connector read.
-export function SlackOrphanCleanup({ status, onMutated }: {
-  status: SlackAppsStatus; onMutated: () => void
-}) {
+export function SlackOrphanCleanup({ onMutated }: { onMutated: () => void }) {
   const [check, setCheck] = useState<Check>({ kind: 'idle' })
   const flight = useRef<AbortController | null>(null)
   useEffect(() => () => {
@@ -58,10 +56,7 @@ export function SlackOrphanCleanup({ status, onMutated }: {
           setCheck({ kind: 'error', message: '삭제 가능한 앱 설정을 확인하지 못했습니다. 다시 확인해 주세요.' })
           return
         }
-        const files = new Set(status.stray_files)
-        const registered = new Set(status.apps.map(app => app.keeper_name))
-        const apps = res.value.filter(app => files.has(app.file_name) && !registered.has(app.keeper_name))
-        setCheck({ kind: 'ready', apps })
+        setCheck({ kind: 'ready', apps: res.value })
         return
       }
       setCheck({ kind: 'deleting', target })
@@ -110,7 +105,7 @@ export function SlackOrphanCleanup({ status, onMutated }: {
       </div>
     </div>`}
     ${check.kind === 'ready' && !check.apps.length && html`
-      <p className="conn-muted" role="status">목록에 삭제 가능한 앱 설정이 없습니다.</p>`}
+      <p className="conn-muted" role="status">삭제 가능한 앱 설정이 없습니다.</p>`}
     ${check.kind === 'error' && html`<div className="ap-error" role="alert">${check.message}</div>`}
   </div>`
 }

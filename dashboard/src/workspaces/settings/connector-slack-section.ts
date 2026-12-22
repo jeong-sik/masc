@@ -375,11 +375,13 @@ export function SlackConnectorSection({
             <div role="status" className="conn-muted" data-testid="slack-apps-stray-files">
               Keeper와 맞지 않는 설정 파일: <span className="mono">${slackApps.stray_files.join(', ')}</span>
             </div>
-            ${canAdmin && slackApps.folder_error === null && html`
-              <${SlackOrphanCleanup}
-                key=${JSON.stringify([epoch, refreshNonce, slackApps.stray_files, keeperApps.map(app => app.keeper_name)])}
-                status=${slackApps} onMutated=${onMutated} />
-            `}
+          `}
+
+          ${canAdmin && slackApps && slackApps.folder_error === null
+            && slackApps.stray_files.length + keeperApps.length > 0 && html`
+            <${SlackOrphanCleanup}
+              key=${JSON.stringify([epoch, refreshNonce, slackApps.stray_files, keeperApps.map(app => app.keeper_name)])}
+              onMutated=${onMutated} />
           `}
 
           <div className="conn-row-list">

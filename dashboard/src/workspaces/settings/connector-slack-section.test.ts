@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
-import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
+import type { GateConnectorRow, SlackAppsStatus } from '../../api/schemas/gate-connectors'
 import { SLACK_AGENT_BOT_SCOPES } from '../runtime/slack-agent-manifest'
 
 const {
@@ -434,7 +434,7 @@ describe('SlackConnectorSection', () => {
   const remove = { name: 'orphan.toml 삭제' }
   const confirm = { name: '삭제 확인' }
 
-  it('allows only an admin to confirm a server-verified orphan that matches a listed file', async () => {
+  it('allows only an admin to confirm the orphans the server names, not the other listed files', async () => {
     const onMutated = vi.fn()
     const base = sampleSlackRow()
     const row = sampleSlackRow({ gateway: { ...base.gateway!, slackApps: { ...base.gateway!.slackApps!,
@@ -443,8 +443,7 @@ describe('SlackConnectorSection', () => {
     globalThis.fetch = vi.fn(async (url: RequestInfo | URL, opts?: RequestInit) => {
       calls.push({ url: String(url), method: opts?.method ?? 'GET', body: opts?.body && JSON.parse(String(opts.body)) })
       return opts?.method === 'DELETE' ? jsonResponse({ channel: 'slack', status: 'connected' })
-        : jsonResponse({ orphan_apps: [orphan, { file_name: 'sangsu.toml', keeper_name: 'sangsu' },
-          { file_name: 'other.toml', keeper_name: 'other' }] })
+        : jsonResponse({ orphan_apps: [orphan] })
     }) as typeof fetch
     const view = render(cleanupView(onMutated, false, 0, row))
     expect(view.queryByRole('button', inspect)).toBeNull()
@@ -468,6 +467,28 @@ describe('SlackConnectorSection', () => {
     expect(calls.slice(1)).toEqual([{ url, method: 'DELETE', body: { keeper_name: 'orphan', orphan_only: true } }])
     expect(view.queryByRole('button', remove)).toBeNull()
     expect(view.queryByRole('button', confirm)).toBeNull()
+  })
+
+  it('offers the app of a Keeper that was deleted while the server runs', async () => {
+    const base = sampleSlackRow()
+    const row = (apps: SlackAppsStatus['apps']) => sampleSlackRow({ gateway: { ...base.gateway!, slackApps: {
+      apps, stray_files: [], folder_error: null } } })
+    const listed = base.gateway!.slackApps!.apps
+    const sent: unknown[] = []
+    globalThis.fetch = vi.fn(async (_url: RequestInfo | URL, opts?: RequestInit) => {
+      if (opts?.method !== 'DELETE') return jsonResponse({ orphan_apps: [{ keeper_name: 'luna', file_name: 'luna.toml' }] })
+      sent.push(JSON.parse(String(opts.body)))
+      return jsonResponse({ channel: 'slack', status: 'connected' })
+    }) as typeof fetch
+    const onMutated = vi.fn()
+    const view = render(cleanupView(onMutated, true, 0, row(listed)))
+    fireEvent.click(view.getByRole('button', inspect))
+    fireEvent.click(await view.findByRole('button', { name: 'luna.toml 삭제' }))
+    fireEvent.click(view.getByRole('button', confirm))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(sent).toEqual([{ keeper_name: 'luna', orphan_only: true }])
+    view.rerender(cleanupView(onMutated, true, 1, row([])))
+    expect(view.queryByRole('button', inspect)).toBeNull()
   })
 
   it('discards an orphan confirmation after a new read, session change or admin downgrade', async () => {
@@ -520,7 +541,7 @@ describe('SlackConnectorSection', () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ orphan_apps: [] })) as typeof fetch
     view.rerender(cleanupView(onMutated))
     fireEvent.click(view.getByRole('button', inspect))
-    await view.findByText('목록에 삭제 가능한 앱 설정이 없습니다.')
+    await view.findByText('삭제 가능한 앱 설정이 없습니다.')
     expect(view.queryByRole('button', remove)).toBeNull()
     expect(onMutated).not.toHaveBeenCalled()
   })

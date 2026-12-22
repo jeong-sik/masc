@@ -7310,7 +7310,14 @@ data: {"type":"message_stop"}
   run {|{"output_tokens":2,"cache_read_input_tokens":-1}|} (Some 5) 8
 ;;
 
-let exercise_anthropic_lifetimes ~start ~update ~total ~priced lifetimes =
+let exercise_anthropic_lifetimes ?middle ~start ~update ~total ~priced lifetimes =
+  let intermediate =
+    match middle with
+    | None -> ""
+    | Some update ->
+      {|event: message_delta
+data: {"type":"message_delta","delta":{},"usage":{|} ^ update ^ "}}\n\n"
+  in
   let body =
     {|event: message_start
 data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,|}
@@ -7323,7 +7330,8 @@ data: {"type":"content_block_start","index":0,"content_block":{"type":"text","te
 event: content_block_stop
 data: {"type":"content_block_stop","index":0}
 
-event: message_delta
+|} ^ intermediate ^
+    {|event: message_delta
 data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2,|}
     ^ update ^ "}}" ^
     {|
@@ -7358,6 +7366,32 @@ let test_contradictory_anthropic_lifetimes () =
     ~start:{|"cache_creation_input_tokens":0|}
     ~update:{|"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":2}|}
     ~total:10 ~priced:false (5, 2)
+;;
+
+let test_partial_lifetime_preserves_total () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":2}|}
+    ~update:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~total:10 ~priced:false (5, 2);
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":10|}
+    ~update:{|"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":-1}|}
+    ~total:10 ~priced:false (5, 0)
+;;
+
+let test_invalid_lifetime_preserves_subtotal () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":-1}|}
+    ~total:5 ~priced:true (5, 0)
+;;
+
+let test_fresh_lifetimes_after_flat_count () =
+  exercise_anthropic_lifetimes
+    ~start:{|"cache_creation_input_tokens":0|}
+    ~middle:{|"cache_creation":{"ephemeral_5m_input_tokens":5}|}
+    ~update:{|"cache_creation":{"ephemeral_1h_input_tokens":7}|}
+    ~total:12 ~priced:true (5, 7)
 ;;
 
 let test_anthropic_cache_observations () =
@@ -7922,6 +7956,9 @@ let () =
         ; test_case "cumulative cache" `Quick test_cumulative_anthropic_cache
         ; test_case "new breakdown replaces older total" `Quick test_new_anthropic_lifetimes
         ; test_case "conflicting lifetimes keep spend unknown" `Quick test_contradictory_anthropic_lifetimes
+        ; test_case "partial lifetime preserves total" `Quick test_partial_lifetime_preserves_total
+        ; test_case "invalid lifetime preserves subtotal" `Quick test_invalid_lifetime_preserves_subtotal
+        ; test_case "both updated lifetimes replace flat count" `Quick test_fresh_lifetimes_after_flat_count
         ; test_case "sync cache observations" `Quick (test_chat_cache_observations false)
         ; test_case "stream cache observations" `Quick (test_chat_cache_observations true)
         ; test_case "split cache" `Quick test_split_chat_cache

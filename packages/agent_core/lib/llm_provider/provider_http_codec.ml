@@ -184,27 +184,13 @@ module Cache_usage = struct
     ; creation : int field
     ; short : int field
     ; long : int field
+    ; newer_lifetime : Types.cache_write_lifetime option
     }
 
-  let empty = { read = Absent; creation = Absent; short = Absent; long = Absent }
-  let invalid = { read = Invalid; creation = Invalid; short = Invalid; long = Invalid }
-
-  let merge codec previous next =
-    let creation =
-      match next.creation, next.short, next.long with
-      | Absent, Reported _, _ | Absent, _, Reported _ ->
-        (* Derive the current total from the cumulative lifetimes. The flat
-           count on an older frame described an earlier snapshot. *)
-        Absent
-      | Absent, (Absent | Invalid), (Absent | Invalid)
-      | (Reported _ | Invalid), _, _ -> replace codec previous.creation next.creation
-    in
-    { read = replace codec previous.read next.read
-    ; creation
-    ; short = replace codec previous.short next.short
-    ; long = replace codec previous.long next.long
-    }
-  ;;
+  let empty =
+    { read = Absent; creation = Absent; short = Absent; long = Absent; newer_lifetime = None }
+  let invalid =
+    { read = Invalid; creation = Invalid; short = Invalid; long = Invalid; newer_lifetime = None }
 
   let timing json = nested json "timings" "cache_n"
   let timing_count json = value (timing json)
@@ -230,7 +216,7 @@ module Cache_usage = struct
   let anthropic_read_field usage = count usage "cache_read_input_tokens"
 
   let anthropic_fields usage =
-    { read = anthropic_read_field usage
+    { empty with read = anthropic_read_field usage
     ; creation = count usage "cache_creation_input_tokens"
     ; short = nested usage "cache_creation" "ephemeral_5m_input_tokens"
     ; long = nested usage "cache_creation" "ephemeral_1h_input_tokens"
@@ -255,6 +241,42 @@ module Cache_usage = struct
        | Invalid, _ | _, Invalid -> Invalid
        | Absent, n | n, Absent -> n
        | Reported a, Reported b -> Reported (Json_util.saturating_add_non_negative a b))
+  ;;
+
+  (* A flat total is a snapshot. A single newer lifetime cannot replace it.
+     Retain which bucket arrived since that snapshot until the other arrives,
+     possibly on another frame. A new flat count starts a fresh comparison. *)
+  let merge_creation codec previous next =
+    let creation = replace codec previous.creation next.creation in
+    match creation, next.creation with
+    | (Absent | Invalid), _ | Reported _, Reported _ -> creation, None
+    | Reported _, (Absent | Invalid) ->
+      let updated field lifetime =
+        match field with
+        | Reported _ -> true
+        | Absent | Invalid -> previous.newer_lifetime = Some lifetime
+      in
+      match updated next.short Types.Provider_default, updated next.long Types.One_hour with
+      | true, true -> Absent, None
+      | true, false -> creation, Some Types.Provider_default
+      | false, true -> creation, Some Types.One_hour
+      | false, false -> creation, None
+  ;;
+
+  let merge codec previous next =
+    let read = replace codec previous.read next.read in
+    let creation, newer_lifetime = merge_creation codec previous next in
+    let counts =
+      { read; creation; newer_lifetime
+      ; short = replace codec previous.short next.short
+      ; long = replace codec previous.long next.long
+      }
+    in
+    (* An invalid update may also invalidate a derived subtotal. Only an
+       actual new count can replace the subtotal already sent to consumers. *)
+    match total_creation counts, total_creation previous with
+    | Invalid, Reported _ -> { previous with read }
+    | Invalid, (Absent | Invalid) | (Reported _ | Absent), _ -> counts
   ;;
 
   let resolve ?input_tokens ?cache_n fields : Types.reported_cache_usage =

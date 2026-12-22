@@ -73,8 +73,8 @@ module Token_usage : sig
 
   (** Observe one decoded response or usage-bearing stream frame. Cumulative
       Anthropic deltas retain the last valid counter until a new nonnegative
-      reading (including zero) replaces it. New lifetime readings supersede
-      older write totals. A total and breakdown reported together both reach
+      reading (including zero) replaces it. Both lifetime buckets must be
+      refreshed before they supersede an older explicit total. A total and breakdown reported together both reach
       pricing, which can reject a contradiction. *)
   val observe : t -> observation -> Yojson.Safe.t -> observation
 

@@ -6,7 +6,6 @@
  (public_name masc)
  (modules_without_implementation sandbox_fleet_types)
  (private_modules
-  lane_addon_package_files
   keeper_fork_installation
   keeper_turn_log_decode
   keeper_memory_journal_trend

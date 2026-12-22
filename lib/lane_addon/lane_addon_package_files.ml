@@ -46,6 +46,10 @@ let aliases path resolved =
   let absolute = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
   observe [] absolute resolved []
 
+let alias ~path ~resolved =
+  {path; resolved = Some resolved; parents = aliases path resolved;
+   version = Version.version_of_stats (Unix.stat resolved)}
+
 let read ?resolved path =
   let source = match resolved with Some name -> name | None -> Unix.realpath path in
   let aliases = aliases path source in
@@ -58,20 +62,25 @@ let read ?resolved path =
         { path; resolved = Some source; version; parents }, bytes
     | None | Some _ -> raise End_of_file)
 
-(* A directory moved away and back can pass every subsequent [stat].
-   Compare identities from the actual walks that reached each file. *)
-let same_tree files =
+let current_entry {path; resolved; version; _} =
+  let source = Option.value resolved ~default:path in
+  Option.fold ~none:true ~some:(fun name -> String.equal name (Unix.realpath path)) resolved
+  && Version.same_version version (Version.version_of_stats (Unix.stat source))
+
+(* Even an unchanged file can move together with a subtree. Do not reuse
+   its former ancestry alongside a freshly read declaration. Check each
+   distinct parent once and compare subsequent observations against it. *)
+let current files =
   let seen = Hashtbl.create 16 in
   let matches (path, id) =
     match Hashtbl.find_opt seen path with
-    | None -> Hashtbl.add seen path id; true
     | Some before -> before = id
+    | None ->
+        Hashtbl.add seen path id;
+        match id with
+        | Resolves_to target -> String.equal target (Unix.realpath path)
+        | Directory _ -> identity (Unix.lstat path) = id
   in
-  List.for_all (fun file -> List.for_all matches file.parents) files
-
-let current {path; resolved; version; _} =
-  try
-    let source = Option.value resolved ~default:path in
-    Option.fold ~none:true ~some:(fun name -> String.equal name (Unix.realpath path)) resolved
-    && Version.same_version version (Version.version_of_stats (Unix.stat source))
+  try List.for_all (fun file ->
+    current_entry file && List.for_all matches file.parents) files
   with Unix.Unix_error _ -> false

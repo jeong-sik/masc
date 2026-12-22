@@ -1891,6 +1891,68 @@ schema = %S
             tag
         | _ -> fail "missing exact outputs")))
 
+let declaration_moves_with_package () =
+  List.iter (fun nested ->
+    with_swapped_packages ~nested (fun ~root ~packages ->
+      Config.load_file ~packages ~workspace:root ~path:(Filename.concat packages "installation.toml")
+      |> Result.map (fun (d : Config.declaration) ->
+          check string "declaration and manifest" d.id d.package.title;
+          d.package))) [true; false]
+
+let observed_operator_path () = with_directory (fun root packages directory ->
+  let path = Filename.concat directory "installation.toml" in
+  let link = Filename.concat packages "current" in
+  let first = Filename.concat packages "one.toml" in
+  let second = Filename.concat packages "two.toml" in
+  write first (package ~title:"one" ());
+  write second (package ~title:"two" ());
+  Unix.symlink "one.toml" link;
+  let bytes = Printf.sprintf
+    "id=\"demo\"\nrun_id=\"game\"\noperator_authority=true\nmanifest_path=\"../packages/current\"\n%s"
+    msx_binding in
+  write path bytes;
+  let read () = unwrap (Config.load_file ~packages ~workspace:directory ~path) in
+  let initial = read () in
+  check string "operator path resolves" (Unix.realpath first) initial.manifest_path;
+  check bool "a caller may still confine this operator" true
+    (Result.is_error (Config.load_source ~packages ~manifest_scope:(Config.Within_workspace directory)
+       ~source_path:path ~source_text:bytes));
+  check string "stable spelling" initial.revision (read ()).revision;
+  let observation = unwrap (Lane_addon_manifest.observe ~path:link
+      |> Result.map_error Lane_addon_manifest.error_to_string) in
+  Unix.unlink link;
+  Unix.symlink "two.toml" link;
+  check bool "a retargeted link invalidates the original" false
+    (Lane_addon_package_files.current observation.files);
+  let next = read () in
+  check string "new operator target" "two" next.package.title;
+  check string "new canonical path" (Unix.realpath second) next.manifest_path;
+  let confined = unwrap (Config.load_file ~packages ~workspace:root ~path) in
+  check string "canonical revision" next.revision confined.revision)
+
+let cached_package_under_new_parent () = with_directory (fun root packages _ ->
+  let live = Filename.concat packages "live" and old = Filename.concat packages "old" in
+  let tree path = Filename.concat path "tree" in
+  let pkg = Filename.concat (tree live) "pkg" in
+  Fs_compat.mkdir_p pkg;
+  write (Filename.concat pkg "lane.toml") (package ~title:"same" ());
+  let config = Filename.concat live "config" in
+  let path = Filename.concat config "installation.toml" in
+  let declare id =
+    Unix.mkdir config 0o700;
+    write path (Printf.sprintf
+      "id=%S\nrun_id=\"game\"\nmanifest_path=\"../tree/pkg/lane.toml\"\n%s" id msx_binding)
+  in
+  let read () = (unwrap (Config.load_file ~packages ~workspace:root ~path)).id in
+  declare "old";
+  check string "first deployment" "old" (read ());
+  Unix.rename live old;
+  Unix.mkdir live 0o700;
+  Unix.rename (tree old) (tree live);
+  declare "current";
+  check string "reused package under a new parent" "current" (read ());
+  check string "stable after reloading" "current" (read ()))
+
 let search_only_parent () = with_directory (fun root packages _ ->
   let path = Filename.concat packages "lane.toml" in
   write path (package ());
@@ -1901,7 +1963,10 @@ let search_only_parent () = with_directory (fun root packages _ ->
 
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "schemas agree on their shared folder" `Quick (check_schema_group ~linked:false ~indirect:false);
+    [test_case "cached package moves under a new parent" `Quick cached_package_under_new_parent;
+     test_case "declaration agrees with package after replacement" `Quick declaration_moves_with_package;
+     test_case "operator path changes retain the caller's scope" `Quick observed_operator_path;
+     test_case "schemas agree on their shared folder" `Quick (check_schema_group ~linked:false ~indirect:false);
      test_case "schemas agree on a shared link" `Quick (check_schema_group ~linked:true ~indirect:false);
      test_case "separate links agree on a shared link" `Quick (check_schema_group ~linked:true ~indirect:true);
      test_case "reading does not require listing every parent" `Quick search_only_parent;

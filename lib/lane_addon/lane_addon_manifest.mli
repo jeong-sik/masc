@@ -7,6 +7,17 @@ val execution_kind : Otoml.t -> (execution_kind, string) result
 (** What a manifest's [runtime] key names. A manifest without the key runs
     in a Docker container. *)
 
+type observation = private {
+  manifest_path : string;
+  files : Lane_addon_package_files.t list;
+  package : Lane_addon_types.package;
+}
+
+val observe : path:string -> (observation, error) result
+(** Returns the approved manifest name and the actual inputs used to build
+    the package. A reader composing a larger transaction can check the full
+    set again before returning it, independently of cache residency. *)
+
 val load : path:string -> (Lane_addon_types.package, error) result
 (** A package is runtime data. Its canonical manifest directory owns relative
     package files; no embedded configuration or domain dispatch is required. *)

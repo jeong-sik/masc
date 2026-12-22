@@ -161,24 +161,26 @@ let check_row_actions ~action_tool (presentation : Lane_addon_presentation.t) =
   match presentation.Lane_addon_presentation.actions, action_tool with
   | [], (Some _ | None) | _ :: _, Some _ -> Ok ()
   | _ :: _, None -> Error "presentation actions require a world.actions.tool"
-type cached_manifest = {
+
+type observation = {
+  manifest_path : string;
   files : Files.t list;
   package : Lane_addon_types.package;
 }
 
 let manifest_cache_max_entries = 64
 let manifest_cache_mu = Stdlib.Mutex.create ()
-let manifest_cache : (string, cached_manifest) Hashtbl.t = Hashtbl.create 16
+let manifest_cache : (string, observation) Hashtbl.t = Hashtbl.create 16
 
-let cached_manifest_valid (entry : cached_manifest) = List.for_all Files.current entry.files
+let current entry = Files.current entry.files
 
-let load ~path =
+let observe ~path =
   let cached =
     Stdlib.Mutex.protect manifest_cache_mu (fun () ->
       Hashtbl.find_opt manifest_cache path)
   in
   match cached with
-  | Some entry when cached_manifest_valid entry -> Ok entry.package
+  | Some entry when current entry -> Ok entry
   | Some _ | None ->
     let tracked_files = ref [] in
     let parse () =
@@ -513,7 +515,7 @@ let load ~path =
       match host_request_listing with
       | Pages when not (uses_host_requests package) ->
           Error "world.host_request_pages requires exact_outputs, asks, web_search or shared_storage"
-      | One_answer | Pages -> Ok package
+      | One_answer | Pages -> Ok { manifest_path = path; package; files = !tracked_files }
   in
   let result =
     try Result.map_error (fun detail -> Invalid_manifest detail) (parse ()) with
@@ -530,9 +532,8 @@ let load ~path =
      the first load, when there is nothing to invalidate in the cache. *)
   match result with
   | Error _ as error -> error
-  | Ok package ->
-      let entry = { files = !tracked_files; package } in
-      if not (Files.same_tree entry.files && cached_manifest_valid entry) then
+  | Ok entry ->
+      if not (current entry) then
         Error (Io_failure "package changed while reading")
       else (
         Stdlib.Mutex.protect manifest_cache_mu (fun () ->
@@ -540,7 +541,9 @@ let load ~path =
              && Hashtbl.length manifest_cache >= manifest_cache_max_entries
           then Hashtbl.clear manifest_cache;
           Hashtbl.replace manifest_cache path entry);
-        Ok package)
+        Ok entry)
+
+let load ~path = Result.map (fun entry -> entry.package) (observe ~path)
 
 let resolve_in_workspace ~workspace path =
   let absolute =

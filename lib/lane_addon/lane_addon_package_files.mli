@@ -11,10 +11,11 @@ val read : ?resolved:string -> string -> t * string
     A missing file raises [Unix.Unix_error]. An interrupted read raises
     [End_of_file]. Non-regular inputs raise [Unix.Unix_error]. *)
 
-val same_tree : t list -> bool
-(** All shared parent names referred to the same directories when opening
-    the files, even if their names moved back before the final check. *)
+val alias : path:string -> resolved:string -> t
+(** Bind a workspace-checked path spelling to its approved physical file.
+    Do not reopen the original name for contents. *)
 
-val current : t -> bool
-(** The name still resolves to the observed version. Use this at the end
-    of the entire load, including its dependent reads, and on reuse. *)
+val current : t list -> bool
+(** Confirm all names and versions, including the parent identities and
+    links shared by the opened files. Check both before returning the
+    result of a complete read and before reusing it. *)

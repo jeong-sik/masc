@@ -139,6 +139,7 @@ let settings_type ~standing ~failed_attempt =
         ; field "answersNow" position_type (fun (order : View.order) -> order.answers_now)
         ; field "resumesAt" float (fun (order : View.order) -> order.resumes_at)
         ; field "fusionSeats" (all string) (fun (order : View.order) -> order.fusion_seats)
+        ; field "spareUnreached" (all int) (fun (order : View.order) -> order.spare_unreached)
         ]
   in
   let usage_type =

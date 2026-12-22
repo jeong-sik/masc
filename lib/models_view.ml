@@ -161,6 +161,20 @@ let refusal_in refusals ~order ~step =
     refusals
 ;;
 
+(* The steps of [places] none of whose runtimes is in [walked]. One that has no
+   runtime loaded is not passed over for its window. *)
+let unreached readings ~walked places =
+  let loaded =
+    List.filter (fun (place : position) -> Hashtbl.mem readings place.runtime_id) places
+  in
+  let is_walked step (place : position) =
+    Int.equal place.step step && List.exists (String.equal place.runtime_id) walked
+  in
+  List.map (fun (place : position) -> place.step) loaded
+  |> List.sort_uniq Int.compare
+  |> List.filter (fun step -> not (List.exists (is_walked step) loaded))
+;;
+
 let order_view ~now ~is_on ~fusion_seats_of ~refusals readings (order : Runtime_schema.order) =
   let step index ({ step = asks; calls; start = _ } : Runtime_schema.answered_step) =
     let calls =
@@ -221,6 +235,7 @@ let order_view ~now ~is_on ~fusion_seats_of ~refusals readings (order : Runtime_
          | Some _ -> None
          | None -> resumption readings ids)
     ; fusion_seats = fusion_seats_of order.id
+    ; spare_unreached = []
     }
   , positions )
 ;;
@@ -375,6 +390,18 @@ let load ~now ~(config : Workspace.config) =
   let positions = List.map (fun ((order : order), positions) -> order.name, positions) drawn in
   let named id = if List.mem_assoc id positions then Some id else None in
   let spare = Option.bind settings.spare_lane_id named in
+  let with_spare (order : order) =
+    match
+      ( Option.bind spare (fun spare -> List.assoc_opt spare positions)
+      , snapshot.rs_resolve_assignment order.name )
+    with
+    | Some places, `Lane lane ->
+      let walk = Runtime.lane_walk ~spill:Operator_keeper_spill lane in
+      { order with
+        spare_unreached = unreached readings ~walked:(Runtime_lane.walk_ids walk) places
+      }
+    | Some _, (`Unavailable _ | `Missing) | None, (`Lane _ | `Unavailable _ | `Missing) -> order
+  in
   let access = Runtime_account_access.read_once () in
   Ok
     { revision
@@ -382,7 +409,7 @@ let load ~now ~(config : Workspace.config) =
     ; context_cap = settings.orders.context_cap
     ; default_order = Option.bind settings.default_runtime_id named
     ; spare_order = spare
-    ; orders = List.map fst drawn
+    ; orders = List.map (fun (order, _) -> with_spare order) drawn
     ; services = Models_account_view.load ~now settings
     ; keepers =
         Runtime_dispatch_lanes.all_keeper_names ~snapshot ~config

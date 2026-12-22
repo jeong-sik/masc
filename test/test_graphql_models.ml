@@ -57,7 +57,7 @@ accounts = ["first", "second", "resting"]
 max-context = 1000000
 
 [runtime.services.own.models."big/model:1"]
-max-context = 262144
+max-context = 524288
 tools-support = true
 
 [runtime.orders.main]
@@ -76,9 +76,15 @@ follower = "main"
 |}
 ;;
 
+let with_part part by =
+  match Astring.String.cut ~sep:part settings_text with
+  | Some (before, after) -> before ^ by ^ after
+  | None -> failf "the settings have no %s" part
+;;
+
 let first = "first.claude-opus-5-6-high"
 and second = "second.claude-opus-5-6-high"
-and own = "own.big-model-1"
+and own = "own.big-model-1-temperature-0.5"
 
 let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
 
@@ -112,7 +118,7 @@ let with_settings ?(text = settings_text) f =
 let query =
   {|{ modelSettings {
       generatedAt revision changedRevision contextCap defaultOrder spareOrder
-      orders { name contextLimit window resumesAt fusionSeats
+      orders { name contextLimit window resumesAt fusionSeats spareUnreached
         steps { service model effort thinking ownAccounts window refusal
           request { key valueJson }
           calls { account runtimeId enabled lastAnsweredAt
@@ -217,7 +223,7 @@ let test_the_account_that_cannot_answer_is_passed_over () =
     (member "skipped" follower)
 ;;
 
-let spend id ~resets_at =
+let spend ~resets_at id =
   Runtime_quota_window.note_exhausted
     ~scope:(Runtime_instance.quota_scope_of_runtime (runtime id))
     ~source:Runtime_quota_window.Provider_quota_refused
@@ -228,8 +234,8 @@ let test_a_keeper_goes_on_in_the_spare_order () =
   with_settings
   @@ fun ~config ~config_path:_ ->
   let now = Unix.gettimeofday () in
-  spend first ~resets_at:(now +. 7200.);
-  spend second ~resets_at:(now +. 3600.);
+  spend ~resets_at:(now +. 7200.) first;
+  spend ~resets_at:(now +. 3600.) second;
   let read = settings config in
   let main = read |> member "orders" |> named "main" in
   check json "an order whose accounts all rest answers nobody" `Null (member "answersNow" main);
@@ -256,6 +262,31 @@ let test_a_keeper_goes_on_in_the_spare_order () =
      |> List.map (fun skip ->
        ( skip |> member "account" |> to_string
        , skip |> member "standing" |> member "state" |> to_string )))
+;;
+
+(* A turn is built for the windows of its own order. *)
+let test_a_narrow_spare_is_not_gone_on_into () =
+  let unreached settings order =
+    settings
+    |> member "orders"
+    |> named order
+    |> member "spareUnreached"
+    |> to_list
+    |> List.map to_int
+  in
+  with_settings (fun ~config ~config_path:_ ->
+    check (list int) "a spare as wide as the order is" [] (unreached (settings config) "main"));
+  with_settings ~text:(with_part "max-context = 524288" "max-context = 262144")
+  @@ fun ~config ~config_path:_ ->
+  let now = Unix.gettimeofday () in
+  List.iter (spend ~resets_at:(now +. 3600.)) [ first; second ];
+  let settings = settings config in
+  check (list int) "the step of the spare a turn of the order does not fit" [ 0 ]
+    (unreached settings "main");
+  check (list int) "which the spare order itself walks" [] (unreached settings "backup");
+  let follower = settings |> member "keepers" |> named "follower" in
+  check json "its Keeper waits" `Null (member "next" follower);
+  check (float 1.) "for its own order" (now +. 3600.) (follower |> member "resumesAt" |> to_float)
 ;;
 
 let test_what_the_file_says_of_accounts_and_models () =
@@ -290,7 +321,7 @@ let test_what_the_file_says_of_accounts_and_models () =
     json
     "a model only the file knows is offered as the file describes it"
     (parsed
-       {|[{"model":"big/model:1","window":262144,"efforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
+       {|[{"model":"big/model:1","window":524288,"efforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
     (member "offers" own_service);
   let backup = settings |> member "orders" |> named "backup" in
   check
@@ -310,12 +341,7 @@ let test_a_step_the_server_goes_past_says_why () =
   let steps effort =
     Printf.sprintf {|{ service = "claude-code", model = "claude-opus-5-6", effort = %S },|} effort
   in
-  let text =
-    match Astring.String.cut ~sep:(steps "high") settings_text with
-    | Some (before, after) -> before ^ steps "minimal" ^ "\n  " ^ steps "high" ^ after
-    | None -> fail "the settings have no such step"
-  in
-  with_settings ~text
+  with_settings ~text:(with_part (steps "high") (steps "minimal" ^ "\n  " ^ steps "high"))
   @@ fun ~config ~config_path:_ ->
   let main = settings config |> member "orders" |> named "main" in
   match main |> member "steps" |> to_list with
@@ -385,6 +411,10 @@ let () =
             "a Keeper goes on in the spare order"
             `Quick
             test_a_keeper_goes_on_in_the_spare_order
+        ; test_case
+            "a narrow spare is not gone on into"
+            `Quick
+            test_a_narrow_spare_is_not_gone_on_into
         ; test_case
             "what the file says of accounts and models"
             `Quick

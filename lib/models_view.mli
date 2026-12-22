@@ -41,6 +41,9 @@ type order =
     (** When [answers_now] is [None], the first time a call may go out
         again. *)
   ; fusion_seats : string list
+  ; spare_unreached : int list
+    (** The steps of the spare order, from 0, that a turn of this one does not
+        go on into: a model there has a narrower window than those here. *)
   }
 
 type place =

@@ -5237,6 +5237,7 @@ type ModelOrder {
   answersNow: ModelPosition
   resumesAt: Float
   fusionSeats: [String!]!
+  spareUnreached: [Int!]!
 }
 
 type ModelPosition {

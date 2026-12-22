@@ -1306,17 +1306,35 @@ let format_work_event_observations
        ^ "\n")
 ;;
 
+(* All the bodies of one turn together, quoted: about twenty of the usual size
+   (99% of a week's webhooks were 732 bytes or less before quoting). *)
+let webhooks_received_max_bytes = 16_384
+
 (* What arrived with the webhooks among these events. Their rows stay in the
    world frame, which marks the turn as holding text of an unknown writer; the
    bodies go into the turn input, which later tool rounds still hold. *)
 let format_webhooks_received (events : Keeper_world_observation.pending_board_event list) =
-  match List.filter_map Keeper_world_observation.webhook_received events with
+  (* One wake can take the whole queue, so the bodies share one budget, counted
+     as they are sent. A body that does not fit is still named by its row in the
+     world frame and read by its event ID. *)
+  let _, rows =
+    List.fold_left
+      (fun (used, rows) text ->
+         let row = format_prompt_row [ "webhook", text ] in
+         let used_with_row = used + String.length row in
+         if used_with_row <= webhooks_received_max_bytes
+         then used_with_row, row :: rows
+         else used, rows)
+      (0, [])
+      (List.filter_map Keeper_world_observation.webhook_received events)
+  in
+  match rows with
   | [] -> None
-  | received ->
+  | _ :: _ ->
     Some
       (String.concat "\n"
          (render_fragment Prompt_names.keeper_world_webhooks_received_intro []
-          :: List.map (fun text -> format_prompt_row [ "webhook", text ]) received))
+          :: List.rev rows))
 ;;
 
 let combine_prompt_sections sections =

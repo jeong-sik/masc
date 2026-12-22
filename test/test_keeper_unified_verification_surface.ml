@@ -1098,7 +1098,30 @@ let test_a_received_webhook_is_turn_input () =
   check bool "the turn input holds the body, quoted" true
     (contains_sub {|- webhook="{\"payload\":|} user_message);
   check bool "the body cannot open a row of its own" false
-    (contains_sub "\n- webhook=forged" user_message)
+    (contains_sub "\n- webhook=forged" user_message);
+  let many =
+    List.init 32 (fun index ->
+      { event with
+        event_kind =
+          WO.Work_event
+            { sentence = Printf.sprintf "webhook-row-%02d" index
+            ; outcome = None
+            ; received = Some (Printf.sprintf "body-%02d-%s" index (String.make 4000 'x'))
+            ; wake = Masc.Keeper_stimulus_wake_policy.Now
+            }
+      })
+  in
+  let { Masc.Keeper_unified_prompt.world_state; user_message; _ } =
+    build_prompt ~meta:minimal_meta { base_observation with pending_board_events = many }
+  in
+  let bodies =
+    List.filter
+      (fun index -> contains_sub (Printf.sprintf "webhook=\"body-%02d-" index) user_message)
+      (List.init 32 Fun.id)
+  in
+  check (list int) "a full queue sends the first bodies up to the budget" [ 0; 1; 2; 3 ] bodies;
+  check bool "a webhook whose body did not fit keeps its row" true
+    (contains_sub "webhook-row-31" world_state)
 ;;
 
 let test_completion_authority_rejection_has_own_prompt_layer () =

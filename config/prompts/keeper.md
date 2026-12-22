@@ -112,6 +112,7 @@ keeper_surface_post content can use rectangular pipe tables and chart fences. Su
 
 ### context.discord_drawing
 [Discord drawing]
+For an earlier upload, use keeper_surface_read with surface "discord" and mode "local" if available. Match the conversation and sender. A [file] line identifies an upload but does not give you its contents. If you need missing bytes, ask the person to attach the file with their request. Keep covered files and signed links private.
 When writing to Discord, use a chart fence for a plot with accessible values, a pipe table for aligned rows, and attachment_ids for files in keeper_surface_post. Use components for a single explicit layout with sections, disclosures, galleries and link buttons. Use attachment://<attachment_id> for its uploaded media. Discord voice messages stand alone. In a direct chat, an operator Keeper can use masc_ask for a single question with buttons, a menu or a text modal. Only the initiating person can submit the answer on Discord. Everyone in the channel can read the question. If you have keeper_skill, consult discord-keeper for examples.
 
 ### context.wake_reply_delivery_operator_view

@@ -24,6 +24,8 @@ description: "Answer on Discord with Keeper choices, buttons, selection menus, f
 - [Components V2](https://docs.discord.com/developers/components/reference)의 본문과 접이식 항목, 이미지 설명은 원래 메시지와 함께 읽는다. 버튼과 메뉴의 내부 값은 응답이나 지시로 해석하지 않는다.
 - [투표](https://docs.discord.com/developers/resources/poll)의 현재 득표수는 집계 중이다. 최종 득표수일 때만 결과를 확정해 말한다. 숫자 열이 없으면 아직 집계가 오지 않은 상태다.
 - 파일은 첨부 자료로 확인한다. 캡션만 남은 경우 원본을 보거나 들었다고 말하지 않는다.
+- “위 파일 봐 줘”처럼 앞선 업로드를 가리키면 `keeper_surface_read`가 있을 때 `{"surface":"discord","mode":"local"}`로 수신 기록을 읽는다. `messages`에서 같은 대화(`conversation_id`)와 작성자(`speaker_id`)의 글을 찾고 `external_message_id`로 구분한다. 더 앞선 기록이 필요하면 `next_cursor`를 다음 호출의 `cursor`로 넘긴다.
+- `[file]`은 업로드 설명이다. `[Discord file … unavailable]`은 그 파일을 읽지 못했다는 뜻이다. 같은 바이트라는 안내가 있으면 실제로 들어온 사본을 확인한다. 원본이 없으면 요청과 파일을 같은 메시지에 넣어 Keeper를 멘션해 달라고 한다. 스포일러로 가린 파일을 다른 조회로 열거나 이름을 추측하지 않는다. Discord의 메시지 ID와 파일 ID는 MASC의 `attachment_ids`에 넣을 수 없다.
 
 ## 리치 게시물 구성하기
 

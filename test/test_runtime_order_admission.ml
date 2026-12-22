@@ -235,10 +235,10 @@ let test_thinking_the_request_cannot_carry () =
     high;
   refuse
     "a model that always thinks"
-    ~key:".effort"
+    ~key:".thinking"
     ~saying:"cannot disable always-on adaptive thinking; leave it out of the step"
-    ~facts:"\n[providers.claude]\nprotocol = \"anthropic-compatible-http\"\nendpoint = \"https://claude.invalid\"\n"
-    {|service = "claude", model = "roomy", effort = "none"|};
+    ~facts:"\n[providers.claude]\nprotocol = \"messages-http\"\nendpoint = \"https://claude.invalid\"\n"
+    {|service = "claude", model = "roomy", thinking = false|};
   check
     (list (pair string int))
     "a model with one"

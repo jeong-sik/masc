@@ -145,31 +145,36 @@ let test_a_refused_removal_is_a_preview_not_an_error () =
     check bool "with the reason" true (String.length (string_at "reason" json) > 0))
 ;;
 
-(* An account the catalog does not know is all that gives its service a name.
-   The table and the steps of the service would stay behind, so the save refuses
-   the removal, and the preview has to say so first. *)
+(* The removal takes the account out of the lane, and only the save knows that
+   the account left there is turned off. The preview asks the same question, so
+   it does not call an account removable that the save then keeps. *)
 let test_a_preview_answers_what_the_save_answers () =
-  let own =
+  let left_with_one_turned_off =
     {|
-[providers.own]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:9/v1"
+[runtime.lanes.night]
+candidates = ["codex_acct1.gpt-5.6", "codex_off.gpt-5.6"]
 
-[runtime.services.own.models.local]
-max-context = 65536
-tools-support = true
+[providers.codex_off]
+display-name = "Codex off"
+protocol = "codex-app-server"
+command = "codex"
+enabled = false
+
+[codex_off."gpt-5.6"]
 |}
   in
   with_config (fun path ->
-    write_file path (fixture ^ own);
-    let json = preview path "own" in
+    let written = fixture ^ left_with_one_turned_off in
+    write_file path written;
+    let json = preview path "codex_acct1" in
     check string "refused" "refused" (string_at "state" json);
     let reason = string_at "reason" json in
-    check bool ("it names the table: " ^ reason) true (contains ~sub:"runtime.services.own" reason);
-    match remove path "own" (string_at "revision" json) with
-    | Error (S.Save_rejected detail) -> check string "the save says the same" reason detail
-    | Error e -> failf "the wrong refusal: %s" (S.error_message e)
-    | Ok _ -> fail "the account was removed from under its service")
+    check bool ("it names the lane: " ^ reason) true (contains ~sub:"night" reason);
+    (match remove path "codex_acct1" (string_at "revision" json) with
+     | Error (S.Save_rejected detail) -> check string "the save says the same" reason detail
+     | Error e -> failf "the wrong refusal: %s" (S.error_message e)
+     | Ok _ -> fail "the lane was left with an account that is off");
+    check string "the file is untouched" written (read path))
 ;;
 
 let test_the_removal_commits_what_the_preview_listed () =

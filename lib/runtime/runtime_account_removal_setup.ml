@@ -81,8 +81,8 @@ let preview ~runtime_config_path body =
   match R.remove observation.source_text ~id with
   | Error e -> refused (R.error_message e)
   | Ok removed ->
-    (* The save reads what is left as a whole, and an account can be all that
-       gives a service its name. *)
+    (* The save reads what is left as a whole: a lane can be left with only
+       accounts that are off. *)
     (match Runtime.validate_config_text ~runtime_config_path removed.text with
      | Error detail -> refused detail
      | Ok () ->

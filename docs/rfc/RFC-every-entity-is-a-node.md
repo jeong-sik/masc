@@ -314,13 +314,15 @@ type KeeperRosterPage {
 
 ### 3.6 스키마를 바꾸는 순서
 
-옛 문서가 검증에 실패하거나, 같은 이름을 다른 뜻으로 읽게 되는 변경은 세 PR 로 나눈다. 부모 RFC §3.7 의 「새 필드를 먼저 더하고 옛 필드를 지운다」와 같은 순서다.
+옛 문서가 검증에 실패하거나, 같은 이름을 다른 뜻으로 읽게 되는 변경은 세 단계로 나눈다. 부모 RFC §3.7 의 「새 필드를 먼저 더하고 옛 필드를 지운다」와 같은 순서다.
 
 1. **더한다.** 새 필드나 새 타입을 더한다. 옛 것은 그대로 둔다.
 2. **옮긴다.** Dashboard 와 TUI 가 새 것을 읽는다. Dashboard 는 `relay:check` 와 `tsc` 가, TUI 는 ATD 대조 시험이 빠진 곳을 알려 준다.
 3. **지우거나 뒤집는다.** 2 가 병합된 뒤에 연다.
 
-셋으로 나누는 까닭은 둘이다. 첫째, 부모 RFC §3.7 대로 TUI 는 `.atd` 대조 시험이 돌아야 빠진 곳을 안다. 둘째, `id` 처럼 생성 타입이 `string` 그대로인 채 뜻만 바뀌는 변경은 `relay:check` 도 못 잡는다. 그래서 2 에서 읽는 곳을 새 이름으로 다 옮기고, 3 을 열 때 옛 이름을 읽는 곳이 없음을 `rg` 로 확인한다. `keeper` 처럼 문자열이 객체로 바뀌는 변경은 `relay:check` 가 잡는다.
+3 은 늘 따로 연다. 1 과 2 는 읽는 곳이 적으면 PR 하나에 커밋 둘로 담는다. `Repository.id` 가 그렇다. 읽는 곳이 query 셋이다.
+
+단계를 셋으로 나누는 까닭은 둘이다. 첫째, 부모 RFC §3.7 대로 TUI 는 `.atd` 대조 시험이 돌아야 빠진 곳을 안다. 둘째, `id` 처럼 생성 타입이 `string` 그대로인 채 뜻만 바뀌는 변경은 `relay:check` 도 못 잡는다. 그래서 2 에서 읽는 곳을 새 이름으로 다 옮기고, 3 을 열 때 옛 이름을 읽는 곳이 없음을 `rg` 로 확인한다. `keeper` 처럼 문자열이 객체로 바뀌는 변경은 `relay:check` 가 잡는다.
 
 이 순서를 따르는 변경은 다음과 같다.
 
@@ -330,7 +332,7 @@ type KeeperRosterPage {
   - SetupIntegration 도 `id: String!` 을 도메인 id 로 쓴다. Node 로 올릴지는 §6 의 4번 답을 따르고, 그 답과 같은 층에서 바꾼다. PersonIntegration(`integrationId`, `schema.graphql:5831`)도 같은 답을 기다린다.
   - Patchbay mutation 결과: PatchAlreadyExists, DeletePatchSuccess, PatchNotFound, DeleteKeeperGroupSuccess, GroupHasMembers, KeeperGroupNotFound. 값은 패치나 그룹의 도메인 id 다.
   - 1 에서 `repositoryId`·`patchId`·`groupId` 같은 이름의 필드를 더한다.
-  - 3 에서 Node 후보는 `id` 를 전역 id 로 바꾸고 `implements Node` 를 단다. 도메인 id 를 인자로 받는 mutation 마다, 옛 탭이 `id` 에서 읽어 보낼 base64 값을 모르는 id 로 거절하는지 시험한다. 나머지는 `id` 를 지운다.
+  - 3 에서 Node 후보는 `id` 를 전역 id 로 바꾸고 `implements Node` 를 단다. 도메인 id 를 인자로 받는 mutation 과 REST 길마다, 옛 탭이 `id` 에서 읽어 보낼 base64 값을 모르는 id 로 거절하는지 시험한다. Repository 는 `/api/v1/git/status` 와 `/api/v1/ide/repository-activity` 가 `repo_id` 를 받는다. 나머지는 `id` 를 지운다.
   - 2 전에 열어 둔 탭은 3 뒤에 `id` 를 화면에 그리면 base64 를 보인다. 다시 읽으면 고쳐진다. 이 변경은 이것을 받아들인다.
 - **`KeeperRosterPage.keepers`**(§3.5).
 - **`keeper: String!` 을 간선으로 뒤집기**(§3.5 의 간선 이름).

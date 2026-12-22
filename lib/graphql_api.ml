@@ -1218,23 +1218,6 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                   let task_goal_index =
                     Workspace_goal_index.build_task_goal_index ~goal_task_links ()
                   in
-                  let keeper_metas =
-                    (match Keeper_meta_store.keeper_names_result config with
-                     | Ok names -> names
-                     | Error detail ->
-                         Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
-                         [])
-                    |> List.filter_map (fun keeper_name ->
-                           match Keeper_meta_store.read_meta config keeper_name with
-                           | Ok (Some meta) -> Some meta
-                           | Ok None | Error _ -> None)
-                  in
-                  let keeper_name_set =
-                    List.fold_left
-                      (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
-                        StringSet.add meta.name acc)
-                      StringSet.empty keeper_metas
-                  in
                   let tasks_by_goal_id =
                     List.fold_left
                       (fun acc (task : Masc_domain.task) ->
@@ -1252,6 +1235,39 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                           goal_ids acc)
                       StringMap.empty tasks
                     |> StringMap.map List.rev
+                  in
+                  (* Only a Keeper that holds a linked task can be a Goal's
+                     Keeper, so the rest of the fleet is not read. *)
+                  let assignees =
+                    StringMap.fold
+                      (fun _ linked_tasks acc ->
+                        List.fold_left
+                          (fun acc (task : Masc_domain.task) ->
+                            match
+                              Masc_domain.task_performer_of_status task.task_status
+                            with
+                            | Some assignee -> StringSet.add assignee acc
+                            | None -> acc)
+                          acc linked_tasks)
+                      tasks_by_goal_id StringSet.empty
+                  in
+                  let keeper_metas =
+                    (match Keeper_meta_store.keeper_names_result config with
+                     | Ok names -> names
+                     | Error detail ->
+                         Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
+                         [])
+                    |> List.filter (fun keeper_name -> StringSet.mem keeper_name assignees)
+                    |> List.filter_map (fun keeper_name ->
+                           match Keeper_meta_store.read_meta config keeper_name with
+                           | Ok (Some meta) -> Some meta
+                           | Ok None | Error _ -> None)
+                  in
+                  let keeper_name_set =
+                    List.fold_left
+                      (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
+                        StringSet.add meta.name acc)
+                      StringSet.empty keeper_metas
                   in
                   let approvals_by_goal_id =
                     List.fold_left

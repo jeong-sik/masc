@@ -195,6 +195,8 @@ val connect :
   post:post -> url:string -> access_token:string -> unit -> (t, error) result
 (** Probe the stateless protocol with [server/discover], falling back to the
     older [initialize] handshake when the peer does not recognize the probe.
+    Conflicting version declarations cannot select a protocol or trigger a
+    second handshake. A well-formed legacy offer can still select initialization.
     A legacy session id, if the server minted one, is carried on later
     requests. Modern requests carry their version, client capabilities and
     [clientInfo] in each request instead. When [user_agent] is supplied and

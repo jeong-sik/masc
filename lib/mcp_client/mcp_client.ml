@@ -238,10 +238,10 @@ let member key json =
 let unique_member key json =
   match json with
   | `Assoc fields ->
-    (match List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) fields with
-     | [] -> Ok None
-     | [ value ] -> Ok (Some value)
-     | _ :: _ :: _ -> Error (malformed ("the response repeats " ^ key)))
+    (match String_assoc.find key fields with
+     | Missing -> Ok None
+     | One value -> Ok (Some value)
+     | Duplicate -> Error (malformed ("the response repeats " ^ key)))
   | _ -> Error (malformed "the result is not an object")
 
 let result_of_rpc ~id json =
@@ -515,7 +515,8 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
      this build does not know is refused here rather than being talked to in
      a dialect neither side agreed on. *)
   let* protocol_version =
-    match member "protocolVersion" result with
+    let* version = unique_member "protocolVersion" result in
+    match version with
     | Some (`String version) when accepts_initialize_answer version -> Ok version
     | Some (`String version) ->
       Error
@@ -534,14 +535,32 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
   let* () = notify ~post connected ~method_:"notifications/initialized" in
   Ok connected
 
+let preferred_modern_version available =
+  List.find_opt
+    (fun version ->
+       Mcp_transport_protocol.is_stateless_protocol_version version && available version)
+    Mcp_transport_protocol.supported_protocol_versions
+
+type negotiation = Stateless of string | Initialize | No_match | Invalid_versions
+
+(* Discovery and a version refusal express the same choice. Only a refusal
+   excludes modern versions we have already tried. *)
+let select_protocol ~tried versions =
+  let rec collect available = function
+    | `String version :: rest -> collect (version :: available) rest
+    | _ :: _ -> Invalid_versions
+    | [] ->
+      (match preferred_modern_version (fun v -> List.mem v available && not (List.mem v tried)) with
+       | Some version -> Stateless version
+       | None when List.exists accepts_initialize_answer available -> Initialize
+       | None -> No_match)
+  in
+  collect [] versions
+
 let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
   let fallback () = Ok None in
   let ambiguous error = if legacy_fallback then fallback () else Error error in
-  let modern_version =
-    List.find_opt Mcp_transport_protocol.is_stateless_protocol_version
-      Mcp_transport_protocol.supported_protocol_versions
-  in
-  match modern_version with
+  match preferred_modern_version (fun _ -> true) with
   | None -> fallback ()
   | Some initial_version ->
     let rec probe version tried =
@@ -549,34 +568,31 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
     match rpc ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
-      (match member "supportedVersions" result with
+      let* supported = unique_member "supportedVersions" result in
+      (match supported with
        | Some (`List versions) ->
-         let* () =
-           match member "resultType" result, member "capabilities" result with
-           | Some (`String "complete"), Some (`Assoc _) -> Ok ()
-           | _ -> Error (malformed "server/discover returned an invalid result")
-         in
-         let versions = List.filter_map (function `String v -> Some v | _ -> None) versions in
-         (match List.find_opt
-                  (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
-                            && List.mem v versions)
-                  Mcp_transport_protocol.supported_protocol_versions with
-          | Some protocol_version -> Ok (Some { opening with protocol_version; changes = Mcp_client_listen.offered result; offers = Mcp_client_offer.features_of_result result })
-          | None when List.exists accepts_initialize_answer versions -> fallback ()
-          | None -> Error (malformed "the server offers no supported MCP version"))
+         let* result_type = unique_member "resultType" result in
+         let* capabilities = unique_member "capabilities" result in
+         (match result_type, capabilities with
+          | Some (`String "complete"), Some (`Assoc _) ->
+            (match select_protocol ~tried:[] versions with
+             | Stateless protocol_version ->
+               Ok (Some { opening with protocol_version
+                         ; changes = Mcp_client_listen.offered result
+                         ; offers = Mcp_client_offer.features_of_result result })
+             | Initialize -> fallback ()
+             | No_match -> Error (malformed "the server offers no supported MCP version")
+             | Invalid_versions -> Error (malformed "server/discover has a non-string version"))
+          | _ -> Error (malformed "server/discover returned an invalid result"))
        | Some _ | None -> ambiguous (malformed "server/discover returned no supportedVersions"))
     | Error (Rpc { code = -32022; data; _ } as error) ->
-      (match Option.bind data (member "supported") with
-       | Some (`List versions) ->
-         let versions = List.filter_map (function `String v -> Some v | _ -> None) versions in
-         (match List.find_opt
-                  (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
-                            && List.mem v versions && not (List.mem v tried))
-                  Mcp_transport_protocol.supported_protocol_versions with
-          | Some next -> probe next (next :: tried)
-          | None when List.exists accepts_initialize_answer versions -> fallback ()
-          | None -> Error error)
-       | Some _ | None -> Error error)
+      (match Option.map (unique_member "supported") data with
+       | Some (Ok (Some (`List versions))) ->
+         (match select_protocol ~tried versions with
+          | Stateless next -> probe next (next :: tried)
+          | Initialize -> fallback ()
+          | No_match | Invalid_versions -> Error error)
+       | Some (Ok _ | Error _) | None -> Error error)
     | Error (Rpc { code = (-32020 | -32021); _ } as error) -> Error error
     | Error (Rpc { code = -32601; http_status = Some 404; _ } as error) -> Error error
     | Error (Rpc { code = -32601; _ }) -> fallback ()

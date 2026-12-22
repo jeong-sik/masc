@@ -5,10 +5,7 @@ type capabilities = { lists : filter; individual : bool }
 let none = { lists = Wire.empty_subscription_filter; individual = false }
 
 let field key = function
-  | `Assoc fields ->
-    (match List.filter_map (fun (k,v) -> if String.equal key k then Some v else None) fields with
-     | [value] -> Some value
-     | [] | _ :: _ :: _ -> None)
+  | `Assoc fields -> String_assoc.unique key fields
   | _ -> None
 
 let offered result =

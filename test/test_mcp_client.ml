@@ -561,6 +561,56 @@ let test_modern_discovery_and_request_headers () =
   check Alcotest.bool "capabilities supplied" true
     (match meta |> member "io.modelcontextprotocol/clientCapabilities" with `Assoc [] -> true | _ -> false)
 
+let test_conflicting_discovery_fields () =
+  let wire = Mcp_transport_protocol.protocol_version_2026_07_28 in
+  let versions = "supportedVersions", `List [`String wire] in
+  let complete = "resultType", `String "complete" in
+  let caps = "capabilities", `Assoc [] in
+  List.iter (fun fields ->
+    let post, sent, answer = recording () in
+    let reply = Mcp_transport_protocol.make_response ~id:(`Int 1) (`Assoc fields) in
+    answer := (fun _ -> response (Yojson.Safe.to_string reply));
+    (match Mcp_client.connect_authorized_by_transport ~post ~url:"https://mcp.example.com" () with
+     | Error (Mcp_client.Malformed _) -> ()
+     | _ -> Alcotest.fail "opened a connection from conflicting discovery data");
+    check (Alcotest.list str) "no new handshake after conflicting declarations"
+      ["server/discover"] (List.map method_of (sent_bodies sent)))
+    [ [versions; "supportedVersions", `List []; complete; caps];
+      [versions; complete; "resultType", `String "other"; caps];
+      [versions; complete; caps; caps];
+      ["supportedVersions", `List [`String wire; `Null]; complete; caps] ]
+
+let test_conflicting_initialize_version () =
+  let post, sent, answer = recording () in
+  answer := (fun body ->
+    match method_of body with
+    | "initialize" ->
+      response (Printf.sprintf
+        {|{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":%S,"protocolVersion":"other"}}|}
+        supported_version)
+    | _ -> response "{}");
+  (match Mcp_client.connect_authorized_by_transport ~post ~url:"https://mcp.example.com" () with
+   | Error (Mcp_client.Malformed _) -> ()
+   | _ -> Alcotest.fail "settled an ambiguous session");
+  check (Alcotest.list str) "no notification after an ambiguous answer"
+    ["server/discover"; "initialize"] (List.map method_of (sent_bodies sent))
+
+let test_conflicting_version_refusal () =
+  let post, sent, answer = recording () in
+  answer := (fun body ->
+    match method_of body with
+    | "server/discover" -> response ~status:400
+        (Printf.sprintf
+           {|{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":[%S],"supported":[]}}}|}
+           supported_version)
+    | "initialize" -> response (initialize_answer supported_version)
+    | _ -> response "{}");
+  (match Mcp_client.connect_authorized_by_transport ~post ~url:"https://mcp.example.com" () with
+   | Error (Mcp_client.Rpc { code = -32022; _ }) -> ()
+   | _ -> Alcotest.fail "a repeated offer selected an older session");
+  check (Alcotest.list str) "the original refusal survives"
+    ["server/discover"] (List.map method_of (sent_bodies sent))
+
 let test_modern_header_error_does_not_fall_back () =
   let post, sent, answer = recording () in
   answer := (fun _ -> response ~status:400
@@ -1376,6 +1426,9 @@ let () =
             test_forbidden_is_not_a_refreshable_401;
           Alcotest.test_case "modern discovery and request headers" `Quick
             test_modern_discovery_and_request_headers;
+          Alcotest.test_case "conflicting discovery fields" `Quick test_conflicting_discovery_fields;
+          Alcotest.test_case "conflicting initialization version" `Quick test_conflicting_initialize_version;
+          Alcotest.test_case "conflicting version refusal" `Quick test_conflicting_version_refusal;
           Alcotest.test_case "modern header error does not fall back" `Quick
             test_modern_header_error_does_not_fall_back;
           Alcotest.test_case "unsupported modern version selects legacy" `Quick

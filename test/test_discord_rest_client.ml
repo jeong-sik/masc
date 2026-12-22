@@ -520,12 +520,12 @@ let test_invalid_questions_are_refused_locally () =
     | Some question -> question
     | None -> fail "invalid question fixture"
   in
-  expect_local_refusal "post question"
-    (R.post_question ~authorize ~token ~channel_id ~reply_to_message_id:"0" question);
   Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  expect_local_refusal "post question"
+    (R.post_question ~authorize ~clock ~token ~channel_id ~reply_to_message_id:"0" question);
   expect_local_refusal "settle question"
-    (R.settle_question ~authorize ~clock:(Eio.Stdenv.clock env) ~token ~channel_id
-       ~message_id:"01" ~body ~notice:"Answered")
+    (R.settle_question ~authorize ~clock ~token ~channel_id ~message_id:"01" ~body ~notice:"Answered")
 
 let test_rate_limited_request_is_sent_once_more () =
   Eio_main.run @@ fun env ->
@@ -565,7 +565,21 @@ let test_rate_limited_request_is_sent_once_more () =
   check bool "no request on failed verification" true (R.rejected_before_effect R.Delivery_unverified);
   check string "public error excludes private evidence"
     "Discord delivery authorization could not be verified" (Format.asprintf "%a" R.pp_error R.Delivery_unverified);
-  check int "no new sends until the binding is verified" 1 !calls
+  check int "no new sends until the binding is verified" 1 !calls;
+  let pause = Masc_http_client.default_request_timeout_sec +. 1. in
+  let delayed = R.Rate_limited { request_id = "paused"; retry_after_sec = pause } in
+  let attempts = ref 0 and waits = ref [] in
+  let defer () = incr attempts; Error delayed in
+  let sleep d = waits := d :: !waits in
+  check bool "a best-effort write hands back a long pause" true
+    (R.with_rate_limit_wait ~sleep defer = Error delayed);
+  check (list (float 0.)) "no long wait for cleanup" [] !waits;
+  check int "no cleanup retry" 1 !attempts;
+  attempts := 0;
+  check bool "a second 429 stays a refusal" true
+    (R.with_rate_limit_wait ~wait:Deliver_reply ~sleep defer = Error delayed);
+  check (list (float 0.)) "one complete provider wait" [pause] !waits;
+  check int "one resend" 2 !attempts
 
 (* ---------------------------------------------------------------- *)
 (* embed_to_json                                                     *)
@@ -1113,7 +1127,8 @@ let test_document_json () =
   let _, _, next = R.build_document_request ~token:"second" post in
   check string "same payload and nonce" body next;
   let on_post _ = fail "a withdrawn request has not been issued" in
-  match R.post_document ~on_post ~authorize:(fun () -> Error R.Withdrawn) ~token:"unused" post with
+  Eio_main.run @@ fun env ->
+  match R.post_document ~clock:(Eio.Stdenv.clock env) ~on_post ~authorize:(fun () -> Error R.Withdrawn) ~token:"unused" post with
   | Error R.Delivery_withdrawn -> ()
   | Error _ | Ok _ -> fail "a changed destination must stop the request"
 ;;
@@ -1148,6 +1163,43 @@ let test_document_files () =
     check string "picture unchanged" "a\000b" bytes;
     check string "sound unchanged" "ogg" audio
   | _ -> fail "wanted a single JSON payload and two uploads"
+;;
+
+let test_post_deadlines () =
+  let ok = function Ok value -> value | Error _ -> fail "valid file request" in
+  let file = test_upload ~filename:"one.bin" ~media_type:"application/octet-stream" "data" in
+  let files = ok (R.prepare_files ~channel_id:"123" ~files:(file, []) ()) in
+  let clip = ok (R.voice_clip ~duration_secs:1. ~waveform:"w" "OggS") in
+  let voice = ok (R.prepare_voice_message ~channel_id:"123" clip) in
+  let layout = document_request ~uploads:["id", file]
+    {|[{"type":13,"file":{"url":"attachment://id"}}]|} in
+  let text = document_request {|[{"type":10,"content":"hello"}]|} in
+  let set = Env_config_discord.upload_timeout_store_name in
+  Config_boot_overrides.reset_for_tests ();
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests @@ fun () ->
+  Config_boot_overrides.declare_file_owned [set];
+  let check_seconds label expected actual =
+    check (float 0.) label expected (ok actual)
+  in
+  Config_boot_overrides.set set "2.75";
+  List.iter (fun document ->
+    check_seconds "all multipart paths read the same deadline" 2.75
+      (R.document_timeout_sec document))
+    [ files; voice; layout ];
+  check_seconds "a JSON document has the HTTP budget"
+    Masc_http_client.default_request_timeout_sec (R.document_timeout_sec text);
+  check_seconds "an explicit timeout wins" 1.25
+    (R.document_timeout_sec ~timeout_sec:1.25 files);
+  Config_boot_overrides.set set "4.125";
+  check_seconds "a prepared body does not freeze the runtime setting" 4.125
+    (R.document_timeout_sec voice);
+  Eio_main.run @@ fun env ->
+  List.iter (fun timeout_sec ->
+    match R.post_prepared_files ~clock:(Eio.Stdenv.clock env)
+            ~timeout_sec ~token:"unused" files with
+    | Error (R.Request_refused _) -> ()
+    | Error _ | Ok _ -> fail "a nonpositive or nonfinite timeout reached HTTP")
+    [0.; -1.; nan; infinity]
 ;;
 
 let test_document_request_size () =
@@ -1260,6 +1312,7 @@ let () =
     ; ( "component documents"
       , [ test_case "JSON, reply, mentions, nonce and withdrawal" `Quick test_document_json
         ; test_case "multipart gallery and audio" `Quick test_document_files
+        ; test_case "multipart deadlines" `Quick test_post_deadlines
         ; test_case "complete multipart request size" `Quick test_document_request_size ] )
     ; ( "build_upload_request"
       , [ test_case "payload_json then files[n] in order, bytes unchanged"

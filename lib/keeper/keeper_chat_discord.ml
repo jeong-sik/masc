@@ -246,12 +246,6 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
     tracked_attempt text_in_flight (fun () -> edit_message ~message_id ~content) in
   let pacing = Pacing.create ?now () in
   let limited = ref None in
-  let wait =
-    match sleep, clock with
-    | Some sleep, _ -> Some sleep
-    | None, Some clock -> Some (Eio.Time.sleep clock)
-    | None, None -> None
-  in
   let remember_limit (error : error) =
     match error with
     | Rate_limited { retry_after_sec; _ } ->
@@ -259,33 +253,31 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
       Pacing.defer pacing ~seconds:retry_after_sec
     | Request_refused _ | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _ -> ()
   in
-  (* A required write must either wait for the provider or return the
-     refusal. It cannot bypass a long Retry-After or block without bound. *)
-  let after_pause seconds request =
-    match !limited, wait with
-    | Some error, None -> Error error
-    | Some error, Some _ when seconds > Masc_http_client.default_request_timeout_sec ->
-      Error error
-    | (Some _ | None), Some sleep ->
-      sleep seconds;
+  (* An outstanding delay and a fresh 429 follow the same policy. A skipped
+     preview cleanup leaves the provider deadline for the final answer. *)
+  let after_pause ~wait seconds request =
+    if Rest.wait_after_limit ?clock ?sleep wait seconds then (
       limited := None;
-      request ()
-    | None, None -> request ()
+      request ())
+    else
+      match !limited with
+      | Some error -> Error error
+      | None -> request ()
   in
   (* Drafts, embeds and audio use the same create-message route. Only a
      request that reached the transport can establish a new deadline. *)
-  let after_backoff request =
+  let after_backoff ~wait request =
     let write () =
       let result = request () in
       Result.iter_error remember_limit result;
       result
     in
     match Pacing.plan pacing Settle with
-    | Wait seconds -> after_pause seconds write
+    | Wait seconds -> after_pause ~wait seconds write
     | Send | Merge -> limited := None; write ()
   in
-  let finally_write request =
-    after_backoff (fun () -> Discord_rest_client.with_rate_limit_wait ?clock request)
+  let finally_write ?(wait = Rest.Deliver_reply) request =
+    after_backoff ~wait (fun () -> Rest.with_rate_limit_wait ?clock ?sleep ~wait request)
   in
   let post_reply = post_message ~reply_to_message_id in
   let send_reply ~content =
@@ -598,7 +590,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
             let edit () =
               let send () = edit_message ~message_id:mid ~content in
               let result =
-                if wait_for_turn then Discord_rest_client.with_rate_limit_wait ?clock send
+                if wait_for_turn then Rest.with_rate_limit_wait ?clock ?sleep ~wait:Best_effort send
                 else send ()
               in
               Result.iter_error (fun error ->
@@ -607,7 +599,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
               result
             in
             let result =
-              if seconds > 0. then after_pause seconds edit
+              if seconds > 0. then after_pause ~wait:Best_effort seconds edit
               else edit ()
             in
             match result with
@@ -635,7 +627,7 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
            logged. *)
         (match message with
          | Created { id = mid; _ } ->
-             (match finally_write (fun () -> delete_message ~message_id:mid) with
+             (match finally_write ~wait:Best_effort (fun () -> delete_message ~message_id:mid) with
               | Ok () -> ()
               | Error err ->
                   Log.Keeper.warn
@@ -693,7 +685,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
             (* Cleanup is operator evidence only. Never reissue a lost
                preview just to delete it after the nonce may have expired. *)
             let cleanup () = match message with
-              | Created { id; _ } -> finally_write (fun () -> delete_message ~message_id:id)
+              | Created { id; _ } ->
+                finally_write ~wait:Best_effort (fun () -> delete_message ~message_id:id)
               | Not_requested | Preview_refused | Unanswered _ -> Ok ()
             in
             cleanup, None, true

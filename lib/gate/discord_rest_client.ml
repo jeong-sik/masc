@@ -57,18 +57,30 @@ let if_authorized ~authorize send =
   | Error Withdrawn -> Error Delivery_withdrawn
   | Error Unverifiable -> Error Delivery_unverified
 
-let with_rate_limit_wait ?(authorize = fun () -> Ok ()) ?clock request =
+type rate_limit_wait = Deliver_reply | Best_effort
+
+let wait_after_limit ?clock ?sleep policy seconds =
+  let allowed =
+    match policy with
+    | Deliver_reply -> true
+    | Best_effort -> seconds <= Masc_http_client.default_request_timeout_sec
+  in
+  if not (allowed && Float.is_finite seconds && seconds >= 0.) then false
+  else
+    match sleep, clock with
+    | Some pause, _ -> pause seconds; true
+    | None, Some clock -> Eio.Time.sleep clock seconds; true
+    | None, None -> false
+
+let with_rate_limit_wait ?(authorize = fun () -> Ok ()) ?clock ?sleep
+      ?(wait = Best_effort) request =
   let send () = if_authorized ~authorize request in
   match send () with
   | Ok value -> Ok value
   | Error (Rate_limited { retry_after_sec; _ } as limited) ->
-    (match clock with
-     | Some clock when retry_after_sec <= Masc_http_client.default_request_timeout_sec ->
-       (* Discord names how long to wait and created nothing, so one resend
-          after that wait cannot post the message twice. *)
-       Eio.Time.sleep clock retry_after_sec;
-       send ()
-     | Some _ | None -> Error limited)
+    (* Only an explicit rate-limit refusal proves the request had no effect. *)
+    if wait_after_limit ?clock ?sleep wait retry_after_sec then send ()
+    else Error limited
   | Error ((Request_refused _ | Delivery_withdrawn | Delivery_unverified | Network _ | Http_status _ | Discord_api _ | Other _) as error) -> Error error
 
 let request_sequence = Atomic.make 0
@@ -505,10 +517,10 @@ let with_retry_after ~request_id ~status ~headers result =
       Error (Rate_limited { request_id; retry_after_sec })
 ;;
 
-let request ?clock ?max_body_bytes ?timeout_sec ~method_ ~url ~headers ?body
+let request ?clock ?max_body_bytes ~timeout_sec ~method_ ~url ~headers ?body
     ~request_id parse =
   match
-    Masc_http_client.request ?clock ?max_body_bytes ?timeout_sec ~method_ ~url ~headers ?body ()
+    Masc_http_client.request ?clock ?max_body_bytes ~timeout_sec ~method_ ~url ~headers ?body ()
   with
   | Error failure -> Error (Network (Masc_http_client.failure_to_string failure))
   | Ok { status; body; headers } ->
@@ -521,7 +533,7 @@ let question_fields ~reply_to_message_id fields =
   :: add_message_reference reply_to_message_id fields
 ;;
 
-let post_question ~authorize ?clock ~token ~channel_id ?reply_to_message_id question =
+let post_question ~authorize ~clock ~token ~channel_id ?reply_to_message_id question =
   let reply =
     match reply_to_message_id with
     | None -> Ok None
@@ -536,8 +548,9 @@ let post_question ~authorize ?clock ~token ~channel_id ?reply_to_message_id ques
       ([ "nonce", `String (nonce_to_string (fresh_nonce ())); "enforce_nonce", `Bool true ]
        @ Discord_question.fields question) |> fun fields -> Yojson.Safe.to_string (`Assoc fields) in
     (* Reuse the same nonce if Discord requests a rate-limit retry. *)
-    with_rate_limit_wait ~authorize ?clock (fun () ->
-      request ?clock ~url ~headers ~body ~method_:`POST
+    with_rate_limit_wait ~authorize ~clock (fun () ->
+      request ~clock ~timeout_sec:Masc_http_client.default_request_timeout_sec
+        ~url ~headers ~body ~method_:`POST
         ~request_id:(next_request_id "question") parse_response)
 ;;
 
@@ -551,7 +564,8 @@ let settle_question ~authorize ~clock ~token ~channel_id ~message_id ~body ~noti
     let fields = question_fields ~reply_to_message_id:None (Discord_question.settled ~body ~notice) in
     let body = Yojson.Safe.to_string (`Assoc fields) in
     with_rate_limit_wait ~authorize ~clock (fun () ->
-      request ~clock ~url ~headers ~body ~method_:`PATCH
+      request ~clock ~timeout_sec:Masc_http_client.default_request_timeout_sec
+        ~url ~headers ~body ~method_:`PATCH
         ~request_id:(next_request_id "settle") parse_empty_response)
 ;;
 
@@ -1294,19 +1308,33 @@ let build_document_request ~token { destination; body } =
   message_request ~token ~channel_id:destination body
 ;;
 
-let post_prepared ?clock ?timeout_sec ~token ~request_kind document =
-  let url, headers, body = build_document_request ~token document in
-  request ?clock ?timeout_sec ~url ~headers ~body ~method_:`POST
-    ~request_id:(next_request_id request_kind) parse_response
+let document_timeout_sec ?timeout_sec document =
+  let seconds =
+    match timeout_sec, document.body with
+    | Some seconds, _ -> seconds
+    | None, Json _ -> Masc_http_client.default_request_timeout_sec
+    | None, Multipart _ -> Env_config_discord.upload_timeout_sec ()
+  in
+  if Float.is_finite seconds && seconds > 0. then Ok seconds
+  else Error (Request_refused "Discord request timeout must be finite and positive")
 ;;
 
-let post_document ?(on_post = ignore) ~authorize ?clock ~token document =
-  with_rate_limit_wait ~authorize ?clock (fun () ->
-    let clock = match document.body with Json _ -> clock | Multipart _ -> None in
-    on_post Connector_laws.Share_unknown;
-    let result = post_prepared ?clock ~token ~request_kind:"document" document in
-    on_post (post_status result);
-    result)
+let post_prepared ?(on_post = ignore) ~clock ?timeout_sec ~token ~request_kind document =
+  let open Result.Syntax in
+  let* timeout_sec = document_timeout_sec ?timeout_sec document in
+  let url, headers, body = build_document_request ~token document in
+  on_post Connector_laws.Share_unknown;
+  let result =
+    request ~clock ~timeout_sec ~url ~headers ~body ~method_:`POST
+      ~request_id:(next_request_id request_kind) parse_response
+  in
+  on_post (post_status result);
+  result
+;;
+
+let post_document ?on_post ~authorize ~clock ~token document =
+  with_rate_limit_wait ~authorize ~clock (fun () ->
+    post_prepared ?on_post ~clock ~token ~request_kind:"document" document)
 ;;
 
 let file_payload ~content ~reply_to_message_id ~allowed_user_mentions ~nonce
@@ -1342,19 +1370,18 @@ let prepare_files ~channel_id ?content ?reply_to_message_id ?(allowed_user_menti
   assemble destination ~payload files
 ;;
 
-let post_prepared_files ?clock ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
-    ~token document =
-  post_prepared ?clock ~timeout_sec ~token ~request_kind:"upload" document
+let post_prepared_files ~clock ?timeout_sec ~token document =
+  post_prepared ~clock ?timeout_sec ~token ~request_kind:"upload" document
 ;;
 
-let send_files ?clock ?timeout_sec
+let send_files ~clock ?timeout_sec
     ~token ~channel_id ?content ?reply_to_message_id
     ?allowed_user_mentions ?nonce ~files () =
   let open Result.Syntax in
   let* document = prepare_files ~channel_id ?content ?reply_to_message_id
     ?allowed_user_mentions ?nonce ~files ()
     |> Result.map_error (fun detail -> Request_refused detail) in
-  post_prepared_files ?clock ?timeout_sec ~token document
+  post_prepared_files ~clock ?timeout_sec ~token document
 
 (* ── Voice message ───────────────────────────────────────────────── *)
 
@@ -1441,10 +1468,9 @@ let prepare_voice_message ~channel_id ?reply_to_message_id clip =
   assemble destination ~payload [voice_clip_upload clip]
 ;;
 
-let send_voice_message ?clock
-    ?(timeout_sec = Masc_http_client.default_request_timeout_sec) ~token
+let send_voice_message ~clock ?timeout_sec ~token
     ~channel_id ?reply_to_message_id ~clip () =
   let open Result.Syntax in
   let* document = prepare_voice_message ~channel_id ?reply_to_message_id clip
     |> Result.map_error (fun detail -> Request_refused detail) in
-  post_prepared ?clock ~timeout_sec ~token ~request_kind:"voice" document
+  post_prepared ~clock ?timeout_sec ~token ~request_kind:"voice" document

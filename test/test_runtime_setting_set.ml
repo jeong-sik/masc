@@ -470,6 +470,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "slack_socket.reconnect_max_wait_sec", "31.2234567"
         ; "slack_files.download_deadline_sec", "40.1234567"
         ; "slack_files.upload_timeout_sec", "50.1234567"
+        ; "discord_files.download_deadline_sec", "41.1234567"
+        ; "discord_files.upload_timeout_sec", "51.1234567"
         ; "slack_events.read_before_ack_sec", "2.1234567"
         ; "slack_caches.user_info_ttl_sec", "3600.1234567"
         ; "slack_caches.user_info_failure_ttl_sec", "300.1234567"
@@ -558,6 +560,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "Slack file download deadline" 40.1234567
         (Env_config_slack.download_deadline_sec ());
       exact "Slack file upload time" 50.1234567 (Env_config_slack.upload_timeout_sec ());
+      exact "Discord file download deadline" 41.1234567
+        (Env_config_discord.download_deadline_sec ());
+      exact "Discord file upload time" 51.1234567 (Env_config_discord.upload_timeout_sec ());
       exact "Slack read before ack" 2.1234567 (Env_config_slack.read_before_ack_sec ());
       exact "Slack user info time" 3600.1234567 (Env_config_slack.user_info_ttl_sec ());
       exact "Slack user info failure time" 300.1234567

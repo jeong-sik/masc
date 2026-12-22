@@ -46,10 +46,10 @@ type acknowledged =
 
 (* The callback token authorizes only the interaction. No bot credentials
    or raw URL, provider errors or exception strings cross this boundary. *)
-let post ~clock ?timeout_sec path json =
+let post ~clock ~timeout_sec path json =
   let url = Discord_rest_client.api_base ^ path in
   let headers = [ "Content-Type", "application/json"; "User-Agent", Discord_rest_client.user_agent ] in
-  match Masc_http_client.post_sync ~clock ?timeout_sec ~url ~headers ~body:(Yojson.Safe.to_string json) () with
+  match Masc_http_client.post_sync ~clock ~timeout_sec ~url ~headers ~body:(Yojson.Safe.to_string json) () with
   | Ok (status, _) -> status >= 200 && status < 300
   | Error _ -> false
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -69,5 +69,5 @@ let acknowledge ~clock t =
 
 let notify ~clock t ~text =
   let path = Printf.sprintf "/webhooks/%s/%s" t.application_id (Uri.pct_encode t.token) in
-  post ~clock path (ephemeral text)
+  post ~clock ~timeout_sec:Masc_http_client.default_request_timeout_sec path (ephemeral text)
 ;;

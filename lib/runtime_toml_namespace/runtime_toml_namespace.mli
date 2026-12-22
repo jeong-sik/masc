@@ -70,6 +70,7 @@ type t =
   | Process_memory_log  (** the server's periodic memory log line *)
   | Official_clients  (** what MASC writes into an official client host's own home *)
   | Slack_socket  (** how often a Slack Socket Mode connection pings to prove it is alive *)
+  | Discord_files  (** Discord file download and upload deadlines *)
   | Slack_files  (** how long a Slack file may take to come in or go out *)
   | Slack_events  (** how long a read from Slack may take before an event is acknowledged *)
   | Slack_caches  (** how long Slack users.info answers stay and how many viewing contexts are kept *)

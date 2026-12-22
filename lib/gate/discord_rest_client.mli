@@ -121,15 +121,28 @@ val if_authorized :
   authorize:authorization -> (unit -> ('a, error) result) -> ('a, error) result
 (** Recheck the live destination immediately before a transport request. *)
 
+type rate_limit_wait =
+  | Deliver_reply  (** Honor the full provider delay for a terminal write. *)
+  | Best_effort    (** Decline a pause longer than one request timeout. *)
+
+val wait_after_limit :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?sleep:(float -> unit) ->
+  rate_limit_wait -> float -> bool
+(** Wait for a fresh or outstanding Retry-After. Returns [false] if the
+    policy declines the wait, the duration is invalid, or neither [sleep]
+    nor [clock] is available. [sleep] overrides the clock for tests. *)
+
 val with_rate_limit_wait :
   ?authorize:authorization ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?sleep:(float -> unit) ->
+  ?wait:rate_limit_wait ->
   (unit -> ('a, error) result) ->
   ('a, error) result
-(** Runs the request; when Discord answers {!Rate_limited} with a wait no
-    longer than one request timeout, sleeps for it and runs the request once
-    more. Without a clock the first answer is returned. [authorize] is
-    evaluated before each attempt, including after a wait. *)
+(** When Discord answers {!Rate_limited}, retry once after {!wait_after_limit}
+    succeeds. The default is [Best_effort]. [authorize] is evaluated before
+    each attempt, including after a wait. *)
 
 val send_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -164,7 +177,7 @@ val send_message :
 
 val post_question :
   authorize:authorization ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string -> channel_id:string -> ?reply_to_message_id:string ->
   Discord_question.t -> (string, error) result
 
@@ -496,12 +509,13 @@ val prepare_document :
 
 val post_document :
   ?on_post:(string Connector_laws.upload_status -> unit) ->
-  authorize:authorization -> ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  authorize:authorization -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string -> document -> (string, error) result
 (** One JSON or multipart POST. [on_post] tracks the current request
     after authorization and after each response, including a 429 before
     the retry wait. It must not yield. The same request may be retried after an
-    explicit rate-limit response, subject to fresh authorization. *)
+    explicit rate-limit response, subject to fresh authorization.
+    Each attempt uses {!document_timeout_sec}. *)
 
 val preflight_files :
   ?content:string -> ?reply_to_message_id:string ->
@@ -518,13 +532,13 @@ val prepare_files :
 (** Assemble one upload before sending its preceding text. *)
 
 val post_prepared_files :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> ?timeout_sec:float ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> ?timeout_sec:float ->
   token:string -> document -> (string, error) result
 (** One attempt. The caller controls authorization and pacing, including
     reuse of the prepared body on a 429. *)
 
 val send_files :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
   channel_id:string ->
@@ -535,7 +549,7 @@ val send_files :
   files:upload * upload list ->
   unit ->
   (string, error) result
-(** [send_files ~token ~channel_id ~files ()] posts one message carrying
+(** [send_files ~clock ~token ~channel_id ~files ()] posts one message carrying
     [files] as attachments: [POST /api/v10/channels/{channel_id}/messages]
     as [multipart/form-data], a [payload_json] part and one [files[n]] part
     per file in order (Discord "Uploading Files"). [content] is sent as given;
@@ -546,8 +560,8 @@ val send_files :
 
     Discord enforces the per-file size limit, which depends on the server's
     boost tier, and answers an oversized file with a typed {!error}; this
-    client does not guess the limit. [timeout_sec] bounds the request only
-    when [clock] is given, as for every call here.
+    client does not guess the limit. [timeout_sec] overrides
+    [discord_files.upload_timeout_sec] for this one request.
 
     Returns the created message id on [Ok]. *)
 
@@ -579,7 +593,7 @@ val prepare_voice_message :
 (** Assemble the stand-alone voice message before sending its caption. *)
 
 val send_voice_message :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
   channel_id:string ->
@@ -720,6 +734,10 @@ type upload_build_error =
   | Boundary_in_payload
     (** The boundary's delimiter ["--" ^ boundary] occurs inside the JSON
         payload or a file, where it would end the part early. *)
+
+val document_timeout_sec : ?timeout_sec:float -> document -> (float, error) result
+(** Positive finite per-attempt deadline. Multipart documents use the
+    runtime file upload timeout, JSON uses the HTTP request timeout. *)
 
 val build_document_request :
   token:string -> document -> string * (string * string) list * string

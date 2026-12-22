@@ -61,3 +61,21 @@ let bot_token_opt () =
   | Enabled -> fst (raw_token_with_source ())
   | Disabled | Invalid_configuration _ -> None
 ;;
+
+let download_deadline_store_name = "MASC_DISCORD_FILE_DOWNLOAD_DEADLINE_SEC"
+let download_deadline_toml_key = Runtime_toml_namespace.path Discord_files "download_deadline_sec"
+
+let download_deadline_sec () =
+  get_float
+    ~default:(Shipped_runtime_toml.float download_deadline_toml_key)
+    download_deadline_store_name
+;;
+
+let upload_timeout_store_name = "MASC_DISCORD_FILE_UPLOAD_TIMEOUT_SEC"
+let upload_timeout_toml_key = Runtime_toml_namespace.path Discord_files "upload_timeout_sec"
+
+let upload_timeout_sec () =
+  get_float
+    ~default:(Shipped_runtime_toml.float upload_timeout_toml_key)
+    upload_timeout_store_name
+;;

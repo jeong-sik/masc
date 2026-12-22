@@ -21,6 +21,11 @@ from models import (
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 
 
+# Both the repeat interval and a station window count these recorded starts.
+_NOTICE_START = "p.slot IS NULL AND p.category IN ('bumper','promo')"
+_LAST_BOOKING = "SELECT max(slot) FROM station_plays WHERE channel=:channel"
+
+
 class ReadingsStoreMixin:
     # ---- Readings ----
 
@@ -419,10 +424,26 @@ class ReadingsStoreMixin:
         ).fetchone()
         return row[0] if row else None
 
-    def last_station_slot(self, channel: str) -> float | None:
-        return self.db.execute(
-            "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),
-        ).fetchone()[0]
+    def last_station_slot(self, channel: str, *, window: tuple[int, int] | None = None) -> float | None:
+        """Include service in the current station window, even by an unslotted notice.
+
+        A late campaign can also serve the current window although its recorded
+        slot is earlier. The first instant counts. Inspect both facts in one
+        SQLite snapshot without changing a spot's actual booking or its rest.
+        """
+        if window is None:
+            return self.db.execute(_LAST_BOOKING, {"channel": channel}).fetchone()[0]
+        start, end = window
+        last, started = self.db.execute(
+            f"""SELECT ({_LAST_BOOKING}), EXISTS (
+                SELECT 1 FROM segments s JOIN station_plays p ON p.segment_id=s.id
+                WHERE s.channel=:channel AND s.started_at>=:start AND s.started_at<:end
+                  AND (p.slot IS NOT NULL OR ({_NOTICE_START})))""",
+            {"channel": channel, "start": start, "end": end},
+        ).fetchone()
+        if started and (last is None or start > last):
+            return start
+        return last
 
     def reserved_seconds(self, channel: str, *, excluding: Sequence[str] = ()) -> float:
         where, args = self._queued(channel, excluding)
@@ -431,15 +452,16 @@ class ReadingsStoreMixin:
     def recent_notices(self, channel: str, since: float) -> set[str]:
         """Count starts on the station clock, even if a notice was skipped."""
         return {r[0] for r in self.db.execute(
-            """SELECT s.audio_file FROM segments s JOIN station_plays p ON s.id=p.segment_id
-                 WHERE s.channel=? AND s.started_at>? AND p.slot IS NULL
-                   AND p.category IN ('bumper','promo')""", (channel, since),
+            f"""SELECT s.audio_file FROM segments s JOIN station_plays p ON s.id=p.segment_id
+                  WHERE s.channel=? AND s.started_at>? AND {_NOTICE_START}""", (channel, since),
         )}
 
     def recent_timed_starts(self, channel: str, since: float) -> dict[str, float]:
+        # Drive the join from the bounded rest window on idx_segments_started.
         return dict(self.db.execute(
-            """SELECT s.audio_file, max(s.started_at) FROM station_plays p JOIN segments s ON s.id=p.segment_id
-                 WHERE p.channel=? AND p.slot IS NOT NULL AND s.started_at>? GROUP BY s.audio_file""",
+            """SELECT s.audio_file, max(s.started_at) FROM segments s JOIN station_plays p ON p.segment_id=s.id
+                 WHERE s.channel=? AND s.started_at>? AND p.channel=s.channel AND p.slot IS NOT NULL
+                 GROUP BY s.audio_file""",
             (channel, since),
         ))
 

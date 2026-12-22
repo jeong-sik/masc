@@ -40,7 +40,7 @@ from programme_music import MusicKind
 from reading_clock import ReadingCue, ReadingEnd, next_cue
 from readings import Book, Readings
 from song_rotation import expand, used_in_rotation
-from station_breaks import PreparedBreak, StationClip
+from station_breaks import PreparedBreak, StationClip, StationService
 from voice import HandoverTone, voice_stamp
 
 LOG = logging.getLogger("radio.air")
@@ -943,13 +943,13 @@ class AirPlayoutMixin:
             limit = min(limit, now + panel_lead)
         # A late campaign can come off its repeat limit inside the current
         # booked window. The next hourly minute alone would miss that cut.
-        recent = self.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds)
-        if recent:
+        service = StationService(self.store, ch.id, st, now)
+        if service.recent:
             missed = self.breaks.missed_opening(
                 StationClip("", "", cue.filename, min(cue.seconds, limit - now), None),
                 channel=ch.id, now=now, tz=st.tz(), window=st.timed_window_seconds, rest=st.timed_rest_seconds,
                 remaining=end - now if ch.shows else None,
-                last_slot=self.store.last_station_slot(ch.id), recent_timed=recent,
+                last_slot=service.served, recent_timed=service.recent,
             )
             if missed and now < missed.earliest < limit:
                 limit = missed.earliest

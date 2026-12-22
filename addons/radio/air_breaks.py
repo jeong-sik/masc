@@ -57,8 +57,8 @@ from station_breaks import (
     PreparedBreak,
     StationBreaks,
     StationClip,
+    StationService,
     TimedOpening,
-    timed_slot,
 )
 from voice import voice_stamp
 
@@ -463,25 +463,24 @@ class AirBreaksMixin:
                                              station_revision=st.revision)
 
     def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float, *,
-                        observe: bool = False) -> set[str] | None:
+                        observe: bool = False, service: StationService | None = None) -> set[str] | None:
         """The notices that must not start now."""
         if st.timed_minutes:
             if not self.breaks:
                 return None
-            slot = timed_slot(st.timed_minutes, now, st.tz(), st.timed_window_seconds)
-            if slot is not None:
-                before = math.nextafter(slot, -math.inf)
-                if (not self.store.recent_notices(ch.id, before) and not self.store.recent_timed_starts(ch.id, before)
-                        and not self.reserve.has_due_spot(self, ch, now, None, observe=observe)):
-                    return None
+            service = service or StationService(self.store, ch.id, st, now)
+            if service.open and not self.reserve.has_due_spot(
+                    self, ch, now, None, observe=observe, service=service):
+                return None
             return {clip.filename for clip in self.breaks.short}
         if st.notice_repeat_seconds:
             return self.store.recent_notices(ch.id, now - st.notice_repeat_seconds)
         return None
 
-    def _notice_due(self, ch: ChannelConfig, st: StationConfig, now: float) -> bool:
-        """An unused window gives its notice the next cut, ahead of a song that would run past it."""
-        return bool(st.timed_minutes) and self._recent_notices(ch, st, now) is None
+    def _notice_due(self, ch: ChannelConfig, st: StationConfig, now: float, *,
+                    service: StationService | None = None) -> bool:
+        """Give a free notice its cut before a song that could run past it."""
+        return bool(st.timed_minutes) and self._recent_notices(ch, st, now, service=service) is None
 
     def _review_waits_for_notice(self, ch: ChannelConfig, st: StationConfig, question: dict,
                                  now: float, lead: float, *, observe: bool = False) -> bool:
@@ -626,12 +625,12 @@ class AirBreaksMixin:
                                recent_notices=self._recent_notices(ch, st, now), for_start=for_start)
         opening = None
         # The window's notice goes first only if this channel has one that fits now.
-        notice_due = (not timed_only and not missed_answer and self._notice_due(ch, st, now)
+        service = StationService(self.store, ch.id, st, now)
+        notice_due = (not timed_only and not missed_answer and self._notice_due(ch, st, now, service=service)
                       and any(reel.notices(ch.id, now, tz, remaining=left, allow_cut=True)))
         if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = self._booking_room(ch, now, slot_end, queued=bool(queued))
-            last_slot = self.store.last_station_slot(ch.id)
-            recent = self.store.recent_timed_starts(ch.id, now - st.timed_rest_seconds)
+            last_slot, recent = service.served, service.recent
             spots = reel.due_spots(ch.id, remaining=space, now=now, tz=tz, window=st.timed_window_seconds,
                                    last_slot=last_slot, recent=recent)
             timed = reel.choose_spot(ch.id, spots, preferred)
@@ -658,7 +657,7 @@ class AirBreaksMixin:
             if timed_only:
                 return None
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
-                               recent_notices=self._recent_notices(ch, st, now), for_start=for_start)
+                               recent_notices=self._recent_notices(ch, st, now, service=service), for_start=for_start)
         if not timed_only:
             # Check actual starts, including after restart or an interrupted
             # announcement. Keep music as a last resort if no notice can air.
@@ -687,7 +686,7 @@ class AirBreaksMixin:
                         held = expand(self.store, st, self.pending_music(ch.id, now), set()).originals
                     clip = reel.select(ch.id, music=music, remaining=room if music else left, now=now, tz=tz,
                                        preferred=preferred,
-                                       recent_notices=None if music else self._recent_notices(ch, st, now),
+                                       recent_notices=None if music else self._recent_notices(ch, st, now, service=service),
                                        played_at=played_at, held=held, opening=window, for_start=for_start)
                     if clip:
                         return clip

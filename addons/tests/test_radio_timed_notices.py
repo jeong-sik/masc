@@ -1,5 +1,6 @@
 """One station notice at each booked minute. Songs cover a quiet presenter in between."""
 import asyncio
+from dataclasses import replace
 from datetime import datetime
 import hashlib
 from pathlib import Path
@@ -17,7 +18,7 @@ from clock_model import Deadline, Head
 from clock_state import world
 from models import AskState, SegmentKind, SegmentStatus, TrackSource
 from script_desk import State, Verdict
-from station_breaks import Rotation, StationBreaks, StationClip
+from station_breaks import Rotation, StationBreaks, StationClip, StationService
 from store import RadioStore
 
 STEP_SECONDS = 5
@@ -726,6 +727,88 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         self.assertEqual(self.store.current_segment()["id"], second["id"])
         self.assertIs(reading.world.head, Head.READY)
         self.assertFalse(reading.asked_ahead)
+
+    async def test_notice_serves_a_panel_window_even_when_the_campaign_rest_ends(self):
+        await self.waiting_panel(review=True)
+        station = self.config.station
+        # Previous campaign started one minute into its own window. The
+        # current one is open, but the campaign is still resting at this cut.
+        slot = _kst_ts(16, 30)
+        previous = slot - station.timed_rest_seconds
+        play = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", duration=9,
+                                          audio_file="campaign.mp3", now=previous)
+        self.store.record_station_play(self.store.start_segment(play["id"], previous + 60),
+                                       "campaign", previous, None)
+        self.store.finish_segment(play["id"], now=previous + 69)
+        await self.air.tick()
+        notice = self.store.current_segment()
+        self.assertEqual(notice["audio_file"], "station-bumper.mp3")
+        self.now = notice["ends_at"]
+        self.store.finish_segment(notice["id"], now=self.now)
+        self.assertGreaterEqual(self.now, slot + 60)
+        self.assertEqual(self.observe().served, slot)
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment())
+        self.assertEqual(self.store.last_station_slot("main"), previous)
+
+    def record_start(self, at, *, slot=None):
+        category, name = ("bumper", "station-bumper.mp3") if slot is None else ("campaign", "campaign.mp3")
+        item = self.store.enqueue_segment(kind=SegmentKind.SPOT, speaker="station", duration=10,
+                                          audio_file=name, now=at)
+        self.store.record_station_play(self.store.start_segment(item["id"], at), category, slot, None)
+        self.store.finish_segment(item["id"], now=at + 10)
+
+    def test_other_windows_do_not_consume_an_earlier_notice(self):
+        self.use(timed_minutes=[0, 30], timed_rest_seconds=0)
+        self.now = _kst_ts(16, 30)
+        self.reel()
+        self.campaign()
+
+        def has_campaign():
+            return self.air.reserve.has_due_spot(self.air, self.member, self.now + 60, None, observe=True)
+
+        later = self.now + self.config.station.timed_window_seconds
+        for at in (_kst_ts(17, 0), later):
+            with self.subTest(seconds=at - self.now):
+                self.record_start(at)
+                self.assertTrue(has_campaign())
+        # A correction inside this very window cannot cause a second start.
+        self.record_start(later - 1)
+        self.assertFalse(has_campaign())
+
+    def test_a_later_booking_still_fences_earlier_minutes(self):
+        self.use(timed_minutes=[0, 30], timed_rest_seconds=0)
+        self.now = _kst_ts(16, 30)
+        self.reel()
+        self.campaign()
+        future = _kst_ts(17, 0)
+        self.record_start(future, slot=future)
+        self.assertFalse(self.air.reserve.has_due_spot(self.air, self.member, self.now, None, observe=True))
+        self.assertEqual(self.observe().served, future)
+
+    def test_a_timezone_gap_can_shorten_the_first_window(self):
+        self.use(timed_minutes=[30, 59])
+        st = replace(self.config.station, timezone="Australia/Lord_Howe")
+        before = datetime(2026, 10, 4, 1, 59, tzinfo=st.tz()).timestamp()
+        after = datetime(2026, 10, 4, 2, 30, tzinfo=st.tz()).timestamp()
+        self.assertEqual(after - before, 60)
+        self.record_start(after)
+        self.assertTrue(StationService(self.store, "main", st, before).open)
+        self.assertFalse(StationService(self.store, "main", st, after).open)
+
+    def test_filling_a_notice_window_consumes_only_the_station_minute(self):
+        self.use(timed_minutes=[30], timed_rest_seconds=0)
+        self.now = _kst_ts(16, 30)
+        self.reel()
+        self.campaign()
+        self.record_start(self.now)
+        self.now += 11
+
+        def has_campaign():
+            return self.air.reserve.has_due_spot(self.air, self.member, self.now, None, observe=True)
+        self.assertFalse(has_campaign())
+        self.use(timed_minutes=[], timed_rest_seconds=0)
+        self.assertTrue(has_campaign())
 
     async def test_individual_booking_uses_the_clip_minute_and_recorded_start(self):
         self.configure(before_panel=True)

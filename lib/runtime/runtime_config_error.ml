@@ -255,7 +255,14 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
              floor
              Runtime_toml_orders.max_context_key
        }
-     | Request_refused reason -> { path; message = reason })
+     | Request_refused reason ->
+       { path =
+           key
+             (match step.effort with
+              | Some _ -> Runtime_toml_orders.effort_key
+              | None -> Runtime_toml_orders.thinking_key)
+       ; message = reason
+       })
 ;;
 
 let lines_of_errors errors =

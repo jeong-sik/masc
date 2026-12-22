@@ -53,13 +53,12 @@ accepted_reasoning_efforts = ["low", "high"]
 
 let with_catalog test () =
   let previous = Llm_provider.Catalog_snapshot.current () in
-  let models =
-    match Llm_provider.Model_catalog.of_toml_string ~source:"order admission" catalog with
-    | Ok models -> models
-    | Error detail -> fail detail
-  in
-  Llm_provider.Catalog_snapshot.publish
-    (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
+  (match Llm_provider.Model_catalog.of_toml_string ~source:"order admission" catalog with
+   | Error detail -> fail detail
+   | Ok models ->
+     (match Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some models) ~providers:None with
+      | Error error -> fail (Llm_provider.Catalog_snapshot.error_to_string error)
+      | Ok snapshot -> Llm_provider.Catalog_snapshot.publish snapshot));
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous) test
 ;;
 
@@ -181,7 +180,7 @@ let test_a_fault_names_its_step () =
   refuse "an effort the API's model does not take" ~path:(at ".effort") (wired ^ {|, effort = "medium"|});
   refuse
     "reasoning turned off on a wire whose levels do not include it"
-    ~path:(at "")
+    ~path:(at ".effort")
     (wired ^ {|, effort = "none"|});
   check
     (list string)
@@ -189,6 +188,43 @@ let test_a_fault_names_its_step () =
     [ "runtime.orders.main.steps.1.model"; "runtime.orders.main.steps.2.effort" ]
     (refused
        (config [ {|service = "claude-code", model = "unheard-of"|}; short ^ {|, effort = "high"|} ]))
+;;
+
+(* A switch goes out with the request or the step is refused, and the refusal
+   says which key of the model would let it. *)
+let test_a_switch_nobody_can_send () =
+  let refuse label ~saying ?(facts = "") step =
+    match load (Printf.sprintf "%s%s" (config [ roomy; step ]) facts) with
+    | Error (Runtime_config_error.Orders_refused [ refusal ]) ->
+      let { path; message } : Runtime_toml.parse_error =
+        Runtime_config_error.error_of_order_refusal refusal
+      in
+      check string label (at ".thinking") path;
+      check bool (label ^ ": " ^ message) true (String_util.contains_substring message saying)
+    | Error failure -> failf "%s: refused for another reason: %s" label (describe failure)
+    | Ok _ -> failf "%s was accepted" label
+  in
+  let off = {|service = "own", model = "thinker", thinking = false|} in
+  let thinker = "\n[runtime.services.own.models.thinker]\nmax-context = 65536\ntools-support = true\n" in
+  refuse
+    "a model nobody says reasons"
+    ~saying:"thinking-support in [runtime.services.own.models.thinker]"
+    ~facts:thinker
+    off;
+  refuse
+    "a model with no way to stop"
+    ~saying:"thinking-control-format in [runtime.services.own.models.thinker.capabilities]"
+    ~facts:(thinker ^ "thinking-support = true\n")
+    off;
+  check
+    (list (pair string int))
+    "a model with one"
+    [ "own.thinker-thinking-false", 65536 ]
+    (windows
+       (config [ off ]
+        ^ thinker
+        ^ "thinking-support = true\n[runtime.services.own.models.thinker.capabilities]\n\
+           thinking-control-format = \"chat-template-kwargs\"\n"))
 ;;
 
 (* The client's own flags bound what a step may ask, with a row for the model
@@ -300,6 +336,7 @@ let () =
       , [ case "each service has its own window" test_each_service_has_its_own_window
         ; case "a fault names its step" test_a_fault_names_its_step
         ; case "a step is judged before its account comes" test_a_step_is_judged_before_its_account_comes
+        ; case "a switch nobody can send" test_a_switch_nobody_can_send
         ; case "Claude Code has levels of its own" test_claude_code_has_levels_of_its_own
         ; case "an ACP step waits for its session" test_an_acp_step_waits_for_its_session
         ; case "a binding keeps to the client's window" test_a_binding_keeps_to_the_client's_window

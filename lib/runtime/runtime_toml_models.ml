@@ -3,6 +3,7 @@ open Runtime_toml_providers
 
 (* --- Layer 2: Models --- *)
 
+let thinking_control_format_key = "thinking-control-format"
 let thinking_control_token_key = "thinking-control-token"
 
 let exact_non_empty_string_opt_field ~(path : string) (tbl : Otoml.t) (key : string)
@@ -81,7 +82,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
   =
   let keys =
     [ Runtime_number_key.(name Max_output_tokens)
-    ; "thinking-control-format"
+    ; thinking_control_format_key
     ; thinking_control_token_key
     ; "anthropic-thinking-control"
     ; "accepted-reasoning-efforts"
@@ -192,7 +193,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
   in
   let thinking_control_format_result =
     match
-      ( typed_find "a string" path tbl "thinking-control-format" Otoml.get_string
+      ( typed_find "a string" path tbl thinking_control_format_key Otoml.get_string
       , exact_non_empty_string_opt_field ~path tbl thinking_control_token_key )
     with
     | Error errs, _ | _, Error errs -> Error errs
@@ -290,7 +291,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
     ; supports_parallel_tool_calls
     ; thinking_control_format
     ; declared_thinking_control_format =
-        (match Otoml.find_opt tbl Fun.id [ "thinking-control-format" ] with
+        (match Otoml.find_opt tbl Fun.id [ thinking_control_format_key ] with
          | None -> None
          | Some _ -> Some thinking_control_format)
     ; accepted_reasoning_efforts

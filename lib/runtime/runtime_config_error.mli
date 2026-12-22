@@ -114,7 +114,8 @@ type step_fault =
       ; floor : int
       }
   | Request_refused of string
-      (** Request admission's own reason, for the thinking the step states. *)
+      (** Why no request can carry the thinking the step states, and the key
+          that would let it. *)
 
 type order_refusal =
   | Service_table_unknown of Runtime_service.t

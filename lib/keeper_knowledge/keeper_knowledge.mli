@@ -5,7 +5,9 @@
     what an answer changes, what a turn receives and whether a store holds
     together. They name people, sources and rows by number and know an item's
     words only by their length. This module gives them the numbers and puts
-    the names and the words back. *)
+    the names and the words back.
+
+    A person's name here is an id that nobody else has, not a display name. *)
 
 (** One line of words: not blank, no line break. *)
 type text = private string

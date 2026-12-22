@@ -87,13 +87,18 @@ let transaction db ~start f =
 
 let version = 1
 
-(* An item is active while [ended_in], the answer that ended it, is NULL.
-   [superseded_by] tells one that another took over from one that was
-   retracted. The next item's id, the number of answers and the place in the
-   turn log follow from the last rows, so no column repeats them. *)
+(* [store] holds one random id, because another store can later lie at the
+   same path. An item is active while [ended_in], the answer that ended it,
+   is NULL. [superseded_by] tells one that another took over from one that
+   was retracted. The next item's id, the number of answers and the place in
+   the turn log follow from the last rows, so no column repeats them. *)
 let schema =
   Printf.sprintf
     {|
+CREATE TABLE store (
+  id TEXT NOT NULL
+) STRICT;
+INSERT INTO store VALUES (lower(hex(randomblob(16))));
 CREATE TABLE answers (
   number INTEGER PRIMARY KEY CHECK (number >= 0),
   at REAL NOT NULL,
@@ -295,18 +300,37 @@ let read_store db ~among values =
   Ok { K.next_id; answers; read_to; items }
 ;;
 
+type position =
+  { id : string
+  ; answers : int
+  }
+
+let position_of db (store : K.store) =
+  let* ids = select db "SELECT id FROM store" [] (fun row -> words row.(0)) in
+  match ids with
+  | [ id ] -> Ok { id; answers = store.answers }
+  | [] | _ :: _ :: _ -> Error (Refused "it does not have one id")
+;;
+
+let read_whole db =
+  let* store = read_store db ~among:every_item [] in
+  let* position = position_of db store in
+  Ok (position, store)
+;;
+
 let int n = Data.INT (Int64.of_int n)
 let optional_int = Option.fold ~none:Data.NULL ~some:int
 let optional_text = Option.fold ~none:Data.NULL ~some:(fun text -> Data.TEXT text)
 
-let add_evidence db id ~from evidence =
+let add_evidence db id evidence =
   each
-    (fun (place, { K.row; private_to }) ->
+    (fun { K.row; private_to } ->
        run
          db
-         "INSERT INTO evidence VALUES (?, ?, ?, ?)"
-         [ int id; int place; Data.TEXT row; optional_text private_to ])
-    (List.mapi (fun offset evidence -> from + offset, evidence) evidence)
+         {|INSERT INTO evidence
+SELECT ?1, ifnull(max(place) + 1, 0), ?2, ?3 FROM evidence WHERE item = ?1|}
+         [ int id; Data.TEXT row; optional_text private_to ])
+    evidence
 ;;
 
 let add_item db ({ id; kind; scope; binding; text; evidence; status } : K.item) =
@@ -326,7 +350,7 @@ let add_item db ({ id; kind; scope; binding; text; evidence; status } : K.item) 
       ; optional_int ended_in
       ]
   in
-  add_evidence db id ~from:0 evidence
+  add_evidence db id evidence
 ;;
 
 (* The laws keep an item's kind, scope and binding, and add evidence only at
@@ -343,8 +367,7 @@ let change_item db (before : K.item) (after : K.item) =
       ; int after.id
       ]
   in
-  let had = List.length before.evidence in
-  add_evidence db after.id ~from:had (List.drop had after.evidence)
+  add_evidence db after.id (List.drop (List.length before.evidence) after.evidence)
 ;;
 
 let write_items db (before : K.store) (after : K.store) =
@@ -374,39 +397,51 @@ let write_answer db ~number ~at ~read_to operations =
 let close db = ignore (Sql.db_close db : bool)
 let unavailable result = Result.map_error (fun detail -> Unavailable detail) result
 
+(* With a rollback journal the store is one file between two answers. A
+   write-ahead log can stay beside the file, and when the file is deleted or
+   put back from a copy, SQLite adds the log's old rows to the next one. *)
+let journal = Sqlite_file.Delete
+
 let reading t f =
   guard (fun () ->
-    let* db = unavailable (Sqlite_file.open_reader (Owned Wal) t.path) in
+    let* db = unavailable (Sqlite_file.open_reader (Owned journal) t.path) in
     Fun.protect
       ~finally:(fun () -> close db)
       (fun () -> transaction db ~start:"BEGIN" (fun () -> f db)))
 ;;
 
-let writing t f =
+let writing ?mode path f =
   guard (fun () ->
-    let db = Sql.db_open ~mode:`NO_CREATE t.path in
+    let db = Sql.db_open ?mode path in
     Fun.protect
       ~finally:(fun () -> close db)
       (fun () ->
          let* () = unavailable (Sqlite_file.configure_lock_wait db) in
-         let* () = exec db "PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL" in
+         (* Deleting the journal is the commit. EXTRA syncs that too. *)
+         let* () = exec db "PRAGMA foreign_keys = ON; PRAGMA synchronous = EXTRA" in
+         let* () =
+           Sqlite_file.set_journal db journal
+           |> Result.map_error Sqlite_file.journal_error_to_string
+           |> unavailable
+         in
          transaction db ~start:"BEGIN IMMEDIATE" (fun () -> f db)))
 ;;
 
-let read t = reading t (fun db -> read_store db ~among:every_item [])
+let read t = reading t read_whole
 
 type outcome =
   | Committed
   | Rejected of (int * K.refusal) list
   | Moved
 
-let commit t ~at ~answers ~capacity ~source_state question operations =
-  writing t (fun db ->
+let commit t ~at position ~capacity ~source_state question operations =
+  writing ~mode:`NO_CREATE t.path (fun db ->
     let shown = `List (List.map (fun id -> `Int id) question.K.shown) in
     let* before =
       read_store db ~among:items_of_an_answer [ Data.TEXT (Yojson.Safe.to_string shown) ]
     in
-    if before.answers <> answers
+    let* now = position_of db before in
+    if now <> position
     then Ok Moved
     else (
       match K.commit ~capacity ~source_state question before operations with
@@ -448,51 +483,19 @@ let answers t =
       Ok { number = answer; at; read_to; operations = operations answer }))
 ;;
 
-let make staged =
-  let db = Sql.db_open ~mode:`NO_CREATE staged in
-  let journal mode =
-    Sqlite_file.set_journal db mode
-    |> Result.map_error (fun error -> Unavailable (Sqlite_file.journal_error_to_string error))
-  in
-  Fun.protect
-    ~finally:(fun () -> close db)
-    (fun () ->
-       let* () = journal Delete in
-       let* () = exec db "PRAGMA synchronous = FULL" in
-       let* () = transaction db ~start:"BEGIN IMMEDIATE" (fun () -> exec db schema) in
-       journal Wal)
-;;
-
-let sync path =
-  let fd = Unix.openfile path [ O_RDONLY; O_CLOEXEC ] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
-;;
-
-(* The file gets its name once it is complete, so a crash leaves no store or
-   an empty one. If another opener was first, its file stays. *)
-let publish path =
-  let directory = Filename.dirname path in
-  let staged = Filename.temp_file ~temp_dir:directory (Filename.basename path ^ ".") ".new" in
-  Fun.protect
-    ~finally:(fun () ->
-      (* Once renamed there is nothing to remove. *)
-      try Sys.remove staged with
-      | Sys_error _ -> ())
-    (fun () ->
-       let* () = make staged in
-       sync staged;
-       (try Fs_compat.rename_noreplace staged path with
-        | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-       sync directory;
-       Ok ())
-;;
-
-let check_version db =
+(* SQLite has just made a file that was missing, and a crash can leave one
+   empty. Beside an empty file SQLite deletes the journal of an earlier one
+   instead of applying it. The mode is set before the file holds a row. *)
+let make_if_empty db path =
   let* found = select db "PRAGMA user_version" [] (fun row -> number row.(0)) in
-  let* journal = select db "PRAGMA journal_mode" [] (fun row -> words row.(0)) in
-  if found = [ version ] && journal = [ "wal" ]
+  let* tables = select db "SELECT count(*) FROM sqlite_schema" [] (fun row -> number row.(0)) in
+  if found = [ version ]
   then Ok ()
-  else Error (Refused (Printf.sprintf "it is not version %d with a WAL journal" version))
+  else if found = [ 0 ] && tables = [ 0 ]
+  then (
+    Unix.chmod path 0o600;
+    exec db schema)
+  else Error (Refused (Printf.sprintf "it is not version %d" version))
 ;;
 
 let check_references db =
@@ -503,16 +506,11 @@ let check_references db =
 ;;
 
 let open_ ~path =
-  guard (fun () ->
-    let* () = if Sys.file_exists path then Ok () else publish path in
-    let t = { path } in
-    (* A writer opens it first: the SQLite of macOS opens a WAL file
-       read-only only after a writer has made the files beside it. *)
-    let* store =
-      writing t (fun db ->
-        let* () = check_version db in
-        let* () = check_references db in
-        read_store db ~among:every_item [])
-    in
-    if K.valid store then Ok t else Error (Refused "its items do not hold together"))
+  let* (_ : position), store =
+    writing path (fun db ->
+      let* () = make_if_empty db path in
+      let* () = check_references db in
+      read_whole db)
+  in
+  if K.valid store then Ok { path } else Error (Refused "its items do not hold together")
 ;;

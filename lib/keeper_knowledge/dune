@@ -12,7 +12,7 @@
  (wrapped false)
  (private_modules keeper_knowledge_laws)
  (flags (:standard -open Masc_sqlite3))
- (libraries masc.sqlite_file masc.fs_compat unix yojson)
+ (libraries masc.sqlite_file unix yojson)
  (preprocess
   (per_module
    ((pps ppx_deriving_yojson) keeper_knowledge))))

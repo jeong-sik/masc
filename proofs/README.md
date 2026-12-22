@@ -332,7 +332,8 @@ when an item stops applying, and what a turn receives
 The extraction is private to `lib/keeper_knowledge`, which offers
 `commit_answer`, `recall`, `valid` and `in_effect` with names in place of
 numbers. `test_keeper_knowledge_store` gives random answers to the SQLite
-store and to the extraction in memory and compares the two after each.
+store and to `Keeper_knowledge.commit`, which runs the extraction on the
+whole store in memory, and compares the two after each.
 [Lifecycle composition](keeper_knowledge/Composition.v) connects recall to
 the decisions that complete, return or cancel a Task and reopen a Goal.
 It assumes the host uses the resulting state for the right source. A

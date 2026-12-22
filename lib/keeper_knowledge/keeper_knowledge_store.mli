@@ -16,27 +16,30 @@ type error =
 
 val error_to_string : error -> string
 
-(** The store in the file at [path]. A missing file is made, with an empty
-    store that only the file's owner can read. *)
+(** The store in the file at [path]. A file that is missing or empty becomes
+    an empty store that only the file's owner can read. *)
 val open_ : path:string -> (t, error) result
 
-val read : t -> (Keeper_knowledge.store, error) result
+(** Which store was read, and after how many answers. *)
+type position
+
+val read : t -> (position * Keeper_knowledge.store, error) result
 
 type outcome =
   | Committed
   | Rejected of (int * Keeper_knowledge.refusal) list
   | Moved
-  (** Another answer was committed after the question was made, so this one
-      is not applied. *)
+  (** The position is no longer the store's: another answer was committed,
+      or another store lies at its path. This answer is not applied. *)
 
-(** Applies the answer to a question made when [answers] answers were
-    committed. Each commit adds one, also one without operations, so the
-    same count means the same items and the same place in the turn log. [at]
-    is the time to record. *)
+(** Applies the answer to a question made from the store that was read at
+    the position. Each commit moves it, also one without operations. [at] is
+    the time to record. After [Unavailable] the answer may have been kept;
+    {!read} tells. *)
 val commit
   :  t
   -> at:float
-  -> answers:int
+  -> position
   -> capacity:(Keeper_knowledge.scope -> int)
   -> source_state:(Keeper_knowledge.source -> Keeper_knowledge.source_state)
   -> Keeper_knowledge.question

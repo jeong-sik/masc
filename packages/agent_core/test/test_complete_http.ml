@@ -7088,17 +7088,31 @@ let test_ambiguous_ollama_model () =
 ;;
 
 let test_terminal_response_model () =
-  let body = {|event: response.created
+  let body progress = {|event: response.created
 data: {"type":"response.created","response":{"id":"resp-1","status":"in_progress"}}
 
-|} ^ responses_sse_frame_text_delta "ok" ^
+|} ^ progress ^ responses_sse_frame_text_delta "ok" ^
     {|event: response.completed
 data: {"type":"response.completed","response":{"id":"resp-1","model":"terminal","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"output_tokens":3}}}
 
 |} in
-  exercise_token_usage ~models:(Some "terminal", None) true "Responses terminal model"
-    (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
-    body [ None, Some 3 ]
+  let exercise label progress observed =
+    exercise_token_usage ~models:(observed, None) true label
+      (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+      (body progress) [ None, Some 3 ]
+  in
+  let progress status id model =
+    Printf.sprintf
+      {|event: response.%s
+data: {"type":"response.%s","response":{"id":"%s","model":"%s","status":"%s","usage":{"input_tokens":42}}}
+
+|} status status id model status
+  in
+  exercise "Responses terminal model" "" (Some "terminal");
+  exercise "progress conflict" (progress "in_progress" "resp-1" "other") None;
+  exercise "queued conflict" (progress "queued" "resp-1" "other") None;
+  exercise "matching progress" (progress "in_progress" "resp-1" "terminal") (Some "terminal");
+  exercise "unrelated progress" (progress "in_progress" "other-id" "other") (Some "terminal")
 ;;
 
 let test_split_gemini_usage () =

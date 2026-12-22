@@ -18,6 +18,7 @@ val parse_sse_events : string option -> string -> sse_event list
     [ephemeral_1h_input_tokens]), a follow-up [MessageDelta] carrying only
     [cache_write_lifetime] accompanies [MessageStart] so stream telemetry
     retains the wire-reported TTL. *)
+
 val emit_synthetic_events : api_response -> (sse_event -> unit) -> unit
 (** Preserves exact inline Chat content replay through the synthetic stream.
     Native Chat inline streams emit a terminal InlineContentReplay witness;
@@ -111,9 +112,12 @@ val openai_sse_parse_result_to_events
     have their own event family. [on_terminal] receives the original terminal
     data when the event, status and ID agree with the stream's created response.
     With this callback, a terminal without that evidence yields a parse failure.
-    [on_usage_json] receives the decoded response used for the terminal usage. *)
+    [on_usage_json] observes creation and terminal usage. [on_model_json]
+    additionally sees progress payloads tied to this response's id and
+    status. Progress counters never update usage. *)
 val responses_sse_to_events
-  :  ?on_usage_json:(Yojson.Safe.t -> unit)
+  :  ?on_model_json:(Yojson.Safe.t -> unit)
+  -> ?on_usage_json:(Yojson.Safe.t -> unit)
   -> ?on_terminal:(string -> unit)
   -> openai_stream_state
   -> string option

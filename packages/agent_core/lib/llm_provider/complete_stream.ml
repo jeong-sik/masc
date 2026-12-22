@@ -599,10 +599,6 @@ let complete_stream_http
       let on_usage_json json =
         observed_usage := Usage.observe http_codec !observed_usage json
       in
-      let on_responses_json json =
-        on_model_json json;
-        on_usage_json json
-      in
       let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
       let ollama_reading = ref (None, None) in
       let on_ollama_usage json ~usage ~cache_read =
@@ -1131,7 +1127,7 @@ let complete_stream_http
                                     ]
                                   , None ))
                              | Provider_http_codec.Openai_responses ->
-                               let events = Streaming.responses_sse_to_events ~on_usage_json:on_responses_json
+                               let events = Streaming.responses_sse_to_events ~on_model_json ~on_usage_json
                                  ?on_terminal:on_responses_terminal (get_state ()) event_type data in
                                observe_wire_chunk data;
                                events

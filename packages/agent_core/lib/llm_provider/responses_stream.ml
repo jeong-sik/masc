@@ -539,7 +539,8 @@ let responses_capture_terminal_outputs state emit response =
        |> List.map snd))
 ;;
 
-let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_state) event_type data_str
+let responses_sse_to_events ?on_model_json ?on_usage_json ?on_terminal
+    (state : openai_stream_state) event_type data_str
   : sse_event list * Telemetry_event.t option
   =
   (* The Responses API delivers its terminal status via a [response.completed]
@@ -561,8 +562,21 @@ let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_s
       let events = ref [] in
       let emit evt = events := evt :: !events in
       let parse_failed reason = emit (SSEParseFailed { raw = data_str; reason }) in
+      let observe_model response = Option.iter (fun observe -> observe response) on_model_json in
+      let observe_progress expected =
+        match on_model_json, state.responses_response_id with
+        | None, _ | Some _, None -> ()
+        | Some _, (Some _ as prior_id) ->
+          (match Responses_lifecycle.event_response ~event:evt_type ~prior_id json with
+           | Ok (response, observed, _) when observed.status = expected -> observe_model response
+           | Ok _ | Error _ -> ())
+      in
+      let observe_usage response =
+        observe_model response;
+        Option.iter (fun observe -> observe response) on_usage_json
+      in
       let emit_terminal response =
-        Option.iter (fun observe -> observe response) on_usage_json;
+        observe_usage response;
         emit
           (MessageDelta
              { stop_reason =
@@ -601,7 +615,7 @@ let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_s
           | Ok id ->
             state.responses_response_id <- id;
             let response = json |> member "response" in
-            Option.iter (fun observe -> observe response) on_usage_json;
+            observe_usage response;
             emit (MessageStart { id = Option.value ~default:"" id
               ; model = Cli_common_json.member_str "model" response
               ; usage = responses_usage_of_response response }))
@@ -770,16 +784,16 @@ let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_s
                  && total_tokens > 0 ->
             emit (PromptProgress (Processing_prompt { response_id; processed_tokens; total_tokens }))
           | _ -> ())
+       | "response.in_progress" -> observe_progress Responses_stop_reason.In_progress
+       | "response.queued" -> observe_progress Responses_stop_reason.Queued
        | "response.generation_progress"
-       | "response.in_progress"
        | "response.image_generation_call.in_progress"
        | "response.image_generation_call.generating"
        | "response.content_part.added"
        | "response.content_part.done"
        | "response.function_call_arguments.done"
        | "response.reasoning_summary_part.added"
-       | "response.reasoning_summary_part.done"
-       | "response.queued" -> ()
+       | "response.reasoning_summary_part.done" -> ()
        | other -> emit (SSEUnknownEventType { event_type = other; raw = data_str }));
       List.rev !events, None
     in

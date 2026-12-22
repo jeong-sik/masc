@@ -1703,18 +1703,19 @@ module Make (Gate : GATE) = struct
       else
         let connector = Channel_gate_slack_state.channel in
         let scope = Keeper_connector_names.Person in
-        match lookup_user_info ~user_id with
-        | Error _ ->
-          (* The name seen before stands in for a lookup that failed. *)
+        let live =
+          match lookup_user_info ~user_id with
+          | Ok info -> Slack_user_directory.label_of_user_info info
+          | Error _ -> None
+        in
+        match live with
+        | Some name ->
+          Keeper_connector_names.remember ~base_dir ~connector ~scope ~id:user_id
+            ~name ();
+          live
+        | None ->
+          (* The name seen before stands in where this lookup names no one. *)
           Keeper_connector_names.recall ~base_dir ~connector ~scope ~id:user_id
-        | Ok info ->
-          let name = Slack_user_directory.label_of_user_info info in
-          Option.iter
-            (fun name ->
-               Keeper_connector_names.remember ~base_dir ~connector ~scope
-                 ~id:user_id ~name ())
-            name;
-          name
     in
     team_of, user_name_of, fun () -> List.rev !missed
   ;;

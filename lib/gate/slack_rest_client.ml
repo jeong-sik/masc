@@ -1125,16 +1125,22 @@ let parse_usergroups_list_response ~status ~body =
             | Some (`List items) ->
               (* A group without an id cannot be looked up, so it is left out;
                  its mention keeps standing as written. *)
+              (* A blank field is no field: an empty handle gives way to the
+                 group's name. *)
+              let field name item =
+                Option.bind (yojson_string_field name item) (fun value ->
+                  if String.equal (String.trim value) "" then None else Some value)
+              in
               Ok
                 (List.filter_map
                    (fun item ->
                       Option.map
                         (fun usergroup_id ->
                            { usergroup_id
-                           ; handle = yojson_string_field "handle" item
-                           ; group_name = yojson_string_field "name" item
+                           ; handle = field "handle" item
+                           ; group_name = field "name" item
                            })
-                        (yojson_string_field "id" item))
+                        (field "id" item))
                    items)
             | Some _ | None -> Error (Other "usergroups must be an array"))
          | _ -> Error (Other "ok=true but response is not an object"))

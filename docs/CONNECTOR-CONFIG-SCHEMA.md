@@ -447,8 +447,9 @@ Slack-specific setup, once for each Keeper's app (`features.agent_view`):
    emoji the workspace added. An app installed without it answers that read
    with `missing_scope`; nothing else needs it.
    `usergroups:read` lets the gateway read the workspace's user groups when
-   the app opens, so a group mention reads as `@handle`. An app installed
-   without it keeps such a mention as Slack wrote it.
+   the app opens, so a group mention reads as `@handle`. The handles are
+   shared by the apps of one base path: a group that none of them has read
+   stays as Slack wrote it.
    `users:read` lets the gateway call `bots.info` (app ID verification) and
    `users.info` (`Slack_user_directory`), which names a
    writer and says whether whoever reacted is a person and from which

@@ -112,7 +112,7 @@ let turn_success_of_stop_reason ~meta = function
    root, but not on who wrote. A post in the conversation reaches every one of
    them, so a member whose writer the Keeper's own posts may not reach is
    chosen over the last one. *)
-let continuation_channel_of_wake ~keeper_name = function
+let wake_conversation = function
   | Keeper_registry.Woken (_ :: _ as payloads) ->
     let routable payload =
       match Keeper_event_queue.continuation_channel_of_payload payload with
@@ -129,18 +129,51 @@ let continuation_channel_of_wake ~keeper_name = function
                   Keeper_continuation_channel.same_conversation channel newest
                 | None -> false)
               older ->
-       let takes_no_posts member =
-         Result.is_error (Keeper_chat_writer.takes_posts ~keeper_name member)
-       in
-       (match List.find_opt takes_no_posts members with
-        | Some member -> member
-        | None -> Some newest)
+       Some (newest, members)
      | Some _ :: _ | None :: _ | [] -> None)
   | Keeper_registry.Woken []
   | Keeper_registry.Proactive_tick
   | Keeper_registry.Chat_request -> None
 ;;
 
+let choose_continuation ~keeper_name = function
+  | None -> None
+  | Some (newest, members) ->
+    let takes_no_posts member =
+      Result.is_error (Keeper_chat_writer.takes_posts ~keeper_name member)
+    in
+    (match List.find_opt takes_no_posts members with
+     | Some member -> member
+     | None -> Some newest)
+;;
+
+let continuation_channel_of_wake ~keeper_name wake =
+  choose_continuation ~keeper_name (wake_conversation wake)
+;;
+
+(* A registered Slack conversation may wake before the app's hello. Wait once
+   for the whole conversation, then read every writer with the current app.
+   If verification is still pending, leave the batch for the next cycle. *)
+let await_continuation_channel_of_wake ~keeper_name ~clock wake =
+  let conversation = wake_conversation wake in
+  let choose () = Ok (choose_continuation ~keeper_name conversation) in
+  match conversation with
+  | Some (Keeper_continuation_channel.Slack { registration = Some _; _ }, _) ->
+    (match clock with
+     | Some clock ->
+       (match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec:None with
+        | Verification_timed_out -> Error `Verification_pending
+        | App_ready | App_unavailable -> choose ())
+     | None ->
+       (match Slack_apps.bot_token_for ~keeper_name with
+        | Error (Slack_app.App_unreachable Slack_app.App_verifying) -> Error `Verification_pending
+        | Ok _ | Error (Slack_app.Slack_disabled | Slack_app.Slack_config_invalid _
+                       | Slack_app.App_unreachable (No_app_file | App_not_started _ | App_closed _)) ->
+          choose ()))
+  | None | Some ((Slack { registration = None; _ } | Dashboard _ | Discord _
+                 | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _) ->
+    choose ()
+;;
 
 let run_keeper_cycle
       ~(before_dispatch_authority : unit -> (unit, string) result)
@@ -162,7 +195,10 @@ let run_keeper_cycle
   : (turn_success, turn_failure) result
   =
   let wake = Keeper_heartbeat_source_batch.wake turn_input in
-  let continuation_channel = continuation_channel_of_wake ~keeper_name:meta.name wake in
+  match await_continuation_channel_of_wake ~keeper_name:meta.name
+          ~clock:(Eio_context.get_clock_opt ()) wake with
+  | Error `Verification_pending -> Ok (Turn_skipped meta)
+  | Ok continuation_channel ->
   match
     Keeper_publication_recovery_scope.resolve_turn_resources
       ~provider:publication_recovery_provider

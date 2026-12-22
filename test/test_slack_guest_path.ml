@@ -906,6 +906,15 @@ let the_reviewer_never_receives_channel_resources () =
     | _ -> fail "one complete review was expected")
 ;;
 
+let notice_failures () =
+  let count outcome =
+    Otel_metric_store_core.metric_value_or_zero
+      Otel_transport_metric_names.metric_slack_inbound_dispatch
+      ~labels:[ "outcome", Slack_observability.inbound_outcome_label outcome ] ()
+  in
+  count Slack_observability.Gate_error, count Slack_observability.Reply_send_error
+;;
+
 let a_late_notice_belongs_to_the_original_invitation () =
   with_keeper (fun keeper ->
     let queued keeper ts =
@@ -916,6 +925,7 @@ let a_late_notice_belongs_to_the_original_invitation () =
       | Some operation -> operation
       | None -> fail "no queued message"
     in
+    let denied, failed = notice_failures () in
     let old = queued keeper "1710000000.000981" in
     let started, start = Eio.Promise.create () and resume, release = Eio.Promise.create () in
     let drained, finish = Eio.Promise.create () and posted = ref [] in
@@ -924,9 +934,11 @@ let a_late_notice_belongs_to_the_original_invitation () =
       if String.equal text "first" then (
         Eio.Promise.resolve start ();
         Eio.Promise.await resume);
-      posted := text :: !posted;
-      if String.equal text "current" then Eio.Promise.resolve finish ();
-      Ok ()
+      if String.equal text "failed" then Error (Slack_rest_client.Other "test refusal")
+      else (
+        posted := text :: !posted;
+        if String.equal text "current" then Eio.Promise.resolve finish ();
+        Ok ())
     in
     Eio.Switch.run @@ fun sw ->
     let reactions = Reactions.start_with ~post ~sw ~clock:keeper.real_clock in
@@ -942,11 +954,15 @@ let a_late_notice_belongs_to_the_original_invitation () =
     revoke keeper;
     let let_in = grant_guest ~id:"replacement" keeper.fx in
     let fresh = { keeper with let_in; route = conversation keeper.fx let_in } in
-    tell (queued fresh "1710000000.000982") "current";
+    let current = queued fresh "1710000000.000982" in
+    tell current "failed";
+    tell current "current";
     Eio.Promise.resolve release ();
     await drained;
     check (list string) "the notice queued before withdrawal was never posted"
-      [ "first"; "current" ] (List.rev !posted))
+      [ "first"; "current" ] (List.rev !posted);
+    check (pair (float 0.) (float 0.)) "one withdrawal and one failed send"
+      (denied +. 1., failed +. 1.) (notice_failures ()))
 ;;
 
 let a_guest_let_out_meanwhile_gets_nothing () =

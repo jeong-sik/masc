@@ -85,7 +85,8 @@ type turn_success =
 (** Typed non-error result of the unified turn boundary. Only
     [Turn_completed] proves that the requested action path finished.
     [Turn_checkpointed] and [Turn_input_required] are healthy runtime exits.
-    [Turn_skipped] is a turn that did no work in a non-executable phase.
+    [Turn_skipped] did no work because the phase was not executable or
+    the Slack app for this wake was still being verified.
     Its source stays pending. So does a [Turn_rested] turn's.
     The checkpoint reason lets the heartbeat retire an admitted attention
     batch when a newer durable source caused the yield or the typed
@@ -114,6 +115,16 @@ val continuation_channel_of_wake :
     an empty wake, a proactive tick, a chat request, an unroutable payload, a
     batch with a member lacking a routable channel, or a batch spanning
     conversations. *)
+
+val await_continuation_channel_of_wake :
+  keeper_name:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t option ->
+  Keeper_registry.wake_reason ->
+  (Keeper_continuation_channel.t option, [ `Verification_pending ]) result
+(** Before preparing a turn, wait once for a registered Slack conversation
+    whose app is verifying. A timeout or a missing clock during verification
+    leaves the wake queued. The current writer checks still decide which
+    channel, if any, can receive posts. Other wakes proceed immediately. *)
 
 val run_keeper_cycle
   :  before_dispatch_authority:(unit -> (unit, string) result)

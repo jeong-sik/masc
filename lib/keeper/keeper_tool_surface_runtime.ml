@@ -1207,6 +1207,7 @@ module Make (Gate : GATE) = struct
   type slack_post_review =
     | Ordinary_post
     | Reviewed_elsewhere of { reviewer : string; origin : Keeper_continuation_channel.t }
+    | Review_without_registration
     | Review_mismatch
 
   let slack_post_review ~base_path ~keeper_name ~continuation_channel ~channel_id ~ask_id
@@ -1220,7 +1221,10 @@ module Make (Gate : GATE) = struct
               ~tool_name:connector_post_gate_operation ~input:(actual_input ()))
       in
       (match stored with
-       | None | Some (Slack { registration = None; _ }, _) -> Review_mismatch
+       | None -> Review_mismatch
+       (* A pending post predating app registration cannot borrow the
+          installation that happens to be open when the decision arrives. *)
+       | Some (Slack { registration = None; _ }, _) -> Review_without_registration
        | Some ((Slack { channel_id = source; registration = Some _; _ } as origin), reviewer) ->
          if not (Option.fold ~none:false ~some:(Keeper_continuation_channel.same_route origin)
                    continuation_channel)
@@ -1241,7 +1245,7 @@ module Make (Gate : GATE) = struct
       authorize_slack_tool ~check:(slack_post_check ask_id) ~keeper ~token ~continuation_channel ()
     in
     match review with
-    | Review_mismatch -> false
+    | Review_without_registration | Review_mismatch -> false
     | Ordinary_post -> ordinary ()
     | Reviewed_elsewhere { reviewer; origin } ->
       ordinary ()
@@ -1681,6 +1685,9 @@ module Make (Gate : GATE) = struct
          let open Result.Syntax in
          let* () =
            match review, continuation_channel with
+           | Review_without_registration, _ ->
+             Error (Tool_result.Policy_rejection,
+                    "The original Slack app registration is missing. Start a new post request in Slack.")
            | Review_mismatch, _ ->
              Error (Tool_result.Policy_rejection, "The Slack post does not match the approved request.")
            | (Reviewed_elsewhere _ | Ordinary_post),

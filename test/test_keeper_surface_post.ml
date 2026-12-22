@@ -2676,6 +2676,7 @@ let test_slack_files_args_and_replay () =
      check bool "text-only Slack gate input omits attachment_ids" false
        (List.mem_assoc "attachment_ids" fields)
    | _ -> fail "approved input is not an object");
+  let previous = Env_config_slack.connector_state () in
   let base_path = Filename.temp_dir "surface-post-slack-files-" "" in
   Masc_test_deps.with_workspace base_path
   @@ fun () ->
@@ -2685,6 +2686,7 @@ let test_slack_files_args_and_replay () =
     ~finally:(fun () ->
       Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous;
       Fs_compat.remove_tree base_path)
     (fun () ->
        if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2768,10 +2770,17 @@ let test_slack_files_args_and_replay () =
           fail "a file post over 50 blocks must fail Proven_pre_effect");
        check bool "the refusal names the 51 blocks" true
          (Astring.String.is_infix ~affix:"carries 51 blocks" over_limit_res.raw_output);
+       let module F = Masc_test_rbac_fixture in
+       F.with_fixture ~base_path ~operator_keepers:[ meta.name ]
+       @@ fun fx ->
+       Env_config_slack.configure_connector Env_config_slack.Enabled;
+       let team = "T1" and app_id = "AFILES1" and user = "U123ABC" in
+       ignore (F.register_slack_owner fx ~keeper:meta.name ~owner:fx.admin_user_id
+                 ~team ~user ~app_id);
        Slack_apps.set_keeper_apps ~folder_problems:[]
          [ meta.name, Slack_apps.Starting { bot_token = "own-files" } ];
        (let bot : Slack_app.bot_identity =
-          { bot_user_id = "UFILESBOT"; team_id = "T1"; bot_app_id = "AFILES1"
+          { bot_user_id = "UFILESBOT"; team_id = team; bot_app_id = app_id
           ; bot_name = None; team_name = None }
         in
         match
@@ -2779,11 +2788,15 @@ let test_slack_files_args_and_replay () =
         with
         | Ok () -> ()
         | Error (_ : Slack_app.identity_rejection) -> fail "the hello did not open the app");
-       let slack_cont =
-         Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T1")
+       let origin =
+         Keeper_continuation_channel.slack ~sender_team_id:(Some team) ~team_id:(Some team)
            ~channel_id:"CFILES" ~thread_ts:(Some "1700000000.000100")
-           ~user_id:"U123ABC"
+           ~user_id:user
          |> Result.get_ok
+       in
+       let registration = F.slack_owner_link fx ~keeper:meta.name |> Authz_record.Hash.to_hex in
+       let slack_cont =
+         Keeper_continuation_channel.with_slack_registration origin registration |> Result.get_ok
        in
        let replay ?approved ?(blocks = []) ?(thread_ts = Some "1700000000.000100") files =
          let input = slack_input ?approved ~blocks ~thread_ts files in
@@ -2832,6 +2845,27 @@ let test_slack_files_args_and_replay () =
          ~expected:"confirmed" ~count:2 ["FREPORT"; "FBINARY"];
        check (list string) "Slack timeline records the approved names" ["file-1.txt"; "report.bin"]
          (List.concat_map uploaded_names (confirmed_uploads ~base_path));
+       (* Reload a pre-registration request while the same account and app
+          are open. Even an approval cannot bind it to today's installation. *)
+       let input = slack_input ~approved (SP.Slack_files (png_id, [])) in
+       (match Masc.Keeper_approval_queue.submit_pending
+                ~origin:Keeper_approval_origin.unavailable ~base_path
+                ~keeper_name:meta.name ~tool_name:Masc.Keeper_gate.connector_post_gate_operation
+                ~input ~call_summary:None ~continuation_channel:origin () with
+        | Ok _ -> ()
+        | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error));
+       let _, continuation_channel, gate_grant, request = resolve_held_post ~base_path in
+       let refused = Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta ~continuation_channel ~gate_grant
+           ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ ->
+             fail "an unregistered post must not reach Slack") request in
+       (match refused.disposition, refused.failure_effect_disposition with
+        | Tool_result.Failed Tool_result.Policy_rejection, Tool_result.Proven_pre_effect -> ()
+        | _ -> fail "an old Slack request must fail before posting");
+       check bool "a missing registration calls for a new request" true
+         (Astring.String.is_infix
+            ~affix:"The original Slack app registration is missing. Start a new post request in Slack."
+            refused.raw_output);
        (* A replay executes an approved post, but this one carries no one-shot
           grant, so the Gate decides it again. The workspace is still in the
           default mode, where the replay defers instead of sending. Switch to

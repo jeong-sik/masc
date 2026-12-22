@@ -74,7 +74,10 @@ related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "a-patch-cable-runs-
   - 자율 턴의 마지막 글은 운영자 화면에만 남는다. 깨운 곳에 답하는 길은 `channel_id` 없는 Slack 글 도구뿐이고, 호스트가 그 길을 안내문으로 알린다(`lib/keeper/keeper_wake_reply_delivery.ml:10-45`, `config/prompts/keeper.md:119-121`).
   - 자율 턴에는 채팅 작업이 없다. 사건은 턴이 끝나 ACK 를 받아야 큐에서 빠진다(`lib/keeper_runtime/keeper_event_queue.mli:12-15`). 재시작으로 끊긴 자율 턴은 다시 돌고, 그 턴의 글은 두 번 갈 수 있다.
 - ✅ 는 Slack 에 실제로 올라간 뒤에 단다. 어댑터의 보낸 결과(`on_send_result`)가 작업을 확정하고, 보내기에 실패하면 `Delivery_failed` 다(`server_routes_http_keeper_stream.ml:3110-3112`, `:3553-3560`).
-- 재시작 때 돌던 작업은 `Interrupted_by_restart` 로 끝난다. 확정할 실행기가 없기 때문이다(`keeper_chat_operation_store.ml:3289-3297`). 그래서 답은 많아야 한 번 간다.
+- 재시작 때 돌던 작업은 둘로 갈린다(`keeper_chat_operation_store.ml` 의 `settle_running_without_executor_with_journal_terminal`).
+  - masc 가 돌던 모델 실행이 열려 있고 그 journal 에 끝이 없으면, 작업은 큐로 돌아가고 턴이 이어진다.
+  - 나머지는 `Interrupted_by_restart` 로 끝난다. 확정할 실행기가 없기 때문이다.
+  - 모델 실행은 끝을 journal 에 적은 뒤에야 답을 돌려준다(`agent_execution_runner.ml` 의 `settle_success`). 그래서 마지막 답이 나온 턴은 다시 이어지지 않는다. 답은 많아야 한 번 간다.
 
 ### 1.5 검토는 walk 초안에만 돈다
 
@@ -99,7 +102,7 @@ related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "a-patch-cable-runs-
 
 | 잭 | 누가 넣나 | 어디로 갈 수 있나 |
 |---|---|---|
-| `out.guest_message` | 호스트. 큐에 든 손님 말마다 한 번 | 같은 Keeper 의 `in.guest_turn` |
+| `out.guest_message` | 호스트. 큐에 든 손님 말마다 한 번. 재시작 뒤 그 턴이 다시 열리면 한 번 더(§3.3) | 같은 Keeper 의 `in.guest_turn` |
 | `in.guest_turn` | 같은 Keeper 의 손님 말 잭 | 그 턴의 입력 |
 | `out.guest_answer` | 호스트. 그 Keeper 의 턴이 손님 대화로 답을 낼 때 | 같은 Keeper 의 `in.guest_reply`. 케이블에 검토를 둘 수 있다 |
 | `in.guest_reply` | 답 잭(바로, 또는 검토 통과) | 손님 대화 |
@@ -131,7 +134,7 @@ related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "a-patch-cable-runs-
 ### 3.3 들어오는 길
 
 1. 게이트웨이는 지금처럼 손님 말을 채팅 큐에 넣고 👀 를 단다(§1.3). 바뀌는 것이 없다.
-2. 턴을 열 때, 말한 사람 판정 바로 뒤, 사용자 행을 쓰기 전에 호스트가 켜진 패치를 읽어 그 Keeper 의 손님 말 케이블을 찾는다. 통과 기록에 한 줄을 남긴다.
+2. 턴을 열 때, 말한 사람 판정 바로 뒤, 사용자 행을 쓰기 전에 호스트가 켜진 패치를 읽어 그 Keeper 의 손님 말 케이블을 찾는다. 통과 기록에 한 줄을 남긴다. 기다리다 이어 가는 턴은 길만 다시 보고 줄을 더하지 않는다. 재시작이 돌던 작업을 큐로 돌려보내 턴이 다시 열리면 같은 말의 줄이 하나 더 남는다.
 3. 손님 길이 있으면 턴은 큐의 입력(손님 원문)으로 돈다.
 4. 손님 길이 없으면 턴이 돌지 않는다. 작업은 말한 사람을 판정하지 못할 때와 같은 자리, 같은 종류(`Invalid_input`)로 끝나고, 사유는 호스트가 정한 고정 문장이다. ❌ 와 §3.7 의 안내가 남는다. 안내는 이 자리에서 실행 하나에 한 번 올린다.
 
@@ -208,7 +211,7 @@ related: ["a-slack-guest-speaks-in-the-keepers-chat-queue", "a-patch-cable-runs-
   - 막혔으면 작업을 `Delivery_failed` 로 확정한다. 사유는 호스트가 정한 고정 문장이다. ❌ 다.
 - 검토가 도는 동안 작업은 배달 중이다. 그 Keeper 의 다음 턴은 기다린다.
   - 값: 검토는 다른 walk 와 같은 `[patch_walks] max_concurrent` 자리를 기다린다(§1.5). 자리가 다 차 있으면 그 Keeper 의 큐 전체가 주인의 말까지 함께 기다린다. 측정할 것: 검토 한 번의 시간과 자리 대기 시간(§5 J4).
-- 재시작은 지금 규칙을 따른다. 돌던 작업은 `Interrupted_by_restart` 로 끝나고 ❌ 가 남는다(§1.4). 검토 중이던 답은 가지 않는다. 답은 많아야 한 번 간다.
+- 재시작은 지금 규칙을 따른다(§1.4). 모델이 아직 돌던 턴은 이어진다. 답이 나온 뒤에 끊긴 작업은 `Interrupted_by_restart` 로 끝나고 ❌ 가 남는다. 검토 중이던 답은 가지 않는다. 답은 많아야 한 번 간다.
 - 작업 행의 칸 모양을 바꾸지 않는다. 큐 줄의 wire 모양을 바꾸면 옛 줄 하나로 그 Keeper 의 큐 전체가 격리된다.
 
 | 때 | 손님 말의 반응 | 손님에게 남는 글 |

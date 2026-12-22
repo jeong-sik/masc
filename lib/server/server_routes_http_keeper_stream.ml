@@ -3358,15 +3358,29 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
       (match operation_chat_writer ~keeper_name operation with
        | Error detail -> failed Keeper_chat_operation.Invalid_input detail
        | Ok chat_writer ->
-      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker ~chat_writer batch_members with
-       | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
-       | Ok batch_inputs ->
-      let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in
       let pending_continuation () =
         Keeper_direct_gate_continuation.pending
           ~base_path:(Mcp_server.workspace_config state).base_path
           ~keeper_name ~operation_id:operation.operation_id
       in
+      (* A guest's message is in the queue but is no turn yet: it opens one
+         only where a patch carries it. *)
+      (match
+         Server_slack_guest_path.open_turn ~config:(Mcp_server.workspace_config state)
+           ~keeper_name ~chat_writer ~pending_continuation batch_members
+       with
+       | Error Server_slack_guest_path.No_guest_path ->
+         Server_slack_turn_reactions.tell turn_reactions ~keeper_name operation
+           Server_slack_guest_path.no_guest_path_notice;
+         failed Keeper_chat_operation.Invalid_input
+           Server_slack_guest_path.no_guest_path_detail
+       | Error (Server_slack_guest_path.Continuation_unread detail) ->
+         failed Keeper_chat_operation.Store_unavailable detail
+       | Ok () ->
+      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker ~chat_writer batch_members with
+       | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
+       | Ok batch_inputs ->
+      let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in
       (match operation.input with
        | None ->
          failed
@@ -3760,7 +3774,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                 | None -> Error "claimed operation disappeared before settlement") in
             operation_execution_of_outcome_with_ref
               ~failure_outcome_ref:(Option.map Ids.Turn_ref.to_string !recorded_turn_ref)
-              ~operation_state ~pending_continuation ~outcome ~delivery)))))))
+              ~operation_state ~pending_continuation ~outcome ~delivery))))))))
 
   in
   match

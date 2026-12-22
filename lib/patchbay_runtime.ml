@@ -623,6 +623,8 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
            (Patchbay_first_class.slug_to_string check)
            (named_task ~refs ~subject) started
            (Keeper_check_ending.Event.text ending))
+  | Patchbay_signal.Guest_message ->
+      seen "A Slack guest's message opened a turn"
 
 (* What happened, in one sentence. *)
 let note_sentence = function
@@ -816,6 +818,7 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
         (Patchbay_first_class.slug_to_string check)
         started
         (check_ending_event_ko ending)
+  | Patchbay_signal.Guest_message -> "Slack 손님 말로 턴 시작."
 
 (* ------------------------------------------------------------------------- *)
 (* Keeper delivery (stages RFC §7.7)                                         *)
@@ -2140,6 +2143,34 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
       | Keeper_group_config.Invalid_group_reference _
       | Keeper_group_config.Unreadable_group _ ->
           ())
+
+(* ------------------------------------------------------------------------- *)
+(* A Slack guest's message                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+type guest_message_path = Into_guest_turn | No_guest_path
+
+let follow_guest_message ~(config : Workspace.config) ~keeper_name ~arrived =
+  match
+    Patchbay_guest_path.message_cable ~keeper_name
+      (Patchbay_toml.scan_dir ~config_root:(config_root_of config))
+  with
+  | None -> No_guest_path
+  | Some { patch; cable } ->
+      let now = Time_compat.now () in
+      let record operation_id =
+        record_passage ~config ~now ~patch_id:patch.id ~cable_id:cable.id
+          ~ends:(Patchbay_signal.ends_of_cable cable)
+          ~envelope:(Patchbay_guest_path.message_event ~keeper_name ~operation_id)
+          ~receiver:(Patchbay_passage.Guest_turn { keeper = keeper_name })
+          (Patchbay_passage.Delivered { row_id = Some operation_id })
+      in
+      (match arrived with
+      | [] -> ()
+      | _ :: _ ->
+          List.iter record arrived;
+          Workspace_dataset_event.announce Workspace_dataset_event.Patchbay);
+      Into_guest_turn
 
 (* ------------------------------------------------------------------------- *)
 (* Lifecycle hook wiring                                                     *)

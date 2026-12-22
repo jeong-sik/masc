@@ -11,6 +11,7 @@ type receiver =
     }
   | Fusion of { preset : Patchbay_first_class.slug }
   | Walk of { walk_id : Patchbay_first_class.slug }
+  | Guest_turn of { keeper : string }
   | Cable_end of Patchbay_first_class.in_jack
 
 type not_delivered =
@@ -86,6 +87,8 @@ let receiver_to_yojson : receiver -> Yojson.Safe.t = function
           kind "walk";
           ("walk_id", `String (Patchbay_first_class.slug_to_string walk_id));
         ]
+  | Guest_turn { keeper } ->
+      `Assoc [ kind "guest_turn"; ("keeper", `String keeper) ]
   | Cable_end jack ->
       `Assoc
         [
@@ -146,6 +149,12 @@ let receiver_of_yojson ~ctx j =
       match Patchbay_first_class.validate_slug raw with
       | Ok walk_id -> Ok (Walk { walk_id })
       | Error detail -> Error (Printf.sprintf "%s.walk_id: %s" ctx detail))
+  | "guest_turn" ->
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "keeper" ] fields
+      in
+      let+ keeper = require_non_blank_string ~ctx fields "keeper" in
+      Guest_turn { keeper }
   | "cable_end" -> (
       let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "jack" ] fields in
       let* raw = require_string ~ctx fields "jack" in
@@ -406,7 +415,8 @@ let tally_of_line (line : t) =
         row_keepers =
           (match line.receiver with
           | Keeper { name; wake = _ } -> [ name ]
-          | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Cable_end _ ->
+          | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Guest_turn _
+          | Cable_end _ ->
               []);
       }
   | Already_held _ -> { empty_tally with already_held = 1 }
@@ -522,7 +532,8 @@ let index_delivered_row rows (line : t) =
           | Some cables -> Some (cable :: cables))
         rows
   | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
-  | ( (Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Cable_end _),
+  | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Guest_turn _
+      | Cable_end _ ),
       (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
       rows
 

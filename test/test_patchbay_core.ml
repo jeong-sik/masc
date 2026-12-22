@@ -901,6 +901,14 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
   Alcotest.(check bool)
     "Out_all matches Tool_succeeded" true
     (Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all f_ok);
+  (* A guest's message leaves its Keeper on the guest path alone. *)
+  Alcotest.(check (pair bool bool))
+    "a guest's message is heard on its own jack and not on Out_all"
+    (true, false)
+    ( Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_guest_message
+        Patchbay_signal.Guest_message,
+      Patchbay_signal.out_port_matches_fact Patchbay_first_class.Out_all
+        Patchbay_signal.Guest_message );
   let tool_filter = Patchbay_signal.Filter_tool_name "masc_transition" in
   Alcotest.(check bool)
     "Filter_tool_name matches Tool_called" true
@@ -4035,6 +4043,7 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Walk_ended Walk_answered;
       Walk_ended (Walk_blocked Patch_walk_laws.Secret);
       Walk_ended (Walk_failed Patch_walk_laws.Walk_error);
+      Guest_message;
     ]
   @
   let named step rest = Failure_progress_laws.Items (step, rest) in
@@ -4079,8 +4088,9 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Fusion_degraded -> 19
   | Patchbay_signal.Walk_ended _ -> 20
   | Patchbay_signal.Check_ended _ -> 21
+  | Patchbay_signal.Guest_message -> 22
 
-let fact_constructor_count = 22
+let fact_constructor_count = 23
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))
@@ -4653,8 +4663,8 @@ let test_saving_holds_the_guest_path_to_its_laws () =
       "out.guest_answer already starts a cable in an enabled patch, and one \
        answer reaches a guest once"
   in
-  let unpaired =
-    of_guests
+  let unpaired ?patch () =
+    of_guests ?patch
       "a guest path needs both cables, out.guest_message to in.guest_turn and \
        out.guest_answer to in.guest_reply"
   in
@@ -4718,8 +4728,24 @@ let test_saving_holds_the_guest_path_to_its_laws () =
     ^ cable "replies-again" "keeper:imp.out.guest_answer"
         "keeper:imp.in.guest_reply"
     ^ "review = \"\"\n");
-  check_save "the guest message half alone" [ unpaired ] asks;
-  check_save "the guest answer half alone" [ unpaired ] replies;
+  check_save "the guest message half alone" [ unpaired () ] asks;
+  check_save "the guest answer half alone" [ unpaired () ] replies;
+  (* A scan sets aside a patch written for the old guest walk, so its guest
+     message cable is no half of another patch's path. *)
+  with_temp_dir (fun config_root ->
+      Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+      Out_channel.with_open_bin
+        (Patchbay_toml.patch_file_path ~config_root ~id:"old")
+        (fun file ->
+          output_string file
+            ("[patch]\nname = \"old\"\nenabled = true\noperator_authority = true\n"
+            ^ walk "answers" "imp"
+            ^ cable "asks" "keeper:imp.out.guest_message" "walk:answers.in.run"
+            ^ cable "replies" "walk:answers.out.answered" "keeper:imp.in.guest_reply"));
+      Alcotest.(check (list string))
+        "the guest answer half next to an old guest patch"
+        [ unpaired ~patch:"half" () ]
+        (save ~config_root ~id:"half" replies));
   (* Across enabled patches a Keeper's guests have one path, and the later
      save is the one refused. *)
   with_temp_dir (fun config_root ->

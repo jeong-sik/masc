@@ -4,7 +4,10 @@
     Each message a Keeper's queue took is one chat operation, whose [source]
     names the Slack channel and the message's [ts]. The reaction is a
     projection of the operation's state: it never changes the state, and a
-    reaction Slack refuses is logged and counted, not retried. *)
+    reaction Slack refuses is logged and counted, not retried.
+
+    The host's own texts to the same conversations go through the same fiber
+    ({!tell}), so they keep their order with the reactions. *)
 
 (** What the message shows. *)
 type mark =
@@ -44,11 +47,28 @@ val target_of_source : Yojson.Safe.t -> target option
 (** [None] for a source that does not decode, that is not a Slack turn, or
     that carries no message [ts]. *)
 
+(** Where the host writes a text of its own: the conversation a message came
+    from. *)
+type conversation =
+  { channel_id : string
+  ; thread_ts : string option  (** [None] for a message outside a thread. *)
+  }
+
+val conversation_of_source : Yojson.Safe.t -> conversation option
+(** [None] for a source that does not decode or that is not a Slack turn. *)
+
+type post = keeper_name:string -> conversation -> text:string -> (unit, string) result
+(** Posts one text as the Keeper's own app. *)
+
 type t
 
 val start : sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t
-(** One fiber on [sw] applies projections in the order they were asked for,
+(** One fiber on [sw] applies what is asked in the order it was asked for,
     so a turn's [Working] lands before its end. *)
+
+val start_with :
+  post:post -> sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> t
+(** {!start} with the call that posts what {!tell} queues. *)
 
 val show : t -> keeper_name:string -> target -> mark -> unit
 (** Queues one mark for a message that no chat operation answers, such as
@@ -59,3 +79,11 @@ val project : t -> keeper_name:string -> Keeper_chat_operation.t list -> unit
     waits on Slack: the Keeper's Owner calls this while it settles a turn.
     The new mark goes on before the old ones come off; when Slack refuses
     the new mark, the old ones stay. *)
+
+val tell : t -> keeper_name:string -> Keeper_chat_operation.t -> string -> unit
+(** Queues a text of the host for the conversation the operation came from,
+    behind what was asked before it: what the writer of a turn that does not
+    run is told lands before the message's [Failed]. Posted once at most: a
+    text Slack refuses is logged, and one still queued when the server stops
+    is lost. An operation that is no Slack turn gets none. Never waits on
+    Slack. *)

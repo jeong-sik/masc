@@ -148,6 +148,7 @@
 (include stanzas/test_slack_guest_routes.inc)
 (include stanzas/test_slack_account_link_codes.inc)
 (include stanzas/test_slack_sender_access.inc)
+(include stanzas/test_slack_guest_path.inc)
 (include stanzas/test_keeper_patch_walk_lane.inc)
 (include stanzas/test_keeper_patch_walk_run.inc)
 (include stanzas/test_keeper_patch_walk_tools.inc)

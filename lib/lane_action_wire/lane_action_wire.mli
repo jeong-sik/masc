@@ -12,6 +12,20 @@ type package_status = Lane_action_laws.package_status =
   | Package_failed_before_effect
   | Package_outcome_unknown
 
+type transfer = Lane_action_laws.transfer =
+  | Not_attempted
+  | Started
+  | Completed
+(** Facts about one action's sends and writes. A write has completed
+    only after every required sync. A read needs no transfer. *)
+
+val worker_answer :
+  transfer -> result:(Yojson.Safe.t, Yojson.Safe.t) result ->
+  output:Yojson.Safe.t -> Yojson.Safe.t
+(** Encode the worker's observations as a receipt using the extracted
+    decision. [Ok] holds the requested result and [Error] the reason
+    it could not be obtained. Both travel in the [result] field. *)
+
 val all_of_package_status : package_status list
 
 val status_name : package_status -> string

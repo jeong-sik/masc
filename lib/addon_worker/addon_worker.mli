@@ -81,14 +81,14 @@ val server :
 type context = private { instance_id : string; incarnation : string }
 
 type answer = {
-  status : Lane_action_wire.package_status;
-  result : Yojson.Safe.t;
+  transfer : Lane_action_wire.transfer;
+  result : (Yojson.Safe.t, Yojson.Safe.t) result;
   rows : Yojson.Safe.t list;
   coverage : Yojson.Safe.t list;
 }
-(** One act's answer. [status] says what the worker did, with the type the
-    host reads ([Lane_action_wire]). [rows] and [coverage] are the act's
-    output, in the observation's shape. *)
+(** [transfer] records the progress of the action. The wire encoder
+    derives the status from this observation and whether the requested
+    result was obtained. [rows] and [coverage] use the observation shape. *)
 
 type action = {
   tool : string;

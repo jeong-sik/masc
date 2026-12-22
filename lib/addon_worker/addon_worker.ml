@@ -279,15 +279,15 @@ let context_of_json value =
   Ok { instance_id; incarnation }
 
 type answer = {
-  status : Lane_action_wire.package_status;
-  result : Yojson.Safe.t;
+  transfer : Lane_action_wire.transfer;
+  result : (Yojson.Safe.t, Yojson.Safe.t) result;
   rows : Yojson.Safe.t list;
   coverage : Yojson.Safe.t list;
 }
 
 let answer_json answer =
-  `Assoc [ "status", Lane_action_wire.status_json answer.status; "result", answer.result;
-           "output", `Assoc [ "rows", `List answer.rows; "coverage", `List answer.coverage ] ]
+  Lane_action_wire.worker_answer answer.transfer ~result:answer.result
+    ~output:(`Assoc [ "rows", `List answer.rows; "coverage", `List answer.coverage ])
 
 type action = {
   tool : string;

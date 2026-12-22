@@ -24,11 +24,7 @@ let severity_order = function Critical -> 0 | Warning -> 1 | Info -> 2
 (* ===== Detection Rules ===== *)
 
 (** Detect stuck agents: Active/Busy but last_seen > threshold *)
-let detect_stuck_agents ~(now : float)
-    (snapshots : Dashboard_labels.workspace_snapshot list) : attention_item list =
-  let all_agents =
-    List.concat_map (fun (s : Dashboard_labels.workspace_snapshot) -> s.agents) snapshots
-  in
+let detect_stuck_agents ~now all_agents =
   all_agents
   |> List.filter_map (fun (agent : Masc_domain.agent) ->
          (* Enumerate every [Dashboard_labels.agent_group] variant so
@@ -63,14 +59,7 @@ let detect_stuck_agents ~(now : float)
          | Dashboard_labels.Offline -> None)
 
 (** Detect idle agents when pending tasks exist *)
-let detect_idle_with_pending ~(now : float)
-    (snapshots : Dashboard_labels.workspace_snapshot list) : attention_item list =
-  let all_agents =
-    List.concat_map (fun (s : Dashboard_labels.workspace_snapshot) -> s.agents) snapshots
-  in
-  let all_tasks =
-    List.concat_map (fun (s : Dashboard_labels.workspace_snapshot) -> s.tasks) snapshots
-  in
+let detect_idle_with_pending ~now all_agents all_tasks =
   let idle_count =
     List.length
       (List.filter
@@ -127,18 +116,21 @@ let detect_operator_tasks (items : Operator_task_attention.item list)
 
 (* ===== Main Collection ===== *)
 
-(** Collect all attention items, sorted by severity (critical first). *)
-let collect ~(now : float) ~(operator_tasks : Operator_task_attention.item list)
-    (snapshots : Dashboard_labels.workspace_snapshot list)
-    : attention_item list =
+let collect_work ~now ~operator_tasks ~agents ~tasks =
   let items =
-    detect_stuck_agents ~now snapshots
-    @ detect_idle_with_pending ~now snapshots
+    detect_stuck_agents ~now agents
+    @ detect_idle_with_pending ~now agents tasks
     @ detect_operator_tasks operator_tasks
   in
   List.sort
     (fun a b -> compare (severity_order a.severity) (severity_order b.severity))
     items
+
+let collect ~now ~operator_tasks snapshots =
+  let open Dashboard_labels in
+  let agents = List.concat_map (fun s -> s.agents) snapshots in
+  let tasks = List.concat_map (fun s -> s.tasks) snapshots in
+  collect_work ~now ~operator_tasks ~agents ~tasks
 
 (** Format attention items as content lines for a dashboard section. Items
     are sorted by severity, so neighbours often share one suggested action. A

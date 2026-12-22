@@ -30,6 +30,14 @@ val collect :
   Dashboard_labels.workspace_snapshot list ->
   attention_item list
 
+val collect_work :
+  now:float ->
+  operator_tasks:Operator_task_attention.item list ->
+  agents:Masc_domain.agent list ->
+  tasks:Masc_domain.task list ->
+  attention_item list
+(** The same rules with only their inputs. No messages or lease reads required. *)
+
 val detect_operator_tasks :
   Operator_task_attention.item list -> attention_item list
 (** An unavailable Keeper route and an unreadable Keeper record are both

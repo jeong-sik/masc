@@ -124,6 +124,84 @@ let an_unknown_text_is_no_code () =
   check (option string) "the code still" (Some "alice T0WORK1/U0OWNER") (redeemed store ~now:(at 2.) code)
 ;;
 
+module Owners = Slack_account.Owner_codes
+
+let keeper = id Authz_types.Engine_name.of_string "keeper"
+
+let app ?(workspace = "T0WORK1") app_id =
+  { Oidc_login_transaction.Slack_link.app_id
+  ; team_id = id Authz_types.Slack_team_id.of_string "team" workspace }
+;;
+
+let session_of manager =
+  id Authz_types.Session_id.of_string "session" ("session-" ^ Authz_types.User_id.to_string manager)
+;;
+
+let owned ?(now = at 1.) ?(through = "A1") ?workspace store ~by code =
+  Owners.redeem
+    store
+    ~now
+    ~engine_name:(keeper by)
+    ~app:(app ?workspace through)
+    ~slack_user_id:(id Authz_types.Slack_user_id.of_string "user" "U0OWNER")
+    code
+  |> Option.map (fun { Owners.manager; session; app = received_by; account } ->
+    check string "the app that received it" through received_by.app_id;
+    check bool "the session that took it" true
+      (Authz_types.Session_id.equal session (session_of manager));
+    Printf.sprintf
+      "%s %s"
+      (Authz_types.User_id.to_string manager)
+      (Authz_types.Slack_user_id.to_string (Slack_account.slack_user_id account)))
+;;
+
+let an_owner_code_is_read_by_its_keeper_alone () =
+  let store = Owners.create () in
+  let take ?(now = at 0.) ?(through = "A1") manager engine =
+    Owners.issue store ~now ~manager ~session:(session_of manager) ~engine_name:(keeper engine)
+      ~app:(app through)
+  in
+  let luna = take alice "luna" in
+  let sol = take alice "sol" in
+  check (option string) "another Keeper's app" None (owned store ~by:"sol" luna);
+  check (option string) "still live for its own" (Some "alice U0OWNER") (owned store ~by:"luna" luna);
+  check (option string) "once" None (owned store ~by:"luna" luna);
+  check (option string) "one manager holds one per Keeper" (Some "alice U0OWNER") (owned store ~by:"sol" sol);
+  let earlier = take alice "luna" in
+  let of_bob = take bob "luna" in
+  let later = take alice "luna" in
+  check (option string) "a new code ends the one before" None (owned store ~by:"luna" earlier);
+  check (option string) "the later" (Some "alice U0OWNER") (owned store ~by:"luna" later);
+  check (option string) "another manager's stays" (Some "bob U0OWNER") (owned store ~by:"luna" of_bob);
+  let of_the_old_app = take alice "luna" in
+  check (option string) "the app was replaced" None (owned store ~through:"A2" ~by:"luna" of_the_old_app);
+  check (option string) "the app is in another workspace" None
+    (owned store ~workspace:"T0WORK2" ~by:"luna" of_the_old_app);
+  let of_the_new_app = take ~through:"A2" alice "luna" in
+  check (option string) "a new code ends the old app's too" None (owned store ~by:"luna" of_the_old_app);
+  check (option string) "the new app reads its own" (Some "alice U0OWNER")
+    (owned store ~through:"A2" ~by:"luna" of_the_new_app);
+  let late = take alice "luna" in
+  check (option string) "at the end of its ten minutes" None
+    (owned store ~now:(at lifetime_s) ~by:"luna" late)
+;;
+
+let an_owner_code_that_others_could_read_is_ended () =
+  let store = Owners.create () in
+  let take manager engine =
+    Owners.issue store ~now:(at 0.) ~manager ~session:(session_of manager) ~engine_name:(keeper engine)
+      ~app:(app "A1")
+  in
+  let luna = take alice "luna" in
+  let sol = take alice "sol" in
+  let of_bob = take bob "luna" in
+  Owners.withdraw store ~now:(at 1.) ("<@UBOT> " ^ luna ^ sol ^ " 확인해 주세요");
+  check (option string) "the first in the text" None (owned store ~by:"luna" luna);
+  check (option string) "the one right after it" None (owned store ~by:"sol" sol);
+  check (option string) "one the text does not hold" (Some "bob U0OWNER") (owned store ~by:"luna" of_bob);
+  check (option string) "a new one" (Some "alice U0OWNER") (owned store ~by:"luna" (take alice "luna"))
+;;
+
 let control_codes_are_distinct () =
   let links = Codes.create () and guests = Slack_guest_codes.create () in
   let owner_link = Authz_record.Hash.genesis in
@@ -133,6 +211,10 @@ let control_codes_are_distinct () =
     match Slack_guest_codes.issue guests ~now:(at 0.) ~author:alice ~owner_link ~engine_name with
     | Ok issued -> issued.code
     | Error error -> fail (Authz_id.error_to_string error) in
+  let owner =
+    Owners.issue (Owners.create ()) ~now:(at 0.) ~manager:alice ~session:(session_of alice)
+      ~engine_name ~app:(app "A1")
+  in
   let embedded code = "<@UBOT> " ^ code ^ " 확인해 주세요" in
   List.iter
     (fun (prefix, code, contains, other) ->
@@ -140,11 +222,15 @@ let control_codes_are_distinct () =
        check bool "after an app mention" true (contains (embedded code));
        check bool "after an incomplete code" true (contains (prefix ^ "flow " ^ code));
        check bool "the other kind stays distinct" false (other code);
+       check bool "reserved" true (Slack_control_code.is_control (embedded code));
        List.iter
-         (fun text -> check bool "ordinary text" false (contains text))
+         (fun text ->
+            check bool "ordinary text" false (contains text);
+            check bool "nothing reserved" false (Slack_control_code.is_control text))
          [ prefix ^ "flow"; prefix ^ String.make 31 'a'; prefix ^ String.make 32 'A'
          ; prefix ^ String.make 31 'a' ^ "g"; String.make 32 'a' ])
     [ "masc-link-", link, Codes.is_link_code, Slack_guest_codes.is_invitation
+    ; "masc-owner-", owner, Owners.is_owner_code, Codes.is_link_code
     ; "masc-guest-", guest, Slack_guest_codes.is_invitation, Codes.is_link_code ];
   check (option string) "embedded link is not redeemed" None
     (redeemed links ~now:(at 1.) (embedded link));
@@ -268,6 +354,8 @@ let () =
         ; test_case "unknown text" `Quick an_unknown_text_is_no_code
         ; test_case "the shape" `Quick control_codes_are_distinct
         ; test_case "only a whole code is read" `Quick only_a_whole_code_is_read
+        ; test_case "an owner code is read by its Keeper alone" `Quick an_owner_code_is_read_by_its_keeper_alone
+        ; test_case "an owner code that others could read" `Quick an_owner_code_that_others_could_read_is_ended
         ; test_case "two redeems at once" `Quick two_redeems_at_once_use_it_once
         ] )
     ]

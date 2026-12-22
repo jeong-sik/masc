@@ -73,9 +73,9 @@ let link_if zone ~person ~guard ~draw account =
   record_if zone ~person ~guard link_id event
 ;;
 
-let register_owner zone ~person ~engine_name ~app_id ~guard ~draw identity =
-  let team_id = Oidc_slack.team_id identity in
-  let slack_user_id = Oidc_slack.slack_user_id identity in
+let register_owner zone ~person ~engine_name ~app_id ~guard ~draw account =
+  let team_id = Slack_account.team_id account in
+  let slack_user_id = Slack_account.slack_user_id account in
   (* A prior account link can be reused only by the same verified author.
      The writer compares the current account and the first registration
      under its lock, including if this snapshot was superseded. *)

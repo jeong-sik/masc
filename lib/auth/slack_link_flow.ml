@@ -91,14 +91,8 @@ let not_pending state subject error =
 
 (* Whether the session that started the link still acts for its person, with
    the checks of Authz_browser_session.authenticate except the secret, which
-   the callback cannot read. [browser] is the person whose session cookie came
-   with the callback, if one came and acts. *)
-let bound
-  (state : Authz_state.t)
-  ~now_ms
-  ({ person; session; nonce = _; return_to = _; client = _ } : Transaction.Slack_link.taken)
-  ~browser
-  =
+   neither the callback nor a Slack message can show. *)
+let acting (state : Authz_state.t) ~now_ms ~person ~session =
   let* { Authz_session_state.user_id; secret_digest = _; issued_at_ms = _; status = _ } =
     Result.map_error
       (fun inactive -> Session_inactive inactive)
@@ -107,9 +101,18 @@ let bound
   let* () = check (Authz_types.User_id.equal user_id person) Session_of_another in
   let* () = not_pending state (Subject.Session session) Session_revocation_pending in
   let* () = check (Authz_principal_state.is_active state.principals person) Person_inactive in
-  let* () =
-    not_pending state (Subject.Principal (Authz_types.Principal.Human person)) Person_revocation_pending
-  in
+  not_pending state (Subject.Principal (Authz_types.Principal.Human person)) Person_revocation_pending
+;;
+
+(* [browser] is the person whose session cookie came with the callback, if one
+   came and acts. *)
+let bound
+  state
+  ~now_ms
+  ({ person; session; nonce = _; return_to = _; client = _ } : Transaction.Slack_link.taken)
+  ~browser
+  =
+  let* () = acting state ~now_ms ~person ~session in
   match browser with
   | Some other when not (Authz_types.User_id.equal other person) -> Error (Browser_of_another other)
   | Some (_ : Authz_types.User_id.t) | None -> Ok ()
@@ -146,6 +149,37 @@ let still_bound zone ~now_ms taken ~browser =
   Result.map_error
     (fun unbound -> Not_bound unbound)
     (bound (trusted :> Authz_zone.snapshot).Authz_zone.state ~now_ms taken ~browser)
+;;
+
+let recorded result = Result.map_error (fun error -> Link_refused error) result |> Result.join
+
+(* Both ways to register pass here, so the record always names the app that
+   showed the account. *)
+let register_owner zone ~person ~engine_name ~(app : Transaction.Slack_link.installation) ~guard ~draw account =
+  let* app_id =
+    Authz_types.Slack_app_id.of_string app.app_id
+    |> Result.map_error (fun (_ : Authz_id.error) -> Installation_changed)
+  in
+  recorded (Authz_slack_link.register_owner zone ~person ~engine_name ~app_id ~guard ~draw account)
+;;
+
+(* The writer checks the session that took the code and the Keeper's app
+   against its own state and clock, as it does for a sign-in. *)
+let register_by_code
+  zone
+  ~engine_name
+  ~installation_matches
+  ~draw
+  ({ manager; session; app; account } : Slack_account.Owner_codes.redeemed)
+  =
+  let guard state ~at_ms =
+    let* () =
+      Result.map_error (fun cause -> Not_bound cause)
+        (acting state ~now_ms:at_ms ~person:manager ~session)
+    in
+    check (installation_matches ()) Installation_changed
+  in
+  register_owner zone ~person:manager ~engine_name ~app ~guard ~draw account
 ;;
 
 type opened =
@@ -206,12 +240,10 @@ let link
      the writer and settling a previous record may all follow. The writer
      therefore checks the same session against its own state and clock. *)
   let* () = still_bound zone ~now_ms:(ms_of (now ())) taken ~browser in
+  let account = Slack_account.of_id_token identity in
   let guard state ~at_ms =
     Result.map_error (fun cause -> Not_bound cause)
       (bound state ~now_ms:at_ms taken ~browser)
-  in
-  let record result =
-    Result.map_error (fun error -> Link_refused error) result |> Result.join
   in
   let* (_ : Authz_types.Slack_link_id.t) =
     match taken.return_to with
@@ -225,15 +257,9 @@ let link
         let* () = guard state ~at_ms in
         check (installation_matches ()) Installation_changed
       in
-      let* app_id =
-        Authz_types.Slack_app_id.of_string expected.app_id
-        |> Result.map_error (fun _ -> Installation_changed)
-      in
-      record (Authz_slack_link.register_owner zone ~person:taken.person ~engine_name ~app_id
-                ~guard:guard_owner ~draw identity)
+      register_owner zone ~person:taken.person ~engine_name ~app:expected ~guard:guard_owner ~draw account
     | Transaction.Slack_link.Page | Transaction.Slack_link.Dashboard ->
-      record (Authz_slack_link.link_if zone ~person:taken.person ~guard ~draw
-                (Slack_account.of_id_token identity))
+      recorded (Authz_slack_link.link_if zone ~person:taken.person ~guard ~draw account)
   in
   Ok ()
 ;;

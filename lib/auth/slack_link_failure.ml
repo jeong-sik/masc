@@ -37,7 +37,8 @@ let status = function
 
 let sentence = function
   | Keeper_app_unavailable -> "이 Keeper의 Slack 앱 연결을 확인한 뒤 주인 등록을 다시 시작해 주세요."
-  | Keeper_login_unavailable -> "서버 관리자에게 이 Keeper의 Slack 앱 로그인 설정을 요청해 주세요."
+  | Keeper_login_unavailable ->
+    "이 Keeper의 앱에는 Slack 로그인이 설정되어 있지 않아요. 「코드로 주인 등록」을 쓰거나 서버 관리자에게 로그인 설정을 요청해 주세요."
   | Workspace_differs -> "이 Keeper의 Slack 앱을 설치한 워크스페이스로 로그인해 주세요."
   | Bad_request -> "Slack에서 돌아온 요청을 읽을 수 없어요."
   | Not_finished -> "Slack 계정 연결이 끝나지 않았어요. 처음부터 다시 해 주세요."

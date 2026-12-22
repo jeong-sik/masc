@@ -39,6 +39,7 @@ function guestServer(options: {
   withdraw?: (url: string) => Response
   code?: () => Response
   register?: () => Response
+  ownerCode?: () => Response
 } = {}) {
   const grants = options.grants ?? []
   const owner = options.owner ?? OWNER
@@ -53,6 +54,7 @@ function guestServer(options: {
       return jsonResp({ grants, owner, invitations: options.invitations ?? [] })
     }
     if (url === '/auth/slack/link/start' && method === 'POST' && options.register) return options.register()
+    if (url === '/auth/slack/link/owner-code' && method === 'POST' && options.ownerCode) return options.ownerCode()
     if (url === SLACK_GUEST_CODES_PATH && method === 'POST') {
       return options.code ? options.code() : jsonResp({ code: 'c0de-guest', expires_at_ms: future })
     }
@@ -125,7 +127,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
 
   it.each([
     { code: 'slack_keeper_app_unavailable', error: '이 Keeper의 Slack 앱 연결을 확인해 주세요.' },
-    { code: 'slack_keeper_login_unavailable', error: '서버 관리자에게 이 Keeper의 Slack 앱 로그인 설정을 요청해 주세요.' },
+    { code: 'slack_keeper_login_unavailable', error: '이 Keeper의 앱에는 Slack 로그인이 설정되어 있지 않아요.' },
   ])('shows the remedy for $code and keeps owner authentication available', async ({ code, error }) => {
     guestServer({ owner: { state: 'unregistered' }, register: () => jsonResp({ code, error }, 503) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
@@ -145,12 +147,52 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(button(view.container, 'take-code')).toBeNull()
   })
 
+  it('registers the owner with a code for the named Keeper', async () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    const { sent } = guestServer({
+      owner: { state: 'unregistered' },
+      ownerCode: () => jsonResp({ code: 'c0de-owner', expires_at_ms: future }),
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-owner-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-owner-code')!)
+    const panel = await view.findByTestId('slack-owner-code')
+    expect(panel.querySelector('code')?.textContent).toBe('c0de-owner')
+    expect(panel.textContent).toContain(`${new Date(future).toLocaleString()}까지 한 번 쓸 수 있습니다.`)
+    expect(sent.filter(r => r.method === 'POST')).toEqual([{
+      url: '/auth/slack/link/owner-code', method: 'POST', csrf: CSRF, rawBody: '{"keeper":"sangsu"}',
+    }])
+    fireEvent.click(button(panel, 'copy-code')!)
+    expect(copy).toHaveBeenCalledWith('c0de-owner')
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toBe('코드를 복사했습니다.'))
+    fireEvent.click(button(view.container, 'reload')!)
+    await waitFor(() => expect(button(view.container, 'take-owner-code')).toBeTruthy())
+    expect(view.queryByTestId('slack-owner-code')).toBeNull()
+  })
+
+  it.each([
+    { status: 403, body: { error: 'forbidden' }, told: '이 Keeper를 관리하는 계정만 Slack 주인을 등록할 수 있습니다.' },
+    {
+      status: 503,
+      body: { code: 'slack_keeper_app_unavailable', error: '이 Keeper의 Slack 앱 연결을 확인해 주세요.' },
+      told: '이 Keeper의 Slack 앱 연결을 확인해 주세요.',
+    },
+  ])('says why no owner code was made ($status)', async ({ status, body, told }) => {
+    guestServer({ owner: { state: 'suspended' }, ownerCode: () => jsonResp(body, status) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-owner-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-owner-code')!)
+    await waitFor(() => expect(view.getByTestId('slack-guest-banner').textContent).toBe(told))
+    expect(view.queryByTestId('slack-owner-code')).toBeNull()
+  })
+
   it('does not offer ownership or guest management to a second manager', async () => {
     guestServer({ owner: { state: 'another' } })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
     await waitFor(() => expect(view.getByText(/다른 관리자/)).toBeTruthy())
     expect(button(view.container, 'take-code')).toBeNull()
     expect(button(view.container, 'register-owner')).toBeNull()
+    expect(button(view.container, 'take-owner-code')).toBeNull()
   })
 
   it('marks a held invitation so it can still be revoked', async () => {
@@ -219,7 +261,7 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(copy).not.toHaveBeenCalled()
     fireEvent.click(button(view.container, 'copy-code')!)
     expect(copy).toHaveBeenCalledWith(issued.code)
-    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toBe('초대 코드를 복사했습니다.'))
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toBe('코드를 복사했습니다.'))
     fireEvent.click(button(view.container, 'hide-code')!)
     expect(view.queryByTestId('slack-guest-code')).toBeNull()
     expect(button(view.container, 'withdraw')).toBeTruthy()

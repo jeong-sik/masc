@@ -5,9 +5,10 @@
 (** A Slack account that a signed-in person links to themselves with Sign in
     with Slack (user decision 2026-12-14), from the start to the record.
 
-    {!Slack_link_routes} calls it: {!start} for [POST /auth/slack/link/start]
+    {!Slack_link_routes} calls {!start} for [POST /auth/slack/link/start]
     and {!callback} for [GET /auth/slack/link/callback]. The routes carry the
-    sealed transaction in a cookie; this module never sees the cookie.
+    sealed transaction in a cookie; this module never sees the cookie. The
+    Slack gateway calls {!register_by_code} for an owner code.
 
     The transport, the clock and the draws are arguments. This module does no
     I/O of its own; the zone writes the link. *)
@@ -80,6 +81,22 @@ type opened =
   { return_to : Oidc_login_transaction.Slack_link.return_to
   ; linked : (unit, callback_error) result
   }
+
+(** Registers the account that sent an owner code as the owner of
+    [engine_name] ({!Authz_slack_link.register_owner}). The session that took
+    the code must still act for its manager when the record is written, with
+    the checks {!callback} makes of the session that started a sign-in: a
+    code outlives neither a sign-out nor a revocation. An app that changed is
+    {!Installation_changed}. The code is spent whatever this answers.
+    [installation_matches] is a nonblocking local read, as [installation] of
+    {!callback} is. *)
+val register_by_code
+  :  Authz_zone.t
+  -> engine_name:Authz_types.Engine_name.t
+  -> installation_matches:(unit -> bool)
+  -> draw:(unit -> string)
+  -> Slack_account.Owner_codes.redeemed
+  -> (Authz_types.Slack_link_id.t, callback_error) result
 
 (** The Keeper registration is valid only if the same verified app
     still serves the Keeper and the Slack identity belongs to its workspace.

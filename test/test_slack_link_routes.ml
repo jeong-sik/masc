@@ -243,6 +243,7 @@ let with_installation ?(configured = true) f =
             ; installation = (fun _ ->
                 Some { Oidc_login_transaction.Slack_link.app_id = "A1"; team_id = get_ok (Slack_team_id.of_string team) })
             ; codes = Slack_account.Link_codes.create ()
+            ; owner_codes = Slack_account.Owner_codes.create ()
             }
           in
           f { routes; zone; log_path; store_path = store; clock; slack; admin; admin_id; member }))
@@ -1033,6 +1034,92 @@ let a_code_needs_a_session_its_token_and_an_empty_body () =
     Alcotest.(check int) "not JSON" 400 (code (take_code ~body:"code" t (Some t.member))))
 ;;
 
+(* ---- a one-time owner code (user decision 2026-12-22) ---- *)
+
+let owner_code ?(csrf = true) ?(body = {|{"keeper":"luna"}|}) t cookie =
+  S.owner_code t.routes (request ~csrf cookie) ~body
+;;
+
+(* The server has no Slack client for the Keeper's app, so only a message to
+   the app shows who its owner is. *)
+let an_owner_code_registers_where_the_sign_in_cannot () =
+  with_installation ~configured:false (fun t ->
+    let engine_name = get_ok (Engine_name.of_string "luna") in
+    get_ok (Authz_keeper.register_operator t.zone ~author:Author.Local_operator engine_name);
+    let current = ref None in
+    let t = { t with routes = { t.routes with S.installation = (fun _ -> !current) } } in
+    let without_app = owner_code t (Some t.admin) in
+    Alcotest.(check int) "no verified app" 503 (code without_app);
+    Alcotest.(check string) "the same remedy as the sign-in" "slack_keeper_app_unavailable"
+      Yojson.Safe.Util.(to_string (member "code" (Yojson.Safe.from_string without_app.R.body)));
+    current := app "A1" "T0WORK1";
+    Alcotest.(check int) "no session" 401 (code (owner_code t None));
+    Alcotest.(check bool) "no CSRF token" true (code (owner_code ~csrf:false t (Some t.admin)) >= 400);
+    Alcotest.(check int) "a person who does not manage the Keeper" 403 (code (owner_code t (Some t.member)));
+    List.iter
+      (fun body -> Alcotest.(check int) body 400 (code (owner_code ~body t (Some t.admin))))
+      [ "{}"; "luna"; {|{"keeper":""}|}; {|{"keeper":"luna","person":"someone"}|} ];
+    let taken_by ?until cookie =
+      let answer = owner_code t (Some cookie) in
+      match Yojson.Safe.from_string answer.R.body with
+      | `Assoc [ ("code", `String text); ("expires_at_ms", `Int expires_at_ms) ] ->
+        Alcotest.(check int) "when it ends"
+          (Option.value until ~default:(!(t.clock) + 600_000)) expires_at_ms;
+        text
+      | other -> Alcotest.failf "not a code: %s" (Yojson.Safe.to_string other)
+    in
+    let owner_code_text = taken_by t.admin in
+    Alcotest.(check bool) "reserved" true (Slack_account.Owner_codes.is_owner_code owner_code_text);
+    let sent_to ?(through = "A1") ?(text = owner_code_text) engine_name =
+      Slack_account.Owner_codes.redeem
+        t.routes.S.owner_codes
+        ~now:(instant_of_ms !(t.clock))
+        ~engine_name
+        ~app:(Option.get (app through "T0WORK1"))
+        ~slack_user_id:(get_ok (Slack_user_id.of_string "U0OWNER"))
+        text
+    in
+    let registered ?(installed = true) = function
+      | None -> Alcotest.fail "the Keeper's own app did not read its code"
+      | Some redeemed ->
+        Slack_link_flow.register_by_code t.zone ~engine_name
+          ~installation_matches:(Fun.const installed) ~draw redeemed
+    in
+    Alcotest.(check bool) "another Keeper's app does not read it" true
+      (Option.is_none (sent_to (get_ok (Engine_name.of_string "sol"))));
+    Alcotest.(check bool) "the app that takes its place does not either" true
+      (Option.is_none (sent_to ~through:"A2" engine_name));
+    let refused_for why result =
+      match result with
+      | Ok (_ : Slack_link_id.t) -> Alcotest.failf "registered: %s" why
+      | Error error -> Alcotest.(check string) why why (Slack_link_flow.callback_error_to_string error)
+    in
+    refused_for "the verified Keeper app changed or is unavailable"
+      (registered ~installed:false (sent_to engine_name));
+    let left_behind = session_for t.zone t.admin_id in
+    let text = taken_by left_behind in
+    sign_out t left_behind;
+    refused_for "the session that started the link has ended" (registered (sent_to ~text engine_name));
+    let session_end = start_ms + Authz_session_state.lifetime_ms in
+    t.clock := session_end - 60_000;
+    let on_its_way = sent_to ~text:(taken_by ~until:session_end t.admin) engine_name in
+    t.clock := session_end;
+    refused_for "the session that started the link has expired" (registered on_its_way);
+    Alcotest.(check bool) "no owner yet" true
+      (Option.is_none (Authz_state.slack_owner (Z.snapshot t.zone).state engine_name));
+    let (_ : Slack_link_id.t) =
+      match registered (sent_to ~text:(taken_by (session_for t.zone t.admin_id)) engine_name) with
+      | Ok link_id -> link_id
+      | Error error -> Alcotest.fail (Slack_link_flow.callback_error_to_string error)
+    in
+    match Authz_state.slack_owner (Z.snapshot t.zone).state engine_name with
+    | None -> Alcotest.fail "the Keeper has no owner"
+    | Some (_, owner) ->
+      Alcotest.(check bool) "for the manager who took it" true (User_id.equal owner.owner t.admin_id);
+      Alcotest.(check string) "the account that sent the code" "T0WORK1/U0OWNER"
+        (Slack_team_id.to_string owner.team_id ^ "/" ^ Slack_user_id.to_string owner.slack_user_id))
+;;
+
 let contains ~sub text =
   let n = String.length sub in
   let rec at i = i + n <= String.length text && (String.equal (String.sub text i n) sub || at (i + 1)) in
@@ -1114,6 +1201,10 @@ let () =
             "a code needs a session, its token and an empty body"
             `Quick
             a_code_needs_a_session_its_token_and_an_empty_body
+        ; Alcotest.test_case
+            "an owner code registers where the sign-in cannot"
+            `Quick
+            an_owner_code_registers_where_the_sign_in_cannot
         ; Alcotest.test_case
             "the page names each route in its place"
             `Quick

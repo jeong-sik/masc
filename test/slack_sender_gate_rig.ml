@@ -393,6 +393,7 @@ let ignored_label = function
   | Gw.Sender_not_allowed -> "sender_not_allowed"
   | Gw.Sender_unjudged -> "sender_unjudged"
   | Gw.Link_code_sent -> "link_code_sent"
+  | Gw.Owner_code_sent -> "owner_code_sent"
   | Gw.Guest_code_sent -> "guest_code_sent"
   | Gw.Observational_event -> "observational"
   | Gw.Bot_echo -> "bot_echo"

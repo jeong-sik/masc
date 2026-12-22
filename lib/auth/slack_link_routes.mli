@@ -15,6 +15,7 @@
     - [GET /auth/slack/link/callback] ({!callback_path}): {!callback}.
     - [POST /auth/slack/link/unlink] ({!unlink_path}): {!unlink}.
     - [POST /auth/slack/link/code] ({!code_path}): {!code}.
+    - [POST /auth/slack/link/owner-code] ({!owner_code_path}): {!owner_code}.
 
     The start, the list and the unlink act through a browser session
     ({!Login_routes.acting}); the start and the unlink change something, so
@@ -47,6 +48,9 @@ type t =
             process: this module issues them, and the Slack gateway redeems
             the one a Keeper app receives by direct message. A code links
             whether or not [slack] is set. *)
+  ; owner_codes : Slack_account.Owner_codes.store
+        (** The one-time owner codes, shared with the Slack gateway in the
+            same way. They too work whether or not [slack] is set. *)
   }
 
 (** ["/auth/slack/link"]. *)
@@ -67,6 +71,9 @@ val links_path : string
 
 (** ["/auth/slack/link/code"]. *)
 val code_path : string
+
+(** ["/auth/slack/link/owner-code"]. *)
+val owner_code_path : string
 
 (** The page at {!page_path}. It holds no request data: its script reads the
     query and the session. [nonce] is the nonce of its script and sheet. *)
@@ -128,3 +135,13 @@ val unlink : t -> Authz_browser_request.request -> body:string -> Login_routes.a
     [{"code": ..., "expires_at_ms": ...}]. A code taken before for the same
     person ends. Another body is a 400. *)
 val code : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
+
+(** [body] is [{"keeper": "<engine>"}]. Gives the person of the session, who
+    manages the Keeper, a one-time code to send that Keeper's own app by
+    direct message ({!Slack_account.Owner_codes.issue}): the account that
+    sends it becomes the Keeper's Slack owner. Unlike {!start}, it needs no
+    Slack client. Answers as {!code}, with the end of the session when that
+    comes first. Another body is a 400, a person who does not manage the
+    Keeper gets a 403, and a Keeper without a verified app the 503 of
+    {!start}. *)
+val owner_code : t -> Authz_browser_request.request -> body:string -> Login_routes.answer

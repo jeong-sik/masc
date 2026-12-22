@@ -433,12 +433,14 @@ The gateway uses `lib/server/server_slack_in_process_gateway.ml`,
 Slack reaches a Keeper only through that Keeper's own Slack app. Each app
 keeps its two tokens in its own file. Slack has no channel binding rows.
 
-The first successful **Keeper-scoped** OAuth link by a manager pins that
-Keeper's owner to a MASC user, Slack workspace and Slack user. The app must
-be open in the workspace and must remain the same through the callback.
+The first successful **Keeper-scoped** registration by a manager pins that
+Keeper's owner to a MASC user, Slack workspace and Slack user. The manager
+signs in with Slack, or sends the Keeper's app a one-time owner code by DM.
+The app must be open in the workspace and must remain the same until the
+registration is recorded.
 Saving bot tokens, holding administrator rights, linking a personal account
 and owning another Keeper do not assign this role. A legacy account link
-needs a new Keeper-scoped sign-in. Revoking a link stops access without
+needs a new Keeper-scoped registration. Revoking a link stops access without
 freeing the owner slot for another account.
 
 | Action | Required authority |

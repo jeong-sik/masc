@@ -98,12 +98,13 @@ val verdict
 type notice =
   | Information of string
   | Linked_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
+  | Owner_by_code of { person : Authz_types.User_id.t; link_id : Authz_types.Slack_link_id.t }
   | Guest_by_code of Authz_types.Slack_guest_grant_id.t
 
 val notice_text : notice -> string
 
-(** Check the original account's link or the Keeper's guest grant again
-    for each send attempt. The gateway also checks the app installation. *)
+(** Check the original account's link, the Keeper's owner or its guest grant
+    again for each send attempt. The gateway also checks the app installation. *)
 val notice_current
   :  keeper_name:string
   -> app_workspace:string
@@ -121,12 +122,25 @@ val notice_current
 
     [text] is the raw message on the turn and ambient paths, and [None]
     for events without message text. An uncertain zone requests a retry
-    before any code handling. A workspace mismatch is acknowledged silently
-    without consuming a code. A code is read only when it is the {!Slack_control_code.whole}
-    of a direct message on the turn path. One from a writer whose account
-    no live link names, a guest's included, is first read as a link code
-    (RFC a-keeper-app-links-its-owners-slack-account, D6): when it is a live
-    code of {!Server_slack_link_codes.store}, the code is
+    before any code handling. A message through an app or a workspace other
+    than the owner's is acknowledged silently without consuming a code,
+    unless it holds an owner code: with one the owner registers the app that
+    replaced theirs. An owner code in a channel message is ended,
+    since anyone there can read it. A code is read only when it is the
+    {!Slack_control_code.whole} of a direct message on the turn path. It is
+    first read as an owner code (user decision 2026-12-22): when it is a live
+    code of {!Server_slack_link_codes.owners} for
+    [keeper_name] and its app, and the writer is in the workspace that app is
+    installed in, the code is spent, the account is registered as the
+    Keeper's owner for the code's manager
+    ({!Slack_link_flow.register_by_code}), the writer is told whether it was,
+    and the verdict is [Turned_away] with
+    {!Slack_gateway_state.Owner_code_sent}.
+
+    Then a direct message from a writer whose account no live link names, a
+    guest's included, is read as a link code (RFC
+    a-keeper-app-links-its-owners-slack-account, D6): when it is a live code
+    of {!Server_slack_link_codes.store}, the code is
     spent, the account is linked to the code's person, the writer is told
     whether it was, and the verdict is [Turned_away] with
     {!Slack_gateway_state.Link_code_sent}, so no turn runs.
@@ -140,7 +154,7 @@ val notice_current
     taker as the author ({!Authz_slack_guest.grant}), the writer is told
     whether it was, and the verdict is [Turned_away] with
     {!Slack_gateway_state.Guest_code_sent}. Their next message reaches the
-    Keeper as a guest's. Reserved link and guest codes that cannot be
+    Keeper as a guest's. Reserved codes that cannot be
     redeemed are ignored on every path, including channel replies and
     ambient observations. Neither the text nor a code is logged. *)
 val gate

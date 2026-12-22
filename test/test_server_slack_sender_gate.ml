@@ -15,6 +15,7 @@ module A = Slack_tool_approval
 module Gw = Slack_gateway_state
 module Guest_code = Slack_guest_code_gateway_cases
 module Link_code = Slack_link_code_gateway_cases
+module Owner_code = Slack_owner_code_gateway_cases
 
 let told = Rig.told
 
@@ -185,31 +186,44 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
   let root = "1710000000.000601" in
   check string "a guest starts a thread" "durable"
     (Rig.receipt_label (rig.submit (Rig.message ~thread_ts:None ~user_id:guest ~ts:root ())));
-  let send text reason ~ambient_ts ~reply_ts ~mention_ts =
-    let text = "코드 " ^ text ^ "\n" in
-    let mention =
-      Gw.App_mention
-        { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"
-        ; text = "<@UBOT> " ^ text; figures = []; ts = mention_ts; bot_id = None; files = []
-        ; team_id = Some Rig.team; sender_team_id = Some Rig.team }
+  (* Each path carries a code of its own, so each shows what it does to one. *)
+  let send ~take ~still_live ~live reason ~ambient_ts ~reply_ts ~mention_ts =
+    let sent path submit =
+      let code = take () in
+      check string path reason (submit ("코드 " ^ code ^ "\n"));
+      check bool (path ^ ": the code is live") live (still_live code)
     in
-    check string "app mention containing a code" reason (Rig.receipt_label (rig.submit mention));
-    check string "ambient owner message" reason
-      (Rig.receipt_label
-         (rig.ambient (Rig.message ~thread_ts:None ~user_id:"U0ADMIN1" ~mentions_bot:false
-                         ~ts:ambient_ts ~text ())));
-    check string "guest thread reply" reason
-      (Slack_guest_gateway_cases.reply rig ~root ~user_id:guest ~ts:reply_ts ~text ())
+    sent "app mention containing a code" (fun text ->
+      Rig.receipt_label
+        (rig.submit
+           (Gw.App_mention
+              { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"
+              ; text = "<@UBOT> " ^ text; figures = []; ts = mention_ts; bot_id = None; files = []
+              ; team_id = Some Rig.team; sender_team_id = Some Rig.team })));
+    sent "ambient owner message" (fun text ->
+      Rig.receipt_label
+        (rig.ambient (Rig.message ~thread_ts:None ~user_id:"U0ADMIN1" ~mentions_bot:false
+                        ~ts:ambient_ts ~text ())));
+    sent "guest thread reply" (fun text ->
+      Slack_guest_gateway_cases.reply rig ~root ~user_id:guest ~ts:reply_ts ~text ())
   in
-  let invitation = Guest_code.take_code rig rig.fixture.admin_user_id in
-  let link = Link_code.take_code rig.fixture.player_user_id in
-  send invitation "guest_code_sent" ~ambient_ts:"1710000000.000602" ~reply_ts:"1710000000.000603"
-    ~mention_ts:"1710000000.000606";
-  send link "link_code_sent" ~ambient_ts:"1710000000.000604" ~reply_ts:"1710000000.000605"
-    ~mention_ts:"1710000000.000607";
+  let app =
+    { Oidc_login_transaction.Slack_link.app_id = "AOWN"
+    ; team_id = Owner_code.slack_id Authz_types.Slack_team_id.of_string Rig.team }
+  in
+  send "guest_code_sent" ~live:true
+    ~take:(fun () -> Guest_code.take_code rig rig.fixture.admin_user_id)
+    ~still_live:(fun code -> Guest_code.still_live code)
+    ~ambient_ts:"1710000000.000602" ~reply_ts:"1710000000.000603" ~mention_ts:"1710000000.000606";
+  send "link_code_sent" ~live:true
+    ~take:(fun () -> Link_code.take_code rig.fixture.player_user_id)
+    ~still_live:(fun code -> Link_code.still_live code)
+    ~ambient_ts:"1710000000.000604" ~reply_ts:"1710000000.000605" ~mention_ts:"1710000000.000607";
+  send "owner_code_sent" ~live:false
+    ~take:(fun () -> Owner_code.(take_code ~keeper:Rig.keeper ~app (admin rig)))
+    ~still_live:(fun code -> Owner_code.still_live ~keeper:Rig.keeper ~app code)
+    ~ambient_ts:"1710000000.000608" ~reply_ts:"1710000000.000609" ~mention_ts:"1710000000.000610";
   rig.drain ();
-  check bool "invitation unspent" true (Guest_code.still_live invitation);
-  check bool "link unspent" true (Link_code.still_live link);
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "no ambient rows or stimuli" (0, 0) (rig.kept ());
   check (list string) "only the original guest call reached the inbox" [ "wake the keeper" ]
@@ -368,6 +382,7 @@ let () =
         ] )
     ; "reaction", Slack_reaction_turn_cases.cases
     ; "guest", Slack_guest_gateway_cases.cases
+    ; "owner code", Slack_owner_code_gateway_cases.cases
     ; "link code", Slack_link_code_gateway_cases.cases
     ; "guest code", Slack_guest_code_gateway_cases.cases
     ; "writer's workspace", Slack_sender_team_lookup_cases.cases

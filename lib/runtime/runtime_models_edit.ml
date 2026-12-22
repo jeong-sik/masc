@@ -99,6 +99,7 @@ type refusal =
       }
   | Count_missing of Runtime_config_error.exact_lane_cli_slot_seats_undeclared
   | Deadline_missing of Runtime_config_error.exact_slot_body_deadline_gap
+  | Limit_missing of Standalone_lane.t
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string
@@ -113,7 +114,7 @@ type plan =
   ; order_names : (string * string) list
   }
 
-(* A job the file has a table for. *)
+(* A job the file says something of ({!says_nothing}). *)
 type job =
   { owner : Schema.exact_lane_owner
   ; enabled : bool
@@ -128,6 +129,22 @@ type job =
 (* A media seat the file fills. [None] for one that names a runtime id, which
    no change writes. *)
 type seat = Schema.media_seat * Schema.order_step option [@@deriving eq]
+
+(* A job of MASC with nothing in its table is what it is without one, unless its
+   table has to state a limit. A job of an add-on is there by its table, whatever
+   that holds. *)
+let says_nothing (job : job) =
+  match job.owner with
+  | Addon (_ : Schema.addon_lane) -> false
+  | Builtin lane ->
+    (not (Standalone_lane.states_output_limit lane))
+    && job.enabled
+    && Option.is_none job.steps
+    && Option.is_none job.max_output_tokens
+    && not job.names_runtimes
+;;
+
+let that_say_something = List.filter (fun job -> not (says_nothing job))
 
 (* What the changes made so far come to. [config] holds the accounts, the
    services and the routes as they stand, and the lanes the file writes by
@@ -476,7 +493,7 @@ let set_job ~job ~steps ~enabled ~max_output_tokens state =
       then Error (no_section path "changed")
       else refused path (write_job state.text ~path ~steps ~enabled ~max_output_tokens)
     in
-    ( { state with text; jobs = other_jobs state job @ [ after ] }
+    ( { state with text; jobs = other_jobs state job @ that_say_something [ after ] }
     , match before with
       | None -> Some [ Forget_job job ]
       | Some { names_runtimes = true; _ } when gives_steps -> None
@@ -969,6 +986,18 @@ let unanswered ~before state =
   List.concat_map of_place (walked state)
 ;;
 
+let without_a_limit state =
+  List.filter_map
+    (fun (job : job) ->
+       match job.owner with
+       | Builtin lane
+         when job.enabled
+              && Standalone_lane.states_output_limit lane
+              && Option.is_none job.max_output_tokens -> Some (Limit_missing lane)
+       | Builtin (_ : Standalone_lane.t) | Addon (_ : Schema.addon_lane) -> None)
+    state.jobs
+;;
+
 let undecided state =
   List.concat_map snd (steps_by_place state)
   |> List.fold_left
@@ -990,10 +1019,10 @@ let stated_order (order : Schema.order) : order =
 
 let stated_job (job : Schema.exact_output_lane_decl) : job =
   let steps, lists_ids =
-    match Schema.models_of_job job with
-    | Steps steps -> Some (stated_steps steps), false
-    | Runtime_ids _ -> None, true
-    | No_model -> None, false
+    match job.steps, job.slot_ids with
+    | Own (_ :: _ as steps), _ -> Some (stated_steps steps), false
+    | Own [], _ :: _ -> None, true
+    | Own [], [] | Follows_default _, _ -> None, false
   in
   { owner = job.owner
   ; enabled = job.enabled
@@ -1027,7 +1056,7 @@ let state_of ~text (config : Schema.config) =
     { text
     ; config = without_order_lanes config
     ; orders = List.map stated_order config.orders.declared
-    ; jobs = List.map stated_job config.exact_output_lane_decls
+    ; jobs = that_say_something (List.map stated_job config.exact_output_lane_decls)
     ; seats = List.filter_map (stated_seat config.media) Schema.all_of_media_seat
     ; known = []
     ; names = List.map (fun (order : Schema.order) -> order.id, order.id) config.orders.declared
@@ -1076,7 +1105,7 @@ let read_back state =
 let plan ~content (config : Schema.config) changes =
   let before = state_of ~text:content config in
   let* state, undo = make_all before changes in
-  match undecided state @ unanswered ~before state with
+  match undecided state @ unanswered ~before state @ without_a_limit state with
   | [] ->
     let+ config = read_back state in
     { text = state.text

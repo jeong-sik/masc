@@ -5249,9 +5249,17 @@ type ModelJob {
   required: Boolean!
   enabled: Boolean!
   maxOutputTokens: Int
+  followsDefault: Boolean!
   steps: [ModelStep!]!
+  lacks: ModelJobLack
   answersNow: ModelPosition
   resumesAt: Float
+}
+
+enum ModelJobLack {
+  OUTPUT_LIMIT
+  MODEL
+  ABLE_ACCOUNT
 }
 
 type ModelKeeper {

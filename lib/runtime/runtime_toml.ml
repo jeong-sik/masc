@@ -370,8 +370,8 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
   let enabled_result = typed_find_or "a boolean" path tbl "enabled" Otoml.get_boolean ~default:true in
   let slots_result =
     match Otoml.find_opt tbl Fun.id [ Runtime_schema.exact_lane_slots_key ] with
-    (* Absent reads as empty: an enabled lane is refused further down for
-       having no slot, and a disabled one may keep none. *)
+    (* Absent reads as empty. [Runtime_toml_orders.expand] says what a table
+       that names no model comes to. *)
     | None -> Ok []
     | Some value ->
       (try Ok (Otoml.get_array Otoml.get_string value) with
@@ -436,19 +436,10 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
     (* An add-on lane is always Optional: no server start depends on it. *)
     | Runtime_schema.Builtin _ | Runtime_schema.Addon _ -> Ok ()
   in
-  (* The Librarian keeps each HTTP slot's size fact for the output reserve
-     its requests carry (RFC librarian-call-only-proposes §7.4). Without a
-     declared reserve a request carries a provider default no lane value can
-     name, so a fact could outlive a change of it. *)
-  let reserve_required = function
-    | Standalone_lane.Librarian_memory -> true
-    | Standalone_lane.Librarian | Standalone_lane.Hitl_auto_judge
-    | Standalone_lane.Board_attention | Standalone_lane.Verifier
-    | Standalone_lane.Candle_appraiser | Standalone_lane.Workspace_memory_curator -> false
-  in
   let* () =
     match owner, max_output_tokens_result with
-    | Runtime_schema.Builtin lane, Ok None when enabled && reserve_required lane ->
+    | Runtime_schema.Builtin lane, Ok None
+      when enabled && Standalone_lane.states_output_limit lane ->
       Error
         (error
            (path ^ ".max_output_tokens")
@@ -462,12 +453,17 @@ let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Ot
   | _ :: _, Error slot_errors -> Error (slot_errors @ key_errors)
   | _ :: _, Ok _ -> Error key_errors
   | [], (Error _ as error) -> error
-  | [], Ok ([], _, _) when enabled && not lists_steps ->
-    Error (error path "exact-output lane must list steps or at least one slot")
   | [], Ok (slot_ids, max_output_tokens, thinking) ->
     let rec validate position seen = function
       | [] ->
-        Ok { Runtime_schema.owner; enabled; steps = []; slot_ids; max_output_tokens; thinking }
+        Ok
+          { Runtime_schema.owner
+          ; enabled
+          ; steps = Own []
+          ; slot_ids
+          ; max_output_tokens
+          ; thinking
+          }
       | slot_id :: rest ->
         if String.equal (String.trim slot_id) ""
         then
@@ -1133,6 +1129,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       Runtime_toml_orders.expand
         ~providers
         ~declared_bindings:bindings
+        ~default:runtime_section.default_runtime_id
         ~jobs:exact_output_lane_decls
         ~media:runtime_section.media
         toml

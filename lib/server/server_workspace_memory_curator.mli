@@ -14,9 +14,9 @@ val start : sw:Eio.Switch.t -> config:Workspace.config -> unit
     under [sw] and subscribe to Keeper memory commits and to registry
     updates of its own lane. The daemon recovers incomplete
     {!Workspace_memory_log} batches before draining its first wake.
-    Without a table for that lane the owner asks no model: declaring
-    the Librarian's Memory lane does not start it. No-op when an owner for
-    that physical workspace already runs. *)
+    A lane without a table follows the default order, and asks no model in a
+    file whose default is none; declaring the Librarian's Memory lane does not
+    start it. No-op when an owner for that physical workspace already runs. *)
 
 val retry_pending_observations : base_path:string -> unit
 (** The maintenance tick. Wake an existing owner, as a tick, only when its

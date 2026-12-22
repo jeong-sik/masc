@@ -120,11 +120,7 @@ let serving ~sw ~net answer =
   | `Unix _ -> fail "the server has no address"
 ;;
 
-let with_variable name value use =
-  let before = Sys.getenv_opt name in
-  Unix.putenv name value;
-  Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value before ~default:"")) use
-;;
+let with_variable name value = Masc_test_deps.with_process_env name (Some value)
 
 let with_route use =
   Adopted_workspace.with_adopted None

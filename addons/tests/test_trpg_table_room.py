@@ -28,7 +28,7 @@ from campaign_folders import Campaigns  # noqa: E402
 import designs  # noqa: E402
 from frames import Frames, Page  # noqa: E402
 import table as campaign_log  # noqa: E402
-from test_trpg_table_worker import DESIGN  # noqa: E402
+from test_trpg_table_worker import DESIGN, declared  # noqa: E402
 import endings  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Lines, Prompts  # noqa: E402
@@ -65,12 +65,6 @@ def scene(narration: str = "지하 감옥") -> dict[str, object]:
 def chose(ask_id: str, choice: str) -> dict[str, object]:
     return {"status": "answered", "responder": {"name": "operator"}, "answered_at": 3.0,
             "answers": [{"question_id": f"{ask_id}-choice", "response": {"kind": "chose", "choice_ids": [choice]}}]}
-
-
-def declared(ask_id: str, intent: str, option: str) -> dict[str, object]:
-    return {"status": "answered", "responder": {"name": "operator"}, "answered_at": 3.0,
-            "answers": [{"question_id": f"{ask_id}intent", "response": {"kind": "wrote", "text": intent}},
-                        {"question_id": f"{ask_id}option", "response": {"kind": "chose", "choice_ids": [option]}}]}
 
 
 def wire_result(worker, params, *, rpc_id=replies.WIDEST_ID):

@@ -39,7 +39,7 @@ from flow import Flow, Prompts, Refused, Unfit, ending  # noqa: E402
 from frames import Frames  # noqa: E402
 from narrate import template_of  # noqa: E402
 from pictures import schema_file_problem  # noqa: E402
-from protocol import InvalidInput, decode_json, encode_output, reply_id, validate_json  # noqa: E402
+from protocol import InvalidInput, decode_json, encode_output, reply_id, request_method, validate_json  # noqa: E402
 from projection import WIDEST_TIME, campaign_view, design_rows, rows  # noqa: E402
 from records import AppendUnconfirmed, InvalidResult, LogError  # noqa: E402
 from replies import (COMPLETED, MIN_ERROR, MIN_UNCONFIRMED_FAILURE, NOT_ATTEMPTED, STARTED, WIDEST_ID,  # noqa: E402
@@ -577,9 +577,10 @@ def main() -> None:
         try:
             request = object_arg(decode_json(line.decode("utf-8")), "request")
             frame = Frame(reply_id(request.get("id")), worker.max_reply_bytes)
-            if "id" not in request or "method" not in request:
+            method = request_method(request)
+            if method is None:
                 continue
-            method, params = request["method"], object_arg(request.get("params", {}), "params")
+            params = object_arg(request.get("params", {}), "params")
             if method == "initialize":
                 encoded = frame.protocol({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
                                           "serverInfo": {"name": "masc-trpg-table", "version": manifest["revision"]}})
@@ -594,7 +595,7 @@ def main() -> None:
         except (json.JSONDecodeError, UnicodeDecodeError):
             encoded = frame.error(-32700, "Parse error")
         except InvalidInput as error:
-            encoded = frame.error(-32602, str(error))
+            encoded = frame.error(error.rpc_code, str(error))
         if encoded is None:
             return
         sys.stdout.buffer.write(encoded)

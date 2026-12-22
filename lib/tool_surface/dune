@@ -17,6 +17,7 @@
  (wrapped false)
  (libraries
   masc_types
+  masc.string_util
   masc_core
   masc_log
   masc.tool_types

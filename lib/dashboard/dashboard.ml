@@ -41,50 +41,11 @@ type section = Dashboard_section.t = {
   empty_msg: string;
 }
 
-(* What [masc_dashboard] takes: one optional boolean. The parameter name and
-   its default are declared a second time in config/tools/masc_dashboard.toml,
-   which is what the model reads; test_tools_coverage checks that file against
-   [compact_argument] and [default_view]. *)
 type view =
   | Full
   | Compact
 
-let compact_argument = "compact"
-let default_view = Full
-
-let view_of_compact = function
-  | true -> Compact
-  | false -> Full
-
-type argument_error =
-  | Arguments_not_an_object
-  | Undeclared_arguments of string list
-  | Compact_not_a_boolean
-
-let view_of_arguments : Yojson.Safe.t -> (view, argument_error) result = function
-  | `Assoc fields ->
-    let undeclared =
-      List.filter_map
-        (fun (name, _) -> if String.equal name compact_argument then None else Some name)
-        fields
-    in
-    (match undeclared, List.assoc_opt compact_argument fields with
-     | _ :: _, _ -> Error (Undeclared_arguments undeclared)
-     | [], None -> Ok default_view
-     | [], Some (`Bool compact) -> Ok (view_of_compact compact)
-     | [], Some _ -> Error Compact_not_a_boolean)
-  | _ -> Error Arguments_not_an_object
-
-let argument_error_message ~tool_name = function
-  | Arguments_not_an_object -> Printf.sprintf "%s arguments must be an object" tool_name
-  | Undeclared_arguments names ->
-    Printf.sprintf
-      "%s does not accept arguments: %s (accepted: %s)"
-      tool_name
-      (String.concat ", " names)
-      compact_argument
-  | Compact_not_a_boolean ->
-    Printf.sprintf "%s: %s must be true or false" tool_name compact_argument
+let compact = Tool_flag.of_schema Tool_schemas_operator_surface.dashboard
 
 (** Re-export shared types from Dashboard_labels to avoid breaking existing callers *)
 type workspace_snapshot = Dashboard_labels.workspace_snapshot = {
@@ -487,14 +448,11 @@ let generate_compact (config : Workspace_utils.config) : string =
 let () =
   Tool_misc.register_dashboard_handler (fun ~tool_name:tool_name_arg ~start_time ctx args ->
     let open Tool_result in
-    match view_of_arguments args with
-    | Error error ->
-        make_err
-          ~tool_name:tool_name_arg
-          ~class_:Workflow_rejection
-          ~start_time
-          (argument_error_message ~tool_name:tool_name_arg error)
-    | Ok view ->
+    match Tool_flag.read compact args with
+    | Error message ->
+        make_err ~tool_name:tool_name_arg ~class_:Policy_rejection ~start_time message
+    | Ok is_compact ->
+        let view = if is_compact then Compact else Full in
         let output =
           match view with
           | Compact -> generate_compact ctx.config

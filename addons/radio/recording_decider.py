@@ -8,16 +8,21 @@ binaries or mismatched greetings are refused permanently without retry loops.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from enum import StrEnum
 import json
 import logging
+from typing import TypeVar
 
 from stdio_decider import ExchangeFailure, StdioLineProcess
 
 LOG = logging.getLogger("radio.recording")
+AnswerT = TypeVar("AnswerT")
 
 REFERENCE_KEYS: tuple[str, ...] = ("source", "artist", "title", "channel", "duration_s", "isrc")
-CANDIDATE_KEYS: tuple[str, ...] = ("id", "artist", "title", "duration_s", "isrc", "playable")
+CANDIDATE_KEYS: tuple[str, ...] = (
+    "id", "artist", "title", "raw_title", "channel", "duration_s", "isrc", "playable",
+)
 _PLAN_KEYS: frozenset[str] = frozenset({
     "effective_artist", "effective_title", "channel_alias", "swapped_credit", "queries", "us_bridge_query",
 })
@@ -29,6 +34,7 @@ _MATCH_KEYS: frozenset[str] = frozenset({
 class Op(StrEnum):
     PLAN = "plan"
     SELECT = "select"
+    PAIR = "pair"
 
 
 class Source(StrEnum):
@@ -86,6 +92,14 @@ class Rejection(StrEnum):
     TITLE_MISMATCH = "title_mismatch"
 
 
+class Pair(StrEnum):
+    """Which of two services' recordings stay for one track."""
+
+    BOTH = "both"
+    FIRST = "first"
+    SECOND = "second"
+
+
 _TIER_VALUES = frozenset(m.value for m in Tier)
 _ARTIST_EVIDENCE_VALUES = frozenset(m.value for m in ArtistEvidence)
 _TITLE_EVIDENCE_VALUES = frozenset(m.value for m in TitleEvidence)
@@ -103,6 +117,7 @@ def names() -> dict[str, list[str]]:
         "artist_evidence": [m.value for m in ArtistEvidence],
         "title_evidence": [m.value for m in TitleEvidence],
         "rejection": [m.value for m in Rejection],
+        "pair": [m.value for m in Pair],
     }
 
 
@@ -243,6 +258,18 @@ def decode_select_response(line: str) -> dict | None:
     return {"winner": winner, "evaluations": evaluations}
 
 
+def decode_pair_response(line: str) -> Pair | None:
+    parsed = _parse_json_object(line)
+    if parsed is None:
+        return None
+    if set(parsed) == {"error"}:
+        LOG.warning("masc-radio-recording refused pair request.")
+        return None
+    if set(parsed) != {"pair"}:
+        return None
+    return next((choice for choice in Pair if choice.value == parsed["pair"]), None)
+
+
 def _reference_wire(reference: dict) -> dict[str, object]:
     return {
         "source": reference["source"],
@@ -259,6 +286,8 @@ def _candidate_wire(candidate: dict) -> dict[str, object]:
         "id": candidate["id"],
         "artist": candidate["artist"],
         "title": candidate["title"],
+        "raw_title": candidate.get("raw_title"),
+        "channel": candidate.get("channel"),
         "duration_s": candidate["duration_s"],
         "isrc": candidate.get("isrc"),
         "playable": bool(candidate["playable"]),
@@ -305,7 +334,16 @@ class RecordingDecider(StdioLineProcess[str]):
         }
         return await self._ask(payload, decode_select_response)
 
-    async def _ask(self, payload: dict[str, object], decode) -> dict | None:
+    async def pair(self, duration_s: int, first: dict, second: dict) -> Pair | None:
+        payload = {
+            "op": Op.PAIR.value,
+            "duration_s": duration_s,
+            "first": _candidate_wire(first),
+            "second": _candidate_wire(second),
+        }
+        return await self._ask(payload, decode_pair_response)
+
+    async def _ask(self, payload: dict[str, object], decode: Callable[[str], AnswerT | None]) -> AnswerT | None:
         if self._closed or self._refused is not None:
             return None
         try:

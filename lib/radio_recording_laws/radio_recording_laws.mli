@@ -75,6 +75,11 @@ type isrc_relation =
 | IR_mismatch
 | IR_preferred_match
 
+type channel_kind =
+| CK_topic
+| CK_artist
+| CK_other
+
 type thresholds = { th_cross_service_max_delta : int;
                     th_youtube_catalog_max_delta : int;
                     th_isrc_max_delta : int; th_extended_tail_max_delta : 
@@ -101,13 +106,15 @@ type candidate_facts = { cf_id_rank : int; cf_excluded : bool;
                          cf_raw_title_match : title_match_facts;
                          cf_eff_title_match : title_match_facts option;
                          cf_swapped_artist_matches : bool;
-                         cf_swapped_title_matches : bool }
+                         cf_swapped_title_matches : bool;
+                         cf_channel : channel_kind }
 
 type accepted_verdict = { av_id_rank : int; av_tier : match_tier;
                           av_rank : int; av_duration_delta_s : int;
                           av_artist_evidence : artist_evidence;
                           av_title_evidence : title_evidence;
-                          av_has_isrc : bool; av_preferred_isrc : bool }
+                          av_has_isrc : bool; av_preferred_isrc : bool;
+                          av_channel : channel_kind }
 
 type evaluation =
 | EV_accepted of accepted_verdict
@@ -143,6 +150,8 @@ val tier_order : match_tier -> int
 
 val pref_order : bool -> int
 
+val channel_order : channel_kind -> int
+
 val has_isrc_order : bool -> int
 
 val better_or_equal : accepted_verdict -> accepted_verdict -> bool
@@ -152,3 +161,12 @@ val better_match : accepted_verdict -> accepted_verdict -> accepted_verdict
 val select_winner :
   thresholds -> reference_facts -> candidate_facts list -> accepted_verdict
   option
+
+type pair_choice =
+| PC_both
+| PC_first
+| PC_second
+
+val settle_pair :
+  thresholds -> int -> int -> int -> bool -> edition_flags -> edition_flags ->
+  pair_choice

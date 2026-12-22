@@ -289,6 +289,9 @@ val adapter_loop :
     preserves that success. An acknowledged prefix alone still yields
     [Error Possibly_visible] on interruption unless deleted. A preview from
     a different terminal response cannot confirm any part of the answer.
+    If that preview may still display the exact first piece, the adapter
+    sends only the missing blocks and later pieces and reports
+    [Error Possibly_visible] with [answer = None].
     If Slack refuses the text after a file was shared or may have
     been shared, the conversation receipt is [Error Possibly_visible] with
     [answer = None]. Replaying the turn could duplicate the file. A media-only

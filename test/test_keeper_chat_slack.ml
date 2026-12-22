@@ -1770,11 +1770,24 @@ let test_unconfirmed_preview_is_not_reposted () =
   check (list string) "the explicit terminal scope selected the preview"
     [ "start: text Done." ]
     (run [ said 0 "Done. "; reply_details ~terminal_stream_scope:0 "Done."; run_finished ]);
+  check (list string) "an identical later delta cannot repeat the possibly visible text"
+    [ "start: text Done." ]
+    (run [ said 0 "Done. "; said 1 "Done. "; reply_details "Done."; run_finished ]);
+  check (list string) "a different terminal scope needs no delta for duplicate prevention"
+    [ "start: text Done." ]
+    (run [ said 0 "Done. "; reply_details ~terminal_stream_scope:1 "Done."; run_finished ]);
+  check (list string) "an independent run may give the same answer"
+    [ "start: text Done."; "start: text Done." ]
+    (run [ said 0 "Done. "
+         ; Masc.Keeper_chat_events.Run_started { run_id = "run-next"; thread_id = "thread-next" }
+         ; said 0 "Done. "
+         ; reply_details ~terminal_stream_scope:0 "Done."
+         ; Masc.Keeper_chat_events.Run_finished { run_id = "run-next" } ]);
   let posted = ref [] in
   check (list string) "only missing blocks go out when the final keeps trailing whitespace"
     [ "start: text Done."; "send blocks: " ]
     (run ~on_blocks:(fun blocks -> posted := blocks :: !posted) ~blocks_result:(Ok ())
-       [ said 0 "Done. "; link_block; reply_details "Done. \n"; run_finished ]);
+       [ said 0 "Done. "; link_block; reply_details ~terminal_stream_scope:1 "Done. \n"; run_finished ]);
   check bool "the link is sent without a copy of the answer or rating buttons" true
     (!posted = [[S.link_block_json ~url:"https://example.com" ~title:"example" ~description:None]]);
   check (list string) "no plain copy after the card stream expired"
@@ -1786,41 +1799,59 @@ let test_unconfirmed_preview_is_not_reposted () =
     (run ~append:(ended_after_one_append ())
        (tool_call 0 "Read" @ [ said 1 "Done. "; reply_details "Done."; run_finished ]))
 
+let test_surviving_preview_cannot_confirm_another_response () =
+  let lost = Slack_rest_client.Other "delete unconfirmed" in
+  let receipts = ref [] in
+  let calls =
+    stream_calls_of_run ~delete:(fun ~ts:_ -> Error lost) ~settles:(Error lost)
+      ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
+      [ said 0 "Done. "; reply_details ~terminal_stream_scope:1 "Done."; run_finished ]
+  in
+  check (list string) "stop and try to delete the earlier response only once"
+    [ "start: text Done."; "stop s1 processing: "; "delete: s1" ] calls;
+  check bool "the retired response may still be visible but cannot be rated" true
+    (!receipts = [None, Error Connector_laws.Possibly_visible])
+
 let test_unconfirmed_append_and_delete () =
   let lost = Slack_rest_client.Other "unanswered append" in
-  let run ~delete ~settles =
+  let run ~scope ~replacement ~delete ~settles =
     let appends = ref 0 and seen = ref [] in
     let calls = stream_calls_of_run
         ~append:(fun ~ts:_ ->
           incr appends;
           if !appends = 1 then Ok () else Error (Slack_chat_stream.Transport lost))
         ~delete ~settles ~on_visible_reply:(fun ~answer:_ result -> seen := result :: !seen)
-        (tool_call 0 "Read" @ [said 1 "Done. "; reply_details ~terminal_stream_scope:1 "Done."; run_finished])
+        (tool_call 0 "Read" @ [said 1 "Done. "] @ replacement
+         @ [reply_details ~terminal_stream_scope:scope "Done."; run_finished])
     in
     check int "attempted text append" 2 !appends;
     check bool "old stream deletion attempted" true (List.mem "delete: s1" calls);
     calls, !seen
   in
-  let calls, results = run ~delete:(fun ~ts:_ -> Error lost) ~settles:(Error lost) in
-  check bool "no second copy after uncertain cleanup" false
-    (List.exists (fun call -> String.starts_with ~prefix:"start: text" call
-                           || String.starts_with ~prefix:"send blocks:" call) calls);
-  check bool "retained prefix evidence" true (results = [Error Connector_laws.Possibly_visible]);
-  let _, results = run ~delete:(fun ~ts:_ -> Ok ()) ~settles:(Ok ()) in
-  check bool "confirmed deletion allows a replacement" true (results = [Ok ()])
+  List.iter (fun (scope, replacement) ->
+    let calls, results =
+      run ~scope ~replacement ~delete:(fun ~ts:_ -> Error lost) ~settles:(Error lost)
+    in
+    check bool "no second copy after uncertain cleanup" false
+      (List.exists (fun call -> String.starts_with ~prefix:"start: text" call
+                             || String.starts_with ~prefix:"send blocks:" call) calls);
+    check bool "retained uncertainty" true (results = [Error Connector_laws.Possibly_visible]);
+    let _, results = run ~scope ~replacement ~delete:(fun ~ts:_ -> Ok ()) ~settles:(Ok ()) in
+    check bool "confirmed deletion allows a replacement" true (results = [Ok ()]))
+    [1, []; 2, []; 2, [said 2 "Done. "]]
 
 let test_unconfirmed_intro_keeps_table_pages () =
   let lost = Slack_rest_client.Other "lost preview acknowledgement" in
   let values = List.init 201 string_of_int in
   let reply = "Intro\n\n" ^ table_of_values values in
-  let run ~blocks_result pages =
+  let run ?terminal_stream_scope ~blocks_result pages =
     let receipts = ref [] and posted = ref [] in
     let calls =
       stream_calls_of_run ~start:(fun ~chunks:_ -> Error (Slack_chat_stream.Transport lost))
         ~settles:(Error lost) ~blocks_result
         ~on_blocks:(fun blocks -> posted := blocks :: !posted)
         ~on_visible_reply:(fun ~answer result -> receipts := (answer, result) :: !receipts)
-        [ said 0 "Intro "; reply_details reply; run_finished ]
+        [ said 0 "Intro "; reply_details ?terminal_stream_scope reply; run_finished ]
     in
     check (list string) "send each remaining page once until the first refusal"
       ("start: text Intro" :: List.map (fun rows -> "send blocks: " ^ table_of_values rows) pages)
@@ -1839,6 +1870,7 @@ let test_unconfirmed_intro_keeps_table_pages () =
   in
   let first = List.take 200 values in
   run ~blocks_result:(Ok ()) [first; List.drop 200 values];
+  run ~terminal_stream_scope:1 ~blocks_result:(Ok ()) [first; List.drop 200 values];
   run ~blocks_result:(Error (Slack_rest_client.refusal_of_code "invalid_blocks")) [first]
 
 let test_unconfirmed_start_only_counts_for_its_text () =
@@ -1864,14 +1896,14 @@ let test_unconfirmed_start_only_counts_for_its_text () =
     [ "start: text Draft"; "send blocks: Done." ]
     (run ~receipt:Connector_laws.Nothing_visible
        [ said 0 "Draft "; reply_details "Done."; run_finished ]);
-  check (list string) "retired text cannot own another response's receipt"
-    [ "start: text Done."; "send blocks: Done." ]
+  check (list string) "a different scope cannot support a prefix-only receipt"
+    [ "start: text Done."; "send blocks: Done. More follows." ]
     (run ~receipt:Connector_laws.Nothing_visible
-       [ said 0 "Done. "; said 1 "Done. "; reply_details "Done."; run_finished ]);
-  check (list string) "a different terminal scope needs no delta to retire the preview"
-    [ "start: text Done."; "send blocks: Done." ]
+       [ said 0 "Done. "; reply_details ~terminal_stream_scope:1 "Done. More follows."; run_finished ]);
+  check (list string) "a retired preview cannot suppress a changed answer"
+    [ "start: text Draft"; "send blocks: Done." ]
     (run ~receipt:Connector_laws.Nothing_visible
-       [ said 0 "Done. "; reply_details ~terminal_stream_scope:1 "Done."; run_finished ]);
+       [ said 0 "Draft "; said 1 "Done. "; reply_details "Done."; run_finished ]);
   check (list string) "a notice gets its own post"
     [ "start: text Draft"; "send: Keeper error: The Keeper turn failed." ]
     (run ~receipt:Connector_laws.Nothing_visible
@@ -3014,7 +3046,9 @@ let test_local_media_delivery () =
          Connector_laws.Possibly_visible;
        cancel_with_preview done_text "Different." Connector_laws.Nothing_visible;
        cancel_with_preview ~scope:1 done_text "Done." Connector_laws.Nothing_visible;
-       cancel_with_preview ~start:uncertain ~scope:1 done_text "Done." Connector_laws.Nothing_visible;
+       cancel_with_preview ~start:uncertain ~scope:1 done_text "Done." Connector_laws.Possibly_visible;
+       cancel_with_preview ~start:uncertain ~scope:1 done_text "Done. More follows."
+         Connector_laws.Nothing_visible;
        cancel_with_preview (tool_call 0 "Read") "Done." Connector_laws.Nothing_visible;
        let attempted = ref 0 in
        let append ~ts:_ ~chunks =
@@ -3026,7 +3060,7 @@ let test_local_media_delivery () =
        in
        let appended = tool_call 0 "Read" @ [said 1 "Done. "] in
        cancel_with_preview ~append ~scope:1 appended "Done." Connector_laws.Possibly_visible;
-       cancel_with_preview ~append ~scope:2 appended "Done." Connector_laws.Nothing_visible;
+       cancel_with_preview ~append ~scope:2 appended "Done." Connector_laws.Possibly_visible;
        cancel_with_preview ~append ~scope:1 appended "Another." Connector_laws.Nothing_visible;
        check int "each unacknowledged append was attempted" 3 !attempted;
        let cancel_cleanup point ~fail_first expected =
@@ -4511,6 +4545,8 @@ let () =
             test_past_fifty_cards_a_new_message_takes_the_open_card
         ; test_case "a refused stream sends the answer as a message" `Quick
             test_a_refused_stream_sends_the_answer_as_a_message
+        ; test_case "a surviving preview cannot confirm another response" `Quick
+            test_surviving_preview_cannot_confirm_another_response
         ; test_case "an unconfirmed preview cannot repost the same answer" `Quick
             test_unconfirmed_preview_is_not_reposted
         ; test_case "an unconfirmed introduction still delivers missing table pages" `Quick

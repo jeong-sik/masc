@@ -105,6 +105,17 @@ let request_value ~path : Otoml.t -> (Schema.request_value, parse_error list) re
   | TomlTable _ | TomlInlineTable _ | TomlTableArray _ -> Error (error path "expected a value")
 ;;
 
+let as_taken ~key (value : Schema.request_value) : Schema.request_value =
+  let literal =
+    List.find_map (fun table -> Number.in_table table key) [ Number.Model; Binding ]
+    |> Option.map Number.literal
+  in
+  match value, literal with
+  | Whole number, Some (Fractional_literal | Either_literal) -> Fraction (Float.of_int number)
+  | Whole _, (Some Whole_literal | None)
+  | (Text _ | Fraction _ | Flag _ | Texts _), (Some _ | None) -> value
+;;
+
 type stated =
   { path : string
   ; step : Schema.order_step
@@ -176,7 +187,7 @@ let parse_step ~providers ~path value =
       (List.map
          (fun (key, value) ->
             Result.map
-              (fun value -> key, value)
+              (fun value -> key, as_taken ~key value)
               (request_value ~path:(dotted [ path; key ]) value))
          (valued request_keys))
   in

@@ -96,6 +96,12 @@ supports-tool-choice = true
 |}
 ;;
 
+let with_part part by text =
+  match Astring.String.cut ~sep:part text with
+  | Some (before, after) -> before ^ by ^ after
+  | None -> failf "the file has no %s" part
+;;
+
 let step ?effort ?thinking ?accounts ?(request = []) service model : Schema.order_step =
   { service = Runtime_service.of_name service; model; effort; thinking; accounts; request }
 ;;
@@ -338,16 +344,19 @@ let test_a_key_nobody_knows_is_refused () =
        | Ok _ -> failf "%s was read" label
        | Error _ -> ())
     [ "a change nobody knows", {|[{"change":"set_lane","order":"main"}]|}
-    ; "a misspelt key", {|[{"change":"set_order","order":"x","steps":[],"max_contxt":1}]|}
+    ; ( "a misspelt key"
+      , {|[{"change":"set_order","order":"x","steps":[],"max_context":null,"max_contxt":1}]|} )
     ; ( "a misspelt key of a step"
-      , {|[{"change":"set_order","order":"x","steps":[{"service":"own","model":"small","efort":"low"}]}]|}
+      , {|[{"change":"set_order","order":"x","max_context":null,"steps":[{"service":"own","model":"small","efort":"low"}]}]|}
       )
     ; ( "an effort nobody knows"
-      , {|[{"change":"set_order","order":"x","steps":[{"service":"own","model":"small","effort":"huge"}]}]|}
+      , {|[{"change":"set_order","order":"x","max_context":null,"steps":[{"service":"own","model":"small","effort":"huge"}]}]|}
       )
     ; "a start nobody knows", {|[{"change":"set_service","service":"own","accounts":["own"],"start":"best"}]|}
     ; "a default left out", {|[{"change":"set_default"}]|}
     ; "no default", {|[{"change":"set_default","order":null}]|}
+    ; "an account neither on nor off", {|[{"change":"set_account","account":"own","enabled":null}]|}
+    ; "an account without a name", {|[{"change":"set_account","account":"own","label":null}]|}
     ; ( "accounts among the request values"
       , {|[{"change":"set_order","order":"x","max_context":null,"steps":[{"service":"own","model":"small","request":{"accounts":["own"]}}]}]|}
       )
@@ -364,6 +373,19 @@ let test_a_key_nobody_knows_is_refused () =
     ; "a Keeper with a space in its name", {|[{"change":"assign","keepers":[" keeper-a "],"order":"main"}]|}
     ; "a Keeper with no name", {|[{"change":"assign","keepers":[""],"order":"main"}]|}
     ]
+;;
+
+(* A browser has one kind of number: 1.0 comes back as 1. *)
+let test_a_number_comes_back_from_a_browser () =
+  let text = with_part "temperature = 0.2" "temperature = 1.0" file in
+  let sent =
+    {|[{"change":"set_order","order":"main","max_context":null,"steps":[
+         {"service":"claude-code","model":"claude-opus-5-6","effort":"high"},
+         {"service":"own","model":"big/model:1","request":{"temperature":1}}]}]|}
+  in
+  match Wire.changes_of_yojson (Yojson.Safe.from_string sent) with
+  | Error message -> failf "the order does not read: %s" message
+  | Ok changes -> check string "the order stands as it is written" text (planned ~text changes).text
 ;;
 
 let test_the_rest_of_the_file_stays () =
@@ -568,7 +590,8 @@ let test_what_cannot_stand_is_refused () =
 
 (* A step may wait for its account as long as another one answers. *)
 let test_an_account_may_leave_a_step_empty () =
-  let config = loaded (planned [ turned "first" false; turned "second" false ]).text in
+  let text = (planned [ turned "first" false; turned "second" false ]).text in
+  let config = loaded text in
   let on (step : Schema.answered_step) =
     List.filter
       (fun (call : Schema.step_call) ->
@@ -581,7 +604,12 @@ let test_an_account_may_leave_a_step_empty () =
   match config.orders.declared with
   | { id = "main"; steps = [ waiting; answering ]; _ } :: _ ->
     check int "nobody answers the first step" 0 (List.length (on waiting));
-    check int "the next one does" 1 (List.length (on answering))
+    check int "the next one does" 1 (List.length (on answering));
+    refused
+      "a copy of the step that waits"
+      ~text
+      [ Set_order { id = "copy"; steps = [ waiting.step; step "own" "small" ]; max_context = None } ]
+      [ Nobody_answers { order = "copy"; step = Some 0 } ]
   | _ -> fail "the order lost a step"
 ;;
 
@@ -672,6 +700,32 @@ supports-top-k = true
   check bool "what a model can do goes with it" false
     (String_util.contains_substring forgotten.text "models.small");
   check bool "and no change writes it again" true (forgotten.undo = None);
+  let in_two_places =
+    own_account
+    ^ {|[runtime.services.own.models.small]
+max-context = 32768
+tools-support = true
+
+[runtime.orders.main]
+steps = [{ service = "own", model = "small" }]
+
+[runtime.orders.night]
+max-context = 16000
+
+[runtime.assignments]
+keeper-a = "main"
+
+[[runtime.orders.night.steps]]
+service = "own"
+model = "small"
+|}
+  in
+  (match
+     Edit.plan ~content:in_two_places (loaded in_two_places) [ Remove_order "night" ]
+   with
+   | Error [ Invalid { path = "runtime.orders.night"; message = _ } ] -> ()
+   | Error refusals -> failf "an order in two places was refused otherwise: %s" (refusals_text refusals)
+   | Ok _ -> fail "an order in two places was said to be gone");
   let accounts start = Edit.Set_service { service = own; accounts = None; start } in
   let text = own_account ^ {|[runtime.orders.main]
 steps = [{ service = "own", model = "small" }]
@@ -712,7 +766,52 @@ let test_a_step_the_catalog_refuses () =
      | Error error -> failf "a copy of the step was refused otherwise: %s" (failure error)
      | Ok _ -> fail "a copy of the step was saved");
     let repaired = saved ~path ~read "the repair of the step" [ main High ] in
-    check bool "a save does not take the fault back" true (repaired.undo = None))
+    check bool "a save does not take the fault back" true (repaired.undo = None));
+  let text =
+    (planned
+       ~text
+       [ Set_order
+           { id = "spare"; steps = [ step "claude-code" "claude-opus-5-6" ]; max_context = None }
+       ])
+      .text
+  in
+  with_file text (fun ~path ~write:_ ~read ->
+    match save ~path ~on:(read ()) [ turned "own" false ] with
+    | Error (Models_refused [ Nobody_answers { order = "main"; step = None } ]) -> ()
+    | Error error -> failf "the account was kept for another reason: %s" (failure error)
+    | Ok _ -> fail "the last account that answers was turned off")
+;;
+
+(* A step may wait in the file and may not be written so, and a model is not
+   forgotten while a step calls it. *)
+let test_an_undo_no_save_takes_is_not_offered () =
+  Eio_main.run
+  @@ fun _ ->
+  let has_none text label change =
+    with_file text (fun ~path ~write:_ ~read ->
+      check bool (label ^ " has no way back") true ((saved ~path ~read label [ change ]).undo = None))
+  in
+  has_none
+    (planned [ turned "first" false; turned "second" false ]).text
+    "another model for one nobody answers"
+    (Edit.Replace_model
+       { service = claude
+       ; model = "claude-opus-5-6"
+       ; effort = None
+       ; by = give "own" "small" ~effort:None
+       });
+  has_none
+    (with_part
+       "[runtime.services.claude-code.models.claude-opus-5-6]\nmax-context = 1000000\n"
+       ""
+       file)
+    "a word on a model a step calls"
+    (Edit.Describe_model
+       { service = claude
+       ; model = "claude-opus-5-6"
+       ; max_context = Some 500000
+       ; tools_support = None
+       })
 ;;
 
 let test_a_refusal_says_where () =
@@ -816,6 +915,10 @@ let () =
       , [ test_case "a change is taken back" `Quick test_a_change_is_taken_back
         ; test_case "a change is the same in JSON" `Quick test_a_change_is_the_same_in_json
         ; test_case "a key nobody knows is refused" `Quick test_a_key_nobody_knows_is_refused
+        ; test_case
+            "a number comes back from a browser"
+            `Quick
+            test_a_number_comes_back_from_a_browser
         ; test_case "the rest of the file stays" `Quick test_the_rest_of_the_file_stays
         ; test_case "a lost comment is told" `Quick test_a_lost_comment_is_told
         ; test_case "what stands is not a change" `Quick test_what_stands_is_not_a_change
@@ -840,6 +943,10 @@ let () =
             `Quick
             test_a_save_is_on_the_revision_it_was_made_on
         ; test_case "a step the catalog refuses" `Quick test_a_step_the_catalog_refuses
+        ; test_case
+            "an undo no save takes is not offered"
+            `Quick
+            test_an_undo_no_save_takes_is_not_offered
         ; test_case "a refusal says where" `Quick test_a_refusal_says_where
         ] )
     ]

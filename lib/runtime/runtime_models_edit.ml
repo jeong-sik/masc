@@ -93,6 +93,7 @@ type refusal =
 
 type plan =
   { text : string
+  ; config : Schema.config
   ; undo : change list option
   ; comments_lost : bool
   }
@@ -455,10 +456,16 @@ let forget_model ~service ~model state =
       Editor.render_path
         (Services.model_segments service model @ [ Runtime_number_key.capabilities_table ])
     in
-    let+ rest = without_section text ~path:capabilities in
+    let* rest = without_section text ~path:capabilities in
+    let state = { state with text = Option.value rest ~default:text } in
+    let* left = described_facts state ~service ~model in
     let written (key, _) = List.mem key [ max_context_key; tools_support_key ] in
-    ( { state with text = Option.value rest ~default:text }
-    , if List.for_all written facts then Some [ description ~service ~model facts ] else None )
+    (match left with
+     | Some _ -> Error (no_section path "removed")
+     | None ->
+       Ok
+         ( state
+         , if List.for_all written facts then Some [ description ~service ~model facts ] else None ))
 ;;
 
 (* --- Accounts --- *)
@@ -678,11 +685,25 @@ let misnames_accounts state (step : Schema.order_step) =
   | Some (_ :: _ as names) -> not (List.for_all is_of_service names)
 ;;
 
+let numbered (order : order) = List.mapi (fun index step -> index, step) order.steps
+
+(* The steps this request writes: the ones the file did not have, wherever it
+   had them. *)
+let written_steps ~before orders =
+  let known = List.concat_map (fun (order : order) -> order.steps) before in
+  List.concat_map
+    (fun (order : order) -> List.map (fun (index, step) -> order.id, index, step) (numbered order))
+    orders
+  |> Admission.unmatched ~alike:(fun (_, _, step) -> Schema.equal_order_step step) known
+;;
+
 (* A step the file already had may wait for an account; one this request writes
    has to have somebody to call. *)
-let unanswered ~known state (order : order) =
-  let numbered = List.mapi (fun index step -> index, step) order.steps in
-  let is_written (_, step) = not (List.exists (Schema.equal_order_step step) known) in
+let unanswered ~written state (order : order) =
+  let numbered = numbered order in
+  let is_written (index, _) =
+    List.exists (fun (id, at, _) -> String.equal id order.id && Int.equal at index) written
+  in
   let is_strange (_, (step : Schema.order_step)) =
     not (Admission.knows_service state.config step.service)
   in
@@ -740,18 +761,49 @@ let without_order_lanes (config : Schema.config) =
   { config with lane_decls = List.filter (fun lane -> not (is_order lane)) config.lane_decls }
 ;;
 
+(* The text as the loader reads it. A person may write an order in two places,
+   and an edit reaches one of them. *)
+let read_back state =
+  let* config =
+    Runtime_toml.parse_string state.text
+    |> Result.map_error
+         (List.map (fun ({ path; message } : Runtime_toml.parse_error) ->
+            Invalid { path; message }))
+  in
+  let read = List.map stated_order config.orders.declared in
+  let alike (left : order) (right : order) =
+    String.equal left.id right.id
+    && Option.equal Int.equal left.max_context right.max_context
+    && List.equal Schema.equal_order_step left.steps right.steps
+  in
+  let apart known orders = Admission.unmatched ~alike known orders in
+  match apart read state.orders @ apart state.orders read with
+  | [] -> Ok config
+  | _ :: _ as orders ->
+    Error
+      (List.sort_uniq String.compare (List.map (fun (order : order) -> order.id) orders)
+       |> List.map (fun id ->
+         Invalid
+           { path = Orders.order_path id
+           ; message =
+               "the file writes this order in more than one place, and the change reached one of \
+                them; bring them together in the file"
+           }))
+;;
+
 let plan ~content (config : Schema.config) changes =
   let orders = List.map stated_order config.orders.declared in
   let* state, undo =
     make_all { text = content; config = without_order_lanes config; orders } changes
   in
-  let known = List.concat_map (fun (order : order) -> order.steps) orders in
-  match undecided state @ List.concat_map (unanswered ~known state) state.orders with
+  let written = written_steps ~before:orders state.orders in
+  match undecided state @ List.concat_map (unanswered ~written state) state.orders with
   | [] ->
-    Ok
-      { text = state.text
-      ; undo
-      ; comments_lost = Editor.comment_count state.text < Editor.comment_count content
-      }
+    let+ config = read_back state in
+    { text = state.text
+    ; config
+    ; undo
+    ; comments_lost = Editor.comment_count state.text < Editor.comment_count content
+    }
   | _ :: _ as refusals -> Error refusals
 ;;

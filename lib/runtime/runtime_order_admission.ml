@@ -147,12 +147,12 @@ let pass_over config (runtimes : Runtime_instance.t list) =
   let emptied ((order : order), refused) =
     match refused with
     | _ :: _ when not (List.exists (fun step -> List.exists runs step.calls) order.steps) ->
-      refusals_of refused
-    | [] | _ :: _ -> []
+      Some (order.id, refusals_of refused)
+    | [] | _ :: _ -> None
   in
-  match List.concat_map emptied orders with
+  match List.filter_map emptied orders with
   | [] -> Ok { refusals = tables @ refusals_of refused; runtime_ids }
-  | _ :: _ as refusals -> Error refusals
+  | _ :: _ as emptied -> Error emptied
 ;;
 
 (* The step may stand elsewhere by now, and its order may have another name. *)
@@ -164,18 +164,28 @@ let same_fault (left : Refusal.order_refusal) (right : Refusal.order_refusal) =
   | Service_table_unknown _, Step_refused _ | Step_refused _, Service_table_unknown _ -> false
 ;;
 
-(* Each known fault answers for one, so a copy of the step is one more. *)
-let beyond known refusals =
+let unmatched ~alike known items =
   let _, more =
     List.fold_left
-      (fun (known, more) refusal ->
-         match List.partition (same_fault refusal) known with
+      (fun (known, more) item ->
+         match List.partition (alike item) known with
          | _ :: same, others -> same @ others, more
-         | [], _ -> known, refusal :: more)
+         | [], _ -> known, item :: more)
       (known, [])
-      refusals
+      items
   in
   List.rev more
+;;
+
+let beyond known refusals = unmatched ~alike:same_fault known refusals
+
+type stop =
+  | More_faults of Refusal.order_refusal list
+  | Orders_emptied of (string * Refusal.order_refusal list) list
+
+let stop_refusals = function
+  | More_faults refusals -> refusals
+  | Orders_emptied orders -> List.concat_map snd orders
 ;;
 
 let check_change ~on_disk config runtimes =
@@ -183,6 +193,6 @@ let check_change ~on_disk config runtimes =
   | Ok () -> Ok nothing_passed
   | Error refusals ->
     (match beyond (on_disk ()) refusals with
-     | [] -> pass_over config runtimes
-     | _ :: _ as added -> Error added)
+     | [] -> Result.map_error (fun orders -> Orders_emptied orders) (pass_over config runtimes)
+     | _ :: _ as added -> Error (More_faults added))
 ;;

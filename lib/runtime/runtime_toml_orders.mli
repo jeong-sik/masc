@@ -21,6 +21,11 @@ val request_keys : string list
     takes the few that say when MASC compacts a conversation and how much of it
     goes along. *)
 
+val as_taken : key:string -> Runtime_schema.request_value -> Runtime_schema.request_value
+(** The value as the key takes it. A whole number under a key of fractions is
+    the fraction: runtime.toml may write [1] for [1.0], and a browser, which
+    has one kind of number, sends [1.0] back as [1]. *)
+
 val steps_key : string
 
 val order_path : string -> string

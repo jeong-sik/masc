@@ -58,12 +58,13 @@ let observe_tokens ~provider ~model_id ~labels kind tokens =
       delta)
 ;;
 
-let add_genai_attrs attrs =
-  Otel_spans.add_attrs
-    ~attrs:
-      ((Otel_genai.Attr_key.gen_ai_operation_name, `String genai_operation_name)
-       :: attrs)
-    ()
+(* An ambient run can contain several attempts, with separate models,
+   counters and outcomes. Attribute each reading to its own event. *)
+let request_attrs ~provider ~model_id extra =
+  (Otel_genai.Attr_key.gen_ai_operation_name, `String genai_operation_name)
+  :: (Otel_genai.Attr_key.gen_ai_provider_name, `String provider)
+  :: (Otel_genai.Attr_key.gen_ai_request_model, `String model_id)
+  :: extra
 ;;
 
 let measured_count_attrs attrs =
@@ -112,27 +113,27 @@ let emit_usage_details
     detail_attrs
     @ non_empty_string_attr Otel_genai.Attr_key.masc_gen_ai_response_finish_reason finish_reason
     @ bool_attr Otel_genai.Attr_key.gen_ai_request_stream request_stream
+    @ non_empty_string_attr Otel_genai.Attr_key.gen_ai_response_model response_model
   in
-  (* A run can include several provider calls. An optional response name
-     on the ambient span would survive a later call without one. *)
-  let response_attrs =
-    non_empty_string_attr Otel_genai.Attr_key.gen_ai_response_model response_model
-  in
-  match attrs, response_attrs with
-  | [], [] -> ()
+  match attrs with
+  | [] -> ()
   | _ ->
-    let attrs =
-      (Otel_genai.Attr_key.gen_ai_provider_name, `String provider)
-      :: (Otel_genai.Attr_key.gen_ai_request_model, `String model_id)
-      :: attrs
-    in
-    add_genai_attrs attrs;
     Otel_spans.add_event
       ~name:Otel_genai.Event_name.client_inference_operation_details
-      ~attrs:
-        ((Otel_genai.Attr_key.gen_ai_operation_name, `String genai_operation_name)
-         :: List.rev_append response_attrs attrs)
+      ~attrs:(request_attrs ~provider ~model_id attrs)
       ()
+;;
+
+let emit_keeper_turn_details ?reasoning_output_tokens ~finish_reason () =
+  let attrs =
+    measured_count_attrs
+      [ Otel_genai.Attr_key.gen_ai_usage_reasoning_output_tokens, reasoning_output_tokens ]
+    @ non_empty_string_attr Otel_genai.Attr_key.masc_gen_ai_response_finish_reason
+        (Some finish_reason)
+  in
+  match attrs with
+  | [] -> ()
+  | _ -> Otel_spans.add_event ~name:Otel_genai.Event_name.keeper_turn_usage ~attrs ()
 ;;
 
 let emit_http_status ~provider ~model_id ~status =
@@ -211,14 +212,12 @@ let emit_provider_error ~provider ~model_id ~message ~reason =
   inc_counter
     Otel_metric_store.metric_llm_provider_errors_by_reason
     ~labels:(labels @ [ "error_reason", reason ]);
-  Otel_spans.record_error
-    ~message
-    ~error_type:reason
-    ~attrs:
-      [ Otel_genai.Attr_key.gen_ai_operation_name, `String genai_operation_name
-      ; Otel_genai.Attr_key.gen_ai_provider_name, `String provider
-      ; Otel_genai.Attr_key.gen_ai_request_model, `String model_id
-      ]
+  Otel_spans.add_event
+    ~name:Otel_genai.Event_name.client_operation_exception
+    ~attrs:(request_attrs ~provider ~model_id
+      [ "exception.type", `String reason
+      ; "exception.message", `String message
+      ])
     ()
 ;;
 
@@ -275,11 +274,8 @@ let observe_streaming ~provider ~model_id ~local ~genai ~invalid sample emit =
 ;;
 
 let streaming_attrs ~provider ~model_id extra =
-  [ Otel_genai.Attr_key.gen_ai_provider_name, `String provider
-  ; Otel_genai.Attr_key.gen_ai_request_model, `String model_id
-  ; Otel_genai.Attr_key.gen_ai_request_stream, `Bool true
-  ]
-  @ extra
+  request_attrs ~provider ~model_id
+    ((Otel_genai.Attr_key.gen_ai_request_stream, `Bool true) :: extra)
 ;;
 
 let emit_streaming_first_chunk ~provider ~model_id ~ttfrc_ms =
@@ -288,16 +284,15 @@ let emit_streaming_first_chunk ~provider ~model_id ~ttfrc_ms =
     ~genai:Otel_genai.Metric_name.client_operation_time_to_first_chunk
     ~invalid:Otel_metric_store.metric_llm_provider_streaming_first_chunk_invalid
     ttfrc_ms (fun seconds ->
-      add_genai_attrs
-        (streaming_attrs ~provider ~model_id
-           [ Otel_genai.Attr_key.gen_ai_response_time_to_first_chunk, `Float seconds ]);
       Otel_spans.add_event
         ~name:"ttfrc.received"
         ~attrs:
           (streaming_attrs
              ~provider
              ~model_id
-             [ "masc.gen_ai.streaming.ttfrc_ms", `Float ttfrc_ms ])
+             [ Otel_genai.Attr_key.gen_ai_response_time_to_first_chunk, `Float seconds
+             ; "masc.gen_ai.streaming.ttfrc_ms", `Float ttfrc_ms
+             ])
         ())
 ;;
 

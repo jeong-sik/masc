@@ -374,8 +374,10 @@ let test_multiple_operations_one_span () =
       if String.equal name Otel_genai.Event_name.client_inference_operation_details
       then events := attrs :: !events)
     (fun () ->
+       Bridge.emit_streaming_first_chunk ~provider:"provider" ~model_id:"first" ~ttfrc_ms:0.5;
        report "first" true ~response_model:"first-release";
-       report "second" false);
+       report "second" false;
+       Bridge.emit_keeper_turn_details ~finish_reason:"end_turn" ());
   (match !events with
    | [second; first] ->
      Alcotest.(check string) "reported only for first" "first-release"
@@ -384,8 +386,7 @@ let test_multiple_operations_one_span () =
      Alcotest.(check bool) "no inherited model" false (List.mem_assoc Key.gen_ai_response_model second);
      Alcotest.(check bool) "second mode" false (assoc_bool Key.gen_ai_request_stream second)
    | _ -> Alcotest.fail "expected two provider observations");
-  Alcotest.(check bool) "no response model left on the shared span" false
-    (List.mem_assoc Key.gen_ai_response_model !span)
+  Alcotest.(check bool) "no per-request attributes left on the shared span" true (!span = [])
 ;;
 
 let test_completion_usage_provenance () =
@@ -432,7 +433,7 @@ let test_completion_usage_provenance () =
           else Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics ())
     in
     Alcotest.(check bool) "completed" true (Result.is_ok result.Completion_outcome.result);
-    let check_attrs expected attrs =
+    let check_attrs attrs =
       Alcotest.(check string) "request remains the alias" requested (assoc_string Key.gen_ai_request_model attrs);
       Alcotest.(check (option string)) "provider-reported model" expected
         (if List.mem_assoc Key.gen_ai_response_model attrs then
@@ -441,9 +442,9 @@ let test_completion_usage_provenance () =
       Alcotest.(check bool) "request mode" stream (assoc_bool Key.gen_ai_request_stream attrs);
       Alcotest.(check int) "measured zero" 0 (assoc_int Key.gen_ai_usage_input_tokens attrs)
     in
-    check_attrs None !span;
+    Alcotest.(check bool) "no request attrs on the agent run" true (!span = []);
     match !events with
-    | [attrs] -> check_attrs expected attrs
+    | [attrs] -> check_attrs attrs
     | _ -> Alcotest.fail "expected one usage event per request"
   in
   check ~stream:false (Types.Provider_reported_model "actual-release") (Some "actual-release");
@@ -486,7 +487,7 @@ let test_usage_evidence () =
       ; Key.gen_ai_usage_cache_read_input_tokens ];
     Alcotest.(check bool) "explicit non-stream" false (assoc_bool Key.gen_ai_request_stream attrs)
   in
-  verify !span;
+  Alcotest.(check bool) "no merged counters on the agent run" true (!span = []);
   match !events with
   | [ details; usage ] -> verify (details @ usage)
   | _ -> Alcotest.fail "expected the zero-usage event and the explicit details"
@@ -528,24 +529,17 @@ let test_token_usage_emits_genai_otel_surface () =
    | Some { kind = Otel_metrics.Histogram; _ } -> ()
    | Some _ -> Alcotest.fail "genai token usage must export as OTel histogram"
    | None -> Alcotest.fail "missing genai token usage sample");
-  Alcotest.(check int)
-    "span attr input tokens"
-    17
-    (assoc_int Otel_genai.Attr_key.gen_ai_usage_input_tokens !span_attrs);
-  Alcotest.(check int)
-    "span attr output tokens"
-    23
-    (assoc_int Otel_genai.Attr_key.gen_ai_usage_output_tokens !span_attrs);
-  Alcotest.(check string)
-    "span attr provider"
-    provider
-    (assoc_string Otel_genai.Attr_key.gen_ai_provider_name !span_attrs);
+  Alcotest.(check bool) "no singular token attrs on the run" true (!span_attrs = []);
   (match List.rev !events with
    | [ name, attrs ] ->
      Alcotest.(check string)
        "operation details event"
        Otel_genai.Event_name.client_inference_operation_details
        name;
+     Alcotest.(check string) "event provider" provider
+       (assoc_string Otel_genai.Attr_key.gen_ai_provider_name attrs);
+     Alcotest.(check int) "event output tokens" 23
+       (assoc_int Otel_genai.Attr_key.gen_ai_usage_output_tokens attrs);
      Alcotest.(check int)
        "event input tokens"
        17
@@ -592,30 +586,17 @@ let test_usage_details_emit_cache_reasoning_attrs_without_token_type_aliases () 
     ~labels:reasoning_labels
     ~before:before_reasoning
     ~delta:0.0;
-  Alcotest.(check int)
-    "span cache creation tokens"
-    5
-    (assoc_int
-       Otel_genai.Attr_key.gen_ai_usage_cache_creation_input_tokens
-       !span_attrs);
-  Alcotest.(check int)
-    "span cache read tokens"
-    7
-    (assoc_int
-       Otel_genai.Attr_key.gen_ai_usage_cache_read_input_tokens
-       !span_attrs);
-  Alcotest.(check int)
-    "span reasoning tokens"
-    11
-    (assoc_int
-       Otel_genai.Attr_key.gen_ai_usage_reasoning_output_tokens
-       !span_attrs);
+  Alcotest.(check bool) "no merged cache attributes" true (!span_attrs = []);
   (match List.rev !events with
    | [ name, attrs ] ->
      Alcotest.(check string)
        "operation details event"
        Otel_genai.Event_name.client_inference_operation_details
        name;
+     Alcotest.(check int) "event cache creation tokens" 5
+       (assoc_int Otel_genai.Attr_key.gen_ai_usage_cache_creation_input_tokens attrs);
+     Alcotest.(check int) "event reasoning tokens" 11
+       (assoc_int Otel_genai.Attr_key.gen_ai_usage_reasoning_output_tokens attrs);
      Alcotest.(check int)
        "event cache read tokens"
        7
@@ -639,26 +620,15 @@ let test_usage_details_emit_masc_finish_reason_extension () =
          ~request_stream:true
          ~finish_reason:"end_turn"
          ());
-  Alcotest.(check string)
-    "span finish reason extension"
-    "end_turn"
-    (assoc_string
-       Otel_genai.Attr_key.masc_gen_ai_response_finish_reason
-       !span_attrs);
-  Alcotest.(check bool)
-    "official finish_reasons is not string-encoded"
-    false
-    (List.mem_assoc "gen_ai.response.finish_reasons" !span_attrs);
-  Alcotest.(check bool)
-    "span request stream"
-    true
-    (assoc_bool Otel_genai.Attr_key.gen_ai_request_stream !span_attrs);
+  Alcotest.(check bool) "no last-writer finish reason" true (!span_attrs = []);
   (match List.rev !events with
    | [ name, attrs ] ->
      Alcotest.(check string)
        "operation details event"
        Otel_genai.Event_name.client_inference_operation_details
        name;
+     Alcotest.(check bool) "official finish_reasons is not string-encoded" false
+       (List.mem_assoc "gen_ai.response.finish_reasons" attrs);
      Alcotest.(check string)
        "event finish reason extension"
        "end_turn"
@@ -709,54 +679,46 @@ let test_latency_and_streaming_emit_genai_metrics () =
     ~before:before_chunk
     ~delta:0.0075
 
-let test_error_records_genai_exception_span_signal () =
-  let events = ref [] in
-  let span_attrs = ref [] in
-  let span_status = ref None in
-  let provider = "bridge-genai-error-provider" in
-  let model_id = Printf.sprintf "bridge-genai-error-%d" (Unix.getpid ()) in
-  Bridge.emit_http_status ~provider:"unrelated" ~model_id ~status:200;
-  Otel_spans.with_test_event_emitter ~enabled:true
-    ~emit_event:(fun ~name ~attrs -> events := (name, attrs) :: !events)
-    ~emit_attrs:(fun ~attrs -> span_attrs := attrs @ !span_attrs)
-    ~set_status:(fun status -> span_status := Some status)
-    (fun () ->
-      (Bridge.make_sink ()).on_error
-        ~provider ~model_id
-        ~message:"deadline exceeded after 30s"
-        ~reason:Llm_provider.Metrics.Timeout);
-  (match !span_status with
-   | Some { Opentelemetry.Span_status.message; code } ->
-     Alcotest.(check string)
-       "span status message"
-       "deadline exceeded after 30s"
-       message;
-     Alcotest.(check bool)
-       "span status error code"
-       true
-       (code = Opentelemetry.Span_status.Status_code_error)
-   | None -> Alcotest.fail "missing GenAI error span status");
-  Alcotest.(check string)
-    "span error.type"
-    "timeout"
-    (assoc_string "error.type" !span_attrs);
-  Alcotest.(check string)
-    "span provider"
-    provider
-    (assoc_string Otel_genai.Attr_key.gen_ai_provider_name !span_attrs);
-  (match List.rev !events with
-   | [ name, attrs ] ->
-     Alcotest.(check string)
-       "exception event name"
-       "gen_ai.client.operation.exception"
-       name;
-     Alcotest.(check string)
-       "exception type"
-       "timeout"
-       (assoc_string "exception.type" attrs)
-   | other ->
-     Alcotest.failf "expected one GenAI exception event, got %d"
-       (List.length other))
+let test_attempt_and_run_outcomes () =
+  let events = ref [] and status = ref None and span = ref [] in
+  let attempt () =
+    (Bridge.make_sink ()).on_error
+      ~provider:"first" ~model_id:"alias" ~message:"deadline exceeded"
+      ~reason:Llm_provider.Metrics.Timeout
+  in
+  let run outcome =
+    Otel_spans.with_test_event_emitter ~enabled:true
+      ~emit_event:(fun ~name ~attrs -> events := (name, attrs) :: !events)
+      ~emit_attrs:(fun ~attrs -> span := attrs @ !span)
+      ~set_status:(fun s -> status := Some s)
+      (fun () ->
+         Otel_genai.with_agent_run_span ~runtime_id:"agent"
+           ~error_type:(function `Input_required -> None | `Exhausted -> Some "provider")
+           (fun () -> attempt (); outcome))
+  in
+  let recovered = run (Ok "recovered") in
+  Alcotest.(check bool) "response preserved" true (recovered = Ok "recovered");
+  Alcotest.(check bool) "recovery keeps the run clean" true (!status = None && !span = []);
+  (match !events with
+   | [name, attrs] ->
+     Alcotest.(check string) "exception event name"
+       Otel_genai.Event_name.client_operation_exception name;
+     Alcotest.(check string) "failed provider" "first"
+       (assoc_string Otel_genai.Attr_key.gen_ai_provider_name attrs);
+     Alcotest.(check string) "exception type" "timeout" (assoc_string "exception.type" attrs);
+     Alcotest.(check string) "exception detail" "deadline exceeded"
+       (assoc_string "exception.message" attrs)
+   | other -> Alcotest.failf "expected one exception, got %d" (List.length other));
+  ignore (run (Error `Input_required));
+  Alcotest.(check bool) "input required is not an error" true (!status = None);
+  ignore (run (Error `Exhausted));
+  Alcotest.(check string) "terminal category" "provider" (assoc_string "error.type" !span);
+  match !status with
+  | Some { Opentelemetry.Span_status.code; _ } ->
+    Alcotest.(check bool) "terminal failure" true
+      (code = Opentelemetry.Span_status.Status_code_error)
+  | None -> Alcotest.fail "terminal failure did not mark the run"
+;;
 
 let test_streaming_callbacks_emit_otel_events () =
   let events = ref [] in
@@ -784,6 +746,9 @@ let test_streaming_callbacks_emit_otel_events () =
       "first stream attr"
       true
       (assoc_bool Otel_genai.Attr_key.gen_ai_request_stream first_attrs);
+    Alcotest.(check (float 0.0001))
+      "first chunk in seconds" 0.025
+      (assoc_float Otel_genai.Attr_key.gen_ai_response_time_to_first_chunk first_attrs);
     Alcotest.(check (float 0.0001))
       "ttfrc ms"
       25.0
@@ -975,9 +940,9 @@ let () =
           Alcotest.test_case
             "request latency no model_id increments typed clamp reason" `Quick
             test_request_latency_no_model_id_clamped_counter;
-          Alcotest.test_case "multiple operations in one span" `Quick test_multiple_operations_one_span;
           Alcotest.test_case "request mode and reported response at the exporter" `Quick
             test_completion_usage_provenance;
+          Alcotest.test_case "multiple operations in one span" `Quick test_multiple_operations_one_span;
           Alcotest.test_case "usage evidence" `Quick test_usage_evidence;
           Alcotest.test_case
             "token usage emits GenAI OTel surface" `Quick
@@ -992,8 +957,8 @@ let () =
             "latency and streaming emit GenAI metrics" `Quick
             test_latency_and_streaming_emit_genai_metrics;
           Alcotest.test_case
-            "error records GenAI exception span signal" `Quick
-            test_error_records_genai_exception_span_signal;
+            "attempt and run outcomes" `Quick
+            test_attempt_and_run_outcomes;
           Alcotest.test_case "streaming callbacks emit OTel events" `Quick
             test_streaming_callbacks_emit_otel_events;
           Alcotest.test_case "after turn latency evidence" `Quick

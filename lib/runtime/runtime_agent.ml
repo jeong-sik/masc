@@ -1681,14 +1681,12 @@ let run_blocks_internal_in_scope
     let result =
       (* The clock [resolve_clock_for_idle] accepted at build: one source. *)
       let clock = Eio_context.get_clock_opt () in
-      Otel_spans.with_span
-        ~name:"llm_call"
-        ~attrs:[
-          "gen_ai.request.model", `String config.model_id;
-          "gen_ai.provider.name", `String (Llm_provider.Provider_config.string_of_provider_kind config.provider_cfg.kind);
-          "masc.runtime_id", `String config.name;
-        ]
-        (fun _trace_id ->
+      Otel_genai.with_agent_run_span
+        ~runtime_id:config.name
+        ~error_type:(function
+          | Agent_core.Error.Agent (Agent_core.Error.InputRequired _) -> None
+          | error -> Some Agent_core.Error.(category_label (category error)))
+        (fun () ->
           let boundary_probe = cooperative_yield_probe in
           match boundary_probe with
             | None ->

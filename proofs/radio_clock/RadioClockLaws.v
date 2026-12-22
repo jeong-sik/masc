@@ -582,7 +582,9 @@ Definition holds a :=
   match a with A_ambience | A_silence => true | _ => false end.
 
 Definition aired_length (w : world) (aired : action) : option nat :=
-  match aired with A_song => w_song w | A_read => w_part w | _ => None end.
+  match aired with
+  | A_report => w_report w | A_song => w_song w | A_read => w_part w | _ => None
+  end.
 
 Definition crosses_minute (w : world) (obs : observation) aired :=
   timed_deadline obs &&

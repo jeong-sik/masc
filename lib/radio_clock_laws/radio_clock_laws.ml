@@ -414,7 +414,7 @@ let aired_length w = function
 | A_timed -> None
 | A_queue -> None
 | A_panel -> None
-| A_report -> None
+| A_report -> w.w_report
 | A_song -> w.w_song
 | A_news -> None
 | A_read -> w.w_part

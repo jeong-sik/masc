@@ -33,8 +33,8 @@ function onKey(song, track, note) {
 
 // Whether edits make two notes of one key sound at once, where one key release
 // would end both. A song can come with such notes: only the time a note newly
-// takes counts, and the one struck first must still be struck and end first, as a
-// release says only its key. Notes that move together stay as they are to each other.
+// takes counts, and the one struck first must also end first, as a release says
+// only its key. Notes that move together stay as they are to each other.
 export function editOverlaps(song, track, changes) {
   const keyOf = keyIn(song, track), origin = new Map(changes.map(([before, note]) => [note, before]))
   const edited = new Map(changes.filter(([before]) => before)), added = changes.filter(([before]) => !before).map(([, note]) => note)
@@ -57,8 +57,9 @@ export function editOverlaps(song, track, changes) {
     // Notes written twice are listed in the order of their releases.
     const [first, second] = (before.tick - was.tick || endOf(before) - endOf(was) || sameKey.indexOf(note) - place) < 0 ? [note, other] : [other, note]
     // At one tick the order of the file decides, which a track knows only of its own notes.
-    const swapped = (a, b, equalBefore) => a > b || a === b && !own.has(other) && !equalBefore
-    return swapped(first.tick, second.tick, before.tick === was.tick) || swapped(endOf(first), endOf(second), endOf(before) === endOf(was))
+    const order = (a, b, equalBefore) => a !== b ? Math.sign(a - b) : own.has(other) || equalBefore ? -1 : undefined
+    const struck = order(first.tick, second.tick, before.tick === was.tick)
+    return !struck || struck !== order(endOf(first), endOf(second), endOf(before) === endOf(was))
       || share(other, note.tick, Math.min(before.tick, endOf(note))) || share(other, Math.max(note.tick, endOf(before)), endOf(note))
   }))
 }
@@ -69,8 +70,8 @@ export function stepOccupancy(song, track, note) {
   let occupiedUntil = note.tick
   let laterAttack = false
   for (const other of onKey(song, track, note)) {
-    if (other.duration <= 0) continue
-    if (other.tick <= note.tick && note.tick < endOf(other)) occupiedUntil = Math.max(occupiedUntil, endOf(other))
+    if (other.duration <= 0) laterAttack ||= note.tick < other.tick && other.tick <= endOf(note)
+    else if (other.tick <= note.tick && note.tick < endOf(other)) occupiedUntil = Math.max(occupiedUntil, endOf(other))
     else if (note.tick < other.tick && other.tick < endOf(note)) laterAttack = true
   }
   if (occupiedUntil > note.tick) return { kind: 'occupied', end: occupiedUntil }

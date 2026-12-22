@@ -2,7 +2,7 @@ import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
-import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
+import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
 import { editOverlaps, phraseOf, placed, quantized, shifted, stepOccupancy, tieTarget } from './note-edits.mjs'
@@ -671,6 +671,13 @@ export function mountStudio(host, bridge) {
     const next = own || value !== neutralSound[field] ? value : undefined
     if (next === before) return
     const sound = next === undefined ? rest : { ...rest, [field]: next }
+    if (own && partLane(sound) !== partLane(t)
+        && editOverlaps({ ...draft, parts: draft.parts.map((part) => (part === t ? sound : part)) }, sound, sound.notes.map((n) => [undefined, n]))) {
+      drawSound()
+      message('원본 드럼 킷을 쓰는 다른 트랙과 같은 자리에 같은 음이 있어 악기를 바꾸지 않았습니다. 그 음을 먼저 옮기거나 지우세요.')
+      return
+    }
+    message('')
     mutate((changed) => {
       const items = own ? changed.parts : changed.tracks
       const { sound: _, ...plain } = t

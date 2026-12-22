@@ -347,6 +347,26 @@ it('changes a chord by as much as the bar that is dragged, and one note where a 
   expect(velocities(command)).toEqual({ 'chord-0': 70, 'chord-1': 120, 'chord-2': 100 })
 })
 
+it('takes the velocity handle of a chord that is pointed at, and beside the handles sets the picked note', async () => {
+  const { roll, field, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord }] })
+  drag(roll, [64, barAt(50)], [64, barAt(60)])
+  drag(roll, [64, barAt(80)], [64, barAt(90)])
+  drag(roll, [64, barAt(20)], [64, barAt(20)])
+  field('save').click()
+  expect(velocities(command)).toEqual({ 'chord-0': 60, 'chord-2': 20 })
+})
+
+it('keeps the kit of a drum part whose notes would fall on those of the file', async () => {
+  const kick = { ...source.tracks[0]!.notes[0]!, channel: 9, port: 0, pitch: 36 }
+  const { field, select } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, channel: 9, ports: [], notes: [kick] }],
+    parts: [{ id: 'kit', name: 'Kit', channel: 9, program: 8, notes: [{ ...kick, id: 'own' }] }] } as Song)
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('.ms-track-info button')]
+  rows.find(({ textContent }) => textContent === 'Kit')!.click()
+  select('program', '')
+  expect(field('message').textContent).toContain('악기를 바꾸지 않았습니다')
+  expect([field('program').value, field('save').disabled]).toEqual(['8', true])
+})
+
 it('takes a velocity typed for notes that differ in it, and leaves their lengths', async () => {
   const { field, key, command } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord }] })
   key('a', { metaKey: true })

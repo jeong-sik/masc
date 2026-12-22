@@ -216,12 +216,13 @@ function releaseFirst(track, edited) {
     const lane = port + ' ' + key, held = sounding.get(lane) ?? 0
     if (held && strikes(event.bytes)) {
       const releases = []
-      for (let next = index + 1; releases.length < held && track[next]?.tick === event.tick && !isPort(track[next]); next++) {
+      let next = index + 1
+      for (; releases.length < held && track[next]?.tick === event.tick && !isPort(track[next]); next++) {
         if (struckKey(track[next]) === key && !strikes(track[next].bytes)) releases.push(track[next])
       }
       if (releases.length && [event, ...releases].some(edited)) {
-        for (const release of releases) track.splice(track.indexOf(release, index), 1)
-        track.splice(index, 0, ...releases)
+        const others = track.slice(index, next).filter(other => !releases.includes(other))
+        for (const [place, moved] of [...releases, ...others].entries()) track[index + place] = moved
       }
     }
     sounding.set(lane, strikes(track[index].bytes) ? held + 1 : Math.max(0, held - 1))
@@ -653,13 +654,16 @@ export function editMidiSourceMeters(source, edits, { pattern } = {}) {
 export function orderMidiSourceExpression(source, { id, before }, { pattern } = {}) {
   const performance = midiSourcePattern(source, { pattern }), selected = performance.events.find(event => event.id === id)
   if (!expressionEvent(selected)) throw new Error('Select an expression event in this MIDI pattern')
-  const group = performance.events.filter(event => event.track === selected.track && event.tick === selected.tick && !(event.kind === 'meta' && event.type === 0x2f))
+  const beside = event => event.track === selected.track && event.tick === selected.tick && !(event.kind === 'meta' && event.type === 0x2f)
+  const group = performance.events.filter(beside)
   const next = structuredClone(source), remaining = (next.orders ?? []).filter(order => order.track !== selected.track || order.tick !== selected.tick)
   if (before !== null) {
     const target = group.find(event => event.id === before)
     if (!target || target.id === id) throw new Error('Choose another non-end event at the same track and tick')
-    const events = group.filter(event => event.id !== id).map(event => event.id)
-    events.splice(events.indexOf(before), 0, id)
+    // A release that plays before the attack of its key can be stored after it.
+    const after = new Set(group.slice(group.indexOf(target)).map(event => event.id))
+    const events = materialize(source, { asStored: true }).tracks[selected.track].filter(event => beside(event) && event.id !== id).map(event => event.id)
+    events.splice(events.findIndex(event => after.has(event)), 0, id)
     remaining.push({ track: selected.track, tick: selected.tick, events })
   }
   if (remaining.length) next.orders = remaining

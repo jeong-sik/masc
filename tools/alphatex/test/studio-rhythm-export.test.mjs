@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { editMidiSourceNotes, exportMidiSource, importMidiSource, midiSourceFromTracks, midiSourcePattern, orderMidiSourceExpression } from '../midi-source.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { rhythmTicks } from '../studio-web/piano-roll.mjs'
-import { tieTarget } from '../studio-web/note-edits.mjs'
+import { editOverlaps, stepOccupancy, tieTarget } from '../studio-web/note-edits.mjs'
 
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'masc-studio-rhythm-'))
@@ -140,6 +140,38 @@ test('a note that ends where another starts fits beside an ordered expression at
   assert.deepEqual(together, [pedal, [0x80, 60, 0], [0x90, 60, 90]])
   const other = midiSourcePattern(source).notes.find(note => note.pitch === 67)
   assert.equal(midiSourcePattern(editMidiSourceNotes(source, [{ id: other.id, velocity: 99 }])).notes.find(note => note.id === other.id).velocity, 99)
+})
+
+test('a note goes wherever the page takes it, though others of its key ran together before', () => {
+  const step = 120, key = { channel: 0, pitch: 60, velocity: 90 }, places = Array.from({ length: 9 * 6 }, (_, place) => [place % 9 * step, (1 + Math.floor(place / 9)) * step])
+  const song = (...notes) => {
+    const strikes = notes.map(([start]) => message(start * step, 0x90, 60, 90)), releases = notes.map(([, end]) => message(end * step, 0x80, 60, 0))
+    const last = message(20 * step, 0x90, 72, 90)
+    const events = [...strikes, ...releases].sort((a, b) => a.tick - b.tick)
+    const source = importMidiSource(new Uint8Array(bytesOf([[...events, last, message(21 * step, 0x80, 72, 0), meta(21 * step, 0x2f)]])))
+    return { source, tracks: [{ channel: 0, notes: midiSourcePattern(source).notes.map(note => ({ ...note, tick: note.start })) }], parts: [] }
+  }
+  const spans = notes => notes.map(({ start, duration, id }) => [id, start, duration]).sort()
+  let taken = 0
+  for (const notes of [[[2, 6], [4, 8]], [[2, 6], [2, 6]], [[2, 6], [2, 8]], [[2, 6], [4, 6]]]) {
+    const { source, ...rest } = song(...notes), [track] = rest.tracks
+    for (const note of track.notes) for (const [start, duration] of places) {
+      if (editOverlaps(rest, track, [[note, { ...note, tick: start, duration }]])) continue
+      taken += 1
+      const edited = midiSourcePattern(editMidiSourceNotes(source, [{ id: note.id, start, duration }]))
+      assert.deepEqual(spans(edited.notes), spans(track.notes.map(n => n === note ? { ...n, start, duration } : n)))
+    }
+  }
+  assert.ok(taken > 0)
+  // The second of two notes written one over the other.
+  const { tracks: [twice], parts } = song([2, 6], [2, 6]), upper = twice.notes[1]
+  assert.equal(editOverlaps({ tracks: [twice], parts }, twice, [[upper, { ...upper, tick: step }]]), false)
+  // A note of no length ends where it starts, and so must not be touched.
+  const { source, ...rest } = song([4, 4]), [track] = rest.tracks
+  for (const [start, duration] of places) {
+    if (stepOccupancy(rest, track, { ...key, port: 0, tick: start, duration }).kind !== 'free') continue
+    editMidiSourceNotes(source, [{ kind: 'insert', id: 'new:beside', track: 0, start, duration, ...key }])
+  }
 })
 
 test('a named source insertion can join two imported notes in one save, while a duplicate ID cannot', async t => {

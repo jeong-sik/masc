@@ -509,13 +509,14 @@ export function pianoRoll(container, palette, actions) {
     const pixels = ticks => (ticks / state.ppq) * metrics().beat
     return pixels(note.duration) >= 3 * NOTE_END && pixels(note.tick + note.duration - p.time) <= NOTE_END
   }
-  // Notes struck together have their bars in one place, so the height tells them apart.
+  // Notes struck together have their bars in one place. The pointer takes the handle
+  // it is on, and beside the handles a picked note first.
   function velocityAt(p) {
-    const { rect, bottom, beat } = metrics()
+    const { rect, bottom, beat } = metrics(), isPicked = ({ note }) => state.picked.has(note.id)
     const near = state.notes.map(note => ({ note, x: ((note.tick - p.time) / state.ppq) * beat, y: barTop(note.velocity, rect.height, bottom) - p.y }))
       .filter(({ x }) => Math.abs(x) <= BAR_REACH)
-    const picked = near.filter(({ note }) => state.picked.has(note.id))
-    return (picked.length ? picked : near).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))[0]?.note
+      .sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y) || isPicked(b) - isPicked(a))
+    return (near.find(({ y }) => Math.abs(y) <= BAR_REACH) ?? near.find(isPicked) ?? near[0])?.note
   }
   // What a drag does to every picked note, in grid steps, keys and velocity.
   function effect({ kind, time, y, note }, p) {

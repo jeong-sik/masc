@@ -1,6 +1,7 @@
-import { createOperationDescriptor } from 'relay-runtime'
+import { commitMutation, createOperationDescriptor } from 'relay-runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import rosterQuery, { type KeepersApiRosterQuery } from '../__generated__/KeepersApiRosterQuery.graphql'
+import deleteMutation, { type WebPushDeviceDeleteMutation } from '../__generated__/WebPushDeviceDeleteMutation.graphql'
 import { resetAuthStateForTests } from './auth'
 import {
   fetchRelayQuery,
@@ -9,13 +10,13 @@ import {
   GRAPHQL_GET_URL_LIMIT,
   resetRelayEnvironmentForTest,
 } from './relay-environment'
-import { apiMutate } from './transport'
 
-function server() {
+function server(postData: unknown = { keepers: null }) {
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === 'GET') await pending
+    if (init?.method === 'POST') return Response.json({ data: postData })
+    await pending
     return Response.json({ data: { keepers: null } })
   })
   const calls = () => fetchImpl.mock.calls.map(([, init]) => ({
@@ -101,14 +102,26 @@ describe('Relay snapshot scope', () => {
   })
 
   it.each(['query', 'mutation'])('keeps an older read available only across a read-only POST (%s)', async kind => {
-    const { fetchImpl, calls, release } = server()
+    const { fetchImpl, calls, release } = server(kind === 'mutation' ? { deleteWebPushSubscription: true } : undefined)
     const snapshot = (variables: KeepersApiRosterQuery['variables']) =>
       fetchRelaySnapshot<KeepersApiRosterQuery>(rosterQuery, variables, { fetchImpl })
     const before = snapshot(small)
-    const post = kind === 'query' ? await snapshot(large) : await apiMutate('POST', '/change', {}, { fetchImpl })
+    if (kind === 'query') {
+      expect((await snapshot(large)).ok).toBe(true)
+    } else {
+      const deleted = await new Promise<boolean>((resolve, reject) => {
+        commitMutation<WebPushDeviceDeleteMutation>(getRelayEnvironment(), {
+          mutation: deleteMutation,
+          variables: { id: 'x' },
+          cacheConfig: { metadata: { fetchImpl } },
+          onCompleted: data => resolve(data.deleteWebPushSubscription),
+          onError: reject,
+        })
+      })
+      expect(deleted).toBe(true)
+    }
     const after = snapshot(small)
     release()
-    expect(post.ok).toBe(true)
     expect((await Promise.all([before, after])).every(result => result.ok)).toBe(true)
     expect(calls().map(call => call.method)).toEqual(kind === 'query' ? ['GET', 'POST'] : ['GET', 'POST', 'GET'])
   })

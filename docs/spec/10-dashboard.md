@@ -113,34 +113,6 @@ A configured preset creates a disabled draft. Check its panel, Judge and output
 connections before saving and enabling it. A Judge determines the outcome of the
 asynchronous run. Answer count, cost and timing do not determine that outcome.
 
-The Fusion run registry owns lifecycle observation. Exact detail is a read-only
-join between one retained registry run and the Board typed-origin index. A Board
-post is evidence only when `origin.source` is exactly `fusion` and
-`origin.fusion_run_id` exactly matches the run. The projection reports Board
-evidence as `recorded`, `pending`, or `absent`; only a running registry row may
-be `pending`. Clients must not recover this join by searching post titles,
-bodies, or `meta_json`. `absent` means no current Board projection; it does not
-claim whether a post never existed or expired after its retention window.
-
-Running registry rows also expose a typed process-local stage (`accepted`,
-`panel`, `judge`, `computed`, or `recording_evidence`) and producer-observed
-panel counts. Stage observation is not resumable: replay drops stale running
-workers. Current successful completions may add a bounded decision and resolved
-answer summary; earlier success records without those additive fields remain
-valid. These previews improve scanning but do not replace the exact Board
-evidence join.
-
-Current Fusion Board evidence may also carry an actual Tool event ledger.
-Availability (`web_tools`) is never accepted as execution evidence. Each row is
-derived from AGENT_CORE `ToolCalled` or `ToolCompleted` and includes exact
-occurrence identity plus bounded input/output previews with source byte counts
-and truncation bits. The durable run ledger retains at most 256 events and
-reports every overflow in its drop count. A complete empty ledger proves no observed calls for the
-instrumented actors. EventBus overflow or a non-instrumented execution substrate
-makes the ledger partial and must expose its drop count or actor gap. Missing
-historical ledger data remains unavailable; clients must not normalize it to an
-empty complete ledger.
-
 ## 6. Transport isolation
 
 HTTP snapshots use cursor-based reads. SSE events carry typed event

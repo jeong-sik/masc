@@ -1,0 +1,208 @@
+module Usage = Runtime_provider_usage_window
+module Email = Runtime_account_email
+
+type billing =
+  | Subscription
+  | Api_key
+  | Local
+[@@deriving enumerate]
+
+type amount =
+  | Used of float
+  | Remaining of
+      { balance : float
+      ; currency : string
+      }
+
+type usage =
+  { window : Usage.window_kind
+  ; label : string option
+  ; amount : amount
+  ; resets_at : int option
+  ; observed_at : float
+  }
+
+type account =
+  { name : string
+  ; label : string
+  ; place : int option
+  ; enabled : bool
+  ; billing : billing
+  ; login : string option
+  ; same_login_as : string list
+  ; standing : Runtime_standing.standing option
+  ; usage : usage list
+  ; max_concurrent : int option
+  }
+
+type t =
+  { service : Runtime_service.t
+  ; start : Runtime_lane.order
+  ; accounts : account list
+  ; undecided : bool
+  ; offers : Runtime_model_offers.t list
+  }
+
+(* A client given a key of its own spends that key, not the login of its
+   home. *)
+let billing_of (provider : Runtime_schema.provider) login =
+  match provider.transport, provider.credentials, login with
+  | Http _, _, _ when Runtime_instance.is_local_provider provider -> Local
+  | Http _, (Some _ | None), _ -> Api_key
+  | Cli _, _, Some (Error Email.Environment_credential) -> Api_key
+  | Cli _, Some (Env _ | Inline _), _ -> Api_key
+  | ( Cli _
+    , (Some (File _) | None)
+    , ( Some
+          ( Ok _
+          | Error
+              (Email.Source_unavailable | Source_unrecognized | Not_reported | Invalid_email) )
+      | None ) ) -> Subscription
+;;
+
+let amount_of (window : Usage.window) =
+  match window.utilization with
+  | Fraction used -> Some (Used used)
+  | Percent used -> Some (Used (Float.of_int used /. 100.))
+  | Usd { used; limit = Some limit } when limit > 0. -> Some (Used (used /. limit))
+  | Credit_balance { currency; remaining; total = _ } ->
+    Some (Remaining { balance = remaining; currency })
+  | Usd { used = _; limit = Some _ | None }
+  | Credit_unlimited | Credit_overage _ | Credit_retracted -> None
+;;
+
+(* A limit on something other than model calls says nothing about whether the
+   account answers, except the money it has left. *)
+let bears_on_calls (role : Usage.window_role) amount =
+  match role, amount with
+  | (Gates_model_calls | Unclassified_limit), (Used _ | Remaining _) | Counts_other_use, Remaining _
+    -> true
+  | Counts_other_use, Used _ -> false
+;;
+
+(* A window that has ended since it was reported says what was used before. *)
+let usage_of ~now (state : Usage.scope_state) =
+  let reported =
+    match state with
+    | Not_reported_since_start | Reported_no_windows _ -> []
+    | Reported (first, rest) -> first :: rest
+  in
+  let limits =
+    List.sort_uniq
+      (Option.compare String.compare)
+      (List.map (fun (row : Usage.recorded) -> row.window.limit_id) reported)
+  in
+  let label (window : Usage.window) =
+    match window.kind, limits with
+    | Provider_label label, _ -> Some label
+    | (Five_hour | Seven_day | Duration_minutes _), ([] | [ _ ]) -> None
+    | (Five_hour | Seven_day | Duration_minutes _), _ :: _ :: _ -> window.limit_id
+  in
+  List.filter_map
+    (fun ({ window; observed_at; source = _ } : Usage.recorded) ->
+       let ended =
+         Option.fold window.resets_at ~none:false ~some:(fun at -> Float.of_int at <= now)
+       in
+       Option.bind (amount_of window) (fun amount ->
+         if ended || not (bears_on_calls window.role amount)
+         then None
+         else
+           Some
+             { window = window.kind
+             ; label = label window
+             ; amount
+             ; resets_at = window.resets_at
+             ; observed_at
+             }))
+    reported
+;;
+
+let in_order : Runtime_schema.service_accounts -> string list = function
+  | In_order names -> names
+  | Only name -> [ name ]
+  | Nobody | Undecided _ -> []
+;;
+
+let is_undecided : Runtime_schema.service_accounts -> bool = function
+  | Undecided _ -> true
+  | In_order _ | Only _ | Nobody -> false
+;;
+
+let place_of names name = List.find_index (String.equal name) names
+
+let load ~now (config : Runtime_schema.config) =
+  let snapshot = Llm_provider.Catalog_snapshot.current () in
+  let logins =
+    Email.observe_providers ~read:Email.read_account config.providers
+    |> List.map (fun ({ integration_id; email } : Email.account Email.observation) ->
+      integration_id, email)
+  in
+  let known = (Runtime_accounts_view.load ~now).accounts in
+  let read_of name =
+    List.find_opt
+      (fun (account : Runtime_accounts_view.account) ->
+         List.exists
+           (fun ({ id; display_name = _ } : Runtime_accounts_view.provider_ref) ->
+              String.equal id name)
+           account.providers)
+      known
+  in
+  let identity name =
+    match List.assoc_opt name logins with
+    | Some (Ok { Email.login; _ }) -> login
+    | Some (Error _) | None -> None
+  in
+  let same_login_as name =
+    match identity name with
+    | None -> []
+    | Some login ->
+      List.filter_map
+        (fun (other, _) ->
+           match identity other with
+           | Some theirs when (not (String.equal other name)) && Email.same_login login theirs ->
+             Some other
+           | Some _ | None -> None)
+        logins
+  in
+  let account_of places (provider : Runtime_schema.provider) =
+    let login = List.assoc_opt provider.id logins in
+    let read = read_of provider.id in
+    { name = provider.id
+    ; label = provider.display_name
+    ; place = place_of places provider.id
+    ; enabled = provider.enabled
+    ; billing = billing_of provider login
+    ; login =
+        (match login with
+         | Some (Ok { Email.email; _ }) -> Some (Email.to_string email)
+         | Some (Error _) | None -> None)
+    ; same_login_as = same_login_as provider.id
+    ; standing =
+        Option.bind read (fun (account : Runtime_accounts_view.account) -> account.standing)
+    ; usage =
+        Option.fold read ~none:[] ~some:(fun (account : Runtime_accounts_view.account) ->
+          usage_of ~now account.usage)
+    ; max_concurrent = provider.max_concurrent
+    }
+  in
+  List.map
+    (fun (service : Runtime_schema.service) ->
+       let places = in_order service.accounts in
+       let placed, apart =
+         List.filter
+           (fun provider ->
+              Runtime_service.equal (Runtime_schema.service_of_provider provider) service.name)
+           config.providers
+         |> List.map (account_of places)
+         |> List.partition (fun account -> Option.is_some account.place)
+       in
+       { service = service.name
+       ; start = service.start
+       ; accounts =
+           List.sort (fun left right -> Option.compare Int.compare left.place right.place) placed
+           @ apart
+       ; undecided = is_undecided service.accounts
+       ; offers = Runtime_model_offers.of_service snapshot service
+       })
+    config.orders.services
+;;

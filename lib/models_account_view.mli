@@ -1,0 +1,59 @@
+(** The accounts of each service, as the models screens show them (RFC
+    models-are-accounts-and-orders): who answers for the service, in which
+    order, whether each can be called, how much of its limit is used, and what
+    a step may ask it for. *)
+
+(** What a call costs the account. *)
+type billing =
+  | Subscription
+  | Api_key
+  | Local
+[@@deriving enumerate]
+
+type amount =
+  | Used of float  (** A share of the limit: [1.] spends it. *)
+  | Remaining of
+      { balance : float
+      ; currency : string
+      }
+
+type usage =
+  { window : Runtime_provider_usage_window.window_kind
+  ; label : string option
+    (** What the provider calls the limit. [None] when the window alone says
+        it. *)
+  ; amount : amount
+  ; resets_at : int option
+  ; observed_at : float
+  }
+
+type account =
+  { name : string
+  ; label : string
+  ; place : int option
+    (** Its place among the accounts that answer for the service, from 0.
+        [None] answers only the steps that name it. *)
+  ; enabled : bool
+  ; billing : billing
+  ; login : string option
+  ; same_login_as : string list
+    (** The other accounts of the file signed in as the same person: they
+        spend one limit. *)
+  ; standing : Runtime_standing.standing option
+    (** [None] when no order calls it. *)
+  ; usage : usage list
+  ; max_concurrent : int option
+  }
+
+type t =
+  { service : Runtime_service.t
+  ; start : Runtime_lane.order
+  ; accounts : account list
+  ; undecided : bool
+    (** Several accounts are on and the file does not say which answer. *)
+  ; offers : Runtime_model_offers.t list
+  }
+
+val load : now:float -> Runtime_schema.config -> t list
+(** Every service an account answers for or a table names. The login files are
+    read again on each call. *)

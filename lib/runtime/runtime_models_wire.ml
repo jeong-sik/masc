@@ -221,18 +221,16 @@ let service_json service = text (Runtime_service.name service)
 (* A key only when there is something to say. *)
 let said key write = Option.fold ~none:[] ~some:(fun value -> [ key, write value ])
 
+let request_value_to_yojson : Schema.request_value -> Yojson.Safe.t = function
+  | Text value -> text value
+  | Whole number -> whole number
+  | Fraction number -> `Float number
+  | Flag value -> flag value
+  | Texts values -> texts values
+;;
+
 let request_json request : Yojson.Safe.t =
-  `Assoc
-    (List.map
-       (fun (key, (value : Schema.request_value)) ->
-          ( key
-          , match value with
-            | Text value -> text value
-            | Whole number -> whole number
-            | Fraction number -> `Float number
-            | Flag value -> flag value
-            | Texts values -> texts values ))
-       request)
+  `Assoc (List.map (fun (key, value) -> key, request_value_to_yojson value) request)
 ;;
 
 let step_json (step : Schema.order_step) : Yojson.Safe.t =

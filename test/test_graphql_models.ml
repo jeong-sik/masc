@@ -1,0 +1,361 @@
+(* Query.modelSettings: who answers each order now, what every Keeper calls
+   next and what it passes over (RFC models-are-accounts-and-orders, D7). The
+   screens show these answers and work none of them out again. *)
+
+open Alcotest
+open Masc
+open Yojson.Safe.Util
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_graphql_models_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o700;
+  dir
+;;
+
+let settings_text =
+  {|[runtime]
+default = "main"
+spare = "backup"
+max-context = 300000
+
+[providers.first]
+display-name = "First login"
+protocol = "claude-code"
+command = "/usr/bin/true"
+
+[providers.second]
+display-name = "Second login"
+protocol = "claude-code"
+command = "/usr/bin/true"
+max-concurrent = 2
+
+[providers.apart]
+display-name = "Kept apart"
+protocol = "claude-code"
+command = "/usr/bin/true"
+
+[providers.resting]
+display-name = "Turned off"
+protocol = "claude-code"
+command = "/usr/bin/true"
+enabled = false
+
+[providers.own]
+display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+
+[runtime.services.claude-code]
+accounts = ["first", "second", "resting"]
+
+[runtime.services.claude-code.models.claude-opus-5-6]
+max-context = 1000000
+
+[runtime.services.own.models."big/model:1"]
+max-context = 262144
+tools-support = true
+
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+]
+
+[runtime.orders.backup]
+steps = [
+  { service = "own", model = "big/model:1", temperature = 0.5 },
+]
+
+[runtime.assignments]
+assigned = "backup"
+follower = "main"
+|}
+;;
+
+let first = "first.claude-opus-5-6-high"
+and second = "second.claude-opus-5-6-high"
+and own = "own.big-model-1"
+
+let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
+
+let with_settings f =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime_quota_window.reset_for_testing ();
+      Runtime.For_testing.restore saved;
+      Fs_compat.clear_fs ())
+    (fun () ->
+       Masc_test_deps.with_workspace base_path
+       @@ fun () ->
+       let config = Workspace_utils.default_config base_path in
+       ignore (Workspace.init config ~agent_name:None);
+       let config_path = Filename.concat base_path "runtime.toml" in
+       write config_path settings_text;
+       (match Runtime.init_default ~config_path with
+        | Ok () -> ()
+        | Error detail -> failf "the settings do not load: %s" detail);
+       f ~config ~config_path)
+;;
+
+let query =
+  {|{ modelSettings {
+      generatedAt revision changedRevision contextCap defaultOrder spareOrder
+      orders { name contextLimit window resumesAt fusionSeats
+        steps { service model effort thinking ownAccounts window
+          request { key valueJson }
+          calls { account runtimeId enabled lastAnsweredAt
+            standing { state cause until { at by } }
+            failedAttempt { failure recordedBy } } }
+        answersNow { step account runtimeId } }
+      services { name label kind start undecided
+        accounts { name label place enabled billing login sameLoginAs maxConcurrent
+          standing { state } usage { window minutes label usedFraction resetsAt observedAt } }
+        offers { model window efforts thinkingSwitch takesTools takesImages makesImages described } }
+      keepers { name order followsDefault resumesAt
+        next { order step account runtimeId }
+        skipped { order step account standing { state cause } }
+        lastAnswered { runtimeId service model effort account at } }
+    } }|}
+;;
+
+let answer ?(caller = Masc_test_deps.operator_caller ()) config =
+  let response = Graphql_api.handle_query ~config ~caller ~allow_mutations:false ~query () in
+  Yojson.Safe.from_string response.body
+;;
+
+let settings config =
+  let json = answer config in
+  (match member "errors" json with
+   | `Null -> ()
+   | errors -> failf "the query answered with errors: %s" (Yojson.Safe.to_string errors));
+  json |> member "data" |> member "modelSettings"
+;;
+
+let named name rows =
+  match
+    List.find_opt (fun row -> String.equal (row |> member "name" |> to_string) name) (to_list rows)
+  with
+  | Some row -> row
+  | None -> failf "nothing is called %s in %s" name (Yojson.Safe.to_string rows)
+;;
+
+let json = testable Yojson.Safe.pp Yojson.Safe.equal
+let parsed text = Yojson.Safe.from_string text
+
+let runtime id =
+  match Runtime.get_runtime_by_id id with
+  | Some runtime -> runtime
+  | None -> failf "%s is not loaded" id
+;;
+
+let refuse_credential id =
+  Runtime_credential_refusal.note_refused
+    ~scope:(Runtime_instance.quota_scope_of_runtime (runtime id))
+    ~at:(Unix.gettimeofday ())
+    Runtime_credential_refusal.Credential_rejected
+;;
+
+let forgive id =
+  Runtime_credential_refusal.note_answered
+    ~scope:(Runtime_instance.quota_scope_of_runtime (runtime id))
+;;
+
+let test_the_account_that_cannot_answer_is_passed_over () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  refuse_credential first;
+  Fun.protect ~finally:(fun () -> forgive first)
+  @@ fun () ->
+  let settings = settings config in
+  let main = settings |> member "orders" |> named "main" in
+  check
+    json
+    "the next account of the step answers"
+    (parsed (Printf.sprintf {|{"step":0,"account":"second","runtimeId":%S}|} second))
+    (member "answersNow" main);
+  check int "an order runs in the cap, not in the window of its model" 300000 (main |> member "window" |> to_int);
+  let step = main |> member "steps" |> index 0 in
+  check
+    (list (triple string bool (option string)))
+    "every account of the step is there, and one that is off has no standing"
+    [ "first", true, Some "BLOCKED_ACCOUNT"
+    ; "second", true, Some "UNVERIFIED"
+    ; "resting", false, None
+    ]
+    (step
+     |> member "calls"
+     |> to_list
+     |> List.map (fun call ->
+       ( call |> member "account" |> to_string
+       , call |> member "enabled" |> to_bool
+       , match member "standing" call with
+         | `Null -> None
+         | standing -> Some (standing |> member "state" |> to_string) )));
+  let follower = settings |> member "keepers" |> named "follower" in
+  check
+    json
+    "a Keeper on the order starts where the order answers"
+    (parsed (Printf.sprintf {|{"order":"main","step":0,"account":"second","runtimeId":%S}|} second))
+    (member "next" follower);
+  check
+    json
+    "and says whom it passes over, and why"
+    (parsed
+       {|[{"order":"main","step":0,"account":"first","standing":{"state":"BLOCKED_ACCOUNT","cause":"CREDENTIAL"}}]|})
+    (member "skipped" follower)
+;;
+
+let spend id ~resets_at =
+  Runtime_quota_window.note_exhausted
+    ~scope:(Runtime_instance.quota_scope_of_runtime (runtime id))
+    ~source:Runtime_quota_window.Provider_quota_refused
+    ~resets_at
+;;
+
+let test_a_keeper_goes_on_in_the_spare_order () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let now = Unix.gettimeofday () in
+  spend first ~resets_at:(now +. 7200.);
+  spend second ~resets_at:(now +. 3600.);
+  let read = settings config in
+  let main = read |> member "orders" |> named "main" in
+  check json "an order whose accounts all rest answers nobody" `Null (member "answersNow" main);
+  check
+    (float 1.)
+    "and says when the first of them is called again"
+    (now +. 3600.)
+    (main |> member "resumesAt" |> to_float);
+  let follower = read |> member "keepers" |> named "follower" in
+  check
+    json
+    "its Keeper starts in the spare order"
+    (parsed (Printf.sprintf {|{"order":"backup","step":0,"account":"own","runtimeId":%S}|} own))
+    (member "next" follower);
+  check json "though its own order is still the one it was given" (`String "main")
+    (member "order" follower);
+  check
+    (list (pair string string))
+    "and it names each account it passed over"
+    [ "first", "DEFERRED"; "second", "DEFERRED" ]
+    (follower
+     |> member "skipped"
+     |> to_list
+     |> List.map (fun skip ->
+       ( skip |> member "account" |> to_string
+       , skip |> member "standing" |> member "state" |> to_string )))
+;;
+
+let test_what_the_file_says_of_accounts_and_models () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let settings = settings config in
+  let claude = settings |> member "services" |> named "claude-code" in
+  check string "a client is called by its own name" "Claude Code" (claude |> member "label" |> to_string);
+  check string "and is one" "CLIENT" (claude |> member "kind" |> to_string);
+  check
+    (list (triple string (option int) string))
+    "the accounts come in their order, and the one no order takes comes last"
+    [ "first", Some 0, "SUBSCRIPTION"
+    ; "second", Some 1, "SUBSCRIPTION"
+    ; "resting", Some 2, "SUBSCRIPTION"
+    ; "apart", None, "SUBSCRIPTION"
+    ]
+    (claude
+     |> member "accounts"
+     |> to_list
+     |> List.map (fun account ->
+       ( account |> member "name" |> to_string
+       , account |> member "place" |> to_int_option
+       , account |> member "billing" |> to_string )));
+  let own_service = settings |> member "services" |> named "own" in
+  check
+    string
+    "a server on this machine costs nothing"
+    "LOCAL"
+    (own_service |> member "accounts" |> index 0 |> member "billing" |> to_string);
+  check
+    json
+    "a model only the file knows is offered as the file describes it"
+    (parsed
+       {|[{"model":"big/model:1","window":262144,"efforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
+    (member "offers" own_service);
+  let backup = settings |> member "orders" |> named "backup" in
+  check
+    json
+    "a step gives back the values it sends"
+    (parsed {|[{"key":"temperature","valueJson":"0.5"}]|})
+    (backup |> member "steps" |> index 0 |> member "request");
+  let assigned = settings |> member "keepers" |> named "assigned" in
+  check bool "a Keeper given an order does not follow the default" false
+    (assigned |> member "followsDefault" |> to_bool);
+  check string "and starts in it" own
+    (assigned |> member "next" |> member "runtimeId" |> to_string)
+;;
+
+let test_a_file_changed_outside_says_so () =
+  with_settings
+  @@ fun ~config ~config_path ->
+  let revision text =
+    Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
+  in
+  let before = settings config in
+  check string "the text the server runs" (revision settings_text) (before |> member "revision" |> to_string);
+  check json "is the one on disk" `Null (member "changedRevision" before);
+  let edited = settings_text ^ "# written by hand\n" in
+  write config_path edited;
+  let after = settings config in
+  check string "the server goes on with what it loaded" (revision settings_text)
+    (after |> member "revision" |> to_string);
+  check json "and names the text it has not read" (`String (revision edited))
+    (member "changedRevision" after)
+;;
+
+let test_only_the_operator_reads_it () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let worker =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.role = Masc_domain.Worker
+    ; narrowing = Auth.Unnarrowed
+    }
+  in
+  check
+    (list string)
+    "a worker is refused"
+    [ "FORBIDDEN" ]
+    (answer ~caller:worker config
+     |> member "errors"
+     |> to_list
+     |> List.map (fun error -> error |> member "extensions" |> member "code" |> to_string))
+;;
+
+let () =
+  run
+    "graphql_models"
+    [ ( "modelSettings"
+      , [ test_case
+            "the account that cannot answer is passed over"
+            `Quick
+            test_the_account_that_cannot_answer_is_passed_over
+        ; test_case
+            "a Keeper goes on in the spare order"
+            `Quick
+            test_a_keeper_goes_on_in_the_spare_order
+        ; test_case
+            "what the file says of accounts and models"
+            `Quick
+            test_what_the_file_says_of_accounts_and_models
+        ; test_case
+            "a file changed outside says so"
+            `Quick
+            test_a_file_changed_outside_says_so
+        ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
+        ] )
+    ]
+;;

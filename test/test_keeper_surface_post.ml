@@ -1382,6 +1382,117 @@ let discord_bindings_file ~base_path =
   Filename.concat dir Common.connector_bindings_filename
 ;;
 
+let test_registered_post_context () =
+  let module Discord = Channel_gate_discord_state in
+  let module Replay = Masc.Keeper_connector_post_replay in
+  let module Attention = Masc.Keeper_external_attention in
+  let module Activity = Masc.External_activity in
+  let base_path = Filename.temp_dir "post-context-" "" in
+  let keeper_name = "reporter" in
+  let parent = "123456789012345678" and thread = "223456789012345678" in
+  let unknown = "323456789012345678" and guild = "423456789012345678" in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fun.protect ~finally:(fun () ->
+    Discord.unregister_thread ~thread_id:thread;
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Fs_compat.remove_tree base_path) @@ fun () ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let config = Masc.Workspace.default_config base_path in
+  ignore (Masc.Workspace.init config ~agent_name:(Some "post-context"));
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_name; "always_allow", `Bool true]) |> Result.get_ok in
+  Fs_compat.save_file (discord_bindings_file ~base_path)
+    (discord_channel_bindings_json [parent, keeper_name; unknown, keeper_name]);
+  Discord.register_channel_guild ~channel_id:parent ~guild_id:guild |> Result.get_ok;
+  Discord.register_thread ~thread_id:thread ~parent_channel_id:parent;
+  let origin = Keeper_continuation_channel.discord ~guild_id:(Some "other")
+      ~channel_id:"source" ~parent_channel_id:(Some "elsewhere") ~thread_id:(Some "source")
+      ~user_id:"100001" () |> Result.get_ok in
+  let post connector channel_id content ?continuation_channel ?discord_send ?slack_send ?blocks () =
+    let input = Replay.connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids:[] ?blocks () in
+    let replay = match Replay.connector_post_replay_of_gate_input input with
+      | Ok value -> value | Error detail -> fail detail in
+    let result = Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+        ~config ~meta ?continuation_channel ?discord_send ?slack_send replay in
+    check bool content true (result.disposition = Tool_result.Completed ()) in
+  let discord_send ~channel_id ~content:_ ~reply_to_message_id ~mention_user_ids:_ ~attachments:_
+      ~on_posted:_ ~on_file_post:_ =
+    check (option string) "no reply address from the source" None reply_to_message_id;
+    Ok ("sent-" ^ channel_id) in
+  let receive source_label conversation_id surface message_id content_preview =
+    let item : Attention.item =
+      { event_id = message_id; dedupe_key = message_id; keeper_name; source_label
+      ; conversation = { conversation_id; surface }
+      ; external_message = Some { surface; message_id; reply_to_message_id = None }
+      ; actor = { actor_id = Some "U1"; display_name = None; authority = Store.External; account = None }
+      ; urgency = Mention; content_preview; content_ref = None; received_at = 1.
+      ; metadata = []; attachments = None } in
+    check bool content_preview true (Attention.record ~base_path item = `Recorded) in
+  let discord_surface channel_id parent_channel_id =
+    Masc.Surface_ref.Discord { guild_id = Some guild; channel_id; channel_name = None
+      ; parent_channel_id; thread_id = Option.map (fun _ -> channel_id) parent_channel_id } in
+  let discord_id channel_id = Masc.Keeper_discord_conversation.id ~guild_id:(Some guild) ~channel_id in
+  post "discord" parent "parent" ~continuation_channel:origin ~discord_send ();
+  receive "discord" (discord_id parent) (discord_surface parent None) "msg-one" "parent answer";
+  post "discord" thread "thread" ~discord_send ();
+  receive "discord" (discord_id thread) (discord_surface thread (Some parent)) "msg-two" "thread answer";
+  (* A previous post cannot supply the missing guild or convert an unknown
+     channel into a direct message. *)
+  Store.append_assistant_message ~base_dir:base_path ~keeper_name ~content:"old channel"
+    ~surface:(discord_surface unknown (Some parent)) ~conversation_id:(discord_id unknown) ();
+  post "discord" unknown "unknown" ~continuation_channel:origin ~discord_send ();
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "UREPORTER"; team_id = "TNEW"; bot_app_id = "AREPORTER"
+    ; bot_name = None; team_name = None } in
+  Slack_apps.set_keeper_apps ~folder_problems:[] [keeper_name, Slack_apps.Starting { bot_token = "local" }];
+  Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) |> Result.get_ok;
+  let slack_surface team_id thread_ts =
+    Masc.Surface_ref.Slack { team_id = Some team_id; channel_id = "CTARGET"; thread_ts; channel_name = None } in
+  Store.append_assistant_message ~base_dir:base_path ~keeper_name ~content:"old workspace"
+    ~surface:(slack_surface "TOLD" None) ~conversation_id:"old" ();
+  let continuation_channel =
+    Keeper_continuation_channel.slack ~sender_team_id:(Some bot.team_id) ~team_id:(Some bot.team_id)
+      ~channel_id:"CSOURCE" ~thread_ts:(Some "1600000000.000200") ~user_id:"U1" |> Result.get_ok in
+  let root = "1700000000.000100" in
+  let blocks = Masc.Keeper_chat_slack.message_blocks_of_text ~mention_user_ids:[] "report" in
+  post "slack" "CTARGET" "report" ~continuation_channel ~blocks
+    ~slack_send:(fun ~thread_ts ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+      check (option string) "new root" None thread_ts;
+      Ok (Some root)) ();
+  receive "slack" "slack:channel:CTARGET" (slack_surface bot.team_id (Some root))
+    "1700000000.000200" "report answer";
+  let history = Store.load ~base_dir:base_path ~keeper_name in
+  let conversation text =
+    let row = List.find (fun (row : Store.chat_message) -> String.equal row.content text) history in
+    row.conversation_id in
+  check (list (option string)) "conversation ids use the current destination"
+    [Some (discord_id parent); Some (discord_id thread); None; Some "slack:channel:CTARGET"]
+    (List.map conversation ["parent"; "thread"; "unknown"; "report"]);
+  let readers = Option.to_list (Activity.keeper keeper_name) in
+  let open Yojson.Safe.Util in
+  let rows = Activity.page ~base_path ~readers ~before:None |> Result.get_ok
+    |> Masc.External_activity_message.enrich_page ~base_path |> member "entries" |> to_list in
+  let entry text =
+    match List.find_opt (fun row -> member "text" (member "message" row) = `String text) rows with
+    | Some row -> row
+    | None -> failf "missing activity for %s" text in
+  let context text = entry text |> member "message" |> member "context" in
+  let group tenant text =
+    let answer = text ^ " answer" in
+    let key text = entry text |> member "tenant_id" |> to_string, context text |> member "id" |> to_string in
+    let writer text = entry text |> member "message" |> member "writer" |> to_string in
+    check string "received at the target" tenant (fst (key answer));
+    check (pair string string) "writers" ("keeper", "sender") (writer text, writer answer);
+    check (pair string string) text (key answer) (key text) in
+  group guild "parent";
+  group guild "thread";
+  group bot.team_id "report";
+  check bool "a thread stays apart from the parent" true (context "thread" <> context "parent");
+  check bool "an unknown channel stays ungrouped" true
+    (member "tenant_id" (entry "unknown") = `Null && context "unknown" = `Null)
+;;
+
 (* Two channels are bound, so a reaction without channel_id resolves only
    through the conversation in hand: a thread under a bound channel. The gate
    is Manual, so an accepted reaction waits there instead of reaching Discord. *)
@@ -3866,6 +3977,8 @@ let () =
             test_assistant_message_persists_with_typed_surface;
           test_case "replay preserves Discord/Slack surface and conversation metadata" `Quick
             test_replay_connector_post_preserves_discord_and_slack_coordinates;
+          test_case "explicit posts group with messages at their registered destination" `Quick
+            test_registered_post_context;
           test_case "a stopped post leaves its trace" `Quick
             test_a_stopped_post_leaves_its_trace;
           test_case "a question post is masc's own" `Quick

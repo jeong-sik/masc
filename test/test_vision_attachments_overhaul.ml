@@ -1491,6 +1491,23 @@ max-context = 1000000
   let from_runtime runtime =
     List.exists (String.starts_with ~prefix:(runtime ^ ".")) labels
   in
+  (* The yes or no question stops at the first target. For a runtime alone, and
+     for one that only the turn runs on, it answers what the list does. *)
+  List.iter
+    (fun (runtime : Runtime_instance.t) ->
+       let has_target =
+         Runtime_agent.image_generator_candidates_of
+           ~runtimes:[ runtime ]
+           ~media:Runtime_schema.empty_media_overrides
+           ()
+         |> List.is_empty
+         |> not
+       in
+       check bool (runtime.id ^ " alone") has_target
+         (Runtime_agent.has_image_generator_of ~runtimes:[ runtime ] ());
+       check bool (runtime.id ^ " as the active runtime") has_target
+         (Runtime_agent.has_image_generator_of ~runtimes:[] ~active_runtime:runtime ()))
+    runtimes;
   let url_path = option (pair string string) in
   check url_path "a bare OpenAI origin keeps /v1 in the image URL"
     (Some ("/v1/images/generations", "openai_images_v1"))

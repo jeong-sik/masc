@@ -1027,7 +1027,7 @@ let make_tool_bundle_for_capability_surface
       then Image_input_admitted else Image_input_unavailable
     in
     let image_generation_admitted =
-      Runtime_agent.image_generator_candidates ~active_runtime:runtime () <> []
+      Runtime_agent.has_image_generator ~active_runtime:runtime ()
     in
     (* These closures belong to this materialized candidate. A later attempt
        can build another view while an earlier call keeps its original image

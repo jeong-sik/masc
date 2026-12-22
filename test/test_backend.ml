@@ -1,35 +1,14 @@
 (** Tests for Backend: OCaml 5.x Eio-native storage backend *)
 
-(** Recursive directory cleanup *)
-let rec rm_rf path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  end else
-    Unix.unlink path
-
-(** Generate unique test directory - deterministic using PID + timestamp *)
-let make_test_dir () =
-  let unique_id = Printf.sprintf "masc_eio_test_%d_%d"
-    (Unix.getpid ())
-    (int_of_float (Unix.gettimeofday () *. 1000000.)) in
-  let tmp_dir = Filename.concat (Filename.get_temp_dir_name ()) unique_id in
-  (try Unix.mkdir tmp_dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  tmp_dir
-
-(** Run test with Eio environment *)
-let with_eio_env f =
+let with_store f =
   Eio_main.run @@ fun env ->
   let fs = Eio.Stdenv.fs env in
-  let tmp_dir = make_test_dir () in
-  let config = {
-    Backend.base_path = tmp_dir;
-    node_id = "test_node";
-  } in
-  let backend = Backend.FileSystem.create ~fs config in
-  Fun.protect
-    ~finally:(fun () -> try rm_rf tmp_dir with _ -> ())
-    (fun () -> f backend)
+  Workspace_core.with_scratch_config ~fs @@ fun config ->
+  match config.backend with
+  | Workspace_core.FileSystem backend -> f ~fs ~config backend
+  | Workspace_core.Memory _ -> Alcotest.fail "expected a file-backed store"
+
+let with_eio_env f = with_store (fun ~fs:_ ~config:_ backend -> f backend)
 
 (** Test basic set/get operations *)
 let test_set_get () =
@@ -148,6 +127,127 @@ let test_recursive_prefix_get_all () =
         (List.mem "mission-sessions:ts-2:session.json" keys)
   | Error _ -> Alcotest.fail "recursive list_keys failed"
 
+let require = function
+  | Ok value -> value
+  | Error error -> Alcotest.fail (Backend.show_error error)
+
+let test_partial_view_then_all () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config first ->
+  Store.set first "old:row" "old" |> require;
+  Store.set first "other:row" "other" |> require;
+  let second = Store.create ~fs config.backend_config in
+  let keys prefix = Store.list_keys second ~prefix |> require in
+  Alcotest.(check (list string)) "select one namespace" [ "old:row" ] (keys "old:");
+  Alcotest.(check (list string)) "all namespaces survive the partial read"
+    [ "old:row"; "other:row" ] (keys "");
+  Store.delete first "old:row" |> require;
+  Store.set first "new:row" "new" |> require;
+  Alcotest.(check (list string)) "other handle can replace a key"
+    [ "new:row"; "other:row" ] (keys "")
+
+let test_full_read_after_update () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let staging = Filename.concat config.backend_config.base_path "writing.tmp-atomic" in
+  Out_channel.with_open_bin staging (fun _ -> ());
+  Store.set db "seed" "one" |> require;
+  ignore (Store.atomic_update db "updates:row" ~f:(fun _ -> "value") |> require);
+  Alcotest.(check (list string)) "current payloads without sidecars"
+    [ "seed"; "updates:row" ] (Store.list_keys db ~prefix:"" |> require)
+
+let test_redirected_store () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config first ->
+  let path = Filename.concat config.base_path "selected" in
+  Unix.symlink config.backend_config.base_path path;
+  let alias = Store.create ~fs {config.backend_config with Backend.base_path=path} in
+  Store.set first "one" "A" |> require;
+  let keys () = Store.list_keys alias ~prefix:"" |> require in
+  Alcotest.(check (list string)) "first store" [ "one" ] (keys ());
+  let other = Filename.concat config.base_path "other" in
+  let second = Store.create ~fs {config.backend_config with Backend.base_path=other} in
+  Store.set second "two" "B" |> require;
+  Unix.unlink path;
+  Unix.symlink other path;
+  Alcotest.(check (list string)) "same spelling, new target" [ "two" ] (keys ())
+
+let test_lease_keys () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  let keys prefix = require (Store.list_keys db ~prefix) in
+  let acquire key = require (Store.acquire_lock db ~key ~owner:"reader" ~ttl_seconds:60) in
+  let release key = require (Store.release_lock db ~key ~owner:"reader") in
+  Store.set db "notes:entry.fence" "user" |> require;
+  List.iter (fun key -> Alcotest.(check bool) "lease acquired" true (acquire key))
+    [ "job"; "job.lock"; "sub:other" ];
+  let leases = [ "locks:job"; "locks:job.lock"; "locks:sub:other" ] in
+  Alcotest.(check (list string)) "only lease records in this namespace" leases (keys "locks:");
+  Alcotest.(check (list string)) "ordinary fence suffix outside the lease namespace"
+    (leases @ [ "notes:entry.fence" ]) (keys "");
+  List.iter (fun key -> Alcotest.(check bool) "lease released" true (release key))
+    [ "job"; "job.lock"; "sub:other" ];
+  Alcotest.(check (list string)) "no stale lease after release" [] (keys "locks:");
+  Alcotest.(check (list string)) "fence files are private" [ "notes:entry.fence" ] (keys "")
+
+let test_sidecars_are_not_data () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs:_ ~config db ->
+  let invalid = function
+    | Error (Backend.InvalidKey _) -> ()
+    | Error error -> Alcotest.fail (Backend.show_error error)
+    | Ok _ -> Alcotest.fail "accepted an internal storage key"
+  in
+  let legacy = Filename.concat config.backend_config.base_path "old.lock" in
+  Out_channel.with_open_bin legacy (fun channel -> output_string channel "previous");
+  Alcotest.(check string) "explicit lookup of legacy data" "previous" (require (Store.get db "old.lock"));
+  List.iter (fun key ->
+    invalid (Store.set db key "payload");
+    invalid (Store.set_with_file_version db key "payload");
+    invalid (Store.set_if_not_exists db key "payload");
+    invalid (Store.atomic_update db key ~f:(fun _ -> failwith "unexpected update"));
+    invalid (Store.delete db key))
+    [ "old.lock"; "notes:entry.lock"; "locks:sub:job.fence"; "writing.tmp-atomic" ];
+  invalid (Store.atomic_update db "locks:job" ~f:(fun _ -> failwith "lease collision"));
+  invalid (Store.acquire_lock db ~key:"job.fence" ~owner:"reader" ~ttl_seconds:60);
+  Alcotest.(check string) "legacy bytes retained" "previous" (require (Store.get db "old.lock"))
+
+let test_directory_changes () =
+  let module Store = Backend.FileSystem in
+  with_store @@ fun ~fs ~config first ->
+  let root = config.backend_config.base_path in
+  let disappearing = Filename.concat root "z" in
+  Unix.mkdir disappearing 0o700;
+  Store.set first "alpha:prefix:keep" "A" |> require;
+  Store.set first "beta:row" "B" |> require;
+  let (Eio.Resource.T (dir, ops), prefix) = fs in
+  let module Dir = (val Eio.Resource.get ops Eio.Fs.Pi.Dir) in
+  let cancel = ref false in
+  let module Observed = struct
+    include Dir
+    let read_dir dir path =
+      if !cancel then raise (Eio.Cancel.Cancelled Exit);
+      if String.equal path disappearing then Unix.rmdir disappearing;
+      Dir.read_dir dir path
+  end in
+  let observed_fs : Eio.Fs.dir_ty Eio.Path.t =
+    Eio.Resource.T (dir, Eio.Resource.handler
+      [Eio.Resource.H (Eio.Fs.Pi.Dir, (module Observed))]), prefix
+  in
+  let second = Store.create ~fs:observed_fs config.backend_config in
+  let keys prefix = Store.list_keys second ~prefix |> require in
+  let check = Alcotest.(check (list string)) in
+  check "partial parent" [ "alpha:prefix:keep" ] (keys "al");
+  check "partial child" [ "alpha:prefix:keep" ] (keys "alpha:pre");
+  check "partial leaf" [ "alpha:prefix:keep" ] (keys "alpha:prefix:k");
+  Alcotest.(check bool) "unrelated directory not visited" true (Sys.file_exists disappearing);
+  check "remaining entries" [ "alpha:prefix:keep"; "beta:row" ] (keys "");
+  Alcotest.(check bool) "directory disappeared mid-read" false (Sys.file_exists disappearing);
+  cancel := true;
+  match keys "" with
+  | exception Eio.Cancel.Cancelled Exit -> ()
+  | _ -> Alcotest.fail "cancelled listing returned normally"
+
 (** Test set_if_not_exists *)
 let test_set_if_not_exists () =
   with_eio_env @@ fun backend ->
@@ -193,16 +293,11 @@ let test_memory_backend () =
 
 (** Test private creation modes for backend directories, payloads, and lock sidecars *)
 let test_private_creation_modes () =
-  Eio_main.run @@ fun env ->
-  let fs = Eio.Stdenv.fs env in
-  let tmp_dir = make_test_dir () in
-  let root = Filename.concat tmp_dir "private-masc" in
-  let config = { Backend.base_path = root; node_id = "test_node" } in
-  let backend = Backend.FileSystem.create ~fs config in
-  let perm path = (Unix.stat path).Unix.st_perm land 0o777 in
-  Fun.protect
-    ~finally:(fun () -> try rm_rf tmp_dir with _ -> ())
-    (fun () ->
+  with_store (fun ~fs ~config _ ->
+      let root = Filename.concat config.Workspace_core.base_path "private-masc" in
+      let config = { config.backend_config with Backend.base_path = root } in
+      let backend = Backend.FileSystem.create ~fs config in
+      let perm path = (Unix.stat path).Unix.st_perm land 0o777 in
       Alcotest.(check int) "backend root dir is owner-only" 0o700 (perm root);
       (match Backend.FileSystem.set backend "tasks:item.json" "{}" with
        | Ok () -> ()
@@ -252,6 +347,14 @@ let () =
       Alcotest.test_case "nested keys" `Quick test_nested_keys;
       Alcotest.test_case "recursive prefix get_all" `Quick
         test_recursive_prefix_get_all;
+    ];
+    "listing", [
+      Alcotest.test_case "partial then complete view" `Quick test_partial_view_then_all;
+      Alcotest.test_case "updated records and sidecars" `Quick test_full_read_after_update;
+      Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
+      Alcotest.test_case "leases and private fence files" `Quick test_lease_keys;
+      Alcotest.test_case "internal keys are not payloads" `Quick test_sidecars_are_not_data;
+      Alcotest.test_case "narrowing, disappearance and cancellation" `Quick test_directory_changes;
     ];
     "atomic", [
       Alcotest.test_case "set_if_not_exists" `Quick test_set_if_not_exists;

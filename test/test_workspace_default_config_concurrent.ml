@@ -98,10 +98,11 @@ let test_temporary_request_follows_link_changes () =
     Unix.unlink request;
     check bool "missing child under temporary parent" true (escapes ());
     let cwd = Unix.getcwd () in
+    let first = Unix.realpath first in
     Fun.protect ~finally:(fun () -> Unix.chdir cwd) (fun () ->
       Unix.chdir first;
       check string "relative and absolute spellings of an absent path agree"
-        (Filename.concat (Unix.realpath first) "new")
+        (Filename.concat first "new")
         (Fs_compat.realpath_lenient "absent/../new");
       check bool "missing relative child below the temporary working directory"
         true (Workspace.resolved_base_escapes_temp_request "new" outside)))

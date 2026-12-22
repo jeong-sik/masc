@@ -1,0 +1,15 @@
+(** Physical roles in the filesystem key store. *)
+type role = Payload | Lease | Staging | Sidecar | Fence
+
+val classify : string -> role
+(** An ordinary key ending in [.lock] names an update sidecar. In the
+    lease namespace that suffix may be part of a real lease name. Only
+    this namespace uses [.fence] for its private coordination files. *)
+
+val lease_prefix : string
+val lease : string -> string
+val fence_suffix : string
+val staging_suffix : string
+
+val relative_path : string -> string
+(** Convert a validated logical key into its relative storage path. *)

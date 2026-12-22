@@ -16,6 +16,27 @@ interface Column extends DataTableColumn<Row> {
   readonly accessor: (row: Row) => string | number | undefined
 }
 
+// Only a typed number has a numerical sort key. Leave Markdown strings,
+// identifiers and explicit num:false cells as supplied.
+function numberKey(value: string): number | undefined {
+  const parts = /^([+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][+-]?\d+)?)(%?)$/.exec(value.trim())
+  if (!parts) return undefined
+  const n = Number(parts[1]!.replaceAll(',', ''))
+  if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) return undefined
+  return parts[2] ? n / 100 : n
+}
+
+function numericColumn(table: ReceiptTable, index: number): boolean {
+  let filled = false
+  for (const row of table.rows) {
+    const cell = row[index]
+    if (!cell?.value.trim()) continue
+    if (!cell.numeric || numberKey(cell.value) === undefined) return false
+    filled = true
+  }
+  return filled
+}
+
 function column(
   id: number, header: string, numeric: boolean, accessor: Column['accessor'],
   muted?: (row: Row) => boolean | undefined, headerMuted = false,
@@ -25,10 +46,7 @@ function column(
     cell: row => html`<bdi className=${muted?.(row) ? 'ct-cell-muted' : undefined}>${accessor(row)}</bdi>`,
     ...(numeric && { sortUndefined: 'last', sortValue: (row: Row) => {
       const value = accessor(row)
-      if (typeof value !== 'string') return value
-      if (!value.trim()) return undefined
-      const n = Number(value)
-      return Number.isFinite(n) ? n : undefined
+      return typeof value === 'string' ? numberKey(value) : value
     } }),
   }
 }
@@ -39,7 +57,7 @@ function tableData(block: ChatChartBlock | ReceiptTable) {
     : block.series.reduce((n, series) => Math.max(n, series.values.length), 0)
   const rows = Array.from({ length: count }, (_, index) => ({ index }))
   const columns = block.t === 'table'
-    ? block.head.map((header, i) => column(i, header.value, count > 0 && block.rows.every(row => row[i]?.numeric),
+    ? block.head.map((header, i) => column(i, header.value, numericColumn(block, i),
         row => block.rows[row.index]?.[i]?.value, row => block.rows[row.index]?.[i]?.muted, header.muted))
     : [
         column(0, block.xLabel || '항목', false, row => block.labels?.[row.index] ?? `#${row.index + 1}`),

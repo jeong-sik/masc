@@ -209,6 +209,27 @@ describe('Connector message documents', () => {
     expect(column()).toEqual(['0'])
   })
 
+  it('sorts only typed numbers by value and preserves textual codes and mixed columns', () => {
+    const value = (v: string) => ({ v, num: true })
+    const page = body(shown({ blocks: [{ t: 'table', head: ['금액', '비율', '코드', '메모'], rows: [
+      [value('1,200'), value('15%'), '010', value('15%')],
+      [value('950'), value('0.5'), '002', { v: '0.5', num: false }],
+      ['', value('-3%'), '001', value('-3%')],
+    ] }] }))
+    const grid = within(page.getByRole('table'))
+    const sorted = (header: string, index: number) => {
+      const button = grid.getByRole('button', { name: header })
+      const order = () => button.closest('th')?.getAttribute('aria-sort')
+      for (let i = 0; i < 3 && order() !== 'ascending'; i++) fireEvent.click(button)
+      return grid.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[index]?.textContent)
+    }
+    expect(sorted('금액', 0)).toEqual(['950', '1,200', ''])
+    expect(sorted('비율', 1)).toEqual(['-3%', '15%', '0.5'])
+    expect(sorted('코드', 2)).toEqual(['001', '002', '010'])
+    const numeric = grid.getAllByRole('columnheader').map(cell => cell.classList.contains('is-num'))
+    expect(numeric).toEqual([true, true, false, false])
+  })
+
   it('rerenders independent bar series with identical labels without leaving stale bars', () => {
     const errors = vi.spyOn(console, 'error')
     const bars = (labels: string[]) => {

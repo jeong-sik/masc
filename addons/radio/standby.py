@@ -14,6 +14,7 @@ import subprocess
 from audio_files import LOCAL_TRACK_ID_RE, read_local_track_slice_safe, stat_voice_safe
 from media_vault import MediaVault
 from models import FillSource, LiveConfig, PlaybackMode, SegmentKind, Spot, StationConfig, TrackSource
+from station_breaks import StationService
 from store import RadioStore
 from voice import VoiceSynthesizer
 
@@ -232,6 +233,12 @@ class Standby:
         panel_blocks: Callable[[str], bool],
     ) -> dict | None:
         """A missing reel never authorizes an old commercial or an unannounced song."""
+        # The fallback keeps its own cadence outside station windows.
+        # Inside one it shares the same service record as the normal reel.
+        if st.timed_minutes:
+            service = StationService(self.store, self.channel, st, now)
+            if service.slot is not None and not service.open:
+                return None
         self.prepare(None, st, now, automatic=False, station_id_only=True)
         started = self.take(st, now, automatic=False, until=until, programme_key=programme_key,
                             panel_blocks=panel_blocks, station_id_only=True)
@@ -285,6 +292,8 @@ class Standby:
                                                fill=FillSource.STATION if station_id_only else FillSource.STANDBY)
             if started is None:
                 raise RuntimeError("Station segment did not acquire the channel")
+            if station_id_only and track is None:
+                self.store.record_station_play(started, "bumper", None, None)
         self.on_start(started, idle_notice=track is None)
         if track:
             self.source_index = (ROTATION.index(track["source"]) + 1) % len(ROTATION)

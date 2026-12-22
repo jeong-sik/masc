@@ -298,6 +298,64 @@ class TimedNotices(test_radio_reserve.ReserveStation):
         await self.broadcast(self.now + 60)
         self.assertIsNotNone(self.air._recent_notices(self.member, self.config.station, self.now))
 
+    async def prepare_fallback_id(self):
+        self.use(timed_minutes=[0, 30])
+        self.now = _kst_ts(16, 30)
+        self.air.breaks = None
+        self.air.breaks_error = True
+        await self.air.tick()
+        self.now += self.config.station.idle_spot_delay_seconds
+        await self.air.tick()
+        await self.air._standby["main"].pending
+
+    async def fallback_id(self):
+        await self.prepare_fallback_id()
+        await self.air.tick()
+        first = self.store.current_segment("main")
+        self.assertEqual(first["text"], self.config.station.name)
+        self.now = first["ends_at"]
+        return first
+
+    async def test_an_emergency_id_and_its_service_record_commit_together(self):
+        await self.prepare_fallback_id()
+        buffer = self.air._standby["main"]
+        st = self.config.station
+        key = self.air._programme_key(self.member, self.now)
+        def start():
+            return buffer.station_id(st, self.now, until=None, programme_key=key, panel_blocks=lambda _: False)
+
+        with patch.object(self.store, "record_station_play", side_effect=sqlite3.OperationalError("read only")):
+            with self.assertRaises(sqlite3.OperationalError):
+                start()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertIsNone(self.store.next_queued("main"))
+        started = start()
+        self.assertEqual(self.store.station_play(started["id"])[0], "bumper")
+
+    async def test_a_recovered_reel_remembers_the_emergency_id(self):
+        first = await self.fallback_id()
+        self.reel()
+        self.campaign()
+        self.air.breaks_error = False
+        seen = self.observe()
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(seen.served, int(_kst_ts(16, 30)))
+        self.assertEqual(self.store.station_play(first["id"])[0], "bumper")
+        self.now = _kst_ts(17, 0)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["audio_file"], "station-bumper.mp3")
+
+    async def test_a_served_window_does_not_repeat_an_emergency_id(self):
+        await self.fallback_id()
+        await self.air.tick()
+        self.now += 120
+        await self.air.tick()
+        if pending := self.air._standby["main"].pending:
+            await pending
+            await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+
     async def test_a_notice_on_the_first_second_uses_up_its_window(self):
         await self.history()
         self.use(timed_minutes=[0, 30])

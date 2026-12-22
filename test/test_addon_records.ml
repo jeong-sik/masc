@@ -130,6 +130,15 @@ let peek_reads_the_request_from_the_head dir =
   let digest = ok "digest" (Result.map_error (fun _ -> `Log_error "digest") (Json.digest entry)) in
   ok "write" (R.Blobs.write blobs digest entry);
   Alcotest.(check bool) "the request" true (ok "peek" (R.Blobs.peek_request blobs digest) = Some request);
+  let file = ok "file" (R.Blobs.path blobs digest) in
+  let saved = read_file file in
+  Fun.protect ~finally:(fun () -> write_file file saved) (fun () ->
+    write_file file {|{"result":{"request":{"kind":"read_file"}}}|};
+    Alcotest.(check bool) "nested key cannot select a route" true
+      (ok "no leading request" (R.Blobs.peek_request blobs digest) = None);
+    write_file file ({|{"request": |} ^ Yojson.Safe.to_string request ^ {|, "result":"|} ^ "\234");
+    Alcotest.(check bool) "truncated result does not hide the request" true
+      (ok "UTF-8 boundary" (R.Blobs.peek_request blobs digest) = Some request));
   Alcotest.(check bool) "not in ten bytes" true (ok "peek" (R.Blobs.peek_request ~limit:10 blobs digest) = None);
   Alcotest.(check bool) "a limit past the file reads what is there" true
     (ok "peek" (R.Blobs.peek_request ~limit:max_int blobs digest) = Some request);
@@ -146,6 +155,8 @@ let kinds_filter_reads_whole_only_the_wanted_bodies dir =
   let record = List.nth (keep_session blobs) 2 in
   let pages = R.Pages.create blobs in
   let reads = ok "cursor reads" (R.Pages.summaries ~kinds:Read.cursor_reads pages [ file; record ] [ board ]) in
+  Alcotest.(check bool) "an unrelated log reference cannot claim a verified page" true
+    (Result.is_error (R.Pages.recorded pages [ "other", record ] [ board ]));
   Alcotest.(check (list string)) "the page" [ "r1" ]
     (List.map (fun (read : Read.t) -> Request.request_id read.request) reads);
   Alcotest.(check bool) "whole, the file read is not JSON" true
@@ -765,6 +776,23 @@ let pieces_are_assembled_by_summaries dir =
   Alcotest.(check string) "its records, as records.py gives them"
     "board_post:p-1f board_comment:p-1f/c-2e | aae8258b59aca995"
     (show_material (ok "material" (R.Pages.material pages (List.hd every) [ board ])));
+  let held = List.hd every in
+  let current () = R.Pages.summaries pages (marker :: pieces) [ board ] in
+  let cursor () = R.Pages.summaries ~kinds:Read.cursor_reads pages (marker :: pieces) [ board ] in
+  List.iter (fun digest ->
+    let file = ok "body path" (R.Blobs.path blobs digest) in
+    let before = read_file file in
+    let changed = match Yojson.Safe.from_string before with
+      | `Assoc fields -> `Assoc (("extra", `Bool true) :: fields)
+      | _ -> Alcotest.fail "expected a page object" in
+    write_file file (Yojson.Safe.to_string changed);
+    Fun.protect ~finally:(fun () -> write_file file before) (fun () ->
+      Alcotest.(check bool) "changed piece or marker" true (Result.is_error (cursor ()));
+      Alcotest.(check bool) "do not reopen changed material" true
+        (Result.is_error (R.Pages.material pages held [ board ])));
+    Alcotest.(check bool) "whole restored" true (every = ok "restored" (current ()));
+    Alcotest.(check bool) "cursor verifies the restored bytes" true (every = ok "cursor" (cursor ())))
+    (marker :: pieces);
   Alcotest.(check bool) "a piece of a read never in pieces" true
     (contains (refused "piece alone" (summaries pieces)) "a piece of r1, which was not read in pieces")
 

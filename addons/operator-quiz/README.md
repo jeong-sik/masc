@@ -39,6 +39,13 @@ A retry never overwrites a different body found at the same key. A missing
 page needed for the next record cursor blocks that read. The other requests
 keep their original priority and a pending grade can still be delivered.
 
+The first read of a logged page checks its canonical digest and request ID
+before classifying it. This can require reading a whole file page on a cold
+start. Subsequent cursor lookups reuse the verified request kind and check
+the current bytes of the selected record pages and pieces. The active session
+can retain verified summaries. Fetching material for an author rechecks the
+bodies it actually uses.
+
 Author history scope is retained as domain context alongside its request, rather
 than reconstructed from the request message wire. Missing recorded context is
 reported as unavailable; original questions, answers and request blobs stay intact.

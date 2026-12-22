@@ -407,8 +407,8 @@ let same_install_record a b =
   | Install_secret_store.One_password _, Install_secret_store.Local _ -> false
 ;;
 
-let read_hive_registry_token ~base_path () =
-  match Install_secret_store.read ~base_path Install_secret_store.Hive_registry with
+let read_hive_token ~base_path record () =
+  match Install_secret_store.read ~base_path record with
   | Install_secret_store.Value { value; source } ->
     Graphql_hive_publisher.Token { value; stamp = source }
   | Install_secret_store.Not_configured { record; place } ->
@@ -417,7 +417,9 @@ let read_hive_registry_token ~base_path () =
          "%s is not configured in %s"
          (Install_secret_store.record_name record)
          place)
-  | Install_secret_store.Read_failed { reason; _ } -> Graphql_hive_publisher.No_token reason
+  | Install_secret_store.Read_failed { reason; _ } ->
+    Graphql_hive_publisher.No_token
+      (Printf.sprintf "%s does not read: %s" (Install_secret_store.record_name record) reason)
 ;;
 
 let log_hive_publish_status status =
@@ -478,7 +480,7 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
            ~sdl:(Graphql_api.sdl ())
            ~commit
            ~author:("masc " ^ Build_version.current)
-           ~read_token:(read_hive_registry_token ~base_path)
+           ~read_token:(read_hive_token ~base_path Install_secret_store.Hive_registry)
            ~same_stamp:same_install_record
            ~post
            ~now:(fun () -> Eio.Time.now clock)
@@ -496,6 +498,99 @@ let start_graphql_hive_publish ~sw ~clock ~base_path =
           | exn ->
             Log.Server.error "graphql_hive: schema publish fiber failed: %s" (Printexc.to_string exn));
          `Stop_daemon))
+;;
+
+(* Hive asks for a UUIDv4 X-Request-Id to find a failed report. *)
+let hive_request_id_bytes = 16
+
+let hive_request_id () =
+  Uuidm.to_string (Uuidm.v4 (Bytes.of_string (Crypto_rng.generate hive_request_id_bytes)))
+;;
+
+let log_hive_usage_mode mode =
+  let line = "graphql_hive: usage " ^ Graphql_hive_usage_reporter.mode_to_string mode in
+  match mode with
+  | Graphql_hive_usage_reporter.Sending -> Log.Server.info "%s" line
+  | Graphql_hive_usage_reporter.Retrying _
+  | Graphql_hive_usage_reporter.Rate_limited
+  | Graphql_hive_usage_reporter.Waiting_for_token _
+  | Graphql_hive_usage_reporter.Stopped_until_new_record _
+  | Graphql_hive_usage_reporter.Stopped_until_restart _ -> Log.Server.warn "%s" line
+;;
+
+(* RFC the-registry-knows-who-reads-each-field §3.4: with every layer 3 key
+   and a readable hive_usage record, requests queue usage observations in a
+   bounded buffer and one daemon fiber turns them into records and sends a
+   batch every interval. Otherwise no buffer exists. The shutdown's cleanup
+   phase has the fiber send once more, unless stopped or after a 429. However
+   the fiber ends, the sink goes with it and one line logs how many records
+   were not sent. *)
+let start_graphql_hive_usage ~sw ~clock ~base_path =
+  match Graphql_hive_usage_reporter.enabled (Graphql_hive_settings.current ()) with
+  | None -> ()
+  | Some { endpoint; usage } ->
+    let timeout = float_of_int usage.send_timeout_seconds in
+    let post ~headers ~body =
+      Masc_http_client.request
+        ~clock
+        ~timeout_sec:timeout
+        ~max_body_bytes:Graphql_hive_usage_reporter.max_answer_bytes
+        ~method_:`POST
+        ~url:endpoint
+        ~headers
+        ~body
+        ()
+    in
+    let entries = Graphql_api.usage_entries () in
+    (match
+       Graphql_hive_usage_reporter.create
+         ~capacity:usage.buffer_records
+         ~max_bytes:usage.buffer_bytes
+         ~prepare:(Graphql_api.usage_record entries)
+         ~yield:Eio.Fiber.yield
+         ~read_token:(read_hive_token ~base_path Install_secret_store.Hive_usage)
+         ~same_stamp:same_install_record
+         ~post
+         ~request_id:hive_request_id
+     with
+     | Error reason -> Log.Server.warn "graphql_hive: usage reporting off: %s" reason
+     | Ok reporter ->
+       Graphql_api.install_usage_sink (fun observation ->
+         Graphql_hive_usage_reporter.add
+           reporter
+           ~bytes:(Graphql_api.usage_weight observation)
+           observation);
+       Log.Server.info
+         "graphql_hive: usage reporting on: %s every %d s, buffer %d records or %d bytes"
+         endpoint
+         usage.interval_seconds
+         usage.buffer_records
+         usage.buffer_bytes;
+       let fiber =
+         Graphql_hive_usage_fiber.start
+           ~sw
+           ~clock
+           ~interval_seconds:(float_of_int usage.interval_seconds)
+           ~on_mode:log_hive_usage_mode
+           ~on_end:(fun ended ~not_sent ->
+             Graphql_api.remove_usage_sink ();
+             match ended with
+             | Graphql_hive_usage_fiber.Shut_down ->
+               Log.Server.info
+                 "graphql_hive: usage: %d records not sent at shutdown (last known state: %s)"
+                 not_sent
+                 (Graphql_hive_usage_reporter.mode_to_string
+                    (Graphql_hive_usage_reporter.mode reporter))
+             | Graphql_hive_usage_fiber.Raised exn ->
+               Log.Server.error
+                 "graphql_hive: usage reporting ended, requests no longer queue usage, %d \
+                  records not sent: %s"
+                 not_sent
+                 (Printexc.to_string exn))
+           reporter
+       in
+       Shutdown_hooks.register_hive_usage_send (fun () ->
+         Graphql_hive_usage_fiber.send_last fiber))
 ;;
 
 let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
@@ -2455,6 +2550,10 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
           Atomic.set engine_state (Some state);
           Eio.Promise.resolve resolve_ready state;
           start_graphql_hive_publish
+            ~sw
+            ~clock:(Eio.Stdenv.clock env)
+            ~base_path:runtime_base_path;
+          start_graphql_hive_usage
             ~sw
             ~clock:(Eio.Stdenv.clock env)
             ~base_path:runtime_base_path);

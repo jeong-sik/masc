@@ -751,12 +751,38 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
                There is no room after the Board flush: the switch cancel that
                follows takes seconds more before the process deadline is
                disarmed. A detach the timeout cuts short leaves its binding
-               for the next server. *)
+               for the next server. The last Hive usage report goes out
+               alongside too, while the connection pool's switch is alive. *)
             let t_phase = Unix.gettimeofday () in
             Log.Server.info "[Shutdown] Phase 2/4 HOOKS: starting (timeout=%.1fs)"
               shutdown_cfg.cleanup_timeout_s;
-            Eio.Fiber.both
-              (fun () ->
+            let alongside ~label ~when_cut run () =
+              try
+                Eio.Time.with_timeout_exn clock shutdown_cfg.cleanup_timeout_s run;
+                Log.Server.info "[Shutdown] Phase 2/4 %s: done (%.2fs)" label
+                  (Unix.gettimeofday () -. t_phase)
+              with
+              | Eio.Time.Timeout ->
+                  Log.Server.warn
+                    "[Shutdown] Phase 2/4 %s: timeout after %.1fs; %s (total=%.1fs)"
+                    label shutdown_cfg.cleanup_timeout_s when_cut
+                    (Unix.gettimeofday () -. t_shutdown_start)
+              | Eio.Cancel.Cancelled _ as e -> raise e
+              | exn ->
+                  Log.Server.warn
+                    "[Shutdown] Phase 2/4 %s: failed after %.2fs: %s" label
+                    (Unix.gettimeofday () -. t_phase)
+                    (Printexc.to_string exn)
+            in
+            let hive_usage =
+              Masc.Shutdown_hooks.hive_usage_send ()
+              |> Option.map
+                   (alongside ~label:"HIVE"
+                      ~when_cut:"the send goes on until the server cancel")
+              |> Option.to_list
+            in
+            Eio.Fiber.all
+              ((fun () ->
                 try
                   Eio.Time.with_timeout_exn clock shutdown_cfg.cleanup_timeout_s
                     (fun () -> Masc.Shutdown_hooks.run_all ())
@@ -772,24 +798,10 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
                       "[Shutdown] Phase 2/4 HOOKS: failed after %.2fs: %s"
                       (Unix.gettimeofday () -. t_phase)
                       (Printexc.to_string exn))
-              (fun () ->
-                try
-                  Eio.Time.with_timeout_exn clock shutdown_cfg.cleanup_timeout_s
-                    Masc.Shutdown_hooks.run_lane_addon_shutdown;
-                  Log.Server.info "[Shutdown] Phase 2/4 LANE: done (%.2fs)"
-                    (Unix.gettimeofday () -. t_phase)
-                with
-                | Eio.Time.Timeout ->
-                    Log.Server.warn
-                      "[Shutdown] Phase 2/4 LANE: timeout after %.1fs; the next server recovers what is left (total=%.1fs)"
-                      shutdown_cfg.cleanup_timeout_s
-                      (Unix.gettimeofday () -. t_shutdown_start)
-                | Eio.Cancel.Cancelled _ as e -> raise e
-                | exn ->
-                    Log.Server.warn
-                      "[Shutdown] Phase 2/4 LANE: failed after %.2fs: %s"
-                      (Unix.gettimeofday () -. t_phase)
-                      (Printexc.to_string exn));
+               :: alongside ~label:"LANE"
+                    ~when_cut:"the next server recovers what is left"
+                    Masc.Shutdown_hooks.run_lane_addon_shutdown
+               :: hive_usage);
             let now = Unix.gettimeofday () in
             Log.Server.info "[Shutdown] Phase 2/4 HOOKS: done (%.2fs, total=%.1fs) [active conn: %d]"
               (now -. t_phase)

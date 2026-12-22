@@ -71,6 +71,9 @@ val variables : (string * Yojson.Safe.t) list -> variables
     [Object.prototype] members: there an unbound [$constructor], [$toString]
     or [$__proto__] counts as set. *)
 
+val set_names : variables -> string list
+(** The names of the set variables, sorted. *)
+
 type error =
   | No_parent_type of string
       (** A field is selected where the enclosing type is not an object,
@@ -90,9 +93,12 @@ val error_to_string : error -> string
 
 val collect : schema -> variables -> Graphql_parser.document -> (string list, error) result
 (** The coordinates, sorted, each once. [Error] comes at the places where
-    Hive's collector throws. A document masc validated against the same
-    schema reaches none of them: each needs an unknown name, a field under a
-    leaf type, or an object literal where no input object is.
+    Hive's collector throws. Each needs an unknown name, a field under a leaf
+    type, or an object literal where no input object is. A document masc
+    validated against the same schema reaches none of them while that schema
+    has no custom scalar, and masc's has none: validation lets an object
+    literal stand for a custom scalar, and a non-null one answers
+    [Not_an_input_object].
 
     Introspection types come from [schema] like any other. masc's server
     (graphql 0.14) reports none, so [Graphql_schema_meta.coordinate_schema]

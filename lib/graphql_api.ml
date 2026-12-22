@@ -17608,6 +17608,9 @@ type validated_document = {
   document : Graphql_parser.document;
   operation : Graphql_parser.operation;
   plan : ctx Graphql_execution.plan;
+  source : string;
+      (* The document text. A cached document keeps the cache key's copy,
+         so requests with the same text share one string. *)
 }
 
 type validated_doc_entry = { vdc_seq : int; validated : validated_document }
@@ -17680,7 +17683,7 @@ let parse_and_validate_cached ~allow_mutations ?operation_name query =
           | Error err -> Error err
           | Ok op ->
               let plan = prepare_operation ~cacheable doc op in
-              let validated = { document = doc; operation = op; plan } in
+              let validated = { document = doc; operation = op; plan; source = query } in
               if cacheable then cache_validated_doc key validated;
               Ok validated))
 
@@ -17985,17 +17988,112 @@ let error_http_response status message : http_response =
     has_errors = true;
   }
 
+(* RFC the-registry-knows-who-reads-each-field §3.4: layer 3 usage. The
+   server installs a sink only when layer 3 is on; without one a request does
+   no usage work. A request only hands over what it already holds; the
+   sending fiber parses the text and counts coordinates later through
+   [usage_record]. The parsed document stays out: a long one is not in the
+   validation cache, and its AST takes many times the bytes of its text, so
+   the buffer's byte bound would not hold. *)
+type usage_observation = {
+  usage_query : string;
+  usage_operation_name : string option;
+  usage_variables : Graphql_hive_coordinates.variables;
+  usage_timestamp_ms : int;
+  usage_duration_ns : int;
+  usage_errors_total : int;
+}
+
+let usage_query observation = observation.usage_query
+
+let usage_weight observation =
+  List.fold_left
+    (fun sum text -> sum + String.length text)
+    0
+    (observation.usage_query
+     :: (Option.to_list observation.usage_operation_name
+        @ Graphql_hive_coordinates.set_names observation.usage_variables))
+
+let usage_sink : (usage_observation -> unit) option Atomic.t = Atomic.make None
+let install_usage_sink add = Atomic.set usage_sink (Some add)
+let remove_usage_sink () = Atomic.set usage_sink None
+
+(* The entry cache takes the document validation cache's bounds, as the RFC
+   fixes them. A problem is logged when it is computed, not on each hit. *)
+let usage_entries () =
+  Graphql_hive_usage_entries.create
+    ~max_entries:validated_doc_cache_max_entries
+    ~max_query_bytes:validated_doc_cache_max_query_bytes
+    ~parse:parse_query_safe
+    ~on_problem:(fun problem ->
+      Log.Server.warn "graphql_hive: usage not recorded: %s"
+        (Graphql_hive_usage_entries.problem_to_string problem))
+    (Graphql_schema_meta.coordinate_schema schema_meta)
+
+let usage_record entries observation =
+  match
+    Graphql_hive_usage_entries.entry entries ~query:observation.usage_query
+      ~operation_name:observation.usage_operation_name
+      ~variables:observation.usage_variables
+  with
+  | Ok entry ->
+      Some
+        (Graphql_hive_usage_report.record entry
+           ~timestamp_ms:observation.usage_timestamp_ms
+           ~duration_ns:observation.usage_duration_ns
+           ~errors_total:observation.usage_errors_total ~client:None)
+  | Error
+      ( Graphql_hive_usage_entries.Unparsable _
+      | Graphql_hive_usage_entries.Collect_failed _
+      | Graphql_hive_usage_entries.No_coordinates ) ->
+      None
+
+(* [has_errors] decides; the count comes from the body when it has a list. *)
+let response_errors_total (response : http_response) =
+  if not response.has_errors then 0
+  else
+    match response.http_payload with
+    | Response_json (`Assoc fields) -> (
+        match List.assoc_opt "errors" fields with
+        | Some (`List (_ :: _ as errors)) -> List.length errors
+        | Some (`List [] | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Null | `String _)
+        | None ->
+            1)
+    | Response_json (`Bool _ | `Float _ | `Int _ | `List _ | `Null | `String _)
+    | Response_preencoded _ | Response_error_body _ ->
+        1
+
+let ms_per_second = 1000.
+
+let observe_usage ~started ~query ~operation_name ~raw_vars response =
+  match Atomic.get usage_sink with
+  | None -> ()
+  | Some add ->
+      add
+        {
+          usage_query = query;
+          usage_operation_name = operation_name;
+          usage_variables = Graphql_hive_coordinates.variables raw_vars;
+          usage_timestamp_ms = Float.to_int (Time_compat.now () *. ms_per_second);
+          usage_duration_ns = Int64.to_int (Mtime.Span.to_uint64_ns (Mtime_clock.count started));
+          usage_errors_total = response_errors_total response;
+        }
+
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
     ?board_reader ?authz_state ?observer_instance_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
+  let started = Mtime_clock.counter () in
   let operation_name = normalize_operation_name operation_name in
   match parse_raw_variables variables_json with
   | Error msg -> error_http_response `Bad_request msg
   | Ok raw_vars ->
       (match parse_and_validate_cached ~allow_mutations ?operation_name query with
        | Error err -> error_http_response `Bad_request err
-       | Ok { document = doc; operation = op; plan } ->
+       | Ok { document = doc; operation = op; plan; source } ->
+           (* Counted: every request past parsing and validation, whatever
+              body follows (RFC §3.4 "세는 것"). *)
+           let response =
            (match
               Graphql_schema_meta.validate_variables schema_meta op
                 raw_vars
@@ -18103,7 +18201,10 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                             http_payload = Response_json err_json;
                             has_data;
                             has_errors = true;
-                          }))))
+                          })))
+           in
+           observe_usage ~started ~query:source ~operation_name ~raw_vars response;
+           response)
 
 let response_of_http (r : http_response) : response =
   let body =

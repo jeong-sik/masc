@@ -32,6 +32,16 @@ val run_lane_addon_shutdown : unit -> unit
     registered. The HTTP server runs it alongside {!run_all}, each under the
     same cleanup timeout, so shutdown takes no longer than before. *)
 
+val register_hive_usage_send : (unit -> unit) -> unit
+(** Stash the last send of the Hive usage report for {!hive_usage_send}. Last
+    writer wins, as with {!register_keeper_shutdown}. *)
+
+val hive_usage_send : unit -> (unit -> unit) option
+(** The last send of the Hive usage report; [None] while usage reporting is
+    off. The HTTP server runs it alongside {!run_all} under the same cleanup
+    timeout. It is not a {!Shutdown.register} hook: those run after the Keeper
+    owners have stopped, by when the timeout may be over. *)
+
 val run_all : unit -> unit
 (** Run the shutdown sequence in order:
 

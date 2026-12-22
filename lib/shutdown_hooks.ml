@@ -33,6 +33,13 @@ let run_lane_addon_shutdown () =
   | None -> Log.Server.info "[Shutdown] no Lane Add-on shutdown registered, skipping"
 ;;
 
+(** Registered last send of the Hive usage report. [None] while usage
+    reporting is off. *)
+let hive_usage_send_ref : (unit -> unit) option Atomic.t = Atomic.make None
+
+let register_hive_usage_send (f : unit -> unit) = Atomic.set hive_usage_send_ref (Some f)
+let hive_usage_send () = Atomic.get hive_usage_send_ref
+
 (** Call all registered shutdown hooks with per-hook timing. *)
 let run_all () =
   let t0 = Unix.gettimeofday () in

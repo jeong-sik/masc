@@ -178,6 +178,42 @@ val with_lane_cover_generator_for_test :
 (** Temporarily override the Patchbay lane cover image generator for offline
     tests, restoring the previous override via [Fun.protect]. *)
 
+(** {1 Usage for Hive}
+
+    Layer 3 of RFC the-registry-knows-who-reads-each-field (§3.4). *)
+
+type usage_observation
+(** What one request already holds once its response is decided: the
+    query's text, operation name, names of the set variables, time, duration
+    and error count. Not the parsed document, which can take many times the
+    bytes of its text. *)
+
+val usage_query : usage_observation -> string
+(** The document text it holds. Requests with the same text share the
+    validation cache's copy while the document stays cached. *)
+
+val usage_weight : usage_observation -> int
+(** The bytes of text it holds: the document, the operation name and the
+    names of the set variables. A buffer of observations is bounded by the
+    sum. *)
+
+val install_usage_sink : (usage_observation -> unit) -> unit
+(** From now on every request that passes parsing and validation hands one
+    observation to the sink. The sink must only queue it. Without a sink no
+    request does usage work. *)
+
+val remove_usage_sink : unit -> unit
+
+val usage_entries : unit -> Graphql_hive_usage_entries.t
+(** A map entry cache with the document validation cache's bounds, over
+    this server's schema. It logs a problem when it computes one. *)
+
+val usage_record :
+  Graphql_hive_usage_entries.t -> usage_observation -> Graphql_hive_usage_report.record option
+(** Parses the text, counts coordinates and normalizes, through the cache.
+    [None] when the observation makes no record (already logged). Run it off
+    the request path. *)
+
 val handle_query :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->

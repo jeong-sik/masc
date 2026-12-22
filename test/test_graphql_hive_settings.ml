@@ -11,8 +11,10 @@ let valid_keys =
   [ S.Registry_url, {|"https://app.graphql-hive.com/graphql"|}
   ; S.Publish_retry_seconds, "300"
   ; S.Publish_timeout_seconds, "55"
+  ; S.Usage_url, {|"https://app.graphql-hive.com/usage"|}
   ; S.Usage_interval_seconds, "60"
   ; S.Usage_buffer_records, "50000"
+  ; S.Usage_buffer_bytes, "67108864"
   ; S.Usage_timeout_seconds, "10"
   ; S.Cdn_timeout_seconds, "5"
   ; S.Cdn_found_entries, "256"
@@ -74,8 +76,10 @@ let test_all_valid () =
   Alcotest.(check string) "registry url" "https://app.graphql-hive.com/graphql"
     (S.Http_url.to_string p.registry_url);
   Alcotest.(check (list int)) "publish" [ 300; 55 ] [ p.retry_seconds; p.timeout_seconds ];
-  Alcotest.(check (list int)) "usage" [ 60; 50000; 10 ]
-    [ u.interval_seconds; u.buffer_records; u.send_timeout_seconds ];
+  Alcotest.(check string) "usage url" "https://app.graphql-hive.com/usage"
+    (S.Http_url.to_string u.usage_url);
+  Alcotest.(check (list int)) "usage" [ 60; 50000; 67108864; 10 ]
+    [ u.interval_seconds; u.buffer_records; u.buffer_bytes; u.send_timeout_seconds ];
   Alcotest.(check (list int)) "cdn lookup" [ 5; 256; 1024 ]
     [ l.fetch_timeout_seconds; l.found_entries; l.missing_entries ];
   Alcotest.(check (list string)) "no problems" [] (S.problems (S.Configured c))
@@ -115,7 +119,8 @@ let test_one_bad_key_turns_off_its_feature_alone () =
   let owner (c : S.configured) = function
     | S.Registry_url | S.Publish_retry_seconds | S.Publish_timeout_seconds ->
       off_keys c.publish, [ is_on c.usage; is_on c.cdn_lookup ]
-    | S.Usage_interval_seconds | S.Usage_buffer_records | S.Usage_timeout_seconds ->
+    | S.Usage_url | S.Usage_interval_seconds | S.Usage_buffer_records | S.Usage_buffer_bytes
+    | S.Usage_timeout_seconds ->
       off_keys c.usage, [ is_on c.publish; is_on c.cdn_lookup ]
     | S.Cdn_timeout_seconds | S.Cdn_found_entries | S.Cdn_missing_entries ->
       off_keys c.cdn_lookup, [ is_on c.publish; is_on c.usage ]

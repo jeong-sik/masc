@@ -5,10 +5,9 @@
     arrived, only to decide whether to queue it and which notice to send.
     When the turn starts, the same account is judged again against the link
     log and the guest grants as they are then. A link or a grant taken back
-    while the message waited stops the turn, unless another grant still
-    covers the writer: a channel grant makes every writer in that channel a
-    guest. This module is the table from that judgment to the turn's
-    standing.
+    while the message waited stops the turn. Renewing an invitation does
+    not revive queued work. The gateway and turn host compare the saved
+    reference with the current admission before constructing [writer].
 
     Design: docs/rfc/RFC-connector-requests-and-human-approval.md
     §3.4.
@@ -26,12 +25,12 @@
     starts. [P] is a person of the account log.
 
     - [Allowed p]: the linked person [p], who may run this Keeper.
-    - [Guest]: an account the owner granted guest access.
+    - [Guest]: an account still holding its original code grant.
     - [Refused]: not linked, linked but not allowed, or a guest whose grant
       no longer covers the message.
     - [Zone_unreadable]: the account zone could not be read, so nobody knows
       whether the writer is allowed or a guest.
-    - [Links_off]: the process runs without account links.
+    - [Links_off]: an explicitly injected test operator.
     - [No_environment]: the process has no access zone, before publication
       or as a host tool.
     - [Not_slack]: the turn has no chat continuation, or one that is not a
@@ -86,7 +85,7 @@ Definition judge_operator {P : Type} (w : writer P) : verdict unit :=
   | Refused => Refuse Invocation_not_allowed
   | Zone_unreadable => Refuse Authorization_uncertain
   | Links_off => Run tt
-  | No_environment => Run tt
+  | No_environment => Refuse Authorization_uncertain
   | Not_slack => Run tt
   end.
 
@@ -124,8 +123,7 @@ Definition operator_keeper_before {P : Type} (w : writer P) : verdict unit :=
 
 (** A writer the judgment refuses, or whom the zone cannot place, never
     opens a turn of either kind. A link or a grant taken back while the
-    message waited refuses the writer unless a channel grant still covers
-    that channel. *)
+    message waited refuses that saved writer. *)
 Theorem a_refused_or_unplaced_writer_never_runs :
   forall P : Type,
     judge_person (@Refused P) = Refuse Invocation_not_allowed
@@ -170,16 +168,16 @@ Qed.
 
 (** An operator Keeper now reads its writer. It changes only for a guest,
     who gets a guest turn, and for a writer it refuses or cannot place. A
-    writer it allows, a process without links or an access zone, and a turn
-    from outside the chat run as before. *)
+    writer it allows, a test operator, and a turn from outside the chat
+    run as before. Missing access state refuses a Slack writer. *)
 Theorem an_operator_keeper_changes_only_for_a_guest_or_a_refused_or_unplaced_writer :
   forall (P : Type) (w : writer P),
     judge_operator w <> operator_keeper_before w
-    <-> w = Guest \/ w = Refused \/ w = Zone_unreadable.
+    <-> w = Guest \/ w = Refused \/ w = Zone_unreadable \/ w = No_environment.
 Proof.
   intros P w; destruct w; simpl; split; intro H;
     solve [ discriminate | auto | exfalso; apply H; reflexivity
-          | destruct H as [H | [H | H]]; discriminate H ].
+          | destruct H as [H | [H | [H | H]]]; discriminate H ].
 Qed.
 
 (** A refusal says the authorization is uncertain only when the judgment
@@ -190,7 +188,8 @@ Theorem uncertainty_is_only_for_an_unread_judgment :
   forall (P : Type) (w : writer P),
     (judge_person w = Refuse Authorization_uncertain
      <-> w = Zone_unreadable \/ w = No_environment)
-    /\ (judge_operator w = Refuse Authorization_uncertain <-> w = Zone_unreadable).
+    /\ (judge_operator w = Refuse Authorization_uncertain
+        <-> w = Zone_unreadable \/ w = No_environment).
 Proof.
   intros P w; destruct w; simpl; split; split; intro H;
     solve [ auto | discriminate H | destruct H as [H | H]; discriminate H ].

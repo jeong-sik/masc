@@ -118,12 +118,42 @@ let only_personal_codes_admit () =
     refused_here "no fallback on revocation" (admitted t))
 ;;
 
+let visible ?(app = Some ("A2", "T0TEAM1")) t user =
+  let trusted = get (Z.read t.F.zone) in
+  G.current_keepers trusted ~principal:(Principal.Human user) ~installation:(fun _ -> app)
+  |> List.map Engine_name.to_string
+;;
+
+let only_current_guest_paths_are_visible () =
+  with_installation (fun t ->
+    let check = Alcotest.(check (list string)) in
+    ignore (grant t ~author:t.worker_user_id ~subject:person "old-person");
+    ignore (grant t ~author:t.worker_user_id ~subject:channel "old-channel");
+    check "legacy rows are hidden" [] (visible t t.worker_user_id);
+    ignore (grant t ~author:t.worker_user_id "invited");
+    check "current owner" [person_keeper] (visible t t.worker_user_id);
+    check "another manager" [] (visible t t.admin_user_id);
+    check "not connected" [] (visible ~app:None t t.worker_user_id);
+    check "another app" [] (visible ~app:(Some ("A3", "T0TEAM1")) t t.worker_user_id);
+    check "another team" [] (visible ~app:(Some ("A2", "T0TEAM2")) t t.worker_user_id);
+    let register app_id =
+      ignore (F.register_slack_owner t ~app_id ~keeper:person_keeper ~owner:t.worker_user_id
+          ~team:"T0TEAM1" ~user:"UWORKER")
+    in
+    register "A3";
+    register "A2";
+    check "an older registration remains hidden" [] (visible t t.worker_user_id);
+    ignore (grant t ~author:t.worker_user_id "current");
+    check "a fresh code restores the path" [person_keeper] (visible t t.worker_user_id))
+;;
+
 let a_held_invitation_cannot_fall_back () =
   skip_for_superuser ();
   with_installation (fun t ->
     ignore (grant t ~author:t.worker_user_id ~subject:channel "guest-1");
     let invitation = grant t ~author:t.worker_user_id "guest-2" in
     let t = revoked_blocked t ~author:t.worker_user_id invitation in
+    Alcotest.(check (list string)) "no active path during revocation" [] (visible t t.worker_user_id);
     Alcotest.(check string) "held personal grant"
       (refused (G.Person_grant_revocation_pending invitation)) (admitted t))
 ;;
@@ -201,6 +231,7 @@ let () =
     "authz_slack_guest_admits"
     [ ( "admits"
       , [ Alcotest.test_case "only an invitation admits" `Quick only_personal_codes_admit
+        ; Alcotest.test_case "current guest path projection" `Quick only_current_guest_paths_are_visible
         ; Alcotest.test_case "a held person grant" `Quick a_held_invitation_cannot_fall_back
         ; Alcotest.test_case "a held grant alone" `Quick a_held_grant_alone_lets_nobody_in
         ; Alcotest.test_case "owner link withdrawn" `Quick owner_unlink_withdraws_invitations

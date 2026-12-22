@@ -21,8 +21,8 @@ let read ~queued ~keeper_name (route : Keeper_continuation_channel.t option) : t
      | Linked_and_allowed person -> Laws.Allowed person
      | Guest _ when queued && Option.is_none registration -> Laws.Refused
      | Guest _ -> Laws.Guest
-     | Not_linked | Linked_not_allowed _ | Guest_refused _ -> Laws.Refused
-     | Links_not_in_force -> Laws.Links_off
+     | Not_linked | Linked_not_allowed _ | Guest_refused _ | Wrong_installation -> Laws.Refused
+     | Test_operator -> Laws.Links_off
      | No_access_environment -> Laws.No_environment)
   | Some
       ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
@@ -46,9 +46,9 @@ let takes_posts ~keeper_name route =
   | Some (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _) -> Ok ()
   | Some (Slack _) ->
     (match of_route ~keeper_name route with
-     | Laws.Allowed (_ : Authz_types.User_id.t) | Laws.Links_off | Laws.No_environment
+     | Laws.Allowed (_ : Authz_types.User_id.t) | Laws.Links_off
      | Laws.Not_slack -> Ok ()
      | Laws.Guest -> Error To_a_guest
      | Laws.Refused -> Error To_someone_refused
-     | Laws.Zone_unreadable -> Error To_someone_unread)
+     | Laws.Zone_unreadable | Laws.No_environment -> Error To_someone_unread)
 ;;

@@ -118,7 +118,7 @@ let owner_refusal_to_string = function
       (User_id.to_string user_id)
 ;;
 
-let owner (trusted : Authz_zone.trusted) ~team_id ~slack_user_id =
+let active_link (trusted : Authz_zone.trusted) ~team_id ~slack_user_id =
   let state = (trusted :> Authz_zone.snapshot).state in
   match Authz_slack_link_state.link_of_account state.slack_links ~team_id ~slack_user_id with
   | None -> Error Not_linked
@@ -131,5 +131,9 @@ let owner (trusted : Authz_zone.trusted) ~team_id ~slack_user_id =
        else (
          match Authz_state.revocation state (Subject.Principal (Principal.Human user_id)) with
          | Revocation_state.Pending -> Error (Principal_revocation_pending user_id)
-         | Revocation_state.Not_pending -> Ok user_id))
+         | Revocation_state.Not_pending -> Ok (link_id, user_id)))
+;;
+
+let owner trusted ~team_id ~slack_user_id =
+  Result.map snd (active_link trusted ~team_id ~slack_user_id)
 ;;

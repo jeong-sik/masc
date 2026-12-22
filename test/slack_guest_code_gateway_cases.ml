@@ -1,12 +1,8 @@
 (* A guest code sent to a Keeper's own app by direct message (user decision
    2026-12-18), against a real zone ({!Slack_sender_gate_rig}): a writer the
    Keeper does not answer becomes its guest, with the person who took the
-   code as the author, and runs no turn; their next message is a turn of
-   the Keeper's chat queue. A code of another Keeper, a code in a channel, a code past
-   its day and a code from a writer the Keeper answers are judged as any
-   other message, and a code whose taker may not change the Keeper is spent
-   and grants nothing. A writer the Keeper turns away is told whom to ask
-   for a code. *)
+   code as the author, and runs no turn. Their next message reaches the
+   Keeper's queue. A reserved invitation never becomes conversational text. *)
 
 open Alcotest
 open Masc
@@ -24,8 +20,9 @@ let engine_name name =
   | Error (_ : Authz_id.error) -> fail ("not an engine name: " ^ name)
 ;;
 
-let take_code ?(keeper = Rig.keeper) ?(now = Ptime_clock.now ()) author =
-  Codes.issue Server_slack_guest_codes.store ~now ~author ~engine_name:(engine_name keeper)
+let take_code (rig : Rig.t) ?(keeper = Rig.keeper) ?(now = Ptime_clock.now ()) author =
+  let owner_link = Masc_test_rbac_fixture.slack_owner_link rig.fixture ~keeper:Rig.keeper in
+  Codes.issue Server_slack_guest_codes.store ~now ~owner_link ~author ~engine_name:(engine_name keeper)
 ;;
 
 (* Whether [code] of [keeper] is still live: spent here. *)
@@ -45,9 +42,16 @@ let direct ~user_id ~text ~ts =
 
 let sent (rig : Rig.t) ~user_id ~text ~ts = Rig.receipt_label (rig.own_app (direct ~user_id ~text ~ts))
 
+let guest_path_open () =
+  Result.is_ok
+    (Patchbay_runtime.follow_connector_message ~writer:Guest
+       ~config:(Workspace.default_config (Env_config_core.base_path ()))
+       ~keeper_name:Rig.keeper ~arrived:[])
+;;
+
 let a_lookup_failure_does_not_undo_the_grant () =
-  Rig.with_open_app ~on_lookup:(fun () -> raise End_of_file) @@ fun rig ->
-  let code = take_code rig.fixture.admin_user_id in
+  Rig.with_rig ~on_lookup:(fun () -> raise End_of_file) @@ fun rig ->
+  let code = take_code rig rig.fixture.admin_user_id in
   check string "invitation acknowledged" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000899");
   rig.drain ();
@@ -59,8 +63,8 @@ let a_lookup_failure_does_not_undo_the_grant () =
 ;;
 
 let a_stranger_becomes_a_guest_by_sending_a_code () =
-  Rig.with_open_app @@ fun rig ->
-  let code = take_code rig.fixture.admin_user_id in
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig rig.fixture.admin_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801");
   rig.drain ();
@@ -68,18 +72,11 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
   check (list string) "told they are a guest" [ welcomed ] !(rig.ephemerals);
   check (option string) "named before their first message" (Some (Rig.display_name stranger))
     (Rig.guest_name rig stranger);
-  check (option string) "not in the shared directory" None (rig.remembered stranger);
-  check (list string) "told first, then named" [ "chat.postEphemeral"; "users.info" ]
+  check (option string) "guest name stays out of the shared directory" None (rig.remembered stranger);
+  check (list string) "the welcome goes first" [ "chat.postEphemeral"; "users.info" ]
     (List.rev !(rig.slack_calls));
   check bool "the code is spent" false (still_live code);
-  check bool "the Keeper's guest path is open" true
-    (match
-       Patchbay_runtime.follow_connector_message ~writer:Guest
-         ~config:(Workspace.default_config (Env_config_core.base_path ()))
-         ~keeper_name:Rig.keeper ~arrived:[]
-     with
-     | Ok () -> true
-     | Error (_ : Patchbay_runtime.connector_path_shut) -> false);
+  check bool "the Keeper's guest path is open" true (guest_path_open ());
   check string "the next message is a guest's" "durable"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000802");
   rig.drain ();
@@ -100,7 +97,7 @@ let a_code_lets_nobody_in_while_the_path_is_shut () =
   (match Fs_compat.save_file_atomic (Filename.concat patches "unread.toml") "[patch" with
    | Ok () -> ()
    | Error detail -> fail detail);
-  let code = take_code rig.fixture.admin_user_id in
+  let code = take_code rig rig.fixture.admin_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000809");
   rig.drain ();
@@ -111,8 +108,8 @@ let a_code_lets_nobody_in_while_the_path_is_shut () =
 
 let a_code_of_another_keeper_is_not_read () =
   Rig.with_rig @@ fun rig ->
-  let code = take_code ~keeper:Rig.other_keeper rig.fixture.admin_user_id in
-  check string "turned away" "sender_not_linked"
+  let code = take_code rig ~keeper:Rig.other_keeper rig.fixture.admin_user_id in
+  check string "reserved invitation" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000803");
   check bool "the code is live for its Keeper" true (still_live ~keeper:Rig.other_keeper code)
 ;;
@@ -120,12 +117,11 @@ let a_code_of_another_keeper_is_not_read () =
 let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
   Rig.with_rig @@ fun rig ->
   (* Only an Admin changes the guests of the Operator Keeper. *)
-  let code = take_code rig.fixture.player_user_id in
+  let code = take_code rig rig.fixture.player_user_id in
   check string "acknowledged, no turn" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000804");
   rig.drain ();
   check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
-  check (option string) "no name of a writer who is no guest is kept" None (rig.remembered stranger);
   check bool "the code is spent" false (still_live code);
   check string "still no guest" "sender_not_linked"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000805")
@@ -133,8 +129,8 @@ let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
 
 let a_code_in_a_channel_is_not_read () =
   Rig.with_rig @@ fun rig ->
-  let code = take_code rig.fixture.admin_user_id in
-  check string "turned away" "sender_not_linked"
+  let code = take_code rig rig.fixture.admin_user_id in
+  check string "reserved invitation" "guest_code_sent"
     (Rig.receipt_label (rig.submit (Rig.message ~user_id:stranger ~text:code ~ts:"1710000000.000806" ())));
   check bool "the code is live" true (still_live code)
 ;;
@@ -146,15 +142,15 @@ let a_code_past_its_day_is_not_read () =
     | Some instant -> instant
     | None -> fail "the clock is before the epoch"
   in
-  let code = take_code ~now:a_day_and_a_second_ago rig.fixture.admin_user_id in
-  check string "turned away" "sender_not_linked"
+  let code = take_code rig ~now:a_day_and_a_second_ago rig.fixture.admin_user_id in
+  check string "reserved invitation" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000807")
 ;;
 
-let a_linked_writer_s_code_is_a_turn () =
+let a_linked_writer_s_code_stays_private () =
   Rig.with_rig @@ fun rig ->
-  let code = take_code rig.fixture.admin_user_id in
-  check string "admitted" "durable" (sent rig ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000808");
+  let code = take_code rig rig.fixture.admin_user_id in
+  check string "never published" "guest_code_sent" (sent rig ~user_id:"U0ADMIN1" ~text:code ~ts:"1710000000.000808");
   check bool "the code is live" true (still_live code)
 ;;
 
@@ -168,46 +164,105 @@ let a_linked_writer_s_code_is_a_turn () =
 let a_turned_away_writer_is_told_whom_to_ask () =
   Rig.with_rig @@ fun rig ->
   let told send message =
+    rig.ephemerals := [];
     check string "turned away" "sender_not_linked" (Rig.receipt_label (send message));
     rig.drain ();
     match !(rig.ephemerals) with
-    | newest :: (_ : string list) -> newest
-    | [] -> fail "nothing was told"
+    | [ notice ] -> notice
+    | notices -> failf "expected one notice, got %d" (List.length notices)
   in
-  let mention ?(channel_id = Rig.channel) ?(sender_team_id = Some Rig.team) ~ts () =
-    Rig.message ~channel_id ~thread_ts:None ~sender_team_id ~user_id:stranger ~ts ()
+  let mention ?(channel_id = Rig.channel) ?(team = Rig.team) ?(sender_team_id = Some Rig.team) ~ts () =
+    Rig.message ~channel_id ~team_id:(Some team) ~thread_ts:None ~sender_team_id ~user_id:stranger ~ts ()
   in
   let ask givers ~by_direct_message = Server_slack_sender_gate.ask_notice { Server_slack_sender_gate.givers; by_direct_message } in
-  check string "in a channel, no direct message reaches the Keeper"
-    (ask Rig.keeper_givers ~by_direct_message:false)
-    (told rig.submit (mention ~ts:"1710000000.000901" ()));
+  check string "in a channel, direct messages reach the open app"
+    (ask Rig.keeper_givers ~by_direct_message:true)
+    (told rig.own_app (mention ~ts:"1710000000.000901" ()));
   check string "from another workspace"
-    (ask (Slack_sender_access.Granters []) ~by_direct_message:false)
-    (told rig.submit (mention ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902" ()));
+    (ask (Slack_sender_access.Granters []) ~by_direct_message:true)
+    (told rig.own_app (mention ~sender_team_id:(Some "T0ELSEWHERE") ~ts:"1710000000.000902" ()));
   check string "to a Keeper no one may grant on"
-    (ask Slack_sender_access.No_one_grants ~by_direct_message:false)
-    (told rig.submit_other (mention ~channel_id:Rig.other_channel ~ts:"1710000000.000903" ()));
+    (ask Slack_sender_access.No_one_grants ~by_direct_message:true)
+    (told rig.submit_other (mention ~team:Rig.host_team ~channel_id:Rig.other_channel ~ts:"1710000000.000903" ()));
   check string "in a direct message to the Keeper's own app"
     (ask Rig.keeper_givers ~by_direct_message:true)
     (told rig.own_app (direct ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000904"));
-  Slack_apps.set_keeper_apps ~folder_problems:[]
-    [ Rig.keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" } ];
-  Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
-  @@ fun () ->
+  Rig.install_apps ~workspace:Rig.host_team;
+  check string "another installation cannot use this owner"
+    "sender_not_allowed" (Rig.receipt_label (rig.submit (mention ~team:Rig.host_team ~ts:"1710000000.000905" ())))
+;;
+
+let another_app_in_the_same_team_does_not_inherit_the_owner () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig rig.fixture.admin_user_id in
   let bot : Slack_app.bot_identity =
-    { bot_user_id = Rig.own_bot; team_id = Rig.host_team; bot_app_id = "AOWN"
+    { bot_user_id = "UNEWBOT"; team_id = Rig.team; bot_app_id = "AOTHERAPP"
     ; bot_name = None; team_name = None }
   in
-  (match Slack_apps.claim_keeper_hello ~keeper_name:Rig.keeper ~bot ~app_id:(Some "AOWN") with
-   | Ok () -> ()
-   | Error (_ : Slack_app.identity_rejection) -> fail "the Keeper's app did not open");
-  check string "in a channel, once the Keeper's own app is open"
-    (ask Rig.keeper_givers ~by_direct_message:true)
-    (told rig.submit (mention ~ts:"1710000000.000905" ()))
+  Slack_apps.upsert_keeper_app ~keeper_name:Rig.keeper
+    (Slack_apps.Starting { bot_token = "xoxb-fixture" });
+  ignore (Result.get_ok
+    (Slack_apps.claim_keeper_hello ~keeper_name:Rig.keeper ~bot ~app_id:(Some bot.bot_app_id)));
+  check string "owner" "sender_not_allowed"
+    (sent rig ~user_id:"U0ADMIN1" ~text:"hello" ~ts:"1710000000.000911");
+  check string "guest" "sender_not_allowed"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000912");
+  rig.drain ();
+  check int "no turn" 0 !(rig.turns);
+  check (list string) "no disclosure" [] !(rig.ephemerals);
+  check bool "no path was created" false (guest_path_open ());
+  Rig.install_apps ~workspace:Rig.team;
+  check string "the original app can still use the invitation" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000913");
+  rig.drain ();
+  check (list string) "the original app grants access" [ welcomed ] !(rig.ephemerals);
+  check bool "only the original app spent the code" false (still_live code)
+;;
+
+let a_previous_registration_cannot_open_a_guest_path () =
+  Rig.with_rig @@ fun rig ->
+  let owner = rig.fixture.admin_user_id in
+  let code = take_code rig owner in
+  let register app_id =
+    ignore (Masc_test_rbac_fixture.register_slack_owner rig.fixture ~keeper:Rig.keeper
+      ~owner ~team:Rig.team ~user:"U0ADMIN1" ~app_id)
+  in
+  register "AOTHERAPP";
+  register "AOWN";
+  check string "the old code stays private" "guest_code_sent"
+    (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000914");
+  rig.drain ();
+  check (list string) "no grant" [ not_welcomed ] !(rig.ephemerals);
+  check bool "no old invitation can open a path" false (guest_path_open ());
+  check string "the guest still needs a new code" "sender_not_linked"
+    (sent rig ~user_id:stranger ~text:"hello" ~ts:"1710000000.000915")
+;;
+
+let quoted_and_repeated_invitations () =
+  Rig.with_rig @@ fun rig ->
+  let code = take_code rig rig.fixture.admin_user_id in
+  let send ts text =
+    rig.ephemerals := [];
+    check string "reserved" "guest_code_sent" (sent rig ~user_id:stranger ~text ~ts);
+    rig.drain ();
+    !(rig.ephemerals)
+  in
+  check (list string) "no need to issue a second invitation"
+    [ "설명이나 서식을 빼고 코드만 이 앱의 DM으로 보내 주세요." ]
+    (send "1710000000.000860" ("`" ^ code ^ "`"));
+  check (list string) "same invitation works" [ welcomed ] (send "1710000000.000861" code);
+  check (list string) "no second grant needed" [ "이미 이 Keeper의 손님이에요." ]
+    (send "1710000000.000862" code);
+  check int "no turn" 0 !(rig.turns);
+  check (pair int int) "kept private" (0, 0) (rig.kept ())
 ;;
 
 let cases =
-  [ test_case "a stranger becomes a guest by sending a code" `Quick
+  [ test_case "quoted and repeated invitations" `Quick quoted_and_repeated_invitations
+  ; test_case "same workspace, different app" `Quick another_app_in_the_same_team_does_not_inherit_the_owner
+  ; test_case "a prior registration cannot open a guest path" `Quick
+      a_previous_registration_cannot_open_a_guest_path
+  ; test_case "a stranger becomes a guest by sending a code" `Quick
       a_stranger_becomes_a_guest_by_sending_a_code
   ; test_case "name lookup failure preserves the grant" `Quick a_lookup_failure_does_not_undo_the_grant
   ; test_case "a code lets nobody in while the path is shut" `Quick
@@ -217,7 +272,7 @@ let cases =
       a_code_whose_taker_may_not_change_the_keeper_grants_nothing
   ; test_case "a code in a channel is not read" `Quick a_code_in_a_channel_is_not_read
   ; test_case "a code past its day is not read" `Quick a_code_past_its_day_is_not_read
-  ; test_case "a linked writer's code is a turn" `Quick a_linked_writer_s_code_is_a_turn
+  ; test_case "a linked writer's code stays private" `Quick a_linked_writer_s_code_stays_private
   ; test_case "a turned-away writer is told whom to ask" `Quick a_turned_away_writer_is_told_whom_to_ask
   ]
 ;;

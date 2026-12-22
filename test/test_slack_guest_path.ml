@@ -1,11 +1,10 @@
 (* The way in for a Slack guest's message and the way out for the answer (RFC
    connector-requests-and-human-approval §3.3, §3.5). The messages
    go through a Keeper's real chat queue and the server's own turn runner, on
-   a real zone where the writer is the Keeper's guest: a turn opens only where
-   an enabled patch carries the message. An answer is asked about as the Slack
-   adapter asks, with a stand-in for the reviewer's model run. The Keeper has
-   no Slack app, and what the host would post is caught before Slack. No
-   network. *)
+   a real zone with a verified app, a registered owner and a guest invited by
+   code. A turn opens only where an enabled patch carries the message. A
+   stand-in drives the reviewer's model. Transport callbacks catch the host's
+   notices before Slack. No network. *)
 
 open Alcotest
 open Masc
@@ -42,8 +41,9 @@ type keeper =
 
 let grant_guest ?(id = "grant-guest") (fx : F.t) =
   let subject =
-    Authz_slack_guest_event.Person
-      { team_id = get (Authz_types.Slack_team_id.of_string team)
+    Authz_slack_guest_event.By_code
+      { owner_link = F.slack_owner_link fx ~keeper:keeper_name
+      ; team_id = get (Authz_types.Slack_team_id.of_string team)
       ; slack_user_id = get (Authz_types.Slack_user_id.of_string guest)
       }
   in
@@ -53,12 +53,31 @@ let grant_guest ?(id = "grant-guest") (fx : F.t) =
   |> require Authz_slack_guest.error_to_string
 ;;
 
+let owner = "U0OWNER"
+
+let install (fx : F.t) =
+  let app_id = "A0LUNA" in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "U0LUNABOT"; bot_app_id = app_id; team_id = team
+    ; bot_name = None; team_name = None }
+  in
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token = "xoxb-fixture" });
+  get (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some app_id));
+  ignore (F.register_slack_owner fx ~keeper:keeper_name ~owner:fx.admin_user_id ~team
+    ~user:owner ~app_id)
+;;
+
 (* One Operator Keeper with one guest, whose Owner runs the server's runner.
    A turn that opens finds no runtime to run on and fails there. *)
 let with_keeper f =
+  let previous = Env_config_slack.connector_state () in
   let base_path = Filename.temp_dir "connector-path" "" in
   Fun.protect
     ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous;
       Fs_compat.clear_fs ();
       Fs_compat.remove_tree base_path)
     (fun () ->
@@ -67,6 +86,7 @@ let with_keeper f =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       F.with_fixture ~base_path ~operator_keepers:[ keeper_name ]
       @@ fun fx ->
+      install fx;
       let let_in = grant_guest fx in
       Eio.Switch.run
       @@ fun sw ->
@@ -471,7 +491,6 @@ let another_writer_s_turn_is_asked_nothing () =
       [ "a person the Keeper allows", Slack_turn_admission_laws.Allowed keeper.fx.admin_user_id
 
       ; "links off", Slack_turn_admission_laws.Links_off
-      ; "no environment", Slack_turn_admission_laws.No_environment
       ; "a turn from elsewhere", Slack_turn_admission_laws.Not_slack
       ];
     List.iter (fun (chat_writer, reason) ->
@@ -483,6 +502,7 @@ let another_writer_s_turn_is_asked_nothing () =
           (result = Error (Path.Writer_refused reason)))
       [ Slack_turn_admission_laws.Refused, Slack_turn_admission_laws.Invocation_not_allowed
       ; Slack_turn_admission_laws.Zone_unreadable, Slack_turn_admission_laws.Authorization_uncertain
+      ; Slack_turn_admission_laws.No_environment, Slack_turn_admission_laws.Authorization_uncertain
       ];
     let unread =
       Path.open_turn ~config:keeper.config ~keeper_name ~route:(conversation ())
@@ -938,7 +958,7 @@ let a_guest_let_out_meanwhile_gets_nothing () =
 
 (* A record the read-only log does not take stops the log, and the zone answers
    for no one until the process starts again. The superuser writes whatever the
-   mode is. Nobody let this guest out, so they are told that no answer came. *)
+   mode is. A stopped zone cannot vouch for a notice either. *)
 let an_unreadable_zone_holds_the_answer_and_notice () =
   if Unix.geteuid () = 0 then skip ();
   with_keeper (fun keeper ->
@@ -1018,6 +1038,10 @@ let a_keeper_without_a_path_gets_the_template_s () =
     F.create_person_keeper keeper.fx ~owner:person ~keeper_id:"nova-keeper" ~engine_name:"nova";
     F.create_person_keeper keeper.fx ~owner:person ~keeper_id:"dotted-keeper"
       ~engine_name:"nova.of_two";
+    ignore (F.register_slack_owner keeper.fx ~keeper:"nova" ~owner:person ~team
+      ~user:"U0NOVA" ~app_id:"A0NOVA");
+    ignore (F.register_slack_owner keeper.fx ~keeper:"nova.of_two" ~owner:person ~team
+      ~user:"U0DOTTED" ~app_id:"A0DOTTED");
     check string "an operator's Keeper" "open" (open_path keeper ~author:admin);
     check string "takes its guests' messages" "into the turn" (arrives keeper);
     check string "a person's Keeper" "open" (open_path ~at:"nova" keeper ~author:person);
@@ -1099,6 +1123,8 @@ let approval_rules_follow_registration_and_enabled_patches () =
        | Store.Save_validation_failure _ -> ()
        | _ -> fail "a running Keeper alone does not establish registration");
       F.register_operator_keeper keeper.fx other;
+      ignore (F.register_slack_owner keeper.fx ~keeper:other ~owner:author ~team
+        ~user:"U0DESKOWNER" ~app_id:"A0DESK");
       check string "the first Keeper" "open" (open_path keeper ~author);
       check string "the second Keeper" "open" (open_path ~at:other keeper ~author);
       stop ();

@@ -74,7 +74,8 @@ let target_of_source source =
   | Error _ -> None
   | Ok { Keeper_chat_operation_payload.continuation_channel; external_message_id; _ } ->
     (match continuation_channel, external_message_id with
-     | Keeper_continuation_channel.Slack { channel_id; _ }, Some message_ts
+     | Keeper_continuation_channel.Slack { registration = Some _; _ }, Some _ -> None
+     | Keeper_continuation_channel.Slack { channel_id; registration = None; _ }, Some message_ts
        -> Some { channel_id; message_ts }
      | Keeper_continuation_channel.Slack _, None
      | ( ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _

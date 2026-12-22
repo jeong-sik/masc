@@ -74,6 +74,7 @@ let of_no_workspace = "U0NOWHERE"
 
 type t =
   { fixture : F.t
+  ; clock : float Eio.Time.clock_ty Eio.Resource.t
   ; submit : Gw.slack_event -> receipt
         (** Through [keeper]'s own app, in [host_team]. *)
   ; submit_other : Gw.slack_event -> receipt
@@ -93,10 +94,8 @@ type t =
   ; turns : int ref
   ; asked : asked list ref  (** The same turns, newest first. *)
   ; ephemerals : string list ref  (** Newest first. *)
-  ; looked_up : string list ref  (** Slack ids [users.info] was asked for. *)
   ; slack_calls : string list ref
-        (** The calls behind [ephemerals] and [looked_up] in one order, newest
-            first, by method: ["chat.postEphemeral"] and ["users.info"]. *)
+  ; looked_up : string list ref  (** Slack ids [users.info] was asked for. *)
   ; user_directory : Slack_user_directory.t
         (** What [users.info] says: [robot] is a bot, [of_no_workspace] has
             no workspace, everyone else is a person of [team]. *)
@@ -123,7 +122,30 @@ let with_temp_base f =
     Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote base))) f)
 ;;
 
+let install_apps ~workspace =
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" }
+    ; other_keeper, Slack_apps.Starting { bot_token = "xoxb-fixture-other" } ];
+  let claim keeper_name team_id bot_user_id bot_app_id =
+    let bot : Slack_app.bot_identity =
+      { bot_user_id; team_id; bot_app_id; bot_name = None; team_name = None }
+    in
+    match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot_app_id) with
+    | Ok () -> ()
+    | Error _ -> fail "the Keeper's app did not open"
+  in
+  claim keeper workspace own_bot "AOWN";
+  claim other_keeper host_team "UOTHERBOT" "AOTHER"
+;;
+
 let with_rig ?(on_lookup = fun () -> ()) f =
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  install_apps ~workspace:team;
   with_temp_base @@ fun () ->
   List.iter
     (fun id ->
@@ -139,6 +161,7 @@ let with_rig ?(on_lookup = fun () -> ()) f =
       | Ok (_ : Authz_types.Slack_link_id.t) -> ()
       | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error))
     [ fixture.admin_user_id, "U0ADMIN1"; fixture.worker_user_id, "U0MEMBER1" ];
+  ignore (F.register_slack_owner fixture ~app_id:"AOWN" ~keeper ~owner:fixture.admin_user_id ~team ~user:"U0ADMIN1");
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
   let base_dir = Env_config_core.base_path () in
@@ -157,8 +180,8 @@ let with_rig ?(on_lookup = fun () -> ()) f =
             ; status = Gate_protocol.Queued; modalities = [ "text" ]; transport = Some channel
             ; metadata = [] } }
   in
-  let slack_calls = ref [] in
   let ephemerals = ref [] in
+  let slack_calls = ref [] in
   let post_ephemeral ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text () =
     slack_calls := "chat.postEphemeral" :: !slack_calls;
     ephemerals := text :: !ephemerals;
@@ -225,25 +248,26 @@ let with_rig ?(on_lookup = fun () -> ()) f =
   in
   f
     { fixture
+    ; clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t)
     ; submit =
         G.For_testing.submit_event ~app:host_app ~context_cache ~team_id:host_team ~deliver:ignore
-          ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; submit_other =
         G.For_testing.submit_event ~app:other_app ~context_cache ~team_id:host_team ~deliver:ignore
-          ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app =
-        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
-          ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:mark ~user_directory
+          ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app_thread =
-        G.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:mark ~user_directory
+        G.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:mark ~user_directory
           ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
     ; with_bot =
         G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team
           ~bot_user_id:own_bot ~deliver:mark ~user_directory
-          ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; thread =
         G.For_testing.submit_thread_message ~app:host_app ~context_cache ~team_id:host_team
@@ -261,8 +285,8 @@ let with_rig ?(on_lookup = fun () -> ()) f =
     ; turns
     ; asked
     ; ephemerals
-    ; looked_up
     ; slack_calls
+    ; looked_up
     ; user_directory
     ; resolve =
         (fun user_directory ev -> G.For_testing.with_sender_team ~clock ?user_directory ev)
@@ -307,6 +331,13 @@ let message ?(channel_id = channel) ?(thread_ts = Some "1710000000.000001")
 
 (* An Admin lets [subject] talk to [keeper], by the grant [draw] names. *)
 let grant_guest ?(draw = "guest-grant-1") (rig : t) subject =
+  let subject =
+    match (subject : Authz_slack_guest_event.subject) with
+    | Person { team_id; slack_user_id } ->
+      let owner_link = F.slack_owner_link rig.fixture ~keeper in
+      Authz_slack_guest_event.By_code { team_id; slack_user_id; owner_link }
+    | (Channel _ | By_code _) as subject -> subject
+  in
   match
     Authz_slack_guest.grant rig.fixture.zone ~author:rig.fixture.admin_user_id
       ~engine_name:
@@ -362,23 +393,6 @@ let told ~by_direct_message decision =
        decision)
 ;;
 
-let with_open_app ?on_lookup f =
-  let previous = Env_config_slack.connector_state () in
-  Fun.protect ~finally:(fun () ->
-    Slack_apps.set_keeper_apps ~folder_problems:[] [];
-    Env_config_slack.configure_connector previous)
-  @@ fun () ->
-  Env_config_slack.configure_connector Env_config_slack.Enabled;
-  Slack_apps.set_keeper_apps ~folder_problems:[]
-    [ keeper, Slack_apps.Starting { bot_token = "xoxb-fixture" } ];
-  let bot : Slack_app.bot_identity =
-    { bot_user_id = own_bot; team_id = team; bot_app_id = "AOWN"
-    ; bot_name = None; team_name = None }
-  in
-  Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some "AOWN") |> Result.get_ok;
-  with_rig ?on_lookup f
-;;
-
 let guest_name (rig : t) user_id =
   let engine_name = Result.get_ok (Authz_types.Engine_name.of_string keeper) in
   let team_id = Result.get_ok (Authz_types.Slack_team_id.of_string team) in
@@ -386,7 +400,7 @@ let guest_name (rig : t) user_id =
   let trusted = Result.get_ok (Authz_zone.read rig.fixture.zone) in
   let grant_id =
     Result.get_ok
-      (Authz_slack_guest.admits trusted ~engine_name ~team_id ~slack_user_id ~channel:None)
+      (Authz_slack_guest.admits trusted ~engine_name ~team_id ~slack_user_id)
   in
   Server_slack_guest_names.recall ~base_path:(Env_config_core.base_path ())
     { keeper_name = keeper; grant_id; sender_team_id = team; user_id }

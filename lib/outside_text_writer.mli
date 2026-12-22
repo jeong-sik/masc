@@ -26,27 +26,9 @@ type facts
 val read_facts :
   Runtime_account_access.keeper_access_environment ->
   keeper:string ->
-  place:Slack_sender_access.place ->
   facts
-(** Reads the zone once. Without a snapshot every account fact is [Not_read]:
-    no access environment, a zone that could not be trusted, or an
-    installation that runs without accounts ([Test_operator_access], or a mode
-    of [Off] or [Not_bootstrapped]). [keeper] is the engine name whose guest
-    grants count. [place] is where the text read was written, not where the
-    turn came from: a grant of a channel admits the writers of that channel
-    only. *)
-
-val slack_admission :
-  facts -> keeper:string -> sender_team_id:string option -> sender_user_id:string ->
-  place:Slack_sender_access.place -> Slack_sender_access.decision
-(** Judge the requester's admission on the same snapshot as {!may_review}.
-    A disabled account check, a missing environment and an unreadable zone
-    have distinct admission decisions even though their writer facts are all
-    [Not_read]. *)
-
-val at_place : facts -> place:Slack_sender_access.place -> facts
-(** The same snapshot for text written in [place]. A read of rows from many
-    places reads the zone once and asks each row at its own place. *)
+(** One trusted snapshot for all rows of a page. Only a personal code
+    grant confers guest standing, independent of the channel. *)
 
 val account_fact :
   facts -> team:string -> user:string -> person Outside_text_laws.account_fact
@@ -68,6 +50,21 @@ type writer =
 
 val writer : facts -> principal -> identity -> writer
 (** [Principal] when the identity is the principal; its standing otherwise. *)
+
+val observation_current :
+  facts -> keeper:string -> Keeper_continuation_channel.t -> bool
+(** An observation can wake the operator only for its own Slack app and
+    owner. It never grants direct access to the account writing the row. *)
+
+val slack_admission :
+  facts -> keeper:string -> Keeper_continuation_channel.t -> Slack_sender_access.decision
+(** The sender and the reviewer are evaluated on a single trusted snapshot.
+    [Zone_uncertain] preserves a failed read separately from a missing account
+    environment. Neither can authorize a sender. *)
+
+val linked_sender :
+  facts -> sender_team_id:string option -> sender_user_id:string -> person option
+(** A link and a personal invitation can coexist for the same Slack account. *)
 
 val may_review :
   facts -> keeper:string -> principal:principal ->

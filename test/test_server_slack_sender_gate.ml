@@ -192,7 +192,7 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
     let text = "코드 " ^ text ^ "\n" in
     let mention =
       Gw.App_mention
-        { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"
+        { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"; user_name = None
         ; text = "<@UBOT> " ^ text; ts = mention_ts; bot_id = None; files = []
         ; team_id = Some Rig.host_team; sender_team_id = Some Rig.team }
     in
@@ -213,11 +213,10 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
   rig.drain ();
   check bool "invitation unspent" true (Guest_code.still_live invitation);
   check bool "link unspent" true (Link_code.still_live link);
-  check int "no turn" 0 !(rig.turns);
-  check (pair int int) "no ambient rows or stimuli" (0, 0) (rig.kept ());
-  check (list string) "only the original guest call reached the inbox" [ "wake the keeper" ]
-    (List.map (fun (row : Keeper_slack_guest_inbox_line.received) -> row.text) (rig.guest_rows ()));
-  check (list string) "only the original guest call woke the runner" [ Rig.keeper ] !(rig.woken);
+  check int "only the initial guest turn" 1 !(rig.turns);
+  check (pair int int) "no ambient rows or stimuli" (1, 0) (rig.kept ());
+  check (list string) "only the original guest call reached the queue" [ "wake the keeper" ]
+    (List.map (fun (asked : Rig.asked) -> asked.content) !(rig.asked));
   nothing_kept_of rig "U0ADMIN1"
 ;;
 

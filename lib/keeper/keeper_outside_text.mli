@@ -29,7 +29,8 @@ val check_reviewer :
   review -> Outside_text_writer.identity -> Keeper_tool_approval_registry.reviewer_status
 
 val accepts : review -> Outside_text_writer.identity -> bool
-(** Read authority and the writer record again. A changed target, an
+(** Recheck authority and the writer record. If the account log or app
+    cannot be verified, leave the original question open. A changed target, an
     unrecorded session or any newly arrived writer requires a new decision. *)
 
 val gate :

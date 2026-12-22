@@ -36,5 +36,5 @@ let judge_operator = function
 | Refused -> Refuse Invocation_not_allowed
 | Zone_unreadable -> Refuse Authorization_uncertain
 | Links_off -> Run ()
-| No_environment -> Run ()
+| No_environment -> Refuse Authorization_uncertain
 | Not_slack -> Run ()

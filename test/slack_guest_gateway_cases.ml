@@ -8,7 +8,6 @@
 open Alcotest
 open Masc
 module Rig = Slack_sender_gate_rig
-module Access = Slack_sender_access
 module Gw = Slack_gateway_state
 
 let guest = "U0GUEST1"
@@ -80,9 +79,9 @@ let offered_to_a_fork (rig : Rig.t) =
 
 (* A guest writes to the Keeper's own app in a direct message: the message
    is a turn of the Keeper's chat queue, kept in its attention record, with
-   the writer named and the receipt mark handed on, as the owner's is. *)
+   no directory lookup, receipt reaction or persisted display name. *)
 let a_guest_s_direct_message_is_a_turn () =
-  Rig.with_open_app @@ fun rig ->
+  Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig guest_subject in
   let dm =
     Rig.message ~channel_id:"D0GUEST" ~thread_ts:None ~conversation:(Some Gw.Direct_message)
@@ -93,13 +92,13 @@ let a_guest_s_direct_message_is_a_turn () =
   check (list string) "one turn" [ "D0GUEST | U0GUEST1 | wake the keeper" ] (turns rig);
   check (list string) "a guest at the turn start" [ "guest" ] (judged_at_turn_start rig);
   check int "its attention row is kept" 1 (fst (rig.kept ()));
-  check int "the receipt mark is handed on" 1 !(rig.marked);
-  check (option string) "the guest is named" (Some (Rig.display_name guest))
-    (Rig.guest_name rig guest);
+  check int "no receipt reaction" 0 !(rig.marked);
+  check (list string) "no lookup" [] !(rig.looked_up);
+  check (option string) "no name on disk" None (rig.remembered guest);
   check (list string) "no notice" [] !(rig.ephemerals)
 ;;
 
-(* The app's Messages tab is a direct message at the gate and a channel in
+(* The app's Messages tab is a direct message at the gate and in
    the continuation. The turn start finds there the person's grant the gate
    admitted by, so the writer stays a guest, and a reply in a thread of the
    tab is a turn of the thread the first one joined. *)
@@ -135,7 +134,8 @@ let both_events_of_a_guest_s_mention_are_one_operation () =
        (rig.submit
           (Gw.App_mention
              { channel_id = Rig.channel; thread_ts = None; user_id = guest; user_name = None
-             ; text = "wake the keeper"; ts; bot_id = None; files = []; team_id = Some Rig.host_team
+             ; text = "wake the keeper"; ts; bot_id = None; files = []
+             ; team_id = Some Rig.host_team
              ; sender_team_id = Some Rig.team })));
   rig.drain ();
   check int "one operation" 1
@@ -144,10 +144,7 @@ let both_events_of_a_guest_s_mention_are_one_operation () =
           (List.map (fun (asked : Rig.asked) -> asked.operation_id) !(rig.asked))))
 ;;
 
-(* A grant of a channel lets anyone writing in it in, through the gateway,
-   and names no direct message, nor the app's Messages tab, even of the
-   same id. *)
-let a_channel_grant_admits_its_channel_and_no_direct_message () =
+let channel_membership_never_admits () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) =
     Rig.grant_guest ~draw:"grant-channel" rig
@@ -157,7 +154,7 @@ let a_channel_grant_admits_its_channel_and_no_direct_message () =
     Rig.grant_guest ~draw:"grant-dm" rig (channel_subject ~team:Rig.team ~channel_id:"D0GUEST")
   in
   let stranger = "U0STRANGER" in
-  check string "a mention in the channel" "durable"
+  check string "a mention in the channel" "sender_not_linked"
     (Rig.receipt_label (rig.submit (Rig.message ~thread_ts:None ~user_id:stranger ~ts:"1710000000.001001" ())));
   let to_app conversation ~ts =
     Rig.receipt_label
@@ -170,32 +167,7 @@ let a_channel_grant_admits_its_channel_and_no_direct_message () =
   check string "the Messages tab" "sender_not_linked"
     (to_app Gw.App_home_messages ~ts:"1710000000.001003");
   rig.drain ();
-  check (list string) "one turn, by the channel's grant" [ "C123 | U0STRANGER | wake the keeper" ]
-    (turns rig);
-  check (list string) "a guest at the turn start" [ "guest" ] (judged_at_turn_start rig);
-  check (list string) "both direct writers are told to ask for a guest code"
-    [ Rig.told ~by_direct_message:true Access.Not_linked; Rig.told ~by_direct_message:true Access.Not_linked ]
-    !(rig.ephemerals)
-;;
-
-(* In a Slack Connect channel the event names another workspace than the
-   gateway's. The gate judges the channel in the gateway's team, which the
-   continuation carries, so a grant of the channel there admits the writer
-   and the turn start reads the same guest (RFC
-   connector-requests-and-human-approval §3.1). *)
-let a_slack_connect_channel_is_judged_in_the_gateway_s_team () =
-  Rig.with_rig @@ fun rig ->
-  let (_ : string) =
-    Rig.grant_guest ~draw:"grant-channel" rig
-      (channel_subject ~team:Rig.host_team ~channel_id:Rig.channel)
-  in
-  check string "the gate, an event naming another workspace" "durable"
-    (Rig.receipt_label
-       (rig.submit
-          (Rig.message ~thread_ts:None ~team_id:(Some "T0CONNECT") ~user_id:"U0STRANGER"
-             ~ts:"1710000000.001101" ())));
-  rig.drain ();
-  check (list string) "the turn start" [ "guest" ] (judged_at_turn_start rig)
+  check int "no turns" 0 !(rig.turns)
 ;;
 
 (* A busy Keeper may hand a channel message to a fork. A guest's waits for
@@ -251,7 +223,7 @@ let a_thread_a_guest_called_is_joined () =
   check (list string) "the writers at the turn start" [ "guest"; "guest"; "allowed" ]
     (judged_at_turn_start rig);
   check (list string) "the bystander is told whom to ask"
-    [ Rig.told ~by_direct_message:false Access.Not_linked ]
+    [ Rig.told ~by_direct_message:true Slack_sender_access.Not_linked ]
     !(rig.ephemerals)
 ;;
 
@@ -272,7 +244,7 @@ let a_guest_s_unmentioned_channel_message_is_not_kept () =
 ;;
 
 let an_old_message_is_not_requeued_on_a_different_invitation () =
-  Rig.with_open_app @@ fun rig ->
+  Rig.with_rig @@ fun rig ->
   let first = Rig.grant_guest rig guest_subject in
   let submit ts =
     let dm = Rig.message ~channel_id:"D0GUEST" ~thread_ts:None
@@ -302,8 +274,7 @@ let cases =
   ; test_case "one operation per mention" `Quick both_events_of_a_guest_s_mention_are_one_operation
   ; test_case "the original attention binds a retried message" `Quick
       an_old_message_is_not_requeued_on_a_different_invitation
-  ; test_case "a channel grant" `Quick a_channel_grant_admits_its_channel_and_no_direct_message
-  ; test_case "a Slack Connect channel" `Quick a_slack_connect_channel_is_judged_in_the_gateway_s_team
+  ; test_case "a channel cannot admit a guest" `Quick channel_membership_never_admits
   ; test_case "no fork" `Quick no_fork_takes_a_guest_s_message
   ; test_case "a thread the guest called" `Quick a_thread_a_guest_called_is_joined
   ; test_case "an unmentioned channel message" `Quick a_guest_s_unmentioned_channel_message_is_not_kept

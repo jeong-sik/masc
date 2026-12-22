@@ -35,7 +35,9 @@ val admit : config:Workspace.config -> origin:origin -> observed_at:float -> sou
     records an attempt without publishing work; different bytes, context or
     authority conflict. An unnamed arrival and a test signal are always a new
     row with an event ID chosen once at admission. [handoff] is stored with a
-    new row only: a repeat leaves the first decision as it was. *)
+    new row only: a repeat leaves the first decision as it was. Arrivals that
+    come together are written one after another, and the wait for a turn has
+    no time limit. *)
 val envelope : row -> (Patchbay_signal.trigger_envelope, string) result
 val drain : config:Workspace.config -> accept:(row -> (unit, string) result) -> (unit, string) result
 (** Offer the oldest pending row outside its writer transaction. Its chain

@@ -2,7 +2,6 @@ open Masc_tui_core
 
 let default_scheme = "http"
 let default_host = "127.0.0.1"
-let default_port = 8935
 
 type config = {
   scheme : string;
@@ -50,7 +49,7 @@ let help_text =
       "MASC interactive terminal UI.";
       "";
       "Options:";
-      "  --port <int>                  MASC server port (1..65535; default: 8935)";
+      "  --port <int>                  MASC server port (1..65535; default: the workspace's)";
       "  --host <host>                 MASC server host (default: 127.0.0.1)";
       "  --url <http://host[:port]>    Full server base URL (http or https)";
       "  --base-path <path>            Workspace base path (.masc lives below it)";
@@ -382,6 +381,11 @@ let parse ?(version = Build_version.current)
   | Error (`Err msg) -> Parse_error msg
   | Ok d -> (
       let scheme = Option.value ~default:default_scheme d.scheme in
+      let base_path =
+        selected_base_path ~env
+          ~cwd:(match cwd with Some c -> c | None -> default_cwd ())
+          d.base_path
+      in
       let host_res =
         match d.host with
         | Some h -> Ok h
@@ -402,22 +406,15 @@ let parse ?(version = Build_version.current)
                 match d.scheme with
                 | Some "https" -> Ok 443
                 | Some "http" -> Ok 80
-                | Some _ | None -> (
-                    match nonblank_opt (env "MASC_HTTP_PORT") with
-                    | Some raw -> parse_port raw
-                    | None -> (
-                        match nonblank_opt (env "MASC_PORT") with
-                        | Some raw -> parse_port raw
-                        | None -> Ok default_port))))
+                | Some _ | None ->
+                    Workspace_connection.resolve ~base_path:(Some base_path)
+                      ~cli:None ~environment:(env "MASC_HTTP_PORT")
+                    |> Result.map Workspace_connection.to_int
+                    |> Result.map_error Workspace_connection.error_message))
       in
       match host_res, port_res with
       | Error msg, _ | Ok _, Error msg -> Parse_error msg
       | Ok host, Ok port ->
-          let base_path =
-            selected_base_path ~env
-              ~cwd:(match cwd with Some c -> c | None -> default_cwd ())
-              d.base_path
-          in
           let workspace =
             match d.workspace with
             | Some w -> w

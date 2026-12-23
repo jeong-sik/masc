@@ -1283,8 +1283,9 @@ with its own copy. `--decide` works the same way. When `--recording` is omitted,
 or the worker is started directly without it, the worker looks for the program
 on `PATH`.
 
-Its verdict is code extracted from Rocq. The part that reads a title, such as
-finding the mark of a live or karaoke version, is handwritten OCaml.
+Its verdict is code extracted from Rocq, and so is the part that reads titles
+and credits. Handwritten OCaml only gives it the characters with their Unicode
+properties and the order of the ids.
 
 The program plans the catalogue searches for a YouTube track and says which
 Apple Music or Spotify result is the same recording. It also picks the YouTube

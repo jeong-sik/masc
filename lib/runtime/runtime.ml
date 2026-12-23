@@ -1761,22 +1761,6 @@ let runtime_id_for_keeper (keeper_name : string) : string option =
 
 let keeper_assignments () = Index.rows (runtime_state ()).keeper_assignments
 
-type dashboard_runtime_defaults_snapshot =
-  { default_runtime : t option
-  ; runtimes : t list
-  ; media : Runtime_schema.media_overrides
-  ; config_path : string option
-  }
-
-let dashboard_runtime_defaults_snapshot () =
-  let state = runtime_state () in
-  { default_runtime = state.default_runtime
-  ; runtimes = Index.rows state.runtimes
-  ; media = state.media
-  ; config_path = state.config_path
-  }
-;;
-
 (* Admitted [verifier_exact] slot ids in frozen declaration order from the
    published exact-output registry — the single provider-selection SSOT for
    completion-authority judgement calls. [Error] names why the

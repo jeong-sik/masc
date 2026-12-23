@@ -814,7 +814,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("keeperSandbox", "{ keeperSandbox(keeper: \"alpha\") { __typename } }")
     ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
     ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
-    ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("preset", "{ preset(name: \"default\") { __typename } }")
@@ -853,7 +852,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ( "keeperMetrics"
       , "{ keeperMetrics(keeper: \"alpha\") { keeper } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
-    ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
+    ; ("setupInventory", "{ setupInventory { integrations { id } } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ; ("runtimeConfigRaw", "{ runtimeConfigRaw { path } }")
     ; ("runtimeAccounts", "{ runtimeAccounts { label } }")
@@ -949,7 +948,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; "boardPost"
     ; "boardPosts"
     ; "cacheStats"
-    ; "runtimeDefaults"
     ; "runtimeResolved"
     ; "presets"
     ; "preset"
@@ -2489,42 +2487,31 @@ steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 max-context = 1000000
 |}
 
-let test_setup_inventory_login_choices () =
+let test_setup_inventory_names_the_runtimes_of_an_account () =
   with_workspace @@ fun ~base_path ~config ->
   let config_path = Masc.Server_runtime_setup_actions.config_path ~base_path in
   mkdir_p (Filename.dirname config_path);
-  write_raw config_path
-    {|[providers.private]
-protocol = "acp"
-driver = "antigravity"
-command = "agy"
-[providers.private.credentials]
-type = "file"
-path = "/fixture/selected/credential"
-[providers.direct]
-protocol = "acp"
-driver = "antigravity"
-command = "agy"
-[providers.claude-code]
-protocol = "claude-code"
-command = "claude"
-[providers.named]
-protocol = "claude-code"
-command = "claude"
-account-home = "/fixture/named/account"
-|};
-  let query = {|{ setupInventory { integrations { id hostLogin } } }|} in
+  write_raw config_path person_integrations_toml;
   let open Yojson.Safe.Util in
-  let data = exec_ok ~config query in
-  Alcotest.(check bool) "host login choices are readable" true (member "errors" data = `Null);
-  let rows = data |> member "data" |> member "setupInventory" |> member "integrations" |> to_list in
-  let action id =
-    List.find (fun row -> member "id" row = `String id) rows |> member "hostLogin" |> to_string in
-  Alcotest.(check string) "private store" "UNAVAILABLE" (action "private");
-  Alcotest.(check string) "host store" "SIGN_IN" (action "direct");
-  Alcotest.(check string) "inherited home" "UNAVAILABLE" (action "claude-code");
-  Alcotest.(check string) "declared home" "SIGN_IN" (action "named");
-  Alcotest.(check string) "official launcher" "ADD_ACCOUNT" (action "codex")
+  let inventory =
+    exec_ok ~config
+      {|{ setupInventory {
+            integrations { id configuredRuntimeIds }
+            accountEmails { integrationId }
+          } }|}
+    |> member "data" |> member "setupInventory"
+  in
+  Alcotest.(check (list (pair string (list string))))
+    "the account and the runtimes that call it"
+    [ "claude_code", [ "claude_code.claude-sonnet-5" ] ]
+    (inventory |> member "integrations" |> to_list
+     |> List.map (fun row ->
+       ( row |> member "id" |> to_string
+       , row |> member "configuredRuntimeIds" |> to_list |> List.map to_string )));
+  Alcotest.(check (list string)) "a login is looked up for the same account"
+    [ "claude_code" ]
+    (inventory |> member "accountEmails" |> to_list
+     |> List.map (fun row -> row |> member "integrationId" |> to_string))
 
 let test_person_integrations_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -4684,51 +4671,10 @@ let test_skills_query () =
   Alcotest.(check bool) "a catalog member" true
     (List.mem typename [ "SkillCatalogReady"; "SkillCatalogUnready" ])
 
-(* 17. Query.runtimeDefaults returns the live immutable snapshot without
-       raising when uninitialized, and RBAC denies Player on all 3 Wave 3 fields. *)
-let test_runtime_defaults_query () =
+(* 17. A Player is refused the reads of the workspace. *)
+let test_player_is_refused_workspace_reads () =
   with_workspace @@ fun ~base_path:_ ~config ->
-  let query =
-    {|{
-        runtimeDefaults {
-          generatedAt
-          configPath
-          defaultRuntimeId
-          defaultModel
-          defaultMaxContext
-          runtimes {
-            runtimeId
-            provider
-            model
-            maxContext
-            isDefault
-            supportsImageInput
-            supportsImageOutput
-          }
-          media {
-            visionReader
-            imageGenerator
-          }
-        }
-      }|}
-  in
   let open Yojson.Safe.Util in
-  let json = exec_ok ~config ~allow_mutations:false query in
-  Alcotest.(check bool) "no errors" true (member "errors" json = `Null);
-  let snap = json |> member "data" |> member "runtimeDefaults" in
-  Alcotest.(check bool) "generatedAt non-empty" true
-    (String.length (snap |> member "generatedAt" |> to_string) > 0);
-  let runtimes = snap |> member "runtimes" |> to_list in
-  let expected_snap = Runtime.dashboard_runtime_defaults_snapshot () in
-  Alcotest.(check int) "runtimes count matches live snapshot"
-    (List.length expected_snap.runtimes) (List.length runtimes);
-  Alcotest.(check (option string)) "defaultRuntimeId matches live snapshot"
-    (Option.map (fun (rt : Runtime_instance.t) -> rt.id)
-       expected_snap.default_runtime)
-    (snap |> member "defaultRuntimeId" |> to_string_option);
-  Alcotest.(check (option string)) "visionReader matches live snapshot"
-    expected_snap.media.vision_reader
-    (snap |> member "media" |> member "visionReader" |> to_string_option);
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let player = { worker with Auth_gate.role = Masc_domain.Player } in
   List.iter
@@ -4751,7 +4697,6 @@ let test_runtime_defaults_query () =
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
     ; ("sandboxes", "{ sandboxes { __typename } }")
     ; ("keeperSandbox", "{ keeperSandbox(keeper: \"alpha\") { __typename } }")
-    ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
     ; ("preset", "{ preset(name: \"default\") { __typename } }")
@@ -4786,7 +4731,7 @@ let test_runtime_defaults_query () =
     ; ( "keeperPromptCaptures"
       , "{ keeperPromptCaptures(keeper: \"alpha\") { keeper } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
-    ; ("setupInventory", "{ setupInventory { defaultRuntimeId } }")
+    ; ("setupInventory", "{ setupInventory { integrations { id } } }")
     ; ("harnessHealth", "{ harnessHealth { generatedAt } }")
     ; ("prompts", "{ prompts { heldBack { key } } }")
     ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
@@ -13721,9 +13666,9 @@ let () =
         ; test_case "cacheStats union branches, fail-closed reader, live parity"
             `Quick test_cache_stats_union_and_fail_closed
         ] )
-    ; ( "runtimeDefaults"
-      , [ test_case "live snapshot parity without raising and player RBAC"
-            `Quick test_runtime_defaults_query
+    ; ( "player"
+      , [ test_case "is refused the reads of the workspace"
+            `Quick test_player_is_refused_workspace_reads
         ] )
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
@@ -13770,8 +13715,8 @@ let () =
             `Quick test_models_metrics_query
         ] )
     ; ( "setupInventory"
-      , [ test_case "host sign-in uses the credential location and account home"
-            `Quick test_setup_inventory_login_choices
+      , [ test_case "names the runtimes of an account and looks up its login"
+            `Quick test_setup_inventory_names_the_runtimes_of_an_account
         ] )
     ; ( "personIntegrations"
       , [ test_case "answers a member and refuses a Player and a service"

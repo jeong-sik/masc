@@ -1,6 +1,3 @@
-val normalize_http_request_path :
-  kind:Llm_provider.Provider_config.provider_kind -> base_url:string -> request_path:string -> string
-
 (** Single-binding → hot-path [Provider_config.t] materialization.
 
     Covers only the binding materialization path. Routing layers — aliases, routes,

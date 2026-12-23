@@ -687,17 +687,6 @@ val same_keeper_dispatch :
 (** Unchanged bindings retain their candidate cells across catalog reloads.
     A reassignment, lane edit, removal or binding replacement differs. *)
 
-type dashboard_runtime_defaults_snapshot =
-  { default_runtime : t option
-  ; runtimes : t list
-  ; media : Runtime_schema.media_overrides
-  ; config_path : string option
-  }
-
-val dashboard_runtime_defaults_snapshot : unit -> dashboard_runtime_defaults_snapshot
-(** Capture every value the dashboard's runtime-defaults read shows from one
-    immutable loaded-state snapshot. *)
-
 (** The exact-output lanes, one [\[runtime.exact_output_lanes.<id>\]] table
     each. They are {!Standalone_lane.t}, whose [all], [to_id] and [of_id] list
     and spell them; the equation keeps [Runtime.Librarian] and the other

@@ -179,11 +179,6 @@ let piece fields =
   let* eof = flag fields "eof" label in
   Ok ({ offset; next_offset; eof }, data)
 
-(* Python's f"{status}": a string as it is, anything else as its repr. *)
-let str = function
-  | `String text -> text
-  | (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as value -> Json.repr value
-
 let parse request result grants =
   let source = Request.source_id request in
   match Json.writable result, List.find_opt (fun (grant : Grant.t) -> Some grant.source_id = source) grants with
@@ -207,7 +202,7 @@ let parse request result grants =
        Ok (Answer (Refused { reason }), [])
      | (Request.Read_records _ | Request.Read_file _ | Request.Read_result _),
        ((`String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as status) ->
-       refuse (Request.Kind.to_string (Request.kind request) ^ " cannot end as " ^ str status))
+       refuse (Request.Kind.to_string (Request.kind request) ^ " cannot end as " ^ Json.str status))
 
 let whole request (retained : retained) pieces grants =
   let buffer = Buffer.create 4096 in

@@ -6,24 +6,7 @@
    Plain asserts, like the neighboring dispatch tests. *)
 
 open Masc_exec
-
-let fail msg = raise (Failure msg)
-
-let lit s = Shell_ir.Lit (s, Shell_ir.default_meta)
-
-let bin s =
-  match Exec_program.of_string s with
-  | Ok bin -> bin
-  | Error (`Unknown name) -> fail ("unknown exec program: " ^ name)
-
-let simple executable args =
-  { Shell_ir.bin = bin executable
-  ; args = List.map lit args
-  ; env = []
-  ; cwd = None
-  ; redirects = []
-  ; sandbox = Sandbox_target.host ()
-  }
+open Shell_ir_fixture
 
 let parse source =
   match Masc_exec_bash_parser.Bash.parse_string source with

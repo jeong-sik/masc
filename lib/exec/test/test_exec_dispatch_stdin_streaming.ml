@@ -1,21 +1,4 @@
-let lit s = Masc_exec.Shell_ir.Lit (s, Masc_exec.Shell_ir.default_meta)
-
-let fail msg = raise (Failure msg)
-
-let bin s =
-  match Masc_exec.Exec_program.of_string s with
-  | Ok bin -> bin
-  | Error (`Unknown name) -> fail ("unknown exec program: " ^ name)
-
-let simple executable args =
-  let open Masc_exec.Shell_ir in
-  { bin = bin executable
-  ; args = List.map lit args
-  ; env = []
-  ; cwd = None
-  ; redirects = []
-  ; sandbox = Masc_exec.Sandbox_target.host ()
-  }
+open Shell_ir_fixture
 
 let test_host_stdin_callback_is_live () =
   Eio_main.run @@ fun env ->

@@ -1,25 +1,7 @@
-let lit s = Masc_exec.Shell_ir.Lit (s, Masc_exec.Shell_ir.default_meta)
-
-let fail msg = raise (Failure msg)
+open Shell_ir_fixture
 
 let sleep seconds =
   Eio_main.run @@ fun env -> Eio.Time.sleep (Eio.Stdenv.clock env) seconds
-
-let bin s =
-  match Masc_exec.Exec_program.of_string s with
-  | Ok bin -> bin
-  | Error (`Unknown name) -> fail ("unknown exec program: " ^ s)
-
-let simple ?sandbox ?(redirects = []) executable args =
-  let open Masc_exec.Shell_ir in
-  { bin = bin executable
-  ; args = List.map lit args
-  ; env = []
-  ; cwd = None
-  ; redirects
-  (* DET-OK: test helper default keeps sandbox choice explicit at call sites. *)
-  ; sandbox = Option.value sandbox ~default:(Masc_exec.Sandbox_target.host ())
-  }
 
 let assert_live_first_callback ~label ~first_stdout_at ~elapsed =
   match !first_stdout_at with

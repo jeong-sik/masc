@@ -765,7 +765,9 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
       | (Keeper_tool_call_log.Tool_call | Composition_run | Lifecycle_event), _ -> state
     in
     let* result =
-      Keeper_tool_call_index.fold_spans ~store ~spans:[ span ] ~init:(Ok (0, [], [])) ~f:keep
+      Keeper_tool_call_index.fold_spans ~store ~spans:[ span ]
+        ~wants:(fun ~keeper_name:_ ~tool:_ -> true)
+        ~init:(Ok (0, [], [])) ~f:keep
     in
     let* (n, front, back) = result in
     let entries = front @ List.rev back in

@@ -157,10 +157,11 @@ let rules turn =
     ~keeper_name:turn.meta.name
 ;;
 
+let account_fact facts team user = Writer.account_fact facts ~team ~user
+
 let answerer_of turn ~rules ~writers ~facts kind =
-  let fact team user = Writer.account_fact facts ~team ~user in
-  Law.answered_by Person.equal String.equal (judge_on turn) turn.meta.name rules writers
-    fact turn.principal kind
+  Law.answered_by Person.equal String.equal (Writer.managers facts) (judge_on turn)
+    turn.meta.name rules writers (account_fact facts) turn.principal kind
 ;;
 
 type decision = Run | Reject of string | Ask of review
@@ -212,7 +213,14 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
                  "Outside action held. Restore this Keeper's writer record from backup \
                   or start an empty session under a new Keeper name. Existing history was preserved.";
                Reject "The session record is unavailable. The tool did not run."
-             | Recorded writers -> Ask { turn; tool_name; input; resolve; target; writers; facts; answerer })
+             | Recorded _ when Writer.uncertain facts ->
+               Reject "The account records cannot be read right now. The tool did not run."
+             | Recorded writers ->
+               let writers =
+                 Law.asking_writers Person.equal (Writer.managers facts) (account_fact facts)
+                   turn.principal writers
+               in
+               Ask { turn; tool_name; input; resolve; target; writers; facts; answerer })
       in
       capture before_review
 ;;
@@ -222,7 +230,7 @@ let answerer review = review.answerer
 let because review =
   let describe identity =
     match Writer.writer review.facts review.turn.principal identity with
-    | Writer.Principal -> None
+    | Writer.Principal | Writer.Manager -> None
     | Standing standing ->
       Some (Word.standing standing ^ " " ^ Yojson.Safe.to_string (Writer.identity_to_json identity))
   in
@@ -290,23 +298,27 @@ let scope review =
   `String (Keeper_approval_request_fingerprint.request_fingerprint private_scope)
 ;;
 
-(* The parts of a question any answer must still find: the writers it was
-   asked about, the sender and the destination. *)
+(* The parts of a question any answer must still find: the writers whose words
+   can ask, the sender and the destination. *)
 let still_asked review answered =
   let turn = review.turn in
   let grant = { Law.granted_record = review.writers; granted_principal = turn.principal } in
   let current = record turn in
   (* A revocation invalidates the question, even if the reviewer still manages this Keeper. *)
   let snapshot = lazy (facts turn) in
-  if not (Law.grant_applies Person.equal String.equal grant current turn.principal)
-  then Registry.Obsolete
-  else match sender_status turn snapshot with
+  match sender_status turn snapshot with
   | Pending why -> Registry.Verification_pending why
   | Changed -> Registry.Obsolete
   | Current turn ->
-    if not (Target.still_applies review.target (Result.to_option (review.resolve ())))
+    let facts = Lazy.force snapshot in
+    if Writer.uncertain facts
+    then Registry.Verification_pending Registry.Authority_snapshot
+    else if not
+              (Law.grant_applies Person.equal String.equal (Writer.managers facts)
+                 (account_fact facts) grant current turn.principal
+               && Target.still_applies review.target (Result.to_option (review.resolve ())))
     then Registry.Obsolete
-    else answered turn ~record:current ~facts:(Lazy.force snapshot)
+    else answered turn ~record:current ~facts
 ;;
 
 let check_reviewer review reviewer =
@@ -315,7 +327,7 @@ let check_reviewer review reviewer =
       ~authority:(match turn.sender with
         | Other_channel -> Keeper_manager
         | Refused | Unverified _ | Guest _ | Manager _ | Observation -> Registered_slack_owner)
-      ~principal:turn.principal ~record reviewer)
+      ~record reviewer)
 ;;
 
 (* The judge's answer holds only while the judge may still give it: a guest
@@ -342,9 +354,9 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
       ; "arguments", `String (redact (Yojson.Safe.to_string arguments))
       ; "fingerprint", `String (fingerprint review.input)
       ; "effect", `String (Word.effect_name review.target.kind)
-        (* Where the recorded text came from. A writer's standing can change
-           while an approval waits, and the queue matches on this input, so
-           the standing stays out of it. *)
+        (* Where the text that can ask came from. A writer's standing can
+           change while an approval waits, and the queue matches on this
+           input, so which standing it is stays out of it. *)
       ; ( "sources"
         , `List
             (List.map Writer.identity_kind review.writers

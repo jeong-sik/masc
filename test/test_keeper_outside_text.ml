@@ -683,6 +683,28 @@ let test_chat () =
   check_chat_question ~origin:Gate.Non_slack ~clock ~installation ~turn ()
 ;;
 
+(* The attached gate words this question itself. *)
+let test_the_question_shows_no_password () =
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  ok (Record.enter place [L.Bot_app "B1"]);
+  let base =
+    Gate.create ~origin:Gate.Non_slack ~registry:(Registry.create ())
+      ~base_path:installation.base_path ~keeper_name ~clock ~timeout_sec:(Some 1.)
+      ~late_approvals:(Keeper_late_approval.create ()) ~publish:ignore
+      ~redact_text:Observability_redact.redact_text
+  in
+  let gate = Gate.attach base turn ~identity_tool_index in
+  let input = `Assoc ["command", `String "deploy apply --password Hunter2 --force"] in
+  match
+    gate.pre_tool_use ~identity_tool_index
+      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+  with
+  | ElicitToolApproval { question; _ } ->
+    check string "the question"
+      "Run Execute on deploy apply --password [REDACTED] --force?" question
+  | _ -> fail "the bot's contribution requires review"
+;;
+
 let test_mixed_user () =
   with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let team = "T0TEAM1" and user = "U0PRIOR" in
@@ -978,6 +1000,8 @@ let () =
                 ; test_case "Discord uses its own admission" `Quick test_discord_sender
                 ; test_case "a manager who wrote in the session answers" `Quick test_mixed_user ]
     ; "host", [ test_case "Yolo still waits" `Quick test_chat
+              ; test_case "the question shows no password" `Quick
+                  test_the_question_shows_no_password
               ; test_case "writer joins a pending review" `Quick (test_changed_review `Pending)
               ; test_case "writer joins a remembered review" `Quick (test_changed_review `Remembered)
               ; test_case "writer joins during settlement" `Quick (test_changed_review `Settlement)

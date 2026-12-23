@@ -1,0 +1,44 @@
+(** Masks the secret values a shell command is given, for a person who has to
+    judge the command.
+
+    {!Secret_patterns.redact_text} finds a secret by its own shape. A password
+    has none: it is known by the flag or the variable it is given to. This module
+    reads those, and is kept apart from [redact_text] because that one also runs
+    on logs and prose, where [token=] starts no assignment.
+
+    The reader decides on what the command does, so what may be code is shown. A
+    mask covers one run of characters that holds no space, no line end and no
+    shell sign ([; & | < > ( )] and the backtick). These are shown too:
+    - a value in quotes that holds one of those, as [ssh host deploy --password
+      'a; run'] runs [run];
+    - the name of a file ([TOKEN=/tmp/run.sh]);
+    - a value that holds [*], a comma or a [\\], as [password=.*] in a search and
+      [--secret id=key,src=/path];
+    - a value that holds [$], as [$PASS] and [TOKEN=run$IFS/tmp/x];
+    - the word after a line end, unless a [\\] carries the line on;
+    - the word after a flag that is no word of its own, as in [> --password run],
+      or that stands right behind a quote sign, unless that sign is the first of
+      the text and starts a word: [eval A="--password run"] runs [run].
+
+    What this does not find is still a secret in view: a value like the ones
+    above, a value given to a flag of another name ([-p x]), and a value that
+    starts with [-]. And one plain word can be what runs, which this does not
+    see: [TOKEN=run; $TOKEN], [TOKEN=run.sh; sh $TOKEN], a word after a flag that
+    takes no value ([dropdb --password production]) or that is a value itself
+    ([exec -a --password run], [eval '>' --password run]), and the second name of
+    an [alias a=b token=run]. *)
+
+val redact_command : string -> string
+(** Replace, with [[REDACTED]], the value after a secret flag
+    ([--password x], [--password=x]) and after the name of a secret
+    ([AWS_SECRET_ACCESS_KEY=x], [--env=API_TOKEN=x], [?token=x]). Quote signs around the value stay. A
+    name is one of {!Secret_patterns.sensitive_cli_flags},
+    {!Secret_patterns.sensitive_cli_assignment_markers}, or ends in a word
+    {!Secret_patterns.is_sensitive_key} knows. [--no-password], [--ask-password]
+    and [--show-password] take no value. *)
+
+val redact_json : Yojson.Safe.t -> Yojson.Safe.t
+(** {!redact_command} on every string under the key [command], [cmd], [argv] or
+    [args], at any depth. In a list, the argument after a secret flag is its
+    value, and is masked under the same conditions. All other text is left as it
+    is. *)

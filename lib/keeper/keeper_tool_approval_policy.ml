@@ -135,12 +135,17 @@ let classifies ~identity_tool_index ~tool_name =
      | Unknown -> false)
 ;;
 
+let redact_input ~redact_text input =
+  Secret_patterns.redact_json_with ~on_string:redact_text input
+  |> Command_secret_mask.redact_json
+;;
+
 let question_for ~redact_text ~tool_name ~input =
   let subject =
     Keeper_chat_tool_trail.tool_subject
       ~redact_text
       ~name:tool_name
-      ~args:(Yojson.Safe.to_string input)
+      ~args:(Yojson.Safe.to_string (redact_input ~redact_text input))
   in
   match subject with
   | None -> Printf.sprintf "Run %s?" tool_name

@@ -64,7 +64,7 @@ val load
   -> Keeper_chat_operation_payload.decoded_source
   -> loaded
 (** Downloads the source's Slack files with the token of [keeper_name]'s own
-    app ({!Server_slack_delivery_token.await}). The installation and the
+    app ({!Slack_apps.await_delivery_token}). The installation and the
     original writer's access are rechecked for each attempt, redirect and download
     result before retaining the bytes. Every file shares one
     deadline, so the sounds are read after the other files and the videos

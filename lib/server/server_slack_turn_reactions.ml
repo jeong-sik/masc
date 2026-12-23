@@ -185,7 +185,7 @@ type notice_outcome = Posted | Withheld | Post_failed
 (* A notice can wait behind reactions or another installation's verification.
    Neither a new link nor a new invitation inherits an earlier notice. *)
 let post_notice ~clock ~(post : post) ~keeper_name ~permit (conversation : conversation) ~text =
-  match Server_slack_delivery_token.await ~clock ~keeper_name with
+  match Slack_apps.await_delivery_token ~clock ~keeper_name with
   | Error _ -> Post_failed
   | Ok token ->
     let authorize () =
@@ -231,7 +231,7 @@ let apply ~clock ~(post : post) { keeper_name; work } =
   in
   match work with
   | Show (target, mark, unmarked) ->
-    (match Server_slack_delivery_token.await ~clock ~keeper_name with
+    (match Slack_apps.await_delivery_token ~clock ~keeper_name with
      | Error error ->
        record_failure ~keeper_name ~target ~mark (Slack_app.token_error_to_string error)
      | Ok token ->

@@ -3545,7 +3545,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
              | Keeper_continuation_channel.Slack
                  { channel_id; thread_ts; team_id; user_id; direct_messages_team_id; registration; _ } ->
                (match
-                  Server_slack_delivery_token.await ~clock ~keeper_name
+                  Slack_apps.await_delivery_token ~clock ~keeper_name
                 with
                 | Ok token ->
                   let initial_session_title =

@@ -486,7 +486,7 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
           ~current:snapshot ~range:filter ~max_bytes log_path in
       let diff = Diff.project_window ~range:filter ~current ~revision history in
       let captured = Option.map (fun (s, digest) -> s, (digest () : Agent_core.Checkpoint_objects.digest :> string)) captured in
-      let end_total = Server_memory_balance.keeper ~snapshot:captured
+      let end_total = Memory_diff_projection.keeper_balance ~snapshot:captured
           ~range:filter ~history ~diff ~formation in
       Ok (history, diff, end_total)) with
     | Error error -> error_result Env.Store_unavailable
@@ -667,7 +667,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
       Librarian_history_window.includes filter ~at:event.recorded_at ~revision:(Some event.seq)
     in
     let active_public_count, end_total =
-      Server_world_balance.counts ~snapshot ~verified ~head:max_seq ~range:filter changes
+      Memory_diff_projection.world_balance_counts ~snapshot ~verified ~head:max_seq ~range:filter changes
     in
     let undated = ref 0 in
     let added = ref [] in

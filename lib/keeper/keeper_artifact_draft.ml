@@ -41,21 +41,6 @@ let opt_safe_int ~min key fields =
     Ok (Some n)
   | Some _ -> Error (Printf.sprintf "%s must be an integer >= %d" key min)
 
-let opt_nonblank key fields =
-  match List.assoc_opt key fields with
-  | None | Some `Null -> Ok None
-  | Some (`String s) when String.trim s <> "" && String.is_valid_utf_8 s ->
-    Ok (Some s)
-  | Some _ -> Error (key ^ " must be a nonblank UTF-8 string")
-
-let parse_link_update key fields =
-  match List.assoc_opt key fields with
-  | None -> Ok Published_artifact.Unspecified
-  | Some `Null -> Ok Published_artifact.Clear
-  | Some (`String s) when String.trim s <> "" && String.is_valid_utf_8 s ->
-    Ok (Published_artifact.Set s)
-  | Some _ -> Error (key ^ " must be null or a nonblank UTF-8 string")
-
 let req_target fields =
   match List.assoc_opt "target" fields with
   | Some j -> Draft.target_of_json j
@@ -162,10 +147,10 @@ let parse ~is_keeper json =
     in
     let* target = req_target fields in
     let* draft_revision = safe_int ~min:0 "draft_revision" fields in
-    let* title = opt_nonblank "title" fields in
-    let* summary = opt_nonblank "summary" fields in
-    let* task_id = parse_link_update "task_id" fields in
-    let* goal_id = parse_link_update "goal_id" fields in
+    let* title = Published_artifact.optional_text "title" fields in
+    let* summary = Published_artifact.optional_text "summary" fields in
+    let* task_id = Published_artifact.link_update "task_id" fields in
+    let* goal_id = Published_artifact.link_update "goal_id" fields in
     Ok (Publish { target; draft_revision; title; summary; task_id; goal_id })
 
 let fail class_ message =

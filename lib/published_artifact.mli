@@ -36,6 +36,15 @@ val invalid_id_message : string
 (** The refusal for an id {!valid_id} rejects. It names the form a valid id
     takes, so a caller that passed another kind of id or dropped the prefix
     can tell from the refusal alone. *)
+
+val optional_text : string -> (string * Yojson.Safe.t) list -> (string option, string) result
+(** The field of that name when it carries text. Omitted and null are [None];
+    a blank string, invalid UTF-8 or another JSON kind is an error. *)
+
+val link_update : string -> (string * Yojson.Safe.t) list -> (link_update, string) result
+(** The field of that name as a {!link_update}, refusing what
+    {!optional_text} refuses. *)
+
 val format_name : format -> string
 val media_type : format -> string
 val extract_media_refs : format -> string -> string list

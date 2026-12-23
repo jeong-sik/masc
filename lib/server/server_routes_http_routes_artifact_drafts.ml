@@ -48,21 +48,6 @@ let max_safe_int =
 let exact_fields allowed json =
   Json_decode_fields.object_fields ~context:"draft request" ~required:[] ~optional:allowed json
 
-let opt_nonblank key fields =
-  match List.assoc_opt key fields with
-  | None | Some `Null -> Ok None
-  | Some (`String s) when String.trim s <> "" && String.is_valid_utf_8 s ->
-    Ok (Some s)
-  | Some _ -> Error (key ^ " must be a nonblank UTF-8 string")
-
-let parse_import_link_update key fields =
-  match List.assoc_opt key fields with
-  | None -> Ok Published_artifact.Unspecified
-  | Some `Null -> Ok Published_artifact.Clear
-  | Some (`String s) when String.trim s <> "" && String.is_valid_utf_8 s ->
-    Ok (Published_artifact.Set s)
-  | Some _ -> Error (key ^ " must be null or a nonblank UTF-8 string")
-
 let default_is_keeper ~config name =
   let raw = Keeper_id.Keeper_name.to_string name in
   if Keeper_registry.is_registered ~base_path:config.Workspace.base_path raw then
@@ -983,10 +968,10 @@ let import_draft
         | Some _ | None ->
           Error "attachment_id must be a canonical att_<64hex> identifier"
       in
-      let* title = opt_nonblank "title" fields in
-      let* summary = opt_nonblank "summary" fields in
-      let* task_id = parse_import_link_update "task_id" fields in
-      let* goal_id = parse_import_link_update "goal_id" fields in
+      let* title = Published_artifact.optional_text "title" fields in
+      let* summary = Published_artifact.optional_text "summary" fields in
+      let* task_id = Published_artifact.link_update "task_id" fields in
+      let* goal_id = Published_artifact.link_update "goal_id" fields in
       Ok (attachment_id, title, summary, task_id, goal_id)
     in
     (match parsed with

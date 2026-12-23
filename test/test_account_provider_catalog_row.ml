@@ -265,6 +265,9 @@ let test_an_account_at_fault_costs_only_itself () =
        let registry = Registry.current () |> require_ok "published registry" in
        check (list string) (label ^ ": the job calls the others") slots
          (selected_slots registry lane_id);
+       let config = Runtime_toml.parse_string at_fault |> require_ok "the settings parse" in
+       check (option (list string)) (label ^ ": setup says the same of the job") (Some slots)
+         (List.assoc_opt lane_id (Runtime.called_by_jobs config));
        check (list string) (label ^ ": the server says which account") named
          (List.map
             (fun at_fault ->

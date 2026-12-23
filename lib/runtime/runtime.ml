@@ -2504,11 +2504,21 @@ let judged_orders (config : Runtime_schema.config) =
 
 let called_by_jobs (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
+  (* A job goes past an account at fault whether or not anything calls it, so
+     the seats of Fusion are not asked for. *)
+  let at_fault =
+    runtime_ids_of_accounts
+      (Runtime_account_admission.faults ~fusion_seats:(fun () -> []) config runtimes)
+      runtimes
+  in
   let (passed : Runtime_order_admission.passed) =
     Runtime_order_admission.pass_over config runtimes
     |> Result.value ~default:(Runtime_order_admission.nothing_passed config runtimes)
   in
-  let called = runtime_ids (still_called passed runtimes) in
+  let called =
+    runtime_ids (still_called passed runtimes)
+    |> List.filter (fun id -> not (List.mem id at_fault))
+  in
   List.map
     (fun (job : Runtime_schema.exact_output_lane_decl) ->
        ( Runtime_schema.exact_lane_key job.owner

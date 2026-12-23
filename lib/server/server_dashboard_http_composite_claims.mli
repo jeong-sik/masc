@@ -37,7 +37,10 @@ type response = Keeper_state_machine_laws.Advice.response =
   | Inspect_mismatch
   | No_response
 
-type blocker_source = Registry_failure | Execution_receipt
+type blocker_source =
+  | Registry_failure
+  | Execution_receipt
+  | Runtime_fault of Keeper_status_bridge.runtime_blocker_class
 
 type pending_window = private {
   idle_since : float;
@@ -59,6 +62,7 @@ type composite_runtime_attention = private {
   cra_response : response;
 }
 val composite_runtime_attention :
+  config:Workspace.config ->
   entry:Keeper_registry.registry_entry ->
   snapshot:Keeper_composite_observer.snapshot ->
   execution:execution -> composite_runtime_attention

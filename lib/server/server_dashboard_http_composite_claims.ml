@@ -124,11 +124,16 @@ let composite_execution_receipt_json ~config ~keeper_name =
 let keeper_activation_readiness_json = Server_dashboard_fleet_readiness.keeper_activation_readiness_json
 
 let requires_attention disposition receipt =
-  Option.exists (fun (kind, _) -> Receipt.needs_operator_broadcast kind) disposition
-  || Option.exists (fun code ->
-       Keeper_turn_disposition.requires_attention (Keeper_turn_disposition.of_wire code))
-       (Json_util.get_string_nonempty receipt "terminal_reason_code")
-  || Option.is_some (Json_util.get_string_nonempty (json_member "error" receipt) "kind")
+  match disposition with
+  | Some (_, Receipt.Reason_input_required) -> true
+  | Some _ -> Keeper_status_bridge_blocker.receipt_waits_on_person disposition
+  | None ->
+    (* An older row may have no operator pair. Its error can still warrant
+       inspection, but it cannot name a specific intervention. *)
+    Option.exists (fun code ->
+      Keeper_turn_disposition.requires_attention (Keeper_turn_disposition.of_wire code))
+      (Json_util.get_string_nonempty receipt "terminal_reason_code")
+    || Option.is_some (Json_util.get_string_nonempty (json_member "error" receipt) "kind")
 ;;
 
 let composite_execution_blocked receipt =
@@ -181,7 +186,10 @@ let classify_blocker (disposition : Receipt.operator_disposition option) : Advic
   | None -> Operator
 ;;
 
-type blocker_source = Registry_failure | Execution_receipt
+type blocker_source =
+  | Registry_failure
+  | Execution_receipt
+  | Runtime_fault of Keeper_status_bridge.runtime_blocker_class
 
 type pending_window = {
   idle_since : float;
@@ -239,20 +247,34 @@ let observed_work ~(snapshot : Observer.snapshot) ~registered_at ~receipt =
   | Waiting { rs_head_arrived_at; _ } ->
     let window = pending_window ~snapshot ~registered_at ~head:rs_head_arrived_at ~receipt in
     let overdue = Option.exists
-        (fun w -> snapshot.ts -. w.idle_since >= w.stale_after_s) window
+        (fun w -> w.stale_after_s = 0. ||
+           (snapshot.ts > w.idle_since && snapshot.ts >= w.idle_since +. w.stale_after_s))
+        window
     in
     Advice.Waiting_queued overdue, window
 ;;
 
-let composite_runtime_attention ~(entry : Keeper_registry.registry_entry)
+let blocking_fault ~(meta : Keeper_meta_contract.keeper_meta) (reading : Keeper_status_bridge.runtime_reading) =
+  let attention = Keeper_status_bridge_blocker.attention_of_blocker
+      ~disposition:reading.actions.effective
+      ~wakes_on_its_own:(reading.keepalive_running && not meta.paused)
+      reading.fault
+  in
+  match attention with
+  | Attention_clear | Attention_retrying -> None
+  | Attention_blocked _ ->
+    Option.map (fun fault -> Runtime_fault fault.Keeper_status_bridge.blocker_class) reading.fault
+;;
+
+let composite_runtime_attention ~config ~(entry : Keeper_registry.registry_entry)
       ~(snapshot : Observer.snapshot) ~execution =
   let is_live = snapshot.is_live in
   let fiber_stop_requested = snapshot.fiber_stop_flag in
-  let actions =
-    Keeper_status_bridge.operator_actions
-      ~trace_id:(Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id)
-      ~registry_entry:(Some entry) execution.observation
+  let reading =
+    Keeper_status_bridge.read_runtime ~receipt:execution.observation
+      config entry.meta ~registry_entry:(Some entry)
   in
+  let actions = reading.actions in
   let execution_current = actions.receipt_current in
   let stale_execution_receipt = Option.is_some execution.observation.row && not execution_current in
   let current_receipt =
@@ -266,7 +288,7 @@ let composite_runtime_attention ~(entry : Keeper_registry.registry_entry)
     | Superseded_by_receipt | Unreported ->
       if Option.exists (requires_attention disposition) current_receipt
       then Some Execution_receipt
-      else None
+      else blocking_fault ~meta:entry.meta reading
   in
   let work, window = observed_work ~snapshot ~registered_at:entry.started_at ~receipt:current_receipt in
   let phase = if snapshot.invariants.phase_derivation_agreement then Some snapshot.phase else None in
@@ -278,9 +300,11 @@ let composite_runtime_attention ~(entry : Keeper_registry.registry_entry)
   let state, reason =
     match response with
     | Inspect_effect | Inspect_setup | Inspect_operator_action ->
-      let reason = match disposition with
-        | Some (_, reason) -> Receipt.operator_disposition_reason_to_string reason
-        | None ->
+      let reason = match blocker_source, disposition with
+        | Some (Runtime_fault fault), _ ->
+          Keeper_status_bridge.runtime_blocker_class_to_string fault
+        | _, Some (_, reason) -> Receipt.operator_disposition_reason_to_string reason
+        | _, None ->
           Option.bind current_receipt (fun row -> Json_util.get_string_nonempty row "terminal_reason_code")
           |> Option.value ~default:"runtime_blocked"
       in
@@ -336,6 +360,7 @@ let composite_runtime_attention_json attention ~snapshot =
           (match attention.cra_blocker_source with
            | Some Registry_failure -> "registry_failure"
            | Some Execution_receipt -> "execution_receipt"
+           | Some (Runtime_fault _) -> "runtime_blocker"
            | None when attention.cra_fiber_stop_requested -> "registry_fiber_stop"
            | None when attention.cra_stale_execution_receipt && attention.cra_is_live -> "live_turn"
            | None -> "composite_snapshot") )

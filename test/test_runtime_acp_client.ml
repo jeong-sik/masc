@@ -2759,10 +2759,9 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
     Masc.Keeper_compaction.Provider_counted_window
       { used_tokens = 320_000; limit_tokens = 400_000 }
   in
-  check bool "a counted-window trigger reads back as itself" true
-    (Masc.Keeper_compaction.trigger_of_json
-       (Masc.Keeper_compaction.trigger_to_json counted)
-     = Ok counted);
+  check string "a counted-window trigger keeps both counts"
+    {|{"kind":"provider_counted_window","limit_tokens":400000,"used_tokens":320000}|}
+    (Yojson.Safe.to_string (Masc.Keeper_compaction.trigger_to_json counted));
   (* A resumed session is refused (nothing sent), the fresh retry under the
      placeholder cap [max_int / 2] is refused too: the durable trigger must
      carry the bytes that fresh start sent, never the placeholder cap. *)

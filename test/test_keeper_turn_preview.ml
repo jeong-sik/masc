@@ -748,12 +748,14 @@ let test_original_preparation_is_durable_after_successor () =
         (Server_dashboard_http_keeper_runtime_lens_clock_edges.clock_edge_jsons scan);
       let report_json = Yojson.Safe.Util.(Manifest.public_to_json row
           |> member "decision" |> member "preparation_report") in
-      let report = match Observation.report_of_json report_json with
-        | Ok report -> report | Error detail -> Alcotest.fail detail in
+      let report_member name = Yojson.Safe.Util.member name report_json in
       Alcotest.(check bool) "original execution identity survives durable public projection" true
-        (report.turn_ref=Some turn_ref && report.execution_scope=Some execution_scope
-         && report.boundary=Observation.Returned);
-      (match Preview.preparation_spans report.timeline with
+        (report_member "turn_ref" = Ids.Turn_ref.to_yojson turn_ref
+         && report_member "execution_scope" = Keeper_execution_scope_id.to_json execution_scope
+         && report_member "boundary" = `String "returned");
+      let timeline = match Preview.preparation_timeline_of_json (report_member "scopes") with
+        | Ok timeline -> timeline | Error detail -> Alcotest.fail detail in
+      (match Preview.preparation_spans timeline with
        | [outer; inner] ->
          Alcotest.(check bool) "both failed scopes retain their original lineage" true
            (inner.parent_scope_id=Some outer.scope_id
@@ -767,10 +769,7 @@ let test_original_preparation_is_durable_after_successor () =
       let decision = Manifest.public_projection_of_decision
           (`Assoc ["preparation_report", with_unknown report_json]) in
       Alcotest.(check bool) "report projection removes undeclared fields" true
-        (Yojson.Safe.Util.(decision |> member "preparation_report" |> member "private_probe") = `Null);
-      List.iter (fun malformed -> match Observation.report_of_json malformed with
-        | Error _ -> () | Ok _ -> Alcotest.fail "malformed report was accepted")
-        [with_unknown report_json; `Null]))
+        (Yojson.Safe.Util.(decision |> member "preparation_report" |> member "private_probe") = `Null)))
 ;;
 
 let test_preparation_report_preserves_failure_and_cancellation () =

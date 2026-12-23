@@ -159,46 +159,23 @@ let test_codec () =
     ; notes = [ "partial log" ]
     }
   in
-  (match Activity.of_json (Activity.to_json activity) with
-   | Error reason -> fail reason
-   | Ok decoded ->
-     check bool "identities, contents, lineage and notes round trip" true (decoded = activity));
-  let change_event field value =
-    match Activity.to_json activity with
-    | `Assoc fields ->
-      `Assoc
-        (List.map
-           (fun (key, content) ->
-              if key <> "events"
-              then key, content
-              else
-                ( key
-                , match content with
-                  | `List (`Assoc event :: rest) ->
-                    `List
-                      (`Assoc ((field, value) :: List.remove_assoc field event) :: rest)
-                  | _ -> fail "activity fixture has no event" ))
-           fields)
-    | _ -> fail "activity fixture is not an object"
+  let json = Activity.to_json activity in
+  let event = Yojson.Safe.Util.(json |> member "events" |> index 0) in
+  let facts field =
+    Yojson.Safe.Util.(
+      event
+      |> member field
+      |> to_list
+      |> List.map (fun fact ->
+        fact |> member "memory_id" |> to_string, fact |> member "claim" |> to_string))
   in
-  check
-    bool
-    "unknown kind does not become an empty success"
-    true
-    (Result.is_error (Activity.of_json (change_event "kind" (`String "invented"))));
-  let forged =
-    `List
-      [ `Assoc
-          [ "memory_id", `String (Memory.memory_id old_a)
-          ; "claim", `String "different bytes"
-          ]
-      ]
-  in
-  check
-    bool
-    "claim must match its exact identity"
-    true
-    (Result.is_error (Activity.of_json (change_event "before" forged)))
+  check (list string) "notes" [ "partial log" ]
+    Yojson.Safe.Util.(json |> member "notes" |> to_list |> List.map to_string);
+  check string "kind" "absorbed" Yojson.Safe.Util.(event |> member "kind" |> to_string);
+  check (list (pair string string)) "the removed fact keeps its identity and claim"
+    [ Memory.memory_id old_a, "original a" ] (facts "before");
+  check (list (pair string string)) "its successor keeps its identity and claim"
+    [ Memory.memory_id successor, "combined claim" ] (facts "after")
 ;;
 
 let test_retained_successor () =

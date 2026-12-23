@@ -1,4 +1,3 @@
-open Result.Syntax
 module Memory = Keeper_memory_os_types
 
 type kind =
@@ -305,73 +304,3 @@ let to_json activity =
     ]
 ;;
 
-let of_json json =
-  let open Json_decode_fields in
-  let fact json =
-    let* memory_id = required_string_field json "memory_id" in
-    let* claim = optional_string_field json "claim" in
-    if
-      Memory.is_memory_id memory_id
-      &&
-      match claim with
-      | None -> true
-      | Some text -> String.trim text <> "" && Memory.memory_id_of_claim text = memory_id
-    then Ok { memory_id; claim }
-    else Error "activity claim does not match its memory identity"
-  in
-  let event json =
-    let* identity = required_string_field json "identity" in
-    let* recorded_at = Json_util.require_float json "recorded_at" in
-    let* revision = required_int_field json "revision" in
-    let* token = required_string_field json "kind" in
-    let* kind =
-      match token with
-      | "created" -> Ok Created
-      | "reobserved" -> Ok Reobserved
-      | "revised" -> Ok Revised
-      | "absorbed" -> Ok Absorbed
-      | "retracted" -> Ok Retracted
-      | "removed" -> Ok Removed
-      | "invalidated" -> Ok Invalidated
-      | "relation_unavailable" -> Ok Relation_unavailable
-      | _ -> Error ("unknown memory activity kind: " ^ token)
-    in
-    let* before_rows = required_list_field json "before" in
-    let* before = decode_list "before" fact before_rows in
-    let* after_rows = required_list_field json "after" in
-    let* after = decode_list "after" fact after_rows in
-    let* reason = optional_string_field json "reason" in
-    let complete facts = List.for_all (fun fact -> Option.is_some fact.claim) facts in
-    let shape =
-      match kind with
-      | Created -> before = [] && after <> [] && complete after
-      | Reobserved | Revised | Absorbed ->
-        before <> [] && after <> [] && complete before && complete after
-      | Retracted | Removed | Invalidated ->
-        before <> [] && after = [] && complete before
-      | Relation_unavailable ->
-        before <> []
-        && complete before
-        &&
-        (match reason with
-         | Some text -> String.trim text <> ""
-         | None -> false)
-    in
-    if shape && Float.is_finite recorded_at && recorded_at >= 0. && revision >= 0 && identity <> ""
-    then Ok { identity; recorded_at; revision; kind; before; after; reason }
-    else Error "invalid memory activity clock or identity"
-  in
-  let* limit = required_int_field json "limit" in
-  let* journal_lines = required_int_field json "journal_lines" in
-  let* rows = required_list_field json "events" in
-  let* events = decode_list "events" event rows in
-  let* notes = require_string_list json "notes" in
-  let identities = List.map (fun event -> event.identity) events in
-  if
-    limit > 0
-    && journal_lines >= 0
-    && journal_lines <= limit
-    && List.length (List.sort_uniq String.compare identities) = List.length identities
-  then Ok { limit; journal_lines; events; notes }
-  else Error "invalid memory activity window"
-;;

@@ -272,7 +272,10 @@ val run :
     ({!Keeper_client_tool_outbox.carrier_message}), the history and the goal.
     The retained results are a System message kept out of the file: Claude Code
     never compacts its system prompt, so there they would take the same part of
-    the window after every compaction.
+    the window after every compaction. On a start and on a resume the file holds
+    {!Keeper_client_tool_outbox.standing_notice} instead, which still says
+    that results of earlier calls were waiting once a compaction has summarised
+    them.
 
     A {!Keeper_request_source.Sessionless} input always starts, as
     [Runtime_claude_code.Start_unsaved]: the client saves no transcript of

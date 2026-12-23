@@ -7549,11 +7549,13 @@ let test_original_outbox_result_is_delivered_on_start_and_resume () =
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     let system_path = Filename.concat base_path "outbox-start.txt"
     and start_prompt_path = Filename.concat base_path "outbox-start.json"
+    and resume_system_path = Filename.concat base_path "outbox-resume.txt"
     and prompt_path = Filename.concat base_path "outbox-resume.json" in
     let transmissions = ref [] in
     let on_request_attribution ~runtime_id:_ ~tools:_ ~transmitted =
       transmissions := transmitted :: !transmissions in
     with_fixture_sequence ~first_system_marker:system_path
+      ~second_system_marker:resume_system_path
       ~first_prompt_marker:start_prompt_path ~second_prompt_marker:prompt_path
       [Emit (assistant ~turn_id:"outbox-start" "read original result");
        Emit (result ~turn_id:"outbox-start" "read original result")]
@@ -7584,6 +7586,13 @@ let test_original_outbox_result_is_delivered_on_start_and_resume () =
         check bool "Claude Resume receives exact newer original result" true
           (String_util.contains_substring (In_channel.with_open_bin prompt_path In_channel.input_all)
              "ORIGINAL_RESULT_FOR_CLAUDE_RESUME");
+        (* The client reads this file again once it compacts the conversation. *)
+        let resume_system = In_channel.with_open_bin resume_system_path In_channel.input_all in
+        check bool "the Resume's system file counts the result that waited" true
+          (String_util.contains_substring resume_system
+             "when this system prompt was written: 1.");
+        check bool "the Resume's system file holds no retained result" false
+          (String_util.contains_substring resume_system "ORIGINAL_RESULT_FOR_CLAUDE_RESUME");
         check int "completed Resume acknowledges only its loaded result" 0 (count ())))
 ;;
 
@@ -7709,7 +7718,11 @@ let test_a_start_sends_retained_results_once_ahead_of_its_history () =
        check bool "the history envelope holds no receipt" true (R.carries_none envelope);
        check bool "the history envelope holds the earlier message" true
          (String_util.contains_substring envelope "EARLIER_MESSAGE"));
-    check bool "the system prompt holds no receipt" true (R.carries_none (R.read system_marker)))
+    let system = R.read system_marker in
+    check bool "the system prompt holds no receipt" true (R.carries_none system);
+    check bool "the system prompt counts the results that waited" true
+      (String_util.contains_substring system "when this system prompt was written: 6."
+       && String_util.contains_substring system "do not repeat a completed effect"))
 ;;
 
 (* #49634: retained receipts outgrew the window and every request was refused.

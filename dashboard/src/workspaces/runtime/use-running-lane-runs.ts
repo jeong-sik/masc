@@ -56,6 +56,40 @@ export function readRunningLaneRuns(): Observed<LaneRunsResponse> {
   return resourceCache.observeKeepingLastValue<LaneRunsResponse>(RUNNING_LANE_RUNS_KEY).value
 }
 
+/**
+ * Reads the entry `key` again when a run registry changes, and after the
+ * stream was cut or resynced. A reconnect has already dropped every cached
+ * read; a resync has not, and a read inside the TTL would answer from the
+ * cache.
+ */
+export function followRunRegistry(epoch: number, key: string, reread: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const rereadSoon = () => {
+    if (timer !== null) return
+    timer = setTimeout(() => {
+      timer = null
+      if (isEpochCurrent(epoch)) reread()
+    }, REREAD_PAUSE_MS)
+  }
+  const mayHaveMissed = () => {
+    if (!isEpochCurrent(epoch)) return
+    resourceCache.invalidateKey(key)
+    reread()
+  }
+  const unsubFrames = subscribeObserverFrames((frame) => {
+    if (!isEpochCurrent(epoch)) return
+    if (extractObserverTopics(frame).includes(RUN_REGISTRY_CHANGED_TOPIC)) rereadSoon()
+  })
+  const unsubReconnect = subscribeObserverReconnect(mayHaveMissed)
+  const unsubResync = subscribeObserverResync(mayHaveMissed)
+  return () => {
+    if (timer !== null) clearTimeout(timer)
+    unsubFrames()
+    unsubReconnect()
+    unsubResync()
+  }
+}
+
 /** Reads the open runs on mount and again when a run registry changes. */
 export function useRunningLaneRuns(): Observed<LaneRunsResponse> {
   const epoch = sessionEpoch.value
@@ -64,34 +98,7 @@ export function useRunningLaneRuns(): Observed<LaneRunsResponse> {
   useEffect(() => {
     if (!canRead) return undefined
     void loadRunningLaneRuns('mount')
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const rereadSoon = () => {
-      if (timer !== null) return
-      timer = setTimeout(() => {
-        timer = null
-        if (isEpochCurrent(epoch)) void loadRunningLaneRuns('sse')
-      }, REREAD_PAUSE_MS)
-    }
-    // A reconnect or resync may have missed a change: read again. A
-    // reconnect has already dropped every cached read; a resync has not, and
-    // a read inside the TTL would answer from the cache.
-    const reread = () => {
-      if (!isEpochCurrent(epoch)) return
-      resourceCache.invalidateKey(RUNNING_LANE_RUNS_KEY)
-      void loadRunningLaneRuns('sse')
-    }
-    const unsubFrames = subscribeObserverFrames((frame) => {
-      if (!isEpochCurrent(epoch)) return
-      if (extractObserverTopics(frame).includes(RUN_REGISTRY_CHANGED_TOPIC)) rereadSoon()
-    })
-    const unsubReconnect = subscribeObserverReconnect(reread)
-    const unsubResync = subscribeObserverResync(reread)
-    return () => {
-      if (timer !== null) clearTimeout(timer)
-      unsubFrames()
-      unsubReconnect()
-      unsubResync()
-    }
+    return followRunRegistry(epoch, RUNNING_LANE_RUNS_KEY, () => { void loadRunningLaneRuns('sse') })
   }, [epoch, canRead])
 
   return readRunningLaneRuns()

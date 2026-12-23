@@ -16,7 +16,7 @@
  *   and the metrics (GraphQL Query.runtimeMetrics) are Admin reads (operator-accounts-read.ts), so a member
  *   has the now tab alone.
  * - Keys and CLI logins are not managed here: a member's own in Account →
- *   모델 계정, the host's in Settings → Providers & Models (credentialsPath).
+ *   모델 계정, the shared ones on the Models screen (credentialsPath).
  */
 
 import { html } from '../../lib/html'
@@ -398,10 +398,10 @@ const QUOTAS_VIEW_LABEL: Readonly<Record<QuotasView, string>> = {
   usage: '사용량',
 }
 
-/** Where this session manages provider credentials: an Admin the host's keys
- *  in Settings, a member their own in Account. */
+/** Where this session signs in again or changes a key: an Admin the shared
+ *  accounts, a member their own. */
 function credentialsPath(session: AuthSession): string {
-  return canAccessAdmin(session) ? `${ROUTE.settings}?section=providers` : ROUTE.accountProviders
+  return canAccessAdmin(session) ? ROUTE.models : ROUTE.accountProviders
 }
 
 /** The accounts part of the overview. The account drawer joins the accounts
@@ -460,7 +460,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const canManagePersonal = canAccessMemberWorkspace(session)
   const canManageHost = canAccessAdmin(session)
-  const adminLocked = !canManageHost
   const canManageProviders = canManagePersonal
 
   // Pulse reads the runtime document keeping its last value and Lanes does
@@ -626,7 +625,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       unsubReconnect()
       unsubResync()
     }
-  }, [providerDays, session.kind, epoch, adminLocked])
+  }, [providerDays, session.kind, epoch, canManageHost])
 
   const resolvedData = resolvedObs.kind === 'value' ? resolvedObs.data : null
   useEffect(() => {
@@ -656,7 +655,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       setClockLooks((looks) => looks + 1)
     }, delayMs)
     return () => window.clearTimeout(timer)
-  }, [restEnds, clockLooks, providerDays, session.kind, epoch, adminLocked])
+  }, [restEnds, clockLooks, providerDays, session.kind, epoch, canManageHost])
   const accountEmails = useMemo(
     () => new Map<string, SetupAccountEmail>(
       hostInventoryObs.kind === 'value' && Array.isArray(hostInventoryObs.data.account_emails)
@@ -769,7 +768,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       ${view === 'now' && html`
         <${QuotasNowView}
           overview=${overview}
-          canManageHost=${!adminLocked}
+          canManageHost=${canManageHost}
           onNavigate=${props.onNavigate}
         />
       `}
@@ -780,7 +779,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
           hive=${hiveObs}
           nowUnix=${nowUnix}
           canManageProviders=${canManageProviders}
-          adminLocked=${adminLocked}
           credentialsHref=${credentialsHref}
           onInspect=${props.onInspect}
           onNavigate=${props.onNavigate}

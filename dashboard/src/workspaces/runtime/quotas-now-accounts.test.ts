@@ -248,7 +248,7 @@ describe('the now tab accounts by standing', () => {
     expect(host.querySelector('[data-testid="qo-now-no-lane-keeper-only"]')).not.toBeNull()
   })
 
-  it('links a missing or refused key to that account in the settings, and no other block', () => {
+  it('sends a missing or a refused key to the Models screen, and no other block', () => {
     const onNavigate = vi.fn()
     const rows = [
       account('nokey', standingOf('blocked_account', 'key_missing')),
@@ -257,20 +257,20 @@ describe('the now tab accounts by standing', () => {
       account('down', standingOf('blocked', 'connection')),
     ]
     draw(propsFor(rows, [declaredLane(rows)], [], { onNavigate }))
-    const link = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="qo-now-account-settings-${id}"]`)
+    const link = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="qo-now-account-fix-${id}"]`)
 
     expect(link('nokey')).not.toBeNull()
     expect(link('refused')).not.toBeNull()
     expect(link('payment')).toBeNull()
     expect(link('down')).toBeNull()
     act(() => link('refused')!.click())
-    expect(onNavigate).toHaveBeenCalledWith(`${ROUTE.settings}?key=providers.refused`)
+    expect(onNavigate).toHaveBeenCalledWith(ROUTE.models)
   })
 
-  it('shows no settings link to a session that cannot edit the host config', () => {
+  it('shows no such link to a session that cannot change the shared accounts', () => {
     const rows = [account('nokey', standingOf('blocked_account', 'key_missing'))]
     draw(propsFor(rows, [declaredLane(rows)], [], { canManageHost: false }))
-    expect(host.querySelector('[data-testid^="qo-now-account-settings-"]')).toBeNull()
+    expect(host.querySelector('[data-testid^="qo-now-account-fix-"]')).toBeNull()
   })
 
   it('says when a blocked account last failed', () => {

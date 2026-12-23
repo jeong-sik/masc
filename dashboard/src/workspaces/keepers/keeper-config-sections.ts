@@ -248,8 +248,8 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
             <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
           `}
           ${key === 'runtime.assignments.runtime' && html`
-            <a href=${`#${ROUTE.settings}?section=routing`} target="_blank" rel="noopener">
-              ${resolveCopy({ ko: '워크스페이스 라우팅 설정 ↗', en: 'Workspace routing settings ↗' })}
+            <a href=${`#${ROUTE.models}`} target="_blank" rel="noopener">
+              ${resolveCopy({ ko: '모델 순서 보기 ↗', en: 'Model orders ↗' })}
             </a>
           `}
           ${key === 'keeper.board_interests' && html`

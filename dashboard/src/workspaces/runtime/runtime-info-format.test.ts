@@ -239,8 +239,7 @@ describe('runtime info clarity surfaces', () => {
     openAccountDrawer(enriched!, {
       nowUnix: NOW,
       canManageProviders: true,
-      adminLocked: false,
-      credentialsHref: '/settings',
+      credentialsHref: '/models',
       onInspect,
       onNavigate: vi.fn(),
     })
@@ -260,7 +259,6 @@ describe('runtime info clarity surfaces', () => {
     expect(runtimesEl.textContent).not.toContain('설정됨')
     expect(runtimesEl.textContent).toContain('제공사 응답 시간 초과')
 
-    expect(view.getByText('Open Config Key')).not.toBeNull()
     expect(view.container.querySelectorAll('.rt-impact-group')).toHaveLength(3)
     expect(view.container.querySelector('.rt-impact-chips .kb-chip')?.textContent).toContain('alpha-keeper')
   })
@@ -279,8 +277,7 @@ describe('runtime info clarity surfaces', () => {
     openAccountDrawer(enriched!, {
       nowUnix: NOW,
       canManageProviders: true,
-      adminLocked: false,
-      credentialsHref: '/settings',
+      credentialsHref: '/models',
       onInspect,
       onNavigate: vi.fn(),
     })

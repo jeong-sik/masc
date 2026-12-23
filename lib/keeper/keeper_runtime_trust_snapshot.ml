@@ -639,6 +639,7 @@ let project_turn ~meta (raw : _ raw_observations) =
     @ [ "approval_queue_state", raw.pending_approval_projection.state
       ; "approval", approval
       ; "execution", execution_summary_json ~meta ~turn:raw.turn ~receipt_row:raw.receipt_row
+      ; "turn_issue", Json_util.string_opt_to_json (Option.map Turn.issue_to_wire raw.turn.issue)
       ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
       ; "latest_next_action", Json_util.string_opt_to_json next_action
       ]

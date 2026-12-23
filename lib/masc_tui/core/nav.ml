@@ -28,9 +28,9 @@ type keepers_fleet_mode =
   | Fleet_personal
 
 type runtime_tab =
-  | Runtime_models
+  | Runtime_quotas_credits
   | Runtime_efficiency_spend
-  | Runtime_job_runs
+  | Runtime_failover_lanes
   | Runtime_tools_usage
   | Runtime_connectors
   | Runtime_addons_browser
@@ -61,6 +61,8 @@ type inspector =
 
 type settings_tab =
   | Settings_general_ui
+  | Settings_providers_models
+  | Settings_routing_failover
   | Settings_keepers_companies
   | Settings_sandbox_ssh
   | Settings_voice_integrations
@@ -92,10 +94,23 @@ type inline_action_kind =
   | Goal_confirmation_proof
   | Memory_act_form
   | Wiki_edit_form
+  | Runtime_assign_form
+  | Setup_account_key_form
+  | Setup_login_start_form
   | Board_comment of { post_id : string; parent_id : string option }
   | Github_token_form of string
   | Code_finder_form
   | Code_search_form
+  | Runtime_lane_create
+  | Runtime_lane_edit of {
+      lane_id : string;
+      exact_output : bool;
+      opened_revision : string option;
+    }
+  | Runtime_lane_delete of {
+      lane_id : string;
+      opened_revision : string option;
+    }
   | Task_create_form
   | Task_transition_form of { task_id : string }
   | Task_link_goal of { task_id : string }
@@ -138,6 +153,8 @@ type inline_action_kind =
   | Prompt_override_form of { key : string }
   | Preset_create_form
   | Runtime_param_set_form of { param_key : string }
+  | Default_route_edit
+  | Lane_rename_form of { lane : string }
   | Addon_decl_form of {
       file_name : string;
       mode : [ `Create | `Save ];
@@ -307,35 +324,35 @@ let prev_keepers_fleet_mode = function
 
 let all_runtime_tabs =
   [
-    Runtime_models;
+    Runtime_quotas_credits;
     Runtime_efficiency_spend;
-    Runtime_job_runs;
+    Runtime_failover_lanes;
     Runtime_tools_usage;
     Runtime_connectors;
     Runtime_addons_browser;
   ]
 
 let runtime_tab_label = function
-  | Runtime_models -> Say.make ~ko:"모델" ~en:"Models"
+  | Runtime_quotas_credits -> Say.make ~ko:"할당 · 크레딧" ~en:"Quotas & Credits"
   | Runtime_efficiency_spend -> Say.make ~ko:"효율 · 지출" ~en:"Efficiency & Spend"
-  | Runtime_job_runs -> Say.make ~ko:"내부 작업 기록" ~en:"Internal job runs"
+  | Runtime_failover_lanes -> Say.make ~ko:"페일오버 레인" ~en:"Failover Lanes"
   | Runtime_tools_usage -> Say.make ~ko:"도구 · 사용량" ~en:"Tools & Usage"
   | Runtime_connectors -> Say.make ~ko:"커넥터 · 클라이언트" ~en:"Connectors"
   | Runtime_addons_browser -> Say.make ~ko:"애드온 · 브라우저" ~en:"Addons & Browser"
 
 let next_runtime_tab = function
-  | Runtime_models -> Runtime_efficiency_spend
-  | Runtime_efficiency_spend -> Runtime_job_runs
-  | Runtime_job_runs -> Runtime_tools_usage
+  | Runtime_quotas_credits -> Runtime_efficiency_spend
+  | Runtime_efficiency_spend -> Runtime_failover_lanes
+  | Runtime_failover_lanes -> Runtime_tools_usage
   | Runtime_tools_usage -> Runtime_connectors
   | Runtime_connectors -> Runtime_addons_browser
-  | Runtime_addons_browser -> Runtime_models
+  | Runtime_addons_browser -> Runtime_quotas_credits
 
 let prev_runtime_tab = function
-  | Runtime_models -> Runtime_addons_browser
-  | Runtime_efficiency_spend -> Runtime_models
-  | Runtime_job_runs -> Runtime_efficiency_spend
-  | Runtime_tools_usage -> Runtime_job_runs
+  | Runtime_quotas_credits -> Runtime_addons_browser
+  | Runtime_efficiency_spend -> Runtime_quotas_credits
+  | Runtime_failover_lanes -> Runtime_efficiency_spend
+  | Runtime_tools_usage -> Runtime_failover_lanes
   | Runtime_connectors -> Runtime_tools_usage
   | Runtime_addons_browser -> Runtime_connectors
 
@@ -397,6 +414,8 @@ let prev_keeper_tab = function
 let all_settings_tabs =
   [
     Settings_general_ui;
+    Settings_providers_models;
+    Settings_routing_failover;
     Settings_keepers_companies;
     Settings_sandbox_ssh;
     Settings_voice_integrations;
@@ -405,13 +424,17 @@ let all_settings_tabs =
 
 let settings_tab_label = function
   | Settings_general_ui -> Say.make ~ko:"일반 · UI" ~en:"General & UI"
+  | Settings_providers_models -> Say.make ~ko:"프로바이더 · 모델" ~en:"Providers & Models"
+  | Settings_routing_failover -> Say.make ~ko:"라우팅 · 페일오버" ~en:"Routing & Failover"
   | Settings_keepers_companies -> Say.make ~ko:"키퍼 · 회사" ~en:"Keepers & Companies"
   | Settings_sandbox_ssh -> Say.make ~ko:"샌드박스 · SSH" ~en:"Sandbox & SSH"
   | Settings_voice_integrations -> Say.make ~ko:"음성 · 연동" ~en:"Voice & Integrations"
   | Settings_board_memory_candle -> Say.make ~ko:"보드 · 기억 · 캔들" ~en:"Board, Memory & Candle"
 
 let next_settings_tab = function
-  | Settings_general_ui -> Settings_keepers_companies
+  | Settings_general_ui -> Settings_providers_models
+  | Settings_providers_models -> Settings_routing_failover
+  | Settings_routing_failover -> Settings_keepers_companies
   | Settings_keepers_companies -> Settings_sandbox_ssh
   | Settings_sandbox_ssh -> Settings_voice_integrations
   | Settings_voice_integrations -> Settings_board_memory_candle
@@ -419,7 +442,9 @@ let next_settings_tab = function
 
 let prev_settings_tab = function
   | Settings_general_ui -> Settings_board_memory_candle
-  | Settings_keepers_companies -> Settings_general_ui
+  | Settings_providers_models -> Settings_general_ui
+  | Settings_routing_failover -> Settings_providers_models
+  | Settings_keepers_companies -> Settings_routing_failover
   | Settings_sandbox_ssh -> Settings_keepers_companies
   | Settings_voice_integrations -> Settings_sandbox_ssh
   | Settings_board_memory_candle -> Settings_voice_integrations
@@ -469,9 +494,9 @@ let equal_keepers_fleet_mode a b =
   Int.equal (keepers_fleet_mode_index a) (keepers_fleet_mode_index b)
 
 let runtime_tab_index = function
-  | Runtime_models -> 0
+  | Runtime_quotas_credits -> 0
   | Runtime_efficiency_spend -> 1
-  | Runtime_job_runs -> 2
+  | Runtime_failover_lanes -> 2
   | Runtime_tools_usage -> 3
   | Runtime_connectors -> 4
   | Runtime_addons_browser -> 5
@@ -515,10 +540,12 @@ let equal_inspector a b =
 
 let settings_tab_index = function
   | Settings_general_ui -> 0
-  | Settings_keepers_companies -> 1
-  | Settings_sandbox_ssh -> 2
-  | Settings_voice_integrations -> 3
-  | Settings_board_memory_candle -> 4
+  | Settings_providers_models -> 1
+  | Settings_routing_failover -> 2
+  | Settings_keepers_companies -> 3
+  | Settings_sandbox_ssh -> 4
+  | Settings_voice_integrations -> 5
+  | Settings_board_memory_candle -> 6
 
 let equal_settings_tab a b =
   Int.equal (settings_tab_index a) (settings_tab_index b)
@@ -556,6 +583,9 @@ let inline_action_tag = function
   | Github_token_form _ -> 11
   | Code_finder_form -> 12
   | Code_search_form -> 13
+  | Runtime_lane_create -> 14
+  | Runtime_lane_edit _ -> 15
+  | Runtime_lane_delete _ -> 16
   | Task_create_form -> 17
   | Task_transition_form _ -> 18
   | Task_link_goal _ -> 19
@@ -577,6 +607,8 @@ let inline_action_tag = function
   | Prompt_override_form _ -> 35
   | Preset_create_form -> 36
   | Runtime_param_set_form _ -> 37
+  | Default_route_edit -> 38
+  | Lane_rename_form _ -> 40
   | Addon_decl_form _ -> 42
   | Addon_act_form _ -> 43
   | Browser_interact_form _ -> 44
@@ -584,6 +616,9 @@ let inline_action_tag = function
   | Goal_confirmation_proof -> 46
   | Memory_act_form -> 47
   | Wiki_edit_form -> 48
+  | Runtime_assign_form -> 50
+  | Setup_account_key_form -> 51
+  | Setup_login_start_form -> 52
   | Discord_reply_form _ -> 53
   | Ma_provider_login_form -> 54
   | Ma_provider_key_add_form -> 55
@@ -606,6 +641,9 @@ let equal_inline_action_kind a b =
     | Goal_confirmation_proof, Goal_confirmation_proof
     | Memory_act_form, Memory_act_form
     | Wiki_edit_form, Wiki_edit_form
+    | Runtime_assign_form, Runtime_assign_form
+    | Setup_account_key_form, Setup_account_key_form
+    | Setup_login_start_form, Setup_login_start_form
     | Ma_provider_login_form, Ma_provider_login_form
     | Ma_provider_key_add_form, Ma_provider_key_add_form
     | Ma_keeper_create_form, Ma_keeper_create_form
@@ -613,6 +651,8 @@ let equal_inline_action_kind a b =
     | Code_search_form, Code_search_form
     | Skill_create_form, Skill_create_form
     | Preset_create_form, Preset_create_form
+    | Default_route_edit, Default_route_edit
+    | Runtime_lane_create, Runtime_lane_create
     | Task_create_form, Task_create_form
     | Addon_attach_form, Addon_attach_form ->
         true
@@ -645,6 +685,7 @@ let equal_inline_action_kind a b =
         String.equal x.key y.key
     | Runtime_param_set_form x, Runtime_param_set_form y ->
         String.equal x.param_key y.param_key
+    | Lane_rename_form x, Lane_rename_form y -> String.equal x.lane y.lane
     | Addon_decl_form x, Addon_decl_form y ->
         String.equal x.file_name y.file_name
         && (match (x.mode, y.mode) with
@@ -662,6 +703,13 @@ let equal_inline_action_kind a b =
     | Board_comment x, Board_comment y ->
         String.equal x.post_id y.post_id
         && Option.equal String.equal x.parent_id y.parent_id
+    | Runtime_lane_edit x, Runtime_lane_edit y ->
+        String.equal x.lane_id y.lane_id
+        && Bool.equal x.exact_output y.exact_output
+        && Option.equal String.equal x.opened_revision y.opened_revision
+    | Runtime_lane_delete x, Runtime_lane_delete y ->
+        String.equal x.lane_id y.lane_id
+        && Option.equal String.equal x.opened_revision y.opened_revision
     | Task_transition_form x, Task_transition_form y ->
         String.equal x.task_id y.task_id
     | Task_link_goal x, Task_link_goal y ->
@@ -710,6 +758,9 @@ let equal_inline_action_kind a b =
       | Goal_confirmation_proof
       | Memory_act_form
       | Wiki_edit_form
+      | Runtime_assign_form
+      | Setup_account_key_form
+      | Setup_login_start_form
       | Ma_provider_login_form
       | Ma_provider_key_add_form
       | Ma_provider_key_replace_form _
@@ -733,9 +784,14 @@ let equal_inline_action_kind a b =
       | Prompt_override_form _
       | Preset_create_form
       | Runtime_param_set_form _
+      | Default_route_edit
+      | Lane_rename_form _
       | Addon_decl_form _
       | Addon_act_form _
       | Browser_interact_form _
+      | Runtime_lane_create
+      | Runtime_lane_edit _
+      | Runtime_lane_delete _
       | Task_create_form
       | Task_transition_form _
       | Task_link_goal _
@@ -1049,8 +1105,8 @@ let all_menu_items =
     };
     {
       section = Sec_runtime;
-      target = Menu_runtime Runtime_models;
-      label = runtime_tab_label Runtime_models;
+      target = Menu_runtime Runtime_quotas_credits;
+      label = runtime_tab_label Runtime_quotas_credits;
       shortcut = None;
     };
     {
@@ -1061,8 +1117,8 @@ let all_menu_items =
     };
     {
       section = Sec_runtime;
-      target = Menu_runtime Runtime_job_runs;
-      label = runtime_tab_label Runtime_job_runs;
+      target = Menu_runtime Runtime_failover_lanes;
+      label = runtime_tab_label Runtime_failover_lanes;
       shortcut = None;
     };
     {
@@ -1165,9 +1221,9 @@ let menu_item_index = function
   | Menu_keeper_tab Keeper_work_sandbox -> 15
   | Menu_keeper_tab Keeper_config -> 16
   | Menu_keeper_tab Keeper_identity -> 17
-  | Menu_runtime Runtime_models -> 18
+  | Menu_runtime Runtime_quotas_credits -> 18
   | Menu_runtime Runtime_efficiency_spend -> 19
-  | Menu_runtime Runtime_job_runs -> 20
+  | Menu_runtime Runtime_failover_lanes -> 20
   | Menu_runtime Runtime_tools_usage -> 21
   | Menu_runtime Runtime_connectors -> 22
   | Menu_runtime Runtime_addons_browser -> 23

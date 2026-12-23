@@ -5,12 +5,12 @@
     carries (one argument by position, the fields of an inline record by
     label), and returns the next model with the commands to run.
 
-    Here: the commands for Lane Add-ons and the browser lane.
+    Here: the commands for lanes, Lane Add-ons and the browser lane.
 
     The grouping follows the command names and is no rule about what a function
     does. The arms moved:
 
-    [Addon], [Browser].
+    [Lane], [Addon], [Browser].
 
     [execute_slash] reaches these arms only after
     [Rbac_policy.decide_slash_parsed] allowed the command. No function here
@@ -22,6 +22,9 @@
 
 open Masc_tui_core
 open Masc_tui_keymap
+
+val lane :
+  now:Clock.Mono.t -> Model.t -> Slash.lane_action -> Model.t * Cmd.t list
 
 val addon :
   now:Clock.Mono.t -> Model.t -> Slash.addon_action -> Model.t * Cmd.t list

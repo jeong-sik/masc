@@ -1,7 +1,6 @@
 /**
  * Where a key is pasted: for a service, for another key of an account, and beside the address of a server of one's own.
- * The field is the only place that holds a key, and it is emptied as the key is sent. One that was not taken comes back
- * to it where the form is told so.
+ * The field is the only place that holds a key, and it is emptied as the key is sent.
  */
 
 import { useEffect, useId, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
@@ -51,8 +50,7 @@ export interface KeyFormProps {
   readonly press: string
   /** The words of the button while the key is out. */
   readonly waits: string
-  /** With `false` the key comes back to the field, to be sent once more. */
-  readonly onKey: (key: string) => Promise<boolean> | void
+  readonly onKey: (key: string) => void
 }
 
 export function KeyForm({ outcome, isWaiting, page, press, waits, onKey }: KeyFormProps) {
@@ -66,12 +64,6 @@ export function KeyForm({ outcome, isWaiting, page, press, waits, onKey }: KeyFo
   useEffect(() => { input.current?.focus() }, [])
   // The key went with the request, so whatever came of it, the next one goes into the same field.
   useEffect(() => { if (outcome !== null) comeBack(form.current, input.current) }, [outcome])
-  const send = async (key: string) => {
-    if (await onKey(key) !== false || !input.current) return
-    input.current.value = key
-    // Another one that is pasted takes its place.
-    input.current.select()
-  }
   return html`
     <form
       ref=${form} className="mdl-key-form" autoComplete="off"
@@ -81,7 +73,7 @@ export function KeyForm({ outcome, isWaiting, page, press, waits, onKey }: KeyFo
         const key = takeKey(input.current)
         setEmpty(key === '')
         if (key === '') input.current?.focus()
-        else void send(key)
+        else onKey(key)
       }}
     >
       <div className="mdl-key-line">

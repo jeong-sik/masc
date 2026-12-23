@@ -33,7 +33,3 @@ val read :
 
 val clear : ('key, 'value) t -> unit
 (** Close idle readers and retire concurrent checkouts on return. *)
-
-val data_version : Sqlite3.db -> (int, string) result
-(** Compare only on a single connection. Its own commits do not increment
-    this value. *)

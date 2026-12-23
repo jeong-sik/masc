@@ -295,7 +295,7 @@ let test_help_context_first_and_filter () =
 (* --- 2. Slash Commands Tests --- *)
 
 let test_slash_37_commands () =
-  Alcotest.(check int) "exactly 44 slash commands" 44 (List.length Slash.all);
+  Alcotest.(check int) "exactly 45 slash commands" 45 (List.length Slash.all);
   let cases =
     [
       ("/account", Slash.Account);
@@ -306,7 +306,7 @@ let test_slash_37_commands () =
       ("/runtime", Slash.Runtime);
       ("/infra", Slash.Infra);
       ("/keeper alpha", Slash.Keeper (Some "alpha"));
-      ("/model", Slash.Model);
+      ("/model sonnet", Slash.Model (Some "sonnet"));
       ("/config cache_ttl", Slash.Config (Some "cache_ttl"));
       ("/incidents", Slash.Incidents);
       ("/jump", Slash.Jump);
@@ -376,6 +376,21 @@ let test_slash_37_commands () =
       );
       ("/preset restore baseline", Slash.Preset (Slash.Preset_restore "baseline"));
       ("/preset delete old", Slash.Preset (Slash.Preset_delete "old"));
+      ( "/lane create fast slot-a,slot-b",
+        Slash.Lane
+          (Slash.Lane_create { lane = "fast"; runtime_ids = [ "slot-a"; "slot-b" ] }) );
+      ("/lane remove fast", Slash.Lane (Slash.Lane_remove "fast"));
+      ( "/lane rename fast turbo",
+        Slash.Lane (Slash.Lane_rename { lane = "fast"; to_lane = "turbo" }) );
+      ( "/lane exact-move verifier slot-b first",
+        Slash.Lane
+          (Slash.Lane_exact_move
+             { lane_id = "verifier"; runtime_id = "slot-b"; direction = `First }) );
+      ("/lane run run-42", Slash.Lane (Slash.Lane_run_inspect "run-42"));
+      ("/lane raw-preview", Slash.Lane Slash.Lane_raw_preview);
+      ( "/lane concurrency glm-coding.glm-5.3-flash 4",
+        Slash.Lane (Slash.Lane_api_concurrency
+          { runtime_id = "glm-coding.glm-5.3-flash"; max_concurrent = 4 }) );
       ( "/addon attach /tmp/manifest.toml run-1 {\"k\":1}",
         Slash.Addon
           (Slash.Addon_attach
@@ -436,10 +451,16 @@ let test_slash_37_commands () =
     (List.mem "/prompt param-set" (Slash.complete ~prefix:"/prompt p"));
   Alcotest.(check bool) "/preset completion lists restore" true
     (List.mem "/preset restore" (Slash.complete ~prefix:"/preset r"));
+  Alcotest.(check bool) "/lane completion lists exact-move" true
+    (List.mem "/lane exact-move" (Slash.complete ~prefix:"/lane exact-m"));
   Alcotest.(check bool) "/addon completion lists attach" true
     (List.mem "/addon attach" (Slash.complete ~prefix:"/addon at"));
   Alcotest.(check bool) "/browser completion lists interact" true
     (List.mem "/browser interact" (Slash.complete ~prefix:"/browser in"));
+  Alcotest.(check bool) "/lane bogus rejected" true
+    (match Slash.parse "/lane bogus" with
+    | Error (Slash.Invalid_argument _) -> true
+    | Ok _ | Error _ -> false);
   Alcotest.(check bool) "/addon bogus rejected" true
     (match Slash.parse "/addon bogus" with
     | Error (Slash.Invalid_argument _) -> true

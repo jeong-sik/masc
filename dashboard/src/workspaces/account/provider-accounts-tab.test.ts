@@ -705,8 +705,9 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
       expect(seenUrls.some((u) => graphqlOperation(u) === 'ProviderAccountsReadQuery')).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
-    // The personal tab reads no shared account: those are on the Models screen.
+    // The personal tab holds no host inventory: that is Settings → Providers & Models.
     expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
   })
 
@@ -829,7 +830,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     ]).ok).toBe(false)
   })
 
-  it('leads only Admins to the shared accounts on the Models screen', async () => {
+  it('shows the host providers settings cross-link only to Admins and navigates to /settings/providers', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const operation = graphqlOperation(url, init)
@@ -846,13 +847,13 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
     render(html`<${ProviderAccountsTab} onNavigate=${onNavigate} />`, { container })
     const link = await vi.waitFor(() => {
-      const btn = container.querySelector<HTMLButtonElement>('[data-testid="goto-models"]')
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="goto-host-providers-settings"]')
       expect(btn).not.toBeNull()
       return btn!
     })
     expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
     link.click()
-    expect(onNavigate).toHaveBeenCalledWith('/models')
+    expect(onNavigate).toHaveBeenCalledWith('/settings/providers')
 
     render(null, { container })
     resourceCache.clearAll()
@@ -861,6 +862,6 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
     })
-    expect(container.querySelector('[data-testid="goto-models"]')).toBeNull()
+    expect(container.querySelector('[data-testid="goto-host-providers-settings"]')).toBeNull()
   })
 })

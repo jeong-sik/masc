@@ -427,7 +427,7 @@ credential 을 확인하므로 다른 요청처럼 센다
 | 그룹 | Prefix | 모듈 | 예시 경로 |
 |------|--------|------|----------|
 | Frontend | `/`, `/health` | `_frontend` | `GET /health`, `GET /.well-known/agent.json` |
-| Dashboard | `/api/v1/dashboard/*` | `_dashboard` | `GET /api/v1/dashboard/shell` |
+| Dashboard | `/api/v1/dashboard/*` | `_dashboard` | `GET /api/v1/dashboard/transport-health` |
 | Workspace | `/api/v1/workspace/*`, `/api/v1/git/*` | `_workspace` | `GET /api/v1/workspace/tree` |
 | Provider Runs | `/api/v1/providers`, `/api/v1/models/*` | `_provider_runs` | `GET /api/v1/providers` |
 | Runtime | `/api/v1/runtime/*` | `_dashboard` / `_activity` | `GET /api/v1/runtime/resolved` |

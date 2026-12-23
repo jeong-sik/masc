@@ -140,6 +140,9 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Model.Palette_discord_replies _ ->
           Say.resolve lang
             (Say.make ~ko:"답장할 Discord 원본 선택" ~en:"Select a Discord message to reply to")
+      | Model.Palette_models ->
+          Say.resolve lang
+            (Say.make ~ko:"Ctrl+L · 런타임 · 모델 선택" ~en:"Ctrl+L · Runtime / Model Picker")
     in
     let inner =
       Card.draw ~cache grid ~rect:modal_r ~theme
@@ -187,7 +190,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (match model.palette.mode with
                | Model.Palette_discord_replies _ ->
                    Say.make ~ko:"작성자, 본문, 원본 ID 검색" ~en:"Search author, message, or source ID"
-               | Model.Palette_commands | Model.Palette_keepers ->
+               | Model.Palette_commands | Model.Palette_keepers | Model.Palette_models ->
                    Say.make ~ko:"검색어 입력 (워크스페이스, 키퍼, 목표, 설정, /명령)..."
                      ~en:"Fuzzy search workspaces, keepers, goals, settings, /commands...")
           in
@@ -215,7 +218,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         inner.h >= 4
         && (match model.palette.mode with
             | Model.Palette_discord_replies _ -> false
-            | Model.Palette_commands | Model.Palette_keepers -> true)
+            | Model.Palette_commands | Model.Palette_keepers | Model.Palette_models -> true)
       in
       if show_mode_bar then begin
         let mode_y = inner.y + 1 in
@@ -226,6 +229,8 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             , Say.resolve lang (Say.make ~ko:"^K 명령·전체" ~en:"^K Commands") );
             ( Model.Palette_keepers
             , Say.resolve lang (Say.make ~ko:"^G 키퍼" ~en:"^G Keepers") );
+            ( Model.Palette_models
+            , Say.resolve lang (Say.make ~ko:"^L 모델" ~en:"^L Models") );
           ]
         in
         let mx = ref q_left in
@@ -288,6 +293,24 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          title = k.name;
                          meta = Printf.sprintf "%s · %s" k.company k.runtime_id;
                          tone = Some tone;
+                       })
+          | Model.Palette_models ->
+              Update_nav.palette_filtered_models model
+              |> List.mapi (fun idx (r : Wire_runtime.runtime_option) ->
+                     let def = if r.is_default then " [default]" else "" in
+                     let mdl =
+                       match r.model with Some s -> s | None -> r.provider
+                     in
+                     Palette_item
+                       {
+                         selectable_idx = Some idx;
+                         badge = r.provider;
+                         title = r.id ^ def;
+                         meta = mdl;
+                         tone =
+                           Some
+                             (if r.is_default then Theme.Status_ok
+                              else Theme.Status_active);
                        })
         in
         if rows = [] then

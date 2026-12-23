@@ -2,12 +2,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchConfigSchemaApi, postConfigPatchApi, type ConfigFieldSpec } from '../../api/config-schema'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
-import { resourceCache } from '../../core/resource-cache'
 import { err, ok } from '../../lib/result'
-import { makeSignedInSession } from '../../test-support/auth-session'
-import { makeExample } from '../../test-support/model-settings'
 import { CreateKeeperModal } from './create-keeper-modal'
 
 vi.mock('../../api/config-schema', async (importOriginal) => ({
@@ -24,7 +19,7 @@ function field(table: string, key: string, kind: ConfigFieldSpec['kind'], defaul
   }
 }
 
-const order = field('runtime.assignments', 'runtime', { type: 'runtime_target', values: ['main', 'review'] }, null)
+const runtime = field('runtime.assignments', 'runtime', { type: 'runtime_target', values: ['lane-a', 'lane-b'] }, null)
 
 function schema(fields: readonly ConfigFieldSpec[]) {
   vi.mocked(fetchConfigSchemaApi).mockResolvedValue(ok({
@@ -41,7 +36,7 @@ function form() {
   return { view, create, onCreated }
 }
 
-describe('Keeper creation asks for a name', () => {
+describe('Keeper creation asks for a name and a runtime', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 503 })))
@@ -55,61 +50,41 @@ describe('Keeper creation asks for a name', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
-    resourceCache.clearAll()
-    resetAuthStateForTests()
-    resetRelayEnvironmentForTest()
   })
 
-  it('asks only for the name, follows the default order, and sends another one when it is picked', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
-    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) =>
-      Response.json(String(url).includes('modelsScreenQuery') ? { data: { modelSettings: makeExample() } } : {})))
+  it('shows only the name and the runtime, and sends only the runtime it picked', async () => {
     schema([
       field('keeper', 'name', { type: 'string' }, null),
-      order,
+      runtime,
       field('keeper', 'activation_mode', { type: 'enum', values: ['manual', 'on_demand', 'autonomous'] }, 'autonomous'),
       field('keeper', 'instructions', { type: 'text' }, ''),
       field('keeper', 'max_context_override', { type: 'integer', unit: 'tokens', range: { min: null, min_exclusive: false, max: null, max_exclusive: false } }, 32768),
     ])
     const { view, create, onCreated } = form()
-    expect(await view.findByText('기본 순서를 따름 (main)')).toBeTruthy()
+    const picker = await view.findByRole('combobox', { name: '런타임' })
     expect(view.getAllByRole('textbox')).toEqual([view.getByLabelText('이름')])
-    expect(view.queryByRole('combobox')).toBeNull()
-    expect(view.queryByText('review')).toBeNull()
+    expect(view.getAllByRole('combobox')).toEqual([picker])
 
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
     expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: false, changes: [] }))
 
-    fireEvent.click(view.getByRole('button', { name: '다른 순서로 바꾸기' }))
-    fireEvent.click(view.getByText('review'))
-    expect(view.getByRole('group', { name: '모델 순서' }).textContent).toContain('review')
+    fireEvent.change(picker, { target: { value: 'lane-b' } })
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2))
     expect(onCreated).toHaveBeenLastCalledWith('keeper-alpha')
     expect(postConfigPatchApi).toHaveBeenLastCalledWith({
       target: 'keeper_create', keeperName: 'keeper-alpha', dryRun: false,
-      changes: [{ op: 'set_string', table: order.table, key: order.key, full_key: order.full_key, value: 'review' }],
+      changes: [{ op: 'set_string', table: runtime.table, key: runtime.key, full_key: runtime.full_key, value: 'lane-b' }],
     })
   })
 
-  it('says that there is no default order yet, and offers the orders there are', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
-    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) =>
-      Response.json(String(url).includes('modelsScreenQuery') ? { data: { modelSettings: makeExample({ defaultOrder: null }) } } : {})))
-    schema([order])
-    const { view } = form()
-    expect(await view.findByText('아직 기본 순서가 없습니다. 모델 화면에서 먼저 정하세요.')).toBeTruthy()
-    fireEvent.click(view.getByRole('button', { name: '순서 고르기' }))
-    fireEvent.click(view.getByText('main'))
-    expect(view.getByRole('group', { name: '모델 순서' }).textContent).toContain('main')
-  })
-
   it('links a missing name to the prompt, keeps the dialog open and focuses the name for correction', async () => {
-    schema([order])
+    schema([runtime])
     const { view, create } = form()
     const name = view.getByLabelText('이름')
-    await view.findByText('기본 모델 순서를 따릅니다.')
+    const runtimeInput = await view.findByRole('combobox', { name: '런타임' }) as HTMLSelectElement
+    expect(runtimeInput.labels?.[0]?.control).toBe(runtimeInput)
     fireEvent.input(name, { target: { value: '  ' } })
     view.getByRole('button', { name: '만들기' }).focus()
     create()
@@ -123,7 +98,7 @@ describe('Keeper creation asks for a name', () => {
   })
 
   it('shows an apply rejection next to the action that submitted it', async () => {
-    schema([order])
+    schema([runtime])
     vi.mocked(postConfigPatchApi).mockResolvedValueOnce(err({
       kind: 'server', message: 'keeper already exists', status: 409, code: null, retryable: false,
     }))
@@ -139,13 +114,13 @@ describe('Keeper creation asks for a name', () => {
   })
 
   it.each([false, true])('keeps keyboard focus inside while creating and respects movement before failure (%s)', async (moved) => {
-    schema([order])
+    schema([runtime])
     let reject!: () => void
     vi.mocked(postConfigPatchApi).mockImplementationOnce(() => new Promise((resolve) => {
       reject = () => resolve(err({ kind: 'server', message: 'name taken', status: 409, code: null, retryable: false }))
     }))
     const { view, create } = form()
-    await view.findByText('기본 모델 순서를 따릅니다.')
+    await view.findByRole('combobox')
     const close = view.getByRole('button', { name: '닫기' })
     const button = view.getByRole('button', { name: '만들기' })
     button.focus()
@@ -197,7 +172,7 @@ describe('Keeper creation asks where its commands run', () => {
   })
 
   it('picks nothing for the operator and asks for an image only for a container profile', async () => {
-    schema([order, profile, image])
+    schema([runtime, profile, image])
     const { view, create, onCreated } = form()
     const picker = await view.findByRole('combobox', { name: '실행 환경' }) as HTMLSelectElement
     expect(picker.value).toBe('')

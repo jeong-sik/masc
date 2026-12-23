@@ -55,23 +55,20 @@ let test_failed_invalidation_still_announces () =
     workspaces := base_path :: !workspaces;
     failwith "test invalidation failure" in
   with_observed_backlog ~before_backlog_announce (fun config heard ->
-    let mutations = ref 0 and settled = ref false in
-    let previous = Atomic.exchange Workspace_hooks.on_task_mutation_fn (fun () -> incr mutations) in
-    Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.on_task_mutation_fn previous) (fun () ->
-      let backlog = ok_or_fail (Workspace_backlog.read_backlog_r config) in
-      let result = ok_or_fail (Workspace_backlog.write_backlog_result config backlog
-          ~after_commit:(fun () -> settled := true)) in
-      check int "the writer reports the committed revision" (backlog.version + 1) result.committed_revision;
-      Workspace_backlog.invalidate_backlog_cache config;
-      let stored = ok_or_fail (Workspace_backlog.read_backlog_r config) in
-      check int "the committed revision is readable" result.committed_revision stored.version;
-      check int "readers hear the commit" 1 !heard;
-      check bool "the caller settles the committed write" true !settled;
-      ok_or_fail (Workspace_backlog.repair_backlog_copies_result config stored);
-      check int "readers also hear the repaired copies" 2 !heard;
-      check int "both writes reach the task mutation observer" 2 !mutations;
-      check (list string) "both invalidations used the committed workspace"
-        [config.base_path; config.base_path] !workspaces))
+    let settled = ref false in
+    let backlog = ok_or_fail (Workspace_backlog.read_backlog_r config) in
+    let result = ok_or_fail (Workspace_backlog.write_backlog_result config backlog
+        ~after_commit:(fun () -> settled := true)) in
+    check int "the writer reports the committed revision" (backlog.version + 1) result.committed_revision;
+    Workspace_backlog.invalidate_backlog_cache config;
+    let stored = ok_or_fail (Workspace_backlog.read_backlog_r config) in
+    check int "the committed revision is readable" result.committed_revision stored.version;
+    check int "readers hear the commit" 1 !heard;
+    check bool "the caller settles the committed write" true !settled;
+    ok_or_fail (Workspace_backlog.repair_backlog_copies_result config stored);
+    check int "readers also hear the repaired copies" 2 !heard;
+    check (list string) "both invalidations used the committed workspace"
+      [config.base_path; config.base_path] !workspaces)
 ;;
 
 let test_invalidation_cancellation_propagates () =

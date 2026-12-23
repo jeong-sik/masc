@@ -80,7 +80,7 @@ const CAUSE_LABEL: Readonly<Record<KnownCause, string>> = {
   QUOTA_EXHAUSTED: '한도 소진',
   RATE_LIMITED: '요청 제한',
   ACCOUNT_BUSY: '계정 사용 중',
-  RUNTIME_EXHAUSTED: '부를 모델 없음',
+  RUNTIME_EXHAUSTED: '런타임 소진',
   PROVIDER_UNAVAILABLE: '공급자 장애',
   CONTEXT_OVERFLOW: '컨텍스트 초과',
   INVALID_REQUEST: '잘못된 요청',

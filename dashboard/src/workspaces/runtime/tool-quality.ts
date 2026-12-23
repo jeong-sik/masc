@@ -393,9 +393,9 @@ export function ToolQualityBody(props: {
             columns=${RUNTIME_COLUMNS}
             getRowId=${(r: ToolQualityRate) => r.name}
             maxHeight=${240}
-            caption="모델별 성공률"
+            caption="런타임별 성공률"
             initialSort=${{ id: 'success_pct' }}
-            emptyLabel="모델 기록 없음"
+            emptyLabel="런타임 기록 없음"
           />
         </div>
       </div>

@@ -20,9 +20,9 @@ status: reference
 - How each client gets its credential: [Signing in](guides/sign-in.md)
 
 ## Canonical Dashboard Read Models
-- `GET /api/v1/dashboard/shell`
+- `GET /graphql?query=...` (`Query.dashboardShell`)
   - overview and runtime shell metadata
-  - Each `groups` row includes `group`, `keeper_count`, and `keepers`. A null `group`
+  - Each `groups` row includes `group`, `keeperCount`, and `keepers`. A null `group`
     means no group is configured. All group names, including `General` and
     `ungrouped`, are kept as strings.
 - `GET /graphql?query=...` (`Query.keeperGroups`)
@@ -31,28 +31,20 @@ status: reference
     `configuredKeeperNames` includes every discovered Keeper name, including
     declarations whose group could not be read. A parsed group is shown even
     when the declaration still needs instructions before execution.
-- `GET /api/v1/dashboard/project-snapshot`
-  - journey / agents / shared project snapshot
-  - goal navigator runtime status
-- `GET /api/v1/dashboard/telemetry/summary`, `GET /api/v1/dashboard/telemetry?source=tool_call_io`
-  - Tool Monitor evidence-log lens and source freshness metadata
 - `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`
   - Keeper fleet inventory, live chat stream, and pending asks
 - `GET /api/v1/keepers/<name>/prompt-captures`, `GET /api/v1/keepers/<name>/prompt-capture`, `GET /api/v1/keepers/<name>/prompt-diff`
   - Admin-protected (`CanAdmin`) multi-turn prompt capture index (`?limit=...`), hydrated turn capture (`?turn_ref=...`), and structural/line-level turn diff (`?from=...&to=...`); replaces the retired `/last-prompt` route
 - `GET /api/v1/models/metrics`, `GET /api/v1/dashboard/keeper-costs`
   - runtime cost/latency view
-- `GET /graphql?query=...` (`Query.modelSettings`)
-  - Admin-protected (`CanAdmin`) accounts, services, orders, jobs and Keepers of the
-    Models screen ([Accounts, orders and models](guides/models.md))
 - `GET /api/v1/providers`, `GET /api/v1/runtime/resolved`
-  - The accounts and models the server loaded, and what each Keeper calls
+  - runtime provider inventory and resolved routing state
 - `GET /api/v1/runtime/accounts`, `GET /api/v1/dashboard/provider-usage-history`
   - Admin-protected (`CanAdmin`) operator account usage: current windows per account, with where its credential lives (`credential_source`) and the runtimes that use it (`runtime_ids`), and the daily history
 - `GET /api/v1/runtime/config/raw`
   - runtime config inspector read models
 - `GET /api/v1/dashboard/exact-lane-runs`
-  - Run history of MASC's own jobs
+  - Exact-output lane history in Model Routing
 - [Patchbay](guides/patchbay-walkthrough.md) provides Fusion presets and panel wiring.
   The command palette opens Patchbay for both `Fusion` and `퓨전`.
 - `GET /api/v1/lane-addons`, `GET /api/v1/dashboard/browser-lane/clients`
@@ -93,7 +85,6 @@ status: reference
   - log viewer snapshot and live stream
 
 ## Additional Dashboard Read Models
-- `GET /api/v1/dashboard/execution`
 - `GET /api/v1/dashboard/gate`
 - `GET /api/v1/dashboard/config`
 
@@ -125,5 +116,5 @@ status: reference
   - `403 Forbidden`
   - `{"error":"<why>"}`
 
-The Models screen changes accounts and orders. Settings edits the whole `runtime.toml`:
-[drafts of the file](guides/runtime-toml-drafts.md).
+Settings Runtime configuration ownership (`Runtime > Accounts`, `Runtime > Cascade`, `Runtime > Check`) and navigation behavior are described in
+[Settings Runtime workspace changes](guides/settings-runtime-workspace.md).

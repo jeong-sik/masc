@@ -123,7 +123,7 @@ and what was checked. Section 4 explains CI; maintainers handle fork integration
 | Product documentation | [README](../../README.md), linked manual | `docs/`, source for changed claims and links |
 | Keeper behavior or instructions | [Keeper manual](../KEEPER-USER-MANUAL.md), constitution | `lib/keeper/`, `config/prompts/keeper.md`, `test/` |
 | Goal, Task, Board or completion | Constitution's domain rules | `lib/workspace/`, `config/tools/`, `test/` |
-| Accounts, orders and models | [Accounts, orders and models](models.md), relevant interfaces | `lib/runtime/`, `lib/runtime_model/`, `test/` |
+| Provider or lane behavior | Relevant interfaces and configuration | `lib/runtime/`, `lib/runtime_model/`, `test/` |
 | TUI or browser UI | Existing interaction and payload contracts | `bin/masc_tui.ml`, `lib/masc_tui/`, `dashboard/`, `test/masc_tui_v2/` |
 | CI or development policy | Constitution's execution protocol | `.github/workflows/`, `scripts/ci/`, `scripts/review/` |
 

@@ -38,5 +38,4 @@
   masc.sse_event
   masc.sse_wire
   unix
-  uri
   yojson))

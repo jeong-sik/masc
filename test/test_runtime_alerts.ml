@@ -476,12 +476,12 @@ let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_kee
   check walks "nothing to tell while the spare answers" []
     (assignments_with_nothing_to_call ~config);
   rest spare_id;
-  expect_notice "every account of the order rests";
+  expect_notice "every candidate rests";
   check walks "the assignment the Keeper walks, released first by its own candidate"
     [ "main", own_id, [ "alpha" ] ]
     (assignments_with_nothing_to_call ~config);
   check string "the operator is told" "raised: assignment main [alpha]"
-    (change_name (expect_told "every account of the order rests"));
+    (change_name (expect_told "every candidate rests"));
   Runtime_candidate_backpressure.notify_rest_recorded ();
   expect_quiet "the same list read again";
   (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:"elsewhere_e" () with

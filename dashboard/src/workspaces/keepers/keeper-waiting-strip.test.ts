@@ -142,7 +142,7 @@ describe('KeeperWaitingStrip', () => {
       row('runtime_quota_spent', 'quota', '모든 후보 결제 거절', null, { due_at: 50_000 }),
     ])
     const preview = root.querySelector('summary')!
-    expect(preview.textContent).toContain('모델 제한 1건')
+    expect(preview.textContent).toContain('경로 제한 1건')
     expect(preview.textContent).toContain('대기 1건 · 예약 1건')
     expect(preview.textContent).not.toContain('결제 거절')
     expect(root.querySelector('[data-waiting-source="runtime_quota_spent"]')?.textContent).toContain('모든 후보 결제 거절')

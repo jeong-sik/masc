@@ -343,25 +343,21 @@ schema = "schemas/answer.json"
 object schema여야 하고 host와 protocol 판이 같아야 합니다. Exact output이
 없으면 `exact_protocol`도 쓰지 않습니다.
 
-설치 선언의 `id`와 출력 이름으로 `runtime.toml`에 답할 모델을 적습니다.
+설치 선언의 `id`와 출력 이름으로 `runtime.toml`에 후보를 둡니다.
 
 ```toml
 [runtime.addon_exact_lanes.first-addon.answer]
-steps = [
-  { service = "glm-coding", model = "glm-5.3" },
-  { service = "claude-code", model = "claude-haiku-5-5" },
-]
+slots = ["provider.model", "official.client"]
 max_output_tokens = 8192
 ```
 
-`steps`에는 부를 서비스와 모델을 차례대로 적습니다. 공식 클라이언트의 계정은
-`max-concurrent`를, HTTP 계정은 `exact-body-timeout-s`를 적어야 이 일을 맡습니다.
+`slots`에는 HTTP id와 공식 클라이언트 id를 걷는 순서대로 함께 적습니다.
 
 표가 없으면 `Exact_lane_unconfigured`로 응답합니다. `enabled = false`는
 `Exact_lane_off`입니다. host는 유효한 선택이 있는 패키지에
 `lane_host_requests`와 `lane_host_result`가 각각 한 번씩 광고되기를 요구하며,
 이 비공개 도구는 export되지 않습니다. 일반 `lane_observe`만 쓰는 첫 예제에
-이 도구나 모델 표를 추가하지 마세요.
+이 도구나 모델 slot을 추가하지 마세요.
 
 ## 7. 다음 확장의 경계
 

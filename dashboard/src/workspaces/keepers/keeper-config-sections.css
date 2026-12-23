@@ -140,7 +140,7 @@
   color: inherit;
 }
 
-.kp-config-sections .kp-field-row[data-field-kind="text"] {
+.kp-config-sections .kp-field-row:is([data-field-kind="text"], [data-field-kind="runtime_target"]) {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -149,7 +149,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .kp-config-card :is(.kp-input, .kp-tab, .kp-config-list label, .btn-primary, .btn-ghost) {
+  .kp-config-card :is(.kp-input, .kp-tab, .kp-config-list label, .btn-primary, .btn-ghost, .kp-rtpick-row) {
     min-height: var(--mobile-touch-target-min, 44px);
   }
 }

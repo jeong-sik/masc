@@ -67,8 +67,7 @@ import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
 import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import { clampSplitSize, SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
-import { loadCallNames } from '../runtime/model-names'
-import { ModelsFollower } from './model-parts'
+import { loadSetupInventory } from '../runtime/setup-inventory-read'
 import { useKeeperAddonSubscriptions } from './keeper-addon-subscriptions'
 import { useKeeperChannelBindings } from './keeper-channel-bindings'
 import { connectorTimeline } from './connector-timeline-entry'
@@ -214,8 +213,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const timelineOpen = isMember && isKeeperTimeline(route)
   const personalTimeline = timelineOpen && (routeScope === 'personal' || !canAccessAdmin(session))
   const isOperatorScope = isMember && (timelineOpen ? !personalTimeline : scope === 'operator')
-  // The roster, the header and the timeline name the account that answers next.
-  const followsModels = isOperatorScope && canAccessAdmin(session)
   const [openingTimeline, setOpeningTimeline] = useState(false)
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
@@ -410,8 +407,10 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   useEffect(() => {
     if (!isOperatorScope) return
     void refreshRoster('mount')
-    // The roster and the header name models and accounts from this. A session that may not see accounts reads nothing.
-    void loadCallNames('mount')
+    // The roster and header name each runtime's account from this read (Admin-only).
+    if (canAccessAdmin(authSession.peek())) {
+      void loadSetupInventory('mount')
+    }
   }, [epoch, isOperatorScope, refreshRoster])
 
   // The roster and the header mark each Keeper's attached services from one read.
@@ -723,7 +722,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   if (timelineOpen) {
     return html`
       <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope=${personalTimeline ? 'personal' : 'operator'}>
-        ${followsModels && html`<${ModelsFollower} />`}
         <section className="kp-scroll-pane ct-pane" aria-label=${personalTimeline ? '내 계정 커넥터' : '워크스페이스 커넥터'}>
           <${Suspense} fallback=${html`<p role="status">커넥터 타임라인 여는 중…</p>`}>
             <${connectorTimeline.Component}
@@ -757,7 +755,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     unavailable=${visibleUnavailable} retryRoster=${retryListing} retryTurns=${() => refreshSource('turns', 'manual')} />`
   return html`
     <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
-      ${followsModels && html`<${ModelsFollower} />`}
       <!-- A phone keeps the list: groups, group assignment and the connector timeline
            (in the More sheet) stay on wider screens. -->
       ${!mobile && html`

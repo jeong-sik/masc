@@ -147,7 +147,7 @@ GLM 행 중 이 필드를 적은 행은 없다. 그래도 30행 모두 `false` �
 - `provider_runtime_binding.ml:101-106` — registry 에 없으면 `default_capabilities`.
 - `provider_catalog.ml:524-540` — JSON provider catalog 에 `capabilities_base` 가 없으면 `default_capabilities`.
 
-카탈로그에 없는 모델을 배포가 선언할 때도 kind 로 preset 을 고른다. masc `runtime_adapter.ml:537-577` 은 `runtime.toml` 에 적은 모델의 `capabilities` 표를 `capabilities_of_kind wire` (`:545`) 위에 얹는다.
+카탈로그에 없는 모델을 배포가 선언할 때도 kind 로 preset 을 고른다. masc `runtime_adapter.ml:537-577` 은 `runtime.toml` 의 `[models.<id>.capabilities]` 선언을 `capabilities_of_kind wire` (`:545`) 위에 얹는다.
 선언이 적을 수 있는 필드는 23개다. 적지 않은 `supports-*` 불리언은 `false` 로 읽히고 (`runtime_toml.ml:859`), `emits-usage-tokens` 만 `true` 다 (`:876`). `thinking-support` 와 `reasoning-streaming-format` 은 적지 않으면 wire preset 값을 받는다.
 나머지 15개 필드는 선언할 키가 없어서 wire preset 값을 받는다. `accepted_reasoning_efforts`, `uncontrolled_reasoning`, `reasoning_replay_override`, `preserve_thinking_control_format`, `chat_output_budget_field` 등이다.
 
@@ -218,7 +218,7 @@ OpenAI 호환 wire 에서 일반 경로는 `ollama_cloud_v1` 을 얹는다. `thi
 배포가 새 엔드포인트를 묶는데 카탈로그에 그 행이 없으면, 카탈로그에 행을 더한다. 배포 설정이 능력을 적는 것은 카탈로그가 행을 가질 수 없는 모델뿐이다.
 
 - **카탈로그에 행이 있는 모델** — `runtime.toml` 은 쓸 행을 고를 뿐, 행이 적은 사실을 다시 적지 않는다.
-- **카탈로그에 없는 모델** — `runtime.toml` 의 `[runtime.services.<서비스>.models."<모델>"]` 표에 창 크기를 적고, 그 아래 `capabilities` 표로 능력을 선언한다. 창 크기를 아무도 적지 않은 모델을 부르는 칸은 거절된다. 운영자가 주소로 연결한 서버가 이 경우다. 계정도 모델도 운영자의 것이라 카탈로그가 행을 가질 수 없다. 로컬 llama-server 를 등록하는 절차는 `docs/LLAMA-SERVER-RUNBOOK.md` 3절이다.
+- **카탈로그에 없는 모델** — `runtime.toml` 의 `[models.<id>.capabilities]` 블록으로 능력을 선언한다. 블록이 없으면 부팅 때 capability 검사가 그 binding 을 거절한다 (`runtime.ml:1039`, `:1148`). 설치 마법사가 만든 엔드포인트가 이 경우다. provider id 가 운영자 답의 해시라서 어떤 카탈로그 행도 그 이름을 가질 수 없다 (`models.toml:21-27`). 로컬 llama-server 를 등록하는 절차는 `docs/LLAMA-SERVER-RUNBOOK.md` 3절이다.
 
 사실이 두 벌이면 어긋나고, 어긋나면 한쪽이 조용히 이긴다. 2026-09-18 장애 세 건이 모두 이 모양이었다 — 창이 두 벌(작은 쪽이 이김), 요청 상한이 세 벌, 슬롯 선언이 두 벌(#37004). 상세는 #37008.
 

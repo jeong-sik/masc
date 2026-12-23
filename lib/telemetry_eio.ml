@@ -55,9 +55,8 @@ type event =
       stderr_excerpt: string option [@default None];
       (* Typed failure classification preserved alongside [success].
          [success = false] without a [failure_class] is now an
-         observable gap — downstream consumers (telemetry_unified
-         dedupe, dashboard attribution) can stop reconstructing the
-         class from [error_message] substrings. *)
+         observable gap — a reader takes the class from here and never
+         reconstructs it from [error_message] substrings. *)
       failure_class: Tool_result.tool_failure_class option [@default None];
     }
   | Tool_assigned of {

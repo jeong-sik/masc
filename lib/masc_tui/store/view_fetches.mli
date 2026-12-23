@@ -43,7 +43,7 @@ val tool_metrics_changed : Model.t -> Model.t * Cmd.t list
 
 val internal_agent_run_fetches : Model.t -> Cmd.t list
 (** The run-registry reads the screen shows and does not hold fresh: on the
-    Runtime tab of internal job runs, the run list. An open
+    Runtime Failover tab the run list and both verifier run lists. An open
     run also needs its detail. The run-registry push marks the named slots
     stale and then asks for these, so a slot it left fresh is not read. *)
 

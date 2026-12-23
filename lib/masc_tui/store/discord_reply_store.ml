@@ -360,6 +360,9 @@ let target_of_form (kind : Nav.inline_action_kind) =
   | Nav.Goal_confirmation_proof
   | Nav.Memory_act_form
   | Nav.Wiki_edit_form
+  | Nav.Runtime_assign_form
+  | Nav.Setup_account_key_form
+  | Nav.Setup_login_start_form
   | Nav.Ma_provider_login_form
   | Nav.Ma_provider_key_add_form
   | Nav.Ma_provider_key_replace_form _
@@ -372,6 +375,9 @@ let target_of_form (kind : Nav.inline_action_kind) =
   | Nav.Github_token_form _
   | Nav.Code_finder_form
   | Nav.Code_search_form
+  | Nav.Runtime_lane_create
+  | Nav.Runtime_lane_edit _
+  | Nav.Runtime_lane_delete _
   | Nav.Task_create_form
   | Nav.Task_transition_form _
   | Nav.Task_link_goal _
@@ -393,6 +399,8 @@ let target_of_form (kind : Nav.inline_action_kind) =
   | Nav.Prompt_override_form _
   | Nav.Preset_create_form
   | Nav.Runtime_param_set_form _
+  | Nav.Default_route_edit
+  | Nav.Lane_rename_form _
   | Nav.Addon_decl_form _
   | Nav.Addon_act_form _
   | Nav.Browser_interact_form _ ->

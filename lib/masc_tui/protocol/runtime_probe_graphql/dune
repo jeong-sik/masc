@@ -1,0 +1,11 @@
+(rule
+ (targets runtime_probe_graphql_t.ml runtime_probe_graphql_t.mli)
+ (deps runtime_probe_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets runtime_probe_graphql_j.ml runtime_probe_graphql_j.mli)
+ (deps runtime_probe_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

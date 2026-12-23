@@ -22,7 +22,6 @@ function serverWith(over: Partial<FlowServer>): FlowServer {
   const settings = fakeLineServer(makeSettings())
   return {
     stored: settings.stored,
-    reread: settings.reread,
     save: settings.save,
     line: createSaveLine(settings),
     connect: vi.fn(),

@@ -34,9 +34,9 @@ type keepers_fleet_mode =
   | Fleet_personal
 
 type runtime_tab =
-  | Runtime_models
+  | Runtime_quotas_credits
   | Runtime_efficiency_spend
-  | Runtime_job_runs
+  | Runtime_failover_lanes
   | Runtime_tools_usage
   | Runtime_connectors
   | Runtime_addons_browser
@@ -67,6 +67,8 @@ type inspector =
 
 type settings_tab =
   | Settings_general_ui
+  | Settings_providers_models
+  | Settings_routing_failover
   | Settings_keepers_companies
   | Settings_sandbox_ssh
   | Settings_voice_integrations
@@ -98,10 +100,23 @@ type inline_action_kind =
   | Goal_confirmation_proof
   | Memory_act_form
   | Wiki_edit_form
+  | Runtime_assign_form
+  | Setup_account_key_form
+  | Setup_login_start_form
   | Board_comment of { post_id : string; parent_id : string option }
   | Github_token_form of string
   | Code_finder_form
   | Code_search_form
+  | Runtime_lane_create
+  | Runtime_lane_edit of {
+      lane_id : string;
+      exact_output : bool;
+      opened_revision : string option;
+    }
+  | Runtime_lane_delete of {
+      lane_id : string;
+      opened_revision : string option;
+    }
   | Task_create_form
   | Task_transition_form of { task_id : string }
   | Task_link_goal of { task_id : string }
@@ -144,6 +159,8 @@ type inline_action_kind =
   | Prompt_override_form of { key : string }
   | Preset_create_form
   | Runtime_param_set_form of { param_key : string }
+  | Default_route_edit
+  | Lane_rename_form of { lane : string }
   | Addon_decl_form of {
       file_name : string;
       mode : [ `Create | `Save ];

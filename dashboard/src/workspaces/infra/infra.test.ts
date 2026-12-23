@@ -772,7 +772,7 @@ describe('workspaces/infra', () => {
     const action = table()?.querySelector<HTMLButtonElement>('button.v2-sandbox-row-btn')
     expect(action?.textContent).toContain('runtime.toml')
     action?.click()
-    expect(navigateTo).toHaveBeenCalledWith('/settings?section=toml')
+    expect(navigateTo).toHaveBeenCalledWith('/observability/config')
   })
 
   it('names the endpoint a Keeper asks for when the endpoint settings do not have it', async () => {

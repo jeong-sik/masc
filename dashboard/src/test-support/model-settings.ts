@@ -42,7 +42,6 @@ export function makeAccount(name: string, place: number | null, over: Partial<Mo
     login: null,
     loginCommand: null,
     sameLoginAs: [],
-    scopeId: null,
     standing: { state: 'VERIFIED', cause: null, until: null },
     accountFactNotedAt: null,
     usage: [],

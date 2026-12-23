@@ -180,7 +180,7 @@ let keeper_batch_limit_rp =
     ~default:Env_config_keeper.KeeperTurn.batch_limit
     ~min_v:Env_config_keeper.KeeperTurn.batch_limit_min
     ~max_v:Env_config_keeper.KeeperTurn.batch_limit_max
-    ~description:"Max batch size per keeper cycle" ()
+    ~description:"Keeper queues one server maintenance pass recovers deliveries for" ()
 let keeper_batch_limit () : int =
   Runtime_params.get keeper_batch_limit_rp
 

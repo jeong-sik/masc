@@ -16,7 +16,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
     | Slash.Infra ->
         true
     | Slash.Keeper _
-    | Slash.Model
+    | Slash.Model _
     | Slash.Config _
     | Slash.Account
     | Slash.Incidents
@@ -43,6 +43,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
     | Slash.Skill _
     | Slash.Prompt _
     | Slash.Preset _
+    | Slash.Lane _
     | Slash.Addon _
     | Slash.Browser _
     | Slash.Tools _
@@ -76,7 +77,8 @@ let rec execute_slash ~now (m : Model.t) cmd =
   | Slash.Keeper (Some name) ->
       Update_nav.jump_to_keeper ~preserve_return:false ~tab:Nav.Keeper_chat m
         name
-  | Slash.Model -> open_models m
+  | Slash.Model None -> Update_nav.open_palette m Model.Palette_models
+  | Slash.Model (Some runtime_id) -> apply_model_selection ~now ~runtime_id m
   | Slash.Config None -> Update_nav.open_global_settings m
   | Slash.Config (Some query) ->
       Update_nav.open_global_settings ~search_query:query m
@@ -126,6 +128,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
   | Slash.Skill act -> Update_slash_keeper.skill ~now m act
   | Slash.Prompt act -> Update_slash_keeper.prompt ~now m act
   | Slash.Preset act -> Update_slash_keeper.preset ~now m act
+  | Slash.Lane act -> Update_slash_lanes.lane ~now m act
   | Slash.Addon act -> Update_slash_lanes.addon ~now m act
   | Slash.Browser act -> Update_slash_lanes.browser ~now m act
   | Slash.Tools None -> apply_slash_tools ~now None m
@@ -557,6 +560,12 @@ and confirm_palette ~now (m : Model.t) =
                 ({ m_closed with drafts }, [])
               else if Slash.equal_command_id spec.id Slash.Cmd_preset then
                 execute_slash ~now m_closed (Slash.Preset Slash.Preset_list)
+              else if Slash.equal_command_id spec.id Slash.Cmd_lane then
+                let drafts =
+                  m_closed.drafts |> Drafts.set_current_text "/lane "
+                  |> Drafts.set_focus true
+                in
+                ({ m_closed with drafts }, [])
               else if Slash.equal_command_id spec.id Slash.Cmd_addon then
                 let drafts =
                   m_closed.drafts |> Drafts.set_current_text "/addon "
@@ -595,6 +604,14 @@ and confirm_palette ~now (m : Model.t) =
           let m_closed = { m with nav = { m.nav with overlay = None } } in
           Update_nav.jump_to_keeper ~preserve_return:true ~tab:Nav.Keeper_chat
             m_closed k.name)
+  | Model.Palette_models -> (
+      let items = Update_nav.palette_filtered_models m in
+      match
+        List.nth_opt items
+          (Update_nav.clamp_index (List.length items) m.palette.selected)
+      with
+      | None -> ({ m with nav = { m.nav with overlay = None } }, [])
+      | Some r -> apply_model_selection ~now ~runtime_id:r.id m)
 
 and execute_action ~now (m : Model.t) action =
   match action with
@@ -649,6 +666,9 @@ and execute_action ~now (m : Model.t) action =
                | Nav.Goal_confirmation_proof
                | Nav.Memory_act_form
                | Nav.Wiki_edit_form
+               | Nav.Runtime_assign_form
+               | Nav.Setup_account_key_form
+               | Nav.Setup_login_start_form
                | Nav.Ma_provider_login_form
                | Nav.Ma_provider_key_add_form
                | Nav.Ma_provider_key_replace_form _
@@ -672,9 +692,14 @@ and execute_action ~now (m : Model.t) action =
                | Nav.Prompt_override_form _
                | Nav.Preset_create_form
                | Nav.Runtime_param_set_form _
+               | Nav.Default_route_edit
+               | Nav.Lane_rename_form _
                | Nav.Addon_decl_form _
                | Nav.Addon_act_form _
                | Nav.Browser_interact_form _
+               | Nav.Runtime_lane_create
+               | Nav.Runtime_lane_edit _
+               | Nav.Runtime_lane_delete _
                | Nav.Task_create_form
                | Nav.Task_transition_form _
                | Nav.Task_link_goal _
@@ -857,7 +882,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Open_help -> Update_action_focus.open_help m
   | Keymap.Open_palette -> Update_nav.open_palette m Model.Palette_commands
   | Keymap.Open_keeper_switcher -> Update_nav.open_palette m Model.Palette_keepers
-  | Keymap.Open_model_switcher -> open_models m
+  | Keymap.Open_model_switcher -> Update_nav.open_palette m Model.Palette_models
   | Keymap.Toggle_tool_details ->
       let in_memory_surface =
         (not (Drafts.is_focused m.drafts))
@@ -931,7 +956,6 @@ and execute_action ~now (m : Model.t) action =
                   | Cmd.Copy_clipboard _
                   | Cmd.Render_memory_diagram _
                   | Cmd.Cancel_memory_diagram
-                  | Cmd.Hang_up_models
                   | Cmd.Fetch_artifact_and_copy _
                   | Cmd.Export_artifact _
                   | Cmd.Upload_attachment_file _
@@ -1030,6 +1054,8 @@ and execute_action ~now (m : Model.t) action =
               | Nav.Runtime -> (
                   match m.runtime.active_tab with
                   | Nav.Runtime_connectors -> open_connector_form_populated m
+                  | Nav.Runtime_failover_lanes ->
+                      open_runtime_lane_create_modal m
                   | Nav.Runtime_addons_browser ->
                       open_addon_attach_modal m
                   | Nav.Runtime_tools_usage -> (
@@ -1049,8 +1075,7 @@ and execute_action ~now (m : Model.t) action =
                       | Runtime_store.Tools_catalog_tree
                       | Runtime_store.Tools_quality_gate ->
                           (m, []))
-                  | Nav.Runtime_models
-                  | Nav.Runtime_job_runs
+                  | Nav.Runtime_quotas_credits
                   | Nav.Runtime_efficiency_spend ->
                       (m, []))
               | Nav.Infra -> (
@@ -1131,7 +1156,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Close_doc_tab -> Update_nav.close_knowledge_doc_tab m
   | Keymap.Step_context_item dir -> Update_action_views.step_context_item ~now m dir
   | Keymap.Find_or_show_facts -> Update_action_requests.find_or_show_facts m
-  | Keymap.Upvote_board_target -> Update_action_views.upvote_on_board ~now m
+  | Keymap.Toggle_unreported -> Update_action_views.toggle_unreported ~now m
   | Keymap.Unbind_connector -> Update_action_requests.unbind_connector ~now m
   | Keymap.Entity_approve_or_assign -> Update_action_requests.entity_approve_or_assign ~now m
   | Keymap.Entity_reject_or_cancel -> (
@@ -1228,6 +1253,13 @@ and execute_action ~now (m : Model.t) action =
                     | Work_store.Inbox_queue | Work_store.Inbox_history ->
                         (m, []))
                 | Nav.Work_schedules | Nav.Work_candle_scorecard -> (m, []))
+            | Nav.Runtime
+              when Nav.equal_runtime_tab m.runtime.active_tab
+                     Nav.Runtime_failover_lanes -> (
+                match Runtime_store.selected_lane m.runtime with
+                | Some lane ->
+                    open_runtime_lane_delete_modal ~now m lane
+                | None -> (m, []))
             | Nav.Runtime
               when Nav.equal_runtime_tab m.runtime.active_tab
                      Nav.Runtime_addons_browser
@@ -1530,6 +1562,19 @@ and execute_action ~now (m : Model.t) action =
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Runtime
                   && Nav.equal_runtime_tab m.runtime.active_tab
+                       Nav.Runtime_failover_lanes
+                then (
+                  match Runtime_store.selected_lane m.runtime with
+                  | Some lane -> open_runtime_lane_edit_modal ~now m lane
+                  | None ->
+                      ( Model.with_toast ~now ~level:Model.Toast_info
+                          (Say.make ~ko:"편집할 레인을 선택하세요"
+                             ~en:"Select a lane to edit")
+                          m
+                      , [] ))
+                else if
+                  Nav.equal_workspace m.nav.workspace Nav.Runtime
+                  && Nav.equal_runtime_tab m.runtime.active_tab
                        Nav.Runtime_addons_browser
                   && not m.runtime.addon_catalog_mode
                 then (
@@ -1547,6 +1592,24 @@ and execute_action ~now (m : Model.t) action =
                              ~en:"Select an addon instance to invoke an action")
                           m
                       , [] ))
+                else if
+                  Nav.equal_workspace m.nav.workspace Nav.Runtime
+                  && Nav.equal_runtime_tab m.runtime.active_tab
+                       Nav.Runtime_quotas_credits
+                then (
+                  match Runtime_store.active_setup_login_id m.runtime with
+                  | Some login_id ->
+                      Update_nav.open_inline_modal m
+                        (Nav.Setup_login_input_form { login_id })
+                  | None ->
+                      let config =
+                        m.config
+                        |> Config_store.set_search_query ""
+                        |> Config_store.set_target Wire_config.Target_runtime
+                        |> Config_store.set_tab Nav.Settings_providers_models
+                      in
+                      Update_nav.open_overlay { m with config }
+                        (Nav.Settings Nav.Settings_providers_models))
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Runtime
                   && Nav.equal_runtime_tab m.runtime.active_tab

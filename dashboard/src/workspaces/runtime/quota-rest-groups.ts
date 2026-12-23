@@ -1,3 +1,5 @@
+import type { AccountLine, AccountUnreadCause } from './types'
+
 export interface ReleaseSummary {
   readonly countdown: string
   readonly localTime: string | null
@@ -5,6 +7,12 @@ export interface ReleaseSummary {
   readonly isEstimated: boolean
   /** The release time is behind the clock. Whether the rest is lifted is known at the next read. */
   readonly hasPassed: boolean
+}
+
+export function causeBadgeStyle(tone: 'warn' | 'bad') {
+  return tone === 'bad'
+    ? { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' }
+    : { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
 }
 
 function pad2(n: number): string {
@@ -95,4 +103,30 @@ export function restClockDelayMs(restEndsUnix: readonly number[], nowMs: number)
  *  holds it was read before its end: the server has not been asked since. */
 export function someRestIsOver(restEndsUnix: readonly number[], nowMs: number): boolean {
   return restEndsUnix.some((endUnix) => endUnix * 1000 <= nowMs)
+}
+
+/** What each unread cause means to the operator. */
+export function accountUnreadCauseLabel(cause: AccountUnreadCause): string {
+  switch (cause) {
+    case 'source_unavailable':
+      return '로그인 파일을 읽지 못함'
+    case 'source_unrecognized':
+      return '로그인 파일 형식을 모름'
+    case 'not_reported':
+      return '로그인 파일에 이메일 없음'
+    case 'invalid_email':
+      return '표시할 수 없는 이메일 값'
+    case 'environment_credential':
+      return '다른 자격 증명으로 실행'
+  }
+}
+
+export function formatAccountEmailEntry(entry: AccountLine | string | undefined): string | null {
+  if (entry === undefined) return null
+  if (typeof entry === 'string') {
+    const trimmed = entry.trim()
+    return trimmed.length > 0 ? trimmed : null
+  }
+  if (entry.state === 'not_read') return `계정 미확인 (${accountUnreadCauseLabel(entry.cause)})`
+  return [entry.email, ...(entry.plan ?? [])].join(' · ')
 }

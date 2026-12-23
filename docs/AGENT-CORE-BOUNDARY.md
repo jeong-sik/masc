@@ -20,7 +20,7 @@ MASC coordinator -> masc.agent_core
 | Concern | Agent Core owner | MASC owner |
 |---|---|---|
 | Agent execution | `Agent_core.Agent`, hooks, checkpoints | when and why a run starts |
-| Provider request | provider runtime and typed failure | which account and model is called next, and capability policy |
+| Provider request | provider runtime and typed failure | runtime lane and capability policy |
 | Tool turn | `Agent_core.Tool.t` lifecycle | descriptor, authorization, handler |
 | Transcript | typed messages and checkpoint state | durable product state |
 | Events | typed `Agent_core.Event_bus` payloads | domain event publication, SSE projection, replay store |

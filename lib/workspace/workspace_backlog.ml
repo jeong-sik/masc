@@ -460,22 +460,7 @@ let prepare_backlog_write ?after_primary_commit ?after_commit config backlog =
      | None, _ | Some _, None -> invalidate_backlog_cache config);
     Option.iter (fun notify -> notify ()) after_primary_commit;
     notify_committed config file_version;
-    let mutation_observer_error =
-      try
-        (Atomic.get Workspace_hooks.on_task_mutation_fn) ();
-        None
-      with
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn ->
-        let message = Printexc.to_string exn in
-        Log.TaskState.error
-          "backlog primary committed but task mutation observer failed path=%s \
-           error=%s"
-          primary_path
-          message;
-        Some message
-    in
-    let caller_post_commit_error =
+    let post_commit_error =
       match after_commit with
       | None -> None
       | Some f ->
@@ -492,17 +477,6 @@ let prepare_backlog_write ?after_primary_commit ?after_commit config backlog =
              primary_path
              message;
            Some message)
-    in
-    let post_commit_error =
-      match mutation_observer_error, caller_post_commit_error with
-      | None, None -> None
-      | Some message, None | None, Some message -> Some message
-      | Some observer_error, Some caller_error ->
-        Some
-          (Printf.sprintf
-             "task mutation observer: %s; caller post-commit: %s"
-             observer_error
-             caller_error)
     in
     { committed_revision
     ; primary_mirror_error = primary_commit.mirror_error
@@ -563,16 +537,11 @@ let repair_backlog_copies_result config backlog =
   | Ok () ->
       (* Same as in [write_backlog_result]: the primary is the commit point,
          so once both copies are written a cancellation must not skip the
-         cache invalidation or the task mutation observer. Without this the
-         repair had a different cancellation contract from a normal commit:
-         a cancellation arriving while the observer yields was re-raised and
-         the observer was skipped even though the repair had committed. *)
+         cache invalidation or the committed observer. *)
       protect_backlog_commit_settlement (fun () ->
         invalidate_backlog_cache config;
         announce_committed config;
-        try (Atomic.get Workspace_hooks.on_task_mutation_fn) (); Ok () with
-        | Eio.Cancel.Cancelled _ as error -> raise error
-        | error -> Error (Printexc.to_string error))
+        Ok ())
 ;;
 
 (** [write_backlog ?after_commit config backlog] persists the primary SSOT,

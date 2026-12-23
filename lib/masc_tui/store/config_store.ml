@@ -26,6 +26,7 @@ type settings_tree_section = {
   tab : Nav.settings_tab;
   title : string;
   subtitle : string;
+  is_catalog_group : bool;
   badge_count : int;
   changed_count : int;
   dirty_count : int;
@@ -42,6 +43,11 @@ type settings_tree_row =
       section_count : int;
       field_count : int;
       changed_count : int;
+      dirty_count : int;
+    }
+  | Tree_models_catalog_toggle of {
+      expanded : bool;
+      model_count : int;
       dirty_count : int;
     }
   | Tree_section of settings_tree_section
@@ -79,6 +85,7 @@ type t = {
   selected_section_idx : int;
   tree_scroll_offset : int;
   collapsed_categories : String_set.t;
+  models_catalog_expanded : bool;
   selected_field_index : int;
   scroll_offset : int;
   editing_field_key : string option;
@@ -91,6 +98,8 @@ type t = {
 let all_categories_ordered =
   [
     Wire_config.Cat_general_ui;
+    Wire_config.Cat_providers_models;
+    Wire_config.Cat_routing_failover;
     Wire_config.Cat_keepers_companies;
     Wire_config.Cat_sandbox_ssh;
     Wire_config.Cat_voice_integrations;
@@ -129,6 +138,7 @@ let empty =
     selected_section_idx = 0;
     tree_scroll_offset = 0;
     collapsed_categories = default_collapsed_for_tab Nav.Settings_general_ui;
+    models_catalog_expanded = false;
     selected_field_index = 0;
     scroll_offset = 0;
     editing_field_key = None;
@@ -172,6 +182,15 @@ let equal_config_category a b =
   String.equal
     (Wire_config.config_category_to_string a)
     (Wire_config.config_category_to_string b)
+
+let strip_toml_quotes s =
+  let t = String.trim s in
+  let len = String.length t in
+  if
+    len >= 2
+    && ((t.[0] = '"' && t.[len - 1] = '"') || (t.[0] = '\'' && t.[len - 1] = '\''))
+  then String.sub t 1 (len - 2)
+  else t
 
 let split_table_segments table = Wire_config.split_dotted_segments table
 
@@ -409,6 +428,22 @@ let update_schema_field_value ~full_key ~value t =
   | Observed.Failed _ ->
       t
 
+let field_sub_group t (f : Wire_config.schema_field) =
+  match String_map.find_opt f.full_key t.field_meta with
+  | Some { entity = Wire_config.Entity_binding { model; _ }; _ } ->
+      Some ("binding:" ^ model)
+  | Some
+      { entity =
+          ( Wire_config.Entity_provider _ | Wire_config.Entity_model _
+          | Wire_config.Entity_lane _ | Wire_config.Entity_exact_lane _
+          | Wire_config.Entity_addon_lane _ | Wire_config.Entity_ssh_pool _
+          | Wire_config.Entity_section _ )
+      ; sub_group
+      ; _
+      } ->
+      sub_group
+  | None -> Wire_config.field_sub_group f
+
 let prov_rank = function
   | Wire_config.Prov_default -> 0
   | Wire_config.Prov_global -> 1
@@ -451,7 +486,32 @@ let is_changed_field t (f : Wire_config.schema_field) =
   | Wire_config.Prov_project | Wire_config.Prov_keeper ->
       false
 
-let is_field_visible_in_focus t (f : Wire_config.schema_field) =
+let is_model_capability_field t (f : Wire_config.schema_field) =
+  let is_model =
+    match String_map.find_opt f.full_key t.field_meta with
+    | Some { entity = Wire_config.Entity_model _; _ } -> true
+    | Some
+        {
+          entity =
+            ( Wire_config.Entity_provider _ | Wire_config.Entity_binding _
+            | Wire_config.Entity_lane _ | Wire_config.Entity_exact_lane _
+            | Wire_config.Entity_addon_lane _ | Wire_config.Entity_ssh_pool _
+            | Wire_config.Entity_section _ );
+          _;
+        } ->
+        false
+    | None -> (
+        match split_table_segments f.table with
+        | "models" :: mid :: _ when not (String.equal mid "") -> true
+        | _ -> false)
+  in
+  is_model
+  &&
+  match field_sub_group t f with
+  | Some sg -> String.equal sg "capabilities"
+  | None -> false
+
+let is_field_visible_in_focus t ~category (f : Wire_config.schema_field) =
   let has_search = not (String.equal (String.trim t.search_query) "") in
   if has_search then true
   else
@@ -485,9 +545,12 @@ let is_field_visible_in_focus t (f : Wire_config.schema_field) =
               | Wire_config.Optional_unset | Wire_config.Inherited
               | Wire_config.Written_as_shipped ->
                   false
-              | Wire_config.Written_unlike_shipped
+              | Wire_config.Written_unlike_shipped -> true
               | Wire_config.Written_unshipped ->
-                  true))
+                  not
+                    (equal_config_category category
+                       Wire_config.Cat_providers_models
+                    && is_model_capability_field t f)))
 
 let field_focus_rank ~dirty_fields (f : Wire_config.schema_field) =
   if String_map.mem f.full_key dirty_fields then 0
@@ -536,7 +599,10 @@ let focus_counts t =
               List.fold_left
                 (fun (tot, vis, chg) (f : Wire_config.schema_field) ->
                   let vis' =
-                    if is_field_visible_in_focus t_no_search f then vis + 1
+                    if
+                      is_field_visible_in_focus t_no_search ~category:s.category
+                        f
+                    then vis + 1
                     else vis
                   in
                   let chg' = if is_changed_field t f then chg + 1 else chg in
@@ -562,89 +628,250 @@ let tree_sections t =
             List.map (fun f -> (s.category, f)) s.fields)
           schema.sections
       in
+      let known_provider_ids : (string, unit) Hashtbl.t = Hashtbl.create 32 in
+      let provider_titles : (string, string) Hashtbl.t = Hashtbl.create 32 in
+      List.iter
+        (fun (_, (f : Wire_config.schema_field)) ->
+          match split_table_segments f.table with
+          | "providers" :: pid :: rest when not (String.equal pid "") ->
+              Hashtbl.replace known_provider_ids pid ();
+              let leaf = String.lowercase_ascii (strip_toml_quotes f.key) in
+              if
+                rest = []
+                && (String.equal leaf "display-name"
+                   || String.equal leaf "display_name")
+              then (
+                match f.value with
+                | Wire_config.Val_string s
+                  when not (String.equal (String.trim s) "") ->
+                    Hashtbl.replace provider_titles pid (String.trim s)
+                | Wire_config.Val_string _
+                | Wire_config.Val_bool _
+                | Wire_config.Val_int _
+                | Wire_config.Val_float _
+                | Wire_config.Val_string_list _
+                | Wire_config.Val_structured _
+                | Wire_config.Val_secret _
+                | Wire_config.Val_null ->
+                    ())
+          | _ -> ())
+        all_fields_with_cat;
+      let is_hex8_token s =
+        String.length s = 8
+        &&
+        let rec loop i =
+          if i >= 8 then true
+          else
+            match s.[i] with
+            | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> loop (i + 1)
+            | _ -> false
+        in
+        loop 0
+      in
+      let is_raw_or_titlecased_hex_slug ~pid disp =
+        let d = String.trim disp in
+        if String.equal d "" || String.equal d pid then true
+        else
+          let tokens_of s =
+            String.lowercase_ascii s
+            |> String.split_on_char '_'
+            |> List.concat_map (String.split_on_char '-')
+            |> List.concat_map (String.split_on_char ' ')
+            |> List.filter (fun w -> not (String.equal w ""))
+          in
+          match List.rev (tokens_of pid) with
+          | last :: _ when is_hex8_token last ->
+              List.equal String.equal (tokens_of d) (tokens_of pid)
+          | _ -> false
+      in
+      let usable_display_name ~pid raw =
+        let trimmed = String.trim raw in
+        if String.equal trimmed "" || is_raw_or_titlecased_hex_slug ~pid trimmed
+        then None
+        else Some trimmed
+      in
+      let provider_title ?explicit pid =
+        let display_name =
+          match Option.bind explicit (usable_display_name ~pid) with
+          | Some _ as d -> d
+          | None ->
+              Option.bind
+                (Hashtbl.find_opt provider_titles pid)
+                (usable_display_name ~pid)
+        in
+        Wire_runtime.human_provider_id_label ?display_name pid
+      in
       let classify_field cat (f : Wire_config.schema_field) =
-        match String_map.find_opt f.full_key t.field_meta with
-        | Some { entity; entity_title } ->
-            let key = Wire_config.entity_group_key entity in
-            let subtitle =
-              if String.equal (String.trim f.table) "" then key else f.table
-            in
-            (key, cat, entity_title, subtitle)
+        let from_meta =
+          match String_map.find_opt f.full_key t.field_meta with
+          | Some { entity; entity_title; _ } -> (
+              let key = Wire_config.entity_group_key entity in
+              match entity with
+              | Wire_config.Entity_provider pid
+              | Wire_config.Entity_binding { provider = pid; _ } ->
+                  Some
+                    ( key
+                    , Wire_config.Cat_providers_models
+                    , provider_title ~explicit:entity_title pid
+                    , "providers." ^ pid
+                    , false )
+              | Wire_config.Entity_model mid ->
+                  Some
+                    ( key
+                    , Wire_config.Cat_providers_models
+                    , entity_title
+                    , "models." ^ mid
+                    , true )
+              | Wire_config.Entity_lane _ | Wire_config.Entity_exact_lane _
+              | Wire_config.Entity_addon_lane _ | Wire_config.Entity_ssh_pool _
+              | Wire_config.Entity_section _ ->
+                  let subtitle =
+                    if String.equal (String.trim f.table) "" then key
+                    else f.table
+                  in
+                  Some (key, cat, entity_title, subtitle, false))
+          | None -> None
+        in
+        match from_meta with
+        | Some res -> res
         | None -> (
         match split_table_segments f.table with
+        | "providers" :: pid :: _ when not (String.equal pid "") ->
+            ( "provider:" ^ pid
+            , Wire_config.Cat_providers_models
+            , provider_title pid
+            , "providers." ^ pid
+            , false )
+        | pid :: _ when Hashtbl.mem known_provider_ids pid ->
+            ( "provider:" ^ pid
+            , Wire_config.Cat_providers_models
+            , provider_title pid
+            , "providers." ^ pid
+            , false )
+        | "models" :: mid :: _ when not (String.equal mid "") ->
+            ( "model:" ^ mid
+            , Wire_config.Cat_providers_models
+            , mid
+            , "models." ^ mid
+            , true )
+        | "runtime" :: "lanes" :: lid :: _ when not (String.equal lid "") ->
+            ( "lane:" ^ lid
+            , Wire_config.Cat_routing_failover
+            , lid
+            , "runtime.lanes." ^ lid
+            , false )
+        | "runtime" :: "exact_output_lanes" :: lid :: _
+          when not (String.equal lid "") ->
+            ( "exact_lane:" ^ lid
+            , Wire_config.Cat_routing_failover
+            , "Exact · " ^ lid
+            , "runtime.exact_output_lanes." ^ lid
+            , false )
+        | "runtime" :: "addon_exact_lanes" :: lid :: _
+          when not (String.equal lid "") ->
+            ( "addon_lane:" ^ lid
+            , Wire_config.Cat_routing_failover
+            , "Addon · " ^ lid
+            , "runtime.addon_exact_lanes." ^ lid
+            , false )
+        | "runtime" :: "assignments" :: _ ->
+            ( "runtime:assignments"
+            , Wire_config.Cat_routing_failover
+            , "Keeper Assignments"
+            , "runtime.assignments"
+            , false )
+        | "runtime" :: _ ->
+            ( "runtime:default"
+            , Wire_config.Cat_routing_failover
+            , "Default Routing"
+            , "runtime"
+            , false )
         | "fusion" :: _ ->
-            ("fusion", Wire_config.Cat_keepers_companies, "Fusion", "fusion")
+            ("fusion", Wire_config.Cat_routing_failover, "Fusion", "fusion", false)
         | "exec" :: "ssh" :: ("pools" | "endpoints") :: pool :: _
           when not (String.equal pool "") ->
             ( "ssh_pool:" ^ pool
             , Wire_config.Cat_sandbox_ssh
             , "SSH · " ^ pool
-            , "exec.ssh.pools." ^ pool )
+            , "exec.ssh.pools." ^ pool
+            , false )
         | "exec" :: "ssh" :: _ ->
-            ("ssh:global", Wire_config.Cat_sandbox_ssh, "SSH Global", "exec.ssh")
+            ("ssh:global", Wire_config.Cat_sandbox_ssh, "SSH Global", "exec.ssh", false)
         | "sandbox" :: _ ->
-            ("sandbox", Wire_config.Cat_sandbox_ssh, "Sandbox", "sandbox")
+            ("sandbox", Wire_config.Cat_sandbox_ssh, "Sandbox", "sandbox", false)
         | "voice" :: _ ->
-            ("voice", Wire_config.Cat_voice_integrations, "Voice TTS/STT", "voice")
+            ("voice", Wire_config.Cat_voice_integrations, "Voice TTS/STT", "voice", false)
         | "slack" :: _ ->
-            ("slack", Wire_config.Cat_voice_integrations, "Slack", "slack")
+            ("slack", Wire_config.Cat_voice_integrations, "Slack", "slack", false)
         | "discord" :: _ ->
-            ("discord", Wire_config.Cat_voice_integrations, "Discord", "discord")
+            ("discord", Wire_config.Cat_voice_integrations, "Discord", "discord", false)
         | "browser" :: _ ->
-            ("browser", Wire_config.Cat_voice_integrations, "Browser", "browser")
+            ("browser", Wire_config.Cat_voice_integrations, "Browser", "browser", false)
         | "candle" :: _ ->
-            ("candle", Wire_config.Cat_board_memory_candle, "Candle", "candle")
+            ("candle", Wire_config.Cat_board_memory_candle, "Candle", "candle", false)
         | "board" :: _ ->
-            ("board", Wire_config.Cat_board_memory_candle, "Board", "board")
+            ("board", Wire_config.Cat_board_memory_candle, "Board", "board", false)
         | "typesafeai" :: _ ->
-            ("typesafeai", Wire_config.Cat_board_memory_candle, "TypeSafeAI", "typesafeai")
+            ("typesafeai", Wire_config.Cat_board_memory_candle, "TypeSafeAI", "typesafeai", false)
         | "web_search" :: _ ->
-            ("web_search", Wire_config.Cat_board_memory_candle, "Web Search", "web_search")
+            ("web_search", Wire_config.Cat_board_memory_candle, "Web Search", "web_search", false)
         | "skills" :: _ ->
-            ("skills", Wire_config.Cat_board_memory_candle, "Skills", "skills")
+            ("skills", Wire_config.Cat_board_memory_candle, "Skills", "skills", false)
         | "repositories" :: _ ->
-            ("repositories", Wire_config.Cat_board_memory_candle, "Repositories", "repositories")
+            ("repositories", Wire_config.Cat_board_memory_candle, "Repositories", "repositories", false)
         | "tui" :: _ ->
-            ("tui", Wire_config.Cat_general_ui, "TUI & Display", "tui")
+            ("tui", Wire_config.Cat_general_ui, "TUI & Display", "tui", false)
         | "turn" :: _ ->
-            ("turn", Wire_config.Cat_keepers_companies, "Keeper Turns", "turn")
+            ("turn", Wire_config.Cat_keepers_companies, "Keeper Turns", "turn", false)
         | "wire_capture" :: _ ->
-            ("wire_capture", Wire_config.Cat_general_ui, "Wire Capture", "wire_capture")
-        (* All that is read of [runtime] is the order of a new Keeper. *)
-        | ("keeper" | "runtime") :: _ ->
+            ("wire_capture", Wire_config.Cat_general_ui, "Wire Capture", "wire_capture", false)
+        | "keeper" :: _ ->
             let cat_str = Wire_config.config_category_to_string cat in
             ( "keeper:" ^ cat_str
             , cat
             , "Keeper (" ^ title_case_segment cat_str ^ ")"
-            , "keeper" )
+            , "keeper"
+            , false )
         | top :: _ ->
             let cat_str = Wire_config.config_category_to_string cat in
             if not (String.equal top "") then
-              (cat_str ^ ":" ^ top, cat, title_case_segment top, top)
+              let title =
+                if equal_config_category cat Wire_config.Cat_providers_models
+                then provider_title top
+                else title_case_segment top
+              in
+              ( cat_str ^ ":" ^ top
+              , cat
+              , title
+              , top
+              , false )
             else
               ( cat_str ^ ":general"
               , cat
               , title_case_segment cat_str
-              , cat_str )
+              , cat_str
+              , false )
         | [] ->
             let cat_str = Wire_config.config_category_to_string cat in
             ( cat_str ^ ":general"
             , cat
             , title_case_segment cat_str
-            , cat_str ))
+            , cat_str
+            , false ))
       in
       let order = ref [] in
       let groups :
           ( string
-          , Wire_config.config_category * string * string * Wire_config.schema_field list )
+          , Wire_config.config_category * string * string * bool * Wire_config.schema_field list )
           Hashtbl.t =
         Hashtbl.create 64
       in
       List.iter
         (fun (cat, f) ->
-          let sid, eff_cat, title, subtitle = classify_field cat f in
+          let sid, eff_cat, title, subtitle, is_cat = classify_field cat f in
           let matches =
-            if String.equal q "" then is_field_visible_in_focus t f
+            if String.equal q "" then
+              is_field_visible_in_focus t ~category:eff_cat f
             else
               contains_ci ~needle:q title
               || contains_ci ~needle:q subtitle
@@ -652,17 +879,17 @@ let tree_sections t =
           in
           if matches then
             match Hashtbl.find_opt groups sid with
-            | Some (c, ttl, sub, rev_fs) ->
-                Hashtbl.replace groups sid (c, ttl, sub, f :: rev_fs)
+            | Some (c, ttl, sub, isc, rev_fs) ->
+                Hashtbl.replace groups sid (c, ttl, sub, isc, f :: rev_fs)
             | None ->
                 order := sid :: !order;
-                Hashtbl.replace groups sid (eff_cat, title, subtitle, [ f ]))
+                Hashtbl.replace groups sid (eff_cat, title, subtitle, is_cat, [ f ]))
         all_fields_with_cat;
       List.rev !order
       |> List.filter_map (fun sid ->
              match Hashtbl.find_opt groups sid with
              | None -> None
-             | Some (category, title, subtitle, rev_fields) ->
+             | Some (category, title, subtitle, is_catalog_group, rev_fields) ->
                  let fields = sort_fields_by_priority t (List.rev rev_fields) in
                  let changed_count =
                    List.fold_left
@@ -684,6 +911,7 @@ let tree_sections t =
                      tab = Wire_config.settings_tab_of_category category;
                      title;
                      subtitle;
+                     is_catalog_group;
                      badge_count = List.length fields;
                      changed_count;
                      dirty_count;
@@ -735,7 +963,32 @@ let visible_tree_rows t =
             }
         in
         if collapsed then [ header ]
-        else header :: List.map (fun s -> Tree_section s) cat_sections)
+        else
+          let regular, catalog =
+            List.partition (fun s -> not s.is_catalog_group) cat_sections
+          in
+          let regular_rows = List.map (fun s -> Tree_section s) regular in
+          let catalog_rows =
+            match catalog with
+            | [] -> []
+            | models ->
+                let expanded = has_search || t.models_catalog_expanded in
+                let cat_dirty =
+                  List.fold_left (fun n s -> n + s.dirty_count) 0 models
+                in
+                let toggle =
+                  Tree_models_catalog_toggle
+                    {
+                      expanded;
+                      model_count = List.length models;
+                      dirty_count = cat_dirty;
+                    }
+                in
+                if expanded then
+                  toggle :: List.map (fun s -> Tree_section s) models
+                else [ toggle ]
+          in
+          header :: (regular_rows @ catalog_rows))
     all_categories_ordered
 
 let selected_tree_row t =
@@ -749,7 +1002,8 @@ let first_section_index_for_tab tab t =
     | [] -> None
     | Tree_section s :: _ when equal_config_category s.category target_cat ->
         Some i
-    | (Tree_section _ | Tree_category _) :: rest -> find (i + 1) rest
+    | (Tree_section _ | Tree_category _ | Tree_models_catalog_toggle _) :: rest ->
+        find (i + 1) rest
   in
   match find 0 rows with
   | Some idx -> idx
@@ -759,7 +1013,9 @@ let first_section_index_for_tab tab t =
         | Tree_category { category; _ } :: _
           when equal_config_category category target_cat ->
             i
-        | (Tree_category _ | Tree_section _) :: rest -> find_cat (i + 1) rest
+        | (Tree_category _ | Tree_section _ | Tree_models_catalog_toggle _)
+          :: rest ->
+            find_cat (i + 1) rest
       in
       find_cat 0 rows
 
@@ -770,6 +1026,9 @@ let selected_section t =
   | Some (Tree_category { category; _ }) ->
       List.find_opt
         (fun (s : settings_tree_section) -> equal_config_category s.category category)
+        (tree_sections t)
+  | Some (Tree_models_catalog_toggle _) ->
+      List.find_opt (fun (s : settings_tree_section) -> s.is_catalog_group)
         (tree_sections t)
   | None ->
       let active_cat = Wire_config.category_of_settings_tab t.active_tab in
@@ -876,7 +1135,8 @@ let set_search_query search_query t =
     let rec find i = function
       | [] -> 0
       | Tree_section _ :: _ -> i
-      | Tree_category _ :: rest -> find (i + 1) rest
+      | (Tree_category _ | Tree_models_catalog_toggle _) :: rest ->
+          find (i + 1) rest
     in
     find 0 rows
   in
@@ -899,6 +1159,7 @@ let move_tree_selection ?viewport_rows ~delta t =
     match List.nth_opt rows selected_section_idx with
     | Some (Tree_category { tab; _ }) -> tab
     | Some (Tree_section s) -> s.tab
+    | Some (Tree_models_catalog_toggle _) -> Nav.Settings_providers_models
     | None -> t.active_tab
   in
   {
@@ -1015,7 +1276,8 @@ let preserve_selection_after_schema_update ~prev_sec_id ~prev_field_key next =
         let rec find i = function
           | [] -> None
           | Tree_section s :: _ when String.equal s.section_id sid -> Some i
-          | (Tree_section _ | Tree_category _) :: rest -> find (i + 1) rest
+          | (Tree_section _ | Tree_category _ | Tree_models_catalog_toggle _) :: rest ->
+              find (i + 1) rest
         in
         match find 0 rows with
         | Some i -> i
@@ -1182,7 +1444,7 @@ let visible_fields t =
           (fun (s : Wire_config.schema_section) ->
             List.filter
               (fun f ->
-                is_field_visible_in_focus t f
+                is_field_visible_in_focus t ~category:s.category f
                 && (String.equal q "" || field_matches_query ~q f))
               s.fields)
           sections
@@ -1201,7 +1463,7 @@ let keeper_visible_fields ?lang t =
             (fun (s : Wire_config.schema_section) ->
               List.filter
                 (fun f ->
-                  is_field_visible_in_focus t f
+                  is_field_visible_in_focus t ~category:s.category f
                   && (String.equal q "" || field_matches_query ?lang ~q f))
                 s.fields)
             schema.sections
@@ -1352,6 +1614,8 @@ let toggle_tree_node t =
         else String_set.add cid t.collapsed_categories
       in
       { t with collapsed_categories }
+  | Some (Tree_models_catalog_toggle { expanded; _ }) ->
+      { t with models_catalog_expanded = not expanded }
   | Some (Tree_section _) -> enter_inspector t
 
 let collapse_or_leave t =
@@ -1365,6 +1629,8 @@ let collapse_or_leave t =
             t with
             collapsed_categories = String_set.add cid t.collapsed_categories;
           }
+      | Some (Tree_models_catalog_toggle { expanded = true; _ }) ->
+          { t with models_catalog_expanded = false }
       | Some (Tree_section s) ->
           let cid = Wire_config.config_category_to_string s.category in
           let rows = visible_tree_rows t in
@@ -1374,7 +1640,9 @@ let collapse_or_leave t =
               | Tree_category { category; _ } :: _
                 when equal_config_category category s.category ->
                   i
-              | (Tree_category _ | Tree_section _) :: rest -> find (i + 1) rest
+              | (Tree_category _ | Tree_section _ | Tree_models_catalog_toggle _)
+                :: rest ->
+                  find (i + 1) rest
             in
             find 0 rows
           in
@@ -1388,7 +1656,10 @@ let collapse_or_leave t =
             selected_section_idx = cat_idx;
             tree_scroll_offset;
           }
-      | Some (Tree_category { collapsed = true; _ }) | None -> t)
+      | Some (Tree_category { collapsed = true; _ })
+      | Some (Tree_models_catalog_toggle { expanded = false; _ })
+      | None ->
+          t)
 
 let expand_or_enter t =
   match t.settings_pane with
@@ -1401,7 +1672,11 @@ let expand_or_enter t =
             t with
             collapsed_categories = String_set.remove cid t.collapsed_categories;
           }
-      | Some (Tree_category { collapsed = false; _ }) | Some (Tree_section _) ->
+      | Some (Tree_models_catalog_toggle { expanded = false; _ }) ->
+          { t with models_catalog_expanded = true }
+      | Some (Tree_category { collapsed = false; _ })
+      | Some (Tree_models_catalog_toggle { expanded = true; _ })
+      | Some (Tree_section _) ->
           enter_inspector t
       | None -> t)
 

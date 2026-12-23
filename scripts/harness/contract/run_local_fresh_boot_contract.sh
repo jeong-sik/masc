@@ -176,7 +176,7 @@ echo "[run-local-smoke] log=${LOG_FILE}"
 
 env \
   -u MASC_HOST \
-  -u MASC_PORT \
+  -u MASC_HTTP_PORT \
   bash "$RUN_LOCAL_SCRIPT" --target-dir "$BASE_PATH" --host 127.0.0.1 --port "$PORT" \
   --bootstrap-only >"$LOG_FILE" 2>&1
 
@@ -195,7 +195,7 @@ unset OPERATOR_PAT
 (
   env \
     -u MASC_HOST \
-    -u MASC_PORT \
+    -u MASC_HTTP_PORT \
     MASC_KEEPER_AUTONOMOUS_ENABLED=0 \
     bash "$RUN_LOCAL_SCRIPT" --target-dir "$BASE_PATH" --host 127.0.0.1 --port "$PORT"
 ) >"$LOG_FILE" 2>&1 &

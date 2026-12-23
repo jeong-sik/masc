@@ -1199,43 +1199,13 @@ let test_lane_run_statuses_roundtrip () =
             ] );
       ]
   in
-  let spelling : Wire_runtime.lane_run_status -> string = function
-    | Exact_output Exact_running -> "running"
-    | Exact_output Exact_succeeded -> "succeeded"
-    | Exact_output Exact_cancelled -> "cancelled"
-    | Exact_output (Exact_failed _) -> "failed"
-    | Exact_output Exact_completion_persistence_failed ->
-        "completion_persistence_failed"
-    | Exact_output Exact_completion_durability_unknown ->
-        "completion_durability_unknown"
-    | Task_verification Task_review_running -> "running"
-    | Task_verification Task_review_approved -> "approved"
-    | Task_verification Task_review_rejected -> "rejected"
-    | Task_verification Task_review_infrastructure_unavailable ->
-        "infrastructure_unavailable"
-    | Task_verification Task_review_not_reviewed -> "not_reviewed"
-    | Task_verification Task_review_commit_failed -> "commit_failed"
-    | Task_verification Task_review_execution_pending -> "execution_pending"
-    | Task_verification Task_review_execution_repair_required ->
-        "execution_repair_required"
-    | Task_verification Task_review_raised -> "raised"
-    | Task_verification Task_review_cancelled -> "review_cancelled"
-    | Task_verification Task_review_superseded -> "superseded_by"
-    | Goal_verification Goal_review_running -> "running"
-    | Goal_verification Goal_review_reviewed -> "reviewed"
-    | Goal_verification Goal_review_committed -> "committed"
-    | Goal_verification Goal_review_superseded -> "superseded"
-    | Goal_verification Goal_review_deferred -> "deferred"
-    | Goal_verification Goal_review_raised -> "raised"
-    | Goal_verification Goal_review_cancelled -> "review_cancelled"
-  in
   match Wire_runtime.decode_exact_lane_runs page with
   | Error e -> Alcotest.fail ("exact-lane runs decode failed: " ^ e)
   | Ok runs ->
       let decoded =
         List.map
           (fun (r : Wire_runtime.exact_lane_run) ->
-            (r.run_id, spelling r.status))
+            (r.run_id, Wire_runtime.lane_run_status_label r.status))
           runs
       in
       let sort = List.sort (fun (a, _) (b, _) -> String.compare a b) in
@@ -2164,101 +2134,6 @@ let test_task_cancel_roundtrip () =
           Alcotest.(check bool)
             "the cancel commits instead of a no-op" false outcome.Workspace.noop
       | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error))
-
-(* The server writes a Task row's unanswered rejection with
-   [Dashboard_execution.task_list_rows], [Server_execution_task_view.Tasks]
-   preserves that key for Work views, and [Wire_tasks.decode_task] reads the full
-   task row back. (TUI planning reads now use GraphQL [Query.tasks], covered by
-   [test_tui_graphql_tasks].) *)
-let test_task_row_unanswered_rejection_roundtrip () =
-  let task id : Masc_domain.task =
-    { id
-    ; title = "Task " ^ id
-    ; description = ""
-    ; task_status =
-        Masc_domain.InProgress
-          { assignee = "sample-keeper"; started_at = "2026-12-01T00:00:00Z" }
-    ; priority = 3
-    ; files = []
-    ; created_at = "2026-11-30T00:00:00Z"
-    ; created_by = None
-    ; predecessor_task_id = None
-    ; contract = None
-    ; handoff_context = None
-    ; cycle_count = 0
-    ; flaw_rejections = []
-    ; execution_links = Masc_domain.no_execution_links
-    }
-  in
-  let committed_at = "2026-12-01T06:00:00Z" in
-  let rejection task_id : Masc_domain.pending_completion_rejection =
-    { task_id
-    ; verification_id = "vrf-" ^ task_id
-    ; producer = "sample-keeper"
-    ; reason = "the row leaves the reason to the handoff"
-    ; authority = Masc_domain.Human_operator { operator_id = "operator-test" }
-    ; committed_at
-    }
-  in
-  let rows =
-    Dashboard_execution.task_list_rows
-      ~goal_task_index:(Hashtbl.create 1)
-      ~unanswered_rejections:
-        [ Workspace.Rejection_delivered (rejection "task-delivered")
-        ; Workspace.Rejection_awaiting_delivery (rejection "task-waiting")
-        ]
-      [ task "task-plain"; task "task-delivered"; task "task-waiting" ]
-  in
-  let projected_rows =
-    match
-      Server_execution_task_view.project Server_execution_task_view.Tasks
-        (`Assoc [ ("tasks", `List rows) ])
-    with
-    | `Assoc fields -> (
-        match List.assoc_opt "tasks" fields with
-        | Some (`List projected) -> projected
-        | Some _ | None -> Alcotest.fail "the tasks view lost its task rows")
-    | _ -> Alcotest.fail "the tasks view is not an object"
-  in
-  let rejection_key =
-    Shared_types.Task_row_key.to_string
-      Shared_types.Task_row_key.Unanswered_rejection
-  in
-  List.iter2
-    (fun raw projected ->
-      let pick = function
-        | `Assoc fields -> List.assoc_opt rejection_key fields
-        | _ -> None
-      in
-      Alcotest.(check bool)
-        "Tasks view preserves unanswered_rejection" true
-        (pick raw = pick projected))
-    rows projected_rows;
-  let read_back row =
-    match Wire_tasks.decode_task row with
-    | Error message -> Alcotest.fail message
-    | Ok task ->
-        let rejection =
-          match task.Wire_tasks.unanswered_rejection with
-          | None -> "none"
-          | Some { Wire_tasks.committed_at = at; delivery = Wire_tasks.Delivered }
-            ->
-              "delivered at " ^ at
-          | Some
-              { Wire_tasks.committed_at = at
-              ; delivery = Wire_tasks.Awaiting_delivery
-              } ->
-              "awaiting delivery at " ^ at
-        in
-        (task.Wire_tasks.id, rejection)
-  in
-  Alcotest.(check (list (pair string string)))
-    "each row's rejection is read back as the server wrote it"
-    [ ("task-plain", "none")
-    ; ("task-delivered", "delivered at " ^ committed_at)
-    ; ("task-waiting", "awaiting delivery at " ^ committed_at)
-    ]
-    (List.map read_back rows)
 
 (* POST /api/v1/tools/masc_schedule_create validates the body against the
    tool schema, then the tool reads a Keeper wake, a recurrence and exactly
@@ -4029,9 +3904,6 @@ let () =
             test_goal_transition_workspace_roundtrip;
           Alcotest.test_case "task cancel body -> commit_operator_cancel_json"
             `Quick test_task_cancel_roundtrip;
-          Alcotest.test_case
-            "task_list_rows through the planning view -> decode_task" `Quick
-            test_task_row_unanswered_rejection_roundtrip;
           Alcotest.test_case "verification evidence query -> decode_verification_evidence"
             `Quick test_verification_evidence_roundtrip;
           Alcotest.test_case "schedule create body -> masc_schedule_create"

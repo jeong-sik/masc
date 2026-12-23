@@ -12,7 +12,6 @@
 import { EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
 import type { KeeperDeclaration, KeeperPreparationRequirement, KeeperRosterItem } from './types'
-import { isPersonKeeper } from './keeper-access'
 import { parseKeeperHealth, type KeeperHealth } from './keeper-health'
 
 export const DEBUG_FOLD_LABEL = '디버깅용 세부 정보'
@@ -33,7 +32,6 @@ export type KeeperRestartButton = 'boot' | 'resume' | 'none'
 export interface KeeperStatusReading {
   readonly keeper: Pick<
     KeeperRosterItem,
-    | 'ownership'
     | 'phase'
     | 'health'
     | 'paused'
@@ -138,15 +136,13 @@ function notStarted(declaration: KeeperDeclaration, button: KeeperRestartButton)
     : sentence('warn', '설정에만 있고 아직 켤 준비가 안 됐습니다.', requirementStep(blocking))
 }
 
-function actionRequired(reason: ActionReason | null, isPersonal: boolean): KeeperStatusSentence {
+function actionRequired(reason: ActionReason | null): KeeperStatusSentence {
   if (reason === null) return sentence('bad', '사람이 처리해야 하는 실패가 있습니다.', READ_ERROR_STEP)
   switch (reason) {
     case 'config_invalid':
       return sentence('bad', 'Keeper 설정이 잘못돼서 턴을 시작하지 못했습니다.', 'Keeper 설정을 고쳐 주세요.')
     case 'authorization_refused':
-      return sentence('bad', '모델 제공자가 권한을 이유로 요청을 거절했습니다.', isPersonal
-        ? '이 Keeper의 주인이 「Personal」의 「이 Keeper의 모델」에서 다른 모델을 골라야 합니다.'
-        : '「Keeper 설정」에서 다른 모델 순서를 고르세요.')
+      return sentence('bad', '모델 제공자가 권한을 이유로 요청을 거절했습니다.', '다른 런타임으로 바꿔 주세요.')
     case 'transcript_corruption':
       return sentence('bad', '대화 기록이 깨져서 다음 턴도 같은 곳에서 실패합니다.', '저장된 대화 기록 체크포인트를 지워 주세요.')
     case 'official_client_session_refused':
@@ -158,12 +154,11 @@ function actionRequired(reason: ActionReason | null, isPersonal: boolean): Keepe
 function operatorFault(
   disposition: Disposition | null,
   reasonRaw: string | null | undefined,
-  isPersonal: boolean,
 ): KeeperStatusSentence | null {
   if (disposition === null) return null
   switch (disposition) {
     case 'operator_action_required':
-      return actionRequired(oneOf(ACTION_REASONS, reasonRaw), isPersonal)
+      return actionRequired(oneOf(ACTION_REASONS, reasonRaw))
     case EFFECT_REVIEW:
       return sentence('bad', '이전 턴의 도구 실행 결과를 확인해야 합니다.', EFFECT_REVIEW_STEP)
     case 'pass':
@@ -179,8 +174,8 @@ function operatorFault(
 
 function resting(releaseAt: string | null): KeeperStatusSentence {
   return releaseAt === null
-    ? sentence('warn', '부를 수 있는 모델이 모두 쉬고 있고, 언제 풀릴지는 알 수 없습니다.')
-    : sentence('warn', `부를 수 있는 모델이 모두 쉬어서 ${formatDueAt(releaseAt)}까지 일을 못 받습니다.`)
+    ? sentence('warn', '쓸 수 있는 런타임이 모두 쉬고 있고, 언제 풀릴지는 알 수 없습니다.')
+    : sentence('warn', `쓸 수 있는 런타임이 모두 쉬어서 ${formatDueAt(releaseAt)}까지 일을 못 받습니다.`)
 }
 
 function ready(reading: KeeperStatusReading, health: 'healthy' | 'idle'): KeeperStatusSentence {
@@ -196,7 +191,7 @@ function ready(reading: KeeperStatusReading, health: 'healthy' | 'idle'): Keeper
     case undefined: {
       const waiting = reading.keeper.waiting_summary
       if (waiting && 'diagnostics' in waiting && (waiting.diagnostics?.runtime_quota_spent ?? 0) > 0) {
-        return sentence('warn', '켜져 있지만 지금 부를 수 있는 모델이 없습니다.')
+        return sentence('warn', '켜져 있지만 배정된 경로의 모델을 지금 사용할 수 없습니다.')
       }
       return health === 'idle'
         ? sentence('ok', '켜져 있고, 아직 한 번도 일하지 않았습니다.')
@@ -209,7 +204,7 @@ function running(reading: KeeperStatusReading): KeeperStatusSentence {
   const { keeper } = reading
   const action = keeperOperatorAction(keeper)
   const disposition = action === null ? null : (oneOf(DISPOSITIONS, action.kind) ?? 'unknown')
-  const fault = operatorFault(disposition, action?.reason, isPersonKeeper(keeper.ownership))
+  const fault = operatorFault(disposition, action?.reason)
   if (fault !== null) return fault
   const health: KeeperHealth | null = parseKeeperHealth(keeper.health)
   if (health === 'failing' || keeper.runtime_blocker_summary !== null) {

@@ -617,7 +617,6 @@ let register_validated_client ~kind ~on_disconnect ?observer_instance_id ~may_re
     (* The registry and its transport observation commit precede disconnect
        callbacks, which may suspend or re-enter another registration. *)
     sync_transport_snapshot ();
-    Transport_metrics.record_sse_lifecycle_change ();
     (match evicted with
      | Some (sid, client) ->
          Transport_metrics.inc_sse_client_evicted ();
@@ -705,7 +704,6 @@ let unregister session_id =
   match removed with
   | Some client ->
     sync_transport_snapshot ();
-    Transport_metrics.record_sse_lifecycle_change ();
     (* The removed logical inventory is observable before a disconnect hook
        can suspend. Its close may re-enter [unregister_if_current], a no-op. *)
     invoke_disconnect_hook_for session_id client Unregistered
@@ -740,7 +738,6 @@ let unregister_if_current session_id client_id =
   match removed with
   | Some client ->
     sync_transport_snapshot ();
-    Transport_metrics.record_sse_lifecycle_change ();
     (* See [unregister] for the hook ordering rationale. *)
     invoke_disconnect_hook_for session_id client Unregistered
   | None -> ()
@@ -1093,20 +1090,8 @@ let broadcast_is_unobservable target ~buffer ~notify_external =
      this path. *)
   | All | Observers | Instance_observers _ -> false
 
-(* What a broadcast carries: a value to encode in the frame, or a value encoded
-   already, whose text the frame is written from. *)
-type broadcast_payload =
-  | Value of Yojson.Safe.t
-  | Encoded of Sse_wire.encoded_json
-
-let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_committed ~about
-    target payload =
+let broadcast_deliver ~buffer ~notify_external ~event_type ~on_committed ~about target json =
   let t0 = Time_compat.now () in
-  let json =
-    match payload with
-    | Value json -> json
-    | Encoded encoded -> encoded.Sse_wire.json
-  in
   let jsonrpc_payload =
     Sse_jsonrpc_filter.jsonrpc_message_for_agent_stream json
   in
@@ -1124,12 +1109,7 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
   (* Write JSON directly into the SSE event buffer, avoiding the
      intermediate [Yojson.Safe.to_string] allocation.  The output
      is byte-for-byte identical to the previous two-step approach. *)
-  let frame =
-    match payload with
-    | Value json -> format_event_yojson ~id:current_event_id ~event_type json
-    | Encoded encoded ->
-      Sse_wire.format_event_encoded ~id:current_event_id ~event_type encoded
-  in
+  let frame = format_event_yojson ~id:current_event_id ~event_type json in
   let delivery =
     { event_id = current_event_id
     ; frame
@@ -1177,9 +1157,6 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
   ) clients_entries;
   delivery, !failed)
   in
-  (* This callback follows replay insertion and live queue attempts, before
-     disconnect hooks or external subscribers can re-enter a publisher. *)
-  Option.iter (fun notify -> notify delivery.event_id) on_fanout;
   List.iter
     (fun (session_id, _, failure) ->
        Transport_metrics.inc_broadcast_failure ~target:target_label ();
@@ -1220,37 +1197,29 @@ let broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_commit
 (* [about] has no default: every producer names what its event is about (RFC
    keeper-events-reach-their-readers D1). *)
 let broadcast_impl ?(buffer = true) ?(notify_external = true)
-    ?(event_type = "message") ?on_fanout ?on_committed ~about target payload =
+    ?(event_type = "message") ?on_committed ~about target json =
   if broadcast_is_unobservable target ~buffer ~notify_external
   then Transport_metrics.inc_sse_broadcast_skipped_no_observer ()
   else
-    broadcast_deliver ~buffer ~notify_external ~event_type ~on_fanout ~on_committed ~about
-      target payload
+    broadcast_deliver ~buffer ~notify_external ~event_type ~on_committed ~about target json
 
 (** Publish to the [All] target. *)
-let broadcast ~about json = broadcast_impl ~about All (Value json)
+let broadcast ~about json = broadcast_impl ~about All json
 
 (** Broadcast event to sessions matching [target].
     - [All]: same recipients as [broadcast]
     - [Observers]: dashboard / read-only viewers only *)
-let broadcast_to ~about target json = broadcast_impl ~about target (Value json)
+let broadcast_to ~about target json = broadcast_impl ~about target json
 
 let broadcast_to_sse_observers ~about json =
-  broadcast_impl ~about ~notify_external:false Observers (Value json)
+  broadcast_impl ~about ~notify_external:false Observers json
 
 let broadcast_to_with_commit ~about target ~on_committed json =
   match target with
   | Presence_only ->
       invalid_arg "broadcast_to_with_commit: presence is not replayed"
   | All | Observers | Instance_observers _ ->
-      broadcast_impl ~about ~on_committed:(fun _ -> on_committed ()) target (Value json)
-
-let broadcast_encoded_to_with_receipts ~about target ~on_fanout ~on_committed encoded =
-  match target with
-  | Presence_only ->
-      invalid_arg "broadcast_encoded_to_with_receipts: presence is not replayed"
-  | All | Observers | Instance_observers _ ->
-      broadcast_impl ~about ~on_fanout ~on_committed target (Encoded encoded)
+      broadcast_impl ~about ~on_committed:(fun _ -> on_committed ()) target json
 
 (** Broadcast an ephemeral presence/awareness event. Presence events are live
     only: they are not replay-buffered and do not fan out through generic
@@ -1258,7 +1227,7 @@ let broadcast_encoded_to_with_receipts ~about target ~on_fanout ~on_committed en
     normal [broadcast] / [broadcast_to] emission. *)
 let broadcast_presence ~about json =
   broadcast_impl ~about ~buffer:false ~notify_external:false ~event_type:"presence"
-    Presence_only (Value json)
+    Presence_only json
 
 (** Send a JSON-RPC message to a specific session.
     Enqueues the event in the session's stream for asynchronous delivery. *)
@@ -1375,7 +1344,6 @@ let close_all_clients () =
       })
   in
   sync_transport_snapshot ();
-  if sessions <> [] then Transport_metrics.record_sse_lifecycle_change ();
   List.length sessions
 
 (** Remove clients idle longer than max_age_s (default 30 min). Each removed
@@ -1412,7 +1380,6 @@ let cleanup_stale ?(max_age_s=1800.0) () =
   in
   if evicted <> [] then begin
     sync_transport_snapshot ();
-    Transport_metrics.record_sse_lifecycle_change ();
     List.iter
       (fun (sid, client, last_seen) ->
         Log.Server.info "idle evict: %s (idle %.0fs)" sid (now -. last_seen);

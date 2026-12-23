@@ -7,9 +7,10 @@ export type ObservabilitySubroute =
   | 'pulse'
   | 'quotas'
   | 'efficiency'
-  | 'job-runs'
+  | 'model-lanes'
   | 'tools'
   | 'prompts'
+  | 'config'
   | 'sandboxes'
   | 'repos'
   | 'logs'
@@ -18,9 +19,10 @@ export function normalizeObservabilitySubroute(raw: string): ObservabilitySubrou
   switch (raw) {
     case 'quotas':
     case 'efficiency':
-    case 'job-runs':
+    case 'model-lanes':
     case 'tools':
     case 'prompts':
+    case 'config':
     case 'sandboxes':
     case 'repos':
     case 'logs':

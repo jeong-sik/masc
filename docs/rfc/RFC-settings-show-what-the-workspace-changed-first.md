@@ -121,7 +121,7 @@ type value_state =
   층 2 의 숫자가 이 칸을 세야 하므로 층 1b 는 층 2 보다 먼저 들어간다.
   값 상태가 칸의 `default_value` 와 따로 비교하면 기본값이 두 곳이 되므로 그렇게 하지 않는다.
 - 비어 있는 것이 따로 뜻이 있는 키는 기본값이 없다. 쓰면 `Written_unshipped` 가 맞다.
-  `(none)`·`(derived)` 레지스트리 키, failsafe 로 도는 `turn.*_timeout_sec`, HOME 에서 길을 찾는 `imessage.*_path` 가 그렇다.
+  `(none)` 레지스트리 키, failsafe 로 도는 `turn.*_timeout_sec`, HOME 에서 길을 찾는 `imessage.*_path` 가 그렇다.
 
 ### 3.2 설정 셸 (대시보드, 층 2)
 

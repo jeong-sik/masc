@@ -3,7 +3,7 @@ rfc: "goal-candle-ledger"
 title: "Goal 을 끝내면 Candle 을 받고, 초상화 장신구를 산다"
 status: Draft
 created: 2026-09-29
-updated: 2026-12-23
+updated: 2026-11-01
 author: claude
 related: ["every-lane-is-one-row-in-one-registry", "exact-lane-walks-one-slot-list", "0267", "0387", "0435"]
 ---
@@ -108,7 +108,7 @@ Dashboard 의 이 조회가 받은 401 은 공통 토큰 자동 복구에 전달
 - **[사실]** lane 은 `Standalone_lane.t` 의 생성자 하나이고 `[runtime.exact_output_lanes.<id>]` 표를 가진다. `obligation` 이 `Required` 인 lane 은 슬롯이 없으면 서버가 lane 목록 공개나 설정 저장을 거부한다(`lib/runtime/standalone_lane.mli:32-44`). lane 을 더하면 고칠 곳이 많다.
   - 생성자를 `match` 하는 모듈이 컴파일 오류를 낸다. `standalone_lane`, `runtime`, `exact_lane_run_registry`, `lane_manifest`, `lane_addon_sources`, `standalone_lane_projection`, `bin/masc_tui_render`, `tui_decode`, `keeper_exact_lane_preference` 다(`rg Browser_stagehand lib bin` 으로 확인).
   - 컴파일러가 못 잡는 곳이 있다. `standalone_lane_projection.ml:89-98` 의 손으로 쓴 목록, 대시보드 `dashboard/src/api/dashboard-standalone-lanes.ts`(`standalone-lanes-parity.test.ts` 가 `Standalone_lane.to_id` 와 맞춘다), `dashboard/src/api/dashboard-exact-lane-runs.ts`(맞추는 시험이 없고, 모르는 lane 이 한 줄만 와도 응답 전체를 거절한다), `dashboard/src/components/internal-agents-monitor.ts`, Python 시험 `test/test_tui_keyboard_input.py`, `test/test_tui_runtime_lane_editor.py` 다.
-  - 서버, TUI, 대시보드는 같은 PR 에 들어가야 한다(`docs/rfc/RFC-exact-lane-walks-one-slot-list.md` 3.9).
+  - 서버, TUI, 대시보드는 같은 PR 에 들어가야 한다(`docs/rfc/RFC-exact-lane-walks-one-slot-list.md:232`). 그 RFC 의 `cli_slots` 제거는 아직 main 에 없고(`runtime_toml.ml` 에 12곳), lane 표 모양이 바뀌는 중이다.
 - **[사실]** 헌법은 저장소에서 버전 관리되는 SSOT 다(`docs/constitution.xml:9-10`). 헌법의 규칙에 예외를 두려면 헌법을 고친다. RFC 가 예외를 선언해도 헌법은 그대로다.
 - **[사실]** Goal 전이는 `Goal_phase.decide_transition` 다음에 검증 원장에 기록하고, 그다음 phase 를 쓰고, 그다음 이벤트를 남긴다. 원장 기록이 실패하면 phase 쓰기를 막는다(`lib/workspace_goals.ml:409-416`). 사람이 확정하면 Goal 잠금 안에서 `confirmed_at` 이 먼저 검증 기록(`goal_verifications.json`)에 저장되고, 그 뒤에 Goal phase 가 `goals.json` 에 저장된다. 두 저장은 다른 파일이라 한꺼번에 일어나지 않는다(`lib/workspace_goals.ml:1187-1208`, `lib/goal/goal_verification.ml:510-519`, `lib/goal/goal_store.ml:591-616`).
 - **[사실]** 검증기의 통과·반박 결과는 `Goal_store.transact_goal` 안에서 검증 원장에 먼저 커밋되고, phase 는 그 뒤에 쓰인다. 결과의 `recorded_at` 은 트랜잭션에 들어가기 전에 정해진다(`lib/workspace_goals.ml:482-498`, `:815-862`). 결과를 커밋하는 곳은 `Goal_verification.record_proof_verdict` 를 부르는 `commit_verifier_decision` 한 곳이다(`:831`). 이미 커밋된 결과로 phase 를 옮기는 경로가 둘 더 있다. 서버가 커밋과 phase 쓰기 사이에 죽었을 때 `reconcile_committed_proof`(`:871`)가, `Verifying` 에서 `request_complete` 를 다시 받았을 때 `answer_verifying_repeat`(`:1008`)가 그렇다. 이미 반영된 결과가 다시 오면 phase 를 옮기지 않고 그대로 돌려준다(`:832-846`). 사람의 확정 `confirm_completion` 은 `request_id`, `verification_run_id`, `criterion_revision` 셋을 대조하고, 확정을 커밋한 뒤 이벤트를 남긴다(`:1204-1235`). Goal 의 criterion 은 `revision` 문자열을 가진다(`lib/goal/goal_store.mli:69-74`). 잠금 순서는 Goal, backlog, goal-task links 이고(`goal_store.mli:295-297`), 검증 원장 잠금은 Goal 잠금을 잡은 뒤에 잡는다(`lib/goal/goal_verification.mli:4-5`).
@@ -401,7 +401,7 @@ Candle 을 켜면 keeper 행동이 바뀔 수 있다. 바뀌는지는 켜기 전
 | 1 | 헌법 개정: Candle 을 `domain` 에 넣고 `no_wall_clock_death` 에 예외를 적는다(8.1) | 없음 | 개정 PR 과 운영자 승인 |
 | 2 | 잘못된 입력 막기. 서로 의존하지 않아서 PR 셋으로 나눈다. (가) `masc_goal_upsert` 가 형식이 틀린 기한을 거절하고 기한·priority 변경을 이벤트로 남긴다(#39878). (나) `set_task_goal` 이 끝난 Task(`done`·`cancelled`)를 Goal 에 연결하지 않는다(Draft PR #39910, 7장의 운영자 승인 항목). (다) 기한을 읽는 함수를 하나로 합친다. overdue 알림과 TUI 카운트다운이 같은 함수를 쓴다(3.3) | 없음 | (가) 틀린 기한이 거절되는 로그. (나) 끝난 Task 를 연결하려 할 때 거절되는 로그. (다) 알림과 카운트다운이 바뀌는 시각을 보여 주는 시험 |
 | 3 | 원장과 `Snapshot`. 원장 읽기·쓰기(3.1), `Snapshot` 이벤트, 서버 시작 때 복구 읽기, `candle.toml` 의 `Enabled`·`Disabled` 와 이 PR 이 읽는 키, 검증기가 통과 결과를 커밋하기 직전에 쓰기 | 2 (다) | 실제 원장 줄, 잘못된 설정에서도 서버가 뜨는 로그, Goal 을 통과시켜 `Snapshot` 줄이 남는 로그, `Snapshot` 쓰기가 실패하면 검증기가 커밋을 거절하는 로그 |
-| 4 | `Candle_appraiser` lane 과 표면. 등급, 관계 판정, 분배 요청의 프롬프트와 시험 세트 하네스를 함께 넣는다. 서버, TUI, 대시보드, Python fixture 가 같은 PR 이다. 먼저 Python fixture 정리 PR 을 따로 낸다 | `RFC-exact-lane-walks-one-slot-list` 의 슬롯 목록 하나 | lane 이 서버·TUI·대시보드에 같이 보이는 시험 |
+| 4 | `Candle_appraiser` lane 과 표면. 등급, 관계 판정, 분배 요청의 프롬프트와 시험 세트 하네스를 함께 넣는다. 서버, TUI, 대시보드, Python fixture 가 같은 PR 이다. 먼저 Python fixture 정리 PR 을 따로 낸다 | `RFC-exact-lane-walks-one-slot-list` 의 `cli_slots` 제거 | lane 이 서버·TUI·대시보드에 같이 보이는 시험 |
 | 5 | 확정 때 `PayoutOwed` 쓰기, 지급 일꾼, `Candidates`·`Paid`·`Unattributed`·`PayoutFailed`, 엄격한 archive reader. 20k 를 넘으면 (가) `PayoutOwed` 와 archive reader, (나) 일꾼과 지급으로 나눈다 | 3, 4 | 아래 시험 세트의 결과 표(결과는 PR 본문에 남긴다). Goal 을 완료시켜 `PayoutOwed`, `Paid` 줄이 남고 재오픈해도 한 번만 지급되는 로그 |
 | 6 | 잔액 계산(감소 제외), 가격, 구매·착용 도구, 초상화(서버 그림 캐시·ETag, 착용 상태 wire 필드와 디코더, TUI 그림 캐시) | 5 | 구매 도구 호출 로그, 같은 keeper 의 전후 초상화 PNG(서버 응답과 원격 TUI 둘 다) |
 | 7 | TUI·대시보드 표시. 발행, 소각, 유통 총량 요약을 함께 보인다 | 5, 6 | TUI 캡처, 대시보드 브라우저 스크린샷 |

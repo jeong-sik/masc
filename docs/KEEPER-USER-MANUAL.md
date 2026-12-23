@@ -7,8 +7,9 @@ status: runbook
 [한국어](KEEPER-USER-MANUAL.ko.md)
 
 A Keeper is a long-running agent that MASC starts, supervises, and records. It
-picks up tasks from the shared workspace, runs turns on a model, edits files and
-runs commands inside a sandbox profile, and posts what it did back to the board.
+picks up tasks from the shared workspace, runs turns against a model runtime,
+edits files and runs commands inside a sandbox profile, and posts what it did
+back to the board.
 
 You do not need one. MASC works as a plain MCP collaboration server with no
 Keeper configured, and that is the default the quickstart gives you. Add a
@@ -82,23 +83,18 @@ diff from all edited tabs before applying the changes.
 **Keyboard navigation**
 
 - Tab into the category list. Use Left, Right, Home or End to move, then Enter or Space to select. Tab continues into the panel.
+- Open the runtime picker and search by name. Use Up or Down to move through matches, Enter to choose and Escape to cancel.
 - Use the correction button beside an error to focus the corresponding field, even on another tab.
 - Press ⌘K or Ctrl+K to open the command palette. Use Up and Down in the search box to choose a command and Enter to run it. Tab reaches the Close button. Escape returns to the previous screen.
 - In the workspace **Settings** search box, type `/` to open commands. Up and Down move through matches, Enter runs the command, Escape closes the list and Tab leaves it.
 
 | Tab | What it controls |
 |---|---|
-| Context | Set the context size. Clear it to follow the window of the model that is called. |
+| Runtime & lanes | Pick one runtime or a failover lane. The assignment goes into `[runtime.assignments]` in `runtime.toml`. Manage lane candidates and their order in workspace routing settings. Clear the context size to follow the runtime setting. |
 | Behavior | Set the group, activation mode, instructions, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. See **Settings → Board, Memory & Candle** for shared board and memory settings. |
 | Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. |
 | Voice approval | Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
 | Inference stats | Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |
-
-Which model answers is chosen above the tabs, on the **Model order** card. A press is
-saved at once and does not wait for you to apply the other changes. The choice goes into
-`[runtime.assignments]` in `runtime.toml`. A Keeper without one follows the default
-order. Orders and the models in them are made on the **Models** screen
-([Which model answers](#which-model-answers)).
 
 For skills and attached tools, leave **Limit to a list** off to include all
 available items. Turn it on and save an empty list to include none.
@@ -779,8 +775,8 @@ other submitted artifact.
 
 ## Choose a Keeper sandbox
 
-Choose `sandbox_profile` for the Keeper's file operations and commands. Which model
-answers is a separate choice ([Which model answers](#which-model-answers)).
+Choose `sandbox_profile` for the Keeper's file operations and commands. Choose
+the model runtime separately in `[runtime.assignments]`.
 
 | Need | Profile | What runs the tools |
 |---|---|---|
@@ -1009,56 +1005,55 @@ See the [SSH endpoint runbook](operations/ssh-endpoints-runbook.md) and
 [egress runbook](operations/egress-policy-runbook.md) for transport and network
 diagnostics.
 
-## Which model answers
+## Runtime assignment
 
-A Keeper does not name its model. It uses an **order**: a list of services and
-models, called from the top, where the next one is called when the one before it
-cannot answer. A Keeper without a choice of its own uses the default order, which is
-`main` in a new workspace.
-
-Move a Keeper to another order on the **Models** screen of the dashboard, and
-`runtime.toml` says:
+A Keeper does not name its model. `runtime.toml` does:
 
 ```toml
 [runtime.assignments]
-reviewer = "careful"
+reviewer = "<provider>.<model>"
 ```
 
-[Accounts, orders and models](guides/models.md) says how to connect an account,
-make an order and see why a model answered.
+That table is the only place Keeper-to-runtime routing is decided. A lane with
+the same name takes precedence over a plain runtime id, so check whether a lane
+by that name exists before assuming the id you wrote is the one that runs.
 
 An MCP client can write one operator Keeper's line with
-`masc_keeper_runtime_assign(name="reviewer", runtime_id="careful")`, where
-`runtime_id` is the name of an order. It works from an Admin browser session, or from
-a PAT whose owner is an Admin and whose scope names `use_tool`,
-`manage_operator_keeper` and `manage_own_keeper`; a PAT with scope `all` is refused.
-A name the server does not know is refused with the names the Keeper can take, and
-nothing is written. A person's Keeper is set through `masc_my_keeper_assign`.
+`masc_keeper_runtime_assign(name="reviewer", runtime_id="<provider>.<model>")`.
+It works from an Admin browser session, or from a PAT whose owner is an Admin
+and whose scope names `use_tool`, `manage_operator_keeper` and
+`manage_own_keeper`; a PAT with scope `all` is refused. An id the Keeper cannot
+run on is refused with the ids it can take, and nothing is written. A person's
+Keeper takes its runtime through `masc_my_keeper_assign`.
 
-To have some Keepers call other models, make another order and move them to it. An
-account whose key is missing gets no call: a turn goes on to the next account of its
-order, and an alert names the account. When a reviewer is stuck on an account that is
-out of its limit, see [reviewer quota recovery](operations/reviewer-quota-recovery.md).
+A new workspace has one order of models, `main`, and a Keeper without a line in
+that table follows it. To have some Keepers call other models, make another order
+and name it as their assignment. Any keyed HTTP provider declared in
+`runtime.toml` must include an explicit `[providers.<id>.credentials]` block
+(`type = "env", key = "..."`). Without one the account gets no call: a turn goes
+on to the next account of its order, and an alert names the account.
+See [reviewer quota recovery](operations/reviewer-quota-recovery.md)
+for safe application and verification.
 
-### Give an order more than one step
+### Give a lane more than one candidate
 
-On the server measured above, 27,136 turns settled during August. 21,365
+On the runtime measured above, 27,136 turns settled during August. 21,365
 finished; 5,706 failed. Of those, the operator disposition on 5,405 was
-`fail_open_next_runtime` — the turn went on to the next step of its order and
-carried on.
+`fail_open_next_runtime` — the turn fell through to the next candidate in its
+lane and carried on.
 
 Current receipts do not use that label for a terminal refusal before dispatch.
 They use `operator_action_required` with one of two reasons, because the two
-need different operator actions: `config_invalid` when a setting was rejected,
-and `authorization_refused` when the service refused the request under
-authorization — in practice a weekly or five-hour usage limit, where another
-account or model has to answer and no setting is wrong. Neither claims that a next
-step was called.
+need different operator actions: `config_invalid` when the runtime rejected a
+setting, and `authorization_refused` when the provider refused the request
+under authorization — in practice a weekly or five-hour usage limit, where the
+operator moves the slot rather than editing the configuration. Neither claims
+a next runtime.
 
 Terminal transient network and timeout failures with no observed fallback use
 `retry_later` with reason `transient_runtime_retry`. The current turn ended;
 the Keeper remains live and may try again on a later keepalive cycle, but the
-receipt does not claim that another step of the order was called.
+receipt does not claim that another lane candidate ran.
 
 Other terminal provider rejections with no observed fallback, such as an
 invalid request or response parse failure, also use `retry_later`; their reason
@@ -1066,28 +1061,28 @@ remains `provider_runtime_error` so they do not masquerade as transient network
 recovery.
 
 A terminal internal error or accept rejection also uses `retry_later` when the
-receipt records no retry (`degraded_retry_applied`,
+receipt has no retry lane on it (`degraded_retry_applied`,
 `degraded_retry_deferred`); the reason stays `internal_error` or
 `accept_rejected`. The current turn ended; the Keeper remains live and may try
 again on a later keepalive cycle.
 
 The failures were not mostly bugs. The largest reason codes were
 `config_error`, `api_error_invalid_request`, `api_error_payment_required`, and
-`api_error_rate_limited`. Those are the states an order of one step cannot
-survive: a limit runs out, a key lapses, a service rejects one request shape,
+`api_error_rate_limited`. Those are the states a single-candidate lane cannot
+survive: a quota runs out, a key lapses, a provider rejects one request shape,
 and the Keeper stops instead of moving on.
 
-One step per order means roughly a fifth of turns become dead turns on a
-server that looks like this one. Measure yours before copying the number.
+One candidate per lane means roughly a fifth of turns become dead turns on a
+runtime that looks like this one. Measure yours before copying the number.
 
 ### When a provider refuses payment
 
-If a provider gives a usable retry time with HTTP 402, the account rests until then.
-Without a retry time the first refusal still goes straight on to the next account
-or step. While that account observation is current, a Keeper trying the same account
-first sends one short message without the conversation or tools. After a second 402
-the turn goes on without being assembled for that account. If the provider answers,
-the Keeper sends the full turn immediately unless a new provider wait applies.
+If a provider gives a usable retry time with HTTP 402, the lane respects it.
+Without a retry time the first refusal still goes straight to failover. While
+that account observation is current, a Keeper trying the same account first
+sends one short message without the conversation or tools. A second 402 lets
+the lane move on without assembling the turn. If the provider answers, the
+Keeper sends the full turn immediately unless a new provider wait applies.
 The short call can incur a charge.
 The runtime manifest records `smallest_request_sent` with
 `routing_reason: payment_refused` on an undated 402 or
@@ -1328,8 +1323,8 @@ Use a regular mention for images and files. The Korean aliases are `/모델`,
 `/선택` and `/선택 취소`.
 
 The choice applies to this Keeper's first attempt on this question. Quota and
-tool restrictions can move another model ahead. Future questions and other
-Keepers keep their orders. Sending a question can incur cost and the
+tool restrictions can move another candidate ahead. Future questions and other
+Keepers retain their assignments. Sending a question can incur cost and the
 connected tools retain their configured external delivery and submission behavior.
 Try the example under **Settings → External connections → Discord** without sending anything.
 
@@ -1350,7 +1345,7 @@ and the [subscription guide](guides/lane-subscriptions.md).
 | Background Execute returns `request_id` but no final result arrives | Find `execute background` and that request ID in the server log. Check the files or service the command could have changed before running it again. |
 | Keeper missing from the roster | Its TOML failed to load. Empty `instructions` and unknown keys both fail closed |
 | Mentions never reach a Keeper | A `mention_targets` entry that is one string containing separators |
-| Turns fail in bursts with the same reason code | A state of the service — limit, key, rate limit. Look at the accounts of that order on the **Models** screen |
+| Turns fail in bursts with the same reason code | A provider-side state — quota, key, rate limit. Check the lane's other candidates |
 | `running` and `stale` together | Process alive, heartbeat late. Not a dead process |
 | A field shows `—`, loading, or failed instead of `0` in the TUI | The read has not settled or failed (`Observed.t` never fabricates `0`). Press `I` to check the Incidents drawer and `r` to refresh |
 | Everything looks stale after an edit | Two roots. Check `effective_base_path` and `effective_masc_root` in a signed-in `/health` |
@@ -1374,8 +1369,8 @@ the provider's `retry_after` hint in seconds, and its diagnostic separately.
 A null hint means no wait was stated; it is not zero or a locally chosen delay.
 The hint is relative to the provider response, not to when you read the receipt,
 and does not promise that a retry was scheduled. Chat failure summaries describe
-the same observation. The walk through the order still decides whether to retry or
-to call another account.
+the same observation. Lane scheduling still owns the decision to retry or use
+another candidate.
 
 Runtime-owned files outside `.masc/config/` are not inputs. Keeper snapshots,
 task stores, board logs, receipts, and approval history are written by the
@@ -1425,11 +1420,11 @@ memory for that request; it does not turn on automatic prompt injection.
 
 ### Illustrate a memory
 
-In **Keepers → Memory**, choose a current fact or open a Discord personal memory, then open its postcard. **Draw** sends the selected sentence to the model that draws images. The illustration uses the Keeper’s Candle portrait and current outfit. A model that reads images can also receive the rendered portrait. A personal Keeper calls an HTTP model with its owner’s account, and that model has to draw images.
+In **Keepers → Memory**, choose a current fact or open a Discord personal memory, then open its postcard. **Draw** sends the selected sentence to the workspace’s image generator. The illustration uses the Keeper’s Candle portrait and current outfit. Generators that accept image input can also receive the rendered portrait. A personal Keeper uses its owner’s assigned HTTP runtime and provider account. It needs image output enabled.
 
 Use **Keep this edition** to choose the image that opens with the memory. Redrawing adds another edition. In the TUI personal-memory list, select a row and press `o` to open its gallery in your browser. The browser session needs access to that Keeper’s private memory.
 
-In the Dashboard or TUI wardrobe, open **Chapel** or **Eclipse** to see a scene drawn from that Keeper’s own current ordinary memories. Each visit asks the image model to choose a remembered detail and interpret it at the local time. Keeping the scene open brings a new painting each quarter hour. The wardrobe shows an empty state until the Keeper has a memory to illustrate. It says so when that Keeper has no model that draws images.
+In the Dashboard or TUI wardrobe, open **Chapel** or **Eclipse** to see a scene drawn from that Keeper’s own current ordinary memories. Each visit asks the image model to choose a remembered detail and interpret it at the local time. Keeping the scene open brings a new painting each quarter hour. The wardrobe shows an empty state until the Keeper has a memory to illustrate. It shows a model availability message if that Keeper has no configured runtime capable of generating images.
 
 ## Inspect images directly
 
@@ -1459,35 +1454,37 @@ the same path boundary as `Read`, verifies stored hashes and applies the existin
 image size and media-type limits. A successful read retains a rotating browser
 frame so its handle remains readable.
 
-The model catalog says whether a model reads images. For a model the catalog does not
-have, such as one on your own server, write `supports-image-input = true` in
-[its table](RUNTIME-TOML-REFERENCE.md#runtimeservicesservicemodelsmodelcapabilities);
-without it an HTTP model gets no images. When image admission is unavailable,
+The selected runtime must explicitly declare `supports-image-input = true`.
+An absent declaration remains disabled. When image admission is unavailable,
 the normal tool surface excludes `keeper_image_read`, including deferred and
 discovery results. A defensive admission hook rejects any attempted read before
 reading pixels; a rejected call is not required to establish this normal exclusion.
 
-Use `keeper_analyze_image` when the capability of the current model and the actual
-tool surface confirm that direct reading was excluded for unavailable image admission,
+Use `keeper_analyze_image` when the current runtime capability and actual tool
+surface confirm that direct reading was excluded for unavailable image admission,
 after an explicit native admission rejection, or when you deliberately want
-another model's text interpretation. That tool makes a separate inference with the
-model that reads images for the others
-([`[runtime.media]`](RUNTIME-TOML-REFERENCE.md#runtimemedia)). An unloaded schema or
-unsuccessful tool search alone
+another model's text interpretation. That tool makes a separate inference through
+the configured media routes. An unloaded schema or unsuccessful tool search alone
 does not establish unsupported image input. Neither do model/provider names,
 older skill instructions, file/artifact failures or account quota errors; diagnose
 those failures separately.
 
-If a model that reads images still rejects direct reading, look at what
-`/api/v1/runtime/resolved` says of it: `supports_image_input` is what a request is
-allowed, and `declared_image_input` is what its table in `runtime.toml` says. A null
-declaration means the table says nothing and the catalog decides; false means it is
-turned off there. A true declaration can still be blocked by a client that cannot
-carry images. This tool does not change the settings.
+If a verified image-capable runtime still rejects direct reading, inspect its
+resolved model capability declaration. Use the existing runtime configuration
+preview/save flow with its current source revision, then check
+`/api/v1/runtime/resolved`; a provider catalog entry alone does not enable a
+missing runtime declaration. Each resolved runtime reports `supports_image_input`
+for actual admission and `declared_image_input` for the optional model setting.
+A null declaration means unreported; false means explicitly disabled. A true
+declaration can still be blocked by an execution transport that cannot carry
+images. This tool does not rewrite live runtime settings.
 
-Connecting an account and a successful text or tool check do not establish that an
-image was read. Verify image delivery with an actual pixel-reading request on that
-account.
+New connections preserve the selected model's image declaration from the
+installed provider/client catalog or explicit model-list metadata. HTTP model
+lists may report `supports_image_input` or `architecture.input_modalities`.
+Unreported metadata leaves the setting undeclared. Account/model discovery and
+a successful text/tool check do not establish that an image was read; verify
+image delivery with an actual pixel-reading request on the selected connection.
 
 ### Check which guidance is live
 

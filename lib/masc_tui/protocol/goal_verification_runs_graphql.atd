@@ -1,0 +1,94 @@
+(* TUI read model for GraphQL [Query.goalVerificationRuns]
+   (RFC a-client-asks-by-name-and-the-shape-is-written-once §3.4).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Omits [tools] and [criterion] to stay well within the GET /graphql URL budget.
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [goal_verification_runs_graphql_query.ml] and
+   [goal_verification_runs_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC §3.4). *)
+
+type goal_unavailable_reason_kind = [
+  | MISSING_AFTER_INIT <json name="MISSING_AFTER_INIT">
+  | UNREADABLE <json name="UNREADABLE">
+  | NONREGULAR <json name="NONREGULAR">
+  | NOT_JSON <json name="NOT_JSON">
+  | SCHEMA_REJECTED <json name="SCHEMA_REJECTED">
+] <ocaml repr="classic">
+
+type goal_evaluated_verdict = {
+  verdict_reason <json name="reason"> : string;
+}
+
+type goal_outcome_reviewed = {
+  reviewed : bool;
+}
+
+type goal_outcome_committed = {
+  committed : bool;
+}
+
+type goal_outcome_detail = {
+  detail : string;
+}
+
+type goal_verification_outcome = [
+  | GoalVerificationOutcomeCommitted <json name="GoalVerificationOutcomeCommitted"> of goal_outcome_committed
+  | GoalVerificationOutcomeDeferred <json name="GoalVerificationOutcomeDeferred"> of goal_outcome_detail
+  | GoalVerificationOutcomeRaised <json name="GoalVerificationOutcomeRaised"> of goal_outcome_detail
+  | GoalVerificationOutcomeReviewCancelled <json name="GoalVerificationOutcomeReviewCancelled"> of goal_outcome_detail
+  | GoalVerificationOutcomeReviewed <json name="GoalVerificationOutcomeReviewed"> of goal_outcome_reviewed
+  | GoalVerificationOutcomeSuperseded <json name="GoalVerificationOutcomeSuperseded"> of goal_outcome_detail
+] <ocaml repr="classic">
+
+type goal_verification_run_running = {
+  running : bool;
+}
+
+type goal_verification_run_completed = {
+  outcome : goal_verification_outcome;
+  evaluated_verdict <json name="evaluatedVerdict"> : goal_evaluated_verdict nullable;
+  evaluator_runtime <json name="evaluatorRuntime"> : string nullable;
+  elapsed_seconds <json name="elapsedSeconds"> : float;
+}
+
+type goal_verification_run_state = [
+  | GoalVerificationRunCompleted <json name="GoalVerificationRunCompleted"> of goal_verification_run_completed
+  | GoalVerificationRunRunning <json name="GoalVerificationRunRunning"> of goal_verification_run_running
+] <ocaml repr="classic">
+
+type goal_verification_review_run = {
+  run_id <json name="runId"> : string;
+  goal_id <json name="goalId"> : string;
+  authority_actor <json name="authorityActor"> : string;
+  started_at <json name="startedAt"> : float;
+  state : goal_verification_run_state;
+}
+
+type goal_store_unavailable = {
+  unavailable_reason <json name="reason"> : goal_unavailable_reason_kind;
+}
+
+type goal_verification_scan_skipped = {
+  skipped_run_id <json name="runId"> : string;
+  skipped_started_at <json name="startedAt"> : float;
+  unavailable : goal_store_unavailable;
+}
+
+type goal_verification_row = [
+  | GoalVerificationReviewRun <json name="GoalVerificationReviewRun"> of goal_verification_review_run
+  | GoalVerificationScanSkipped <json name="GoalVerificationScanSkipped"> of goal_verification_scan_skipped
+] <ocaml repr="classic">
+
+type goal_verification_runs_snapshot = {
+  generated_at <json name="generatedAt"> : string;
+  rows : goal_verification_row list;
+}
+
+type query_root = {
+  goal_verification_runs <json name="goalVerificationRuns"> : goal_verification_runs_snapshot;
+}

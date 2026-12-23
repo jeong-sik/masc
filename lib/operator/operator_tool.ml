@@ -129,8 +129,6 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
        let cache_errors =
          [ observe_cache_invalidation "operator_snapshot_cache" (fun () ->
              Operator_control.invalidate_snapshot_cache ())
-         ; observe_cache_invalidation "dashboard_projection_cache" (fun () ->
-             Dashboard_projection_cache.invalidate_snapshot_json ~config:ctx.config)
          ]
          |> List.filter_map Fun.id
        in
@@ -341,7 +339,6 @@ let () =
 
 let () =
   Tool_operator.register_operator_tools ~dispatch ~remote_schemas;
-  Dashboard_projection_cache.register_operator_snapshot_json { Dashboard_projection_cache.snapshot = Operator_control.snapshot_read };
   Atomic.set
     Workspace_hooks.operator_pending_confirm_trace_id_fn
     Operator_pending_confirm.trace_id;

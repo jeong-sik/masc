@@ -64,18 +64,13 @@ import { isMobileViewport, isPhoneOnItsSide, keeperBarSlot, pushShellToast } fro
 import { formatTurnLaneLabel } from './chat-blocks'
 import { turnDoing } from './turn-doing'
 import type { KeeperLaneFailure, KeeperRosterItem, KeeperToolApprovalModesData } from './types'
-import { KeeperReason } from '../models/keeper-reason'
-import { say } from '../models/words'
-import { callWords } from '../runtime/call-words'
-import { callNames } from '../runtime/model-names'
+import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
 import { KeeperAddonChips } from './keeper-addon-chips'
 import { addonMarksOf, readKeeperAddonSubscriptions, readLaneAddonDeclarations } from './keeper-addon-subscriptions'
 import { channelsOf, readKeeperChannelBindings } from './keeper-channel-bindings'
 import { KeeperChannelChips } from './keeper-channel-chips'
 import { KeeperIdentityChips } from './keeper-identity-chips'
 import { identityConnectionsOf, readKeeperIdentityConnections } from './keeper-identity-connections'
-import { assignedWords } from './keeper-model-words'
-import { ModelParts } from './model-parts'
 import { isWaitingUnavailable, waitingCountParts } from './turn-context'
 import { isImeComposing } from '../../lib/keyboard'
 import {
@@ -104,7 +99,7 @@ export interface KeeperHeaderProps {
 }
 
 // A previous provider request and the current Keeper verdict are separate.
-// Include the time and the model of that request, even after the Keeper went to another order.
+// Include the time and the runtime of that request, even after reassignment.
 function LastProviderRequest({ keeper }: { readonly keeper: KeeperRosterItem }) {
   const last = keeper.last_terminal_failure
   const recorded = keeper.receipt_disposition
@@ -116,7 +111,7 @@ function LastProviderRequest({ keeper }: { readonly keeper: KeeperRosterItem }) 
     <div className="kp-meta-row" data-testid="keeper-last-provider-request">
       <span className="kp-meta-key">직전 턴</span>
       <span className="kp-meta-val">
-        ${reason} · ${callWords(callNames.value, last.runtime)}
+        ${reason} · ${last.runtime}
         <br />
         <time dateTime=${last.endedAt}>${formatDueAt(last.endedAt)}</time>
       </span>
@@ -137,9 +132,9 @@ function providerFailureLabel(kind: string): string | null {
 
 function AttemptDiagnostic({ failure }: { readonly failure: KeeperLaneFailure }) {
   const title = [
-    failure.runtime_id === null ? say('순서', 'Order') : callWords(callNames.value, failure.runtime_id),
+    failure.runtime_id ?? 'lane',
     failure.dispatch,
-    failure.attempt != null && failure.attempt >= 0 ? say(`${failure.attempt + 1}번째`, `call ${failure.attempt + 1}`) : null,
+    failure.attempt != null && failure.attempt >= 0 ? `후보 ${failure.attempt + 1}` : null,
     failure.fault_kind,
   ].filter(Boolean).join(' · ')
   const details = [
@@ -268,7 +263,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const canEmergencyShutdown = canShutdownKeeper(keeper.ownership, session)
   const epoch = sessionEpoch.value
   const approvalModesObs = resourceCache.observe<KeeperToolApprovalModesData>(TOOL_APPROVAL_MODES_KEY).value
-  const names = callNames.value
+  const setupInventory = readSetupInventory()
   const identityConnections = readKeeperIdentityConnections()
   const channelBindings = readKeeperChannelBindings()
   const addonSubscriptions = readKeeperAddonSubscriptions()
@@ -303,8 +298,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const healthLabel = failing ? '막힘' : retrying ? KEEPER_RETRYING_LABEL : keeperHealthLabel(keeper.health)
   // The turn in the Chat progress line's words. The server's own sentence stays behind the pill.
   const turnPreview = keeper.active_turn?.preview ?? null
-  const callingNow = turnPreview?.runtime_id ?? null
-  const goesBy = assignedWords(names, keeper)
+  const turnCandidate = turnPreview?.runtime_id
   const turnIsDoing = turnPreview ? turnDoing(turnPreview) : null
   const waitingUnavailable = isWaitingUnavailable(keeper.waiting_summary) ? keeper.waiting_summary : null
   const waitingSummary = keeper.waiting_summary && !isWaitingUnavailable(keeper.waiting_summary)
@@ -585,20 +579,15 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 ${status.next !== null && html`
                   <p className="kp-status-next" data-testid="keeper-status-next">${status.next}</p>
                 `}
-                ${callingNow !== null && html`
-                  <div className="kp-meta-row" data-testid="keeper-model-now">
-                    <span className="kp-meta-key">${say('지금 부르는 모델', 'Calling now')}</span>
-                    <span className="kp-meta-val">${callWords(names, callingNow)}</span>
+                <div className="kp-meta-row" data-testid="keeper-runtime-route">
+                  <span className="kp-meta-key">${turnCandidate === keeper.runtime_id ? '배정 경로 · 이번 턴 후보' : '배정 경로'}</span>
+                  <span className="kp-meta-val">${runtimeWithAccount(setupInventory, keeper.runtime_id)}</span>
+                </div>
+                ${turnCandidate && turnCandidate !== keeper.runtime_id && html`
+                  <div className="kp-meta-row">
+                    <span className="kp-meta-key">이번 턴 후보</span>
+                    <span className="kp-meta-val">${turnCandidate}</span>
                   </div>
-                `}
-                ${goesBy !== null && html`
-                  <div className="kp-meta-row" data-testid="keeper-goes-by">
-                    <span className="kp-meta-key">${personOwned ? say('모델', 'Model') : say('모델 순서', 'Model order')}</span>
-                    <span className="kp-meta-val">${goesBy}</span>
-                  </div>
-                `}
-                ${canAdminLifecycle && html`
-                  <div className="kp-models"><${ModelParts}><${KeeperReason} name=${keeper.name} /><//></div>
                 `}
                 <${LastProviderRequest} keeper=${keeper} />
                 ${approvalMode !== null && html`
@@ -629,7 +618,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                           ? html`
                               <span>${head.due_at ? `가장 빠른 한도 초기화 예정 ${formatDueAt(head.due_at)}` : '초기화 시각 미확인'}</span>
                               ${canAdminLifecycle && head.next_action === 'assign_a_route_with_open_quota' && html`
-                                <span>${say('한도가 남은 다른 순서가 있으면 「Keeper 설정」에서 바꾸세요.', 'If another order has quota left, change to it in “Keeper settings”.')}</span>
+                                <span>한도가 남은 다른 경로가 있다면 Config에서 변경할 수 있습니다.</span>
                               `}
                             `
                           : head.due_at && html`<span>예정 ${formatDueAt(head.due_at)}</span>`}
@@ -673,7 +662,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     `}
                     ${resting && keeper.runtime_path_rest && html`
                       <div className="kp-diag-row">
-                        <strong>${say('쉬는 모델', 'Resting model')}</strong>: ${keeper.runtime_path_rest.runtime_id != null ? callWords(names, keeper.runtime_path_rest.runtime_id) : goesBy}
+                        <strong>경로 휴식</strong>: ${keeper.runtime_path_rest.runtime_id ?? keeper.runtime_id}
                         ${keeper.runtime_path_rest.release_at ? ` · 해제 ${keeper.runtime_path_rest.release_at}` : ''}
                         ${keeper.runtime_path_rest.release_basis ? ` (${keeper.runtime_path_rest.release_basis})` : ''}
                       </div>
@@ -683,7 +672,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     `}
                     ${laneFailures.length > 0 && html`
                       <div className="kp-diag-row">
-                        <strong>${say('부른 모델별 오류', 'Errors by model called')}</strong>
+                        <strong>후보별 오류</strong>
                         <div className="kp-diag-lane-detail">
                           ${laneFailures.map((failure, idx) => html`
                             <${AttemptDiagnostic} key=${idx} failure=${failure} />

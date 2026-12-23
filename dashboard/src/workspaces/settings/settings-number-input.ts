@@ -5,9 +5,10 @@
  * how the box reads, never the number the file holds.
  */
 
-import { type HTMLAttributes, type SyntheticEvent, useState } from 'react'
+import { type SyntheticEvent, useState } from 'react'
 import type { ConfigNumberUnit } from '../../api/config-schema'
 import { html } from '../../lib/html'
+import type { RuntimeControlLabel } from '../runtime/runtime-target-select'
 import type { InvalidNumberDraft } from './settings-drafts'
 import {
   fittingScale, formatNumberInUnit, fromScale, inScale, readsLarger, unitWord, type UnitScale, type UnitScales,
@@ -49,7 +50,7 @@ export function NumberInScale({
   readonly defaultNumber: number | null
   readonly emptyLabel: string
   /** id, labels and descriptions the field gives its control. */
-  readonly control: Pick<HTMLAttributes<HTMLElement>, 'id' | 'aria-labelledby' | 'aria-describedby' | 'aria-invalid'>
+  readonly control: RuntimeControlLabel
   /** Holds the unit the box counts in, for the box's description. */
   readonly unitId: string
   /** The unit picker's accessible name. */

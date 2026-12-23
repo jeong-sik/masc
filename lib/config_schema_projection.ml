@@ -1186,10 +1186,13 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                 category_of_runtime_namespace ns
               | Some _ | None -> category_of_registry_category row.category
             in
+            (* The registry says which rows hold a credential. A name says less:
+               [vision.max_output_tokens] counts tokens and [one_password.op]
+               is the path of a program. *)
             let is_cred =
               match row.effective with
               | Registry.Credential_presence -> true
-              | Registry.Reader _ -> is_secret_key full_key || is_secret_key row.env_name
+              | Registry.Reader _ -> false
             in
             let configured_opt = Option.bind toml_key_opt (fun k -> List.assoc_opt k doc) in
             let env_set =
@@ -1304,6 +1307,18 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          Option.bind (number_table table) (fun number_table ->
            Runtime_number_key.in_table number_table (strip_toml_quotes key))
        in
+       (* Text the parser takes only from a fixed list, by full key. *)
+       let choices_by_key =
+         [ ( Runtime_keeper_readers.operator_keepers_path
+           , List.map
+               Runtime_keeper_readers.spelling
+               Runtime_keeper_readers.all_of_operator_keepers )
+         ; ( Skill_source_config.available_list_key
+           , List.map
+               Skill_source_config.available_list_to_string
+               Skill_source_config.all_of_available_list )
+         ]
+       in
        let ttl_kind = Runtime_number_key.(kind Explicit_context_cache_ttl_s) in
        let cache_retention_kind =
          Config_field_kind.enum_of_choices_or_invalid "cache_retention"
@@ -1377,7 +1392,13 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                       { min_inclusive = None; max_inclusive = None; unit = None }
                   | Keeper_toml_loader.Toml_float _ ->
                     Config_field_kind.Float { lower = None; upper = None; unit = None }
-                  | Keeper_toml_loader.Toml_string _ -> Config_field_kind.Line
+                  (* Text outside the list is refused when the runtime loads;
+                     a choice would show another option in its place. *)
+                  | Keeper_toml_loader.Toml_string written ->
+                    (match List.assoc_opt full_key choices_by_key with
+                     | Some choices when List.mem written choices ->
+                       Config_field_kind.enum_of_choices_or_invalid full_key choices
+                     | Some _ | None -> Config_field_kind.Line)
                   | Keeper_toml_loader.Toml_string_array _ -> Config_field_kind.String_list
                   | Keeper_toml_loader.Toml_array _
                   | Keeper_toml_loader.Toml_table _

@@ -54,7 +54,7 @@ paths = ["changelog.d/"]
 - `timezone`: 운영자의 IANA 시간대다. R(아래)은 이 시간대의 날짜로 "다음 날 이후"를 센다.
 - `sources`: 늘 빈 배열이다. 퀴즈는 다른 설치의 출력을 읽지 않는다. 이 줄을 지우면 선언이 저장되지 않는다.
 - `records`: 읽을 기록이다. 운영자가 쓴 TOML 선언만 기록 권한을 가질 수 있다.
-- `visibilities` 에 적은 공개 범위의 글은 `author` 출력의 칸이 부르는 서비스로 간다. `internal` 을 넣거나 `direct` 를 적기 전에, 그 서비스가 그런 글을 받아도 되는지 확인한다.
+- `visibilities` 에 적은 공개 범위의 글은 `author` 출력에 묶인 slot 의 provider 에게 간다. `internal` 을 넣거나 `direct` 를 적기 전에, 그 provider 가 그런 글을 받아도 되는지 확인한다.
 - Board 글은 공개 범위를 따로 정하지 않으면 `internal` 이다. `public`, `unlisted` 만 적으면 그렇게 정한 글만 읽으므로, 문제 재료가 거의 없을 수 있다.
 - `repository` 권한은 등록된 저장소 clone 의 기본 브랜치를 읽고, fetch 하지 않는다. 새 changelog 조각을 문제로 내려면 그 저장소의 `auto_sync` 를 켜 둔다.
 - `repository` 권한의 커밋 메시지도 문제 재료가 된다. `paths` 에는 `changelog.d/` 말고도 `CHANGELOG.md`, `docs/rfc/` 처럼 읽힐 파일이나 폴더를 더 적을 수 있다.
@@ -84,17 +84,17 @@ masc carried-addon-setup --declared
 
 이 명령이 `<base-path>/.masc/packages/operator-quiz-<revision>-<digest>/` 폴더를 쓴다. `--declared` 는 선언이 `package` 로 부르는 패키지와 `masc-addon-worker` 가 도는 패키지를 쓴다. operator-quiz 는 뒤쪽이라 선언이 없어도 쓴다. 릴리스 설치는 설치할 때마다 이 명령을 부른다. 폴더가 없으면 선언은 `masc carried-addon-setup writes it` 이 든 문구로 거절된다.
 
-### 3. `author` 와 `grade` 를 맡을 모델 정하기
+### 3. `author` 와 `grade` slot 묶기
 
 `runtime.toml` 에 설치 선언 id 로 출력마다 표를 둔다. 표의 키와 규칙은 [Lane Add-on TOML](lane-addon-toml.md)의 "패키지가 선언하는 exact output" 과 같다.
 
 ```toml
 [runtime.addon_exact_lanes.operator-quiz.author]
-steps = [{ service = "glm-coding", model = "glm-5.3" }]
+slots = ["glm-coding.glm-5-3"]
 max_output_tokens = 8192
 
 [runtime.addon_exact_lanes.operator-quiz.grade]
-steps = [{ service = "glm-coding", model = "glm-5.3" }]
+slots = ["glm-coding.glm-5-3"]
 max_output_tokens = 2048
 ```
 

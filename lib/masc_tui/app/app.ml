@@ -549,7 +549,7 @@ let msg_pace = function
   | Msg.Sse_freshness _ | Msg.Chat_stream_decode_warning _
   | Msg.Voice_event _ | Msg.Stream_gap _ | Msg.Github_login_chunk _
   | Msg.Github_login_done _ | Msg.Setup_login_output _
-  | Msg.Setup_login_input_ready _ | Msg.Models_told _ ->
+  | Msg.Setup_login_input_ready _ ->
       Frame_scheduler.Pace_animation
 
 module Work_task_presentation = struct
@@ -1585,7 +1585,6 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
             | Msg.Github_login_done _
             | Msg.Setup_login_output _
             | Msg.Setup_login_input_ready _
-            | Msg.Models_told _
             | Msg.Attachment_uploaded _
             | Msg.Inspector_image_fetched _ ->
                 false

@@ -91,8 +91,8 @@ let view_scoped_stream (m : Model.t) : stream_id option =
       | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers -> None
       | Nav.Runtime -> (
           match m.runtime.active_tab with
-          | Nav.Runtime_models
-          | Nav.Runtime_job_runs
+          | Nav.Runtime_quotas_credits
+          | Nav.Runtime_failover_lanes
           | Nav.Runtime_connectors ->
               None
           | Nav.Runtime_addons_browser ->

@@ -110,27 +110,48 @@ describe('a changed value on one line', () => {
     const shown = render(html`<${SettingsSummary} categories=${categories} onOpenField=${onOpen} showKeyPath=${true} />`)
     expect(shown.container.querySelector('.set-change-key')?.textContent).toBe('일반 · UI · server.log_level')
 
-    // A nested table is told apart by its own path, without the full key.
-    const poolView = render(html`<${SettingsSummary}
+    const providerView = render(html`<${SettingsSummary}
       categories=${[{
-        id: 'sandbox',
-        label: '샌드박스 · SSH',
+        id: 'providers',
+        label: '프로바이더 · 모델',
         fields: [{
           ...categories[0]!.fields[0]!,
-          table: 'exec.ssh.pools.build',
-          key: 'host',
-          full_key: 'exec.ssh.pools.build.host',
-          label: 'Host',
+          table: 'providers.glm-coding',
+          key: 'display_name',
+          full_key: 'providers.glm-coding.display_name',
+          label: 'Display Name',
           kind: { type: 'string' as const },
-          current_value: 'build-2.example',
-          default_value: 'build-1.example',
-          shipped_value: 'build-1.example',
+          current_value: 'Z.AI Coding',
+          default_value: 'GLM Coding Plan',
+          shipped_value: 'GLM Coding Plan',
         }],
       }]}
       onOpenField=${onOpen}
     />`)
-    expect(poolView.container.querySelector('.set-change-category')?.textContent).toBe('샌드박스 · SSH · ssh · pools · build')
-    expect(poolView.container.querySelector('.set-change-key')).toBeNull()
+    expect(providerView.container.querySelector('.set-change-category')?.textContent).toBe('프로바이더 · 모델 · glm-coding')
+    expect(providerView.container.querySelector('.set-change-key')).toBeNull()
+
+    const nestedModelView = render(html`<${SettingsSummary}
+      categories=${[{
+        id: 'providers',
+        label: '프로바이더 · 모델',
+        fields: [{
+          ...categories[0]!.fields[0]!,
+          table: 'models.deepseek-v4-pro.capabilities',
+          key: 'tool_call',
+          full_key: 'models.deepseek-v4-pro.capabilities.tool_call',
+          label: 'Tool Call',
+          kind: { type: 'boolean' as const },
+          current_value: true,
+          default_value: false,
+          shipped_value: false,
+        }],
+      }]}
+      onOpenField=${onOpen}
+    />`)
+    expect(nestedModelView.container.querySelector('.set-change-category')?.textContent)
+      .toBe('프로바이더 · 모델 · deepseek-v4-pro · capabilities')
+    expect(nestedModelView.container.querySelector('.set-change-key')).toBeNull()
   })
 
   it('shows failure toast without check icon when clipboard copy fails, and shows check icon on success', async () => {

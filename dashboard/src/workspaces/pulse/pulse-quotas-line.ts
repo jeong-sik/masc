@@ -141,7 +141,7 @@ export function pulseQuotasLine(
   // its lanes use out of the count, as Quotas · 지금 says (D12).
   const exactUnread =
     resolved.kind === 'value' && resolved.data.exact_lanes.state === 'unavailable'
-      ? `내부 작업의 모델을 읽지 못해 Keeper가 쓰는 순서만 비교했습니다 · ${resolved.data.exact_lanes.reason}`
+      ? `전용 레인을 읽지 못해 Keeper 레인만 비교했습니다 · ${resolved.data.exact_lanes.reason}`
       : null
   const accountsRefreshFailure = refreshFailureOf(accounts) ?? refreshFailureOf(resolved)
   const accountsMark = markOf(accountsRefreshFailure !== null, late.accounts)

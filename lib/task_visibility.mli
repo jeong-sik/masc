@@ -1,7 +1,6 @@
 (** Which Tasks a screen lists. The backlog keeps every Task; a screen lists the
-    ones that have not ended, then the few that ended lately. The dashboard
-    execution payload and GraphQL [TasksSnapshot.currentTasks] both read this
-    one rule. *)
+    ones that have not ended, then the few that ended lately. GraphQL
+    [TasksSnapshot.currentTasks] reads this rule. *)
 
 (** How many recently ended Tasks are listed. The day window is the filter; this
     bounds the list when many Tasks end at once. *)

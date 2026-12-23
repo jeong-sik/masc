@@ -621,7 +621,6 @@ type api_error_code =
   | Answer_unrecorded
   | Conversation_not_deleted
   | Deletion_refused
-  | Runtime_account_changed
   | Other_code of string
 
 type api_error = {
@@ -652,7 +651,6 @@ let api_error_code_of_string = function
   | "answer_unrecorded" -> Answer_unrecorded
   | "conversation_not_deleted" -> Conversation_not_deleted
   | "deletion_refused" -> Deletion_refused
-  | "runtime_account_changed" -> Runtime_account_changed
   | other -> Other_code other
 
 let api_error_code_to_string = function
@@ -674,7 +672,6 @@ let api_error_code_to_string = function
   | Answer_unrecorded -> "answer_unrecorded"
   | Conversation_not_deleted -> "conversation_not_deleted"
   | Deletion_refused -> "deletion_refused"
-  | Runtime_account_changed -> "runtime_account_changed"
   | Other_code s -> s
 
 let api_error_code_tag = function
@@ -696,8 +693,7 @@ let api_error_code_tag = function
   | Answer_unrecorded -> 15
   | Conversation_not_deleted -> 16
   | Deletion_refused -> 17
-  | Runtime_account_changed -> 18
-  | Other_code _ -> 19
+  | Other_code _ -> 18
 
 let equal_api_error_code a b =
   Int.equal (api_error_code_tag a) (api_error_code_tag b)

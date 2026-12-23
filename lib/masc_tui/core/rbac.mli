@@ -74,7 +74,7 @@ type route_access =
           {!Signed_in}. *)
   | Workspace_read
       (** [Read_auth] / [CanReadState]: Admin or Worker (any binding), including
-          [GET /api/v1/dashboard/shell], workspace files, operator fleet views
+          [GET /api/v1/status], workspace files, operator fleet views
           and the workspace read streams. *)
   | Workspace_write
       (** [CanAddTask] / [CanClaimTask] / [CanCompleteTask] / [CanBroadcast] /

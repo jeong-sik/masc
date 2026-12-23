@@ -122,7 +122,9 @@ export class Studio {
       if (this.revision !== body.expected_source_revision || path !== body.expected_source_path) throw new Error('wrong revision')
       this.wrote.push('runtime')
       this.source = String(body.source_text)
-      const saved = committedRuntimeTomlConfigFixture({ ok: true, path, file_name: 'runtime.toml', source_text: this.source })
+      const saved = committedRuntimeTomlConfigFixture({ ok: true, path, file_name: 'runtime.toml', source_text: this.source,
+        provider_protocols: [{ protocol: 'messages-http', transport: 'endpoint', semantics: 'http_provider',
+          credential_policy: 'optional', provider_fields: [], required_provider_fields: [] }] })
       this.revision = saved.source_revision
       return saved
     }

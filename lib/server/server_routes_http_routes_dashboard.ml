@@ -1,16 +1,12 @@
-(* server_routes_http_routes_dashboard — dashboard route registration.
-
-   Setup (module aliases, helpers, handlers) and telemetry endpoint
-   extracted to Server_routes_http_routes_dashboard_setup as part of
-   godfile near-threshold split. *)
+(* server_routes_http_routes_dashboard — dashboard route registration. *)
 
 open Server_auth
 open Server_dashboard_http
 open Server_routes_http_common
 open Server_routes_http_keeper_stream
 
-include Server_routes_http_routes_dashboard_setup
-
+module Http = Http_server_eio
+module Handlers = Server_routes_http_dashboard_handlers
 module Official_client_probe = Server_dashboard_official_client_probe
 module Keeper_api_types = Server_dashboard_http_keeper_api_types
 
@@ -160,56 +156,6 @@ exception Tool_quality_log_unavailable of string
 exception Workspace_memory_inventory_unavailable of string
 exception Workspace_memory_ledger_unavailable of string
 
-module Shell_http_key = struct
-  type t = bool
-
-  let equal = Bool.equal
-  let hash = Hashtbl.hash
-end
-
-module Shell_http_tbl = Hashtbl.Make (Shell_http_key)
-
-type cached_shell_http_entry = {
-  base_shell : Yojson.Safe.t;
-  etag : string;
-  encoded : Http_response_payload.prepared;
-}
-
-let shell_http_cache_mu = Stdlib.Mutex.create ()
-let shell_http_cache : cached_shell_http_entry Shell_http_tbl.t = Shell_http_tbl.create 4
-let shell_http_cache_max = 8
-
-let respond_shell_snapshot ~light ~timing ~req reqd base_shell =
-  let key = light in
-  let entry =
-    match
-      Stdlib.Mutex.protect shell_http_cache_mu (fun () ->
-        match Shell_http_tbl.find_opt shell_http_cache key with
-        | Some cached when cached.base_shell == base_shell -> Some cached
-        | Some _ | None -> None)
-    with
-    | Some cached -> cached
-    | None ->
-      let raw = Yojson.Safe.to_string base_shell in
-      let etag = Http.Response.weak_etag_value raw in
-      let encoded = Http_response_payload.prepare raw in
-      let built = { base_shell; etag; encoded } in
-      Stdlib.Mutex.protect shell_http_cache_mu (fun () ->
-        if Shell_http_tbl.length shell_http_cache >= shell_http_cache_max
-           && not (Shell_http_tbl.mem shell_http_cache key)
-        then Shell_http_tbl.clear shell_http_cache;
-        Shell_http_tbl.replace shell_http_cache key built);
-      built
-  in
-  let body, enc_headers =
-    Http_response_payload.select_prepared
-      ~accept_encoding:(Http_response_payload.accept_encoding_fields
-        (Httpun.Headers.get_multi req.Httpun.Request.headers "accept-encoding"))
-      entry.encoded
-  in
-  Http.Response.json_lazy ~compress:false ~request:req ~etag:entry.etag
-    ~extra_headers:(enc_headers @ Server_timing.extra_header timing)
-    (fun () -> body) reqd
 
 let add_routes ~sw ~clock router =
   Graphql_logs_and_keeper_memory.install_server_memory_health_reader
@@ -239,7 +185,7 @@ let add_routes ~sw ~clock router =
   (* POST /api/v1/broadcast - HTTP API for external tools *)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanBroadcast) "/api/v1/broadcast" (fun state agent_name _req reqd ->
          Http.Request.read_body_async reqd (fun body_str ->
-           handle_broadcast state agent_name reqd body_str
+           Handlers.handle_broadcast state agent_name reqd body_str
          )
        )
   |> Server_route.prefix_get Server_route.Read_auth
@@ -248,29 +194,6 @@ let add_routes ~sw ~clock router =
   |> Server_route.prefix_get Server_route.Read_auth
        "/api/v1/dashboard/execute-output/"
        (handle_execute_output_stream ~sw ~clock)
-
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/shell" (fun state req reqd ->
-         let light = Server_utils.bool_query_param req "light" ~default:false in
-         let timing = Server_timing.create () in
-         let config = Mcp_server.workspace_config state in
-         (* Wait-free pre-encoded read via [Dashboard_snapshot.shell_for_config]
-            when the refresh fiber has published; falls back to
-            [select_shell_json] for first-request cold start. *)
-         match Dashboard_snapshot.shell_for_config config with
-         | Some (full, trimmed) ->
-           let base_shell =
-             Server_timing.measure timing (Server_timing.Custom "snapshot_read")
-               (fun () -> if light then trimmed else full)
-           in
-           respond_shell_snapshot ~light ~timing ~req reqd base_shell
-         | None ->
-           let json =
-             Server_dashboard_snapshot_select.select_shell_json
-               ?clock:state.Mcp_server.clock ~request:req
-               ~timing ~light config
-           in
-           Http.Response.json_value ~compress:true ~request:req ~extra_headers:(Server_timing.extra_header timing) json reqd
-       )
   (* One bounded, read-only join of lane admission and retained observations.
      Unlike the paged run endpoint below this always names every standalone
      lanes, including configured lanes with no currently retained run. *)
@@ -372,7 +295,7 @@ let add_routes ~sw ~clock router =
                json
                reqd)
        )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/workspace" handle_dashboard_workspace
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/workspace" Handlers.handle_dashboard_workspace
   |> Server_routes_http_routes_setup.add_routes
   |> Server_route.get (Server_route.Permission runtime_probe_read_permission) "/api/v1/dashboard/runtime-probe" (fun _state req reqd ->
        let force = Server_utils.bool_query_param req "force" ~default:false in
@@ -541,71 +464,6 @@ let add_routes ~sw ~clock router =
            ~ttl:config_cache_ttl_s
            (Pool_work.cpu ~name:__FUNCTION__ Env_config_introspect.to_json)
        )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/project-snapshot" (fun state req reqd ->
-         let timing = Server_timing.create () in
-         (* wait-free read via
-            [Dashboard_snapshot.current ()].namespace_truth when the
-            refresh fiber has populated it.  Cold start (or refresh
-            spawned without ~state) falls through to the synchronous
-            namespace-truth path inside the timing measurement. *)
-         let json =
-           Server_dashboard_snapshot_select.select_project_snapshot_json
-             ~state ~sw ~clock ~timing req
-         in
-         Http.Response.json_value ~compress:true ~request:req ~extra_headers:(Server_timing.extra_header timing) json reqd
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/execution" (fun state req reqd ->
-         (* The producer prepares all encodings once per snapshot. Requests
-            select bytes and validate the identity ETag without recompression. *)
-         let timing = Server_timing.create () in
-         let context = execution_http_request ~state req in
-         match Server_execution_task_view.of_query
-             ~view:(Server_utils.query_param req "view")
-             ~assignee:(Server_utils.query_param req "assignee") with
-         | Some view ->
-           let source = Server_timing.measure timing Server_timing.Cache_lookup (fun () ->
-             dashboard_execution_task_source ~sw ~clock view context) in
-           (match source with
-            | Prepare_shared_view prepare ->
-              let prepared = Server_timing.measure timing Server_timing.Cache_compute prepare in
-              Server_cached_read_http.respond_prepared ~request:req reqd prepared
-                ~extra_headers:(Server_timing.extra_header timing)
-            | Project_per_request source ->
-              Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~compress:true ~request:req
-                ~extra_headers:(Server_timing.extra_header timing)
-                (fun () -> `OK, Server_execution_task_view.project view source) reqd)
-         | None ->
-         let response = dashboard_execution_wire_response ~sw ~clock ~timing context in
-         (match response with
-            | Execution_json json ->
-              Http.Response.json_value_on_cpu ~compress:true ~request:req
-                ~extra_headers:(Server_timing.extra_header timing) json reqd
-            | Execution_payload payload ->
-              let body, headers = Dashboard_cache.select_http_representation
-                ~accept_encoding:(Httpun.Headers.get req.headers "accept-encoding") payload in
-              Http.Response.json_lazy ~compress:false ~request:req ~etag:payload.etag
-                ~extra_headers:(headers @ Server_timing.extra_header timing)
-                (fun () -> body) reqd)
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/execution/publication" (fun state req reqd ->
-         (* What a ready execution alert names: the last announced projection,
-            served as sent. A read never computes the projection, so an alert
-            and the read it causes cannot start another publication. *)
-         match execution_publication_of_request (execution_http_request ~state req) with
-         | Some payload ->
-             let body, headers = Dashboard_cache.select_http_representation
-               ~accept_encoding:(Httpun.Headers.get req.headers "accept-encoding") payload in
-             Http.Response.json_lazy ~compress:false ~request:req ~etag:payload.etag
-               ~extra_headers:headers (fun () -> body) reqd
-         | None ->
-             Http.Response.json_value ~status:`Not_found ~request:req
-               (`Assoc [ "error", `String "no execution projection has been announced yet" ]) reqd)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/execution-trust" (fun state req reqd ->
-         let prepared =
-           dashboard_execution_trust_http_prepared ~state ~sw ~clock req
-         in
-         Server_cached_read_http.respond_prepared ~request:req reqd prepared
-       )
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/board" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
          Server_auth.with_board_access (fun reader actor ->
@@ -616,7 +474,7 @@ let add_routes ~sw ~clock router =
            let max_bytes = 65_536 in
            Http.Request.read_body_async_with_limit reqd ~max_bytes
              ~on_body:(fun body_str ->
-               handle_dashboard_link_previews state req reqd body_str)
+               Handlers.handle_dashboard_link_previews state req reqd body_str)
              ~on_error:(function
                | Http.Request.Too_large limit ->
                  Http.Response.json_value ~status:`Payload_too_large ~request:req
@@ -627,7 +485,7 @@ let add_routes ~sw ~clock router =
                    (`Assoc [ "ok", `Bool false; "error", `String (Printexc.to_string exn) ])
                    reqd))
   |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/link-preview-image"
-       Server_routes_http_dashboard_handlers.handle_dashboard_link_preview_thumbnail
+       Handlers.handle_dashboard_link_preview_thumbnail
   |> Server_route.get (Server_route.Permission Masc_domain.CanReadState) "/api/v1/dashboard/workspace-memory-ledger" (fun state req reqd ->
            let base_path = (Mcp_server.workspace_config state).base_path in
            let cache_key =
@@ -718,45 +576,17 @@ let add_routes ~sw ~clock router =
              respond_json_value_with_cors ~status:`Bad_request request reqd
                (operator_error_json message)
          )
-
-  |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/operator" (fun state req reqd ->
-         let json =
-           match Server_auth_context.current () with
-           | Some ctx ->
-             operator_snapshot_for_actor_http_json
-               ~state
-               ~sw
-               ~clock
-               ~actor:(Server_auth_context.actor_of_principal ctx.caller.principal)
-               req
-           | None ->
-             operator_snapshot_http_json
-               ~state
-               ~sw
-               ~clock
-               req
-         in
-         Http.Response.json_value ~compress:true ~request:req json reqd
-       )
   |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/operator/digest" (fun state req reqd ->
-         let request = req in
-         let result =
+         let actor =
            match Server_auth_context.current () with
-           | Some ctx ->
-             operator_digest_for_actor_http_json
-               ~state
-               ~sw
-               ~clock
-               ~actor:(Server_auth_context.actor_of_principal ctx.caller.principal)
-               req
-           | None ->
-             operator_digest_http_json ~state ~sw ~clock req
+           | Some ctx -> Some (Server_auth_context.actor_of_principal ctx.caller.principal)
+           | None -> Server_auth.dashboard_actor_for_request req
          in
-         match result with
+         match operator_digest_http_json ~state ~clock ~actor with
          | Ok json ->
              Http.Response.json_value ~compress:true ~request:req json reqd
          | Error message ->
-             respond_json_value_with_cors ~status:`Bad_request request reqd (operator_error_json message)
+             respond_json_value_with_cors ~status:`Bad_request req reqd (operator_error_json message)
        )
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_operator_action" }) "/api/v1/operator/action" (fun state authorized_actor req reqd ->
          let request = req in
@@ -816,27 +646,6 @@ let add_routes ~sw ~clock router =
            with Yojson.Json_error msg ->
              respond_json_value_with_cors ~status:`Bad_request request reqd (operator_error_json (Printf.sprintf "invalid json: %s" msg))
          )
-       )
-
-  (* Cold-start bootstrap: routes to the shared SSOT
-     [dashboard_bootstrap_http_json] in [Server_dashboard_http] so
-     the HTTP/1.1 router and HTTP/2 gateway return identical
-     payloads.  Slice list, error contract, and per-slice
-     exception capture all live in the SSOT; this handler is
-     just the auth + transport wrapper. *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/bootstrap" (fun state req reqd ->
-         let json = dashboard_bootstrap_http_json ~include_request_auth:false ~state ~sw ~clock req in
-         Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
-       )
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/goals/candle" (fun state _actor req reqd ->
-         let config = Mcp_server.workspace_config state in
-         let status, json = Server_dashboard_goal_candle.response ~config req in
-         let status = Http.Response.timeout_envelope_status_override ~status json in
-         (* This live, credential-bound observation must not be converted to a
-            conditional 304 by the general JSON responder. *)
-         Http.Response.bytes ~status
-           ~headers:(["cache-control", "private, no-store"] @ Server_dashboard_goal_candle.generation_headers @ public_read_cors_headers req)
-           ~content_type:"application/json; charset=utf-8" (Yojson.Safe.to_string json) reqd
        )
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/goals/candle/hold/release" (fun state _actor req reqd ->
          Http.Request.read_body_async reqd (fun body ->
@@ -901,23 +710,6 @@ let add_routes ~sw ~clock router =
            | Ok (Candle_hold_release.Superseded { goal_id }) ->
              respond_json_value_with_cors ~status:`Conflict req reqd
                (`Assoc ["ok", `Bool false; "outcome", `String "superseded"; "goal_id", `String goal_id])))
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tasks/search-text" (fun state req reqd ->
-         let config = Mcp_server.workspace_config state in
-         let status, json = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-           Server_dashboard_task_search_text.read ~config)
-           |> Server_dashboard_task_search_text.response in
-         Http.Response.json_value ~status:(status :> Httpun.Status.t)
-           ~compress:true ~request:req json reqd
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tasks/detail" (fun state req reqd ->
-         let task_id = Server_utils.query_param req "task_id" in
-         let config = Mcp_server.workspace_config state in
-         let status, json = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-           Server_dashboard_task_detail.read ~config ~task_id)
-           |> Server_dashboard_task_detail.response in
-         Http.Response.json_value ~status:(status :> Httpun.Status.t)
-           ~compress:true ~request:req json reqd
-       )
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/tools" (fun state req reqd ->
            let request = req in
            let keeper =
@@ -1048,13 +840,9 @@ let add_routes ~sw ~clock router =
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/diagnostics/heap-roots" (fun _state _agent_name req reqd ->
             let json = Server_diagnostics_heap_roots.report_json () in
             Http.Response.json_value ~compress:true ~request:req json reqd)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/transport-health" (fun state req reqd ->
-         (* No route cache here. The producer reads live Transport_metrics on
-            every request and only reuses prepared bytes when the live metrics
-            tree is unchanged within a short coalescing window (#27652). *)
-         let prepared = dashboard_transport_health_http_prepared ~state in
-         Server_cached_read_http.respond_prepared ~request:req reqd prepared
-       )
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/transport-health" (fun _state req reqd ->
+         Http.Response.json_value ~compress:true ~request:req
+           (Transport_metrics.transport_health_json ()) reqd)
   (* An operator's own verdict on a harness row. The label is ground truth
      for judge calibration, so it takes the admin permission and the
      authenticated caller becomes the labeler — no anonymous ground truth. *)
@@ -1069,32 +857,6 @@ let add_routes ~sw ~clock router =
                  ~labeler:agent_name label;
                Http.Response.json_value ~request:req
                  (`Assoc [ "ok", `Bool true ]) reqd))
-  (* ── Telemetry unified view ── *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/telemetry" handle_telemetry
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/telemetry/summary" (fun state req reqd ->
-         let timing = Server_timing.create () in
-         (* wait-free read via
-            [Dashboard_snapshot.telemetry_prepared_for_config] when the
-            refresh fiber has published; falls back through the same
-            [Telemetry_unified.summary_json] path for cold start. *)
-         let response =
-           Server_dashboard_snapshot_select.select_telemetry_summary_response
-             ~timing (Mcp_server.workspace_config state)
-         in
-         let extra_headers = Server_timing.extra_header timing in
-         match response with
-         | Server_dashboard_snapshot_select.Telemetry_json json ->
-           Http.Response.json_value ~compress:true ~request:req ~extra_headers json reqd
-         | Server_dashboard_snapshot_select.Telemetry_prepared prepared ->
-           let body, headers =
-             Http_response_payload.select_prepared
-               ~accept_encoding:(Http_response_payload.accept_encoding_fields
-                 (Httpun.Headers.get_multi req.headers "accept-encoding"))
-               prepared.encoded
-           in
-           Http.Response.json_lazy ~compress:false ~request:req ~etag:prepared.etag
-             ~extra_headers:(headers @ extra_headers) (fun () -> body) reqd
-       )
 
   (* ── Dashboard delete actions (extracted) ── *)
   |> Server_dashboard_http_delete_actions.add_delete_action_routes

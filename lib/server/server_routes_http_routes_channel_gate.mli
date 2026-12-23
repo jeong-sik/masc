@@ -35,7 +35,5 @@ val http_status_of_gate_error : Channel_gate.gate_error -> Httpun.Status.t
 module Gate_roster_for_testing : sig
   val add_route :
     read_candle:(base_path:string -> Candle_observe.t) ->
-    sw:Eio.Switch.t ->
-    clock:float Eio.Time.clock_ty Eio.Resource.t ->
     Http_server_eio.Router.t -> Http_server_eio.Router.t
 end

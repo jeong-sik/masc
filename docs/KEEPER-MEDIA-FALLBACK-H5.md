@@ -1,6 +1,6 @@
 # Keeper media fallback (H5)
 
-Keeper projects media for each model before it is called. The original blocks
+Keeper projects media for each candidate before dispatch. The original blocks
 stay in canonical history; only the request view changes. This document describes
 the implementation and its limits. It is not a record of a live provider run.
 
@@ -9,10 +9,8 @@ the implementation and its limits. It is not a record of a live provider run.
 The materialized runtime carries separate image, audio and document capabilities.
 `supports-document-input` is independent of `supports-multimodal-inputs`: the
 first grants a document, the second grants a request combining media kinds.
-An unstated image or audio flag grants what the catalog row of the model says, and
-nothing for a model without a row. A document is granted only by its flag. A native
-Ollama wire and official-client transports cannot gain document support from a model
-declaration.
+Unstated media flags grant nothing. A native Ollama wire and official-client
+transports cannot gain document support from a model declaration.
 
 `Keeper_turn_media.admit` projects input for official clients and completion reviews.
 For Keeper history on Agent Core, `Keeper_turn_media.prepare_request` applies the same
@@ -29,8 +27,8 @@ rules to the messages selected for each request.
 The same scan covers the goal, initial history, resumed checkpoint and nested
 `ToolResult.content_blocks`. Tool-result identity, outcome, structured result and
 original text remain; only its attached request blocks change. The checkpoint
-replay projection restores canonical originals after the attempt. A later model
-that can read them receives those originals, not input converted for another.
+replay projection restores canonical originals after the attempt. A later capable
+candidate receives those originals, not another candidate's converted input.
 
 For Agent Core Keeper-history requests, `project_request_media` also runs after
 the carried range is selected and materialized. It sees structured media newly
@@ -47,8 +45,8 @@ The wire memo uses projected message values, so a later mixed bundle cannot
 reuse an earlier native-document conversion. Tool effects are not rerun to
 obtain the reading, and request projection does not rewrite their stored results.
 
-See [runtime configuration](RUNTIME-TOML-REFERENCE.md#runtimeservicesservicemodelsmodelcapabilities)
-for the declaration keys. Declaring a capability does not establish upstream support;
+See [runtime configuration](RUNTIME-TOML-REFERENCE.md#modelsidcapabilities) for
+the declaration keys. Declaring a capability does not establish upstream support;
 verify the concrete model and request wire before enabling it.
 
 ## Readings and their identity
@@ -61,8 +59,8 @@ those values and the exact reader text under
 requires a fresh reading; an unavailable selection cannot borrow an earlier
 reader's result.
 
-One walk owns a mutable projector and memo on its owning fiber, shared by
-its models and messages. It freezes reader selection on the first use of each
+One lane walk owns a mutable projector and memo on its owning fiber, shared by
+candidates and messages. It freezes reader selection on the first use of each
 (kind, MIME) pair. Repeated attachments share their result, including failures;
 a new walk resolves again. Only nonempty successful readings are stored for
 reuse after a restart. Cancellation propagates without becoming a cached failure.
@@ -76,7 +74,7 @@ pin credential values, executable bytes or model-file contents.
 URL and provider file-ID references are not fetched by this reader. They become
 explicit unread references. A missing source, absent dependency, reader error or
 empty result produces an unavailable marker without invented media content.
-The original attachment remains available for another model that can read it.
+The original attachment remains available for another capable candidate.
 
 ## Built-in readers
 

@@ -843,8 +843,6 @@
   test_run_local_script
   test_keeper_state_machine
   test_keeper_state_machine_mermaid
-  test_telemetry_unified
-  test_telemetry_unified_source
   test_warn_root_causes
   test_keeper_identity_tool_search
   test_mid_turn_resume
@@ -1193,8 +1191,6 @@
   test_keeper_state_machine
   test_keeper_state_machine_mermaid
   test_keeper_state_machine_preconditions
-  test_telemetry_unified
-  test_telemetry_unified_source
   test_warn_root_causes
   test_keeper_identity_tool_search
   test_mid_turn_resume
@@ -1748,11 +1744,6 @@
 ; RFC-0267 Phase 1: registry goal_id projection onto the /execution task wire.
 
 (test
- (name test_dashboard_goal_id_projection)
- (modules test_dashboard_goal_id_projection)
- (libraries masc_test_deps))
-
-(test
  (name test_dashboard_task_loop)
  (modules test_dashboard_task_loop)
  (libraries masc_test_deps))
@@ -1907,7 +1898,6 @@
   test_config_dir_resolver
   test_workspace_coverage
   test_dashboard_workspace
-  test_dashboard_briefing
   test_dashboard_tool_failure_parity
   test_dashboard_cache
   test_eval_feed
@@ -1953,7 +1943,6 @@
   test_keeper_tool_call_view
   test_keeper_activity_summary
   test_runtime_probe_view
-  test_model_map_of_keeper_rows
   test_task_status_label_10421  test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake
@@ -2040,7 +2029,6 @@
   test_config_dir_resolver
   test_workspace_coverage
   test_dashboard_workspace
-  test_dashboard_briefing
   test_dashboard_tool_failure_parity
   test_dashboard_cache
   test_eval_feed
@@ -2086,7 +2074,6 @@
   test_keeper_tool_call_view
   test_keeper_activity_summary
   test_runtime_probe_view
-  test_model_map_of_keeper_rows
   test_task_status_label_10421  test_task_cache_invariant_13397
   test_task_transition_broadcast
   test_keeper_task_cancellation_wake
@@ -2207,11 +2194,6 @@
   masc.tool_metrics_store)
  (deps ../bin/main_eio.exe fixtures/skill-ledger-async-actions.json
   (source_tree %{workspace_root}/config/prompts)))
-
-(test
- (name test_dashboard_namespace_truth)
- (modules test_dashboard_namespace_truth)
- (libraries masc_test_deps))
 
 ; Task moves reach the Task observer after the backlog lock, in commit order.
 (test
@@ -2673,7 +2655,6 @@
 (include stanzas/test_anti_rationalization_empty_reject.inc)
 (include stanzas/coding_eval_lib.inc)
 (include stanzas/coding_eval_report_cli.inc)
-(include stanzas/replayed_result_age_seed.inc)
 (include stanzas/test_coding_eval_cases.inc)
 (include stanzas/test_dedup_rules.inc)
 (include stanzas/test_jsonl_retention_window.inc)
@@ -2930,7 +2911,6 @@
 
 (include stanzas/test_dated_jsonl.inc)
 
-(include stanzas/test_telemetry_unified_keeper_fan_in.inc)
 (include stanzas/test_tool_metrics_store_concurrent.inc)
 (include stanzas/test_tool_metrics_series.inc)
 (include stanzas/test_tool_metrics_series_stream.inc)
@@ -2972,28 +2952,11 @@
 
 (include stanzas/test_distributed_lock_backlog_namespace.inc)
 
-(include stanzas/test_docker_playground_gc_script.inc)
 (include stanzas/test_machine_spectator.inc)
 (include stanzas/test_browser_spectator.inc)
-; nofile-status reads the process table: which finds scan the caller's home,
-; which lock waiters lost their parent, which dune runs outside a wrapper.
-(rule
- (alias runtest-test_nofile_status)
- (deps
-  test_nofile_status.py
-  ../scripts/nofile-status.sh)
- (action
-  (run python3 %{dep:test_nofile_status.py})))
 
-(alias
- (name runtest)
- (deps (alias runtest-test_nofile_status)))
 
-(include stanzas/test_env_config_dashboard_compute_timeouts.inc)
 
-(include stanzas/test_env_config_dashboard_execution_timeouts.inc)
-
-(include stanzas/test_env_config_dashboard_shell_prewarm.inc)
 
 (include stanzas/test_env_config_keeper_bootstrap_intervals.inc)
 
@@ -3154,13 +3117,10 @@
 (include stanzas/test_keeper_execution_join.inc)
 (include stanzas/test_proactive_refresh_changes.inc)
 (include stanzas/test_server_observation_input.inc)
-(include stanzas/test_server_observation_refresh.inc)
+(include stanzas/test_server_observation_writers.inc)
 (include stanzas/test_dashboard_observation_broadcast.inc)
 (include stanzas/test_observer_notice_script.inc)
 (include stanzas/test_dashboard_snapshot_sources.inc)
-(include stanzas/test_server_dashboard_operator_digest_observation.inc)
-(include stanzas/test_server_dashboard_operator_snapshot_observation.inc)
-(include stanzas/test_server_dashboard_operator_snapshot_flow.inc)
 (include stanzas/test_dashboard_spa_deep_link.inc)
 (include stanzas/test_pending_confirm_expiry.inc)
 (include stanzas/test_wall_deadline.inc)
@@ -3517,6 +3477,11 @@
  (libraries masc_test_deps masc.goal_measure masc_tui_core masc_tui_protocol yojson))
 
 (test
+ (name test_tui_graphql_verification_runs)
+ (modules test_tui_graphql_verification_runs)
+ (libraries masc_test_deps masc.goal_measure masc_tui_protocol yojson))
+
+(test
  (name test_tui_graphql_mcp_clients)
  (modules test_tui_graphql_mcp_clients)
  (deps %{workspace_root}/lib/masc_tui/protocol/mcp_clients_graphql.atd)
@@ -3577,6 +3542,11 @@
 (test
  (name test_tui_graphql_keeper_tool_calls)
  (modules test_tui_graphql_keeper_tool_calls)
+ (libraries masc_test_deps masc_tui_protocol yojson))
+
+(test
+ (name test_tui_graphql_runtime_probe)
+ (modules test_tui_graphql_runtime_probe)
  (libraries masc_test_deps masc_tui_protocol yojson))
 
 (test
@@ -3874,7 +3844,7 @@
 (test
  (name test_keeper_tool_approval_policy)
  (modules test_keeper_tool_approval_policy)
- (libraries mcp_protocol alcotest masc))
+ (libraries mcp_protocol alcotest masc yojson))
 
 (test
  (name test_keeper_tool_approval_registry)
@@ -4075,7 +4045,6 @@
 (include stanzas/test_fs_compat_publication_reconciliation.inc)
 (include stanzas/test_eio_resource_scope.inc)
 
-(include stanzas/test_dashboard_continuity_briefs.inc)
 
 (include stanzas/test_verification_run_registry.inc)
 
@@ -4242,9 +4211,6 @@
 (include stanzas/test_tui_graphql_gate_shell.inc)
 (include stanzas/test_tui_graphql_keepers_gate_artifacts.inc)
 (include stanzas/test_tui_graphql_keepers_roster.inc)
-(include stanzas/test_tui_graphql_model_settings.inc)
-(include stanzas/test_tui_model_changes.inc)
-(include stanzas/test_tui_model_refusals.inc)
 (include stanzas/test_tui_graphql_preset_and_lane_runs.inc)
 (include stanzas/test_tui_graphql_sandboxes_and_tools.inc)
 
@@ -4640,16 +4606,6 @@
 (include stanzas/test_keeper_periodic_wake.inc)
 
 (test
- (name test_dashboard_task_detail)
- (modules test_dashboard_task_detail)
- (libraries alcotest masc masc.server masc.masc_types masc.masc_workspace masc.fs_compat eio eio_main yojson))
-
-(test
- (name test_dashboard_task_search_text)
- (modules test_dashboard_task_search_text)
- (libraries alcotest masc masc.server masc.masc_types masc.masc_workspace masc.fs_compat eio eio_main yojson))
-
-(test
  (name test_workspace_roster)
  (modules test_workspace_roster)
  (libraries alcotest eio eio_main masc.fs_compat masc.masc_workspace masc.masc_types masc.string_util unix))
@@ -4666,11 +4622,6 @@
  (name test_dashboard_section)
  (modules test_dashboard_section)
  (libraries alcotest masc.dashboard))
-
-(test
- (name test_dashboard_task_preview)
- (modules test_dashboard_task_preview)
- (libraries alcotest masc.dashboard masc.masc_types yojson  masc.agent_core.digest))
 
 (include stanzas/test_h2_json_worker.inc)
 (include stanzas/test_https_listener.inc)
@@ -4905,16 +4856,12 @@
   ../scripts/lib/keeper_store_layout.py
   ../scripts/lib/recorded_tool_outcome.py
   ../scripts/lib/tool_call_log_paths.py
-  ../scripts/audit-keeper-fleet-readiness.py
-  ../scripts/bench-web-tools.py
   ../scripts/lib/mcp_http_wire.py
   ../scripts/capture-dashboard-screenshots.py
   ../scripts/keeper-production-readiness-gate.py
-  ../scripts/measure-keeper-denial-streaks.py
   ../scripts/measure-tool-roundtrips.py
   ../scripts/memory_os_judge_eval.py
   ../scripts/msx-fetch-homebrew-carts.sh
-  ../scripts/probe-structured-output-enforcement.py
   ../config/runtime.toml
   ../scripts/searxng-local.sh)
  (action
@@ -5298,12 +5245,6 @@
  (modules test_dashboard_compute_window)
  (libraries alcotest eio eio.mock masc.dashboard))
 
-; Checks Execution observation identity, source deadlines, and current reads.
-(test
- (name test_dashboard_execution_render_window)
- (modules test_dashboard_execution_render_window)
- (libraries alcotest eio eio.mock yojson masc.dashboard unix masc.fs_compat masc masc_test_deps))
-
 ; Mock clock orders the timer's wake-up ahead of the read's: the official
 ; client lanes' idle window keeps a line that arrived as it passed.
 (test
@@ -5431,13 +5372,6 @@
  (libraries masc_test_deps))
 
 (include stanzas/test_browser_ego_peer.inc)
-
-; An attempt that published its answer must not publish a failure over it:
-; the light body refresh, and the window around the attempt, run after it.
-(test
- (name test_server_dashboard_http_execution_surfaces_attempt)
- (modules test_server_dashboard_http_execution_surfaces_attempt)
- (libraries masc_test_deps))
 
 (include stanzas/test_operator_media_inspection.inc)
 

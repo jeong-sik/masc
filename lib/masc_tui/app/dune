@@ -16,6 +16,7 @@
   masc.server_lifecycle
   masc.config
   masc.config_dir_resolver
+  masc.workspace_connection
   masc.cli_editor
   masc.sse_wire
   masc.build_version

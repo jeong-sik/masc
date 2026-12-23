@@ -323,11 +323,9 @@ type cache_stats = {
    [parse_events_from_file] (measured 1.2 MB typical, 23 MB peak; Yojson
    lexing dominated idle CPU). Past-day files already get incremental
    treatment via [past_day_cache] above; this extends the same
-   boundary-keyed design used by
-   [Telemetry_unified.trajectory_summary_cache] (telemetry_unified.ml
-   ~L791-847) and [Dated_jsonl.file_count_cache] (dated_jsonl.ml
-   ~L537-598) to the current-day file. Unlike those two (which cache an
-   aggregate), this caches the *parsed event list* itself, since the
+   boundary-keyed design used by [Dated_jsonl.file_count_cache] to the
+   current-day file. Unlike that one (which caches an aggregate), this
+   caches the *parsed event list* itself, since the
    readers need the raw events, not just a count — so
    caching here transparently de-duplicates the per-tick call and any
    non-default HTTP query without threading a shared value through

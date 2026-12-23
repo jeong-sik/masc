@@ -75,7 +75,7 @@ timestamps. MASC-owned domain events use the process-wide bus in
 - Agent Core reports typed capacity or context overflow; it does not mutate
   MASC history implicitly.
 - Concrete provider and model identity remains agent-core runtime data. MASC
-  product policy routes by the order a Keeper is given and by typed capability.
+  product policy routes by typed runtime lane and capability.
 
 ## Required proof
 

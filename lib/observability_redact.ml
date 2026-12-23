@@ -68,11 +68,14 @@ let preview_json_strings ?(max_len = default_max_len) json =
 
 (* The preview is what the terminal shows a person who approves the call. *)
 let approval_preview_of_json ~max_len json =
-  let preview =
-    map_marker_preview (fun text ->
-      text |> Approval_text_mask.redact ~redact_text:redact_patterns |> truncate ~max_len)
-  in
-  map_json_strings preview json |> Yojson.Safe.to_string |> preview
+  let mask = Approval_text_mask.redact ~redact_text:redact_patterns in
+  (* A key block is found by its first line, which the mask over the value of
+     [KEY=] would cover. *)
+  map_json_strings (map_marker_preview mask) json
+  |> Command_secret_mask.redact_json
+  |> map_json_strings (map_marker_preview (truncate ~max_len))
+  |> Yojson.Safe.to_string
+  |> map_marker_preview (fun text -> text |> mask |> truncate ~max_len)
 
 let redact_json_strings = Secret_patterns.redact_json_strings
 

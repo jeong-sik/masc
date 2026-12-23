@@ -235,7 +235,7 @@ describe('the now tab accounts by standing', () => {
     render(onInspect.mock.calls.at(-1)![0].render(), { container: drawer })
     const named = [...drawer.querySelectorAll('[data-testid="qo-exact-lanes-without-verified-list"] li')]
       .map((li) => li.textContent)
-    expect(named).toEqual(['게시판 글 전하기', '하던 일 적어 두기'])
+    expect(named).toEqual(['board_attention_exact', 'librarian_exact'])
   })
 
   it('says when the Exact lanes could not be read, and that lane-less accounts were held to Keeper lanes only', () => {
@@ -248,7 +248,7 @@ describe('the now tab accounts by standing', () => {
     expect(host.querySelector('[data-testid="qo-now-no-lane-keeper-only"]')).not.toBeNull()
   })
 
-  it('sends a missing or a refused key to the Models screen, and no other block', () => {
+  it('links a missing or refused key to that account in the settings, and no other block', () => {
     const onNavigate = vi.fn()
     const rows = [
       account('nokey', standingOf('blocked_account', 'key_missing')),
@@ -257,20 +257,20 @@ describe('the now tab accounts by standing', () => {
       account('down', standingOf('blocked', 'connection')),
     ]
     draw(propsFor(rows, [declaredLane(rows)], [], { onNavigate }))
-    const link = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="qo-now-account-fix-${id}"]`)
+    const link = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="qo-now-account-settings-${id}"]`)
 
     expect(link('nokey')).not.toBeNull()
     expect(link('refused')).not.toBeNull()
     expect(link('payment')).toBeNull()
     expect(link('down')).toBeNull()
     act(() => link('refused')!.click())
-    expect(onNavigate).toHaveBeenCalledWith(ROUTE.models)
+    expect(onNavigate).toHaveBeenCalledWith(`${ROUTE.settings}?key=providers.refused`)
   })
 
-  it('shows no such link to a session that cannot change the shared accounts', () => {
+  it('shows no settings link to a session that cannot edit the host config', () => {
     const rows = [account('nokey', standingOf('blocked_account', 'key_missing'))]
     draw(propsFor(rows, [declaredLane(rows)], [], { canManageHost: false }))
-    expect(host.querySelector('[data-testid^="qo-now-account-fix-"]')).toBeNull()
+    expect(host.querySelector('[data-testid^="qo-now-account-settings-"]')).toBeNull()
   })
 
   it('says when a blocked account last failed', () => {
@@ -413,7 +413,7 @@ describe('the now tab accounts by standing', () => {
 
     const expandBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-now-expand-all"]')!
     const detailEls = () => [...host.querySelectorAll<HTMLDetailsElement>('details.qo-now-acct-body')]
-    expect(expandBtn.textContent).toBe('모델 모두 펼치기')
+    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
     expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
     expect(detailEls().every((el) => !el.open)).toBe(true)
     expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(false)
@@ -421,7 +421,7 @@ describe('the now tab accounts by standing', () => {
     act(() => {
       expandBtn.click()
     })
-    expect(expandBtn.textContent).toBe('모델 모두 접기')
+    expect(expandBtn.textContent).toBe('런타임 모두 접기')
     expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
     expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(true)
     expect(detailEls().every((el) => el.open)).toBe(true)
@@ -432,7 +432,7 @@ describe('the now tab accounts by standing', () => {
       fireEvent.click(firstSummary)
     })
     expect(detailEls()[0]!.open).toBe(false)
-    expect(expandBtn.textContent).toBe('모델 모두 펼치기')
+    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
     expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
 
     // Enter and Space on summary toggle through the same single-owner state; IME Enter is ignored.
@@ -459,7 +459,7 @@ describe('the now tab accounts by standing', () => {
     act(() => {
       expandBtn.click()
     })
-    expect(expandBtn.textContent).toBe('모델 모두 펼치기')
+    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
     expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
     expect(detailEls().every((el) => !el.open)).toBe(true)
   })
@@ -481,7 +481,7 @@ describe('the now tab accounts by standing', () => {
       expandBtn.click()
     })
     expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(expandBtn.textContent).toBe('모델 모두 접기')
+    expect(expandBtn.textContent).toBe('런타임 모두 접기')
 
     act(() => {
       fireEvent.change(search, { target: { value: 'later' } })
@@ -496,7 +496,7 @@ describe('the now tab accounts by standing', () => {
     expect(detailOf('later').open).toBe(true)
     expect(detailOf('outside').open).toBe(true)
     expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(expandBtn.textContent).toBe('모델 모두 접기')
+    expect(expandBtn.textContent).toBe('런타임 모두 접기')
   })
 
   it('scopes expand-all to filtered subset and reflects partial expansion after clear', () => {
@@ -528,7 +528,7 @@ describe('the now tab accounts by standing', () => {
     expect(detailOf('ok').open).toBe(false)
     expect(detailOf('outside').open).toBe(false)
     expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
-    expect(expandBtn.textContent).toBe('모델 모두 펼치기')
+    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
 
     act(() => {
       expandBtn.click()

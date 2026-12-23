@@ -107,6 +107,135 @@ let test_a_shortened_question_keeps_no_secret () =
     (question ~redact_text:mask (String.make 50 'a' ^ " " ^ known))
 ;;
 
+(* What an operator reads of a command: the arguments as the card shows them.
+   All values are made up. *)
+let shown ?(redact_text = Masc.Observability_redact.redact_text) input =
+  Yojson.Safe.to_string (Policy.redact_input ~redact_text input)
+
+let shown_command command =
+  match Policy.redact_input ~redact_text:Fun.id (`Assoc [ "command", `String command ]) with
+  | `Assoc [ ("command", `String text) ] -> text
+  | _ -> fail "the command keeps its place"
+
+let test_a_command_shows_no_secret_value () =
+  List.iter
+    (fun (command, expected) -> check string command expected (shown_command command))
+    [ "deploy apply --password Hunter2 --force", "deploy apply --password [REDACTED] --force"
+    ; "deploy apply --password=Hunter2 --force", "deploy apply --password=[REDACTED] --force"
+    ; "deploy --password \\\n Hunter2 --force", "deploy --password \\\n [REDACTED] --force"
+    ; "AWS_SECRET_ACCESS_KEY=Fake/0 aws s3 ls", "AWS_SECRET_ACCESS_KEY=[REDACTED] aws s3 ls"
+    ; "export DB_PASSPHRASE='abc' && run", "export DB_PASSPHRASE='[REDACTED]' && run"
+    ; "sh -c \"deploy --password \\\"ab\\\" now\"", "sh -c \"deploy --password \\\"[REDACTED]\\\" now\""
+    ; "# the service's key\ndeploy --password 'abc'", "# the service's key\ndeploy --password '[REDACTED]'"
+    ; "mount -o username=u,password=p,uid=1 a b", "mount -o username=u,password=[REDACTED],uid=1 a b"
+    ; "docker run --env=API_TOKEN=abc img", "docker run --env=API_TOKEN=[REDACTED] img"
+    ];
+  check string "the question"
+    "Run Execute on deploy apply --password [REDACTED] --force?"
+    (Policy.question_for ~redact_text:Fun.id ~tool_name:"Execute"
+       ~input:(`Assoc [ "command", `String "deploy apply --password Hunter2 --force" ]));
+  check string "a list of arguments"
+    {|{"argv":["ssh","deploy","--password","[REDACTED]","--token=[REDACTED]","--password","a; run","--force"]}|}
+    (shown
+       (`Assoc
+          [ "argv"
+          , `List
+              (List.map
+                 (fun arg -> `String arg)
+                 [ "ssh"; "deploy"; "--password"; "ab"; "--token=ab"; "--password"; "a; run"; "--force" ])
+          ]));
+  check string "the preview of a call the Gate holds"
+    {|{"command":"deploy --password [REDACTED]"}|}
+    (Masc.Keeper_approval_queue_projection.input_preview_of_json
+       (`Assoc [ "command", `String "deploy --password Hunter2" ]));
+  let preview command =
+    Masc.Keeper_approval_queue_projection.input_preview_of_json
+      (`Assoc [ "command", `String command ])
+  in
+  check string "the preview of a key"
+    {|{"command":"export PRIVATE_KEY=[REDACTED]\nmake"}|}
+    (preview
+       (String.concat "PRIVATE KEY-----"
+          [ "export PRIVATE_KEY=-----BEGIN "; "\n" ^ String.make 64 'A' ^ "\n-----END "; "\nmake" ]));
+  let cut = preview (String.make 175 'a' ^ " --password " ^ String.make 40 'z') in
+  check bool "a value on the edge of the preview" false (String.contains cut 'z')
+
+let test_a_command_shows_what_is_no_secret () =
+  List.iter
+    (fun command -> check string command command (shown_command command))
+    [ "deploy --password-file /run/p --token-count 5 --max-tokens=5"
+    ; "pg_dump --no-password mydb"
+    ; "deploy --password --force"
+    ; "deploy --password \"$PASS\" now"
+    ; "TOKEN=$(gh auth token) gh pr list"
+    ; "ansible-playbook --ask-vault-password site.yml"
+    ; "docker build --secret id=key,src=/run/key ."
+    ; "ls -la --color=auto a=b"
+    ];
+  check string "other text is not read as a command" {|{"content":"token=abc"}|}
+    (shown (`Assoc [ "content", `String "token=abc" ]))
+
+(* A mask that covered these would let a call hide what it runs. *)
+let test_a_mask_hides_no_code () =
+  List.iter
+    (fun (command, expected) -> check string command expected (shown_command command))
+    [ "TOKEN=abc;rm -r x", "TOKEN=[REDACTED];rm -r x"
+    ; "x --password abc`rm x` y", "x --password [REDACTED]`rm x` y"
+    ];
+  List.iter
+    (fun command -> check string command command (shown_command command))
+    [ "deploy --password\nrm -r x"
+    ; "deploy --password \\\r\nrm -r x"
+    ; "# needs --password \\\nrm -r x"
+    ; "# use --password '\nrm -r x\n# end'"
+    ; "A=--password rm -r x"
+    ; "A=\"b \"--password rm -r x"
+    ; "git commit -m \"don't\"; A='b '--password rm -r x"
+    ; "<<- --password rm -r x"
+    ; "A=b\r--password rm -r x"
+    ; "A=\\\n--password rm -r x"
+    ; "eval A=\"--password rm -r x\""
+    ; "> --password rm -r x"
+    ; "x --password \"abc$(rm -r x)\" y"
+    ; "TOKEN=\\rm; $TOKEN -r x"
+    ; "TOKEN=rm$IFS-r; $TOKEN x"
+    ; "x --password $'a\\'; rm -r x; echo '"
+    ; "sh -c 'echo \"x --password \"; rm -r x; echo \"y\"'"
+    ; "ssh host deploy --password 'a; rm -r x'"
+    ; "sed 's/token=x/echo${IFS}y/e' f"
+    ; "TOKEN=/tmp/payload.sh; sh $TOKEN"
+    ; "python3 -c \"secret=os.system('id')\""
+    ; "git -c alias.token=payload token"
+    ]
+
+let mask_known known text =
+  let len = String.length known in
+  let rec first i =
+    if i + len > String.length text then None
+    else if String.equal (String.sub text i len) known then Some i
+    else first (i + 1)
+  in
+  match first 0 with
+  | None -> text
+  | Some i ->
+    String.sub text 0 i ^ "[REDACTED]" ^ String.sub text (i + len) (String.length text - i - len)
+;;
+
+let test_a_known_value_is_masked_whole () =
+  let shows what known command expected =
+    check string what expected
+      (shown ~redact_text:(mask_known known) (`Assoc [ "command", `String command ]))
+  in
+  (* The command quotes it for JSON, and the arguments quote it again: only the
+     string as the call holds it still spells it once. *)
+  let quoted = {|p\"w\\d-value|} in
+  shows "quoted twice" quoted ({|curl -d {"t":"|} ^ quoted ^ {|"}|})
+    {|{"command":"curl -d {\"t\":\"[REDACTED]\"}"}|};
+  let url = "https://db.example/x?password=ab;cd" in
+  shows "with a part that looks like a password" url ("deploy --url " ^ url ^ " now")
+    {|{"command":"deploy --url [REDACTED] now"}|}
+;;
+
 let test_no_direct_call_became_asked () =
   let asked_now =
     Descriptor.public_names ()
@@ -180,5 +309,11 @@ let () =
       , [ test_case "names the call" `Quick test_the_question_names_the_call
         ; test_case "a shortened question keeps no secret" `Quick
             test_a_shortened_question_keeps_no_secret
+        ; test_case "a command shows no secret value" `Quick
+            test_a_command_shows_no_secret_value
+        ; test_case "a command shows what is no secret" `Quick
+            test_a_command_shows_what_is_no_secret
+        ; test_case "a mask hides no code" `Quick test_a_mask_hides_no_code
+        ; test_case "a known value is masked whole" `Quick test_a_known_value_is_masked_whole
         ] )
     ]

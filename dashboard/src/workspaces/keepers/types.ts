@@ -246,8 +246,7 @@ export interface KeeperRosterItem {
   readonly paused: boolean
   readonly keepalive_running: boolean
   readonly activation_mode: string
-  /** The order an operator's Keeper goes by, or the runtime a person's Keeper was given. `null` when it has neither. */
-  readonly runtime_id: string | null
+  readonly runtime_id: string
   readonly sandbox_profile: string | null
   readonly group: KeeperGroupObservation
   readonly context_ratio: number | null

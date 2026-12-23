@@ -144,3 +144,15 @@ export type ChatChartBlock = {
   yLabel?: string
   yMax?: number
 }
+
+export type KeeperRuntimeAssignmentState =
+  | { state: 'missing' }
+  | { state: 'assigned'; runtime_id: string }
+
+export type KeeperRuntimeAssignmentRevision =
+  | { state: 'runtime_config_missing' }
+  | {
+      state: 'runtime_config_present'
+      source_revision: string
+      assignment: KeeperRuntimeAssignmentState
+    }

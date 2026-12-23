@@ -135,12 +135,27 @@ let classifies ~identity_tool_index ~tool_name =
      | Unknown -> false)
 ;;
 
+let redact_input ~redact_text input =
+  Secret_patterns.redact_json_with ~on_string:redact_text input
+  |> Command_secret_mask.redact_json
+;;
+
+(* The question is one line. With a space for a line end, the command on the next
+   line reads as an argument of this one, and a later mask takes its first word
+   for the value of a header that ends the line. No mask takes a backslash for
+   part of a value. *)
+let mark_line_ends text =
+  String.split_on_char '\n' text
+  |> List.filter_map String_util.trim_nonempty
+  |> String.concat {| \n |}
+;;
+
 let question_for ~redact_text ~tool_name ~input =
   let subject =
     Keeper_chat_tool_trail.tool_subject
-      ~redact_text
+      ~redact_text:(fun text -> mark_line_ends (redact_text text))
       ~name:tool_name
-      ~args:(Yojson.Safe.to_string input)
+      ~args:(Yojson.Safe.to_string (redact_input ~redact_text input))
   in
   match subject with
   | None -> Printf.sprintf "Run %s?" tool_name

@@ -1,0 +1,112 @@
+/* Keeper runtime picker (keeper-runtime-picker.ts): the value the field holds
+   and a button; the button opens the lanes and runtimes known to answer, and a
+   search adds what is not. The picker takes the whole field row so the open
+   list has room. */
+
+.kp-field-row > .kp-rtpick {
+  grid-column: 1 / -1;
+}
+
+.kp-rtpick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-rtpick-current {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-rtpick-current > button {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.kp-rtpick-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+
+.kp-rtpick-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.kp-rtpick-sub {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.kp-rtpick-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+}
+
+.kp-rtpick-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.kp-rtpick-head {
+  margin: 0;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--fg-3);
+}
+
+.kp-rtpick-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kp-rtpick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+  width: 100%;
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.kp-rtpick-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.kp-rtpick-row:hover,
+.kp-rtpick-row:focus-visible {
+  background: var(--bg-2);
+}
+
+.kp-rtpick-row[aria-pressed="true"] {
+  background: var(--info-soft);
+}
+
+.kp-rtpick-row .kp-rtpick-name {
+  font-weight: 500;
+}

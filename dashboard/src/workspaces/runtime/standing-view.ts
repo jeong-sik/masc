@@ -101,8 +101,30 @@ export function standingShortLabel(standing: RuntimeStanding): string {
   }
 }
 
+/** A held-back standing as a small badge next to a runtime: its short label,
+ *  and whether the hold waits on a fix (a block) or ends on its own (a
+ *  deferral). A verified or unverified runtime carries none. */
+export interface StandingBadge {
+  readonly state: 'blocked_account' | 'deferred' | 'blocked'
+  readonly label: string
+  readonly tone: 'bad' | 'warn'
+}
+
+export function standingBadge(standing: RuntimeStanding): StandingBadge | null {
+  switch (standing.state) {
+    case 'blocked_account':
+    case 'blocked':
+      return { state: standing.state, label: standingShortLabel(standing), tone: 'bad' }
+    case 'deferred':
+      return { state: standing.state, label: standingShortLabel(standing), tone: 'warn' }
+    case 'verified':
+    case 'unverified':
+      return null
+  }
+}
+
 /** An account no runtime uses: the server sends it no standing (D4). */
-export const NO_RUNTIME_LABEL = '쓰는 모델 없음'
+export const NO_RUNTIME_LABEL = '런타임 없음'
 
 /** The latest failed attempt among the runtimes `cause` holds, or null when
  *  none is noted. An account blocked through its runtimes names one of their
@@ -181,7 +203,7 @@ export function standingDetail(
       const parts = [cause ?? '원인 모름']
       if (standing.until !== null) {
         const by = standing.until_by === null ? '' : ` (${untilByLabel(standing.until_by)})`
-        parts.push(`${formatQuotaInstant(standing.until, nowUnix)} 까지 다른 계정 먼저${by}`)
+        parts.push(`${formatQuotaInstant(standing.until, nowUnix)} 까지 다른 후보 먼저${by}`)
       }
       return parts.join(' · ')
     }

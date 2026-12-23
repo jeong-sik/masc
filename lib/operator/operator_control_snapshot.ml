@@ -276,8 +276,7 @@ let keepers_json
                            ; "name", `String meta.name
                            ; ( "status"
                              , `String
-                                 (Keeper_status_runtime.control_plane_status_to_string
-                                    Keeper_status_runtime.Cp_paused) )
+                                 Keeper_status_runtime.paused_status )
                            ; "paused", `Bool true
                            ; "diagnostic", diagnostic
                            ; "turn_count", `Int meta.runtime.usage.total_turns
@@ -344,8 +343,7 @@ let keepers_json
                     let status =
                       if meta.paused
                       then
-                        Keeper_status_runtime.control_plane_status_to_string
-                          Keeper_status_runtime.Cp_paused
+                        Keeper_status_runtime.paused_status
                       else
                         Keeper_status_runtime.keeper_surface_status ~diagnostic
                     in
@@ -418,14 +416,7 @@ let keepers_json
                            , `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
                            )
                          ; "status", `String status
-                           (* [status] is folded from this diagnostic, and the
-                              execution continuity rows read
-                              [diagnostic.health_state] to rank or classify
-                              health. The execution render reuses this
-                              diagnostic instead of a second registry read, so
-                              its health follows the cached snapshot (up to
-                              ten seconds old) and agrees with [status] on the
-                              same row. *)
+                           (* [status] is folded from this diagnostic. *)
                          ; "diagnostic", diagnostic
                          ; "paused", `Bool meta.paused
                          ; "pause_state", `String (if meta.paused then "paused" else "active")
@@ -560,6 +551,10 @@ let snapshot_view_of_string_opt = Operator_control_snapshot_view.snapshot_view_o
 include Operator_control_snapshot_cache
 let namespace_scope_cache_segment (_config : Workspace_utils.config) = "default"
 
+type snapshot_read =
+  | Cached_json of Yojson.Safe.t
+  | Observed of Dashboard_projection_read.observation
+
 let snapshot_read
       ?(read_policy = Dashboard_projection_read.Reuse)
       ?actor
@@ -570,7 +565,7 @@ let snapshot_read
       ?(lightweight_summary = false)
       ~audience
       (ctx : 'a context)
-  : Dashboard_projection_cache.snapshot_read
+  : snapshot_read
   =
   (* The audience decides which rows carry a Keeper's private fields, so a
      body built for Admin sessions is never served to every reader. *)
@@ -781,8 +776,8 @@ let snapshot_read
   in
   let ttl = Env_config_runtime_services.Operator.cache_ttl_sec () in
   match read_policy with
-  | Dashboard_projection_read.Current -> Dashboard_projection_cache.Observed (compute_snapshot ())
-  | Reuse -> Dashboard_projection_cache.Cached_json
+  | Dashboard_projection_read.Current -> Observed (compute_snapshot ())
+  | Reuse -> Cached_json
       (get_or_compute cache_key ~ttl (fun () -> (compute_snapshot ()).json))
 ;;
 
@@ -790,6 +785,6 @@ let snapshot_json ?read_policy ?actor ?view ?include_messages ?include_keepers
     ?include_summary_fields ?lightweight_summary ~audience ctx =
   match snapshot_read ?read_policy ?actor ?view ?include_messages ?include_keepers
       ?include_summary_fields ?lightweight_summary ~audience ctx with
-  | Dashboard_projection_cache.Cached_json json -> json
+  | Cached_json json -> json
   | Observed observation -> observation.json
 ;;

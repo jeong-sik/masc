@@ -70,7 +70,7 @@ type action =
   | Close_doc_tab
   | Step_context_item of cycle_dir
   | Find_or_show_facts
-  | Upvote_board_target
+  | Toggle_unreported
   | Unbind_connector
   | Entity_approve_or_assign
   | Entity_reject_or_cancel
@@ -241,7 +241,7 @@ let action_tag = function
   | Step_revision _ -> 44
   | Step_context_item _ -> 45
   | Find_or_show_facts -> 46
-  | Upvote_board_target -> 47
+  | Toggle_unreported -> 47
   | Unbind_connector -> 48
   | Entity_approve_or_assign -> 49
   | Entity_reject_or_cancel -> 50
@@ -341,7 +341,7 @@ let equal_action a b =
     | Reset_pane_sizes, Reset_pane_sizes
     | Close_doc_tab, Close_doc_tab
     | Find_or_show_facts, Find_or_show_facts
-    | Upvote_board_target, Upvote_board_target
+    | Toggle_unreported, Toggle_unreported
     | Unbind_connector, Unbind_connector
     | Entity_approve_or_assign, Entity_approve_or_assign
     | Entity_reject_or_cancel, Entity_reject_or_cancel
@@ -421,7 +421,7 @@ let equal_action a b =
       | Close_doc_tab
       | Step_context_item _
       | Find_or_show_facts
-      | Upvote_board_target
+      | Toggle_unreported
       | Unbind_connector
       | Entity_approve_or_assign
       | Entity_reject_or_cancel
@@ -733,11 +733,11 @@ let bindings : binding list =
         ~slash_twin:"/account" ~footer_priority:6 (bare_char '@');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_overlays
         ~action:Open_settings ~key_display:"7" ~hint_label:say_settings
-        ~help_desc:(Say.make ~ko:"설정 열기" ~en:"Open Settings")
+        ~help_desc:(Say.make ~ko:"7-탭 설정 오버레이 열기" ~en:"Open 7-tab Settings overlay")
         ~slash_twin:"/config" ~footer_priority:0 (bare_char '7');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_overlays
         ~action:Open_settings ~key_display:"," ~hint_label:say_settings
-        ~help_desc:(Say.make ~ko:"설정 열기" ~en:"Open Settings")
+        ~help_desc:(Say.make ~ko:"7-탭 설정 오버레이 열기" ~en:"Open 7-tab Settings overlay")
         ~slash_twin:"/config" ~footer_priority:6 (bare_char ',');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Teleport_blocked ~key_display:"J" ~hint_label:say_teleport
@@ -836,7 +836,7 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Create_new ~key_display:"n"
         ~hint_label:(Say.make ~ko:"새로 만들기" ~en:"New")
-        ~help_desc:(Say.make ~ko:"새 항목 생성 / 하네스 거절 재정의 / 검색 다음 일치" ~en:"Create new item / Harness reject overrule / Next match")
+        ~help_desc:(Say.make ~ko:"새 항목·레인 생성 / 하네스 거절 재정의 / 검색 다음 일치" ~en:"Create new item or lane / Harness reject overrule / Next match")
         ~footer_priority:0 (bare_char 'n');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Refresh ~key_display:"r"
@@ -951,9 +951,9 @@ let bindings : binding list =
         ~help_desc:(Say.make ~ko:"코드 ripgrep 검색 / 기억 전체 사실 보기" ~en:"Code ripgrep search / Memory Explorer Facts view")
         ~footer_priority:0 (bare_char 'f');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
-        ~action:Upvote_board_target ~key_display:"u"
-        ~hint_label:(Say.make ~ko:"바로 추천" ~en:"Upvote now")
-        ~help_desc:(Say.make ~ko:"보드 글·댓글 추천 (1회 입력으로 확정)" ~en:"Board post/comment upvote (one press)")
+        ~action:Toggle_unreported ~key_display:"u"
+        ~hint_label:(Say.make ~ko:"미보고 계정" ~en:"Unreported")
+        ~help_desc:(Say.make ~ko:"게시판 추천(Upvote) / Quotas 미보고 계정 섹션 펼치기·접기" ~en:"Upvote board post / Toggle unreported accounts in Quotas")
         ~footer_priority:0 (bare_char 'u');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Unbind_connector ~key_display:"U"
@@ -963,37 +963,37 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Entity_approve_or_assign ~key_display:"a"
         ~hint_label:(Say.make ~ko:"승인/배정/전환" ~en:"Approve/Toggle")
-        ~help_desc:(Say.make ~ko:"목표·검증·하네스 승인 / 보드 댓글 / 사서 라이터 재개 / 키퍼 모델 보기 / 프리셋 복원 / OAuth·키퍼 생명주기 / Acting 레일 토글" ~en:"Approve goal/verification/harness, board comment, resume writer, open the Keeper's model, restore preset, OAuth/keeper lifecycle, or toggle Acting rail")
+        ~help_desc:(Say.make ~ko:"목표·검증·하네스 승인 / 보드 댓글 / 사서 라이터 재개 / 런타임 배정 / 프리셋 복원 / OAuth·키퍼 생명주기 / Acting 레일 토글" ~en:"Approve goal/verification/harness, board comment, resume writer, assign runtime, restore preset, OAuth/keeper lifecycle, or toggle Acting rail")
         ~footer_priority:0 (bare_char 'a');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Entity_reject_or_cancel ~key_display:"x"
         ~hint_label:(Say.make ~ko:"반려/취소" ~en:"Reject/Cancel")
-        ~help_desc:(Say.make ~ko:"작업 취소 / 검증·하네스 반려 / 목표 일시중지 / 승인 규칙·스킬·프리셋 삭제 / 프롬프트·파라미터 초기화 / 애드온 분리 / 키퍼 생명주기" ~en:"Cancel task, reject verification/harness, pause goal, delete gate rule/skill/preset, clear prompt/param, detach addon, or keeper lifecycle")
+        ~help_desc:(Say.make ~ko:"작업 취소 / 검증·하네스 반려 / 목표 일시중지 / 승인 규칙·레인·스킬·프리셋 삭제 / 프롬프트·파라미터 초기화 / 애드온 분리 / 키퍼 생명주기" ~en:"Cancel task, reject verification/harness, pause goal, delete gate rule/lane/skill/preset, clear prompt/param, detach addon, or keeper lifecycle")
         ~footer_priority:0 (bare_char 'x');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Edit_or_export ~key_display:"e"
         ~hint_label:(Say.make ~ko:"편집/내보내기" ~en:"Edit/Export")
-        ~help_desc:(Say.make ~ko:"목표·위키·스킬·프롬프트·파라미터·키퍼·샌드박스·애드온 편집 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit goal/wiki/skill/prompt/param/keeper/sandbox/addon, execute tool, export artifact, or Memory Evolution")
+        ~help_desc:(Say.make ~ko:"목표·레인·위키·스킬·프롬프트·파라미터·키퍼·샌드박스·애드온 편집 / 도구 실행 / CLI 로그인 입력 / 산출물 내보내기 / 기억 변천" ~en:"Edit goal/lane/wiki/skill/prompt/param/keeper/sandbox/addon, execute tool, CLI login input, export artifact, or Memory Evolution")
         ~footer_priority:0 (bare_char 'e');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Delete_selected ~key_display:"d"
         ~hint_label:(Say.make ~ko:"삭제" ~en:"Delete")
-        ~help_desc:(Say.make ~ko:"선택 항목 삭제·분리 확인(게시글/애드온/키퍼) / 기억 Diff 보기 / 키퍼 설정 미리보기" ~en:"Delete or detach selected item (post/addon/keeper) / Memory Diff view / Keeper config dry-run")
+        ~help_desc:(Say.make ~ko:"선택 항목 삭제·분리 확인(레인/게시글/애드온/키퍼) / 기억 Diff 보기 / 키퍼 설정 미리보기" ~en:"Delete or detach selected item (lane/post/addon/keeper) / Memory Diff view / Keeper config dry-run")
         ~footer_priority:0 (bare_char 'd');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Configure_provider_key ~key_display:"K"
-        ~hint_label:(Say.make ~ko:"GitHub 키" ~en:"GitHub key")
-        ~help_desc:(Say.make ~ko:"키퍼 GitHub PAT 설정(마스킹)" ~en:"Set the Keeper's GitHub PAT (masked)")
+        ~hint_label:(Say.make ~ko:"API/PAT 키" ~en:"API/PAT Key")
+        ~help_desc:(Say.make ~ko:"프로바이더 API 키 / 키퍼 GitHub PAT 설정(마스킹)" ~en:"Configure provider API key / Keeper masked GitHub PAT")
         ~footer_priority:0 (bare_char 'K');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Account_login ~key_display:"l"
         ~hint_label:(Say.make ~ko:"로그인" ~en:"Login")
-        ~help_desc:(Say.make ~ko:"키퍼 OAuth·GitHub 디바이스 로그인 시작" ~en:"Start the Keeper's OAuth or GitHub device login")
+        ~help_desc:(Say.make ~ko:"프로바이더 계정 / 키퍼 OAuth·GitHub 디바이스 로그인 시작" ~en:"Start provider, OAuth, or GitHub device login")
         ~footer_priority:0 (bare_char 'l');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Poll_account_login ~key_display:"L"
         ~hint_label:(Say.make ~ko:"로그인 확인" ~en:"Check Login")
-        ~help_desc:(Say.make ~ko:"키퍼 생명주기 모달 / 진행 중인 OAuth 로그인 상태 조회" ~en:"Keeper lifecycle modal / Read in-flight OAuth login status")
+        ~help_desc:(Say.make ~ko:"키퍼 생명주기 모달 / 진행 중인 계정·OAuth 로그인 상태 조회" ~en:"Keeper lifecycle modal / Read in-flight account or OAuth login status")
         ~footer_priority:0 (bare_char 'L');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Copy_hash ~key_display:"H"
@@ -1240,9 +1240,7 @@ let bindings : binding list =
         ~slash_twin:"/keeper" ~footer_priority:8 (ctrl_char 'g');
       bind ~scope:Global ~tier:Universal_ctrl ~category:Cat_overlays
         ~action:Open_model_switcher ~key_display:"Ctrl+L" ~hint_label:say_model
-        ~help_desc:
-          (Say.make ~ko:"모델 화면 열기 (Keeper를 보고 있으면 그 Keeper의 모델)"
-             ~en:"Open Models (of the Keeper on screen, when there is one)")
+        ~help_desc:(Say.make ~ko:"런타임/모델 전환기 열기" ~en:"Open Model/Runtime switcher")
         ~slash_twin:"/model" ~footer_priority:9 (ctrl_char 'l');
       bind ~scope:Global ~tier:Universal_ctrl ~category:Cat_actions
         ~action:Toggle_tool_details ~key_display:"Ctrl+O" ~hint_label:say_tools
@@ -1276,15 +1274,15 @@ let bindings : binding list =
         ~slash_twin:"/account" ~footer_priority:0 (alt_char 'a');
       bind ~scope:Global ~tier:Modern_accel ~category:Cat_overlays
         ~action:Open_settings ~key_display:"Ctrl+," ~hint_label:say_settings
-        ~help_desc:(Say.make ~ko:"설정 열기" ~en:"Open Settings")
+        ~help_desc:(Say.make ~ko:"7-탭 설정 오버레이 열기" ~en:"Open 7-tab Settings overlay")
         ~slash_twin:"/config" ~footer_priority:7 (ctrl_char ',');
       bind ~scope:Global ~tier:Modern_accel ~category:Cat_overlays
         ~action:Open_settings ~key_display:"Alt+," ~hint_label:say_settings
-        ~help_desc:(Say.make ~ko:"설정 열기" ~en:"Open Settings")
+        ~help_desc:(Say.make ~ko:"7-탭 설정 오버레이 열기" ~en:"Open 7-tab Settings overlay")
         ~slash_twin:"/config" ~footer_priority:0 (alt_char ',');
       bind ~scope:Global ~tier:Modern_accel ~category:Cat_overlays
         ~action:Open_settings ~key_display:"F10" ~hint_label:say_settings
-        ~help_desc:(Say.make ~ko:"설정 열기" ~en:"Open Settings")
+        ~help_desc:(Say.make ~ko:"7-탭 설정 오버레이 열기" ~en:"Open 7-tab Settings overlay")
         ~slash_twin:"/config" ~footer_priority:0 (fn_key 10);
       bind ~scope:Global ~tier:Modern_accel ~category:Cat_actions
         ~action:Teleport_blocked ~key_display:"Alt+J" ~hint_label:say_teleport
@@ -1582,8 +1580,8 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[스킬/보드] 스킬 카탈로그 새로고침 / 보드 답글"
-             ~en:"[Skills/Board] Refresh skill catalog / reply on board");
+             ~ko:"[스킬/레인/보드] 스킬 카탈로그 새로고침 / 레인 이름 변경 / 보드 답글"
+             ~en:"[Skills/Lanes/Board] Refresh skill catalog / rename lane / reply on board");
       slash_twin = None;
       action = Refresh;
     };
@@ -1602,8 +1600,8 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[애드온] 애드온 슬라이스 조회"
-             ~en:"[Addons] Fetch addon slice");
+             ~ko:"[레인/애드온] Exact 레인 실행 상세 열기 / 애드온 슬라이스 조회"
+             ~en:"[Lanes/Addons] Open Exact lane run detail / fetch addon slice");
       slash_twin = None;
       action = Dive_selected;
     };
@@ -1828,7 +1826,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Close_doc_tab
         | Step_context_item _
         | Find_or_show_facts
-        | Upvote_board_target
+        | Toggle_unreported
         | Unbind_connector
         | Entity_approve_or_assign
         | Entity_reject_or_cancel
@@ -1969,7 +1967,7 @@ let palette_commands ~lang =
           | Close_doc_tab
           | Step_context_item _
           | Find_or_show_facts
-          | Upvote_board_target
+          | Toggle_unreported
           | Unbind_connector
           | Entity_approve_or_assign
           | Entity_reject_or_cancel

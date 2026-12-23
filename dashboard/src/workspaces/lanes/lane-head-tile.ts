@@ -97,7 +97,7 @@ export interface LaneHeadTileProps {
   readonly tone?: 'warn' | 'idle'
 }
 
-export const AI_COVER_EXHAUSTED_NOTE = 'AI 크레딧이나 모델을 쓸 수 없어 커버를 바꾸지 않았습니다'
+export const AI_COVER_EXHAUSTED_NOTE = 'AI 크레딧이나 런타임을 쓸 수 없어 커버를 바꾸지 않았습니다'
 export const AI_COVER_UNAVAILABLE_STATUS = '지금은 AI 커버를 만들 수 없습니다'
 
 let sessionAiQuotaExhausted = false

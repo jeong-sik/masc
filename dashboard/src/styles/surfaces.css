@@ -328,6 +328,16 @@
   gap: var(--sp-2);
 }
 
+.v2-failover-probes-track {
+  min-width: 640px;
+}
+
+/* Inset ring: the region is a bordered card, so draw focus inside its edge. */
+.v2-failover-probes-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 /* Settings surface */
 .set-shell {
   display: grid;
@@ -595,7 +605,8 @@
 }
 
 /* Compact Table View for Settings Inspector */
-.set-field-controls > .ap-select {
+.set-field-controls > :is(.ap-select, .kp-runtime-target),
+.set-field-controls .kp-runtime-target select {
   max-width: 100%;
   min-width: 0;
 }

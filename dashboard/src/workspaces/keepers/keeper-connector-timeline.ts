@@ -5,7 +5,7 @@ import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget, keeperPath, type ConnectorTimelineTarget } from '../../routes/paths'
 import { navigate, type ResolvedRoute } from '../../routes/router'
-import { callNames, loadCallNames } from '../runtime/model-names'
+import { loadSetupInventory, readSetupInventory, runtimeAccountEmail } from '../runtime/setup-inventory-read'
 import type { TimelineAccounts } from './connector-timeline-columns'
 import { readPersonalCalls, usePersonalRoster } from './connector-personal'
 import { useTimelineDecisions } from './connector-decision-read'
@@ -20,7 +20,6 @@ import { useReceiptHistory, useTimelineActivity, type ChannelSelection } from '.
 import { isActivityId } from './external-activity'
 import { canAccessKeeperPrivateContent, isOperatorKeeper, isSignedInAccountMember, keeperOwnershipKey, type SignedInAccountSession } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
-import { nextAccount } from './keeper-model-words'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import { fetchKeeperToolCallsApi, type KeeperListing } from './keepers-api'
 import type { KeeperRosterItem } from './types'
@@ -116,13 +115,19 @@ function OperatorTimeline(props: KeeperConnectorTimelineProps & { session: Signe
   ])).sort()
   const owners = readers.map(k => JSON.stringify([k.name, keeperOwnershipKey(k.ownership)])).sort()
   const preferenceKey = timelinePreferenceKey(session)
-  const names = callNames.value
-  const nextAccounts = new Map(readers.flatMap((keeper) => {
-    const account = nextAccount(names, keeper)
-    return account ? [[keeper.name, account] as const] : []
-  }))
+  const inventory = readSetupInventory()
+  const runtime = new Map<string, { id: string; label: string }>()
+  if (inventory.kind === 'value' && !inventory.stale) {
+    for (const keeper of readers) {
+      const runtimeId = keeper.runtime_id
+      if (!runtimeId) continue
+      const integration = inventory.data.integrations.find(it => it.configured_runtime_ids?.includes(runtimeId))
+      const email = runtimeAccountEmail(inventory, runtimeId)
+      if (integration && email) runtime.set(keeper.name, { id: integration.id, label: integration.id + ' · ' + email })
+    }
+  }
   const accounts: TimelineAccounts = {
-    mine: session.displayName, operators: new Set(operators), nextAccounts,
+    mine: session.displayName, operators: new Set(operators), runtime,
     personal: new Map(readers.filter(k => k.ownership?.kind === 'person').map(k => [k.name, k.name])),
   }
   return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} route=${props.route} changes=${changes} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
@@ -378,7 +383,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     if (personal) props.retryRoster()
     else {
       void loadKeeperIdentityConnections('manual')
-      void loadCallNames('manual')
+      void loadSetupInventory('manual')
     }
   }
   const [coverageOpen, setCoverageOpen] = useState(false)

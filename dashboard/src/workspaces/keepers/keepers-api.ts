@@ -1216,7 +1216,7 @@ export function mapRelayKeeperRosterPage(
           paused: row.paused === true,
           keepalive_running: row.keepaliveRunning === true,
           activation_mode: asStr(row.activationMode) ?? 'manual',
-          runtime_id: asStr(row.runtimeId),
+          runtime_id: asStr(row.runtimeId) ?? 'unassigned',
           sandbox_profile: asStr(row.meta.sandboxProfile),
           group: keeperGroupName(row.group),
           context_ratio: asNum(row.context.contextRatio),
@@ -1281,7 +1281,7 @@ export function mapRelayKeeperRosterPage(
           paused: false,
           keepalive_running: row.keepaliveRunning === true,
           activation_mode: 'manual',
-          runtime_id: null,
+          runtime_id: 'unassigned',
           sandbox_profile: null,
           group: keeperGroupName(row.group),
           context_ratio: null,
@@ -1330,7 +1330,7 @@ export function mapRelayKeeperRosterPage(
           paused: false,
           keepalive_running: row.keepaliveRunning === true,
           activation_mode: asStr(row.persistedActivationMode) ?? 'manual',
-          runtime_id: null,
+          runtime_id: 'unassigned',
           sandbox_profile: row.persistedMeta ? asStr(row.persistedMeta.sandboxProfile) : null,
           group: keeperGroupName(row.group),
           context_ratio: null,
@@ -1494,7 +1494,7 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
       paused: raw.paused === true,
       keepalive_running: raw.keepalive_running === true,
       activation_mode: asStr(raw.activation_mode) ?? 'manual',
-      runtime_id: asStr(raw.runtime_id),
+      runtime_id: asStr(raw.runtime_id) ?? 'unassigned',
       sandbox_profile: meta ? asStr(meta.sandbox_profile) : null,
       group: raw.group === null || typeof raw.group === 'string' ? keeperGroupName(raw.group) : undefined,
       context_ratio: asNum(raw.context_ratio),
@@ -1545,7 +1545,7 @@ export function filterAndSortRoster(
     : items.filter((k) =>
         k.name.toLowerCase().includes(q)
         || (k.group?.toLowerCase().includes(q) ?? false)
-        || (k.runtime_id?.toLowerCase().includes(q) ?? false)
+        || k.runtime_id.toLowerCase().includes(q)
         || k.health.toLowerCase().includes(q)
         || keeperHealthLabel(k.health).toLowerCase().includes(q)
         || (k.runtime_blocker_summary?.toLowerCase().includes(q) ?? false),

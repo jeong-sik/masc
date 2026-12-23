@@ -259,19 +259,6 @@ let trust_model_json_fields (model : Trust_core.t) =
   ]
 ;;
 
-let unread_keeper_json ~disposition ~disposition_reason ~attention_reason
-    ~next_human_action =
-  `Assoc
-    (trust_model_json_fields
-       { Trust_core.disposition
-       ; disposition_reason
-       ; receipt_operator_disposition = None
-       ; needs_attention = true
-       ; attention_reason = Some attention_reason
-       ; next_human_action = Some next_human_action
-       })
-;;
-
 let latest_decision_result = Turn.latest_decision_result
 let latest_decision_json = Turn.latest_decision_json
 let latest_activity = Turn.latest_activity

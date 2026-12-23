@@ -14,7 +14,6 @@ import { connectServer } from './connect-server'
 import { findsFound, findsOwnServer, findsService, foundRow, openConnectSession, OWN_SERVER_ROW, serviceRow, type ConnectSession } from './connect-session'
 import { fetchConnections, type ConnectableService, type Connections } from './connections-read'
 import { FoundRow } from './found-row'
-import { LeftLogins } from './left-logins'
 import { OwnServerRow, ServiceRow } from './service-row'
 import './models-connect.css'
 
@@ -130,10 +129,7 @@ export function ConnectPanel({ session, search }: { readonly session: ConnectSes
           </div>
         `}
         ${connections
-          ? html`
-            <${Rows} session=${session} connections=${connections} query=${query.trim()} />
-            <${LeftLogins} session=${session} connections=${connections} query=${query.trim()} />
-          `
+          ? html`<${Rows} session=${session} connections=${connections} query=${query.trim()} />`
           : trouble === null && html`
             <p className="mdl-hint" role="status">${say('이 컴퓨터에 있는 로그인과 키를 찾는 중입니다.', 'Looking for the logins and keys on this computer.')}</p>
             <div className="mdl-ghost" />

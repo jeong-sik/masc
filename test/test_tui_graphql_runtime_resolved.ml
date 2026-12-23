@@ -112,7 +112,7 @@ let test_live_roundtrip_via_atdgen () =
        | `OK -> ()
        | `Bad_request ->
            Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
-      let snap =
+      let snap, standings =
         match
           Wire_runtime.decode_runtime_resolved
             (Yojson.Safe.from_string resp.body)
@@ -129,8 +129,18 @@ let test_live_roundtrip_via_atdgen () =
       Alcotest.(check (list string)) "runtimes are the loaded ones, in order"
         ids_of_view
         (List.map (fun (r : Wire_runtime.runtime_option) -> r.id) snap.runtimes);
+      Alcotest.(check (option string)) "default_route is the loaded default"
+        (Some "main") snap.default_route;
+      Alcotest.(check (list string)) "only the default runtime is the default"
+        [ "rr_claude.sonnet" ]
+        (List.filter_map
+           (fun (r : Wire_runtime.runtime_option) ->
+             if r.is_default then Some r.id else None)
+           snap.runtimes);
       List.iter2
         (fun (v : View.runtime) (r : Wire_runtime.runtime_option) ->
+          Alcotest.(check (option string)) (r.id ^ " transport") (Some "cli")
+            r.transport;
           Alcotest.(check bool) (r.id ^ " credential_state") true
             (r.credential_state = Some (wire_credential v.credential_state));
           Alcotest.(check (option bool)) (r.id ^ " supports_image_input")
@@ -138,12 +148,26 @@ let test_live_roundtrip_via_atdgen () =
           Alcotest.(check (option bool)) (r.id ^ " supports_image_output")
             (Some v.supports_image_output) r.supports_image_output)
         view.runtimes snap.runtimes;
-      Alcotest.(check (list (pair string (list string))))
+      Alcotest.(check (list string)) "one standing per runtime, in order"
+        ids_of_view (List.map fst standings);
+      Alcotest.(check int) "CLI runtimes have no API admission" 0
+        (List.length snap.provider_admission);
+      Alcotest.(check (list (triple string (list string) bool)))
         "lanes are the orders the file states"
-        (List.map (fun (l : View.lane) -> (l.lane_id, l.runtime_ids)) view.lanes)
         (List.map
-           (fun (l : Wire_runtime.failover_lane) -> (l.id, l.runtime_ids))
-           snap.lanes))
+           (fun (l : View.lane) ->
+             ( l.lane_id
+             , l.runtime_ids
+             , match l.origin with
+               | Masc.Runtime_dispatch_lanes.Declared -> true
+               | Masc.Runtime_dispatch_lanes.From_assignment -> false ))
+           view.lanes)
+        (List.map
+           (fun (l : Wire_runtime.failover_lane) ->
+             (l.id, l.runtime_ids, l.declared))
+           snap.lanes);
+      Alcotest.(check bool) "no media overrides" true
+        (Option.is_none snap.media))
 
 let () =
   let open Alcotest in

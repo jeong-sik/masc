@@ -326,9 +326,9 @@ and setup says why. When no account answers, the screen stays and starts with
 what would help: a sign-in, another key, or asking again.
 
 MASC does some work itself with the same accounts, such as checking that a task
-is done. When none of them can do such a job, setup names it. A server of your own
-that the model catalog does not know, for example, answers your Keepers and does none
-of these jobs.
+is done. When none of them can do such a job, setup names it. Codex alone cannot
+check finished work, for example, because it does not take the tools MASC gives a
+reviewer.
 
 Setup reads how much text a model on your own server takes in one request from
 that server. For Ollama it loads the model you picked and reads the running
@@ -421,8 +421,8 @@ an empty slot. Only an operator who can administer the workspace sees it. Press
   **microVM 런타임**; `remote_ssh`, with the endpoint in **원격 SSH 연결**;
 - **샌드박스 이미지** for `docker` and `microvm`: `base` is the image setup built
   in the backend you chose;
-- **모델 순서**, which models answer. Left as it is, the Keeper follows the default
-  order, which holds the models that setup connected.
+- **런타임**, the model connection. With no model configured yet, the dialog
+  says to choose it later.
 
 Other settings change later in the Keeper's **Config** tab.
 
@@ -818,6 +818,18 @@ Before upgrading past `v0.88.0`, remove
 from `[maintenance]` in `runtime.toml`. The shipped file carried both. The new
 server does not know them and does not boot while they are there.
 
+Before upgrading past `v0.89.0`, remove these keys from `runtime.toml`. The
+shipped file carried all of them. The new server does not know them and does
+not boot while one is there. A settings file exported from `v0.89.0` does not
+open in the newer dashboard: remove the keys on the server it came from as
+well, upgrade that server, and export the file again.
+
+- `[bootstrap]`: `listener_retry_interval_sec`
+- `[operator]`: `refresh_interval_sec`
+- `[dashboard]`: `execution_timeout_sec`, `execution_trust_timeout_sec`,
+  `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
+  `shell_prewarm_outer_timeout_sec`
+
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,
 and the dashboard again. To go back to an earlier version, use that tag's
@@ -889,7 +901,7 @@ Choose one of these paths:
 
 - Start separately: choose an unused directory and run
   `bash /tmp/masc-install.sh --version "$TAG" --base-path "$HOME/masc-new-workspace" --wizard`
-  with the verified installer downloaded above. After connecting a model, run
+  with the verified installer downloaded above. After selecting your runtime, run
   `masc setup --base-path "$HOME/masc-new-workspace"`. Your original workspace remains available for review.
 - Return without changes: stop setup, keep the original files, and review the
   reported paths with the `Fresh state required` entry in `CHANGELOG.md`.

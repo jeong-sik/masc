@@ -28,7 +28,7 @@ import {
   type RunningModelGroup,
   type RunningTurnRow,
 } from './running-turns-view'
-import type { RuntimeResolvedPayload } from './types'
+import type { RuntimeResolvedPayload, SetupAccountEmail } from './types'
 import './quotas-now-running.css'
 
 export interface NowRunningTurnsProps {
@@ -36,7 +36,7 @@ export interface NowRunningTurnsProps {
   readonly previews: FleetTurnPreviews
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
   readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
-  readonly accountEmails: ReadonlyMap<string, string>
+  readonly accountEmails: ReadonlyMap<string, SetupAccountEmail>
   readonly onNavigate: (path: string) => void
 }
 
@@ -46,7 +46,7 @@ const NO_RUNTIMES: ReadonlyMap<string, never> = new Map<string, never>()
  *  in the words the account rows use. */
 function useAccountByRuntime(
   accounts: OverviewRead<readonly EnrichedQuotaScope[]>,
-  accountEmails: ReadonlyMap<string, string>,
+  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
 ): ReadonlyMap<string, RunningAccount> {
   return useMemo(() => {
     if (accounts.kind !== 'ready') return NO_RUNTIMES
@@ -109,9 +109,9 @@ function accountGroupTitle(group: RunningAccountGroup): string {
     case 'unnamed_account':
       return '계정 모름'
     case 'before_attempt':
-      return '모델 고르기 전'
+      return '런타임 고르기 전'
     case 'runtime_unknown':
-      return '모델 모름'
+      return '런타임 모름'
   }
 }
 

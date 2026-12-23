@@ -18,11 +18,11 @@ describe('runningLaneRunsView', () => {
       { runId: 'vrf', runKind: 'task_verification', lane: 'verifier_exact', subjectId: 'task-9', actor: 'operator-1', startedAt: 30, status: 'running' },
       { runId: 'goal', runKind: 'goal_verification', lane: 'verifier_exact', subjectId: 'goal-4', actor: 'verifier', startedAt: 40, status: 'running' },
     ]))
-    expect(view.rows.map((row) => [row.job.ko, row.requester])).toEqual([
-      ['하던 일 적어 두기', 'keeper-a'],
-      ['Candle 보상', null],
-      ['일 검증', 'task task-9'],
-      ['목표 검증', 'goal goal-4'],
+    expect(view.rows.map((row) => [row.lane, row.requester])).toEqual([
+      ['librarian_exact', 'keeper-a'],
+      ['candle_appraiser', null],
+      ['Task 검증', 'task task-9'],
+      ['Goal 검증', 'goal goal-4'],
     ])
   })
 

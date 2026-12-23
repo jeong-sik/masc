@@ -96,48 +96,44 @@ empty.
 
 ## Runtime and tool context
 
-Which models answer a Keeper lives only in `runtime.toml`: `[runtime.assignments]`
-names the order a Keeper uses, and a Keeper without a line there uses the order of
-`[runtime].default`. Tool schemas do not live in Keeper files; agent core
+Runtime assignment lives only in `runtime.toml` under
+`[runtime.assignments]`. Tool schemas do not live in Keeper files; agent core
 supplies the current tool schemas separately for each turn, so the prompt
 should describe behavior and boundaries without copying a tool catalog.
 
+An official Codex subscription runtime declares a CLI transport and no
+credentials. The Codex CLI owns ChatGPT login; MASC removes API-key variables
+from the child environment and refuses non-subscription accounts. Model IDs
+containing dots must be quoted as TOML table keys.
+
 ```toml
-[providers.codex]
+[providers.codex_subscription]
+display-name = "Codex ChatGPT Subscription"
 protocol = "codex-app-server"
 command = "codex"
 
-[providers.glm-coding]
-protocol = "openai-compatible-http"
-endpoint = "https://api.z.ai/api/coding/paas/v4"
+[models."gpt-5.3-codex-spark"]
+api-name = "gpt-5.3-codex-spark"
+max-context = 131072
+tools-support = true
 
-[providers.glm-coding.credentials]
-type = "env"
-key = "ZAI_API_KEY"
+[codex_subscription."gpt-5.3-codex-spark"]
 
-[runtime]
-default = "main"
-
-[runtime.orders.main]
-steps = [
-  { service = "codex", model = "gpt-6.2-sol" },
-  { service = "glm-coding", model = "glm-5.3-flash" },
+# A Keeper assignment must still name a materialized runtime. To add an ordered
+# candidate order, give the lane the same ID; runtime resolution prefers the lane.
+[runtime.lanes."codex_subscription.gpt-5.3-codex-spark"]
+candidates = [
+  "codex_subscription.gpt-5.3-codex-spark",
+  "glm-coding.glm-5-turbo",
 ]
 
-[runtime.orders.quick]
-steps = [{ service = "glm-coding", model = "glm-5.3-flash" }]
-
 [runtime.assignments]
-scout = "quick"
+sangsu = "codex_subscription.gpt-5.3-codex-spark"
 ```
 
-[Accounts, orders and models](guides/models.md) explains these tables.
-
-A Codex account states a command and no credentials: the Codex CLI owns the ChatGPT
-login, and MASC removes API-key variables from the child environment and refuses
-non-subscription accounts. An account of a service that takes a key, such as
-`glm-coding`, states it in `[providers.<account>.credentials]`.
-A step without `effort` omits it from the app-server request so the
+The fallback candidate must already be a valid binding in the same file, and any keyed HTTP provider referenced in `runtime.toml` (such as `glm-coding`) must declare an explicit `[providers.<id>.credentials]` block.
+There is intentionally no `[providers.codex_subscription.credentials]` table because `codex-app-server` uses the Codex CLI subscription login.
+An unspecified reasoning effort is omitted from the app-server request so the
 official client can choose a value supported by the selected model. MASC does
 not project the provider-neutral `enable_thinking` toggle into official
 clients. A hook that needs control must supply a typed `reasoning_effort`;

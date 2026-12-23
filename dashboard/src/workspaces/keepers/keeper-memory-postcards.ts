@@ -95,10 +95,10 @@ export function KeeperMemoryPostcards({ keeper, fact, onClose, onAccessLost }: {
       }
       switch (reason) {
         case 'generator_unavailable':
-          setError('그림을 만드는 모델을 쓸 수 없습니다. 모델 화면의 「그림 만들기」를 확인한 뒤 다시 시도하세요.')
+          setError('이미지 생성 런타임을 사용할 수 없습니다. 런타임 설정을 확인한 뒤 다시 시도하세요.')
           break
         case 'personal_generator_unavailable':
-          setError('이 Keeper에 연결된 개인 계정에서 이미지를 생성할 수 없습니다. 이 Keeper의 모델이 그림을 만들 수 있는지 확인하세요.')
+          setError('이 Keeper에 연결된 개인 계정에서 이미지를 생성할 수 없습니다. 할당된 런타임의 이미지 출력을 확인하세요.')
           break
         case 'provider_account_busy':
           setError('연결된 이미지 생성 계정이 사용 중입니다. 잠시 뒤 같은 요청을 다시 시도하세요.')
@@ -107,7 +107,7 @@ export function KeeperMemoryPostcards({ keeper, fact, onClose, onAccessLost }: {
           setError('Keeper의 장비를 읽을 수 없습니다. 장비를 확인한 뒤 다시 시도하세요.')
           break
         case 'generation_failed':
-          setError('그림을 만드는 모델에서 엽서 그림을 받지 못했습니다. 다시 시도하세요.')
+          setError('이미지 생성 런타임에서 엽서 그림을 받지 못했습니다. 다시 시도하세요.')
           break
         case 'invalid_generated_image':
         case 'generation_outcome_unknown':
@@ -159,7 +159,7 @@ export function KeeperMemoryPostcards({ keeper, fact, onClose, onAccessLost }: {
           </figure>
         `}
         <div className="kp-postcard-draw">
-          <p>그리기를 누르면 이 기억의 문장이 그림을 만드는 모델에 전달됩니다.</p>
+          <p>그리기를 누르면 이 기억의 문장이 설정된 이미지 생성 런타임에 전달됩니다.</p>
           <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void write('draw')}>
             ${busy === 'draw' ? '엽서 그리는 중…' : retryId ? '같은 요청 다시 시도' : shown ? '다시 그리기' : '엽서 그리기'}
           </button>

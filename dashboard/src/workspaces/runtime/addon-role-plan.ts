@@ -145,8 +145,7 @@ export function distribution(panel: ReviewPanel, routes: ReadonlyMap<string, Rol
   }))
 }
 
-/** One that is `inUse` is not refused for an account that cannot answer now: the server calls the others, and lists it. */
-export function blockedReason(rt: RoleRuntime, role: ReviewRole, reserve?: number, inUse = false): string | null {
+export function blockedReason(rt: RoleRuntime, role: ReviewRole, reserve?: number): string | null {
   if (!rt.model.trim() || ['default', 'auto'].includes(rt.model.trim().toLowerCase())) return '모델 이름 미지정'
   if (rt.agy) {
     const agy = agyReviewModel(rt)
@@ -160,10 +159,8 @@ export function blockedReason(rt: RoleRuntime, role: ReviewRole, reserve?: numbe
     if (rt.exact_slot_kind === 'cli' && !role.singleUserMessage) return 'CLI로 검수하려면 질문과 그림을 한 메시지로 보내야 해요.'
   }
   if (rt.exact_slot_kind === 'http' && rt.exact_body_deadline_missing !== false) return '응답 제한 시간 미설정'
-  if (!inUse) {
-    if (!rt.credential_state || !['configured', 'client_managed', 'not_required'].includes(rt.credential_state)) return '연결 확인 필요'
-    if (rt.standing.state === 'blocked' || rt.standing.state === 'blocked_account') return '현재 사용 중지'
-  }
+  if (!rt.credential_state || !['configured', 'client_managed', 'not_required'].includes(rt.credential_state)) return '연결 확인 필요'
+  if (rt.standing.state === 'blocked' || rt.standing.state === 'blocked_account') return '현재 사용 중지'
   if (reserve && rt.max_output_tokens && reserve > rt.max_output_tokens) return '출력 한도 부족'
   return null
 }
@@ -213,8 +210,7 @@ export function assignment(
   const index = new Map(catalog.map(rt => [rt.id, rt]))
   const initial = distribution(panel, routes)
   const edits: RouteEdit[] = []
-  /** What the roles call once this is saved. The connections that are `inUse` were taken as the server lists them. */
-  const active: (RouteEdit & { readonly inUse: boolean })[] = []
+  const active: RouteEdit[] = []
   const pinnedRoles = new Set<string>()
   const plan: Record<string, readonly Voter[]> = { ...panel.plan }
   const problems: string[] = []
@@ -228,9 +224,8 @@ export function assignment(
     const reapprove = reconcile.has(role.id) && !!panel.plan[role.id]
     if (pinned === wasPinned && !reapprove && voters.length === original.length && voters.every((s, i) => sameSlots(s, original[i]!))) continue
     if (!voters.length || voters.length > role.seats.length) return invalid()
-    // Adopting the connections in use writes the team only, so an order may stay as it is.
-    if (!reapprove && role.seats.slice(0, Math.max(voters.length, original.length)).some(key => routes.get(key)?.order)) {
-      problems.push(role.title + '의 단계별 모델 순서는 모델 화면에서 바꾸세요.')
+    if (role.seats.slice(0, Math.max(voters.length, original.length)).some(key => routes.get(key)?.order)) {
+      problems.push(role.title + '의 단계별 모델 순서는 런타임 설정에서 변경해 주세요.')
       continue
     }
     const team = voters.length > 1
@@ -242,9 +237,8 @@ export function assignment(
       const output = role.seats[i]!
       const saved = routes.get(output)
       const dirty = !sameSlots(slots, saved?.slots ?? [])
-      const inUse = reapprove && !dirty
       const prefix = role.title + (team ? ' ' + (i + 1) : '') + ' · '
-      active.push({ output, primary: role.id, slots, inUse })
+      active.push({ output, primary: role.id, slots })
       if (saved?.enabled === false) problems.push(prefix + '사용 중지된 경로입니다.')
       const head = index.get(slots[0] ?? '')
       if (!head || !slots.length) { problems.push(prefix + '모델을 골라 주세요.'); continue }
@@ -252,7 +246,7 @@ export function assignment(
       for (const id of slots) {
         const item = index.get(id)
         if (!item) { problems.push(prefix + '현재 없는 연결입니다.'); continue }
-        const reason = blockedReason(item, role, saved?.budget ?? routes.get(role.id)?.budget, inUse)
+        const reason = blockedReason(item, role, saved?.budget ?? routes.get(role.id)?.budget)
         if (reason) problems.push(prefix + modelLabel(item) + ' · ' + reason)
         if ((team || pinned) && item.model !== head.model) problems.push(prefix + '한 표의 대체 연결에는 같은 모델만 넣을 수 있습니다.')
       }

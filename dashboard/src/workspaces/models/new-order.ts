@@ -1,7 +1,6 @@
 /** Makes an order: press the models in the order they are called, and save. The name is filled in from the first one. */
 
 import { useId, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
-import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { landed } from './dragging'
 import type { Edit } from './edit'
@@ -13,7 +12,7 @@ import { useAreHeld, type Save } from './saving'
 import type { StepDraft } from './step-draft'
 import { StepEditor } from './step-editor'
 import { useInSight } from './use-in-sight'
-import { keepsOldWays, releasedWords } from './who-uses-edits'
+import { keepsOldWays } from './who-uses-edits'
 import { counted, readTokens, say, tokenWords } from './words'
 
 /** What the first order there is is called, here as in the terminal. */
@@ -65,7 +64,6 @@ function WindowField({ text, isWrong, onType }: { readonly text: string; readonl
 
 function EverybodyField({ count, isChosen, onChoose }: { readonly count: number; readonly isChosen: boolean; readonly onChoose: (isChosen: boolean) => void }) {
   const areHeld = useAreHeld()
-  const released = releasedWords(useModels().stored, false)
   return html`
     <label className="mdl-check">
       <input
@@ -74,7 +72,6 @@ function EverybodyField({ count, isChosen, onChoose }: { readonly count: number;
       />
       ${say(`모든 Keeper ${count}명이 이 순서를 씁니다`, `Use it for ${count === 1 ? 'your Keeper' : `all ${count} Keepers`}`)}
     </label>
-    ${isChosen && released && html`<p className="mdl-hint">${resolveCopy(released)}</p>`}
   `
 }
 

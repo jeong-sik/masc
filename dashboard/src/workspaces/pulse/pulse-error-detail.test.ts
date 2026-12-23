@@ -228,7 +228,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     expect(diagnostics).toContain('provider_runtime_error')
     expect(diagnostics).toContain('gemini.gemini-api')
     const first = region.querySelector('[data-candidate-index="0"]')
-    expect(first?.textContent).toContain('1번째')
+    expect(first?.textContent).toContain('후보 1')
     expect(first?.textContent).toContain('rejected_before_dispatch')
     hdr.unmount()
   })

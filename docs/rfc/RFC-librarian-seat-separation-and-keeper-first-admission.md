@@ -3,7 +3,7 @@ rfc: "librarian-seat-separation-and-keeper-first-admission"
 title: "Librarian Seat Separation and Strict Keeper-First Slot Admission"
 status: Draft
 created: 2026-11-19
-updated: 2026-12-23
+updated: 2026-11-23
 author: masc contributors
 supersedes: []
 superseded_by: null
@@ -66,7 +66,7 @@ Count-based `L` is structurally blind to duration asymmetry: any `L` smaller tha
 - Immediate dispatch of a waiting Keeper into that "freed" local permit triggers remote **HTTP 429** (`too many concurrent requests`), marking the shared Keeper slot in backpressure rest and degrading fleet-wide Keeper availability.
 - Wastes 100% of generated output and thinking tokens accumulated over 200–350s (uncacheable by prefix caching) while burning shared RPM/TPM quotas.
 - Repeated Keeper bursts shorter than 413s induce **permanent Librarian livelock** with snowballing backlog growth.
-- For CLI slots, SIGTERM/SIGKILL carries orphaned session conflicts (`Session_conflict`).
+- For CLI fallback slots (`cli_slots`), SIGTERM/SIGKILL carries orphaned session conflicts (`Session_conflict`).
 
 ### 2.3 Candidate (D): Duration-Weighted Fair Queuing / Virtual Time / Deficit Round Robin
 
@@ -99,6 +99,6 @@ MASC does not detect or log shared seats. Whether Keepers and the Librarian shar
 
 ## 4. Operator Decision (2026-11-21)
 
-Sharing an account between the orders of Keepers and the `steps` of the Librarian is left to the operator; MASC neither warns, logs nor rejects it. Strict Keeper-first admission in `Llm_provider.Slot_scheduler` (`packages/agent_core/lib/llm_provider/slot_scheduler.ml`) is the protection when a seat is shared.
+Sharing a runtime between Keeper routing and Librarian `slots` / `cli_slots` is left to the operator; MASC neither warns, logs nor rejects it. Strict Keeper-first admission in `Llm_provider.Slot_scheduler` (`packages/agent_core/lib/llm_provider/slot_scheduler.ml`) is the protection when a seat is shared.
 
-To see whether a seat is shared, read `runtime.toml`: compare the accounts that answer the `steps` of `[runtime.exact_output_lanes.librarian_exact]` and `[runtime.exact_output_lanes.librarian_memory]` with those that answer the orders of `[runtime] default` and `[runtime.assignments]`. A table without `steps` follows the default order and shares all of it. A dedicated Librarian seat (an exclusive HTTP endpoint or API account, or a local runtime such as `tinker`) remains available to an operator who wants zero Keeper wait behind the Librarian.
+To see whether a seat is shared, read `runtime.toml`: compare the slot ids under `[runtime.exact_output_lanes.librarian_exact]` and `[runtime.exact_output_lanes.librarian_memory]` with `[runtime].default`, the default route and `[runtime.assignments]`, resolving lanes to their candidates. A dedicated Librarian seat (an exclusive HTTP endpoint or API account, or a local runtime such as `tinker`) remains available to an operator who wants zero Keeper wait behind the Librarian.

@@ -162,7 +162,6 @@ val observe_task_created_fn : (Workspace_utils_backend_setup.config ->
             task_id:string ->
             goal_id:string option -> unit)
            Atomic.t
-val on_task_mutation_fn : (unit -> unit) Atomic.t
 
 (** Called after what the Goal readers project changes: Goal rows or audit
     events commit, a verification ledger or measurement write, or the goal
@@ -179,8 +178,7 @@ val confirm_workspace_mention_fn :
    (unit, string) result) Atomic.t
 
 (** A workspace message's authoritative row was committed or its delivery
-    state changed. Runtime wiring invalidates projections and emits the
-    corresponding refresh signal. *)
+    state changed. Runtime wiring invalidates the workspace message view. *)
 val on_workspace_message_mutation_fn :
   (Workspace_utils_backend_setup.config ->
    request_id:string ->

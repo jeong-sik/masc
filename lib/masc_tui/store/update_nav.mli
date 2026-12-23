@@ -427,7 +427,8 @@ val active_attention_query : Model.t -> string
 (** The Work filter query while the Work inbox is in front with no overlay and
     no inspector; the empty string otherwise. *)
 
-(** {1 Layout and scroll measures read by {!Update_nav_move}} *)
+(** {1 Layout and scroll measures read by {!Update_nav_move}
+    and {!Update_nav_scroll_limits}} *)
 
 val sidebar_inner_height : Model.t -> int
 (** Rows inside the sidebar: the height of its rect, or the inner body height

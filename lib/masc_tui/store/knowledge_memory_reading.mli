@@ -39,7 +39,7 @@ val project_memory_reading_lines :
   Knowledge_state.memory_reading_entry ->
   reading_line list
 (** Single-SSOT wrapped full-reading line layout shared by
-    {!Update_nav_move} scroll bounds and
+    {!Update_nav_scroll_limits} and
     [Memory_explorer.render_full_reading]. *)
 
 val world_change_label : lang:Say.lang -> Knowledge_state.memory_diff_item -> string

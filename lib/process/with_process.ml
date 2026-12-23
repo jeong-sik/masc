@@ -26,11 +26,6 @@ let status_to_string = function
   | Unix.WSIGNALED signal -> Printf.sprintf "signaled(%d)" signal
   | Unix.WSTOPPED signal -> Printf.sprintf "stopped(%d)" signal
 
-let status_phrase = function
-  | Unix.WEXITED code -> Printf.sprintf "exited with %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "was killed by signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "was stopped by signal %d" signal
-
 let close_best_effort ic =
   try let _ = (Unix.close_process_in ic : Unix.process_status) in ()
   with Unix.Unix_error _ | Sys_error _ | Failure _ -> ()

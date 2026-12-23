@@ -47,7 +47,7 @@ let build ~docker ~context_prefix ~image ~label ~digest ~files =
         with
         | _, Unix.WEXITED 0 -> Ok Built
         | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ as status) ->
-          Error ("docker build " ^ With_process.status_phrase status)
+          Error ("docker build " ^ Process_exit_text.of_status status)
         | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
           Error (Local_io_failure.detail exn)
       in

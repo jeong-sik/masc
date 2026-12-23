@@ -268,7 +268,7 @@ let refresh_operator_addons ~home ~executable ~base_path =
     match Unix.waitpid [] pid with
     | _, Unix.WEXITED 0 -> Ok ()
     | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
-      Error (program ^ " " ^ With_process.status_phrase status)
+      Error (program ^ " " ^ Process_exit_text.of_status status)
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait pid
   in
   try

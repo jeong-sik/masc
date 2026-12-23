@@ -99,7 +99,7 @@ function mostTaken(settings: ModelSettings, order: ModelOrder): number | null {
 }
 
 const asOthers = ({ contextCap }: ModelSettings): string => typeof contextCap === 'number'
-  ? say(`기본값 따르기 · ${tokenWords(contextCap)}`, `The default · ${tokenWords(contextCap)}`)
+  ? say(`기본 상한 따르기 · ${tokenWords(contextCap)}`, `The default limit · ${tokenWords(contextCap)}`)
   : say('받을 수 있는 만큼', 'As much as they take')
 
 export function OrderWindow({ order }: { readonly order: ModelOrder }) {
@@ -135,17 +135,17 @@ export function ContextCap() {
   const { shown, mayChange } = useModels()
   const cap = shown.contextCap ?? null
   const trigger = cap === null
-    ? say('기본 컨텍스트 제한 없음', 'Default context: no limit')
-    : say(`기본 컨텍스트 ${tokenWords(cap)}`, `Default context ${tokenWords(cap)}`)
+    ? say('기본 컨텍스트 상한 없음', 'No default context limit')
+    : say(`기본 컨텍스트 상한 ${tokenWords(cap)}`, `Default context limit ${tokenWords(cap)}`)
   if (!mayChange) return html`<span className="mdl-quiet tnum">${trigger}</span>`
   return html`
     <${WindowChoice}
       label=${trigger}
       trigger=${trigger}
       value=${cap}
-      openLabel=${say('제한 없음', 'No limit')}
+      openLabel=${say('상한 없음', 'No limit')}
       sizes=${sizesInUse(shown)}
-      note=${say('따로 정하지 않은 순서에 모두 적용합니다.', 'It holds for every order with no limit of its own.')}
+      note=${say('따로 정하지 않은 순서와 내부 작업에 적용합니다.', 'It holds for internal jobs and for every order with no limit of its own.')}
       onPick=${(tokens: number | null, save: Save, close: () => void) => save(setContextCap(tokens), close)}
     />
   `

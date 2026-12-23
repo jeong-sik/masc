@@ -2,31 +2,71 @@ import type * as AlphaTabNs from '@coderline/alphatab'
 
 type MidiEvent = AlphaTabNs.midi.MidiEvent
 
+interface PlayedEvent {
+  readonly event: MidiEvent
+  readonly time: number
+  readonly isMetronome: boolean
+}
+
 /** A song in the player: its events, the time of each, and how far they have been played. */
 interface PlayedSong {
-  readonly synthData: readonly { readonly event: MidiEvent; readonly time: number; readonly isMetronome: boolean }[]
+  synthData: readonly PlayedEvent[]
+  readonly division: number
+  readonly tempoChanges: readonly { readonly ticks: number }[]
+  readonly playbackRangeStartTime: number
+  readonly playbackRangeEndTime: number
   currentTime: number
   eventIndex: number
 }
 
+// What alphaTab starts a channel with.
+const NO_PARAMETER = 0xffff
+
 /** The parts of the pinned alphaTab's player that its published types leave out. */
-interface PlayerParts {
+export interface PlayerParts {
   readonly sequencer: {
     readonly _mainState: PlayedSong
+    readonly isFinished: boolean
     mainPlaybackRange: AlphaTabNs.synth.PlaybackRange | null
     loadMidi(file: AlphaTabNs.midi.MidiFile): void
+    fillMidiEventQueue(): void
+    _tickPositionToTimePositionWithSpeed(song: Pick<PlayedSong, 'division' | 'tempoChanges'>, tick: number, speed: number): number
   }
   readonly synthesizer: {
-    readonly _channels: { readonly channelList: readonly unknown[] } | null
+    readonly _channels: { readonly channelList: readonly { midiRpn: number; midiData: number }[] } | null
+    readonly _voices: readonly { playingChannel: number }[]
     processMidiMessage(event: MidiEvent): void
+    channelSetTuning(channel: number, semitones: number): void
     channelNoteOff(channel: number, key: number): void
+    noteOffAll(immediate: boolean): void
   }
+  readonly _notPlayedSamples: number
   _checkReadyForPlayback(): void
 }
 
-// The player and a seek add the same tempos up in other orders. The two times of
-// one tick are less than this many milliseconds apart.
-const ROUNDING = 1e-6
+/** Gives every channel the instrument, levels, bend and tuning that it has after these events. */
+export function setChannels(
+  engine: typeof AlphaTabNs, synthesizer: PlayerParts['synthesizer'], played: readonly PlayedEvent[],
+): void {
+  const { ControlChangeEvent, ControllerType, PitchBendEvent, ProgramChangeEvent } = engine.midi
+  synthesizer._channels?.channelList.forEach((state, channel) => {
+    synthesizer.processMidiMessage(new ControlChangeEvent(0, 0, channel, ControllerType.ResetControllers, 0))
+    synthesizer.processMidiMessage(new PitchBendEvent(0, 0, channel, 8192))
+    // The reset leaves the tuning, and which parameter the next data is for.
+    synthesizer.channelSetTuning(channel, 0)
+    Object.assign(state, { midiRpn: NO_PARAMETER, midiData: 0 })
+  })
+  for (const { event } of played) {
+    const stopsNotes = event instanceof ControlChangeEvent &&
+      (event.controller === ControllerType.AllSoundOff || event.controller === ControllerType.AllNotesOff)
+    if (!stopsNotes && (event instanceof ControlChangeEvent || event instanceof ProgramChangeEvent || event instanceof PitchBendEvent)) {
+      synthesizer.processMidiMessage(event)
+    }
+  }
+}
+
+/** A place that is given in the time of another speed is less than this many milliseconds apart from its tick. */
+export const ROUNDING = 1e-6
 
 /**
  * Puts an edited song in the place of the one the player has, at the same moment
@@ -49,7 +89,7 @@ export function swapSong(
     synth.timePosition = timePosition
     return
   }
-  const { ControlChangeEvent, ControllerType, NoteEvent, NoteOnEvent, PitchBendEvent, ProgramChangeEvent } = engine.midi
+  const { NoteEvent, NoteOnEvent } = engine.midi
   const player = synth as unknown as PlayerParts
   const { sequencer, synthesizer } = player
   // How often each key has been struck without a release. A release ends one of them.
@@ -84,18 +124,7 @@ export function swapSong(
   after.eventIndex = next < 0 ? after.synthData.length : next
   const played = after.synthData.slice(0, after.eventIndex)
 
-  // Every channel gets the instrument, levels and bend it would have had by now.
-  synthesizer._channels?.channelList.forEach((_, channel) => {
-    synthesizer.processMidiMessage(new ControlChangeEvent(0, 0, channel, ControllerType.ResetControllers, 0))
-    synthesizer.processMidiMessage(new PitchBendEvent(0, 0, channel, 8192))
-  })
-  for (const { event } of played) {
-    const stopsNotes = event instanceof ControlChangeEvent &&
-      (event.controller === ControllerType.AllSoundOff || event.controller === ControllerType.AllNotesOff)
-    if (!stopsNotes && (event instanceof ControlChangeEvent || event instanceof ProgramChangeEvent || event instanceof PitchBendEvent)) {
-      synthesizer.processMidiMessage(event)
-    }
-  }
+  setChannels(engine, synthesizer, played)
   const kept = keysDown(played)
   for (const [name, { channel, noteKey, strikes }] of sounding) {
     for (let over = strikes - (kept.get(name)?.strikes ?? 0); over > 0; over -= 1) synthesizer.channelNoteOff(channel, noteKey)

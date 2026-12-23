@@ -2192,7 +2192,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ~registry:(Keeper_tool_approval_registry.shared ())
         ~late_approvals:(Keeper_late_approval.shared ())
         ~publish:(fun event -> push_worker_event (Stream_chat_event event))
-        ~redact_text
+        ~redact_text:(Keeper_secret_redaction.redact_approval_text redaction)
         ~clock
         ~base_path
         ~keeper_name:payload.name

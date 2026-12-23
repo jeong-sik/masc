@@ -24,6 +24,14 @@ let test_a_mask_ends_with_the_value () =
     ; ( {|curl -H "Authorization: Custom abc" u|}
       , {|curl -H "Authorization: Custom [REDACTED]" u|} )
     ; "curl -H Authorization:abc u", "curl -H Authorization:[REDACTED] u"
+    ; ( {|curl -H 'Authorization: OAuth realm="a b", oauth_token="abc"' u; run|}
+      , {|curl -H 'Authorization: OAuth realm="a b", oauth_token="[REDACTED]"' u; run|} )
+    ; ( {|curl -H "Authorization: Token token=\"abc\"" u; run|}
+      , {|curl -H "Authorization: Token token=\"[REDACTED]\"" u; run|} )
+    ; ( {|curl -H 'Cookie: sid="abc"; my.id=d' u; run|}
+      , {|curl -H 'Cookie: sid="[REDACTED]"; my.id=[REDACTED]' u; run|} )
+    ; "echo Cookie: x; A=run; $A", "echo Cookie: [REDACTED]; A=run; $A"
+    ; "psql 'x://u:a&b@h/d'; run", "psql 'x[REDACTED]h/d'; run"
     ; "Authorization: Bearer abc\nHost: h", "Authorization: Bearer [REDACTED]\nHost: h"
     ; "curl https://u:pw@h/x; run", "curl https[REDACTED]h/x; run"
     ; ( "echo '-----BEGIN PRIVATE KEY-----\n" ^ line ^ "\nabc=\n-----END PRIVATE KEY-----' > k; run"
@@ -39,11 +47,19 @@ let test_what_may_run_is_shown () =
     ; {|curl -H "Authorization: Bearer $TOKEN" u|}
     ; "A=cookie: run"
     ; "> cookie: run"
+    ; "> \\\n cookie: run"
+    ; "A=\\\ncookie: run"
+    ; "printf 'cookie: \\nrun' | sh"
     ; {|A=" "cookie: run|}
     ; "echo cookie: ; run"
+    ; ">| cookie: run"
+    ; "echo '답Cookie: a'; run"
+    ; {|X="Cookie: a=";run;"b"|}
+    ; "/srv/buildartifacts/releases/tools/bin/deploytool; grep -r -- '-----BEGIN PRIVATE KEY-----' ."
     ; "curl https://u:$(run)@h/x"
     ; "curl http://h:80;run;echo@x"
     ; "echo -----BEGIN PRIVATE KEY-----; ./run.sh"
+    ; "-----BEGIN PRIVATE KEY-----\nrun\n-----END PRIVATE KEY-----"
     ; "echo -----BEGIN PRIVATE KEY-----\nrun\necho -----END PRIVATE KEY-----"
     ]
 
@@ -61,6 +77,14 @@ let test_every_place_shows_the_next_line () =
   let args = Yojson.Safe.to_string input in
   let expected = {|{"command":"curl -H 'Cookie: [REDACTED]' h\n./run.sh","n":1}|} in
   check string "printed arguments" expected (Mask.redact_arguments ~redact_text args);
+  check string "a header with no value ends with its line"
+    {|{"command":"echo Cookie:\nmake\nls"}|}
+    (Mask.redact_arguments ~redact_text
+       (Yojson.Safe.to_string (`Assoc [ "command", `String "echo Cookie:\nmake\nls" ])));
+  check string "the question" "Run Execute on curl -H 'Cookie: [REDACTED]' h; ./run.sh?"
+    (Masc.Keeper_tool_approval_policy.question_for ~redact_text:(Mask.redact ~redact_text)
+       ~tool_name:"Execute"
+       ~input:(`Assoc [ "command", `String "curl -H 'Cookie: abc' h; ./run.sh" ]));
   check string "the terminal's preview" expected
     (Masc.Keeper_approval_queue_projection.input_preview_of_json input);
   (match

@@ -61,6 +61,11 @@ val redact_text : t -> string -> string
     spelling longer than the largest secret file a snapshot reads (64 KiB)
     is not matched; the value as written still is. *)
 
+val redact_approval_text : t -> string -> string
+(** {!redact_text} for a text a person reads to approve a call. The exact values
+    are replaced alike; the generic patterns are held to the value itself, so what
+    runs behind a secret stays in view ({!Approval_text_mask}). *)
+
 val redact_text_mapped : t -> string -> Secret_patterns.source_piece list
 (** Same policy as {!redact_text}, with half-open original input byte spans.
     No output-text comparison is used to recover replacement positions. *)

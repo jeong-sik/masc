@@ -551,6 +551,12 @@ let redact_text_mapped_with_lookbehind ~prev_ended_word t text =
 
 let redact_text t text = Secret_patterns.render_pieces (redact_text_mapped t text)
 
+(* The exact values first, on the text as it came: [Approval_text_mask] reads it in
+   parts, and a value that crosses two of them would match in neither. *)
+let redact_approval_text t text =
+  Secret_patterns.render_pieces (redact_exact_pieces t text)
+  |> Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
+
 let stream_overlap_bytes redaction =
   max structural_pattern_overlap_bytes (max 0 (redaction.max_exact_value_len - 1))
 ;;

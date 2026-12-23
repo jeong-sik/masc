@@ -67,6 +67,20 @@ let test_snapshot_redacts_env_and_file_values () =
   not_contains "file exact value hidden" redacted file_secret;
   contains "redaction marker present" redacted "[REDACTED]"
 
+(* The pattern for a URL would cut this value at its [$(]. *)
+let test_an_approval_masks_a_value_whole () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let keeper_name = "acme-sandbox" in
+  let root = secret_root_default ~base ~keeper_name in
+  let secret = "postgres://app:Fake$(x)&pw;9@db.internal/app" in
+  write_file (Filename.concat (Filename.concat root "env") "DATABASE_URL") secret;
+  let redaction = R.snapshot ~base_path:base ~keeper_name in
+  Alcotest.(check string) "the value is gone and the command stays"
+    "psql '[REDACTED]' -c 'select 1'; curl -H 'Cookie: [REDACTED]' h; run"
+    (R.redact_approval_text redaction
+       ("psql '" ^ secret ^ "' -c 'select 1'; curl -H 'Cookie: abc' h; run"))
+
 (* A secret saved with Windows line endings reaches a Keeper without the line
    ending, and the redactor masks that value. *)
 let test_snapshot_masks_the_value_projection_delivers () =
@@ -1482,6 +1496,8 @@ let () =
             test_snapshot_redacts_every_slack_app_file;
           Alcotest.test_case "a shared Slack token file left on disk is masked" `Quick
             test_snapshot_redacts_a_left_shared_slack_token_file;
+          Alcotest.test_case "an approval masks a value whole" `Quick
+            test_an_approval_masks_a_value_whole;
           Alcotest.test_case "redacts env and file exact values" `Quick
             test_snapshot_redacts_env_and_file_values;
           Alcotest.test_case "masks the value projection delivers" `Quick

@@ -289,6 +289,44 @@ settings. Each of these takes the Admin permission:
   login or a check runs on it, and 404 when it is not there. runtime.toml is not
   written. A keychain entry Claude Code made for the login stays. The removal is
   audited as `account_home_removed`.
+- `GET /api/v1/setup/host-accounts/unused` lists the login folders under
+  `<.masc>/official-clients/<client>/<account id>` that no account uses, newest first.
+  Each has `client` (`codex` or `claude`), `account_id`, `modified_at` and `account`:
+  who is signed in there, read from the login file without starting the client, as
+  `{"state": "read", "email"}` or `{"state": "not_read"}`. An account uses its
+  `account-home`, or without one the folder its client takes from `CODEX_HOME` or
+  `CLAUDE_CONFIG_DIR`. A link, a folder that other users can reach and a person's login
+  are not listed.
+  The answer also has the `plan` beside the email, the `cause` of a login that was not
+  read (`source_unavailable`, `source_unrecognized`, `not_reported`, `invalid_email` or
+  `environment_credential`), and `integration_id`, the row of the setup inventory that
+  the requests below take, or null.
+
+Five more requests list models for such a login, add it and remove it. No screen calls
+them. The two that add write `[models.<id>]` and `[<account>.<model>]` tables, which no
+order reads:
+
+- `GET /api/v1/setup/host-accounts/models/<integration_id>` lists the catalog models of
+  the client of that row, each with `id`, `api_name`, `reasoning_effort`, `max_context`
+  and `supports_image_input`. No account was asked, so
+  `account_availability_verified` is `false`.
+- `POST /api/v1/setup/host-accounts/add` takes exactly `login_id` and `models`. The
+  login must be the caller's and have ended as `authenticated`. The server appends one
+  account with the `account-home` of the login, and the tables of each model. The first
+  model is the account's `wizard-default`. No order, default or assignment changes. It
+  answers 409 when an account declares the folder already, when a model table of that
+  name says something else, and when the folder is gone. The answer names `provider_id`
+  and the added `runtime_ids`. A refusal with the code `runtime_config_not_written`
+  left runtime.toml as it was; a failure without it does not tell.
+- `POST /api/v1/setup/host-accounts/unused/check` takes exactly `client` and
+  `account_id`, asks the official client, and answers `authenticated`: whether an account
+  is signed in there. It answers 409 while a login, a check or a removal runs on the
+  folder, and 503 when the client gives no answer; the reason is in the server log.
+- `POST /api/v1/setup/host-accounts/unused/add` takes exactly `client`, `account_id` and
+  `models`. It asks the client as `check` does, answers 409 unless an account is signed
+  in there, and then writes what `host-accounts/add` writes.
+- `POST /api/v1/setup/host-accounts/unused/remove` takes exactly `client` and
+  `account_id`, and removes the login as `models/logins/remove` does.
 
 A save sends the revision the settings were read at, and is refused with 409 when
 runtime.toml changed since.

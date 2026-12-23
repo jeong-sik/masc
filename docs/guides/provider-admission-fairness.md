@@ -7,6 +7,11 @@ In the terminal UI, open **Runtime → Models** (`Ctrl+L`) and press `Enter` on 
 account. The server checks the configuration revision before saving and republishes the
 allowance to the running admission scheduler.
 
+The queue on this page is for HTTP accounts. At an official client (Claude Code, Codex
+or an ACP client) `max-concurrent` counts the calls of internal jobs and the forks of a
+Keeper, and a Keeper's own turn does not count. Without it no internal job calls that
+account.
+
 An account that is off keeps its value. Before turning one on that shares its capacity
 with another, give both the same `max-concurrent`: MASC refuses accounts that are on
 and disagree.
@@ -37,10 +42,11 @@ keep the same name while old requests finish.
 
 The schedule belongs to one MASC process. Separate server processes have
 separate counters. Without `admission-account` the queue goes by the kind, endpoint and
-credential of the account. An account without `max-concurrent` runs its calls directly.
+credential of the account. An HTTP account without `max-concurrent` runs its calls
+directly.
 A permit covers one provider request and returns before tool execution.
 
-An account that declares `max-concurrent` queues waiting requests in
+An HTTP account that declares `max-concurrent` queues waiting requests in
 three request classes (`Slot_scheduler`):
 
 | Class | MASC callers | Service without `admission-priority-run-limit` (default) | Service with `admission-priority-run-limit = N` |

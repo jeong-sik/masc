@@ -25,12 +25,13 @@ related: ["keeper-events-reach-their-readers"]
 ## 1. 지금
 
 1. 배정은 runtime.toml `[runtime.assignments]` 의 `<keeper> = "<순서 이름>"` 줄이다. 런타임 id 도 받는다. 둘 중 무엇도 아닌 값은 설정 검증에서 거절된다(`Runtime.load_list`, `lib/runtime/runtime.mli:388`).
-2. 배정을 쓰는 길은 넷이고, 모두 CanAdmin 이다.
+2. 배정을 쓰는 길은 모두 CanAdmin 이다.
    - `POST /api/v1/runtime/models`: 「모델」 화면이 부른다(`lib/server/server_routes_http_routes_runtime_models.ml`).
+   - `POST /api/v1/runtime/config/assignment`: Keeper 하나의 배정을 쓴다. 부르는 화면은 없다(`lib/server/server_routes_http_routes_runtime_config.ml`).
    - `POST /api/v1/runtime/config/raw`: 원문 저장(`lib/server/server_routes_http_routes_runtime_config.ml`).
    - `masc_keeper_up` 의 `runtime_id` 인자: Keeper 설정 transaction 안에서 `Runtime.commit_keeper_assignment` 로 쓴다(`lib/keeper/keeper_turn_up_config_persistence.ml:808`).
    - 대시보드 Keeper 설정 저장의 `Field_runtime_id`(`lib/server/server_dashboard_http_keeper_api_post.ml:783`): 위와 같은 길이다.
-   - 저장 뒤 Skill snapshot 반영(`Server_skill_snapshot_runtime.apply_commit`)과 감사 기록(`Audit_log.RuntimeConfigWrite`)은 첫째 길만 한다. 둘 다 `lib/server`(dune 라이브러리 `masc_server`, `include_subdirs no`) 안의 `Server_runtime_config_editor` 가 서버 상태를 받아 한다.
+   - 저장 뒤 Skill snapshot 반영(`Server_skill_snapshot_runtime.apply_commit`)과 감사 기록(`Audit_log.RuntimeConfigWrite`)은 `/api/v1/runtime/` 아래의 길만 한다. 둘 다 `lib/server`(dune 라이브러리 `masc_server`, `include_subdirs no`) 안의 `Server_runtime_config_editor` 가 서버 상태를 받아 한다.
 3. PAT 는 CanAdmin 을 받지 않는다(`Auth.pat_effect_of_permission`, `lib/auth/auth.ml:123`). MCP 도구 문도 같은 규칙으로 판정한다(`Auth.authorize_tool_for_principal`). 그래서 `admin_tool` 인 `masc_keeper_up`, `masc_keeper_down`, `masc_keeper_clear` 도 PAT 로는 부를 수 없다. `/mcp/operator` 는 모든 도구에 CanAdmin 을 물어서, PAT 는 `/mcp` 로만 들어온다(`lib/mcp_server_eio_execute.ml:278`).
 4. D7(RFC keeper-events-reach-their-readers)은 Keeper 단위 판정에서 PAT 에 길을 열었다.
    - 주인이 Admin 이고 scope 가 `manage_operator_keeper` 를 이름으로 적으면, 그 PAT 는 운영자 Keeper 를 Admin 세션처럼 다룬다(`Keeper_access.pat_operates_operator_keepers`, `lib/keeper_access.ml:117`).
@@ -97,7 +98,7 @@ related: ["keeper-events-reach-their-readers"]
 ## 3. 하지 않는 것
 
 - 선언된 런타임 목록을 읽는 도구. `unknown_runtime` 거절의 목록으로 충분한지 써 본 뒤 정한다.
-- 배정을 쓰는 네 길의 저장 뒤 일(Skill snapshot, 감사)을 하나로 맞추기. 지금은 「모델」 화면의 길만 둘 다 한다.
+- 배정을 쓰는 길마다 다른 저장 뒤 일(Skill snapshot, 감사)을 하나로 맞추기. 지금은 `/api/v1/runtime/` 아래의 길만 둘 다 한다.
 - 배정 해제, `[runtime].default` 바꾸기, 순서 고치기. 「모델」 화면이 한다.
 - `masc_keeper_up`, `down`, `clear` 를 PAT 에 여는 일. 같은 질문이지만 이 RFC 밖이다.
 

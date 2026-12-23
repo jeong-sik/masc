@@ -2710,6 +2710,7 @@ module For_testing = struct
 
   let validate_existing_state_with_interleave ~after_read ~before_reread ~base_path ~keeper_name =
     validate_existing_state_with ~after_read ~before_reread ~base_path ~keeper_name ()
+    |> Result.map_error read_only_failure_to_string
   ;;
 
   let enqueue_verdict_with_confirmation ~confirm_snapshot ~base_path ~keeper_name stimulus =

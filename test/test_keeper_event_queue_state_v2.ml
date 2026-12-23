@@ -1679,10 +1679,14 @@ let test_a_check_beside_a_live_writer_reads_again () =
         Persistence.For_testing.validate_existing_state_with_interleave ~base_path ~keeper_name
           ~after_read ~before_reread:(fun () -> incr rereads; before_reread ())
       in
-      f ~write ~healthy ~snapshot ~rereads ~validate)
+      let classified () =
+        Persistence.validate_existing_state_read_only_classified_result ~base_path ~keeper_name
+      in
+      f ~write ~healthy ~snapshot ~rereads ~validate ~classified)
   in
   let damaged = "{invalid-wal\n" in
-  with_queue "keeper-queue-check-snapshot" (fun ~write ~healthy ~snapshot ~rereads ~validate ->
+  with_queue "keeper-queue-check-snapshot"
+    (fun ~write ~healthy ~snapshot ~rereads ~validate ~classified:_ ->
     let replacement = write "replacement" healthy in
     let replaced = ref false in
     let result =
@@ -1695,11 +1699,11 @@ let test_a_check_beside_a_live_writer_reads_again () =
     in
     (match result with
      | Ok _ -> ()
-     | Error failure ->
-       Alcotest.fail ("a snapshot replaced during the read was refused: "
-                      ^ Persistence.read_only_failure_to_string failure));
+     | Error detail ->
+       Alcotest.fail ("a snapshot replaced during the read was refused: " ^ detail));
     Alcotest.(check int) "the replaced snapshot was read once more" 1 !rereads);
-  with_queue "keeper-queue-check-wal" (fun ~write ~healthy:_ ~snapshot:_ ~rereads ~validate ->
+  with_queue "keeper-queue-check-wal"
+    (fun ~write ~healthy:_ ~snapshot:_ ~rereads ~validate ~classified:_ ->
     let wal = ref None in
     let result =
       validate
@@ -1710,18 +1714,21 @@ let test_a_check_beside_a_live_writer_reads_again () =
     in
     (match result with
      | Ok _ -> ()
-     | Error failure ->
-       Alcotest.fail ("a WAL that moved during the read was judged: "
-                      ^ Persistence.read_only_failure_to_string failure));
+     | Error detail ->
+       Alcotest.fail ("a WAL that moved during the read was judged: " ^ detail));
     Alcotest.(check int) "the moved WAL was read once more" 1 !rereads);
-  with_queue "keeper-queue-check-still" (fun ~write ~healthy:_ ~snapshot:_ ~rereads ~validate ->
+  with_queue "keeper-queue-check-still"
+    (fun ~write ~healthy:_ ~snapshot:_ ~rereads ~validate ~classified ->
     let (_ : string) = write Persistence.transition_wal_filename damaged in
     (match validate ~after_read:ignore ~before_reread:ignore with
-     | Error failure ->
-       Alcotest.(check bool) "damage in files that stay still is judged" true
-         (Persistence.recovery_decision failure = Persistence.Start_quarantine)
+     | Error _ -> ()
      | Ok _ -> Alcotest.fail "a damaged WAL was accepted");
-    Alcotest.(check int) "files that stay still are read once" 0 !rereads)
+    Alcotest.(check int) "files that stay still are read once" 0 !rereads;
+    match classified () with
+    | Error failure ->
+      Alcotest.(check bool) "their damage keeps its verdict" true
+        (Persistence.recovery_decision failure = Persistence.Start_quarantine)
+    | Ok _ -> Alcotest.fail "a damaged WAL was accepted")
 ;;
 
 let test_a_later_journal_cannot_erase_a_read_failure () =

@@ -430,7 +430,7 @@ module For_testing : sig
     after_read:(unit -> unit) ->
     before_reread:(unit -> unit) ->
     base_path:string -> keeper_name:string ->
-    (Keeper_event_queue_state.t, read_only_failure) result
+    (Keeper_event_queue_state.t, string) result
   (** Interleave another process's writes with the production validation:
       [after_read] runs between decoding a snapshot and checking its identity,
       [before_reread] before each repeated read. *)

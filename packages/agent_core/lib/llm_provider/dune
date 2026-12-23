@@ -59,7 +59,7 @@
   masc.media_format
   masc.sample_rank
   masc.secret_patterns
-  masc.tls_ciphers
+  masc.tls_ciphers masc.string_util
   agent_core_strings
   base64
   yojson

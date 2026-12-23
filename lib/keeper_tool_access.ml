@@ -37,34 +37,19 @@ let runtime_refusal ~tool_name ~start_time message =
     message
 ;;
 
-type field_lookup =
-  | Absent
-  | Present of Yojson.Safe.t
-  | Duplicate
-
 let lookup_unique_field key = function
-  | `Assoc fields ->
-    let rec scan found = function
-      | [] -> found
-      | (k, v) :: rest ->
-        if String.equal k key
-        then (
-          match found with
-          | Absent -> scan (Present v) rest
-          | Present _ | Duplicate -> Duplicate)
-        else scan found rest
-    in
-    scan Absent fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Absent
+  | `Assoc fields -> String_assoc.find key fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    String_assoc.Missing
 ;;
 
 let assoc_bool_true key args =
   match lookup_unique_field key args with
-  | Present (`Bool true) -> true
-  | Present (`Bool false)
-  | Present (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _)
-  | Absent
-  | Duplicate -> false
+  | String_assoc.One (`Bool true) -> true
+  | String_assoc.One (`Bool false)
+  | String_assoc.One (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _)
+  | String_assoc.Missing
+  | String_assoc.Duplicate -> false
 ;;
 
 let with_judged_keeper_arg ~argument ~keeper_name args =
@@ -87,14 +72,14 @@ let with_judged_keeper_arg ~argument ~keeper_name args =
 
 let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
   match lookup_unique_field argument args with
-  | Duplicate ->
+  | String_assoc.Duplicate ->
     Refused
       (validation_refusal
          ~tool_name
          ~start_time
          (Printf.sprintf "duplicate argument %S" argument))
-  | Absent -> No_keeper_named
-  | Present (`String raw) ->
+  | String_assoc.Missing -> No_keeper_named
+  | String_assoc.One (`String raw) ->
     (match Keeper_id.Keeper_name.of_string raw with
      | Error (_ : string) ->
        (* Uncanonical names (whitespace, uppercase, path segments) are not
@@ -117,7 +102,7 @@ let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
                ~keeper:k_str
           then Judged_timeline (Timeline_keeper keeper_name)
           else Refused (policy_refusal ~tool_name ~start_time "caller is not authorized for this Keeper")))
-  | Present (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+  | String_assoc.One (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
     No_keeper_named
 ;;
 
@@ -134,8 +119,8 @@ let has_duplicate_unregistered_flag ~tool_name ~args =
   if String.equal tool_name "masc_schedule_create"
   then (
     match lookup_unique_field "allow_unregistered_keeper" args with
-    | Duplicate -> true
-    | Absent | Present _ -> false)
+    | String_assoc.Duplicate -> true
+    | String_assoc.Missing | String_assoc.One _ -> false)
   else false
 ;;
 
@@ -159,14 +144,14 @@ let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
            "duplicate argument \"allow_unregistered_keeper\"")
     else (
       match lookup_unique_field argument args with
-      | Duplicate ->
+      | String_assoc.Duplicate ->
         Refused
           (validation_refusal
              ~tool_name
              ~start_time
              (Printf.sprintf "duplicate argument %S" argument))
-      | Absent | Present `Null -> No_keeper_named
-      | Present (`String raw) ->
+      | String_assoc.Missing | String_assoc.One `Null -> No_keeper_named
+      | String_assoc.One (`String raw) ->
         (match Keeper_id.Keeper_name.of_string raw with
          | Error detail ->
            Refused
@@ -196,7 +181,7 @@ let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
                    ~tool_name
                    ~start_time
                    (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))))
-      | Present (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+      | String_assoc.One (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
         Refused
           (validation_refusal
              ~tool_name

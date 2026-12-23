@@ -186,7 +186,7 @@ function collapseSingleLine(raw: string | null | undefined, maxLen = 140): strin
 function shortRuntimeLabel(runtimeId: string | null | undefined): string | null {
   if (typeof runtimeId !== 'string') return null
   const trimmed = runtimeId.trim()
-  if (trimmed === '' || trimmed === 'unassigned') return null
+  if (trimmed === '') return null
   const withoutProvider = trimmed.replace(/^[a-z][a-z0-9_-]*\.(?=[a-zA-Z])/, '')
   const withoutHash = withoutProvider.replace(/_[0-9a-f]{8}$/i, '')
   return withoutHash || trimmed

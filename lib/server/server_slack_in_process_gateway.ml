@@ -777,7 +777,7 @@ let slack_file_refs (original : Keeper_external_attention.item) =
        | Some file_id when String.trim file_id <> "" && not (Ids.mem file_id seen) ->
          ( Ids.add file_id seen
          , Keeper_chat_operation_payload.Slack_file
-             { file_id; name = file.name; mimetype = file.media_type; size = file.bytes; url = None }
+             { file_id; name = file.name; mimetype = file.media_type; size = file.bytes }
            :: refs )
        | None | Some _ -> seen, refs)
     (Ids.empty, []) (Option.value ~default:[] original.attachments)

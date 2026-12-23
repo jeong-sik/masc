@@ -17,9 +17,9 @@ type failure =
       (** No bot token for this channel: the app is gone, or the binding
           no longer names this Keeper. *)
   | Details_unavailable of string
-      (** The event gave no private URL, and [files.info] did not answer:
-          Slack's error code, or what the request met. *)
-  | No_download_url  (** Neither the event nor [files.info] gave a private URL. *)
+      (** [files.info] did not answer: Slack's error code, or what the
+          request met. *)
+  | No_download_url  (** [files.info] gave no private URL. *)
   | Unreadable_format
       (** Not an image the model takes, a document, text, a sound or a
           video; a MIDI score is not read either. The turn does not download

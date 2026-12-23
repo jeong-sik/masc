@@ -113,32 +113,17 @@ let collect ~budget ~kind ~read ~duplicate inputs =
   List.rev files, List.rev failures
 
 let validate_replay ~admitted files =
-  let module Payload = Keeper_chat_operation_payload in
-  let image_ids, unrestricted =
-    List.fold_left (fun (images, count) -> function
-      | Payload.Discord_file { attachment_id; scope = Image_only } ->
-        Ids.add attachment_id () images, count
-      | Discord_file { scope = Supported_file; _ } | Slack_file _ -> images, count + 1)
-      (Ids.empty, 0) admitted
-  in
-  let rec check seen remaining = function
+  let rec check seen = function
     | [] -> Ok ()
     | (file : Keeper_chat_store.attachment) :: rest ->
-      let canonical = Result.is_ok (Attachment_store.parse_id file.id) in
       if Ids.mem file.id seen then Error "An accepted attachment is repeated"
+      else if Result.is_error (Attachment_store.parse_id file.id)
+      then Error "An accepted attachment does not carry a canonical store ID"
       else if supported_kind file.mime_type <> Some file.att_type
       then Error "The accepted attachment format is unavailable"
-      else if not canonical && (file.att_type <> Image || not (Ids.mem file.id image_ids))
-      then Error "The Discord image was not admitted by the original operation"
-      else
-        let seen = Ids.add file.id () seen in
-        match file.att_type with
-        | Image -> check seen remaining rest
-        | Audio | Video | Document ->
-          if remaining = 0 then Error "An image-only admission cannot cover another file type"
-          else check seen (remaining - 1) rest
+      else check (Ids.add file.id () seen) rest
   in
   if List.length files > List.length admitted
   then Error "Accepted file count exceeds the original operation"
-  else check Ids.empty unrestricted files
+  else check Ids.empty files
 ;;

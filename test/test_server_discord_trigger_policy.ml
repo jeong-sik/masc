@@ -2513,7 +2513,7 @@ let test_gateway_admits_image_ids_with_the_origin () =
       ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content =
     check (option string) "recorded message" (Some "30001") delivery.external_message_id;
     check bool "image ID was admitted through the native gateway" true
-      (delivery.attachments = [Keeper_chat_operation_payload.Discord_file { attachment_id = "30003"; scope = Supported_file }]);
+      (delivery.attachments = [Keeper_chat_operation_payload.Discord_file { attachment_id = "30003" }]);
     check string "queued text retains the image name without the signed URL"
       "what is in the image?\n[file] image.png · 40 bytes · image/png" content;
     observed := true;
@@ -2649,7 +2649,7 @@ let test_discord_documents_sound_video_and_replay_scope () =
           Ok bytes)
       ~channel_id ~message_id ~author_id ~requested
   in
-  let requested = List.map (fun (id, _, _, _) -> id, Payload.Supported_file) raw in
+  let requested = List.map (fun (id, _, _, _) -> id) raw in
   let loaded = read requested in
   let files = List.map (fun (f : Keeper_chat_store.attachment) ->
       check string "no inline bytes in the ledger" (Attachment_store.url_of_id f.id) f.data;
@@ -2662,8 +2662,6 @@ let test_discord_documents_sound_video_and_replay_scope () =
     [ "[Discord file 804 (wrong.jpg) unavailable: the file did not match its attachment metadata]"
     ; "[Discord file 805 (copy.mp3) unavailable: the same bytes as 803]" ]
     (List.map Media.warning loaded.failures);
-  check bool "an old image-only operation cannot gain audio" true
-    (discord_file_failures (read [ "803", Payload.Image_only ]) = [ "803", Media.Invalid_attachment ]);
   let downloads = ref 0 in
   let extra =
     [ "flags", `Int Discord_message_body.components_v2
@@ -2673,7 +2671,7 @@ let test_discord_documents_sound_video_and_replay_scope () =
       ]|} ]
   in
   let edited = read ~extra ~after_download:(fun () -> incr downloads)
-      [ "801", Payload.Supported_file; "802", Payload.Supported_file; "803", Payload.Supported_file ] in
+      [ "801"; "802"; "803" ] in
   check int "edited visibility is checked before downloading" 1 !downloads;
   check (list string) "only the currently exposed file is retained" ["cost.csv"]
     (List.map (fun (file : Keeper_chat_store.attachment) -> file.name) edited.files);
@@ -2683,7 +2681,7 @@ let test_discord_documents_sound_video_and_replay_scope () =
     (List.map (fun ((file : Media.file), _) -> file.name) edited.failures);
   let active = ref true in
   let held = read ~bound:(fun () -> !active) ~after_download:(fun () -> active := false)
-      [ "803", Payload.Supported_file ] in
+      [ "803" ] in
   check bool "the binding must remain live" true
     (held.files = [] && discord_file_failures held = ["803", Media.Binding_changed]);
   check (list string) "a revoked binding does not disclose the old file name"
@@ -2692,7 +2690,7 @@ let test_discord_documents_sound_video_and_replay_scope () =
   let max_id = "18446744073709551615" in
   let ids = Payload.discord_files
       ["803"; "bad"; max_id; "18446744073709551616"; "801"; "803"; "0"; "01"] in
-  let file attachment_id = Payload.Discord_file { attachment_id; scope = Supported_file } in
+  let file attachment_id = Payload.Discord_file { attachment_id } in
   check bool "IDs are validated and deduplicated in upload order" true
     (ids = [file "803"; file max_id; file "801"])
 ;;
@@ -2731,7 +2729,7 @@ let test_discord_component_media_read () =
         else if observed = url "802" "table.csv" then Ok text
         else fail "unexpected attachment")
       ~channel_id ~message_id ~author_id
-      ~requested:(List.map (fun id -> id, Payload.Supported_file) ids)
+      ~requested:ids
   in
   let items = [gallery (); gallery (); file (String.length text)] in
   let read_both = read items ["801"; "802"] in
@@ -2796,7 +2794,7 @@ let test_discord_image_admission_and_read () =
     | Ok source -> source
     | Error detail -> fail detail
   in
-  let ref_ = Payload.Discord_file { attachment_id = good_id; scope = Image_only } in
+  let ref_ = Payload.Discord_file { attachment_id = good_id } in
   let encode original = Payload.with_connector_attachments ~source:(source original) [ ref_ ] in
   let encoded = match encode message_id with Ok value -> value | Error err -> fail err in
   (match Payload.source_of_json encoded with
@@ -2804,6 +2802,26 @@ let test_discord_image_admission_and_read () =
      check bool "durable codec retains the exact attachment ID" true
        (observed.connector_attachments = [ ref_ ])
    | Error detail -> fail detail);
+  let legacy_discord_image =
+    match encoded with
+    | `Assoc fields ->
+      `Assoc
+        (List.map
+           (fun (key, value) ->
+              if String.equal key "connector_attachments" then
+                ( key
+                , `List
+                    [ `Assoc
+                        [ "kind", `String "discord_image"
+                        ; "attachment_id", `String good_id
+                        ]
+                    ] )
+              else key, value)
+           fields)
+    | _ -> fail "encoded source is not an object"
+  in
+  check bool "legacy discord_image attachment kind is rejected" true
+    (Result.is_error (Payload.source_of_json legacy_discord_image));
   check bool "a different original cannot gain the attachment" true
     (Result.is_error (encode "100008"));
   let png = Base64.decode_exn
@@ -2828,7 +2846,7 @@ let test_discord_image_admission_and_read () =
         check int "HTTP receive cap is the observed size" (String.length png) max_bytes;
         fetched := observed_url :: !fetched;
         Ok png)
-      ~channel_id ~message_id ~author_id ~requested:[good_id, Payload.Image_only; bad_id, Payload.Image_only]
+      ~channel_id ~message_id ~author_id ~requested:[good_id; bad_id]
   in
   let before = resolve ~bound:(fun () -> false) ~id:message_id ~max_bytes:1024 in
   check int "binding refusal prevents both network calls" 0 (List.length !fetched);
@@ -2847,7 +2865,7 @@ let test_discord_image_admission_and_read () =
         "channel_id", `String channel_id; "id", `String message_id;
         "author", `Assoc ["id", `String author_id]; "attachments", `List [as_name]]))
       ~fetch_bytes:(fun ~max_bytes:_ _ -> fail "oversized upload fetched")
-      ~channel_id ~message_id ~author_id ~requested:[good_id, Payload.Image_only] in
+      ~channel_id ~message_id ~author_id ~requested:[good_id] in
   check (list (option string)) "a URL posing as a filename leaves no signed basename" [None]
     (List.map (fun ((file : Media.file), _) -> file.name) from_url.failures);
   check string "sidecar parse errors do not quote the private file in operator logs"

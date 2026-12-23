@@ -26,15 +26,10 @@ type slack_file =
   ; name : string option
   ; mimetype : string option
   ; size : int option  (** Bytes. *)
-  ; url : string option  (** Legacy operation or freshly resolved file. New operations keep only the ID and metadata. *)
   }
 
-type discord_file_scope =
-  | Supported_file
-  | Image_only  (** An already admitted image must still be an image on replay. *)
-
 type connector_attachment =
-  | Discord_file of { attachment_id : string; scope : discord_file_scope }
+  | Discord_file of { attachment_id : string }
   | Slack_file of slack_file
 
 type discord_selection =

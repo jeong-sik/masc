@@ -1294,9 +1294,7 @@ let test_connector_replay_uses_the_accepted_files () =
       (contains content (Contract.direct_message_prompt first.direct_message));
     check bool "the stored media reach the model" true
       (Option.is_some (Contract.direct_message_user_agent_core_blocks first.direct_message));
-    unavailable (replay
-      [ Payload.Discord_file { attachment_id = "201"; scope = Image_only }
-      ; Payload.Discord_file { attachment_id = "202"; scope = Supported_file } ]);
+    unavailable (replay [ Payload.Discord_file { attachment_id = "201" } ]);
     set_secret later_secret;
     let rotated = read () in
     List.iter (fun secret ->

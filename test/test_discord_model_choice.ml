@@ -290,7 +290,7 @@ let test_durable_snowflakes () =
   in
   let attachment source attachment_id =
     Payload.with_connector_attachments ~source
-      [Payload.Discord_file { attachment_id; scope = Supported_file }]
+      [Payload.Discord_file { attachment_id }]
   in
   let source = original "11" in
   check bool "full-width question ID" true (Result.is_ok (choice source max_id));

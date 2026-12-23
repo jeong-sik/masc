@@ -41,11 +41,11 @@ type loaded =
   }
 
 (* A field Slack left blank is [None]. *)
+let present = function
+  | Some value when String.trim value <> "" -> Some value
+  | Some _ | None -> None
+
 let slack_file_of_object (file : Slack_file_object.t) : Payload.slack_file =
-  let present = function
-    | Some value when String.trim value <> "" -> Some value
-    | Some _ | None -> None
-  in
   { file_id = file.if_id
   ; name = present file.if_name
   ; mimetype = present file.if_mimetype
@@ -53,7 +53,6 @@ let slack_file_of_object (file : Slack_file_object.t) : Payload.slack_file =
       (match file.if_size with
        | Some bytes when bytes >= 0 -> Some bytes
        | Some _ | None -> None)
-  ; url = present (Slack_file_object.download_url file)
   }
 ;;
 
@@ -110,13 +109,16 @@ let readable_bytes budget bytes =
     if length > left then Error (Over_message_budget { size = Some length; left }) else Ok held
 ;;
 
-(* A new operation contains no private URL. Resolve the original file by ID
-   at turn time. A legacy operation may still have a URL. HEIC always needs
-   the preview metadata and goes through its own [files.info] call below. *)
-let with_details ~token ~describe (file : Payload.slack_file) =
-  match file.url, reading_of_declared file.mimetype with
-  | Some _, (Original _ | Slack_preview | Skip) | None, (Slack_preview | Skip) -> Ok file
-  | None, Original _ ->
+(* Operations carry no private URL. Resolve the original file or HEIC
+   preview by ID through [files.info] at turn time. *)
+let resolve_details ~token ~describe (file : Payload.slack_file) =
+  match reading_of_declared file.mimetype with
+  | Skip -> Ok (file, None, None)
+  | Slack_preview ->
+    let open Result.Syntax in
+    let* described = describe ~token ~file_id:file.file_id in
+    Ok (file, None, present described.if_preview_url)
+  | Original _ ->
     let open Result.Syntax in
     let* described = describe ~token ~file_id:file.file_id in
     let details = slack_file_of_object described in
@@ -128,7 +130,10 @@ let with_details ~token ~describe (file : Payload.slack_file) =
     in
     let name = match file.name with Some _ as name -> name | None -> details.name in
     let mimetype = match details.mimetype with Some _ as mime -> mime | None -> file.mimetype in
-    Ok { details with size; name; mimetype }
+    Ok
+      ( { details with size; name; mimetype }
+      , present (Slack_file_object.download_url described)
+      , present described.if_preview_url )
 ;;
 
 (* Every file of a message shares one deadline, and one video may take all
@@ -154,7 +159,7 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
         Error (Details_unavailable "files.info returned a different file")
       | (Ok _ | Error _) as answer -> answer
     in
-    let collect_file budget (file : Payload.slack_file) =
+    let collect_file budget ~url ~preview_url (file : Payload.slack_file) =
       let fail error = Error error in
       (* Downloads [url], whose size Slack may have given, within what the
          expected kind has left, then judges the bytes; [store] keeps what
@@ -194,7 +199,7 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
       (match reading_of_declared file.mimetype with
        | Skip -> fail Unreadable_format
        | Original expected ->
-         (match file.url with
+         (match url with
           | None -> fail No_download_url
           | Some url ->
             fetch ~size:file.size ~expected ~url
@@ -203,21 +208,18 @@ let resolve ~token ~describe ~download ~store ~created_by (files : Payload.slack
          (* The preview is not the HEIC bytes, so neither the declared type,
             the file's size nor its name describes it; the store names it
             from its bytes, and the turn shows the person's name for it. *)
-         (match describe ~token ~file_id:file.file_id with
-          | Error failure -> fail failure
-          | Ok (described : Slack_file_object.t) ->
-            (match described.if_preview_url with
-             | None -> fail No_preview_image
-             | Some url ->
-               fetch ~size:None ~expected:File.Image ~url (fun held bytes ->
-                 match held with
-                 | File.Image -> keep held bytes
-                 | Document | Audio | Video -> fail No_preview_image))))
+         (match preview_url with
+          | None -> fail No_preview_image
+          | Some url ->
+            fetch ~size:None ~expected:File.Image ~url (fun held bytes ->
+              match held with
+              | File.Image -> keep held bytes
+              | Document | Audio | Video -> fail No_preview_image)))
     in
     let read budget event_file =
-      match with_details ~token ~describe event_file with
+      match resolve_details ~token ~describe event_file with
       | Error failure -> event_file, Error failure
-      | Ok file -> file, collect_file budget file
+      | Ok (file, url, preview_url) -> file, collect_file budget ~url ~preview_url file
     in
     let files, failures =
       File.collect ~budget:(File.full_budget ()) ~kind:reading_kind ~read

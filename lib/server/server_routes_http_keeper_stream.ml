@@ -818,7 +818,6 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
              else Error "Accepted connector attachment row differs from the original message"
            | _ -> Error "Accepted connector attachment row is missing or ambiguous"
          in
-         let blob_store = Tool_blob_store.create ~base_path in
          let att_store = Attachment_store.create ~base_path in
          let attachments = Option.value row.attachments ~default:[] in
          let* () = Server_connector_file.validate_replay
@@ -826,30 +825,10 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          let rec rehydrate acc = function
            | [] -> Ok (List.rev acc)
            | (file : Keeper_chat_store.attachment) :: rest ->
-             if Result.is_ok (Attachment_store.parse_id file.id) then (
-               let* restored =
-                 Keeper_chat_attachment.restore ~store:att_store ~keeper:keeper_name file
-               in
-               rehydrate (restored :: acc) rest
-             ) else (
-               (* Before the attachment store, Discord images used their
-                  platform ID plus a retained tool blob. No other type can
-                  be satisfied from this legacy representation. *)
-               let* reference =
-                 match Tool_output.decode_from_agent_core file.data with
-                 | Tool_output.Decoded reference -> Ok reference
-                 | Tool_output.Not_marker | Tool_output.Invalid_marker _ ->
-                   Error "Accepted Discord file has no retained payload reference"
-               in
-               let* bytes =
-                 Tool_blob_store.fetch_bounded blob_store ~sha256:reference.sha256 ~max_bytes:reference.bytes
-                 |> Result.map_error (fun error ->
-                      store_error "The accepted Discord image cannot be read"
-                        (Tool_blob_store.fetch_error_to_string error))
-               in
-               match bytes with
-               | Some data -> rehydrate ({ file with data } :: acc) rest
-               | None -> Error "Accepted Discord file payload is missing")
+             let* restored =
+               Keeper_chat_attachment.restore ~store:att_store ~keeper:keeper_name file
+             in
+             rehydrate (restored :: acc) rest
          in
          let* files = rehydrate [] attachments in
          Ok (with_files ~message:row.content files, true)))

@@ -41,6 +41,9 @@ type connectable =
   ; billing : Models_account_view.billing
   ; by : by
   ; installed : bool option  (** [None] for a service without a client. *)
+  ; signed_in : bool option
+    (** Whether the client is signed in here. [None] for a client whose login
+        masc cannot read, and for a service without one. *)
   ; page : string option  (** Where to install the client or make a key. *)
   ; connected : int  (** The accounts the file has of it. *)
   ; takes_another : bool

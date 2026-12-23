@@ -17,6 +17,24 @@ from urllib.error import HTTPError, URLError
 
 BINARY = None
 
+# The default is one model and no order, so the internal jobs have none to follow.
+WITHOUT_JOBS = '''[runtime]
+default = "claude-code.opus"
+
+[providers.claude-code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "claude"
+
+[models.opus]
+api-name = "claude-opus-5-6"
+max-context = 200000
+tools-support = true
+streaming = true
+
+[claude-code.opus]
+'''
+
 
 def local_operator_login(port, base):
     key = (base / '.masc/auth/local-operator.key').read_text().strip()
@@ -53,8 +71,9 @@ class OwnerWithoutModel(unittest.TestCase):
         # The file at boot, what the server lacks with it, and what the save that
         # corrects it answers of the internal jobs.
         started = {'status': 'applied', 'requires_restart': False}
+        no_jobs = {'status': 'unpublished', 'requires_restart': False, 'reason': None}
         for contents, reason, registry in [(None, 'config_missing', None), (invalid, 'config_invalid', started),
-                                           ('shipped', None, None)]:
+                                           (invalid, 'config_invalid', no_jobs), ('shipped', None, None)]:
             with self.subTest(reason=reason, registry=registry), tempfile.TemporaryDirectory(prefix='masc-owner-no-model-') as tmp:
                 root = Path(tmp).resolve()
                 base = root / 'workspace'
@@ -136,9 +155,9 @@ class OwnerWithoutModel(unittest.TestCase):
                         self.assertIn(rejected.exception.code, (401, 403))
                         if registry:
                             # The save that corrects the file starts what waited for
-                            # a model.
+                            # a model, whether or not the file has internal jobs.
                             raw = get('/api/v1/runtime/config/raw', session_get)[1]
-                            body = {'source_text': shipped,
+                            body = {'source_text': shipped if registry == started else WITHOUT_JOBS,
                                     'expected_source_revision': raw['source_revision'],
                                     'expected_source_path': raw['path']}
                             with urlopen(Request(url + '/api/v1/runtime/config/raw', data=json.dumps(body).encode(),

@@ -102,7 +102,8 @@ let default_order ~path (config : Schema.config) =
   let stopped found refusals =
     let settled =
       match config.orders.declared with
-      | [] -> "Write what Keepers call as [runtime.orders.<name>] and name that order there"
+      | [] ->
+        {|Write what Keepers call as [runtime.orders.<name>] with steps = [{ service = "...", model = "..." }] and name that order there|}
       | _ :: _ as orders ->
         Printf.sprintf
           "Name one of its orders there (%s)"
@@ -258,6 +259,7 @@ let service_json (row : Connect.connectable) : Yojson.Safe.t =
     ; "command", command
     ; "variable", variable
     ; "installed", nullable (fun installed -> `Bool installed) row.installed
+    ; "signedIn", nullable (fun signed_in -> `Bool signed_in) row.signed_in
     ; "page", nullable text row.page
     ; "connected", `Int row.connected
     ; "suggested", nullable suggested row.suggested
@@ -404,6 +406,15 @@ let check base_path port =
 
 (* --- The last check of setup --- *)
 
+(* Why a running server put no question to an account: its settings or its
+   catalog do not take the step. *)
+let refusal_codes answer =
+  match Json_util.get_array answer "refusals" with
+  | Some (`List refusals) ->
+    List.filter_map (fun refusal -> Json_util.get_string refusal "code") refusals
+  | Some _ | None -> []
+;;
+
 (* Says what came of a question. Whether Keepers can work with the account. *)
 let tell answer =
   let usable = Check.is_usable answer in
@@ -417,7 +428,10 @@ let tell answer =
      then
        print_endline
          (Masc_cli_setup.ok_line "Model response and harmless tool roundtrip verified.")
-     else prerr_endline (Yojson.Safe.to_string answer));
+     else
+       Printf.eprintf
+         "The running server could not ask this account (%s).\n%!"
+         (String.concat ", " (refusal_codes answer)));
   usable
 ;;
 

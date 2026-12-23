@@ -2,7 +2,7 @@
 
 The server keeps one list of runtime blocks that wait for a person
 ([RFC](../rfc/RFC-a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told.md)).
-The list holds two kinds of alert.
+The list holds these kinds of alert.
 
 - `account_needs_person`: the provider refused the account's credential,
   refused even the smallest request, there is no key for the account (the
@@ -17,6 +17,14 @@ The list holds two kinds of alert.
   an assignment may call, spare candidates included, rests until a time its
   provider stated. It clears when a candidate can be called again or when the
   Keepers move to another assignment.
+- `outside_mac_login`: official clients such as Claude Code report that they
+  are not signed in, and no open Mac login holds the server. macOS ties a
+  process to the login it was started in. A server that keeps running while you
+  log out of the Mac and in again cannot read the keychain, where those clients
+  keep their sign-ins. This one alert takes the place of an
+  `account_needs_person` for each of those accounts. Open a new terminal and
+  restart MASC there. Sign in again only to an account that is still refused
+  after that.
 
 The server computes the list from what it holds in memory and does not store
 it. After a restart, refusals and rests learned before are unknown until the
@@ -26,7 +34,7 @@ server sees them again. The list does not report them as cleared.
 
 | Where | What it shows | What it needs |
 |---|---|---|
-| The server's desktop | A notice when an alert appears or clears. At start, a notice for each alert that already holds. A click opens the dashboard screen that shows the account or the assignment. | macOS with `terminal-notifier` on the server's `PATH`, or `osascript`, whose notices take no click |
+| The server's desktop | A notice when an alert appears or clears. At start, a notice for each alert that already holds. A click opens the dashboard screen that shows the account or the assignment. A server outside the Mac's login may not be able to post `outside_mac_login` here; the dashboard shows it. | macOS with `terminal-notifier` on the server's `PATH`, or `osascript`, whose notices take no click |
 | Dashboard | **Runtime** rows in the top bar's notifications, and a browser notification when the browser allows it | An Admin session |
 | A watcher you run | `GET /api/v1/runtime/alerts` | An Admin session |
 
@@ -48,6 +56,10 @@ server sees them again. The list does not report them as cleared.
       "release_at": 1797000000.0,
       "release_runtime_id": "…",
       "keepers": ["…"]
+    },
+    {
+      "kind": "outside_mac_login",
+      "runtime_ids": ["…"]
     }
   ]
 }
@@ -60,7 +72,8 @@ server sees them again. The list does not report them as cleared.
 - `release_at` is Unix seconds: the earliest release a provider stated.
   `release_runtime_id` names the candidate that releases then.
 - An alert is named by its subject: `scope_id` or `assignment_id`. When the
-  cause, the release or the Keepers change, it is still the same alert.
+  cause, the release or the Keepers change, it is still the same alert. A list
+  holds `outside_mac_login` at most once.
 - `instance_id` names the server process and workspace that answered. A new
   value means the server restarted or the workspace changed. Treat that list
   as new and report what it holds once.
@@ -111,9 +124,13 @@ fi
 # host could read them with ps.
 jq -nr --slurpfile seen "$SEEN" --slurpfile read "$body" '
   def key: if .kind == "account_needs_person"
-           then "account:" + .scope_id else "assignment:" + .assignment_id end;
+           then "account:" + .scope_id
+           elif .kind == "outside_mac_login" then "mac_login"
+           else "assignment:" + .assignment_id end;
   def line: if .kind == "account_needs_person"
             then "account \(.runtime_ids | join(", ")): \(.cause)"
+            elif .kind == "outside_mac_login"
+            then "restart MASC from a new terminal: it cannot read the sign-ins of \(.runtime_ids | join(", "))"
             else "assignment \(.assignment_id): no candidate for \(.keepers | join(", "))" end;
   $seen[0] as $before | $read[0] as $after |
   if $before.instance_id != $after.instance_id then

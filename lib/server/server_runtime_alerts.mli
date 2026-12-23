@@ -49,6 +49,12 @@ type alert =
           at admission, resting/exhausted, or holding an unreadable/refused
           account, or the most recent review walk exhausted every attempted
           slot without a reply. *)
+  | Outside_mac_login of { runtime_ids : string list }
+      (** Official clients report that they are not signed in while no open Mac
+          login holds the server ({!Mac_login_session}), so what they report
+          says nothing about their accounts. One alert for all of them, in
+          place of an [Account_needs_person] each. [runtime_ids] are the
+          runtimes that use those accounts, sorted. *)
 
 (** The list cannot be read: the authorization zone cannot say which running
     Keepers are the operator's, so which assignments their walks hold is
@@ -56,8 +62,8 @@ type alert =
 type unread = Authorization_unreadable
 
 val current : config:Workspace.config -> now:float -> (alert list, unread) result
-(** The alerts that hold at [now]: account alerts by scope id, then
-    assignment alerts by assignment id.
+(** The alerts that hold at [now]: [Outside_mac_login], then account alerts by
+    scope id, then assignment alerts by assignment id.
 
     An account is configured when a runtime uses it. What the configuration
     says of its credential
@@ -73,6 +79,15 @@ val current : config:Workspace.config -> now:float -> (alert list, unread) resul
     rest, commit or stated release. A key file and a Codex home are read when
     the runtime table is loaded, so one repaired with no commit counts from the
     next load on. *)
+
+val accounts_needing_a_person :
+  mac_login:(unit -> Mac_login_session.standing) ->
+  accounts:Runtime_accounts_view.account list ->
+  now:float ->
+  alert list
+(** The account part of {!current}: [Outside_mac_login] and
+    [Account_needs_person]. [mac_login] is asked only when an official client
+    reported that it is not signed in. *)
 
 val equal : alert -> alert -> bool
 

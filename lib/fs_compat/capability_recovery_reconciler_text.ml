@@ -87,6 +87,25 @@ let observation_subject_to_string = function
   | Target_leaf name -> Printf.sprintf "target_leaf(%S)" name
 ;;
 
+let observation_cause_to_string = function
+  | Observation_io_failed { exception_; _ } -> Printexc.to_string exception_
+  | Observation_identity_invalid error -> Core.validation_error_to_string error
+  | Opened_resource_kind_changed { observed; opened } ->
+    Format.asprintf
+      "opened resource kind changed observed=%a opened=%a"
+      Eio.File.Stat.pp_kind
+      observed
+      Eio.File.Stat.pp_kind
+      opened
+  | Opened_resource_identity_changed { observed; opened } ->
+    Printf.sprintf
+      "opened resource identity changed observed=%Ld:%Ld opened=%Ld:%Ld"
+      observed.device
+      observed.inode
+      opened.device
+      opened.inode
+;;
+
 let row_to_string = function
   | Unexpected_lane_entry { name; kind } ->
     Format.asprintf
@@ -110,7 +129,11 @@ let row_to_string = function
       { source_state; operation_id; area_failures } ->
     let areas =
       area_failures
-      |> List.map (fun (area, _) -> record_area_to_string area)
+      |> List.map (fun (area, error) ->
+        Printf.sprintf
+          "%s: %s"
+          (record_area_to_string area)
+          (Core.transition_error_to_string error))
       |> String.concat ","
     in
     Printf.sprintf
@@ -165,10 +188,11 @@ let row_to_string = function
   | Record_observation_failed
       { source_state; operation_id; failure } ->
     Printf.sprintf
-      "observation_failed(%s,%s,%s)"
+      "observation_failed(%s,%s,%s,%s)"
       (source_state_to_string source_state)
       operation_id
       (observation_subject_to_string failure.subject)
+      (observation_cause_to_string failure.cause)
   | Record_transition_failed { source_state; operation_id; error } ->
     Printf.sprintf
       "transition_failed(%s,%s,%s)"

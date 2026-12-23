@@ -143,6 +143,19 @@ let owner_area_path ~registry_root ~owner area =
   Filename.concat (owner_lane_path ~registry_root ~owner) area
 ;;
 
+let contains_exact_substring ~needle haystack =
+  let needle_length = String.length needle in
+  let haystack_length = String.length haystack in
+  let rec search index =
+    if index + needle_length > haystack_length
+    then false
+    else if String.sub haystack index needle_length = needle
+    then true
+    else search (index + 1)
+  in
+  needle_length = 0 || search 0
+;;
+
 let report_has_row predicate report =
   List.exists predicate (Reconciler.report_rows report)
 ;;
@@ -795,6 +808,12 @@ let test_missing_area_preserves_sources_and_continues_inventory () =
     (report_has_row
        (function Reconciler.Source_transition_capabilities_unavailable _ -> true | _ -> false)
        report);
+  check bool
+    "the report text says why the area is unavailable"
+    true
+    (contains_exact_substring
+       ~needle:"[forensic: effect="
+       (Reconciler.report_to_string report));
   check bool
     "owned area continued to corrupt record"
     true
@@ -1824,19 +1843,6 @@ let test_waiter_progresses_when_inspection_winner_cancels_after_transition () =
   | None -> fail "inspection transition lost exact owner state"
 ;;
 
-let contains_exact_substring ~needle haystack =
-  let needle_length = String.length needle in
-  let haystack_length = String.length haystack in
-  let rec search index =
-    if index + needle_length > haystack_length
-    then false
-    else if String.sub haystack index needle_length = needle
-    then true
-    else search (index + 1)
-  in
-  needle_length = 0 || search 0
-;;
-
 let test_report_names_corrupt_record_without_its_contents () =
   with_tmp_dir @@ fun temp_root ->
   Eio_main.run @@ fun env ->
@@ -1880,6 +1886,10 @@ let test_report_names_corrupt_record_without_its_contents () =
     "report text excludes crafted secret"
     false
     (contains_exact_substring ~needle:secret text);
+  List.iter
+    (fun needle ->
+       check bool ("report text names " ^ needle) true (contains_exact_substring ~needle text))
+    [ record_name; "record_field_invalid" ];
   let canonical_payload =
     `Assoc
       [ "field", `String "owner"

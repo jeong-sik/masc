@@ -389,11 +389,12 @@ let test_start_and_cleanup_failures_remain_optional () = with_fixture (fun env _
   await_phase clock config initializing "detached";
   let startup_error = attach config dir "start-error" in
   await_phase clock config startup_error "failed";
-  let prefix = Printf.sprintf "Lane Add-on instance %s (package start-error) did not start: " startup_error in
+  let prefix = Printf.sprintf "start-error instance %s did not start: " startup_error in
   check bool "a worker that did not start leaves a warning that names its instance" true
     (Log.Ring.recent ~limit:Log.Ring.capacity ~order:`Oldest_first ()
      |> List.exists (fun (entry : Log.Ring.entry) ->
-       entry.level = Log.Warn && String.starts_with ~prefix entry.message));
+       entry.level = Log.Warn && String.equal entry.module_name "LaneAddon"
+       && String.starts_with ~prefix entry.message));
   (* Its worker fiber may still be closing the independent switch. *)
   await clock (fun () -> Result.is_error
     (dispatch config Runtime.Observe ["instance_id", `String startup_error]));

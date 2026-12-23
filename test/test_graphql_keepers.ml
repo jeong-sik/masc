@@ -1240,9 +1240,11 @@ let seed_client ~config name =
           }
     }
   in
-  write_file
-    (Filename.concat (Workspace.agents_dir config) (agent.name ^ ".json"))
-    (Yojson.Safe.to_string (Masc_domain.agent_to_yojson agent))
+  (* Through the workspace: this fixture's backend keeps agents in memory. *)
+  ok_or_fail "write client"
+    (Workspace.write_json_result config
+       (Filename.concat (Workspace.agents_dir config) (agent.name ^ ".json"))
+       (Masc_domain.agent_to_yojson agent))
 
 (* A pending approval that continues at the same Keeper, a decided approval and
    an always-allowed rule. *)

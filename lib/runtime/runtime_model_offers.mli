@@ -17,10 +17,16 @@ type t =
   ; described : bool  (** The service's own table has a row for it. *)
   }
 
+type service =
+  { models : t list
+    (** In the order they are listed, then what only runtime.toml describes. *)
+  ; unknown_model_efforts : Llm_provider.Reasoning_effort.t list option
+    (** The levels to offer for a name that [models] does not have
+        ({!Runtime_model_thinking.efforts_of_unknown_model}). *)
+  }
+
 val of_service :
-  Llm_provider.Catalog_snapshot.t ->
-  Runtime_schema.config ->
-  Runtime_schema.service ->
-  t list
-(** In the order they are listed, then what only runtime.toml describes. The
-    accounts of the config say what an HTTP model takes. *)
+  Llm_provider.Catalog_snapshot.t -> Runtime_schema.config -> Runtime_service.t -> service
+(** The accounts of the config say what an HTTP model takes. The answers for the
+    catalog and the config asked about last are kept: one reading of runtime.toml
+    is worked out once. *)

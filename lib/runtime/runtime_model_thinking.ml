@@ -284,3 +284,17 @@ let beside_levels snapshot (config : Schema.config) (service : Runtime_service.t
          first
          rest)
 ;;
+
+(* Neither the catalog nor a file has a row under this name. *)
+let unknown_model = "a model nobody lists"
+
+let efforts_of_unknown_model snapshot config (service : Runtime_service.t) =
+  let { efforts; switch = _ } = at_service snapshot config service ~model:unknown_model in
+  match service, efforts with
+  | Http _, Some [] ->
+    let can_be_stated =
+      Option.is_some (beside_levels snapshot config service ~model:unknown_model)
+    in
+    if can_be_stated then None else efforts
+  | Http _, (Some (_ :: _) | None) | (Claude_code | Codex | Acp _), (Some _ | None) -> efforts
+;;

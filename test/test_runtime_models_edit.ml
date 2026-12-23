@@ -1934,6 +1934,96 @@ endpoint = "http://127.0.0.1:11434"
     ]
 ;;
 
+(* No list has a name that somebody types. A screen offers it the levels its
+   service says, or where nobody says any, all of them beside a table that lists
+   them. A save takes what the screen then sends, and nothing it left out. *)
+let test_a_typed_model_takes_what_its_service_says () =
+  Eio_main.run
+  @@ fun _ ->
+  let module Effort = Llm_provider.Reasoning_effort in
+  let model = "typed/by-hand" in
+  let but_off = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
+  let answer_of (row : Runtime_model_services.t) =
+    let service = Runtime_service.name row.service in
+    let entry : Runtime_new_account.entry =
+      match row.way with
+      | Key _ -> Key_variable "MASC_TEST_A_KEY_NOBODY_SET"
+      | Login | Open -> Unstated
+    in
+    let account =
+      match Runtime_new_account.of_service (loaded file) row ~label:None entry with
+      | Ok account -> Runtime_new_account.table account
+      | Error detail -> failf "no account of %s: %s" service detail
+    in
+    let before = file ^ "\n" ^ account in
+    with_file before (fun ~path ~write ~read:_ ->
+      let known efforts : Edit.change =
+        Describe_model
+          { service = row.service
+          ; model
+          ; max_context = Some 64000
+          ; tools_support = Some true
+          ; efforts
+          ; images_support = None
+          }
+      in
+      let asked levels : Edit.change =
+        Set_order
+          { id = "main"
+          ; steps = List.map (fun effort -> step service model ~effort) levels
+          ; max_context = None
+          }
+      in
+      let is_saved changes =
+        write before;
+        match save ~path ~on:before changes with
+        | Ok (_ : Runtime.models_edit) -> true
+        | Error (Models_refused (_ : Edit.refusal list)) -> false
+        | Error ((Models_edit_failed _ | Models_source_conflict _) as error) ->
+          failf "%s: %s" service (failure error)
+      in
+      let all_levels = Some (Some Effort.all) in
+      match
+        Runtime_model_thinking.efforts_of_unknown_model
+          (Llm_provider.Catalog_snapshot.current ())
+          (loaded before)
+          row.service
+      with
+      | None ->
+        check bool (service ^ " takes any of them, once listed") true
+          (is_saved [ known all_levels; asked but_off ]);
+        `Nobody_says
+      | Some [] ->
+        check bool (service ^ " has no list of levels") false (is_saved [ known all_levels ]);
+        check bool (service ^ " takes no level") false (is_saved [ known None; asked [ High ] ]);
+        `Takes_none
+      | Some (_ :: _ as listed) ->
+        List.iter
+          (fun level ->
+             let is_listed = List.exists (Effort.equal level) listed in
+             check
+               bool
+               (Printf.sprintf "%s and %s" service (Effort.to_string level))
+               is_listed
+               (is_saved [ known None; asked [ level ] ]))
+          but_off;
+        `Lists_them)
+  in
+  let answers =
+    List.filter_map
+      (fun (row : Runtime_model_services.t) ->
+         match row.service with
+         | Http _ -> Some (answer_of row)
+         | Claude_code | Codex | Acp _ -> None)
+      (Runtime_model_services.shipped ()).services
+  in
+  check
+    (list bool)
+    "there are services of each kind"
+    [ true; true; true ]
+    (List.map (fun answer -> List.mem answer answers) [ `Nobody_says; `Takes_none; `Lists_them ])
+;;
+
 let () =
   run
     "runtime_models_edit"
@@ -2019,6 +2109,10 @@ let () =
             "a level goes out to Claude's API"
             `Quick
             test_a_level_goes_out_to_claude's_api
+        ; test_case
+            "a typed model takes what its service says"
+            `Quick
+            test_a_typed_model_takes_what_its_service_says
         ; test_case "a refusal says where" `Quick test_a_refusal_says_where
         ; test_case "a job may wait for its account" `Quick test_a_job_may_wait_for_its_account
         ; test_case

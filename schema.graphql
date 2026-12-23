@@ -5375,6 +5375,7 @@ type ModelConnectableService {
   takesAnother: Boolean!
   suggested: ModelSuggestion
   offers: [ModelOffer!]!
+  unknownModelEfforts: [String!]
 }
 
 type ModelConnections {
@@ -5494,6 +5495,7 @@ type ModelService {
   accounts: [ModelAccount!]!
   undecided: Boolean!
   offers: [ModelOffer!]!
+  unknownModelEfforts: [String!]
 }
 
 enum ModelServiceKind {

@@ -14,6 +14,11 @@ type t =
   ; described : bool
   }
 
+type service =
+  { models : t list
+  ; unknown_model_efforts : Effort.t list option
+  }
+
 let of_client snapshot ~thinking (service : Runtime_service.t) client =
   match Client.models_for_snapshot client snapshot with
   | Error detail ->
@@ -124,7 +129,14 @@ let describe
   }
 ;;
 
-let of_service snapshot config (service : Runtime_schema.service) =
+let work_out snapshot (config : Runtime_schema.config) name =
+  let service =
+    List.find_opt
+      (fun (service : Runtime_schema.service) -> Runtime_service.equal service.name name)
+      config.orders.services
+    |> Option.value
+         ~default:{ Runtime_schema.name; accounts = Nobody; start = Fixed; models = [] }
+  in
   let thinking = Thinking.at_service snapshot config service.name in
   let listed =
     match service.name with
@@ -136,16 +148,50 @@ let of_service snapshot config (service : Runtime_schema.service) =
   let offer_of (model : Runtime_schema.service_model) =
     List.find_opt (fun offer -> String.equal offer.model model.spec.api_name) listed
   in
-  List.map
-    (fun offer ->
-       match Runtime_schema.described_model service offer.model with
-       | Some model -> describe snapshot ~thinking service (Some offer) model
-       | None -> offer)
-    listed
-  @ List.filter_map
-      (fun model ->
-         if Option.is_some (offer_of model)
-         then None
-         else Some (describe snapshot ~thinking service None model))
-      service.models
+  let models =
+    List.map
+      (fun offer ->
+         match Runtime_schema.described_model service offer.model with
+         | Some model -> describe snapshot ~thinking service (Some offer) model
+         | None -> offer)
+      listed
+    @ List.filter_map
+        (fun model ->
+           if Option.is_some (offer_of model)
+           then None
+           else Some (describe snapshot ~thinking service None model))
+        service.models
+  in
+  { models
+  ; unknown_model_efforts = Thinking.efforts_of_unknown_model snapshot config service.name
+  }
+;;
+
+(* To ask what every account would send takes tens of milliseconds, and a screen
+   reads the settings again whenever the usage of an account moves. The catalog
+   and one reading of runtime.toml are values that do not change, so what came of
+   the two asked about last is kept. *)
+type worked_out =
+  { snapshot : Llm_provider.Catalog_snapshot.t
+  ; config : Runtime_schema.config
+  ; services : (Runtime_service.t * service) list
+  }
+
+let latest : worked_out option Atomic.t = Atomic.make None
+
+(* Readers that come at once may each work it out, to the same answer. *)
+let of_service snapshot config name =
+  let services =
+    match Atomic.get latest with
+    | Some kept when kept.snapshot == snapshot && kept.config == config -> kept.services
+    | Some _ | None -> []
+  in
+  match
+    List.find_opt (fun (known, (_ : service)) -> Runtime_service.equal known name) services
+  with
+  | Some (_, service) -> service
+  | None ->
+    let service = work_out snapshot config name in
+    Atomic.set latest (Some { snapshot; config; services = (name, service) :: services });
+    service
 ;;

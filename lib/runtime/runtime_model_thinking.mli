@@ -57,3 +57,13 @@ val beside_levels :
   beside_levels option
 (** The table as it stands is not read. [None] for an official client, and where
     an account calls an API that has no field for every level. *)
+
+val efforts_of_unknown_model :
+  Llm_provider.Catalog_snapshot.t ->
+  Runtime_schema.config ->
+  Runtime_service.t ->
+  Llm_provider.Reasoning_effort.t list option
+(** The levels to offer for a name that somebody types and no list has, read as
+    the [efforts] of {!t} are. An API of which only the switch is known comes to
+    [None] here: that says nothing of the levels of this model, and its table can
+    list them. *)

@@ -42,7 +42,7 @@ type connectable =
   ; connected : int
   ; takes_another : bool
   ; suggested : Services.first_step option
-  ; offers : Runtime_model_offers.t list
+  ; offers : Runtime_model_offers.service
   }
 
 type t =
@@ -234,14 +234,6 @@ let accounts_of (config : Runtime_schema.config) answers_for =
 
 let connectable (config : Runtime_schema.config) snapshot (row : Services.t) own_login =
   let client = Client.official_client row.service in
-  let stated =
-    List.find_opt
-      (fun (service : Runtime_schema.service) -> Runtime_service.equal service.name row.service)
-      config.orders.services
-    |> Option.value
-         ~default:
-           { Runtime_schema.name = row.service; accounts = Nobody; start = Fixed; models = [] }
-  in
   { service = Some row.service
   ; label = row.label
   ; billing =
@@ -278,7 +270,7 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) own
           | Some (_, Some _) | None -> false)
        | Login, (Claude_code | Codex | Http _) | Key _, _ -> true)
   ; suggested = row.first_step
-  ; offers = Runtime_model_offers.of_service snapshot config stated
+  ; offers = Runtime_model_offers.of_service snapshot config row.service
   }
 ;;
 
@@ -293,7 +285,9 @@ let own_server config =
   ; connected = accounts_of config (fun service -> not (Accounts.in_catalog service))
   ; takes_another = true
   ; suggested = None
-  ; offers = []
+    (* It is called like OpenAI's API, which has a field for a level, and nobody
+       lists what its models take. *)
+  ; offers = { models = []; unknown_model_efforts = None }
   }
 ;;
 

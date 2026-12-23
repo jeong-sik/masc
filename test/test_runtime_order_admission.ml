@@ -1076,6 +1076,35 @@ let test_a_model_takes_what_its_account_sends () =
     ]
 ;;
 
+(* What is kept is for one text of the file and one catalog. *)
+let test_what_a_service_offers_is_worked_out_once () =
+  let settings = parsed (config [ wired ]) in
+  let gained =
+    parsed
+      (config [ wired ]
+       ^ {|
+[runtime.services.wire.models.new]
+max-context = 65536
+tools-support = true
+|})
+  in
+  let offered ?(snapshot = Llm_provider.Catalog_snapshot.current ()) settings =
+    Runtime_model_offers.of_service snapshot settings (Http "wire")
+  in
+  let has_new (service : Runtime_model_offers.service) =
+    List.exists (fun (offer : Runtime_model_offers.t) -> String.equal offer.model "new") service.models
+  in
+  check bool "the same settings are not asked again" true (offered settings == offered settings);
+  check bool "a model the file gains is offered" true (has_new (offered gained));
+  check bool "and is not in the file before it" false (has_new (offered settings));
+  match Llm_provider.Catalog_snapshot.of_catalogs ~models:None ~providers:None with
+  | Error error -> fail (Llm_provider.Catalog_snapshot.error_to_string error)
+  | Ok snapshot ->
+    check bool "the catalog lists models" false (List.is_empty (offered settings).models);
+    check bool "and one that lists none offers none" true
+      (List.is_empty (offered ~snapshot settings).models)
+;;
+
 let rec says word : Yojson.Safe.t -> bool = function
   | `String said -> String.equal said word
   | `Assoc fields -> List.exists (fun (_, value) -> says word value) fields
@@ -1191,14 +1220,11 @@ let test_a_model_takes_the_levels_it_is_offered_with () =
        | Http service ->
          let account = account_of row in
          let config = parsed (accounts ^ account) in
-         let offers =
-           config.orders.services
-           |> List.filter (fun (known : Runtime_schema.service) ->
-             Runtime_service.equal known.name row.service)
-           |> List.concat_map (Runtime_model_offers.of_service shipped config)
+         let { Runtime_model_offers.models; unknown_model_efforts = _ } =
+           Runtime_model_offers.of_service shipped config row.service
          in
-         check bool (service ^ " has models to offer") false (List.is_empty offers);
-         List.iter (agree service account) offers)
+         check bool (service ^ " has models to offer") false (List.is_empty models);
+         List.iter (agree service account) models)
     (Runtime_model_services.shipped ()).services
 ;;
 
@@ -1226,6 +1252,7 @@ let () =
         ; case "a window the client does not take" test_a_window_the_client_does_not_take
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
         ; case "the health of a table nobody reads" test_the_health_of_a_table_nobody_reads
+        ; case "what a service offers is worked out once" test_what_a_service_offers_is_worked_out_once
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
         ; case "a server comes up without a job" test_a_server_comes_up_without_a_job
         ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds

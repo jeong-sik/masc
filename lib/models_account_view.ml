@@ -45,7 +45,7 @@ type t =
   ; start : Runtime_lane.order
   ; accounts : account list
   ; undecided : bool
-  ; offers : Runtime_model_offers.t list
+  ; offers : Runtime_model_offers.service
   }
 
 let is_paid_by_plan (known : Known.t option) =
@@ -252,7 +252,7 @@ let load ~now (config : Runtime_schema.config) =
        ; start = service.start
        ; accounts
        ; undecided = is_undecided service.accounts
-       ; offers = Runtime_model_offers.of_service snapshot config service
+       ; offers = Runtime_model_offers.of_service snapshot config service.name
        })
     config.orders.services
 ;;

@@ -5106,7 +5106,8 @@ let test_main_eio_fresh_bootstrap_and_mcp_handshake () =
               ~headers:session_headers
               ~url:(Printf.sprintf "http://127.0.0.1:%d/health" port) ()
           in
-          check_health_request_timing (require_header_value health_headers "Server-Timing");
+          check_health_request_timing ~expected:probe_phases
+            (require_header_value health_headers "Server-Timing");
           let health_json = parse_json_response_file health_body in
           let startup =
             Yojson.Safe.Util.member "startup" health_json

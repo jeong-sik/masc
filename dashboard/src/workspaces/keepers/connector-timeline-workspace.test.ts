@@ -1398,6 +1398,36 @@ describe('Keeper workspace connector timeline', () => {
     await view.findByText(/턴 기록 링크가 올바르지 않습니다/)
   })
 
+  it('keeps the new turn when the previous turn between the same bounds arrives late', async () => {
+    const target = { kind: 'turn', keeper: 'art', from: 130, until: 160.5 } as const
+    const path = (turnRef: string) => connectorTimelinePath({ ...target, turnRef })
+    const answer = (tool: string, execution_id: string) => Response.json({
+      keeper: target.keeper, health: 'ok',
+      window: { scope: 'turn', from: target.from, until: target.until, truncated: false },
+      entries: [{
+        record_kind: 'tool_call', keeper: target.keeper, ts: 150, duration_ms: 7,
+        wire_outcome: 'ok', output: 'done', tool, execution_id,
+      }],
+    })
+    const turns: string[] = []
+    let finish!: (response: Response) => void
+    const previous = new Promise<Response>(resolve => { finish = resolve })
+    network({ extra: url => {
+      if (url.pathname !== '/api/v1/keepers/art/tool-calls') return
+      const ref = url.searchParams.get('turn_ref') ?? ''
+      turns.push(ref)
+      return ref === 'trace#1' ? previous : answer('notion_misc', 'new')
+    } })
+    resetRouterForTests(path('trace#1'))
+    const view = render(html`<${route} />`)
+    await waitFor(() => expect(turns).toEqual(['trace#1']))
+    act(() => resetRouterForTests(path('trace#2')))
+    await view.findByRole('article', { name: 'art · Notion · misc' })
+    await act(async () => { finish(answer('github_get_pr_info', 'old')); await previous })
+    expect(turns).toEqual(['trace#1', 'trace#2'])
+    expect(view.getAllByRole('article').map(row => row.getAttribute('aria-label'))).toEqual(['art · Notion · misc'])
+  })
+
   it('never treats recent or period results as the calls of a particular turn', async () => {
     network()
     resetRouterForTests(connectorTimelinePath({

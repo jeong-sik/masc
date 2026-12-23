@@ -124,13 +124,17 @@ let write_runtime { config; agent = _; config_root = _ } { here; text; name = _ 
 
 let write_prompt_override { config; agent = _; config_root = _ } { name; text; here } =
   match
-    Prompt_registry.set_override_persisted_if_current
-      ~base_path:config.base_path ~expected:here name text
+    Server_prompt_override_mutation.set_if_current
+      ~base_path:config.base_path
+      ~expected:here
+      name
+      text
   with
-  | Ok true -> Written
-  | Ok false -> Conflict
-  | Error (Prompt_registry.Validation_error reason | Prompt_registry.Persistence_error reason) ->
-    Refused reason
+  | Ok (Some (_ : Server_prompt_override_mutation.applied)) -> Written
+  | Ok None -> Conflict
+  | Error
+      ( Server_prompt_override_mutation.Validation reason
+      | Server_prompt_override_mutation.Persistence reason ) -> Refused reason
 ;;
 
 (* A commit compares the declaration and the whole of runtime.toml. The import

@@ -5,6 +5,12 @@ open Masc_tui_protocol
 
 val title : Wire_models.t -> Models_check.t -> Say.t
 
+val step_added :
+  Wire_models.t -> string -> put:Models_save.put -> string list -> int option
+(** The number of the step that was added for the account, among the orders that call
+    it. [None] when none comes before it, or when other orders call the account
+    too. *)
+
 val about : Wire_models.t -> Models_check.t -> Models_sentence.t list
 (** Who calls the account that was just connected, and why nothing is asked or
     no more answers come. *)

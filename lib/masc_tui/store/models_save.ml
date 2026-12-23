@@ -8,7 +8,8 @@ type joining = {
   suggested : Wire_model_connections.suggestion option;
 }
 
-type joined = { account : string; places : places; began : bool }
+type put = Began | At_the_end_of of string | Nowhere
+type joined = { account : string; places : places; put : put }
 type action = Change of Models_edit.t | Connect of joining | Take_back | Read_file
 
 type sent = {
@@ -16,6 +17,7 @@ type sent = {
   changes : Wire_models_write.changes;
   on : string;
   says : Say.t;
+  did : Say.t;
 }
 
 type since = Not_read | As_before | Moved_on
@@ -40,7 +42,13 @@ type progress =
     }
   | Stopped of { action : action; why : why }
 
-type undo = { changes : Wire_models_write.undo; again : bool; left : string }
+type undo = {
+  changes : Wire_models_write.undo;
+  again : bool;
+  left : string;
+  did : Say.t;
+}
+
 type said = { what : Say.t; warnings : string list }
 
 type t = {
@@ -94,12 +102,13 @@ let along settings ({ connection; suggested; _ } : joining) =
   | Of_service _, None | At_address _, (Some _ | None) -> []
 
 let joined (changes : Wire_models_write.changes) ({ account; places } : connected) =
-  let began =
+  let put =
     match changes with
-    | Connect { along = _ :: _; _ } -> true
-    | Connect { along = []; _ } | Edit _ | Undo _ -> false
+    | Connect { along = _ :: _; _ } -> Began
+    | Connect { along = []; account = { call = Some { order; _ }; _ } } -> At_the_end_of order
+    | Connect { along = []; account = { call = None; _ } } | Edit _ | Undo _ -> Nowhere
   in
-  { account; places; began }
+  { account; places; put }
 
 let rec start (settings : Wire_models.t) action t =
   let on = settings.revision in
@@ -109,7 +118,7 @@ let rec start (settings : Wire_models.t) action t =
       let says =
         Say.make ~ko:"바뀐 설정 파일을 읽었습니다." ~en:"Read the changed settings file."
       in
-      send ~expected_revision { action; changes = Edit []; on; says } t
+      send ~expected_revision { action; changes = Edit []; on; says; did = says } t
   | (Change _ | Take_back), Some _ -> (stop action File_changed t, [])
   (* It writes over nothing, so nobody has to say that the file may be read. *)
   | Connect _, Some _ -> start settings Read_file { t with waiting = action :: t.waiting }
@@ -118,27 +127,34 @@ let rec start (settings : Wire_models.t) action t =
         Connect { account = connection; along = along settings joining }
       in
       let says = Models_says.connected label in
-      send ~expected_revision:on { action; changes; on; says } t
+      let did = Models_deed.connected label in
+      send ~expected_revision:on { action; changes; on; says; did } t
   | Take_back, None -> (
       match t.undo with
       | None -> next settings t
-      | Some { changes; again; left } ->
+      | Some { changes; again; left; did } ->
           let says =
-            if again then Say.make ~ko:"다시 바꿨습니다." ~en:"Changed again."
-            else Say.make ~ko:"되돌렸습니다." ~en:"Taken back."
+            if again then
+              Say.make
+                ~ko:(Printf.sprintf "다시 바꿨습니다: %s." did.ko)
+                ~en:(Printf.sprintf "Changed again: %s." did.en)
+            else
+              Say.make
+                ~ko:(Printf.sprintf "되돌렸습니다: %s." did.ko)
+                ~en:(Printf.sprintf "Taken back: %s." did.en)
           in
           (* When anything was saved after that the server refuses it, and a
              person decides. *)
           send ~expected_revision:left
-            { action; changes = Undo changes; on = left; says }
+            { action; changes = Undo changes; on = left; says; did }
             t)
   | Change edit, None -> (
       match Models_edit.changes settings edit with
       | Error obstacle -> (stop action (Obstacle obstacle) t, [])
       | Ok [] -> next settings t
       | Ok (_ :: _ as changes) ->
-          let says = Models_says.saved settings edit in
-          send ~expected_revision:on { action; changes = Edit changes; on; says } t)
+          let says = Models_says.saved settings edit and did = Models_deed.of_edit settings edit in
+          send ~expected_revision:on { action; changes = Edit changes; on; says; did } t)
 
 and next settings t =
   match t.waiting with
@@ -261,7 +277,7 @@ let as_shown (settings : Wire_models.t) { action; on; _ } refusals =
 let answered settings answer t =
   match t.progress with
   | Quiet | Rereading _ | Settling _ | Stopped _ -> (t, [])
-  | Sending ({ action; changes; on; says } as sent) -> (
+  | Sending ({ action; changes; on; says; did } as sent) -> (
       match answer with
       | Ok (Saved { revision; undo; warnings; connected }) ->
           let took_back =
@@ -288,7 +304,7 @@ let answered settings answer t =
                      t.undo
                  | (Change _ | Connect _ | Take_back), _ ->
                      Option.map
-                       (fun changes -> { changes; again = took_back; left = revision })
+                       (fun changes -> { changes; again = took_back; left = revision; did })
                        undo);
               said = Some { what = says; warnings };
             }

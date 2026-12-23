@@ -8,15 +8,11 @@ let quoted name = "「" ^ name ^ "」"
 let tokens = Models_words.tokens
 let owner = Models_words.owner
 
-(* Counted from 1, where the step is now: a change before this one can have
-   moved it. *)
-let number settings (at : Models_edit.at) =
-  1 + Option.value ~default:at.step (Models_edit.place settings at)
+let number = Models_edit.number
 
 let step_moved settings (at : Models_edit.at) (by : Models_edit.direction) =
   let where = owner at.owner and model = Models_words.model at.was in
-  let number = number settings at in
-  let place = match by with Earlier -> number - 1 | Later -> number + 1 in
+  let place = Models_edit.target (number settings at) by in
   Say.make
     ~ko:(Printf.sprintf "%s에서 %s 모델을 %d번으로 옮겼습니다." where.ko model.ko place)
     ~en:(Printf.sprintf "Moved %s to number %d in %s." model.en place where.en)
@@ -79,15 +75,7 @@ let order_made (settings : Wire_models.t) name =
   else made
 
 let keepers_moved settings keepers order =
-  let who =
-    match keepers with
-    | [ name ] -> Say.make ~ko:(name ^ " Keeper를") ~en:name
-    | names ->
-        let count = List.length names in
-        Say.make
-          ~ko:(Printf.sprintf "Keeper %d명을" count)
-          ~en:(Printf.sprintf "%d Keepers" count)
-  in
+  let who = Models_reach.moved_keepers keepers in
   let moved =
     Say.make
       ~ko:(Printf.sprintf "%s 「%s」 순서로 옮겼습니다." who.ko order)
@@ -101,26 +89,19 @@ let keepers_moved settings keepers order =
       ]
   else moved
 
-let account_moved settings ~service ~account (by : Models_edit.direction) =
-  let place =
-    match
-      List.find_opt (fun (s : service) -> String.equal s.name service) settings.services
-    with
-    | None -> None
-    | Some s -> List.find_index (String.equal account) (Models_edit.account_order s)
-  in
+let account_moved settings ~service ~account by =
   let label = Models_words.account settings account in
-  let service = Models_words.service settings service in
-  match place, by with
-  | None, (Earlier | Later) ->
+  let named = Models_words.service settings service in
+  match Models_edit.account_number settings ~service ~account with
+  | None ->
       Say.make
-        ~ko:(Printf.sprintf "%s 계정 순서를 바꿨습니다." service)
-        ~en:(Printf.sprintf "Changed the order of the %s accounts." service)
-  | Some place, by ->
-      let place = match by with Earlier -> place | Later -> place + 2 in
+        ~ko:(Printf.sprintf "%s 계정 순서를 바꿨습니다." named)
+        ~en:(Printf.sprintf "Changed the order of the %s accounts." named)
+  | Some number ->
+      let place = Models_edit.target number by in
       Say.make
-        ~ko:(Printf.sprintf "%s 서비스에서 「%s」 계정을 %d번으로 옮겼습니다." service label place)
-        ~en:(Printf.sprintf "Moved “%s” to number %d in %s." label place service)
+        ~ko:(Printf.sprintf "%s 서비스에서 「%s」 계정을 %d번으로 옮겼습니다." named label place)
+        ~en:(Printf.sprintf "Moved “%s” to number %d in %s." label place named)
 
 let setting settings = function
   | Rename_order { name; _ } ->
@@ -149,12 +130,15 @@ let setting settings = function
       Say.make ~ko:"예비 순서를 없앴습니다." ~en:"There is no spare order any more."
   | Set_context_cap { tokens = None } ->
       Say.make
-        ~ko:"전체 상한을 없앴습니다. 모델마다 받을 수 있는 만큼 씁니다."
-        ~en:"Removed the limit. Each model uses the context it takes."
+        ~ko:
+          "기본 컨텍스트의 제한을 없앴습니다. 따로 정하지 않은 순서는 받을 수 있는 만큼 씁니다."
+        ~en:
+          "Removed the limit of the default context. An order with no limit of its own uses \
+           all its models take."
   | Set_context_cap { tokens = Some count } ->
       Say.make
-        ~ko:(Printf.sprintf "전체 상한을 %s 토큰으로 정했습니다." (tokens count))
-        ~en:(Printf.sprintf "Set the limit for all orders to %s tokens." (tokens count))
+        ~ko:(Printf.sprintf "기본 컨텍스트를 %s 토큰으로 정했습니다." (tokens count))
+        ~en:(Printf.sprintf "Set the default context to %s tokens." (tokens count))
   | Enable_account { account; enabled } ->
       let label = Models_words.account settings account in
       if enabled then
@@ -181,12 +165,12 @@ let setting settings = function
       let label = Models_words.account settings account in
       if with_steps then
         Say.make
-          ~ko:(Printf.sprintf "「%s」 계정을 뺐습니다. 이 계정만 부르던 칸도 지웠습니다." label)
+          ~ko:(Printf.sprintf "「%s」 계정의 연결을 끊었습니다. 이 계정만 부르던 칸도 지웠습니다." label)
           ~en:
             (Printf.sprintf "Disconnected “%s”. The steps only it answered are gone too." label)
       else
         Say.make
-          ~ko:(Printf.sprintf "「%s」 계정을 뺐습니다." label)
+          ~ko:(Printf.sprintf "「%s」 계정의 연결을 끊었습니다." label)
           ~en:(Printf.sprintf "Disconnected “%s”." label)
   | Enable_job { job; enabled } ->
       let job = owner (In_job job) in
@@ -223,8 +207,8 @@ let saved settings : Models_edit.t -> Say.t = function
   | New_order { name; _ } -> order_made settings name
   | Limit_order { order; tokens = None } ->
       Say.make
-        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트가 전체 상한을 따릅니다." order)
-        ~en:(Printf.sprintf "“%s” now follows the limit for all orders." order)
+        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트가 기본값을 따릅니다." order)
+        ~en:(Printf.sprintf "“%s” now has the default context." order)
   | Limit_order { order; tokens = Some count } ->
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트를 %s 토큰까지로 정했습니다." order (tokens count))
@@ -270,7 +254,7 @@ let saved settings : Models_edit.t -> Say.t = function
       let service = Models_words.service settings service in
       Say.make
         ~ko:(service ^ " 계정을 Keeper마다 나눠서 씁니다.")
-        ~en:(Printf.sprintf "Each Keeper now starts at its own %s account." service)
+        ~en:(Printf.sprintf "Keepers are now spread over the %s accounts." service)
   | Leave_default { job; without } ->
       let who = owner (In_job job) in
       let taken =

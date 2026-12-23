@@ -30,10 +30,15 @@ type joining = {
 }
 (** An account to connect. *)
 
+type put =
+  | Began  (** The first order was made with it. *)
+  | At_the_end_of of string  (** A step for it was added to this order. *)
+  | Nowhere  (** It calls for no step of its own. *)
+
 type joined = {
   account : string;
   places : places;
-  began : bool;  (** The first order was made with it. *)
+  put : put;
 }
 (** An account that was connected, and what calls it. *)
 
@@ -48,6 +53,7 @@ type sent = {
   changes : Wire_models_write.changes;
   on : string;  (** The revision of the settings it was made on. *)
   says : Say.t;  (** What is said once it is saved. *)
+  did : Say.t;  (** What is said of it once it is taken back. *)
 }
 
 (** What the settings say of a change that nobody answered. *)
@@ -92,6 +98,7 @@ type undo = {
   left : string;
       (** The revision the last save left. The changes go back on that one. When
           somebody saved after it the person decides. *)
+  did : Say.t;  (** What goes back. *)
 }
 
 type said = {

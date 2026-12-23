@@ -252,7 +252,7 @@ exact 걸음은 판정을 가리지 않고 모두 넘기므로 이 판정을 읽
      `Provider_network` 로 접지 않는다. 생성자를 더할 뿐이라 옛 기록은 새 decoder 로 그대로 읽힌다.
      새 이름(`provider_connect_failed`, walk 증거의 `not_sent`)이 든 기록은 옛 decoder 가 읽지 못한다.
      1.0 전이라 hard cut 으로 둔다.
-   - `Retry.is_retryable`·`Llm_provider.Error.is_retryable`(`error.ml:402`)·`Error_domain.is_retryable`(`:295`)은
+   - `Retry.is_retryable`·`Llm_provider.Error.is_retryable`(`error.ml:402`)은
      `NetworkError` 의 `kind` 규칙을 함수 하나로 뽑아 같이 부른다. `Tls_error`·`Local_resource_exhaustion` 은 계속 재시도하지 않는다.
    - `Runtime_attempt_fsm.should_try_next` 는 `Connect_failed` 를 `NetworkError` 와 같은 갈래에 둔다.
      Keeper lane 이 넘기는 동작은 바뀌지 않는다.

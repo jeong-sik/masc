@@ -145,6 +145,8 @@ describe('approvals in the Keeper chat', () => {
     await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
     expect(card('appr-1')!.textContent).toContain('keeper_surface_post')
     expect(card('appr-1')!.textContent).toContain('다른 대화에 게시')
+    expect(card('appr-1')!.querySelector('[data-field="text"] dd')!.textContent).toBe('first post')
+    expect(card('appr-1')!.querySelector('details pre')!.textContent).toBe('{"text":"first post"}')
     expect([...view.container.querySelectorAll('[data-approval-id]')].map((each) => each.getAttribute('data-approval-id')))
       .toEqual(['appr-1', 'appr-2'])
 
@@ -227,7 +229,7 @@ describe('approvals in the Keeper chat', () => {
     const { card } = open()
     await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
     expect(card('appr-2')!.textContent).toContain('second post')
-    expect(card('appr-2')!.querySelector('details')).toBeNull()
+    expect(card('appr-2')!.querySelector('[data-field="text"]')!.closest('details')).toBeNull()
     fireEvent.click(button(card('appr-2'), /^승인/), { detail: 2 })
     await act(async () => { await Promise.resolve() })
     expect(decisions()).toEqual([])

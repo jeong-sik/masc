@@ -45,6 +45,7 @@ import {
   type PendingGateItem,
 } from '../../shell/shell-state'
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
+import { formatCallArguments } from './argument-fields'
 import { ApprovalInputPreview } from '../work/approval-input-preview'
 import { outsideTextQuestion } from '../work/outside-text-question'
 
@@ -229,7 +230,9 @@ export function KeeperChatApprovals(props: {
     if (unread !== '') loadGateRequests()
   }, [unread])
 
-  // What a card showed when it opened. The buttons lock when the server has put another request under the same id.
+  // What a card showed when it opened. A held tool call can be asked again under its id, and then the buttons lock.
+  // A Gate id names one request for good: the server makes a new id for each entry (keeper_approval_queue_submit.ml)
+  // and later writes only its summary and judging state, so a decision by id lands on the request that was shown.
   const [shownRevisions, setShownRevisions] = useState<Readonly<Record<string, string>>>({})
   const revisionOf = (row: ChatApproval): string | null => {
     if (row.kind === 'tool') return row.item.revision
@@ -454,7 +457,8 @@ export function KeeperChatApprovals(props: {
               `}
               ${input && html`
                 <div className="kp-approval-request">
-                  <${ApprovalInputPreview} source=${input} label="요청 내용" testId="chat-approval-input" />
+                  <${ApprovalInputPreview} source=${input} label="요청 내용" testId="chat-approval-input"
+                    formatMasked=${formatCallArguments} />
                 </div>
               `}
             </li>

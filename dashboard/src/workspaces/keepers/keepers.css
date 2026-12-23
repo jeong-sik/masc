@@ -1870,11 +1870,36 @@
 }
 
 .kp-approval-request pre {
-  max-height: 120px;
   margin: 0;
-  overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.kp-call-args {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-3);
+  margin: 0;
+}
+
+.kp-call-args > div {
+  display: contents;
+}
+
+.kp-call-args dt {
+  color: var(--fg-3);
+  overflow-wrap: anywhere;
+}
+
+.kp-call-args dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kp-approval-request summary {
+  color: var(--fg-3);
+  cursor: pointer;
 }
 
 .ap-shell[data-mobile="true"] .kp-approval button {

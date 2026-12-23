@@ -1150,10 +1150,10 @@ Definition nonempty {A : Type} (l : list A) : bool :=
 (** The text from its end. *)
 Definition backwards (t : text) : text := rev_append t [].
 
-Fixpoint drop_while (drop : piece -> bool) (t : text) : text :=
-  match t with
+Fixpoint drop_while {A : Type} (drop : A -> bool) (l : list A) : list A :=
+  match l with
   | [] => []
-  | p :: rest => if drop p then drop_while drop rest else t
+  | x :: rest => if drop x then drop_while drop rest else l
   end.
 
 Fixpoint take_while (keep : piece -> bool) (t : text) : text :=
@@ -2085,6 +2085,32 @@ Definition searches (first : text) (others : list text) : list text :=
   filter nonempty [first]
   ++ firstn more_queries (distinct folded String.eqb [folded first] (filter nonempty others)).
 
+(** ---- Recording codes ---- *)
+
+Definition capital_letters : list ascii := list_ascii_of_string "ABCDEFGHIJKLMNOPQRSTUVWXYZ".
+
+Definition capital (c : ascii) : ascii :=
+  match find (fun ab => Ascii.eqb (fst ab) c)
+             (combine (list_ascii_of_string "abcdefghijklmnopqrstuvwxyz") capital_letters) with
+  | Some (_, b) => b
+  | None => c
+  end.
+
+Definition code_char (c : ascii) : bool := digit c || existsb (Ascii.eqb c) capital_letters.
+
+Definition blank_char (c : ascii) : bool :=
+  existsb (Ascii.eqb c) [" "; "009"; "010"; "011"; "012"; "013"]%char.
+
+Definition not_hyphen (c : ascii) : bool := negb (Ascii.eqb c "-").
+
+(** An ISRC is twelve capital letters and digits: "us-rc1-89-04293" is
+    USRC18904293. *)
+Definition isrc_of (s : string) : option string :=
+  let from_end := drop_while blank_char (rev (list_ascii_of_string s)) in
+  let code := map capital (filter not_hyphen (drop_while blank_char (rev from_end))) in
+  if Nat.eqb (length code) 12 && forallb code_char code then Some (string_of_list_ascii code)
+  else None.
+
 Definition has_isrc (c : candidate) : bool :=
   match c_isrc c with
   | Some _ => true
@@ -2376,6 +2402,47 @@ Definition settle_services (seconds : nat) (a b : candidate) : pair_choice :=
     (editions (c_title a)) (editions (c_title b)).
 
 (** ---- What the reading promises ---- *)
+
+Lemma code_char_stays :
+  forall c, code_char c = true -> blank_char c = false /\ not_hyphen c = true /\ capital c = c.
+Proof.
+  intros [[] [] [] [] [] [] [] []] H; vm_compute in H;
+    first [discriminate H | repeat split; vm_compute; reflexivity].
+Qed.
+
+Lemma code_stays :
+  forall l, forallb code_char l = true ->
+    drop_while blank_char l = l /\ filter not_hyphen l = l /\ map capital l = l.
+Proof.
+  induction l as [|c l IH]; intro H; [repeat split; reflexivity|].
+  cbn [forallb] in H. apply andb_true_iff in H as [Hc Hl].
+  destruct (code_char_stays c Hc) as [Hb [Hh Hu]]. destruct (IH Hl) as [_ [Hf Hm]].
+  cbn [drop_while filter map]. rewrite Hb, Hh, Hu, Hf, Hm. repeat split; reflexivity.
+Qed.
+
+(** A code that was read is twelve capital letters and digits, and it reads as
+    itself. *)
+Theorem a_code_reads_as_itself :
+  forall s c, isrc_of s = Some c ->
+    length (list_ascii_of_string c) = 12 /\
+    forallb code_char (list_ascii_of_string c) = true /\
+    isrc_of c = Some c.
+Proof.
+  intros s c H. unfold isrc_of in H. cbv zeta in H.
+  set (code := map capital _) in H.
+  destruct (Nat.eqb (length code) 12 && forallb code_char code) eqn:Hcode; [|discriminate H].
+  injection H as H. subst c. pose proof Hcode as Hboth.
+  apply andb_true_iff in Hcode as [Hlen Hall]. apply Nat.eqb_eq in Hlen.
+  rewrite list_ascii_of_string_of_list_ascii.
+  split; [exact Hlen|]. split; [exact Hall|].
+  assert (Hrev : forallb code_char (rev code) = true).
+  { apply forallb_forall. intros x Hx. apply in_rev in Hx.
+    revert x Hx. apply forallb_forall. exact Hall. }
+  unfold isrc_of. rewrite list_ascii_of_string_of_list_ascii. cbv zeta.
+  rewrite (proj1 (code_stays _ Hrev)), rev_involutive.
+  destruct (code_stays _ Hall) as [Hd [Hf Hm]].
+  rewrite Hd, Hf, Hm, Hboth. reflexivity.
+Qed.
 
 Theorem same_title_iff :
   forall normal a b,

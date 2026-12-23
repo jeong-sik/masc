@@ -1,48 +1,8 @@
 module L = Radio_recording_laws
 
-(* ------------------------------------------------------------------ *)
-(* ISRC                                                               *)
-(* ------------------------------------------------------------------ *)
-
 type isrc = string
 
-let is_ascii_space = function
-  | ' ' | '\t' | '\n' | '\r' | '\011' | '\012' -> true
-  | _ -> false
-
-let trim_ascii_spaces s =
-  let n = String.length s in
-  let i = ref 0 in
-  while !i < n && is_ascii_space s.[!i] do
-    incr i
-  done;
-  let j = ref n in
-  while !j > !i && is_ascii_space s.[!j - 1] do
-    decr j
-  done;
-  if !i = 0 && !j = n then s else String.sub s !i (!j - !i)
-
-let ascii_upper_char = function
-  | 'a' .. 'z' as c -> Char.chr (Char.code c - 32)
-  | c -> c
-
-let is_ascii_upper_alnum = function
-  | 'A' .. 'Z' | '0' .. '9' -> true
-  | _ -> false
-
-let isrc_of_string raw =
-  let trimmed = trim_ascii_spaces raw in
-  let len = String.length trimmed in
-  let buf = Buffer.create len in
-  for i = 0 to len - 1 do
-    let c = trimmed.[i] in
-    if not (Char.equal c '-') then Buffer.add_char buf (ascii_upper_char c)
-  done;
-  let cleaned = Buffer.contents buf in
-  if String.length cleaned = 12 && String.for_all is_ascii_upper_alnum cleaned then
-    Some cleaned
-  else None
-
+let isrc_of_string = L.isrc_of
 let isrc_to_string t = t
 
 (* ------------------------------------------------------------------ *)

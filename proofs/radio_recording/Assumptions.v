@@ -35,6 +35,7 @@ Print Assumptions is_phrase_iff.
 Print Assumptions only_labels_leave_their_brackets.
 Print Assumptions cut_drops_only_the_phrase.
 Print Assumptions a_name_starts_its_label.
+Print Assumptions a_code_reads_as_itself.
 Print Assumptions same_artist_sym.
 Print Assumptions same_title_iff.
 Print Assumptions a_plan_asks_little_and_never_twice.

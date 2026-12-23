@@ -55,7 +55,7 @@ proofs/reasoning_replay	MascReasoningReplay	ReasoningReplayLaws.v	reasoning_repl
 proofs/trpg_campaigns	MascTrpgCampaigns	TrpgCampaignsLaws.v	trpg_campaigns_laws	proofs/trpg_campaigns	19
 proofs/keeper_fork_effects	MascKeeperForkEffects	KeeperForkEffectsLaws.v	keeper_fork_effects_laws	lib/keeper_scheduling_laws	53
 proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comparison_laws	lib/radio_clock_laws	18
-proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	44
+proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	45
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	12
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
 proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	125

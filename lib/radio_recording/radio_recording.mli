@@ -9,12 +9,11 @@
 (** {1 ISRC} *)
 
 type isrc
-(** Validated 12-character uppercase ASCII alphanumeric ISRC code. *)
+(** Twelve capital letters and digits. *)
 
 val isrc_of_string : string -> isrc option
-(** [isrc_of_string s] trims ASCII whitespace, strips ['-'], uppercases ASCII
-    letters, and returns [Some isrc] iff the result is 12 characters in
-    [[A-Z0-9]]. Returns [None] otherwise. *)
+(** The code that a text writes, by {!Radio_recording_laws.isrc_of}. Blanks
+    around it, hyphens and lower case do not matter. *)
 
 val isrc_to_string : isrc -> string
 

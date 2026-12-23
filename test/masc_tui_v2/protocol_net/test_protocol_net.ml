@@ -2646,7 +2646,7 @@ let test_wire_observer_unknown_observation_topic () =
       | Wire_observer.Undecodable _ -> ()
       | _ -> Alcotest.fail ("expected an undecodable frame for " ^ data))
     [
-      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"health","scope":["keeper",""]}|};
+      {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":"keeper_row","scope":["keeper",""]}|};
       {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":" ","scope":"workspace"}|};
       {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","topic":7,"scope":"workspace"}|};
       {|{"type":"workspace_dataset_changed","dataset":"dashboard_observation","scope":"workspace"}|};

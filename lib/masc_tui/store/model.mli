@@ -160,6 +160,7 @@ type discord_source = {
 type palette_mode =
   | Palette_commands
   | Palette_keepers
+  | Palette_models
   | Palette_discord_replies of {
       epoch : Epoch.t;
       workspace : Wire_work.expected_workspace;
@@ -187,6 +188,9 @@ type inline_modal_state = {
   submitting : bool;
   submission_id : int;
   board_attachments : Drafts.board_attachments;
+  setup_key_scope_id : string option;
+  (** The account selected when opening the key form from Accounts. Plain
+      provider setup has no account selection. *)
   skill_target_at_open : Yojson.Safe.t option;
   (** Skill edit and delete bind to this source and revision when opened.
       [None] cannot acquire a target from a later catalog or read reply. *)
@@ -729,17 +733,6 @@ val personal_memory_confirming : t -> bool
 (** A retraction's confirmation is open and keys and pastes go to its reason.
     The terminal window's focus is not part of this: it moves neither. After a
     step no confirmation is open unless this holds. *)
-val models_in_front : t -> bool
-(** The body shows the Models tab, whatever is open over it. *)
-
-val models_takes_keys : t -> bool
-(** Keys go to the Models screen: nothing is open over it, the session may
-    read and change the settings, and neither the filter, the sidebar nor the
-    composer has the focus. *)
-
-val models_types_text : t -> bool
-(** A letter is text on the Models screen now, not a key. *)
-
 val detail_pane_focused : detail_index:int -> t -> bool
 (** [body_has_focus m] when zoomed into the active detail surface, otherwise
     {!pane_focused} [m detail_index]. *)
@@ -762,13 +755,12 @@ val is_artifact_doc_search_active : t -> bool
     in-document artifact search. *)
 val is_text_capture_active : t -> bool
 (** [true] when a free-text input surface (composer, filter bar, palette,
-    settings field editor, retraction reason, a field of the Models screen, or
-    inline modal) owns printable characters. *)
+    settings field editor, retraction reason, or inline modal) owns printable
+    characters. *)
 
 val is_typing_text : t -> bool
 (** {!is_text_capture_active}, less a form that was submitted and waits for its
-    reply, an [Inline_action] overlay with no modal behind it, and a login on the
-    Models screen that nothing is being written for. Where
+    reply and an [Inline_action] overlay with no modal behind it. Where
     {!Typing_guard} starts: closing a field that takes typed keys is what turns
     the next letters into hotkeys. *)
 

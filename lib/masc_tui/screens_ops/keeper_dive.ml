@@ -3186,8 +3186,8 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           (Glyph.to_utf8 Glyph.Separator_dot)
           dirty_n
           (Ops_common.say model
-             ~ko:"건 변경 대기 · [↑↓] 필드 · [←→] 값 변경 · [Enter] 편집 · [a] 모델 · [Ctrl+S] 저장 · [ / ] 탭"
-             ~en:"staged · [↑↓] Field · [←→] Cycle · [Enter] Edit · [a] Model · [Ctrl+S] Save · [ / ] Tabs")
+             ~ko:"건 변경 대기 · [↑↓] 필드 · [←→] 값 변경 · [Enter] 편집 · [Ctrl+S] 저장 · [ / ] 탭"
+             ~en:"staged · [↑↓] Field · [←→] Cycle · [Enter] Edit · [Ctrl+S] Save · [ / ] Tabs")
           diff_hint
       else
         Printf.sprintf "%s %s %s %s %d %s"

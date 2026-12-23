@@ -656,10 +656,15 @@ let populated_model ~cols ~rows ~lang =
   in
   let runtime_resolved : Wire_runtime.runtime_resolved_snapshot =
     {
+      generated_at_iso = "2026-11-21T02:12:00Z";
+      provider_admission = [];
+      config_path = Some ".masc/runtime.toml";
+      default_route = Some "sonnet-med-glm";
       lanes =
         [
           {
             id = "sonnet-med-glm";
+            declared = true;
             runtime_ids = [ "claude-sonnet"; "glm-5-3" ];
           };
         ];
@@ -671,7 +676,9 @@ let populated_model ~cols ~rows ~lang =
             provider = "anthropic";
             model = Some "claude-sonnet-4";
             declared_reasoning_effort = None;
+            transport = Some "http";
             is_local = false;
+            is_default = true;
             credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
@@ -682,18 +689,42 @@ let populated_model ~cols ~rows ~lang =
             provider = "zai";
             model = Some "glm-5.3-flash";
             declared_reasoning_effort = None;
+            transport = Some "http";
             is_local = false;
+            is_default = false;
             credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
         ];
+      media = None;
+    }
+  in
+  let runtime_probe : Wire_runtime.runtime_probe_snapshot =
+    {
+      generated_at = "2026-11-21T02:12:00Z";
+      cache_ttl_sec = 60.0;
+      cache_age_sec = Some 4.0;
+      cache_hit = true;
+      refresh_state = Wire_runtime.Probe_fresh;
+      status = Wire_runtime.Probe_ok;
+      default_runtime_id = Some "claude-sonnet";
+      runtimes_count = 16;
+      probed_count = 16;
+      reachable_count = 16;
+      failed_count = 0;
+      skipped_count = 0;
+      providers = [];
+      errors = [];
+      observations = [];
+      limitations = [];
     }
   in
   let runtime =
     Runtime_store.empty
     |> Runtime_store.apply_efficiency ~observed_at:Clock.Mono.zero efficiency
     |> Runtime_store.apply_runtime_resolved ~observed_at:Clock.Mono.zero runtime_resolved
+    |> Runtime_store.apply_runtime_probe ~observed_at:Clock.Mono.zero runtime_probe
   in
   let fleet_metrics : Wire_infra.tool_metrics_24h =
     Wire_infra.Tools_measured
@@ -791,9 +822,9 @@ let populated_model ~cols ~rows ~lang =
       sections =
         [
           {
-            id = "keepers_autonomy";
-            category = Wire_config.Cat_keepers_companies;
-            title = "Keepers & Autonomy";
+            id = "routing";
+            category = Wire_config.Cat_routing_failover;
+            title = "Routing & Failover";
             fields =
               [
                 {
@@ -814,11 +845,11 @@ let populated_model ~cols ~rows ~lang =
                   writable = true;
                 };
                 {
-                  table = "turn";
-                  key = "signing_key";
-                  full_key = "turn.signing_key";
-                  label = "Signing Key";
-                  env = Some "TURN_SIGNING_KEY";
+                  table = "provider";
+                  key = "api_key";
+                  full_key = "provider.api_key";
+                  label = "Provider API Key";
+                  env = Some "ANTHROPIC_API_KEY";
                   description = Some "Masked secret credential";
                   kind = Wire_config.Field_secret;
                   value =
@@ -859,7 +890,7 @@ let populated_model ~cols ~rows ~lang =
   in
   let config =
     Config_store.empty
-    |> Config_store.set_tab Nav.Settings_keepers_companies
+    |> Config_store.set_tab Nav.Settings_routing_failover
     |> Config_store.apply_schema ~observed_at:Clock.Mono.zero config_schema
     |> Config_store.stage_patch ~full_key:"turn.stream_idle_timeout_sec"
          (Wire_config.Set_int
@@ -952,11 +983,56 @@ let render_full ~model ~cols ~rows =
   in
   (grid, cursor)
 
-let test_short_account_overlay_draws_the_selected_account () =
-  (* #56813: at this height the sections above the account list used to spend
-     every body line, so [g] selected an account the overlay never drew. The
-     selected account now keeps a row. *)
+let test_operator_account_viewport () =
+  let cols, rows = 90, 20 in
+  let usage_window index : Wire_runtime.usage_window =
+    { limit_id = None; kind = Window_provider_label (Printf.sprintf "win%02d" index);
+      role = Role_gates_model_calls; source = None; utilization = Util_percent 12;
+      resets_at_unix = None; observed_at_unix = 0.0 }
+  in
+  let account index : Wire_runtime.account_usage =
+    { scope = "credential"; scope_id = Printf.sprintf "operator-%02d" index;
+      credential_source = Source_env "OPERATOR_TEST_KEY"; runtime_ids = [];
+      credential_state = Some Credential_configured; providers = [];
+      state = Account_reported (List.init 24 usage_window); cost_state = Format_val.Unreported;
+      standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None };
+      account_fact_noted_at = None }
+  in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
+  let model =
+    { initial with nav = { initial.nav with overlay = Some Nav.Account };
+      runtime = Runtime_store.apply_usage_windows ~observed_at:Clock.Mono.zero
+          { accounts = List.init 24 account } initial.runtime }
+  in
+  let press key model =
+    fst (Update.step ~now:Clock.Mono.zero model
+           (Msg.Key_event { key; mods = Keymap.Input.no_mods }))
+  in
+  let render model = render_full ~model ~cols ~rows |> fst |> grid_all_text in
+  let last = press (Keymap.Input.Char "G") model in
+  assert_contains ~label:"selected operator account fits" ~needle:"operator-23" (render last);
+  let detail = press Keymap.Input.Enter last in
+  assert_contains ~label:"detail begins at the first usage window" ~needle:"win00" (render detail);
+  let end_detail = press (Keymap.Input.Char "G") detail in
+  let text = render end_detail in
+  assert_contains ~label:"last usage window can be reached" ~needle:"win23" text;
+  assert_contains ~label:"operator identity stays visible while scrolling" ~needle:"operator-23" text;
+  let back = press Keymap.Input.Escape end_detail in
+  assert_contains ~label:"closing detail restores its selected row" ~needle:"operator-23" (render back)
+
+let test_short_account_overlay_draws_the_selected_group () =
+  (* #56813: at this height the sections above the own-account list and the
+     operator section used to spend every body line, so g selected an own
+     account the overlay never drew. The cursor's group now keeps a row. *)
   let cols, rows = 90, 16 in
+  let operator index : Wire_runtime.account_usage =
+    { scope = "credential"; scope_id = Printf.sprintf "operator-%02d" index;
+      credential_source = Source_env "OPERATOR_TEST_KEY"; runtime_ids = [];
+      credential_state = Some Credential_configured; providers = [];
+      state = Account_reported []; cost_state = Format_val.Unreported;
+      standing = Some { Wire_runtime_standing.state = Wire_runtime_standing.Verified; cause = None; until = None };
+      account_fact_noted_at = None }
+  in
   let own index : Wire_account.provider_account =
     { provider_account_id = Printf.sprintf "own-%02d" index; integration_id = "claude";
       kind = Provider_login; blocked = None }
@@ -965,26 +1041,37 @@ let test_short_account_overlay_draws_the_selected_account () =
   let model =
     { initial with nav = { initial.nav with overlay = Some Nav.Account };
       account = Account_store.apply_provider_accounts ~observed_at:Clock.Mono.zero
-          { provider_accounts = List.init 24 own; runtimes = [] } initial.account }
+          { provider_accounts = List.init 6 own; runtimes = [] } initial.account;
+      runtime = Runtime_store.apply_usage_windows ~observed_at:Clock.Mono.zero
+          { accounts = List.init 24 operator } initial.runtime }
   in
   let press key model =
     fst (Update.step ~now:Clock.Mono.zero model
            (Msg.Key_event { key; mods = Keymap.Input.no_mods }))
   in
-  let check_visible ~label ~expected (model : Model.t) =
-    Alcotest.(check (option string)) (label ^ ": selected account") (Some expected)
-      (Option.map
-         (fun (account : Wire_account.provider_account) -> account.provider_account_id)
-         (Account_store.selected_provider_account model.account));
-    let text = render_full ~model ~cols ~rows |> fst |> grid_all_text in
-    assert_contains ~label:(label ^ ": selected account is drawn") ~needle:expected text
+  let rec press_n n key model = if n <= 0 then model else press_n (n - 1) key (press key model) in
+  let selected_id model =
+    match
+      Account_store.selected_row ~rows:(Operator_accounts.visible_rows model) model.account
+    with
+    | Some (Account_store.Own_account id) | Some (Account_store.Operator_account id) -> id
+    | None -> Alcotest.fail "the account overlay has no selected row"
   in
-  let first = press (Keymap.Input.Char "g") model in
-  check_visible ~label:"g selects the first account" ~expected:"own-00" first;
-  let next = press (Keymap.Input.Char "j") first in
-  check_visible ~label:"j selects the next account" ~expected:"own-01" next;
-  let last = press (Keymap.Input.Char "G") next in
-  check_visible ~label:"G selects the last account" ~expected:"own-23" last
+  let check_visible ~label ~expected model =
+    Alcotest.(check string) (label ^ ": selected row") expected (selected_id model);
+    let text = render_full ~model ~cols ~rows |> fst |> grid_all_text in
+    assert_contains ~label:(label ^ ": selected row is drawn") ~needle:expected text
+  in
+  let first_own = press (Keymap.Input.Char "g") model in
+  check_visible ~label:"g selects the first own account" ~expected:"own-00" first_own;
+  let last_own = press_n 5 (Keymap.Input.Char "j") first_own in
+  check_visible ~label:"the last own account" ~expected:"own-05" last_own;
+  let first_operator = press (Keymap.Input.Char "j") last_own in
+  check_visible ~label:"j crosses into the operator group" ~expected:"operator-00" first_operator;
+  let last_operator = press (Keymap.Input.Char "G") first_operator in
+  check_visible ~label:"G selects the last operator account" ~expected:"operator-23" last_operator;
+  let back_to_own = press (Keymap.Input.Char "g") last_operator in
+  check_visible ~label:"g pages back to the own group" ~expected:"own-00" back_to_own
 
 (* ---------- Tests ---------- *)
 
@@ -1112,6 +1199,7 @@ let test_all_7_overlays () =
               (Model.Palette_commands, "");
               (Model.Palette_commands, "wkbl");
               (Model.Palette_keepers, "code");
+              (Model.Palette_models, "glm");
             ];
 
           (* 2. Settings: all 7 tabs + targets + secret masking + dry_run + snapshot *)
@@ -1152,7 +1240,7 @@ let test_all_7_overlays () =
             in
             {
               base with
-              nav = { base.nav with overlay = Some (Nav.Settings Nav.Settings_keepers_companies) };
+              nav = { base.nav with overlay = Some (Nav.Settings Nav.Settings_routing_failover) };
               config = cfg;
             }
           in
@@ -1369,7 +1457,7 @@ let test_palette_high_selection_and_sync () =
                 "palette_oob (%dx%d): expected clamped last entry %S:\n%s"
                 cols rows prefix_last (grid_all_text g_oob))))
     [ (140, 40); (90, 28) ];
-  (* Palette_keepers stays in sync with Update_nav *)
+  (* Palette_keepers & Palette_models stay in sync with Update_nav *)
   let m_keep =
     {
       base with
@@ -1380,12 +1468,26 @@ let test_palette_high_selection_and_sync () =
   let keepers = Update_nav.palette_filtered_keepers m_keep in
   let expected_keeper = (List.nth keepers 6).name in
   let g_keep, _ = render_full ~model:m_keep ~cols:140 ~rows:40 in
-  match find_focused_row_containing ~needle:expected_keeper g_keep with
+  (match find_focused_row_containing ~needle:expected_keeper g_keep with
+   | Some _ -> ()
+   | None ->
+       Alcotest.fail
+         (Printf.sprintf "palette_keepers: expected focused %S:\n%s"
+            expected_keeper (grid_all_text g_keep)));
+  let m_mdl =
+    {
+      base with
+      nav = { base.nav with overlay = Some Nav.Palette };
+      palette = { mode = Model.Palette_models; query = ""; selected = 1 };
+    }
+  in
+  let g_mdl, _ = render_full ~model:m_mdl ~cols:140 ~rows:40 in
+  match find_focused_row_containing ~needle:"glm-5-3" g_mdl with
   | Some _ -> ()
   | None ->
       Alcotest.fail
-        (Printf.sprintf "palette_keepers: expected focused %S:\n%s"
-           expected_keeper (grid_all_text g_keep))
+        (Printf.sprintf "palette_models: expected focused glm-5-3:\n%s"
+           (grid_all_text g_mdl))
 
 let test_incident_prefixed_and_truncated_redaction () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
@@ -1669,7 +1771,7 @@ let test_v25_pulse_4kpi_hero_and_5_companies () =
     ~rect:(Rect.make ~x:0 ~y:0 ~w:2 ~h:4)
     tiny_g
 
-let test_settings_scroll_keeps_the_focused_field () =
+let test_v25_settings_grouped_scroll_1subgroup () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
   let mk_f ~table ~key ~kind ~value ?(prov = Wire_config.Prov_global)
       ?(rel = Wire_config.Hot_reload) () : Wire_config.schema_field =
@@ -1691,6 +1793,7 @@ let test_settings_scroll_keeps_the_focused_field () =
       writable = true;
     }
   in
+  (* Model card with base fields (None) + 1 named subgroup (capabilities) + multiple int fields for error-scroll test *)
   let schema : Wire_config.config_schema =
     {
       target = Wire_config.Target_runtime;
@@ -1700,32 +1803,35 @@ let test_settings_scroll_keeps_the_focused_field () =
       sections =
         [
           {
-            id = "keepers_autonomy";
-            category = Wire_config.Cat_keepers_companies;
-            title = "Keepers & Autonomy";
+            id = "providers";
+            category = Wire_config.Cat_providers_models;
+            title = "Providers & Models";
             fields =
               [
-                mk_f ~table:"turn" ~key:"locale"
+                mk_f ~table:"providers.alpha" ~key:"display_name"
                   ~kind:Wire_config.Field_string
-                  ~value:(Wire_config.Val_string "ko-KR") ();
-                mk_f ~table:"turn" ~key:"timeout_sec"
+                  ~value:(Wire_config.Val_string "Alpha Provider") ();
+                mk_f ~table:"providers.alpha" ~key:"timeout_sec"
                   ~kind:(Wire_config.Field_int { min = Some 10; max = Some 300 })
                   ~value:(Wire_config.Val_int 60) ();
-                mk_f ~table:"turn" ~key:"max_retries"
+                mk_f ~table:"providers.alpha" ~key:"max_retries"
                   ~kind:(Wire_config.Field_int { min = Some 1; max = Some 10 })
                   ~value:(Wire_config.Val_int 3) ();
-                mk_f ~table:"turn" ~key:"concurrency"
+                mk_f ~table:"providers.alpha" ~key:"concurrency"
                   ~kind:(Wire_config.Field_int { min = Some 1; max = Some 64 })
                   ~value:(Wire_config.Val_int 8) ();
-                mk_f ~table:"turn" ~key:"rate_limit"
+                mk_f ~table:"providers.alpha" ~key:"rate_limit"
                   ~kind:(Wire_config.Field_int { min = Some 1; max = Some 1000 })
                   ~value:(Wire_config.Val_int 100) ();
-                mk_f ~table:"turn" ~key:"max_images"
+                mk_f ~table:"providers.alpha.capabilities" ~key:"max_images"
                   ~kind:(Wire_config.Field_int { min = Some 1; max = Some 20 })
                   ~value:(Wire_config.Val_int 4) ();
-                mk_f ~table:"turn" ~key:"last_field"
+                mk_f ~table:"providers.alpha.capabilities" ~key:"vision_sentinel"
                   ~kind:Wire_config.Field_string
                   ~value:(Wire_config.Val_string "FOCUSED_TARGET_OK") ();
+                mk_f ~table:"models.\"gpt-5.6\"" ~key:"context_window"
+                  ~kind:(Wire_config.Field_int { min = Some 1024; max = None })
+                  ~value:(Wire_config.Val_int 200000) ();
               ];
           };
         ];
@@ -1733,39 +1839,43 @@ let test_settings_scroll_keeps_the_focused_field () =
   in
   let cfg0 =
     Config_store.empty
-    |> Config_store.set_tab Nav.Settings_keepers_companies
+    |> Config_store.set_tab Nav.Settings_providers_models
     |> Config_store.apply_schema ~observed_at:Clock.Mono.zero schema
   in
-  let shown =
+  (* P2 #4a: 1 named subgroup alongside base fields *)
+  let m_1sub =
     {
       base with
       nav =
         {
           base.nav with
-          overlay = Some (Nav.Settings Nav.Settings_keepers_companies);
+          overlay = Some (Nav.Settings Nav.Settings_providers_models);
         };
       config = cfg0;
     }
   in
+  let g_1sub, _ = render_full ~model:m_1sub ~cols:140 ~rows:40 in
+  assert_clean_grid ~label:"v25_settings_1subgroup" g_1sub;
+
   (* P2 #4b: Height-aware scroll keeps focused last field visible even when 5 earlier fields have 2-row validation errors *)
   let cfg_err =
     cfg0
-    |> Config_store.stage_patch ~full_key:"turn.timeout_sec"
+    |> Config_store.stage_patch ~full_key:"providers.alpha.timeout_sec"
          (Wire_config.Set_int
-            { table = "turn"; key = "timeout_sec"; value = -1 })
-    |> Config_store.stage_patch ~full_key:"turn.max_retries"
+            { table = "providers.alpha"; key = "timeout_sec"; value = -1 })
+    |> Config_store.stage_patch ~full_key:"providers.alpha.max_retries"
          (Wire_config.Set_int
-            { table = "turn"; key = "max_retries"; value = -1 })
-    |> Config_store.stage_patch ~full_key:"turn.concurrency"
+            { table = "providers.alpha"; key = "max_retries"; value = -1 })
+    |> Config_store.stage_patch ~full_key:"providers.alpha.concurrency"
          (Wire_config.Set_int
-            { table = "turn"; key = "concurrency"; value = -1 })
-    |> Config_store.stage_patch ~full_key:"turn.rate_limit"
+            { table = "providers.alpha"; key = "concurrency"; value = -1 })
+    |> Config_store.stage_patch ~full_key:"providers.alpha.rate_limit"
          (Wire_config.Set_int
-            { table = "turn"; key = "rate_limit"; value = -1 })
-    |> Config_store.stage_patch ~full_key:"turn.max_images"
+            { table = "providers.alpha"; key = "rate_limit"; value = -1 })
+    |> Config_store.stage_patch ~full_key:"providers.alpha.capabilities.max_images"
          (Wire_config.Set_int
             {
-              table = "turn";
+              table = "providers.alpha.capabilities";
               key = "max_images";
               value = -1;
             })
@@ -1776,7 +1886,7 @@ let test_settings_scroll_keeps_the_focused_field () =
       selected_field_index = 6;
     }
   in
-  let m_err = { shown with config = cfg_err } in
+  let m_err = { m_1sub with config = cfg_err } in
   let g_err, _ = render_full ~model:m_err ~cols:90 ~rows:28 in
   assert_clean_grid ~label:"v25_settings_err_scroll_90x28" g_err;
   assert_contains ~label:"v25_settings_err_scroll_focused_visible"
@@ -1919,18 +2029,18 @@ let test_setup_key_inline_modal_masks_secret () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   let modal : Model.inline_modal_state =
     {
-      kind = Nav.Ma_provider_key_add_form;
+      kind = Nav.Setup_account_key_form;
       fields =
         [
           {
-            key = "ma_key_integration";
+            key = "setup_key_integration";
             label = Say.make ~ko:"프로바이더 ID" ~en:"Provider ID";
             value = "gemini";
             required = true;
             secret = false;
           };
           {
-            key = "ma_key_secret";
+            key = "setup_key_secret";
             label = Say.make ~ko:"API 키" ~en:"API key";
             value = "sk-SUPER-SECRET-TOKEN-999";
             required = true;
@@ -1941,6 +2051,7 @@ let test_setup_key_inline_modal_masks_secret () =
       submitting = false;
       submission_id = 0;
       board_attachments = Drafts.empty_board_attachments;
+      setup_key_scope_id = None;
       skill_target_at_open = None;
       skill_preview_id = None;
       note_prefill_id = None;
@@ -1953,7 +2064,7 @@ let test_setup_key_inline_modal_masks_secret () =
       nav =
         {
           base.nav with
-          overlay = Some (Nav.Inline_action Nav.Ma_provider_key_add_form);
+          overlay = Some (Nav.Inline_action Nav.Setup_account_key_form);
         };
       inline_modal = Some modal;
     }
@@ -1975,6 +2086,9 @@ let test_setup_key_inline_modal_masks_secret () =
       Nav.Goal_confirmation_proof;
       Nav.Memory_act_form;
       Nav.Wiki_edit_form;
+      Nav.Runtime_assign_form;
+      Nav.Setup_account_key_form;
+      Nav.Setup_login_start_form;
     ]
 
 let test_memory_activity_journal_window () =
@@ -2164,11 +2278,11 @@ let test_pr54557_settings_secret_mask () =
   let secret_plain = "sk-ant-super-secret-999" in
   let secret_field : Wire_config.schema_field =
     {
-      table = "voice";
+      table = "providers.anthropic";
       key = "api_key";
-      full_key = "voice.api_key";
+      full_key = "providers.anthropic.api_key";
       label = "API Key";
-      env = Some "VOICE_API_KEY";
+      env = Some "ANTHROPIC_API_KEY";
       description = None;
       kind = Wire_config.Field_secret;
       value = Wire_config.Val_string secret_plain;
@@ -2190,9 +2304,9 @@ let test_pr54557_settings_secret_mask () =
       sections =
         [
           {
-            id = "economy_connectors";
-            category = Wire_config.Cat_voice_integrations;
-            title = "Voice & Integrations";
+            id = "providers.anthropic";
+            category = Wire_config.Cat_providers_models;
+            title = "Anthropic";
             fields = [ secret_field ];
           };
         ];
@@ -2201,12 +2315,12 @@ let test_pr54557_settings_secret_mask () =
   let cfg_editing =
     let c0 =
       Config_store.empty
-      |> Config_store.set_tab Nav.Settings_voice_integrations
+      |> Config_store.set_tab Nav.Settings_providers_models
       |> Config_store.apply_schema ~observed_at:Clock.Mono.zero schema
     in
     {
       c0 with
-      editing_field_key = Some "voice.api_key";
+      editing_field_key = Some "providers.anthropic.api_key";
       editing_buffer = secret_plain;
       editing_cursor = String.length secret_plain;
     }
@@ -2217,7 +2331,7 @@ let test_pr54557_settings_secret_mask () =
       nav =
         {
           base.nav with
-          overlay = Some (Nav.Settings Nav.Settings_voice_integrations);
+          overlay = Some (Nav.Settings Nav.Settings_providers_models);
           pane_index = 1;
         };
       config = cfg_editing;
@@ -2345,7 +2459,29 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
     Render_util.freshness_pill ~model:m_deg ~compact:false
   in
   Alcotest.(check bool) "freshness_pill uses Status_attention on fleet_degradation"
-    true (pill_tone = Theme.Status_attention)
+    true (pill_tone = Theme.Status_attention);
+  let degraded_st : Wire_runtime_standing.t =
+    {
+      Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
+      cause = Some Wire_runtime_standing.Cause_window;
+      until = Some (1795260000.0, Wire_runtime_standing.Until_by_provider);
+    }
+  in
+  let rt_before =
+    Runtime_store.apply_runtime_standings [ ("rt-a", degraded_st) ] m0.runtime
+  in
+  Alcotest.(check bool) "a runtime with a deferred standing is held" true
+    (match Runtime_store.runtime_readiness ~runtime_id:"rt-a" rt_before with
+    | Runtime_store.Runtime_held _ -> true
+    | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_standing_unread ->
+        false);
+  Alcotest.(check bool)
+    "a runtime with no standing read is unread, not usable" true
+    (match
+       Runtime_store.runtime_readiness ~runtime_id:"rt-b" rt_before
+     with
+    | Runtime_store.Runtime_standing_unread -> true
+    | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_held _ -> false)
 
 let test_terminal_blur_hides_hardware_cursor () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
@@ -2378,12 +2514,14 @@ let () =
         [
           Alcotest.test_case "Render_util redaction stays linear on pathological quotes & caps embedded JSON"
             `Quick test_render_util_redaction_linear_and_embedded_cap;
-          Alcotest.test_case "Layer 2: fleet_degradation freshness pill tone"
+          Alcotest.test_case "Layer 2: fleet_degradation freshness pill tone & runtime standings error"
             `Quick test_layer2_pulse_honesty_degradation_and_waiting_verifications;
           Alcotest.test_case "compact 3-row auto-fold and expand triggers" `Quick
             test_compact_chrome_auto_fold;
-          Alcotest.test_case "short account overlay draws the selected account" `Quick
-            test_short_account_overlay_draws_the_selected_account;
+          Alcotest.test_case "account viewport follows selected rows and scrolls detail" `Quick
+            test_operator_account_viewport;
+          Alcotest.test_case "short account overlay draws the selected group" `Quick
+            test_short_account_overlay_draws_the_selected_group;
           Alcotest.test_case "micro 60x18 cockpit guard and <40x12 blocker" `Quick
             test_micro_viewport_guard;
           Alcotest.test_case "round1 local clock format & 90x28 compact fit"
@@ -2412,8 +2550,8 @@ let () =
             `Quick test_palette_high_selection_and_sync;
           Alcotest.test_case "incident prefixed JSON and truncated/plain-text secret redaction"
             `Quick test_incident_prefixed_and_truncated_redaction;
-          Alcotest.test_case "Settings keeps the focused field in view under 2-row errors"
-            `Quick test_settings_scroll_keeps_the_focused_field;
+          Alcotest.test_case "v2.5 Settings 1-subgroup & 2-row error scroll"
+            `Quick test_v25_settings_grouped_scroll_1subgroup;
           Alcotest.test_case "An attention goal or held tool approval gets an approval strip"
             `Quick test_attention_reserves_an_approval_strip;
           Alcotest.test_case "Setup API key inline modal masks secret field on screen"

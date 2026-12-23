@@ -1,13 +1,11 @@
 # Sharing provider capacity between Keeper calls and memory work
 
 In Dashboard, open **Runtime → Lanes → Routing and lane settings** and select
-an API runtime under **API runtime concurrency**. This control edits an
-existing cap and updates the enabled, capped API bindings that share the same
-named admission account, or their endpoint and credential when an account is omitted. In the TUI, open
-**Runtime → Models** (`Ctrl+L`), press `Enter` on the account and choose **Calls
-at once**. It sets the cap of that account. The server checks the configuration
-revision before saving and republishes the allowance to the running admission
-scheduler.
+an API runtime under **API runtime concurrency**. In the TUI, use
+`/lane concurrency <runtime-id> <positive-integer>`. Both controls edit an
+existing cap and update the enabled, capped API bindings that share the same
+named admission account, or their endpoint and credential when an account is omitted. The server checks the configuration revision
+before saving and republishes the allowance to the running admission scheduler.
 
 Disabled bindings and bindings of disabled providers keep their configured
 values. Before enabling one on a shared account, use the raw `runtime.toml`

@@ -315,7 +315,6 @@ let find_render_cmd cmds =
       | Cmd.Voice_cmd _
       | Cmd.Copy_clipboard _
       | Cmd.Cancel_memory_diagram
-      | Cmd.Hang_up_models
       | Cmd.Fetch_artifact_and_copy _
       | Cmd.Export_artifact _
       | Cmd.Upload_attachment_file _
@@ -349,7 +348,6 @@ let has_cancel_diagram_cmd cmds =
       | Cmd.Voice_cmd _
       | Cmd.Copy_clipboard _
       | Cmd.Render_memory_diagram _
-      | Cmd.Hang_up_models
       | Cmd.Fetch_artifact_and_copy _
       | Cmd.Export_artifact _
       | Cmd.Upload_attachment_file _
@@ -543,7 +541,6 @@ let test_store_diagram_keybindings_and_scope_safety () =
         | Cmd.Voice_cmd _
         | Cmd.Render_memory_diagram _
         | Cmd.Cancel_memory_diagram
-        | Cmd.Hang_up_models
         | Cmd.Fetch_artifact_and_copy _
         | Cmd.Export_artifact _
       | Cmd.Upload_attachment_file _
@@ -1265,7 +1262,6 @@ let test_visibility_enter_refresh_and_resize () =
         | Cmd.Voice_cmd _
         | Cmd.Render_memory_diagram _
         | Cmd.Cancel_memory_diagram
-        | Cmd.Hang_up_models
         | Cmd.Fetch_artifact_and_copy _
         | Cmd.Export_artifact _
       | Cmd.Upload_attachment_file _

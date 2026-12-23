@@ -1,6 +1,6 @@
-(** Settings sub-store: [General & UI] via [/api/v1/tui/preferences] plus the
-    grouped server TOML tabs from [/api/v1/config/schema], search filter, dirty
-    field patch map, [dry_run]
+(** Categorized 7-Tab Settings sub-store: [General & UI] via
+    [/api/v1/tui/preferences] plus 6 grouped server TOML tabs from
+    [/api/v1/config/schema], search filter, dirty field patch map, [dry_run]
     TOML diff preview state, [snapshot_id] save receipt, target switcher
     ([runtime | keeper:<name> | keeper_create]), and strict typed inline field
     editing (replacing all 16 [$EDITOR] traps). *)
@@ -33,6 +33,7 @@ type settings_tree_section = {
   tab : Nav.settings_tab;
   title : string;
   subtitle : string;
+  is_catalog_group : bool;
   badge_count : int;
   changed_count : int;
   dirty_count : int;
@@ -49,6 +50,11 @@ type settings_tree_row =
       section_count : int;
       field_count : int;
       changed_count : int;
+      dirty_count : int;
+    }
+  | Tree_models_catalog_toggle of {
+      expanded : bool;
+      model_count : int;
       dirty_count : int;
     }
   | Tree_section of settings_tree_section
@@ -86,6 +92,7 @@ type t = {
   selected_section_idx : int;
   tree_scroll_offset : int;
   collapsed_categories : String_set.t;
+  models_catalog_expanded : bool;
   selected_field_index : int;
   scroll_offset : int;
   editing_field_key : string option;
@@ -113,7 +120,8 @@ val is_changed_field : t -> Wire_config.schema_field -> bool
 (** [true] when the field is staged/dirty, [Written_unlike_shipped], or
     [Prov_env_override]. *)
 
-val is_field_visible_in_focus : t -> Wire_config.schema_field -> bool
+val is_field_visible_in_focus :
+  t -> category:Wire_config.config_category -> Wire_config.schema_field -> bool
 (** Pure visibility predicate for Settings focus mode. A non-empty
     [search_query] or {!All_incl_defaults} always shows every field. *)
 
@@ -188,8 +196,9 @@ val apply_patch_error :
   ?target:Wire_config.config_target -> dry_run:bool -> string -> t -> t
 
 val tree_sections : t -> settings_tree_section list
-(** The loaded fields in groups, by the server's entity or by table, filtered
-    live by [search_query]. *)
+(** All entity-grouped sections across categories (merging [providers.<id>.*]
+    with [<id>.*] binding tables and tagging [models.*] with
+    [is_catalog_group = true]), filtered live by [search_query]. *)
 
 val visible_tree_rows : t -> settings_tree_row list
 (** Flattened Left-Pane tree rows for 2-pane Settings rendering & navigation. *)
@@ -199,6 +208,10 @@ val selected_section : t -> settings_tree_section option
 val field_label : lang:Say.lang -> Wire_config.schema_field -> string
 (** Localized human-readable leaf label for a property row (never raw dotted
     [full_key]). *)
+
+val field_sub_group : t -> Wire_config.schema_field -> string option
+(** A server-classified field keeps its declared sub-group, including [None].
+    Fields without server group metadata use {!Wire_config.field_sub_group}. *)
 
 val visible_fields : t -> Wire_config.schema_field list
 val keeper_visible_fields : ?lang:Say.lang -> t -> Wire_config.schema_field list

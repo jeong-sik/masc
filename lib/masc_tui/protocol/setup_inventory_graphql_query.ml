@@ -5,10 +5,10 @@
 let operation_name = "TuiSetupInventoryQuery"
 
 let query =
-  "query TuiSetupInventoryQuery {\n  setupInventory {\n    integrations {\n      id\n      configuredRuntimeIds\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
+  "query TuiSetupInventoryQuery {\n  setupInventory {\n    defaultRuntimeId\n    integrations {\n      id\n      displayName\n      protocol\n      origin\n      setupSupport\n      enabled\n      credentialKind\n      hostLogin\n      apiKeyWritable\n      configuredRuntimeIds\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n          plan\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiSetupInventoryQuery{setupInventory{integrations{id configuredRuntimeIds}accountEmails{integrationId account{__typename ... on SetupAccountRead{email}... on SetupAccountNotRead{cause}}}}}"
+  "query TuiSetupInventoryQuery{setupInventory{defaultRuntimeId integrations{id displayName protocol origin setupSupport enabled credentialKind hostLogin apiKeyWritable configuredRuntimeIds}accountEmails{integrationId account{__typename ... on SetupAccountRead{email plan}... on SetupAccountNotRead{cause}}}}}"
 
 let get_path =
-  "/graphql?query=query%20TuiSetupInventoryQuery%7BsetupInventory%7Bintegrations%7Bid%20configuredRuntimeIds%7DaccountEmails%7BintegrationId%20account%7B__typename%20...%20on%20SetupAccountRead%7Bemail%7D...%20on%20SetupAccountNotRead%7Bcause%7D%7D%7D%7D%7D"
+  "/graphql?query=query%20TuiSetupInventoryQuery%7BsetupInventory%7BdefaultRuntimeId%20integrations%7Bid%20displayName%20protocol%20origin%20setupSupport%20enabled%20credentialKind%20hostLogin%20apiKeyWritable%20configuredRuntimeIds%7DaccountEmails%7BintegrationId%20account%7B__typename%20...%20on%20SetupAccountRead%7Bemail%20plan%7D...%20on%20SetupAccountNotRead%7Bcause%7D%7D%7D%7D%7D"

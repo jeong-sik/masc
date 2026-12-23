@@ -200,7 +200,7 @@ Definition same_line (a b : line) : bool :=
 Inductive life :=
   | Held
   | Kept
-  | Falling (left : nat).
+  | Falling (remains : nat).
 
 (** [number] is the note's own. [class] is zero, or what it shares with the
     notes that end each other. [fades] is how many frames it takes to fade. *)
@@ -248,28 +248,45 @@ Inductive order :=
   | Cut_off (n : nat)
   | End (n : nat).
 
-(** What becomes of a note that already sounds. *)
+(** What a message does to a note that already sounds. *)
 Inductive turn :=
   | Stays (l : life)
-  | Falls (left : nat)
-  | Is_cut (left : nat)
+  | Falls (remains : nat)
+  | Is_cut (remains : nat)
   | Is_over.
 
 Definition with_life (n : note) (l : life) : note :=
   {| number := number n; home := home n; key := key n; class := class n;
      fades := fades n; now := l |}.
 
+(** A note is cut once. It leaves its class, or a hi-hat struck again and again
+    would start the fade of every earlier one anew. *)
+Definition cut_short (n : note) (remains : nat) : note :=
+  {| number := number n; home := home n; key := key n; class := 0;
+     fades := fades n; now := Falling remains |}.
+
+Definition says (n : note) (t : turn) : list order :=
+  match t with
+  | Stays _ => []
+  | Falls _ => [Let_go (number n)]
+  | Is_cut _ => [Cut_off (number n)]
+  | Is_over => [End (number n)]
+  end.
+
+Definition becomes (n : note) (t : turn) : list note :=
+  match t with
+  | Stays l => [with_life n l]
+  | Falls remains => [with_life n (Falling remains)]
+  | Is_cut remains => [cut_short n remains]
+  | Is_over => []
+  end.
+
 Fixpoint turn_all (f : note -> turn) (ns : list note) : list order * list note :=
   match ns with
   | [] => ([], [])
   | n :: rest =>
       let (orders, others) := turn_all f rest in
-      match f n with
-      | Stays l => (orders, with_life n l :: others)
-      | Falls left => (Let_go (number n) :: orders, with_life n (Falling left) :: others)
-      | Is_cut left => (Cut_off (number n) :: orders, with_life n (Falling left) :: others)
-      | Is_over => (End (number n) :: orders, others)
-      end
+      (says n (f n) ++ orders, becomes n (f n) ++ others)
   end.
 
 (** ---- Lifting, cutting, fading ---- *)
@@ -279,7 +296,7 @@ Definition lifted (down : bool) (lifts : note -> bool) (n : note) : turn :=
   | Held =>
       if lifts n then if down then Stays Kept else Falls (fades n) else Stays Held
   | Kept => Stays Kept
-  | Falling left => Stays (Falling left)
+  | Falling remains => Stays (Falling remains)
   end.
 
 (** The pedal of a line is up. *)
@@ -287,7 +304,7 @@ Definition freed (l : line) (n : note) : turn :=
   match now n with
   | Held => Stays Held
   | Kept => if same_line l (home n) then Falls (fades n) else Stays Kept
-  | Falling left => Stays (Falling left)
+  | Falling remains => Stays (Falling remains)
   end.
 
 Definition ends_class (classes : list nat) (n : note) : bool :=
@@ -302,8 +319,8 @@ Definition silenced (l : line) (n : note) : turn :=
 
 Definition faded (frames : nat) (n : note) : turn :=
   match now n with
-  | Falling left =>
-      if left <=? frames then Is_over else Stays (Falling (left - frames))
+  | Falling remains =>
+      if remains <=? frames then Is_over else Stays (Falling (remains - frames))
   | l => Stays l
   end.
 
@@ -409,7 +426,7 @@ Definition is_kept (n : note) : bool :=
     fades: the message that would have ended it is not coming any more. *)
 Definition as_in (e : state) (n : note) : turn :=
   match now n with
-  | Falling left => Stays (Falling left)
+  | Falling remains => Stays (Falling remains)
   | _ =>
       let same := on_key (home n) (key n) in
       if existsb (fun m => same m && is_held m) (notes e) then Stays Held
@@ -530,29 +547,32 @@ Qed.
 
 (** ---- Turning notes ---- *)
 
+Lemma becomes_same : forall n t m,
+  In m (becomes n t) ->
+  number m = number n /\ home m = home n /\ key m = key n /\ fades m = fades n.
+Proof.
+  intros n t m H. destruct t; cbn [becomes In] in H; try contradiction;
+    destruct H as [<- | []]; repeat split.
+Qed.
+
+(** A note that is not falling now was left as it is. *)
+Lemma becomes_stays : forall n t m,
+  In m (becomes n t) -> (forall remains, now m <> Falling remains) ->
+  t = Stays (now m) /\ class m = class n.
+Proof.
+  intros n t m H Hnot. destruct t as [l | r | r |]; cbn [becomes In] in H;
+    try contradiction; destruct H as [<- | []]; cbn [with_life cut_short now class] in *;
+    [split; reflexivity | |]; exfalso; exact (Hnot r eq_refl).
+Qed.
+
 Lemma turn_all_in : forall f ns m,
-  In m (snd (turn_all f ns)) ->
-  exists n l, In n ns /\ m = with_life n l /\
-    (f n = Stays l \/ exists left, l = Falling left /\
-                        (f n = Falls left \/ f n = Is_cut left)).
+  In m (snd (turn_all f ns)) -> exists n, In n ns /\ In m (becomes n (f n)).
 Proof.
   intros f ns m. induction ns as [| n ns IH]; [intros [] |].
-  cbn [turn_all]. destruct (turn_all f ns) as [orders others]. cbn [snd] in IH.
-  assert (Later : In m others -> exists n0 l, In n0 (n :: ns) /\ m = with_life n0 l /\
-    (f n0 = Stays l \/ exists left, l = Falling left /\
-                         (f n0 = Falls left \/ f n0 = Is_cut left))).
-  { intros H. destruct (IH H) as (n0 & l & Hin & Hrest). exists n0, l.
-    split; [right; exact Hin | exact Hrest]. }
-  destruct (f n) as [l | left | left |] eqn:E; cbn [snd].
-  - intros [<- | H]; [| exact (Later H)]. exists n, l.
-    split; [left; reflexivity | split; [reflexivity | left; exact E]].
-  - intros [<- | H]; [| exact (Later H)]. exists n, (Falling left).
-    split; [left; reflexivity | split; [reflexivity |]].
-    right. exists left. split; [reflexivity | left; exact E].
-  - intros [<- | H]; [| exact (Later H)]. exists n, (Falling left).
-    split; [left; reflexivity | split; [reflexivity |]].
-    right. exists left. split; [reflexivity | right; exact E].
-  - exact Later.
+  cbn [turn_all]. destruct (turn_all f ns) as [orders others]. cbn [snd] in *.
+  intros H. apply in_app_iff in H. destruct H as [H | H].
+  - exists n. split; [left; reflexivity | exact H].
+  - destruct (IH H) as (n0 & Hin & Hm). exists n0. split; [right; exact Hin | exact Hm].
 Qed.
 
 Lemma turn_all_numbers : forall f ns x,
@@ -560,8 +580,8 @@ Lemma turn_all_numbers : forall f ns x,
 Proof.
   intros f ns x H. unfold numbers in *. apply in_map_iff in H.
   destruct H as (m & <- & Hin). apply turn_all_in in Hin.
-  destruct Hin as (n & l & Hin & -> & _). cbn [with_life number].
-  apply in_map. exact Hin.
+  destruct Hin as (n & Hin & Hm). apply becomes_same in Hm.
+  destruct Hm as (-> & _). apply in_map. exact Hin.
 Qed.
 
 Lemma turn_all_once : forall f ns,
@@ -572,7 +592,8 @@ Proof.
   pose proof (turn_all_numbers f ns (number n)) as Hkept.
   cbn [turn_all]. destruct (turn_all f ns) as [orders others].
   cbn [snd] in IH, Hkept.
-  destruct (f n); cbn [snd numbers map with_life number]; try exact IH;
+  destruct (f n); cbn [becomes app snd numbers map with_life cut_short number];
+    try exact IH;
     (constructor; [intros Hin; apply Hnot; apply Hkept; exact Hin | exact IH]).
 Qed.
 
@@ -612,11 +633,11 @@ Proof.
       forall x, In x (sounding p') <->
         In x (sounding p) /\ (In x (numbers ns) -> In x (numbers others))).
     { apply IH0; [exact Hrest |]. intros x Hx. apply Hin. right. exact Hx. }
-    destruct (f n) as [l | left | left |]; cbn [fst snd obey_all obey];
+    destruct (f n) as [l | r | r |]; cbn [says becomes app fst snd obey_all obey];
       rewrite ?Hn.
     1-3: destruct Same as (p' & Hobey & Hknown & Hiff); exists p';
       (split; [exact Hobey | split; [exact Hknown |]]);
-      intros x; rewrite Hiff; cbn [numbers map with_life number In];
+      intros x; rewrite Hiff; cbn [numbers map with_life cut_short number In];
       fold (numbers ns); fold (numbers others);
       (split; [tauto |]);
       intros [Hp Hx]; (split; [exact Hp |]); intros Hns;
@@ -682,13 +703,13 @@ Proof.
   intros f s (Honce & Hless & Hkept) Hf. split; [| split].
   - rewrite turned_notes. apply turn_all_once. exact Honce.
   - intros m Hm. rewrite turned_notes in Hm. rewrite turned_number.
-    apply turn_all_in in Hm. destruct Hm as (n & l & Hin & -> & _).
-    exact (Hless n Hin).
+    apply turn_all_in in Hm. destruct Hm as (n & Hin & Hm).
+    apply becomes_same in Hm. destruct Hm as (-> & _). exact (Hless n Hin).
   - intros m Hm Hnow. rewrite turned_notes in Hm. rewrite turned_channel_of.
-    apply turn_all_in in Hm. destruct Hm as (n & l & Hin & -> & Hl).
-    cbn [with_life now home] in *. subst l.
-    destruct Hl as [Hl | (left & E & _)]; [| discriminate].
-    destruct (Hf n Hin Hl) as [H | H]; [exact (Hkept n Hin H) | exact H].
+    apply turn_all_in in Hm. destruct Hm as (n & Hin & Hm).
+    pose proof (becomes_same _ _ _ Hm) as (_ & -> & _).
+    apply becomes_stays in Hm; [| congruence]. rewrite Hnow in Hm.
+    destruct (Hf n Hin (proj1 Hm)) as [H | H]; [exact (Hkept n Hin H) | exact H].
 Qed.
 
 (** ---- Beginning notes ---- *)
@@ -804,7 +825,7 @@ Lemma lifted_follows : forall l lifts s,
 Proof.
   intros l lifts s Hs Hl. split.
   - apply turned_sound; [exact Hs |]. intros n _. unfold lifted.
-    destruct (now n) as [| | left]; [| left; reflexivity | discriminate].
+    destruct (now n) as [| | remains]; [| left; reflexivity | discriminate].
     destruct (lifts n) eqn:E; [| discriminate]. rewrite (Hl n E).
     destruct (pedal (channel_of s l)); [right; reflexivity | discriminate].
   - intros p Hp. exact (turned_obeyed _ s p Hs Hp).
@@ -839,13 +860,14 @@ Proof.
     { split; [| split].
       - rewrite turned_notes. apply turn_all_once. exact H1.
       - intros m Hm. rewrite turned_notes in Hm. rewrite turned_number.
-        apply turn_all_in in Hm. destruct Hm as (n & x & Hin & -> & _).
-        exact (H2 n Hin).
+        apply turn_all_in in Hm. destruct Hm as (n & Hin & Hm).
+        apply becomes_same in Hm. destruct Hm as (-> & _). exact (H2 n Hin).
       - intros m Hm Hnow. rewrite turned_notes in Hm. rewrite turned_channel_of.
-        apply turn_all_in in Hm. destruct Hm as (n & x & Hin & -> & Hx).
-        cbn [with_life now home] in *. subst x.
-        destruct Hx as [Hx | (left & Ex & _)]; [| discriminate].
-        unfold freed in Hx. destruct (now n) as [| | left] eqn:En;
+        apply turn_all_in in Hm. destruct Hm as (n & Hin & Hm).
+        pose proof (becomes_same _ _ _ Hm) as (_ & -> & _).
+        apply becomes_stays in Hm; [| congruence]. rewrite Hnow in Hm.
+        destruct Hm as [Hx _].
+        unfold freed in Hx. destruct (now n) as [| | remains] eqn:En;
           [discriminate | | discriminate].
         destruct (same_line l (home n)) eqn:El; [discriminate |].
         unfold s1. rewrite channel_after_put.
@@ -965,9 +987,9 @@ Qed.
 
 Lemma faded_keeps : forall frames n, faded frames n = Stays Kept -> now n = Kept.
 Proof.
-  intros frames n. unfold faded. destruct (now n) as [| | left];
+  intros frames n. unfold faded. destruct (now n) as [| | remains];
     [discriminate | reflexivity |].
-  destruct (left <=? frames); discriminate.
+  destruct (remains <=? frames); discriminate.
 Qed.
 
 Theorem time_can_be_followed : forall frames s,
@@ -986,6 +1008,35 @@ Lemma existsb_found : forall (f : note -> bool) ns,
   existsb f ns = true -> exists n, In n ns /\ f n = true.
 Proof. intros f ns H. apply existsb_exists. exact H. Qed.
 
+Lemma as_in_finds : forall e n l,
+  as_in e n = Stays l -> (forall remains, l <> Falling remains) ->
+  exists m, In m (notes e) /\ home m = home n /\ key m = key n /\ now m = l.
+Proof.
+  intros e n l Hl Hnot.
+  assert (Search : forall (f : note -> bool) found,
+    (forall m, f m = true -> now m = found) ->
+    existsb (fun m => on_key (home n) (key n) m && f m) (notes e) = true ->
+    exists m, In m (notes e) /\ home m = home n /\ key m = key n /\ now m = found).
+  { intros f found Hf Hs. apply existsb_found in Hs. destruct Hs as (m & Hm & Hs).
+    apply andb_prop in Hs as [Hkey Hs]. apply andb_prop in Hkey as [Hline Hkey].
+    apply same_line_is in Hline. apply Nat.eqb_eq in Hkey.
+    exists m. split; [exact Hm | split; [symmetry; exact Hline |]].
+    split; [symmetry; exact Hkey | exact (Hf m Hs)]. }
+  assert (Hheld : forall m, is_held m = true -> now m = Held).
+  { intros m. unfold is_held. destruct (now m); congruence. }
+  assert (Hkept : forall m, is_kept m = true -> now m = Kept).
+  { intros m. unfold is_kept. destruct (now m); congruence. }
+  unfold as_in in Hl. cbv zeta in Hl.
+  destruct (existsb (fun m => on_key (home n) (key n) m && is_held m) (notes e))
+    eqn:Eh;
+    [| destruct (existsb (fun m => on_key (home n) (key n) m && is_kept m) (notes e))
+         eqn:Ek];
+    destruct (now n) as [| | remains]; try discriminate;
+    injection Hl as <-; try (exfalso; exact (Hnot remains eq_refl)).
+  1-2: exact (Search is_held Held Hheld Eh).
+  1-2: exact (Search is_kept Kept Hkept Ek).
+Qed.
+
 (** A jump can be followed too. *)
 Theorem a_jump_can_be_followed : forall e s,
   sound_state e -> sound_state s -> follows s (take_up e s).
@@ -998,23 +1049,17 @@ Proof.
   destruct (turn_all (as_in e) (notes s)) as [orders ns]. cbn [fst snd] in *.
   split; cbn [fst snd].
   - split; [exact Honce | split]; cbn [notes next_number].
-    + intros m Hm. destruct (Hin m Hm) as (n & x & Hn & -> & _). exact (H2 n Hn).
-    + intros m Hm Hnow. destruct (Hin m Hm) as (n & x & Hn & -> & Hx).
-      cbn [with_life now home] in *. subst x.
-      destruct Hx as [Hx | (left & Ex & _)]; [| discriminate].
+    + intros m Hm. destruct (Hin m Hm) as (n & Hn & Hx).
+      apply becomes_same in Hx. destruct Hx as (-> & _). exact (H2 n Hn).
+    + intros m Hm Hnow. destruct (Hin m Hm) as (n & Hn & Hx).
+      pose proof (becomes_same _ _ _ Hx) as (_ & -> & _).
+      apply becomes_stays in Hx; [| congruence]. destruct Hx as [Hx _].
+      rewrite Hnow in Hx. apply as_in_finds in Hx; [| discriminate].
+      destruct Hx as (k & Hk & Hhome & _ & Hkept).
       change (channel_of {| channels := channels e; notes := ns;
                             next_number := next_number s |} (home n))
         with (channel_of e (home n)).
-      assert (Hfound : existsb (fun m => on_key (home n) (key n) m && is_kept m)
-                         (notes e) = true).
-      { unfold as_in in Hx. destruct (now n); [| | discriminate];
-          (destruct (existsb (fun m => _ && is_held m) (notes e)); [discriminate |]);
-          (destruct (existsb (fun m => _ && is_kept m) (notes e));
-            [reflexivity | discriminate]). }
-      apply existsb_found in Hfound. destruct Hfound as (m & Hme & Hm').
-      apply andb_prop in Hm' as [Hkey Hk]. apply andb_prop in Hkey as [Hline _].
-      apply same_line_is in Hline. rewrite Hline. apply (He m Hme).
-      unfold is_kept in Hk. destruct (now m); congruence.
+      rewrite <- Hhome. exact (He k Hk Hkept).
   - intros p (Hiff & Hknown).
     assert (Told : forall ls p0, exists p1,
       obey_all p0 (map (fun l => Moves l (channel_of e l)) ls) = Some p1 /\
@@ -1044,31 +1089,17 @@ Qed.
 (** After a jump a note goes on only if its key or its pedal is down there. *)
 Theorem after_a_jump_nothing_hangs : forall e s n,
   In n (notes (snd (take_up e s))) ->
-  (exists left, now n = Falling left) \/
+  (exists remains, now n = Falling remains) \/
   exists m, In m (notes e) /\ home m = home n /\ key m = key n /\ now m = now n.
 Proof.
   intros e s n. unfold take_up.
   pose proof (turn_all_in (as_in e) (notes s) n) as Hin.
   destruct (turn_all (as_in e) (notes s)) as [orders ns]. cbn [snd notes] in *.
-  intros H. destruct (Hin H) as (n0 & l & _ & -> & Hl).
-  cbn [with_life now home key].
-  destruct Hl as [Hl | (left & -> & _)]; [| left; exists left; reflexivity].
-  assert (Search : forall f : note -> bool, (forall m, f m = true -> now m = l) ->
-    existsb (fun m => on_key (home n0) (key n0) m && f m) (notes e) = true ->
-    exists m, In m (notes e) /\ home m = home n0 /\ key m = key n0 /\ now m = l).
-  { intros f Hf Hs. apply existsb_found in Hs. destruct Hs as (m & Hm & Hs).
-    apply andb_prop in Hs as [Hkey Hs]. apply andb_prop in Hkey as [Hline Hkey].
-    apply same_line_is in Hline. apply Nat.eqb_eq in Hkey.
-    exists m. split; [exact Hm | split; [symmetry; exact Hline |]].
-    split; [symmetry; exact Hkey | exact (Hf m Hs)]. }
-  unfold as_in in Hl.
-  destruct (now n0) as [| | left]; [| | left; exists left; congruence]; right;
-    (destruct (existsb (fun m => _ && is_held m) (notes e)) eqn:Eh;
-      [injection Hl as <-; apply (Search is_held); [| exact Eh];
-        intros m; unfold is_held; destruct (now m); congruence |]);
-    (destruct (existsb (fun m => _ && is_kept m) (notes e)) eqn:Ek;
-      [injection Hl as <-; apply (Search is_kept); [| exact Ek];
-        intros m; unfold is_kept; destruct (now m); congruence | discriminate]).
+  intros H. destruct (Hin H) as (n0 & _ & Hl).
+  pose proof (becomes_same _ _ _ Hl) as (_ & -> & -> & _).
+  destruct (now n) as [| | remains] eqn:Enow; [| | left; exists remains; reflexivity];
+    right; (apply becomes_stays in Hl; [| congruence]); destruct Hl as [Hl _];
+    rewrite Enow in Hl; (apply as_in_finds; [exact Hl | discriminate]).
 Qed.
 
 Theorem a_stop_stops_everything : forall s, notes (snd (stop_all s)) = [].
@@ -1090,10 +1121,11 @@ Proof.
   cbn [answer]. cbv zeta.
   pose proof (turned_notes (lifted (pedal (channel_of s1 l)) (on_key l k)) s1) as E.
   destruct (turned _ s1) as [orders s2]. cbn [snd] in *. rewrite E.
-  intros Hn Hhome Hkey Hnow. apply turn_all_in in Hn.
-  destruct Hn as (n0 & x & _ & -> & Hx). cbn [with_life now home key] in *. subst x.
-  destruct Hx as [Hx | (left & Ex & _)]; [| discriminate].
-  unfold lifted in Hx. destruct (now n0); [| discriminate | discriminate].
+  intros Hn Hhome Hkey Hnow. apply turn_all_in in Hn. destruct Hn as (n0 & _ & Hx).
+  pose proof (becomes_same _ _ _ Hx) as (_ & Eh & Ek & _).
+  rewrite Eh in Hhome. rewrite Ek in Hkey.
+  apply becomes_stays in Hx; [| congruence]. destruct Hx as [Hx _].
+  rewrite Hnow in Hx. unfold lifted in Hx. destruct (now n0); [| discriminate | discriminate].
   unfold on_key in Hx. rewrite Hhome, Hkey, same_line_itself, Nat.eqb_refl in Hx.
   cbn [andb] in Hx. destruct (pedal (channel_of s1 l)); discriminate.
 Qed.
@@ -1106,10 +1138,10 @@ Proof.
   pose proof (turned_notes (lifted (pedal (channel_of s1 l))
                               (fun n => same_line l (home n))) s1) as E.
   destruct (turned _ s1) as [orders s2]. cbn [snd] in *. rewrite E.
-  intros Hn Hhome Hnow. apply turn_all_in in Hn.
-  destruct Hn as (n0 & x & _ & -> & Hx). cbn [with_life now home] in *. subst x.
-  destruct Hx as [Hx | (left & Ex & _)]; [| discriminate].
-  unfold lifted in Hx. destruct (now n0); [| discriminate | discriminate].
+  intros Hn Hhome Hnow. apply turn_all_in in Hn. destruct Hn as (n0 & _ & Hx).
+  pose proof (becomes_same _ _ _ Hx) as (_ & Eh & _). rewrite Eh in Hhome.
+  apply becomes_stays in Hx; [| congruence]. destruct Hx as [Hx _].
+  rewrite Hnow in Hx. unfold lifted in Hx. destruct (now n0); [| discriminate | discriminate].
   rewrite Hhome, same_line_itself in Hx.
   destruct (pedal (channel_of s1 l)); discriminate.
 Qed.
@@ -1121,18 +1153,16 @@ Proof.
   cbn [answer]. cbv zeta.
   pose proof (turned_notes (silenced l) s1) as E.
   destruct (turned (silenced l) s1) as [orders s2]. cbn [snd] in *. rewrite E.
-  intros Hn Hhome. apply turn_all_in in Hn.
-  destruct Hn as (n0 & x & _ & -> & Hx). cbn [with_life home] in *.
-  unfold silenced in Hx. rewrite Hhome, same_line_itself in Hx.
-  destruct Hx as [Hx | (left & _ & [Hx | Hx])]; discriminate.
+  intros Hn Hhome. apply turn_all_in in Hn. destruct Hn as (n0 & _ & Hx).
+  pose proof (becomes_same _ _ _ Hx) as (_ & Eh & _). rewrite Eh in Hhome.
+  unfold silenced in Hx. rewrite Hhome, same_line_itself in Hx. exact Hx.
 Qed.
 
 (** ---- A strike ---- *)
 
 (** A strike begins one note for each recording, with the key down. The notes
     that sounded before keep their numbers under the new ones. Of those, none on
-    this key is held any more, and each that shares a class with a new one
-    fades. *)
+    this key is held any more, and none is left in a class of a new one. *)
 Theorem a_strike_begins_its_notes_and_ends_its_class : forall i l k v s n,
   sound_state s ->
   In n (notes (snd (hear i l (Strikes k v) s))) ->
@@ -1140,8 +1170,7 @@ Theorem a_strike_begins_its_notes_and_ends_its_class : forall i l k v s n,
   let recordings := takes i (bank c) (program c) (tuned c k) v in
   if number n <? next_number s then
     (home n = l -> key n = k -> now n <> Held) /\
-    (home n = l -> class n <> 0 -> In (class n) (map its_class recordings) ->
-       now n = Falling (cut_fades i))
+    (home n = l -> class n <> 0 -> ~ In (class n) (map its_class recordings))
   else now n = Held /\ home n = l /\ key n = k /\
        exists r, In r recordings /\ class n = its_class r.
 Proof.
@@ -1165,32 +1194,34 @@ Proof.
   destruct (begin_all l k (tuned c k) v rs (next_number s1)) as [beginning new].
   cbn [snd notes] in *. intros Hn. apply in_app_iff in Hn.
   destruct Hn as [Hn | Hn].
-  - rewrite E2 in Hn. apply turn_all_in in Hn.
-    destruct Hn as (n2 & x2 & Hn2 & -> & Hx2).
-    rewrite E1 in Hn2. apply turn_all_in in Hn2.
-    destruct Hn2 as (n1 & x1 & Hn1 & -> & Hx1).
+  - rewrite E2 in Hn. apply turn_all_in in Hn. destruct Hn as (n2 & Hn2 & Hx2).
+    rewrite E1 in Hn2. apply turn_all_in in Hn2. destruct Hn2 as (n1 & Hn1 & Hx1).
+    pose proof (becomes_same _ _ _ Hx2) as (N2 & L2 & K2 & _).
+    pose proof (becomes_same _ _ _ Hx1) as (N1 & L1 & K1 & _).
     destruct Hs1 as (_ & Hless & _). specialize (Hless n1 Hn1).
-    rewrite Hnum in Hless. cbn [with_life number home key class now] in *.
-    destruct (Nat.ltb_spec (number n1) (next_number s)); [| lia].
-    unfold cut in Hx2. cbn [with_life home class now ends_class] in Hx2. split.
-    + intros Hhome Hkey ->.
-      destruct Hx2 as [Hx2 | (left & Ex & _)]; [| discriminate].
-      destruct (_ && _); [discriminate |]. injection Hx2 as ->.
-      destruct Hx1 as [Hx1 | (left & Ex & _)]; [| discriminate].
-      unfold lifted, on_key in Hx1.
-      rewrite Hhome, Hkey, same_line_itself, Nat.eqb_refl in Hx1. cbn [andb] in Hx1.
+    rewrite Hnum in Hless.
+    destruct (Nat.ltb_spec (number n) (next_number s)); [| lia]. split.
+    + intros Hhome Hkey Hnow.
+      apply becomes_stays in Hx2; [| congruence]. rewrite Hnow in Hx2.
+      destruct Hx2 as [Hx2 _]. unfold cut in Hx2.
+      destruct (_ && _); [discriminate |]. injection Hx2 as Hx2.
+      apply becomes_stays in Hx1; [| congruence]. rewrite Hx2 in Hx1.
+      destruct Hx1 as [Hx1 _]. unfold lifted, on_key in Hx1.
+      rewrite <- L1, <- K1, <- L2, <- K2, Hhome, Hkey in Hx1.
+      rewrite same_line_itself, Nat.eqb_refl in Hx1. cbn [andb] in Hx1.
       destruct (now n1); [destruct (pedal c) | |]; discriminate.
-    + intros Hhome Hclass Hin.
-      assert (Hcut : same_line l (home n1) &&
-                     ends_class (map its_class rs) (with_life n1 x1) = true).
-      { rewrite Hhome, same_line_itself. cbn [andb]. unfold ends_class.
-        cbn [with_life class]. apply andb_true_intro. split.
-        - apply negb_true_iff, Nat.eqb_neq. exact Hclass.
-        - apply existsb_exists. exists (class n1).
+    + intros Hhome Hclass Hin. unfold cut in Hx2.
+      rewrite <- L2, Hhome, same_line_itself in Hx2. cbn [andb] in Hx2.
+      destruct (ends_class (map its_class rs) n2) eqn:Ecut;
+        cbn [becomes In] in Hx2; destruct Hx2 as [<- | []];
+        cbn [with_life cut_short class] in *; [exact (Hclass eq_refl) |].
+      unfold ends_class in Ecut. apply andb_false_iff in Ecut.
+      destruct Ecut as [Ecut | Ecut].
+      * apply negb_false_iff, Nat.eqb_eq in Ecut. exact (Hclass Ecut).
+      * assert (Hyes : existsb (Nat.eqb (class n2)) (map its_class rs) = true).
+        { apply existsb_exists. exists (class n2).
           split; [exact Hin | apply Nat.eqb_refl]. }
-      rewrite Hcut in Hx2.
-      destruct Hx2 as [Hx2 | (left & -> & [Hx2 | Hx2])]; [discriminate | discriminate |].
-      injection Hx2 as <-. reflexivity.
+        congruence.
   - assert (Hin : In (number n) (numbers new)) by (apply in_map; exact Hn).
     rewrite Hnumbers, Hnum in Hin. apply in_seq in Hin.
     destruct (Nat.ltb_spec (number n) (next_number s)); [lia |].
@@ -1204,7 +1235,7 @@ Qed.
 (** No note fades longer than [longest]. *)
 Definition ends_within (longest : nat) (s : state) : Prop :=
   forall n, In n (notes s) ->
-    fades n <= longest /\ forall left, now n = Falling left -> left <= longest.
+    fades n <= longest /\ forall remains, now n = Falling remains -> remains <= longest.
 
 Definition font_within (longest : nat) (i : instruments) : Prop :=
   cut_fades i <= longest /\
@@ -1212,17 +1243,21 @@ Definition font_within (longest : nat) (i : instruments) : Prop :=
 
 Lemma turned_ends : forall f longest s,
   ends_within longest s ->
-  (forall n left, In n (notes s) ->
-     f n = Stays (Falling left) \/ f n = Falls left \/ f n = Is_cut left ->
-     left <= longest) ->
+  (forall n remains, In n (notes s) ->
+     f n = Stays (Falling remains) \/ f n = Falls remains \/ f n = Is_cut remains ->
+     remains <= longest) ->
   ends_within longest (snd (turned f s)).
 Proof.
   intros f longest s Hs Hf m Hm. rewrite turned_notes in Hm.
-  apply turn_all_in in Hm. destruct Hm as (n & x & Hn & -> & Hx).
-  cbn [with_life fades now]. destruct (Hs n Hn) as [Hfades _].
-  split; [exact Hfades |]. intros left ->. apply (Hf n left Hn).
-  destruct Hx as [Hx | (left' & E & Hx)]; [left; exact Hx |].
-  injection E as <-. right. exact Hx.
+  apply turn_all_in in Hm. destruct Hm as (n & Hn & Hx).
+  pose proof (becomes_same _ _ _ Hx) as (_ & _ & _ & ->).
+  destruct (Hs n Hn) as [Hfades _]. split; [exact Hfades |].
+  intros remains Hnow. apply (Hf n remains Hn).
+  destruct (f n) as [x | r | r |]; cbn [becomes In] in Hx; try contradiction;
+    destruct Hx as [<- | []]; cbn [with_life cut_short now] in Hnow.
+  - left. congruence.
+  - right. left. congruence.
+  - right. right. congruence.
 Qed.
 
 Lemma moved_ends : forall longest l c s,
@@ -1232,8 +1267,8 @@ Proof.
   destruct (pedal c); [exact Hs |].
   pose proof (turned_ends (freed l) longest (with_channel s l c) Hs) as H.
   destruct (turned (freed l) (with_channel s l c)) as [orders s2].
-  cbn [snd] in *. apply H. intros n left Hn Hf. destruct (Hs n Hn) as [H1 H2].
-  unfold freed in Hf. destruct (now n) as [| | left'].
+  cbn [snd] in *. apply H. intros n remains Hn Hf. destruct (Hs n Hn) as [H1 H2].
+  unfold freed in Hf. destruct (now n) as [| | rest'].
   - destruct Hf as [Hf | [Hf | Hf]]; discriminate.
   - destruct (same_line l (home n)); destruct Hf as [Hf | [Hf | Hf]];
       try discriminate. injection Hf as <-. exact H1.
@@ -1245,8 +1280,8 @@ Lemma lifted_ends : forall longest down lifts s,
   ends_within longest s -> ends_within longest (snd (turned (lifted down lifts) s)).
 Proof.
   intros longest down lifts s Hs. apply turned_ends; [exact Hs |].
-  intros n left Hn Hf. destruct (Hs n Hn) as [H1 H2]. unfold lifted in Hf.
-  destruct (now n) as [| | left'].
+  intros n remains Hn Hf. destruct (Hs n Hn) as [H1 H2]. unfold lifted in Hf.
+  destruct (now n) as [| | rest'].
   - destruct (lifts n); [destruct down |]; destruct Hf as [Hf | [Hf | Hf]];
       try discriminate. injection Hf as <-. exact H1.
   - destruct Hf as [Hf | [Hf | Hf]]; discriminate.
@@ -1281,18 +1316,155 @@ Proof.
         as [beginning new].
       cbn [snd] in *. intros n Hn. cbn [notes] in Hn. apply in_app_iff in Hn.
       destruct Hn as [Hn | Hn].
-      + apply H2; [| exact Hn]. intros n2 left Hn2 Hf. destruct (H1 n2 Hn2) as [_ H].
+      + apply H2; [| exact Hn]. intros n2 remains Hn2 Hf. destruct (H1 n2 Hn2) as [_ H].
         unfold cut in Hf. destruct (_ && _); destruct Hf as [Hf | [Hf | Hf]];
           try discriminate; injection Hf as Hf; [lia | apply H; exact Hf].
       + destruct (H3 n Hn) as (Hnow & _ & _ & r & Hr & _ & Hfades).
         split; [rewrite Hfades; exact (Hfont _ _ _ _ r Hr) |].
-        intros left E. congruence.
-    - apply turned_ends; [exact Hs1 |]. intros n left Hn Hf.
+        intros remains E. congruence.
+    - apply turned_ends; [exact Hs1 |]. intros n remains Hn Hf.
       destruct (Hs1 n Hn) as [_ H]. unfold silenced in Hf.
       destruct (same_line l (home n)); destruct Hf as [Hf | [Hf | Hf]];
         try discriminate. injection Hf as Hf. apply H. exact Hf.
     - destruct (snd l =? drum_line); [exact Hs1 | apply moved_ends; exact Hs1]. }
   destruct (answer i l m s1). exact G.
+Qed.
+
+Lemma once_same : forall ns a b,
+  NoDup (numbers ns) -> In a ns -> In b ns -> number a = number b -> a = b.
+Proof.
+  intros ns a b. induction ns as [| n ns IH]; intros Honce Ha Hb E; [contradiction |].
+  inversion Honce as [| y ys Hnot Hrest]. subst.
+  destruct Ha as [-> | Ha], Hb as [-> | Hb]; [reflexivity | | | exact (IH Hrest Ha Hb E)].
+  - exfalso. apply Hnot. rewrite E. apply in_map. exact Hb.
+  - exfalso. apply Hnot. rewrite <- E. apply in_map. exact Ha.
+Qed.
+
+(** [m] is what a falling note [n] can have become: it falls on, or it was cut,
+    and then it has no class any more. *)
+Definition falls_on (i : instruments) (remains : nat) (n m : note) : Prop :=
+  (now m = Falling remains /\ class m = class n) \/
+  (now m = Falling (cut_fades i) /\ class n <> 0 /\ class m = 0).
+
+Definition leaves_falling (i : instruments) (f : note -> turn) : Prop :=
+  forall n remains, now n = Falling remains ->
+    f n = Stays (Falling remains) \/ f n = Is_over \/
+    (f n = Is_cut (cut_fades i) /\ class n <> 0).
+
+Lemma turned_falls_on : forall i f s n m remains,
+  leaves_falling i f -> NoDup (numbers (notes s)) ->
+  In n (notes s) -> now n = Falling remains ->
+  In m (notes (snd (turned f s))) -> number m = number n ->
+  falls_on i remains n m.
+Proof.
+  intros i f s n m remains Hf Honce Hn Hnow Hm E. rewrite turned_notes in Hm.
+  apply turn_all_in in Hm. destruct Hm as (n0 & Hn0 & Hx).
+  pose proof (becomes_same _ _ _ Hx) as (E0 & _).
+  assert (n0 = n) as -> by (apply (once_same (notes s)); congruence).
+  destruct (Hf n remains Hnow) as [Hc | [Hc | [Hc Hclass]]]; rewrite Hc in Hx;
+    cbn [becomes In] in Hx; try contradiction; destruct Hx as [<- | []].
+  - left. split; reflexivity.
+  - right. split; [reflexivity | split; [exact Hclass | reflexivity]].
+Qed.
+
+Lemma falls_on_again : forall i r r' n m m',
+  falls_on i r n m -> now m = Falling r' -> falls_on i r' m m' -> falls_on i r n m'.
+Proof.
+  intros i r r' n m m' [[H1 H2] | (H1 & H2 & H3)] Hnow [[H4 H5] | (H4 & H5 & H6)].
+  - left. split; congruence.
+  - right. split; [exact H4 | split; [congruence | exact H6]].
+  - right. split; [congruence | split; [exact H2 | congruence]].
+  - exfalso. exact (H5 H3).
+Qed.
+
+Lemma lifted_leaves : forall i down lifts, leaves_falling i (lifted down lifts).
+Proof. intros i down lifts n r H. unfold lifted. rewrite H. left. reflexivity. Qed.
+
+Lemma freed_leaves : forall i l, leaves_falling i (freed l).
+Proof. intros i l n r H. unfold freed. rewrite H. left. reflexivity. Qed.
+
+Lemma silenced_leaves : forall i l, leaves_falling i (silenced l).
+Proof.
+  intros i l n r H. unfold silenced. rewrite H.
+  destruct (same_line l (home n)); [right; left | left]; reflexivity.
+Qed.
+
+Lemma cut_leaves : forall i l classes, leaves_falling i (cut i l classes).
+Proof.
+  intros i l classes n r H. unfold cut. rewrite H.
+  destruct (same_line l (home n) && ends_class classes n) eqn:E;
+    [right; right | left; reflexivity].
+  split; [reflexivity |]. apply andb_prop in E as [_ E].
+  apply andb_prop in E as [E _]. apply negb_true_iff, Nat.eqb_neq in E. exact E.
+Qed.
+
+(** No message makes a falling note last. Its fade goes on, or another note of
+    its class cuts it, and that happens to a note once. *)
+Theorem a_falling_note_falls_on : forall i l k s n m remains,
+  sound_state s -> In n (notes s) -> now n = Falling remains ->
+  In m (notes (snd (hear i l k s))) -> number m = number n ->
+  falls_on i remains n m.
+Proof.
+  intros i l k s n m remains Hs Hn Hnow. unfold hear.
+  destruct (meet_follows l s Hs) as (Hs1 & _).
+  pose proof (meet_notes l s) as Hsame.
+  destruct (meet l s) as [meeting s1]. cbn [snd] in *. rewrite <- Hsame in Hn.
+  clear Hsame Hs s.
+  assert (Asis : forall s, sound_state s -> In n (notes s) ->
+            In m (notes s) -> number m = number n -> falls_on i remains n m).
+  { intros s2 (Honce & _) Hn2 Hm2 E. left.
+    rewrite (once_same (notes s2) m n Honce Hm2 Hn2 E). split; [exact Hnow | reflexivity]. }
+  assert (Moved : forall c, In m (notes (snd (moved l c s1))) ->
+            number m = number n -> falls_on i remains n m).
+  { intros c. unfold moved. cbv zeta. destruct (pedal c); [exact (Asis s1 Hs1 Hn) |].
+    pose proof (turned_falls_on i (freed l) (with_channel s1 l c) n m remains
+                  (freed_leaves i l) (proj1 Hs1) Hn Hnow) as H.
+    destruct (turned (freed l) (with_channel s1 l c)). exact H. }
+  assert (G : In m (notes (snd (answer i l k s1))) -> number m = number n ->
+              falls_on i remains n m).
+  { unfold answer. cbv zeta. destruct k as [k v | k | | | which' value | | value |
+                                             value | value | low high |];
+      try exact (Moved _); try exact (Asis s1 Hs1 Hn).
+    - unfold struck. cbv zeta. set (c := channel_of s1 l).
+      set (rs := takes i (bank c) (program c) (tuned c k) v).
+      destruct (lifted_follows l (on_key l k) s1 Hs1) as (Hs2 & _).
+      { intros x Hx. apply andb_prop in Hx as [Hx _]. apply same_line_is in Hx.
+        symmetry. exact Hx. }
+      fold c in Hs2.
+      pose proof (turned_falls_on i (lifted (pedal c) (on_key l k)) s1) as Hlift.
+      pose proof (turned_notes (lifted (pedal c) (on_key l k)) s1) as E1.
+      destruct (turned (lifted (pedal c) (on_key l k)) s1) as [lifting s2].
+      cbn [snd] in Hs2, Hlift, E1.
+      pose proof (turned_falls_on i (cut i l (map its_class rs)) s2) as Hcut.
+      pose proof (turned_notes (cut i l (map its_class rs)) s2) as E2.
+      destruct (turned (cut i l (map its_class rs)) s2) as [cutting s3].
+      cbn [snd] in Hcut, E2.
+      pose proof (begin_all_numbers l k (tuned c k) v rs (next_number s1)) as Hnew.
+      destruct (begin_all l k (tuned c k) v rs (next_number s1)) as [beginning new].
+      cbn [snd notes] in *. intros Hm E. apply in_app_iff in Hm.
+      destruct Hm as [Hm | Hm].
+      + pose proof Hm as Hback. rewrite E2 in Hback. apply turn_all_in in Hback.
+        destruct Hback as (n2 & Hn2 & Hx2).
+        apply becomes_same in Hx2. destruct Hx2 as (N2 & _).
+        assert (H1 : falls_on i remains n n2).
+        { apply (Hlift n n2 remains (lifted_leaves _ _ _) (proj1 Hs1) Hn Hnow Hn2).
+          congruence. }
+        assert (Hfall : exists r, now n2 = Falling r)
+          by (destruct H1 as [[H1 _] | (H1 & _)]; eexists; exact H1).
+        destruct Hfall as (r & Hr).
+        apply (falls_on_again i remains r n n2 m H1 Hr).
+        exact (Hcut n2 m r (cut_leaves _ _ _) (proj1 Hs2) Hn2 Hr Hm N2).
+      + exfalso. assert (Hin : In (number m) (numbers new)) by (apply in_map; exact Hm).
+        rewrite Hnew in Hin. apply in_seq in Hin.
+        destruct Hs1 as (_ & Hless & _). specialize (Hless n Hn). lia.
+    - exact (turned_falls_on i _ s1 n m remains (lifted_leaves _ _ _)
+               (proj1 Hs1) Hn Hnow).
+    - exact (turned_falls_on i _ s1 n m remains (lifted_leaves _ _ _)
+               (proj1 Hs1) Hn Hnow).
+    - exact (turned_falls_on i _ s1 n m remains (silenced_leaves _ _)
+               (proj1 Hs1) Hn Hnow).
+    - destruct (snd l =? drum_line); [exact (Asis s1 Hs1 Hn) | exact (Moved _)]. }
+  destruct (answer i l k s1). exact G.
 Qed.
 
 (** With every key lifted and every pedal up, the last note is over after the
@@ -1306,11 +1478,11 @@ Proof.
   intros longest s (_ & _ & Hkept) Hends Hheld Hup. unfold pass.
   rewrite turned_notes.
   assert (Hall : forall n, In n (notes s) -> faded longest n = Is_over).
-  { intros n Hn. unfold faded. destruct (now n) as [| | left] eqn:E.
+  { intros n Hn. unfold faded. destruct (now n) as [| | remains] eqn:E.
     - contradiction (Hheld n Hn E).
     - specialize (Hkept n Hn E). rewrite Hup in Hkept. discriminate.
-    - destruct (Hends n Hn) as [_ H]. specialize (H left E).
-      destruct (Nat.leb_spec left longest); [reflexivity | lia]. }
+    - destruct (Hends n Hn) as [_ H]. specialize (H remains E).
+      destruct (Nat.leb_spec remains longest); [reflexivity | lia]. }
   revert Hall. generalize (notes s) as ns. intros ns Hall.
   induction ns as [| n ns IH]; [reflexivity |].
   cbn [turn_all]. rewrite (Hall n (or_introl eq_refl)).

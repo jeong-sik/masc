@@ -11,6 +11,7 @@ Print Assumptions a_lifted_key_is_not_held.
 Print Assumptions lifting_all_holds_none.
 Print Assumptions silencing_a_line_leaves_nothing_on_it.
 Print Assumptions every_fade_has_a_limit.
+Print Assumptions a_falling_note_falls_on.
 Print Assumptions after_the_last_key_it_is_quiet.
 Print Assumptions a_moment_is_a_state.
 Print Assumptions a_moment_has_the_channels_of_the_song.

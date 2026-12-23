@@ -110,11 +110,6 @@ let reject_block t index = replace_block t index (Invalid_block Oversize)
 let finish_message t terminal = { t with stream_phase = Terminal terminal }
 let completed t = List.rev t.completed_rev
 
-let stream_start_is_tool ~index ~content_type ~tool_id ~tool_name =
-  Agent_core.Llm_provider.Streaming.sse_event_is_deliverable_progress_signal
-    (Agent_core.Types.ContentBlockStart
-       { index; content_type; tool_id; tool_name })
-
 (* [chunks] already holds [chunk]; [chunk] counts toward the wire cap. *)
 let add_media_chunk (t : t) ~index ~media_type ~chunks ~encoded_bytes chunk =
   let encoded_bytes =
@@ -156,7 +151,7 @@ let on_event t (evt : Agent_core.Types.sse_event) =
   match evt with
   | Agent_core.Types.ContentBlockStart { index; content_type; tool_id; tool_name }
     when t.stream_phase = Accepting_content
-         && stream_start_is_tool ~index ~content_type ~tool_id ~tool_name ->
+         && Keeper_chat_agent_core_stream_bridge.stream_start_is_tool ~index ~content_type ~tool_id ~tool_name ->
       Updated (replace_block t index (Invalid_block Tool_block))
   | Agent_core.Types.ContentBlockDelta
       { index; delta = Agent_core.Types.MediaDelta { media_type; source } } ->

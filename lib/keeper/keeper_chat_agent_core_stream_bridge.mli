@@ -98,3 +98,12 @@ val terminal_text_scope : state -> int option
 (** The accumulator-owned stream scope whose terminal provider message
     actually emitted text. Missing text or a newer uncompleted scope leaves
     this unknown; provider message IDs are not used as round identities. *)
+
+val stream_start_is_tool :
+  index:int ->
+  content_type:string ->
+  tool_id:string option ->
+  tool_name:string option ->
+  bool
+(** Whether the content block that starts here is a tool call a consumer can
+    follow, by the rule the provider stream applies. *)

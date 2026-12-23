@@ -1651,8 +1651,11 @@ let run_host_cycle m e (port : host_port) =
     holder=(match e.package.state_storage with
       | Persistent -> Lane_addon_host_delivery.Installation (installation_id e)
       | Ephemeral -> Lane_addon_host_delivery.Instance e.instance_id);
-    authority=`Assoc ["configuration", Option.fold ~none:`Null ~some:configuration_owner_json e.configuration;
-      "source_access", Lane_addon_sources.access_to_json e.source_access; "binding", e.binding];
+    (* Sorted as the declaration's revision is: reordering [binding] keys
+       leaves the declaration as it was. *)
+    authority=Yojson.Safe.sort (`Assoc [
+      "configuration", Option.fold ~none:`Null ~some:configuration_owner_json e.configuration;
+      "source_access", Lane_addon_sources.access_to_json e.source_access; "binding", e.binding]);
   } in
   let owner = current_owner () in
   let not_allowed reason = Deliver (`Assoc ["status", `String "not_allowed"; "reason", `String reason]) in

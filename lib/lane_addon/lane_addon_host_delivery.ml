@@ -46,7 +46,8 @@ let holder_to_json = function
   | Instance id -> `List [`String "instance"; `String id]
 (* Where the links of [owner] live. An installation outlives its declaration's
    edits, so its address names the authority too: a request listed again under
-   changed grants is read again instead of being refused for its old link. *)
+   a changed declaration is read again instead of being refused for its old
+   link. *)
 let address owner = match owner.holder with
   | Installation _ -> Yojson.Safe.to_string (`List [
       `String "host-delivery"; holder_to_json owner.holder; owner.authority])

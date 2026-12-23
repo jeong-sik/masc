@@ -200,13 +200,14 @@ let test_a_link_is_not_followed () =
 let test_unknown_files_are_named () =
   with_place (fun place ->
     put place.config_root "runtime.toml.before-change" "old";
-    put place.config_root "keepers/alpha.toml.bak" "old";
+    put place.config_root "groups/lab.toml.bak" "old";
+    put place.config_root "keepers/alpha.memory-log.jsonl" "";
     put place.config_root "candle.toml.lock" "";
-    let receipt = captured place [ Item.Keepers ] in
+    let receipt = captured place [ Item.Groups; Item.Keepers ] in
     Alcotest.check
       names
-      "named, and lock files are not"
-      [ "keepers/alpha.toml.bak"; "runtime.toml.before-change" ]
+      "named; a lock file and a Keeper's records are not"
+      [ "groups/lab.toml.bak"; "runtime.toml.before-change" ]
       (List.sort String.compare (left_out receipt Bundle.Not_recognized)))
 ;;
 

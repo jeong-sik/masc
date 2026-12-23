@@ -133,8 +133,17 @@ let names_in ~root directory =
 
 let toml_suffix = Config_dir_resolver.keeper_toml_suffix
 
-(* [owner_by_name] is asked before the file is opened, [judge] after. *)
-let read_toml_folder ?(owner_by_name = fun (_ : string) -> Ok Operators) ~root ~judge directory =
+let not_recognized path = Left_out { path; reason = Not_recognized }
+
+(* [owner_by_name] is asked before the file is opened, [judge] after. [beside]
+   is what a name that is no declaration counts as. *)
+let read_toml_folder
+      ?(owner_by_name = fun (_ : string) -> Ok Operators)
+      ?(beside = not_recognized)
+      ~root
+      ~judge
+      directory
+  =
   let shown name = Filename.basename directory ^ "/" ^ name in
   let* names = names_in ~root directory in
   let* found =
@@ -144,7 +153,7 @@ let read_toml_folder ?(owner_by_name = fun (_ : string) -> Ok Operators) ~root ~
         then Ok Bookkeeping
         else (
           match Filename.chop_suffix_opt ~suffix:toml_suffix name with
-          | None -> Ok (Left_out { path = shown name; reason = Not_recognized })
+          | None -> Ok (beside (shown name))
           | Some stem ->
             let persons_own = Left_out { path = shown name; reason = Persons_own } in
             let* owner = owner_by_name stem in
@@ -198,10 +207,7 @@ let read_packages ~root ~read_package directory =
         | Exact_kind (Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK)
         | Exact_missing
         | Exact_unknown ->
-          Ok
-            [ Left_out
-                { path = Filename.basename directory ^ "/" ^ name; reason = Not_recognized }
-            ])
+          Ok [ not_recognized (Filename.basename directory ^ "/" ^ name) ])
       names
   in
   Ok (reading_of_found (List.concat found))
@@ -315,10 +321,13 @@ let read_prompt_overrides ~masc_root =
       refused Item.Prompt_overrides name (Prompt_override_persistence.error_to_string error))
 ;;
 
+(* Each Keeper's Memory and conversation files lie beside its declaration:
+   records, which stay here, under names that can be a person's. *)
 let read_keepers ~config_root ~keepers_dir =
   read_toml_folder
     ~root:config_root
     ~owner_by_name:owner_of_keeper
+    ~beside:(fun (_ : string) -> Bookkeeping)
     ~judge:(fun ~name ~stem content ->
       if not (Keeper_config.validate_name stem)
       then Error (refused Item.Keepers name "the file name is not a Keeper name")

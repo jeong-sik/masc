@@ -1,0 +1,56 @@
+/* The Models screen: the accounts on the right, and the jobs MASC runs by itself. */
+
+.mdl-service-list { display: grid; gap: var(--sp-3); }
+.mdl-accounts { display: flex; flex-direction: column; gap: var(--sp-1); }
+
+.mdl-account {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-inline: calc(-1 * var(--sp-2));
+  padding: var(--sp-1) 0 var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-md);
+}
+.mdl-account[data-off="true"] .mdl-account-name { color: var(--fg-3); }
+
+.mdl-account-line { display: flex; align-items: center; gap: var(--sp-2); min-block-size: 26px; padding-inline-end: var(--sp-2); }
+.mdl-account-no { min-inline-size: 1ch; color: var(--fg-3); font-size: var(--fs-12); }
+/* A long sentence beside a short name breaks itself, not the name. */
+.mdl-account-name { flex: 0 0 auto; max-inline-size: 60%; margin-inline-end: auto; font-weight: 600; overflow-wrap: anywhere; }
+.mdl-account-state { color: var(--fg-3); font-size: var(--fs-12); text-align: end; }
+.mdl-account-when { margin-inline-end: var(--sp-1); color: var(--fg-3); white-space: nowrap; }
+.mdl-account .mdl-dot[data-tone="rest"] ~ .mdl-account-state { color: var(--warn-fg); }
+.mdl-account .mdl-dot[data-tone="bad"] ~ .mdl-account-state { color: var(--err-fg); }
+/* What is said of an account stands under its name. */
+.mdl-account > :is(.mdl-usages, .mdl-hint) { margin-inline: calc(8px + var(--sp-2)) var(--sp-2); }
+.mdl-account--numbered > :is(.mdl-usages, .mdl-hint) { margin-inline-start: calc(1ch + var(--sp-2) + 8px + var(--sp-2)); }
+
+/* The same widths in every card, so the bars can be compared by eye. */
+.mdl-usages { display: grid; grid-template-columns: minmax(3em, max-content) minmax(32px, 1fr) minmax(4.6em, max-content) minmax(8.2em, max-content); gap: 2px var(--sp-2); color: var(--fg-3); font-size: var(--fs-11); }
+.mdl-usage { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.mdl-usage[data-kind="balance"] > :last-child { grid-column: 2 / -1; }
+.mdl-bar { block-size: 4px; border-radius: var(--radius-pill); background: var(--bg-4); overflow: hidden; }
+.mdl-bar > span { display: block; block-size: 100%; border-radius: inherit; background: var(--fg-3); }
+.mdl-usage[data-level="high"] .mdl-bar > span { background: var(--warn); }
+.mdl-usage-part, .mdl-usage-back { text-align: end; }
+
+.mdl-aside { display: flex; flex-direction: column; gap: var(--sp-1); padding-block-start: var(--sp-2); border-block-start: 1px solid var(--line-1); }
+.mdl-aside h4 { color: var(--fg-3); font-size: var(--fs-12); font-weight: 400; }
+
+/* ── Internal jobs ── */
+.mdl-job { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); align-items: center; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); }
+.mdl-job + .mdl-job { border-block-start: 1px solid var(--line-1); }
+/* With a sentence under the steps, the name stays next to the steps. */
+.mdl-job:has(.mdl-job-body > * + *) { align-items: start; }
+.mdl-job h3 { font-size: var(--fs-13); font-weight: 600; }
+.mdl-job[data-off="true"] h3 { color: var(--fg-3); }
+.mdl-job-body { display: flex; flex-direction: column; gap: var(--sp-2); min-inline-size: 0; }
+
+@container models (max-width: 940px) {
+  /* The cards differ in height, so they run down the columns and leave no holes between them. */
+  .mdl-service-list { display: block; columns: 320px 2; column-gap: var(--sp-3); }
+  .mdl-service-list > .mdl-card { break-inside: avoid; margin-block-end: var(--sp-3); }
+}
+@container models (max-width: 640px) {
+  .mdl-job { grid-template-columns: minmax(0, 1fr); padding-inline: var(--sp-3); }
+}

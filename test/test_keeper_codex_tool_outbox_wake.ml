@@ -135,6 +135,46 @@ let test_wake_carries_the_receipt_origin () =
     check int "a second notify of the same receipt adds no row" 1
       (List.length (pending config)))
 
+let test_confirmed_receipts_define_every_lookup () =
+  let module Outbox = Keeper_client_tool_outbox in
+  with_workspace (fun config _ _ ->
+    let producer =
+      get (Outbox.host_producer ~base_path:config.Workspace.base_path ~keeper_name
+        ~runtime_label:"fixture" ~turn_count:1
+        ~origin:(Keeper_continuation_channel.unrouted "fixture"))
+    in
+    let send invocation_index call_id =
+      get (Outbox.retain_host_result_with_delivery producer ~invocation_index ~call_id
+        ~tool_name:"Execute" ~arguments:Outbox.Unknown ~response:(`String call_id))
+      |> Outbox.mark_response_sent
+    in
+    send 1 "confirmed";
+    send 2 "unconfirmed";
+    let frontier = Outbox.close_delivery_frontier producer in
+    let ids = Outbox.receipt_ids frontier in
+    check (list string) "host and reloaded snapshot order agree" ids
+      (Outbox.receipt_ids (snapshot config));
+    let filtered = Outbox.retain_confirmed_calls frontier ~call_ids:["confirmed"] in
+    let call snapshot receipt_id =
+      Option.map (fun (row : Outbox.Summary.t) -> row.call_id)
+        (Outbox.receipt_summary snapshot ~receipt_id)
+    in
+    let only_id = function [id] -> id | _ -> fail "expected one receipt" in
+    let confirmed = only_id (Outbox.receipt_ids filtered) in
+    let unconfirmed = only_id (List.filter (fun id -> not (String.equal id confirmed)) ids) in
+    check (option string) "confirmation kept the intended call" (Some "confirmed")
+      (call filtered confirmed);
+    check bool "no membership outside the filtered snapshot" false
+      (Outbox.contains_receipt filtered ~receipt_id:unconfirmed);
+    check (option string) "no summary" None (call filtered unconfirmed);
+    check bool "no origin" true
+      (Result.is_error (Outbox.receipt_origin filtered ~receipt_id:unconfirmed));
+    get (Outbox.acknowledge filtered);
+    check (list string) "ACK kept the unconfirmed call" [unconfirmed]
+      (Outbox.receipt_ids (snapshot config));
+    check (option string) "the original frontier is immutable" (Some "unconfirmed")
+      (call frontier unconfirmed))
+
 let test_failed_turn_can_be_notified_again () =
   with_workspace (fun config _ _ ->
     retain config (receipt "turn-1");
@@ -598,6 +638,8 @@ let () =
         test_receipt_carrier_has_independent_held_identity;
       test_case "restart discovery is durable and deduplicated" `Quick test_restart_discovers_and_deduplicates;
       test_case "the wake carries the receipt's origin" `Quick test_wake_carries_the_receipt_origin;
+      test_case "confirmed calls restrict lookup and ACK together" `Quick
+        test_confirmed_receipts_define_every_lookup;
       test_case "provider failure retries result delivery until exact ACK" `Quick test_failed_turn_can_be_notified_again;
       test_case "turn entry reads the outbox once for all rows" `Quick test_turn_entry_reads_the_outbox_once;
       test_case "paused owner is preserved" `Quick test_paused_owner_keeps_its_result;

@@ -29,6 +29,7 @@
   keeper_latched_reason
   keeper_event_stimulus
   keeper_event_queue_encoding
+  keeper_event_queue_fields
   keeper_event_queue_identity
   keeper_event_queue_wire
   keeper_event_queue
@@ -57,6 +58,7 @@
   keeper_schedule_binding
   keeper_event_stimulus
   keeper_event_queue_encoding
+  keeper_event_queue_fields
   keeper_event_queue_identity
   keeper_event_queue_wire
   keeper_event_queue_quarantine

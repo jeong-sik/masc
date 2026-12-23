@@ -1,4 +1,5 @@
 open Keeper_event_stimulus
+open Keeper_event_queue_fields
 
 let board_stimulus_kind_to_string = function
   | Post_created -> "post_created"
@@ -126,59 +127,6 @@ let board_stimulus_fields board =
     ]
   | Reaction_changed reaction -> board_reaction_change_fields reaction
   | Vote_cast vote -> board_vote_change_fields vote
-
-let assoc_fields ~context = function
-  | `Assoc fields -> Ok fields
-  | _ -> Error (Printf.sprintf "%s must be a JSON object" context)
-
-let required_field ~context name fields =
-  match List.assoc_opt name fields with
-  | Some value -> Ok value
-  | None -> Error (Printf.sprintf "%s missing required field %s" context name)
-
-let optional_field name fields =
-  match List.assoc_opt name fields with
-  | Some `Null | None -> None
-  | Some value -> Some value
-
-let string_of_json ~context = function
-  | `String value -> Ok value
-  | _ -> Error (Printf.sprintf "%s must be a string" context)
-
-let bool_of_json ~context = function
-  | `Bool value -> Ok value
-  | _ -> Error (Printf.sprintf "%s must be a boolean" context)
-
-let float_of_json ~context = function
-  | `Float value -> Ok value
-  | `Int value -> Ok (float_of_int value)
-  | _ -> Error (Printf.sprintf "%s must be a number" context)
-
-let optional_string_field ~context name fields =
-  match optional_field name fields with
-  | None -> Ok None
-  | Some json ->
-    let* value = string_of_json ~context:(context ^ "." ^ name) json in
-    Ok (Some value)
-
-let optional_float_field ~context name fields =
-  match optional_field name fields with
-  | None -> Ok None
-  | Some json ->
-    let* value = float_of_json ~context:(context ^ "." ^ name) json in
-    Ok (Some value)
-
-let string_field ~context name fields =
-  let* json = required_field ~context name fields in
-  string_of_json ~context:(context ^ "." ^ name) json
-
-let bool_field ~context name fields =
-  let* json = required_field ~context name fields in
-  bool_of_json ~context:(context ^ "." ^ name) json
-
-let float_field ~context name fields =
-  let* json = required_field ~context name fields in
-  float_of_json ~context:(context ^ "." ^ name) json
 
 let payload_to_yojson = function
   | Board_signal board ->

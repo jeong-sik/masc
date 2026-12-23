@@ -1,21 +1,13 @@
-// node compare.mjs <music-rules.js> <answers.jsonl>: the file that the page
-// loads must answer every question as the OCaml functions did.
+// node compare.mjs <answers.jsonl>: the module that the page loads must answer
+// every question as the OCaml functions did.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createContext, runInContext } from 'node:vm'
-
-const [rules, answers] = process.argv.slice(2)
-// An empty world, as in the audio thread: no process, no require, no window.
-const thread = createContext({})
-runInContext(readFileSync(rules, 'utf8'), thread, { filename: rules })
-const { musicRules } = thread
-// Arrays of that world have another prototype, so compare what they hold.
-const same = (got, want, line) => assert.equal(JSON.stringify(got), JSON.stringify(want), line)
+import { musicRules } from './music-rules.mjs'
 
 let played = 0
 let refused = 0
 let named = 0
-for (const line of readFileSync(answers, 'utf8').trimEnd().split('\n')) {
+for (const line of readFileSync(process.argv[2], 'utf8').trimEnd().split('\n')) {
   const { asked, start, answers } = JSON.parse(line)
   const player = musicRules.start(asked, start)
   if (answers === null) {
@@ -25,8 +17,8 @@ for (const line of readFileSync(answers, 'utf8').trimEnd().split('\n')) {
   }
   assert.equal(player.refused, undefined, line)
   for (const [frames, pieces, place] of answers) {
-    same(player.play(frames), pieces, line)
-    same(player.place(), place, line)
+    assert.deepEqual(player.play(frames), pieces, line)
+    assert.deepEqual(player.place(), place, line)
     named += pieces.length
   }
   played += 1

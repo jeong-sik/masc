@@ -1211,8 +1211,9 @@ timed advert or campaign rests on that channel for `timed_rest_seconds`
 ### Comparing the clock with its model
 
 The station clock is moving to a decision proved in Rocq (RFC #60381). Publish
-with `--decide <path to masc-radio-decide>` to compare the two first. What airs
-does not change. In each channel's tick, once what had to end has ended and before
+with `--decide <path to masc-radio-decide>` to compare the two first. The
+installer [puts a copy into the package](#recording-search-and-selection-binary).
+What airs does not change. In each channel's tick, once what had to end has ended and before
 anything new starts, the worker reads the channel's state. After the tick it
 asks `masc-radio-decide` about that state, and appends one JSON line to
 `clock-shadow.jsonl` in the state folder whenever the clock's choice or the
@@ -1231,8 +1232,8 @@ another question. While a program starts, the worker records the answer as
 missing without waiting. A program that names other keys on its first line is
 never asked.
 
-Set `STATE` to the station's state folder and use the same executable. The report
-reads the file through its length at open. It sends no requests to the station.
+Set `STATE` to the station's state folder and use the `masc-radio-decide` in the
+installed package. The report reads the file through its length at open. It sends no requests to the station.
 
 ```sh
 masc-radio-decide --report "$STATE/clock-shadow.jsonl"
@@ -1272,11 +1273,15 @@ Run a report from the same package revision when judging a recorded run.
 
 ### Recording search and selection binary
 
-Pass `--recording <path to masc-radio-recording>` when publishing (or starting
-the worker directly) to pin the `masc-radio-recording` executable. When omitted,
-the worker looks for it on `PATH`. Its verdict is code extracted from Rocq. The
-part that reads a title, such as finding the mark of a live or karaoke version,
-is handwritten OCaml.
+Pass `--recording <path to masc-radio-recording>` when publishing. The installer
+asks the program for its key names, refuses one built from another version, and
+puts a copy into the package. A later build elsewhere does not change the
+running station, and an older package comes back with its own copy. `--decide`
+works the same way. When `--recording` is omitted, or the worker is started
+directly without it, the worker looks for the program on `PATH`.
+
+Its verdict is code extracted from Rocq. The part that reads a title, such as
+finding the mark of a live or karaoke version, is handwritten OCaml.
 
 The program plans the catalogue searches for a YouTube track and says which
 Apple Music or Spotify result is the same recording. It also picks the YouTube
@@ -1284,9 +1289,9 @@ video of an Apple Music or Spotify track and the song of an Apple Music
 storefront. Nothing takes its place while it is missing or does not answer. A
 YouTube track then gets no recording at all, and a catalogue track only those
 that were answered for. Both are tried again after 15 minutes, and a storefront
-is asked about again at the next request. Install the program and the worker of
-the same release together: the worker does not use a program that knows other
-names, and says so in its log.
+is asked about again at the next request. Build the program from the commit you
+publish: the worker does not use a program that knows other names, and says so
+in its log.
 
 The worker starts the program with itself and logs an error if it cannot run.
 `/health` says whether it runs, under `"recording_decider"`.

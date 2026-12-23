@@ -13,7 +13,7 @@ import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
 import { reloadScopeNotice } from '../settings/types'
-import { keeperCategoryTitle, keeperFieldCopy } from './keeper-config-copy'
+import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy } from './keeper-config-copy'
 import { changedKeeperField, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
 import './keeper-config-sections.css'
 
@@ -259,7 +259,7 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
   const foldedFields: ConfigFieldSpec[] = []
   for (const field of active.fields) {
     const promoted = isKeeperFieldCustomized(field, defaultsOpen ? undefined : drafts[field.full_key])
-    if (promoted) openFields.push(field)
+    if (promoted || field.full_key === INSTRUCTIONS_FIELD) openFields.push(field)
     else foldedFields.push(field)
   }
 

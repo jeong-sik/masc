@@ -9,7 +9,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import { fetchGateConnectorsGql } from '../../api/gate-connectors-read'
 import { resourceCache } from '../../core/resource-cache'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
-import { RoutedScreen } from '../../test-support/routed-screen'
+import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperMessengerCard } from './keeper-messenger-card'
 
@@ -344,7 +344,7 @@ describe('KeeperMessengerCard', () => {
     const view = render(
       html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`,
     )
-    fireEvent.click(view.getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('sangsu', 'connections')
 
     const connections = view.container.querySelector('.kp-grid-2.kp-config-connections')
     expect(connections).not.toBeNull()

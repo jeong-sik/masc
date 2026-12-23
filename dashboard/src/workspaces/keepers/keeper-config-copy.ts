@@ -1,12 +1,36 @@
 import type { ConfigCategorySpec, ConfigFieldSpec } from '../../api/config-schema'
 import { currentUiLang, resolveCopy } from '../../lib/copy'
+import { KEEPER_ORDER_FIELD } from './keeper-config-value'
+
+// What a person opens a Keeper's settings for, first. The model order has a
+// card of its own, where a press is saved at once, and the server also sends
+// workspace categories that hold nothing for a Keeper.
+const CATEGORY_ORDER = ['keepers_autonomy', 'sandbox_infra', 'runtime_providers', 'economy_connectors', 'observability_ops']
+export const INSTRUCTIONS_FIELD = 'keeper.instructions'
+
+const placeOf = (category: ConfigCategorySpec): number => {
+  const place = CATEGORY_ORDER.indexOf(category.id)
+  return place < 0 ? CATEGORY_ORDER.length : place
+}
+
+/** The groups the Keeper settings draw, in the order it draws them, with the instructions at the top. */
+export function keeperSettingsCategories(categories: readonly ConfigCategorySpec[]): readonly ConfigCategorySpec[] {
+  return categories
+    .map((category) => {
+      const fields = category.fields.filter((field) => field.full_key !== KEEPER_ORDER_FIELD)
+      const instructions = fields.filter((field) => field.full_key === INSTRUCTIONS_FIELD)
+      return { ...category, fields: [...instructions, ...fields.filter((field) => field.full_key !== INSTRUCTIONS_FIELD)] }
+    })
+    .filter((category) => category.fields.length > 0)
+    .sort((a, b) => placeOf(a) - placeOf(b))
+}
 
 // The server groups Keeper fields under the same headings as workspace
 // settings. Name the narrower choices here without changing those groups.
 export function keeperCategoryTitle(category: ConfigCategorySpec): string {
   switch (category.id) {
     case 'runtime_providers': return resolveCopy({ ko: '컨텍스트', en: 'Context' })
-    case 'keepers_autonomy': return resolveCopy({ ko: '기본 동작', en: 'Behavior' })
+    case 'keepers_autonomy': return resolveCopy({ ko: '기본', en: 'Basics' })
     case 'sandbox_infra': return resolveCopy({ ko: '샌드박스 · 도구', en: 'Sandbox & tools' })
     case 'economy_connectors': return resolveCopy({ ko: '음성 승인', en: 'Voice approval' })
     case 'observability_ops': return resolveCopy({ ko: '추론 통계', en: 'Inference stats' })

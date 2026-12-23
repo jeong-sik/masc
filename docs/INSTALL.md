@@ -424,7 +424,7 @@ an empty slot. Only an operator who can administer the workspace sees it. Press
 - **모델 순서**, which models answer. Left as it is, the Keeper follows the default
   order, which holds the models that setup connected.
 
-Other settings change later in the Keeper's **Config** tab.
+Everything else changes later under **설정** (Settings) in that Keeper.
 
 Open the new Keeper's chat from **Keepers** in the dashboard. In the TUI
 (`masc-tui --base-path "$HOME/masc-workspace"`), press `4` to open **Keepers**, select the Keeper with `↑`/`↓` (`j`/`k`), and press `c`

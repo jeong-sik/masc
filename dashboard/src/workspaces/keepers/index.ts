@@ -11,6 +11,7 @@
  */
 
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import {
   Suspense,
@@ -33,7 +34,7 @@ import {
 import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { currentRoute, isKeeperTimeline, KEEPER_ENTITY_TAB_LABELS, KEEPER_TIMELINE, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
+import { currentRoute, isKeeperTimeline, KEEPER_TIMELINE, keeperScreenCopy, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
@@ -850,6 +851,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 turnStatus=${selectedUnavailable ? 'unreported' : turns.kind}
                 panelId=${panelId}
                 activeTab=${activeTab}
+                query=${route.query}
                 onSelectTab=${handleSelectTab}
                 onLifecycleMutated=${() => void refreshRoster('manual')}
                 onDeleted=${handleDeletedKeeper}
@@ -860,7 +862,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
               <div className="kp-body" id=${panelId} role=${props.entityId ? undefined : 'tabpanel'}
                 aria-labelledby=${props.entityId ? undefined : `${panelId}-tab-${activeTab}`}>
-                <h2 className="sr-only">${KEEPER_ENTITY_TAB_LABELS[activeTab]}</h2>
+                <h2 className="sr-only">${resolveCopy(keeperScreenCopy(activeTab, props.route.query))}</h2>
                 ${activeTab === 'chat' && html`
                   <${KeeperChatTab}
                     key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}

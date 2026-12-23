@@ -1,9 +1,13 @@
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { setUiLang } from '../../lib/copy'
-import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
+import { KEEPER_GROUP_COPY, KEEPER_SEGMENT_COPY, setUiLang } from '../../lib/copy'
+import { currentRoute, keeperScreenCopy, navigate, resetRouterForTests } from '../../routes/router'
 import { KeeperDetailTabs } from './keeper-detail-tabs'
+
+function RoutedTabs(props: Record<string, unknown>) {
+  return html`<${KeeperDetailTabs} ...${props} query=${currentRoute.value.query} />`
+}
 
 describe('Keeper detail navigation', () => {
   beforeEach(() => {
@@ -21,7 +25,7 @@ describe('Keeper detail navigation', () => {
   it('moves a single tab stop across the 5 grouped L1 tabs without navigating until activation', () => {
     const select = vi.fn()
     const view = render(html`
-      <${KeeperDetailTabs} activeTab="config" onSelectTab=${select} panelId="detail" />
+      <${RoutedTabs} activeTab="config" onSelectTab=${select} panelId="detail" />
       <div id="detail"><button>Apply</button></div>
     `)
     const settings = view.getByRole('tab', { name: '설정' })
@@ -50,35 +54,34 @@ describe('Keeper detail navigation', () => {
 
   it('uses the same grouped destination in the compact selector and renders L2 segments for workspace/settings', () => {
     const select = vi.fn()
-    const view = render(html`<${KeeperDetailTabs} activeTab="config" onSelectTab=${select} panelId="detail" />`)
+    const view = render(html`<${RoutedTabs} activeTab="config" onSelectTab=${select} panelId="detail" />`)
     const compact = view.getByRole('combobox') as HTMLSelectElement
     expect(compact.value).toBe('settings')
     expect(compact.getAttribute('aria-controls')).toBe(view.getByRole('tab', { selected: true }).getAttribute('aria-controls'))
 
     const l2Bar = view.getByTestId('keeper-l2-bar')
-    expect(l2Bar.textContent).toContain('Keeper 설정')
-    expect(l2Bar.textContent).toContain('프롬프트')
-    expect(l2Bar.textContent).toContain('외부 연결 · 시크릿')
+    expect(within(l2Bar).getAllByRole('radio').map((option) => option.textContent)).toEqual(['지시문 · 동작', '외부 연결 · 시크릿'])
 
     fireEvent.change(compact, { target: { value: 'workspace' } })
     expect(select).toHaveBeenCalledWith('work-sandbox')
 
-    view.rerender(html`<${KeeperDetailTabs} activeTab="work-sandbox" onSelectTab=${select} panelId="detail" />`)
+    view.rerender(html`<${RoutedTabs} activeTab="work-sandbox" onSelectTab=${select} panelId="detail" />`)
     expect(view.getByTestId('keeper-l2-work-sandbox').getAttribute('aria-checked')).toBe('true')
-    expect(view.getByTestId('keeper-l2-files').getAttribute('aria-checked')).toBe('false')
+    expect(within(view.getByTestId('keeper-l2-bar')).getAllByRole('radio').map((option) => option.textContent))
+      .toEqual(['작업 · 샌드박스', '파일', '받은 프롬프트'])
   })
 
   it('updates labels reactively when switching UI language to English', () => {
     setUiLang('en')
     document.documentElement.dataset.lang = 'en'
-    const view = render(html`<${KeeperDetailTabs} activeTab="prompt" onSelectTab=${vi.fn()} panelId="detail" />`)
-    expect(view.getByRole('tab', { name: 'Settings' }).getAttribute('aria-selected')).toBe('true')
-    expect(view.getByRole('tab', { name: 'Workspace' })).toBeTruthy()
-    expect(view.getByTestId('keeper-l2-connections').textContent).toContain('Connections & Secrets')
+    const view = render(html`<${RoutedTabs} activeTab="prompt" onSelectTab=${vi.fn()} panelId="detail" />`)
+    expect(view.getByRole('tab', { name: 'Settings' })).toBeTruthy()
+    expect(view.getByRole('tab', { name: 'Workspace' }).getAttribute('aria-selected')).toBe('true')
+    expect(view.getByTestId('keeper-l2-prompt').textContent).toBe('Received Prompts')
   })
 
   it('tracks route query.section reactively when navigating between config and connections', async () => {
-    const view = render(html`<${KeeperDetailTabs} activeTab="config" onSelectTab=${vi.fn()} panelId="detail" />`)
+    const view = render(html`<${RoutedTabs} activeTab="config" onSelectTab=${vi.fn()} panelId="detail" />`)
     expect(view.getByTestId('keeper-l2-config').getAttribute('aria-checked')).toBe('true')
     expect(view.getByTestId('keeper-l2-connections').getAttribute('aria-checked')).toBe('false')
 
@@ -95,12 +98,24 @@ describe('Keeper detail navigation', () => {
     expect(view.getByTestId('keeper-l2-connections').getAttribute('aria-checked')).toBe('false')
   })
 
-  it('opens the prompt and the connections page from the switch in the header', async () => {
-    const view = render(html`<${KeeperDetailTabs} activeTab="config" onSelectTab=${vi.fn()} panelId="detail" />`)
+  it('draws no second row over a personal Keeper, whose settings are one screen', async () => {
+    navigate('/keepers/alpha/config?section=connections&scope=personal')
+    const view = render(html`<${RoutedTabs} activeTab="config" onSelectTab=${vi.fn()} panelId="detail" />`)
+    expect(view.queryByTestId('keeper-l2-bar')).toBeNull()
+    expect(keeperScreenCopy('config', currentRoute.value.query)).toBe(KEEPER_GROUP_COPY.settings)
+
+    await act(async () => { navigate('/keepers/alpha/config') })
+    expect(view.getByTestId('keeper-l2-bar')).toBeTruthy()
+    expect(keeperScreenCopy('config', currentRoute.value.query)).toBe(KEEPER_SEGMENT_COPY.config)
+  })
+
+  it('opens the connections page and the received prompts from the bar in the header', async () => {
+    const view = render(html`<${RoutedTabs} activeTab="config" onSelectTab=${vi.fn()} panelId="detail" />`)
     await act(async () => { fireEvent.click(view.getByTestId('keeper-l2-connections')) })
     expect(currentRoute.value.path).toBe('/keepers/alpha/config')
     expect(currentRoute.value.query.section).toBe('connections')
 
+    view.rerender(html`<${RoutedTabs} activeTab="files" onSelectTab=${vi.fn()} panelId="detail" />`)
     await act(async () => { fireEvent.click(view.getByTestId('keeper-l2-prompt')) })
     expect(currentRoute.value.path).toBe('/keepers/alpha/prompt')
     expect(currentRoute.value.query.section).toBeUndefined()

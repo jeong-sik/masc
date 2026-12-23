@@ -54,7 +54,7 @@ describe('the Keeper status sentence', () => {
     // The server words for a turn that retries by itself ask nothing of a person.
     expect(read({ operator_disposition: 'retry_later', operator_disposition_reason: 'transient_runtime_retry' }).next).toBeNull()
     expect(read({ operator_disposition: 'operator_action_required', operator_disposition_reason: 'authorization_refused' }))
-      .toEqual({ tone: 'bad', says: '모델 제공자가 권한을 이유로 요청을 거절했습니다.', next: '「Keeper 설정」에서 다른 모델 순서를 고르세요.' })
+      .toEqual({ tone: 'bad', says: '모델 제공자가 권한을 이유로 요청을 거절했습니다.', next: '「설정」의 「모델 순서」에서 다른 순서를 고르세요.' })
     // A personal Keeper goes by one model, and by no order.
     expect(read({
       ownership: { kind: 'person', ownerAccountId: 'someone' },

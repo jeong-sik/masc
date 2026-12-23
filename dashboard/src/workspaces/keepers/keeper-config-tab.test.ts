@@ -9,7 +9,7 @@ import {
   gqlScheduledAutomationPageData,
   isScheduledAutomationPageRead,
 } from '../../test-support/gate-graphql'
-import { RoutedScreen } from '../../test-support/routed-screen'
+import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -101,6 +101,33 @@ describe('KeeperConfigTab multi-line instructions', () => {
     expect(patchBodies[0]!.changes).toEqual([
       { op: 'set_string', table: 'keeper', key: 'instructions', full_key: 'keeper.instructions', value: EDITED },
     ])
+  })
+
+  it('opens on the instructions, even when this Keeper has none of its own', async () => {
+    resetRouterForTests('/keepers/alpha/config')
+    const field = (full_key: string, type: 'text' | 'string') => ({
+      table: 'keeper', key: full_key.split('.').at(-1), full_key, type, current_value: '', default_value: '',
+      provenance: 'default', value_state: 'inherited', reload_scope: 'next_turn', secret: false, writable: true, description: '',
+    })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
+      if (!url.includes('/api/v1/config/schema')) return json({})
+      // The order of the server's workspace headings.
+      return envelope({
+        target: 'keeper:alpha', keeper: 'alpha', file_exists: true, file_sha256: 'sha-before',
+        categories: [
+          { id: 'runtime_providers', title: 'Providers & Models', field_count: 1, fields: [field('keeper.max_context_override', 'string')] },
+          { id: 'keepers_autonomy', title: 'Keepers & Autonomy', field_count: 2, fields: [field('keeper.group', 'string'), field('keeper.instructions', 'text')] },
+        ],
+      })
+    }))
+
+    const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
+    const editor = await view.findByRole('textbox', { name: /keeper\.instructions/ })
+    expect(view.getAllByRole('textbox')).toEqual([editor])
+    expect(view.getAllByRole('region')[0]!.contains(editor)).toBe(true)
+    expect(view.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['기본', '컨텍스트'])
   })
 })
 
@@ -289,7 +316,7 @@ describe('Keeper connections', () => {
     })
     const { view } = renderAlpha()
     await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
-    for (const name of ['Keeper 설정 (TOML)', '이 Keeper의 예약']) {
+    for (const name of ['지시문 · 동작', '이 Keeper의 예약']) {
       const card = within(view.getByRole('region', { name }))
       expect(card.getByRole('alert').textContent).toContain('응답 시간')
     }
@@ -307,14 +334,14 @@ describe('Keeper connections', () => {
     expect(view.getByLabelText('keeper.max_context_override')).toBe(editor)
     expect(editor.value).toBe('8192')
 
-    fireEvent.click(view.getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('alpha', 'connections')
     await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
     expect(within(view.getByRole('region', { name: 'OAuth 연결 계정 및 도구' })).getByRole('alert').textContent).toContain('응답 시간')
     await retry('연결 다시 읽기')
     expect(document.activeElement).toBe(view.getByRole('heading', { name: 'OAuth 연결' }))
     expect(view.queryByRole('button', { name: '연결 다시 읽기' })).toBeNull()
 
-    fireEvent.click(view.getByTestId('keeper-config-mode-runtime'))
+    openKeeperSettings('alpha')
     expect((view.getByLabelText('keeper.max_context_override') as HTMLInputElement).value).toBe('8192')
     expect(writes).toEqual([])
   })
@@ -376,7 +403,7 @@ describe('Keeper connections', () => {
     disconnect.focus()
     fireEvent.click(disconnect)
     await waitFor(() => expect(reads).toBe(2))
-    const other = view.getByTestId('keeper-config-mode-runtime')
+    const other = view.getByRole('link', { name: '도구 호출 기록' })
     if (!stay) other.focus()
     answer(json({ providers: [{ ...github, attached: false }] }))
     await waitFor(() => expect(disconnect.isConnected).toBe(false))
@@ -719,7 +746,7 @@ describe('KeeperConfigTab categories', () => {
       categories: [category('config', [size]), category('voice', [voice])],
     }) })
     const { view, contextInput, apply } = renderAlpha()
-    const form = within(view.getByRole('region', { name: 'Keeper 설정 (TOML)' }))
+    const form = within(view.getByRole('region', { name: '지시문 · 동작' }))
     const input = await contextInput() as HTMLInputElement
     expect(input.labels?.[0]?.control).toBe(input)
     expect(view.getByRole('textbox', { name: /컨텍스트 크기.*keeper.max_context_override/ })).toBe(input)
@@ -883,7 +910,7 @@ describe('KeeperConfigTab categories', () => {
     answer(json({ error: { code: 'store_unavailable', message: 'offline' } }, 503))
     await waitFor(() => expect(view.container.querySelector('[data-revision]')).toBeNull())
     expect(view.getByText('적용 완료')).toBeTruthy()
-    expect(document.activeElement).toBe(within(view.getByRole('region', { name: 'Keeper 설정 (TOML)' })).getByRole('alert'))
+    expect(document.activeElement).toBe(within(view.getByRole('region', { name: '지시문 · 동작' })).getByRole('alert'))
     expect(view.queryByRole('button', { name: '설정 적용' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '스키마 새로고침' }))
     expect((await contextInput()).matches(':disabled')).toBe(false)
@@ -1153,7 +1180,7 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     expect(view.getByText('이 카테고리에는 기본값과 다른 개별 설정이 없습니다.')).toBeTruthy()
   })
 
-  it('resets configMode back to runtime when navigating from ?section=connections to sectionless /config', async () => {
+  it('draws the settings again when the address drops ?section=connections', async () => {
     resetRouterForTests('/keepers/alpha/config?section=connections')
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -1169,7 +1196,7 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     await act(async () => {
       navigate('/keepers/alpha/config')
     })
-    expect(await view.findByRole('region', { name: 'Keeper 설정 (TOML)' })).toBeTruthy()
+    expect(await view.findByRole('region', { name: '지시문 · 동작' })).toBeTruthy()
     expect(view.queryByRole('region', { name: 'OAuth 연결 계정 및 도구' })).toBeNull()
   })
 })

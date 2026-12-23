@@ -14,7 +14,7 @@ import {
   keeperMemoryJournalFromLegacy,
 } from '../../test-support/keeper-memory-graphql'
 import { html } from '../../lib/html'
-import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, act, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -28,7 +28,7 @@ import { buildPaletteCommands } from '../../shell/command-palette'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { TopBar } from '../../shell/top-bar'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
-import { RoutedScreen } from '../../test-support/routed-screen'
+import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import {
   canAccessKeeperChat,
   canAccessKeeperPrivateContent,
@@ -805,7 +805,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
       draftInput.value = 'unsaved-config-draft'
       draftInput.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
+    openKeeperSettings('k-alpha', 'connections')
     await waitFor(() => expect(providersFetchCount).toBe(1))
     const secretNameInput = container.querySelector<HTMLInputElement>('input[aria-label="시크릿 이름"]')!
     const secretValueInput = container.querySelector<HTMLInputElement>('input[aria-label="시크릿 값"]')!
@@ -835,7 +835,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     expect(container.querySelector<HTMLInputElement>('input[aria-label="시크릿 값"]')?.value).toBe('top-secret-unsaved')
     expect(schemaFetchCount).toBe(1)
     expect(providersFetchCount).toBe(1)
-    fireEvent.click(within(container).getByTestId('keeper-config-mode-runtime'))
+    openKeeperSettings('k-alpha')
     await flushUi()
     expect((within(container).getByRole('textbox', { name: 'keeper.note' }) as HTMLInputElement).value).toBe('unsaved-config-draft')
     const reopenedDryRunBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>

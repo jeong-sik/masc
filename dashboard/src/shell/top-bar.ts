@@ -44,7 +44,7 @@ import {
 import { TIME_WINDOWS, setTimeWindow, timeWindow } from '../core/time-window'
 import { apiMutate } from '../core/transport'
 import { focusNavigationControl } from '../lib/keyboard'
-import { KEEPER_SEGMENT_COPY, NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../lib/copy'
+import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import {
   KEEPER_NAV_GROUPS,
   WORKSPACE_NAV_BY_ID,
@@ -53,15 +53,16 @@ import {
   isKeeperDetail,
   isRouteLockedForSession,
   isSubtabActive,
-  keeperNavGroupOf,
+  keeperTabAddress,
   navigate,
   parseKeeperEntityTab,
   resolveSubtabTargetPath,
   routeAddress,
+  type KeeperEntityTab,
 } from '../routes/router'
+import { KeeperSegmentBar } from './keeper-segment-bar'
 import './shell-ux.css'
 import { PopoverMenu } from '../components/primitives/popover-menu'
-import { SegmentedControl } from '../components/primitives/segmented-control'
 import { preloadWorkspaceSubroute } from '../workspaces/registry'
 import { LaneAddonCategoryTitled } from './lane-addon-category-glyph'
 import { laneAddonMenu } from './lane-addon-menu'
@@ -488,7 +489,7 @@ function ProvenancePill(): ReactElement {
   `
 }
 
-import { HOST_STORAGE_PATH, ROUTE, entityPath, keeperPath } from '../routes/paths'
+import { HOST_STORAGE_PATH, ROUTE, entityPath } from '../routes/paths'
 
 function DiskPressurePill({ session }: { readonly session: AuthSession }) {
   const { level, label, detail } = diskPressureSummary.value
@@ -536,19 +537,15 @@ export function TopBar(): ReactElement {
   const lang = currentUiLang()
   const navLabel = navDef.labelCopy ? resolveCopy(navDef.labelCopy, lang) : navDef.label
 
-  // The name alone can also identify an Operator Keeper. Retain the
-  // selected scope across tabs, without carrying a tab's filters along.
-  const keeperAddress = (path: string) => route.query.scope === 'personal'
-    ? routeAddress({ path, query: { scope: 'personal' } })
-    : path
   // L1 sub-tabs: grouped workspace subtabs OR the 5 Keeper nav groups on `/keepers/:name/*`.
   // Account subtabs only apply when signed in.
-  const subtabs = route.workspace === 'keepers' && route.entityId
+  const keeperId = route.workspace === 'keepers' ? route.entityId : undefined
+  const subtabs = keeperId
     ? KEEPER_NAV_GROUPS.map((group) => ({
         id: group.id,
         preloadId: group.defaultTab,
         label: resolveCopy(group.labelCopy, lang),
-        path: keeperAddress(keeperPath(route.entityId!, group.defaultTab)),
+        path: keeperTabAddress(keeperId, route.query, group.defaultTab),
         active: group.tabs.some((t) => t === route.entityTab),
         access: 'member' as const,
         locked: false,
@@ -665,7 +662,7 @@ export function TopBar(): ReactElement {
       data-keeper-detail-nav=${keeperDetail ? '' : undefined}
     >
       ${keeperDetail && html`
-        <a className="ap-subtab ap-mobile-back" href=${`#${keeperAddress(ROUTE.keepers)}`} aria-label=${resolveCopy(NAV_ACCESS_COPY.keeperList, lang)}>
+        <a className="ap-subtab ap-mobile-back" href=${`#${routeAddress({ path: ROUTE.keepers, query: route.query.scope === 'personal' ? { scope: 'personal' } : {} })}`} aria-label=${resolveCopy(NAV_ACCESS_COPY.keeperList, lang)}>
           <${ShellIcon} name="back" size=${22} />
         </a>
         <strong className="ap-mobile-title">${route.entityId}</strong>
@@ -876,58 +873,10 @@ export function TopBar(): ReactElement {
         </details>
       `}
       ${!tabsInBar && mobileSubtabs}
-      ${mobile && keeperDetail && route.entityId && (() => {
-        // A wider screen draws this bar in the Keeper's own header (keeper-detail-tabs.ts).
-        const entityId = route.entityId
-        const activeTab = parseKeeperEntityTab(route.entityTab)
-        const activeGroup = keeperNavGroupOf(activeTab)
-        if (activeGroup.id !== 'workspace' && activeGroup.id !== 'settings') return null
-
-        const navigateKeeperL2 = (targetTab: 'work-sandbox' | 'files' | 'config' | 'prompt', section?: 'connections') => {
-          const query: Record<string, string> = {}
-          if (route.query.scope === 'personal') query.scope = 'personal'
-          if (section) query.section = section
-          navigate(routeAddress({ path: keeperPath(entityId, targetTab), query }))
-        }
-
-        if (activeGroup.id === 'workspace') {
-          return html`
-            <div className="ap-l2-bar ap-keeper-l2-bar" data-testid="keeper-l2-bar" data-keeper-detail-l2="workspace">
-              <${SegmentedControl}
-                ariaLabel=${resolveCopy(activeGroup.labelCopy, lang)}
-                value=${activeTab === 'files' ? 'files' : 'work-sandbox'}
-                options=${[
-                  { value: 'work-sandbox', label: resolveCopy(KEEPER_SEGMENT_COPY['work-sandbox'], lang), testId: 'keeper-l2-work-sandbox' },
-                  { value: 'files', label: resolveCopy(KEEPER_SEGMENT_COPY.files, lang), testId: 'keeper-l2-files' },
-                ]}
-                onChange=${(next: 'work-sandbox' | 'files') => navigateKeeperL2(next)}
-              />
-            </div>
-          `
-        }
-
-        const isConnections = route.query.section === 'connections'
-          || route.query.section === 'oauth'
-          || route.query.section === 'slack-bot'
-        const settingsValue = activeTab === 'prompt' ? 'prompt' : isConnections ? 'connections' : 'config'
-        return html`
-          <div className="ap-l2-bar ap-keeper-l2-bar" data-testid="keeper-l2-bar" data-keeper-detail-l2="config">
-            <${SegmentedControl}
-              ariaLabel=${resolveCopy(activeGroup.labelCopy, lang)}
-              value=${settingsValue}
-              options=${[
-                { value: 'config', label: resolveCopy(KEEPER_SEGMENT_COPY.config, lang), testId: 'keeper-l2-config' },
-                { value: 'prompt', label: resolveCopy(KEEPER_SEGMENT_COPY.prompt, lang), testId: 'keeper-l2-prompt' },
-                { value: 'connections', label: resolveCopy(KEEPER_SEGMENT_COPY.connections, lang), testId: 'keeper-l2-connections' },
-              ]}
-              onChange=${(next: 'config' | 'prompt' | 'connections') => {
-                if (next === 'connections') navigateKeeperL2('config', 'connections')
-                else navigateKeeperL2(next)
-              }}
-            />
-          </div>
-        `
-      })()}
+      ${mobile && keeperId && html`
+        <${KeeperSegmentBar} className="ap-l2-bar ap-keeper-l2-bar" tab=${parseKeeperEntityTab(route.entityTab)} query=${route.query}
+          onSelect=${(tab: KeeperEntityTab, section?: 'connections') => navigate(keeperTabAddress(keeperId, route.query, tab, section))} />
+      `}
     <//>
   `
 }

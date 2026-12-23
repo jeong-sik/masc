@@ -1088,7 +1088,7 @@ let test_conflicting_review () =
          ; "operator_disposition_reason", `String "config_invalid" ];
   let summary, full = observe () in
   let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Current ~config ~meta:(make_meta name) in
+      ~config ~meta:(make_meta name) in
   Alcotest.(check bool) "a stored conflict is a complete read" true
     (compact.completeness = Complete);
   let open Yojson.Safe.Util in
@@ -1147,7 +1147,7 @@ let test_legacy_review ~same_code ~same_turn ~duplicate () =
             ~code:(if same_code then code else "other"));
   let summary, full = observe () in
   let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Reuse ~config ~meta:(make_meta name) in
+      ~config ~meta:(make_meta name) in
   Alcotest.(check bool) "a legacy decision is readable" true (compact.completeness = Complete);
   let supported = same_turn && same_code && duplicate = `None in
   List.iter (fun json ->
@@ -1203,7 +1203,7 @@ let test_retired_receipt_is_local () =
   let open Yojson.Safe.Util in
   let summary, full = observe () in
   let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Reuse ~config ~meta:(make_meta name) in
+      ~config ~meta:(make_meta name) in
   Alcotest.(check bool) "the retired action does not demand a fleet retry" true
     (compact.completeness = Complete);
   List.iter (fun json ->
@@ -1235,7 +1235,7 @@ let test_current_unreadable_turn () =
         "inspect_keeper_runtime_trust" (field "next_human_action"))
       [summary; full];
     let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-        ~read_policy:Current ~config ~meta:(make_meta name)
+        ~config ~meta:(make_meta name)
     in
     Alcotest.(check bool) "a damaged field is local to this Keeper" true
       (compact.completeness = Complete);
@@ -1287,7 +1287,7 @@ let test_current_unreadable_turn () =
   append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:08Z"
             ~reason:"terminal_effect_failed" ~code:"held");
   let legacy = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Current ~config ~meta:(make_meta name) in
+      ~config ~meta:(make_meta name) in
   Alcotest.(check bool) "legacy action plus typed receipt is complete" true
     (legacy.completeness = Complete);
   Alcotest.(check bool) "typed receipt settles the legacy action" true
@@ -1296,7 +1296,7 @@ let test_current_unreadable_turn () =
     (member "next_human_action" legacy.json |> to_string);
   write 8 [ "code", `String "success" ];
   let recovered = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Current ~config ~meta:(make_meta name) in
+      ~config ~meta:(make_meta name) in
   Alcotest.(check bool) "the next verified turn recovers" true (recovered.completeness = Complete);
   Alcotest.(check string) "legacy code still works" "Pass"
     (member "disposition" recovered.json |> to_string)
@@ -1387,7 +1387,7 @@ let test_tool_trace_fallback () =
   check_turn trace 8 (Some 8)
 ;;
 
-let test_trust_cache ~compact () =
+let test_trust_follows_the_trace ~compact () =
   let name = if compact then "compact-same-name" else "full-same-name" in
   with_turn_sources name @@ fun config trace append _ ->
   let first = make_meta name in
@@ -1398,7 +1398,7 @@ let test_trust_cache ~compact () =
   let read meta =
     if compact then
       (Operator_control_snapshot_trust.keeper_runtime_trust_observation
-         ~read_policy:Reuse ~config ~meta).json
+         ~config ~meta).json
     else K.snapshot_json ~config ~meta
   in
   let open Yojson.Safe.Util in
@@ -1411,11 +1411,11 @@ let test_trust_cache ~compact () =
   Registry.For_testing.unregister ~base_path name;
   let replacement = Registry.For_testing.register ~base_path name next in
   Fun.protect ~finally:(fun () -> ignore (Registry.unregister_exact replacement)) @@ fun () ->
-  Alcotest.(check (option string)) "stale metadata cannot reuse its cached claim" None (shown first);
+  Alcotest.(check (option string)) "the metadata of a retired trace has no claim" None (shown first);
   if compact then
     let current = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-        ~read_policy:Reuse ~config ~meta:first in
-    Alcotest.(check bool) "a cache hit cannot make a retired owner current" true
+        ~config ~meta:first in
+    Alcotest.(check bool) "a retired owner is not current" true
       (match current.completeness with Partial _ -> true | Complete -> false)
 ;;
 
@@ -1458,7 +1458,7 @@ let test_current_actions_in_same_lane () =
   let profile_snapshot = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let check_action expected =
     let sample, _ = Operator_control_snapshot_trust.fleet_rows ~keeper_names:[name]
-        ~read_policy:Reuse ~profile_snapshot ~config in
+        ~profile_snapshot ~config in
     let compact, _ = sample ~meta in
     let detail = K.snapshot_json ~config ~meta in
     List.iter (fun json ->
@@ -1490,14 +1490,14 @@ let publish_effect_decision config name ~trace ~turn ~code =
             ; "terminal_reason", Masc.Keeper_turn_terminal.to_json terminal ])
 ;;
 
-let test_decision_moves_a_warm_read ~compact () =
+let test_decision_moves_the_next_read ~compact () =
   let name = "decision-after-pass" in
   with_turn_sources name @@ fun config trace _ _ ->
   let meta = make_meta name in
   let read () =
     if compact then
       (Operator_control_snapshot_trust.keeper_runtime_trust_observation
-         ~read_policy:Reuse ~config ~meta).json
+         ~config ~meta).json
     else K.snapshot_json ~config ~meta
   in
   let open Yojson.Safe.Util in
@@ -1574,7 +1574,7 @@ let test_decision_conflicts_with_setup_after_failure () =
     ~code:"config_error" config_action);
   let meta = (get ()).meta in
   let compact () = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Reuse ~config ~meta in
+      ~config ~meta in
   let open Yojson.Safe.Util in
   ignore (compact ());
   ignore (K.snapshot_json ~config ~meta);
@@ -1619,7 +1619,7 @@ let test_fleet_observes_once () =
   let meta = make_meta name in
   let base_path = config.base_path in
   let profile_snapshot = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
-  let sources, _ = K.fleet_sources ~keeper_names:[name] ~read_policy:Current ~profile_snapshot ~config in
+  let sources, _ = K.fleet_sources ~keeper_names:[name] ~profile_snapshot ~config in
   let before = sources ~meta in
   let summary = before.read_summary () in
   Registry.set_failure_reason ~base_path name
@@ -1639,7 +1639,7 @@ let test_fleet_observes_once () =
   Alcotest.(check string) "the report belongs to the same row even after recovery"
     (Masc.Keeper_status_bridge.runtime_blocker_class_to_string blocker) (reason held);
   let row, _ = Operator_control_snapshot_trust.fleet_rows ~keeper_names:[name]
-      ~read_policy:Current ~profile_snapshot ~config in
+      ~profile_snapshot ~config in
   let next, cleared = row ~meta in
   Alcotest.(check bool) "a new row observes the recovery" true
     (Option.is_none cleared.blocker && String.equal (reason summary) (reason next))
@@ -1655,7 +1655,7 @@ let test_registration_authority ~compact () =
   let key () = K.cache_identity ~config ~meta in
   let reason () =
     let value =
-      if compact then (Trust.keeper_runtime_trust_observation ~read_policy:Reuse ~config ~meta).json
+      if compact then (Trust.keeper_runtime_trust_observation ~config ~meta).json
       else K.snapshot_json ~config ~meta
     in
     Yojson.Safe.Util.(member "disposition_reason" value |> to_string)
@@ -1682,8 +1682,8 @@ let test_registration_authority ~compact () =
   Alcotest.(check string) "an offline observation does not hide the new failure" blocked (reason ())
 ;;
 
-let test_replace_during_compact ~warm ~replace_again () =
-  let name = if warm then "swapped-hit" else "swapped-fill" in
+let test_replace_during_compact ~replace_again () =
+  let name = "swapped-row" in
   with_turn_sources name @@ fun config _ _ _ ->
   let module Registry = Masc.Keeper_registry in
   let module Trust = Operator_control_snapshot_trust in
@@ -1696,7 +1696,6 @@ let test_replace_during_compact ~warm ~replace_again () =
   Fun.protect ~finally:(fun () -> Registry.For_testing.unregister ~base_path name) @@ fun () ->
   Registry.set_failure_reason ~base_path name
     (Some (Registry.Turn_configuration_error {code = "invalid"; field = None; detail = "retired"}));
-  if warm then ignore (Trust.keeper_runtime_trust_observation ~read_policy:Reuse ~config ~meta);
   let first = ref true in
   let source ~meta =
     let request = K.summary_source ~config ~meta in
@@ -1706,7 +1705,7 @@ let test_replace_during_compact ~warm ~replace_again () =
     first := false;
     request
   in
-  let result, reading = Trust.observe_row ~source ~read_policy:Reuse ~config ~meta in
+  let result, reading = Trust.observe_row ~source ~config ~meta in
   if replace_again then (
     Alcotest.(check bool) "another replacement cannot publish a claim" true (result.json = `Null);
     match result.completeness with
@@ -1741,7 +1740,7 @@ let test_turn_store_failure ~source ~surface () =
       let row =
         if surface = `Summary then K.summary_observation ~config ~meta
         else Operator_control_snapshot_trust.keeper_runtime_trust_observation
-               ~read_policy:Reuse ~config ~meta
+               ~config ~meta
       in
       row.json, (match row.completeness with Partial _ -> true | Complete -> false)
   in
@@ -2439,7 +2438,7 @@ let test_tool_time_isolation () =
   append name "out-of-range" 1e18;
   append "neighbor" "healthy" 1_700_000_000.;
   let profile_snapshot = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
-  let view, _ = K.fleet_readers ~keeper_names:[name; "neighbor"] ~read_policy:Current
+  let view, _ = K.fleet_readers ~keeper_names:[name; "neighbor"]
       ~profile_snapshot ~config in
   let broken = view ~meta:(make_meta name) in
   let healthy = view ~meta:(make_meta "neighbor") in
@@ -2476,7 +2475,7 @@ let test_tool_projection_capture () =
   with_tool_rows @@ fun config name _ append _ _ ->
   let profiles = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
   let read () =
-    let observe, _ = K.fleet_readers ~keeper_names:[ name; "neighbor"; "empty"; name ] ~read_policy:Current ~profile_snapshot:profiles ~config in
+    let observe, _ = K.fleet_readers ~keeper_names:[ name; "neighbor"; "empty"; name ] ~profile_snapshot:profiles ~config in
     fun keeper ->
       let open Yojson.Safe.Util in
       let result = observe ~meta:(make_meta keeper) in
@@ -2503,14 +2502,6 @@ let test_tool_projection_index_error () =
   let ledger_dir = Option.get (Masc.Keeper_tool_call_log.store_dir ()) in
   let index_path = Keeper_tool_call_index.database_path ~ledger_dir in
   let meta = make_meta name in
-  let key = Operator_control_snapshot_trust.compact_runtime_trust_cache_key ~config ~meta in
-  let from = key ^ ":previous" in
-  let old = `Assoc [ "recent_tool_calls_unavailable", `Null ] in
-  ignore (Dashboard_cache.get_or_compute from ~ttl:60.
-            (Pool_work.cpu ~name:__FUNCTION__ (fun () -> old)));
-  Dashboard_cache.seed_stale_from_if_missing key ~from ~stale_for:60.;
-  Alcotest.(check bool) "a previously computed row expired" true
-    (Dashboard_cache.peek key = Some old);
   Unix.mkdir index_path 0o700;
   let _, detail = observe () in
   let summary = K.summary_observation ~config ~meta:(make_meta name) in
@@ -2522,7 +2513,7 @@ let test_tool_projection_index_error () =
    | Partial _ -> ()
    | Complete -> Alcotest.fail "the ledger could not be read");
   let compact () = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Reuse ~config ~meta
+      ~config ~meta
   in
   let full () = K.snapshot_json ~config ~meta:(make_meta name) in
   Alcotest.(check bool) "unavailable in detailed cache" true (Option.is_some (unavailable (full ())));
@@ -2532,11 +2523,11 @@ let test_tool_projection_index_error () =
     | Partial _ ->
       Alcotest.(check bool) "the index error survives each read" true
         (Option.is_some (unavailable failed.json))
-    | Complete -> Alcotest.fail "a stale or partial observation filled the compact cache"
+    | Complete -> Alcotest.fail "the index still cannot be read"
   done;
   Unix.rmdir index_path;
   let recovered = compact () in
-  Alcotest.(check bool) "a healthy read can fill the cache" true (recovered.completeness = Complete);
+  Alcotest.(check bool) "a healthy read is complete" true (recovered.completeness = Complete);
   Alcotest.(check (option string)) "the retained call returns after repair" (Some "first")
     (member "latest_causal_event" recovered.json |> member "task_id" |> to_string_option);
   Alcotest.(check (option string)) "a detailed read can recover too" (Some "first")
@@ -3566,7 +3557,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
     let other = Filename.concat dir "other" in
     let config = { (Masc.Workspace.default_config dir) with base_path = dir } in
     let profiles = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:dir in
-    let readers () = K.fleet_readers ~keeper_names:[meta.name] ~read_policy:Current ~profile_snapshot:profiles ~config in
+    let readers () = K.fleet_readers ~keeper_names:[meta.name] ~profile_snapshot:profiles ~config in
     let open Yojson.Safe.Util in
     let count n = function
       | Status.Approval_queue_ready actual -> Alcotest.(check int) "workspace count" n actual
@@ -3587,17 +3578,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
     Alcotest.(check bool) "first request retains every compact field" true
       (first = `Assoc ["id", `String "z-first"; "tool_name", `String "tool-z-first";
                        "task_id", `String "task-z-first"; "blocker_class", `Null]);
-    let reuse () = Operator_control_snapshot_trust.fleet_readers
-        ~keeper_names:[meta.name] ~read_policy:Reuse ~profile_snapshot:profiles ~config in
-    let cached, _ = reuse () in
-    let original = (cached ~meta).json in
     let failed_read = Queue.For_testing.with_unavailable_workspace ~base_path:dir (fun () ->
-      let reused, fresh_attention = reuse () in
-      Alcotest.(check bool) "Reuse keeps the healthy compact trust cache" true
-        ((reused ~meta).json = original);
-      (match fresh_attention ~keeper_name:meta.name with
-       | Status.Approval_queue_unavailable _ -> ()
-       | Approval_queue_ready _ -> Alcotest.fail "Reuse served old row attention");
       let same = trust ~meta in
       Alcotest.(check bool) "trust uses the attention capture after a change" true
         (same.completeness = Read.Complete && approval same.json = approval full);
@@ -3876,18 +3857,16 @@ let () =
         ; Alcotest.test_case "time fallback requires a unique clock" `Quick test_duplicate_clocks
         ; Alcotest.test_case "same registration can change trace" `Quick test_trace_change_in_place
         ; Alcotest.test_case "one runtime observation per fleet row" `Quick test_fleet_observes_once
-        ; Alcotest.test_case "replacement during compact fill" `Quick
-            (test_replace_during_compact ~warm:false ~replace_again:false)
-        ; Alcotest.test_case "replacement during compact hit" `Quick
-            (test_replace_during_compact ~warm:true ~replace_again:false)
-        ; Alcotest.test_case "replacement during a fresh read" `Quick
-            (test_replace_during_compact ~warm:true ~replace_again:true)
-        ; Alcotest.test_case "same-lane caches follow current actions" `Quick
+        ; Alcotest.test_case "replacement during a row read" `Quick
+            (test_replace_during_compact ~replace_again:false)
+        ; Alcotest.test_case "replacement during both reads" `Quick
+            (test_replace_during_compact ~replace_again:true)
+        ; Alcotest.test_case "same-lane reads follow current actions" `Quick
             test_current_actions_in_same_lane
         ; Alcotest.test_case "detail registration lifetime" `Quick (test_registration_authority ~compact:false)
         ; Alcotest.test_case "compact registration lifetime" `Quick (test_registration_authority ~compact:true)
-        ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)
-        ; Alcotest.test_case "compact cache isolates traces" `Quick (test_trust_cache ~compact:true)
+        ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_follows_the_trace ~compact:false)
+        ; Alcotest.test_case "a compact row isolates traces" `Quick (test_trust_follows_the_trace ~compact:true)
         ; Alcotest.test_case "turn events require unambiguous writer fields" `Quick
             test_decision_event_requires_writer_evidence
         ; Alcotest.test_case "current decision events" `Quick test_current_decision_events
@@ -3907,9 +3886,9 @@ let () =
         ; Alcotest.test_case "effect review follows an earlier streak" `Quick test_effect_after_failure_streak
         ; Alcotest.test_case "all current setup decisions retain a blocker" `Quick test_receipt_setup_attention
         ; Alcotest.test_case "new decision invalidates warm detail" `Quick
-            (test_decision_moves_a_warm_read ~compact:false)
-        ; Alcotest.test_case "new decision invalidates warm fleet" `Quick
-            (test_decision_moves_a_warm_read ~compact:true)
+            (test_decision_moves_the_next_read ~compact:false)
+        ; Alcotest.test_case "a new decision moves the fleet row" `Quick
+            (test_decision_moves_the_next_read ~compact:true)
         ; Alcotest.test_case "same disposition changes the diagnostic" `Quick
             test_receipt_body_moves_a_warm_read
         ; Alcotest.test_case "a decision alone follows an older streak" `Quick

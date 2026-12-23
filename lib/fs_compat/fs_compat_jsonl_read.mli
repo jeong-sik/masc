@@ -1,11 +1,9 @@
-(** JSONL reads of [Fs_compat]: line parsing and numbering, [load_jsonl] with
+(** JSONL reads of [Fs_compat]: line parsing, [load_jsonl] with
     its diagnostics, [read_slice], the appended-line and whole-file folds, the
     cached writer hooks, and [read_fd_chunks]. [Fs_compat] includes this
     module. *)
 
 val parse_jsonl_line : source:string -> line_no:int -> string -> Yojson.Safe.t option
-
-val number_jsonl_lines : string list -> (int * string) list
 
 val parse_jsonl_lines : source:string -> string list -> Yojson.Safe.t list * int
 

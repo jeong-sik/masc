@@ -826,10 +826,13 @@ file again.
 The keys that can be deleted:
 
 - `[bootstrap]`: `listener_retry_interval_sec`
-- `[operator]`: `refresh_interval_sec`
+- `[operator]`: `refresh_interval_sec`, `cache_ttl_sec`,
+  `cache_stale_grace_factor`, `cache_background_revalidate`
 - `[dashboard]`: `execution_timeout_sec`, `execution_trust_timeout_sec`,
   `shell_timeout_sec`, `shell_light_timeout_sec`,
   `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec`
+
+`cache_ttl_sec` in `[web_search]` stays.
 
 What changes in the model settings and the prompt presets is in
 [the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md).

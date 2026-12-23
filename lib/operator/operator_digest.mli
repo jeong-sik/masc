@@ -38,32 +38,20 @@ val attention_item_to_yojson : attention_item -> Yojson.Safe.t
 
 val summary_of_attention_items : attention_item list -> Yojson.Safe.t
 
-val build_workspace_attention_observation :
-  now:float -> Workspace.config -> attention_item list * float option
-(** Current workspace attention and the earliest pending confirmation deadline
-    from the same reads. Snapshot summary assembly uses this observation
-    without rereading the underlying inputs. *)
+val workspace_attention_items : Workspace.config -> attention_item list
+(** The workspace's own attention rows: pending confirmations. *)
 
 val normalize_digest_target_type :
   string option -> (string, string) result
 
-val observe :
-  ?actor:string ->
-  ?target_type:string ->
-  ?target_id:string ->
-  ?include_workers:bool ->
-  'a Operator_pending_confirm.context ->
-  (Dashboard_projection_read.observation, string) result
-(** Read current store/ring inputs once and retain their policy deadlines
-    (pending confirmation expiry). No actor projection TTL is consulted here. *)
-
 val digest_json :
   ?actor:string ->
   ?target_type:string ->
-  ?target_id:string ->
-  ?include_workers:bool ->
-  'a Operator_pending_confirm.context ->
+  Workspace.config ->
   (Yojson.Safe.t, string) result
-(** {!observe} as the answer of the route and the tool.
-    [projection_diagnostics.read_completeness] is ["partial"] when a Keeper
-    could not be read: the rows and [health] are then those of the others. *)
+(** What needs an operator's attention now: the workspace health, the
+    attention rows and the pending confirmations. [read_errors] names what
+    could not be read, and the log says why; the rows are then the ones that
+    could. Computed on the worker pool.
+    @raise Operator_pending_confirm.Store_error when the pending confirmations
+    cannot be read. *)

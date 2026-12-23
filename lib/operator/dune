@@ -7,6 +7,7 @@
  (flags :standard -open Masc)
  (libraries
   masc
+  masc.keeper_contract
   masc.keeper_tool_name
   masc.json_field
   masc.dashboard

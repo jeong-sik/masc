@@ -216,6 +216,9 @@ let retired_keys =
   ; "dashboard.shell_prewarm_inner_timeout_sec"
   ; "dashboard.shell_prewarm_outer_timeout_sec"
   ; "dashboard.shell_timeout_sec"
+  ; "operator.cache_background_revalidate"
+  ; "operator.cache_stale_grace_factor"
+  ; "operator.cache_ttl_sec"
   ; "operator.refresh_interval_sec"
   ]
 ;;

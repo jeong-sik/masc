@@ -25,18 +25,15 @@ val summary_json :
 type summary_source = private {
   read_summary : unit -> Dashboard_projection_read.observation;
   read_runtime : unit -> Keeper_status_bridge.runtime_reading;
-  observed_identity : unit -> string;
 }
 (** One request, one Keeper. The summary and the rest of this row share
-    one immutable sample of the receipt and registration. On a cache
-    hit the caller can read the runtime without loading the heavy stores. *)
+    one immutable sample of the receipt and registration. *)
 
 val summary_source :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> summary_source
 
 val fleet_sources :
   keeper_names:string list ->
-  read_policy:Dashboard_projection_read.t ->
   profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
   config:Workspace.config ->
   (meta:Keeper_meta_contract.keeper_meta -> summary_source) *
@@ -47,18 +44,17 @@ val summary_observation :
   Dashboard_projection_read.observation
 (** One actual uncached summary read. Pending approval and tool index failures
     remain typed [Partial] beside the readable trust fields; other read
-    exceptions propagate. Display-only causal ages create no timer. *)
+    exceptions propagate. *)
 
 val fleet_readers :
   keeper_names:string list ->
-  read_policy:Dashboard_projection_read.t ->
   profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
   config:Workspace.config ->
   (meta:Keeper_meta_contract.keeper_meta -> Dashboard_projection_read.observation) *
   (keeper_name:string -> Keeper_status_bridge.approval_queue_attention)
 (** A trust reader and a row attention reader for one fleet projection. They
-    share the first pending-store observation. Current rows also share the
-    approval audit index. The tool ledger is read once on demand for the
+    share the first pending-store observation and the approval audit index.
+    The tool ledger is read once on demand for the
     requested [keeper_names]. A new projection observes the stores anew. *)
 
 val latest_activity :

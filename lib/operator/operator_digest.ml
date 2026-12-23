@@ -18,27 +18,23 @@ let health_from_attention_items (items : attention_item list) =
   else if has Sev_warn then "warn"
   else "ok"
 
-let build_workspace_attention_observation ~now:(_ : float) config =
+let workspace_attention_items config =
   let pending_confirms = read_pending_confirms config in
-  let pending_items =
-    if pending_confirms = [] then []
-    else
-      [
-        {
-          kind = Pending_confirm_waiting;
-          severity = Sev_warn;
-          summary =
-            Printf.sprintf "%d pending confirmation(s) are waiting for operator input"
-              (List.length pending_confirms);
-          target_type = Operator_action_constants.Workspace;
-          target_id = None;
-          actor = None;
-          evidence = `Assoc [ ("count", `Int (List.length pending_confirms)) ];
-        };
-      ]
-  in
-  let deadline = pending_confirm_deadline_unix pending_confirms in
-  List.sort compare_attention pending_items, deadline
+  if pending_confirms = [] then []
+  else
+    [
+      {
+        kind = Pending_confirm_waiting;
+        severity = Sev_warn;
+        summary =
+          Printf.sprintf "%d pending confirmation(s) are waiting for operator input"
+            (List.length pending_confirms);
+        target_type = Operator_action_constants.Workspace;
+        target_id = None;
+        actor = None;
+        evidence = `Assoc [ ("count", `Int (List.length pending_confirms)) ];
+      };
+    ]
 
 (* [Paused_on_blocker] and [Paused] share the wire reason, so both are
    [keeper_paused]; the row's [next_human_action] tells them apart. *)
@@ -64,6 +60,16 @@ let keeper_attention_summary ~name ~reason ~runtime_blocker_summary =
       (Keeper_types_profile.short_preview ~max_len:160 summary)
   | None -> Printf.sprintf "%s: %s" name reason
 
+(* What the digest could not read, by name. Why it did not read goes to the
+   log: a decoder quotes the file, and a Keeper's queue holds what other
+   people wrote. *)
+let unread what = function
+  | [] -> []
+  | details ->
+    Log.Dashboard.warn "operator digest: %s did not read: %s" what
+      (String.concat "; " details);
+    [ what ]
+
 (* Waiting connector messages are read off the event queue, not off the
    attention log. The queue is what makes a Keeper judge a message: a turn
    consumes the stimulus and settles it, and nothing else does. The attention
@@ -80,10 +86,11 @@ let connector_attention_pending_selections ~base_path ~keeper_name =
     Keeper_event_queue_persistence.load_selections_with_errors ~base_path
       ~keeper_name
   in
-  let completeness = List.fold_left (fun outcome (error : Keeper_event_queue_persistence.snapshot_read_error) ->
-    Dashboard_projection_read.combine_completeness outcome
-      (Partial (Printf.sprintf "Keeper %s queue: %s" keeper_name error.message)))
-      Dashboard_projection_read.Complete snapshot.read_errors in
+  let read_errors =
+    List.map
+      (fun (error : Keeper_event_queue_persistence.snapshot_read_error) -> error.message)
+      snapshot.read_errors
+    |> unread (Printf.sprintf "Keeper %s event queue" keeper_name) in
   let selections = snapshot.Keeper_event_queue_persistence.pending
   |> List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
     match selection.Keeper_event_queue_state.source.payload with
@@ -96,7 +103,7 @@ let connector_attention_pending_selections ~base_path ~keeper_name =
     | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Check_run_finished _
     | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> false) in
-  selections, completeness
+  selections, read_errors
 
 let connector_attention_evidence ~keeper_name selections =
   let event_ids =
@@ -130,7 +137,7 @@ let connector_attention_evidence ~keeper_name selections =
     ]
 
 let connector_attention_projection ~base_path ~keeper_name =
-  let selections, completeness = connector_attention_pending_selections ~base_path ~keeper_name in
+  let selections, read_errors = connector_attention_pending_selections ~base_path ~keeper_name in
   let attention = match selections with
   | [] -> None
   | _ :: _ as selections ->
@@ -153,19 +160,48 @@ let connector_attention_projection ~base_path ~keeper_name =
         actor = Some keeper_name;
         evidence = connector_attention_evidence ~keeper_name selections
       } in
-  attention, completeness
+  attention, read_errors
 
-let keeper_attention_projection config (meta : Keeper_meta_contract.keeper_meta) =
-  let approval_queue = Keeper_status_bridge.read_approval_queue_attention config meta in
+(* The workspace has one approval queue. It is read once for all Keepers, so
+   they are counted at one moment, and a queue that does not read is one unread
+   thing however many Keepers there are. *)
+let approval_queue_attention ~base_path =
+  let details = List.map Keeper_approval_queue_result.storage_error_to_string in
+  match
+    Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace ~base_path
+  with
+  | Error error ->
+    ( (fun ~keeper_name:_ -> Keeper_status_bridge.Approval_queue_unavailable error)
+    , unread "approval queue" (details [ error ]) )
+  | Ok (entries, entry_errors) ->
+    let waiting ~keeper_name =
+      List.filter
+        (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
+           String.equal entry.keeper_name keeper_name)
+        entries
+      |> List.length
+    in
+    ( (fun ~keeper_name -> Keeper_status_bridge.Approval_queue_ready (waiting ~keeper_name))
+    , unread "part of the approval queue" (details entry_errors) )
+
+let keeper_attention ~approval_queue config (meta : Keeper_meta_contract.keeper_meta) =
+  let approval_queue = approval_queue ~keeper_name:meta.name in
   let reading = Keeper_status_bridge.observe_runtime config meta in
-  let attention, completeness =
+  (* The approval queue is named once for the workspace, so a Keeper names
+     only its own reading here. *)
+  let read_errors =
+    match Keeper_status_bridge.read_completeness reading with
+    | Dashboard_projection_read.Complete -> []
+    | Partial detail -> unread (Printf.sprintf "Keeper %s latest turn" meta.name) [ detail ]
+  in
+  let attention, (_ : Dashboard_projection_read.completeness) =
     Keeper_status_bridge.attention_of_reading meta reading approval_queue
   in
   let runtime_blocker =
     Option.map (fun observation -> observation.Keeper_status_bridge.surface) reading.blocker
   in
-  let item = match attention with
-  | None -> None
+  match attention with
+  | None -> None, read_errors
   | Some reason ->
     let blocker_fields =
       Keeper_status_bridge.runtime_blocker_fields_json_of_surface runtime_blocker
@@ -192,7 +228,7 @@ let keeper_attention_projection config (meta : Keeper_meta_contract.keeper_meta)
           ("runtime_blocker", `Assoc blocker_fields);
         ]
     in
-    let attention_item =
+    let item =
       {
         kind = keeper_attention_kind reason;
         severity;
@@ -205,37 +241,36 @@ let keeper_attention_projection config (meta : Keeper_meta_contract.keeper_meta)
         evidence;
       }
     in
-    Some attention_item in
-  item, completeness
+    Some item, read_errors
 
-let keeper_attention_observation config =
-  let keeper_names, listing_completeness =
-    (match Keeper_meta_store.keeper_names_result config with
-     | Ok names -> names, Dashboard_projection_read.Complete
-     | Error detail ->
-       Log.Keeper.warn "keeper_attention_projection_items: keeper names unread: %s" detail;
-       [], Partial ("Keeper roster: " ^ detail))
+(* The attention rows of every Keeper, and what could not be read for them. A
+   Keeper that is only missing here would read as a Keeper with nothing
+   waiting, so the digest answers [read_errors] beside the rows. *)
+let keeper_attention_items config =
+  let keeper_names, listing_errors =
+    match Keeper_meta_store.keeper_names_result config with
+    | Ok names -> names, []
+    | Error detail -> [], unread "Keeper roster" [ detail ]
   in
-  let status_attention, completeness =
-    List.fold_left (fun (items, completeness) name ->
-      match Keeper_meta_store.read_meta config name with
-      | Ok (Some meta) ->
-          let item, outcome = keeper_attention_projection config meta in
-          (match item with None -> items | Some item -> item :: items),
-          Dashboard_projection_read.combine_completeness completeness outcome
-      | Ok None -> items, completeness
-      | Error detail -> items, Dashboard_projection_read.combine_completeness completeness
-          (Partial (Printf.sprintf "Keeper %s metadata: %s" name detail)))
-      ([], listing_completeness) keeper_names
+  let approval_queue, approval_errors =
+    approval_queue_attention ~base_path:config.Workspace.base_path
   in
-  let connector_attention, completeness =
-    List.fold_left (fun (items, completeness) keeper_name ->
-      let item, outcome = connector_attention_projection ~base_path:config.base_path ~keeper_name in
-      (match item with None -> items | Some item -> item :: items),
-      Dashboard_projection_read.combine_completeness completeness outcome)
-      ([], completeness) keeper_names
+  let status_attention name =
+    match Keeper_meta_store.read_meta_presence config name with
+    | Ok (Meta_present meta) -> keeper_attention ~approval_queue config meta
+    | Ok Meta_absent -> None, []
+    | Ok (Meta_not_current detail) | Error detail ->
+      None, unread (Printf.sprintf "Keeper %s metadata" name) [ detail ]
   in
-  List.rev status_attention @ List.rev connector_attention, completeness
+  let connector_attention keeper_name =
+    connector_attention_projection ~base_path:config.base_path ~keeper_name
+  in
+  let items, read_errors =
+    List.split
+      (List.map status_attention keeper_names @ List.map connector_attention keeper_names)
+  in
+  ( List.filter_map Fun.id items
+  , listing_errors @ approval_errors @ List.concat read_errors )
 
 let workspace_state_json config =
   if not (Workspace.is_initialized config) then
@@ -250,14 +285,10 @@ let workspace_state_json config =
         ("project", `String state.project);
       ]
 
-let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_workers
-    (ctx : 'a context) :
-    (Dashboard_projection_read.observation, string) result =
-  let config = ctx.config in
-  let now = Time_compat.now () in
+let compute_digest ~actor ~target_type (config : Workspace.config) =
   if not (Workspace.is_initialized config) then
     Ok
-      {Dashboard_projection_read.json = `Assoc
+      (`Assoc
         [
           ("trace_id", `String (trace_id "opsd"));
           ( "target_type"
@@ -266,25 +297,23 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
           ("health", `String "ok");
           ("attention_items", `List []);
           ("attention_summary", summary_of_attention_items []);
+          ("read_errors", `List []);
           ("pending_confirm_summary", pending_confirm_summary_json_of_scope (pending_confirm_scope_of_entries ?actor []));
-        ]; next_deadline_unix = None; completeness = Dashboard_projection_read.Complete}
+        ])
   else
     let* target_type = normalize_digest_target_type target_type in
     let workspace_state_json = workspace_state_json config in
     match Operator_action_constants.target_type_of_string target_type with
     | Some Operator_action_constants.Workspace ->
         let confirm_scope = pending_confirm_scope ?actor config in
-        let keeper_attention, completeness =
-          keeper_attention_observation config
-        in
-        let workspace_attention, next_deadline_unix = build_workspace_attention_observation ~now config in
+        let keeper_attention, read_errors = keeper_attention_items config in
         let attention_items =
-          workspace_attention
+          workspace_attention_items config
           @ keeper_attention
           |> List.sort compare_attention
         in
         Ok
-          {Dashboard_projection_read.json = `Assoc
+          (`Assoc
             [
               ("trace_id", `String (trace_id "opsd"));
               ( "target_type"
@@ -293,15 +322,14 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
               ("health", `String (health_from_attention_items attention_items));
               ("attention_items", `List (List.map attention_item_to_yojson attention_items));
               ("attention_summary", summary_of_attention_items attention_items);
+              ("read_errors", `List (List.map (fun what -> `String what) read_errors));
               ("pending_confirm_summary", pending_confirm_summary_json_of_scope confirm_scope);
               ("workspace", workspace_state_json);
-            ];
-           next_deadline_unix;
-           completeness}
+            ])
     | Some Operator_action_constants.Keeper
     | Some Operator_action_constants.Goal
     | None -> Error "unsupported target_type"
 
-let digest_json ?actor ?target_type ?target_id ?include_workers ctx =
-  observe ?actor ?target_type ?target_id ?include_workers ctx
-  |> Result.map Dashboard_projection_read.json_with_read_diagnostics
+let digest_json ?actor ?target_type config =
+  Pool_work.submit
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () -> compute_digest ~actor ~target_type config))

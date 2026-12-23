@@ -139,6 +139,9 @@ let test_seed_of_0_89_passes exe () = with_workspace (fun root ->
     (fun key -> reports output (key ^ ": no longer used; the line can be deleted"))
     [ "bootstrap.listener_retry_interval_sec"
     ; "operator.refresh_interval_sec"
+    ; "operator.cache_ttl_sec"
+    ; "operator.cache_stale_grace_factor"
+    ; "operator.cache_background_revalidate"
     ; "dashboard.execution_timeout_sec"
     ; "dashboard.execution_trust_timeout_sec"
     ; "dashboard.shell_light_timeout_sec"

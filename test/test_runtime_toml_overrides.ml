@@ -216,6 +216,9 @@ let retired_lines =
 listener_retry_interval_sec = 0.25
 [operator]
 refresh_interval_sec = 60.0
+cache_ttl_sec = 30.0
+cache_stale_grace_factor = 3.0
+cache_background_revalidate = true
 [dashboard]
 execution_timeout_sec = 120.0
 execution_trust_timeout_sec = 30.0
@@ -243,6 +246,9 @@ let test_retired_keys_warn_and_the_file_loads () =
     ; "dashboard.shell_prewarm_inner_timeout_sec: " ^ gone
     ; "dashboard.shell_prewarm_outer_timeout_sec: " ^ gone
     ; "dashboard.shell_timeout_sec: " ^ gone
+    ; "operator.cache_background_revalidate: " ^ gone
+    ; "operator.cache_stale_grace_factor: " ^ gone
+    ; "operator.cache_ttl_sec: " ^ gone
     ; "operator.refresh_interval_sec: " ^ gone
     ]
     (List.sort String.compare (Keeper_runtime_config.validation_warnings report));

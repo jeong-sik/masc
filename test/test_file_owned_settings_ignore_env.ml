@@ -63,8 +63,6 @@ let file_owned_keys =
   ; "debug.enabled"
   ; "process_memory_log.enabled"
   ; "process_memory_log.interval_sec"
-  ; "operator.cache_ttl_sec"
-  ; "operator.cache_stale_grace_factor"
   ; "operator.executor_domain_count"
   ; "operator.workspace_file_max_read_bytes"
   ; "operator.keeper_list_cache_ttl_sec"

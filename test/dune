@@ -1430,13 +1430,6 @@
 
 (include stanzas/test_request_workspace_precondition.inc)
 
-; Operator snapshot cache: stale-while-revalidate + background refresh.
-
-(test
- (name test_operator_control_snapshot_cache)
- (modules test_operator_control_snapshot_cache)
- (libraries alcotest yojson masc_test_deps eio_main eio.mock))
-
 (test
  (name test_operator_control_snapshot)
  (modules test_operator_control_snapshot)
@@ -1445,7 +1438,6 @@
   test_operator_control_support
   dated_jsonl
   masc.keeper_approval
-  otel_metric_store
   eio.mock))
 
 ; The operator-control helper is shared by executables in several stanzas

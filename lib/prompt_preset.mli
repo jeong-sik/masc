@@ -155,8 +155,13 @@ type restore_error =
           prompt, not the instructions of a Keeper, and {!autosave_name} is the
           one of the restore before. *)
   | Restore_failed of string
-      (** The preset does not load, or the state from before cannot be kept.
-          Nothing was changed. *)
+      (** The preset does not load, the state from before cannot be kept, or the
+          last {!autosave_name} could not be put back. The file, the prompts and
+          the instructions are as they were. *)
+  | Restore_unfinished of string
+      (** runtime.toml holds the settings of the preset, and what came after that
+          failed. The prompts and the instructions were not restored.
+          {!autosave_name} holds the state from before. *)
 
 val restore_error_to_string : restore_error -> string
 
@@ -164,7 +169,8 @@ val restore : base_path:string -> string -> (restore_report, restore_error) resu
 (** Loads the named preset, keeps the current state as {!autosave_name} over the
     previous one, saves the settings of runtime.toml, and then applies the prompt
     overrides and the instructions one by one. When the settings are not saved,
-    the previous {!autosave_name} takes its name back.
+    the previous {!autosave_name} takes its name back, also when an exception
+    ended the save before runtime.toml changed.
     Restores of the same workspace are serialized across fibers, threads and
     processes from target loading through the last surface. The autosave of a
     later restore therefore cannot capture another restore's intermediate state.

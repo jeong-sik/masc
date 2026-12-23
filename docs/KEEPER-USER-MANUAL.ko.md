@@ -909,18 +909,17 @@ Keeper 가 자기 모델을 정하지 않습니다. `runtime.toml` 이 정합니
 
 ```toml
 [runtime.assignments]
-reviewer = "<provider>.<model>"
+reviewer = "<순서>"
 ```
 
-Keeper–런타임 연결이 정해지는 곳은 이 표 하나뿐입니다. 다만 같은 이름의 레인이
-있으면 레인이 먼저입니다. 적어 둔 id 가 실제로 도는 그 id 가 맞는지, 동명 레인이
-있는지 먼저 확인하세요.
+Keeper–런타임 연결이 정해지는 곳은 이 표 하나뿐입니다. 값은
+`[runtime.orders.<순서>]` 표의 이름이고, 없는 이름을 적으면 거절됩니다.
 
 MCP 클라이언트는 운영자 Keeper 한 명의 줄을
-`masc_keeper_runtime_assign(name="reviewer", runtime_id="<provider>.<model>")` 로
+`masc_keeper_runtime_assign(name="reviewer", runtime_id="<순서>")` 로
 씁니다. Admin 브라우저 세션이나, 주인이 Admin 이고 범위에 `use_tool`·
 `manage_operator_keeper`·`manage_own_keeper` 를 적은 PAT 로 됩니다. 범위가 `all`
-인 PAT 는 거절됩니다. 그 Keeper 가 쓸 수 없는 id 는 쓸 수 있는 id 목록과 함께
+인 PAT 는 거절됩니다. 없는 순서 이름은 쓸 수 있는 순서 목록과 함께
 거절되고, 아무것도 쓰지 않습니다. 사람의 Keeper 는 `masc_my_keeper_assign` 으로
 런타임을 받습니다.
 

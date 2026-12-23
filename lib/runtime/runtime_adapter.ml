@@ -485,9 +485,9 @@ let resolved_image_output_override
 (* Every value a runtime capability block states, laid over [base]. [None]
    means the block stated nothing, so [base] decides — what a
    [false]-defaulted bool could not deliver (#37435). [tools-support] and
-   [streaming] are plain bools, not options: the parser fills an unwritten
-   one with [false] and [true], so they always carry a value and override
-   [base] whether the model table writes them or not. *)
+   [streaming] are plain bools, not options: a table states the first and an
+   unwritten second is [true], so they always carry a value and override
+   [base]. *)
 let stated_capabilities_over
       ~(wire : Llm_provider.Provider_kind.t)
       ~(base : Llm_provider.Capabilities.capabilities)
@@ -580,15 +580,14 @@ let warn_for_dropped_model_capabilities ~(model_name : string) (caps : Runtime_s
     Mutex.unlock dropped_capability_warn_mutex;
     if first_time then
       Log.Misc.warn
-        "[models.%s.capabilities] declares %s, but the AGENT_CORE embedded catalog \
-         row decides model facts; these lines are ignored for the catalogued \
-         model. Delete them from runtime.toml, unless this model is also bound to a \
-         provider the catalog has no row for: that binding reads them."
+        "the capabilities of model %S in runtime.toml declare %s, but the AGENT_CORE \
+         embedded catalog row decides model facts; these lines are ignored. Delete \
+         them from the model's table under [runtime.services]."
         model_name
         (String.concat ", " dropped)
 ;;
 
-(** A runtime [api-name] is an opaque deployment string, not automatically an
+(** The model id a step names is an opaque deployment string, not automatically an
     AGENT_CORE catalog model. When no model row answers for the provider/model
     pair, project the complete typed runtime declaration into the
     Provider_config override that AGENT_CORE exposes for concrete endpoint
@@ -660,9 +659,8 @@ let declared_capabilities_override_of_model_spec
     (* The preset speaks for every model of its provider and knows nothing of
        this one, so it is only the base: the block's window, output ceiling
        and thinking control override it as well, and an unstated value keeps
-       the preset's. [tools-support] and [streaming] are never unstated: the
-       parser fills them with [false] and [true], so they override the preset
-       even when the model table does not write them. *)
+       the preset's. [tools-support] and [streaming] are never unstated, so
+       they override the preset. *)
     Option.map
       (fun (caps : Runtime_schema.model_capabilities) ->
          { (stated_capabilities_over ~wire ~base:preset spec caps) with

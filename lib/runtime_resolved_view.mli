@@ -22,9 +22,7 @@ type runtime =
   ; provider_id : string
   ; model : string
   ; model_table_id : string
-        (** The [[models.<id>]] table this runtime's model comes from,
-            before [efforts] expand it. A settings screen puts the runtime
-            under that model by this. *)
+        (** The model of the runtime id, the half after the account. *)
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind

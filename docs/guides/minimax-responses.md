@@ -25,15 +25,8 @@ request-path = "/v1/responses"
 type = "env"
 key = "MINIMAX_API_KEY"
 
-[models.minimax-responses-m3-1]
-api-name = "MiniMax-M3.1-Flash"
-max-context = 1000000
-tools-support = true
-thinking-support = true
-streaming = true
-reasoning-effort = "max"
-
-[minimax_responses.minimax-responses-m3-1]
+[runtime.orders.minimax_responses_trial]
+steps = [{ service = "minimax_responses", model = "MiniMax-M3.1-Flash", effort = "max" }]
 ```
 
 `MINIMAX_API_KEY` must be available to the server process, through its service
@@ -43,12 +36,10 @@ already running service. Do not paste the key into this document or commit it.
 
 Keep the provider id `minimax_responses`: the catalog binds that identity to the
 native endpoint, required API-key authentication, model capabilities and replay
-contract. The local model id `minimax-responses-m3-1` is an operator label;
-`api-name` is the exact model id sent to MiniMax. No inline capability override
-or vendor-name inference is needed. The resulting slot id is
-`minimax_responses.minimax-responses-m3-1`; select it only where you intend to
-trial this experimental runtime. Adding the tables alone does not replace the
-fleet's selected slots.
+contract. `model` is the exact model id sent to MiniMax. No capability table or
+vendor-name inference is needed. Put a Keeper on the order
+`minimax_responses_trial` (`[runtime.assignments]`) only where you intend to
+trial this experimental runtime. Adding the tables alone moves nobody.
 
 ## Supported candidate scope
 
@@ -92,10 +83,9 @@ from a previous source.
 - A vendor HTTP refusal or uncertain dispatched outcome remains an observed
   failure. The offline fixtures are not evidence that a live request succeeded.
 
-To stop using the candidate, remove its slot from the selected Keeper/lane
-configuration through the normal runtime configuration flow. Once nothing
-references the slot, remove the example binding, its dedicated model table and
-provider/credential tables if they have no other users. Remove the environment
+To stop using the candidate, put the Keepers on another order through the normal
+runtime configuration flow. Once nothing names the example order, remove it and
+the provider/credential tables if they have no other users. Remove the environment
 credential from the service if it is no longer needed. Do not delete durable
 conversation or replay evidence as a way to disable a runtime.
 

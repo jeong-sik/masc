@@ -489,20 +489,15 @@ type model_spec =
         the materialized AGENT_CORE [Provider_config]. [None] leaves the caller/AGENT_CORE
         profile unchanged. *)
   ; thinking_control : thinking_control
-    (** [Uncontrolled] is [reasoning-uncontrolled = true], or a step of an
-        order that says nothing about reasoning: no control is sent and the
-        provider does what it does on its own. Only a wire that enables
-        reasoning without a control needs it said: there, a row that declares
-        neither an effort nor this is refused, because silence and a deliberate
-        provider default make the same request and nothing else tells them
-        apart. *)
+    (** [Uncontrolled] is a step that says nothing about reasoning: no control
+        is sent and the provider does what it does on its own. *)
   ; reasoning_effort : Llm_provider.Reasoning_effort.t option
        [@equal fun a b -> a = b]
     (* Reasoning_effort.t is a plain variant with no derived [equal];
        structural equality is exactly right for it, and declaring it here
        keeps the comparison inside masc rather than widening the AGENT_CORE
        module's interface for one consumer. *)
-    (** [reasoning-effort] — per-model reasoning depth. Official-client
+    (** [effort] of the step — reasoning depth. Official-client
         runtimes take no [enable_thinking]
         ({!Keeper_official_client_host.resolve_reasoning_effort} rejects it
         outright), so this is the only declared control over how much a

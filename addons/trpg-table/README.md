@@ -443,11 +443,11 @@ does not edit `runtime.toml`. The same model may do both:
 
 ```toml
 [runtime.addon_exact_lanes.trpg-table.narrate]
-slots = ["<runtime id>.<model id>"]
+steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 8192
 
 [runtime.addon_exact_lanes.trpg-table.draw]
-slots = ["<runtime id>.<model id>"]
+steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 32768
 ```
 
@@ -474,8 +474,8 @@ picture beside the narration as the `draw` exact output.
 - The host checks the shapes, kinds, counts and ranges. The worker checks the
   rest: a colour written `#rrggbb`, a point's y inside the grid, a rectangle
   that ends inside the grid. A picture request sets `"unconfigured": "refuse"`,
-  so when the `draw` lane is unconfigured, turned off, or has no admitted
-  slots in `runtime.toml`, the host immediately refuses it as `not_allowed`
+  so when the `draw` job is unconfigured, turned off, or has no model it can
+  call in `runtime.toml`, the host immediately refuses it as `not_allowed`
   with the configuration reason instead of stalling behind it; temporary slot
   holds and lane registry transitions still wait. A picture it cannot keep, or
   one the host could not bring, is written as `picture_refused` with the

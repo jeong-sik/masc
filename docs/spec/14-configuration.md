@@ -8,8 +8,8 @@ status: reference
 
 For Dashboard editing, draft retention, revision conflicts and workspace changes,
 see [runtime.toml drafts](../guides/runtime-toml-drafts.md).
-For the key-by-key reference of the provider/model/binding/lane tables
-(`[providers.<id>]`, `[models.<id>]`, `[<provider>.<model>]`, lanes,
+For the key-by-key reference of the tables that say which model answers
+(`[providers.<id>]`, `[runtime.services.<service>]`, `[runtime.orders.<name>]`,
 exact-output lanes, assignments), see
 [Runtime TOML reference](../RUNTIME-TOML-REFERENCE.md).
 For configuration-preserving Exact Lane activity and its Required/Optional
@@ -121,25 +121,15 @@ that workspace before selection, and the batch writer repeats the match while
 checking the source revision. Operator-owned provider IDs and settings survive a
 new model or context variant; ambiguous matching accounts are refused.
 
-`max-context` is an optional positive integer on a binding (`[provider.model]`),
-a provider (`[providers.provider]`) or a model (`[models.model]`). The binding
-wins, then the provider, then the model default; without a declaration, a known
-provider/model capability supplies the window. A genuine catalog hard limit
-still clamps an oversized declaration. Model defaults synthesized into custom
-capabilities do not limit a more specific declaration.
-
-A provider-level default applies to every binding under that provider and
-outranks each model default. Use a binding-level declaration when a model
-needs a smaller deployment window.
-
-The same model can therefore serve different windows without duplicating its
-model definition:
+`max-context` is an optional positive integer in four places: the account
+(`[providers.<account>]`), the model's own table
+(`[runtime.services.<service>.models."<model>"]`), the order
+(`[runtime.orders.<order>]`) and `[runtime]`, which speaks for every order that
+states none. A step runs at the narrowest of the ones that speak for it. When
+none does, the catalog's window of the model decides, and the catalog's hard
+limit clamps a wider declaration.
 
 ```toml
-[models.sol]
-api-name = "gpt-6.1-sol"
-max-context = 272000
-
 [providers.codex_standard]
 protocol = "codex-app-server"
 command = "codex"
@@ -148,30 +138,26 @@ account-home = "/absolute/path/to/codex-account"
 [providers.codex_extended]
 protocol = "codex-app-server"
 command = "codex"
-account-home = "/absolute/path/to/codex-account"
+account-home = "/absolute/path/to/another-codex-account"
+max-context = 272000
+
+[runtime]
+default = "main"
+
+[runtime.services.codex]
+accounts = ["codex_standard", "codex_extended"]
+
+[runtime.orders.main]
 max-context = 400000
-
-[providers.codex_large]
-protocol = "codex-app-server"
-command = "codex"
-account-home = "/absolute/path/to/codex-account"
-max-context = 400000
-
-[codex_standard.sol]
-# Inherits the model default: 272000.
-
-[codex_extended.sol]
-# Inherits the provider default: 400000.
-
-[codex_large.sol]
-# Overrides the provider default: 1000000.
-max-context = 1000000
+steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
+# codex_standard answers at 400000, the limit of the order.
+# codex_extended answers at 272000, its own limit.
 ```
 
 These values declare deployment intent; they do not prove an account supports
 that window. The resolved MASC window is passed to Codex on start and resume,
 independently of the selected account home's config. Runtime context metadata
-reports whether the binding, provider, model or capability supplied the value,
+reports whether runtime.toml or the model's capability supplied the value,
 including capability clamping. Config edits preserve these declarations in the
 runtime TOML; account login does not change their precedence.
 

@@ -58,15 +58,13 @@ display-name = "Local llama-server (llama.cpp)"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:<port>/v1"
 
-[models.<model-row-id>]
-api-name = "<model-alias>"
+[runtime.services.llama_cpp.models."<model-alias>"]
 max-context = <slot-ctx>       # -c/-np, 모델 카드가 아니라 서버 실효값
 tools-support = true
 thinking-support = true        # keeper 대화 레인: thinking on
-preserve-thinking = true       # 이전 턴 reasoning_content 재주입 (KV 연속 + 사고 연속)
 streaming = true
 
-[models.<model-row-id>.capabilities]
+[runtime.services.llama_cpp.models."<model-alias>".capabilities]
 max-output-tokens = <n>
 supports-tool-choice = true
 supports-response-format-json = true
@@ -74,18 +72,19 @@ supports-structured-output = true      # llama-server json_schema 지원
 thinking-control-format = "chat_template_kwargs"
 reasoning-streaming-format = "delta:reasoning_content"
 
-[llama_cpp.<model-row-id>]
-# prefill 동안 prompt_progress SSE 청크를 요청한다 (#28791). 콜드/딥 prefill이
+[runtime.orders.local]
+# preserve-thinking: 이전 턴 reasoning_content 재주입 (KV 연속 + 사고 연속).
+# return-progress: prefill 동안 prompt_progress SSE 청크를 요청한다 (#28791). 콜드/딥 prefill이
 # first-event/idle 데드라인에 생존신호를 먹여, 타임아웃이 본래 역할(죽은 서버
 # 감지)로 돌아간다. 미지원 서버는 필드를 무시한다.
-return-progress = true
+steps = [{ service = "llama_cpp", model = "<model-alias>", thinking = true, preserve-thinking = true, return-progress = true }]
 ```
 
-`[models.<model-row-id>.capabilities]` 블록은 빼면 안 된다. AGENT_CORE 내장 카탈로그에
+`[runtime.services.llama_cpp.models."<model-alias>".capabilities]` 블록은 빼면 안 된다. AGENT_CORE 내장 카탈로그에
 없는 모델은 이 블록이 있어야만 능력이 정해진다. 블록이 없으면 그 런타임이 꺼진다
 (`lib/runtime/runtime_adapter.ml`이 블록이 없을 때 `None`을 돌려주고,
 `lib/runtime/runtime.ml`의 `degrade_loaded_for_missing_catalog`가 그 런타임을 비활성화한다).
-서버 프로세스는 계속 뜬다. 다만 기본 런타임, 레인 후보, media failover 중 하나가 꺼진
+서버 프로세스는 계속 뜬다. 다만 기본 순서, 레인, 이미지 자리 중 하나가 꺼진
 런타임을 가리키거나, 켜진 런타임이 하나도 남지 않으면 서버는 런타임을 하나도 싣지 않은 채
 설정 대기 상태로 시작한다(`lib/server/server_runtime_bootstrap.ml`). 배포 전 점검
 (`bin/deployment_preflight_helper.ml`)은 블록이 빠진 런타임이 하나라도 있으면 runtime.toml
@@ -99,7 +98,7 @@ return-progress = true
 - `max-output-tokens`는 적지 않으면 값이 없다. wire 기본값을 가져오지 않는다.
 - `thinking-control-format`은 적지 않으면 `No_thinking_control`이다. wire의 형식을 가져오지 않는다.
 
-`max-context`·`tools-support`·`thinking-support`·`streaming`은 `[models.<model-row-id>]` 쪽에서
+`max-context`·`tools-support`·`thinking-support`·`streaming`은 모델 표 자체에서
 읽어가므로 capabilities 블록에 다시 적지 않는다.
 
 `preserve-thinking = true`는 따로 알아 둘 점이 있다. "이전 턴 reasoning을 다시 넣어라"까지만
@@ -109,7 +108,7 @@ wire 기본값을 따르고, OpenAI 호환 wire의 기본값은 `No_preserve_thi
 preserve + append-only(26 tok / 0.7s)를 실제로 받으려면 이 모델이 AGENT_CORE 내장
 카탈로그에 행을 가져야 한다. 행 없이 켜 두면 플래그만 켜진 상태가 된다.
 
-exact-output(JSON) 레인에 같은 서버를 쓸 때는 **별도의 모델 행**을 만들어 `thinking-support = false`로 둔다. reasoning이 출력 예산을 소진해 JSON이 잘리는 결함(2026-08-10 librarian 사례)은 thinking off로만 막는다.
+exact-output(JSON) 레인에 같은 서버를 쓸 때는 그 레인의 칸에 `thinking = false`를 적는다. reasoning이 출력 예산을 소진해 JSON이 잘리는 결함(2026-08-10 librarian 사례)은 thinking off로만 막는다.
 
 ### 3.2 반영과 검증
 
@@ -126,7 +125,7 @@ curl -s -X POST localhost:8935/api/v1/runtime/config/raw ...
 
 반영 후 반드시 확인한다 (조용한 미materialize 전례: 2026-08-12 키 점 표기 사고):
 
-1. `GET /api/v1/runtime/resolved`에 `llama_cpp.<model-row-id>`가 나타나는가.
+1. `GET /api/v1/runtime/resolved`에 `llama_cpp.<model-alias>`로 시작하는 런타임이 나타나는가.
 2. 첫 keeper 턴 로그에 `cache_n=… prompt_n=…`이 찍히는가 (턴 2부터 cache_n > 0).
 3. `timings.cache_n`이 0에 고정이면 프리픽스가 매턴 깨지고 있다는 뜻이다 — 요청 캡처로 어느 위치에서 바이트가 달라지는지 비교한다.
 4. 콜드 prefill이 `stream_idle_timeout_sec`(fleet 전역)보다 길면 first-event 타임아웃으로 취소된다 — 취소돼도 prefill은 슬롯 KV에 적립되어 재시도가 이어받지만(2026-08-16 실측: 12K→22K→32K 적립 후 4번째 완주), `return-progress = true`가 근본 해법이다.

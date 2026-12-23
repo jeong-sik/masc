@@ -201,7 +201,7 @@ let resolve_media_capabilities
     let base_caps =
       (* Catalogued models inherit their catalog row's image/audio/output flags
          unless explicitly overridden in TOML; uncatalogued (rowless) models stay
-         fail-closed unless explicitly declared in [models.<id>.capabilities]. *)
+         fail-closed unless the capabilities of their own table say otherwise. *)
       let supports_image_input =
         match declared_image_input with
         | Some v -> v

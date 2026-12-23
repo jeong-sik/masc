@@ -1011,19 +1011,19 @@ A Keeper does not name its model. `runtime.toml` does:
 
 ```toml
 [runtime.assignments]
-reviewer = "<provider>.<model>"
+reviewer = "<order>"
 ```
 
-That table is the only place Keeper-to-runtime routing is decided. A lane with
-the same name takes precedence over a plain runtime id, so check whether a lane
-by that name exists before assuming the id you wrote is the one that runs.
+That table is the only place Keeper-to-runtime routing is decided. The value is
+the name of a `[runtime.orders.<order>]` table, and a name no order has is
+refused.
 
 An MCP client can write one operator Keeper's line with
-`masc_keeper_runtime_assign(name="reviewer", runtime_id="<provider>.<model>")`.
+`masc_keeper_runtime_assign(name="reviewer", runtime_id="<order>")`.
 It works from an Admin browser session, or from a PAT whose owner is an Admin
 and whose scope names `use_tool`, `manage_operator_keeper` and
-`manage_own_keeper`; a PAT with scope `all` is refused. An id the Keeper cannot
-run on is refused with the ids it can take, and nothing is written. A person's
+`manage_own_keeper`; a PAT with scope `all` is refused. A name no order
+has is refused with the orders it can take, and nothing is written. A person's
 Keeper takes its runtime through `masc_my_keeper_assign`.
 
 A new workspace has one order of models, `main`, and a Keeper without a line in

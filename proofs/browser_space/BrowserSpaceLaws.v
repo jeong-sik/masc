@@ -68,7 +68,7 @@ Fixpoint any_not_readable (rows : list seen) : bool :=
 
 Definition looked {why : Type} (not_readable : why) (rows : list seen) : look why :=
   match operators_among rows with
-  | _ :: _ as ids => User_owned_matches ids
+  | first :: rest => User_owned_matches (first :: rest)
   | [] => if any_not_readable rows then Listing_unavailable not_readable else No_user_owned_match
   end.
 
@@ -292,6 +292,42 @@ Proof.
   unfold asked_for. rewrite Hlist. unfold looked.
   destruct (operators_among rows) as [|first rest]; [destruct H|].
   destruct declared; reflexivity.
+Qed.
+
+Lemma operators_among_only : forall rows id, In id (operators_among rows) -> In (Operators_own id) rows.
+Proof.
+  induction rows as [|row rest IH]; intros id H; [destruct H|].
+  destruct row; cbn in H; [destruct H as [->|H]; [left; reflexivity|]| |]; right; apply IH; exact H.
+Qed.
+
+(** The Keeper is told of every Space of the operator that ego lists under the
+    declaration, and of no other. *)
+Theorem every_operators_space_is_told :
+  forall (why : Type) (not_readable : why) rows id,
+    In (Operators_own id) rows <->
+    exists ids, looked not_readable rows = User_owned_matches ids /\ In id ids.
+Proof.
+  intros why not_readable rows id. unfold looked. split.
+  - intros H. pose proof (operators_among_all rows id H) as A.
+    destruct (operators_among rows) as [|first rest]; [destruct A|].
+    exists (first :: rest). split; [reflexivity | exact A].
+  - intros (ids & E & H). apply operators_among_only.
+    destruct (operators_among rows) as [|first rest].
+    + destruct (any_not_readable rows); discriminate E.
+    + injection E as <-. exact H.
+Qed.
+
+(** A Space that the installation named as the operator's, and that ego lists as
+    such, can be claimed. *)
+Theorem a_named_space_can_be_claimed :
+  forall (why : Type) (not_readable : why) id,
+    exists ids,
+      before_opening (Claim_operator_space id) (looked not_readable [Operators_own id])
+        = Wait_for_a_claim ids
+      /\ to_claim (Claim_operator_space id) ids = Claim id.
+Proof.
+  intros why not_readable id. exists [id]. split; [reflexivity|].
+  unfold to_claim. rewrite Nat.eqb_refl. reflexivity.
 Qed.
 
 (** The operator may take the name between the two looks. The second one

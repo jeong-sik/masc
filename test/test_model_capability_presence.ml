@@ -10,7 +10,7 @@
 
    The asymmetry this suite pins: an unwritten capability key takes the wire's
    preset, an unwritten MEDIA key stays [false]. Media input is fail-closed on
-   purpose (Runtime_agent.apply_runtime_model_input_capabilities), and a
+   purpose (Runtime_instance.effective_media_capabilities), and a
    migration that "tidies up" the two into one rule breaks it. *)
 
 open Alcotest

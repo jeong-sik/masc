@@ -992,8 +992,7 @@ val quota_scope_of_runtime_id : string -> Runtime_quota_window.scope option
     ({!Runtime_quota_window.scope_of_credential}): rows sharing one
     credential account share one scope, so an exhausted window recorded on
     one row demotes every sibling backed by the same account. [None] when
-    the runtime id is unknown. Consumed by
-    {!Runtime_quota_window.demote_order} and the matching note site. *)
+    the runtime id is unknown. *)
 
 val top_p_of_runtime_id : string -> float option
 (** Request [top_p] from the materialized AGENT_CORE provider config for runtime [id],

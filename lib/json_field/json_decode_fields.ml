@@ -337,22 +337,6 @@ module Typed = struct
           (Field_type_mismatch
              { field = key; expected = "a string"; actual = kind_name actual })
 
-  let optional_string_field json key =
-    let* fields = require_assoc json in
-    match List.assoc_opt key fields with
-    | None | Some `Null -> Ok None
-    | Some (`String value) -> Ok (Some value)
-    | Some
-        ((`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) as
-         actual) ->
-        Error
-          (Field_type_mismatch
-             {
-               field = key;
-               expected = "a string or null";
-               actual = kind_name actual;
-             })
-
   let optional_nonblank_utf8_field json key =
     let* fields = require_assoc json in
     match List.assoc_opt key fields with
@@ -412,48 +396,6 @@ module Typed = struct
   let required_int_range_field json key ~min ~max =
     let* value = required_int_field json key in
     check_int_range ~field:key ~min ~max value
-
-  let optional_int_range_field json key ~min ~max =
-    let* fields = require_assoc json in
-    match List.assoc_opt key fields with
-    | None | Some `Null -> Ok None
-    | Some (`Int value) ->
-        let* value = check_int_range ~field:key ~min ~max value in
-        Ok (Some value)
-    | Some (`Intlit raw) ->
-        let* value = parse_intlit ~field:key raw in
-        let* value = check_int_range ~field:key ~min ~max value in
-        Ok (Some value)
-    | Some ((`Bool _ | `Float _ | `String _ | `Assoc _ | `List _) as actual) ->
-        Error
-          (Field_type_mismatch
-             {
-               field = key;
-               expected = "an int or null";
-               actual = kind_name actual;
-             })
-
-  let required_bool_field json key =
-    let* fields = require_assoc json in
-    match List.assoc_opt key fields with
-    | None -> Error (Missing_field { field = key })
-    | Some (`Bool value) -> Ok value
-    | Some
-        ((`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _)
-         as actual) ->
-        Error
-          (Field_type_mismatch
-             { field = key; expected = "a bool"; actual = kind_name actual })
-
-  let decode_list ~context decode items =
-    let rec loop idx acc = function
-      | [] -> Ok (List.rev acc)
-      | item :: rest -> (
-          match decode item with
-          | Ok decoded -> loop (idx + 1) (decoded :: acc) rest
-          | Error cause -> Error (Element_error { context; index = idx; cause }))
-    in
-    loop 0 [] items
 end
 
 let object_fields ~context ~required ?optional json =

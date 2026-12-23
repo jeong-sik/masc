@@ -1442,7 +1442,7 @@ let tool_hook_error_to_string = function
 
 (* The model declaration is the MASC SSOT for media input, and dispatch fails
    closed on it before a turn starts
-   ([Runtime_agent.apply_runtime_model_input_capabilities]). A tool result is
+   ([Runtime_instance.effective_media_capabilities]). A tool result is
    model input too, but it is built mid-turn, after that check has run. Without
    this the Codex, Claude Code and Antigravity hosts would hand an image to a
    text-only model and collect the provider's rejection seconds later — losing

@@ -195,7 +195,6 @@ val with_metadata : Yojson.Safe.t -> result -> result
 (** [true] only for [Completed].  This is a derived query, not an outcome value;
     registries and serializers must consume the full {!disposition}. *)
 val is_success : result -> bool
-val is_deferred : result -> bool
 val is_failed : result -> bool
 
 (** {1 Handler constructors}
@@ -214,17 +213,6 @@ val error
   -> tool_name:string
   -> start_time:Tool_timing.started
   -> string
-  -> result
-
-(** Build a failure result from a caught exception.  When [failure_class]
-    is provided it is trusted as the catch boundary's typed decision;
-    otherwise {!classify_from_exception} supplies a constructor-only
-    fallback. *)
-val of_exn
-  :  ?failure_class:tool_failure_class
-  -> tool_name:string
-  -> start_time:Tool_timing.started
-  -> exn
   -> result
 
 (** {1 Typed constructors} *)

@@ -59,12 +59,6 @@ val schedule_id_of_module_addr : module_addr -> string option
 
 val compare_module_addr : module_addr -> module_addr -> int
 
-type cycle_boundary =
-  | Turn_bearing
-  | Turnless_async
-  | Combinational_zero_delay
-
-val cycle_boundary_of_addr : module_addr -> cycle_boundary
 val is_output_only_addr : module_addr -> bool
 
 type utility_kind =
@@ -335,7 +329,7 @@ type patch_edges = {
 
 val validate_turnless_cycles : patch_edges list -> (unit, cycle_error list) result
 (** Deterministic Tarjan SCC turnless-cycle check across one or more enabled
-    patches. Edges incident to {!Turn_bearing} modules ([Mod_keeper],
+    patches. Edges incident to modules that run a Keeper turn ([Mod_keeper],
     [Mod_group]) break cycles. [Mod_utility] and [Mod_walk] nodes are scoped
     by [(patch_id, slug)] while [Mod_addon] and [Mod_fusion] are shared
     globally across patches. Each error names in [patch_ids] the patches whose

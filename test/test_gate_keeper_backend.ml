@@ -4276,38 +4276,6 @@ let multimodal_caps ?(image = false) ?(audio = false) ?(multimodal = false) () =
     supports_multimodal_inputs = multimodal;
   }
 
-let test_runtime_multimodal_gate_model_caps_fail_closed () =
-  let provider_caps = multimodal_caps ~image:true ~multimodal:true () in
-  let model_caps =
-    { Runtime_schema.model_capabilities_default with
-      supports_image_input = Some false;
-      supports_multimodal_inputs = Some false;
-    }
-  in
-  let effective =
-    Runtime_agent.For_testing.apply_runtime_model_input_capabilities
-      provider_caps
-      model_caps
-  in
-  let blocks =
-    [ Agent_core.Types.image_block ~media_type:"image/png" ~source:((stored_source ~media_type:"image/png" "abc")) ]
-  in
-  match
-    Runtime_agent.For_testing.validate_content_blocks_against_capabilities
-      ~provider_label:"runtime:deepseek"
-      effective
-      blocks
-  with
-  | Ok () -> fail "expected runtime model capability to veto image input"
-  | Error
-      (Agent_core.Error.Config
-         (Agent_core.Error.InvalidConfig { detail; _ })) ->
-      check bool "mentions unsupported image" true
-        (String_util.string_contains_substring
-           ~needle:"unsupported image input"
-           detail)
-  | Error err -> fail ("unexpected error shape: " ^ Agent_core.Error.to_string err)
-
 let test_runtime_multimodal_gate_lists_required_modalities () =
   let blocks =
     [
@@ -4339,16 +4307,12 @@ let test_runtime_multimodal_gate_includes_initial_messages () =
     (Runtime_agent.For_testing.required_modalities_for_run
        ~initial_messages
        ~goal_blocks:[ Agent_core.Types.Text "text-only follow-up" ]);
-  let blocks =
-    Runtime_agent.For_testing.content_blocks_for_run
-      ~initial_messages
-      ~goal_blocks:[ Agent_core.Types.Text "text-only follow-up" ]
-  in
   match
-    Runtime_agent.For_testing.validate_content_blocks_against_capabilities
+    Runtime_agent.For_testing.validate_content_blocks_for_run_against_capabilities
       ~provider_label:"test:text-only"
       (multimodal_caps ())
-      blocks
+      ~initial_messages
+      ~goal_blocks:[ Agent_core.Types.Text "text-only follow-up" ]
   with
   | Ok () -> fail "expected image retained in history to be rejected"
   | Error
@@ -5006,8 +4970,6 @@ let () =
             test_runtime_multimodal_gate_lists_required_modalities;
           test_case "runtime multimodal gate includes initial messages" `Quick
             test_runtime_multimodal_gate_includes_initial_messages;
-          test_case "runtime multimodal gate model caps fail closed" `Quick
-            test_runtime_multimodal_gate_model_caps_fail_closed;
           test_case "runtime multimodal gate rejects unsupported image" `Quick
             test_runtime_multimodal_gate_rejects_unsupported_image;
           test_case "runtime multimodal gate allows supported image" `Quick

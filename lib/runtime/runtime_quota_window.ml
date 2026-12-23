@@ -385,17 +385,6 @@ let answered_rest ~scope ~now =
     | Some (Observed { cause = Usage_read; _ }) -> Some Read_found_no_reset
     | Some (Until _) -> Some Stated_reset_ahead)
 
-let demote_order ~now ~quota_scope_of candidates =
-  let kept, demoted =
-    List.partition
-      (fun candidate ->
-        match quota_scope_of candidate with
-        | None -> true
-        | Some scope -> not (is_exhausted ~scope ~now))
-      candidates
-  in
-  match demoted with [] -> candidates | _ -> kept @ demoted
-
 let scope_to_string = function
   | Provider_row row -> "provider:" ^ row
   | Credential_env name -> "env:" ^ name

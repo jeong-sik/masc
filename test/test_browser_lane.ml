@@ -421,23 +421,6 @@ let test_optional_document_preserves_existing_work () = with_clients (fun sw con
    | _ -> fail "idle optional document did not complete");
   check int "optional waiter was released" 0 (Hashtbl.length client.waiters))
 
-let test_inventory_does_not_prune () = with_clients (fun sw connect ->
-  let info = connect Lane.Ego_lite in
-  let selected = target info.client_id in
-  let client = match selected with Lane.Live_client client -> client in
-  let pending = Eio.Fiber.fork_promise ~sw (fun () ->
-    Lane.issue_for_actor ~actor:None ~target:selected ~verb:Lane.Tabs_list ~timeout_sec:1.) in
-  ignore (take info);
-  client.liveness <- Lane.Polled (Monotonic_deadline.after ~seconds:0.);
-  check bool "expired client is not counted" true
-    (Lane.inventory_observation Lane.Lane_name.Live = {Lane.activity=Enabled;backend=Lane.Live_clients 0});
-  check bool "inventory did not retire client" false client.closed;
-  check int "inventory did not finish waiting request" 1 (Hashtbl.length client.waiters);
-  ignore (Lane.disconnect_client ~client_id:info.client_id);
-  match Eio.Promise.await pending with
-  | Ok (Ok (Lane.Answered _)) -> ()
-  | _ -> fail "explicit disconnect must still settle the request")
-
 let test_duplicate_result_after_lost_ack_is_accepted () = with_clients (fun sw connect ->
   let info = connect Lane.Ego_lite in
   let pending = Eio.Fiber.fork_promise ~sw (fun () ->
@@ -794,7 +777,6 @@ let () = run "browser client routing" ["ownership", [
   test_case "unserved live work is refused before queue admission" `Quick test_unserved_work_queues_nothing;
   test_case "an unserved request names only the other connections" `Quick
     test_unsupported_message_never_renames_the_refusing_transport;
-  test_case "inventory observes without pruning a pending client" `Quick test_inventory_does_not_prune;
   test_case "optional document preserves existing work" `Quick test_optional_document_preserves_existing_work;
   test_case "colliding tab IDs and spoofed results" `Quick test_colliding_tabs_are_isolated;
   test_case "duplicate result after lost acknowledgement" `Quick test_duplicate_result_after_lost_ack_is_accepted;

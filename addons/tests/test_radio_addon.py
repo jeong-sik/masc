@@ -717,7 +717,7 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
                     listing = "English voice  en_US # Hi\nA (한국어)  ko_KR # 안녕\nUK voice  en_GB # Hello"
                     return subprocess.CompletedProcess(cmd, 0, listing, "")
                 if cmd[0].endswith("say"):
-                    chosen.append((cmd[cmd.index("-v") + 1], kwargs["input"]))
+                    chosen.append((cmd[cmd.index("-v") + 1], kwargs["stdin"].read().decode()))
                     Path(cmd[cmd.index("-o") + 1]).write_bytes(b"AIFF")
                 else:
                     Path(cmd[-1]).write_bytes(b"MP3DATA")
@@ -742,7 +742,7 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
             captured_cmds: list[tuple[list[str], str | None]] = []
 
             def fake_run(cmd, **kwargs):
-                captured_cmds.append((list(cmd), kwargs.get("input")))
+                captured_cmds.append((list(cmd), kwargs["stdin"].read().decode() if "stdin" in kwargs else None))
                 # Simulate creating output file
                 if cmd[0].endswith("say"):
                     Path(cmd[cmd.index("-o") + 1]).write_bytes(b"AIFF")

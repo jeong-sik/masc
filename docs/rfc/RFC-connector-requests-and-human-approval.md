@@ -254,10 +254,11 @@ ask = ["hands_off", "sends_to_network"]
 
 `proofs/patch_walk`는 배선의 유일성, 같은 Keeper에 도달하는지와 검토 판정을 확인한다.
 `proofs/outside_text`는 선택 조건, 저장, 출처와 작업의 판정, 승인의 적용 범위를 확인한다.
-[Guest.recorded_writer_checks](../../proofs/slack_turn_admission/Composition.v)는 손님 턴을
-재개할 때 앞서 글을 쓴 Slack 계정으로 두 판정을 비교한다. 두 판정은 계정 정보를 따로
-조회한다. 일반 관리자 판정은 이 작성자를 거절한다. Slack 요청에서는 해당 계정의 유효한
-연결이 등록 주인을 가리킬 때만 신원 확인을 통과한다.
+답하는 사람을 가리는 판정은 둘이고 계정 정보를 따로 조회한다.
+[Guest.registered_owner_check](../../proofs/slack_turn_admission/Composition.v)에서 Slack 요청에
+답한 계정은 그 계정의 유효한 연결이 등록 주인을 가리킬 때만 신원 확인을 통과한다. 그 밖의
+요청에는 관리자가 답한다. [Guest.guest_cannot_approve](../../proofs/slack_turn_admission/Composition.v)는
+손님으로 읽히는 계정이 답할 수 없음을 확인한다.
 [호스트](../../lib/keeper/keeper_outside_text.ml)가 승인 범위와 발신자, 작업 대상을 다시 확인하고
 요청에 맞는 판정 하나를 고른다. [현재 주인과 관리 권한 확인](../../lib/outside_text_writer.ml)도
 호스트의 몫이다.

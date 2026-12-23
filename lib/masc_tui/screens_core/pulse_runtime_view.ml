@@ -95,6 +95,7 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_store.t)
                   else
                     match (w.role, w.utilization) with
                     | ( Wire_runtime.Role_counts_other_use
+                      | Wire_runtime.Role_display_only_credit
                       | Wire_runtime.Role_unclassified_limit ), _ ->
                         best
                     | Wire_runtime.Role_gates_model_calls,

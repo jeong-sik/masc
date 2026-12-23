@@ -9360,6 +9360,7 @@ enum UsageWindowName {
 enum UsageWindowRole {
   GATES_MODEL_CALLS
   COUNTS_OTHER_USE
+  DISPLAY_ONLY_CREDIT
   UNCLASSIFIED_LIMIT
 }
 

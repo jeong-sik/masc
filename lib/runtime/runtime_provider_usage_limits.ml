@@ -23,7 +23,7 @@ let window_is_spent (window : window) =
 let gates_model_calls (window : window) =
   match window.role with
   | Gates_model_calls -> true
-  | Counts_other_use | Unclassified_limit -> false
+  | Counts_other_use | Display_only_credit | Unclassified_limit -> false
 ;;
 
 type scope_room =

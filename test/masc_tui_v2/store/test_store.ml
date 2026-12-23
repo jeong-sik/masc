@@ -29679,7 +29679,7 @@ let test_runtime_usability_partition_and_currency_summary () =
         (Wire_runtime.Account_reported
            [
              win (Wire_runtime.Util_percent 100);
-             win ~role:Wire_runtime.Role_counts_other_use
+             win ~role:Wire_runtime.Role_display_only_credit
                ~kind:(Wire_runtime.Window_provider_label "booster credit balance")
                (Wire_runtime.Util_credit_balance
                   { currency = "CNY"; total = Some 100.0; remaining = 50.0 });

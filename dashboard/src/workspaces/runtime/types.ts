@@ -93,7 +93,7 @@ export interface ProviderUsageWindow {
   readonly resets_at: number | null
   readonly observed_at: number
   readonly source: string
-  readonly role: 'gates_model_calls' | 'counts_other_use' | 'unclassified_limit'
+  readonly role: 'gates_model_calls' | 'counts_other_use' | 'display_only_credit' | 'unclassified_limit'
 }
 
 /** The standing the server gives a runtime or an account (RFC
@@ -948,14 +948,6 @@ export type QuotaCostClassification =
     }
   | { readonly kind: 'unreported'; readonly badge: '? Unreported' }
 
-function isDisplayOnlyBoosterCredit(w: ProviderUsageWindow): boolean {
-  return (
-    w.role === 'counts_other_use'
-    && w.window.kind === 'provider_label'
-    && w.window.label.trim().toLowerCase() === 'booster credit balance'
-  )
-}
-
 /** Return the windows that can describe current headroom or the earliest
  * group recovery. The server's standing decides whether calls are deferred.
  * The full window list stays visible in the account details. */
@@ -1062,7 +1054,7 @@ export function classifyQuotaScope(
             remaining: u.remaining,
             total: u.total,
             currency: canonicalizeCurrency(u.currency || 'USD'),
-            displayOnlyBooster: isDisplayOnlyBoosterCredit(w),
+            displayOnlyBooster: w.role === 'display_only_credit',
           })
         } else if (currentlySpent) {
           hasSpentAnyCreditBalance = true

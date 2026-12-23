@@ -128,6 +128,7 @@ type usage_window_kind =
 type usage_window_role =
   | Role_gates_model_calls
   | Role_counts_other_use
+  | Role_display_only_credit
   | Role_unclassified_limit
 
 type usage_window_source =
@@ -211,11 +212,6 @@ type account_usage = {
 }
 
 type provider_usage_windows = { accounts : account_usage list }
-
-val is_display_only_booster_credit : usage_window -> bool
-(** [true] for Kimi Coding's auxiliary [booster credit balance] wallet row
-    ([Role_counts_other_use]), which is displayed beside gating plan limits
-    and does not bypass a spent gating plan window. *)
 
 val spent_gating_windows :
   is_spent:(usage_window -> bool) -> usage_window list -> usage_window list

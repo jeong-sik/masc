@@ -75,6 +75,7 @@ type usage_source = [
 type window_role = [
   | Gates_model_calls <json name="GATES_MODEL_CALLS">
   | Counts_other_use <json name="COUNTS_OTHER_USE">
+  | Display_only_credit <json name="DISPLAY_ONLY_CREDIT">
   | Unclassified_limit <json name="UNCLASSIFIED_LIMIT">
 ] <ocaml repr="classic">
 

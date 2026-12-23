@@ -11724,6 +11724,7 @@ let usage_source_typ =
 let usage_window_role_name = function
   | Runtime_provider_usage_window.Gates_model_calls -> "GATES_MODEL_CALLS"
   | Runtime_provider_usage_window.Counts_other_use -> "COUNTS_OTHER_USE"
+  | Runtime_provider_usage_window.Display_only_credit -> "DISPLAY_ONLY_CREDIT"
   | Runtime_provider_usage_window.Unclassified_limit -> "UNCLASSIFIED_LIMIT"
 
 let usage_window_role_typ =

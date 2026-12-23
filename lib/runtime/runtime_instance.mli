@@ -138,8 +138,8 @@ val is_local_runtime : t -> bool
     when their endpoint is loopback and the provider declares no credential. *)
 
 val max_context_source_to_string : max_context_source -> string
-(** Wire label for the [/api/v1/runtime/resolved] document, preserving the
-    declaration scope and any genuine capability clamping. *)
+(** The name of the source: which declaration set the window, and whether the
+    catalog clamped it. *)
 
 val resolve_max_context_of_runtime : t -> (int * max_context_source) option
 (** Effective input context window and the source that produced it: the

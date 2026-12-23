@@ -23,7 +23,6 @@ type order =
   | Spread_by_keeper
 [@@deriving show, eq]
 
-val order_to_string : order -> string
 val order_of_string : string -> order option
 
 type step =

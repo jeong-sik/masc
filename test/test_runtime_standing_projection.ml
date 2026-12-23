@@ -1,13 +1,14 @@
-(* The standing the Quotas now tab draws, read back from
-   GET /api/v1/runtime/resolved and GET /api/v1/runtime/accounts after the
-   writes the dispatcher's callers make (RFC
+(* The standing the Quotas now tab draws, read back from the runtime and the
+   account view after the writes the dispatcher's callers make (RFC
    quotas-says-who-works-what-is-usable-and-when-limits-free, D4). The
    decision itself is proved in proofs/runtime_standing; this checks the
-   stores reach it and the wire names. *)
+   stores reach it. *)
 
 open Alcotest
 open Masc
 module Backpressure = Runtime_candidate_backpressure
+module L = Runtime_standing_laws
+module View = Runtime_resolved_view
 
 (* A provider id no other suite in this binary uses, so the process-wide
    quota window and refusal table start empty for its scope. *)
@@ -88,20 +89,13 @@ let with_runtime f =
 
 let config () = Workspace.default_config (Filename.get_temp_dir_name ())
 
-(* The server sends these documents as text; writing them out here fails on a
-   value JSON cannot carry. *)
-let as_sent json =
-  ignore (Yojson.Safe.to_string json);
-  json
+let row_of id (view : _ View.projection) =
+  match List.find_opt (fun (row : View.runtime) -> row.runtime_id = id) view.runtimes with
+  | Some row -> row
+  | None -> failf "no row for %s" id
 
-let row ?(id = runtime_id) ~now () =
-  let json =
-    as_sent
-      (Server_dashboard_runtime_resolved_json.build_at ~now
-         ~generated_at_iso:"2026-12-09T00:00:00Z" ~config:(config ()))
-  in
-  Yojson.Safe.Util.(json |> member "runtimes" |> to_list)
-  |> List.find (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_string) = id)
+let row ?(id = runtime_id) ~now () = row_of id (View.load ~now ~config:(config ()))
+let compared ~now = View.load_standings ~now ~config:(config ())
 
 let runtime_of id =
   match Runtime.get_runtime_by_id id with
@@ -109,30 +103,41 @@ let runtime_of id =
   | None -> failf "fixture runtime %s missing" id
 
 let account_standing ?(id = runtime_id) () =
-  let json =
-    as_sent
-      (Server_dashboard_runtime_resolved_json.build_accounts
-         ~generated_at_iso:"2026-12-09T00:00:00Z")
-  in
-  let open Yojson.Safe.Util in
-  json |> member "provider_usage_windows" |> to_list
-  |> List.find (fun row ->
-    row |> member "runtime_ids" |> to_list |> List.exists (fun listed -> to_string listed = id))
-  |> member "standing"
+  match
+    List.find_opt
+      (fun (account : Runtime_accounts_view.account) -> List.mem id account.runtime_ids)
+      (Runtime_accounts_view.load ~now:(Unix.gettimeofday ())).accounts
+  with
+  | Some { standing = Some standing; _ } -> standing
+  | Some { standing = None; _ } | None -> failf "no account standing for %s" id
 
-let string_or_null json =
-  match json with
-  | `String value -> Some value
-  | `Null -> None
-  | other -> failf "expected a string or null, got %s" (Yojson.Safe.to_string other)
+let state_name : L.state -> string = function
+  | Blocked_account -> "blocked_account"
+  | Deferred -> "deferred"
+  | Blocked -> "blocked"
+  | Verified -> "verified"
+  | Unverified -> "unverified"
 
-let check_standing label ?cause ?until ?until_by state json =
-  let open Yojson.Safe.Util in
-  let standing = member "standing" json in
-  check string (label ^ ": state") state (standing |> member "state" |> to_string);
-  check (option string) (label ^ ": cause") cause (string_or_null (member "cause" standing));
-  check (option (float 0.)) (label ^ ": until") until (standing |> member "until" |> to_number_option);
-  check (option string) (label ^ ": until_by") until_by (string_or_null (member "until_by" standing))
+let cause_name : L.cause -> string = function
+  | Cause_rate -> "rate"
+  | Cause_window -> "window"
+  | Cause_payment -> "payment"
+  | Cause_credential -> "credential"
+  | Cause_provider -> "provider"
+  | Cause_connection -> "connection"
+  | Cause_request -> "request"
+  | Cause_key_missing -> "key_missing"
+
+let owner_name : L.until_by -> string = function
+  | By_provider -> "provider"
+  | By_masc -> "masc"
+
+let check_standing label ?cause ?until ?until_by state (standing : Runtime_standing.standing) =
+  check string (label ^ ": state") state (state_name standing.st_state);
+  check (option string) (label ^ ": cause") cause (Option.map cause_name standing.st_cause);
+  check (option (float 0.)) (label ^ ": until") until (Option.map fst standing.st_until);
+  check (option string) (label ^ ": until_by") until_by
+    (Option.map (fun (_, owner) -> owner_name owner) standing.st_until)
 
 let noted_rate_limit candidate =
   match Backpressure.candidate_backpressure ~now:0. ~candidate with
@@ -142,71 +147,64 @@ let noted_rate_limit candidate =
 
 let test_captured_view_is_stable_across_an_answer () =
   with_runtime @@ fun runtime scope ->
-  let module Json = Server_dashboard_runtime_resolved_json in
   let candidate = runtime.Runtime_instance.candidate_backpressure in
-  let generated_at_iso = "2026-12-09T00:00:00Z" in
   Backpressure.note_rate_limit_at ~noted_at:10. ~candidate ~retry_after:(Some 5.);
   Backpressure.note_failed_attempt_at ~noted_at:11. ~candidate
     ~failure:Backpressure.Network_transient ~recorded_by:(Backpressure.keeper_recorder ~keeper_name:"beta");
   Runtime_credential_refusal.note_refused ~scope ~at:11. Runtime_credential_refusal.Credential_rejected;
   Runtime_quota_window.note_observed_exhausted_at ~scope ~now:11.
     ~source:Runtime_quota_window.Payment_refused;
-  let view = Runtime_resolved_view.load ~now:12. ~config:(config ()) in
+  let view = View.load ~now:12. ~config:(config ()) in
   Runtime_candidate_standing.observe_at ~now:13. ~candidate:(Some candidate)
     ~quota_scope:(Some scope) (Runtime_candidate_standing.Answered { started_at = Some 12. });
-  let open Yojson.Safe.Util in
-  let saved = Json.of_view ~generated_at_iso view |> as_sent in
-  let original = member "default_runtime" saved in
-  let listed id =
-    saved |> member "runtimes" |> to_list
-    |> List.find (fun row -> member "id" row = `String id)
-  in
-  check bool "default and listed row agree" true (Yojson.Safe.equal original (listed runtime_id));
-  check (float 0.) "raw provider wait" 15. (member "rate_limit_resets_at" original |> to_number);
-  check string "recording Keeper" "beta"
-    (original |> member "failed_attempt" |> member "recorded_by" |> to_string);
-  check bool "answer came later" true (member "last_success" original = `Null);
-  List.iter (fun row ->
-    check (float 0.) "scope refusal" 11. (member "account_fact_noted_at" row |> to_number);
-    check string "quota" "payment_refused"
-      (row |> member "quota_rest" |> member "cause" |> to_string))
-    [ original; listed sibling_id ];
+  let original = row_of runtime_id view in
+  check bool "default and listed row agree" true (view.default_runtime = Some original);
+  check (option string) "recording Keeper" (Some "beta")
+    (Option.map
+       (fun (Backpressure.Failed_attempt { recorded_by; _ }) ->
+          Backpressure.recorder_keeper_name recorded_by)
+       original.failed_attempt);
+  check bool "answer came later" true (Option.is_none original.last_answered);
+  List.iter (fun (row : View.runtime) ->
+    check (option (float 0.)) "scope refusal" (Some 11.) row.account_fact_noted_at;
+    check bool "quota" true
+      (match row.quota_rest with
+       | Some { cause = Refused Payment_refused; _ } -> true
+       | Some _ | None -> false))
+    [ original; row_of sibling_id view ];
   let current = row ~now:13. () in
-  check_standing "new read sees the answer" "verified" current;
-  List.iter (fun field -> check bool field true (member field current = `Null))
-    [ "account_fact_noted_at"; "quota_rest"; "rate_limit_resets_at"; "failed_attempt" ];
-  check bool "no remaining rate limit" false (member "rate_limited" current |> to_bool);
-  let comparison = Json.standing ~now:13. ~config:(config ()) in
-  List.iter (fun key -> check bool key false (List.mem_assoc key (to_assoc comparison)))
-    [ "provider_admission"; "exact_lanes" ]
+  check_standing "new read sees the answer" "verified" current.standing;
+  check bool "nothing is left to block it" true
+    (Option.is_none current.account_fact_noted_at && Option.is_none current.quota_rest
+     && Option.is_none current.failed_attempt)
 
 let test_unseen_runtime_is_unverified () =
   with_runtime @@ fun _ _ ->
-  let json = row ~now:0. () in
-  check_standing "unseen" "unverified" json;
-  check bool "no last success" true (Yojson.Safe.Util.member "last_success" json = `Null);
-  check string "the account too" "unverified"
-    Yojson.Safe.Util.(account_standing () |> member "state" |> to_string)
+  let row = row ~now:0. () in
+  check_standing "unseen" "unverified" row.standing;
+  check bool "no last answer" true (Option.is_none row.last_answered);
+  check_standing "the account too" "unverified" (account_standing ())
 
 let test_an_answer_verifies_and_is_kept () =
   with_runtime @@ fun runtime _ ->
   let candidate = runtime.Runtime_instance.candidate_backpressure in
   Backpressure.note_candidate_success ~candidate ~started_at:10.;
-  let json = row ~now:0. () in
-  check_standing "answered" "verified" json;
-  let open Yojson.Safe.Util in
-  let last = member "last_success" json in
-  check (option (float 0.)) "the attempt's start" (Some 10.) (last |> member "started_at" |> to_number_option);
-  check bool "when it answered" true (last |> member "at" |> to_number > 0.);
-  let compared () = Server_dashboard_runtime_resolved_json.standing ~now:0. ~config:(config ()) in
-  let before = compared () in
-  check bool "the comparison leaves the answer's time out" true
-    (before |> member "default_runtime" |> member "last_success" = `Null);
-  check string "the comparison carries the standing" "verified"
-    (before |> member "default_runtime" |> member "standing" |> member "state" |> to_string);
+  let answered = row ~now:0. () in
+  check_standing "answered" "verified" answered.standing;
+  (match answered.last_answered with
+   | Some { started_at; at } ->
+     check (option (float 0.)) "the attempt's start" (Some 10.) started_at;
+     check bool "when it answered" true (at > 0.)
+   | None -> fail "the answer was not kept");
+  let before = compared ~now:0. in
+  check_standing "the comparison carries the standing" "verified"
+    (row_of runtime_id before).standing;
   Backpressure.note_candidate_success ~candidate ~started_at:20.;
   check bool "a second answer changes nothing a broadcast compares" true
-    (Yojson.Safe.equal before (compared ()))
+    (before = compared ~now:0.);
+  Backpressure.note_failed_attempt ~candidate ~failure:Backpressure.Network_transient
+    ~recorded_by:(Backpressure.keeper_recorder ~keeper_name:"alpha");
+  check bool "a failed attempt does" false (before = compared ~now:0.)
 
 let test_a_failed_attempt_blocks () =
   with_runtime @@ fun runtime _ ->
@@ -214,16 +212,18 @@ let test_a_failed_attempt_blocks () =
   Backpressure.note_candidate_success ~candidate ~started_at:0.;
   Backpressure.note_failed_attempt ~candidate ~failure:Backpressure.Network_transient
     ~recorded_by:(Backpressure.keeper_recorder ~keeper_name:"alpha");
-  check_standing "connection failure" ~cause:"connection" "blocked" (row ~now:0. ());
+  check_standing "connection failure" ~cause:"connection" "blocked" (row ~now:0. ()).standing;
   (* An answer whose start is unknown is kept, and leaves the mark. *)
   Runtime_candidate_standing.observe ~candidate:(Some candidate) ~quota_scope:None
     (Runtime_candidate_standing.Answered { started_at = None });
-  let json = row ~now:0. () in
-  check_standing "still blocked" ~cause:"connection" "blocked" json;
-  check bool "the unstarted answer is the last success" true
-    Yojson.Safe.Util.(json |> member "last_success" |> member "started_at" = `Null);
-  check string "the account takes the blocked runtime" "blocked"
-    Yojson.Safe.Util.(account_standing () |> member "state" |> to_string)
+  let row = row ~now:0. () in
+  check_standing "still blocked" ~cause:"connection" "blocked" row.standing;
+  check bool "the unstarted answer is the last one" true
+    (match row.last_answered with
+     | Some { started_at = None; _ } -> true
+     | Some { started_at = Some _; _ } | None -> false);
+  check_standing "the account takes the blocked runtime" ~cause:"connection" "blocked"
+    (account_standing ())
 
 let test_a_stated_wait_defers_until_it_ends () =
   with_runtime @@ fun runtime _ ->
@@ -232,8 +232,8 @@ let test_a_stated_wait_defers_until_it_ends () =
   let noted_at, _ = noted_rate_limit candidate in
   let ends = noted_at +. 60. in
   check_standing "inside the wait" ~cause:"rate" ~until:ends ~until_by:"provider" "deferred"
-    (row ~now:noted_at ());
-  check_standing "after the wait" "unverified" (row ~now:ends ())
+    (row ~now:noted_at ()).standing;
+  check_standing "after the wait" "unverified" (row ~now:ends ()).standing
 
 (* The walk rests a path at least a second, but the cell drops a shorter
    stated wait at its end and the walk calls the runtime again then. *)
@@ -244,10 +244,10 @@ let test_a_wait_under_a_second_ends_with_the_providers_time () =
   let noted_at, _ = noted_rate_limit candidate in
   let ends = noted_at +. 0.5 in
   check_standing "inside the wait" ~cause:"rate" ~until:ends ~until_by:"provider" "deferred"
-    (row ~now:noted_at ());
-  check_standing "at its end" "unverified" (row ~now:ends ())
+    (row ~now:noted_at ()).standing;
+  check_standing "at its end" "unverified" (row ~now:ends ()).standing
 
-let test_a_later_floor_keeps_the_provider_expiry () =
+let test_a_later_floor_outlasts_the_provider_wait () =
   with_runtime @@ fun runtime _ ->
   let candidate = runtime.Runtime_instance.candidate_backpressure in
   let floor = Keeper_turn_driver.rate_limit_rest_sec ~retry_after:None in
@@ -255,18 +255,14 @@ let test_a_later_floor_keeps_the_provider_expiry () =
   let hard = now +. floor /. 2. and release = now +. floor in
   Backpressure.note_rate_limit_at ~candidate ~noted_at:now ~retry_after:(Some (floor /. 2.));
   Backpressure.note_rate_limit_at ~candidate ~noted_at:now ~retry_after:None;
-  let check_at now stated wake =
-    let json = row ~now () in
+  let check_at now wake =
     check_standing "the local floor lasts longer" ~cause:"rate"
-      ~until:release ~until_by:"masc" "deferred" json;
-    check (option (float 0.)) "raw provider expiry" stated
-      Yojson.Safe.Util.(json |> member "rate_limit_resets_at" |> to_number_option);
-    check (option (float 0.)) "next visible change" (Some wake)
-      (Server_dashboard_runtime_resolved_json.next_standing_change_at ~now)
+      ~until:release ~until_by:"masc" "deferred" (row ~now ()).standing;
+    check (option (float 0.)) "the next end" (Some wake) (View.next_standing_change_at ~now)
   in
-  check_at now (Some hard) hard;
-  check_at hard None release;
-  check_standing "both elapsed" "unverified" (row ~now:release ())
+  check_at now hard;
+  check_at hard release;
+  check_standing "both elapsed" "unverified" (row ~now:release ()).standing
 
 let test_a_wait_without_a_hint_defers_until_the_floor () =
   with_runtime @@ fun runtime _ ->
@@ -275,10 +271,10 @@ let test_a_wait_without_a_hint_defers_until_the_floor () =
   let noted_at, _ = noted_rate_limit candidate in
   let ends = noted_at +. Keeper_turn_driver.rate_limit_rest_sec ~retry_after:None in
   check_standing "inside the floor" ~cause:"rate" ~until:ends ~until_by:"masc" "deferred"
-    (row ~now:noted_at ());
+    (row ~now:noted_at ()).standing;
   check (option (float 0.)) "the wake is the floor's end" (Some ends)
-    (Server_dashboard_runtime_resolved_json.next_standing_change_at ~now:noted_at);
-  check_standing "after the floor" "unverified" (row ~now:ends ())
+    (View.next_standing_change_at ~now:noted_at);
+  check_standing "after the floor" "unverified" (row ~now:ends ()).standing
 
 (* Times are read from the wall clock, as the account read takes them. *)
 let test_an_undated_refusal_blocks_the_account () =
@@ -292,35 +288,30 @@ let test_an_undated_refusal_blocks_the_account () =
     | Some (Runtime_quota_window.Reset_stated _) | None -> fail "the observation should rest the scope"
   in
   check_standing "undated payment refusal" ~cause:"payment" ~until ~until_by:"masc"
-    "blocked_account" (row ~now ());
+    "blocked_account" (row ~now ()).standing;
   (* The account read takes the wall clock, which is before [until]. *)
   check_standing "the account" ~cause:"payment" ~until ~until_by:"masc" "blocked_account"
-    (`Assoc [ "standing", account_standing () ]);
+    (account_standing ());
   Runtime_quota_window.note_read_without_reset_at ~now ~scope;
   check_standing "a usage read finds it spent too" ~cause:"payment" ~until ~until_by:"masc"
-    "blocked_account" (row ~now ());
-  check_standing "after the cap" ~cause:"payment" "blocked_account" (row ~now:until ());
+    "blocked_account" (row ~now ()).standing;
+  check_standing "after the cap" ~cause:"payment" "blocked_account" (row ~now:until ()).standing;
   Runtime_quota_window.note_succeeded_at ~scope ~answered_at:until;
-  check_standing "after an answer" "unverified" (row ~now:until ())
+  check_standing "after an answer" "unverified" (row ~now:until ()).standing
 
 (* When an account last said what blocks it is evidence: a repeat moves what
    a read shows and nothing a broadcast compares. *)
 let test_a_repeated_refusal_moves_only_its_date () =
   with_runtime @@ fun _ scope ->
   let now = Unix.gettimeofday () in
-  let shown () =
-    Yojson.Safe.Util.(row ~now:(now +. 3.) () |> member "account_fact_noted_at" |> to_number_option)
-  in
-  let compared () =
-    Server_dashboard_runtime_resolved_json.standing ~now:(now +. 3.) ~config:(config ())
-  in
+  let shown () = (row ~now:(now +. 3.) ()).account_fact_noted_at in
+  let compared () = compared ~now:(now +. 3.) in
   let repeat label refuse =
     refuse (now +. 1.);
     let before = compared () in
     refuse (now +. 2.);
     check (option (float 0.)) (label ^ ": a read shows the later one") (Some (now +. 2.)) (shown ());
-    check bool (label ^ ": the comparison stands still") true
-      (Yojson.Safe.equal before (compared ()))
+    check bool (label ^ ": the comparison stands still") true (before = compared ())
   in
   repeat "the smallest request" (fun at ->
     Runtime_credential_refusal.note_refused ~scope ~at
@@ -338,21 +329,19 @@ let test_a_dated_window_defers () =
   Runtime_quota_window.note_exhausted ~scope
     ~source:Runtime_quota_window.Provider_quota_refused ~resets_at;
   check_standing "inside the window" ~cause:"window" ~until:resets_at ~until_by:"provider"
-    "deferred" (row ~now ())
+    "deferred" (row ~now ()).standing
 
 let test_a_credential_refusal_blocks_the_account () =
   with_runtime @@ fun _ scope ->
   Runtime_credential_refusal.note_refused ~scope ~at:5. Runtime_credential_refusal.Credential_rejected;
-  check_standing "credential refused" ~cause:"credential" "blocked_account" (row ~now:10. ());
+  check_standing "credential refused" ~cause:"credential" "blocked_account" (row ~now:10. ()).standing;
   Runtime_credential_refusal.note_answered ~scope;
-  check_standing "answered since" "unverified" (row ~now:10. ())
+  check_standing "answered since" "unverified" (row ~now:10. ()).standing
 
 let test_the_account_takes_its_runtimes_in_order () =
   with_runtime @@ fun runtime _ ->
   let sibling = runtime_of sibling_id in
-  let account_state () =
-    Yojson.Safe.Util.(account_standing () |> member "state" |> to_string)
-  in
+  let account_state () = state_name (account_standing ()).st_state in
   Backpressure.note_rate_limit ~candidate:sibling.Runtime_instance.candidate_backpressure
     ~retry_after:(Some 60.);
   check string "a deferred runtime and an unseen one" "deferred" (account_state ());
@@ -371,14 +360,13 @@ let test_only_a_refused_smallest_request_blocks_the_account () =
   with_runtime @@ fun _ scope ->
   let module Refusal = Runtime_credential_refusal in
   Refusal.note_refused ~scope ~at:5. Refusal.Refused_without_reason;
-  check_standing "a refusal without a reason" "unverified" (row ~now:10. ());
+  check_standing "a refusal without a reason" "unverified" (row ~now:10. ()).standing;
   Refusal.note_refused ~scope ~at:6. Refusal.Every_request_refused;
   check_standing "the smallest request refused too" ~cause:"request" "blocked_account"
-    (row ~now:10. ());
-  check_standing "its account" ~cause:"request" "blocked_account"
-    (`Assoc [ "standing", account_standing () ]);
+    (row ~now:10. ()).standing;
+  check_standing "its account" ~cause:"request" "blocked_account" (account_standing ());
   Refusal.note_answered ~scope;
-  check_standing "answered since" "unverified" (row ~now:10. ())
+  check_standing "answered since" "unverified" (row ~now:10. ()).standing
 
 let test_an_absent_key_blocks_the_runtime_and_its_account () =
   with_runtime @@ fun _ _ ->
@@ -386,9 +374,9 @@ let test_an_absent_key_blocks_the_runtime_and_its_account () =
    | Some _ -> failf "%s must be unset for this case" absent_key
    | None -> ());
   check_standing "the runtime" ~cause:"key_missing" "blocked_account"
-    (row ~id:keyed_id ~now:0. ());
+    (row ~id:keyed_id ~now:0. ()).standing;
   check_standing "its account" ~cause:"key_missing" "blocked_account"
-    (`Assoc [ "standing", account_standing ~id:keyed_id () ])
+    (account_standing ~id:keyed_id ())
 
 let () =
   run "runtime_standing_projection"
@@ -403,8 +391,8 @@ let () =
             test_a_stated_wait_defers_until_it_ends
         ; test_case "a wait under a second ends with the provider's time" `Quick
             test_a_wait_under_a_second_ends_with_the_providers_time
-        ; test_case "a longer floor preserves the provider expiry and both wake times" `Quick
-            test_a_later_floor_keeps_the_provider_expiry
+        ; test_case "a longer floor outlasts the provider's wait, and both ends are named" `Quick
+            test_a_later_floor_outlasts_the_provider_wait
         ; test_case "a wait without a hint defers until the floor" `Quick
             test_a_wait_without_a_hint_defers_until_the_floor
         ; test_case "an undated refusal blocks the account" `Quick

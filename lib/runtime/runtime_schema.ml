@@ -58,11 +58,6 @@ let exact_slot_kind_of_api_format = function
   | Acp_runtime -> Exact_cli
 ;;
 
-let exact_slot_kind_key = function
-  | Exact_http -> "http"
-  | Exact_cli -> "cli"
-;;
-
 (** Which vendor dialect an endpoint speaks. [protocol] names the request
     shape; this names the dialect inside it, and the two do not determine each
     other — [openai-compatible-http] is spoken both by plain OpenAI-compatible

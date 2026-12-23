@@ -66,16 +66,15 @@ let moved ~before ~after =
     after
 ;;
 
-(* What the runtime document shows of every runtime's standing, and the
-   earliest time it changes with no write. *)
+(* What the runtime screens show of every runtime's standing. *)
 type standing =
-  | Standing of Yojson.Safe.t
+  | Standing of unit Runtime_resolved_view.projection
   | Standing_unbuilt
 
 let read_standing ~config ~now =
   match
-    ( Server_dashboard_runtime_resolved_json.standing ~now ~config
-    , Server_dashboard_runtime_resolved_json.next_standing_change_at ~now )
+    ( Runtime_resolved_view.load_standings ~now ~config
+    , Runtime_resolved_view.next_standing_change_at ~now )
   with
   | standing, next_change -> Ok (standing, next_change)
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -90,7 +89,7 @@ let read_standing ~config ~now =
    change still wakes the loop, once, unless it has passed. *)
 let next_standing ~config ~now ~next_change_before =
   match read_standing ~config ~now with
-  | Ok (document, next_change) -> Standing document, next_change
+  | Ok (standings, next_change) -> Standing standings, next_change
   | Error () ->
     let next_change =
       match next_change_before with
@@ -102,7 +101,7 @@ let next_standing ~config ~now ~next_change_before =
 
 let standing_moved ~before ~after =
   match before, after with
-  | Standing previous, Standing current -> not (Yojson.Safe.equal previous current)
+  | Standing previous, Standing current -> previous <> current
   | Standing_unbuilt, Standing_unbuilt -> false
   | Standing _, Standing_unbuilt | Standing_unbuilt, Standing _ -> true
 ;;
@@ -184,7 +183,7 @@ let install ~sw ~clock ~(config : Workspace.config) ~tell_operator =
         next_standing ~config ~now:(Eio.Time.now clock) ~next_change_before
       in
       (* A runtime's quota or rate-limit standing, a reset passing included,
-         changes the runtime document the Usage view reads. The history does
+         changes what [Query.runtimeResolved] answers the Usage view. The history does
          not move with it, so this is announced apart from a usage report. *)
       if standing_moved ~before:standing_before ~after:standing then
         Workspace_dataset_event.announce Workspace_dataset_event.Provider_standing;

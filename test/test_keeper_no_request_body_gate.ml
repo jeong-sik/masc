@@ -96,14 +96,12 @@ streaming = false
    | Ok Runtime.Initialized -> ()
    | Ok (Runtime.Initialized_degraded _) -> fail "fixture catalog unexpectedly unavailable"
    | Error error -> fail (Runtime.strict_init_error_to_string error));
-  let projection = Server_dashboard_runtime_resolved_json.build
-    ~generated_at_iso:"2026-09-08T00:00:00Z"
-    ~config:(Workspace.default_config base_path) in
-  (match Yojson.Safe.Util.(projection |> member "runtimes" |> to_list) with
-   | [runtime] ->
-     check string "API keeps the runtime identity" own_runtime
-       Yojson.Safe.Util.(runtime |> member "id" |> to_string)
-   | _ -> fail "expected exactly one projected runtime");
+  let view =
+    Runtime_resolved_view.load ~now:(Unix.gettimeofday ())
+      ~config:(Workspace.default_config base_path)
+  in
+  check (list string) "the runtime view holds this runtime alone" [ own_runtime ]
+    (List.map (fun (row : Runtime_resolved_view.runtime) -> row.runtime_id) view.runtimes);
   let observations = ref [] in
   let projected_requests = ref [] in
   let projection_count = ref 0 in

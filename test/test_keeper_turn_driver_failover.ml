@@ -1400,11 +1400,11 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
   Alcotest.(check (option order_testable))
     "order_of_string parses fixed"
     (Some Runtime_lane.Fixed)
-    (Runtime_lane.order_of_string (Runtime_lane.order_to_string Runtime_lane.Fixed));
+    (Runtime_lane.order_of_string "fixed");
   Alcotest.(check (option order_testable))
     "order_of_string parses spread_by_keeper"
     (Some Runtime_lane.Spread_by_keeper)
-    (Runtime_lane.order_of_string (Runtime_lane.order_to_string Runtime_lane.Spread_by_keeper));
+    (Runtime_lane.order_of_string "spread_by_keeper");
   Alcotest.(check (option order_testable))
     "order_of_string rejects unknown values"
     None

@@ -4103,21 +4103,22 @@ streaming = false
         Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = keeper }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id:(Keeper_meta_contract.runtime_id_of_meta meta)
           ~keeper_name:keeper ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path) ~system_prompt:"Answer the fixture task."
           ~goal:"Return the fixture answer." ~agent_core_tools:[] ~sw ~net:env#net () in
-      let assignment_projection keeper =
-        let projection = Server_dashboard_runtime_resolved_json.build
-            ~generated_at_iso:"2026-09-07T00:00:00Z"
-            ~config:(Workspace.default_config base_path) in
-        Yojson.Safe.Util.(projection |> member "assignments" |> to_list)
-        |> List.find (fun row ->
-          Yojson.Safe.Util.(row |> member "keeper" |> to_string) = keeper) in
       (match Runtime.resolve_assignment "fixture.missing" with
        | `Unavailable missing -> check string "catalog identity is typed" "missing" missing.model_id
        | `Missing | `Lane _ -> fail "configured unavailable runtime became unknown or active");
-      let projection = assignment_projection "affected" in
-      check string "Dashboard exposes the unavailable state" "unavailable"
-        Yojson.Safe.Util.(projection |> member "resolved" |> member "kind" |> to_string);
-      check string "Dashboard preserves the requested ID" "fixture.missing"
-        Yojson.Safe.Util.(projection |> member "resolved" |> member "id" |> to_string);
+      let view =
+        Runtime_resolved_view.load ~now:(Unix.gettimeofday ())
+          ~config:(Workspace.default_config base_path)
+      in
+      check (option string) "the runtime view keeps the unavailable assignment's requested ID"
+        (Some "fixture.missing")
+        (List.find_map
+           (fun (row : Runtime_resolved_view.assignment) ->
+              match row.resolved with
+              | Assignment_unavailable missing when row.keeper = "affected" ->
+                Some missing.runtime_id
+              | Assignment_unavailable _ | Assignment_lane _ | Assignment_missing -> None)
+           view.assignments);
       let affected_meta = meta "affected" in
       assert_unavailable (Keeper_unified_turn_pre_dispatch.build_runtime_execution
           ~meta:affected_meta ~runtime_id:(Keeper_meta_contract.runtime_id_of_meta affected_meta)
@@ -4166,9 +4167,14 @@ streaming = false
              check (float 0.000001) "pre-dispatch uses the lane candidate temperature" 0.25
                execution.temperature
          | Error error -> fail (Agent_core.Error.to_string error));
-        let projection = assignment_projection "affected" in
-        check string "Dashboard resolves the healthy shadowing lane" "lane"
-          Yojson.Safe.Util.(projection |> member "resolved" |> member "kind" |> to_string);
+        check bool "the runtime view resolves the healthy shadowing lane" true
+          (List.exists
+             (fun (row : Runtime_resolved_view.assignment) ->
+                match row.resolved with
+                | Assignment_lane _ -> row.keeper = "affected"
+                | Assignment_unavailable _ | Assignment_missing -> false)
+             (Runtime_resolved_view.load ~now:(Unix.gettimeofday ())
+                ~config:(Workspace.default_config base_path)).assignments);
         (match run "affected" with Ok _ -> () | Error error -> fail (Agent_core.Error.to_string error));
         check int "healthy lane reaches the actual HTTP provider" 4
           (Exact_output_fixture.post_count server);
@@ -5015,8 +5021,7 @@ reasoning-streaming-format = "none"|}
    the AGENT_CORE capability catalog, or the override clamped by the catalog cap.
    The four cases below cover [Runtime_instance.resolve_max_context_of_runtime]'s
    full match; the fifth covers the assignment-document default-rider join
-   (bug #14) that [Server_dashboard_runtime_resolved_json.assignment_json]
-   depends on. *)
+   (bug #14) that the assignments of [Runtime_resolved_view] depend on. *)
 
 let test_runtime_max_context_capability_only_uses_catalog_cap () =
   let catalog =
@@ -5576,9 +5581,8 @@ let test_runtime_assignment_default_rider_resolves_to_default_runtime () =
          | Error msg -> failf "runtime init_default should load: %s" msg
          | Ok () ->
            (* Bug #14: a keeper absent from [runtime.assignments] is not
-              "unrouted" — it rides [runtime].default. The resolved document's
-              assignment join ([Server_dashboard_runtime_resolved_json
-              .assignment_json]) depends on exactly this fallback pair. *)
+              "unrouted" — it rides [runtime].default. The assignments of
+              [Runtime_resolved_view] depend on exactly this fallback pair. *)
            check (option string) "unassigned keeper has no explicit assignment"
              None
              (Runtime.runtime_id_for_keeper "keeper_with_no_assignment");
@@ -5615,14 +5619,16 @@ let test_codex_app_server_materializes_as_turn_runtime () =
     | Ok (runtimes, default, _, _, _) ->
       check int "one runtime" 1 (List.length runtimes);
       check string "default id" "codex.gpt-5.6-sol" default.id;
-      let kind api_format =
-        Runtime_schema.exact_slot_kind_key
-          (Runtime_schema.exact_slot_kind_of_api_format api_format)
+      let kind = testable Runtime_schema.pp_exact_slot_kind Runtime_schema.equal_exact_slot_kind in
+      let check_kind label expected api_format =
+        check kind label expected (Runtime_schema.exact_slot_kind_of_api_format api_format)
       in
-      check string "a Codex binding is a CLI slot" "cli" (kind default.provider.api_format);
-      check string "an HTTP binding is an HTTP slot" "http"
-        (kind Runtime_schema.Chat_completions_api);
-      check string "an ACP client is a CLI slot" "cli" (kind Runtime_schema.Acp_runtime);
+      check_kind "a Codex binding is a CLI slot" Runtime_schema.Exact_cli
+        default.provider.api_format;
+      check_kind "an HTTP binding is an HTTP slot" Runtime_schema.Exact_http
+        Runtime_schema.Chat_completions_api;
+      check_kind "an ACP client is a CLI slot" Runtime_schema.Exact_cli
+        Runtime_schema.Acp_runtime;
       (match default.execution with
        | Runtime_execution.Agent_core _
        | Runtime_execution.Claude_code _ ->

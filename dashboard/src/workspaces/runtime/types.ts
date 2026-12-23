@@ -35,12 +35,6 @@ import {
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
 import { fetchRuntimeResolvedRelay } from './runtime-resolved-relay'
-import type {
-  RuntimeProviderAdmission,
-  STANDING_CAUSES,
-  STANDING_STATES,
-  STANDING_UNTIL_BY,
-} from '../../api/schemas/runtime-resolved'
 
 export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '../../api/provider-usage-history'
 
@@ -93,13 +87,22 @@ export interface ProviderUsageWindow {
   readonly role: 'gates_model_calls' | 'counts_other_use' | 'display_only_credit' | 'unclassified_limit'
 }
 
-/** The standing the server gives a runtime or an account (RFC
+/** The standing the server gives a runtime or an account
+ *  (lib/runtime/runtime_standing.mli, RFC
  *  quotas-says-who-works-what-is-usable-and-when-limits-free D4). */
-export type StandingState = (typeof STANDING_STATES)[number]
+export type StandingState = 'blocked_account' | 'deferred' | 'blocked' | 'verified' | 'unverified'
 
 /** Why a runtime or an account is blocked or deferred. `request` on a
  *  `blocked_account` is every request refused; elsewhere it is a refused request. */
-export type StandingCause = (typeof STANDING_CAUSES)[number]
+export type StandingCause =
+  | 'rate'
+  | 'window'
+  | 'payment'
+  | 'credential'
+  | 'provider'
+  | 'connection'
+  | 'request'
+  | 'key_missing'
 
 export interface RuntimeStanding {
   readonly state: StandingState
@@ -108,7 +111,7 @@ export interface RuntimeStanding {
   /** When the last rest that holds it ends, and who set that time. Null
    *  when no rest is left. */
   readonly until: number | null
-  readonly until_by: (typeof STANDING_UNTIL_BY)[number] | null
+  readonly until_by: 'provider' | 'masc' | null
 }
 
 /** The last answer this server process saw on a runtime. */
@@ -125,7 +128,7 @@ export type ProviderCredentialSource =
   | { readonly kind: 'official_client_home'; readonly client: string; readonly home: string }
   | { readonly kind: 'provider_row'; readonly provider: string }
 
-/** One operator account of GET /api/v1/runtime/accounts. `scope` is numbered
+/** One operator account of `Query.runtimeAccounts`. `scope` is numbered
  *  per response; `runtime_ids` joins the runtime document and `scope_id` joins
  *  the usage history. */
 export interface ProviderUsageScope {
@@ -239,10 +242,8 @@ export interface RuntimeResolution {
   readonly supports_image_output?: boolean
   readonly vision_input?: boolean
   readonly image_output?: boolean
-  // Liveness facts the server keeps apart from quota_rest. Absent means the
-  // payload did not say; it is not read as healthy.
-  readonly rate_limited?: boolean
-  readonly rate_limit_resets_at?: number | null
+  /** The last attempt that failed without an answer. Absent means the payload
+   *  did not say; it is not read as healthy. */
   readonly failed_attempt?: RuntimeFailedAttempt | null
   readonly standing: RuntimeStanding
   /** When the account last said what blocks this runtime. Null when it said
@@ -253,6 +254,23 @@ export interface RuntimeResolution {
   readonly exact_slot_kind?: ExactSlotKind
   readonly declared_reasoning_effort?: string | null
   readonly exact_body_deadline_missing?: boolean
+}
+
+/** How this process admits sends on a runtime that calls a provider API. */
+export interface RuntimeProviderAdmission {
+  readonly runtime_id: string
+  readonly admission: {
+    readonly scope: 'process_endpoint_credential' | 'process_admission_account'
+    readonly declared_max: number | null
+    readonly enforced_for_runtime: boolean
+    /** Null when no scheduler answers. */
+    readonly snapshot: {
+      readonly max_slots: number
+      readonly active: number
+      readonly available: number
+      readonly queue_length: number
+    } | null
+  }
 }
 
 export type RuntimeLaneOrder = 'fixed' | 'spread_by_keeper'
@@ -333,7 +351,7 @@ export interface RuntimeResolvedPayload {
   readonly provider_admission?: readonly RuntimeProviderAdmission[]
 }
 
-/** GET /api/v1/runtime/accounts: the operator's provider accounts, admin only. */
+/** `Query.runtimeAccounts`: the operator's provider accounts, admin only. */
 export interface RuntimeAccountsPayload {
   readonly generated_at_iso: string
   readonly source: string

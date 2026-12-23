@@ -7,15 +7,6 @@ type t =
   | Unconfigured
 [@@deriving enumerate]
 
-let to_wire = function
-  | Configured -> "configured"
-  | Not_required -> "not_required"
-  | Client_managed -> "client_managed"
-  | Person_scoped -> "person_scoped"
-  | Missing -> "missing"
-  | Unconfigured -> "unconfigured"
-;;
-
 let rank = function
   | Configured -> 0
   | Person_scoped -> 1

@@ -2733,6 +2733,14 @@ let test_provider_accounts_query () =
          p = "Query" && f = "providerAccounts" && g = Graphql_api.Owns_provider)
        Graphql_api.field_permissions)
 
+let credential_state_name : Runtime_credential_state.t -> string = function
+  | Configured -> "CONFIGURED"
+  | Not_required -> "NOT_REQUIRED"
+  | Client_managed -> "CLIENT_MANAGED"
+  | Person_scoped -> "PERSON_SCOPED"
+  | Missing -> "MISSING"
+  | Unconfigured -> "UNCONFIGURED"
+
 (* Query.runtimeResolved renders the loaded runtime state typed: the same
    runtimes, default route and lanes the view reads, a transport and a
    credential state per runtime, and a standing that names a state. The
@@ -3154,7 +3162,7 @@ let test_runtime_resolved_query () =
           Alcotest.(check bool) (r.runtime_id ^ " CLI slots need no HTTP deadline")
             false (row |> member "exactBodyDeadlineMissing" |> to_bool);
           Alcotest.(check string) (r.runtime_id ^ " credentialState")
-            (String.uppercase_ascii (Runtime_credential_state.to_wire r.credential_state))
+            (credential_state_name r.credential_state)
             (row |> member "credentialState" |> to_string);
           Alcotest.(check bool) (r.runtime_id ^ " credentialReady")
             r.credential_ready
@@ -4728,7 +4736,7 @@ let test_runtime_accounts_query () =
           Alcotest.(check string) (a.label ^ " scopeId") a.scope_id
             (row |> member "scopeId" |> to_string);
           Alcotest.(check string) (a.label ^ " credentialState")
-            (String.uppercase_ascii (Runtime_credential_state.to_wire a.credential_state))
+            (credential_state_name a.credential_state)
             (row |> member "credentialState" |> to_string);
           Alcotest.(check bool) (a.label ^ " standing names a state") true
             (List.mem

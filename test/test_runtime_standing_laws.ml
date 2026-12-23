@@ -51,14 +51,7 @@ let rest_sec ~retry_after =
   | None -> floor_sec
 
 let test_enumerations () =
-  let names = List.map B.attempt_failure_to_wire_name L.all_attempt_failures in
-  check (list string) "attempt failure wire names"
-    [ "network_transient"; "provider_capacity"; "provider_timeout"; "server_error" ]
-    (List.sort String.compare names);
-  List.iter2 (fun failure name ->
-    check bool name true (B.attempt_failure_of_wire_name name = Some failure))
-    L.all_attempt_failures names;
-  check bool "unknown failure" true (B.attempt_failure_of_wire_name "other" = None);
+  check int "4 attempt failures" 4 (List.length L.all_attempt_failures);
   check int "8 causes" 8 (List.length L.all_causes);
   check int "5 states" 5 (List.length L.all_states);
   check int "3 classes" 3 (List.length L.all_demotions);
@@ -310,12 +303,11 @@ let test_consistent_evidence () =
   check bool "the answer arrived during the read" false !answer;
   check bool "one row still has the original failure and no later answer" true
     (Option.is_some prior.failed_attempt && Option.is_none prior.last_answered);
-  check bool "provider time and later floor come from that observation" true
-    (prior.rate_limit = Some (B.Unknown_scope_rate_limit { noted_at = 10.; retry_after = Some 5. })
-     && prior.standing.st_until = Some (21., L.By_masc));
+  check bool "the later floor comes from that observation" true
+    (prior.standing.st_until = Some (21., L.By_masc));
   let next = Runtime_standing.reader ~now:13. ~rest_sec ~scope ~credential:Runtime_standing.Usable candidate in
   check bool "next response sees clearing and answer together" true
-    (next.standing.st_state = L.Verified && next.failed_attempt = None && next.rate_limit = None
+    (next.standing.st_state = L.Verified && next.failed_attempt = None
      && next.last_answered = Some { B.started_at = Some 12.; at = 13. });
   Q.note_observed_exhausted_at ~now:14. ~scope ~source:Q.Payment_refused;
   R.note_refused ~scope ~at:14. R.Credential_rejected;

@@ -43,7 +43,6 @@ val account_fact_noted_at : scope_reading -> float option
 type runtime_reading =
   { standing : standing
   ; last_answered : Runtime_candidate_backpressure.answered option
-  ; rate_limit : Runtime_candidate_backpressure.rate_limit option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option  (** {!account_fact_noted_at} *)
@@ -79,16 +78,3 @@ val next_change :
     its model pool's and its rate limit's, the throttle floor included. Before it the
     runtime's standing does not change without a new observation; with
     [None] it does not change until one comes. *)
-
-val to_json : standing -> Yojson.Safe.t
-(** [{ "state", "cause", "until", "until_by" }]. [state] is one of
-    [blocked_account], [deferred], [blocked], [verified], [unverified].
-    [cause] names why a runtime is blocked or deferred and is [null]
-    otherwise: [rate], [window], [payment], [credential], [provider],
-    [connection], [request] or [key_missing]. [until] is the end of the
-    latest rest that holds it and [until_by] who set that time, [provider]
-    or [masc]; both are [null] without a rest. *)
-
-val answered_to_json : Runtime_candidate_backpressure.answered option -> Yojson.Safe.t
-(** [null], or [{ "started_at", "at" }]; [started_at] is [null] when the
-    attempt's start is unknown. *)

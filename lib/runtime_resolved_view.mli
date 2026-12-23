@@ -1,7 +1,6 @@
 (** The runtime state the Runtime screen reads, as typed values: each
     runtime's credential, admission and standing, the lanes dispatch can walk
-    and the media overrides. Both [Query.runtimeResolved] and
-    [/api/v1/runtime/resolved] render {!load}. *)
+    and the media overrides. [Query.runtimeResolved] renders {!load}. *)
 
 type transport =
   | Http
@@ -26,8 +25,6 @@ type review_model_status =
   | Review_model_unsupported
   | Review_effort_invalid
 [@@deriving enumerate]
-
-val review_model_status_to_wire : review_model_status -> string
 
 type review_model =
   { model_identity : string
@@ -82,10 +79,6 @@ type runtime =
   ; review_model : review_model
   ; supports_image_input : bool
   ; supports_image_output : bool
-  ; image_output_contract : Llm_provider.Capabilities.image_output_contract
-  ; declared_image_input : bool option
-  ; declared_image_output : bool option
-  ; api_max_concurrent : int option
   ; exact_body_deadline_missing : bool
   ; standing : Runtime_standing.standing
   ; last_answered : Runtime_candidate_backpressure.answered option
@@ -96,7 +89,6 @@ type runtime =
   ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
-  ; rate_limit : Runtime_candidate_backpressure.rate_limit option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
 
@@ -161,6 +153,14 @@ val load : now:float -> config:Workspace.config -> t
 (** One read of the loaded runtime state. The default reuses its list
     row. Siblings share quota and credential refusal observations. *)
 
-val load_for_comparison : now:float -> config:Workspace.config -> unit projection
-(** Same runtime and assignment facts, without reading the Exact registry
-    or sampling admission counters. Used to decide standing broadcasts. *)
+val load_standings : now:float -> config:Workspace.config -> unit projection
+(** What a reader is told has moved when it changes: {!load} without what
+    changes while every standing stays. The Exact registry is not read, and
+    each runtime's [admission], [last_answered] and [account_fact_noted_at]
+    are [None]. Two of these compare with [=]. *)
+
+val next_standing_change_at : now:float -> float option
+(** The earliest future time {!load_standings} can change with no write: the
+    end of a runtime's quota rest (a stated window, or an observation without
+    a reset at its fallback cap) or of its rate limit's rest (the provider's
+    wait, or the throttle floor without one). *)

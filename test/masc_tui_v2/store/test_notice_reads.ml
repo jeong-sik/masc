@@ -45,10 +45,10 @@ let account_views ?auth_session () = [ on_workspace ?auth_session Nav.Pulse ]
 let test_provider_notices_read_runtime_resolved () =
   let standing = `Provider_standing in
   Alcotest.(check bool)
-    "Pulse reads runtime/resolved for its quota strip" true
+    "Pulse reads runtimeResolved for its quota strip" true
     (reads_runtime_resolved (after_notice standing (on_workspace Nav.Pulse)));
   Alcotest.(check bool)
-    "Keepers still reads runtime/resolved" true
+    "Keepers still reads runtimeResolved" true
     (reads_runtime_resolved (after_notice standing (on_workspace Nav.Keepers)));
   Alcotest.(check bool)
     "Runtime reads its own screen only" false
@@ -56,7 +56,7 @@ let test_provider_notices_read_runtime_resolved () =
   List.iter
     (fun ws ->
       Alcotest.(check bool)
-        "a usage report leaves runtime/resolved alone" false
+        "a usage report leaves runtimeResolved alone" false
         (reads_runtime_resolved
            (after_notice `Provider_usage (on_workspace ws))))
     [ Nav.Pulse; Nav.Keepers; Nav.Runtime ]
@@ -111,7 +111,7 @@ let test_usage_notices_read_accounts_for_admins_only () =
           (on_workspace ~auth_session:Rbac.worker_session Nav.Pulse)))
 
 (* The TUI opens on Pulse, so the Pulse plan used to be the start-up read that
-   filled runtime/resolved for other views. Keepers draws the runtime options
+   filled runtimeResolved for other views. Keepers draws the runtime options
    in the dive header's runtime label, the chat and the image pills, so it
    reads them itself when it has none. *)
 let test_keepers_reads_runtime_resolved_when_it_has_none () =
@@ -120,7 +120,7 @@ let test_keepers_reads_runtime_resolved_when_it_has_none () =
       (Keymap.Switch_workspace Nav.Keepers)
   in
   Alcotest.(check bool)
-    "switching to Keepers reads runtime/resolved" true
+    "switching to Keepers reads runtimeResolved" true
     (reads_runtime_resolved cmds)
 
 let workspace_name = function
@@ -160,7 +160,7 @@ let test_runtime_document_observation_leaves_the_accounts_alone () =
   List.iter
     (fun m ->
       let _, cmds = observe `Runtime_resolved m in
-      Alcotest.(check bool) "the observation re-reads runtime/resolved" true
+      Alcotest.(check bool) "the observation re-reads runtimeResolved" true
         (reads_runtime_resolved cmds);
       Alcotest.(check bool) "the observation leaves the accounts alone" false
         (reads_runtime_accounts cmds);
@@ -1070,7 +1070,7 @@ let test_account_emails_notice_reads_where_they_are_drawn () =
   in
   Alcotest.(check int) "Keepers reads the setup inventory once" 1
     (get_count is_setup_inventory cmds);
-  Alcotest.(check bool) "Keepers leaves runtime/resolved alone" false
+  Alcotest.(check bool) "Keepers leaves runtimeResolved alone" false
     (reads_runtime_resolved cmds);
   Alcotest.(check bool) "Keepers marks the inventory stale" true
     (Observed.is_stale next.runtime.setup_inventory)
@@ -1815,7 +1815,7 @@ let test_unknown_topic_reads_the_rail_on_every_screen () =
 let () =
   Alcotest.run "notice_reads"
     [
-      ( "layer 1: Pulse and runtime/resolved",
+      ( "layer 1: Pulse and runtimeResolved",
         [
           Alcotest.test_case
             "provider notices refresh balances and standing" `Quick
@@ -1828,9 +1828,9 @@ let () =
             test_runtime_document_observation_leaves_the_accounts_alone;
           Alcotest.test_case "losing admin drops the account usage" `Quick
             test_losing_admin_drops_the_account_usage;
-          Alcotest.test_case "Pulse refreshes runtime/resolved"
+          Alcotest.test_case "Pulse refreshes runtimeResolved"
             `Quick test_the_pulse_plan_reads_runtime_resolved;
-          Alcotest.test_case "Keepers reads runtime/resolved when it has none"
+          Alcotest.test_case "Keepers reads runtimeResolved when it has none"
             `Quick test_keepers_reads_runtime_resolved_when_it_has_none;
         ] );
       ( "Keeper row notifications",

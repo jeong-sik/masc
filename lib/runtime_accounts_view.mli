@@ -1,8 +1,7 @@
 (** The operator's accounts as typed values: where each account's credential
     lives, the runtimes that use it, the usage windows its provider reported
     and its standing (RFC operator-quota-under-accounts §4.2).
-    [GET /api/v1/runtime/accounts] writes its JSON from {!load}, so the REST
-    document and any other reader answer one state the same way.
+    [Query.runtimeAccounts] answers from {!load}.
 
     The usage table is process-local and is not persisted: an account that has
     not reported since {!t.since} is [Not_reported_since_start], never an empty

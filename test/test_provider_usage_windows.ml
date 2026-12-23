@@ -1,10 +1,11 @@
 (* Provider usage windows, end to end on the operator surface: a report as the
    CLI sent it is decoded, recorded against the runtime's quota scope, and
-   read back from GET /api/v1/runtime/resolved. *)
+   read back from the operator's accounts. *)
 
 open Alcotest
 open Masc
 module Usage = Runtime_provider_usage_window
+module View = Runtime_resolved_view
 
 (* Claude Code 2.1.280 stream-json, captured 2026-09-23 from a real turn. *)
 let claude_fixture_path = "fixtures/claude-code-2.1.280-rate-limit-event.jsonl"
@@ -77,42 +78,70 @@ let decode_ok = function
   | Error error -> fail (Usage.decode_error_to_string error)
 ;;
 
-let resolved () =
-  Server_dashboard_runtime_resolved_json.build
-    ~generated_at_iso:"2026-09-23T00:00:00Z"
-    ~config:(Workspace.default_config (Filename.get_temp_dir_name ()))
+let kind_to_string : Usage.window_kind -> string = function
+  | Five_hour -> "five_hour"
+  | Seven_day -> "seven_day"
+  | Duration_minutes minutes -> Printf.sprintf "%d minutes" (Usage.Positive_minutes.to_int minutes)
+  | Provider_label label -> Printf.sprintf "label %S" label
 ;;
 
-(* The admin account read: the only document that carries usage windows. *)
-let accounts () =
-  Server_dashboard_runtime_resolved_json.build_accounts
-    ~generated_at_iso:"2026-09-23T00:00:00Z"
+let utilization_to_string : Usage.utilization -> string = function
+  | Fraction value -> Printf.sprintf "fraction %g" value
+  | Percent value -> Printf.sprintf "percent %d" value
+  | Usd { used; limit } -> Printf.sprintf "usd %g limit=%s" used
+      (Option.fold ~none:"none" ~some:(Printf.sprintf "%g") limit)
+  | Credit_balance { currency; total; remaining } ->
+      Printf.sprintf "credit %s total=%s remaining=%g" currency
+        (Option.fold ~none:"none" ~some:(Printf.sprintf "%g") total)
+        remaining
+  | Credit_unlimited -> "credit_unlimited"
+  | Credit_overage { in_use } -> Printf.sprintf "credit_overage in_use=%b" in_use
+  | Credit_retracted -> "credit_retracted"
 ;;
 
-let usage_row json scope_label =
-  Yojson.Safe.Util.(json |> member "provider_usage_windows" |> to_list)
-  |> List.find_opt (fun row -> Yojson.Safe.Util.(row |> member "scope" |> to_string) = scope_label)
-  |> function
+let role_to_string : Usage.window_role -> string = function
+  | Gates_model_calls -> "gates"
+  | Counts_other_use -> "other"
+  | Display_only_credit -> "display_only_credit"
+  | Unclassified_limit -> "unclassified"
+;;
+
+(* The public window fields. Report-local groups are checked on restart. *)
+let window_to_string (window : Usage.window) =
+  Printf.sprintf
+    "limit=%s %s %s resets=%s role=%s"
+    (Option.value ~default:"-" window.limit_id)
+    (kind_to_string window.kind)
+    (utilization_to_string window.utilization)
+    (Option.fold ~none:"-" ~some:string_of_int window.resets_at)
+    (role_to_string window.role)
+;;
+
+let config () = Workspace.default_config (Filename.get_temp_dir_name ())
+
+let runtime_row ~now id =
+  match
+    List.find_opt (fun (row : View.runtime) -> row.runtime_id = id)
+      (View.load ~now ~config:(config ())).runtimes
+  with
   | Some row -> row
-  | None -> failf "no provider_usage_windows row for %s" scope_label
+  | None -> failf "no row for runtime %s" id
 ;;
 
-let runtime_row json id =
-  Yojson.Safe.Util.(json |> member "runtimes" |> to_list)
-  |> List.find (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_string) = id)
+let accounts () = (Runtime_accounts_view.load ~now:(Unix.gettimeofday ())).accounts
+
+(* The account that lists [id] among its runtimes. *)
+let account_of accounts id =
+  match
+    List.find_opt
+      (fun (account : Runtime_accounts_view.account) -> List.mem id account.runtime_ids)
+      accounts
+  with
+  | Some account -> account
+  | None -> failf "no account lists runtime %s" id
 ;;
 
-(* The account label of the row that lists [id] among its runtimes. [json] is
-   an account read: the public runtime document names no account. *)
-let runtime_scope_label json id =
-  let open Yojson.Safe.Util in
-  json |> member "provider_usage_windows" |> to_list
-  |> List.find_opt (fun row ->
-    row |> member "runtime_ids" |> to_list |> List.exists (fun r -> to_string r = id))
-  |> function
-  | Some row -> row |> member "scope" |> to_string
-  | None -> failf "no account row lists runtime %s" id
-;;
+let account_label accounts id = (account_of accounts id).label
 
 (* Two bindings of one HTTP provider and key, each with an allowance of 4. *)
 let admission_toml = runtime_toml ^ {|
@@ -147,53 +176,42 @@ let test_admission_counts_do_not_change_standing () =
       {config with api_key = Llm_provider.Secret.of_string "admission-fixture-key"}
     | Some _ | None -> fail "HTTP admission fixture missing"
   in
-  let config = Workspace.default_config (Filename.get_temp_dir_name ()) in
-  let standing () = Server_dashboard_runtime_resolved_json.standing ~now:0. ~config in
-  let before = standing () in
-  let admission_snapshot json runtime_id =
-    let open Yojson.Safe.Util in
-    json |> member "provider_admission" |> to_list
-    |> List.find (fun row -> row |> member "runtime_id" |> to_string = runtime_id)
-    |> member "admission" |> member "snapshot"
-  in
-  let check_active expected json id =
-    let open Yojson.Safe.Util in
-    let snapshot = admission_snapshot json id in
-    check int "active permits" expected (snapshot |> member "active" |> to_int);
-    check int "free permits" (4 - expected) (snapshot |> member "available" |> to_int);
-    check int "observed zero waiters" 0 (snapshot |> member "queue_length" |> to_int)
+  let standings () = View.load_standings ~now:0. ~config:(config ()) in
+  let before = standings () in
+  let check_active expected id =
+    match (runtime_row ~now:0. id).admission with
+    | Some { slots = Some { active; available; queue_length; max_slots = _ }; _ } ->
+      check int "active permits" expected active;
+      check int "free permits" (4 - expected) available;
+      check int "observed zero waiters" 0 queue_length
+    | Some { slots = None; _ } | None -> failf "no admission slots for %s" id
   in
   Llm_provider.Provider_admission.with_admission ~config:runtime_config (fun () ->
-    let active = resolved () in
-    check_active 1 active binding;
-    check_active 1 active "usage_admission.second_admission";
-    check bool "standing unchanged while a permit is held" true (Yojson.Safe.equal before (standing ())));
-  check_active 0 (resolved ()) binding
+    check_active 1 binding;
+    check_active 1 "usage_admission.second_admission";
+    check bool "standing unchanged while a permit is held" true (before = standings ()));
+  check_active 0 binding
 ;;
 
-let provider_ids row =
-  Yojson.Safe.Util.(
-    row |> member "providers" |> to_list |> List.map (fun p -> p |> member "id" |> to_string))
+let provider_ids (account : Runtime_accounts_view.account) =
+  List.map (fun (provider : Runtime_accounts_view.provider_ref) -> provider.id) account.providers
 ;;
 
-let window_summary row =
-  Yojson.Safe.Util.(
-    row
-    |> member "windows"
-    |> to_list
-    |> List.map (fun window ->
-      Printf.sprintf
-        "%s %s=%s resets=%s source=%s"
-        (window |> member "window" |> member "kind" |> to_string)
-        (window |> member "utilization" |> member "unit" |> to_string)
-        (Yojson.Safe.to_string (window |> member "utilization" |> member "value"))
-        (Yojson.Safe.to_string (window |> member "resets_at"))
-        (window |> member "source" |> to_string)))
+let recorded_windows (account : Runtime_accounts_view.account) =
+  match account.usage with
+  | Reported (first, rest) -> first :: rest
+  | Not_reported_since_start | Reported_no_windows _ -> []
+;;
+
+let is_unreported (account : Runtime_accounts_view.account) =
+  match account.usage with
+  | Not_reported_since_start -> true
+  | Reported _ | Reported_no_windows _ -> false
 ;;
 
 (* The failed attempt the lane walk orders by reaches the runtime detail, with
    the Keeper that saw it, and an answer takes it away again. *)
-let test_failed_attempt_reaches_the_tui () =
+let test_failed_attempt_reaches_the_runtime_row () =
   with_runtimes @@ fun () ->
   let runtime =
     match Runtime.get_runtime_by_id "usage_claude.sonnet" with
@@ -201,57 +219,34 @@ let test_failed_attempt_reaches_the_tui () =
     | None -> fail "fixture runtime missing"
   in
   let candidate = runtime.Runtime_instance.candidate_backpressure in
-  let project () =
-    let json =
-      Server_dashboard_runtime_resolved_json.build_at ~now:0.
-        ~generated_at_iso:"2026-10-07T00:00:00Z"
-        ~config:(Workspace.default_config (Filename.get_temp_dir_name ()))
-    in
-    let row = runtime_row json runtime.id in
-    Yojson.Safe.Util.member "failed_attempt" row
-  in
+  let failed () = (runtime_row ~now:0. runtime.id).failed_attempt in
   Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
-  check bool "clear before any failure" true (project () = `Null);
+  check bool "clear before any failure" true (Option.is_none (failed ()));
   Runtime_candidate_backpressure.note_failed_attempt ~candidate
     ~failure:Runtime_candidate_backpressure.Provider_timeout
     ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha");
-  (let open Yojson.Safe.Util in
-   let failed = project () in
-   check bool "the failed attempt reached the resolved document" true (failed <> `Null);
-   check string "failed attempt failure kind"
-     (Runtime_candidate_backpressure.attempt_failure_to_wire_name
-        Runtime_candidate_backpressure.Provider_timeout)
-     (failed |> member "failure" |> to_string);
-   check string "failed attempt recorder" "alpha"
-     (failed |> member "recorded_by" |> to_string));
+  (match failed () with
+   | Some (Failed_attempt { failure = Provider_timeout; recorded_by; noted_at = _ }) ->
+     check string "failed attempt recorder" "alpha"
+       (Runtime_candidate_backpressure.recorder_keeper_name recorded_by)
+   | Some (Failed_attempt _) -> fail "the failure kind changed on the way"
+   | None -> fail "the failed attempt did not reach the row");
   Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity ~candidate;
-  check bool "an answer clears it" true (project () = `Null)
+  check bool "an answer clears it" true (Option.is_none (failed ()))
 ;;
 
-let test_reports_reach_the_resolved_document () =
+let test_reports_reach_the_accounts () =
   with_runtimes @@ fun () ->
-  let claude_scope = scope_of "usage_claude.sonnet" in
-  let codex_scope = scope_of "usage_codex.gpt-5.6-sol" in
-  let public = resolved () in
-  check bool "the public document carries no usage windows" true
-    (Yojson.Safe.Util.member "provider_usage_windows" public = `Null
-     && Yojson.Safe.Util.member "provider_usage_windows_since" public = `Null);
-  check bool "public runtime rows name no account" true
-    (Yojson.Safe.Util.(runtime_row public "usage_claude.sonnet" |> member "quota_scope") = `Null);
-  let before = accounts () in
-  let claude_label = runtime_scope_label before "usage_claude.sonnet" in
-  let codex_label = runtime_scope_label before "usage_codex.gpt-5.6-sol" in
+  let claude_id = "usage_claude.sonnet" and codex_id = "usage_codex.gpt-5.6-sol" in
+  let claude_scope = scope_of claude_id and codex_scope = scope_of codex_id in
+  check (float 0.) "since is the process start" Usage.recording_since
+    (Runtime_accounts_view.load ~now:(Unix.gettimeofday ())).since;
   (* Before any report both scopes are listed, and say so. *)
-  check bool "since is the process start" true
-    (Yojson.Safe.Util.(before |> member "provider_usage_windows_since" |> to_number)
-     = Usage.recording_since);
   List.iter
-    (fun label ->
-       let row = usage_row before label in
-       check string (label ^ " state before any report") "not_reported_since_start"
-         Yojson.Safe.Util.(row |> member "state" |> to_string);
-       check int (label ^ " has no windows") 0 (List.length (window_summary row)))
-    [ claude_label; codex_label ];
+    (fun id ->
+       check bool (id ^ " is listed with no report") true
+         (is_unreported (account_of (accounts ()) id)))
+    [ claude_id; codex_id ];
   let claude_line = In_channel.with_open_bin claude_fixture_path In_channel.input_all in
   let claude_report =
     decode_ok (Usage.decode_claude_rate_limit_event (Yojson.Safe.from_string claude_line))
@@ -267,45 +262,37 @@ let test_reports_reach_the_resolved_document () =
     ~observed_at:1790180200.0
     (decode_ok (Usage.decode_codex_rate_limits_updated (Yojson.Safe.from_string codex_sparse_params)));
   let after = accounts () in
-  let claude_row = usage_row after claude_label in
-  check string "claude state" "reported" Yojson.Safe.Util.(claude_row |> member "state" |> to_string);
+  let reported account =
+    List.map
+      (fun ({ window; source; observed_at } : Usage.recorded) ->
+         Printf.sprintf "%s source=%s at=%.0f" (window_to_string window)
+           (Usage.source_to_string source) observed_at)
+      (recorded_windows account)
+  in
+  let claude = account_of after claude_id in
   check (list string) "claude windows as reported"
-    [ "five_hour fraction=0.67 resets=1790187000 source=claude_code.rate_limit_event"
-    ; "seven_day fraction=0.44 resets=1790640000 source=claude_code.rate_limit_event"
+    [ "limit=- five_hour fraction 0.67 resets=1790187000 role=gates source=claude_code.rate_limit_event at=1790180000"
+    ; "limit=- seven_day fraction 0.44 resets=1790640000 role=gates source=claude_code.rate_limit_event at=1790180000"
     ]
-    (window_summary claude_row);
+    (reported claude);
   check (list (pair string string)) "claude providers carry the display name"
     [ "usage_claude", "Claude usage fixture" ]
-    Yojson.Safe.Util.(
-      claude_row
-      |> member "providers"
-      |> to_list
-      |> List.map (fun p ->
-        p |> member "id" |> to_string, p |> member "display_name" |> to_string));
-  (* The row carries the id the usage history stores its points under, so a
-     reader joins the two by comparing, never by hashing the scope again. *)
-  check string "claude row names the history's scope id"
-    (Server_provider_usage_history.scope_id claude_scope)
-    Yojson.Safe.Util.(claude_row |> member "scope_id" |> to_string);
-  let codex_row = usage_row after codex_label in
-  check (list string) "codex windows as reported, sparse update kept them"
-    [ "five_hour percent=100 resets=1790200000 source=codex.account_rate_limits_updated"
-    ; "seven_day percent=100 resets=1790640000 source=codex.account_rate_limits_updated"
+    (List.map
+       (fun (provider : Runtime_accounts_view.provider_ref) -> provider.id, provider.display_name)
+       claude.providers);
+  (* The account carries the id the usage history stores its points under, so
+     a reader joins the two by comparing, never by hashing the scope again. *)
+  check string "the claude account names the history's scope id"
+    (Server_provider_usage_history.scope_id claude_scope) claude.scope_id;
+  check (list string) "codex windows as reported, and the sparse update kept them"
+    [ "limit=codex five_hour percent 100 resets=1790200000 role=gates source=codex.account_rate_limits_updated at=1790180100"
+    ; "limit=codex seven_day percent 100 resets=1790640000 role=gates source=codex.account_rate_limits_updated at=1790180100"
     ]
-    (window_summary codex_row);
-  List.iter
-    (fun window ->
-       check string "codex limit id" "codex"
-         Yojson.Safe.Util.(window |> member "limit_id" |> to_string);
-       check string "codex windows gate model calls" "gates_model_calls"
-         Yojson.Safe.Util.(window |> member "role" |> to_string);
-       check (float 0.0) "observed_at of the report that named the window" 1790180100.0
-         Yojson.Safe.Util.(window |> member "observed_at" |> to_number))
-    Yojson.Safe.Util.(codex_row |> member "windows" |> to_list);
+    (reported (account_of after codex_id));
   (* An observation, not a gate: 100 % used leaves the runtime's quota state
      untouched. *)
   check bool "codex runtime is not held back by a usage report" true
-    (Yojson.Safe.Util.(runtime_row (resolved ()) "usage_codex.gpt-5.6-sol" |> member "quota_rest") = `Null)
+    (Option.is_none (runtime_row ~now:(Unix.gettimeofday ()) codex_id).quota_rest)
 ;;
 
 let test_malformed_window_is_a_typed_error () =
@@ -373,57 +360,42 @@ max-context = 200000
        in
        Usage.record ~scope:old_scope ~observed_at:1790180000.0 report;
        let first = accounts () in
-       let shared_label = runtime_scope_label first "usage_shared_one.sonnet" in
-       check string "same CLI home has one public account id" shared_label
-         (runtime_scope_label first "usage_shared_two.sonnet");
-       let shared_row = usage_row first shared_label in
-       check (option string) "the admin account read names the shared home"
+       let shared = account_of first "usage_shared_one.sonnet" in
+       check string "same CLI home has one account" shared.label
+         (account_label first "usage_shared_two.sonnet");
+       check (option string) "the account names the shared home"
          (Runtime_quota_window.official_client_home old_scope)
-         Yojson.Safe.Util.(
-           shared_row |> member "credential_source" |> member "home" |> to_string_option);
-       check (list string) "the shared row lists both runtimes"
-         [ "usage_shared_one.sonnet"; "usage_shared_two.sonnet" ]
-         Yojson.Safe.Util.(shared_row |> member "runtime_ids" |> to_list |> List.map to_string);
-       check (list string) "both provider ids share the reported row"
+         (match shared.credential_source with
+          | Source_official_client_home { home; client = _ } -> Some home
+          | Source_provider_row _ | Source_env _ | Source_file _ -> None);
+       check (list string) "the shared account lists both runtimes"
+         [ "usage_shared_one.sonnet"; "usage_shared_two.sonnet" ] shared.runtime_ids;
+       check (list string) "both provider ids share the reported account"
          [ "usage_shared_one"; "usage_shared_two" ]
-         (provider_ids shared_row);
-       check bool "first account path is absent from public JSON" false
-         (String_util.contains_substring (Yojson.Safe.to_string (resolved ())) home_a);
+         (provider_ids shared);
        load (config home_b home_a);
        let new_scope = scope_of "usage_shared_one.sonnet" in
        check bool "changed home has a different scope" false
          (Runtime_quota_window.scope_equal old_scope new_scope);
        let after = accounts () in
-       let fresh_label = runtime_scope_label after "usage_shared_one.sonnet" in
-       let retained_label = runtime_scope_label after "usage_shared_two.sonnet" in
-       check bool "distinct CLI homes have distinct public account ids" false
-         (String.equal fresh_label retained_label);
-       let fresh_row = usage_row after fresh_label in
-       check string "changed home has no report" "not_reported_since_start"
-         Yojson.Safe.Util.(fresh_row |> member "state" |> to_string);
-       let retained_row = usage_row after retained_label in
+       let fresh = account_of after "usage_shared_one.sonnet" in
+       let retained = account_of after "usage_shared_two.sonnet" in
+       check bool "distinct CLI homes are distinct accounts" false
+         (String.equal fresh.label retained.label);
+       check bool "changed home has no report" true (is_unreported fresh);
        check (list string) "old report belongs only to the unchanged home"
          [ "usage_shared_two" ]
-         (provider_ids retained_row);
-       let public_json = Yojson.Safe.to_string (resolved ()) in
-       List.iter
-         (fun home ->
-            check bool ("account path is absent from public JSON: " ^ home) false
-              (String_util.contains_substring public_json home))
-         [ home_a; home_b ];
-       let unconfigured_count json =
-         Yojson.Safe.Util.(json |> member "provider_usage_windows" |> to_list)
-         |> List.filter (fun row ->
-           Yojson.Safe.Util.(row |> member "providers" |> to_list) = [])
-         |> List.length
+         (provider_ids retained);
+       let unconfigured accounts =
+         List.length
+           (List.filter
+              (fun (account : Runtime_accounts_view.account) -> List.is_empty account.providers)
+              accounts)
        in
-       let before_retirement = unconfigured_count after in
+       let before_retirement = unconfigured after in
        load (config home_b home_b);
-       let retired = accounts () in
        check int "retired account keeps one unconfigured report"
-         (before_retirement + 1) (unconfigured_count retired);
-       check bool "retired home path is absent from public JSON" false
-         (String_util.contains_substring (Yojson.Safe.to_string (resolved ())) home_a))
+         (before_retirement + 1) (unconfigured (accounts ())))
 ;;
 
 let test_default_and_explicit_home_share_scope
@@ -473,16 +445,13 @@ account-home = %S
        let explicit = scope_of (explicit_id ^ "." ^ model) in
        check bool (client ^ " implicit and explicit same home share scope") true
          (Runtime_quota_window.scope_equal implicit explicit);
-       let json = accounts () in
-       let implicit_label = runtime_scope_label json (implicit_id ^ "." ^ model) in
-       check string "implicit and explicit home have one public account id" implicit_label
-         (runtime_scope_label json (explicit_id ^ "." ^ model));
-       let row = usage_row json implicit_label in
-       check (list string) "one row names both providers"
+       let accounts = accounts () in
+       let account = account_of accounts (implicit_id ^ "." ^ model) in
+       check string "implicit and explicit home have one account" account.label
+         (account_label accounts (explicit_id ^ "." ^ model));
+       check (list string) "one account names both providers"
          [ implicit_id; explicit_id ]
-         (provider_ids row);
-       check bool "default home path is absent from public JSON" false
-         (String_util.contains_substring (Yojson.Safe.to_string (resolved ())) home))
+         (provider_ids account))
 ;;
 
 let test_codex_default_and_explicit_home_share_scope =
@@ -591,45 +560,6 @@ let kimi_coding_usages_zero_counts_left_out =
 (* ollama/ollama docs/api/balance.mdx's legacy-plan example (2026-10-07). *)
 let ollama_balance_response =
   {|{"included":{"session":{"remaining_percent":75,"resets_at":"2026-10-01T07:00:00Z"},"weekly":{"remaining_percent":40,"resets_at":"2026-10-05T00:00:00Z"}},"purchased":{"balance_usd":25}}|}
-;;
-
-let kind_to_string : Usage.window_kind -> string = function
-  | Five_hour -> "five_hour"
-  | Seven_day -> "seven_day"
-  | Duration_minutes minutes -> Printf.sprintf "%d minutes" (Usage.Positive_minutes.to_int minutes)
-  | Provider_label label -> Printf.sprintf "label %S" label
-;;
-
-let utilization_to_string : Usage.utilization -> string = function
-  | Fraction value -> Printf.sprintf "fraction %g" value
-  | Percent value -> Printf.sprintf "percent %d" value
-  | Usd { used; limit } -> Printf.sprintf "usd %g limit=%s" used
-      (Option.fold ~none:"none" ~some:(Printf.sprintf "%g") limit)
-  | Credit_balance { currency; total; remaining } ->
-      Printf.sprintf "credit %s total=%s remaining=%g" currency
-        (Option.fold ~none:"none" ~some:(Printf.sprintf "%g") total)
-        remaining
-  | Credit_unlimited -> "credit_unlimited"
-  | Credit_overage { in_use } -> Printf.sprintf "credit_overage in_use=%b" in_use
-  | Credit_retracted -> "credit_retracted"
-;;
-
-let role_to_string : Usage.window_role -> string = function
-  | Gates_model_calls -> "gates"
-  | Counts_other_use -> "other"
-  | Display_only_credit -> "display_only_credit"
-  | Unclassified_limit -> "unclassified"
-;;
-
-(* The public window fields. Report-local groups are checked on restart. *)
-let window_to_string (window : Usage.window) =
-  Printf.sprintf
-    "limit=%s %s %s resets=%s role=%s"
-    (Option.value ~default:"-" window.limit_id)
-    (kind_to_string window.kind)
-    (utilization_to_string window.utilization)
-    (Option.fold ~none:"-" ~some:string_of_int window.resets_at)
-    (role_to_string window.role)
 ;;
 
 let decoded_windows decode ~source body =
@@ -847,28 +777,25 @@ let test_openrouter_credits () =
        {|{"data":{"total_credits":-1,"total_usage":0}}|})
 ;;
 
-let test_openrouter_amounts_reach_operator_api () =
+let test_openrouter_amounts_reach_the_accounts () =
   with_runtimes (fun () ->
     let scope = Runtime_quota_window.scope_of_credential
         ~provider_id:"usage_openrouter_amounts" None in
     let report = decode_ok (Usage.decode_openrouter_key (Yojson.Safe.from_string
         {|{"data":{"limit":20,"limit_remaining":15}}|})) in
     Usage.record ~scope ~observed_at:1790600000.0 report;
-    let open Yojson.Safe.Util in
-    let accounts = accounts () |> member "provider_usage_windows" |> to_list in
-    let account = List.find (fun row ->
-      String.equal (row |> member "scope_id" |> to_string)
-        (Server_provider_usage_history.scope_id scope)) accounts in
-    check string "account state is reported" "reported" (account |> member "state" |> to_string);
-    match account |> member "windows" |> to_list with
-    | [ window ] ->
-        let util = window |> member "utilization" in
-        check string "USD utilization unit" "usd" (util |> member "unit" |> to_string);
-        check (float 0.0001) "USD use survives provider to wire" 5.0
-          (util |> member "value" |> to_number);
-        check (option (float 0.0001)) "USD cap survives provider to wire" (Some 20.0)
-          (util |> member "limit" |> to_number_option)
-    | _ -> fail "operator projection lost USD credit values")
+    let scope_id = Server_provider_usage_history.scope_id scope in
+    match
+      List.find_opt
+        (fun (account : Runtime_accounts_view.account) -> String.equal account.scope_id scope_id)
+        (accounts ())
+    with
+    | None -> fail "an account that only reported usage is listed too"
+    | Some account ->
+      check (list string) "the USD use and its cap"
+        [ "limit=- label \"API key credit limit\" usd 5 limit=20 resets=- role=gates" ]
+        (List.map (fun (recorded : Usage.recorded) -> window_to_string recorded.window)
+           (recorded_windows account)))
 ;;
 
 let test_zai_quota_limit () =
@@ -1461,43 +1388,36 @@ max-context = 200000
            match Runtime.init_default ~config_path:path with
            | Error msg -> failf "fixture runtime.toml should load: %s" msg
            | Ok () ->
-             let doc = resolved () in
-             let acc = accounts () in
-             let rt_state id =
-               Yojson.Safe.Util.(runtime_row doc id |> member "credential_state" |> to_string)
-             in
-             let sc_state id =
-               let label = runtime_scope_label acc id in
-               Yojson.Safe.Util.(usage_row acc label |> member "credential_state" |> to_string)
-             in
-             check string "configured HTTP runtime" "configured" (rt_state "cred_configured.m_http");
-             check string "missing HTTP runtime" "missing" (rt_state "cred_missing.m_http");
-             check string "file HTTP runtime" "configured" (rt_state "cred_file_http.m_http");
-             check string "local Ollama runtime (Not_required)" "not_required" (rt_state "ollama.m_local");
-             check string "CLI runtime" "client_managed" (rt_state "cred_cli.sonnet");
-             check string "CLI captured file credential" "configured" (rt_state "cred_cli_file_ok.sonnet");
-             check string "configured HTTP scope" "configured" (sc_state "cred_configured.m_http");
-             check string "missing HTTP scope" "missing" (sc_state "cred_missing.m_http");
-             check string "file HTTP scope" "configured" (sc_state "cred_file_http.m_http");
-             check string "local Ollama scope" "not_required" (sc_state "ollama.m_local");
+             let accounts = accounts () in
+             List.iter
+               (fun (id, (expected : Runtime_credential_state.t)) ->
+                  check bool (id ^ ": its runtime") true
+                    ((runtime_row ~now:(Unix.gettimeofday ()) id).credential_state = expected);
+                  check bool (id ^ ": its account") true
+                    ((account_of accounts id).credential_state = expected))
+               [ "cred_configured.m_http", Runtime_credential_state.Configured
+               ; "cred_missing.m_http", Missing
+               ; "cred_file_http.m_http", Configured
+               ; "ollama.m_local", Not_required
+               ; "cred_cli.sonnet", Client_managed
+               ; "cred_cli_file_ok.sonnet", Configured
+               ; "cred_cli_only.sonnet", Client_managed
+               ];
              (* A Claude CLI row with a key file is charged to that key file
                 (#56432), so it shares the account of the HTTP row reading the
                 same file; the CLI row without one keeps its client home. *)
-             let cli_home = runtime_scope_label acc "cred_cli.sonnet" in
-             let key_file_account = runtime_scope_label acc "cred_file_http.m_http" in
+             let cli_home = account_label accounts "cred_cli.sonnet" in
+             let key_file = account_of accounts "cred_file_http.m_http" in
              check string "a CLI row with a key file shares the key file's account"
-               key_file_account (runtime_scope_label acc "cred_cli_file_ok.sonnet");
-             check string "the key file account names a file source" "file"
-               Yojson.Safe.Util.(
-                 usage_row acc key_file_account |> member "credential_source"
-                 |> member "kind" |> to_string);
+               key_file.label (account_label accounts "cred_cli_file_ok.sonnet");
+             check bool "the key file account names a file source" true
+               (match key_file.credential_source with
+                | Source_file _ -> true
+                | Source_provider_row _ | Source_env _ | Source_official_client_home _ -> false);
              check bool "the CLI row without a key file keeps its own account" false
-               (String.equal cli_home key_file_account);
-             check string "the CLI home account is client managed" "client_managed"
-               (sc_state "cred_cli.sonnet");
+               (String.equal cli_home key_file.label);
              check bool "the managed-only CLI has a separate account home" false
-               (String.equal cli_home (runtime_scope_label acc "cred_cli_only.sonnet"));
-             check string "standalone CLI scope" "client_managed" (sc_state "cred_cli_only.sonnet"))))
+               (String.equal cli_home (account_label accounts "cred_cli_only.sonnet")))))
 ;;
 
 (* agy 1.2.11's answer to [agy -p "/usage" --output-format json], taken on
@@ -3357,10 +3277,10 @@ let () =
     [ ( "resolved"
       , [ test_case "admission observations do not change standing" `Quick
             test_admission_counts_do_not_change_standing
-        ; test_case "failed attempt reaches the TUI" `Quick
-            test_failed_attempt_reaches_the_tui
-        ; test_case "reports reach the resolved document" `Quick
-            test_reports_reach_the_resolved_document
+        ; test_case "failed attempt reaches the runtime row" `Quick
+            test_failed_attempt_reaches_the_runtime_row
+        ; test_case "reports reach the accounts" `Quick
+            test_reports_reach_the_accounts
         ; test_case "malformed window is a typed error" `Quick
             test_malformed_window_is_a_typed_error
         ; test_case "official client home owns usage" `Quick
@@ -3383,7 +3303,7 @@ let () =
     ; ( "http usage endpoints"
       , [ test_case "openrouter-key" `Quick test_openrouter_key
         ; test_case "openrouter-credits" `Quick test_openrouter_credits
-        ; test_case "OpenRouter USD reaches operator API" `Quick test_openrouter_amounts_reach_operator_api
+        ; test_case "OpenRouter USD reaches the accounts" `Quick test_openrouter_amounts_reach_the_accounts
         ; test_case "zai-quota-limit" `Quick test_zai_quota_limit
         ; test_case "kimi-coding-usages" `Quick test_kimi_coding_usages
         ; test_case "kimi booster wallet" `Quick test_kimi_booster_wallet

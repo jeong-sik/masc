@@ -2,7 +2,6 @@ import { graphql, readInlineData } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import type { RuntimeProviderAdmission } from '../../api/schemas/runtime-resolved'
 import type {
   ExactSlotKind,
   RuntimeAssignment,
@@ -11,6 +10,7 @@ import type {
   RuntimeExactLanes,
   RuntimeFailedAttempt,
   RuntimeLaneOrder,
+  RuntimeProviderAdmission,
   RuntimeQuotaRest,
   RuntimeResolution,
   RuntimeResolvedPayload,

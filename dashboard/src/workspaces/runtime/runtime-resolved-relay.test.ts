@@ -435,7 +435,6 @@ describe('runtime-resolved-relay', () => {
     const controller = new AbortController()
     const okRes = await loadRuntimeResolved(controller.signal)
     expect(okRes.ok).toBe(true)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(false)
     expect(seenUrls.some(isRuntimeResolvedGqlUrl)).toBe(true)
     if (okRes.ok) {
       expect(okRes.value.runtimes[0]?.failed_attempt).toEqual({

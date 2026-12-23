@@ -519,9 +519,9 @@ status: reference
 
 **닫힌 quota 창 (Shut Quota Window)**
 : provider 계정이나 자격 증명 하나가 사용 한도에 걸려 요청을 받지 않는 상태. 런타임
-  카탈로그(`/api/v1/runtime/resolved`)는 런타임마다 `quota_exhausted`·`quota_resets_at`
-  을 싣는다. 계정별 사용률은 admin 만 읽는 `/api/v1/runtime/accounts` 가 싣는다. 계정마다
-  자격 증명이 있는 곳(`credential_source`)과 그 계정을 쓰는 런타임(`runtime_ids`)을 같이
+  카탈로그(`Query.runtimeResolved`)는 런타임마다 `quotaRest`(까닭과 끝나는 때)를
+  싣는다. 계정별 사용률은 admin 만 읽는 `Query.runtimeAccounts` 가 싣는다. 계정마다
+  자격 증명이 있는 곳(`credentialSource`)과 그 계정을 쓰는 런타임(`runtimeIds`)을 같이
   준다. Usage는 서로 다른 scope를 합치지 않고, provider가 보고한
   사용률·관측 시각·재개 시각을 그대로 표시한다. 보고가 없으면 사용률을 추정하지 않는다.
   → [Runtime_quota_window](../../lib/runtime/runtime_quota_window.ml)
@@ -532,10 +532,10 @@ status: reference
   후보까지 소진으로 표시하지 않고 해당 후보만 순서 뒤로 보낸다. 유효한 `Retry-After`
   기한이 지나거나 그 후보가 성공하면 해제되며, 기한이 없으면 성공 전까지 남는다.
   순서는 그 기한이나 바닥 시간(60초)까지만 뒤로 보낸다(**Path Rest**).
-  런타임 카탈로그는 이를 `rate_limited`·`rate_limit_resets_at`으로 따로 싣고, TUI는
-  quota와 속도 제한 상태를 구분해 표시한다(#39815).
+  런타임 카탈로그는 이를 `standing`의 까닭 `RATE`로 싣고, TUI는 quota와 속도 제한
+  상태를 구분해 표시한다(#39815).
   → [Runtime_candidate_backpressure](../../lib/runtime/runtime_candidate_backpressure.mli) ·
-  [runtime resolved projection](../../lib/server/server_dashboard_runtime_resolved_json.mli)
+  [Runtime_resolved_view](../../lib/runtime_resolved_view.mli)
 
 **Path Rest (경로 휴식)**
 : Keeper turn의 runtime walk가 한 경로를 지금 보내지 않고 기다리게 두는 상태와 그 해제
@@ -1483,7 +1483,7 @@ status: reference
   Claude Code의 `rate_limit_event`와 Codex app-server의 `account/rateLimits/updated`는
   턴 중 wire로 보고한다. Codex·HTTP provider·Antigravity는 턴 밖 직접 읽기도 제공한다.
   (quota scope, limit, window)별 최신 관측값과 수신 시각을 기록하며,
-  `GET /api/v1/runtime/resolved`에 읽기 전용으로 노출된다(#38380).
+  `Query.runtimeAccounts`가 읽기 전용으로 보여 준다(#38380).
   - **관측 권위**: 이 표는 제공자 사용량 보고의 최신 관측값을 보존한다. 평상시 후보 순서가
     이 표를 조회하지는 않는다. 다만 HTTP 403 계정 거절(`Authorization_refused`) 뒤 provider가
     `usage-read`를 선언했으면 Keeper turn walk가 해당 endpoint를 한 번 읽는다(#38975).

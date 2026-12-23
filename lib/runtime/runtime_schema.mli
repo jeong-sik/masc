@@ -38,9 +38,6 @@ val exact_slot_kind_of_api_format : api_format -> exact_slot_kind
     One [slots] list holds both kinds in walk order; the kind is read from the
     runtime the id names, never from where the id is written. *)
 
-val exact_slot_kind_key : exact_slot_kind -> string
-(** ["http"] or ["cli"]: the wire name of the kind. *)
-
 type transport =
   | Http of string
   | Cli of string

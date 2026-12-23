@@ -109,7 +109,6 @@ let runtime ~now ~rest_sec scope candidate =
 type runtime_reading =
   { standing : standing
   ; last_answered : Backpressure.answered option
-  ; rate_limit : Backpressure.rate_limit option
   ; failed_attempt : Backpressure.failed_attempt option
   ; quota_rest : Window.spent option
   ; account_fact_noted_at : float option
@@ -131,7 +130,6 @@ let reader ~now ~rest_sec =
     let pressure, last_answered = Backpressure.release_evidence ~rest_sec observation in
     { standing = decide ~now ~rest_sec reading candidate pressure last_answered
     ; last_answered
-    ; rate_limit = Backpressure.raw_rate observation
     ; failed_attempt = pressure.failed_attempt
     ; quota_rest = reading.quota_rest
     ; account_fact_noted_at = account_fact_noted_at reading
@@ -147,51 +145,3 @@ let next_change ~now ~rest_sec ~scope candidate =
     L.next_change lt (rate_rest_end ~rest_sec) now rest (cell_of backpressure answered)
   in
   L.ModelPool.next lt now previous (Runtime_acp_admission.reset_at ~now ~scope candidate)
-
-let state_to_wire : L.state -> string = function
-  | L.Blocked_account -> "blocked_account"
-  | L.Deferred -> "deferred"
-  | L.Blocked -> "blocked"
-  | L.Verified -> "verified"
-  | L.Unverified -> "unverified"
-
-let cause_to_wire : L.cause -> string = function
-  | L.Cause_rate -> "rate"
-  | L.Cause_window -> "window"
-  | L.Cause_payment -> "payment"
-  | L.Cause_credential -> "credential"
-  | L.Cause_provider -> "provider"
-  | L.Cause_connection -> "connection"
-  | L.Cause_request -> "request"
-  | L.Cause_key_missing -> "key_missing"
-
-let until_by_to_wire : L.until_by -> string = function
-  | L.By_provider -> "provider"
-  | L.By_masc -> "masc"
-
-let to_json (standing : standing) : Yojson.Safe.t =
-  let until, until_by =
-    match standing.L.st_until with
-    | Some (at, by) -> `Float at, `String (until_by_to_wire by)
-    | None -> `Null, `Null
-  in
-  `Assoc
-    [ "state", `String (state_to_wire standing.L.st_state)
-    ; ( "cause"
-      , match standing.L.st_cause with
-        | Some cause -> `String (cause_to_wire cause)
-        | None -> `Null )
-    ; "until", until
-    ; "until_by", until_by
-    ]
-
-let answered_to_json : Backpressure.answered option -> Yojson.Safe.t = function
-  | None -> `Null
-  | Some { Backpressure.started_at; at } ->
-    `Assoc
-      [ ( "started_at"
-        , match started_at with
-          | Some started -> `Float started
-          | None -> `Null )
-      ; "at", `Float at
-      ]

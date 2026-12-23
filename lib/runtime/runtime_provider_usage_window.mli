@@ -336,8 +336,7 @@ val utilization_fields : utilization -> (string * Yojson.Safe.t) list
     ["credit_overage"] or ["credit_retracted"]. Usage carries ["value"], and
     USD adds ["limit"]. Credit balances carry ["currency"], ["total"] and
     ["remaining"]; unlimited Credit carries only ["unit"]; credit overage
-    carries ["in_use"]. The stored history rows and the windows of
-    [/api/v1/runtime/accounts] both write these fields. *)
+    carries ["in_use"]. The stored history rows write these fields. *)
 
 val window_role_of_string : string -> window_role option
 (** The role {!window_role_to_string} wrote this word for; [None] for any

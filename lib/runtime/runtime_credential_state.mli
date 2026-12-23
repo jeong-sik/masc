@@ -14,10 +14,6 @@ type t =
 
 val of_runtime : Runtime_instance.t -> t
 
-val to_wire : t -> string
-(** [configured], [not_required], [client_managed], [person_scoped],
-    [missing] or [unconfigured]. *)
-
 val best : t list -> t
 (** The state of an account that several runtimes share: the first of
     [Configured], [Person_scoped], [Client_managed], [Not_required],

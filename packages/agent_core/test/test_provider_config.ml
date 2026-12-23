@@ -2,13 +2,6 @@
 
 open Llm_provider
 
-let with_catalog_overrides input run =
-  let previous = Llm_provider.Catalog_snapshot.current () in
-  let catalog = match Llm_provider.Catalog_snapshot.models previous with Some catalog -> catalog | None -> Model_catalog.empty in
-  Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
-    (fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((Model_catalog.with_model_overrides catalog input))))); run ())
-;;
-
 let check_string = Alcotest.(check string)
 let check_int = Alcotest.(check int)
 let check_bool = Alcotest.(check bool)
@@ -1212,13 +1205,10 @@ let test_reasoning_effort_typed_config_value () =
 ;;
 
 let test_validate_reasoning_effort_subset_rejects_unsupported () =
-  let manifest =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"effort-subset-model","base":"openai_chat_extended","accepted_reasoning_efforts":["low"]}]}|}
-    |> Capability_manifest.of_json
-    |> Result.get_ok
-  in
-  with_catalog_overrides manifest (fun () ->
+  with_model_catalog_toml {|[[models]]
+model_id = "effort-subset-model"
+base = "openai_chat_extended"
+accepted_reasoning_efforts = ["low"]|} (fun () ->
     let declared_capabilities =
       match Capabilities.for_model_id "effort-subset-model" with
       | Some capabilities -> capabilities
@@ -1332,17 +1322,25 @@ let test_an_auto_enabling_wire_needs_a_declared_effort () =
 ;;
 
 let test_validate_reasoning_effort_checks_the_explicit_disable () =
-  let manifest =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[
-          {"model_id":"effort-off-model","base":"openai_chat_extended","thinking_control_format":"reasoning_effort","accepted_reasoning_efforts":["low"]},
-          {"model_id":"effort-off-ok-model","base":"openai_chat_extended","thinking_control_format":"reasoning_effort","accepted_reasoning_efforts":["none","low"]},
-          {"model_id":"effort-off-undeclared-model","base":"openai_chat_extended","thinking_control_format":"reasoning_effort"},
-          {"model_id":"effort-off-object-model","base":"openai_chat_extended","thinking_control_format":"thinking_object","accepted_reasoning_efforts":["low"]}]}|}
-    |> Capability_manifest.of_json
-    |> Result.get_ok
-  in
-  with_catalog_overrides manifest (fun () ->
+  with_model_catalog_toml {|[[models]]
+model_id = "effort-off-model"
+base = "openai_chat_extended"
+thinking_control_format = "reasoning_effort"
+accepted_reasoning_efforts = ["low"]
+[[models]]
+model_id = "effort-off-ok-model"
+base = "openai_chat_extended"
+thinking_control_format = "reasoning_effort"
+accepted_reasoning_efforts = ["none", "low"]
+[[models]]
+model_id = "effort-off-undeclared-model"
+base = "openai_chat_extended"
+thinking_control_format = "reasoning_effort"
+[[models]]
+model_id = "effort-off-object-model"
+base = "openai_chat_extended"
+thinking_control_format = "thinking_object"
+accepted_reasoning_efforts = ["low"]|} (fun () ->
     let cfg model_id =
       let declared_capabilities =
         match Capabilities.for_model_id model_id with
@@ -1397,15 +1395,16 @@ let test_validate_reasoning_effort_checks_the_explicit_disable () =
    beforehand. On a lane holding one candidate that costs the whole turn
    (#36972, after #26787, #30701 and #28447). *)
 let test_thinking_admission_asks_the_effort_ladder_about_a_disable () =
-  let manifest =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[
-          {"model_id":"admit-off-model","base":"openai_chat_extended","thinking_control_format":"reasoning_effort","accepted_reasoning_efforts":["low"]},
-          {"model_id":"admit-off-ok-model","base":"openai_chat_extended","thinking_control_format":"reasoning_effort","accepted_reasoning_efforts":["none","low"]}]}|}
-    |> Capability_manifest.of_json
-    |> Result.get_ok
-  in
-  with_catalog_overrides manifest (fun () ->
+  with_model_catalog_toml {|[[models]]
+model_id = "admit-off-model"
+base = "openai_chat_extended"
+thinking_control_format = "reasoning_effort"
+accepted_reasoning_efforts = ["low"]
+[[models]]
+model_id = "admit-off-ok-model"
+base = "openai_chat_extended"
+thinking_control_format = "reasoning_effort"
+accepted_reasoning_efforts = ["none", "low"]|} (fun () ->
     let cfg model_id =
       let declared_capabilities =
         match Capabilities.for_model_id model_id with
@@ -1459,13 +1458,9 @@ let test_thinking_admission_asks_the_effort_ladder_about_a_disable () =
    itself -- but that a model row naming that base is answered by it. So ask
    the validator, whose verdict is the thing the request will meet. *)
 let test_the_router_base_answers_a_row_that_names_it () =
-  let manifest =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"router-row","base":"openrouter"}]}|}
-    |> Capability_manifest.of_json
-    |> Result.get_ok
-  in
-  with_catalog_overrides manifest (fun () ->
+  with_model_catalog_toml {|[[models]]
+model_id = "router-row"
+base = "openrouter"|} (fun () ->
     let cfg ?enable_thinking ?reasoning_effort () =
       let declared_capabilities =
         match Capabilities.for_model_id "router-row" with
@@ -2919,30 +2914,27 @@ let test_anonymous_verbatim_row_keeps_its_own_base ~row_base ~wire_base () =
         (declared.thinking_control_format = Capabilities.Reasoning_effort))
 ;;
 
-let test_manifest_authority_and_frozen_missing_policy () =
-  with_model_catalog_toml (identity_catalog ~verbatim:false ~row_base:false ~wire_base:false)
+let test_bare_row_authority_and_frozen_missing_policy () =
+  with_model_catalog_toml
+    (identity_catalog ~verbatim:false ~row_base:false ~wire_base:false
+     ^ "\n[[models]]\nmodel_id = \"bare-only\"\nmax_context_tokens = 44444\n")
     (fun () ->
       let previous = Llm_provider.Catalog_snapshot.current () in
       Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous) (fun () ->
-        let manifest = Capability_manifest.of_json (Yojson.Safe.from_string
-          {|{"schema_version":2,"models":[{"model_id":"manifest-only","max_context_tokens":44444}]}|})
-          |> Result.get_ok in
-        (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((Model_catalog.with_model_overrides
-          (match Llm_provider.Catalog_snapshot.models previous with Some catalog -> catalog | None -> Model_catalog.empty) manifest)))));
-        Alcotest.(check (option int)) "anonymous native wire retains manifest facts"
+        Alcotest.(check (option int)) "anonymous native wire reads the bare row"
           (Some 44444)
-          (resolved_capabilities (identity_config "manifest-only")).max_context_tokens;
+          (resolved_capabilities (identity_config "bare-only")).max_context_tokens;
         let declared = resolved_capabilities
-          (identity_config ~provider_id:"gemini" "manifest-only") in
-        check_bool "bare-row declaration does not grant manifest authority" true
+          (identity_config ~provider_id:"gemini" "bare-only") in
+        check_bool "a declared provider does not read a bare row it does not serve" true
           (declared = Capabilities.openai_compat_chat_extended_capabilities);
-        let unknown = identity_config ~provider_id:"unknown" "manifest-only" in
-        check_bool "unknown declared provider cannot borrow manifest facts" true
+        let unknown = identity_config ~provider_id:"unknown" "bare-only" in
+        check_bool "unknown declared provider cannot borrow the bare row" true
           (Provider_config.capabilities_for_config_model unknown = None);
         let frozen = Provider_config.freeze_for_request unknown in
         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((Model_catalog.of_toml_string ~source:"later"
           {|[[models]]
-model_id = "manifest-only"
+model_id = "bare-only"
 provider_name = "unknown"
 max_context_tokens = 55555
 |} |> Result.get_ok)))));
@@ -3063,26 +3055,23 @@ output_per_million = 2.0
       (priced (config Anthropic)))
 ;;
 
-let test_thinking_manifest_is_anonymous_native_only () =
-  with_repository_model_catalog (fun () ->
-    let previous = Llm_provider.Catalog_snapshot.current () in
-    Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous) (fun () ->
-      let manifest = Capability_manifest.of_json (Yojson.Safe.from_string
-        {|{"schema_version":2,"models":[{"model_id":"manifest-only","anthropic_thinking_control":"adaptive_default"}]}|})
-        |> Result.get_ok in
-      (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((Model_catalog.with_model_overrides
-          (match Llm_provider.Catalog_snapshot.models previous with Some catalog -> catalog | None -> Model_catalog.empty) manifest)))));
+let test_bare_thinking_policy_is_anonymous_native_only () =
+  with_model_catalog_toml
+    (identity_catalog ~verbatim:false ~row_base:false ~wire_base:false
+     ^ "\n[[models]]\nmodel_id = \"bare-only\"\nanthropic_thinking_control = \"adaptive_default\"\n")
+    (fun () ->
       let policy provider = Capabilities.anthropic_thinking_control_for_provider_model_id
-        ~provider ~model_id:"manifest-only" in
-      check_bool "anonymous native retains manifest policy" true
+        ~provider ~model_id:"bare-only" in
+      check_bool "anonymous native reads the bare row's policy" true
         (policy (Model_catalog.Anonymous_wire Provider_kind.Anthropic)
          = Some Capabilities.Anthropic_adaptive_default);
       List.iter (fun provider ->
-        check_bool "non-authoritative manifest policy stays absent" true (policy provider = None))
-        [Model_catalog.Declared_provider "claude";
-         Model_catalog.Declared_provider "deepseek-anthropic";
+        check_bool "a provider that does not serve the bare row has no policy" true
+          (policy provider = None))
+        [Model_catalog.Declared_provider "proxy";
+         Model_catalog.Declared_provider "gemini";
          Model_catalog.Declared_provider "unknown";
-         Model_catalog.Anonymous_wire Provider_kind.OpenAI_compat]))
+         Model_catalog.Anonymous_wire Provider_kind.OpenAI_compat])
 ;;
 
 let test_cache_session_header_override_and_guards () =
@@ -3651,8 +3640,8 @@ let () =
             test_scoped_absence_shadows_bare_policy_and_price
         ; Alcotest.test_case "pricing preserves declared wire authority" `Quick
             test_pricing_preserves_declared_wire_authority
-        ; Alcotest.test_case "thinking manifest authority stays anonymous-native" `Quick
-            test_thinking_manifest_is_anonymous_native_only
+        ; Alcotest.test_case "bare thinking policy stays anonymous-native" `Quick
+            test_bare_thinking_policy_is_anonymous_native_only
         ; Alcotest.test_case "declared native Gemini reads model facts" `Quick
             (fun () -> test_declared_native_catalog_facts Provider_kind.Gemini
               "gemini" "gemini-3.8-flash" 1048576)
@@ -3665,8 +3654,8 @@ let () =
             (test_anonymous_verbatim_row_keeps_its_own_base ~row_base:true ~wire_base:true)
         ; Alcotest.test_case "anonymous row does not inherit a proxy default base" `Quick
             (test_anonymous_verbatim_row_keeps_its_own_base ~row_base:false ~wire_base:false)
-        ; Alcotest.test_case "manifest authority and frozen missing policy" `Quick
-            test_manifest_authority_and_frozen_missing_policy
+        ; Alcotest.test_case "bare row authority and frozen missing policy" `Quick
+            test_bare_row_authority_and_frozen_missing_policy
         ] )
     ; ( "provider_name"
       , [ Alcotest.test_case "glm general" `Quick test_provider_name_of_config_glm_general

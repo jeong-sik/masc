@@ -575,7 +575,7 @@ let test_long_context_and_12h_prices_are_evidence () =
 ;;
 
 (* The preset vocabulary is closed: [Capability_preset.of_string] is an exact
-   match on the canonical labels, and [Capability_manifest] rejects any other
+   match on the canonical labels, and [Model_catalog] rejects any other
    [base] at parse time instead of defaulting. So a former short label is not an
    alias that shares evidence -- it is an unknown preset and the snapshot must
    fail closed. *)

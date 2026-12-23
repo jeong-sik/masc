@@ -11,7 +11,6 @@ module BOL = Llm_provider.Backend_ollama
 module BAN = Llm_provider.Backend_anthropic
 module BG = Llm_provider.Backend_gemini
 module CAP = Llm_provider.Capabilities
-module CM = Llm_provider.Capability_manifest
 module MC = Llm_provider.Model_catalog
 module RD = Llm_provider.Reasoning_dialect
 module RE = Llm_provider.Reasoning_effort
@@ -35,14 +34,16 @@ let string_contains_sub s sub =
   sub_len = 0 || loop 0
 ;;
 
-let with_manifest json f =
-  match CM.of_json (Yojson.Safe.from_string json) with
-  | Error msg -> fail ("manifest parse failed: " ^ msg)
-  | Ok manifest ->
+let with_rows rows f =
+  match MC.of_toml_string ~source:"catalog rows" rows with
+  | Error msg -> fail ("catalog rows did not parse: " ^ msg)
+  | Ok catalog ->
     let previous = Llm_provider.Catalog_snapshot.current () in
-    let catalog=match Llm_provider.Catalog_snapshot.models previous with Some catalog -> catalog | None -> MC.empty in
     Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
-      (fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((MC.with_model_overrides catalog manifest))))); f ())
+      (fun () ->
+         Llm_provider.Catalog_snapshot.publish
+           (Agent_core_test_deps.admit_catalogs ~models:(Some catalog));
+         f ())
 ;;
 
 let install_repository_catalog () =
@@ -495,8 +496,12 @@ let test_openai_reasoning_dialect_uses_reasoning_effort () =
 ;;
 
 let test_openai_reasoning_request_uses_reasoning_effort () =
-  with_manifest
-    {|{"schema_version":2,"models":[{"model_id":"openai-reasoning-test-9fx","base":"openai_chat_extended","thinking_control_format":"reasoning_effort","accepted_reasoning_efforts":["low","medium","high"]}]}|}
+  with_rows
+    {|[[models]]
+model_id = "openai-reasoning-test-9fx"
+base = "openai_chat_extended"
+thinking_control_format = "reasoning_effort"
+accepted_reasoning_efforts = ["low", "medium", "high"]|}
     (fun () ->
        let config =
          PC.make
@@ -522,8 +527,12 @@ let test_openai_reasoning_request_uses_reasoning_effort () =
 ;;
 
 let test_openai_reasoning_request_renders_explicit_disable_as_none () =
-  with_manifest
-    {|{"schema_version":2,"models":[{"model_id":"openai-reasoning-off-test-2kq","base":"openai_chat_extended","thinking_control_format":"reasoning_effort","accepted_reasoning_efforts":["none","low","high"]}]}|}
+  with_rows
+    {|[[models]]
+model_id = "openai-reasoning-off-test-2kq"
+base = "openai_chat_extended"
+thinking_control_format = "reasoning_effort"
+accepted_reasoning_efforts = ["none", "low", "high"]|}
     (fun () ->
        let config ~enable_thinking =
          PC.make
@@ -559,8 +568,12 @@ let test_openai_reasoning_request_renders_explicit_disable_as_none () =
 ;;
 
 let test_openai_reasoning_request_rejects_disable_outside_ladder () =
-  with_manifest
-    {|{"schema_version":2,"models":[{"model_id":"openai-reasoning-no-off-test-7pd","base":"openai_chat_extended","thinking_control_format":"reasoning_effort","accepted_reasoning_efforts":["low","high"]}]}|}
+  with_rows
+    {|[[models]]
+model_id = "openai-reasoning-no-off-test-7pd"
+base = "openai_chat_extended"
+thinking_control_format = "reasoning_effort"
+accepted_reasoning_efforts = ["low", "high"]|}
     (fun () ->
        let config =
          PC.make

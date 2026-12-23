@@ -167,7 +167,7 @@ type declarative_capability_overrides =
   ; supports_seed : bool option
   ; ignored_sampling_parameters : Capability_vocab.sampling_parameter list option
   ; thinking_control_format : Capability_vocab.thinking_control_format option
-    (* Already joined with its token by the catalog/manifest parser; the token
+    (* Already joined with its token by the catalog parser; the token
        lives in the [Chat_template_token] constructor, not a sibling field. *)
   ; preserve_thinking_control_format : string option
   ; content_inline_reasoning : string option
@@ -350,7 +350,7 @@ let apply_declarative_capability_overrides ?(base=default_capabilities) override
        | Some parameters -> parameters
        | None -> base.ignored_sampling_parameters)
   ; thinking_control_format =
-      (* Typed and token-joined at catalog/manifest parse time (unknown labels
+      (* Typed and token-joined at catalog parse time (unknown labels
          already failed closed there), so this is a plain override. *)
       (match overrides.thinking_control_format with
        | Some fmt -> fmt
@@ -1242,20 +1242,6 @@ anthropic_thinking_control = "adaptive_default"
   Fun.protect ~finally:Catalog_snapshot.reset (fun () ->
     anthropic_thinking_control_for_model_id "declared-anthropic-model"
     = Some Anthropic_adaptive_default)
-;;
-
-let%test "Anthropic thinking policy reads composed JSON declaration" =
-  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some (Model_catalog.empty)));
-  let manifest = Capability_manifest.of_json (Yojson.Safe.from_string
-    {|{"schema_version":2,"models":[{"model_id":"manifest-anthropic-model","anthropic_thinking_control":"adaptive_disabled_through_high"}]}|})
-    |> Result.get_ok in
-  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some ((Model_catalog.with_model_overrides Model_catalog.empty manifest))));
-  Fun.protect
-    ~finally:(fun () ->
-      Catalog_snapshot.reset ())
-    (fun () ->
-       anthropic_thinking_control_for_model_id "manifest-anthropic-model"
-       = Some Anthropic_adaptive_disabled_through_high)
 ;;
 
 (* Adversarial F1 (2026-09-06): a provider-qualified row — deepseek on the

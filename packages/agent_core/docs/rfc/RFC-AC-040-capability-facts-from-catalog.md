@@ -414,6 +414,7 @@ preset 을 fixture 바탕이나 인자로만 쓰는 파일이 20개다. `capabil
 - **Q2. 필드마다 unknown 이 wire 에서 무엇을 뜻하나.** 3.c 표에서 "Q2" 로 남긴 필드다. 기준 후보는 "모르는 기능은 요청하지 않는다" 다. 도구·이미지처럼 요청 자체를 바꾸는 필드는 거절과 생략이 사용자에게 다르게 보인다. 필드마다 PR 에서 정한다.
 - **Q3. R4 와 `uncontrolled_reasoning` 을 하나로 합치나.** 둘 다 "요청에 제어가 없을 때 엔드포인트가 reasoning 을 켜는가" 에 답한다.
 - **Q4. JSON 두 경로를 같이 지우나.** `Capability_manifest` 와 `Provider_catalog` 는 capability 를 만드는 세 번째·네 번째 경로다. 이 저장소에서 운영 코드가 `set_global` 을 부르지 않는다. 둘 다 `base_label` 을 쓰므로 3.d 에서 함께 지우기를 권한다. 외부 소비자 여부는 모른다.
+  **답 (2026-12-24): 둘 다 지웠다.** 이 저장소의 어떤 프로그램도 두 형식을 읽지 않았고, 부르는 곳은 시험뿐이었다. 모델과 공급자 사실은 `models.toml` 한 곳에서만 온다.
 - **Q5. 카탈로그에 없는 모델은 선언할 키가 없는 필드를 어디서 받나.** 지금은 15개 필드를 wire preset 에서 받는다 (1.6). 그중 `chat_output_budget_field`, `assistant_tool_content_format` 은 wire 가 정하는 값이라 원칙 3의 프로토콜에 가깝다. `accepted_reasoning_efforts`, `reasoning_replay_override`, `uncontrolled_reasoning` 은 엔드포인트가 정하는 값이다. 3.d 가 preset 을 지우기 전에 필드마다 가른다. 앞의 것은 wire 코드에 두고, 뒤의 것은 `runtime.toml` 에 선언 키를 열거나 `unknown` 으로 둔다.
 
 ### 4.4 다른 PR 과 겹침

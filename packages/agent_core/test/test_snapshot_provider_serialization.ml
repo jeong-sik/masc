@@ -11,7 +11,7 @@
     the wire string is a pure function of the fixture, not of the host
     environment. In particular:
     - [model_id] ("agent-core-snapshot-fixture-model") matches no static capability
-      prefix and is not expected in any capability manifest, so capability
+      prefix and is not expected in the model catalog, so capability
       lookup falls through to per-kind defaults.
     - the resolved capability record decides whether the OpenAI/GLM
       [tool_choice] field is emitted.

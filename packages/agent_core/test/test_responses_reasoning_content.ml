@@ -174,13 +174,13 @@ let chat_override_does_not_activate_responses () =
   let capability=get(Reasoning_dialect.replay_capability_for_provider_config shared) in
   Alcotest.(check bool) "Chat preserve-always cannot opt Responses into plaintext" true
     (capability.contract.replay_policy=Reasoning_replay_contract.Provider_opaque_state)
-let manifest_declaration () =
-  let manifest=get(Capability_manifest.of_json (Yojson.Safe.from_string
-    {|{"schema_version":2,"models":[{"model_id":"declared-responses","reasoning_replay":"preserve_responses_text"}]}|})) in
-  match Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty manifest) with
-  | [entry] -> Alcotest.(check bool) "public manifest parses dedicated typed policy" true
+let row_declaration () =
+  let catalog=get(Model_catalog.of_toml_string ~source:"catalog rows"
+    "[[models]]\nmodel_id = \"declared-responses\"\nreasoning_replay = \"preserve_responses_text\"\n") in
+  match Model_catalog.model_entries catalog with
+  | [entry] -> Alcotest.(check bool) "a catalog row declares the dedicated typed policy" true
       ((Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).reasoning_replay_override=Force_preserve_responses_text)
-  | [] | _::_ -> Alcotest.fail "one manifest entry expected"
+  | [] | _::_ -> Alcotest.fail "one catalog entry expected"
 
 let opaque_endpoint_control () =
   let response=parse [reasoning "r" ~encrypted:"endpoint-bound-token";answer] in
@@ -206,5 +206,5 @@ let () = Alcotest.run "responses_reasoning_content"
     ;"producer consumer contract identity",dedicated_contract
     ;"other protocol default controls",other_protocol_defaults
     ;"Chat override cannot activate Responses",chat_override_does_not_activate_responses
-    ;"public manifest declaration",manifest_declaration
+    ;"public manifest declaration",row_declaration
     ;"opaque endpoint binding",opaque_endpoint_control]]

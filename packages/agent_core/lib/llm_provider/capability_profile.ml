@@ -390,8 +390,7 @@ let default_capabilities =
     branching on provider identity. It is a total projection of the two
     independent, catalog-sourced booleans — [supports_structured_output] (native
     json_schema) and [supports_response_format_json] (json_object mode) — which
-    the provider catalog, model catalog, capability manifest, and public view
-    already thread. It is deliberately not a stored field: the two booleans stay
+    the model catalog and the public view already thread. It is deliberately not a stored field: the two booleans stay
     the single source of truth (they are separate, non-interchangeable contracts
     per docs/provider-capabilities-spec.md), so this projection cannot drift.
 

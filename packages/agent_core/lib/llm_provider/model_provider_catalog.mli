@@ -67,8 +67,7 @@ type entry =
   ; serves_bare_models : Model_identifiers.Model_id.t list
     (** Explicit exact provider-independent model IDs served by this endpoint.
         Authorization uses ASCII case equality, never a family prefix. Absence or an empty list grants no
-        bare-row authority. The request model id alone cannot grant it, and
-        capability manifests are outside this declaration. *)
+        bare-row authority. The request model id alone cannot grant it. *)
   }
 
 val parse_entry : Otoml.t -> (entry, string) result

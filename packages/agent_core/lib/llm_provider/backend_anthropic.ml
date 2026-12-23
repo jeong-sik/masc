@@ -257,7 +257,7 @@ let thinking_config_for_config wire (config : Provider_config.t) =
      | Some false -> Some (`Assoc [ "type", `String "disabled" ])
      | None -> None)
   | Anthropic_no_policy ->
-    (* No catalog or manifest row declares a policy for this model, so there
+    (* No catalog row declares a policy for this model, so there
        is no adaptive shape to encode. [validate_thinking_controls] refuses an
        explicit [enable_thinking] on this wire before serialization; the
        request body carries no [thinking] block. Adversarial F195. *)

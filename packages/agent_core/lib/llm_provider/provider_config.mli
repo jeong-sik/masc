@@ -570,7 +570,7 @@ val request_policy_for_http :
 val anthropic_thinking_control : t -> Capabilities.anthropic_thinking_control option
 (** Policy from the same authoritative row as capabilities. Missing scoped
     policy stays absent. Bare rows require provider permission; only anonymous
-    native wires can consult a manifest. Request snapshots preserve absence.
+    native wires can read one. Request snapshots preserve absence.
     A [model_anthropic_thinking_control_override] answers first: it is the
     deployment's own declaration for an endpoint the catalog has no row for,
     and the loader refuses it wherever the catalog already declares a policy,

@@ -33,18 +33,6 @@ let accepted_reasoning_effort_strings caps =
     caps.Capabilities.accepted_reasoning_efforts
 ;;
 
-let with_temp_manifest contents f =
-  let path = Filename.temp_file "agent_core-capability-manifest" ".json" in
-  let oc = open_out path in
-  Fun.protect
-    ~finally:(fun () -> close_out_noerr oc)
-    (fun () -> output_string oc contents);
-  Fun.protect
-    ~finally:(fun () ->
-      try Sys.remove path with
-      | Sys_error _ -> ())
-    (fun () -> f path)
-;;
 
 let with_temp_model_catalog contents f =
   let path = Filename.temp_file "agent_core-model-catalog" ".toml" in
@@ -58,6 +46,8 @@ let with_temp_model_catalog contents f =
       | Sys_error _ -> ())
     (fun () -> f path)
 ;;
+
+let catalog_of_rows rows = Model_catalog.of_toml_string ~source:"catalog rows" rows
 
 let current_catalog () =
   match (Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())) with
@@ -650,20 +640,8 @@ let test_lookup_qwen3_thinking_control () =
      {"chat_template_kwargs":{"enable_thinking":b}}. Without an explicit
      thinking_control_format the Qwen_3 record defaulted to
      No_thinking_control never reached
-     the wire.
-
-     Compose a non-matching JSON declaration with the current model catalog
-     so this assertion pins the catalog fallback instead of any ambient
-     manifest entry supplied by the test environment. *)
-  let non_matching =
-    match
-      Capability_manifest.of_json
-        (Yojson.Safe.from_string {|{"schema_version":2,"models":[]}|})
-    with
-    | Ok m -> m
-    | Error e -> Alcotest.failf "manifest parse error: %s" e
-  in
-  match catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) non_matching) "qwen3" with
+     the wire. *)
+  match catalog_capabilities (current_catalog ()) "qwen3" with
   | Some c ->
     check bool "supports reasoning" true c.supports_reasoning;
     check_thinking_control
@@ -1491,186 +1469,8 @@ let test_with_context_size () =
   check bool "other fields unchanged" false c2.supports_tools
 ;;
 
-(* ── Capability manifest ─────────────────────────────── *)
+(* ── Catalog rows ────────────────────────────────────── *)
 
-let make_manifest_json ?(base = "default_capabilities") ?(extra_fields = []) model_id =
-  let fields =
-    [ "model_id", Printf.sprintf {|"%s"|} model_id ]
-    @ (if base = "default_capabilities"
-       then []
-       else [ "base", Printf.sprintf {|"%s"|} base ])
-    @ extra_fields
-  in
-  let inner =
-    fields |> List.map (fun (k, v) -> Printf.sprintf {|"%s":%s|} k v) |> String.concat ","
-  in
-  Printf.sprintf {|{"schema_version":2,"models":[{%s}]}|} inner
-;;
-
-let make_manifest ?(base = "default_capabilities") ?(extra_fields = []) model_id =
-  let json = Yojson.Safe.from_string (make_manifest_json ~base ~extra_fields model_id) in
-  match Capability_manifest.of_json json with
-  | Ok m -> m
-  | Error e -> Alcotest.failf "manifest parse error: %s" e
-;;
-
-let test_manifest_function_response_parts_override_independently () =
-  let original = current_catalog () in
-  let model_id = "gemini-3.1-pro" in
-  (match catalog_capabilities original model_id with
-   | Some capabilities ->
-     check bool "the replaced catalog row starts with native response parts" true
-       capabilities.supports_function_response_parts
-   | None -> fail "expected the original exact Gemini model");
-  List.iter (fun (parts, documents) ->
-    let manifest = make_manifest ~base:"gemini"
-      ~extra_fields:
-        [ "supports_function_response_parts", string_of_bool parts
-        ; "supports_document_input", string_of_bool documents ] model_id in
-    (match Capability_manifest.entries manifest with
-     | [entry] ->
-       check (option bool) "manifest preserves explicit false before composition" (Some parts)
-         entry.supports_function_response_parts
-     | [] | _ :: _ :: _ -> fail "expected one manifest declaration");
-    match catalog_capabilities (Model_catalog.with_model_overrides original manifest) model_id with
-    | Some capabilities ->
-      check bool "manifest replaces the exact row's response-parts support" parts
-        capabilities.supports_function_response_parts;
-      check bool "manifest document support remains independent" documents
-        capabilities.supports_document_input
-    | None -> fail "composed exact Gemini model must remain present")
-    [false, true; true, false; false, false; true, true]
-;;
-
-let test_explicit_composition_replaces_exact_model () =
-  (* Compose the explicit declaration before reading the single catalog. *)
-  let m =
-    make_manifest
-      ~base:"openai_chat"
-      ~extra_fields:
-        [ "max_context_tokens", "999999"
-        ; "supports_tools", "true"
-        ]
-      "claude-opus-5-5"
-  in
-  match catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) m) "claude-opus-5-5" with
-  | Some c ->
-    check (option int) "manifest overrides ctx" (Some 999999) c.max_context_tokens;
-    check bool "manifest keeps tools" true c.supports_tools
-  | None -> fail "expected Some from manifest"
-;;
-
-let test_explicit_composition_retains_other_models () =
-  (* The composed catalog retains unrelated original model rows. *)
-  let m = make_manifest "totally-other-model" in
-  match catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) m) "claude-opus-5-5" with
-  | Some c ->
-    check (option int) "unmodified model context 1M" (Some 1_000_000) c.max_context_tokens
-  | None -> fail "should fall through to model catalog"
-;;
-
-let test_manifest_exact_identity_and_order () =
-  let parse entries = Capability_manifest.of_json
-      (`Assoc ["schema_version",`Int 2;"models",`List entries]) |> Result.get_ok in
-  let entry name tools = `Assoc ["model_id",`String name;"supports_tools",`Bool tools] in
-  let broad = entry "custom-exact-fixture" false
-  and exact = entry "custom-exact-fixture-q4" true in
-  List.iter (fun entries ->
-    let manifest = parse entries in
-    let caps id = catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) manifest) id in
-    (match caps "CUSTOM-EXACT-FIXTURE-Q4" with
-     | Some caps -> check bool "exact row owns its tool permission" true caps.supports_tools
-     | None -> fail "exact case-folded row must resolve");
-    (match caps "custom-exact-fixture" with
-     | Some caps -> check bool "other declared row remains independent" false caps.supports_tools
-     | None -> fail "other exact row must resolve");
-    List.iter (fun id ->
-      check bool ("undeclared identity does not inherit: " ^ id) true (caps id=None))
-      ["custom-exact-fixture-q8";"custom-exact-fixture-q4-extra";
-       "vendor/custom-exact-fixture-q4";"vendor:custom-exact-fixture-q4"])
-    [[broad;exact];[exact;broad]];
-  let qualified = parse [entry "vendor/custom-exact-fixture:q4" true] in
-  (match catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) qualified) "VENDOR/CUSTOM-EXACT-FIXTURE:Q4" with
-   | Some caps -> check bool "an explicitly declared qualified ID remains exact" true caps.supports_tools
-   | None -> fail "qualified exact declaration must resolve");
-  check bool "qualified declaration does not grant bare identity" true
-    (catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) qualified) "custom-exact-fixture:q4"=None)
-;;
-
-let test_manifest_requires_explicit_v2_model_identity () =
-  List.iter (fun json ->
-    match Capability_manifest.of_json (Yojson.Safe.from_string json) with
-    | Error _ -> () | Ok _ -> fail "manifest must reject an ambiguous declaration")
-    [ {|{"schema_version":1,"models":[]}|}
-    ; {|{"schema_version":2}|}
-    ; {|{"schema_version":2,"models":null}|}
-    ; {|{"schema_version":2,"models":[{"id_prefix":"custom-exact-fixture"}]}|}
-    ; {|{"schema_version":2,"models":[{"model_id":"custom-exact-fixture"},{"model_id":"CUSTOM-EXACT-FIXTURE"}]}|}
-    ]
-;;
-
-let test_manifest_unknown_model_still_none () =
-  (* Neither manifest nor model catalog knows this model. *)
-  let m = make_manifest "known-prefix" in
-  check
-    bool
-    "unknown → None"
-    true
-    (catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) m) "totally-unknown-xyz" = None)
-;;
-
-let test_malformed_model_id_is_rejected_before_composition_lookup () =
-  let m = make_manifest "claude-opus-5-5" in
-  check
-    bool
-    "malformed id is refused before catalog lookup"
-    true
-    (catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) m) " claude-opus-5-5 " = None)
-;;
-
-let test_manifest_base_label_openai_chat () =
-  let m =
-    make_manifest
-      ~base:"openai_chat"
-      ~extra_fields:[ "max_context_tokens", "65536" ]
-      "custom-gpt-v2"
-  in
-  match catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) m) "custom-gpt-v2" with
-  | Some c ->
-    check (option int) "custom ctx" (Some 65536) c.max_context_tokens;
-    check bool "openai_chat base: tools" true c.supports_tools;
-    check bool "openai_chat base: streaming" true c.supports_native_streaming
-  | None -> fail "expected Some"
-;;
-
-let test_manifest_base_label_anthropic () =
-  let m =
-    make_manifest
-      ~base:"anthropic"
-      ~extra_fields:[ "max_context_tokens", "512000" ]
-      "my-claude-custom"
-  in
-  match catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) m) "my-claude-custom" with
-  | Some c ->
-    check (option int) "custom ctx 512K" (Some 512000) c.max_context_tokens
-  | None -> fail "expected Some"
-;;
-
-let test_manifest_base_absent_uses_default () =
-  (* No base label — should use default_capabilities as base. *)
-  let m =
-    make_manifest
-      ~extra_fields:[ "supports_tools", "true"; "max_context_tokens", "32768" ]
-      "my-special-model-q4"
-  in
-  match catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) m) "my-special-model-q4" with
-  | Some c ->
-    check bool "tools overridden true" true c.supports_tools;
-    check (option int) "ctx overridden" (Some 32768) c.max_context_tokens;
-    (* default has supports_reasoning=false — not overridden *)
-    check bool "reasoning unchanged from default" false c.supports_reasoning
-  | None -> fail "expected Some"
-;;
 
 let test_shared_preset_constructor_rejects_unknown () =
   match Capability_preset.of_string "not_a_preset" with
@@ -1698,109 +1498,6 @@ let test_shared_preset_constructor_accepts_only_its_spelling () =
     Capability_preset.all
 ;;
 
-let test_example_manifest_base_labels_are_canonical () =
-  (* The candidates are cwd-relative and the file lives at
-     [packages/agent_core/docs/]. Dune runs this suite from that directory, but
-     the executable is also driven by hand from the masc root, where none of the
-     three original candidates resolve — so that invocation reported the example
-     manifest as unparseable rather than as unlocated. The repo-root-relative
-     path covers it, and a miss now names the directory it searched from instead
-     of failing later on a path nobody chose. *)
-  let candidates =
-    [ "docs/example-capability-manifest.json"
-    ; "../docs/example-capability-manifest.json"
-    ; "../../docs/example-capability-manifest.json"
-    ; "packages/agent_core/docs/example-capability-manifest.json"
-    ]
-  in
-  let path =
-    match List.find_opt Sys.file_exists candidates with
-    | Some path -> path
-    | None ->
-      failf
-        "example manifest not found from %s; tried %s"
-        (Sys.getcwd ())
-        (String.concat ", " candidates)
-  in
-  match Capability_manifest.load_file path with
-  | Error msg -> failf "example manifest should parse: %s" msg
-  | Ok manifest ->
-    let entries = Capability_manifest.entries manifest in
-    List.iter
-      (fun (entry : Capability_manifest.entry) ->
-         let model_id = Model_identifiers.Model_id.to_string entry.model_id in
-         match entry.base_label with
-         | None ->
-           (* The Codex Spark entry intentionally does not inherit a public
-              chat-completions preset; every other example entry must specify a
-              base so the manifest actually applies the intended preset. *)
-           if model_id <> "gpt-5.3-codex-spark"
-           then
-             check bool (Printf.sprintf "expected base for %s" model_id) true false
-         | Some preset ->
-           let label = Capability_preset.to_string preset in
-           check
-             bool
-             (Printf.sprintf "base label resolves for %s: %s" model_id label)
-             true
-             (Option.is_some (Capabilities.capabilities_for_provider_label label)))
-      entries
-;;
-
-let test_composed_exact_model_replaces_original_capabilities () =
-  (* The exact composed row supplies the replacement capabilities. *)
-  let m =
-    make_manifest
-      ~base:"openai_chat"
-      ~extra_fields:[ "supports_reasoning", "false" ]
-      "qwen3.5-35b-a3b-q4"
-  in
-  match catalog_capabilities (Model_catalog.with_model_overrides (current_catalog ()) m) "qwen3.5-35b-a3b-q4" with
-  | Some c ->
-    check bool "manifest disables reasoning" false c.supports_reasoning;
-    check bool "base openai_chat: tools" true c.supports_tools
-  | None -> fail "expected Some"
-;;
-
-let test_composed_catalog_replaces_exact_capability_row () =
-  let manifest =
-    make_manifest
-      ~base:"anthropic"
-      ~extra_fields:
-        [ "max_context_tokens", "999999"
-        ; "supports_tools", "false"
-        ; "thinking_control_format", {|"thinking_object"|}
-        ]
-      "s9-precedence-model-v1"
-  in
-  with_temp_model_catalog
-    {|
-[[models]]
-model_id = "s9-precedence-model-v1"
-base = "openai_chat"
-max_context_tokens = 123456
-supports_tools = true
-thinking_control_format = "chat_template_kwargs"
-|}
-    (fun path ->
-       match Model_catalog.load_file path with
-       | Error msg -> Alcotest.failf "model catalog parse error: %s" msg
-       | Ok catalog ->
-         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
-         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((Model_catalog.with_model_overrides catalog manifest)))));
-         Fun.protect
-           ~finally:(fun () -> isolate_ambient_runtime_sources ())
-           (fun () ->
-              match Capabilities.for_model_id "s9-precedence-model-v1" with
-              | Some c ->
-                check (option int) "composed JSON context" (Some 999999) c.max_context_tokens;
-                check bool "composed JSON tools" false c.supports_tools;
-                check_thinking_control
-                  "composed JSON thinking format"
-                  Capabilities.Thinking_object
-                  c.thinking_control_format
-              | None -> fail "expected catalog-backed capabilities"))
-;;
 
 let test_provider_scoped_catalog_identity_is_exact () =
   with_temp_model_catalog
@@ -1875,273 +1572,112 @@ thinking_control_token = "<|provider|>"
 
 let test_catalog_json_entry_all_none_uses_base () =
   (* Entry with only model_id set — should be identical to base. *)
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"x","base":"anthropic"}]}|}
-  in
-  let manifest = Capability_manifest.of_json json |> Result.get_ok in
-  let entry = List.hd (Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty manifest)) in
+  let rows = {|[[models]]
+model_id = "x"
+base = "anthropic"|} in
+  let entry = List.hd (Model_catalog.model_entries (catalog_of_rows rows |> Result.get_ok)) in
   let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
   let base = Capabilities.anthropic_capabilities in
   check bool "tools matches base" base.supports_tools caps.supports_tools;
   check (option int) "ctx matches base" base.max_context_tokens caps.max_context_tokens
 ;;
 
-let check_manifest_rejects_typed_field ~field ~value ~expected_type =
-  let json =
-    `Assoc
-      [ "schema_version", `Int 2
-      ; ( "models"
-        , `List [ `Assoc [ "model_id", `String "typed-manifest-field"; field, value ] ] )
-      ]
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains (field ^ " mentions field") msg field;
-    check_contains (field ^ " mentions expected type") msg expected_type
-  | Ok _ -> Alcotest.failf "wrong-type manifest field %s should reject" field
-;;
 
-let test_manifest_rejects_wrong_type_bool () =
-  check_manifest_rejects_typed_field
-    ~field:"supports_tools"
-    ~value:(`String "yes")
-    ~expected_type:"expected bool"
-;;
-
-let test_manifest_rejects_wrong_type_int () =
-  check_manifest_rejects_typed_field
-    ~field:"max_context_tokens"
-    ~value:(`String "131072")
-    ~expected_type:"expected int"
-;;
-
-let test_manifest_rejects_wrong_type_string_list () =
-  List.iter
-    (fun (label, value) ->
-       let json =
-         `Assoc
-           [ "schema_version", `Int 2
-           ; ( "models"
-             , `List
-                 [ `Assoc
-                     [ "model_id", `String "typed-string-list"
-                     ; "accepted_reasoning_efforts", value
-                     ]
-                 ] )
-           ]
-       in
-       match Capability_manifest.of_json json with
-       | Error msg ->
-         check_contains (label ^ " mentions field") msg "accepted_reasoning_efforts";
-         check_contains (label ^ " mentions expected type") msg "expected string array"
-       | Ok _ -> Alcotest.failf "%s string-list value should reject" label)
-    [ "scalar", `String "low"; "non-string item", `List [ `String "low"; `Bool true ] ]
-;;
-
-let test_manifest_rejects_empty_model_id () =
-  let json =
-    Yojson.Safe.from_string {|{"schema_version":2,"models":[{"model_id":""}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions model_id" msg "model_id";
-    check_contains "mentions empty" msg "must not be empty"
-  | Ok _ -> Alcotest.fail "empty manifest model_id should reject"
-;;
-
-let test_manifest_rejects_padded_model_id () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":" padded-model "}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions model_id" msg "model_id";
-    check_contains "mentions exact value" msg "leading or trailing whitespace"
-  | Ok _ -> Alcotest.fail "padded manifest model_id should reject"
-;;
-
-let test_manifest_rejects_duplicate_root_field () =
-  let json =
-    `Assoc [ "schema_version", `Int 2; "models", `List []; "schema_version", `Int 2 ]
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "identifies duplicate" msg "duplicate field";
-    check_contains "names duplicate" msg "schema_version"
-  | Ok _ -> Alcotest.fail "duplicate manifest root field should reject"
-;;
-
-let test_manifest_rejects_duplicate_entry_field () =
-  let json =
-    `Assoc
-      [ "schema_version", `Int 2
-      ; ( "models"
-        , `List
-            [ `Assoc
-                [ "model_id", `String "duplicate-entry"
-                ; "supports_tools", `Bool true
-                ; "supports_tools", `Bool false
-                ]
-            ] )
-      ]
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "identifies duplicate" msg "duplicate field";
-    check_contains "names duplicate" msg "supports_tools"
-  | Ok _ -> Alcotest.fail "duplicate manifest entry field should reject"
-;;
-
-let test_manifest_rejects_wrong_type_base () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"bad-base","base":17}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions field" msg "base";
-    check_contains "mentions expected type" msg "expected string"
-  | Ok _ -> Alcotest.fail "wrong-type base should reject"
-;;
-
-let test_manifest_rejects_wrong_type_policy_string () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"bad-policy","thinking_control_format":false}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions field" msg "thinking_control_format";
-    check_contains "mentions expected type" msg "expected string"
-  | Ok _ -> Alcotest.fail "wrong-type thinking_control_format should reject"
-;;
-
-let test_manifest_accepts_ollama_think_policy_string () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"ollama-manifest","thinking_control_format":"ollama_think"}]}|}
-  in
-  match Capability_manifest.of_json json |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
+let test_row_accepts_ollama_think_policy_string () =
+  let rows = {|[[models]]
+model_id = "ollama-row"
+thinking_control_format = "ollama_think"|} in
+  match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
     let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
     check_thinking_control
-      "manifest ollama_think"
+      "row ollama_think"
       Capabilities.Ollama_think
       caps.thinking_control_format
-  | Ok _ -> Alcotest.fail "expected one manifest entry"
+  | Ok _ -> Alcotest.fail "expected one catalog entry"
   | Error msg -> Alcotest.failf "unexpected parse error: %s" msg
 ;;
 
-let test_manifest_accepts_thinking_control_token () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"token-model","thinking_control_format":"chat_template_token","thinking_control_token":"<|custom_think|>"}]}|}
-  in
-  match Capability_manifest.of_json json |> Result.map Capability_manifest.entries with
+let test_row_accepts_thinking_control_token () =
+  let rows = {|[[models]]
+model_id = "token-model"
+thinking_control_format = "chat_template_token"
+thinking_control_token = "<|custom_think|>"|} in
+  match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
     Alcotest.(check bool)
       "token carried by the constructor"
       true
       (entry.thinking_control_format
        = Some (Capabilities.Chat_template_token "<|custom_think|>"))
-  | Ok _ -> Alcotest.fail "expected one manifest entry"
+  | Ok _ -> Alcotest.fail "expected one catalog entry"
   | Error msg -> Alcotest.failf "unexpected parse error: %s" msg
 ;;
 
-let test_manifest_rejects_tokenless_chat_template_token () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"tokenless-template-model","thinking_control_format":"chat_template_token"}]}|}
-  in
-  match Capability_manifest.of_json json with
+let test_row_rejects_tokenless_chat_template_token () =
+  let rows = {|[[models]]
+model_id = "tokenless-template-model"
+thinking_control_format = "chat_template_token"|} in
+  match catalog_of_rows rows with
   | Error msg ->
     check_contains "names the offending model_id" msg "tokenless-template-model";
     check_contains "mentions the required token" msg "thinking_control_token"
   | Ok _ -> Alcotest.fail "chat_template_token without a token should fail closed"
 ;;
 
-let test_manifest_rejects_blank_thinking_control_token () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"token-model","thinking_control_token":"   "}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions field" msg "thinking_control_token";
-    check_contains "mentions blank rejection" msg "must not be empty"
-  | Ok _ -> Alcotest.fail "blank thinking_control_token should reject"
-;;
 
-let test_manifest_rejects_padded_thinking_control_token () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"token-model","thinking_control_token":" <|custom_think|> "}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions field" msg "thinking_control_token";
-    check_contains "mentions exact rejection" msg "leading or trailing whitespace"
-  | Ok _ -> Alcotest.fail "padded thinking_control_token should reject"
-;;
-
-let test_manifest_accepts_thinking_object_adaptive_policy_string () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"adaptive-manifest","thinking_control_format":"thinking_object_adaptive"}]}|}
-  in
-  match Capability_manifest.of_json json |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
+let test_row_accepts_thinking_object_adaptive_policy_string () =
+  let rows = {|[[models]]
+model_id = "adaptive-row"
+thinking_control_format = "thinking_object_adaptive"|} in
+  match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
     let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
     check_thinking_control
-      "manifest thinking_object_adaptive"
+      "row thinking_object_adaptive"
       Capabilities.Thinking_object_adaptive
       caps.thinking_control_format
-  | Ok _ -> Alcotest.fail "expected one manifest entry"
+  | Ok _ -> Alcotest.fail "expected one catalog entry"
   | Error msg -> Alcotest.failf "unexpected parse error: %s" msg
 ;;
 
-let test_manifest_accepts_reasoning_output_format () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"split-manifest","reasoning_output_format":"split_reasoning_fields"}]}|}
-  in
-  match Capability_manifest.of_json json |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
+let test_row_accepts_reasoning_output_format () =
+  let rows = {|[[models]]
+model_id = "split-row"
+reasoning_output_format = "split_reasoning_fields"|} in
+  match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
     let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
     check
       bool
-      "manifest split_reasoning_fields"
+      "row split_reasoning_fields"
       true
       (caps.reasoning_output_format = Capabilities.Split_reasoning_fields)
-  | Ok _ -> Alcotest.fail "expected one manifest entry"
+  | Ok _ -> Alcotest.fail "expected one catalog entry"
   | Error msg -> Alcotest.failf "unexpected parse error: %s" msg
 ;;
 
-let test_manifest_accepts_reasoning_streaming_format () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"stream-manifest","reasoning_streaming_format":"delta:reasoning"}]}|}
-  in
-  match Capability_manifest.of_json json |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
+let test_row_accepts_reasoning_streaming_format () =
+  let rows = {|[[models]]
+model_id = "stream-row"
+reasoning_streaming_format = "delta:reasoning"|} in
+  match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
     let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
     check
       bool
-      "manifest delta reasoning stream"
+      "row delta reasoning stream"
       true
       (caps.reasoning_streaming_format = Capabilities.Delta_reasoning_field "reasoning")
-  | Ok _ -> Alcotest.fail "expected one manifest entry"
+  | Ok _ -> Alcotest.fail "expected one catalog entry"
   | Error msg -> Alcotest.failf "unexpected parse error: %s" msg
 ;;
 
-let test_manifest_applies_ignored_sampling_parameters () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"sampling-manifest","ignored_sampling_parameters":["temperature","top_p"]}]}|}
-  in
-  match Capability_manifest.of_json json |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
+let test_row_applies_ignored_sampling_parameters () =
+  let rows = {|[[models]]
+model_id = "sampling-row"
+ignored_sampling_parameters = ["temperature", "top_p"]|} in
+  match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
     let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
     check
@@ -2151,150 +1687,34 @@ let test_manifest_applies_ignored_sampling_parameters () =
       (List.map
          Capabilities.sampling_parameter_to_string
          caps.ignored_sampling_parameters)
-  | Ok _ -> Alcotest.fail "expected one manifest entry"
+  | Ok _ -> Alcotest.fail "expected one catalog entry"
   | Error msg -> Alcotest.failf "unexpected parse error: %s" msg
 ;;
 
-let test_manifest_rejects_unknown_ignored_sampling_parameter () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"sampling-manifest","ignored_sampling_parameters":["temp"]}]}|}
-  in
-  match Capability_manifest.of_json json with
+let test_row_rejects_unknown_ignored_sampling_parameter () =
+  let rows = {|[[models]]
+model_id = "sampling-row"
+ignored_sampling_parameters = ["temp"]|} in
+  match catalog_of_rows rows with
   | Error msg -> check_contains "mentions field" msg "ignored_sampling"
   | Ok _ -> Alcotest.fail "expected unknown ignored_sampling_parameters rejection"
 ;;
 
-let test_manifest_rejects_unknown_preserve_thinking_control_format () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"bad-preserve","preserve_thinking_control_format":"memory_palace"}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg -> check_contains "mentions field" msg "preserve_thinking_control_format"
-  | Ok _ -> Alcotest.fail "unknown preserve_thinking_control_format should reject"
-;;
 
-let test_manifest_rejects_unknown_reasoning_output_format () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"bad-output","reasoning_output_format":"split_thoughts"}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions field" msg "reasoning_output_format";
-    check_contains "mentions value" msg "split_thoughts"
-  | Ok _ -> Alcotest.fail "unknown reasoning_output_format should reject"
-;;
-
-let test_manifest_rejects_unknown_reasoning_streaming_format () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"bad-stream","reasoning_streaming_format":"delta:"}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions field" msg "reasoning_streaming_format";
-    check_contains "mentions value" msg "delta:"
-  | Ok _ -> Alcotest.fail "unknown reasoning_streaming_format should reject"
-;;
-
-let test_manifest_rejects_unknown_reasoning_replay () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"bad-replay","reasoning_replay":"preserve-allways"}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions field" msg "reasoning_replay";
-    check_contains "mentions value" msg "preserve-allways"
-  | Ok _ -> Alcotest.fail "unknown reasoning_replay should reject"
-;;
-
-let test_manifest_applies_accepted_reasoning_efforts () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"effort-ok","supports_reasoning":true,"accepted_reasoning_efforts":["none","low","high"]}]}|}
-  in
-  match Capability_manifest.of_json json |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
-  | Ok [ entry ] ->
-    Alcotest.(check (option (list string)))
-      "accepted subset"
-      (Some [ "none"; "low"; "high" ])
-      (Option.map
-         (List.map Reasoning_effort.to_string)
-         (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).accepted_reasoning_efforts)
-  | Ok _ -> Alcotest.fail "expected one manifest entry"
-  | Error msg -> Alcotest.failf "unexpected parse error: %s" msg
-;;
-
-let test_manifest_rejects_unknown_accepted_reasoning_effort () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"effort-bad","accepted_reasoning_efforts":["turbo"]}]}|}
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions field" msg "accepted_reasoning_efforts";
-    check_contains "mentions value" msg "turbo"
-  | Ok _ -> Alcotest.fail "unknown accepted reasoning effort should reject"
-;;
-
-let test_manifest_intlit_in_range_accepted () =
-  (* Exercise the exact upper native-int boundary through Yojson's [Intlit]
-     constructor rather than relying on parser/platform representation. *)
-  let json =
-    `Assoc
-      [ "schema_version", `Int 2
-      ; ( "models"
-        , `List
-            [ `Assoc
-                [ "model_id", `String "intlit-ok"
-                ; "max_context_tokens", `Intlit (string_of_int max_int)
-                ]
-            ] )
-      ]
-  in
-  match Capability_manifest.of_json json |> Result.map Capability_manifest.entries with
-  | Ok [ entry ] ->
-    check (option int) "max_int intlit accepted" (Some max_int) entry.max_context_tokens
-  | Ok _ -> Alcotest.fail "expected one manifest entry"
-  | Error msg -> Alcotest.failf "unexpected parse error: %s" msg
-;;
-
-let test_manifest_intlit_out_of_range_rejects () =
-  let first_out_of_range = Int64.add (Int64.of_int max_int) 1L |> Int64.to_string in
-  let json =
-    `Assoc
-      [ "schema_version", `Int 2
-      ; ( "models"
-        , `List
-            [ `Assoc
-                [ "model_id", `String "intlit-overflow"
-                ; "max_context_tokens", `Intlit first_out_of_range
-                ]
-            ] )
-      ]
-  in
-  match Capability_manifest.of_json json with
-  | Error msg ->
-    check_contains "mentions field" msg "max_context_tokens";
-    check_contains "mentions exact literal" msg first_out_of_range;
-    check_contains "mentions overflow" msg "out of native int range"
-  | Ok _ -> Alcotest.fail "out-of-range manifest int literal should reject"
-;;
-
-let parse_single_catalog_json_entry json_text =
-  match Capability_manifest.of_json (Yojson.Safe.from_string json_text) |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
+let parse_single_catalog_entry rows =
+  match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] -> entry
-  | Ok _ -> Alcotest.fail "expected one manifest entry"
+  | Ok _ -> Alcotest.fail "expected one catalog entry"
   | Error msg -> Alcotest.failf "unexpected parse error: %s" msg
 ;;
 
-let test_manifest_applies_modality_priority () =
+let test_row_applies_modality_priority () =
   let entry =
-    parse_single_catalog_json_entry
-      {|{"schema_version":2,"models":[{"model_id":"visual-manifest","base":"anthropic","modality_priority":"visual_first"}]}|}
+    parse_single_catalog_entry
+      {|[[models]]
+model_id = "visual-row"
+base = "anthropic"
+modality_priority = "visual_first"|}
   in
   (match Capabilities.anthropic_capabilities.modality_priority with
    | Modality.Preserve_input_order -> ()
@@ -2302,13 +1722,16 @@ let test_manifest_applies_modality_priority () =
   match (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).modality_priority with
   | Modality.Visual_first -> ()
   | Modality.Preserve_input_order ->
-    Alcotest.fail "manifest modality_priority should override the base preset"
+    Alcotest.fail "row modality_priority should override the base preset"
 ;;
 
-let test_manifest_applies_emits_usage_tokens () =
+let test_row_applies_emits_usage_tokens () =
   let entry =
-    parse_single_catalog_json_entry
-      {|{"schema_version":2,"models":[{"model_id":"usage-manifest","base":"anthropic","emits_usage_tokens":false}]}|}
+    parse_single_catalog_entry
+      {|[[models]]
+model_id = "usage-row"
+base = "anthropic"
+emits_usage_tokens = false|}
   in
   check
     bool
@@ -2317,15 +1740,18 @@ let test_manifest_applies_emits_usage_tokens () =
     Capabilities.anthropic_capabilities.emits_usage_tokens;
   check
     bool
-    "manifest emits_usage_tokens overrides base"
+    "row emits_usage_tokens overrides base"
     false
     (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).emits_usage_tokens
 ;;
 
-let test_manifest_applies_supported_models () =
+let test_row_applies_supported_models () =
   let entry =
-    parse_single_catalog_json_entry
-      {|{"schema_version":2,"models":[{"model_id":"restricted-manifest","base":"anthropic","supported_models":["model-a","model-b"]}]}|}
+    parse_single_catalog_entry
+      {|[[models]]
+model_id = "restricted-row"
+base = "anthropic"
+supported_models = ["model-a", "model-b"]|}
   in
   check
     (option (list string))
@@ -2334,15 +1760,17 @@ let test_manifest_applies_supported_models () =
     Capabilities.anthropic_capabilities.supported_models;
   check
     (option (list string))
-    "manifest supported_models overrides base"
+    "row supported_models overrides base"
     (Some [ "model-a"; "model-b" ])
     (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).supported_models
 ;;
 
-let test_manifest_newer_fields_inherit_base_when_absent () =
+let test_row_newer_fields_inherit_base_when_absent () =
   let entry =
-    parse_single_catalog_json_entry
-      {|{"schema_version":2,"models":[{"model_id":"inherit-manifest","base":"kimi"}]}|}
+    parse_single_catalog_entry
+      {|[[models]]
+model_id = "inherit-row"
+base = "kimi"|}
   in
   let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
   let base = Capabilities.kimi_capabilities in
@@ -2359,63 +1787,6 @@ let test_manifest_newer_fields_inherit_base_when_absent () =
     caps.supported_models
 ;;
 
-let test_manifest_rejects_bad_newer_field_values () =
-  List.iter
-    (fun (label, field, value, expected) ->
-       let json =
-         `Assoc
-           [ "schema_version", `Int 2
-           ; ( "models"
-             , `List [ `Assoc [ "model_id", `String "bad-newer-field"; field, value ] ]
-             )
-           ]
-       in
-       match Capability_manifest.of_json json with
-       | Error msg ->
-         check_contains (label ^ " mentions field") msg field;
-         check_contains (label ^ " mentions reason") msg expected
-       | Ok _ -> Alcotest.failf "%s should reject" label)
-    [ "unknown modality_priority", "modality_priority", `String "image_only", "image_only"
-    ; "wrong-type modality_priority", "modality_priority", `Bool true, "expected string"
-    ; "wrong-type emits_usage_tokens", "emits_usage_tokens", `String "yes", "expected bool"
-    ; ( "wrong-type supported_models"
-      , "supported_models"
-      , `String "model-a"
-      , "expected string array" )
-    ; "empty supported_models", "supported_models", `List [], "at least one value"
-    ; ( "blank supported_models id"
-      , "supported_models"
-      , `List [ `String "  " ]
-      , "must not be empty" )
-    ; ( "padded supported_models id"
-      , "supported_models"
-      , `List [ `String " model-a" ]
-      , "leading or trailing whitespace" )
-    ; ( "duplicate supported_models id"
-      , "supported_models"
-      , `List [ `String "model-a"; `String "model-a" ]
-      , "duplicate value" )
-    ]
-;;
-
-let test_manifest_load_file_missing_returns_error () =
-  let path = Filename.temp_file "agent_core-capability-manifest-missing" ".json" in
-  Sys.remove path;
-  match Capability_manifest.load_file path with
-  | Error msg ->
-    check_contains "mentions cannot read" msg "cannot read capability manifest";
-    check_contains "mentions path" msg path
-  | Ok _ -> Alcotest.fail "expected missing manifest path to fail"
-;;
-
-let test_manifest_load_file_malformed_returns_error () =
-  with_temp_manifest {|{"schema_version":2,"models":[|} (fun path ->
-    match Capability_manifest.load_file path with
-    | Error msg ->
-      check_contains "mentions JSON parse" msg "capability manifest JSON parse error";
-      check_contains "mentions path" msg path
-    | Ok _ -> Alcotest.fail "expected malformed manifest JSON to fail")
-;;
 
 let test_model_catalog_rejects_unknown_reasoning_replay () =
   with_temp_model_catalog
@@ -2627,103 +1998,6 @@ accepted_reasoning_efforts = ["low", "turbo"]
          Alcotest.fail "unknown model catalog accepted_reasoning_effort should reject")
 ;;
 
-let test_manifest_and_catalog_common_override_parity () =
-  let manifest_caps =
-    let json =
-      Yojson.Safe.from_string
-        {|{
-          "schema_version": 2,
-          "models": [{
-            "model_id": "parity-model",
-            "max_context_tokens": 123456,
-            "max_output_tokens": 7890,
-            "supports_tools": true,
-            "supports_tool_choice": true,
-            "supports_required_tool_choice": true,
-            "supports_named_tool_choice": true,
-            "supports_parallel_tool_calls": true,
-            "assistant_tool_content_format": "empty_string",
-            "supports_reasoning": true,
-            "accepted_reasoning_efforts": ["low", "medium"],
-            "supports_response_format_json": true,
-            "supports_structured_output": true,
-            "supports_multimodal_inputs": true,
-            "supports_image_input": true,
-            "supports_audio_input": true,
-            "supports_video_input": true,
-            "supports_native_streaming": true,
-            "supports_system_prompt": false,
-            "supports_prompt_caching": true,
-            "supports_top_k": true,
-            "supports_min_p": true,
-            "supports_seed": true,
-            "thinking_control_format": "chat_template_kwargs",
-            "preserve_thinking_control_format": "chat_template_kwargs_preserve_thinking",
-            "reasoning_output_format": "split_reasoning_fields",
-            "reasoning_streaming_format": "delta:reasoning_content",
-            "reasoning_replay": "preserve_always"
-          }]
-        }|}
-    in
-    match Capability_manifest.of_json json |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
-    | Ok [ entry ] -> Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry
-    | Ok _ -> Alcotest.fail "expected one capability manifest entry"
-    | Error msg -> Alcotest.failf "manifest parse failed: %s" msg
-  in
-  with_temp_model_catalog
-    {|
-[[models]]
-model_id = "parity-model"
-max_context_tokens = 123456
-max_output_tokens = 7890
-supports_tools = true
-supports_tool_choice = true
-supports_required_tool_choice = true
-supports_named_tool_choice = true
-supports_parallel_tool_calls = true
-assistant_tool_content_format = "empty_string"
-supports_reasoning = true
-accepted_reasoning_efforts = ["low", "medium"]
-supports_response_format_json = true
-supports_structured_output = true
-supports_multimodal_inputs = true
-supports_image_input = true
-supports_audio_input = true
-supports_video_input = true
-supports_native_streaming = true
-supports_system_prompt = false
-supports_prompt_caching = true
-supports_top_k = true
-supports_min_p = true
-supports_seed = true
-thinking_control_format = "chat_template_kwargs"
-preserve_thinking_control_format = "chat_template_kwargs_preserve_thinking"
-reasoning_output_format = "split_reasoning_fields"
-reasoning_streaming_format = "delta:reasoning_content"
-reasoning_replay = "preserve_always"
-|}
-    (fun path ->
-       match Model_catalog.load_file path with
-       | Error msg -> Alcotest.failf "model catalog parse failed: %s" msg
-       | Ok catalog ->
-         let previous_catalog = Llm_provider.Catalog_snapshot.current () in
-         let restore () =
-           Llm_provider.Catalog_snapshot.publish previous_catalog
-         in
-         Fun.protect ~finally:restore (fun () ->
-           (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
-           let catalog_caps =
-             match Capabilities.for_model_id "parity-model" with
-             | Some caps -> caps
-             | None -> Alcotest.fail "expected parity model catalog lookup"
-           in
-           check
-             bool
-             "manifest/catalog common declarative overrides produce identical \
-              capabilities"
-             true
-             (manifest_caps = catalog_caps)))
-;;
 
 let test_kimi_tool_choice_capabilities () =
   let c = Capabilities.kimi_capabilities in
@@ -2809,11 +2083,11 @@ let test_openai_compat_reasoning_records_have_explicit_control () =
    [thinking_control_format = "none"] is not a statement about the effort
    vocabulary. *)
 let test_a_declared_effort_ladder_survives_its_own_row () =
-  let json =
-    Yojson.Safe.from_string
-      {|{"schema_version":2,"models":[{"model_id":"declares-efforts","supports_reasoning":true,"accepted_reasoning_efforts":["none","low","high"]}]}|}
-  in
-  match Capability_manifest.of_json json |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
+  let rows = {|[[models]]
+model_id = "declares-efforts"
+supports_reasoning = true
+accepted_reasoning_efforts = ["none", "low", "high"]|} in
+  match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
     check
       (option (list string))
@@ -2822,7 +2096,7 @@ let test_a_declared_effort_ladder_survives_its_own_row () =
       (Option.map
          (List.map Reasoning_effort.to_string)
          (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).accepted_reasoning_efforts)
-  | Ok _ -> fail "expected one manifest entry"
+  | Ok _ -> fail "expected one catalog entry"
   | Error msg -> failf "unexpected parse error: %s" msg
 ;;
 
@@ -2954,7 +2228,7 @@ let test_exact_rows_do_not_inherit_variant_capabilities () =
 
 (* ── Anthropic thinking wire without a declared policy ─────────── *)
 
-(* Adversarial F195. An Anthropic model that no catalog or manifest row
+(* Adversarial F195. An Anthropic model that no catalog row
    declares a thinking policy for used to be serialized as if the row had
    said [adaptive_default]: [build_request_payload] fabricated
    [Capabilities.Anthropic_adaptive_default] whenever [anthropic_thinking_control]
@@ -3181,28 +2455,8 @@ let () =
             test_provider_scoped_catalog_identity_is_exact
         ] )
     ; "merge", [ test_case "with_context_size" `Quick test_with_context_size ]
-    ; ( "manifest"
+    ; ( "catalog rows"
       , [ test_case
-            "explicit composition replaces exact model"
-            `Quick
-            test_explicit_composition_replaces_exact_model
-        ; test_case
-            "composition retains unrelated catalog rows"
-            `Quick
-            test_explicit_composition_retains_other_models
-        ; test_case "exact model identity and order" `Quick test_manifest_exact_identity_and_order
-        ; test_case "explicit v2 model identity" `Quick test_manifest_requires_explicit_v2_model_identity
-        ; test_case "unknown model → None" `Quick test_manifest_unknown_model_still_none
-        ; test_case
-            "malformed model identity is refused"
-            `Quick
-            test_malformed_model_id_is_rejected_before_composition_lookup
-        ; test_case "base openai_chat" `Quick test_manifest_base_label_openai_chat
-        ; test_case "base anthropic" `Quick test_manifest_base_label_anthropic
-        ; test_case "base absent = default" `Quick test_manifest_base_absent_uses_default
-        ; test_case "manifest response-parts override is independent of documents" `Quick
-            test_manifest_function_response_parts_override_independently
-        ; test_case
             "shared preset constructor rejects unknown"
             `Quick
             test_shared_preset_constructor_rejects_unknown
@@ -3211,145 +2465,57 @@ let () =
             `Quick
             test_shared_preset_constructor_accepts_only_its_spelling
         ; test_case
-            "example base labels are canonical"
-            `Quick
-            test_example_manifest_base_labels_are_canonical
-        ; test_case
-            "exact composed declaration replaces original capabilities"
-            `Quick
-            test_composed_exact_model_replaces_original_capabilities
-        ; test_case
-            "single composed catalog owns exact capability fields"
-            `Quick
-            test_composed_catalog_replaces_exact_capability_row
-        ; test_case
             "all-None entry matches base"
             `Quick
             test_catalog_json_entry_all_none_uses_base
-        ; test_case "wrong-type bool rejects" `Quick test_manifest_rejects_wrong_type_bool
-        ; test_case "wrong-type int rejects" `Quick test_manifest_rejects_wrong_type_int
-        ; test_case
-            "wrong-type string list rejects"
-            `Quick
-            test_manifest_rejects_wrong_type_string_list
-        ; test_case "empty model_id rejects" `Quick test_manifest_rejects_empty_model_id
-        ; test_case
-            "padded model_id rejects"
-            `Quick
-            test_manifest_rejects_padded_model_id
-        ; test_case
-            "duplicate root field rejects"
-            `Quick
-            test_manifest_rejects_duplicate_root_field
-        ; test_case
-            "duplicate entry field rejects"
-            `Quick
-            test_manifest_rejects_duplicate_entry_field
-        ; test_case "wrong-type base rejects" `Quick test_manifest_rejects_wrong_type_base
-        ; test_case
-            "wrong-type policy string rejects"
-            `Quick
-            test_manifest_rejects_wrong_type_policy_string
         ; test_case
             "ollama_think policy string accepted"
             `Quick
-            test_manifest_accepts_ollama_think_policy_string
+            test_row_accepts_ollama_think_policy_string
         ; test_case
             "thinking_control_token accepted"
             `Quick
-            test_manifest_accepts_thinking_control_token
+            test_row_accepts_thinking_control_token
         ; test_case
             "tokenless chat_template_token rejects"
             `Quick
-            test_manifest_rejects_tokenless_chat_template_token
-        ; test_case
-            "blank thinking_control_token rejects"
-            `Quick
-            test_manifest_rejects_blank_thinking_control_token
-        ; test_case
-            "padded thinking_control_token rejects"
-            `Quick
-            test_manifest_rejects_padded_thinking_control_token
+            test_row_rejects_tokenless_chat_template_token
         ; test_case
             "thinking_object_adaptive policy string accepted"
             `Quick
-            test_manifest_accepts_thinking_object_adaptive_policy_string
+            test_row_accepts_thinking_object_adaptive_policy_string
         ; test_case
             "reasoning_output_format accepted"
             `Quick
-            test_manifest_accepts_reasoning_output_format
+            test_row_accepts_reasoning_output_format
         ; test_case
             "reasoning_streaming_format accepted"
             `Quick
-            test_manifest_accepts_reasoning_streaming_format
+            test_row_accepts_reasoning_streaming_format
         ; test_case
             "ignored sampling parameters applied"
             `Quick
-            test_manifest_applies_ignored_sampling_parameters
+            test_row_applies_ignored_sampling_parameters
         ; test_case
             "unknown ignored sampling parameter rejects"
             `Quick
-            test_manifest_rejects_unknown_ignored_sampling_parameter
-        ; test_case
-            "unknown preserve_thinking_control_format rejects"
-            `Quick
-            test_manifest_rejects_unknown_preserve_thinking_control_format
-        ; test_case
-            "unknown reasoning_output_format rejects"
-            `Quick
-            test_manifest_rejects_unknown_reasoning_output_format
-        ; test_case
-            "unknown reasoning_streaming_format rejects"
-            `Quick
-            test_manifest_rejects_unknown_reasoning_streaming_format
-        ; test_case
-            "unknown reasoning_replay rejects"
-            `Quick
-            test_manifest_rejects_unknown_reasoning_replay
+            test_row_rejects_unknown_ignored_sampling_parameter
         ; test_case
             "modality_priority applied"
             `Quick
-            test_manifest_applies_modality_priority
+            test_row_applies_modality_priority
         ; test_case
             "emits_usage_tokens applied"
             `Quick
-            test_manifest_applies_emits_usage_tokens
+            test_row_applies_emits_usage_tokens
         ; test_case
             "supported_models applied"
             `Quick
-            test_manifest_applies_supported_models
+            test_row_applies_supported_models
         ; test_case
             "newer fields inherit base when absent"
             `Quick
-            test_manifest_newer_fields_inherit_base_when_absent
-        ; test_case
-            "bad newer field values reject"
-            `Quick
-            test_manifest_rejects_bad_newer_field_values
-        ; test_case
-            "accepted reasoning efforts applied"
-            `Quick
-            test_manifest_applies_accepted_reasoning_efforts
-        ; test_case
-            "unknown accepted reasoning effort rejects"
-            `Quick
-            test_manifest_rejects_unknown_accepted_reasoning_effort
-        ; test_case
-            "intlit in range accepted"
-            `Quick
-            test_manifest_intlit_in_range_accepted
-        ; test_case
-            "intlit out of range rejects"
-            `Quick
-            test_manifest_intlit_out_of_range_rejects
-        ; test_case
-            "missing manifest file errors"
-            `Quick
-            test_manifest_load_file_missing_returns_error
-        ; test_case
-            "malformed manifest file errors"
-            `Quick
-            test_manifest_load_file_malformed_returns_error
+            test_row_newer_fields_inherit_base_when_absent
         ; test_case
             "model catalog rejects unknown reasoning_replay"
             `Quick
@@ -3406,10 +2572,6 @@ let () =
             "model catalog rejects unknown accepted reasoning effort"
             `Quick
             test_model_catalog_rejects_unknown_accepted_reasoning_effort
-        ; test_case
-            "manifest catalog common override parity"
-            `Quick
-            test_manifest_and_catalog_common_override_parity
         ] )
     ; ( "prefix_ordering"
       , [ test_case

@@ -76,7 +76,7 @@ let build_request_artifact_result
      builder ([Backend_openai_serialize]) so the same catalog row cannot be
      handled asymmetrically (agent-core boundary). The token is carried by
      [Chat_template_token] in the resolved capabilities (fail-closed at
-     catalog/manifest load), so there is no per-request token lookup that could
+     catalog load), so there is no per-request token lookup that could
      be missing. *)
   let chat_template_token_thinking =
     Backend_openai_serialize.chat_template_thinking_active

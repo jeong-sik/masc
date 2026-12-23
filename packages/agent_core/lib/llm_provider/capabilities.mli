@@ -427,7 +427,7 @@ val declared_image_input_for_provider_model
     selection follows {!for_provider_model_id}, including wire overrides and
     scoped-row shadowing. Bare rows use only their own base. Unknown providers,
     anonymous endpoints and missing or foreign rows supply no borrowed facts.
-    Effective protocol defaults and the capability manifest are not sources. *)
+    Effective protocol defaults are not a source. *)
 
 (** Which catalog layer answered a provider/model pair's capabilities. A
     provider preset speaks for every model of its provider and knows nothing
@@ -510,9 +510,7 @@ val request_policy_supports_provider_routing_filter : request_policy -> bool
 
 
 (** Exact bare-model lookup from the one loaded model catalog. Returns [None]
-    for malformed or undeclared identities. Explicit hosts compose JSON input
-    with [Model_catalog.with_model_overrides] before installing a catalog or
-    selecting bindings; there is no second manifest lookup or fallback table. *)
+    for malformed or undeclared identities. *)
 val for_model_id : string -> capabilities option
 
 (** Lookup capabilities for a provider label string.

@@ -2816,8 +2816,7 @@ cache_read_multiplier = 0.05
 
 [[providers]]
 id = "gemini"
-# These provider-independent model rows describe this native endpoint. The
-# declaration applies only to catalog rows, not capability-manifest overrides.
+# These provider-independent model rows describe this native endpoint.
 serves_bare_models = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-3.1-pro", "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite", "gemini-3"]
 kind = "gemini"
 base_url = "https://generativelanguage.googleapis.com/v1beta"

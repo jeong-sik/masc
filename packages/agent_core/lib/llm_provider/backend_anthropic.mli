@@ -97,8 +97,8 @@ val request_message_rows : request_artifact -> Request_wire_observer.message_row
     its catalog entry declares, and Kimi carries an on/off flag because
     [Capabilities.kimi_capabilities] declares [No_thinking_control]. Naming them
     apart is what stops a change to one from rewriting the other's wire.
-    [Anthropic_no_policy] is the Anthropic wire for a model no catalog or
-    manifest row declares a policy for: it serializes no [thinking] block and
+    [Anthropic_no_policy] is the Anthropic wire for a model no catalog
+    row declares a policy for: it serializes no [thinking] block and
     rejects an explicit [enable_thinking], instead of standing in for
     [Anthropic_adaptive_default]. *)
 type thinking_wire =
@@ -120,8 +120,8 @@ val validate_thinking_controls
   -> Provider_config.t
   -> (unit, string) result
 
-(** Validate the legacy/non-exact request against the current catalog or
-    manifest policy. The resolver remains private to this backend; exact output
+(** Validate the legacy/non-exact request against the current catalog
+    policy. The resolver remains private to this backend; exact output
     uses the separately supplied frozen policy instead. *)
 val validate_nonexact_thinking_controls : Provider_config.t -> (unit, string) result
 
@@ -160,7 +160,7 @@ val build_request_artifact
   -> (request_artifact, Types.required_output_token_error) result
 
 (** Exact/private request boundary. Unlike {!build_request_artifact}, this
-    never resolves process-global catalog or manifest state: the caller must
+    never resolves process-global catalog state: the caller must
     provide the thinking policy frozen into its immutable target snapshot,
     including an explicit [None]. *)
 val build_request_artifact_with_thinking_control

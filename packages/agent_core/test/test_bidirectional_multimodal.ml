@@ -246,7 +246,7 @@ let test_media_capabilities_projection () =
   check bool "text-only image output" false (Cap.supports_image_output_of_media text_only)
 ;;
 
-(* ── 2. models.toml / Manifest declarations ────────── *)
+(* ── 2. models.toml declarations ────────── *)
 
 let test_models_toml_image_output_contracts () =
   let catalog =

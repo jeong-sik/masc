@@ -291,7 +291,7 @@
   test_types
   test_util)
  (libraries agent_core_test_deps agent_core llm_provider alcotest eio_main)
- (deps ../docs/example-capability-manifest.json ../models.toml)
+ (deps ../models.toml)
  (action
   (run %{test})))
 

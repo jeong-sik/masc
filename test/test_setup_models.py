@@ -309,7 +309,7 @@ class NoAnswer(Screen):
         self.assertEqual(replaced['accounts'],
                          [{'service': 'openrouter', 'label': 'OpenRouter', 'with': {'key': KEY}}])
         self.assertEqual(replaced['changes'],
-                         [{'change': 'disconnect_account', 'account': 'openrouter', 'with_steps': False}])
+                         [{'change': 'disconnect_account', 'account': 'openrouter', 'with_steps': []}])
         self.assertEqual(self.asked()[-1], [(OPENROUTER['model'], 'openrouter-2')])
 
     def test_a_service_added_then_keeps_the_account_that_was_silent(self):

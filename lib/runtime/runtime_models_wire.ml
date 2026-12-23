@@ -148,6 +148,26 @@ let seat_field json =
   |> Option.to_result ~none:(Printf.sprintf "seat: %S is neither reads_images nor makes_images" raw)
 ;;
 
+(* A step of the file, said the way a refusal says it ([place_fields]). *)
+let placed_step json =
+  let* said = fields ~context:"a step" [ "order"; "job"; "seat"; "step" ] json in
+  let numbered place =
+    let+ index = Fields.required_int_field json "step" in
+    place, index
+  in
+  match List.sort String.compare (List.map fst said) with
+  | [ "order"; "step" ] ->
+    let* order = nonempty json "order" in
+    numbered (Schema.Order order)
+  | [ "job"; "step" ] ->
+    let* job = job_field json in
+    numbered (Schema.Job job)
+  | [ "seat" ] ->
+    let+ seat = seat_field json in
+    Schema.Seat seat, 0
+  | _ -> Error "name an order or a job with the number of its step, or a seat"
+;;
+
 let change json =
   let* kind = nonempty json "change" in
   let only keys = fields ~context:kind ("change" :: keys) json in
@@ -239,7 +259,8 @@ let change json =
   | "disconnect_account" ->
     let* _ = only [ "account"; "with_steps" ] in
     let* account = nonempty json "account" in
-    let+ with_steps = Fields.required_bool_field json "with_steps" in
+    let* agreed = Fields.required_list_field json "with_steps" in
+    let+ with_steps = Fields.decode_list "with_steps" placed_step agreed in
     Disconnect_account { account; with_steps }
   | "set_context_cap" ->
     let* _ = only [ "tokens" ] in
@@ -299,6 +320,14 @@ let step_json (step : Schema.order_step) : Yojson.Safe.t =
 ;;
 
 let steps_json steps : Yojson.Safe.t = `List (List.map step_json steps)
+
+(* A seat holds one step, so it has no number to tell. *)
+let place_fields (place : Schema.step_place) ~step : json_fields =
+  match place with
+  | Order order -> ("order", text order) :: said "step" whole step
+  | Job job -> ("job", text (Schema.exact_lane_key job)) :: said "step" whole step
+  | Seat seat -> [ "seat", text (seat_name seat) ]
+;;
 
 let change_fields : change -> string * json_fields = function
   | Set_order { id; steps; max_context } ->
@@ -360,7 +389,11 @@ let change_fields : change -> string * json_fields = function
   | Set_media { seat; step } ->
     "set_media", [ "seat", text (seat_name seat); "step", nullable step_json step ]
   | Disconnect_account { account; with_steps } ->
-    "disconnect_account", [ "account", text account; "with_steps", flag with_steps ]
+    let placed (place, index) : Yojson.Safe.t =
+      `Assoc (place_fields place ~step:(Some index))
+    in
+    ( "disconnect_account"
+    , [ "account", text account; "with_steps", `List (List.map placed with_steps) ] )
   | Set_context_cap tokens -> "set_context_cap", [ "tokens", nullable whole tokens ]
 ;;
 
@@ -386,14 +419,6 @@ let reference_fields references : json_fields =
   ; "spare", flag (List.mem Text.Spare_lane references)
   ; "fusion_seats", texts (Text.fusion_seats references)
   ]
-;;
-
-(* A seat holds one step, so it has no number to tell. *)
-let place_fields (place : Schema.step_place) ~step : json_fields =
-  match place with
-  | Order order -> ("order", text order) :: said "step" whole step
-  | Job job -> ("job", text (Schema.exact_lane_key job)) :: said "step" whole step
-  | Seat seat -> [ "seat", text (seat_name seat) ]
 ;;
 
 let places_fields places : json_fields =

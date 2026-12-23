@@ -28,7 +28,13 @@ module Make (Event : EVENT) : sig
   type t
 
   val create : string -> t
-  (** The log in this folder. Nothing is read or created until used. *)
+  (** The log in this folder of the worker's state folder. Nothing is read or
+      created until used. *)
+
+  val create_in : state:string -> string list -> t
+  (** The log in the folder that these names lead to from the worker's state
+      folder. A write syncs each folder on the way: one that a restarted worker
+      finds may be there although its own entry was never synced. *)
 
   val directory : t -> string
   val path : t -> string

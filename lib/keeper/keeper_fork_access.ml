@@ -90,7 +90,7 @@ let current_profile ~base_path ~keeper =
 let capture_with ~base_path ~keeper ~include_basis =
   let* meta, profile, lane, same_owner = profile_for_entry ~base_path ~keeper in
   let* route = fork_route ~keeper
-    |> Option.to_result ~none:"no assigned model supports isolated work without tools" in
+    |> Option.to_result ~none:"no assigned model is loaded, or the Keeper is not the operator's" in
   let basis = if include_basis then Keeper_execution_basis.capture ~base_path ~keeper_name:keeper else None in
   if same_owner () then Ok {meta;profile;lane;same_owner;trace=trace meta;route;basis}
   else Error "lifecycle changed while capturing the Keeper"

@@ -112,20 +112,9 @@ let rec error_to_string = function
 
 (* ── Where the journal is ─────────────────────────────────────────────────── *)
 
-let env_value env key =
-  let prefix = key ^ "=" in
-  let prefix_length = String.length prefix in
-  Array.find_map
-    (fun entry ->
-       if String.starts_with ~prefix entry
-       then Some (String.sub entry prefix_length (String.length entry - prefix_length))
-       else None)
-    env
-;;
-
 let absolute_env_value env key =
-  match env_value env key with
-  | Some dir when dir <> "" && not (Filename.is_relative dir) -> Some dir
+  match Runtime_child_environment.non_empty key env with
+  | Some dir when not (Filename.is_relative dir) -> Some dir
   | Some _ | None -> None
 ;;
 

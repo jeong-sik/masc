@@ -804,7 +804,7 @@ let log_detail (result : Runtime_verification.result) =
 let call ~env ~person prepared =
   (* macOS TMPDIR sits under the /var -> /private/var symlink, and a runtime
      root must be its own realpath, as the runtime-verify command has it. *)
-  match Filename.temp_dir "masc-account-verify-" "" |> Unix.realpath with
+  match Runtime_process_folder.create ~purpose:"account-verify" |> Unix.realpath with
   | exception (Unix.Unix_error _ | Sys_error _) ->
     Error (`Service_unavailable, "The private verification directory could not be made.")
   | private_dir ->

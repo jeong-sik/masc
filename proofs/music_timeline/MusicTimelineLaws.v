@@ -761,6 +761,65 @@ Proof.
   - replace (j - next s) with 0 by lia. simpl. rewrite app_nil_r. reflexivity.
 Qed.
 
+Lemma numbers_go_on : forall lane o (s : place lane) j upto pieces pieces',
+  next s <= j -> j <= upto ->
+  numbers pieces' = numbers (push o s j pieces) ++ seq j (upto - j) ->
+  numbers pieces' = numbers pieces ++ seq (next s) (upto - next s).
+Proof.
+  intros lane o s j upto pieces pieces' Hj Hupto ->.
+  rewrite numbers_push by exact Hj. rewrite <- app_assoc. f_equal.
+  replace (upto - next s) with ((j - next s) + (upto - j)) by lia.
+  rewrite seq_app. f_equal. f_equal. lia.
+Qed.
+
+(** Anywhere in a pass, the events that have sounded are those from the place
+    where it began up to the first that is still to come. So a change of speed
+    in the middle, which keeps the place, loses none and repeats none. *)
+Theorem what_was_passed_has_sounded_once : forall lane (p : plan lane) n o s pieces,
+  plan_ok p -> place_ok p s ->
+  part s + n * speed p < (goal p (on s) - whole s) * full_speed ->
+  exists pieces' s',
+    frames p n o s pieces = (pieces', Some s') /\
+    on s' = on s /\ next s <= next s' /\
+    numbers pieces' = numbers pieces ++ seq (next s) (next s' - next s).
+Proof.
+  intros lane p n. induction n as [| n IH]; intros o s pieces Hp Hs Hreach.
+  - exists pieces, s. rewrite Nat.sub_diag. cbn [frames seq].
+    rewrite app_nil_r. split; [reflexivity | split; [reflexivity |]].
+    split; [lia | reflexivity].
+  - pose proof Hs as (Hw & Hpart & _).
+    pose proof Hp as (Hpace & _ & _).
+    pose proof (due_from _ p s) as Hfrom.
+    pose proof (due_splits _ p s Hp Hs) as Hdue.
+    assert (Hgap : goal p (on s) - whole s = S (goal p (on s) - S (whole s))) by lia.
+    cbn [frames]. unfold move. cbv zeta.
+    destruct (Nat.ltb_spec (part s + speed p) full_speed) as [Ht | Ht].
+    + set (s1 := {| on := on s; whole := whole s; part := part s + speed p;
+                    waiting := false; next := due p s |}).
+      assert (Hs1 : place_ok p s1).
+      { split; [exact Hw | split; [exact Ht | exact Hdue]]. }
+      destruct (IH (S o) s1 (push o s (due p s) pieces) Hp Hs1)
+        as (pieces' & s' & Hf & Hon & Hle & Hnum).
+      * unfold s1. cbn [on whole part]. lia.
+      * exists pieces', s'. split; [exact Hf | split; [exact Hon |]].
+        unfold s1 in Hle, Hnum. cbn [next] in Hle, Hnum. split; [lia |].
+        exact (numbers_go_on _ o s _ _ _ _ Hfrom Hle Hnum).
+    + destruct (Nat.ltb_spec (S (whole s)) (goal p (on s))) as [Hg | Hg].
+      * set (s1 := {| on := on s; whole := S (whole s);
+                      part := part s + speed p - full_speed;
+                      waiting := true; next := due p s |}).
+        assert (Hs1 : place_ok p s1).
+        { split; [exact Hg | split; [unfold s1; cbn [part]; lia | exact Hdue]]. }
+        rewrite Hgap in Hreach.
+        destruct (IH (S o) s1 (push o s (due p s) pieces) Hp Hs1)
+          as (pieces' & s' & Hf & Hon & Hle & Hnum).
+        -- unfold s1. cbn [on whole part]. lia.
+        -- exists pieces', s'. split; [exact Hf | split; [exact Hon |]].
+           unfold s1 in Hle, Hnum. cbn [next] in Hle, Hnum. split; [lia |].
+           exact (numbers_go_on _ o s _ _ _ _ Hfrom Hle Hnum).
+      * exfalso. replace (goal p (on s) - whole s) with 1 in Hreach by lia. lia.
+Qed.
+
 Lemma a_pass : forall lane (p : plan lane) k o s pieces,
   plan_ok p -> place_ok p s ->
   part s + k * speed p < (goal p (on s) - whole s) * full_speed ->
@@ -793,16 +852,7 @@ Proof.
         with (part s + speed p - full_speed) by lia.
       destruct (arrive p (on s) (part s + speed p - full_speed)); reflexivity.
     + apply numbers_push. exact Hfrom.
-  - assert (Hnumbers : forall upto (pieces' : list (piece lane)),
-        due p s <= upto ->
-        numbers pieces' = numbers (push o s (due p s) pieces) ++
-                          seq (due p s) (upto - due p s) ->
-        numbers pieces' = numbers pieces ++ seq (next s) (upto - next s)).
-    { intros upto pieces' Hle ->. rewrite numbers_push by exact Hfrom.
-      rewrite <- app_assoc. f_equal.
-      replace (upto - next s) with ((due p s - next s) + (upto - due p s)) by lia.
-      rewrite seq_app. f_equal. f_equal. lia. }
-    remember (S k) as k1 eqn:Hk1. cbn [frames]. unfold move. cbv zeta.
+  - remember (S k) as k1 eqn:Hk1. cbn [frames]. unfold move. cbv zeta.
     destruct (Nat.ltb_spec (part s + speed p) full_speed) as [Ht | Ht].
     + (* Still on the same frame of the song. *)
       set (s1 := {| on := on s; whole := whole s; part := part s + speed p;
@@ -817,7 +867,7 @@ Proof.
       * exists pieces', upto. split; [| split; [exact Hsplit | split]].
         -- rewrite Hf. unfold s1. cbn [on whole part]. f_equal. f_equal. lia.
         -- unfold s1 in Hle. cbn [next] in Hle. lia.
-        -- exact (Hnumbers upto pieces' Hle Hnum).
+        -- exact (numbers_go_on _ o s _ _ _ _ Hfrom Hle Hnum).
     + destruct (Nat.ltb_spec (S (whole s)) (goal p (on s))) as [Hg | Hg].
       * set (s1 := {| on := on s; whole := S (whole s);
                       part := part s + speed p - full_speed;
@@ -833,7 +883,7 @@ Proof.
            ++ rewrite Hf, Hgap. unfold s1. cbn [on whole part].
               f_equal. f_equal. lia.
            ++ unfold s1 in Hle. cbn [next] in Hle. lia.
-           ++ exact (Hnumbers upto pieces' Hle Hnum).
+           ++ exact (numbers_go_on _ o s _ _ _ _ Hfrom Hle Hnum).
       * exfalso. replace (goal p (on s) - whole s) with 1 in Hbefore by lia.
         subst k1. lia.
 Qed.
@@ -1061,6 +1111,62 @@ Proof.
   destruct (Nat.ltb_spec 0 (line_end (count_in r))) as [Hc | Hc].
   - apply start_is_a_place; [exact Hp | exact Hc].
   - apply start_is_a_place; [exact Hp | exact (start_of_inside most r w H)].
+Qed.
+
+(** Where a repeated part begins. *)
+Definition in_the_loop (r : request) (s : place lane) : Prop :=
+  forall from upto, loop r = Some (from, upto) -> on s = Song -> from <= whole s.
+
+Lemma start_of_in_the_loop : forall r w from upto,
+  loop r = Some (from, upto) -> from <= start_of r w.
+Proof.
+  intros r w from upto E. unfold start_of. rewrite E.
+  destruct (Nat.leb_spec from w); cbn [andb]; [| lia].
+  destruct (w <? upto); lia.
+Qed.
+
+Lemma move_stays_in_the_loop : forall r w s j s',
+  in_the_loop r s -> move (plan_of r w) s j = Some s' -> in_the_loop r s'.
+Proof.
+  intros r w s j s' Hs H from upto E Hon. unfold move in H. cbv zeta in H.
+  destruct (part s + speed (plan_of r w) <? full_speed).
+  - injection H as <-. exact (Hs from upto E Hon).
+  - destruct (S (whole s) <? goal (plan_of r w) (on s)).
+    + injection H as <-. cbn [whole on] in *.
+      specialize (Hs from upto E Hon). lia.
+    + unfold arrive in H. destruct (on s); cbn [onward plan_of] in H.
+      * injection H as <-. cbn [whole]. exact (start_of_in_the_loop r w from upto E).
+      * rewrite E in H. injection H as <-. cbn [whole]. lia.
+Qed.
+
+(** The place that the page shows is in the repeated part from the first frame
+    on, and before the end of the song without one. *)
+Theorem the_place_stays_inside : forall most r w n pieces s,
+  request_ok most r = true ->
+  frames (plan_of r w) n 0 (opening r w) [] = (pieces, Some s) ->
+  whole s < goal (plan_of r w) (on s) /\ in_the_loop r s.
+Proof.
+  intros most r w n pieces s H Hf.
+  pose proof (a_request_that_is_taken_is_a_plan most r w H) as Hp.
+  split.
+  - destruct (frames_keep_the_place _ _ _ _ _ _ _ _ Hp
+                (the_beginning_is_a_place most r w H) Hf) as (Hw & _).
+    exact Hw.
+  - assert (G : forall n o s0 pieces0 pieces' s',
+      in_the_loop r s0 ->
+      frames (plan_of r w) n o s0 pieces0 = (pieces', Some s') ->
+      in_the_loop r s').
+    { clear. intros n. induction n as [| n IH];
+        intros o s0 pieces0 pieces' s' Hs0 Hf; cbn [frames] in Hf.
+      - injection Hf as _ <-. exact Hs0.
+      - destruct (move (plan_of r w) s0 (due (plan_of r w) s0)) as [s1 |] eqn:E;
+          [| discriminate].
+        exact (IH _ _ _ _ _ (move_stays_in_the_loop r w _ _ _ Hs0 E) Hf). }
+    refine (G n 0 (opening r w) [] pieces s _ Hf).
+    intros from upto E. unfold opening. cbv zeta.
+    destruct (0 <? line_end (count_in r)); cbn [on whole start_at];
+      [discriminate |].
+    intros _. exact (start_of_in_the_loop r w from upto E).
 Qed.
 
 (** What sounds in one pass of the repeated part: the events in it, and only

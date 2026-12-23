@@ -53,6 +53,13 @@ max_context_tokens = 1050000
 accepted_reasoning_efforts = ["low", "high"]
 
 [[models]]
+model_id = "toolless"
+provider_name = "wire"
+base = "openai_chat_extended"
+supports_tools = false
+max_context_tokens = 131072
+
+[[models]]
 model_id = "unranked"
 provider_name = "wire"
 base = "openai_chat_extended"
@@ -220,6 +227,7 @@ let roomy = {|service = "claude-code", model = "roomy"|}
 let short = {|service = "codex", model = "short"|}
 let wired = {|service = "wire", model = "short"|}
 let local = {|service = "own", model = "local"|}
+let toolless = {|service = "wire", model = "toolless"|}
 
 let test_each_service_has_its_own_window () =
   check
@@ -429,7 +437,7 @@ vision_reader = { %s, effort = "medium" }
 ;;
 
 (* An order takes any answer. A job asks for one in a form it states, a review
-   for a judge MASC can keep to its own tools, and a seat for a model that reads
+   for a model that takes the tools MASC hands it, and a seat for one that reads
    or makes images. *)
 let test_a_place_needs_a_model_that_does_its_work () =
   let librarian = "runtime.exact_output_lanes.librarian_exact" in
@@ -455,7 +463,7 @@ image_generator = { %s }
         local
         fresh
         wired
-        short
+        toolless
         wired
         roomy
   in
@@ -467,7 +475,7 @@ image_generator = { %s }
   in
   check
     (list string)
-    "a server the catalog does not know, a model nobody describes, a judge with tools of its own, \
+    "a server the catalog does not know, a model nobody describes, a judge that takes no tools, \
      and models without images"
     ([ librarian ^ ".steps.2.service"; librarian ^ ".steps.3.model" ] @ others)
     (refused (text ()));
@@ -726,8 +734,8 @@ steps = [{ %s }]
          "the Models screen has what keeps the job that is off from running"
          3
          (List.length (Runtime.dashboard_runtime_resolved_snapshot ()).rs_order_refusals));
-    (* A review by Codex and a reader of [wire] are faults of the place: the
-       same models go on answering the order. *)
+    (* A review by a model without tools and a reader of [wire] are faults of
+       the place: the same models go on answering the order. *)
     let alone =
       Printf.sprintf
         {|
@@ -742,7 +750,7 @@ vision_reader = { %s }
 image_generator = { %s }
 |}
         gone
-        short
+        toolless
         wired
         gone
     in
@@ -970,19 +978,19 @@ max-context = 1000000
       let table = Printf.sprintf "[providers.%s]\n" name in
       String_util.replace_substring ~needle:table ~by:(table ^ "enabled = false\n")
     in
-    let reviewed = config [ wired ] ^ review [ roomy; short ] in
+    let reviewed = config [ wired ] ^ review [ roomy; toolless ] in
     refused "a review that goes from the one who judges to the one who cannot"
-      ~from:(without "codex-one" reviewed)
+      ~from:reviewed
       ~names:
         [ "turn on one of claude-code\n"
         ; "runtime.exact_output_lanes.verifier_exact.steps.2.model"
         ]
       (without "subscription" reviewed);
     refused "a review turned on with nobody who judges"
-      ~from:(config [ wired ] ^ review ~state:"enabled = false\n" [ short ])
+      ~from:(config [ wired ] ^ review ~state:"enabled = false\n" [ toolless ])
       ~names:[ "runtime.exact_output_lanes.verifier_exact.steps.1.model" ]
-      (config [ wired ] ^ review [ short ]);
-    let twice = [ short ^ {|, accounts = ["codex-one"]|}; short ] in
+      (config [ wired ] ^ review [ toolless ]);
+    let twice = [ toolless ^ {|, accounts = ["wire"]|}; toolless ] in
     write (config [ wired ] ^ review ~state:"enabled = false\n" twice);
     match
       Runtime.validate_config_text ~runtime_config_path:path (config [ wired ] ^ review twice)

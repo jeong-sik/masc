@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { fakeLineServer } from '../../test-support/model-line'
 import { glm, makeExample, makeOrder, makeStep, opus, sol } from '../../test-support/model-settings'
 import { addSteps, moveStep, stepAt } from './chain-edits'
@@ -161,6 +161,50 @@ it('sends one thing at a time', async () => {
   server.saves(first)
   await Promise.all([line.takeBack(), line.takeBack(), line.save(addLuna), line.readFile()])
   expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'set_context_cap', tokens: 1 }], ['back']])
+})
+
+it('sends a key again on settings that have moved on, and not twice on the same', async () => {
+  const { server, line } = begin()
+  const on: string[] = []
+  const done = await line.sendUndrawn(({ revision }) => {
+    on.push(revision)
+    server.now = at('r2')
+    return Promise.resolve({ kind: 'turned_down', message: 'no key' })
+  })
+  expect(done).toEqual({ kind: 'failed', message: 'no key' })
+  expect(on).toEqual(['r1', 'r2'])
+})
+
+it('keeps an account out until the settings say whether it was connected, when no answer came', async () => {
+  const { server, line } = begin()
+  server.isAway = true
+  const send = vi.fn(() => Promise.resolve({ kind: 'unheard', message: 'network' } as const))
+  const sending = line.sendUndrawn(send, ({ revision }) => (revision === 'r2' ? revision : null))
+  await isSent()
+  expect(isUnheard(line.now.value)).toBe(true)
+  server.now = at('r2')
+  server.comesBack()
+  expect(await sending).toEqual({ kind: 'done', value: 'r2' })
+  expect([send.mock.calls.length, line.now.value]).toEqual([1, null])
+})
+
+it.each([
+  ['once what is out has landed', () => {}, 'done', 1],
+  ['not at all when the session ends before that', (line: SaveLine) => line.clear(), 'failed', 0],
+])('sends a key %s', async (_, meanwhile, kind, times) => {
+  const { server, line } = begin()
+  const land = server.holds()
+  const saving = line.save(addLuna)
+  await isSent()
+  const send = vi.fn(() => Promise.resolve({ kind: 'done', value: null } as const))
+  const sending = line.sendUndrawn(send)
+  meanwhile(line)
+  await isSent()
+  expect(send).not.toHaveBeenCalled()
+  land({ kind: 'saved', revision: 'r2', undo: [], warnings: [] }, at('r2', [sol, opus, glm, luna]))
+  await saving
+  expect((await sending).kind).toBe(kind)
+  expect(send).toHaveBeenCalledTimes(times)
 })
 
 it('takes the last save back on the newest settings, and asks first when somebody changed the same since', async () => {

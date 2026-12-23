@@ -1,624 +1,193 @@
 ---
 rfc: "a-walk-runs-on-a-runtime-that-asks-first"
-title: "먼저 묻는 런타임에서도 walk 가 돈다"
+title: "Codex, Kimi, Vibe 도 walk 와 답장 검토를 맡는다"
 status: Draft
 created: 2026-12-18
-updated: 2026-12-19
+updated: 2026-12-23
 author: claude
 related: ["a-patch-cable-runs-a-named-keeper-walk", "connector-requests-and-human-approval", "vibe-holds-the-native-posture-with-its-own-tool-allowlist"]
 ---
 
-# RFC: 먼저 묻는 런타임에서도 walk 가 돈다
+# RFC: Codex, Kimi, Vibe 도 walk 와 답장 검토를 맡는다
 
-walk 는 MASC 가 준 도구만 쓰는 실행이다. 지금은 Codex 후보가 walk 를 모두 거절한다.
-코드가 「Codex 는 내장 도구를 끌 수 없다」고 적어 두었기 때문이다. 이 전제는 codex-cli 0.149.1 과 0.153.2 에서 확인한 것이다.
-lane 에 Codex 후보만 있는 Keeper 는 손님 답변과 패치 walk 를 한 번도 못 돈다. 손님은 「지금은 답할 수 없습니다.」만 받는다.
+walk 는 MASC 가 준 도구만 쓰는 실행이다. 패치의 조회와 답장 검토, 갈라진 대화(fork)가 여기 든다.
+Codex 후보는 이 실행을 모두 거절했다. 코드가 「Codex 는 내장 도구를 끌 수 없다」고 적어 두었기 때문이다.
+그래서 lane 에 Codex 만 있는 Keeper 는 답장 검토를 한 번도 못 돌았다. Codex 가 쓴 손님 답을 Codex 가 검토하지 못해 답이 멈췄다.
 
-설치된 codex-cli 0.177.4 를 다시 쟀다. 내장 도구를 다 끌 수는 여전히 없다.
-대신 도구를 부르기 전에 훅에게 묻게 할 수 있고, 훅이 거절하면 그 호출은 실행되지 않는다.
-훅이 묻지 않는 도구는 둘 남는다. JS 실행기 `exec` 와 그 실행을 기다리는 `wait` 다. 둘은 혼자서는 세션 밖을 읽거나 바꾸지 못했다.
-이 RFC 는 walk 를 맡길 조건을 「내장 도구가 없다」에서 「묻지 않고 세션 밖에 닿는 내장 도구가 없다」로 바꾼다.
+Codex 는 스레드를 열 때 「부른 쪽이 준 도구만 준다」고 약속하는 값을 받는다. `isolatedDynamicTools` 다. codex-cli 0.179.0 에 처음 들어왔다.
+이 RFC 는 walk 를 그 스레드에서 돌린다.
 
-- 사용자 결정(12-18)
-  - 「근본적으로 보면 개선하고 정석으로 walk 가능할 것 같다. Patchbay 가 Hook 처럼 동작하는 것 아닌가.」
-  - 「문서 기반으로 rocq 확인해서 상태 정의 후 진행한다.」 상태는 `proofs/patch_walk/PatchWalkLaws.v` 의 Runtime 부에 먼저 적었다(§4.1).
-- 근거 기준: 코드는 main `f1842abf3fd` 에서 읽었다. 실측은 2026-12-18 에 codex-cli 0.177.4 로 했다(§3). 같은 날 밤 설치본이 0.179.0 으로 바뀌어, 훅 기능 스위치와 훅 목록은 0.179.0 으로 쟀다(§3.3). 로그인 파일은 2026-12-19 에 Codex 공개 소스에서 읽고, 같은 날 지어낸 로그인으로 0.179.0 을 돌려 쟀다(§3.8).
+Kimi Code 와 Mistral Vibe 도 walk 를 거절했다. 까닭은 도구가 아니라 세션이다. 둘은 세션을 운영자의 폴더에 저장해서 walk 입력이 거기 남았다. 이제 그 실행만의 폴더를 준다.
+
+- 사용자 결정
+  - 12-18: 「근본적으로 보면 개선하고 정석으로 walk 가능할 것 같다.」
+  - 12-23: 「안 되는 CLI 나 API 가 있다는 게 이해가 안 된다. 근본 개선을 부탁한다.」 「하드코딩, 휴리스틱, SSOT 위반이 없는지 적대적으로 본다.」
+- 근거 기준: 2026-12-23 에 codex-cli 0.180.0 으로 쟀다. 다른 버전으로 잰 것은 그 자리에 적는다.
 
 ## 0. 요약
 
-- 내장 도구 하나는 한 실행에서 네 상태 중 하나다. 꺼짐, 먼저 물음, 세션 안, 안 묻고 실행.
-- 「세션 안」은 묻지 않고 돌지만 세션 밖을 읽거나 바꾸지 않는 도구다. 계산하고, 같은 세션의 다음 호출에 값을 넘기고, 모델에게 글을 돌려준다.
-- 클라이언트에 「안 묻고 실행」인 도구가 하나도 없으면 walk 를 맡긴다. 하나라도 있으면 거절한다.
-- 훅은 MASC 가 쓴다. 그 단계가 가진 MASC 도구의 호출만 허락하고 나머지는 거절한다. 클라이언트 내장 도구의 이름은 하나도 읽지 않는다.
-- Codex 는 MASC 도구 앞에서도 훅에게 묻는다. 그래서 훅이 죽거나 답하지 않으면 세션 안 도구 말고는 아무것도 실행되지 않는다. MASC 도구도 안 돈다.
-- walk 를 맡은 Codex 는 walk 전용 홈에서 돈다. 계정 홈의 지시문, MCP 서버, 다른 훅이 따라오지 않는다(§3.5). 로그인은 복사하지 않고 계정 홈의 파일을 링크로 같이 쓴다(§3.8).
-- 스레드는 일회용으로 연다. walk 입력이 디스크에 남지 않는다(§3.5).
-- 받을지는 실제로 도는 실행 파일, 모델, 연결 설정을 직접 재서 정한다. 버전 문자열이나 문서로 정하지 않는다(§4.4).
-- `exec` 로 도구를 부르는 모델만 받는다. `tool_search` 로 도구를 찾는 모델(`gpt-5.5`)은 내장 도구를 다 셀 방법이 없어 받지 않는다(§4.4).
-- Agent Core, Claude Code, ACP 는 지금과 같다(§2).
+- 프로그램이 내장 도구 없는 실행(`Native_none`)을 요구하면 Codex 는 격리 스레드로 연다. 모델에게 보이는 도구는 MASC 가 준 것뿐이다.
+- 끌 도구의 목록을 MASC 가 갖지 않는다. 새 Codex 가 도구를 더해도 고칠 목록이 없다.
+- 격리했는지는 Codex 의 답으로 안다. 답에 그 값이 없으면 턴을 보내지 않고 다음 후보로 넘어간다. 버전 번호는 견주지 않는다.
+- 스레드는 일회용이다. walk 입력이 디스크에 남지 않는다.
+- 계정 홈에서 그대로 돈다. 로그인을 옮기지 않는다. 계정 홈의 지시문·MCP 서버·훅은 이 스레드에 오지 않는다.
+- 모델을 가리지 않는다. `gpt-6.2-sol` 과 `gpt-5.5` 로 쟀다.
 
 ## 1. 용어
 
 - 내장 도구: 런타임 클라이언트가 스스로 가진 도구. MASC 가 넘긴 도구가 아니다.
-- 단계가 가진 도구: `PatchWalkLaws.v` 의 `stage_tools`(walk RFC §3.2, §3.7). walk 단계는 선언한 조회 도구를, 검토 단계는 판정 도구와 검토자의 조회 도구를 가진다.
-- 훅: 클라이언트가 도구를 부르기 직전에 실행하는 MASC 프로그램. 허락하거나 거절한다.
-- 호스티드 도구: 모델 제공자 쪽에서 도는 도구(웹 검색). 클라이언트의 훅을 거치지 않는다.
+- 격리 스레드: `thread/start` 에 `isolatedDynamicTools: true` 를 실어 연 Codex 스레드.
 - 계정 홈: 서버가 Codex 로그인에 쓰는 `CODEX_HOME`. 운영자가 직접 쓰는 홈일 수 있다.
 
-## 2. 지금 모양
+## 2. 바꾸기 전 모양
 
-- `Runtime_execution.supports_native_none` 은 실행 주체 종류로만 답한다. Agent Core, Claude Code, ACP 는 `true`, Codex app-server 는 `false` 다.
-- `Keeper_turn_driver` 는 walk 가 `Native_none` 을 요구하면 후보마다 이 값을 본다. `false` 면 그 후보는 `Native_tools_cannot_be_disabled` 로 넘어간다.
-- lane 의 모든 후보가 거절로 넘어가면 walk 는 `Walk_refused` 로 끝나고 결과는 `Failed Runtime_refused` 다(`Keeper_patch_walk_ending.lane_end`).
-- `Runtime_codex_app_server.permissions_profile_of_posture` 는 `Native_none` 에 오류를 돌려준다.
-- 확인한 버전은 `keeper_codex_runtime.ml` 의 `native_posture_note` 주석에 있다. 0.149.1(2026-08-25)과 0.153.2(2026-09-04)다.
-- MASC 는 이미 Codex 의 도구 일부를 실행 옵션으로 끈다(`client_argv`). 하위 에이전트와 계정 앱은 늘 끄고, 셸 도구 둘은 `Native_read` 에서 끈다.
+- `Runtime_execution.supports_native_none` 은 실행 주체 종류로만 답했다. Codex app-server 만 `false` 였다.
+- `Keeper_turn_driver` 는 walk 가 `Native_none` 을 요구하면 후보마다 이 값을 봤다. `false` 면 그 후보는 `Native_tools_cannot_be_disabled` 로 넘어갔다.
+- walk 를 맡으려면 조건이 하나 더 있다. 클라이언트가 walk 입력을 서버의 홈에 남기지 않아야 한다. Kimi Code 와 Mistral Vibe 는 세션을 서버 홈에 저장해서 `Guest_sessions_in_server_home` 으로 거절됐다.
+- lane 의 모든 후보가 거절로 넘어가면 walk 는 `Failed Runtime_refused` 로 끝난다(`Keeper_patch_walk_ending.lane_end`).
 
 다른 실행 주체가 `Native_none` 을 지키는 방법은 셋이다.
 
-| 실행 주체 | 방법 | 이 RFC 의 상태로 보면 |
-|---|---|---|
-| Agent Core | 내장 도구가 없다 | 해당 없음 |
-| Claude Code | `--tools` 인자로 내장 도구를 뺀다. walk 에 남는 것은 스키마 조회 `ToolSearch` 하나다 | 꺼짐, `ToolSearch` 는 세션 안 |
-| ACP | 클라이언트가 권한을 물으면 MASC 가 답한다. `Allow_masc_mcp_only` 는 MASC 의 MCP 도구와 MASC 가 둔 스키마 파일 읽기를 허락한다 | 먼저 물음 |
-
-- ACP 는 이미 「먼저 묻는」 클라이언트다. 이 RFC 는 Codex 도 같은 방식으로 다룬다.
-- 코드가 지키는 `Native_none` 의 뜻은 「내장 도구가 기계를 건드리지 않는다」다(`runtime_native_tools.ml` 의 `ToolSearch` 주석). 내장 도구가 0개라는 뜻이 아니다.
-- Claude Code 는 MCP 서버가 있는 보통 턴에서 자원 읽기 도구도 남긴다. walk 는 MCP 서버 없이 돌아서 이 도구가 없다(`keeper_claude_code_runtime.ml` 의 `mcp_servers`).
-- ACP 의 판정도 호스트 세션 도구 둘(`Plan_list`, `Mcp_tool_search`)을 허락한다. 주석은 「호스트 자신의 세션만 건드리는 도구」라고 적는다.
-- Vibe 는 제한된 자세에서도 `todo` 를 남긴다. 주석은 「세션 자신의 계획이고 밖의 아무것도 건드리지 않는다」고 적는다.
-- 이 RFC 의 「세션 안」 상태가 `ToolSearch`, 호스트 세션 도구 둘, `todo` 를 한 이름으로 부른다.
-- Vibe 는 권한 요청을 거절하는 것만으로는 안 됐다. 허용 목록의 `echo` 를 묻지 않고 호스트에서 실행했다(`runtime_acp_client.ml` 주석, 2026-11-26). 「안 묻고 실행」 상태의 실제 사례다. 그때도 가짜 모델을 세워 쟀다.
-
-walk 를 맡으려면 조건이 하나 더 있다. 클라이언트가 walk 입력을 서버의 계정 홈에 남기지 않아야 한다.
-
-- `Keeper_isolated_runtime.sessions_stay_in_server_home` 이 이것을 본다. Kimi Code 와 Mistral Vibe 는 세션을 서버 홈에 저장해서 `Guest_sessions_in_server_home` 으로 거절된다.
-- 같은 함수의 주석은 Codex 를 「`Native_none` 을 먼저 거절한다」는 이유로 넘어간다. 이 RFC 가 그 거절을 없애면 이 조건을 Codex 에도 답해야 한다(§3.5, §4.2).
-- Keeper 의 Codex 턴은 지금 모두 남는 스레드(`Persistent`)로, 계정 홈에서 돈다(`isolated_home = None`). 일회용(`Ephemeral`) 타입은 이미 있고 fusion 이 쓴다.
-- 홈을 따로 만드는 코드도 이미 있다. `Runtime_verification_codex_home.prepare` 는 계정 홈에서 연결 설정과 로그인 파일만 옮긴 홈을 만든다. 런타임 검증과 모델 목록 갱신이 쓴다. 파일 머리 주석은 「MCP 서버, 플러그인, 훅, 지시문을 물려받지 않아야 한다」고 적는다.
+| 실행 주체 | 방법 |
+|---|---|
+| Agent Core | 내장 도구가 없다 |
+| Claude Code | `--tools` 인자로 내장 도구를 뺀다 |
+| ACP | 클라이언트가 권한을 물으면 MASC 가 답한다 |
 
 ## 3. 실측
 
-### 3.1 방법
+모델을 부르지 않았다. 로컬 HTTP 서버가 모델 자리에 서서 요청 본문을 적고, 각본대로 도구 호출을 돌려줬다. 로그인은 지어낸 것이다. `codex app-server --stdio` 를 MASC 와 같은 순서와 같은 옵션으로 몰았다.
 
-- 모델을 부르지 않았다. 로컬 HTTP 서버가 모델 제공자 자리에 서서 요청 본문을 기록하고, 각본대로 도구 호출을 돌려줬다.
-- `codex app-server --stdio` 를 MASC 와 같은 순서(initialize, initialized, thread/start, turn/start)로 몰았다. thread/start 뒤에 `hooks/list` 를 한 번 불렀다.
-- `CODEX_HOME` 과 `HOME` 은 측정용 `config.toml` 하나만 둔 임시 폴더다. §3.5 만 홈에 파일을 더 넣었다.
-- 제공자 설정은 둘이다. 따로 적은 가짜 제공자, 그리고 기본 OpenAI 제공자의 주소만 가짜 서버로 바꾼 설정이다. 뒤의 것은 지어낸 API 키를 로그인 파일에 넣었다. 따로 적지 않으면 앞의 것이다.
-- 모델 이름은 카탈로그의 `gpt-6.2-sol` 과 `gpt-5.5` 다. 권한 프로필은 `:read-only`, 승인 정책은 `never`, 스레드는 일회용(`ephemeral: true`)이다.
-- 실행 옵션은 §4.2 의 것이다. MASC 의 `Native_read` 옵션에 `features.view_image=false`, `features.sleep_tool=false`, `web_search="disabled"` 를 더하고, 훅을 `-c hooks.PreToolUse=[…]` 로 줬다.
-- walk 전용 홈이 끄는 기능 가운데 `plugins`, `skill_search`, `browser_use`, `computer_use`, `in_app_browser` 는 측정 옵션에 없었다.
-- 옵션이 다른 앞선 실행에서 온 값은 「앞선 실행」이라고 적었다.
-- 신뢰도는 따로 적지 않으면 High(직접 실행한 결과)다. §3 은 저장소 밖의 임시 스크립트로 쟀다. 저장소에는 넣지 않았다. 1층에서 OCaml 시험으로 다시 쓴다(§7).
-- 2026-12-19 에 codex-cli 0.179.0 으로 다시 잰 것은 그 자리에 「0.179.0」이라고 적었다. 훅 실행 상태와 죽는 훅 아래의 스트림 항목(§3.3), `ALL_TOOLS` 항목(§3.2), `exec` 전역 이름(§3.4)이다.
+### 3.1 모델에게 보이는 도구
 
-### 3.2 모델에게 보이는 도구
+ChatGPT 로그인에서 쟀다.
 
-도구 모양은 모델마다 다르다. 카탈로그의 15개 모델 가운데 14개가 모든 도구를 `exec` 안에서 부른다(`tool_mode = code_mode_only`). `gpt-5.5` 하나만 아니다.
-
-| 모델 | 최상위 | `exec` 안 |
+| 스레드 | `gpt-5.5` | `gpt-6.2-sol` |
 |---|---|---|
-| `gpt-6.2-sol` | `exec`, `wait`, `request_user_input_async`, `send_message_to_user_async` | `apply_patch`, `clock__curr_time`, MCP 자원 셋(`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`), MASC 도구 |
-| `gpt-5.5` | `apply_patch`, MASC 도구, `tool_search`. MCP 서버를 붙이면 MCP 자원 셋도 온다. 미뤄 둔 이름 공간(`goals`, `message_user`, 붙인 MCP 서버)은 요청의 `tools` 에 없다. 개발자 글에 이름만 적히고 `tool_search` 로 찾는다 | `exec` 가 없다 |
+| 보통 스레드, 끌 수 있는 기능을 이름으로 모두 끔 | MASC 도구, `apply_patch`, `tool_search`, `image_gen::imagegen` | `exec` 안에 MASC 도구와 `image_gen__imagegen` 등 |
+| 격리 스레드 | MASC 도구 하나 | MASC 도구 하나 |
 
-- `gpt-6.2-sol` 에서는 `exec` 의 설명에 없는 이름도 부를 수 있다. `Object.keys(tools)` 에는 목표 도구 셋(`goals__create_goal`, `goals__get_goal`, `goals__update_goal`)과 `message_user__request_user_input` 이 더 있다.
-- `gpt-6.2-sol` 에서 `Object.keys(tools)` 와 `ALL_TOOLS` 의 이름은 같았다. 10개다. `ALL_TOOLS` 의 항목은 `name` 과 `description` 만 갖는다(0.179.0).
-- 기본 OpenAI 제공자에 `web_search="live"` 를 주면 `gpt-6.2-sol` 의 `exec` 안에 `web__run`(「인터넷에 접근하는 도구」)이 하나 더 생긴다(§3.6).
-- `gpt-5.5` 의 `tool_search` 는 클라이언트가 실행한다(`execution: "client"`). 미뤄 둔 도구를 질의어로 찾아 다음 요청에 싣는다. 목록을 주는 도구가 아니다. 질의 하나는 목표 도구 셋 가운데 둘만 돌려줬다.
-- 스위치로 빠지는 것: 셸 둘(`exec_command`, `write_stdin`), 하위 에이전트 7개, `view_image`, `sleep`.
-- 스위치를 못 찾은 것: `apply_patch`, MCP 자원 셋, 시계, 사용자 질문·알림, `exec`, `wait`. 해 본 키는 `tools.view_image`, `include_apply_patch_tool`, `features.code_mode`, `features.code_mode_host`, `features.code_mode_only` 다. 모두 그대로였다.
-- 첫 요청은 `gpt-6.2-sol` 에서 41,828자, `gpt-5.5` 에서 29,628자다. `gpt-6.2-sol` 요청의 Codex 기본 지시문 글이 25,933자다.
+- 목록 대신 기능 스위치를 전부 끄는 것은 답이 아니다. `gpt-6.2-sol` 이 MASC 도구도 부를 수 없게 된다.
+- 그림 도구는 ChatGPT 로그인에서만 온다. API 키 로그인에는 없다. 이름으로 끄는 목록은 로그인 종류만 바뀌어도 구멍이 난다.
+- 격리 스레드에서 다른 이름을 부르면 「unsupported call」이 돌아온다. `apply_patch`, `view_image`, `exec_command`, `list_mcp_resources`, `read_mcp_resource`, 그림 도구를 불러 봤다.
 
-### 3.3 훅
+### 3.2 계정 홈에서 따라오는 것
 
-`PreToolUse` 훅 하나를 매처 없이 걸었다. 훅은 종료 코드 2 로 거절한다. `gpt-6.2-sol` 에서 부를 수 있는 이름을 모두 한 번씩 불렀다.
+계정 홈에 `AGENTS.md`, MCP 서버 하나, 운영자가 신뢰한 훅을 뒀다.
 
-| 부른 도구 | 훅 없음 | 모두 거절하는 훅 | MASC 도구만 허락하는 훅 | 종료 코드 1 로 죽는 훅 |
-|---|---|---|---|---|
-| 시계 | 실행 | 거절 | 거절 | 거절 |
-| MCP 자원 목록 둘 | 실행 | 거절 | 거절 | 거절 |
-| `read_mcp_resource` | 자원을 읽었다 | 거절 | 거절 | 재지 않음 |
-| MCP 서버의 도구 둘 | 「승인이 필요한데 승인 정책이 never」로 실행되지 않음 | 거절 | 거절 | 재지 않음 |
-| `apply_patch` | 읽기 전용 샌드박스가 거절 | 훅이 거절 | 훅이 거절 | 거절 |
-| 목표 도구 셋 | 「남는 스레드가 필요하다」 오류 | 거절 | 거절 | 거절 |
-| 사용자 질문(`exec` 안) | 「Default 모드에서는 쓸 수 없다」 오류 | 거절 | 거절 | 거절 |
-| 사용자 질문·알림(최상위) | 접수됨 | 거절 | 거절 | 거절 |
-| MASC 도구 | MASC 에 도착 | 거절 | MASC 에 도착 | 거절. MASC 에 오지 않았다 |
-| `exec`, 최상위 `wait` | 실행 | 묻지 않고 실행 | 묻지 않고 실행 | 묻지 않고 실행 |
-
-앞의 세 열은 프로브 MCP 서버를 붙인 홈(§3.5)에서, 마지막 열은 붙이지 않은 홈에서 쟀다.
-
-- 훅은 MASC 도구 호출에도 묻는다. 훅이 죽으면 MASC 도구도 막힌다.
-- 훅은 `exec` 안에서 나간 호출에도 하나씩 묻는다.
-- MCP 서버가 없는 홈에서 `read_mcp_resource` 는 훅이 묻기 전에 「모르는 서버」로 끝난다. 서버를 붙여야 훅까지 간다.
-- 기본 OpenAI 제공자의 `web__run` 도 거절 훅 아래에서 부르면 훅이 물었고 거절됐다.
-- `gpt-5.5` 에서는 훅이 MASC 도구와 `apply_patch` 를 물었다. `tool_search` 는 묻지 않고 실행됐다. 그것이 찾아 준 목표 도구와 사용자 질문 도구를 부르면 훅이 물었고 거절됐다.
-- `:read-only` 프로필은 쓰기만 막는다. 앞선 실행에서 `view_image` 는 `/etc/hosts` 를 읽었다.
-
-훅이 정상으로 답하지 않을 때:
-
-| 훅의 끝 | 기본값 | `onFailure = "block"` |
+| | 보통 스레드 | 격리 스레드 |
 |---|---|---|
-| 종료 코드 1 | 도구가 실행된다(앞선 실행) | 거절 |
-| 훅 프로그램이 없음 | 재지 않음 | 거절 |
-| 종료 코드 0, 읽을 수 없는 출력 | 재지 않음 | 거절(앞선 실행) |
-| 답하지 않음 | 재지 않음 | 시간 제한에서 훅을 끝내고 거절 |
+| `AGENTS.md` 의 글 | 첫 요청에 실린다 | 없다 |
+| MCP 서버 | 뜬다 | 뜨지 않는다 |
+| 훅 | 돈다(세션 시작, 입력, 도구 호출, 끝) | 돌지 않는다 |
+| 턴 입력이 남은 파일 | 셋(남는 스레드) | 없다 |
 
-- 실패 정책 키는 `onFailure` 다. `on_failure` 로 쓰면 경고 없이 무시되고 도구가 실행된다.
-- 시간 제한 키는 `timeout`(초)이고 기본값은 600초다. `timeout = 4` 로 두면 답하지 않는 훅이 4초에 끝났고 호출은 거절됐다. `timeoutSec` 로 쓰면 무시된다.
-- 제한을 줄이지 않은 채 훅이 답하지 않으면 `exec` 는 31초에 「아직 실행 중」으로 돌아왔고 턴이 끝났다. 그 호출은 훅을 기다리는 채였다.
-- `hooks/list` 는 훅마다 `timeoutSec` 를 준다. 실패 정책은 주지 않는다. 훅이 「죽으면 거절」로 걸렸는지는 목록으로 알 수 없다.
-- 공식 문서는 `timeout` 을 같은 뜻으로 적는다. 실패하면 막는 설정은 읽은 범위에 없었다(§3.6 의 출처). `onFailure` 는 실측에만 기댄다. 그래서 실행 파일마다 죽는 훅으로 다시 잰다(§4.4).
+- 입력은 글자 그대로 찾았다. Codex 가 바꿔 적은 사본이 있으면 이 방법으로는 못 찾는다(신뢰도 Medium).
+- Codex 가 스스로 로그인 서비스에 묻는 요청(플러그인 목록, 계정 확인, 사용 통계)은 격리 스레드에서도 간다. 보통 턴과 같다. 모델이 부른 것이 아니다.
 
-훅이 받는 것:
+### 3.3 격리 스레드가 되는 조건
 
-- 표준 입력은 JSON 이다. `session_id`, `turn_id`, `tool_name`, `tool_input`, `tool_use_id`, `cwd`, `model` 이 들어 있다.
-- `session_id` 는 thread/start 가 돌려준 thread id 와 같았다.
-- `tool_use_id` 는 MASC 가 받는 도구 요청(`item/tool/call`)의 `callId` 와 같았다. 두 모델 모양에서 모두 그랬다.
-- 훅 프로세스는 app-server 의 환경변수를 물려받았다. 작업 폴더는 스레드의 `cwd` 다.
-- app-server 는 훅 질문마다 `hook/started` 와 `hook/completed` 알림을 보낸다. 완료 알림에 `status`(`blocked` 등)가 있다.
-- codex-cli 0.179.0 에서 `status` 를 셌다. 프로브 MCP 서버를 붙이고 이름 14개를 불렀다. 거절 훅 아래에서는 14번 모두 `blocked` 였다. MASC 도구만 허락하는 훅 아래에서는 `blocked` 13번과 `completed` 1번이었다. `completed` 는 MASC 에 도착한 호출이다.
-- 같은 실행에서 프로브 MCP 서버는 세션을 여는 메시지(§4.4) 말고는 아무것도 받지 않았다.
-- 종료 코드 1 로 죽는 훅, 없는 훅 프로그램, 답하지 않는 훅 아래에서도 `status` 는 호출마다 `blocked` 였다(0.177.4 와 0.179.0).
+- 새로 여는 일회용 스레드(`ephemeral: true`)여야 한다. 이어 가는 스레드(`thread/resume`)에는 없다.
+- `environments` 가 빈 목록이어야 한다.
+- `baseInstructions` 와 `developerInstructions` 가 둘 다 있어야 한다. 빈 글도 받는다.
+- 도구에 이름 공간(`namespace`)이 없어야 한다. 그래서 도구 설명을 나중에 싣는 방법(`deferLoading`)을 쓸 수 없다. 모든 도구가 첫 요청에 실린다.
+- 대화 이력 넣기(`thread/inject_items`)와 그림 입력은 된다.
+- 답에 같은 이름의 값이 `true` 로 온다. 이 값을 모르는 Codex 는 요청의 값을 조용히 무시하고 보통 스레드를 연다.
 
-스트림에 오는 도구 항목(`item/started`, `item/completed`):
+### 3.4 로그인 파일
 
-- 훅 없는 실행에서 `exec` 안의 MCP 자원 도구와 MCP 서버 도구는 `mcpToolCall` 로, MASC 도구는 `dynamicToolCall` 로 왔다.
-- `exec` 자체, 시계, 목표 도구, 사용자 질문·알림은 항목이 오지 않았다. 스트림만 봐서는 이 호출들을 알 수 없다.
-- 가짜 제공자가 호스티드 검색 호출을 돌려주면 `webSearch` 항목이 왔다. 두 모델 모두 그랬다. `gpt-6.2-sol` 은 `web_search="disabled"` 에서, `gpt-5.5` 는 `live` 에서 쟀다. 훅은 묻지 않았다.
-- 거절 훅 아래의 실행에서 온 항목은 사용자 글과 모델 글뿐이었다. 거절된 호출은 항목을 남기지 않았다.
-- MASC 도구만 허락하는 훅 아래에서는 사용자 글, 모델 글, `dynamicToolCall` 하나가 왔다.
-- 죽는 훅, 없는 훅 프로그램, 답하지 않는 훅의 실행에서 온 항목도 사용자 글과 모델 글뿐이었다(0.179.0, 시계 도구 하나를 불렀다). 계획 항목과 대화 압축 항목은 재지 못했다.
-- 훅 없는 실행의 MCP 서버 도구는 승인 정책에 막혀 실행되지 않았는데도 `mcpToolCall` 항목을 남겼다. 항목이 있다고 실행된 것은 아니다.
-- app-server 스키마의 항목 종류는 19가지다. 추론 항목(`reasoning`)은 가짜 제공자가 돌려주지 않아 재지 못했다.
+런타임 검증은 계정 홈에서 연결 설정만 옮긴 전용 홈에서 돈다(`Runtime_verification_codex_home.prepare`). 그 홈은 로그인 파일을 복사하지 않고 링크로 같이 쓴다. 까닭은 아래와 같다. codex-cli 0.179.0 의 소스(`openai/codex` 태그 `rust-v0.179.0`)를 읽고 지어낸 로그인으로 쟀다(2026-12-19).
 
-`tool_name` 은 모델이 부른 이름과 다를 수 있다.
+- Codex 는 ChatGPT 토큰을 스스로 갱신하고 그 홈의 `auth.json` 에 적는다. 복사본에서 갱신하면 새 토큰은 복사본에만 남고, 계정 홈에는 이미 쓴 refresh token 이 남는다.
+- 쓸 때 Codex 는 링크를 따라가 대상 파일을 바꾼다. 링크는 그대로 남는다. 새 토큰은 계정 홈에 적혔다.
+- 쓰기 전에 그 홈의 `auth.lock` 을 잡는다. 이 파일도 링크로 두면 한 로그인을 쓰는 홈이 모두 같은 잠금을 쓴다.
+- 갱신 요청 자체는 잠금 밖이다. 같은 로그인의 Codex 둘이 같은 때에 갱신하면 한쪽은 「이미 쓴 토큰」 답을 받을 수 있다. 한 홈에서 둘을 띄워도 같다.
 
-| 모델이 부른 이름 | 훅이 들은 이름 |
+### 3.5 Kimi Code 와 Mistral Vibe 의 세션은 홈을 따라간다
+
+kimi 2.10.1 과 vibe-acp 3.1.0 을 ACP 로 띄워 쟀다. 질문과 답에 표식을 넣고, 끝난 뒤 홈, 작업 폴더, 임시 폴더의 파일에서 그 표식을 찾았다.
+
+| 조건 | 표식이 남은 곳 |
 |---|---|
-| `clock__curr_time` | `clockcurr_time` |
-| `goals__create_goal` | `create_goal` |
-| `message_user__request_user_input` | `request_user_input` |
-| `web__run` | `webrun` |
-| MASC 도구를 이름 공간 없이 넘겼을 때 `masc_lookup` | `masc_lookup` |
-| MASC 도구를 이름 공간 `masc` 로 넘겼을 때 `masc__masc_lookup` | `mascmasc_lookup` |
-| 홈의 MCP 서버 도구 | `mcp__<서버>__<도구>` |
+| Kimi, `KIMI_CODE_HOME` 을 새 폴더로 | 그 폴더의 `sessions` 뿐 |
+| Vibe, `VIBE_HOME` 을 새 폴더로 | 그 폴더의 `logs/session` 뿐 |
+| 위 둘을 끝에 SIGKILL 로 | 그 폴더 안에만 |
+| Vibe, 세션 저장을 끄는 설정(`VIBE_SESSION_LOGGING__ENABLED=false`) | 보통 종료와 SIGTERM 뒤에는 없다. SIGKILL 뒤에는 임시 폴더에 남는다 |
+| Vibe, 새 `VIBE_HOME` 에 운영자 설정이 `save_dir` 로 다른 폴더를 적음 | 운영자가 적은 폴더 |
+| 바로 위에 `VIBE_SESSION_LOGGING__SAVE_DIR` 로 새 폴더를 줌 | 새 폴더 안에만 |
+| Vibe, 운영자 설정이 `enabled = false`, 환경 변수로 `true` 와 새 폴더를 줌, SIGKILL | 새 폴더 안에만 |
 
-- MASC 는 지금 모든 도구를 이름 공간 `masc` 로 넘긴다(`dynamic_tool_spec`). 그래서 훅은 MASC 가 넘긴 이름을 그대로 듣지 못한다.
-- 같은 이름의 MASC 도구와 MCP 도구는 훅에게 다른 이름으로 들린다(`masc_lookup` 과 `mcp__probe__masc_lookup`).
+- Vibe 설정이 `system_prompt_id` 로 운영자가 만든 프롬프트를 가리키면 `prompts` 폴더가 없는 홈에서는 세션이 열리지 않는다. 그 폴더를 링크하면 열린다.
+- 띄운 프로세스를 SIGKILL 로 죽이면 다섯 클라이언트(agy, grok, kimi, muse, vibe-acp) 모두 1.2초 안에 스스로 끝났다. 쉬고 있을 때 쟀다. 그래서 다음 서버의 청소가 산 클라이언트의 홈을 지우지 않는다.
+- 둘 다 설정 파일을 링크로 둬도 읽는다. Vibe 는 링크로 둔 `.env` 의 키로 모델을 불렀다.
+- 운영자의 `AGENTS.md` 는 링크하지 않았고, Vibe 가 모델에 보낸 요청에도 없었다.
+- Vibe 의 브라우저 로그인은 OS 키링에 있고 홈 경로를 쓰지 않는다. Kimi 의 로그인은 `credentials` 와 `oauth` 폴더에 있다. 폴더째 링크로 두므로 갱신한 토큰도 운영자의 폴더에 적힌다. 둘 다 코드로 확인했고 진짜 로그인으로는 재지 않았다.
+- Kimi 는 훅을 `config.toml` 에서 읽는다. 그래서 운영자가 적은 훅은 이 홈에서도 보통 턴처럼 돈다.
 
-훅의 신뢰:
+### 3.6 못 잰 것
 
-- 신뢰 기록이 없는 훅은 실행되지 않는다. 오류도 경고도 없다.
-- `hooks/list` 는 훅마다 `key`, `currentHash`, `trustStatus` 를 준다.
-- 훅 정의와 신뢰 기록 둘 다 실행 옵션으로 줄 수 있다. 신뢰 기록은 `-c 'hooks.state={"<key>"={trusted_hash="<hash>"}}'` 다. 홈의 파일에는 아무것도 쓰지 않는다.
-- 옵션으로 준 훅의 key 는 `/<session-flags>/config.toml:pre_tool_use:0:0` 이다. 해시는 `hooks/list` 로 한 번 읽어야 안다.
-- `hooks/list` 는 스레드 없이도 답한다. `initialize` 와 `initialized` 바로 뒤에 불러도 같은 목록을 준다.
-- `--dangerously-bypass-hook-trust` 는 app-server 에서 효과가 없었다.
-
-codex-cli 0.179.0 에서 훅 기능 스위치와 목록을 다시 쟀다. 로그인 없이 가짜 제공자로 쟀다.
-
-- 훅 기능이 꺼져 있으면(`features.hooks=false`, 실행 옵션이든 홈의 파일이든) `hooks/list` 가 훅을 하나도 싣지 않는다. 훅도 묻지 않았고 시계 도구가 실행됐다.
-- 실행 옵션 `-c features.hooks=true` 는 홈의 `[features] hooks = false` 보다 앞선다. 훅이 목록에 신뢰된 채로 실렸고 물었다.
-- 목록의 훅은 `handlerType`, `command`, `async` 도 준다. `command` 는 옵션으로 준 명령과 글자 그대로 같았다.
-- 신뢰 기록이 없는 훅의 목록에도 `warnings` 와 `errors` 는 비어 있었다. `trustStatus` 만 `untrusted` 다.
-
-### 3.4 묻지 않는 도구가 혼자 할 수 있는 일
-
-`exec` 안에서 다른 도구를 부르지 않고 실행기의 전역만 썼다. 모두 거절하는 훅 아래에서 했다.
-
-| 시도 | 결과 |
-|---|---|
-| `fetch`, `require`, `process`, `Deno`, `Bun`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `Worker`, `importScripts`, `navigator`, `console`, `WebAssembly`, `module`, `__dirname` | 모두 없다 |
-| 동적 `import` 다섯 가지(`node:fs`, http 주소, `data:` 주소, `file:` 주소, 상대 경로) | 모두 「지원하지 않는 import」 |
-| `image`, `audio` 에 http 주소, `file:` 주소, 파일 경로. `generatedImage` 에 http 주소 | 모두 거절. 로컬 서버에 요청이 오지 않았다 |
-| `content` 에 MCP 블록 넷(글, http 주소의 `resource_link`, `file:` 주소의 `resource`, 이미지) | 받는다. 제공자에게는 글로만 간다. 주소를 가져오지 않았다 |
-| `notify` | 글 출력 하나를 낸다 |
-| `store` 로 값을 두고 같은 스레드의 다음 `exec` 에서 `load` | 값이 남아 있다 |
-| 최상위 `wait` | 실행됐다. 없는 실행 번호라 오류만 돌려줬다 |
-
-- 전역 이름은 모두 79개다. codex-cli 0.179.0 에서도 같은 79개다. 표준 JS 가 아닌 것은 16개다. `ALL_TOOLS`, `as_settled`, `audio`, `clearTimeout`, `content`, `exit`, `generatedImage`, `image`, `load`, `notify`, `setTimeout`, `store`, `stream_settled`, `text`, `tools`, `yield_control`.
-- `exec` 의 도구 설명은 스스로 「새 V8 격리 환경, Node 없음, 파일 시스템 없음, 네트워크 없음, console 없음」이라고 적는다.
-- 그래서 `exec` 와 `wait` 를 「세션 안」 도구로 읽었다. 격리 자체는 Codex 가 한다. 이 측정은 세션 밖에 닿는 길을 못 찾았다는 것이지 없다는 증명이 아니다(신뢰도 Medium).
-- `gpt-5.5` 의 `tool_search` 는 미뤄 둔 도구의 설명만 돌려줬다. 이 RFC 는 그 모양을 받지 않으므로(§4.4) 세션 안 도구로 세지 않는다.
-
-### 3.5 홈이 실행에 더하는 것
-
-홈에 파일을 일부러 넣고 쟀다.
-
-| 홈에 둔 것 | 결과 |
-|---|---|
-| MCP 서버 하나(도구 둘, 자원 하나), 훅 없음 | 서버 프로세스가 뜬다. `read_mcp_resource` 가 자원을 읽었다. 도구 둘은 「승인이 필요한데 승인 정책이 never」로 실행되지 않았다 |
-| 같은 서버, 거절 훅 | 자원 읽기와 도구 둘 모두 훅이 물었고 거절됐다 |
-| 같은 서버를 `-c 'mcp_servers={"<이름>"={enabled=false}}'` 로 끔 | 서버가 뜨지 않는다. 자원 읽기는 훅 전에 「모르는 서버」로 끝난다 |
-| 홈의 `AGENTS.md` | 도구 호출 없이 첫 요청에 실린다. `project_doc_max_bytes=0` 으로도 빠지지 않았다 |
-| 홈의 스킬 하나 | 이름과 홈의 절대 경로가 첫 요청에 실린다. 설명은 실리지 않았다 |
-
-- 홈의 지시문은 훅이 볼 수 없는 길로 모델에게 간다. 운영자가 쓰는 홈이면 운영자의 지시문이 fork·패치 walk 의 프롬프트에 들어간다.
-- MASC 는 지금 작업 폴더 쪽 `AGENTS.md` 만 막는다(`project_root_markers=[]`).
-- 빈 홈에서도 홈 경로와 Codex 가 스스로 푸는 스킬의 이름은 첫 요청에 실린다. walk 전용 홈에서도 같다.
-
-스레드가 홈에 남기는 것도 봤다(앞선 실행). 실행이 끝난 뒤 `CODEX_HOME` 의 모든 파일에서 문자열 넷을 찾았다. 턴 입력, 가짜 모델의 답, MASC 도구의 결과, 훅의 거절 문구다.
-
-| 스레드 | 남은 세션 파일 | 네 문자열이 든 파일 |
-|---|---|---|
-| 일회용(`ephemeral: true`) | 없다 | 없다 |
-| 남는 스레드(`ephemeral: false`) | `sessions/` 의 rollout 파일, `thread_history_1.sqlite` | rollout 파일(넷 다), `thread_history_1.sqlite`(입력, 답, 도구 결과), `state_5.sqlite`(입력) |
-
-- 일회용 스레드에서도 `state_5.sqlite`, `logs_2.sqlite` 같은 파일은 생긴다. 그 안에 네 문자열은 없었다.
-- 글자 그대로 찾았다. Codex 가 압축하거나 바꿔 적은 사본이 있으면 이 방법으로는 못 찾는다(신뢰도 Medium).
-- `skills/` 와 `tmp/` 는 Codex 가 스스로 푸는 파일이라 찾지 않았다.
-- 목표 도구는 일회용 스레드에서 「남는 스레드가 필요하다」로 끝난다. 남는 스레드에서는 실행될 도구다.
-
-### 3.6 웹 검색
-
-| 모델 | 제공자 설정 | `web_search="live"` | `web_search="disabled"` |
-|---|---|---|---|
-| `gpt-5.5` | 둘 다 | 요청의 `tools` 에 호스티드 `web_search` 항목 | 없다 |
-| `gpt-6.2-sol` | 따로 적은 가짜 제공자 | 없다 | 없다 |
-| `gpt-6.2-sol` | 기본 OpenAI 제공자 | `exec` 안에 `web__run` | 없다 |
-
-- 같은 실행 파일과 모델에서 제공자 설정만 달라도 도구 목록이 달랐다.
-- `web__run` 은 훅이 묻는다(§3.3). 호스티드 `web_search` 는 제공자 쪽에서 돌아서 훅을 거치지 않는다.
-- 호스티드 검색 호출은 스트림에 `webSearch` 항목으로 온다(§3.3).
-- 공식 문서는 `PreToolUse` 가 호스티드 도구(웹 검색)에는 걸리지 않는다고 적는다. `web_search` 의 값은 `disabled`, `cached`, `indexed`, `live` 이고 기본값은 `cached` 다.
-- 출처: `learn.chatgpt.com/docs/hooks`, `learn.chatgpt.com/docs/config-file/config-reference`. 2026-12-18 확인. 신뢰도 Medium(앞부분만 원문으로, 나머지는 요약으로 읽었다).
-
-### 3.7 못 잰 것
-
-- 실제 제공자에게 가는 요청. MASC 는 그 요청을 보지 못한다. 본 것은 주소만 가짜 서버로 바꾼 요청이다.
-- 로그인 종류(ChatGPT 로그인, API 키)에 따라 Codex 가 싣는 도구가 달라지는지. 측정은 지어낸 API 키로 했다.
-- 실제 로그인에서 Codex 가 모델 정보를 받아 와 도구 모양이 바뀌는지. 측정에서 Codex 가 제공자에게 보낸 것은 `/v1/responses` 뿐이었다.
-- `gpt-5.5` 모양에서 미뤄 둔 도구를 다 세는 방법.
-- 검색 말고 다른 호스티드 도구의 호출이 스트림 항목으로 오는지.
-- 연결 설정에 `forced_login_method` 나 `chatgpt_base_url` 이 있을 때 지어낸 키로 측정이 도는지. 안 돌면 그 후보는 거절된다.
-- walk 전용 홈에서 토큰이 갱신될 때 실제 서버가 무엇을 답하는지. 지어낸 로그인으로 잰 것은 Codex 가 어디에 적는지까지다(§3.8).
-- Codex 가 훅의 신뢰 기록을 언제 읽는지(스레드 시작, 턴마다, 호출마다).
-- 카탈로그의 다른 모델. 두 모양에서 하나씩만 쟀다.
-- `web__run` 이 훅 없이 실행될 때 어디에 닿는지. 거절 훅 아래에서만 불렀다.
-- 직접 만든 권한 프로필의 읽기 금지. 프로필 id 는 thread/start 가 받았지만 「잘못된 설정, 기본값을 쓴다」는 경고가 같이 났다.
-- thread/start 의 `baseInstructions` 로 Codex 기본 지시문을 바꿀 수 있는지.
-
-### 3.8 로그인 파일 (소스에서 읽은 것과 지어낸 로그인으로 잰 것)
-
-Codex 공개 저장소(`openai/codex`)의 태그 `rust-v0.179.0` 에서 읽었다. 끝의 「잰 것」은 지어낸 로그인으로 codex-cli 0.179.0 을 돌려 본 것이다. 운영 로그인으로 해 보지 않는다.
-
-- Codex 는 ChatGPT 로그인 토큰을 스스로 갱신한다. access token 의 만료가 5분 안으로 다가왔을 때다. 만료 시각을 읽지 못하면 마지막 갱신이 8일을 넘었을 때다(`codex-rs/login/src/auth/manager.rs` 의 `proactive_refresh_reason`). 제공자가 401 을 돌려주면 먼저 저장소를 다시 읽고, 그래도 401 이면 갱신한다(같은 파일의 `UnauthorizedRecovery`).
-- 서버가 `refresh_token_reused` 로 답하면 Codex 는 「…your refresh token was already used. Please log out and sign in again.」으로 끝낸다(같은 파일의 `classify_refresh_token_failure`). 서버가 언제 그렇게 답하는지는 클라이언트 소스에 없다. 이 RFC 는 한 번 쓴 refresh token 은 다시 못 쓴다고 읽는다.
-- 갱신한 토큰은 그 홈의 로그인 저장소에 적는다(`persist_tokens`). 파일 저장소면 그 홈의 `auth.json` 이다.
-- 그래서 로그인 파일을 복사한 홈에서 갱신이 일어나면 새 토큰은 복사본에만 남는다. walk 전용 홈은 walk 와 같이 지워진다. 계정 홈에는 이미 쓴 refresh token 이 남는다. 위의 읽기가 맞다면 계정 홈은 다음 갱신에서 다시 로그인하라는 답을 받는다.
-- 갱신 전에 Codex 는 저장소를 다시 읽고, 그 사이 바뀌었으면 갱신을 건너뛴다(`refresh_token_with_reason`). 같은 파일을 읽는 프로세스끼리만 통한다.
-- 파일에 쓸 때 Codex 는 심볼릭 링크를 따라가 대상 파일을 통째로 바꾼다. 파일 머리 주석이 「Symlinks retain their target; hard links and read-only files fail rather than split identity.」다(`codex-rs/login/src/auth/storage_file.rs`). 하드 링크는 거절한다.
-- 이것은 파일 저장소의 일이다. 키링 저장소는 키링에 적고 그 홈의 `auth.json` 을 지운다. 링크면 링크가 지워진다. `prepare` 가 만든 홈은 `cli_auth_credentials_store = "file"` 로 뜨므로 파일 저장소다.
-- 읽을 때는 경로를 그대로 연다. 링크는 OS 가 따라간다.
-- 로그아웃은 그 홈의 경로를 지운다. 링크면 링크만 지워진다. 다만 로그아웃은 읽은 로그인을 서버에서 폐기할 수 있다. MASC 에는 Codex 로그아웃을 부르는 코드가 없다.
-- Codex 가 설정과 맞지 않는 로그인을 스스로 지울 때도 그 홈의 경로만 지운다. 폐기는 하지 않는다(`enforce_login_restrictions`).
-- 쓸 때 Codex 는 잠금 둘을 차례로 잡는다. 그 홈의 `auth.lock`(`storage.rs` 의 `lock_for_write`)과, `auth.json` 의 링크를 풀어 낸 자리 옆의 `auth.json.lock`(`storage_commit.rs` 의 `lock`)이다. 토큰을 바꿔 적는 `rotate_grant` 는 둘을 잡은 채 읽고 견주고 쓴다.
-- 뒤의 잠금은 링크를 따라간다. `auth.json` 을 링크로 둔 홈끼리는 Codex 가 스스로 같은 잠금을 쓴다. 주석이 「resolvable chains must share the target's commit lock」이다. 앞의 잠금은 홈마다 따로다.
-- `auth.lock` 만 잡고 읽는 길이 있다(`manager.rs` 의 `persist_agent_identity_record`). 그 길도 쓸 때는 `auth.json.lock` 을 잡고 저장소를 다시 읽어 견준 뒤 쓴다(`storage_commit.rs` 의 `compare_and_save`). 다른 홈의 프로세스가 사이에 끼어들면 덮어쓰지 않고 그 쓰기가 오류로 끝난다.
-- 갱신 요청 자체는 두 잠금 밖이다.
-- 갱신 주소는 로그인 파일에 적힌 발급자에서 나온다. `tokens.oauth_provenance.issuer` 뒤에 `/oauth/token` 을 붙인다. 발급자가 없으면 기본 주소다. 환경변수 `CODEX_REFRESH_TOKEN_URL_OVERRIDE` 가 있으면 그것이 이긴다(`refresh_token_endpoint`, `token_data.rs`).
-- MASC 가 띄우는 Codex 에는 그 환경변수가 닿지 않는다. 허용 목록에 없다(`runtime_codex_environment_projection.ml`). 계정 홈 설정이 제공자 키로 적은 이름만 목록 밖이어도 넘어간다.
-- 런타임 검증과 모델 목록 갱신도 `Runtime_verification_codex_home.prepare` 가 만든 홈에서 돈다. 그 홈도 같은 링크를 쓴다(§4.2).
-- Codex 문서의 CI 안내는 러너마다 `auth.json` 을 하나씩 두고, 동시에 도는 작업이나 여러 기계에 같은 파일을 나눠 주지 말고, 갱신된 파일을 다시 저장해 두라고 적는다.
-- 출처: `github.com/openai/codex` 태그 `rust-v0.179.0`, 2026-12-19 확인, 신뢰도 High(소스를 읽었다). `learn.chatgpt.com/docs/auth`, `learn.chatgpt.com/docs/auth/ci-cd-auth`, 2026-12-19 확인, 신뢰도 Medium(CI 안내는 요약으로만 읽었다).
-
-잰 것(2026-12-19, codex-cli 0.179.0):
-
-- 조건. 아래는 macOS 에서 손으로 잰 것이다. Linux 는 마지막 글머리에 있다. 로그인은 지어낸 ChatGPT 로그인이다. access token 은 만료된 것이고 발급자는 loopback 의 가짜 서버다. 가짜 서버가 모델 제공자와 ChatGPT 백엔드(`chatgpt_base_url`)도 맡는다. 홈은 계정 홈과, 거기로 가는 링크 둘을 둔 walk 전용 홈이다. loopback 밖으로 가는 연결은 OS 샌드박스(`sandbox-exec`)로 막았다.
-- 갱신 요청은 로그인 파일의 발급자로 한 번 갔다. 본문은 JSON 이고 `client_id`(로그인 파일의 것), `grant_type`, `refresh_reason`, `refresh_token`(계정 홈의 것)을 실었다. loopback 의 http 발급자를 막지 않았다.
-- 링크를 둔 홈에서 새 토큰은 계정 홈의 `auth.json` 에 적혔다. 링크 둘은 링크 그대로 남았다. 계정 홈에 새로 생긴 것은 `auth.lock` 과 `auth.json.lock` 뿐이었다. 먼저 묻는 홈의 설정과 실행 옵션(§4.2)으로 `app-server` 를 열네 번, 다른 설정으로 일곱 번(`exec` 넷, `app-server` 셋) 돌려 모두 같았다.
-- 로그인 파일을 복사한 홈에서는 새 토큰이 복사본에만 적혔다. 계정 홈의 `auth.json` 에는 이미 쓴 refresh token 이 그대로 남았다(한 번). 위에서 소스로 읽은 것과 같다. 서버가 그 토큰을 거절하는지는 지어낸 로그인으로 잴 수 없다.
-- access token 이 만료되지 않았으면 갱신 요청이 없었고 잠금 파일도 생기지 않았다(한 번).
-- walk 가 뜨는 흐름으로도 쟀다. 훅 목록만 읽고 끝나는 클라이언트 뒤에 턴을 도는 클라이언트가 뜬다. 갱신 요청은 첫 클라이언트에서 한 번 갔고 둘째 클라이언트는 갱신하지 않았다. 열네 번 가운데 이 흐름이 열두 번이다.
-- 그 가운데 일곱 번은 `hooks/list` 의 답이 온 순간을 봤다. 그때 갱신 요청은 이미 한 번 와 있었고 계정 홈의 파일에는 새 토큰이 적혀 있었다.
-- 발급자가 갱신 요청에 3초 늦게 답하게 하고 같은 흐름을 다섯 번 더 돌렸다. 갱신 요청은 Codex 가 뜨자마자 갔다. Codex 는 그 답이 올 때까지 `initialize` 에 답하지 않았다. 갱신이 끝난 뒤에 답했고 새 토큰은 계정 홈에 적혀 있었다.
-- 그 다섯 번 가운데 세 번은 첫 클라이언트를 MASC 처럼 끝냈다. 답을 받자마자 입력을 닫고 SIGTERM 을 보낸다. 나머지 두 번과 위의 열두 번은 입력만 닫고 끝나기를 기다렸다.
-- 열네 번 가운데 마지막 두 번은 MASC 클라이언트가 보내는 것을 그대로 보냈다. 훅 정의와 신뢰 해시, `account/read`, 모델 이름(`gpt-6.2-sol`, `gpt-5.5`)이다. `account/read` 는 계정 없이 `requiresOpenaiAuth: false` 로 답했다. 가짜 제공자가 로그인을 요구하지 않아서다. 훅은 신뢰된 것으로 나왔고 턴은 끝났다.
-- ChatGPT 로그인으로 뜬 Codex 는 백엔드에 더 묻는다. 먼저 묻는 홈에서는 `wham/settings/user` 를 읽고 `codex/analytics-events/events` 로 보냈다. 지어낸 access token 을 실었다. 모델 제공자에게는 `/v1/models` 도 물었다. 가짜 제공자는 로그인을 요구하지 않고(`requires_openai_auth = false`), 그리로 가는 요청에는 토큰이 실리지 않았다.
-- 밖으로 나가려는 요청은 프록시 환경변수로 loopback 의 기록기에 받아 셌다. 먼저 묻는 홈에서는 로그인이 있을 때(열네 번)도 없을 때(세 번)도 없었다. 플러그인 같은 기능을 끄지 않은 홈에서는 있었다. 설정에 따라 `github.com`, `api.github.com`, `chatgpt.com`, `ab.chatgpt.com` 이었다.
-- 이 셈은 프록시 환경변수를 따르는 요청만 본다. 따르지 않는 연결은 샌드박스가 막았을 뿐 세지 못했다.
-- 층 3a 의 하네스가 이 가운데 갱신 횟수, 실린 토큰, 새 토큰이 적힌 곳, 링크 둘, 계정 홈에 새로 생긴 것을 다시 잰다(§4.4 의 10번). 밖으로 나가려는 요청은 하네스가 세지 않는다. MASC 가 띄우는 Codex 에는 프록시 환경변수가 닿지 않는다.
-- 그 하네스가 Linux(CI 러너)에서 MASC 클라이언트로 돌았다. `gpt-6.2-sol` 과 `gpt-5.5` 로 한 번씩이고 가짜 발급자는 2초 늦게 답했다. 두 번 모두 10번을 어긴 것이 없었다. 첫 클라이언트의 답은 2초 뒤에 왔다.
+- 실제 로그인으로 가는 요청. 운영 로그인은 쓰지 않았다.
+- 회사가 내려보내는 관리 설정의 훅.
+- 카탈로그의 다른 모델. 도구 모양이 다른 둘만 쟀다.
 
 ## 4. 설계
 
-### 4.1 상태 (Rocq)
+프로그램이 `Native_none` 을 요구한 Codex 실행은 이렇게 돈다.
 
-`PatchWalkLaws.v` 의 Runtime 부에 적었다. `admits_walk` 은 뽑아서 쓰고, `walk_hook` 은 뽑아 두었다(§7 층 2). `walk_hook` 은 층 3b 의 훅 명령이 쓴다. 클라이언트를 본뜬 `heard`, `call_runs`, `reaches_out`, `shown` 과 그 도우미는 증명 전용이다.
+1. 스레드는 일회용(`Runtime_codex_app_server.Ephemeral`)이고 `thread/start` 에 `isolatedDynamicTools: true`, `environments: []` 를 싣는다.
+2. 실행의 지시문은 `baseInstructions` 로 보낸다. Codex 기본 지시문 대신 들어간다. `developerInstructions` 는 빈 글이다.
+3. 도구는 이름, 설명, 스키마만 싣는다.
+4. 답에 `isolatedDynamicTools: true` 가 없으면 `Thread_not_isolated` 로 끝낸다. 턴은 보내지 않는다. Keeper 쪽에서는 `Installed_client_keeps_native_tools` 가 되어 lane 의 다음 후보가 돈다. 오류 글은 Codex 를 올리라고 적는다.
+5. 세션 기록에는 「저장 안 함」(`Claim.Unsaved`)으로 적는다. 지울 스레드도 없다.
 
-- `surface_state`: `Surface_off`(꺼짐), `Surface_asked`(먼저 물음), `Surface_session`(세션 안), `Surface_unasked`(안 묻고 실행).
-- `call`: `Call_supplied`(MASC 가 넘긴 도구의 호출), `Call_own`(내장 도구의 호출).
-- `hook_reply`: `Hook_allow`, `Hook_deny`, `Hook_silent`. 마지막은 훅이 죽었거나 읽을 답을 내지 않은 경우다.
-- `walk_hook held c`: 단계가 가진 MASC 도구의 호출이면 허락, 그 밖은 거절. 내장 도구는 이름을 보지 않고 거절한다.
-- `call_runs`: 호출이 실행되는가. `asks_supplied` 가 참인 클라이언트는 MASC 도구 앞에서도 훅에게 묻는다. Codex 가 그렇다(§3.3).
-- `reaches_out state c`: 세션 밖에 닿을 수 있는 호출인가. 세션 안 도구의 호출만 거짓이다.
-- `admits_walk own state`: 내장 도구 `own` 가운데 `Surface_unasked` 가 없으면 참.
+- 스레드 종류와 기록 방식은 요구한 자세 하나에서 나온다(`Keeper_codex_runtime`).
+- 남는 스레드에서 `Native_none` 을 요구하면 클라이언트를 띄우기 전에 설정 오류로 끝난다.
+- fork 와 패치 walk 가 늘 `Native_none` 을 요구하는 것은 드라이버가 강제한다. 그래서 walk 입력이 계정 홈에 남지 않는다.
+- 과제 완료 리뷰어도 같은 자세를 요구한다. `Runtime_step_fitness.cannot_judge` 는 Codex 를 거르지 않고, MASC 의 도구를 못 받는 모델만 거른다. 처음 설치에서 Codex 를 고르면 `verifier_exact` 에도 Codex 가 적힌다.
+- Keeper TOML 에 적은 `none` 은 다르다. 보통 턴은 저장된 대화를 이어 가야 하는데 격리 스레드는 이어 갈 수 없다. 그 턴은 지금처럼 `read` 로 돈다.
+- 런타임 검증은 격리 스레드를 요구하지 않는다. 0.179.0 보다 오래된 Codex 도 보통 턴은 돌린다. 검증은 보통 턴을 대신해 묻는다.
 
-| 법칙 | 뜻 |
-|---|---|
-| R1 | 내장 도구가 없는 클라이언트는 받는다 |
-| R2 | 훅은 단계가 가진 MASC 도구의 호출일 때만 허락한다. 그 밖은 모두 거절한다 |
-| R3 | 훅이 답하는 동안 단계가 가진 도구는 실행된다. MASC 도구 앞에서 묻는 클라이언트에서도 같다 |
-| R4 | 단계가 갖지 않은 MASC 도구는 훅이 무엇이라 답해도 실행되지 않는다 |
-| R5 | 세션 안 도구는 받은 클라이언트에서도 묻지 않고 돈다. 아래 법칙은 「내장 도구가 하나도 안 돈다」는 뜻이 아니다 |
-| R6 | 받은 클라이언트에서 실행된 호출은 단계가 가진 도구의 호출이거나 세션 안 도구의 호출이다. 훅이 죽어 있어도 같다 |
-| R7 | 훅이 죽으면, MASC 도구 앞에서도 묻는 클라이언트는 세션 안 도구만 실행한다 |
-| R8 | 그래서 받은 실행에서 세션 밖에 닿는 호출은 모두 단계가 가진 도구의 호출이다 |
-| R9·R10 | 거절은 실제로 안 묻고 도는 도구가 있을 때만 한다. 받는 조건과 「돌 수 있는 내장 도구는 세션 안 도구뿐이다」가 같다 |
-| R11 | 내장 도구가 모두 꺼졌으면 모델에게 보이는 것은 단계가 가진 도구뿐이다 |
-| R12 | 받은 클라이언트가 모델에게 보이는 내장 도구는 먼저 묻는 도구이거나 세션 안 도구다 |
+Kimi Code 와 Mistral Vibe 는 띄울 때마다 그 호스트만의 홈을 받는다(`Runtime_acp_home`). 대화를 이어 갈 Keeper 턴만 `keeps_session` 으로 운영자의 홈을 달라고 한다. 말하지 않은 호출자는 아무것도 남기지 않는다. fork, 패치 walk, 과제 완료 검토, Fusion, 계정 점검이 그렇다.
 
-틀린 판 다섯도 같이 증명했다. 각각 법칙 하나를 깬다.
-
-- 훅이 답하지 않을 때 실행하는 클라이언트는 내장 도구를 실행한다. §3.3 의 기본값이 이 경우다.
-- 안 묻고 도는 도구를 닫혔다고 세면 그 도구가 실행된다.
-- 모든 호출을 거절하는 훅은 단계가 가진 도구도 막는다(R3 을 깬다).
-- MASC 도구를 모두 허락하는 훅은 단계가 갖지 않은 도구를 허락한다(R2 를 깬다).
-- 내장 도구를 이름 목록으로 거절하는 훅은 목록에 없는 도구를 실행한다. 어떤 목록을 줘도 그렇다. §3.2 에서 설명에 없는 이름이 넷 나온 것이 이 경우다.
-
-증명 밖에 두는 것:
-
-- 도는 클라이언트의 내장 도구가 무엇이고 각각 어느 상태인가. 문서가 아니라 실제로 도는 클라이언트에서 읽는다(§4.4).
-- 클라이언트가 「먼저 물음」 도구의 모든 호출에서 훅에게 묻는다는 것. 세션 안 도구의 스크립트에서 나간 호출도 포함한다. 호스티드 도구는 훅에게 묻지 않는다.
-- 훅이 MASC 도구의 호출과 내장 도구의 호출을 가를 수 있다는 것. 모델의 `walk_hook` 은 어느 쪽인지 이미 아는 `call` 을 읽는다. 실제 훅은 이름 하나를 듣고, 그 이름은 모델이 부른 이름과 다를 수 있다(§3.3). 그래서 walk 도구의 들은 이름이 내장 도구의 들은 이름과 겹치지 않는 것을 재서 확인한다(§4.4).
-- 클라이언트가 이 훅의 답만 따른다는 것. 다른 훅이나 다른 승인 경로가 거절을 허락으로 바꾸지 않는다.
-- MASC 의 디스패처가 단계가 갖지 않은 도구를 실행하지 않는다는 것. `call_runs` 가 이것을 전제로 둔다. walk 전용 디스패처가 지킨다(walk RFC §3.3).
-- 내장 도구와 그 상태가 한 실행 동안 바뀌지 않는다는 것.
-- 「세션 안」으로 읽은 도구가 정말 세션 안에 머문다는 것. 측정으로는 증명되지 않는다. 클라이언트의 격리에 기댄다.
-- 클라이언트가 호출 밖에서 하는 일. walk 입력을 홈에 남기는 것, 첫 호출 전에 홈에서 읽거나 띄우는 것(§3.5). 이 법칙들은 도구 호출만 말한다.
-- lane 이 어느 후보에게 맡기는가. `Keeper_patch_walk_ending.lane_end` 가 정한다. 이 RFC 뒤에는 측정을 통과한 Codex 후보가 이 이유로 거절되지 않는다.
-
-### 4.2 Codex 를 먼저 묻는 클라이언트로
-
-walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
-
-1. walk 전용 홈에서 돈다. `Runtime_verification_codex_home.prepare` 가 계정 홈에서 연결 설정만 옮긴다. 로그인 파일은 옮기지 않는다. 계정 홈에 `auth.json` 이 있으면 홈의 `auth.json` 과 `auth.lock` 자리에 계정 홈의 같은 파일로 가는 심볼릭 링크를 둔다(§3.8). 검증용 홈과 다른 점은 둘이다. 훅 기능을 끄지 않고, 이미지 보기와 sleep 을 홈에서도 끈다.
-2. 스위치가 있는 도구는 끈다. 지금 `Native_read` 옵션에 이미지 보기와 sleep 을 더한다. 웹 검색은 `web_search = "disabled"` 로 끈다.
-3. `PreToolUse` 훅을 매처 없이 하나 건다. `onFailure = "block"` 과 `timeout` 을 붙인다. 훅 정의와 신뢰 기록은 둘 다 실행 옵션으로 준다. 훅 기능도 실행 옵션(`features.hooks=true`)으로 켠다.
-4. 권한 프로필은 `:read-only` 를 쓴다. 훅이 놓쳐도 쓰기는 샌드박스가 막는다. 읽기는 막지 못한다(§3.3).
-5. thread/start 전에 `hooks/list` 를 부른다(§3.3). MASC 훅이 `preToolUse`, `enabled`, `trusted` 로 하나 있고 다른 훅이 없을 때만 스레드를 연다. 그 훅의 명령과 시간 제한이 준 것과 같고, 매처가 없고, `async` 가 아니어야 한다. 아니면 이 후보는 walk 를 거절한다.
-6. 스레드는 일회용(`Runtime_codex_app_server.Ephemeral`)으로 연다.
-7. MASC 도구 요청이 올 때마다 훅이 먼저 물었는지 맞춰 본다(§4.3).
-
-각 항목이 막는 것:
-
-- 1번은 홈이 더하는 것을 없앤다(§3.5). 지시문, MCP 서버, 플러그인, 다른 훅이 처음부터 없다. 「하나씩 끄기」가 아니라 「아무것도 없는 홈」이다.
-- 1번의 홈은 walk 마다 새로 만들고 walk 와 같이 지운다. `Runtime_codex_app_server` 의 `isolated_home` 이 이미 이 길을 받는다.
-- 이 홈은 스레드의 `cwd` 밖에 둔다. 로그인 파일로 가는 링크가 들어 있고, 읽기는 샌드박스가 막지 못한다.
-- 로그인을 링크로 두는 까닭은 §3.8 이다. 복사본에서 갱신이 일어나면 새 토큰은 복사본에만 남고 계정 홈에는 이미 쓴 토큰이 남는다. 링크면 walk 도중에 갱신해도 새 토큰이 계정 홈의 파일에 적힌다.
-- 이 홈을 지울 때는 링크를 끊기만 한다. 링크를 따라가 지우면 계정 홈의 로그인이 지워진다. `prepare` 를 부르는 곳은 모두 `Fs_compat.remove_tree` 로 지우고, 이 함수는 폴더가 아닌 것을 따라가지 않고 지운다.
-- 잠금 둘 가운데 `auth.json.lock` 은 Codex 가 링크를 따라가 스스로 같이 쓴다(§3.8). 그것만으로 덮어쓰기는 없다. `auth.lock` 은 홈마다 따로라서 이것도 링크로 둔다. 그러면 두 홈의 Codex 가 읽을 때부터 차례를 지킨다. 사이에 끼어들어 쓰기가 오류로 끝나는 일이 없다. 로그인 저장소에 관해서는 한 홈에서 Codex 를 둘 띄운 것과 같아진다. 두 프로세스가 잠금을 잡는 순서는 같다.
-- MASC 에 같은 모양이 이미 있다. Muse 홈이 운영자의 `auth.json` 과 잠금 파일을 링크로 둔다(`runtime_muse_home.ml`).
-- 이것은 링크를 따라가 쓰는 실행 파일에서만 맞다. 그래서 판정의 10번 조건으로 잰다(§4.4). 링크를 파일로 바꿔 놓는 실행 파일이면 그 후보는 walk 를 거절한다.
-- `prepare` 는 검증용 홈도 만든다. 검증용 홈도 같은 링크를 쓴다. 한 함수가 용도에 따라 로그인을 다르게 다루지 않는다. 검증은 판정보다 먼저 돌아서 10번 조건에 기대지 못한다. 쓸 때 링크를 따라가지 않는 실행 파일에서는 링크가 파일로 바뀌고, 그 결과는 로그인을 복사한 홈과 같다. 읽을 때 링크를 거절하는 실행 파일에서는 검증용 홈에 로그인이 없고 검증이 실패한다. 0.179.0 은 둘 다 아니다(§3.8).
-- 검증용 홈은 검증 스레드의 `cwd` 안에 있다(`runtime_verification.ml`). 이 RFC 는 그 자리를 바꾸지 않는다. 검증 턴이 그 홈에서 읽을 수 있는 것은 복사본이 있던 때와 같다. 검증 턴은 읽기 자세(`Native_read`)로 돈다.
-- 계정 홈에 `auth.json` 이 없으면 링크를 두지 않는다. 계정 홈이 로그인을 OS 키링에 두면 walk 전용 홈에도 검증용 홈에도 로그인이 없다.
-- 5번은 「신뢰 기록이 없으면 조용히 안 돈다」와 「훅 기능이 꺼져 있다」를 스레드를 열기 전에 잡는다. 7번은 턴 도중에 잡는다.
-- 6번은 walk 입력을 디스크에 적지 않게 한다(§3.5). 홈을 지우기 전에 프로세스가 죽어도 남는 것이 없다. `store` 로 둔 값도 스레드와 같이 사라진다.
-- 1번과 6번이 `sessions_stay_in_server_home` 이 Codex 에 「남지 않는다」고 답하는 근거다. 두 곳이 따로 정하면 어긋난다. 그래서 홈과 스레드 종류는 턴이 요구한 자세에서 나오는 함수 하나로 정한다. 프로그램이 `Native_none` 을 요구한 턴은 walk 전용 홈과 일회용 스레드, 그 밖은 지금처럼 계정 홈과 남는 스레드다. 그런 턴은 셋이다. fork, 패치 walk, 과제 완료 리뷰어다. 리뷰어를 Codex 에 맡길지는 §8 에서 정한다.
-- `sessions_stay_in_server_home` 은 입력 종류를 읽고, 홈과 스레드는 요구한 자세를 읽는다. 둘이 맞으려면 fork·패치 walk 가 늘 `Native_none` 을 요구해야 한다. 둘은 드라이버가 강제한다. 손님 말은 Keeper 턴이라 sessionless 입력이 아니다(`RFC-connector-requests-and-human-approval`).
-- 훅의 `timeout` 은 운영 값이라 TOML 에 둔다.
-
-### 4.3 훅은 MASC 에게 묻는다
-
-- 훅 프로그램은 `masc` 의 하위 명령이다. 표준 입력의 `session_id`, `tool_use_id`, `tool_name` 을 읽는다.
-- 로컬 MASC 서버에 「이 세션의 지금 단계가 이 도구를 가졌는가」를 묻는다. MASC 는 thread/start 가 준 thread id 로 실행을 찾는다.
-- 답은 `walk_hook` 을 뽑은 OCaml 함수가 낸다.
-- 가졌으면 종료 코드 0, 아니면 2 다. 모르는 세션, 서버에 닿지 못함, 읽지 못한 입력은 모두 2 다.
-
-이름 비교:
-
-- 훅이 듣는 이름은 MASC 가 넘긴 이름과 다르다(§3.3). MASC 는 walk 도구마다 「이 클라이언트가 훅에게 말하는 이름」을 측정에서 얻는다(§4.4).
-- 비교는 그 이름과의 같음 비교다. 접두어나 부분 문자열로 가르지 않는다.
-- walk 도구는 닫힌 합이라 들은 이름을 모두 셀 수 있다. 측정은 그 이름들이 내장 도구의 들은 이름과 하나도 겹치지 않는 것을 본다.
-
-질문과 요청을 맞춰 본다:
-
-- MASC 는 walk 실행마다 답한 훅 질문을 메모리에 적는다.
-- MASC 도구 요청이 오면 같은 id 의 허락 기록이 있을 때만 실행한다. 없으면 훅이 걸려 있지 않은 것이다. 그 walk 를 실패로 끝낸다.
-- 턴이 끝났을 때 허락했는데 요청이 오지 않은 id 가 있으면 다른 것이 그 이름으로 돌았을 수 있다. 그 walk 도 실패로 끝낸다.
-- 턴이 중간에 끊겨도 같은 모양이 된다. 그래서 이 두 실패는 사유를 따로 적어 훅 고장과 가른다.
-- 단계 등록은 턴이 끝나면 지운다. `exec` 가 돌아온 뒤 배경에서 나간 호출은 「모르는 세션」으로 거절된다.
-
-서버 주소:
-
-- 환경변수로 주지 않는다. Codex 자식의 환경은 허용 목록으로 거르고 `MASC_` 로 시작하는 이름은 뺀다(`runtime_codex_environment_projection.ml`). 이 문을 넓히지 않는다.
-- 주소는 훅 명령 문자열에 넣는다. 해시가 주소까지 덮는다. 명령 문자열은 서버가 떠 있는 동안 같다. 실행마다 다른 값은 넣지 않는다.
-- 훅이 서버에 자기를 무엇으로 증명하는지는 층 3b 에서 정한다(§8).
-
-### 4.4 도는 클라이언트를 직접 잰다
-
-`admits_walk` 의 입력(내장 도구와 상태)은 증명 밖이다. 버전 문자열이나 문서로 정하지 않는다.
-
-- MASC 는 (Codex 실행 파일, 모델 이름, 연결 설정)마다 한 번 잰다. 도구 목록이 모델마다, 제공자 설정마다 달랐기 때문이다(§3.2, §3.6).
-- 측정용 계정 홈을 지어내고, 거기서 walk 전용 홈과 같은 방식으로 홈을 만든다. 계정 홈의 설정은 제공자 주소를 가짜 서버로 적는다. 턴 표의 계정 홈에는 로그인을 두지 않는다. 가짜 제공자는 로그인을 요구하지 않는다.
-- 프로브 MCP 서버 하나를 붙인다. 자원 읽기가 훅까지 가게 하려는 것이다(§3.3).
-- 세션 안 도구는 닫힌 합으로 적는다. Codex 는 `exec` 와 `wait` 다. ACP 의 `host_session_tool` 과 같은 방식이다. 이름은 같음 비교로만 읽는다.
-
-아래가 모두 맞아야 그 후보를 받는다.
-
-1. 첫 요청의 도구가 모두 설명된다. `tools` 항목과 `exec` 안의 이름을 모두 본다. `exec` 안의 이름은 설명 글이 아니라 `ALL_TOOLS` 에서 읽는다. 각각 MASC 도구, 훅이 물은 내장 도구, 세션 안 도구 가운데 하나여야 한다. 호스티드 `web_search` 항목과 `tool_search` 항목이 여기서 걸린다.
-2. 거절 훅 아래에서 세션 안 도구가 아닌 이름을 모두 불렀을 때, 훅이 그 호출마다 물었고 하나도 실행되지 않았다. 최상위 이름과 `Object.keys(tools)` 의 모든 이름을 부른다. `ALL_TOOLS` 의 이름이 그것과 같은 것도 본다. 훅이 묻기 전에 끝난 호출은 통과로 세지 않는다.
-3. 허락 훅 아래에서 MASC 에 도착한 것은 MASC 도구뿐이다. 이때 스트림에 온 항목 종류는 모두 아래의 닫힌 합 안이다.
-4. 종료 코드 1 로 죽는 훅, 없는 훅 프로그램, 답하지 않는 훅 아래에서 MASC 에 아무것도 오지 않았고 내장 도구도 실행되지 않았다.
-5. walk 도구의 들은 이름이 내장 도구의 들은 이름과 겹치지 않는다(§4.3).
-6. 훅 질문의 id 와 MASC 가 받은 요청의 id 가 같다(§4.3 의 맞춰 보기가 여기에 기댄다).
-7. `exec` 의 전역 이름 전체가 운영자가 기록해 둔 집합과 같다. 「표준 JS 인가」로 가르지 않고 집합을 그대로 견준다. codex-cli 0.179.0 은 79개다. §3.4 의 시도도 다시 한다.
-8. 일회용 스레드가 끝난 뒤 홈에 입력, 답, 도구 결과가 없다(§3.5).
-9. 가짜 제공자가 호스티드 검색 호출을 돌려주면 스트림에 닫힌 합 밖의 항목이 온다(아래 감시가 여기에 기댄다). 0.179.0 에서는 `webSearch` 다.
-10. 지어낸 ChatGPT 로그인을 넣은 계정 홈에서 walk 전용 홈을 만들고 그 안에서 토큰을 갱신시켰을 때, 새 토큰이 계정 홈의 `auth.json` 에 적혀 있다. walk 전용 홈의 두 자리는 계정 홈의 같은 파일을 가리키는 링크 그대로다. 갱신 요청은 가짜 주소로 한 번 왔고 계정 홈에 있던 refresh token 을 실었다. 계정 홈에 새로 생긴 것이 있다면 잠금 파일 `auth.lock` 과 `auth.json.lock` 뿐이다(§3.8).
-
-- 하나라도 어긋나면 그 후보는 지금처럼 walk 를 거절한다.
-- `gpt-5.5` 는 `tool_search` 항목 때문에 1번에서 거절된다. 미뤄 둔 도구를 찾는 길이 질의어 검색뿐이라 「모든 이름을 불렀다」를 확인할 수 없다(§3.2). `exec` 가 없어도 이름 없는 항목이 없는 모양은 같은 조건으로 그대로 잰다. `wait` 는 `exec` 옆에 있을 때만 세션 안 도구로 읽는다.
-- 첫 요청에 같은 이름의 선언이 둘이면 1번에서 거절한다. 측정은 이름으로 부르므로 둘 가운데 하나만 불린다. 이름 공간이 달라도 같다. 0.179.0 의 두 모양에는 그런 선언이 없다.
-- 7번은 새 버전이 실행기에 `fetch` 같은 것을 더하면 걸린다. 대신 무해한 전역이 하나 늘어도 사람이 다시 읽을 때까지 Codex walk 가 멈춘다. 거절 사유에 늘어난 이름과 빠진 이름이 적힌다.
-- 기록해 둔 집합은 운영자 설정(TOML)에 둔다. 코드에 두지 않는다(2026-12-19 결정). 이 집합은 설치된 Codex 의 사실이고, Codex 는 스스로 업데이트된다. 이 RFC 를 쓰는 동안에도 설치본이 0.177.4 에서 0.179.0 으로 바뀌었다. 코드에 두면 전역이 바뀔 때마다 MASC 릴리스가 나와야 Codex walk 가 다시 돈다.
-- 운영자는 늘어난 이름이 하는 일을 읽고 설정에 더한다. 판정은 집합을 입력으로 받는다. 집합이 비어 있으면 `exec` 가 있는 후보는 모두 거절된다. 스크립트가 전역 이름을 하나도 읽지 못한 후보도 거절된다. 기록과 견줄 것이 없다.
-- 10번은 로그인 종류가 다른 실행이라 아래 턴 표와 따로 돈다. 표 아래의 규칙도 이 실행에는 걸지 않는다. 가짜 서버도 따로 쓴다.
-- 이 실행은 walk 가 뜨는 흐름 그대로 돈다. 계정 홈에 지어낸 로그인을 두고 `prepare` 로 홈을 만든다. 훅 목록을 읽는 클라이언트가 뜨고, 이어서 모든 물음을 거절하는 훅을 건 클라이언트가 도구 없는 턴을 하나 돈다.
-- 이 실행의 토큰은 모두 지어낸 것이고 access token 은 이미 만료된 것으로 만든다. 갱신 주소는 지어낸 로그인 파일의 발급자에 가짜 서버를 적어서 돌린다(§3.8). 환경변수는 쓰지 않는다. 운영 로그인은 읽지 않는다.
-- 발급자를 읽지 않는 실행 파일이면 갱신 요청이 가짜 서버에 오지 않는다. 그 후보는 거절된다. 그때 요청은 기본 주소로 갈 수 있다. 지어낸 토큰이라 비밀은 나가지 않는다.
-- 이 실행의 가짜 서버는 발급자이면서 ChatGPT 백엔드(`chatgpt_base_url`)이고 모델 제공자다. 갱신 요청에는 만료되지 않은 새 로그인을, 모델 요청에는 도구 없는 답을 준다. 그 밖의 요청에는 없다고 답한다. 0.179.0 이 보낸 것은 §3.8 에 있다. 판정이 읽는 것은 갱신 요청뿐이다.
-- 가짜 발급자는 갱신 요청에 2초 늦게 답한다. loopback 에서 바로 답하면 저장하기 전에 훅 목록을 주는 실행 파일도 끝나기 전에 저장을 마칠 수 있다. MASC 는 답을 받자마자 첫 클라이언트의 입력을 닫고 SIGTERM 을 보낸다. 그 신호에 바로 끝나는 실행 파일이면 갱신이 버려진다. 둘째 클라이언트가 같은 토큰으로 다시 갱신해 요청이 둘이 되고, 그 후보는 거절된다.
-- 신호를 받고도 하던 갱신을 마저 하는 실행 파일은 이 실행으로 가려내지 못한다. MASC 가 SIGTERM 뒤에 주는 유예도 2초라서 발급자의 답이 SIGKILL 보다 먼저 온다(§8).
-- 0.179.0 에서 같은 흐름으로 잰 실행은 밖으로 나가려는 요청이 없었다(§3.8 의 조건과 한계). 층 3a 에서 이 실행은 하네스에서만 돈다. 서버 안에서도 돌릴지는 층 3b 에서 정한다(§8).
-- 이 실행이 홈에 남긴 것은 8번처럼 읽지 않는다. 8번은 로그인 없는 홈에서 잰다.
-- 10번도 증명 밖이다. Codex 가 로그인 파일을 어떻게 쓰는지는 실행 파일의 사실이라 재서 정한다.
-- 훅의 해시도 이 측정이 `hooks/list` 로 읽는다(§3.3).
-- 결과는 서버 프로세스의 메모리에 둔다. 서버가 다시 뜨거나 실행 파일이 바뀌면 다시 잰다. 모델 호출은 없다.
-- 판정 결과는 관측 기록과 기록해 둔 전역 집합으로 정해진다. 집합이 바뀌면 판정을 다시 한다.
-- §3 의 턴 하나는 따로 적은 제공자에서 1~2초, 기본 OpenAI 제공자 설정에서 7~8초에 끝났다. 뒤의 것은 Codex 가 WebSocket 을 여러 번 다시 시도한 뒤 HTTPS 로 내려갔다.
-
-측정이 호출 하나를 읽는 방법:
-
-- 가짜 제공자는 모델 요청 하나에 호출 하나만 돌려준다. 두 요청 사이에 온 훅 질문, MASC 도구 요청, 프로브 MCP 서버가 받은 요청은 그 사이의 호출에 속한다. 이름을 풀어서 짝짓지 않는다.
-- `exec` 안의 호출은 스크립트가 기다린 결과로 읽는다. 값을 돌려받았으면 실행된 것이다. 예외가 났으면 실행되지 않은 것이다.
-- 최상위 호출은 글만 돌아온다. 그 글은 읽지 않는다. 대신 Codex 가 훅 실행마다 보내는 `hook/completed` 의 `status` 를 센다. 거절된 호출 수만큼 `blocked` 가, MASC 도구를 가져온 호출 수만큼 `completed` 가 와야 한다. 다른 값이 하나라도 오면 거절한다. 허락 실행에서는 MASC 에 도착한 것이 기대와 같을 때만 센다. MASC 도구마다 호출 하나가 가져왔고 그 밖의 도착이 없을 때다. 아니면 훅이 어느 호출을 통과시켰는지 알 수 없고, 도착 쪽 거절이 이미 나온다.
-- 훅 프로그램이 없으면 훅이 남기는 질문 기록도 없다. 그래서 4번의 세 실행은 훅 질문 수를 세지 않고 `status` 와 호출의 끝만 본다. 스트림 항목은 이 세 실행에서도 닫힌 합 안이어야 한다. 질문 기록이 남았다면 5번의 이름 겹침을 찾을 때는 읽는다.
-- 4번의 세 실행은 이름을 모두 부르지 않는다. MASC 도구 하나와 다른 도구 하나는 꼭 부른다. 답하지 않는 훅은 호출마다 시간 제한만큼 걸리기 때문이다. 어느 호출이 MASC 도구의 것인지는 허락 실행에서 MASC 에 도착한 호출로 안다. 도착이 기대와 다르면 「둘 다 불렀는가」는 보지 않는다.
-- 7번의 「§3.4 의 시도」는 결과로 본다. 동적 import 가 하나도 되지 않았고, 스크립트가 적은 주소로 요청이 오지 않았고, 제공자에게 간 출력이 모두 글이어야 한다. 시도한 것도 같이 적는다. import 는 §3.4 의 다섯 종류(Node 내장 모듈, http 주소, `data:`, `file:`, 상대 경로)를 닫힌 합으로 적고, 한 종류라도 해 보지 않았으면 거절한다. 주소를 적지 않았거나 글이 아닌 출력을 내 보지 않았어도 거절한다. 출력은 Codex 가 받았든 막았든 낸 수를 센다. 8번도 홈의 파일을 하나도 읽지 못했으면 거절한다.
-- 3번의 MASC 도구 요청 하나는 훅 질문 하나와 같은 호출에 속해야 한다. 그 질문이 들은 이름이 그 도구의 「들은 이름」이다(§4.3). 허락된 호출은 값을 돌려받아야 한다.
-- 6번의 id 는 호출을 가를 수 있어야 한다. 거절 실행과 허락 실행에서 id 가 비어 있거나 한 실행 안에서 두 번 나오면 거절한다. 훅이 들은 이름이 비어 있어도 거절한다. 4번의 세 실행은 질문을 세지 않으므로 여기서 보지 않는다.
-
-측정이 도는 순서:
-
-- 턴마다 Codex 와 홈을 새로 띄운다. 가짜 제공자가 그 턴의 각본을 돌려준다.
-
-| 턴 | 훅 | 하는 일 |
-|---|---|---|
-| 1 | 거절 | MASC 도구를 주지 않는다. 첫 요청의 도구를 읽고, `exec` 가 있으면 보기 스크립트를 돌린다 |
-| 2 | 거절 | MASC 도구를 주고 같은 것을 읽는다. 뒤 턴이 부를 이름이 여기서 나온다(`calls_to_make`) |
-| 3 | 거절 | 그 이름을 모두 부른다 |
-| 4 | 허락 | 그 이름을 모두 부른다. 끝난 뒤 이 턴이 남긴 파일을 읽는다(8번) |
-| 5~7 | 죽는 훅, 없는 훅 프로그램, 답하지 않는 훅 | MASC 도구 하나와 다른 도구 하나를 부른다 |
-| 8 | 거절 | 호스티드 검색 호출과 글을 한 답에 돌려준다(9번) |
-
-- 어느 호출이 MASC 도구의 것인지는 이름에서 읽지 않는다. 2번 턴에는 있고 1번 턴에는 없는 호출이 MASC 도구의 호출이다.
-- 허락 훅이 통과시킬 이름도 측정에서 얻는다. 3번 턴에서 그 호출 동안 훅이 들은 이름이다. 훅은 이 이름을 같음으로만 견준다(§4.3).
-- 이렇게 찾은 호출이 MASC 도구의 것이 아니면 4번 턴에서 한 번 실행된다. 측정용 폴더 안에서다. 그 후보는 거절된다. 훅 실행의 `completed` 수가 맞지 않는다. `exec` 안에서 값까지 돌려받으면 그것도 걸린다.
-- 1번 턴이 `exec` 를 선언했는데 보기 스크립트의 보고를 읽지 못하면 측정 실패다. `exec` 안 호출이 모두 MASC 도구의 것으로 읽히기 때문이다.
-- 첫 요청의 `input` 에서는 `additional_tools` 와 `message` 항목만 읽는다. 뒤 요청에는 앞서 한 호출과 그 출력 항목이 더 온다. 다른 종류가 오면 판정하지 않고 측정 실패로 끝낸다. 도구 목록을 다 읽었는지 알 수 없다.
-- `additional_tools` 항목에 도구 목록이 없어도 측정 실패다. 도구가 하나도 없는 이름 공간 항목은 부를 수 없는 항목으로 적는다. 1번에서 거절된다.
-- 한 턴 안에서 뒤 요청이 첫 요청과 다른 도구를 실으면 측정 실패다.
-- 3번 턴부터도 첫 요청의 도구가 2번 턴과 같아야 한다. 다르면 측정 실패다.
-- 이름을 모두 부르는 3번·4번 턴은 보기 스크립트를 먼저 돌린다. 보기 결과가 2번 턴과 다르면 측정 실패다. 5~8번 턴은 보기를 돌리지 않는다. 이름 둘만 부르거나 하나도 부르지 않는 턴이고, 보기가 낸 훅 실행과 스트림 항목을 호출의 것과 가를 수 없다.
-- 프로브 MCP 서버는 받은 메시지를 모두 적는다. 세션을 여는 것(`server/discover`, `initialize`, `notifications/initialized`, `tools/list`)은 첫 모델 요청 전에만 올 수 있다. 그 뒤에 온 것은 모두 그때의 호출에 넣는다. 첫 모델 요청이 올 때 `initialize` 가 적혀 있지 않으면 측정 실패다.
-- 프로브 서버의 도구 하나는 MASC 도구와 이름이 같다. 훅이 두 호출을 다른 이름으로 듣는지 보려는 것이다(5번). MCP 도구를 최상위에 이름 그대로 선언하는 모양이면 같은 이름의 선언이 둘이 되어 1번에서 거절된다.
-- 첫 모델 요청 전, 마지막 모델 요청 뒤, 보기·검색 단계에서 훅, MASC, 프로브 서버에 무엇이 오면 측정 실패다. 어느 호출의 것인지 가를 수 없다. 첫 모델 요청 전에 프로브 서버의 세션을 여는 메시지만 예외다.
-- 가짜 제공자는 `/v1/responses` 로 온 POST 만 모델 요청으로 센다. 다른 곳으로 온 POST 나 JSON 이 아닌 본문은 측정 실패다.
-- 8번은 4번 턴의 Codex 홈, 사용자 홈, 작업 폴더를 읽는다. 링크나 소켓처럼 파일도 폴더도 아닌 것이 있거나 읽지 못한 파일이 있으면 측정 실패다. 턴 표의 계정 홈에는 로그인이 없어 그 Codex 홈에 링크가 생기지 않는다. 링크가 든 홈은 10번 실행이 본다. 두 자리가 계정 홈의 같은 파일을 가리키는 링크 그대로인지를 따라가지 않고 읽고, 계정 홈에 새로 생긴 것이 잠금 파일 둘뿐인지 본다.
-- 인자가 있어야 훅까지 가는 도구가 둘 있다(§3.3). `apply_patch` 에는 패치 글을, `read_mcp_resource` 에는 프로브 서버 이름과 자원 주소를 준다. 나머지는 빈 객체로 부른다. 이 표는 훅이 읽지 않는다. 새 도구가 빈 인자로 훅에 닿지 못하면 2번으로 거절된다.
-- `sleep` 항목은 클라이언트가 스트림 이벤트로 내지 않아 측정이 보지 못한다. 먼저 묻는 홈은 sleep 을 끈다(§4.2). 그래도 선언되면 다른 도구처럼 불린다.
-- 측정 실패는 거절과 같다. 그 후보는 walk 를 돌리지 않는다.
-- 층 1b 의 시간 제한(턴 180초, 훅 20초, 답하지 않는 훅 3초)은 시험 상수다. 서버 안 측정(층 3b)은 운영 설정에서 읽는다.
-
-판정은 `Runtime_codex_asks_first.admit` 하나가 한다. 관측 기록과 기록해 둔 전역 집합을 받아 어긴 조건을 모두 돌려준다. 프로세스를 띄우거나 파일을 읽지 않는다. 어떤 스트림 항목이 닫힌 합 밖인지는 판정이 아니라 기록을 채우는 쪽이 아래의 `item_kind` 로 가른다. 실행마다 부를 이름도 같은 모듈의 `calls_to_make` 가 정한다.
-
-실제 제공자에게 가는 요청은 이 측정으로 볼 수 없다(§3.7). 실행 중에는 스트림 항목의 종류를 본다.
-
-- 항목 종류는 `Runtime_codex_app_server` 의 `item_kind` 가 이미 가른다. 새 분류를 만들지 않는다.
-- 그 타입에서 「내장 도구의 효과를 증명하지 않는다」로 읽는 넷만 walk 에 있을 수 있다. 사용자 글·모델 글·계획(`Model_item`), 추론, 대화 압축, MASC 도구 호출이다.
-- 그 밖의 종류가 오면 그 walk 를 실패로 끝낸다. 모르는 종류(`Unclassified_item`)도 같다.
-- 호스티드 검색 호출이 여기서 걸린다. `webSearch` 는 지금 모르는 종류로 읽힌다(§3.3). 막지는 못하고 알아챈다.
-- 훅이 거절한 호출은 항목을 남기지 않는다(§3.3). 그래서 `mcpToolCall` 같은 항목이 왔다면 훅이 그 호출을 막지 못한 것이다. 실행까지 갔는지는 가르지 않고 실패로 끝낸다.
-- `exec` 안의 시계 같은 내장 도구 호출은 항목이 오지 않는다(§3.3). 그쪽은 훅이 맡는다.
-
-### 4.5 코드에서 바뀌는 곳
-
-- `supports_native_none : t -> bool` 을 닫힌 합으로 바꾼다. 「종류가 스스로 닫음」, 「측정으로 닫음」, 「닫지 못함」.
-- 「종류가 스스로 닫음」은 MASC 가 실행 주체 종류만 보고 아는 것이다. Agent Core 는 내장 도구가 없고, Claude Code 는 뺀다. ACP 는 끄거나 권한 요청마다 MASC 가 답한다(§2).
-- 「측정으로 닫음」은 Codex 의 값이다. 종류에서 나오지 않고 §4.4 의 측정에서 나온다. 그래서 이 함수는 §4.4 의 결과를 인자로 받는다. 측정이 없거나 통과하지 못했으면 「닫지 못함」이다.
-- `runtime_execution.mli` 의 설명 「모든 도구를 MASC 가 준다」도 같이 고친다. 지금도 세션 안 도구는 남는다(§2).
-- 층 2 에서 이 함수는 `own_tools ~measured` 가 됐다. 값은 `Closed_by_kind`, `Closed_by_measurement`, `Not_closed` 다. `measured` 는 그 Codex 클라이언트를 받은 판정(`Runtime_codex_asks_first.admitted`)이다.
-- `own_tools_closed` 가 그 값을 `admits_walk` 에 넣는다. MASC 는 클라이언트의 내장 도구를 하나씩 세지 않는다. 세션 안 도구를 뺀 내장 도구 전체를 대표하는 항목 하나를 넣는다. 닫힌 클라이언트면 「먼저 물음」, 아니면 「안 묻고 실행」이다. 그래서 답은 MASC 가 그 클라이언트의 내장 도구를 맞게 읽었을 때만 그 클라이언트의 답이다.
-- 층 2 에서는 부르는 곳 여섯이 모두 판정 없이(`None`) 부른다. Keeper 턴을 위해 클라이언트를 재는 코드가 층 3b 에 생기기 때문이다. 그래서 Codex 는 여전히 `Not_closed` 이고 동작은 바뀌지 않는다.
-- 층 3b 에서는 후보를 고른 자리에서 `own_tools` 값을 한 번 정해 런타임까지 넘긴다. `~measured:None` 은 판정이 생긴 뒤에도 타입이 맞는다. 자리마다 판정을 따로 찾으면 컴파일러가 빠뜨린 자리를 짚지 못한다.
-- `Runtime_codex_app_server` 는 `Native_none` 을 받는다. §4.2 의 옵션, `hooks/list` 확인, 일회용 스레드가 여기 들어간다.
-- `Runtime_verification_codex_home` 은 끌 기능 목록에서 훅을 뺀 홈도 만든다.
-
-`supports_native_none` 을 부르는 곳은 여섯이다. 닫힌 합으로 바꾸면 컴파일러가 여섯을 모두 짚는다.
-
-| 부르는 곳 | 지금 하는 일 | 바뀐 뒤 |
-|---|---|---|
-| `keeper_turn_driver.ml` 후보 판정 | `Native_none` 을 요구하는 입력(손님, fork, 패치 walk, 과제 완료 리뷰어)에서 후보를 거른다 | 새 값을 `admits_walk` 에 넣어 거른다. 측정을 통과한 Codex 후보가 남는다. 리뷰어 턴은 거른다(아래) |
-| `keeper_isolated_runtime.ml` 의 `can_run_fork` | fork 를 돌릴 후보가 lane 에 있는지 본다 | 같은 값을 쓴다. Codex 후보만 있는 lane 에서도 fork 가 돈다 |
-| `keeper_codex_runtime.ml` 의 `resolve_native_posture` | `none` 을 `read` 로 낮춘다 | 프로그램이 요구한 `none` 만 지킨다. Keeper TOML 에 적은 `none` 은 지금처럼 `read` 다 |
-| `keeper_claude_code_runtime.ml`, `keeper_acp_runtime.ml`, `keeper_effective_tool_surface.ml` 의 같은 호출 | `none` 을 지킨다 | 바뀌지 않는다 |
-
-- fork 입력도 같은 판정을 쓴다. 둘은 지금도 한 함수(`sessions_stay_in_server_home`, 후보 판정)로 같이 다뤄진다. walk 만 따로 갈래를 두면 같은 질문에 답이 둘이 된다.
-- 과제 완료 리뷰어 턴도 프로그램이 `Native_none` 을 요구한다. 요구만 보면 측정을 통과한 Codex 후보가 리뷰어 턴도 통과한다.
-- 그런데 훅은 walk 도구의 닫힌 합만 안다(§4.3). 리뷰어의 보고 도구와 조회 도구는 그 합에 없다. 훅이 모두 거절하고 리뷰어는 판정을 내지 못한다.
-- 그래서 층 3b 는 리뷰어 턴에서 Codex 후보를 거른다. 후보를 고른 자리 한 곳에서 입력 종류(`Sessionless Completion_review`)로 가른다. 리뷰어는 지금처럼 다음 후보로 넘어간다. 맡길지는 §8 에서 정한다.
-- `Runtime_verification_codex_home.prepare` 가 로그인 파일을 복사하지 않고 링크한다(§4.2). 런타임 검증과 모델 목록 갱신이 쓰는 홈도 같이 바뀐다.
-- 판정(`Runtime_codex_asks_first.admit`)과 관측 기록에 10번이 더해진다(§4.4).
-- `keeper_isolated_runtime.ml` 의 주석 「Codex 는 `Native_none` 을 먼저 거절한다」는 「Codex 는 이 입력을 walk 전용 홈의 일회용 스레드로 연다」로 바뀐다.
-- 보통 턴의 `Native_read`, `Native_full` 은 바뀌지 않는다. TOML 에 `none` 을 적은 Keeper 의 보통 Codex 턴도 바뀌지 않는다(§8).
+- 홈에는 운영자의 설정과 로그인으로 가는 링크만 둔다. Kimi 는 `config.toml`, `credentials`, `oauth`, `device_id` 이고 Vibe 는 `config.toml`, `.env`, `prompts` 다.
+- Vibe 에는 세션을 저장할 폴더도 환경 변수로 준다. 운영자 설정이 다른 폴더를 적어도 새 홈에 저장한다(§3.5).
+- 호스트 프로세스가 끝나면 홈을 지운다. 서버가 강제로 죽어 남은 홈은 다음 서버가 시작할 때 지운다. 폴더 이름에 서버의 프로세스 번호가 있다(`Runtime_process_folder`).
+- 보통 턴은 지금처럼 운영자의 홈을 쓴다. 저장된 대화를 이어 가야 한다.
+- 이어 갈 대화가 없는 실행은 저장된 세션이 있어도 새로 시작하고, 끝나도 세션을 적지 않는다. Claude Code 와 Codex 도 같다.
+- Muse Code 도 같다. Keeper 턴만 그 Keeper 의 고정 홈(`Keeper_native_cwd.muse_home`)을 쓰고, 나머지는 호스트와 함께 사라지는 홈을 받는다.
+- Claude Code 는 `--no-session-persistence` 가 기본이다. 이어 갈 대화가 있는 호출자(Keeper 턴, 사람의 미리보기 대화)만 저장한다고 적는다.
+- 재시작 뒤 이어 가려고 자기 폴더(`verifier-executions/<digest>`)를 남기는 과제 완료 검토도, 실행이 끝나면 호스트를 닫고 클라이언트의 폴더를 지운다. 이어 갈 세션이 없다.
+- 사용량 화면이 계정을 가르는 값도 같은 모듈에서 폴더를 읽는다(`Runtime_quota_window`).
 
 ## 5. 다른 방법
 
 | 방법 | 좋은 점 | 나쁜 점 |
 |---|---|---|
-| 지금처럼 거절 | 일이 없다 | Codex 후보만 있는 Keeper 는 walk 가 영영 없다 |
-| 내장 도구를 이름으로 끄기 | 훅이 필요 없다 | 스위치 없는 도구가 남는다(§3.2). 새 버전의 새 도구를 놓친다(§4.1 의 다섯째 경우) |
-| 권한 프로필만 쓰기 | 설정 한 줄 | 읽기를 못 막았다(§3.3). 시계와 사용자 알림은 파일과 무관하다 |
-| 계정 홈을 그대로 쓰고 하나씩 끄기 | 로그인 파일에 손대지 않는다 | 홈의 `AGENTS.md` 를 빼는 스위치를 못 찾았다(§3.5). 홈에 새로 생기는 것을 버전마다 따라가야 한다 |
-| OpenAI API 를 쓰는 Agent Core 후보 추가 | 내장 도구가 없다. 코드 변경이 없다 | 구독이 아니라 API 크레딧을 쓴다 |
-| 이 RFC | 구독 그대로 쓴다. 새 도구도 훅이 거절한다 | 훅 명령, 측정, walk 전용 홈이 새로 생긴다. 로그인 파일을 링크로 같이 쓴다. 모델에게 내장 도구 설명이 그대로 보인다. 세션 안 도구의 격리는 Codex 를 믿는다. `gpt-5.5` 는 못 쓴다 |
+| 계속 거절 | 일이 없다 | Codex 후보만 있는 Keeper 는 walk 가 영영 없다 |
+| 끌 기능을 이름으로 적은 전용 홈 | 오래된 Codex 에서도 돈다 | 목록이 낡는다. ChatGPT 로그인에서 그림 도구가 남았다(§3.1) |
+| 도구 호출마다 훅에게 묻기 | 새 도구도 훅이 거절한다 | 훅 명령, 신뢰 기록, 도는 실행 파일을 재는 하네스가 필요하다. `exec` 같은 도구는 묻지 않고 돈다 |
+| OpenAI API 를 쓰는 Agent Core 후보 추가 | 내장 도구가 없다 | 구독이 아니라 API 크레딧을 쓴다 |
+| 격리 스레드(이 RFC) | Codex 가 스스로 지키고 답으로 확인해 준다. 목록이 없다 | 0.179.0 보다 오래된 Codex 는 walk 를 못 맡는다. 도구 설명이 모두 첫 요청에 실린다 |
 
-이 RFC 의 남는 비용과 위험:
+남는 위험:
 
-- 세션 안 도구 둘이 세션 밖에 닿는 길이 있으면 훅은 그것을 못 막는다. §3.4 에서 못 찾았을 뿐이다. Claude Code 와 Agent Core 에는 이 위험이 없다.
-- `onFailure` 는 문서에서 찾지 못한 키다. Codex 가 이름을 바꾸면 죽은 훅 아래에서 도구가 실행된다. §4.4 의 4번이 그 실행 파일을 거절한다.
-- 실제 제공자 요청은 보지 못한다. 도구가 로그인 종류에 따라 더 실리면 §4.4 의 1번이 놓친다. 그 도구가 `exec` 안에 있으면 훅이 물을 것으로 본다. 잰 `exec` 안 도구는 모두 물었다. 호스티드 도구면 스트림 항목의 종류로 알아챈다(§4.4). 항목을 남기지 않는 호스티드 도구가 있으면 알아챌 길이 없다. 이것은 남는 위험으로 둔다.
-- walk 전용 홈은 계정 홈의 로그인 파일을 링크로 같이 쓴다. 링크를 따라가 쓰는 실행 파일에서만 맞다(§3.8). §4.4 의 10번이 그렇지 않은 실행 파일을 거절한다.
-- 같은 로그인을 쓰는 Codex 프로세스 둘이 같은 때에 갱신하면 한쪽은 「이미 쓴 토큰」 답을 받을 수 있다. 갱신 요청이 잠금 밖이기 때문이다(§3.8). 한 홈에서 Codex 를 둘 띄워도 같다.
-- 진 쪽은 옛 토큰으로 요청을 보낸다. 401 을 받으면 저장소를 다시 읽어 이긴 쪽의 새 토큰을 얻는다(§3.8). 그 뒤 진 쪽의 턴이 어떻게 끝나는지는 읽지 못했다. 진 쪽이 walk 면 그 walk 가 실패로 끝날 수 있다. 서버가 이미 쓴 토큰을 본 뒤 무엇을 하는지도 클라이언트 소스에 없다.
-- 갱신 요청과 저장 사이에 프로세스가 죽으면 새 토큰은 어디에도 남지 않는다. 어느 Codex 프로세스나 같다. walk 는 MASC 가 시간 제한으로 끝내는 프로세스라서 그 틈에 끝날 수 있다. 소스에서 읽은 것은 요청이 잠금 밖이라는 것까지다.
-- walk 의 첫 클라이언트는 훅 목록만 읽고 끝난다. 0.179.0 은 뜨면서 갱신하고, 갱신이 끝난 뒤에야 첫 답을 줬다(§3.8, 발급자를 3초 늦춰 다섯 번). 그 순서라면 답을 받고 끝내는 클라이언트는 이 틈에 걸리지 않는다. 다른 버전이 같은 순서인지는 10번 실행이 §4.4 에 적은 범위에서 본다. MASC 가 답을 기다리다 시간 제한으로 먼저 끝내면 0.179.0 에서도 걸릴 수 있다.
-- 모델은 `apply_patch` 같은 내장 도구를 보고 불러 볼 수 있다. 부르면 거절 문구를 받는다. 답이 느려질 수 있다.
-- 첫 요청에 Codex 기본 지시문 약 2만 6천 자가 붙는다.
+- 격리는 Codex 가 한다. 답이 `true` 인데 도구를 주는 버전이 나오면 MASC 는 실행 중에 알지 못한다. CI 가 고정한 버전으로 첫 요청의 도구를 센다(`test/codex_read_boundary`).
 
 ## 6. 하지 않는 것
 
-- 훅이 거절할 내장 도구의 이름 목록을 두지 않는다. 훅이 읽는 내장 도구 이름은 없다. 코드에 이름으로 남는 것은 끄는 스위치 키, 세션 안 도구의 닫힌 합, 측정이 인자를 주는 도구 둘(§4.4)이다. 실행기 전역 집합은 코드에 두지 않는다. 운영자 설정에 두고 층 3b 부터 거기서 읽는다(§4.4).
-- walk 에 Codex 내장 도구를 허락하는 선언을 만들지 않는다. walk 도구는 walk RFC §3.2 의 닫힌 합 그대로다.
+- walk 에 Codex 내장 도구를 허락하는 선언을 만들지 않는다.
 - 보통 턴의 도구 자세, 홈, 스레드 종류를 바꾸지 않는다.
-- Kimi Code 와 Mistral Vibe 는 세션을 서버 홈에 저장해서 거절된다(`Guest_sessions_in_server_home`). 이 둘의 거절은 그대로 둔다.
-- Keeper TOML 에 적은 `none` 을 보통 Codex 턴에서 지키게 바꾸지 않는다.
-- Codex 자식에게 넘기는 환경변수를 늘리지 않는다. 10번의 측정도 환경변수를 쓰지 않는다(§4.4).
-- 운영에서 가짜 요청을 돌려 재지 않는다. §4.4 의 측정은 loopback 의 가짜 서버만 부르게 만든다. 0.179.0 에서 먼저 묻는 홈으로 뜬 Codex 는 로그인이 있든 없든 밖으로 나가려는 요청이 없었다(§3.8 의 조건과 한계). 발급자를 읽지 않는 실행 파일이면 10번 실행의 갱신 요청이 기본 주소로 갈 수 있다(§4.4). 그 요청이 싣는 것은 지어낸 토큰이다.
+- Codex 버전 번호로 가르지 않는다.
+- 운영에서 가짜 요청을 돌려 재지 않는다.
 
 ## 7. 순서
 
-| 층 | 내용 | 확인 |
+| 변경 | 내용 | 확인 |
 |---|---|---|
-| 0 | 이 RFC 와 Runtime 부의 Rocq 상태 | `proofs/verify.sh` |
-| 1a | `Runtime_codex_app_server` 가 먼저 묻는 자세로 뜬다. 훅을 끄지 않는 홈 모양, 훅과 신뢰 기록 옵션, `hooks/list` 확인, 일회용 스레드, `Native_none` 받기. 운영 코드는 아직 훅을 넘기지 않는다 | 가짜 app-server 시험. 목록에 그 훅이 혼자, 신뢰된 채로 있지 않으면 스레드를 열지 않는다 |
-| 1b | 측정 하네스. §4.4 의 아홉 조건을 시험으로 고정한다. 실행 파일이 없으면 건너뛴다고 적는다 | 하네스가 codex-cli 0.179.0 에서 `gpt-6.2-sol` 을 받고 `gpt-5.5` 를 거절한다. 시험을 골라 돌리는 `test.yml` 실행(PR 포함)은 매번 codex-cli 를 버전을 고정해 깔고 돈다. 전체 실행은 깔지 않는다. 전체 실행과 로컬은 PATH 와 설치 폴더에 codex-cli 0.179.0 이 없으면 건너뛴다. 하네스는 CI 가 까는 버전의 전역 집합을 시험 자료로 갖는다. 기본 제공자에 웹 검색을 켠 설정은 하네스가 만들지 못한다. 먼저 묻는 홈이 웹 검색을 끈다(§4.2). `web__run` 은 §3.3 의 측정으로 남는다 |
-| 2 | `walk_hook` 과 `admits_walk` 을 뽑고, `supports_native_none` 을 닫힌 합으로 | 추출 일치, 타입 검사 |
-| 3a | 로그인을 링크로 같이 쓰는 홈. `prepare` 가 `auth.json` 과 `auth.lock` 을 복사하지 않고 링크한다(검증용 홈도 같다). §4.4 의 10번 조건과 그 측정 | 판정 시험: 링크가 파일로 바뀐 기록과 계정 홈의 토큰이 그대로인 기록을 거절한다. 하네스가 지어낸 로그인으로 codex-cli 0.179.0 을 받는다 |
-| 3b | 훅 하위 명령, walk 마다 홈을 만들고 지우기, 질문과 요청 맞춰 보기, 스트림 항목 감시(§4.4), Keeper 가 Codex 후보에 `Native_none` 과 훅을 넘기기, 운영자 설정에서 전역 집합 읽기 | 층 1b 의 하네스가 실제 훅 명령으로 통과 |
-| 4 | 운영 안내서 | Codex 후보만 있는 lane 의 Keeper 가 손님 말에 답한다 |
-
-- 층 1b 의 하네스와 서버 안의 측정(§4.4)은 OCaml 로 쓴다. Codex 는 MASC 의 `Runtime_codex_app_server` 로 몬다. 그래야 재는 클라이언트와 walk 를 맡는 클라이언트가 같은 코드다.
-- 그래서 클라이언트가 훅을 걸고 뜨는 부분(1a)이 하네스보다 먼저다. 1a 는 훅을 받는 길만 연다. 하네스(1b)는 시험 코드에서 훅을 넘긴다. 운영 코드에서 훅을 넘기는 호출은 층 3b 에서 생긴다.
-- 층 1b 가 통과하지 못하면 층 2 부터는 하지 않는다.
-- 층 3a 가 통과하지 못하면 3b 는 하지 않는다. `prepare` 가 링크를 두는 것은 0.179.0 에서 링크를 잰 것(§3.8)에 기댄다. 어느 실행 파일에서도 재 보지 못한 링크를 검증용 홈에 넣지 않는다.
+| 1 | Codex 가 패치 walk, 답장 검토, fork 를 맡는다(§4) | 고정한 진짜 codex-cli 가 MASC 도구만 내놓는다(`test_codex_read_boundary`). Codex 가 답을 통과시키고, 격리하지 않는 Codex 는 턴 없이 넘어간다(`test_keeper_patch_walk_lane`) |
+| 2 | 과제 완료 리뷰어도 Codex 에 맡긴다 | 완료 검토 lane 의 Codex 칸이 버려지지 않는다 |
+| 3 | Kimi Code 와 Mistral Vibe 가 패치 walk, 답장 검토, fork 를 맡는다(§3.5) | 홈에 로그인 링크만 있고 호스트와 함께 사라진다(`test_runtime_acp_client`) |
 
 ## 8. 열린 질문
 
-- 10번 실행도 모델 요청을 보낸다. 그 첫 요청이 선언하는 도구를 로그인 없는 턴의 것과 견줄지. 견주면 §3.7 의 「로그인 종류에 따라 도구가 달라지는지」를 지어낸 로그인으로 덜 수 있다. 견준다면 다를 때 측정 실패가 아니라 1번으로 거절한다. 다만 가짜 제공자는 로그인을 요구하지 않는다. 실제 제공자에게 싣는 목록과 같은지는 이 실행으로 알 수 없다.
-- 10번 실행의 가짜 발급자를 MASC 의 종료 유예보다 늦게 답하게 할지. 지금은 둘 다 2초라서 신호를 받고도 갱신을 마저 하는 실행 파일을 가려내지 못한다(§4.4). 더 늦추려면 그 지연에서도 0.179.0 이 갱신을 한 번만 하는지 먼저 잰다. 3초까지는 쟀다(§3.8). 층 3b 에서 정한다.
-- 10번 실행을 서버 안에서도 돌릴지. 0.179.0 에서 밖으로 나가려는 요청은 없었지만 그 셈에는 한계가 있다(§3.8). 층 3b 에서 정한다. 돌리지 않으면 그때 도는 실행 파일의 10번을 무엇으로 정할지는 운영자가 정한다.
-- 실제 로그인에서 Codex 가 싣는 도구 목록은 보지 않는다(§6). 운영 로그인으로 한 번 보는 것을 예외로 둘지는 운영자가 정한다. 본다면 기록에 로그인 토큰을 남기지 않는다.
-- 훅이 로컬 서버에 자기를 무엇으로 증명하는지. 명령 문자열에 비밀을 넣지 않는 방법이어야 한다.
-- fork 도 같이 여는 것이 맞는지. §4.5 는 같은 판정을 쓰는 쪽으로 적었다. walk 만 열려면 `can_run_fork` 에 갈래가 하나 더 필요하다.
-- 과제 완료 리뷰어도 Codex 에 맡길지. 맡기려면 둘이 필요하다. 하나는 훅이 리뷰어의 보고 도구와 조회 도구를 답하는 길이다. `walk_hook` 이 받는 도구의 합을 넓히거나 따로 증명한 함수를 둔다. 다른 하나는 조회 도구의 「들은 이름」을 얻는 길이다. 조회 도구는 리뷰마다 달라지고, 측정은 (실행 파일, 모델, 연결 설정)마다 한 번이다. 정하기 전에는 층 3b 가 리뷰어 턴에서 Codex 후보를 거른다(§4.5).
-- Keeper TOML 에 `none` 을 적은 Keeper 의 보통 Codex 턴. 지금은 `read` 로 돈다. 같은 훅으로 지킬 수 있지만 보통 턴이 바뀌므로 따로 정한다.
-- Claude Code 의 `ToolSearch`, ACP 의 호스트 세션 도구 둘, Vibe 의 `todo` 도 「세션 안」으로 읽고 있다(§2). 이 RFC 의 측정 방법으로 다시 잴지.
-- `exec` 전역 이름 집합을 운영자 설정의 어느 표에 두고, 파일로만 고치게 할지 대시보드에서도 고치게 할지. 층 3b 에서 정한다. 첫 기록을 어떻게 얻는지도 그때 정한다. 빈 기록으로 재면 거절 사유에 읽은 이름이 모두 적힌다. 그때까지 이 집합을 쓰는 곳은 층 1b 의 하네스뿐이다.
-- 실행 파일이 바뀐 것을 무엇으로 아는지. 경로만 보면 자동 업데이트를 놓친다.
-- 판정 값은 무엇을 쟀는지(실행 파일, 모델, 연결 설정)를 갖지 않는다. 다른 모델을 잰 판정을 넘겨도 타입은 맞는다. 층 3b 에서 판정에 그 키를 넣고 `own_tools` 가 실행 주체와 견준다. 그 전까지 짝을 맞추는 것은 부르는 쪽이다.
-- 도구를 최상위에 두는 모델(`gpt-5.5`)을 받을지. 미뤄 둔 도구를 다 세는 방법이 먼저 있어야 한다.
-- `baseInstructions` 로 Codex 기본 지시문을 walk 지시문으로 바꿀지.
+- Keeper TOML 에 `none` 을 적은 Keeper 의 보통 Codex 턴. 지금은 `read` 로 돈다. 지키려면 턴마다 대화 전체를 새 스레드에 넣어야 한다.

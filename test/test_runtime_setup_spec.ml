@@ -822,9 +822,9 @@ let test_mistral_vibe_setup_spec_and_quota_scope () =
   Alcotest.(check (option bool)) "model supports image input" (Some true)
     (Option.bind model.capabilities (fun c -> c.Runtime_schema.supports_image_input));
   (* Deterministic quota scope grouping for ACP drivers *)
-  let s1 = Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Mistral_vibe in
-  let s2 = Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Mistral_vibe in
-  let s3 = Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Antigravity in
+  let s1 = Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Mistral_vibe ~strip_env:[] in
+  let s2 = Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Mistral_vibe ~strip_env:[] in
+  let s3 = Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Antigravity ~strip_env:[] in
   Alcotest.(check bool) "identical ACP driver yields same quota scope" true (s1 = s2);
   Alcotest.(check bool) "distinct ACP drivers yield distinct quota scopes" false (s1 = s3)
 ;;

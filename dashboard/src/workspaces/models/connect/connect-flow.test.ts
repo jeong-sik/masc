@@ -1,0 +1,269 @@
+import { effect } from '@preact/signals-react'
+import { expect, it, vi } from 'vitest'
+import { fakeLineServer } from '../../../test-support/model-line'
+import { makeAccount, makeKeeper, makeOrder, makeService, makeSettings, makeStep } from '../../../test-support/model-settings'
+import type { ModelSettings, ModelStep } from '../model-types'
+import { createSaveLine } from '../save-line'
+import type { CheckEnd } from './check-steps'
+import type { connectAccount } from './connect-account'
+import { createConnectFlow, type FlowServer } from './connect-flow'
+import type { SignInEnd } from './sign-in'
+
+const KEY = 'sk-made-up-0123456789'
+const ROW = 'service/glm'
+const FIRST = { model: 'glm-5.4', effort: 'high' }
+const BY_KEY = { connecting: { service: 'glm', with: { key: KEY } }, plan: { kind: 'called', orders: ['main'] }, first: null } as const
+const BEGIN = { ...BY_KEY, plan: { kind: 'begin', first: FIRST }, first: FIRST } as const
+const NOTHING = { orders: [], jobs: [], seats: [] }
+const DONE = { kind: 'done', value: { account: 'glm-2', warnings: [] } } as const
+
+const glm = (...accounts: string[]): ModelStep =>
+  makeStep('glm', 'glm-5.4', { effort: 'high', calls: accounts.map((account) => ({ account, enabled: true, standing: null })) })
+const having = (revision: string, accounts: readonly string[], steps: readonly ModelStep[]): ModelSettings =>
+  makeSettings({ revision, services: [makeService('glm', accounts.map((name, place) => makeAccount(name, place)))], orders: [makeOrder('main', steps)] })
+
+const EMPTY = makeSettings({ defaultOrder: null, keepers: [makeKeeper('writer', null, { followsDefault: true })] })
+const BEFORE = having('r1', ['glm-1'], [glm('glm-1')])
+const AFTER = having('r2', ['glm-1', 'glm-2'], [glm('glm-1', 'glm-2')])
+
+/** A flow on the real save line. `connect` answers in turn, and the last answer again after that. */
+function start(first: ModelSettings, connects: readonly (() => ReturnType<typeof connectAccount>)[], over: Partial<FlowServer> = {}) {
+  const settings = fakeLineServer(first)
+  const line = createSaveLine(settings)
+  const waiting = [...connects]
+  const server: FlowServer = {
+    stored: settings.stored,
+    save: settings.save,
+    line,
+    connect: vi.fn(async () => {
+      const answer = waiting.length > 1 ? waiting.shift() : waiting[0]
+      if (!answer) throw new Error('the test did not say how this is answered')
+      return answer()
+    }),
+    replaceKey: vi.fn(async () => ({ kind: 'done', value: 'replaced' }) as const),
+    say: vi.fn(async () => null),
+    check: vi.fn(async (_steps, { onAnswer }): Promise<CheckEnd> => {
+      onAnswer({ at: 0, answer: { kind: 'answered', account: 'glm-2', model: null, seconds: 1.8 } })
+      return { kind: 'over' }
+    }),
+    signIn: vi.fn(async (): Promise<SignInEnd> => ({ kind: 'done', id: 'l1' })),
+    ...over,
+  }
+  const onMissed = vi.fn()
+  const onFailed = vi.fn()
+  const flow = createConnectFlow(server, { onChanged: () => {}, onFailed, onMissed })
+  return { settings, line, server, flow, onMissed, onFailed, row: () => flow.rows.value.get(ROW), sent: () => vi.mocked(server.connect).mock.calls }
+}
+
+/** The server connects the account, and its settings are these from then on. */
+const connects = (to: () => { now: ModelSettings }, after: ModelSettings) => async () => {
+  to().now = after
+  return DONE
+}
+
+it('keeps a pasted key in the request alone, whatever comes back', async () => {
+  const { settings, line, flow, row, sent } = start(BEFORE, [
+    async () => ({ kind: 'refused', refusals: [{ code: 'key_refused' }] }),
+    async () => ({ kind: 'failed', message: 'no answer' }),
+    connects(() => settings, AFTER),
+  ])
+  const seen: string[] = []
+  effect(() => { seen.push(JSON.stringify([[...flow.rows.value], line.now.value, line.undo.value, line.unsaved.value])) })
+
+  await flow.connect(ROW, BY_KEY)
+  expect(row()?.outcome).toEqual({ kind: 'undone', act: 'connect', why: { kind: 'refused', refusals: [{ code: 'key_refused' }] } })
+  await flow.connect(ROW, BY_KEY)
+  await flow.connect(ROW, BY_KEY)
+  await flow.replaceKey(ROW, 'glm-2', KEY)
+  settings.saves(BEFORE)
+  await flow.takeBack(ROW, NOTHING)
+
+  expect(sent().map(([, connecting]) => connecting)).toEqual([BY_KEY.connecting, BY_KEY.connecting, BY_KEY.connecting])
+  expect(row()).toEqual({ phase: { kind: 'idle' }, account: null, outcome: { kind: 'taken_back', warnings: [] }, finishedLogin: null })
+  expect(seen.length).toBeGreaterThan(8)
+  expect(seen.join()).not.toContain(KEY)
+})
+
+it('asks the new account by the whole step that calls it', async () => {
+  const { settings, server, flow, row } = start(BEFORE, [connects(() => settings, AFTER)])
+  await flow.connect(ROW, BY_KEY)
+
+  expect(vi.mocked(server.check).mock.calls[0]?.[0]).toEqual([
+    { body: { service: 'glm', model: 'glm-5.4', effort: 'high', accounts: ['glm-2'] }, place: { kind: 'order', name: 'main', step: 0 } },
+  ])
+  expect(row()?.account?.check).toEqual({ kind: 'over', heard: { model: 'glm-5.4', answer: { kind: 'answered', account: 'glm-2', model: null, seconds: 1.8 } } })
+})
+
+it('makes the first order in the save that connects the first account, and not once somebody made one', async () => {
+  const moved = { ...BEFORE, revision: 'r7' }
+  const { settings, flow, row, sent } = start(EMPTY, [
+    async () => {
+      settings.now = moved
+      return { kind: 'moved_on' }
+    },
+    connects(() => settings, AFTER),
+  ])
+  await flow.connect(ROW, BEGIN)
+
+  expect(sent().map(([revision, , changes]) => [revision, changes])).toEqual([
+    ['r1', [
+      { change: 'set_order', order: 'main', steps: [{ service: 'glm', model: 'glm-5.4', effort: 'high' }], max_context: null },
+      { change: 'set_default', order: 'main' },
+    ]],
+    ['r7', []],
+  ])
+  expect(row()?.account?.put).toBeNull()
+})
+
+it('asks whose a new account is when the answer was lost, and says nothing of it when the server said no', async () => {
+  for (const [answer, isAsked] of [[{ kind: 'unheard', message: '' }, true], [{ kind: 'failed', message: 'not allowed' }, false]] as const) {
+    const { settings, server, flow, row } = start(BEFORE, [async () => {
+      settings.now = AFTER
+      return answer
+    }])
+    await flow.connect(ROW, BY_KEY)
+
+    expect(row()).toMatchObject({ account: null, outcome: isAsked ? { kind: 'perhaps', account: 'glm-2' } : { kind: 'undone', act: 'connect', why: answer } })
+    expect(server.check).not.toHaveBeenCalled()
+    await flow.settle(ROW, true)
+    expect(row()?.account?.name).toBe(isAsked ? 'glm-2' : undefined)
+  }
+})
+
+it('signs in anew once the login it was to go on from is forgotten, and keeps a question when the person moves on', async () => {
+  const busy = { kind: 'failed', message: 'busy' } as const
+  const { settings, server, flow, row } = start(BEFORE, [async () => busy, async () => {
+    settings.now = AFTER
+    return { kind: 'unheard', message: '' }
+  }])
+  await flow.signIn(ROW, 'glm', BY_KEY)
+  flow.forgetLogin(ROW)
+  expect(row()).toMatchObject({ outcome: null, finishedLogin: null })
+  await flow.signIn(ROW, 'glm', BY_KEY)
+  expect(server.signIn).toHaveBeenCalledTimes(2)
+
+  flow.leave()
+  flow.forgetLogin(ROW)
+  expect(row()?.outcome).toMatchObject({ kind: 'perhaps', account: 'glm-2' })
+})
+
+it('goes on from a login that was done when it is tried again, and signs in anew once that was turned down', async () => {
+  const gone = { kind: 'refused', refusals: [{ code: 'login_not_finished' }] } as const
+  const { settings, server, flow, row, sent, onFailed } = start(BEFORE, [
+    async () => ({ kind: 'failed', message: 'busy' }),
+    async () => gone,
+    connects(() => settings, AFTER),
+  ])
+  await flow.signIn(ROW, 'glm', BY_KEY)
+  expect(onFailed).toHaveBeenCalledTimes(1)
+  await flow.signIn(ROW, 'glm', BY_KEY)
+  expect(server.signIn).toHaveBeenCalledTimes(1)
+  expect(sent().map(([, connecting]) => connecting)).toEqual([{ service: 'glm', with: { login: 'l1' } }, { service: 'glm', with: { login: 'l1' } }])
+
+  await flow.signIn(ROW, 'glm', BY_KEY)
+  expect(server.signIn).toHaveBeenCalledTimes(2)
+  expect(row()).toMatchObject({ account: { name: 'glm-2' }, finishedLogin: null })
+})
+
+it.each([
+  ['says that a key was not replaced while the settings are what they were', 'r1', { kind: 'undone', act: 'replace_key', why: { kind: 'failed', message: '' } }, 0],
+  ['asks the account when nobody can say whether its key was replaced', 'r2', { kind: 'unheard', act: 'replace_key' }, 1],
+])('%s', async (_, revision, outcome, asked) => {
+  const { settings, server, flow, row } = start(BEFORE, [], { replaceKey: async () => {
+    settings.now = { ...BEFORE, revision }
+    return { kind: 'unheard', message: '' }
+  } })
+  await flow.replaceKey(ROW, 'glm-1', KEY)
+
+  expect(row()).toMatchObject({ phase: { kind: 'idle' }, outcome })
+  expect(server.check).toHaveBeenCalledTimes(asked)
+})
+
+it('asks the account when a login for it was cut off, and connects none by such a login', async () => {
+  const { server, flow, row, onFailed } = start(BEFORE, [], { signIn: async () => ({ kind: 'unheard' }) })
+  await flow.signInAgain(ROW, 'glm-1')
+  expect(row()).toMatchObject({ outcome: { kind: 'unheard', act: 'sign_in_again' }, account: { name: 'glm-1', check: { kind: 'over' } } })
+  await flow.signIn(ROW, 'glm', BY_KEY)
+  expect(row()).toMatchObject({ outcome: { kind: 'unheard', act: 'sign_in' }, account: null })
+  expect(server.connect).not.toHaveBeenCalled()
+  // What is there to be found is looked for again, as the login may be among it.
+  expect(onFailed).toHaveBeenCalledTimes(2)
+})
+
+it('connects nothing by a login that was stopped, even if that ends well later', async () => {
+  const ends: ((end: SignInEnd) => void)[] = []
+  const { settings, flow, row, sent } = start(BEFORE, [connects(() => settings, AFTER)], {
+    signIn: () => new Promise<SignInEnd>((resolve) => { ends.push(resolve) }),
+  })
+  const first = flow.signIn(ROW, 'glm', BY_KEY)
+  flow.stopSignIn(ROW)
+  expect(row()?.phase.kind).toBe('idle')
+  const second = flow.signIn(ROW, 'glm', BY_KEY)
+  ends[0]?.({ kind: 'done', id: 'late' })
+  await first
+  expect(row()?.phase.kind).toBe('signing_in')
+  ends[1]?.({ kind: 'done', id: 'l2' })
+  await second
+
+  expect(sent().map(([, connecting]) => connecting)).toEqual([{ service: 'glm', with: { login: 'l2' } }])
+})
+
+it('writes nothing for a window that was closed, asks nothing of the account, and tells the screen what came to nothing', async () => {
+  const refused = { kind: 'refused', refusals: [{ code: 'key_refused' }] } as const
+  for (const [answer, tells] of [[DONE, []], [refused, [[ROW, { kind: 'undone', act: 'connect', why: refused }]]]] as const) {
+    let land = () => {}
+    const { server, flow, onMissed, sent } = start(BEFORE, [() => new Promise((resolve) => { land = () => resolve(answer) })])
+    const connecting = flow.connect(ROW, BY_KEY)
+    await vi.waitFor(() => { expect(sent()).toHaveLength(1) })
+    flow.close()
+    const before = flow.rows.value
+    land()
+    await connecting
+
+    expect(flow.rows.value).toBe(before)
+    expect(server.check).not.toHaveBeenCalled()
+    expect(onMissed.mock.calls).toEqual(tells)
+  }
+})
+
+it('takes the step out with the account only when it was put in here', async () => {
+  const codex = makeStep('codex', 'sol', { calls: [{ account: 'codex-1', enabled: true, standing: null }] })
+  const alone = having('r2', ['glm-2'], [codex])
+  const { settings, flow } = start(having('r1', [], [codex]), [connects(() => settings, alone)])
+  const leftOut = { ...BY_KEY, plan: { kind: 'left_out' } } as const
+
+  await flow.connect(ROW, leftOut)
+  settings.saves(having('r3', [], [codex]))
+  await flow.takeBack(ROW, NOTHING)
+  await flow.connect(ROW, leftOut)
+  settings.saves(having('r4', ['glm-2'], [codex, glm('glm-2')]))
+  await flow.place(ROW, { kind: 'join', order: 'main', first: FIRST })
+  settings.saves(having('r5', [], [codex]))
+  await flow.takeBack(ROW, NOTHING)
+
+  expect(settings.sent.map(({ changes }) => changes)).toEqual([
+    [{ change: 'disconnect_account', account: 'glm-2', with_steps: false }],
+    [{ change: 'set_order', order: 'main', steps: [{ service: 'codex', model: 'sol' }, { service: 'glm', model: 'glm-5.4', effort: 'high' }], max_context: null }],
+    [{ change: 'disconnect_account', account: 'glm-2', with_steps: true }],
+  ])
+})
+
+it.each(['connect', 'place'] as const)('takes the step out that %s put in, where an account that was idle would go on being called by it', async (way) => {
+  const codex = makeStep('codex', 'sol', { calls: [{ account: 'codex-1', enabled: true, standing: null }] })
+  const joined = having('r3', ['glm-1', 'glm-2'], [codex, glm('glm-1', 'glm-2')])
+  const join = { kind: 'join', order: 'main', first: FIRST } as const
+  const { settings, flow } = start(having('r1', ['glm-1'], [codex]), [connects(() => settings, way === 'connect' ? joined : having('r2', ['glm-1', 'glm-2'], [codex]))])
+
+  await flow.connect(ROW, { ...BY_KEY, plan: way === 'connect' ? join : { kind: 'left_out' } })
+  if (way === 'place') {
+    settings.saves(joined)
+    await flow.place(ROW, join)
+  }
+  settings.saves(having('r4', ['glm-1'], [codex]))
+  await flow.takeBack(ROW, NOTHING)
+
+  expect(settings.sent.at(-1)?.changes).toEqual([
+    { change: 'set_order', order: 'main', steps: [{ service: 'codex', model: 'sol' }], max_context: null },
+    { change: 'disconnect_account', account: 'glm-2', with_steps: false },
+  ])
+})

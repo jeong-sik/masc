@@ -280,7 +280,7 @@ let rearm_json ~base_path ~requested_by ~approval_id ~input_hash ~sequence
        rearm (design D4, #31321). *)
     Error
       ( `Status_conflict
-      , "recover rearm requires auto_judge mode on the workspace lane and on the approval's own lane" )
+      , "the current Gate modes leave this approval to a person, so it cannot be rearmed for the Auto Judge" )
   | Error (Retry_cas_rejected
              (Keeper_approval_queue_result.Exact_attempt_rejected
                 (Keeper_approval_queue_result.Exact_attempt_not_found _))) ->

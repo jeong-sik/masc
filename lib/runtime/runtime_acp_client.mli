@@ -25,22 +25,6 @@ val driver_label : driver -> string
 
 val driver_of_string : string -> driver option
 
-(** Where a host of a driver keeps the sessions it saves. *)
-type session_home =
-  | Server_home
-      (** Under the masc server's own home: Kimi Code under [KIMI_CODE_HOME]
-          or [~/.kimi-code], Mistral Vibe under [VIBE_HOME] or [~/.vibe].
-          Every host of the driver, whoever it ran for, saves there. *)
-  | Home_of_the_host
-      (** In a folder made for the one host and removed with it: Grok
-          Build's [HOME], Antigravity's [--gemini-dir]. *)
-  | Home_from_the_caller
-      (** In the HOME the caller of {!start} passes, else in a folder made
-          for the host (Muse Code). A Keeper's comes from its base path and
-          name. *)
-
-val session_home : driver -> session_home
-
 (** Whether the host may use the content of its sessions to train future
     models. Only [Muse_code] has the setting; the host reads it from the
     operator's settings unless the process is started with
@@ -973,6 +957,7 @@ val start
   -> ?native_posture:Runtime_native_tools.posture
   -> ?grok_host_use:Runtime_grok_home.host_use
   -> ?muse_home:string
+  -> ?keeps_session:bool
   -> ?remove_with_host:string list
   -> ?on_host_event:(host_event -> unit)
   -> unit
@@ -1020,10 +1005,17 @@ val start
     [Invalid_config] with nothing spawned. Other drivers ignore
     [muse_home].
 
+    A Kimi Code or Mistral Vibe host saves its session in a folder made for
+    this host ({!Runtime_acp_home}), so the session ends with the host. A
+    folder that cannot be prepared returns [Invalid_config] with nothing
+    spawned. With [keeps_session] (default [false]) it saves in the operator's
+    own folder, where a later start can load it. Other drivers ignore
+    [keeps_session].
+
     The folders made for one host are its [--gemini-dir] (Antigravity), the
     [HOME] made for a Grok Build host or a Muse Code host given no
-    [muse_home], and [remove_with_host], folders the caller made for this
-    host alone. Once the host's fiber has reaped the child (or never spawned
+    [muse_home], the folder a session that is not kept is saved in, and [remove_with_host],
+    folders the caller made for this host alone. Once the host's fiber has reaped the child (or never spawned
     it), they are removed, the result goes to [on_host_event] as
     [Host_ended], and only then can {!close_awaiting_reap} return it. A host
     whose child is never reaped keeps them. A start that fails before it

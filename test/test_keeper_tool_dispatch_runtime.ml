@@ -7998,17 +7998,18 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
           ~session_dir:"unused-with-no-gate" ~session_id:"unused-with-no-gate" ~approval_ids:[] () |> require "no Gate transition");
       let human_review = match one_shot with Some `Human_review -> true | Some `Ordinary | None -> false in
       let one_shot = Option.is_some one_shot in
-      let operation = if human_review then Masc.Keeper_gate.outside_text_gate_operation else "unreplayed_operation" in
+      let operation = if human_review then Masc.Keeper_gate.(scoped_review_operation Person_only) else "unreplayed_operation" in
       let one_shot_request : Masc.Keeper_gate.request =
         {keeper_name; operation; call_summary=None;
          input=`Assoc ["message", `String "Exact one-shot input"];
          base_path; sandbox_profile=None; causal_context=None; task_id=None;
          continuation_channel=None} in
       let request_review () =
-        let authorize ~reviewer ~approved_input =
-          if String.equal reviewer "reviewer" && Yojson.Safe.equal approved_input one_shot_request.input
+        let authorize ~answer ~approved_input =
+          if answer = Masc.Keeper_approval_queue_grant.Answered_by_person "reviewer"
+             && Yojson.Safe.equal approved_input one_shot_request.input
           then Masc.Keeper_gate.Eligible else Masc.Keeper_gate.Ineligible in
-        Masc.Keeper_gate.decide_human ~authorize one_shot_request |> require "request human review" in
+        Masc.Keeper_gate.decide_review ~authorize one_shot_request |> require "request human review" in
       let deferred = if one_shot then (
         let decision = if human_review then request_review ()
           else Masc.Keeper_gate.decide ~keeper_always_allow:false one_shot_request in

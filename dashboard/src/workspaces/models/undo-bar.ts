@@ -44,6 +44,7 @@ function sentenceOf(stored: ModelSettings, { says, outcome }: Undo): string {
 function lateWords(out: Out): string {
   switch (out.kind) {
     case 'change':
+    case 'account':
       return out.isUnheard ? resolveCopy(UNHEARD) : say('저장하는 중입니다.', 'Saving.')
     case 'take_back':
       return out.isUnheard

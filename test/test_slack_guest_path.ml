@@ -1165,8 +1165,10 @@ let a_keeper_without_a_path_gets_the_template_s () =
     (match rules keeper_name with
      | [row] ->
        let names project values = List.map project values |> List.sort String.compare in
-       check (list string) "all channel writers survive a change of standing"
-         (names V.standing V.channel_writers) (names V.standing row.rule_writers);
+       check (list string) "all known channel writers survive a change of standing"
+         (names V.standing
+            (List.filter (fun writer -> writer <> Outside_text_laws.Unknown) V.channel_writers))
+         (names V.standing row.rule_writers);
        check (list string) "ask before acting outside the conversation"
          (names V.effect_name V.outward_effects) (names V.effect_name row.rule_ask)
      | [] | _ :: _ -> Alcotest.fail "expected one rule for the operator Keeper");

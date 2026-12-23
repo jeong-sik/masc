@@ -205,7 +205,15 @@ let validate_exact_attempt_candidate
    measured 2026-08-16: one identical web_search deferred in turns
    28959/28960/28961 produced three approvals, three auto-judge approvals,
    and three replays of the same 17,712-byte output into the same context
-   (#28866). The turn that asked is still recorded on the entry for audit. *)
+   (#28866). The turn that asked is still recorded on the entry for audit.
+
+   The two scoped reviews are one question: the operation says who may answer,
+   and a Gate mode change between two asks changes only that. *)
+let same_operation stored asked =
+  String.equal stored asked
+  || (Keeper_gate_types.is_scoped_review stored && Keeper_gate_types.is_scoped_review asked)
+;;
+
 let pending_entry_matches
       (entry : pending_approval)
       ~base_path
@@ -219,7 +227,7 @@ let pending_entry_matches
   =
   String.equal entry.audit_base_path base_path
   && String.equal entry.keeper_name keeper_name
-  && String.equal entry.tool_name tool_name
+  && same_operation entry.tool_name tool_name
   && String.equal entry.input_hash input_hash
   && Keeper_approval_origin.same_logical_source entry.origin origin
   && entry.task_id = task_id

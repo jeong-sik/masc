@@ -104,12 +104,17 @@ let resolution_identity = function
 
 let journal_resolution ~expected_keeper ~origin ~base_path ~id ~decision ~remember_rule ~rule_expires_at =
   let source, created_by = resolution_identity origin in
-  let human =
-    match origin with
-    | Reviewed_by _ ->
-      Option.is_some
-        (Keeper_approval_queue_grant.human_reviewer ~source ~created_by ~remember_rule)
-    | Policy_decision _ -> false
+  (* A person's answer arrives with the account that gave it. A policy can
+     only bring the judge's. *)
+  let may_answer operation =
+    let module Grant = Keeper_approval_queue_grant in
+    match
+      origin, Grant.review_answer ~operation ~source ~created_by ~remember_rule
+    with
+    | Reviewed_by _, Some (Grant.Answered_by_person _)
+    | Policy_decision _, Some Grant.Answered_by_judge -> true
+    | Reviewed_by _, (Some Grant.Answered_by_judge | None)
+    | Policy_decision _, (Some (Grant.Answered_by_person _) | None) -> false
   in
   with_pending_store_lock (fun () ->
     match resolution_target_unlocked ~base_path ~id with
@@ -117,7 +122,8 @@ let journal_resolution ~expected_keeper ~origin ~base_path ~id ~decision ~rememb
     | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
       when not (String.equal entry.keeper_name expected_keeper) -> Error (Not_found id)
     | Ok (Pending_resolution entry | Journaled_resolution { entry; _ })
-      when Keeper_gate_types.requires_human entry.tool_name && not human ->
+      when Keeper_gate_types.is_scoped_review entry.tool_name
+           && not (may_answer entry.tool_name) ->
       Error (Human_resolution_required id)
     | Ok (Journaled_resolution delivery) -> Ok (Previously_journaled delivery)
     | Ok (Pending_resolution entry) ->

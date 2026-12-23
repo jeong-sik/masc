@@ -858,9 +858,9 @@ let live_lane_configuration registry lane_id =
     (* [verifier_exact] dispatches each of its slots as a judge, so the ids it
        can actually judge through are a shorter list than the declaration
        whenever one names a binding that takes no inline tools or no system
-       prompt, a client with no native-tool suppression, or a Claude Code
-       binding without tools-support. Showing the declaration here would read
-       as a configured judge that then refuses every review (#37179, #37382).
+       prompt, or a client whose model takes no tools. Showing the declaration
+       here would read as a configured judge that then refuses every review
+       (#37179, #37382).
        Sibling lanes answer an unresolved CLI id with a typed error at
        execution and walk on, so their admission is what to show. *)
     let admitted, slot_rejections =

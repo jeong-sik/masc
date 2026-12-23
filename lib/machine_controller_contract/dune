@@ -2,5 +2,7 @@
 (library
  (name machine_controller_contract)
  (public_name masc.machine_controller_contract)
- (libraries yojson)
+ ;; Its types are the extracted rules' own, so a library that reads an
+ ;; admission needs the rules as well.
+ (libraries yojson (re_export masc.machine_pad_laws))
  (preprocess (pps ppx_enumerate)))

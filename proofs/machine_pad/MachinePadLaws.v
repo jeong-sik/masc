@@ -271,7 +271,7 @@ Definition recheck (caller : option string) (a : ask) (word : option admission)
 
 Inductive ending :=
   | Ran  (** The machine moved, or may have. *)
-  | Nothing_happened.
+  | Nothing_happened.  (** This is what the caller is told. *)
 
 Definition after_call (before : pad) (who : string) (a : ask) (how : ending) : pad :=
   match how with
@@ -324,16 +324,19 @@ Definition play (now : pad) (t : turn) : pad :=
       end
   end.
 
-(** Everything that can happen to the pad. The operator can also withdraw a
-    name, which frees the pad that this name holds. *)
+(** Everything that can happen to the pad. The host can withdraw a name, which
+    frees the pad that this name holds. A worker that starts again brings its
+    game back, and nobody holds it. *)
 Inductive happening :=
   | Turn (t : turn)
-  | Withdrawn (name : string).
+  | Withdrawn (name : string)
+  | Worker_restarted.
 
 Definition after (now : pad) (h : happening) : pad :=
   match h with
   | Turn t => play now t
   | Withdrawn name => free now name
+  | Worker_restarted => None
   end.
 
 Lemma another_holds :
@@ -439,8 +442,8 @@ Proof.
     injection Hh as Hh. subst other. rewrite Hgone in Hg. discriminate Hg.
 Qed.
 
-(** Over any number of calls, a player loses the pad only by its own call, by
-    leaving, or because the operator withdrew its name. *)
+(** Over any history, a player loses the pad only by its own call, by leaving,
+    because the host withdrew its name, or because the worker started again. *)
 Theorem only_its_player_or_an_absence_gives_the_pad_away :
   forall hs holder,
     fold_left after hs (Some holder) <> Some holder ->
@@ -448,6 +451,7 @@ Theorem only_its_player_or_an_absence_gives_the_pad_away :
       match h with
       | Turn t => caller t = Some holder \/ gone (sees t) holder <> None
       | Withdrawn name => name = holder
+      | Worker_restarted => True
       end.
 Proof.
   induction hs as [|h hs IH]; intros holder H; [contradiction|].
@@ -456,8 +460,9 @@ Proof.
     match h with
     | Turn t => caller t = Some holder \/ gone (sees t) holder <> None
     | Withdrawn name => name = holder
+    | Worker_restarted => True
     end).
-  { destruct h as [t|name]; cbn [after].
+  { destruct h as [t|name|]; cbn [after].
     - destruct (gone (sees t) holder) as [why|] eqn:Hg;
         [right; right; intros X; discriminate X|].
       destruct (caller t) as [who|] eqn:Hc.
@@ -469,7 +474,8 @@ Proof.
       + left. apply a_player_who_is_here_keeps_the_pad; [|exact Hg].
         rewrite Hc. intros X. discriminate X.
     - unfold free, holds. destruct (String.eqb holder name) eqn:E; [|left; reflexivity].
-      apply String.eqb_eq in E. right. symmetry. exact E. }
+      apply String.eqb_eq in E. right. symmetry. exact E.
+    - right. exact I. }
   destruct D as [D|D].
   - rewrite D in H. destruct (IH holder H) as (h' & Hin & Hh').
     exists h'. split; [right; exact Hin | exact Hh'].

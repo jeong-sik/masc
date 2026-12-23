@@ -2,6 +2,7 @@ module S = Mcp_protocol.Mcp_types
 module Observation = Machine_worker_observation.Make (Dos_lane)
 module Server = Mcp_protocol_eio.Server
 module Controller = Machine_controller_contract
+module Pad = Machine_pad_laws
 
 let response ?(extra_content = []) result : S.tool_result =
   { content = S.TextContent {type_="text";text=Tool_result.message result;annotations=None} :: extra_content
@@ -133,43 +134,42 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
          | Dos_lane.Checkpoint_refused _
          | Dos_lane.Other_program _
          | Dos_lane.Would_discard_previous_autosave _ | Dos_lane.No_room _ ) as error) -> Error (Dos_lane.error_to_string error) in
+  let objection : Pad.objection -> string = function
+    | Nobody_named -> "DOS controller calls require a verified named host principal"
+    | No_word -> "DOS controller operations require host admission"
+    | Pad_unread message | Recipient_unread message -> message
+    | Pad_moved -> "DOS controller changed since host admission"
+    | Recipient_differs -> "DOS handoff target differs from host admission"
+    | Word_contradicts_itself -> "invalid DOS controller release admission" in
+  let look () = match holder () with
+    | Ok holder -> Pad.Seen holder
+    | Error message -> Pad.Unseen message in
+  (* Whether a departed holder's controller was freed for this call. *)
+  let admit ~caller ~ask (call : Lane_addon_call_context.t) =
+    match Pad.recheck caller ask call.controller look with
+    | Pad.Stop why -> Error (objection why)
+    | Pad.Go -> Ok false
+    | Pad.Free_first holder ->
+        (match Machine.off_domain (fun () -> Dos_lane.release_left ~holder ~announce:ignore) with
+         | Ok true -> Ok true
+         | Ok false -> Error "DOS controller changed before release"
+         | Error error -> Error (Dos_lane.error_to_string error)) in
   let authorize ~tool (call : Lane_addon_call_context.t) =
-    let need = Controller.controller_need tool in
-    let controlled = match need with
-      | Controller.Takes_controller | Controller.Hands_controller -> true
-      | Controller.No_controller -> false in
     let open Result.Syntax in
-    let* actor = match call.principal with
+    let* caller = match call.principal with
       | Keeper name | Authenticated_agent name | Host_actor name ->
-          Validation.Id_shape.parse name |> Result.map (fun _ -> name)
-      | (Operator | Anonymous) as principal ->
-          if controlled then
-            Error "DOS controller calls require a verified named host principal"
-          else if writes_slots tool then
-            Error "DOS saves and deletes require a verified named host principal"
-          else Ok (Lane_addon_call_context.actor_label principal) in
-    let* released_controller = if not controlled then Ok false else
-      match call.controller with
-      | None -> Error "DOS controller operations require host admission"
-      | Some admission ->
-          let* current = holder () in
-          if current <> admission.observed_holder then Error "DOS controller changed since host admission"
-          else
-            let* () = match need with
-              | Controller.Hands_controller ->
-                  let* target = Machine.pass_target call.arguments in
-                  if target = admission.handoff_target then Ok ()
-                  else Error "DOS handoff target differs from host admission"
-              | Controller.Takes_controller | Controller.No_controller -> Ok () in
-            (match admission.observed_holder, admission.release with
-             | Some departed, Some _ when not (String.equal departed actor) ->
-                 (match Machine.off_domain (fun () -> Dos_lane.release_left ~holder:departed
-                   ~announce:ignore) with
-                  | Ok true -> Ok true
-                  | Ok false -> Error "DOS controller changed before release"
-                  | Error error -> Error (Dos_lane.error_to_string error))
-             | _, None -> Ok false
-             | None, Some _ | Some _, Some _ -> Error "invalid DOS controller release admission") in
+          Validation.Id_shape.parse name |> Result.map (fun _ -> Some name)
+      | Operator | Anonymous -> Ok None in
+    let* released_controller = match Controller.controller_need tool with
+      | Controller.Takes_controller -> admit ~caller ~ask:Pad.Play call
+      | Controller.Hands_controller ->
+          admit ~caller ~ask:(Controller.asked_pass (Machine.pass_target call.arguments)) call
+      | Controller.No_controller -> Ok false in
+    let* actor = match caller with
+      | Some name -> Ok name
+      | None when writes_slots tool ->
+          Error "DOS saves and deletes require a verified named host principal"
+      | None -> Ok (Lane_addon_call_context.actor_label call.principal) in
     Ok (actor, released_controller) in
   (* The input has already moved the machine when this runs, so a frame that
      cannot be captured is said in the answer and does not turn the call into a

@@ -1,0 +1,272 @@
+[@@@warning "-a"]
+module Operator_quiz_event = Operator_quiz.Event
+module Operator_quiz_parts = Operator_quiz.Parts
+module Operator_quiz_row = Operator_quiz.Row
+module Event = Operator_quiz_event
+module Grant = Addon_records.Grant
+module Parts = Operator_quiz_parts
+open Parts
+
+type state =
+  | Writing
+  | Asked
+  | Answered of Event.Answer_received.t
+  | Failed of Failure.t
+  | Superseded of string
+
+type t = {
+  session_id : string;
+  action_request_id : string;
+  questions : int;
+  grants : Grant.t list;
+  language : string;
+  opened_at : float;
+  state : state;
+  material : Event.Material_read.t list;
+  requests : Event.Exact_requested.t list;
+  rejected : Event.Draft_rejected.t list;
+  posed : Event.Posed.t list;
+  grading : Event.grading list;
+  history_scope : History_scope.t option;
+}
+
+let state_name = function
+  | Writing -> "writing"
+  | Asked -> "asked"
+  | Answered _ -> "answered"
+  | Failed _ -> "failed"
+  | Superseded _ -> "superseded"
+
+let answer session = match session.state with
+  | Answered answer -> Some answer
+  | Writing | Asked | Failed _ | Superseded _ -> None
+
+let failure session = match session.state with
+  | Failed failure -> Some failure
+  | Writing | Asked | Answered _ | Superseded _ -> None
+
+let superseded_by session = match session.state with
+  | Superseded by -> Some by
+  | Writing | Asked | Answered _ | Failed _ -> None
+
+let ask_id session = match session.posed with (first : Event.Posed.t) :: _ -> Some first.ask_id | [] -> None
+
+let grading_of session question_id =
+  List.filter (fun grading -> String.equal (Event.grading_question_id grading) question_id) session.grading
+
+let judgments_of session question_id =
+  List.filter_map (function
+    | Event.Judged judged -> Some judged
+    | Event.Grade_requested _ | Event.Grade_failed _ | Event.Disputed _ -> None) (grading_of session question_id)
+
+let disputes_of session question_id =
+  List.filter_map (function
+    | Event.Disputed disputed -> Some disputed
+    | Event.Grade_requested _ | Event.Grade_failed _ | Event.Judged _ -> None) (grading_of session question_id)
+
+(* The latest grading event of the question, from a list newest first, when
+   it is a request: a request waits until a later event for its question. *)
+let waiting newest_first question_id =
+  match List.find_opt (fun grading -> String.equal (Event.grading_question_id grading) question_id) newest_first with
+  | Some (Event.Grade_requested requested) -> Some requested
+  | Some (Event.Judged _ | Event.Grade_failed _ | Event.Disputed _) | None -> None
+
+let outstanding_grade session question_id = waiting (List.rev session.grading) question_id
+
+type dispute_standing =
+  | Disputable of { posed : Event.Posed.t; answer : Event.Answer_received.t }
+  | Not_answered
+  | Grade_waiting of string
+
+let dispute_standing session question_id =
+  let posed = List.find_opt (fun (posed : Event.Posed.t) -> String.equal posed.question_id question_id) session.posed in
+  match session.state, posed with
+  | Answered answer, Some posed ->
+    (match outstanding_grade session question_id with
+     | Some requested -> Grade_waiting requested.request_id
+     | None -> Disputable { posed; answer })
+  | (Writing | Asked | Failed _ | Superseded _), (Some _ | None) | Answered _, None -> Not_answered
+
+(* -- The fold. Each session's lists are kept newest first while folding. -- *)
+
+module Names = Map.Make (String)
+module Seen = Set.Make (String)
+
+type folding = {
+  sessions : t Names.t;
+  order : string list;  (* newest first *)
+  by_ask : string Names.t;
+  grade_requests : Seen.t;
+  disputes : Seen.t;
+}
+
+let ( let* ) = Result.bind
+let refuse text = Error (`Log_error text)
+let refusef format = Printf.ksprintf refuse format
+
+let opened (event : Event.Session_opened.t) =
+  { session_id = event.session_id; action_request_id = event.action_request_id; questions = event.questions;
+    grants = event.grants; language = event.language; opened_at = event.opened_at; state = Writing;
+    material = []; requests = []; rejected = []; posed = []; grading = []; history_scope = None }
+
+let session folding session_id label =
+  match Names.find_opt session_id folding.sessions with
+  | Some session -> Ok session
+  | None -> refusef "%s names session %s, which was never opened" label session_id
+
+let writing folding session_id label =
+  let* session = session folding session_id label in
+  match session.state with
+  | Writing -> Ok session
+  | Asked | Answered _ | Failed _ | Superseded _ ->
+    refusef "%s for session %s, which is %s" label session_id (state_name session.state)
+
+let put folding session = { folding with sessions = Names.add session.session_id session folding.sessions }
+
+(* The session that posed [ask_id]. *)
+let of_ask folding ask_id =
+  Option.bind (Names.find_opt ask_id folding.by_ask) (fun id -> Names.find_opt id folding.sessions)
+
+(* The session that posed [ask_id], when it is answered. *)
+let answered_by_ask folding ask_id label =
+  match of_ask folding ask_id with
+  | Some session when Option.is_some (answer session) -> Ok session
+  | Some _ | None -> refusef "%s for ask %s, which no answered session posed" label ask_id
+
+let posed_it (session : t) question_id ask_id label =
+  if List.exists (fun (posed : Event.Posed.t) -> String.equal posed.question_id question_id) session.posed then Ok ()
+  else refusef "%s for question %s, which ask %s did not pose" label question_id ask_id
+
+let open_session folding (event : Event.Session_opened.t) =
+  if Names.mem event.session_id folding.sessions then refusef "session %s was opened twice" event.session_id
+  else
+    let supersede session = match session.state with
+      | Writing -> { session with state = Superseded event.session_id }
+      | Asked | Answered _ | Failed _ | Superseded _ -> session in
+    let sessions = Names.map supersede folding.sessions in
+    let folding = { folding with sessions; order = event.session_id :: folding.order } in
+    Ok (put folding (opened event))
+
+let record_context folding (event : Event.Author_context_recorded.t) =
+  let* session = writing folding event.session_id "author_context_recorded" in
+  let author = function Exact_output.Author -> true | Exact_output.Grade -> false in
+  let* () = match session.requests with
+    | latest :: _ when String.equal latest.request_id event.request_id && author latest.output -> Ok ()
+    | _ :: _ | [] -> refuse "author context does not name the latest author request" in
+  match session.history_scope with
+  | Some _ -> refuse "author context is invalid or already recorded"
+  | None -> Ok (put folding { session with history_scope = Some event.history_scope })
+
+let pose folding (event : Event.Posed.t) =
+  let* session = session folding event.session_id "posed" in
+  let* state = match session.state with
+    | Writing | Asked -> Ok Asked
+    | Answered _ | Failed _ | Superseded _ ->
+      refusef "posed for session %s, which is %s" event.session_id (state_name session.state) in
+  let* by_ask = match Names.find_opt event.ask_id folding.by_ask with
+    | None -> Ok (Names.add event.ask_id event.session_id folding.by_ask)
+    | Some owner when String.equal owner event.session_id -> Ok folding.by_ask
+    | Some _ -> refusef "ask %s belongs to another session" event.ask_id in
+  let* () =
+    if List.exists (fun (posed : Event.Posed.t) -> not (String.equal posed.ask_id event.ask_id)) session.posed then
+      refusef "session %s posed under two asks" event.session_id
+    else Ok () in
+  let* () =
+    if List.exists (fun (posed : Event.Posed.t) -> String.equal posed.question_id event.question_id) session.posed then
+      refusef "question %s was posed twice in session %s" event.question_id event.session_id
+    else Ok () in
+  Ok (put { folding with by_ask } { session with state; posed = event :: session.posed })
+
+let fail folding (event : Event.Session_failed.t) =
+  (* An asked session fails when the host refuses its ask by rule. *)
+  let* session = session folding event.session_id "session_failed" in
+  match session.state with
+  | Writing | Asked -> Ok (put folding { session with state = Failed event.reason })
+  | Answered _ | Failed _ | Superseded _ ->
+    refusef "session_failed for session %s, which is %s" event.session_id (state_name session.state)
+
+let receive folding (event : Event.Answer_received.t) =
+  let* session = match of_ask folding event.ask_id with
+    | Some session -> Ok session
+    | None -> refusef "answer_received for ask %s, which no session posed" event.ask_id in
+  let* () = match session.state with
+    | Asked -> Ok ()
+    | Writing | Answered _ | Failed _ | Superseded _ ->
+      refusef "answer_received for session %s, which is %s" session.session_id (state_name session.state) in
+  (* A question asked with a rubric has no choices to choose. *)
+  let rubric question_id = List.exists (fun (posed : Event.Posed.t) ->
+      String.equal posed.question_id question_id
+      && match posed.key with Key.Rubric _ -> true | Key.Choices _ -> false) session.posed in
+  let chooses_on_rubric (answer : Answer.t) = match answer.response with
+    | Response.Chose _ -> rubric answer.question_id
+    | Response.Wrote _ | Response.Skipped -> false in
+  if List.exists chooses_on_rubric event.answers then
+    refusef "answer_received chooses on a question of ask %s that has no choices" event.ask_id
+  else Ok (put folding { session with state = Answered event })
+
+let dispute folding (event : Event.Disputed.t) =
+  let* session = answered_by_ask folding event.ask_id "disputed" in
+  let* () = posed_it session event.question_id event.ask_id "disputed" in
+  let* () = match waiting session.grading event.question_id with
+    | Some requested -> refusef "disputed for %s/%s while %s waits" event.ask_id event.question_id requested.request_id
+    | None -> Ok () in
+  if Seen.mem event.action_request_id folding.disputes then
+    refusef "dispute action %s was written twice" event.action_request_id
+  else
+    let folding = { folding with disputes = Seen.add event.action_request_id folding.disputes } in
+    Ok (put folding { session with grading = Event.Disputed event :: session.grading })
+
+(* A grade request, or the judgment or final failure that answers it. *)
+let grade folding grading ~request_id =
+  let label = Event.grading_name grading in
+  let ask_id = Event.grading_ask_id grading and question_id = Event.grading_question_id grading in
+  let* session = answered_by_ask folding ask_id label in
+  let* () = posed_it session question_id ask_id label in
+  let outstanding = waiting session.grading question_id in
+  let* folding = match grading, outstanding with
+    | Event.Grade_requested _, Some waiting ->
+      refusef "%s for %s/%s while %s waits" label ask_id question_id waiting.request_id
+    | Event.Grade_requested _, None when Seen.mem request_id folding.grade_requests ->
+      refusef "grade request %s was written twice" request_id
+    | Event.Grade_requested _, None -> Ok { folding with grade_requests = Seen.add request_id folding.grade_requests }
+    | (Event.Judged _ | Event.Grade_failed _ | Event.Disputed _), Some waiting
+      when String.equal waiting.request_id request_id -> Ok folding
+    | (Event.Judged _ | Event.Grade_failed _ | Event.Disputed _), (Some _ | None) ->
+      refusef "%s for %s, which is not the waiting grade request" label request_id in
+  Ok (put folding { session with grading = grading :: session.grading })
+
+let step folding = function
+  | Event.Session_opened event -> open_session folding event
+  | Event.Material_read event ->
+    let* session = writing folding event.session_id "material_read" in
+    Ok (put folding { session with material = event :: session.material })
+  | Event.Exact_requested event ->
+    let* session = writing folding event.session_id "exact_requested" in
+    Ok (put folding { session with requests = event :: session.requests; history_scope = None })
+  | Event.Author_context_recorded event -> record_context folding event
+  | Event.Draft_rejected event ->
+    let* session = writing folding event.session_id "draft_rejected" in
+    Ok (put folding { session with rejected = event :: session.rejected })
+  | Event.Posed event -> pose folding event
+  | Event.Session_failed event -> fail folding event
+  | Event.Answer_received event -> receive folding event
+  | Event.Grading (Event.Disputed event) -> dispute folding event
+  | Event.Grading (Event.Grade_requested { request_id; _ } as grading)
+  | Event.Grading (Event.Judged { request_id; _ } as grading)
+  | Event.Grading (Event.Grade_failed { request_id; _ } as grading) -> grade folding grading ~request_id
+
+let finished session =
+  { session with material = List.rev session.material; requests = List.rev session.requests;
+                 rejected = List.rev session.rejected; posed = List.rev session.posed;
+                 grading = List.rev session.grading }
+
+let fold events =
+  let start = { sessions = Names.empty; order = []; by_ask = Names.empty; grade_requests = Seen.empty;
+                disputes = Seen.empty } in
+  let rec go folding = function
+    | [] -> Ok folding
+    | event :: rest -> let* folding = step folding event in go folding rest in
+  let* folding = go start events in
+  (* Every id in [order] was added to [sessions] with it, and none is removed. *)
+  Ok (List.filter_map (fun session_id -> Option.map finished (Names.find_opt session_id folding.sessions))
+        (List.rev folding.order))

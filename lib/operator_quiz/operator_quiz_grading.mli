@@ -45,7 +45,8 @@ val changed_verdicts :
 val wants_a_grade : Operator_quiz_session.t -> string -> Operator_quiz_parts.Response.t -> bool
 (** Whether this answer's grade is asked for now, by
     {!Quiz_grade_laws.wants_a_grade}: a written answer that has no grading
-    yet, or a grade that failed. *)
+    yet, a grade that failed, or an objection whose request was never
+    written. *)
 
 val response_to : Event.Answer_received.t -> string -> Operator_quiz_parts.Response.t option
 (** The response the answer gives a question: the last that names it. *)

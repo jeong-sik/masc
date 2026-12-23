@@ -217,7 +217,7 @@ let same_record (record : Material.t) (source : Source.t) =
   && String.equal record.source_id source.source_id
   && String.equal (Pin.to_text record.pin) (Pin.to_text source.pin)
 
-let record_texts store sessions (sources : Source.t list) =
+let texts_from reads_of store sessions (sources : Source.t list) =
   let cited sha256 = List.exists (fun (source : Source.t) -> String.equal source.sha256 sha256) sources in
   let read_digest read = match Read.answer read with
     | Some (Read_result.Page { sha256; _ } | Read_result.File { sha256 }) -> Some sha256
@@ -225,11 +225,33 @@ let record_texts store sessions (sources : Source.t list) =
   (* Newest first, so the record read last answers, as Python's dict kept
      the last assignment. *)
   let* found = Masc_result_list.map (fun (session : Session.t) ->
-      let* reads = reads store session in
+      let* reads, material = reads_of store session in
       let* pages = Masc_result_list.map (fun read ->
           match read_digest read with
-          | Some sha256 when cited sha256 -> Pages.material store.reads read session.grants
+          | Some sha256 when cited sha256 -> material read
           | Some _ | None -> Ok []) reads in
       Ok (List.concat pages)) sessions in
   let newest_first = List.rev (List.concat found) in
   Ok (List.filter_map (fun source -> List.find_opt (fun record -> same_record record source) newest_first) sources)
+
+let record_texts store sessions sources =
+  let reads_of store (session : Session.t) =
+    let* reads = reads store session in
+    Ok (reads, fun read -> Pages.material store.reads read session.grants) in
+  texts_from reads_of store sessions sources
+
+(* One page that is gone fails every read of its session, so the reads are
+   made again from the pages that are still kept. *)
+let readable_record_texts store sessions sources =
+  let kept (_, digest) =
+    Result.is_ok (let* encoded = Blobs.load store.pages digest in
+                  let* body = Blobs.decode encoded in
+                  Blobs.verify encoded body) in
+  let reads_of store (session : Session.t) =
+    let reads = match reads store session with
+      | Ok reads -> reads
+      | Error _ ->
+        Result.value ~default:[]
+          (Pages.recorded store.reads (List.filter kept (references session)) session.grants) in
+    Ok (reads, fun read -> Ok (Result.value ~default:[] (Pages.material store.reads read session.grants))) in
+  texts_from reads_of store sessions sources

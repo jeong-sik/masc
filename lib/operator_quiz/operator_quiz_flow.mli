@@ -73,7 +73,8 @@ val dispute :
     the records this package read for each source, in one write. Names the
     grade request. The same action again writes nothing and names the same
     request if its two lines are complete and agree with the action. When
-    the worker stopped before the request was written, it writes the request.
+    the worker stopped before the request was written, it writes the request,
+    or names the one that a later quiz wrote for the same objection.
     Refused before anything is written: a blank note, a question
     no answered ask of this package posed, and one whose grade request
     still waits. *)

@@ -63,8 +63,7 @@ let of_json json =
   let* schema_check = List.find_opt (fun state -> field "schema_check" = Some (`String (check_name state)))
       [Undeclared; Validated; Unchecked] in
   let* digest = match field "content_digest" with
-    | Some (`String s) when String.length s = 64
-          && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) s -> Some s
+    | Some (`String s) when String_util.is_lowercase_sha256_hex s -> Some s
     | _ -> None in
   let* spans = match field "parts" with Some (`List values) -> parse 0 [] values | _ -> None in
   let* app_resource = match field "app_resource" with

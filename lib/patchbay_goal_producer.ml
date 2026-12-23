@@ -193,10 +193,8 @@ let memory_of_yojson json =
           (fun field ->
             let* measured_criterion = Result.bind (field Field.criterion_revision)
                 (ledger_string ~what:Field.criterion_revision ~valid:Goal_event_row.is_text_value) in
-            let valid_sha s = String.length s = 64 && String.for_all
-                (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) s in
             let* content_digest = Result.bind (field Field.content_digest)
-                (ledger_string ~what:Field.content_digest ~valid:valid_sha) in
+                (ledger_string ~what:Field.content_digest ~valid:String_util.is_lowercase_sha256_hex) in
             Ok (Some {Source.measured_criterion; content_digest}, [Field.last_measurement]))
   in
   object_with ~what:"a Goal's entry"

@@ -720,8 +720,7 @@ let parse_generation_record ~path body =
   | `Assoc fields when List.length fields = 2 ->
     (match List.assoc_opt "account_sha256" fields, List.assoc_opt "revision" fields with
      | Some (`String account_sha256), Some (`String revision)
-       when String.length account_sha256 = 64 &&
-         String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) account_sha256 ->
+       when String_util.is_lowercase_sha256_hex account_sha256 ->
        (match Random_id.parse_uuid_v7 revision with
         | Ok revision -> Ok (account_sha256, revision)
         | Error _ -> invalid ())

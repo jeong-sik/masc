@@ -274,7 +274,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `Keeper Detail` | `기억` / `Memory` | — | `member` |
 | `Keeper Detail` | `작업공간` / `Workspace` | `작업 · 샌드박스` / `Work & Sandbox`, `파일` / `Files` | `member` |
 | `Keeper Detail` | `초상화 · 캔들` / `Portrait & Candle` | — | `member` |
-| `Keeper Detail` | `설정` / `Settings` | `런타임 설정` / `Runtime Config`, `프롬프트` / `Prompt`, `외부 연결 · 시크릿` / `Connections & Secrets` | `member` |
+| `Keeper Detail` | `설정` / `Settings` | `Keeper 설정` / `Keeper settings`, `프롬프트` / `Prompt`, `외부 연결 · 시크릿` / `Connections & Secrets` | `member` |
 
 ### 7.2 Common Actions, States & Diff Vocabulary
 

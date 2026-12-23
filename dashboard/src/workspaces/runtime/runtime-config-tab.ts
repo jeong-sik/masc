@@ -44,7 +44,7 @@ export function RuntimeConfigTab({ section }: { readonly section: ConfigSection 
   const epoch = sessionEpoch.value
   return canAccessAdmin(session)
     ? html`<${RuntimeConfiguration} key=${epoch} section=${section} epoch=${epoch} />`
-    : html`<p className="ap-muted">워크스페이스 관리자 권한으로 런타임 설정을 열 수 있습니다.</p>`
+    : html`<p className="ap-muted">워크스페이스 관리자만 설정 원문을 열 수 있습니다.</p>`
 }
 
 function RuntimeConfiguration({ section, epoch }: { readonly section: ConfigSection; readonly epoch: number }) {
@@ -57,7 +57,7 @@ function RuntimeConfiguration({ section, epoch }: { readonly section: ConfigSect
   return html`
     <div className="px-4 pt-4 sm:px-6">
       <${SegmentedControl}
-        ariaLabel="런타임 설정"
+        ariaLabel="고급 설정"
         value=${section}
         options=${[{ value: 'toml', label: 'runtime.toml' }, { value: 'params', label: '실시간 파라미터' }]}
         onChange=${(next: ConfigSection) => navigate(next === 'params' ? `${ROUTE.settings}?section=params` : RUNTIME_TOML_PATH)} />
@@ -107,7 +107,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       throw new Error('편집을 연 워크스페이스와 권한을 다시 확인하세요.')
     }
     if (expectedGeneration !== runtimeTomlSourceGeneration.peek()) {
-      throw new Error('런타임 설정이 갱신됐습니다. 최신 원문을 읽으세요.')
+      throw new Error('설정이 그사이 바뀌었습니다. 최신 원문을 읽으세요.')
     }
   }
 
@@ -116,7 +116,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
     const check = () => assertCurrent(signal, readGeneration)
     const source = await fetchRuntimeTomlConfig({ signal, beforeDispatch: check })
     check()
-    if (!source.ok || !source.path) throw new Error('런타임 설정 경로를 읽지 못했습니다.')
+    if (!source.ok || !source.path) throw new Error('설정 파일의 경로를 읽지 못했습니다.')
     const read = { source_path: source.path, source_revision: source.source_revision,
       source_text: source.source_text, generation: readGeneration }
     setPreview(null)
@@ -177,17 +177,17 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         if (exactOutput.status === 'kept') warnings.push(exactOutput.reason)
         const idleJobs = idleJobsNotice(exactOutput)
         if (idleJobs !== null) warnings.push(idleJobs)
-        if (result.application.routing.requires_restart) warnings.push('라우팅 변경은 서버를 다시 시작해야 적용됩니다.')
+        if (result.application.routing.requires_restart) warnings.push('모델 순서 변경은 서버를 다시 시작해야 적용됩니다.')
         if (!signal.aborted) {
           setBase({ source_path: result.path, source_revision: result.source_revision,
             source_text: result.source_text, generation: savedGeneration })
           setDraft(result.source_text)
         }
-        report('status', ['런타임 설정을 저장했습니다.', ...warnings])
+        report('status', ['설정을 저장했습니다.', ...warnings])
       } catch (error) {
         if (!dispatched) throw error
         if (error instanceof RuntimeTomlSaveRejected) {
-          report('error', [signal.aborted ? '런타임 설정 저장이 거절됐습니다.' : error.message])
+          report('error', [signal.aborted ? '설정 저장이 거절됐습니다.' : error.message])
           return
         }
         if (!isEpochCurrent(epoch)) return
@@ -209,8 +209,8 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
 
   return html`
     <section className="flex min-w-0 flex-col gap-2 px-4 py-4 sm:px-6" aria-labelledby="runtime-config-title">
-      <h2 className="text-base font-semibold" id="runtime-config-title">런타임 추가 · 편집</h2>
-      <p className="ap-muted">runtime.toml에서 프로바이더와 모델을 선언하고 모델을 프로바이더에 연결합니다.</p>
+      <h2 className="text-base font-semibold" id="runtime-config-title">runtime.toml 원문 편집</h2>
+      <p className="ap-muted">서버 설정 전체를 글로 고칩니다. 계정과 모델, 순서는 모델 화면에서 고치세요.</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
           최신 원문 읽기
@@ -237,7 +237,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
           }} />
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-ghost" disabled=${busy !== null || !fresh || !dirty || incoming !== null} onClick=${validate}>변경 미리보기</button>
-          <button type="button" className="btn-primary" disabled=${busy !== null || !fresh || incoming !== null || !preview?.ok || !preview.can_save} onClick=${save}>런타임 설정 저장</button>
+          <button type="button" className="btn-primary" disabled=${busy !== null || !fresh || incoming !== null || !preview?.ok || !preview.can_save} onClick=${save}>설정 저장</button>
         </div>
       `}
       ${base && fresh && preview && html`

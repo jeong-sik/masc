@@ -235,7 +235,7 @@ describe('the now tab accounts by standing', () => {
     render(onInspect.mock.calls.at(-1)![0].render(), { container: drawer })
     const named = [...drawer.querySelectorAll('[data-testid="qo-exact-lanes-without-verified-list"] li')]
       .map((li) => li.textContent)
-    expect(named).toEqual(['board_attention_exact', 'librarian_exact'])
+    expect(named).toEqual(['게시판 글 전하기', '하던 일 적어 두기'])
   })
 
   it('says when the Exact lanes could not be read, and that lane-less accounts were held to Keeper lanes only', () => {
@@ -413,7 +413,7 @@ describe('the now tab accounts by standing', () => {
 
     const expandBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-now-expand-all"]')!
     const detailEls = () => [...host.querySelectorAll<HTMLDetailsElement>('details.qo-now-acct-body')]
-    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
+    expect(expandBtn.textContent).toBe('모델 모두 펼치기')
     expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
     expect(detailEls().every((el) => !el.open)).toBe(true)
     expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(false)
@@ -421,7 +421,7 @@ describe('the now tab accounts by standing', () => {
     act(() => {
       expandBtn.click()
     })
-    expect(expandBtn.textContent).toBe('런타임 모두 접기')
+    expect(expandBtn.textContent).toBe('모델 모두 접기')
     expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
     expect(host.querySelector<HTMLDetailsElement>('[data-testid="qo-now-deferred"]')!.open).toBe(true)
     expect(detailEls().every((el) => el.open)).toBe(true)
@@ -432,7 +432,7 @@ describe('the now tab accounts by standing', () => {
       fireEvent.click(firstSummary)
     })
     expect(detailEls()[0]!.open).toBe(false)
-    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
+    expect(expandBtn.textContent).toBe('모델 모두 펼치기')
     expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
 
     // Enter and Space on summary toggle through the same single-owner state; IME Enter is ignored.
@@ -459,7 +459,7 @@ describe('the now tab accounts by standing', () => {
     act(() => {
       expandBtn.click()
     })
-    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
+    expect(expandBtn.textContent).toBe('모델 모두 펼치기')
     expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
     expect(detailEls().every((el) => !el.open)).toBe(true)
   })
@@ -481,7 +481,7 @@ describe('the now tab accounts by standing', () => {
       expandBtn.click()
     })
     expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(expandBtn.textContent).toBe('런타임 모두 접기')
+    expect(expandBtn.textContent).toBe('모델 모두 접기')
 
     act(() => {
       fireEvent.change(search, { target: { value: 'later' } })
@@ -496,7 +496,7 @@ describe('the now tab accounts by standing', () => {
     expect(detailOf('later').open).toBe(true)
     expect(detailOf('outside').open).toBe(true)
     expect(expandBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(expandBtn.textContent).toBe('런타임 모두 접기')
+    expect(expandBtn.textContent).toBe('모델 모두 접기')
   })
 
   it('scopes expand-all to filtered subset and reflects partial expansion after clear', () => {
@@ -528,7 +528,7 @@ describe('the now tab accounts by standing', () => {
     expect(detailOf('ok').open).toBe(false)
     expect(detailOf('outside').open).toBe(false)
     expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
-    expect(expandBtn.textContent).toBe('런타임 모두 펼치기')
+    expect(expandBtn.textContent).toBe('모델 모두 펼치기')
 
     act(() => {
       expandBtn.click()

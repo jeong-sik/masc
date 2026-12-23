@@ -142,7 +142,7 @@ function actionRequired(reason: ActionReason | null): KeeperStatusSentence {
     case 'config_invalid':
       return sentence('bad', 'Keeper 설정이 잘못돼서 턴을 시작하지 못했습니다.', 'Keeper 설정을 고쳐 주세요.')
     case 'authorization_refused':
-      return sentence('bad', '모델 제공자가 권한을 이유로 요청을 거절했습니다.', '다른 런타임으로 바꿔 주세요.')
+      return sentence('bad', '모델 제공자가 권한을 이유로 요청을 거절했습니다.', '「Keeper 설정」에서 다른 모델 순서를 고르세요.')
     case 'transcript_corruption':
       return sentence('bad', '대화 기록이 깨져서 다음 턴도 같은 곳에서 실패합니다.', '저장된 대화 기록 체크포인트를 지워 주세요.')
     case 'official_client_session_refused':
@@ -174,8 +174,8 @@ function operatorFault(
 
 function resting(releaseAt: string | null): KeeperStatusSentence {
   return releaseAt === null
-    ? sentence('warn', '쓸 수 있는 런타임이 모두 쉬고 있고, 언제 풀릴지는 알 수 없습니다.')
-    : sentence('warn', `쓸 수 있는 런타임이 모두 쉬어서 ${formatDueAt(releaseAt)}까지 일을 못 받습니다.`)
+    ? sentence('warn', '부를 수 있는 모델이 모두 쉬고 있고, 언제 풀릴지는 알 수 없습니다.')
+    : sentence('warn', `부를 수 있는 모델이 모두 쉬어서 ${formatDueAt(releaseAt)}까지 일을 못 받습니다.`)
 }
 
 function ready(reading: KeeperStatusReading, health: 'healthy' | 'idle'): KeeperStatusSentence {
@@ -191,7 +191,7 @@ function ready(reading: KeeperStatusReading, health: 'healthy' | 'idle'): Keeper
     case undefined: {
       const waiting = reading.keeper.waiting_summary
       if (waiting && 'diagnostics' in waiting && (waiting.diagnostics?.runtime_quota_spent ?? 0) > 0) {
-        return sentence('warn', '켜져 있지만 배정된 경로의 모델을 지금 사용할 수 없습니다.')
+        return sentence('warn', '켜져 있지만 지금 부를 수 있는 모델이 없습니다.')
       }
       return health === 'idle'
         ? sentence('ok', '켜져 있고, 아직 한 번도 일하지 않았습니다.')

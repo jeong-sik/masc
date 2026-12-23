@@ -1,15 +1,15 @@
 /** What a Keeper calls, in the words of the Models screen. */
 
 import { resolveCopy } from '../../lib/copy'
-import { accountName, chainWords } from '../models/words'
-import { callWords, loginsOf, type CallNames } from '../runtime/model-names'
+import { accountName, say } from '../models/words'
+import { callWords, loginsOf, type CallNames } from '../runtime/call-words'
 import { isPersonKeeper } from './keeper-access'
 import type { KeeperRosterItem } from './types'
 
 /** An operator's Keeper goes by an order, a person's calls the one model its owner picked. `null` for one that has neither. */
 export function assignedWords(names: CallNames | null, { runtime_id, ownership }: Pick<KeeperRosterItem, 'runtime_id' | 'ownership'>): string | null {
   if (runtime_id === null) return null
-  return isPersonKeeper(ownership) ? callWords(names, runtime_id) : resolveCopy(chainWords({ kind: 'order', name: runtime_id }))
+  return isPersonKeeper(ownership) ? callWords(names, runtime_id) : say(`「${runtime_id}」 순서`, `“${runtime_id}” order`)
 }
 
 /** The account the next turn of a Keeper goes to, with its login. `null` when nobody is ready to answer or it is not known. */

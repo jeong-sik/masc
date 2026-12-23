@@ -1046,7 +1046,7 @@ describe('workspaces/settings', () => {
     const separator = container.querySelector('.set-nav-divider')
     expect(separator?.getAttribute('role')).toBe('separator')
     expect(separator?.hasAttribute('aria-hidden')).toBe(false)
-    expect(advPanel.querySelector('[role="radiogroup"][aria-label="런타임 설정"]')).not.toBeNull()
+    expect(advPanel.querySelector('[role="radiogroup"][aria-label="고급 설정"]')).not.toBeNull()
 
     // Navigating to /settings?section=params selects the params pill inside RuntimeConfigTab.
     navigate('/settings?section=params')

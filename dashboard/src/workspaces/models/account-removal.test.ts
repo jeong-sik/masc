@@ -3,10 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { makeAccount, makeCall, makeExample, makeJob, makeKeeper, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import type { ProviderCredentialSource } from '../runtime/types'
+import { moveAccount, setAccount } from './account-edits'
 import type { ModelSettings } from './model-types'
 import { Body } from './models-body'
 import { modelsLine } from './models-read'
 import { ModelsContext, useModelsView } from './models-view'
+import { setContextCap } from './order-edits'
 import type { SaveAnswer } from './save'
 import { staysWords } from './what-stays'
 
@@ -118,16 +120,39 @@ it('says that a key or a login stays only where it is known to', () => {
   expect([staysWords({ name: 'work', login: 'a@example.test' }, [])?.ko, staysWords({ name: 'work', login: null }, [])]).toEqual(['로그인은 이 컴퓨터에 남아 있습니다.', null])
 })
 
-it('takes an account that is gone already for disconnected', async () => {
+it('takes an account that is gone already for disconnected, and keeps the way back of the save before', async () => {
+  server.saves(at('r1', { contextCap: 20_000 }), ['back'])
+  await act(() => modelsLine.save(setContextCap(20_000)))
   const form = await opened()
   server.next((): SaveAnswer => {
-    server.now = at('r2', { services: [], orders: [makeOrder('main', [glm])] })
+    server.now = at('r2', { services: [makeService('glm', [makeAccount('coding', 0)], { kind: 'API' })], orders: [makeOrder('main', [glm])] })
     return { kind: 'moved_on' }
   })
   await disconnect(form)
-  expect(server.sent).toHaveLength(1)
+  expect(server.sent).toHaveLength(2)
   expect(modelsLine.unsaved.value).toBeNull()
-  expect(modelsLine.undo.value?.changes).toEqual([])
+  expect(screen.getByTestId('models-undo').textContent).toContain('이미 연결이 끊겨 있습니다')
+  expect(screen.getByRole('button', { name: /^되돌리기: / })).toBeTruthy()
+})
+
+it('does not ask whether to take back what was done to an account that is gone by now, but says so', async () => {
+  const [work, home] = [makeAccount('work', 0), makeAccount('home', 1)]
+  const both = makeService('codex', [work, home])
+  const has = (revision: string, ...accounts: ReturnType<typeof makeAccount>[]) => at(revision, { services: [makeService('codex', accounts)], orders: [makeOrder('main', [sol])] })
+  const swapped = [{ ...home, place: 0 }, { ...work, place: 1 }]
+  for (const [edit, after] of [
+    [setAccount(home, { kind: 'enabled', enabled: false }), [work, { ...home, enabled: false }]],
+    [moveAccount(both, work, 1), swapped],
+  ] as const) {
+    act(() => server.begin(has('r1', work, home)))
+    server.saves(has('r2', ...after), ['back'])
+    await act(() => modelsLine.save(edit))
+    act(() => { server.held.value = server.now = has('r3', work) })
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'u', code: 'KeyU' }) })
+    expect(server.sent).toHaveLength(1)
+    expect(screen.getByTestId('models-undo').textContent).toContain('「home」 계정은 이미 연결이 끊겨 있습니다.')
+    expect(screen.queryByRole('button', { name: /되돌리기/ })).toBeNull()
+  }
 })
 
 it('does not say that nothing calls an account while a Keeper is on no order', async () => {

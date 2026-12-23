@@ -28,10 +28,10 @@ Press `Ctrl+K` to open the **Universal Command & Entity Palette** — filter acr
 all 9 sections (Commands, Workspaces, Keepers, Companies, Goals/Tasks, Board/Wiki,
 Sandboxes, Settings Keys, and slash commands including `/wake`, `/up`,
 `/resume`, `/pause`, `/down`, `/ctl`, `/gate`, `/exec`, `/skill`, `/prompt`,
-`/preset`, `/lane`, `/addon`, `/browser`, `/theme`, `/lang`, `/btw`, `/clear`,
+`/preset`, `/addon`, `/browser`, `/theme`, `/lang`, `/btw`, `/clear`,
 `/context`, `/discord-reply`, `/restart`) and press `Enter` to execute or jump directly. Use
-`Ctrl+G` to jump straight to any Keeper's chat, and `Ctrl+L` to inspect or
-switch model runtimes.
+`Ctrl+G` to jump straight to any Keeper's chat, and `Ctrl+L` to see or change
+the models that answer. Over a Keeper it opens at that Keeper.
 
 ## Quick Start
 
@@ -91,12 +91,12 @@ All shortcuts come from `lib/masc_tui/keymap/keymap.ml`; VT100 control aliases
 | `↑` / `↓` or `j` / `k` | Unfocused / Overlay | Move list selection or scroll Keeper Chat |
 | `PgUp` / `PgDn`, `Home` (`g`) / `End` (`G`) | Unfocused / Overlay / Composer (`PgUp`/`PgDn`) | Scroll by page or jump to the top or bottom. With the composer focused, `PgUp`/`PgDn` scroll the active view while preserving the draft. In `Infra → Code`, `g` cycles Git views and `Home` jumps to the top. |
 | `Tab` / `Shift+Tab` | Unfocused / Overlay | Cycle active focus panes on multi-pane views (including `Goal_dive` Linked Tasks ↔ Verifier Runs and `Task_dive` Description ↔ Verification; omitted on single-pane views and narrow layouts; cycles tabs in Queue/Context, questions in multi-question Ask modal, selection in Palette, or Tree / Inspector in Settings) |
-| `Enter` | Unfocused | Open the **Ask Answer Modal** on pending Asks (`Pulse` / `Work → Inbox`), toggle OAuth on `Keeper → Identity`, 1-hop Dive into selected entity (Keeper, Goal, Task, Verification, Board Thread, Wiki, Artifact, Memory Diff, Tool Detail, Lane, Sandbox, Runtime Trace, Log Detail), dive from `Goal_dive` Linked Tasks / Verifier Runs directly into `Task_dive` / `Verification_dive` (or from `Task_dive` Verification into `Verification_dive`), or expand/open files, catalog packages, Facts Tree categories, Provider Input Parts, and Tool Results |
-| `Space` | Unfocused / Overlay | Strictly safe local view/expand/selection toggle — **never sends a network POST** (Work > Goals phase filter All/Active/Verifying/Held/Closed, Board succession chain expand/collapse, Tasks status chip, Addons & Browser Clients/Tabs subfocus, Failover external probes, log level filter, Keeper Chat turn details, Keeper Trace Context **Prompt Blocks** 4-mode cycle `Block Text` / `Block Diff` / `System Prompt` / `Assembled`, File Peek wrapped source toggle on text formats, multi-select Ask choice toggle, local bool toggle in Settings/Keeper Config; dry-run diff is explicit `d`, Keeper Identity OAuth toggle is `a` / `Enter`) |
+| `Enter` | Unfocused | Open the **Ask Answer Modal** on pending Asks (`Pulse` / `Work → Inbox`), toggle OAuth on `Keeper → Identity`, 1-hop Dive into selected entity (Keeper, Goal, Task, Verification, Board Thread, Wiki, Artifact, Memory Diff, Tool Detail, Internal Job Run, Sandbox, Runtime Trace, Log Detail), dive from `Goal_dive` Linked Tasks / Verifier Runs directly into `Task_dive` / `Verification_dive` (or from `Task_dive` Verification into `Verification_dive`), or expand/open files, catalog packages, Facts Tree categories, Provider Input Parts, and Tool Results |
+| `Space` | Unfocused / Overlay | Strictly safe local view/expand/selection toggle — **never sends a network POST** (Work > Goals phase filter All/Active/Verifying/Held/Closed, Board succession chain expand/collapse, Tasks status chip, Addons & Browser Clients/Tabs subfocus, log level filter, Keeper Chat turn details, Keeper Trace Context **Prompt Blocks** 4-mode cycle `Block Text` / `Block Diff` / `System Prompt` / `Assembled`, File Peek wrapped source toggle on text formats, multi-select Ask choice toggle, local bool toggle in Settings/Keeper Config; dry-run diff is explicit `d`, Keeper Identity OAuth toggle is `a` / `Enter`) |
 | `v` | Unfocused | Cycle view mode (Artifacts Doc vs Raw, Verification Dive Evidence/Summary/Rocq, Knowledge Memory Diff/Health & Ledger/Context, Keeper Memory Diff/Health/Facts Tree/Journal, Keeper Trace Context 6 sub-tabs including Prompt Blocks, Keeper Logs Metrics vs Sandbox Logs, Runtime Tools Usage/Catalog/Skills, Work Pipeline verification filter) |
 | `/` | Unfocused / Settings / Incidents | Focus inline filter box or in-document search inside Artifact Dive (`n`/`N` step matches; `↑`/`↓` move selection live, `Enter`/`Tab` apply & blur, `Esc` clear & blur; on views without a filter bar such as Pulse or Keeper Chat, focuses the composer with `/`) |
 | `z` | Unfocused | Focus the current Keeper detail tab by hiding the menu and secondary status badges. Press `z` again to restore the layout or `b` to open the menu. On the Keepers and Knowledge workspaces, toggle the preview pane zoom. |
-| `r` | Unfocused | Refresh the active view. Runtime Quotas and Failover request a probe refresh and show the latest available result. |
+| `r` | Unfocused | Refresh the active view. |
 | `n` | Unfocused / Settings | Create new item in current workspace (Board post, `#goals` proposal, Schedule, Connector bind, Repo, or new Keeper; inside Artifact Dive with active search, steps to next match) |
 | `o` | Unfocused / Settings | Open linked `http(s)` URL externally (Repos, Wiki, Browser Lane tabs), export & open HTML/Markdown artifact in the default browser on Artifacts / Artifact Dive / Media Viewer, or open local TOML in `$EDITOR` from Settings |
 | `.` / `Ctrl+O` / `v` | Memory Explorer (Unfocused) | `.` opens the Pele 3-stage SVG card (with adaptive Mermaid fallback) from any keeper-scoped Memory subview (`Diff/Flow`, `Facts Tree`, `Journal`, `Health`, `Context`) and compact widths for a matching journal event. With no journal event or fact selected, `.` opens nothing and reports it. `Ctrl+O` opens its Formation Tree (Pele Graph / `Memory_tree`). An ordinary fact outside the loaded activity window opens as a single current fact in both views. While a diagram is open, `v` cycles `Auto (Pele)` → `Mermaid` → `Tree`, `y` copies diagram source, `r` retries, and `Esc` closes back to the prior subview |
@@ -124,9 +124,9 @@ All shortcuts come from `lib/masc_tui/keymap/keymap.ml`; VT100 control aliases
 |---|---|---|
 | `Ctrl+K` | — | Universal Command & Entity Palette (strictly separated from Approvals) |
 | `Ctrl+G` | `/keeper [name]` | Keeper/Chat quick switcher |
-| `Ctrl+L` | `/model [lane]` | Runtime/Model switcher |
+| `Ctrl+L` | `/model` | **Models** screen (`5` Runtime → Models), at the Keeper on screen when there is one |
 | Left Sidebar (`b` → Account) | `/account` | Account, Session, Token & Multi-Account Provider overlay |
-| `7` / `,` (unfocused), `Ctrl+,`, `Alt+,`, `F10` | `/config [query]` | 2-pane, 7-category **Settings** overlay (header shows running TUI & Server build version/commit) |
+| `7` / `,` (unfocused), `Ctrl+,`, `Alt+,`, `F10` | `/config [query]` | 2-pane **Settings** overlay (header shows running TUI & Server build version/commit) |
 | `9` (unfocused), `Ctrl+T` | `/queue`, `/context` | 3-tab **Queue / Context / Schedules** drawer (`[`/`]` or `Tab` switches tabs); the Context tab shows the selected Keeper's context fill per turn over its last 60 turns, and its latest compaction and history reset |
 | `8` / `I` (unfocused), `Alt+I` | `/incidents` | Historical Incidents drawer (`d` dismiss, `c`/`D` clear all, `Space` show dismissed, `o`/`Enter` dive) |
 | `J` (unfocused), `Alt+J` | `/jump` | Teleport to the highest-priority blocked item (for an Ask, jumps to `Work → Inbox` focused on that Ask and opens the **Ask Answer Modal** immediately) |
@@ -191,7 +191,7 @@ insert a line break. Pasting multiple lines preserves their line breaks.
   - **Artifacts / Artifact Dive / Media Viewer**: `y` copies full raw HTML/Markdown body via OSC 52 (fetching `GET /api/v1/published-artifacts/<id>` on demand if not yet cached); `H` copies SHA-256; `e` saves locally as `.html`/`.md` to `$HOME/Downloads/masc-artifacts/` (or `<base-path>/.masc/exports/` if `Downloads` is absent); `o` exports and opens the file in your default browser
   - **World Memory / Memory Diagram**: briefing text or top claim; when a Memory Diagram is open, copies its Mermaid source or Formation Tree text
   - **Sandboxes / Repos / Logs**: keeper name, repository URL, or selected log message / MASC event detail
-  - **Work / Runtime**: goal/task title, schedule ID, ask ID, candle keeper, lane ID, addon instance ID, or selected browser tab URL
+  - **Work / Runtime**: goal/task title, schedule ID, ask ID, candle keeper, internal job run ID, addon instance ID, or selected browser tab URL
 
   OSC 52 has no acknowledgement channel; terminal clipboard support depends on
   your terminal emulator (and `allow-passthrough` / `set-clipboard` inside
@@ -206,7 +206,7 @@ Type a `/` command in the focused composer and press `Enter`
 |---|---|
 | `/pulse`, `/work`, `/knowledge`, `/keepers`, `/runtime`, `/infra` | Jump directly to the named workspace |
 | `/keeper [name]` | Open Keeper switcher, or dive directly into `<name>`'s Chat |
-| `/model [lane]` | Open Model/Runtime switcher, or inspect/dry-run `<lane>` in Settings |
+| `/model` | Open the **Models** screen, at the Keeper on screen when there is one |
 | `/config [query]` | Open 2-pane Settings overlay (optionally pre-filtered by `<query>`) |
 | `/incidents` | Open Historical Incidents drawer |
 | `/jump` | Jump to highest-priority blocked item |
@@ -232,7 +232,6 @@ Type a `/` command in the focused composer and press `Enter`
 | `/skill <subcmd>` | Skill catalog & SKILL.md editor (`refresh`, `new`, `read`, `edit`, `delete`) |
 | `/prompt <subcmd>` | System prompt overrides & runtime params (`set`, `clear`, `param-set`, `param-clear`) |
 | `/preset <subcmd>` | Workspace preset management (`list`, `show`, `save`, `create`, `restore`, `delete`) |
-| `/lane <subcmd>` | Runtime lane CRUD, exact-lane candidate reorder, run inspection & raw preview (`create`, `remove`, `rename`, `set`, `exact-append`, `exact-drop`, `exact-move`, `exact-replace`, `run`, `raw-preview`) |
 | `/addon <subcmd>` | Lane Add-on operator controls (`attach`, `detach`, `observe`, `retain`, `act`, `evidence`, `decl-read`, `decl-new`, `slice`, `asks`, `answer`, `operator`) |
 | `/browser <subcmd>` | Browser (Ego) operator controls (`scene`, `screenshot`, `interact`, `command`) |
 | `/tools [compact\|results\|full]` | Cycle or set tool call detail mode |
@@ -505,8 +504,8 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    draft text and attachments stay with that Keeper.
 5. **Config** (`Keeper_config`): in-place editor of Keeper TOML fields (`↑`/`↓`, `←`/`→`,
    `Enter`, `d` dry-run diff, `Ctrl+S` save, `Delete`/`Ctrl+D` remove, `/`
-   filter, `e` full Settings). Works identically in both Keeper Dive and the
-   `4 Keepers` split preview right pane.
+   filter, `e` full Settings, `a` this Keeper on the **Models** screen). Works
+   identically in both Keeper Dive and the `4 Keepers` split preview right pane.
 6. **Identity** (`Keeper_identity`): per-Keeper OAuth & GitHub identity manager (`l` OAuth login or
    GitHub SSE device flow login, `L` poll OAuth attempt status, `r` refresh
    identity, `a` / `Enter` switch OAuth enabled/disabled, `U` twice within 2.5 seconds
@@ -531,23 +530,43 @@ To wire a Fusion preset, open **Lanes → Patchbay** in the [web dashboard](guid
 
 Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
-1. **Quotas & Credits**: provider quota windows and
-   unreported accounts toggle (`u`, or `Enter` on the unreported toggle row).
-   Press `r` to request a refresh. `Query.runtimeProbe` returns the latest
-   result immediately. The server skips the request if that result is at
-   most 10 seconds old.
+1. **Models**: which model answers each Keeper, and which account pays. One
+   sentence on top says whether every Keeper can be answered now. Below it:
+   - **Orders**: the models to try, first to last. Each model has one dot per
+     account, and the one that answers now is marked. A resting model says when
+     it returns. Orders nobody uses are folded into one line.
+   - **Accounts**: each service with its accounts in the order they are called,
+     their 5-hour and weekly use, when a resting account returns, and how long
+     ago an account that needs you refused.
+
+   The last lines of the screen name the keys that work on the selected line:
+
+   | Key | Action |
+   |---|---|
+   | `Tab` / `Shift+Tab` | Go to the next / previous part |
+   | `Enter` | Change the selected model, or open the settings of the order or account |
+   | `+` | Add a model after the last one |
+   | `<` / `>` | Move the model or the account earlier / later |
+   | `e` | Replace this model everywhere it is used |
+   | `d` | Take the model out, or remove the order |
+   | `x` | Stop sending the values set on this model, such as a temperature |
+   | `n` | Make a new order |
+   | `w` | Move Keepers to another order |
+   | `u` | Undo the last change |
+
+   Models, Keepers and orders are picked from a list, and typing narrows it.
+   A change is saved at once. When one is refused, the list it was chosen in
+   opens again with the reason. If somebody else saved first, the screen reads
+   the new settings and offers the same change again. While a list or a field is
+   open, what you paste goes into it or nowhere. Press `@` to connect an account
+   or to sign in again. The screen reads `Query.modelSettings` and writes
+   `POST /api/v1/runtime/models`, both for operators only.
 2. **Efficiency & Spend**: 4-KPI summary strip, 24h **Prompt Cache Hit Rate
    (%)** Braille chart, 24h dual-axis throughput/spend chart, and group/keeper
    cost efficiency table (live updates via view-scoped `models/metrics/stream`
    SSE).
-3. **Failover Lanes**: ordered lane cascades (`Enter` opens Lane Dive), runtime
-   probe reachability (`Space` toggles outside-lane probes, `r` forces probe),
-   operator lane CRUD (`n` create, `e` edit the single default runtime or reorder
-   lane candidates, `R` rename a named lane, `d` or `x` open removal confirmation and
-   enter the lane ID, plus `/lane` for exact-lane candidate `append`/`drop`/`move`/`replace`,
-   raw config preview, and verifier runs),
-   and deduplicated **`exact_lane_runs`** (`D` opens **Exact Run Dive** via
-   `GET /api/v1/dashboard/exact-lane-runs/:run_id`).
+3. **Internal job runs**: the recent runs of the internal jobs, newest first.
+   `Enter` opens a run with its input and output, and `/` filters the list.
 4. **Tools & Usage**: live tool telemetry, HITL quality, skills, prompts & presets
    (`v` cycles **5 sub-views**):
    - **Usage Calls**: `w` cycles `24h/1h`, `7d/1d`, `14d/1d` with totals strip,
@@ -661,11 +680,11 @@ Press `,` (or `Ctrl+,`, `Alt+,`, `F10`, or `/config [query]`) to open the
 categorized TOML editor backed by `GET /api/v1/config/schema` and
 `POST /api/v1/config/patch`:
 
-- **Left Pane (Tree)**: 7 category groups (`1` General & UI, `2` Providers &
-  Models, `3` Routing & Failover, `4` Keepers & Companies, `5` Sandbox & SSH,
-  `6` Voice & Integrations, `7` Board, Memory & Candle). Navigate with `↑`/`↓`,
-  expand/collapse with `←`/`→` (`h`/`l`), or jump directly with `1`–`7` /
-  `[ / ]`.
+- **Left Pane (Tree)**: 5 category groups (`1` General & UI, `2` Keepers &
+  Companies, `3` Sandbox & SSH, `4` Voice & Integrations, `5` Board, Memory &
+  Candle). Navigate with `↑`/`↓`, expand/collapse with `←`/`→` (`h`/`l`), or
+  jump directly with `1`–`5` / `[ / ]`. Accounts, models and orders are not
+  here: press `Ctrl+L` for the **Models** screen.
 - **Right Pane (Inspector)**: press `Tab` to switch between Tree and Inspector
   (preserving your selected row in the current section); `←`/`→` (`h`/`l`) ONLY
   adjust the selected field's value (enum, boolean, or numeric — never
@@ -680,7 +699,7 @@ categorized TOML editor backed by `GET /api/v1/config/schema` and
   existing `<keeper>.toml` in `$EDITOR` (pauses and restores the terminal
   cleanly; unavailable for new-keeper creation, which must be submitted in
   Settings).
-- **`n`** (on `4 Keepers & Companies` tab): begins creating a new Keeper TOML.
+- **`n`** (on `2 Keepers & Companies` tab): begins creating a new Keeper TOML.
 
 ## Operator Tips & Practical Recipes
 
@@ -702,7 +721,7 @@ Config** (or in the `4 Keepers` split preview Config tab: `↑`/`↓` to select,
 `POST /api/v1/config/patch` with `target=keeper:<name>`, `next_turn` reload
 scope), in the dashboard Keeper Settings panel (the `keeper.group` field), or
 edit `<base-path>/.masc/config/keepers/<name>.toml`. When creating a new
-Keeper via `n` on **4 Keepers** (or the `4 Keepers & Companies` tab in
+Keeper via `n` on **4 Keepers** (or the `2 Keepers & Companies` tab in
 Settings `,`), you can set `keeper.group` directly in the creation form.
 In every one of these places the id has to name an existing group file; any
 other value is refused with `group '<id>' has no group file; create the
@@ -722,12 +741,8 @@ to a new id and edits it from the group chip's **설정**.
 
 ### Viewing & Editing Addon Lanes, Browser Clients & Open Tabs
 
-- **Configuration**: press `,` to open **Settings**, select category **`3`
-  Routing & Failover** (or press `/` and search `addon_exact_lanes` /
-  `exact_output_lanes`). The tree lists every `runtime.exact_output_lanes.<id>`
-  (`Exact · <id>`) and `runtime.addon_exact_lanes.<id>` (`Addon · <id>`) table
-  from `runtime.toml`. Edit fields with `Enter`, preview with `d`, and save
-  with `Ctrl+S`.
+- **Models of an Addon's jobs**: press `,` and then `Ctrl+E`, and edit
+  `runtime.addon_exact_lanes` in `runtime.toml`.
 - **Addon Lanes & Browser Lane Runtime (`5` Runtime → Addons & Browser)**:
   - **Left pane**: live `GET /api/v1/lane-addons` table (`LIVE`/`RETAINED`,
     `phase`, `execution_authority`, `observation_seq`/`rows_count`, declaration
@@ -740,10 +755,8 @@ to a new id and edits it from the group chip's **설정**.
     Press `Tab` to switch panes, `Space` to switch Clients/Tabs focus, `t` to
     refresh open tabs on demand, `y` to copy the selected addon ID or tab URL,
     and `o` to open the selected tab's `http(s)` URL.
-- **Exact-Output Runs**: open **`5` Runtime → Failover Lanes** (`[ / ]`) to view
-  deduplicated recent **`exact_lane_runs`** alongside failover lane cascades.
-  A 2-line Browser & Addons
-  status summary also appears on **`5` Runtime → Connectors**.
+- A 2-line Browser & Addons status summary also appears on **`5` Runtime →
+  Connectors**.
 
 ### Viewing Memory Evolution
 
@@ -842,7 +855,7 @@ reflects the **actual** data mode of the active view in the top bar and footer:
 
 - **Honest Per-View SSOT Mode (`Model.active_view_ssot_mode`)**:
   - **`● LIVE SSE`** — active view is directly fed by a live SSE stream (`1 Pulse`, `4 Keepers` fleet/chat, `5 Runtime → Efficiency & Spend`, `5 Runtime → Tools & Usage`, `6 Infra → Activity & Logs`), showing stream count or `↻ RECON` / `⚠ STALE` honestly on degradation.
-  - **`◐ SYNCED · <age>`** — snapshot view whose datasets are invalidated and refreshed by `observer/stream` events (e.g., `2 Work`, `3 Knowledge → Board / Wiki / Artifacts / Memory`, `5 Runtime → Quotas / Failover / Connectors / Addons & Browser`, `6 Infra → Sandboxes`).
+  - **`◐ SYNCED · <age>`** — snapshot view whose datasets are invalidated and refreshed by `observer/stream` events (e.g., `2 Work`, `3 Knowledge → Board / Wiki / Artifacts / Memory`, `5 Runtime → Models / Internal job runs / Connectors / Addons & Browser`, `6 Infra → Sandboxes`).
   - **`○ SNAPSHOT <age> · r`** — pure on-demand snapshot view with no active SSE or observer invalidation for that surface (e.g., `6 Infra → Repos & Changes`, `Artifact Dive`, `Wiki Dive`); press `r` to refresh. Mixed-mode views (`Tools & Usage`, `Connectors`, `Addons & Browser`) also show per-pane `LIVE SSE` / `SYNCED` / `SNAPSHOT` badges.
 
 - **2 Persistent SSE Streams (`max_persistent_streams = 2`)** — open whenever

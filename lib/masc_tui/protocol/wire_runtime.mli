@@ -1,8 +1,8 @@
 (** Runtime & Telemetry wire codecs: Provider/Model-Free Quotas & Subscription
     Windows vs API Credit Balances (strict [$0 Sub] / [$0 Exhausted] /
     [? Unreported] classification), Efficiency & Prompt Cache % + Dual Token
-    Velocity, Failover Lanes decoupled from Runtime Probe, Exact Lanes,
-    Tool Metrics, Connectors, Browser Lane, and MCP Clients. *)
+    Velocity, the lanes and runtimes a Keeper can be put on, Exact Lanes, Tool
+    Metrics, Connectors, Browser Lane, and MCP Clients. *)
 
 open Masc_tui_core
 
@@ -14,13 +14,8 @@ val runtime_accounts_path : string
 
 val runtime_config_raw_path : string
 val runtime_config_raw_read_path : string
-val runtime_config_raw_preview_path : string
-val runtime_assignment_path : string
-val runtime_routing_path : string
 val exact_lane_run_detail_path : run_id:string -> string
 (** [GET /graphql] path of [Query.laneRun(runId: $run_id)]. *)
-val verification_runs_path : string
-val goal_verification_runs_path : string
 val setup_inventory_read_path : string
 val setup_credential_path : string
 
@@ -37,7 +32,6 @@ val setup_login_status_path : setup_login_owner -> login_id:string -> string
 val setup_login_input_path : setup_login_owner -> login_id:string -> string
 val setup_login_cancel_path : setup_login_owner -> login_id:string -> string
 
-val runtime_probe_path : ?force:bool -> unit -> string
 val keeper_costs_path : window_minutes:int -> string
 val keeper_efficiency_path : string
 val models_chart_window_minutes : int
@@ -205,9 +199,6 @@ type account_usage = {
       (** The account's standing from its runtimes' standings, as the server
           decides it (D4). [None] when no runtime uses the account: the
           server sends [null] for it. *)
-  account_fact_noted_at : float option;
-      (** When the account last said the cause that blocks it; [None] when
-          nothing it said does, and for a missing key. *)
 }
 
 type provider_usage_windows = { accounts : account_usage list }
@@ -467,11 +458,10 @@ val decode_runtime_metrics :
   Yojson.Safe.t ->
   (runtime_metrics_snapshot, string) result
 
-(** {1 Failover Lanes & Decoupled Runtime Probe} *)
+(** {1 What a Keeper can be put on} *)
 
 type failover_lane = {
   id : string;
-  declared : bool;
   runtime_ids : string list;
 }
 
@@ -481,51 +471,22 @@ type runtime_option = {
   provider : string;
   model : string option;
   declared_reasoning_effort : string option;
-  transport : string option;
   is_local : bool;
-  is_default : bool;
   credential_state : credential_state option;
   supports_image_input : bool option;
   supports_image_output : bool option;
 }
 
-type runtime_media_overrides = {
-  vision_reader : string option;
-  image_generator : string option;
-}
-
-type provider_admission_snapshot = {
-  max_slots : int;
-  active : int;
-  available : int;
-  queue_length : int;
-}
-
-type provider_admission = {
-  declared_max : int option;
-  enforced_for_runtime : bool;
-  snapshot : provider_admission_snapshot option;
-}
-
 type runtime_resolved_snapshot = {
-  generated_at_iso : string;
-  config_path : string option;
-  default_route : string option;
   lanes : failover_lane list;
   runtimes : runtime_option list;
-  provider_admission : (string * provider_admission) list;
-  media : runtime_media_overrides option;
 }
 
 val decode_runtime_resolved :
-  Yojson.Safe.t ->
-  (runtime_resolved_snapshot * (string * Wire_runtime_standing.t) list, string)
-  result
-(** Reads GraphQL [Query.runtimeResolved] with one parse. The second part is
-    each runtime's [standing], keyed by runtime id: what the server proved
-    about calling it now (RFC D4). The default runtime's row comes first when
-    the list does not hold it. A runtime whose standing, credential state or
-    transport this client cannot read fails the whole read. *)
+  Yojson.Safe.t -> (runtime_resolved_snapshot, string) result
+(** Reads GraphQL [Query.runtimeResolved] with one parse. A runtime whose
+    credential state this client cannot read, or a lane without a runtime,
+    fails the whole read. *)
 
 (** {1 Human Provider & Runtime Slot Aliases} *)
 
@@ -554,62 +515,6 @@ val human_runtime_slot_label :
   ?runtimes:runtime_option list -> string -> string
 (** Format a failover lane candidate slot ID cleanly as
     ["<Human Provider> · <model>"]. *)
-
-type probe_refresh_state =
-  | Probe_fresh
-  | Probe_recent
-  | Probe_served_stale
-  | Probe_warming_up
-
-type probe_status =
-  | Probe_ok
-  | Probe_idle
-  | Probe_degraded
-  | Probe_unreachable
-  | Probe_warming
-
-type provider_probe_row = {
-  runtime_id : string;
-  transport : [ `Http | `Cli ];
-  status : string;
-  reachable : bool option;
-  http_status : int option;
-  latency_ms : float option;
-  error : string option;
-  checked_at : string;
-}
-
-type runtime_probe_snapshot = {
-  generated_at : string;
-  cache_ttl_sec : float;
-  cache_age_sec : float option;
-  cache_hit : bool;
-  refresh_state : probe_refresh_state;
-  status : probe_status;
-  default_runtime_id : string option;
-  runtimes_count : int;
-  probed_count : int;
-  reachable_count : int;
-  failed_count : int;
-  skipped_count : int;
-  providers : provider_probe_row list;
-  errors : string list;
-  observations : string list;
-  limitations : string list;
-}
-
-val decode_runtime_probe :
-  Yojson.Safe.t -> (runtime_probe_snapshot, string) result
-(** Decode the answer of {!runtime_probe_path}. [UNAVAILABLE] and [UNREACHABLE]
-    both read as [Probe_unreachable]. An answer with GraphQL errors, with no
-    [runtimeProbe], or with a field of another shape is an error. *)
-
-val partition_probe_by_active_lanes :
-  lanes:failover_lane list ->
-  runtime_probe_snapshot ->
-  provider_probe_row list * provider_probe_row list
-(** Split probe rows into [(active_lane_probes, outside_lane_probes)] so
-    outside-lane failures never pollute active-lane health headers. *)
 
 (** {1 Exact Lanes} *)
 
@@ -659,9 +564,6 @@ type exact_lane_run = {
   status : lane_run_status;
   started_at_unix : float;
 }
-
-val lane_run_status_label : lane_run_status -> string
-(** The server's spelling of the status. *)
 
 val decode_exact_lane_runs : Yojson.Safe.t -> (exact_lane_run list, string) result
 
@@ -1123,13 +1025,10 @@ val decode_mcp_clients :
     [name]/[agentType], unknown [AgentStatus] values, or invalid non-null
     RFC 3339 timestamps. *)
 
-(** {1 Runtime Assignment, Routing & Setup Inventory / Login} *)
+(** {1 Runtime Config, Setup Inventory & Login} *)
 
-type runtime_config_raw_meta = {
-  source_revision : string;
-  source_text : string option;
-  assignments : (string * string) list;
-}
+type runtime_config_raw_meta = { source_revision : string }
+(** What a write that names the settings it was made on needs of them. *)
 
 val decode_runtime_config_raw_meta :
   Yojson.Safe.t -> (runtime_config_raw_meta, string) result
@@ -1149,42 +1048,7 @@ type runtime_edit_commit = Durable | Durability_unconfirmed
 val decode_runtime_edit_commit :
   path:string -> Yojson.Safe.t -> (runtime_edit_commit, string) result
 
-val encode_runtime_assignment :
-  keeper_name:string ->
-  runtime_id:string option ->
-  source_revision:string option ->
-  previous_runtime_id:string option ->
-  unit ->
-  Yojson.Safe.t
-
-val encode_runtime_default_route : runtime_id:string -> Yojson.Safe.t
-
-type lane_kind =
-  | Lane_failover
-  | Lane_exact_output
-
-val lane_kind_of_string : string -> lane_kind option
-val known_exact_lane_ids : string list
-val is_known_exact_lane_id : string -> bool
 val is_lowercase_sha256_hex : string -> bool
-val parse_candidate_runtime_ids : string -> string list
-
-val encode_runtime_lane_create :
-  lane_id:string ->
-  kind:lane_kind ->
-  runtime_ids:string list ->
-  Yojson.Safe.t
-
-val encode_runtime_lane_update :
-  lane_id:string ->
-  kind:lane_kind ->
-  runtime_ids:string list ->
-  ?expected_source_revision:string ->
-  unit ->
-  Yojson.Safe.t
-
-val encode_runtime_lane_delete :
-  lane_id:string -> ?expected_source_revision:string -> unit -> Yojson.Safe.t
 
 type setup_integration = {
   id : string;
@@ -1768,60 +1632,7 @@ val encode_runtime_param_clear : param_key:string -> Yojson.Safe.t
 val decode_runtime_params :
   Yojson.Safe.t -> (runtime_params_snapshot, string) result
 
-(** {1 Wave 4 Layer 4: Runtime Lane CRUD, Exact Run Detail, Verifier, Add-ons & Browser Operator} *)
-
-type runtime_routing_action =
-  | Route_api_concurrency of {
-      runtime_id : string;
-      max_concurrent : int;
-      expected_source_revision : string;
-    }
-  | Route_create of { lane : string; runtime_ids : string list }
-  | Route_rename of { lane : string; to_lane : string }
-  | Route_set_default of { runtime_id : string }
-  | Route_set_named of {
-      lane : string;
-      runtime_ids : string list;
-      expected_source_revision : string option;
-    }
-  | Route_exact_append of { lane_id : string; runtime_id : string }
-  | Route_exact_drop of { lane_id : string; runtime_id : string }
-  | Route_exact_move of {
-      lane_id : string;
-      runtime_id : string;
-      direction : [ `Up | `Down | `First ];
-    }
-  | Route_exact_replace of {
-      lane_id : string;
-      runtime_id : string;
-      replacement_runtime_id : string;
-    }
-
-type routing_lane_kind =
-  | Route_default
-  | Route_exact of string
-  | Route_named of string
-
-val classify_routing_lane : string -> routing_lane_kind
-val is_named_routing_lane : string -> bool
-
-val set_routing_action :
-  lane:string -> runtime_ids:string list -> expected_source_revision:string option ->
-  (runtime_routing_action, string) result
-
-val encode_runtime_routing_action : runtime_routing_action -> Yojson.Safe.t
-
-type runtime_raw_preview_result = {
-  ok : bool;
-  can_save : bool;
-  runtime_validation : string option;
-  exact_output_warnings : string list;
-  validation_json : Yojson.Safe.t option;
-}
-
-val encode_runtime_raw_preview : source_text:string -> Yojson.Safe.t
-val decode_runtime_raw_preview :
-  Yojson.Safe.t -> (runtime_raw_preview_result, string) result
+(** {1 Exact Run Detail, Verifier, Add-ons & Browser Operator} *)
 
 type exact_lane_run_detail = {
   run_id : string;
@@ -1852,29 +1663,6 @@ val decode_exact_lane_run_detail_read :
 
 val decode_exact_lane_run_detail :
   Yojson.Safe.t -> (exact_lane_run_detail, string) result
-
-type verifier_run_row = {
-  run_id : string;
-  kind : [ `Task | `Goal ];
-  subject_id : string;
-  actor : string option;
-  status : string;
-  started_at : float option;
-  elapsed_s : float option;
-  evaluator_runtime : string option;
-  detail : string option;
-}
-
-type verifier_runs_snapshot = {
-  generated_at : string;
-  count : int;
-  runs : verifier_run_row list;
-}
-
-val decode_verification_runs :
-  Yojson.Safe.t -> (verifier_runs_snapshot, string) result
-val decode_goal_verification_runs :
-  Yojson.Safe.t -> (verifier_runs_snapshot, string) result
 
 type addon_declaration_document = {
   file_name : string;
@@ -2009,10 +1797,4 @@ type window_label_kind =
   | Window_label_other of string
 
 val classify_window_provider_label : string -> window_label_kind
-
-type setup_support_kind =
-  | Setup_unsupported
-  | Setup_supported of string
-
-val classify_setup_support : string -> setup_support_kind
 

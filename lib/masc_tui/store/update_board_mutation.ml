@@ -22,7 +22,6 @@ let matches_form form ~post_id = function
   | Nav.Goal_confirmation_proof
   | Nav.Memory_act_form
   | Nav.Wiki_edit_form
-  | Nav.Runtime_assign_form
   | Nav.Setup_account_key_form
   | Nav.Setup_login_start_form
   | Nav.Ma_provider_login_form
@@ -47,14 +46,9 @@ let matches_form form ~post_id = function
   | Nav.Prompt_override_form _
   | Nav.Preset_create_form
   | Nav.Runtime_param_set_form _
-  | Nav.Default_route_edit
-  | Nav.Lane_rename_form _
   | Nav.Addon_decl_form _
   | Nav.Addon_act_form _
   | Nav.Browser_interact_form _
-  | Nav.Runtime_lane_create
-  | Nav.Runtime_lane_edit _
-  | Nav.Runtime_lane_delete _
   | Nav.Task_create_form
   | Nav.Task_transition_form _
   | Nav.Task_link_goal _

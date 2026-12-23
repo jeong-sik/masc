@@ -40,24 +40,6 @@ type durable_lock_error =
 
 val durable_lock_error_to_string : durable_lock_error -> string
 
-(** Non-blocking exclusive lock with retry. On success returns the open
-    file descriptor holding the lock. On timeout closes the fd and
-    raises {!Flock_timeout}. [clock] is accepted but ignored in this
-    variant (systhread-friendly). *)
-val acquire_flock_retry :
-  ?clock:'a option ->
-  lock_path:string ->
-  mode:Unix.open_flag list ->
-  perm:int ->
-  ?max_attempts:int ->
-  ?sleep_sec:float ->
-  caller:string ->
-  unit ->
-  Unix.file_descr
-
-(** [release_flock_fd fd] unlocks (best-effort) and closes [fd]. *)
-val release_flock_fd : Unix.file_descr -> unit
-
 (** {1 High-level scoped locking} *)
 
 val lock_file_path : string -> string
@@ -220,8 +202,8 @@ end
 
 (** {1 Observability hook} *)
 
-(** Reports the final outcome of {!acquire_flock_retry}, {!with_lock},
-    or an Eio {!with_durable_lock} or {!with_durable_lock_observed} call.
+(** Reports the final outcome of {!with_lock}, or an Eio
+    {!with_durable_lock} or {!with_durable_lock_observed} call.
     [outcome] is ["acquired"] or ["timeout"]. A rejected file does not
     generate a successful acquisition. Reopening a stale inode continues
     the same attempt sequence.
@@ -229,7 +211,6 @@ end
     Scoped operations capture the callback and sample at admission or
     timeout, then deliver after releasing the descriptor and path mutex.
     A callback failure cannot replace the result of the scoped operation.
-    The low-level function returning an open descriptor reports immediately.
 
     [retries] counts conflicts and discarded inodes. [elapsed_s] is
     monotonic time in the retry loop, excluding opens and the body.
@@ -252,12 +233,6 @@ val on_lock_attempt_fn :
     [masc_process] cannot depend on [Otel_metric_store] (sub-library
     boundary), so emission goes through this Atomic ref. *)
 val on_cas_retry_fn : (unit -> unit) Atomic.t
-
-(** {1 Diagnostics} *)
-
-(** Current number of tracked entries: lock paths, and the names keyed
-    workspace leases wait under. *)
-val lock_count : unit -> int
 
 val lock_suffix : string
 (** What {!lock_file_path} appends to a path. *)

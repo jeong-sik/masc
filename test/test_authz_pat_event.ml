@@ -1,6 +1,6 @@
 (* Checks for the body of a scoped PAT record: the bytes it writes, that it
-   reads back what it wrote, what equal tells apart, and every way a body fails
-   to be one. No files, clock, or network. *)
+   reads back what it wrote, and every way a body fails to be one. No files,
+   clock, or network. *)
 
 open Authz_types
 module E = Authz_pat_event
@@ -15,19 +15,11 @@ let pat_of text = get (Pat_id.of_string text)
 let user_of text = get (User_id.of_string text)
 let runtime_of text = get (Runtime_id.of_string text)
 let first = pat_of "pat-1"
-let second = pat_of "pat-2"
 let alice = user_of "alice"
-let bob = user_of "bob"
 let digest_hex = String.make 64 'd'
 
 let digest =
   match D.of_hex digest_hex with
-  | Some digest -> digest
-  | None -> Alcotest.fail "fixture digest refused"
-;;
-
-let other_digest =
-  match D.of_hex (String.make 64 'e') with
   | Some digest -> digest
   | None -> Alcotest.fail "fixture digest refused"
 ;;
@@ -102,7 +94,7 @@ let a_record_reads_back () =
   List.iter
     (fun (name, t) ->
        match E.of_body (to_body_exn t) with
-       | Ok back -> Alcotest.(check bool) name true (E.equal t back)
+       | Ok back -> Alcotest.(check bool) name true (to_body_exn t = to_body_exn back)
        | Error e -> Alcotest.failf "%s: %s" name (E.error_to_string e))
     [ "issued", issued ()
     ; "no expiry", issued ~expires_at_ms:None ()
@@ -120,19 +112,8 @@ let a_record_reads_back () =
     ]
 ;;
 
-let equal_tells_records_apart () =
+let a_record_names_its_pat () =
   let base = issued () in
-  List.iter
-    (fun (name, other) -> Alcotest.(check bool) name false (E.equal base other))
-    [ "pat id", issued ~pat_id:second ()
-    ; "user", issued ~user_id:bob ()
-    ; "digest", issued ~secret_digest:other_digest ()
-    ; "scope", issued ~scope:Authorization_scope.all ()
-    ; "expiry", issued ~expires_at_ms:(Some 1) ()
-    ; "no expiry", issued ~expires_at_ms:None ()
-    ; "revoked", revoked
-    ];
-  Alcotest.(check bool) "the same" true (E.equal base (issued ()));
   Alcotest.(check string) "pat id of issued" "pat-1" (Pat_id.to_string (E.pat_id base));
   Alcotest.(check string)
     "pat id of revoked"
@@ -263,7 +244,7 @@ let () =
     [ ( "body"
       , [ Alcotest.test_case "the bytes of a record" `Quick the_bytes_of_a_record
         ; Alcotest.test_case "a record reads back" `Quick a_record_reads_back
-        ; Alcotest.test_case "equal tells records apart" `Quick equal_tells_records_apart
+        ; Alcotest.test_case "a record names its PAT" `Quick a_record_names_its_pat
         ; Alcotest.test_case "an expiry out of range" `Quick an_expiry_out_of_range
         ] )
     ; "refused", [ Alcotest.test_case "bodies that are not a PAT record" `Quick refused ]

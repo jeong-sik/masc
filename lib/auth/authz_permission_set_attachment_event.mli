@@ -23,7 +23,6 @@ type t =
   | Detached of { user_id : Authz_types.User_id.t }
 
 val user_id : t -> Authz_types.User_id.t
-val equal : t -> t -> bool
 
 (** The body of the record. No error can come from a value of {!t}: ids are
     ASCII. The result keeps the type of {!Authz_body.object_}. *)

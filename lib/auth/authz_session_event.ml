@@ -43,17 +43,6 @@ let session_id = function
   | Issued { session_id; _ } | Revoked { session_id } -> session_id
 ;;
 
-let equal a b =
-  match a, b with
-  | Issued a, Issued b ->
-    Session_id.equal a.session_id b.session_id
-    && User_id.equal a.user_id b.user_id
-    && Secret_digest.equal a.secret_digest b.secret_digest
-    && Option.equal Session_id.equal a.replaces b.replaces
-  | Revoked a, Revoked b -> Session_id.equal a.session_id b.session_id
-  | Issued _, Revoked _ | Revoked _, Issued _ -> false
-;;
-
 let issued_label = "issued"
 let revoked_label = "revoked"
 

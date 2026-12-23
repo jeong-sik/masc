@@ -19,18 +19,6 @@ let pat_id = function
   | Issued { pat_id; _ } | Revoked { pat_id } -> pat_id
 ;;
 
-let equal a b =
-  match a, b with
-  | Issued a, Issued b ->
-    Pat_id.equal a.pat_id b.pat_id
-    && User_id.equal a.user_id b.user_id
-    && Digest.equal a.secret_digest b.secret_digest
-    && Authorization_scope.equal a.scope b.scope
-    && Option.equal Int.equal a.expires_at_ms b.expires_at_ms
-  | Revoked a, Revoked b -> Pat_id.equal a.pat_id b.pat_id
-  | Issued _, Revoked _ | Revoked _, Issued _ -> false
-;;
-
 let issued_label = "issued"
 let revoked_label = "revoked"
 

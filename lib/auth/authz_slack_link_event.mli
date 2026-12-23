@@ -36,7 +36,6 @@ type t =
   | Unlinked of { link_id : Authz_types.Slack_link_id.t }
 
 val link_id : t -> Authz_types.Slack_link_id.t
-val equal : t -> t -> bool
 
 (** The body of the record. The error cannot come from a value of {!t}: the
     labels and the ids are ASCII. It is returned because {!Authz_body.t} can

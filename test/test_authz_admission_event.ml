@@ -111,31 +111,10 @@ let an_admission_reads_back () =
         (fun identity ->
           let t = admission ~through identity in
           match A.of_body (to_body_exn A.to_body t) with
-          | Ok back -> Alcotest.(check bool) (X.to_string identity) true (A.equal t back)
+          | Ok back -> Alcotest.(check bool) (X.to_string identity) true (t = back)
           | Error error -> Alcotest.failf "refused: %s" (A.error_to_string error))
         [ google_alice; github_alice; get (X.google ~sub:(String.make 255 '~')) ])
     [ A.Invite invite; A.Registration registration ]
-;;
-
-(* The way in is a member of the equality: an invitation and a registration
-   with the same id text are two admissions. *)
-let the_way_in_tells_admissions_apart () =
-  let same_text = A.Registration (get (Registration_id.of_string "invite-1")) in
-  Alcotest.(check bool) "itself" true (A.equal (admission google_alice) (admission google_alice));
-  Alcotest.(check bool)
-    "a registration with the id text of the invite"
-    false
-    (A.equal (admission google_alice) (admission ~through:same_text google_alice));
-  Alcotest.(check bool)
-    "another registration"
-    false
-    (A.equal
-       (admission ~through:(A.Registration registration) google_alice)
-       (admission ~through:(A.Registration (get (Registration_id.of_string "registration-2"))) google_alice));
-  Alcotest.(check bool)
-    "another invite"
-    false
-    (A.equal (admission google_alice) (admission ~through:(A.Invite (get (Invite_id.of_string "invite-2"))) google_alice))
 ;;
 
 let error_name : A.error -> string = function
@@ -239,7 +218,7 @@ let only_an_authenticated_principal_writes_one () =
       | Ok read ->
         Alcotest.(check string) "the kind" "admission" (R.Kind.to_string read.R.kind);
         (match A.of_body read.R.body with
-         | Ok back -> Alcotest.(check bool) "the body" true (A.equal (admission google_alice) back)
+         | Ok back -> Alcotest.(check bool) "the body" true ((admission google_alice) = back)
          | Error error -> Alcotest.failf "refused: %s" (A.error_to_string error))));
   List.iter
     (fun author ->
@@ -260,7 +239,6 @@ let () =
     ; ( "admission"
       , [ Alcotest.test_case "bytes" `Quick bytes_of_an_admission
         ; Alcotest.test_case "reads back" `Quick an_admission_reads_back
-        ; Alcotest.test_case "the way in" `Quick the_way_in_tells_admissions_apart
         ; Alcotest.test_case "refusals" `Quick a_body_that_is_not_an_admission_is_refused
         ; Alcotest.test_case "no capital in a namespace" `Quick a_namespace_has_no_capital_letter
         ] )

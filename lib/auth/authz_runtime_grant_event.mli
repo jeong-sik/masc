@@ -30,8 +30,6 @@ type t =
       ; expires_at_ms : int option
       }
 
-val equal : t -> t -> bool
-
 (** The body of the record. [Integer_out_of_range] comes from an
     [expires_at_ms] outside the range of {!Authz_body.int}; no other error can
     come from a value of {!t}. *)

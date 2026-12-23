@@ -86,20 +86,10 @@ let a_body_reads_back () =
           let t = { M.event; workspace_id = workspace_of text } in
           match M.of_body (to_body_exn t) with
           | Ok back ->
-            Alcotest.(check bool) (M.event_label event ^ " in " ^ text) true (M.equal t back)
+            Alcotest.(check bool) (M.event_label event ^ " in " ^ text) true (t = back)
           | Error error -> Alcotest.failf "refused: %s" (M.error_to_string error))
         workspace_texts)
     M.events
-;;
-
-let equality_looks_at_both_members () =
-  let t = { M.event = M.Off; workspace_id = workspace } in
-  Alcotest.(check bool) "itself" true (M.equal t t);
-  Alcotest.(check bool) "another event" false (M.equal t { t with M.event = M.Reactivate });
-  Alcotest.(check bool)
-    "another workspace"
-    false
-    (M.equal t { t with M.workspace_id = workspace_of "workspace-2" })
 ;;
 
 (* ---- the bodies that are not mode events ---- *)
@@ -237,7 +227,7 @@ let a_record_carries_the_body () =
              (R.Kind.to_string read.R.kind);
            (match M.of_body read.R.body with
             | Ok back ->
-              Alcotest.(check bool) (M.event_label event) true (M.equal t back)
+              Alcotest.(check bool) (M.event_label event) true (t = back)
             | Error error -> Alcotest.failf "refused: %s" (M.error_to_string error))))
     M.events
 ;;
@@ -252,7 +242,6 @@ let () =
     ; ( "body"
       , [ Alcotest.test_case "bytes" `Quick bytes_of_the_body
         ; Alcotest.test_case "reads back" `Quick a_body_reads_back
-        ; Alcotest.test_case "equality" `Quick equality_looks_at_both_members
         ; Alcotest.test_case "refusals" `Quick a_body_that_is_not_a_mode_event_is_refused
         ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )

@@ -49,13 +49,9 @@ let each_event_reads_back () =
   List.iter
     (fun event ->
       match E.of_body (to_body_exn event) with
-      | Ok back -> Alcotest.(check bool) "the same event" true (E.equal event back)
+      | Ok back -> Alcotest.(check bool) "the same event" true (event = back)
       | Error error -> Alcotest.failf "refused: %s" (E.error_to_string error))
     events;
-  Alcotest.(check bool)
-    "another event of the same person"
-    false
-    (E.equal (E.Disabled { user_id = alice }) (E.Enabled { user_id = alice }));
   Alcotest.(check string) "the principal" "alice" (User_id.to_string (E.user_id (E.Deleted { user_id = alice; identity = google })))
 ;;
 

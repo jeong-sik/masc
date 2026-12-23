@@ -102,27 +102,13 @@ let a_body_reads_back () =
     (fun t ->
       match E.of_body (to_body_exn t) with
       | Ok back ->
-        Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (E.equal t back)
+        Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (t = back)
       | Error error -> Alcotest.failf "refused: %s" (E.error_to_string error))
     bodies
 ;;
 
-let equality_looks_at_every_member () =
+let an_event_names_its_session () =
   let t = issued ~replaces:second () in
-  Alcotest.(check bool) "itself" true (E.equal t t);
-  List.iter
-    (fun (name, other) -> Alcotest.(check bool) name false (E.equal t other))
-    [ "another session", issued ~session_id:(session_of "session-3") ~replaces:second ()
-    ; "another user", issued ~user_id:(user_of "bob") ~replaces:second ()
-    ; "another secret", issued ~secret_digest:(D.of_secret "secret-2") ~replaces:second ()
-    ; "another replaced session", issued ~replaces:(session_of "session-3") ()
-    ; "nothing replaced", issued ()
-    ; "a revocation", revoked
-    ];
-  Alcotest.(check bool)
-    "a revocation of another session"
-    false
-    (E.equal revoked (E.Revoked { session_id = second }));
   Alcotest.(check string)
     "the session of an issue"
     "session-1"
@@ -310,7 +296,7 @@ let a_record_carries_the_body () =
          | Ok read ->
            Alcotest.(check string) "the kind" "session" (R.Kind.to_string read.R.kind);
            (match E.of_body read.R.body with
-            | Ok back -> Alcotest.(check bool) "the body" true (E.equal t back)
+            | Ok back -> Alcotest.(check bool) "the body" true (t = back)
             | Error error -> Alcotest.failf "refused: %s" (E.error_to_string error))))
     events
 ;;
@@ -339,7 +325,7 @@ let () =
     ; ( "body"
       , [ Alcotest.test_case "bytes" `Quick bytes_of_the_body
         ; Alcotest.test_case "reads back" `Quick a_body_reads_back
-        ; Alcotest.test_case "equality" `Quick equality_looks_at_every_member
+        ; Alcotest.test_case "the session of an event" `Quick an_event_names_its_session
         ; Alcotest.test_case "refused" `Quick a_body_that_is_not_a_session_record_is_refused
         ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )

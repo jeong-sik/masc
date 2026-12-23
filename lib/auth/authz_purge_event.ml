@@ -30,16 +30,6 @@ let account_compare (a : account) (b : account) =
   | order -> order
 ;;
 
-let conversation_equal a b = Int.equal (conversation_compare a b) 0
-let account_equal a b = Int.equal (account_compare a b) 0
-
-let target_equal a b =
-  match a, b with
-  | Keeper_conversation a, Keeper_conversation b -> conversation_equal a b
-  | Provider_account a, Provider_account b -> account_equal a b
-  | Keeper_conversation _, Provider_account _ | Provider_account _, Keeper_conversation _ -> false
-;;
-
 let subject = function
   | Keeper_conversation { owner; conversation_id } ->
     Authz_records.Subject.Keeper_conversation { owner; conversation_id }
@@ -88,55 +78,6 @@ let target = function
     Keeper_conversation conversation
   | Purged (Account_purged { account })
   | Purge_failed (Account_not_purged { account; failed_stage = _ }) -> Provider_account account
-;;
-
-let vendor_copy_equal a b =
-  match a, b with
-  | Removed, Removed | No_copy, No_copy | May_remain, May_remain -> true
-  | Removed, (No_copy | May_remain)
-  | No_copy, (Removed | May_remain)
-  | May_remain, (Removed | No_copy) -> false
-;;
-
-let conversation_failed_stage_equal a b =
-  match a, b with
-  | Folder_not_removed, Folder_not_removed -> true
-;;
-
-let account_failed_stage_equal a b =
-  match a, b with
-  | Key_not_removed, Key_not_removed | Home_not_removed, Home_not_removed -> true
-  | Key_not_removed, Home_not_removed | Home_not_removed, Key_not_removed -> false
-;;
-
-let purged_equal a b =
-  match a, b with
-  | Conversation_purged a, Conversation_purged b ->
-    conversation_equal a.conversation b.conversation && vendor_copy_equal a.vendor_copy b.vendor_copy
-  | Account_purged a, Account_purged b -> account_equal a.account b.account
-  | Conversation_purged _, Account_purged _ | Account_purged _, Conversation_purged _ -> false
-;;
-
-let failed_equal a b =
-  match a, b with
-  | Conversation_not_purged a, Conversation_not_purged b ->
-    conversation_equal a.conversation b.conversation
-    && conversation_failed_stage_equal a.failed_stage b.failed_stage
-    && vendor_copy_equal a.vendor_copy b.vendor_copy
-  | Account_not_purged a, Account_not_purged b ->
-    account_equal a.account b.account && account_failed_stage_equal a.failed_stage b.failed_stage
-  | Conversation_not_purged _, Account_not_purged _ | Account_not_purged _, Conversation_not_purged _
-    -> false
-;;
-
-let equal a b =
-  match a, b with
-  | Purge_pending a, Purge_pending b -> target_equal a.target b.target
-  | Purged a, Purged b -> purged_equal a b
-  | Purge_failed a, Purge_failed b -> failed_equal a b
-  | Purge_pending _, (Purged _ | Purge_failed _)
-  | Purged _, (Purge_pending _ | Purge_failed _)
-  | Purge_failed _, (Purge_pending _ | Purged _) -> false
 ;;
 
 let pending_label = "pending"

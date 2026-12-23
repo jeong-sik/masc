@@ -59,7 +59,6 @@ type target =
 
 val conversation_compare : conversation -> conversation -> int
 val account_compare : account -> account -> int
-val target_equal : target -> target -> bool
 
 (** The subject that the start of a purge of the target is an intent on
     (design 8.2). An account is the credential of its id, the subject a turn
@@ -116,7 +115,6 @@ type t =
   | Purge_failed of failed
 
 val target : t -> target
-val equal : t -> t -> bool
 
 (** The body of the record. The error cannot come from a value of {!t}. It is
     returned because {!Authz_body.t} can only be made through functions that

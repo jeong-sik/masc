@@ -13,14 +13,6 @@ type t =
       ; expires_at_ms : int option
       }
 
-let equal (Delegated_granted a) (Delegated_granted b) =
-  Grant_id.equal a.grant_id b.grant_id
-  && Runtime_id.equal a.runtime_id b.runtime_id
-  && User_id.equal a.grantee b.grantee
-  && Effect.Set.equal a.allowed_effects b.allowed_effects
-  && Option.equal Int.equal a.expires_at_ms b.expires_at_ms
-;;
-
 let delegated_granted_label = "delegated_granted"
 
 let to_body

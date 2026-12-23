@@ -55,7 +55,6 @@ type t =
   | Revoked of { session_id : Authz_types.Session_id.t }
 
 val session_id : t -> Authz_types.Session_id.t
-val equal : t -> t -> bool
 
 (** The body of the record. The error cannot come from a value of {!t}: the
     labels, the ids, and the digest are ASCII. It is returned because

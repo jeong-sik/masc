@@ -36,7 +36,6 @@ type t =
   | Revoked of { pat_id : Authz_types.Pat_id.t }
 
 val pat_id : t -> Authz_types.Pat_id.t
-val equal : t -> t -> bool
 
 (** The body of the record. [Integer_out_of_range] comes from an
     [expires_at_ms] outside the range of {!Authz_body.int}; no other error can

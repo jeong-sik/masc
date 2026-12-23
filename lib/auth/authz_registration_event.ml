@@ -15,15 +15,6 @@ let registration_id = function
   | Registered { registration_id; _ } | Removed { registration_id } -> registration_id
 ;;
 
-let equal a b =
-  match a, b with
-  | Registered a, Registered b ->
-    Registration_id.equal a.registration_id b.registration_id
-    && Authz_external_identity.equal a.identity b.identity
-  | Removed a, Removed b -> Registration_id.equal a.registration_id b.registration_id
-  | Registered _, Removed _ | Removed _, Registered _ -> false
-;;
-
 let registered_label = "registered"
 let removed_label = "removed"
 

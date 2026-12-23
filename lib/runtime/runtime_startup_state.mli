@@ -15,6 +15,10 @@ val message : reason -> string
 val to_json : unit -> Yojson.Safe.t
 
 val note_runtime_loaded : unit -> unit
-(** Loading config cannot activate services skipped by an owner boot. *)
+(** A loaded file does not end [Setup_required] by itself: the commit or the
+    resume that loaded it sets [Available] after the exact-output registry,
+    which the services that wait read. *)
+
 val await_available : unit -> unit
-(** Suspend a deferred startup fiber until explicit runtime activation. *)
+(** What a service calls that boot could not start: it goes on once the server
+    has models. *)

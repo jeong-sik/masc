@@ -1346,7 +1346,7 @@ let any_edition e =
 let before_last_bracket t =
   match last_bracket t with
   | Some p -> let (before, _) = p in Some before
-  | None -> before_last_parens t
+  | None -> option_map (all_steps before_last_parens) (before_last_parens t)
 
 (** val plain : text -> text **)
 

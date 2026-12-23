@@ -607,14 +607,8 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
      | Error error -> claude_failed ~admission:true error
      | Ok admitted_subscription ->
        subscription_admitted := true;
-       let session_mode =
-         match model_guard, images with
-         | Some _, _ :: _ -> Runtime_claude_code.Start_unsaved
-         | None, _ | Some _, [] -> Runtime_claude_code.Start
-       in
        (match
           Runtime_claude_code.run_turn
-            ~session_mode
             ~on_protocol_result:claude_result
             ?reasoning_effort:(Option.map Runtime_claude_code.cli_admitted_reasoning_effort
               runtime.model.reasoning_effort)

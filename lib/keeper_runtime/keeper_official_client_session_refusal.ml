@@ -6,7 +6,6 @@ type t =
   | Task_reference_unsupported
   | Task_reference_unbound
   | Continuation_on_other_runtime
-  | Guest_sessions_in_server_home
 
 type Agent_core.Error.carrier += Official_client_session_refused of t
 
@@ -18,7 +17,6 @@ let all =
   ; Task_reference_unsupported
   ; Task_reference_unbound
   ; Continuation_on_other_runtime
-  ; Guest_sessions_in_server_home
   ]
 ;;
 
@@ -30,7 +28,6 @@ let code = function
   | Task_reference_unsupported -> "official_client_task_reference_unsupported"
   | Task_reference_unbound -> "official_client_task_reference_unbound"
   | Continuation_on_other_runtime -> "official_client_continuation_on_other_runtime"
-  | Guest_sessions_in_server_home -> "official_client_guest_sessions_in_server_home"
 ;;
 
 let to_string = function
@@ -53,9 +50,6 @@ let to_string = function
   | Continuation_on_other_runtime ->
     "official-client continuation is bound to another lane candidate's runtime; this \
      candidate cannot resume it"
-  | Guest_sessions_in_server_home ->
-    "this client keeps its sessions in the server's home, where a sessionless walk's \
-     input would stay after the walk"
 ;;
 
 type lane_step =
@@ -63,8 +57,7 @@ type lane_step =
   | Stop_lane
 
 let lane_step = function
-  | Task_reference_unsupported | Continuation_on_other_runtime | Guest_sessions_in_server_home ->
-    Next_candidate
+  | Task_reference_unsupported | Continuation_on_other_runtime -> Next_candidate
   | Gate_continuation_unresumable
   | Gate_context_frontier_missing
   | Gate_canonical_context_changed

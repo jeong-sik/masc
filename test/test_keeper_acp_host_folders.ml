@@ -26,6 +26,10 @@ scenario = sys.argv[3]
 recovering = False
 with open(cwd_marker + ".argv", "w") as started:
     json.dump(sys.argv[4:], started)
+with open(cwd_marker + ".vibe-home", "w") as given:
+    given.write(os.environ.get("VIBE_HOME", ""))
+with open(cwd_marker + ".home", "w") as given:
+    given.write(os.environ.get("HOME", ""))
 
 def stamp(event):
     with open(cwd_marker + ".events", "a") as log:
@@ -347,6 +351,92 @@ let test_an_isolated_host_folder_goes_with_the_host host_switch () =
       check bool "the host ran in a folder made for it" true
         (Option.is_some (Runtime_process_folder.owner (Filename.basename cwd)));
       check bool "that folder is gone" false (exists cwd)))
+;;
+
+(* What a run that nothing resumes was given goes with its host. A Keeper's
+   turn is saved where the operator's client saves its own. *)
+let test_a_sessionless_run_saves_in_a_home_of_its_own host_switch () =
+  let keeper_name = "home-of-its-own" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    let operator = Filename.concat base_path "operator-vibe" in
+    Unix.mkdir operator 0o700;
+    let previous = Sys.getenv_opt "VIBE_HOME" in
+    Unix.putenv "VIBE_HOME" operator;
+    Fun.protect
+      ~finally:(fun () ->
+        match previous with
+        | Some home -> Unix.putenv "VIBE_HOME" home
+        | None -> Unix.unsetenv "VIBE_HOME")
+    @@ fun () ->
+    let home_of input_source =
+      Eio_main.run (fun env ->
+        ignore
+          (run_turn
+             ~driver:Runtime_acp_client.Mistral_vibe
+             ~input_source
+             ~env
+             ~base_path
+             ~keeper_name
+             ~script
+             ~cwd_marker
+             ~lock:false
+             ~posture:Runtime_native_tools.Native_none
+             ~check_attempt:(fun (_ : Keeper_official_client_attempt.outcome) -> ())
+             host_switch));
+      let given = cwd_marker ^ ".vibe-home" in
+      let home = read_file given in
+      Sys.remove given;
+      home
+    in
+    let open Keeper_request_source in
+    List.iter
+      (fun (name, input_source) ->
+         let home = home_of input_source in
+         check bool (name ^ " has a home of its own") false
+           (String.equal home "" || String.equal home operator);
+         check bool (name ^ " leaves no home") false (exists home))
+      [ "a fork", Sessionless Fork_snapshot
+      ; "a patch walk", Sessionless Patch_walk
+      ; "a completion review", Sessionless Completion_review
+      ];
+    check string "a Keeper's turn uses the operator's" operator
+      (home_of (Keeper_history { trace_id = keeper_name })))
+;;
+
+(* Muse Code finds its sessions through HOME. The Keeper's own stays for the
+   next turn to resume from; a review gets one that goes with its host. *)
+let test_only_a_keepers_turn_keeps_its_muse_home host_switch () =
+  let keeper_name = "muse-home" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    let home_of input_source =
+      Eio_main.run (fun env ->
+        ignore
+          (run_turn
+             ~driver:Runtime_acp_client.Muse_code
+             ~input_source
+             ~env
+             ~base_path
+             ~keeper_name
+             ~script
+             ~cwd_marker
+             ~lock:false
+             ~posture:Runtime_native_tools.Native_none
+             ~check_attempt:(fun (_ : Keeper_official_client_attempt.outcome) -> ())
+             host_switch));
+      let given = cwd_marker ^ ".home" in
+      let home = read_file given in
+      Sys.remove given;
+      home
+    in
+    let open Keeper_request_source in
+    let review = home_of (Sessionless Completion_review) in
+    check bool "a review's home is made for its host" true
+      (Option.is_some (Runtime_process_folder.owner (Filename.basename review)));
+    check bool "it goes with the host" false (exists review);
+    let turn = home_of (Keeper_history { trace_id = keeper_name }) in
+    check bool "the Keeper's home stays" true (exists turn);
+    check string "the next turn has the same one" turn
+      (home_of (Keeper_history { trace_id = keeper_name })))
 ;;
 
 (* A [Native_none] host's folder that its removal cannot empty is what the
@@ -886,6 +976,34 @@ let test_recovered_session host_switch () =
           (Result.get_ok outcome.result).session_resumed)))
 ;;
 
+(* A review, a walk or a fork continues no session, also one its own name
+   left in the store, and leaves that session to the Keeper's next turn. *)
+let test_a_sessionless_run_continues_no_session host_switch () =
+  let keeper_name = "continues-none-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let calls ?input_source check_attempt =
+        let closed =
+          run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+            ~posture:Runtime_native_tools.Native_none ~scenario:"recover" ?input_source
+            ~check_attempt host_switch
+        in
+        check string "evicted between turns" "closed" (outcome_label closed);
+        let calls = List.map fst (events cwd_marker) in
+        Unix.unlink (cwd_marker ^ ".events");
+        calls
+      in
+      let started = [ "initialize"; "session/new"; "session/prompt" ] in
+      check (list string) "a Keeper's first turn" started (calls expect_answer);
+      check (list string) "a review starts its own session" started
+        (calls ~input_source:Keeper_request_source.(Sessionless Completion_review)
+           (fun outcome ->
+              expect_answer outcome;
+              check bool "and settles none" true (Option.is_none outcome.settled_session)));
+      check bool "the Keeper's next turn asks for its session" true
+        (List.mem "session/resume" (calls expect_answer))))
+;;
+
 (* A deferred tool stops the host. The agent settles its prompt with a
    429 only when it sees the cancel notification. The selected result
    and its timestamp must both belong to the stop. *)
@@ -1034,6 +1152,12 @@ let () =
                 (test_an_isolated_host_folder_goes_with_the_host host_switch)
             ; test_case "an isolated host's folder left is named" `Quick
                 (test_an_isolated_host_folder_left_is_named host_switch)
+            ; test_case "a sessionless run saves in a home of its own" `Quick
+                (test_a_sessionless_run_saves_in_a_home_of_its_own host_switch)
+            ; test_case "only a Keeper's turn keeps its Muse Code home" `Quick
+                (test_only_a_keepers_turn_keeps_its_muse_home host_switch)
+            ; test_case "a sessionless run continues no session" `Quick
+                (test_a_sessionless_run_continues_no_session host_switch)
             ; test_case "the Keeper's folder stays" `Quick
                 (test_the_keepers_folder_stays host_switch)
             ; test_case "the next Muse Code host runs in the same folder" `Quick

@@ -447,11 +447,9 @@ let ending_label failure =
    whatever the last candidate said. *)
 let test_only_a_whole_lane_of_refusals_is_a_refusal () =
   let down = Agent_core.Error.Internal "provider down" in
-  let sessions_at_home =
-    Keeper_official_client_session_refusal.(core_error Guest_sessions_in_server_home)
-  in
+  let no_tools = required_tools_error Keeper_required_tools.Model_tools_disabled in
   check string "every candidate refused" "refused"
-    (ending_label (lane_failure [ sessions_at_home; native_none_refused ]));
+    (ending_label (lane_failure [ no_tools; native_none_refused ]));
   check string "one was down before the last refused" "crashed"
     (ending_label (lane_failure [ down; native_none_refused ]));
   check string "the last was down after one refused" "crashed"
@@ -478,9 +476,6 @@ let test_refusals_end_as_runtime_refused () =
     (ends (required_tools_error Keeper_required_tools.Binding_tools_unsupported));
   check string "a run given no tools" "crashed"
     (ends (required_tools_error Keeper_required_tools.No_tools_supplied));
-  check string "sessions kept in the server's home" "refused"
-    (ends
-       Keeper_official_client_session_refusal.(core_error Guest_sessions_in_server_home));
   let undecided =
     [ Keeper_account_refusal.Authorization_zone_uncertain
     ; Keeper_account_refusal.Authorization_not_bootstrapped

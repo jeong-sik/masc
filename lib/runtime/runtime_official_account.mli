@@ -23,6 +23,9 @@ type 'client selection =
 val default_directory : 'client client -> string
 (** The client's configuration-directory name beneath its inherited user HOME. *)
 
+val directory_variable : 'client client -> string
+(** The variable that names the client's configuration directory instead. *)
+
 val capture
   :  client:'client client
   -> declaration:string option

@@ -29,6 +29,10 @@ val of_mime : string -> t option
 val extension : t -> string
 (** The file extension with its leading dot, for a fallback file name. *)
 
+val of_extension : string -> t option
+(** The format a lowercase file extension names, leading dot included.
+    Source-code extensions are [None]. *)
+
 type body_fault =
   | Not_utf8
   | Control_byte of { offset : int }

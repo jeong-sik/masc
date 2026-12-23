@@ -1264,68 +1264,23 @@ let get_json ~io ~clock ?timeout_sec ep ~path ~decode =
   | Error _ as err -> err
   | Ok body -> decode_body ~decode body
 
-let max_video_attachment_upload_bytes = Wire_attachment.max_video_upload_bytes
-
-let upload_attachment ~io ~clock ?(timeout_sec = 30.0) ?filename ?content_type
-    ~bytes ep =
-  let len = String.length bytes in
-  if len = 0 then
-    Error (Decode_error "cannot upload an empty attachment")
-  else
-    let resolved =
-      match content_type with
-      | Some ct ->
-          let norm = Wire_attachment.normalize_mime ct in
-          if
-            String.equal norm ""
-            || String.equal norm "application/octet-stream"
-          then Wire_attachment.sniff_attachment bytes
-          else Wire_attachment.Sniff_ok norm
-      | None -> Wire_attachment.sniff_attachment bytes
-    in
-    match resolved with
-    | Wire_attachment.Sniff_encrypted fmt_opt ->
-        let msg =
-          match fmt_opt with
-          | Some fmt ->
-              Printf.sprintf
-                "password-protected %s documents cannot be uploaded"
-                (String.uppercase_ascii
-                   (Wire_attachment.format_token_of_document_format fmt))
-          | None -> "password-protected documents cannot be uploaded"
-        in
-        Error (Decode_error msg)
-    | Wire_attachment.Sniff_forbidden_markup ->
-        Error (Decode_error "HTML/SVG markup attachments are not allowed")
-    | Wire_attachment.Sniff_unsupported ->
-        Error
-          (Decode_error
-             "unsupported or unrecognized attachment type (expected PNG/JPEG/WebP/GIF/PDF/HWP/HWPX/DOC/DOCX/XLS/XLSX/PPT/PPTX/audio/MIDI/video)")
-    | Wire_attachment.Sniff_ok mime ->
-        let limit = Wire_attachment.max_upload_bytes_for_mime mime in
-        if len > limit then
-          Error
-            (Decode_error
-               (Printf.sprintf "attachment exceeds %d MiB limit (%d bytes)"
-                  (limit / (1024 * 1024))
-                  len))
-        else
-          let extra_headers =
-            match filename with
-            | Some f ->
-                let encoded = Wire_attachment.encode_filename_header f in
-                if String.equal encoded "" then []
-                else [ ("X-Filename", encoded) ]
-            | None -> []
-          in
-          (match
-             send_raw ~io ~clock ~timeout_sec ~extra_headers ~content_type:mime
-               ~method_:`POST ~body:bytes ep
-               ~path:Wire_attachment.attachments_upload_path
-           with
-           | Error _ as err -> err
-           | Ok resp_body ->
-               decode_body ~decode:Wire_attachment.decode_upload_response resp_body)
+let upload_attachment ~io ~clock ?(timeout_sec = 30.0) ?filename ~bytes ep =
+  let extra_headers =
+    match filename with
+    | Some f ->
+        let encoded = Wire_attachment.encode_filename_header f in
+        if String.equal encoded "" then [] else [ ("X-Filename", encoded) ]
+    | None -> []
+  in
+  match
+    send_raw ~io ~clock ~timeout_sec ~extra_headers
+      ~content_type:(Wire_attachment.declared_upload_mime filename)
+      ~method_:`POST ~body:bytes ep
+      ~path:Wire_attachment.attachments_upload_path
+  with
+  | Error _ as err -> err
+  | Ok resp_body ->
+      decode_body ~decode:Wire_attachment.decode_upload_response resp_body
 
 let read_local_file_bounded ~max_bytes path =
   match Unix.stat path with
@@ -1337,9 +1292,9 @@ let read_local_file_bounded ~max_bytes path =
       Error (Printf.sprintf "%s is empty" path)
   | st when st.Unix.st_size > max_bytes ->
       Error
-        (Printf.sprintf "%s exceeds %d MiB limit (%d bytes)" path
-           (max_bytes / (1024 * 1024))
-           st.Unix.st_size)
+        (Printf.sprintf "%s is %s; the server takes up to %s" path
+           (Wire_attachment.format_bytes_short st.Unix.st_size)
+           (Wire_attachment.format_bytes_short max_bytes))
   | st -> (
       match open_in_bin path with
       | exception Sys_error detail -> Error detail
@@ -1353,16 +1308,24 @@ let read_local_file_bounded ~max_bytes path =
               | exception Sys_error detail -> Error detail))
 
 let upload_attachment_file ~io ~clock ?(timeout_sec = 30.0) ~path ep =
-  match
-    read_local_file_bounded ~max_bytes:max_video_attachment_upload_bytes path
-  with
+  let filename = Filename.basename path in
+  let max_bytes =
+    match
+      get_json ~io ~clock ~timeout_sec ep
+        ~path:Wire_attachment.attachment_limits_path
+        ~decode:(Wire_attachment.decode_upload_limit ~filename)
+    with
+    | Ok max_bytes -> max_bytes
+    (* The server did not say; it checks the size of what arrives. *)
+    | Error (_ : http_error) -> max_int
+  in
+  match read_local_file_bounded ~max_bytes path with
   | Error msg -> Error (Decode_error msg)
-  | Ok bytes ->
-      upload_attachment ~io ~clock ~timeout_sec
-        ~filename:(Filename.basename path) ~bytes ep
+  | Ok bytes -> upload_attachment ~io ~clock ~timeout_sec ~filename ~bytes ep
 
-let get_attachment_bytes ~io ~clock ?(timeout_sec = 20.0)
-    ?(max_body_bytes = max_video_attachment_upload_bytes) ep ~path =
-  send_raw ~io ~clock ~timeout_sec ~max_body_bytes ~accept_gzip:false
+(* A stored file is as large as the server's own limit let it be, so the read
+   has none of its own. *)
+let get_attachment_bytes ~io ~clock ?(timeout_sec = 20.0) ep ~path =
+  send_raw ~io ~clock ~timeout_sec ~max_body_bytes:max_int ~accept_gzip:false
     ~extra_headers:[ ("Accept", "image/png, image/*;q=0.9, */*;q=0.5") ]
     ~method_:`GET ep ~path

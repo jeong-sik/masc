@@ -73,6 +73,7 @@ let kind_of_mime mime =
   else Kind_document
 
 let attachments_upload_path = "/api/v1/attachments"
+let attachment_limits_path = "/api/v1/attachments/limits"
 let attachment_path_prefix = "/api/v1/attachments/"
 let media_path_prefix = "/api/v1/media/"
 
@@ -190,23 +191,7 @@ let attachment_render_path ?format ?max_px ?(download = false) path =
     | _ -> base ^ "?" ^ String.concat "&" params
 
 let normalize_mime mime =
-  match String.lowercase_ascii (String.trim mime) with
-  | "image/jpg" -> "image/jpeg"
-  | "audio/x-midi" | "audio/mid" -> "audio/midi"
-  | "audio/x-wav" | "audio/wave" -> "audio/wav"
-  | "audio/x-m4a" -> "audio/mp4"
-  | "video/x-m4v" -> "video/mp4"
-  | "application/haansofthwp"
-  | "application/vnd.hancom.hwp"
-  | "application/vnd.haansoft-hwp"
-  | "application/x-hwp-v5" ->
-      Document_format.wire_mime Document_format.Hwp
-  | "application/hwpx"
-  | "application/x-hwpx"
-  | "application/vnd.hancom.hwpx"
-  | "application/vnd.hancom.hwpx+zip" ->
-      Document_format.wire_mime Document_format.Hwpx
-  | other -> other
+  Mime_alias.canonical (String.lowercase_ascii (String.trim mime))
 
 type document_format =
   | Doc_pdf
@@ -284,13 +269,6 @@ let is_playable_media_mime mime =
   let norm = normalize_mime mime in
   is_video_mime norm || String.starts_with ~prefix:"audio/" norm
 
-let max_non_video_upload_bytes = 20 * 1024 * 1024
-let max_video_upload_bytes = 50 * 1024 * 1024
-
-let max_upload_bytes_for_mime mime =
-  if is_video_mime mime then max_video_upload_bytes
-  else max_non_video_upload_bytes
-
 let extension_of_mime mime =
   let mime = normalize_mime mime in
   match Document_format.of_wire_mime mime with
@@ -323,10 +301,23 @@ let is_supported_non_document_extension ext =
 let supported_document_extensions =
   List.map Document_format.extension Document_format.all
 
-let has_supported_media_extension path =
+let text_format_of_filename name =
+  Text_format.of_extension (String.lowercase_ascii (Filename.extension name))
+
+let has_document_extension path =
   let ext = String.lowercase_ascii (Filename.extension path) in
-  is_supported_non_document_extension ext
-  || List.exists (String.equal ext) supported_document_extensions
+  List.exists (String.equal ext) supported_document_extensions
+  || Option.is_some (text_format_of_filename path)
+
+let has_supported_media_extension path =
+  is_supported_non_document_extension
+    (String.lowercase_ascii (Filename.extension path))
+  || has_document_extension path
+
+let declared_upload_mime filename =
+  match Option.bind filename text_format_of_filename with
+  | Some format -> Text_format.wire_mime format
+  | None -> "application/octet-stream"
 
 let starts_with_at ~offset ~prefix s =
   let plen = String.length prefix in
@@ -643,6 +634,10 @@ let normalize_pasted_path raw =
     then Some cleaned
     else None
 
+(* A document container is recognised from the whole file. This read runs on the
+   UI loop, so a pasted path without an extension is only read up to here. *)
+let max_sniffed_container_bytes = 20 * 1024 * 1024
+
 let looks_like_document_container_prefix bytes =
   let len = String.length bytes in
   (len >= 4 && starts_with_at ~offset:0 ~prefix:"PK\003\004" bytes)
@@ -666,7 +661,7 @@ let sniff_file_contents path ~file_size =
             let head = Bytes.sub_string buf 0 n in
             if
               looks_like_document_container_prefix head
-              && Int64.compare file_size (Int64.of_int max_non_video_upload_bytes) <= 0
+              && Int64.compare file_size (Int64.of_int max_sniffed_container_bytes) <= 0
             then
               let total = Int64.to_int file_size in
               if total <= n then sniff_mime head
@@ -834,6 +829,15 @@ let decode_attachment_ref json =
       origin;
       retention;
     }
+
+let decode_upload_limit ~filename json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* data = required_object_field body "data" in
+  let* max_bytes = required_nonnegative_int_field data "max_bytes" in
+  let* max_video_bytes = required_nonnegative_int_field data "max_video_bytes" in
+  Ok
+    (if has_document_extension filename then max_bytes
+     else Int.max max_bytes max_video_bytes)
 
 let decode_upload_response json =
   let* _, body = unwrap_v2_or_raw json in

@@ -73,7 +73,6 @@ val exact_slot_body_deadline_gap_to_string : exact_slot_body_deadline_gap -> str
 type thinking_request_refusal =
   { runtime_id : string
   ; execution_model : string
-  ; declared_model : string
   ; reason : string
   }
 (** One [Agent_core] runtime whose model row decides its own thinking request
@@ -178,8 +177,7 @@ type load_failure =
   | Max_context_absent of
       { runtime_id : string
       ; execution_model : string
-      ; declared_model : string
-      }
+          }
   | Client_compact_window_below_floor of
       { runtime_id : string
       ; declared_window : int

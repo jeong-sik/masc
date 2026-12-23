@@ -735,7 +735,7 @@ let test_per_candidate_image_projection () =
 ;;
 
 (* One account makes images and its key file is gone. The seat names the
-   account, or nothing does. Either way a Keeper has the tool, and the answer
+   account, or an order does. Either way a Keeper has the tool, and the answer
    names the account and says why it makes no image. *)
 let test_an_image_account_without_its_key_says_why () =
   let settings = {|[runtime]
@@ -792,12 +792,14 @@ tools-support = false
 [runtime.services.painter.models.paint.capabilities]
 supports-image-output = true
 |} )
-          ; ( "nothing names it"
-            , {|[models.paint]
+          ; ( "only an order names it"
+            , {|[runtime.orders.pictures]
+steps = [{ service = "painter", model = "paint" }]
+[runtime.services.painter.models.paint]
 max-context = 4096
-[models.paint.capabilities]
+tools-support = false
+[runtime.services.painter.models.paint.capabilities]
 supports-image-output = true
-[painter.paint]
 |} ) ]))
     (fun _ _ _ _ _ _ -> ())
 ;;

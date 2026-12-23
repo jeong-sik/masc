@@ -78,7 +78,6 @@ val call_of_binding :
   Llm_provider.Catalog_snapshot.t ->
   Runtime_schema.provider ->
   Runtime_schema.binding ->
-  Runtime_schema.model_spec ->
   (call, string) result
 (** {!call_of_runtime} of the runtime the binding makes on an account of the
     provider. An error is a declaration that no such call carries. *)

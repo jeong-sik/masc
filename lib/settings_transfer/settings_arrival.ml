@@ -28,9 +28,7 @@ let namespace_stays = function
   | Table.Telegram
   | Table.Imessage
   | Table.Providers
-  | Table.Models
   | Table.Media_readers
-  | Table.Model_sets
   | Table.Runtime
   | Table.Exec
   | Table.Egress

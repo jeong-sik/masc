@@ -104,22 +104,9 @@ let service_model ~service (name, value) =
              (dotted [ path; tools_support_key ])
              "say whether the model takes tools: true or false")
   in
-  let prices, facts = List.partition (fun (key, _) -> List.mem key price_keys) fields in
-  let* spec =
-    Result.bind
-      (Runtime_toml_models.parse_model_row ~path name (Otoml.TomlTable facts))
-      (single_row ~path)
-  in
-  let* priced =
-    Result.bind
-      (Runtime_toml_bindings.parse_binding_row
-         ~path
-         ~table_key:None
-         (Runtime_service.name service)
-         name
-         (Otoml.TomlTable prices))
-      (single_row ~path)
-  in
+  let* spec = Runtime_toml_models.parse_model_row ~path name value in
+  let* price_input = Runtime_toml_bindings.parse_price ~path Number.Price_input value in
+  let* price_output = Runtime_toml_bindings.parse_price ~path Number.Price_output value in
   (* The startup check refuses an HTTP model neither the catalog nor the file
      vouches for. A model written down here is vouched for, with or without a
      table of what it can do. *)
@@ -128,7 +115,7 @@ let service_model ~service (name, value) =
     | Http _, None -> { spec with capabilities = Some Schema.model_capabilities_default }
     | Http _, Some _ | (Claude_code | Codex | Acp _), (Some _ | None) -> spec
   in
-  Ok { Schema.spec; price_input = priced.price_input; price_output = priced.price_output }
+  Ok { Schema.spec; price_input; price_output }
 ;;
 
 (* --- Services --- *)

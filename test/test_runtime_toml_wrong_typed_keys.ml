@@ -276,37 +276,6 @@ let cases =
   ]
 ;;
 
-(* Keys that only a [models] table has. *)
-let model_table_cases =
-  let case label model_lines refusal_names =
-    { label
-    ; toml = account well_typed_provider ^ "\n[models.m]\n" ^ model_lines ^ "\n"
-    ; refusal_names
-    }
-  in
-  [ case
-      "models.m.api-name = 1"
-      "api-name = 1"
-      "models.m.api-name: api-name must be a string"
-  ; case
-      "models.m.model-name = 1"
-      "model-name = 1"
-      "models.m.model-name: model-name must be a string"
-  ; case
-      "models.m.reasoning-effort = 1"
-      "reasoning-effort = 1"
-      "models.m.reasoning-effort: reasoning-effort must be a string"
-  ; case
-      "models.m.reasoning-uncontrolled = 1"
-      "reasoning-uncontrolled = 1"
-      "models.m.reasoning-uncontrolled: reasoning-uncontrolled must be a boolean"
-  ; { label = "models = 1"
-    ; toml = "models = 1\n\n" ^ account well_typed_provider
-    ; refusal_names = "models: [models] must be a TOML table"
-    }
-  ]
-;;
-
 let test_of_case { label; toml; refusal_names } =
   test_case label `Quick (fun () ->
     let errors = load_errors toml in
@@ -392,7 +361,6 @@ let () =
   run
     "runtime_toml_wrong_typed_keys"
     [ "a wrong-typed leaf is a refusal that names the key", List.map test_of_case cases
-    ; "a wrong-typed leaf of a [models] table", List.map test_of_case model_table_cases
     ; ( "usage-read"
       , [ test_case "a declared usage-read parses to its shape" `Quick
             test_usage_read_parses_to_the_shape

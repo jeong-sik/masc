@@ -95,11 +95,7 @@ let binding (config : Schema.config) id =
     failf "no runtime %s among %s" id (String.concat ", " (List.map Schema.binding_key config.bindings))
 ;;
 
-let spec (binding : Schema.binding) =
-  match binding.spec with
-  | Some spec -> spec
-  | None -> failf "%s carries no model" (Schema.binding_key binding)
-;;
+let spec (binding : Schema.binding) = binding.spec
 
 let window config id = (binding config id).max_context
 
@@ -414,44 +410,15 @@ let test_a_switch_goes_out_or_is_refused () =
     [ own ^ {|, effort = "none"|}; own ^ ", thinking = false" ]
 ;;
 
-let test_an_account_has_one_limit () =
-  let table ?extra limit =
-    own_account ?extra ()
-    ^ own_model ()
-    ^ Printf.sprintf
-        "[models.small]\ntools-support = true\nmax-context = 8192\n\n[own.small]\nmax-concurrent = %d\n\n"
-        limit
+let test_a_step_keeps_to_the_limit_of_its_account () =
+  let config =
+    loaded (own_account ~extra:"max-concurrent = 1\n" () ^ own_model () ^ order [ own ])
   in
   check
     (option int)
-    "a binding limits its own runtime"
+    "the runtime of the step takes the account's"
     (Some 1)
-    (binding (loaded (table 1)) "own.small").max_concurrent;
-  refused_at
-    "a limit the steps would call past"
-    ~path:"own.small.max-concurrent"
-    ~saying:"max-concurrent = 1 at [providers.own]"
-    (table 1 ^ order [ own ]);
-  refused_at
-    "a limit other than the account's"
-    ~path:"own.small.max-concurrent"
-    ~saying:"limits the account to 2"
-    (table ~extra:"max-concurrent = 2\n" 8);
-  let config = loaded (table ~extra:"max-concurrent = 1\n" 1 ^ order [ own ]) in
-  check
-    (option int)
-    "the steps stay within the account's"
-    (Some 1)
-    (binding config "own.big-model-1").max_concurrent;
-  let client =
-    claude_account "first"
-    ^ "[models.small]\ntools-support = true\nmax-context = 8192\n\n[first.small]\nmax-concurrent = 3\n\n"
-  in
-  check
-    int
-    "the seats of a client are counted by account"
-    2
-    (List.length (loaded (client ^ order [ opus ])).bindings)
+    (binding config "own.big-model-1").max_concurrent
 ;;
 
 let test_refusals_name_the_step () =
@@ -768,7 +735,10 @@ let () =
         ; test_case "a step decides whether a model reasons" `Quick
             test_a_step_decides_whether_a_model_reasons
         ; test_case "a switch goes out or is refused" `Quick test_a_switch_goes_out_or_is_refused
-        ; test_case "an account has one limit" `Quick test_an_account_has_one_limit
+        ; test_case
+            "a step keeps to the limit of its account"
+            `Quick
+            test_a_step_keeps_to_the_limit_of_its_account
         ; test_case "refusals name the step" `Quick test_refusals_name_the_step
         ; test_case "refusals name the table" `Quick test_refusals_name_the_table
         ; test_case "a client's name is the client's" `Quick test_a_client's_name_is_the_client's

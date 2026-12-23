@@ -62,13 +62,12 @@ let words_of_fault (step : Schema.order_step) (fault : Runtime_config_error.step
 
 (* What a load would refuse of the step. The template stands for the account,
    since the id of an account does not say which service it is of. *)
-let judged config template binding spec step =
+let judged config template binding step =
   let* call =
     Runtime_config_validation.call_of_binding
       (Llm_provider.Catalog_snapshot.current ())
       template
       binding
-      spec
     |> Result.map_error (fun reason -> Refused reason)
   in
   match Runtime_order_admission.faults_at_account config template call step with
@@ -86,7 +85,7 @@ let question
   | None -> Error (Template_not_declared template)
   | Some template ->
     let service = Schema.service_of_provider template in
-    let* binding, spec =
+    let* binding =
       Runtime_toml_orders.ask_account
         ~orders:config.orders
         ~service
@@ -104,7 +103,6 @@ let question
         config
         template
         binding
-        spec
         { service; model; effort; thinking; accounts = None; request = [] }
     in
     Ok { template; binding }

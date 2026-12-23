@@ -646,7 +646,7 @@ let provider_keys =
   [ "enabled"; "display-name"; "provider-name"; "protocol"; "endpoint"; "command"
   ; "credentials"; "capabilities"; "healthcheck"; "headers"
   ; "kind"; Runtime_number_key.(name Max_context); Runtime_number_key.(name Max_concurrent)
-  ; "account-home"; "request-path"; "model-set"
+  ; "account-home"; "request-path"
   ; usage_read_key
   ; Runtime_schema.catalog_provider_key
   ; Runtime_schema.connect_timeout_s_key; Runtime_schema.exact_body_timeout_s_key
@@ -960,7 +960,7 @@ let parse_providers ~home (toml : Otoml.t)
       (List.map
          (fun (id, tbl) ->
             match
-              validate_provider_id ~path:(Ns.(path Providers) id) id
+              validate_runtime_id_component ~kind:"provider" ~path:(Ns.(path Providers) id) id
             with
             | Error _ as error -> error
             | Ok () -> parse_provider ~home id tbl)

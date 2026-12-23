@@ -77,11 +77,11 @@ let accounts_to_ask config service =
 (* The model as a step asks for it at one account, with the request that comes
    to. An error for a step the loader refuses before there is a request. *)
 let request_at snapshot orders service ~model (account : Schema.provider) ~effort ~thinking =
-  let* binding, spec =
+  let* binding =
     Runtime_toml_orders.ask_account ~orders ~service account ~model ~effort ~thinking
     |> Result.map_error Runtime_toml_base.text_of_errors
   in
-  let spec = Runtime_binding_effort.apply binding spec in
+  let spec = Runtime_binding_effort.apply binding binding.spec in
   let+ request = Runtime_adapter.http_request ~declarations:snapshot account spec in
   spec, request
 ;;

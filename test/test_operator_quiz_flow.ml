@@ -455,7 +455,12 @@ let a_missing_page_does_not_stop_the_quiz_after_an_ungraded_objection ~cited sta
   quiz.flow <- Flow.create ~state ~prompts ~fits:all_fit;
   ignore (compose ~action:"act-3" ~opened_at:12. quiz);
   check_strings "the note, and the record while it is kept"
-    ("plans too" :: (if cited then [] else [ "a lane holds one worker" ])) (sent_along quiz)
+    ("plans too" :: (if cited then [] else [ "a lane holds one worker" ])) (sent_along quiz);
+  let dispute = get "dispute" (exact_payload (one "grade requests" (grade_requests quiz))) in
+  check_strings "the record that is missing" (if cited then [ "p-4" ] else [])
+    (match get "missing_records" dispute with
+     | `Null -> []
+     | sources -> List.map (fun source -> str (get "pin" source)) (items sources))
 
 let a_cut_off_dispute_names_the_request_of_the_next_quiz ~judged state =
   let quiz = quiz state in

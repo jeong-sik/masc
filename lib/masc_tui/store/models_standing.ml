@@ -233,4 +233,5 @@ let returns (settings : Wire_models.t) =
         (Models_edit.every_step settings);
       List.filter_map (fun (o : order) -> o.resumes_at) settings.orders;
       List.filter_map (fun (k : keeper) -> k.resumes_at) settings.keepers;
+      List.filter_map (fun (j : job) -> j.resumes_at) settings.jobs;
     ]

@@ -5,7 +5,7 @@
  (name masc_storage_locking)
  (public_name masc.storage_locking)
  (wrapped false)
- (modules cross_context_mutex storage_lock_path storage_file_lock)
+ (modules cross_context_mutex directory_fsync storage_lock_path storage_file_lock)
  (foreign_stubs (language c) (names storage_file_lock_stubs))
  (flags (:standard -w +4+33+37))
  (libraries eio fs_compat_internal threads unix))

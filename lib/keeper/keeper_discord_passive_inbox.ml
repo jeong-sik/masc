@@ -203,7 +203,7 @@ let with_db ?(lookup = false) ~base_path ~access ~missing f =
               let* value = f db in
               (* Keep SQLite's locking discipline on the data inode. EXTRA
                  syncs the database. This sync confirms its directory entry. *)
-              Keeper_fs_durable_directory.fsync_directory (Filename.dirname path);
+              Directory_fsync.run (Filename.dirname path);
               Ok value)
       with
       | Sys_error detail -> Error detail

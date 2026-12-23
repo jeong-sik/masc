@@ -244,7 +244,7 @@ let restore_snapshot_unlocked path = function
     else
       (try
          Sys.remove path;
-         Keeper_fs_durable_directory.fsync_directory (Filename.dirname path);
+         Directory_fsync.run (Filename.dirname path);
          Ok ()
        with
        (* The rollback did not fail; it was stopped. Reporting it as a

@@ -297,7 +297,7 @@ let save_credentials ~root ~registry ~name (creds : S3_sigv4.credentials) =
   let ensure_dir =
     try
       (match Unix.mkdir cred_dir 0o700 with
-       | () -> Keeper_fs_durable_directory.fsync_directory registry
+       | () -> Directory_fsync.run registry
        | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
       let st = Unix.lstat cred_dir in
       if st.st_kind = Unix.S_DIR && st.st_uid = Unix.geteuid () && st.st_perm land 0o077 = 0
@@ -337,7 +337,7 @@ let remove_credentials_best_effort ~registry name =
            Unix.unlink cred_path
        | _ -> ()
        | exception Unix.Unix_error _ -> ());
-      Keeper_fs_durable_directory.fsync_directory cred_dir)
+      Directory_fsync.run cred_dir)
   with Unix.Unix_error _ -> ()
 ;;
 let owned_dir (stat : Unix.stats) =
@@ -377,7 +377,7 @@ let with_registry ~base_path ~create ~absent run =
     let registry = Filename.concat root registry_dirname in
     if create then (
       match Unix.mkdir registry 0o700 with
-      | () -> Keeper_fs_durable_directory.fsync_directory root
+      | () -> Directory_fsync.run root
       | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
     let config = config_directory ~base_path in
     match Unix.lstat registry with
@@ -484,7 +484,7 @@ let remove ~base_path ~name =
   with_writer registry @@ fun () ->
   (try Unix.unlink (file registry name) with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
   remove_credentials_best_effort ~registry name;
-  try Keeper_fs_durable_directory.fsync_directory registry; Ok ()
+  try Directory_fsync.run registry; Ok ()
   with Unix.Unix_error _ -> Error Change_unconfirmed
 ;;
 
@@ -504,7 +504,7 @@ let remove_checked ~base_path ~name ~expected_revision =
       | Unix.Unix_error _ -> Error Registry_unavailable
     in
     remove_credentials_best_effort ~registry name;
-    try Keeper_fs_durable_directory.fsync_directory registry; Ok ()
+    try Directory_fsync.run registry; Ok ()
     with Unix.Unix_error _ -> Error Change_unconfirmed
 ;;
 
@@ -978,7 +978,7 @@ let ensure_owned_child ~root ~config ~parent ~leaf =
         (* External sync roots (Apple FileProvider/FUSE) may return ENOTSUP
            (Unix.EUNKNOWNERR 45 on macOS), EROFS, or EBADF on parent fsync.
            Registry durability is still strictly fsynced inside [save]. *)
-        try Keeper_fs_durable_directory.fsync_directory parent
+        try Directory_fsync.run parent
         with Unix.Unix_error _ -> ());
       let child_stat = Unix.lstat child in
       let parent_after = Unix.lstat (Filename.dirname child) in

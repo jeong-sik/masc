@@ -18,9 +18,6 @@ let arguments t ~max_message_bytes = ["--socket";t.path;"--incarnation";t.incarn
   "--max-message-bytes";string_of_int max_message_bytes;"--backend";Browser_lane.Backend.to_wire t.backend]
 let protect run = try run () with
   | (Unix.Unix_error _|Sys_error _|Yojson.Json_error _) as exn -> Error (Printexc.to_string exn)
-let sync directory =
-  let fd=Unix.openfile directory [Unix.O_RDONLY;Unix.O_CLOEXEC] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
 let leaf instance_id =
   match Uuidm.of_string instance_id with
   | Some uuid when Uuidm.to_string uuid=instance_id ->
@@ -118,7 +115,7 @@ let acquire ~admission ~directory = protect (fun () ->
     | exception Unix.Unix_error (Unix.ENOENT,_,_) -> Ok () in
   Unix.mkdir root 0o700;
   let info=Unix.lstat root in
-  sync root;sync (Filename.dirname root);
+  Directory_fsync.run root;Directory_fsync.run (Filename.dirname root);
   let* ()=Fs_compat.save_file_atomic_strict file (Yojson.Safe.to_string (acquired_json admission root info ~state:"acquired")) in
   Ok {path=Filename.concat root "s";incarnation=Native_addon_lease.instance_id admission;
     backend=source_backend source;
@@ -202,7 +199,7 @@ let kept_directory_at ~label path =
   let made=match Unix.mkdir path 0o700 with
     | () -> true
     | exception Unix.Unix_error (Unix.EEXIST,_,_) -> false in
-  if made then sync (Filename.dirname path);
+  if made then Directory_fsync.run (Filename.dirname path);
   Requirement.lstat ~label kept_directory path
 (* Runs what follows a move of Keeper files out of an allocation; its failure
    names [into], so the unconfirmed cleanup says where they went. *)
@@ -234,7 +231,7 @@ let move_keeper_files ~kept_root ~into ~root (allocation : Unix.stats) =
   | [] -> Ok ()
   | first :: rest ->
     move first;
-    after_move ~into (fun () -> List.iter move rest;sync into;sync root;Ok ())
+    after_move ~into (fun () -> List.iter move rest;Directory_fsync.run into;Directory_fsync.run root;Ok ())
 (* What an allocation of [source] may hold besides its socket: the files and
    folders its browser writes. [None] is an allocation whose acquisition was
    never confirmed, which may hold only its socket. *)
@@ -344,7 +341,7 @@ let cleanup_with ~(save:string -> string -> (unit, string) result) ~admission ~d
     | Missing|Acquired _|Cleaning _ ->
     let* _,source=decode_context (root,fields) in
     let release ()=
-      sync (Filename.dirname root);
+      Directory_fsync.run (Filename.dirname root);
       save file (Yojson.Safe.to_string (`Assoc ["state",`String "released"])) in
     match Unix.lstat root with
       | info ->

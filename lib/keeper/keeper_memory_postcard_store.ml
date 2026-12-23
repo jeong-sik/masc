@@ -96,7 +96,7 @@ let directory_present access ~private_dir directory =
   if access = Generate then (
     try
       Unix.mkdir directory 0o700;
-      Keeper_fs_durable_directory.fsync_directory (Filename.dirname directory)
+      Directory_fsync.run (Filename.dirname directory)
     with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   match Unix.lstat directory with
   | stat when stat.st_kind = S_DIR && stat.st_uid = Unix.geteuid ()
@@ -154,7 +154,7 @@ let with_db scope access ~absent f =
               | (None | Some _), (Read | Generate | Mutate) -> Error Store_failure
             in
             let* () = exec db "COMMIT" in
-            if access = Generate then Keeper_fs_durable_directory.fsync_directory scope.directory;
+            if access = Generate then Directory_fsync.run scope.directory;
             Ok result)
     with
     | Sys_error detail | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error (error ~operation:"open" ~detail)

@@ -229,7 +229,7 @@ let remove_undecodable_canonical ~(session_dir : string) ~(session_id : string)
           let canonical_path = agent_core_checkpoint_path ~session_dir ~session_id in
           let unlink_and_sync () =
             Unix.unlink canonical_path;
-            match Keeper_fs_durable_directory.fsync_directory session_dir with
+            match Directory_fsync.run session_dir with
             | () -> Ok (Removed { undecodable })
             | exception ((Unix.Unix_error _ | Fun.Finally_raised _) as exn) ->
               Error (Removal_durability_unknown (Printexc.to_string exn))

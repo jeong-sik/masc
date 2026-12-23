@@ -75,8 +75,8 @@ let append_event_line ~base_path ~request_id ~tool_name ~actor ~payload_sha256
           write 0;
           Unix.fsync fd;
           let dir = Filename.dirname path in
-          Keeper_fs_durable_directory.fsync_directory dir;
-          Keeper_fs_durable_directory.fsync_directory (Filename.dirname dir);
+          Directory_fsync.run dir;
+          Directory_fsync.run (Filename.dirname dir);
           Ok ())
       with
       | Ok () -> Ok ()

@@ -188,11 +188,6 @@ let verify_private_directory path =
     Error (Unsafe_directory { path; detail = unix_error_detail error fn arg })
 ;;
 
-let sync_directory path =
-  let fd = Unix.openfile path [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
-;;
-
 let ensure_private_child_with_sync ~sync_parent parent leaf =
   let open Result.Syntax in
   let path = Filename.concat parent leaf in
@@ -217,7 +212,7 @@ let ensure_private_child_with_sync ~sync_parent parent leaf =
 ;;
 
 let ensure_private_child parent leaf =
-  ensure_private_child_with_sync ~sync_parent:sync_directory parent leaf
+  ensure_private_child_with_sync ~sync_parent:Directory_fsync.run parent leaf
 ;;
 
 let mcp_server_name = "masc"
@@ -979,7 +974,7 @@ let with_prepared_account_using_sync ~sync_store ~publish_pointer ~read_keychain
 ;;
 
 let with_prepared_account ?(read_keychain=Apple_keychain.read) ~runtime_root ~owner_leaf ~oauth_source publish_policy =
-  with_prepared_account_using_sync ~sync_store:sync_directory
+  with_prepared_account_using_sync ~sync_store:Directory_fsync.run
     ~publish_pointer:Fs_compat.save_file_atomic_strict_staged ~read_keychain
     ~runtime_root ~owner_leaf ~oauth_source publish_policy
 ;;
@@ -1010,7 +1005,7 @@ module For_testing = struct
   let prepared_count_below = prepared_count_below
 
   let prepare_account_with_store_sync ~sync_store ?(read_keychain=Apple_keychain.read)
-      ?sync_pointer_file ?(sync_pointer_parent=sync_directory) ~runtime_root
+      ?sync_pointer_file ?(sync_pointer_parent=Directory_fsync.run) ~runtime_root
       ~owner_leaf ~oauth_source () =
     let publish_pointer = Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
         ?sync_file:sync_pointer_file ~sync_parent:sync_pointer_parent in

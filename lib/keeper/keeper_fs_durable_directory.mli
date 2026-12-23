@@ -45,10 +45,6 @@ val lease_is_current : lease -> bool
 val invalidate : string -> unit
 val clear : unit -> unit
 
-(** Blocking directory fsync primitive. Call only from a system-thread
-    boundary. *)
-val fsync_directory : string -> unit
-
 module For_testing : sig
   (** Two synchronization boundaries. [after_validation] runs once the cache
       observation has found no usable lease. [before_claim] runs immediately

@@ -376,14 +376,14 @@ let save_pieces_durable_atomic_core
         ~renamed:true
         ~before_stage
         Parent_directory_fsync_after_rename
-        (fun () -> Keeper_fs_durable_directory.fsync_directory dir);
+        (fun () -> Directory_fsync.run dir);
       if not (String.equal temp_dir dir)
       then
         run_durable_write_stage
           ~renamed:true
           ~before_stage
           Temp_directory_fsync_after_rename
-          (fun () -> Keeper_fs_durable_directory.fsync_directory temp_dir);
+          (fun () -> Directory_fsync.run temp_dir);
       Ok written
     with exn ->
       let failure = exn, Printexc.get_raw_backtrace () in
@@ -420,7 +420,7 @@ let save_pieces_durable_atomic_core
           Parent_directory_fsync_after_rename
           (fun () ->
              let (_ : Unix.stats) = Unix.lstat path in
-             Keeper_fs_durable_directory.fsync_directory dir));
+             Directory_fsync.run dir));
       confirm_directory_lease lease)
   in
   let result = confirm_directory_lease directory_lease in
@@ -441,7 +441,7 @@ let save_pieces_durable_atomic_core
           ~renamed:true
           ~before_stage
           Temp_directory_fsync_after_rename
-          (fun () -> Keeper_fs_durable_directory.fsync_directory temp_dir));
+          (fun () -> Directory_fsync.run temp_dir));
       confirm_temp_directory_lease lease)
   in
   confirm_temp_directory_lease temp_directory_lease
@@ -708,7 +708,7 @@ let remove_file_durable_with ~before_stage ?ownership_root path =
        | Ok removed ->
       (try
          before_stage Parent_directory_fsync;
-         Keeper_fs_durable_directory.fsync_directory parent;
+         Directory_fsync.run parent;
          Ok ()
        with
        | Eio.Cancel.Cancelled _ as exn -> raise exn

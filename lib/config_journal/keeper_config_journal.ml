@@ -227,17 +227,11 @@ let validate_targets ~base_path record =
     | _ -> Error "journal runtime before-image and path do not match this configuration root"
 ;;
 
-let sync_directory path =
-  let directory = Unix.openfile path [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close directory)
-    (fun () -> Unix.fsync directory)
-;;
-
 let remove_durable ~path =
   Eio_guard.run_in_systhread ~label:"config-journal-remove" (fun () ->
     try
       (try Unix.unlink path with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
-      sync_directory (Filename.dirname path);
+      Directory_fsync.run (Filename.dirname path);
       Ok ()
     with
     | Sys_error message -> Error message
@@ -273,7 +267,7 @@ let check_resolved_with_sync_parent ~sync_parent ~runtime_config_path =
   | Error detail -> Error (Unreadable detail)
 ;;
 
-let check_resolved = check_resolved_with_sync_parent ~sync_parent:sync_directory
+let check_resolved = check_resolved_with_sync_parent ~sync_parent:Directory_fsync.run
 
 let require_resolved_with_sync_parent ~sync_parent ~runtime_config_path =
   let journal_path = journal_path_next_to ~runtime_config_path in
@@ -291,7 +285,7 @@ let require_resolved_with_sync_parent ~sync_parent ~runtime_config_path =
         runtime_config_path journal_path detail)
 ;;
 
-let require_resolved = require_resolved_with_sync_parent ~sync_parent:sync_directory
+let require_resolved = require_resolved_with_sync_parent ~sync_parent:Directory_fsync.run
 
 module For_testing = struct
   let require_resolved_with_sync_parent = require_resolved_with_sync_parent

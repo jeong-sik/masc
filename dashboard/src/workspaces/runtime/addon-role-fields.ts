@@ -129,9 +129,9 @@ export function RoleFields(props: Props) {
       ${props.reapproving ? (savedPin ? '고정 변경 취소' : '팀 재배정 취소') : reassign}
     </button>`
   const away = drift && html`
-    <p className="arp-warning">저장한 배정과 현재 모델 경로가 다릅니다. ${adoption
+    <p className="arp-warning">저장한 배정과 현재 모델 경로가 달라서 이 역할의 검수를 보류하고 있습니다. ${adoption
       ? '다시 배정하면 새 의뢰부터 현재 경로로 검수합니다. 이미 시작한 의뢰는 처음 경로가 있어야 이어집니다.'
-      : '일치할 때까지 이 역할의 검수가 보류됩니다.'}</p>
+      : '둘이 같아지면 다시 검수합니다.'}</p>
     ${adoption}`
   const orderedAt = role.seats.findIndex(key => base.routes.get(key)?.order)
   const disabledAt = role.seats.findIndex((key, i) => i === orderedAt || base.routes.get(key)?.enabled === false)

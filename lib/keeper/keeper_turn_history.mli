@@ -14,6 +14,22 @@ type t =
   | Tail of Keeper_checkpoint_store.tail
       (** {!Keeper_checkpoint_store.load_agent_core_tail_for_save}'s read. *)
 
+(** Read the history a turn starts from and saves next. [from] is the message
+    the turn has to reach back to ({!Keeper_history_reach}); 0 or less reads
+    the whole history.
+
+    The tail starts at a closed-turn boundary at or before [from] whose first
+    message opens an atom and names its Keeper turn, holds a closed message,
+    and answers no tool request made before it. So atoms, message numbers and
+    compaction names read on it are the ones the whole history gives. A
+    boundary that does not is passed for an earlier one, down to message 0. *)
+val load :
+  keeper_name:string ->
+  session_dir:string ->
+  session_id:string ->
+  from:int ->
+  (t, Keeper_checkpoint_store.checkpoint_load_error) result
+
 (** The history's checkpoint as held in memory: a tail's holds only the
     messages from its base on. *)
 val checkpoint : t -> Agent_core.Checkpoint.t

@@ -996,9 +996,14 @@ let with_run_checkpoint f =
   let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id in
   let config = Workspace.default_config base_dir in
   let prepare ?checkpoint () =
+    let admitted =
+      Option.map
+        (fun checkpoint -> { Keeper_turn_start.checkpoint; recorded_system = None })
+        checkpoint
+    in
     Keeper_run_context.prepare_run_context ~config ~meta
       ~profile_defaults:Keeper_types_profile_defaults.empty_keeper_profile_defaults
-      ~base_dir ~runtime_id:"unconfigured-test-runtime" ?checkpoint ()
+      ~base_dir ~runtime_id:"unconfigured-test-runtime" ?admitted ()
   in
   f ~config ~meta ~base_dir ~session_dir ~checkpoint ~path ~prepare
 ;;

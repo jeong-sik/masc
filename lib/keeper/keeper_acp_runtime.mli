@@ -267,21 +267,32 @@ module For_testing : sig
       after a rollover or an overflow retry starts from. *)
   type next_start
 
+  (** Why no epoch committed. *)
+  type compaction_refusal =
+    | Store_failed of Keeper_compaction.store_error
+    | Earlier_history_unread of Keeper_checkpoint_store.before_base_error
+
   (** The handoff list, kept to its most recent atoms, when a summary applies,
-      when its rows reach back to the first atom of [history], or when
-      [history] has no atom. Else [history] through the last atom before the
+      when its rows reach back to the first atom of the history, or when the
+      history has no atom. Else the history through the last atom before the
       first atom whose turn has a row under its id, then the handoff list kept
-      to its most recent atoms; or all of [history], with every row left
-      whole, when no turn of [history] has a row under its id: nothing tells
-      which turns those rows are. When the canonical turn store cannot be
-      read, [history] kept to its most recent atoms, which the start sends
-      while the store stays unreadable. [Error] when the compaction store
-      cannot be read, which the compaction would hit too. *)
+      to its most recent atoms; or all of the history, with every row left
+      whole, when no turn of it has a row under its id: nothing tells which
+      turns those rows are. When the canonical turn store cannot be read, the
+      history kept to its most recent atoms, which the start sends while the
+      store stays unreadable.
+
+      The history is [initial_messages] with the stored messages before
+      [history_front], which are read only when the answer needs the history.
+      A summary that applies does not need it. [Error] when they cannot be
+      read, or when the compaction store cannot be, which the compaction would
+      hit too. *)
   val next_start_list
     :  keepers_dir:string
     -> keeper_id:string
-    -> history:Agent_core.Types.message list
-    -> (next_start, Keeper_compaction.store_error) result
+    -> history_front:Keeper_turn_history.front
+    -> initial_messages:Agent_core.Types.message list
+    -> (next_start, compaction_refusal) result
 
   (** What compacting the list the next fresh session starts from did. *)
   type start_compaction =

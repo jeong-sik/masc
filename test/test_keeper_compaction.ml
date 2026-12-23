@@ -2216,6 +2216,7 @@ let test_acp_producers_compact_the_list_the_next_session_starts_from () =
          ~keepers_dir
          ~keeper_id
          ~prefer_handoff:true
+         ~history_front:Keeper_turn_history.starts_whole
          ~initial:history
          history
        |> Keeper_acp_start_list.messages)
@@ -2342,8 +2343,16 @@ let test_acp_producers_compact_the_list_the_next_session_starts_from () =
        previous_epoch_id INTEGER)"
     ];
   check bool "an unreadable compaction store skips the compaction" true
-    (match Keeper_acp_runtime.For_testing.next_start_list ~keepers_dir ~keeper_id:broken ~history with
-     | Error (C.Schema_not_current { found = 0L; _ }) -> true
+    (match
+       Keeper_acp_runtime.For_testing.next_start_list
+         ~keepers_dir
+         ~keeper_id:broken
+         ~history_front:Keeper_turn_history.starts_whole
+         ~initial_messages:history
+     with
+     | Error
+         (Keeper_acp_runtime.For_testing.Store_failed (C.Schema_not_current { found = 0L; _ })) ->
+       true
      | Ok _ | Error _ -> false);
   let module R = Keeper_acp_runtime.For_testing in
   let trigger =

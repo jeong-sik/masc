@@ -1,26 +1,17 @@
 (** Input checkpoint publication by one already executing Owner child. *)
 type t
 
-(** Why a tail cannot decide what the whole history decides: that its
-    messages keep the retained input checkpoint as a prefix. *)
-type whole_history_required =
-  | Retained_prefix_not_shown of { retained_messages : int; first_message : int }
-      (** The tail's stored chain over the first [retained_messages]
-          messages differs from the retained head's. Bytes another build
-          wrote differ while the values are the same, and the tail holds no
-          values before message [first_message] to compare. *)
-  | Retained_prefix_unread of Keeper_checkpoint_store.prefix_error
-      (** The tail's stored chain over those messages could not be read. *)
-
 type error =
   | Owner_failed of Keeper_owner_registry.command_error
   | Source_missing
   | Source_changed
   | Source_read_failed of Keeper_checkpoint_store.checkpoint_cas_error
+  | Earlier_history_unread of Keeper_checkpoint_store.before_base_error
+      (** Only for a tail source: the messages before its base were needed to
+          compare with the retained ones, and could not be read or are no
+          longer the ones the tail was read after. *)
   | Snapshot_failed of Keeper_turn_history.snapshot_error
   | Retention_unconfirmed of Keeper_checkpoint_store.checkpoint_installation
-  | Whole_history_required of whole_history_required
-      (** Only for a tail source; {!prepare} over the whole history decides. *)
 
 val error_to_string : error -> string
 val prepare : base_path:string -> keeper_name:string -> session_dir:string ->
@@ -33,10 +24,9 @@ val prepare : base_path:string -> keeper_name:string -> session_dir:string ->
     but its messages must retain the exact input checkpoint as a prefix. The
     chain the source's stored bytes give over its first messages shows it
     without decoding the retained messages
-    ({!Keeper_turn_history.shows_prefix}); when it does not, the retained
-    messages are decoded and compared with a whole history's, also when the
-    stored chain cannot be read. A tail whose chain does not show it, or
-    cannot be read, is [Whole_history_required]. An
+    ({!Keeper_turn_history.shows_prefix}); when it does not, or cannot be
+    read, the retained messages are decoded and compared with the whole
+    history's. For a tail the messages before its base are read for that. An
     unproven history cut requires explicit reconciliation before
     dispatch; two pending=None states alone cannot establish consumed-answer
     lineage. *)

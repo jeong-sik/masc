@@ -60,12 +60,6 @@ type prepare_error =
       (** The loaded checkpoint's session context holds a malformed
           {!Keeper_turn_system.held} entry. *)
 
-(** A native continuation's seed System and the runtime its call runs on. *)
-type recorded_system =
-  { runtime_id : string
-  ; text : string
-  }
-
 val build_base_system_prompt :
      config:Workspace.config
   -> profile_defaults:Keeper_types_profile.keeper_profile_defaults
@@ -87,26 +81,23 @@ val prepare_run_context :
   -> ?model_choice:Keeper_model_choice.t
   -> ?temperature:float
   -> ?shared_context:Agent_core.Context.t
-  -> ?checkpoint:Agent_core.Checkpoint.t
-  -> ?recorded_system:recorded_system
+  -> ?admitted:Keeper_turn_start.admitted
   -> unit
   -> (run_context, prepare_error) result
 (** Resolve [temperature] as the caller fallback; a temperature declared by the
     selected runtime model always wins. [profile_defaults] is the immutable
-    pre-dispatch snapshot. [checkpoint] is an already admitted direct
-    continuation; when supplied it is the history source instead of a second
-    disk read. A missing or superseded checkpoint starts fresh; every other
+    pre-dispatch snapshot. The history is read from disk
+    ({!Keeper_turn_start.read}), or is [admitted]'s checkpoint for a direct
+    continuation. A missing or superseded checkpoint starts fresh; every other
     load failure returns its typed error before prompt construction. An
     unreadable constitution ledger returns [Base_prompt_unavailable].
 
-    [runtime_id] is the turn's assignment. The head of its fresh walk says
-    whether the System may keep its last articles: for an Agent Core head
-    the range the first request carries is predicted over the loaded
-    history ({!Keeper_next_request_forecast.first_request}), and
-    {!Keeper_turn_system.issue} decides over what the loaded checkpoint's
-    session context holds. With [recorded_system] the turn resends those
-    bytes ({!Keeper_turn_system.resend}). Either way the result is written
-    into [shared_context], the context the turn's checkpoints persist. *)
+    [runtime_id] is the turn's assignment. {!Keeper_turn_system.issue} decides
+    whether the System keeps its last articles, from the lane the first
+    request goes on and what the loaded checkpoint's session context holds; a
+    native continuation resends its recorded bytes
+    ({!Keeper_turn_system.resend}). Either way the result is written into
+    [shared_context], the context the turn's checkpoints persist. *)
 
 (** Whether the turn starts from a checkpoint it loaded. *)
 val loaded_checkpoint_present : run_context -> bool

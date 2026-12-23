@@ -1,5 +1,6 @@
 module Atom = Keeper_compaction_atom
 module Host = Keeper_official_client_host
+module Hydrate = Keeper_canonical_hydrate
 module Store = Keeper_canonical_turn_store
 
 type handoff =
@@ -43,8 +44,36 @@ let warn_unread ~keeper_id error =
     (Store.store_error_to_string error)
 ;;
 
-let with_missing_turns ~keepers_dir ~keeper_id messages =
-  match Keeper_canonical_hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages:messages with
+(* The turn's list with the stored turns it lacks. A list that holds only the
+   end of the history may not tell which those are. The messages before it are
+   then read back for the answer: the turn has composed its request, so it
+   cannot load its history again. *)
+let with_missing_turns ~keepers_dir ~keeper_id ~history_front messages =
+  let of_the_whole reason =
+    match Keeper_turn_history.whole history_front messages with
+    | Ok existing_messages -> Hydrate.missing_turns ~keepers_dir ~keeper_id ~existing_messages
+    | Error error ->
+      Log.Keeper.warn
+        ~keeper_name:keeper_id
+        "ACP start leaves out the canonical turn store: %s, and the messages before the \
+         turn's list were not read: %s"
+        (Hydrate.whole_history_required_to_string reason)
+        (Keeper_checkpoint_store.before_base_error_to_string error);
+      Ok []
+  in
+  let missing =
+    match
+      Hydrate.missing_turns_after
+        ~keepers_dir
+        ~keeper_id
+        ~first_message:(Keeper_turn_history.front_first_message history_front)
+        ~tail_messages:messages
+    with
+    | Ok (Hydrate.Hydrated missing) -> Ok missing
+    | Ok (Hydrate.Whole_history_required reason) -> of_the_whole reason
+    | Error error -> Error error
+  in
+  match missing with
   | Ok missing -> From_turn (messages @ missing)
   | Error error ->
     warn_unread ~keeper_id error;
@@ -55,7 +84,7 @@ let handoff_messages handoff =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> Store.handoff_messages handoff)
 ;;
 
-let load ~keepers_dir ~keeper_id ~prefer_handoff ~initial messages =
+let load ~keepers_dir ~keeper_id ~prefer_handoff ~history_front ~initial messages =
   let handoff =
     if prefer_handoff
     then Store.load_handoff_context ~keepers_dir ~keeper_id |> Result.map handoff_messages
@@ -67,7 +96,7 @@ let load ~keepers_dir ~keeper_id ~prefer_handoff ~initial messages =
       { turns = List.filter goes_with_every_start messages @ handoff
       ; nudges = nudges_after ~initial messages
       }
-  | Ok [] -> with_missing_turns ~keepers_dir ~keeper_id messages
+  | Ok [] -> with_missing_turns ~keepers_dir ~keeper_id ~history_front messages
   | Error error ->
     warn_unread ~keeper_id error;
     From_turn messages

@@ -1042,9 +1042,7 @@ let start_range_projection ~input_source ?argument_projection
     Option.iter
       (fun observe ->
          Option.iter observe
-           (Runtime_model_input_tail_window.observe
-              ~witness_at:(Runtime_model_input_tail_window.opening_witness source_openings)
-              ~history_atom_count projection))
+           (Runtime_model_input_tail_window.observe source_openings projection))
       on_model_input_window_observation
   in
   let carried_front_seed = read_seed_once carried_front_seed in

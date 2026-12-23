@@ -3322,10 +3322,7 @@ let bounded_model_input_projection
          (fun observe ->
             Option.iter
               (observe ~measurement:Turn_record.Wire_shape)
-              (Runtime_model_input_tail_window.observe
-                 ~witness_at:(Runtime_model_input_tail_window.opening_witness history_openings)
-                 ~history_atom_count
-                 composed.projection))
+              (Runtime_model_input_tail_window.observe history_openings composed.projection))
          ctx.on_model_input_window_observation
      | Error _ -> ());
     let result = match ctx.model_input_projection with
@@ -3947,22 +3944,19 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                        ctx.on_response_observed_model_input
                    in
                    (* The record names the front by the message that opens
-                      it, as [Runtime_model_input_tail_window.observe] names
-                      a window's: the ledger's atom position counts from
-                      this history and the record outlives it. *)
+                      it: the ledger's atom position counts from this
+                      history and the record outlives it. *)
                    (match request.Keeper_model_input_ledger.ends with
                     | Keeper_model_input_ledger.Carried_atoms _ ->
                       (match
-                         Runtime_model_input_tail_window.opening_witness
+                         Runtime_model_input_tail_window.carried_front
                            openings
-                           request.first_atom
+                           ~first_atom:request.first_atom
                        with
-                       | Some witness ->
+                       | Some front ->
                          observe_response
                            ~transmitted_atoms:(request.atom_count - request.first_atom)
-                           (if request.first_atom = 0
-                            then Model_input_front.Stored.From_first_atom witness
-                            else Model_input_front.Stored.At_atom witness)
+                           front
                        | None ->
                          (* [ends] was read off the same openings, so a
                             carried front always has its opener; the line

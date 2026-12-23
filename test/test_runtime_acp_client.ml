@@ -3955,7 +3955,8 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
     let anchor = Option.get stats.latest_anchor in
     let start ~prefer_handoff =
       Keeper_acp_start_list.load
-        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff ~initial:initial_messages
+        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff
+        ~history_front:Keeper_turn_history.starts_whole ~initial:initial_messages
         initial_messages
       |> Keeper_acp_start_list.messages
     in

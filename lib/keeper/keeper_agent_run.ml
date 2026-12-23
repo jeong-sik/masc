@@ -829,9 +829,20 @@ let run_turn
   Eio_context.with_turn_switch turn_sw
   @@ fun () ->
   let runtime_id_string = runtime_id in
-  let direct_resume_checkpoint = match native_resume with
-    | Some resumed -> Some (Keeper_direct_native_continuation.checkpoint resumed)
-    | None -> Option.bind direct_resume direct_checkpoint in
+  let admitted = match native_resume with
+    | Some resumed ->
+      Some
+        { Keeper_turn_start.checkpoint = Keeper_direct_native_continuation.checkpoint resumed
+        ; recorded_system =
+            Some
+              { runtime_id = Keeper_direct_native_continuation.runtime_id resumed
+              ; text = Keeper_direct_native_continuation.system_prompt resumed
+              }
+        }
+    | None ->
+      Option.bind direct_resume direct_checkpoint
+      |> Option.map (fun checkpoint -> { Keeper_turn_start.checkpoint; recorded_system = None })
+  in
   (* Steps 0–4: inference params, session dir, checkpoint, base prompt,
      working context, checkpoint hygiene — all in Keeper_run_context. *)
   (* Not a [let*] bind. Result.bind put every later expression -- including the
@@ -855,11 +866,7 @@ let run_turn
       ?model_choice
       ?temperature
       ?shared_context
-      ?checkpoint:direct_resume_checkpoint
-      ?recorded_system:(Option.map (fun resumed ->
-          { Keeper_run_context.runtime_id = Keeper_direct_native_continuation.runtime_id resumed
-          ; text = Keeper_direct_native_continuation.system_prompt resumed
-          }) native_resume)
+      ?admitted
       ())
     |> Result.map_error (
       let checkpoint_path () =
@@ -896,9 +903,9 @@ let run_turn
   | Error e ->
     Keeper_agent_result.not_dispatched e
   | Ok ctx ->
-  let ctx = match direct_resume_checkpoint with
+  let ctx = match admitted with
     | None -> ctx
-    | Some checkpoint ->
+    | Some { Keeper_turn_start.checkpoint; recorded_system = _ } ->
       let history = Keeper_turn_history.Full checkpoint in
       { ctx with Keeper_run_context.ctx_work =
           Keeper_context_runtime.context_of_turn_history history
@@ -1292,7 +1299,8 @@ let run_turn
            in
            Result.bind co_inputs (fun co_inputs ->
              Keeper_approval_input_checkpoint.admit ~co_inputs ~keeper_name:meta.name
-               ~session_dir:session.session_dir ~identity ~message checkpoint
+               ~session_dir:session.session_dir ~identity ~message
+               (Keeper_turn_history.with_checkpoint ctx.Keeper_run_context.history checkpoint)
              |> Result.map (fun checkpoint -> Some checkpoint)))
       | _ -> Ok None
     in

@@ -11,6 +11,44 @@ let first_message = function
   | Tail tail -> tail.Keeper_checkpoint_store.base.Agent_core.Checkpoint_objects.base_messages
 
 module Objects = Agent_core.Checkpoint_objects
+module Store = Keeper_checkpoint_store
+
+(* Whether the tail reads as the whole history's end does. Its first message
+   has to open an atom, or it would head an atom the whole history gives to a
+   message before it, and every later atom would be off by one. It has to
+   name its turn, or a compaction name would count the turn's atoms from the
+   wrong one. A closed message has to be in it, for the last turn's end to
+   have something of the history before it. And its transcript has to parse on
+   its own: a tool result whose request is before the tail would refuse every
+   turn that reads it, and a break the whole history has too is judged on the
+   whole history, as it was. *)
+let reads_as_the_end_of_the_whole (tail : Store.tail) =
+  match tail.checkpoint.messages with
+  | [] -> false
+  | first :: _ as messages ->
+    tail.base.base_messages < Objects.proof_closed_message_count tail.proof
+    && Runtime_model_input_tail_window.opens_atom first
+    && Option.is_some (Keeper_turn_ref_metadata.turn_of_message first)
+    && Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Result.is_ok (Keeper_transcript_unit.validate messages))
+
+(* A boundary that cannot start a tail gives way to an earlier one. Each step
+   back doubles, so a run of such boundaries costs a few reads and ends at
+   message 0, the whole history. *)
+let load ~keeper_name ~session_dir ~session_id ~from =
+  let rec load_from ~step from =
+    if from <= 0
+    then
+      Store.load_agent_core_for_save ~keeper_name ~session_dir ~session_id
+      |> Result.map (fun checkpoint -> Full checkpoint)
+    else (
+      match Store.load_agent_core_tail_for_save ~keeper_name ~session_dir ~session_id ~from with
+      | Error error -> Error error
+      | Ok tail when tail.base.base_messages = 0 -> Ok (Full tail.checkpoint)
+      | Ok tail when reads_as_the_end_of_the_whole tail -> Ok (Tail tail)
+      | Ok tail -> load_from ~step:(2 * step) (tail.base.base_messages - step))
+  in
+  load_from ~step:1 from
 
 (* The stored history a turn read: [checkpoint] as the turn holds it, the
    base its first message follows, and the proof of what was read, taken
@@ -92,8 +130,6 @@ let save ~keeper_name ~session_dir ~history_retained ~boundary = function
   | Tail tail ->
     Keeper_checkpoint_store.save_agent_core_tail_for_keeper ~keeper_name ~session_dir
       ~history_retained ~boundary tail
-
-module Store = Keeper_checkpoint_store
 
 type snapshot =
   | Full_snapshot of Store.exact_checkpoint_snapshot

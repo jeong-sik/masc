@@ -127,7 +127,8 @@ let with_directory f =
 let durable_restart () = with_directory (fun root ->
   let session_dir = Filename.concat root "session" in
   let admit cp = Masc.Keeper_approval_input_checkpoint.admit
-    ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input cp |> unwrap in
+    ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input
+    (Masc.Keeper_turn_history.Full cp) |> unwrap in
   let first = admit (checkpoint []) in
   let b = Agent_core.Types.user_msg "B progressed after approval input" in
   let newer = { first with messages = first.messages @ [b]; turn_count = 3 } in
@@ -155,12 +156,46 @@ let cold_creation_race () = with_directory (fun root ->
   let after = Masc.Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id:first.session_id |> unwrap in
   Alcotest.(check bool) "winner bytes remain authoritative" true (after.messages = first.messages))
 
+(* A turn that read only the end of its history admits onto the whole stored
+   one. When that is gone, the end alone is not saved as a history. *)
+let the_end_of_a_history () = with_directory (fun root ->
+  let session_dir = Filename.concat root "session" in
+  Unix.mkdir session_dir 0o700;
+  let said n = Agent_core.Types.user_msg (Printf.sprintf "turn %d" n) in
+  let first = checkpoint [said 1] in
+  let second = { first with messages = [said 1; said 2]; turn_count = 2 } in
+  List.iter (fun cp ->
+    ignore (Masc.Keeper_checkpoint_store.save_agent_core_classified
+      ~boundary:Agent_core.Checkpoint_objects.Turn_closes
+      ~history_retained:(history_retained ()) ~session_dir cp |> unwrap)) [first; second];
+  let tail = Masc.Keeper_checkpoint_store.load_agent_core_tail_for_save
+    ~keeper_name ~session_dir ~session_id:first.session_id ~from:1 |> unwrap in
+  let history = Masc.Keeper_turn_history.Tail tail in
+  Alcotest.(check int) "the turn holds the last closed turn only" 1
+    (List.length (Masc.Keeper_turn_history.checkpoint history).messages);
+  let admit () = Masc.Keeper_approval_input_checkpoint.admit
+    ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input history in
+  let after = admit () |> unwrap in
+  Alcotest.(check (list string)) "the input follows the whole stored history"
+    ["turn 1"; "turn 2"; Agent_core.Types.text_of_content input.content]
+    (List.map (fun (message : Agent_core.Types.message) ->
+       Agent_core.Types.text_of_content message.content) after.messages);
+  let head = Masc.Keeper_checkpoint_store.agent_core_checkpoint_path
+    ~session_dir ~session_id:first.session_id in
+  Sys.remove head;
+  (match admit () with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "the end of a history was admitted as the whole");
+  Alcotest.(check bool) "nothing is saved in the stored history's place" false
+    (Sys.file_exists head))
+
 let interrupted_tool_then_approval () = with_directory (fun root ->
   let session_dir = Filename.concat root "session" in
   let request = Agent_core.Types.make_message ~role:Assistant
     [ToolUse { id = "interrupted-call"; name = "read"; input = `Assoc [] }] in
   let after = Masc.Keeper_approval_input_checkpoint.admit
-    ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input (checkpoint [request]) |> unwrap in
+    ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input
+    (Masc.Keeper_turn_history.Full (checkpoint [request])) |> unwrap in
   (match after.messages with
    | first :: result :: approval :: [] ->
      Alcotest.(check bool) "original request preserved" true (first = request);
@@ -201,7 +236,8 @@ let gate_and_answer_co_admission () = with_directory (fun root ->
       ~evidence_fingerprint:"answer-v1" |> unwrap in
   let co_inputs = [ask_identity, answer] in
   let admit cp = Masc.Keeper_approval_input_checkpoint.admit ~co_inputs
-      ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input cp |> unwrap in
+      ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input
+      (Masc.Keeper_turn_history.Full cp) |> unwrap in
   let first = admit (checkpoint []) in
   Alcotest.(check int) "Gate and Ask committed together, distinct typed identities" 2
     (List.length first.messages);
@@ -223,12 +259,14 @@ let gate_and_answer_co_admission () = with_directory (fun root ->
       ~evidence_fingerprint:"answer-v2" |> unwrap in
   let after = Masc.Keeper_approval_input_checkpoint.admit
       ~co_inputs:[second_identity, second] ~keeper_name ~session_dir
-      ~identity:(identity "receipt-a") ~message:input (checkpoint []) |> unwrap in
+      ~identity:(identity "receipt-a") ~message:input
+      (Masc.Keeper_turn_history.Full (checkpoint [])) |> unwrap in
   Alcotest.(check int) "already admitted Gate admits new Ask once" 13 (List.length after.messages);
   let conflict = Admission.answered_ask_identity ~ask_id:"approval-a"
       ~evidence_fingerprint:"different-answer" |> unwrap in
   (match Masc.Keeper_approval_input_checkpoint.admit ~co_inputs:[conflict, second]
-      ~keeper_name ~session_dir ~identity:(Admission.identity ~approval_id:"new-gate" ~evidence_fingerprint:"receipt-new" |> unwrap) ~message:input after with
+      ~keeper_name ~session_dir ~identity:(Admission.identity ~approval_id:"new-gate" ~evidence_fingerprint:"receipt-new" |> unwrap) ~message:input
+      (Masc.Keeper_turn_history.Full after) with
    | Error _ -> () | Ok _ -> Alcotest.fail "conflicting co-input was accepted");
   let unchanged = Masc.Keeper_checkpoint_store.load_agent_core
       ~session_dir ~session_id:after.session_id |> unwrap in
@@ -420,8 +458,8 @@ let batched_replay_admission () = with_directory (fun root ->
     (first_identity = second_identity);
   let original = Agent_core.Types.user_msg "Original conversation" in
   let admit cp = Masc.Keeper_approval_input_checkpoint.admit
-    ~keeper_name ~session_dir ~identity:first_identity ~message:first_message ~co_inputs:[ second ] cp
-    |> unwrap in
+    ~keeper_name ~session_dir ~identity:first_identity ~message:first_message ~co_inputs:[ second ]
+    (Masc.Keeper_turn_history.Full cp) |> unwrap in
   let initial = admit (checkpoint [ original ]) in
   Alcotest.(check int) "original conversation plus both approval inputs" 3
     (List.length initial.messages);
@@ -509,6 +547,7 @@ let () = Alcotest.run "approval input admission"
       ; "malformed marker", malformed; "duplicate admission", duplicate
       ; "durable restart with newer history", durable_restart
       ; "cold creation race", cold_creation_race
+      ; "a turn holding the end of its history", the_end_of_a_history
       ; "interrupted tool before approval", interrupted_tool_then_approval
       ; "stable replay identity and wire projection", stable_replay_identity
       ; "speaker stamp resumes a pre-speaker admission", speaker_stamp_resumes_pre_speaker_admission

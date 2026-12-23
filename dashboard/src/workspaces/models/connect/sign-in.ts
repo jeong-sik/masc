@@ -7,7 +7,7 @@
  */
 
 import { DEFAULT_GET_TIMEOUT_MS } from '../../../config/constants'
-import { cancelSetupLogin, sendSetupLoginInput, setupLoginBasePath } from '../../../core/setup-login-stream'
+import { cancelSetupLogin, sendSetupLoginInput, setupLoginBasePath, type SetupLoginInputPayload } from '../../../core/setup-login-stream'
 import { apiGet } from '../../../core/transport'
 import { isRecord } from '../../../lib/type-guards'
 import { postStream, type StreamOptions } from './post-stream'
@@ -141,8 +141,11 @@ export async function signIn(who: SignInFor, { onEvent, ...options }: StreamOpti
   return options.signal.aborted ? { kind: 'stopped' } : said ?? { kind: 'unheard' }
 }
 
-/** Sends a line to the program, or Enter when there is none. `null` once it took it, else why not. */
-export async function sayTo(id: string, line: string): Promise<string | null> {
-  const answer = await sendSetupLoginInput(id, line === '' ? { kind: 'key', key: 'enter' } : { kind: 'text', text: line }, 'host')
+/** A line for the program, or a key it is to see pressed. */
+export type LoginInput = SetupLoginInputPayload
+
+/** `null` once the server took it, else why not. */
+export async function sayTo(id: string, input: LoginInput): Promise<string | null> {
+  const answer = await sendSetupLoginInput(id, input, 'host')
   return answer.ok ? null : answer.error.message
 }

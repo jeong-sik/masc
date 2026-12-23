@@ -15,10 +15,10 @@ import type { checkSteps, StepAnswer } from './check-steps'
 import { newSince, type connectAccount, type Connected, type Connecting } from './connect-account'
 import { placing, putFor, toSend, type Callers, type PlacePlan, type Put } from './connect-plan'
 import { isOfTheLogin, type ConnectRefusal } from './connect-refusals'
-import { afterEvent, STARTING, type LoginView } from './login-view'
+import { afterEvent, STARTING, type Sent } from './login-view'
 import type { replaceKey } from './replace-key'
 import { IDLE, questionOf, type Act, type Check, type RowAccount, type RowOutcome, type RowState, type ToConnect, type Undone } from './row-state'
-import type { sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
+import type { LoginInput, sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
 import { serviceOfAccount, stepToAsk } from './step-to-ask'
 import { takingOut } from './take-out'
 
@@ -50,8 +50,8 @@ export interface ConnectFlow {
   forgetLogin(row: string): void
   /** A login for an account that is here, and then whether it answers. */
   signInAgain(row: string, account: string): Promise<void>
-  /** Sends a line to the login of the row. */
-  say(row: string, line: string): Promise<void>
+  /** Sends a line or a key to the login of the row. */
+  say(row: string, input: LoginInput): Promise<void>
   /** Ends the login of the row, if one runs. */
   stopSignIn(row: string): void
   /** The person went on to another row: a login that runs ends, and what was said of the last presses goes, but for a question. */
@@ -222,17 +222,17 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const end = await runLogin(row, { account: name }, attempt)
       if (end.kind === 'done' || end.kind === 'unheard') await ask(attempt, account)
     },
-    async say(row, line) {
+    async say(row, input) {
       const { phase } = stateOf(row)
       const attempt = attempts.get(row)
       if (phase.kind !== 'signing_in' || phase.login.id === null || !attempt) return
-      const update = (sent: LoginView['sent']) => {
-        const now = stateOf(row).phase
-        if (now.kind === 'signing_in') attempt.put({ phase: { kind: 'signing_in', login: { ...now.login, sent } } })
-      }
-      update({ kind: 'sending' })
-      const why = await server.say(phase.login.id, line)
-      if (why !== null) update({ kind: 'not_sent', why })
+      const sending: Sent = { kind: 'sending' }
+      attempt.put({ phase: { kind: 'signing_in', login: { ...phase.login, sent: sending } } })
+      const why = await server.say(phase.login.id, input)
+      const now = stateOf(row).phase
+      // Once it has reached the program only the answer was lost, and the next one can be on its way by then.
+      if (why === null || now.kind !== 'signing_in' || now.login.sent !== sending) return
+      attempt.put({ phase: { kind: 'signing_in', login: { ...now.login, sent: { kind: 'not_sent', why } } } })
     },
     async ask(row, name) {
       const account = inHand(row, name)

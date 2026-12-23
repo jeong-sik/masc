@@ -175,6 +175,30 @@ let test_enter_adds_what_is_missing () =
     (recorded session_dir)
 ;;
 
+let test_continuation_starts_midway () =
+  with_session
+  @@ fun session_dir ->
+  let continue_with writers =
+    match Record.enter_continuation ~session_dir writers with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  continue_with [];
+  check
+    (list string)
+    "nobody wrote down who wrote what was there"
+    [ render L.Unknown_writer ]
+    (recorded session_dir);
+  enter session_dir [ slack ];
+  continue_with [ L.Unknown_writer; slack ];
+  check int "one start and one writer" 2 (line_count session_dir);
+  check
+    (list string)
+    "a writer who arrives joins the unknown ones"
+    (List.sort compare [ render slack; render L.Unknown_writer ])
+    (recorded session_dir)
+;;
+
 (* A directory where the record file goes: every read of it fails. *)
 let test_enter_refuses_an_unreadable_record () =
   with_session
@@ -202,6 +226,8 @@ let () =
         ; test_case "an unfinished append is no line" `Quick test_torn_tail_is_no_line
         ; test_case "entering adds only the writers not held" `Quick
             test_enter_adds_what_is_missing
+        ; test_case "a continuation without a record starts it midway" `Quick
+            test_continuation_starts_midway
         ; test_case "entering refuses a record it cannot read" `Quick
             test_enter_refuses_an_unreadable_record
         ] )

@@ -428,7 +428,7 @@ let run_keeper_cycle
              let record_writers =
                match deferred_runtime_lane, hitl_resolutions with
                | None, None -> Keeper_tool_entry.record_turn_writers
-               | Some _, _ | None, Some _ -> Keeper_tool_entry.record_input_writers
+               | Some _, _ | None, Some _ -> Keeper_tool_entry.record_continuation_writers
              in
              record_writers ~config ~meta
                (Keeper_unified_prompt.autonomous_user_message_writers observation)

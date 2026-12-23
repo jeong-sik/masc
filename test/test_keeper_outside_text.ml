@@ -14,7 +14,8 @@ let input = `Assoc ["argv", `List [`String "ls"]; "cwd", `String "."]
 let identity_tool_index = Keeper_identity_tool_index.empty
 let ok = function Ok x -> x | Error detail -> fail detail
 
-let with_session ?(source = fun _ -> None) ?(persist = false) run =
+let with_session ?(source = fun _ -> None) ?(persist = false)
+      ?(writers = {|"web", "bot", "guest"|}) run =
   Eio_main.run @@ fun env ->
   let restore = Fs_compat.get_fs_opt () in
   Fun.protect ~finally:(fun () ->
@@ -40,9 +41,9 @@ operator_authority = true
 enabled = %b
 [[outside_text]]
 keeper = %S
-writers = ["web", "bot", "guest"]
+writers = [%s]
 ask = ["runs_code"]
-|} enabled keeper_name)
+|} enabled keeper_name writers)
   in
   write ~enabled:true;
   let continuation = source installation in
@@ -100,6 +101,31 @@ let test_policy () =
   | Ask _ -> fail "a missing session has no possible reviewer"
   | Reject _ -> ()
   | Run -> fail "a missing session cannot clear the rule"
+;;
+
+(* Every Keeper that talked before the record existed has no file. The row
+   says whether text of unknown writers asks; a missing file never refuses
+   the work of a Keeper for good. *)
+let test_conversation_older_than_its_record () =
+  let older ~turn ~session_dir =
+    Sys.remove (Record.path ~session_dir);
+    ok (Record.enter_continuation ~session_dir []);
+    Outside.check turn ~identity_tool_index ~tool_name ~input
+  in
+  (with_session @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~session_dir ~write:_ ->
+   check bool "a row that does not name unknown lets the Keeper work" true
+     (older ~turn ~session_dir = Outside.Run);
+   ok (Record.enter ~session_dir [L.Web_domain "docs.example.org"]);
+   match Outside.check turn ~identity_tool_index ~tool_name ~input with
+   | Ask _ -> ()
+   | Reject detail -> fail detail
+   | Run -> fail "a named writer who arrives later must ask");
+  with_session ~writers:{|"unknown"|}
+  @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~session_dir ~write:_ ->
+  match older ~turn ~session_dir with
+  | Ask _ -> ()
+  | Reject detail -> fail detail
+  | Run -> fail "a row that names unknown must ask"
 ;;
 
 let check_chat_question ?(before_request = fun call -> call ())
@@ -703,6 +729,8 @@ let test_no_chat () =
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "a conversation older than its record follows the row" `Quick
+                    test_conversation_older_than_its_record
                 ; test_case "verified operator observation" `Quick test_slack_observation
                 ; test_case "ordinary Slack owner approvals" `Quick (test_auto_owner ~rechecking:false)
                 ; test_case "the app rechecks between admission and tool setup" `Quick

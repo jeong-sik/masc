@@ -88,14 +88,23 @@ val record_turn_writers :
   meta:Keeper_meta_contract.keeper_meta ->
   Outside_text_writer.identity list ->
   (unit, Agent_core.Error.t) result
-(** The first input of an admitted turn. This can start a missing record
-    for an existing Keeper with verified empty history. Continuations and
-    additional prompt fragments use {!record_input_writers}. *)
+(** The first input of an admitted turn. A missing record starts here
+    ({!Keeper_session_record.enter_turn}), even when the input adds no
+    writer: a rule judges the turn's calls by the record. *)
+
+val record_continuation_writers :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  Outside_text_writer.identity list ->
+  (unit, Agent_core.Error.t) result
+(** The input of a turn that resumes, as {!record_turn_writers} is for a
+    fresh one ({!Keeper_session_record.enter_continuation}). *)
 
 val record_input_writers :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   Outside_text_writer.identity list ->
   (unit, Agent_core.Error.t) result
-(** Record additional input and continuation writers without starting a
-    record. On a write failure the runtime must not read this input. *)
+(** The writers of what each request of a running turn adds to its prompt.
+    Starts no record. On a write failure the runtime must not read this
+    input. *)

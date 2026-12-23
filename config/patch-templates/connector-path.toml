@@ -15,6 +15,7 @@ operator_authority = true
 keeper = "host"
 # 입장할 때 초대 코드를 쓴 사람도 세션을 읽을 때에는 계정 연결 또는 철회로
 # 다른 분류에 속할 수 있습니다. 본인의 글은 먼저 제외합니다.
+# unknown은 누가 썼는지 모르는 글입니다. 작성자를 기록하기 전에 나눈 대화도 여기에 듭니다.
 writers = ["guest", "linked_person", "stranger", "unknown", "bot"]
 ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_network", "runs_code"]
 

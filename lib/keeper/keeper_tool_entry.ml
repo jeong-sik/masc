@@ -116,6 +116,12 @@ let record_turn_writers ~config ~(meta : Keeper_meta_contract.keeper_meta) write
        (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;
 
+let record_continuation_writers ~config ~meta writers =
+  Keeper_session_record.enter_continuation ~session_dir:(session_dir ~config ~meta) writers
+  |> Result.map_error
+       (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
+;;
+
 let record_input_writers ~config ~meta writers =
   match writers with
   | [] -> Ok ()
